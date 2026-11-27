@@ -142,7 +142,8 @@ var tm1 = HX.timemap(null);
 var tm2 = HX.timemap({ tempos: [], meters: [] });
 print(JSON.stringify({
   s1: tm1.beatToSec(4), b1: tm1.secToBeat(2), bpm1: tm1.bpmAt(10), bar1: tm1.barToBeat(3),
-  s2: tm2.beatToSec(4), b2: tm2.secToBeat(2), bpm2: tm2.bpmAt(10)
+  s2: tm2.beatToSec(4), b2: tm2.secToBeat(2), bpm2: tm2.bpmAt(10),
+  open: tm1.gridLines(0, Infinity, 20).length, back: tm1.gridLines(8, 4, 20).length
 }));
 """)
         self.assertEqual(r["s1"], 2)
@@ -152,6 +153,8 @@ print(JSON.stringify({
         self.assertEqual(r["s2"], 2)
         self.assertEqual(r["b2"], 4)
         self.assertEqual(r["bpm2"], 120)
+        self.assertEqual(r["open"], 0)
+        self.assertEqual(r["back"], 0)
 
 
 if __name__ == "__main__":

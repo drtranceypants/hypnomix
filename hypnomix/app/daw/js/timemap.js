@@ -205,7 +205,7 @@
     function gridLines(fromBeat, toBeat, pxPerBeat) {
       const lo = Math.max(0, Number(fromBeat) || 0);
       const hi = Number(toBeat) || 0;
-      if (hi < lo) return [];
+      if (!isFinite(lo) || !isFinite(hi) || hi < lo) return [];   /* an open-ended range would never end */
       const ppb = typeof pxPerBeat === 'number' && pxPerBeat > 0 ? pxPerBeat : 16;
       const out = [];
       for (let mi = 0; mi < meters.length; mi++) {
