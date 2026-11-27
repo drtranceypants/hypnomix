@@ -93,6 +93,8 @@
       trackList: made('.arr-headers', 'js/arrange.js', 'mountArrange', "h('div.arr-headers')"),
       timeline: made('.arr-lanes', 'js/arrange.js', 'mountArrange', "h('div.arr-lanes'"),
       region: Object.assign(made('.arr-lanes', 'js/arrange.js', 'mountArrange', "h('div.arr-lanes'"), { resolver: 'clip' }),
+      autoToggle: made('.arr-headers .tog.au', 'js/automation.js', 'A.toggle', "h('button.tog.au'"),
+      tempoBtn: made('#tempoBtn', 'js/arrange.js', 'mountArrange', "h('button.btn.ghost#tempoBtn'"),
 
       strip: made('#viewMixer .strip', 'js/mixer.js', 'strip', "h('div.strip'"),
       fader: made('#viewMixer .strip .fader', 'js/mixer.js', 'strip', "h('div.fader'"),
@@ -125,7 +127,7 @@
       /* ───────────────────────────── First look ───────────────────────────── */
       {
         id: 'first-look', title: 'First look', minutes: 4,
-        blurb: 'Every part of the window in ten steps: the transport, tracks, timeline, mixer, effects, browser, Review, Assistant, Save and the engine.',
+        blurb: 'Every part of the window in eleven steps: transport, tracks, timeline, automation, mixer, effects, browser, Review, Assistant, Save and the engine.',
         steps: [
           { id: 'transport', title: 'The transport', target: 'transport', wait: 'play',
             say: ['Welcome to HypnoMix Studio. A **DAW** (digital audio workstation) is the program where you play, edit and mix a song.',
@@ -142,6 +144,10 @@
               'Click empty space to move the playhead there. Click a region to select it.'],
             doing: 'Click a region.', done: 'Selected. Its name is shown at the bottom right of the window.',
             missing: 'The timeline is in the Arrange view. Open the Arrange view to see it.' },
+          { id: 'automation', title: 'Automation lanes', target: ['autoToggle', 'tempoBtn'], view: 'arrange',
+            say: ['An **automation lane** moves a control over time, such as volume or pan. Press **A** on a track to show a lane, or **Tempo** at the top for the tempo track.',
+              'HypnoMix keeps smooth-automation rules: gentle S-curves, at most 3 dB from the original line (4 dB for a trim), under 7 dB/s, and never a bus carrying non-vocal tracks.'],
+            missing: 'The A button sits on each track header in the Arrange view, and Tempo is in the bar above the timeline. Open the Arrange view to see them.' },
           { id: 'mixer', title: 'The mixer', target: 'strip', view: 'mixer',
             say: ['This is the **mixer**. Each track has a **channel strip** with a **fader** (the volume slider), a **pan** knob, and mute and solo buttons.',
               'Moving a fader changes how loud that track is in the song. The Mix tour lets you try it.'],
