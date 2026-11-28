@@ -94,6 +94,8 @@
   /* ── engine adapter ── */
   async function send(op, value) {
     if (HX.isRegionOp && HX.isRegionOp(op)) return HX.sendRegionOp(op, value);
+    const hd = handler(op);
+    if (hd && hd.send) return hd.send(op, value);
     const x = HX.liveEngine && HX.liveEngine.send(op, value); // colour and track order (live.js)
     if (x !== undefined) return x;
     const d = HX.describeOp(Object.assign({}, op, { after: value }));

@@ -674,6 +674,7 @@
   };
 
   /* new tracks (an import) need the session read again; keep the history and the view where they are */
+  HX.reloadKeepingHistory = () => reloadKeepingHistory();   // js/arrange.js reads the tracks again after its own Add track
   async function reloadKeepingHistory() {
     const hist = S.history, fut = S.future, z = S.ui.zoom, sx = S.ui.scrollX, tid = S.ui.trackId;
     keep = new Map(HX.allTracks().flatMap((t) => t.clips.map((c) => [c.id, c])));   // the regions already read keep their peaks
