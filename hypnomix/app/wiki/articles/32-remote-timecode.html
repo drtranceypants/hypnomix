@@ -1,0 +1,60 @@
+<!--
+title: Remote control and timecode
+sub: hardware control surfaces (OSC, Mackie Control, Push, generic MIDI) and external sync (LTC, MTC, MMC, MIDI clock) in HypnoMix Studio
+group: DAW: HypnoMix Studio
+teaser: HypnoMix Studio's engine supports hardware control surfaces and external timecode or clock sync. This page explains what each option is for in plain words, how to turn it on today in the engine's own settings, and what is not in Setup yet.
+-->
+<div class="prose paper">
+      <p class="lead">HypnoMix Studio's audio engine can be driven by external hardware controllers, tablet apps, and studio sync clocks. You do not need any of these to record, edit, or mix in the app, but they are there if you want physical faders or need to lock playback to video gear, drum machines, or another recorder.</p>
+      <p>Right now, switches for control surfaces and sync are <b>not in Setup yet</b>. The engine itself already supports them, so today they are turned on through the engine's own configuration files. Setup will show switches for them in a later version.</p>
+    </div>
+
+    <h3 class="sub-h">1 · Remote control surfaces</h3>
+    <div class="prose paper">
+      <p>A control surface lets you press Play and Record, move faders, and toggle mute, solo, or pan from outside the app window—using a physical mixer, a pad controller, or a phone or tablet on the same network.</p>
+      <div class="tablewrap"><table>
+        <tr><th>Option</th><th>What it is for</th><th>Status today</th></tr>
+        <tr><td><b>OSC (Open Sound Control)</b></td><td>Network remote control over UDP. Good for phone or tablet control apps and custom scripts. Listens on UDP port <code>3819</code> by default.</td><td>Works in the engine; turn on in engine config.</td></tr>
+        <tr><td><b>Mackie Control</b></td><td>Motorised fader banks and transport controllers that speak the standard 8-channel control protocol (MCU / HUI) over USB MIDI or ipMIDI.</td><td>Works in the engine; turn on and wire MIDI ports in engine config.</td></tr>
+        <tr><td><b>Push surface</b></td><td>Grid pad and encoder control surface over USB and MIDI for transport, mixing, and clip control.</td><td>Works in the engine when connected over USB and MIDI; turn on in engine config.</td></tr>
+        <tr><td><b>Generic MIDI</b></td><td>Any ordinary MIDI keyboard, knob box, or fader controller, using a <code>.map</code> file that maps each knob or button to a mixer control.</td><td>Fixed <code>.map</code> bindings work in the engine; interactive MIDI Learn is not in the app yet.</td></tr>
+        <tr><td><b>WebSockets remote</b></td><td>Optional browser-based remote control on port <code>3818</code>.</td><td>On by default unless the engine is started with <code>--no-websockets</code>.</td></tr>
+      </table></div>
+      <p><b>How to turn a control surface on today.</b> Until Setup has switches for control surfaces, open your engine configuration file (or the session's XML file) and add or edit the matching entry under <code>&lt;ControlProtocols&gt;</code> with <code>active="1"</code>:</p>
+      <ul>
+        <li><b>OSC:</b> <code>&lt;Protocol name="Open Sound Control (OSC)" active="1"/&gt;</code> (default receive port is <code>3819</code>, set by <code>osc-port</code>).</li>
+        <li><b>Mackie Control:</b> <code>&lt;Protocol name="Mackie" active="1" config="..."/&gt;</code> with your device profile and MIDI port connections.</li>
+        <li><b>Push surface:</b> <code>&lt;Protocol name="Push 2" active="1"/&gt;</code> (detected over USB and MIDI).</li>
+        <li><b>Generic MIDI:</b> <code>&lt;Protocol name="Generic MIDI" active="1" config="&lt;device&gt;"/&gt;</code> where <code>&lt;device&gt;</code> matches a <code>.map</code> file in the engine's <code>midi_maps</code> folder.</li>
+      </ul>
+      <p>The engine loads active surfaces automatically the next time HypnoMix Studio opens a session.</p>
+    </div>
+
+    <h3 class="sub-h">2 · Timecode and clock sync</h3>
+    <div class="prose paper">
+      <p>Timecode and clock sync keep two machines playing at the same place and speed. HypnoMix Studio can either <b>send</b> timing out to external gear, or <b>chase</b> (follow) timing coming in from another device.</p>
+      <div class="tablewrap"><table>
+        <tr><th>Option</th><th>What it is for</th><th>Send or chase</th></tr>
+        <tr><td><b>LTC (Linear Timecode)</b></td><td>Timecode carried as an audio signal. Used to lock to video cameras, broadcast decks, and stage playback rigs.</td><td>Send via the dedicated <code>LTC-Out</code> audio port, or chase from an audio input.</td></tr>
+        <tr><td><b>MTC (MIDI Timecode)</b></td><td>Frame-accurate timecode carried over MIDI. Used to sync with external sequencers, lighting desks, or a second recorder.</td><td>Send or chase over MIDI.</td></tr>
+        <tr><td><b>MMC (MIDI Machine Control)</b></td><td>Remote transport commands (Play, Stop, Record, Locate) over MIDI—like a wired remote control for the transport buttons.</td><td>Receiving MMC is on by default once a MIDI input is routed to the MMC input port; sending MMC can be turned on in config.</td></tr>
+        <tr><td><b>MIDI clock</b></td><td>A 24-pulses-per-quarter-note beat clock over MIDI. Keeps drum machines, synths, and arpeggiators locked to your session's tempo.</td><td>Send or chase over MIDI (with optional tempo following).</td></tr>
+      </table></div>
+      <p><b>Frame rates.</b> Sessions support standard film, broadcast, and drop-frame timecode rates (23.976, 24, 25, 29.97, and 30 fps) along with custom start offsets. The default is 30 fps.</p>
+      <p><b>How to turn sync on today.</b> Until Setup has timecode and clock switches, set these in the engine or session configuration:</p>
+      <ol>
+        <li><b>Choose your frame rate</b> with the session's <code>timecode-format</code> setting (default 30 fps).</li>
+        <li><b>To send sync,</b> enable <code>send-ltc</code>, <code>send-mtc</code>, <code>send-mmc</code>, or <code>send-midi-clock</code> in the engine config, and route the matching output port (<code>LTC-Out</code>, MTC out, MMC out, or MIDI Clock out) to your audio or MIDI interface.</li>
+        <li><b>To chase external sync,</b> enable <code>external-sync</code> in the session config, choose <code>LTC</code>, <code>MTC</code>, or <code>MIDI Clock</code> as the active sync source, and route your incoming audio or MIDI port to that sync input.</li>
+      </ol>
+    </div>
+
+    <h3 class="sub-h">3 · What is not in the app yet</h3>
+    <div class="prose paper">
+      <ul>
+        <li><b>Setup page switches:</b> Turning control surfaces and sync on or off, picking a sync source or frame rate, and wiring the dedicated sync ports (<code>LTC-Out</code>, MTC, MMC, MIDI Clock) are not in Setup yet. They will appear in Setup in a later version.</li>
+        <li><b>Interactive MIDI Learn:</b> Binding a knob or fader by clicking a control and turning hardware is not in the app yet; Generic MIDI uses <code>.map</code> files for now.</li>
+        <li><b>Hardware checks:</b> These options are built into the engine, but have not yet been tested end to end in HypnoMix Studio with physical control surfaces or external timecode hardware.</li>
+      </ul>
+      <p>Back to <a data-wiki="setup" href="#">Choose your setup</a> or <a data-wiki="daw" href="#">DAW mode</a>.</p>
+    </div>
