@@ -249,7 +249,7 @@ ctx.HX = {{
   dragY() {{}},
   toast() {{}},
   arrange: {{ dirty: false }},
-  mcp: {{ connected: false, tools: [] }},
+  mcp: {{ connected: false, tools: [], has(n) {{ return this.tools.includes(n); }} }},
   liveEngine: {{ plugins: [], ref() {{}}, send() {{}}, afterChange() {{}}, touch() {{}} }},
 }};
 
