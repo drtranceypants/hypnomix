@@ -56,15 +56,25 @@
           reason: p.reason || '',
         }, p));
       });
-      const bypassed = ((status && status.bypassed) || []).map((b) => Object.assign({ status: 'failed' }, b));   /* scan_status: plug-ins the scanner gave up on */
-      ((blk && (blk.entries || blk.plugins)) || []).concat(bypassed).forEach((b) => {
+      /* the engine keys its blocklist and watchdog list by the plug-in's uniqueId and its scan failures by path,
+         while the list's pluginId is "type:uniqueId": find a listed plug-in by any of the three */
+      const alias = new Map();
+      byId.forEach((p) => [p.pluginId, p.uniqueId, p.path].forEach((k) => { if (k && !alias.has(k)) alias.set(k, p); }));
+      const arr = (v) => (Array.isArray(v) ? v : []);
+      const bypassed = arr(status && status.bypassed).map((b) => Object.assign({ status: 'failed' }, b));   /* scan_status: plug-ins the watchdog switched off */
+      const failed = arr(status && status.failed).map((f) => {                                               /* scan_status: files the last scan could not load */
+        const base = String(f.path || '').split(/[\\/]/).filter(Boolean).pop() || 'Plug-in';
+        return Object.assign({}, f, { id: f.path, name: base.replace(/\.[A-Za-z0-9]+$/, ''), format: String(f.format || 'Other').toUpperCase(),
+          status: f.status === 'blacklisted' ? 'blocklisted' : 'failed', reason: f.reason || 'Scan failed' });
+      });
+      arr(blk && (blk.entries || blk.plugins)).concat(bypassed, failed).forEach((b) => {
         const id = b.pluginId || b.uniqueId || b.id || b.name;
-        const prev = byId.get(id);
+        const prev = byId.get(id) || alias.get(id) || alias.get(b.uniqueId) || alias.get(b.path);
         if (prev) {
           prev.status = b.status || 'blocklisted';
           prev.reason = b.reason || prev.reason || 'Blocklisted';
         } else {
-          byId.set(id, {
+          const row = {
             pluginId: id,
             uniqueId: b.uniqueId || id,
             name: b.name || id,
@@ -74,7 +84,9 @@
             maker: b.maker || '',
             status: b.status || 'blocklisted',
             reason: b.reason || 'Blocklisted',
-          });
+          };
+          byId.set(id, row);
+          [id, b.uniqueId, b.path].forEach((k) => { if (k && !alias.has(k)) alias.set(k, row); });
         }
       });
       scannedPlugins = Array.from(byId.values());
@@ -114,7 +126,8 @@
   async function rescanPlugins() {
     if (!hasTool('plugin_rescan') || scanStatus.scanning) return;
     try {
-      /* the engine's plugin_rescan returns when the scan is done, so show progress (polling scan_status) while it runs */
+      /* the engine's plugin_rescan starts the scan and returns ({started: true}); scan_status then says scanning until it is done.
+         Progress shows at once and the poll keeps going while scan_status says scanning */
       scanStatus = Object.assign({}, scanStatus, { scanning: true, scanned: 0, total: 0, current: '' });
       if (root) renderItems();
       rescanBusy = true;

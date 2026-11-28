@@ -3128,52 +3128,6 @@
    "title_len": 18
   },
   {
-   "name": "plugin_rescan",
-   "desc_len": 64,
-   "properties": {
-    "formats": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
-    },
-    "force": {
-     "type": "boolean"
-    },
-    "timeoutSec": {
-     "type": "integer",
-     "minimum": 1
-    }
-   },
-   "required": [],
-   "title_len": 14
-  },
-  {
-   "name": "plugin_scan_status",
-   "desc_len": 72,
-   "properties": {},
-   "required": [],
-   "title_len": 18
-  },
-  {
-   "name": "plugin_blocklist",
-   "desc_len": 76,
-   "properties": {
-    "action": {
-     "type": "string",
-     "enum": [
-      "list",
-      "remove"
-     ]
-    },
-    "id": {
-     "type": "string"
-    }
-   },
-   "required": [],
-   "title_len": 16
-  },
-  {
    "name": "midi_ports_list",
    "desc_len": 579,
    "properties": {
@@ -3621,6 +3575,52 @@
     "bar"
    ],
    "title_len": 9
+  },
+  {
+   "name": "plugin_rescan",
+   "desc_len": 64,
+   "properties": {
+    "formats": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "force": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "plugin_scan_status",
+   "desc_len": 72,
+   "properties": {},
+   "required": [],
+   "title_len": 18
+  },
+  {
+   "name": "plugin_blocklist",
+   "desc_len": 76,
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "list",
+      "remove"
+     ]
+    },
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 16
   }
  ]
 }

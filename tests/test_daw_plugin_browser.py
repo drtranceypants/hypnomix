@@ -145,6 +145,50 @@ HX.refreshBrowserPlugins().then(function () {
         self.assertTrue(r["hiddenWhenMissing"])
 
 
+class RealEngineShapes(unittest.TestCase):
+    """The engine's own replies: pluginId is "type:uniqueId", the blocklist is keyed by uniqueId,
+    scan failures by path (plugin_scan_status.failed)."""
+
+    def test_blocklist_and_scan_failures_grey_the_listed_plugin(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+document.createElementNS = function (ns, tag) { return document.createElement(tag); };
+var browserEl = document.createElement('div');
+browserEl.id = 'browser';
+document.body.append(browserEl);
+HX.$ = function (s) { return s === '#browser' ? browserEl : null; };
+HX.$$ = function (s, root) { return (root || browserEl).querySelectorAll(s); };
+HX.fitCanvas = function () { return { clearRect: function () {}, fillRect: function () {} }; };
+HX.css = function () { return '#aaa'; };
+HX.S.session.snapshots = [];
+var REPLY = {
+  plugin_list_available: { count: 2, plugins: [
+    { pluginId: 'vst3:AAA', type: 'vst3', typeLabel: 'VST3', name: 'Good Comp', category: 'Dynamics', creator: 'X', uniqueId: 'AAA', path: '/p/Good.vst3', status: 'normal', hidden: false },
+    { pluginId: 'vst3:BBB', type: 'vst3', typeLabel: 'VST3', name: 'Hung Verb', category: 'Reverb', creator: 'X', uniqueId: 'BBB', path: '/p/Hung.vst3', status: 'normal', hidden: false } ] },
+  plugin_blocklist: { ok: true, action: 'list', count: 1, entries: [{ id: 'BBB', reason: 'Hung audio thread past watchdog limit' }] },
+  plugin_scan_status: { scanning: false, ok: true, currentPlugin: '', counts: { vst3: 2, au: 0, vst: 0, lv2: 0 }, failedCount: 1,
+    failed: [{ format: 'vst3', path: '/p/Broken.vst3', status: 'timeout', reason: 'Scan timed out' }], bypassed: [] },
+};
+HX.mcp = { connected: true, tools: Object.keys(REPLY), has: function (n) { return this.tools.includes(n); },
+  call: function (n) { return Promise.resolve(REPLY[n]); } };
+HX.mountBrowser();
+HX.refreshBrowserPlugins().then(function () {
+  browserEl.all(function (el) { return el.attrs['data-cat'] === 'plug'; })[0].click();
+  var rows = browserEl.all(function (el) { return 'data-plugin-id' in el.attrs; });
+  print(JSON.stringify(rows.map(function (el) { return [el.attrs['data-plugin-id'], el.attrs['data-status'], el.attrs.title]; })));
+});
+""",
+            ["store.js", "mock.js", "browser.js"],
+        )
+        rows = {pid: (st, title) for pid, st, title in r}
+        self.assertEqual(set(rows), {"vst3:AAA", "vst3:BBB", "/p/Broken.vst3"})   # no extra row named after the bare uniqueId
+        self.assertEqual(rows["vst3:AAA"][0], "normal")
+        self.assertEqual(rows["vst3:BBB"], ("blocklisted", "Hung audio thread past watchdog limit"))
+        self.assertEqual(rows["/p/Broken.vst3"], ("failed", "Scan timed out"))
+
+
 class ConnectedInsertIsOneUndoStep(unittest.TestCase):
     def test_connected_insert_goes_through_live_add_plugin(self):
         r = run_js(

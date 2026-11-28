@@ -1737,7 +1737,7 @@ class MidiInputsAndMpe(unittest.TestCase):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
         self.assertEqual(N_TOOLS, 155)
-        self.assertEqual(self.names[-16:-8], list(self.MPE))              # the engine's own order (automation and tempo after them)
+        self.assertEqual(self.names[-19:-11], list(self.MPE))             # the engine's own order (automation, tempo, then the 3 plug-in scan tools)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
         self.assertEqual(len(self.without()), 147)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
@@ -1912,7 +1912,7 @@ class AutomationAndTempo(unittest.TestCase):
         return sent, CH.CHAT["daw_tools"]["daw_more_tools"]
 
     def test_the_shape_has_them_at_the_end_in_the_engines_order(self):
-        self.assertEqual(self.names[-8:], list(self.AUTO + self.TEMPO))
+        self.assertEqual(self.names[-11:-3], list(self.AUTO + self.TEMPO))   # the engine lists plugin_rescan, _scan_status, _blocklist after them
         self.assertEqual(set(self.AUTO), DA.AUTOMATION_TOOLS)
         self.assertEqual(set(self.TEMPO), DA.TEMPO_TOOLS)
         w = next(t for t in self.tools if t["name"] == "automation_write")["inputSchema"]
