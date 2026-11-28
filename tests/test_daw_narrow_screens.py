@@ -133,6 +133,45 @@ class TopBarInARealBrowser(unittest.TestCase):
         self.assertEqual({w: bad for w, bad in out.items() if bad}, {}, "top-bar buttons cut off, by window width")
 
 
+class AssistantHeadNeverWidensThePage(unittest.TestCase):
+    """The Assistant's header (tag, tabs, two buttons) is wider than the dock at 700-1000 px; it used to push the page
+    sideways by about 33 px. The tag now shrinks and the header clips instead."""
+
+    def test_css_lets_the_head_shrink(self):
+        css = read("css/app.css")
+        self.assertRegex(css, r"\.as-head\s*\{\s*min-width:\s*0;\s*overflow:\s*hidden;")
+        self.assertRegex(css, r"\.as-head \.demo-tag\s*\{[^}]*text-overflow:\s*ellipsis")
+
+    def test_the_page_does_not_scroll_sideways_in_a_real_browser(self):
+        import json
+        import subprocess
+        import tempfile
+        if not Path(CHROME).is_file():
+            self.skipTest("Google Chrome is not installed")
+        harness = """<!doctype html><meta charset="utf-8"><body style="margin:0"><script>
+var W = [700, 800, 900, 1000], SRC = %s, out = {}, left = W.length;
+W.forEach(function (w) {
+  var f = document.createElement('iframe'); f.style.cssText = 'display:block;border:0;width:' + w + 'px;height:700px';
+  f.onload = function () { setTimeout(function () {
+    out[w] = f.contentDocument.documentElement.scrollWidth - w;
+    if (--left === 0) { var p = document.createElement('pre'); p.id = 'OUT'; p.textContent = JSON.stringify(out); document.body.appendChild(p); }
+  }, 1500); };
+  f.src = SRC; document.body.appendChild(f);
+});
+</script>""" % json.dumps((ROOT / "index.html").resolve().as_uri())
+        with tempfile.TemporaryDirectory() as t:
+            page = Path(t) / "harness.html"
+            page.write_text(harness, encoding="utf-8")
+            p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                "--user-data-dir=" + str(Path(t) / "profile"), "--window-size=1600,900",
+                                "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
+                               capture_output=True, text=True, timeout=120)
+        m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
+        if not m:
+            self.skipTest("headless Chrome gave no measurement")
+        self.assertEqual({w: x for w, x in json.loads(m.group(1)).items() if x > 0}, {}, "page wider than the window, by width")
+
+
 class TrackToggleHitAream25(unittest.TestCase):
     """m25: .tog keeps its 18x16 drawn size while enlarging its hit area to >=24x24 and larger on coarse pointers."""
 

@@ -138,7 +138,7 @@ the DSP meter, the clock and the time signature are hidden, and the name block m
 one number (short-term LUFS) at every width; momentary LUFS, true peak and correlation are in the status bar. The status
 bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.2.0 · … tools · … kHz · meters
 streaming`): never the name the engine's MCP surface gives itself in its `initialize` reply, so renaming that surface
-changes nothing on the page. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`.
+changes nothing on the page. The Assistant's header (its tag, tabs and two buttons) clips inside the dock rather than widening the page at 700 to 1000 px. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`.
 
 **Plug-in notices.** When the engine lists `plugin_scan_status` and `plugin_blocklist` (`tools/list`, read at runtime; the feature is hidden
 otherwise), a plug-in that failed its scan, was blocklisted after a crash or audio-thread hang (exit code 75 sets `hung_plugin` and `hung_at` in `ENGINE.status()` until a start the person asks for; the page acts on each `hung_at` once, a reload included), or was bypassed by the watchdog gets one calm dialog per
