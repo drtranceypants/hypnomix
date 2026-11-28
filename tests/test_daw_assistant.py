@@ -1723,6 +1723,45 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         self.assertIn("daw_session_rename", out)
         self.assertNotIn("meters_stream_info", out)               # app-only: never said to be offered
 
+    def test_question_about_tracks_keeps_track_tools_with_every_group_on(self):
+        names = [t["name"] for t in SHAPE]
+        away, cut = [], []
+        got = DA.offered(names, enabled=DA.GROUPS, cut=cut, put_away=away,
+                         question="add a VCA and freeze the vocal track")
+        self.assertLessEqual(len(got), DA.MAX_OFFERED)
+        self.assertNotIn("tracks", away)
+        for want in ("tracks_add", "vca_create", "track_freeze"):
+            self.assertIn(want, got)
+        self.assertTrue(away)                                     # least relevant groups were put away and reported
+
+    def test_question_about_plugins_keeps_plugin_tools_with_every_group_on(self):
+        names = [t["name"] for t in SHAPE]
+        away, cut = [], []
+        got = DA.offered(names, enabled=DA.GROUPS, cut=cut, put_away=away,
+                         question="create a rack and map a macro on the compressor plug-in")
+        self.assertLessEqual(len(got), DA.MAX_OFFERED)
+        self.assertNotIn("plugins", away)
+        for want in ("plugin_reorder", "macro_map", "rack_create"):
+            self.assertIn(want, got)
+        self.assertTrue(away)
+
+    def test_current_view_tools_come_first(self):
+        names = [t["name"] for t in SHAPE]
+        for view, expected_group in (("mixer", "plugins"), ("arrange", "regions"), ("session", "cues")):
+            got = DA.offered(names, view=view, enabled=DA.GROUPS)
+            self.assertLessEqual(len(got), DA.MAX_OFFERED)
+            self.assertEqual(DA.group_of(got[0]), expected_group, f"{view} should put {expected_group} first")
+
+    def test_relevance_offer_never_exceeds_limit_even_with_many_groups_named(self):
+        names = [t["name"] for t in SHAPE]
+        away, cut = [], []
+        got = DA.offered(names, view="arrange", enabled=DA.GROUPS, cut=cut, put_away=away,
+                         question="freeze tracks, map a plug-in macro, edit MIDI notes, add markers, export stems")
+        self.assertLessEqual(len(got), DA.MAX_OFFERED)
+        self.assertTrue(DA.CORE <= set(got))
+        self.assertEqual(DA.group_of(got[0]), "regions")          # current view's tools still come first
+        self.assertTrue(away)
+
 
 class MidiInputsAndMpe(unittest.TestCase):
     """The eight MIDI input and MPE tools a newer engine lists (ports and their flags, a track's MIDI input, the per-note
