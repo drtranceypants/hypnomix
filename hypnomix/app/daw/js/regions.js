@@ -418,7 +418,7 @@
   /* clip gain keeps store.js's own get/set and region_set_gain_db; here it only gains engine undo */
   H.clipGain = { undo: 'set region gain', storeOwned: true };
   H.regionNormalize = {
-    undo: null,
+    undo: 'normalize region',
     get: (op) => { const c = findC(op.key); return c ? (c.gainDb || 0) : 0; },
     apply(op, v) {
       const c = findC(op.key); if (!c) return;

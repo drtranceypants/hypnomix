@@ -702,6 +702,7 @@
       menu._down = (ev) => { if (!menu.contains(ev.target)) closeClipMenu(); };
       menu._key = (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeClipMenu(); return; }
+        if (ev.key === 'Tab') { closeClipMenu(); return; }
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
           ev.preventDefault(); ev.stopPropagation();
           const i = btns.indexOf(document.activeElement);

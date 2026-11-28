@@ -198,6 +198,7 @@ class NormalizeDialog(unittest.TestCase):
     commits: commits.length,
     opsCount: commits[0].ops.length,
     engineUndo: HX.engineUndoOp(commits[0].ops[0]),
+    undoName: HX.opHandlers.regionNormalize.undo,
     defaultValue: dialogs[0].defaultValue,
     text: dialogs[0].text
   }));
@@ -209,6 +210,7 @@ class NormalizeDialog(unittest.TestCase):
         self.assertEqual(r["commits"], 1)
         self.assertEqual(r["opsCount"], 1)
         self.assertTrue(r["engineUndo"])
+        self.assertEqual(r["undoName"], "normalize region")
         self.assertIn("clip gain only", r["text"].lower())
 
     def test_range_enforced_and_cancel_sends_nothing(self):
