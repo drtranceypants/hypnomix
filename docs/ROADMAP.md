@@ -97,7 +97,8 @@ The ten changes you will notice most, in plain words:
 1. **The Store (Mac only).** `store` finds and installs free plug-ins and sounds from their publishers' own pages, checks
    each download against a fingerprint before it installs, and keeps a list so it can remove them again.
 2. **Live sets into HypnoMix Studio, and mastering in it.** `als2ardour` turns a Live set into a new session folder (the
-   set is only read); `chain master --ardour` builds the mastering chain in the open HypnoMix Studio session.
+   set is only read; EQ Eight, Glue Compressor, Saturator, Utility and Limiter carried with their settings, checked by unit
+   tests and on real Live sets parsed read-only, not yet opened in a released DAW); `chain master --ardour` builds the mastering chain in the open HypnoMix Studio session.
 3. **One download today.** The Assistant installer is the only download. The full app, with its own DAW, is built but not
    out: the download page does not offer it, and nothing in the Assistant adds it.
 4. **Broken audio is refused in one sentence.** A file that is empty, has NaN in it, has more than five channels, or
