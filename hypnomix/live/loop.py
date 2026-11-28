@@ -70,6 +70,10 @@ def pick_loopback_device(sd=None, device=None, channels=2, platform=None):
                 out = hostapis[api_idx].get("default_output_device", -1)
                 if isinstance(out, int) and 0 <= out < len(devices):
                     defaults.append(devices[out]["name"].lower().strip())
+            for name in defaults:             # the exact "<output> [Loopback]" first, so "Speakers" never takes "Speakers (USB)"
+                for i in loopbacks:
+                    if devices[i]["name"].lower().strip() == name + " [loopback]":
+                        return i, int(devices[i]["default_samplerate"]), extra
             for name in defaults:
                 for i in loopbacks:
                     if devices[i]["name"].lower().startswith(name):

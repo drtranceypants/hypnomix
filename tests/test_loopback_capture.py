@@ -102,6 +102,20 @@ class LoopbackDeviceSelection(unittest.TestCase):
         self.assertIsInstance(extra, _FakeWasapiSettings)
         self.assertTrue(extra.auto_convert)
 
+    def test_windows_default_output_name_that_prefixes_another_picks_its_own_loopback(self):
+        sd = _FakeSD(
+            devices=[
+                {"name": "Speakers", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
+                {"name": "Speakers (USB Demo)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
+                {"name": "Speakers (USB Demo) [Loopback]", "hostapi": 0, "max_input_channels": 2, "max_output_channels": 0, "default_samplerate": 44100.0},
+                {"name": "Speakers [Loopback]", "hostapi": 0, "max_input_channels": 2, "max_output_channels": 0, "default_samplerate": 48000.0},
+            ],
+            hostapis=[{"name": "Windows WASAPI", "default_output_device": 0}],
+        )
+        dev, sr, _ = loop.pick_loopback_device(sd, platform="win32")
+        self.assertEqual(dev, 3)
+        self.assertEqual(sr, 48000)
+
     def test_windows_falls_back_to_first_loopback_when_no_default(self):
         sd = self._win_devices(default_out=-1)
         dev, sr, extra = loop.pick_loopback_device(sd, platform="win32")
