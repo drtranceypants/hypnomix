@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Play a section in Live, record it through BlackHole, measure it, and compare it with your profile
-and with the previous take of the same section. Live is controlled through hypnomix live
-(AbletonOSC), so you don't need the mouse. Without a profile, only the Δ-vs-previous column shows.
+"""Play a section in Live, record it through loopback (BlackHole on Mac, WASAPI loopback on Windows),
+measure it, and compare it with your profile and with the previous take of the same section. Live is
+controlled through hypnomix live (AbletonOSC), so you don't need the mouse. Without a profile, only
+the Δ-vs-previous column shows.
 
 Usage:
   hypnomix loop --bar 33 --bars 16                  # play, record, measure
@@ -32,18 +33,80 @@ SHOW = [("integrated_lufs", "LUFS", 1), ("true_peak_dbtp", "true peak", 1), ("cr
         ("lr_corr_below_150hz", "low mono corr", 2)]
 
 
+def _platform():
+    return sys.platform
+
+
+def _refuse(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def pick_loopback_device(sd=None, device=None, channels=2, platform=None):
+    """Choose the loopback capture device for this platform.
+
+    Returns (device_index, sample_rate, extra_settings). On macOS, picks BlackHole 2ch (or
+    `device`) as an input. On Windows, picks the default WASAPI output (or a matching WASAPI
+    output) in loopback mode via PortAudio's WASAPI backend. Refuses in one sentence with
+    exit code 2 when no loopback device is available.
+    """
+    if sd is None:
+        import sounddevice as sd
+    plat = _platform() if platform is None else platform
+    devices = list(sd.query_devices())
+
+    if plat.startswith("win"):
+        hostapis = list(sd.query_hostapis()) if hasattr(sd, "query_hostapis") else []
+        wasapi_apis = {i for i, h in enumerate(hostapis) if "wasapi" in str(h.get("name", "")).lower()}
+        extra = sd.WasapiSettings(auto_convert=True) if hasattr(sd, "WasapiSettings") else None
+
+        if device is None:
+            for api_idx in sorted(wasapi_apis):
+                default_out = hostapis[api_idx].get("default_output_device", -1)
+                if isinstance(default_out, int) and 0 <= default_out < len(devices):
+                    d = devices[default_out]
+                    if d.get("max_output_channels", 0) >= channels:
+                        return default_out, int(d["default_samplerate"]), extra
+            for i, d in enumerate(devices):
+                if d.get("hostapi") in wasapi_apis and d.get("max_output_channels", 0) >= channels:
+                    return i, int(d["default_samplerate"]), extra
+            _refuse("No Windows WASAPI output device was found for loopback capture; check your Windows audio output settings.")
+
+        q = device.lower()
+        for i, d in enumerate(devices):
+            if d.get("hostapi") in wasapi_apis and q in d["name"].lower() and d.get("max_output_channels", 0) >= channels:
+                return i, int(d["default_samplerate"]), extra
+        for i, d in enumerate(devices):
+            if q in d["name"].lower() and d.get("max_input_channels", 0) >= channels:
+                return i, int(d["default_samplerate"]), None
+        _refuse(f'No loopback capture device matching "{device}" was found; check your Windows audio settings.')
+
+    if plat == "darwin":
+        target = device or "BlackHole 2ch"
+        q = target.lower()
+        hits = [i for i, d in enumerate(devices) if q in d["name"].lower() and d.get("max_input_channels", 0) >= channels]
+        if not hits:
+            _refuse(f"No loopback capture device ({target}) was found; install BlackHole 2ch and restart CoreAudio.")
+        dev = hits[0]
+        return dev, int(devices[dev]["default_samplerate"]), None
+
+    if device:
+        q = device.lower()
+        hits = [i for i, d in enumerate(devices) if q in d["name"].lower() and d.get("max_input_channels", 0) >= channels]
+        if hits:
+            dev = hits[0]
+            return dev, int(devices[dev]["default_samplerate"]), None
+        _refuse(f'No loopback capture device matching "{device}" was found on this system.')
+    _refuse("No loopback capture device is configured on this platform; pass --device with a loopback input.")
+
+
 class Recorder:
-    """Records a CoreAudio input (BlackHole) straight to a float WAV via PortAudio.
+    """Records a loopback capture straight to a float WAV via PortAudio (BlackHole on Mac, WASAPI loopback on Windows).
     (ffmpeg's avfoundation input dropped ~2 buffers/s at 44.1 kHz, which faked +1 dB true-peak overs.)"""
-    def __init__(self, secs, out, device="BlackHole 2ch", channels=2):
+    def __init__(self, secs, out, device=None, channels=2):
         import queue as _q, threading
         import sounddevice as sd
-        names = [d["name"] for d in sd.query_devices()]
-        hits = [i for i, n in enumerate(names) if device.lower() in n.lower() and sd.query_devices(i)["max_input_channels"] >= channels]
-        if not hits:
-            sys.exit(f"{device} not found among {names}. If BlackHole is installed but missing: sudo killall coreaudiod")
-        dev = hits[0]
-        self.sr = int(sd.query_devices(dev)["default_samplerate"])
+        dev, self.sr, extra = pick_loopback_device(sd, device=device, channels=channels)
         self.n_total, self.n, self.q, self.overflows = int(secs * self.sr), 0, _q.Queue(), 0
         self.f = sf.SoundFile(str(out), "w", self.sr, channels, subtype="FLOAT")
         self.done = threading.Event()
@@ -53,8 +116,11 @@ class Recorder:
                 self.overflows += 1
             self.q.put(indata.copy())
 
-        self.stream = sd.InputStream(device=dev, channels=channels, samplerate=self.sr, dtype="float32",
-                                     blocksize=1024, latency="high", callback=cb)
+        kwargs = dict(device=dev, channels=channels, samplerate=self.sr, dtype="float32",
+                      blocksize=1024, latency="high", callback=cb)
+        if extra is not None:
+            kwargs["extra_settings"] = extra
+        self.stream = sd.InputStream(**kwargs)
         self.stream.start()
         threading.Thread(target=self._write, daemon=True).start()
 
@@ -70,7 +136,7 @@ class Recorder:
             print(f"  ! {self.overflows} input overflows while recording — take may have gaps", file=sys.stderr)
 
 
-def record(secs, out, device="BlackHole 2ch", channels=2):
+def record(secs, out, device=None, channels=2):
     return Recorder(secs, out, device, channels)
 
 
@@ -184,7 +250,8 @@ def main():
     ap.add_argument("--revert", action="store_true", help="with --ab: put the mix back after the B take")
     ap.add_argument("--no-play", action="store_true", help="don't drive Live, just record --secs")
     ap.add_argument("--secs", type=float, default=20)
-    ap.add_argument("--device", default="BlackHole 2ch")
+    ap.add_argument("--device", default=None,
+                    help="capture device name (default: BlackHole 2ch on Mac, default WASAPI output on Windows)")
     ap.add_argument("--channels", type=int, default=2)
     if len(sys.argv) <= 1:           # no arguments: show the usage instead of connecting to Live and playing bar 1
         ap.print_help()
