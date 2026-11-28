@@ -221,6 +221,26 @@ class StudioColourSession(unittest.TestCase):
         self.assertTrue(added[0].muted)
         self.assertGreaterEqual(len(added[0].devices), 1)
 
+    def test_fix_honours_note_amount_and_reports_a_missing_part(self):
+        from hypnomix.workflow import fix_ardour as FA
+        plan_dir = Path(self.td.name) / "plan"
+        rc, out = hx("colour", self.session_dir, "--block", "8", "--no-clips", "--out", Path(self.td.name) / "out",
+                     "--plan", plan_dir)
+        self.assertEqual(rc, 0, out)
+        f = json.loads((plan_dir / "findings.json").read_text(encoding="utf-8"))["findings"][0]
+        gone = json.loads(json.dumps(f))
+        gone["id"] = gone["colour"]["id"] = "colour-gone"
+        gone["colour"]["part"] = "Nowhere"
+        c = f["colour"]
+        strong = CA.studio_recipe(c["family"], c["traits"], c["role"], 1.0, c["octave"])
+        new_snap = self.session_dir / "Demo (fix amount).ardour"
+        wrote, log, failed, skipped = FA.run(plan_dir, {}, self.snap, new_snap, [f, gone],
+                                             {f["id"]: {"decision": "approve", "note": "amount=1"}}, verify=False)
+        self.assertEqual(wrote, new_snap, log)
+        self.assertEqual(failed, [])
+        self.assertEqual([s[0]["id"] for s in skipped], ["colour-gone"], "a proposal that wrote nothing is reported")
+        self.assertTrue(any(st["say"] in "\n".join(log) for st in strong), "amount=1 from the note is used")
+
     def test_apply_refuses_overwrite_and_other_folder(self):
         out_dir = Path(self.td.name) / "out"
         rc, out = hx("colour", self.snap, "--block", "8", "--no-clips", "--out", out_dir,

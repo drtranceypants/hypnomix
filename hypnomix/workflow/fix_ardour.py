@@ -119,10 +119,15 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
     added_tracks = []
     if colour_items:
         from hypnomix.session import colour_ardour as CA
-        props, ids_want, tweaks = [], set(), {}
+        from hypnomix.session import colour as C
+        props, ids_want, tweaks, of = [], set(), {}, {}
         for f in colour_items:
-            c = dict(f.get("colour") or {})
+            if not f.get("colour"):
+                skipped.append((f, "this colour finding has no proposal details (re-run colour --plan)"))
+                continue
+            c = dict(f["colour"])
             cid = c.setdefault("id", f["id"])
+            of[cid] = f
             c.setdefault("octave", "auto")
             kv = _kv(dec, f)
             if "amount" in kv:
@@ -140,8 +145,12 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
             added_tracks, cnotes = CA.apply_to_session(p, props, ids_want, tweaks)
             for n in cnotes:
                 log.append(f"- {n}")
-            if added_tracks:
-                done += [pr["id"] for pr in props if pr["id"] in ids_want]
+            for pr in props:                    # only the proposals that really got a track count as written
+                if C.track_name(pr) in added_tracks:
+                    done.append(of[pr["id"]]["id"])
+                else:
+                    skipped.append((of[pr["id"]], "its part or its regions in those bars are no longer in the "
+                                                  "session (changed since the scan?)"))
     print(f"edits      {len(done)} of {len(set_items)} approved written")
     if not done:
         return None, log, failed, skipped
