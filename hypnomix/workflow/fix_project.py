@@ -140,7 +140,10 @@ def apply_edits(p, items, dec, log, failed, skipped):
                     if t is None or t.name != f["old"]:
                         skipped.append((f, f"track '{f['old']}' is not where the scan found it (renamed since?)"))
                         continue
-                    note = ((dec.get(f["id"]) or {}).get("note") or "").strip()
+                    entry = dec.get(f["id"]) or {}
+                    raw_note = (entry.get("note") or "").strip() if isinstance(entry, dict) else ""
+                    via = entry.get("via") if isinstance(entry, dict) else None
+                    note = "" if via == "bulk-low" or raw_note.startswith("batch:") else raw_note
                     new = note if note and "=" not in note else f["new"]
                     if f.get("kind") == "track-name-question" and not note:
                         log.append(f"- {f['id']}: approved without a name from the person; using the guess {new!r}")

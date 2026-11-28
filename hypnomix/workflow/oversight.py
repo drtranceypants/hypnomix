@@ -254,12 +254,15 @@ def is_taste_call(f):
 def bulk_class(f):
     """Where a finding stands for "Approve all low" (the decision is not looked at): None when it is not a candidate at all
     (not low, or only information or a question), "ok" when a bulk approve may take it, else why it is left out:
-    "tidy" (a reorder, removal or merge, also when it is on by default), "taste", "protected" or "by_hand"."""
+    "tidy" (a reorder, removal or merge, also when it is on by default), "taste", "name" (a track-name question),
+    "protected" or "by_hand"."""
     ap = f.get("applies_here") or f.get("applies")
     if f.get("severity") != "low" or ap in ("info", "answer", None):
         return None
     if f.get("default") == "approve" or f.get("tool") in TIDY_TOOLS or f.get("kind") in TIDY_KINDS:
         return "tidy"
+    if f.get("kind") == "track-name-question":
+        return "name"
     if is_taste_call(f):
         return "taste"
     if f.get("protected"):
@@ -272,9 +275,9 @@ def bulk_class(f):
 def bulk_low(findings, dec):
     """(the findings "Approve all low" may approve, {why: how many it leaves out}). Never a taste call (tuning, harmony
     balance, motion, colour, borrowed moves, variations), a tidy step (reordering, removing or merging tracks: on by
-    default or not), a protected track, a by-hand item, or anything already decided. The list is always shown before
-    anything is recorded."""
-    ok, out = [], dict(taste=0, tidy=0, protected=0, by_hand=0)
+    default or not), a track-name question, a protected track, a by-hand item, or anything already decided. The list is
+    always shown before anything is recorded."""
+    ok, out = [], dict(taste=0, tidy=0, name=0, protected=0, by_hand=0)
     for f in findings:
         c = bulk_class(f)
         if c is None or decision_of(dec, f.get("id")):

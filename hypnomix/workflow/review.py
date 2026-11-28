@@ -306,7 +306,7 @@ document.addEventListener('change', e => {
 document.addEventListener('play', e => {  // one player at a time, so A and B are compared, not mixed
   document.querySelectorAll('audio').forEach(a => { if (a !== e.target) a.pause(); });
 }, true);
-const LEFT_OUT = {taste: 'taste calls (tuning, harmony balance, motion, colour, borrowed moves, variations)', tidy: 'tidy steps (reordering, removing or merging tracks)', protected: 'on protected tracks', by_hand: 'by-hand items'};
+const LEFT_OUT = {taste: 'taste calls (tuning, harmony balance, motion, colour, borrowed moves, variations)', tidy: 'tidy steps (reordering, removing or merging tracks)', name: 'track-name questions', protected: 'on protected tracks', by_hand: 'by-hand items'};
 function bulkClose() { document.getElementById('bulk').innerHTML = ''; }
 document.getElementById('alllow').onclick = () => {
   const byId = Object.fromEntries(DATA.findings.map(f => [f.id, f]));
@@ -507,7 +507,7 @@ def oversight_payload(sd, findings=None, prefs=None, like="map"):
 def bulk_payload(findings):
     """For "Approve all low": the ids a bulk approve may take ("ok") and, per reason, the ids it leaves out. Whether one is
     decided already is looked at on the page, when the button is pressed."""
-    out = dict(ok=[], taste=[], tidy=[], protected=[], by_hand=[])
+    out = dict(ok=[], taste=[], tidy=[], name=[], protected=[], by_hand=[])
     for f in findings:
         c = O.bulk_class(f)
         if c:

@@ -558,7 +558,7 @@ function modal(title, bodyHTML, okLabel) {
     (ov.querySelector('[data-cancel]') || btns()[0]).focus();
   });
 }
-const LEFT_OUT = {taste: 'taste calls (tuning, harmony balance, motion, colour, borrowed moves, variations)', tidy: 'tidy steps (reordering, removing or merging tracks)', protected: 'on protected tracks', by_hand: 'by-hand items'};
+const LEFT_OUT = {taste: 'taste calls (tuning, harmony balance, motion, colour, borrowed moves, variations)', tidy: 'tidy steps (reordering, removing or merging tracks)', name: 'track-name questions', protected: 'on protected tracks', by_hand: 'by-hand items'};
 async function approveAllLow() {
   const R = S.review;
   const r = await post('/api/decide-low', {dir: R.dir, dry_run: true});

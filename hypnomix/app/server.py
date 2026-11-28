@@ -480,10 +480,12 @@ def scan_summary(d):
     ins = inspect_scan(d) if f.exists() else dict(data=None, dec={}, damage=None)
     data = ins["data"] or {}
     source = data.get("set") or meta.get("set") or ""
-    act = [x for x in data.get("findings", []) if isinstance(x, dict) and x.get("applies") not in ("info", "answer")]
+    all_act = [x for x in data.get("findings", []) if isinstance(x, dict) and x.get("applies") not in ("info", "answer")]
+    act = [x for x in all_act if (x.get("applies_here") or x.get("applies")) != "manual"]
+    by_hand = len(all_act) - len(act)
     dec = ins["dec"]
     kind = source_kind(source, meta.get("mode", ""))
-    row = dict(source=source, kind=kind, findings=len(act),
+    row = dict(source=source, kind=kind, findings=len(act), by_hand=by_hand,
                source_name=(Path(source).name if kind == "folder" else Path(source).stem) if source else d.name,
                parent=str(Path(source).parent) if source else "",
                decided=sum(1 for x in act if x["id"] in dec),
@@ -511,7 +513,8 @@ def scans():
         seen.add(str(d))
         source, meta = c["source"], c["meta"]
         st = stale_info({"set": c["data_set"]}, meta)       # the song itself is looked at every time: it may have been saved
-        row = dict(dir=str(d), name=d.name, source=source, kind=c["kind"], findings=c["findings"], source_name=c["source_name"],
+        row = dict(dir=str(d), name=d.name, source=source, kind=c["kind"], findings=c["findings"], by_hand=c["by_hand"],
+                   source_name=c["source_name"],
                    parent=c["parent"], decided=c["decided"], approved=c["approved"], on_default=c["on_default"], when=c["when"],
                    applied=was_applied(d, c["wrote"]), damaged=c["damaged"], can_restore=c["can_restore"], incomplete=c["incomplete"],
                    running=JOB["status"] == "running" and JOB["dir"] == str(d),
@@ -1182,12 +1185,25 @@ def record_many(d, ids, decision, note="", amount=None, by=None, via=None):
     return out
 
 
+_CLI_FIX = re.compile(
+    r"(?:,?\s*(?:then\s+)?(?:record(?:\s+the\s+name|\s+it)?|e\.g\.)\s*)?[:;]?\s*`[^`]*(?:fix\s+DIR|hypnomix\s+fix|--decide)[^`]*`\.?",
+    re.I,
+)
+
+
+def _plain_fix(text):
+    """Strip CLI-style `fix DIR --decide ...` instructions from a finding's fix line for GUI preview lists."""
+    s = str(text or "").split("\n")[0]
+    s = _CLI_FIX.sub("", s).strip(" :;.,")
+    return s[:160]
+
+
 def preview_row(f, ab, heard, dec=None):
     """One finding as the confirm lists show it: what it is, where, and whether it has a preview and was played."""
     fid = f.get("id")
     pv = bool((ab.get(fid) or {}).get("a")) if isinstance(ab, dict) else False
     return dict(id=fid, track=f.get("track") or f.get("tool") or "", where=f.get("where") or "", tool=f.get("tool") or "",
-                kind=f.get("kind") or "", severity=f.get("severity") or "", fix=str(f.get("fix") or "").split("\n")[0][:160],
+                kind=f.get("kind") or "", severity=f.get("severity") or "", fix=_plain_fix(f.get("fix")),
                 problem=str(f.get("problem") or "")[:160], preview=pv, heard=bool(heard.get(fid)))
 
 
@@ -1199,25 +1215,10 @@ def is_taste_call(f):
 
 def low_candidates(findings, dec):
     """(what "Approve all low" may approve, what it leaves out and why). It never takes a taste call (tuning, harmony balance,
-    motion, colour, borrowed moves, variations), a tidy step (reordering, removing or merging tracks: on by default or not), a
-    protected track, a by-hand item, or anything already decided."""
+    motion, colour, borrowed moves, variations), a tidy step (reordering, removing or merging tracks: on by default or not),
+    a track-name question, a protected track, a by-hand item, or anything already decided."""
     from hypnomix.workflow import oversight as O
-    ok, out = [], dict(taste=0, tidy=0, protected=0, by_hand=0)
-    for f in findings:
-        ap = f.get("applies_here") or f.get("applies")
-        if f.get("severity") != "low" or ap in ("info", "answer", None) or O.decision_of(dec, f.get("id")):
-            continue
-        if f.get("default") == "approve" or f.get("tool") in TIDY_TOOLS or f.get("kind") in TIDY_KINDS:
-            out["tidy"] += 1
-        elif is_taste_call(f):
-            out["taste"] += 1
-        elif f.get("protected"):
-            out["protected"] += 1
-        elif ap in ("manual", "blocked"):
-            out["by_hand"] += 1
-        else:
-            ok.append(f)
-    return ok, out
+    return O.bulk_low(findings, dec)
 
 
 def listing_of(rows):
