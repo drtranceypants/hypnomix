@@ -10,9 +10,15 @@ Each take is scored on what an engineer listens for when comping:
 
 Usage:
     hypnomix takes take1.wav take2.wav … [--bpm 92] [--start-beat 0] [--section-bars 4] [--no-pitch] [--out DIR]
+    hypnomix takes --comp-into SET.als [--out NEW.als] [--pick SECTION=TAKE …] [--apply]
 
 All takes must start at the same point (export them from the same bar). --start-beat is the beat (0 = bar 1)
 at which the files start, so the grid lines up. Use --no-pitch for drums, strummed chords and pads.
+
+With --comp-into SET.als, hypnomix ranks the take tracks in the set and plans a comp track made of clip edits
+on your own take clips (never rendered copies), with 10 ms crossfades moved off word-initial consonants and
+switches on bar lines unless a phrase crosses them. Dry run by default; add --apply to write the NEW set.
+Override any section with --pick SECTION=TAKE (repeatable, e.g. --pick 2=Take1 or --pick bar5=Take1).
 """
 from hypnomix.core.paths import out_at
 from hypnomix.core import args as A
@@ -93,11 +99,30 @@ def section_scores(m, t0, t1, sr):
 
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix takes", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("takes", nargs="+")
+    ap.add_argument("takes", nargs="*")
     ap.add_argument("--bpm", type=A.number(20, 400)); ap.add_argument("--start-beat", type=float, default=0)
     ap.add_argument("--section-bars", type=int, default=4); ap.add_argument("--beats-per-bar", type=int, default=4)
     ap.add_argument("--no-pitch", action="store_true"); ap.add_argument("--out")
+    ap.add_argument("--comp-into", metavar="PROJECT", help="Live set (.als) whose take tracks to comp")
+    ap.add_argument("--pick", action="append", default=[], metavar="SECTION=TAKE", help="override a section's take (repeatable)")
+    ap.add_argument("--apply", action="store_true", help="write the comp track into a NEW set (dry run without this)")
+    ap.add_argument("--xfade-ms", type=A.number(0, 200), default=10.0, help="crossfade length at each switch in ms (default 10)")
+    ap.add_argument("--comp-name", default="Comp", help="name of the new comp track (default: Comp)")
+    from hypnomix.session import liveversion as LV; LV.add_force_flag(ap)
     a = ap.parse_args()
+    if a.comp_into:
+        from hypnomix.studio import comp
+        plan = comp.build_plan(
+            a.comp_into, track_names=a.takes, section_bars=a.section_bars,
+            beats_per_bar=a.beats_per_bar, do_pitch=not a.no_pitch, picks=a.pick, xfade_ms=a.xfade_ms,
+        )
+        print(comp.format_plan(plan))
+        if not a.apply:
+            print("dry run: nothing was written. Add --apply (and optionally --out NEW.als) to write the comp track.")
+            return
+        out = comp.apply_plan(plan, out_path=a.out, comp_name=a.comp_name)
+        print(f"wrote comp track {a.comp_name!r} -> {out}")
+        return
     if len(a.takes) < 2:
         sys.exit("give at least two takes")
     sr, data = None, []

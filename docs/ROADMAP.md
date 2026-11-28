@@ -152,7 +152,9 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `distortion`, `sidechain`, `duck`, `automation`, `check`, `diff`.
 - **Vocals and recordings:** `tune` (with the chord check), `key`, `vocalign`, `alignset` (and the Hypnomix Align
   device and panel), `voices`, `cliplevel`, `vocallevel`, `deess`, `breaths`, `dehiss`, `cleanup`, `clipmatch`,
-  `takes`, `soundcheck`.
+  `takes` (including `--comp-into SET.als` to write a comp track into a NEW Live set as clip edits on your own take
+  clips with 10 ms crossfades moved off word-initial consonants; unit-tested on synthetic `.als` sets, not yet opened
+  in Live or judged by ear), `soundcheck`.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
   `colour` (Live sets and REAPER projects; REAPER chains use stock JSFX, checked by unit tests and structure checks, not yet opened in REAPER).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
@@ -209,16 +211,14 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    session and the meters on real audio hardware, judged by ear.
 2. **Colour beyond Live and REAPER:** HypnoMix Studio sessions, and an instrument doubling a line (from `midi`: it needs
    an instrument device chain and the MIDI clip written, both new).
-3. **A `comp` writer from ranked takes:** `takes` ranks them and lists the best take per section today; nothing
-   writes the comp into a project yet.
-4. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
+3. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
    only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
    `chain master --ardour` builds the mastering chain there; next is an engine for Intel Macs and Windows, opening it on more real songs, and the DAW's own
    plug-ins (EQ, compressor, expander, delay, reverb) in the chain beyond the test sessions.
-5. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
+4. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
    verify a chain.
-6. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.
-7. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
+5. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.
+6. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
 
 ## (c) Later
 

@@ -39,11 +39,17 @@ sound you like. Run it on raw takes, before clip gain.
 
 ```bash
 hypnomix takes "Take 1.wav" "Take 2.wav" "Take 3.wav" --bpm 92 --section-bars 4
+hypnomix takes --comp-into "Song.als" --out "Song (comp).als" --pick 2=Take1 --apply
 ```
 
 Scores each take section by section on clipping (a hard fail), noise and hum, pitch, timing (with `--bpm`) and
 level consistency, and writes a comp list: the best take for each section. All takes must start at the same
 point. `--no-pitch` for drums, strummed chords and pads.
+
+With `--comp-into SET.als`, `takes` plans a comp track from the take tracks in the set: clip edits on your own
+take clips (never rendered copies), with 10 ms crossfades moved off word-initial consonants and switches on bar
+lines unless a phrase crosses them. Dry run by default; add `--apply` to write the NEW set, and `--pick
+SECTION=TAKE` to override any section.
 
 ## Comp edges: edges
 

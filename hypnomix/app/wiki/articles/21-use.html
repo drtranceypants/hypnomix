@@ -38,7 +38,8 @@ teaser: Twelve recipes that cover most sessions: mixing a folder of stems, maste
     <div class="term" data-label="record"><pre><span class="p">$</span> hypnomix soundcheck --watch --device "USB Audio"     <span class="c"># set the preamp: peaks -12 to -6 dBFS</span>
 <span class="p">$</span> hypnomix live input "Gtr" "Ext. In" "2" &amp;&amp; hypnomix live arm "Gtr" 1
 <span class="p">$</span> hypnomix live record 17 8 3                          <span class="c"># bars 17–24, three takes</span>
-<span class="p">$</span> hypnomix takes "Gtr take 1.wav" "Gtr take 2.wav" "Gtr take 3.wav" --bpm 92</pre></div>
+<span class="p">$</span> hypnomix takes "Gtr take 1.wav" "Gtr take 2.wav" "Gtr take 3.wav" --bpm 92
+<span class="p">$</span> hypnomix takes --comp-into "Song.als" --out "Song (comp).als" --apply</pre></div>
     <h3 class="sub-h">7 · A harmony stack that sits right</h3>
     <div class="term" data-label="vocals"><pre><span class="p">$</span> hypnomix voices --learn "Finished song 1.als" "Finished song 2.als"   <span class="c"># your own spacing, once</span>
 <span class="p">$</span> hypnomix voices "Lead.wav" "Harmony lo.wav" "Harmony hi.wav"           <span class="c"># lists the parts and asks</span>

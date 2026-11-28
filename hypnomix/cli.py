@@ -28,7 +28,7 @@ GROUPS = [
     ("Studio: recording real instruments", [
         ("prep", "hypnomix.studio.prep", "raw takes → mix-ready stems: clicks, clipping, plosives, breaths, hiss, silence, fades"),
         ("soundcheck", "hypnomix.studio.soundcheck", "set your input gain before recording; live meter"),
-        ("takes", "hypnomix.studio.takes", "rank takes by clipping, noise, pitch, timing; comp list per section"),
+        ("takes", "hypnomix.studio.takes", "rank takes by clipping, noise, pitch, timing; comp list per section, or write a comp track into a NEW Live set (--comp-into)"),
         ("vocalign", "hypnomix.studio.vocalign", "align doubles and harmonies to the lead: timing, optional pitch match, formant"),
         ("alignset", "hypnomix.studio.alignset", "align vocal parts inside a Live set or REAPER project: warp / stretch markers on your own clips"),
         ("tune", "hypnomix.studio.tune", "natural pitch correction: each note's centre to the song's tuning, vibrato and slides kept"),
