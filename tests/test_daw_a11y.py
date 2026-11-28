@@ -457,5 +457,55 @@ class HelpAndConnectPopoverByKeyboard(unittest.TestCase):
         self.assertFalse(out["afterSwatchesClosedModal"])
 
 
+APP_INAPP_BODY = r"""
+function txt(n) { return (n && (n.textContent || n.text || n.nodeValue)) || ((n && n.kids) || []).map(function (k) { return typeof k === 'string' ? k : txt(k); }).join(''); }
+/* in the app, on an open session, the engine panel opens on its path box; Tab there bubbles to the page's trap and must
+   move one control, not two */
+HX.mode = 'live';
+var btnC = HX.$('#btnConnect');
+btnC.focus();
+btnC.click();
+var pop = document.querySelector('.connect-pop');
+var inp = pop.querySelectorAll('input')[0];
+var out = { firstIsPath: document.activeElement === inp };
+inp.fire('keydown', { key: 'Tab', shiftKey: false });
+out.afterTab = txt(document.activeElement);
+inp.focus();
+inp.fire('keydown', { key: 'Tab', shiftKey: true });
+out.afterShiftTab = txt(document.activeElement);
+inp.focus();
+inp.fire('keydown', { key: 'Escape' });
+out.closed = !document.querySelector('.connect-pop');
+out.returned = document.activeElement === btnC;
+print(JSON.stringify(out));
+"""
+
+
+class ConnectPopoverPathBoxTab(unittest.TestCase):
+    def test_tab_from_the_path_box_moves_one_control(self):
+        cmd = _jscheck.need_runner(self)
+        src = (
+            FAKE_DOM
+            + APP_PRELUDE
+            + "\nHX.api.inApp = true;\n"
+            + (DAW / "js" / "util.js").read_text(encoding="utf-8")
+            + "\n"
+            + (DAW / "js" / "app.js").read_text(encoding="utf-8")
+            + "\n"
+            + APP_INAPP_BODY
+        )
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "app_inapp_a11y.js"
+            f.write_text(src, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertTrue(out["firstIsPath"])
+        self.assertEqual(out["afterTab"], "Start")
+        self.assertEqual(out["afterShiftTab"], "Connect")
+        self.assertTrue(out["closed"])
+        self.assertTrue(out["returned"])
+
+
 if __name__ == "__main__":
     unittest.main()

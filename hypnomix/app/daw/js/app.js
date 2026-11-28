@@ -460,7 +460,7 @@
       catch (e) { HX.mcp.disconnect(); setConn('err', idleLabel()); err.textContent = e.message; HX.log('err', 'connect · ' + e.message); }
     };
     go.addEventListener('click', attempt);
-    sess.addEventListener('keydown', (e) => { if (e.key === 'Tab') { trapTab(pop, e); return; } e.stopPropagation(); if (e.key === 'Escape') closePop(true); });
+    sess.addEventListener('keydown', (e) => { if (e.key === 'Tab') return; e.stopPropagation(); if (e.key === 'Escape') closePop(true); });   // Tab goes on to the page's trap, once
     if (HX.api.inApp) HX.api.get('/api/daw/state').then((st) => { stEl.textContent = engLine(st); }).catch((e) => { stEl.textContent = e.message; });
   });
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
