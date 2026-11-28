@@ -45,7 +45,7 @@ mgraphics.autofill = 0;
 
 var BASE = "http://127.0.0.1:__PORT__";
 var W = __W__, H = __H__;
-var PRESETS = ["", "gentle-stack", "natural-double", "tight-pop", "loose-folk", "rap-doubles"];
+var PRESETS = ["", "gentle-stack", "tight-stack", "natural-double", "tight-pop", "loose-folk", "rap-doubles"];
 var st = {ready: false, lastOk: 0, flash: "", flashUntil: 0, guide: "", parts: [], range: "brace", protect: [], sync: [],
           tight: 0.5, pitch: 0, vibrato: 0, formant: 0, preset: 0, write: false, server: null, busy: false};
 var hits = [], dials = [], drag = null;

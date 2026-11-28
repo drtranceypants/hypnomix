@@ -16,10 +16,18 @@ and a part that would not end up closer is left as it was.
 
 Two modes, chosen for you:
 
-- **Gentle stack** (2+ parts, the default): nobody is forced onto one lead. Only the parts singing the same
-  words at the same time are compared. Word by word, a word clearly off the group (beyond the song's own
-  looseness, at least 30 ms) moves 80% of the way; every other word 10%. With `--bpm` the stack is pulled 30%
-  toward the song's own grid. Never more than 60 ms.
+- **Gentle stack** (2+ parts, the default): nobody is forced onto one lead. Syllable by syllable: every part's
+  syllable starts are found (rising level in five bands, change of sound, the voice starting), matched across the
+  parts (a missed or extra one can't shift the rest), and measured against the group's middle (the median, so one
+  late part doesn't drag the target). Within 8 ms of it nothing moves (`--keep-ms`, the looseness that stays). Past
+  that a syllable moves a share of the rest that grows smoothly from 10% to 80% as it gets clearly off (beyond the
+  song's own looseness, at least 30 ms); an unsure onset moves less, or not at all. Shared cut-offs are pulled
+  together the same way (`--no-ends` leaves them). Each part gets one smooth warp: consonants and attacks are copied
+  as they are, the stretch is taken in the vowels and gaps, never faster or slower than ±25% (`--max-stretch`).
+  With `--bpm` the targets lean 30% toward the song's own grid, by no more than the kept looseness. Never more than
+  60 ms. `--lead-weight 2` lets the first part count double in the middle.
+- **Tight stack** (`--preset tight-stack`): the same, at full strength: every shared syllable to within 5 ms of the
+  group's middle, up to 150 ms, stretch up to ±35%. Clearly tighter, still not a snap onto one part.
 - **To the guide** (`--to-lead`, or one part): the part follows the guide's timing all the way (`--strength 1`),
   with smooth speed changes (`--mode gentle`) if it sounds warbly.
 
@@ -29,7 +37,8 @@ Two modes, chosen for you:
 
 | preset | for | what it sets |
 |---|---|---|
-| `gentle-stack` | harmony stacks (the default behaviour, named) | worst words 80%, the rest 10%, grid 30%, cap 60 ms |
+| `gentle-stack` | harmony stacks (the default behaviour, named) | clearly-off syllables 80%, the rest 10%, 8 ms kept, grid 30%, cap 60 ms |
+| `tight-stack` | a stack that should sound tight, still as a group | every syllable to within 5 ms of the group's middle, cap 150 ms, stretch up to 35% |
 | `natural-double` | a double that should still sound like two takes | to the guide, 70%, gentle speed changes, cap 80 ms |
 | `tight-pop` | pop / R&B stacks | to the guide, 100%, tails trimmed, pitch 0.35, vibrato 0.3 |
 | `loose-folk` | folk, country, indie | worst words only, 50%, no grid pull, cap 40 ms |

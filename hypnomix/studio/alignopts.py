@@ -19,8 +19,12 @@ FR_S = 0.01
 
 # Every preset only sets defaults: an option given on the command line wins.
 PRESETS = {
-    "gentle-stack": dict(desc="the default for a stack: only clearly-off words move, everything else 10%",
+    "gentle-stack": dict(desc="the default for a stack: only clearly-off syllables move, everything else 10%",
                          stack_strength=0.1, fix_strength=0.8, fix_over_ms=30.0, grid=0.3, cap_ms=60.0),
+    "tight-stack": dict(desc="a stack at full strength, still toward the group's middle and never onto one lead: every "
+                             "shared syllable to within 5 ms, up to 150 ms, vowels stretched up to 35%",
+                        stack_strength=1.0, fix_strength=1.0, fix_over_ms=30.0, grid=0.3, cap_ms=150.0, keep_ms=5.0,
+                        max_stretch=0.35),
     "natural-double": dict(desc="a double that should still sound like two takes: 70% toward the guide, smooth speed changes",
                            to_lead=True, strength=0.7, mode="gentle", max_ms=80.0),
     "tight-pop": dict(desc="modern pop/R&B stacks: doubles land on the guide, tails trimmed, gentle pitch match",
