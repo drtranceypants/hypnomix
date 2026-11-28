@@ -236,6 +236,7 @@
           const info = bad ? p.name + ' · ' + reason : p.name + ' (' + fmt + ' · ' + cName + ') · double-click or drag onto a track';
           const row = h('div.br-item' + (selItem === p.pluginId ? '.sel' : '') + (bad ? '.plugin-bad' : ''), {
             draggable: bad ? 'false' : 'true',
+            tabindex: bad ? '-1' : '0',
             title: bad ? reason : info,
             'data-plugin-id': p.pluginId,
             'data-status': p.status || 'ok',
@@ -248,6 +249,7 @@
             drawPreview(p.name);
           });
           row.addEventListener('dblclick', () => insertPlugin(null, p));
+          row.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); insertPlugin(null, p); } });
           if (!bad) {
             row.addEventListener('dragstart', (e) => {
               HX._dragPlugin = p;
