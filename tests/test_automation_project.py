@@ -282,3 +282,34 @@ class TestArdourAutomation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestArdourKeepsLane(unittest.TestCase):
+    """An edit of part of a lane, or of a whole lane, keeps the points it did not touch."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.src = _make_ardour(Path(self._td.name), with_gain_env=True)
+        text = self.src.read_text(encoding="utf-8")
+        text = text.replace(f"{_a(10.0)} 0.5\n", f"{_a(2.0)} 0.5\n{_a(8.0)} 0.4\n{_a(10.0)} 0.5\n", 1)
+        self.src.write_text(text, encoding="utf-8")
+
+    def _levels(self, path):
+        pts = PJ.load(path).track("Lead Vocal").envelopes["Volume"]
+        return pts, lambda t: min(pts, key=lambda q: abs(q[0] - t))[1]
+
+    def test_dip_keeps_points_outside_the_window(self):
+        out = self.src.parent / "Demo-dip.ardour"
+        code, _, err = _run_cli(["dip", str(self.src), str(out), "Lead Vocal", "Volume", "-2", "3", "4"])
+        self.assertEqual(code, 0, err)
+        pts, at = self._levels(out)
+        self.assertAlmostEqual(20 * math.log10(at(8.0)), 20 * math.log10(0.4), places=1)
+        self.assertAlmostEqual(20 * math.log10(at(10.0)), 20 * math.log10(0.5), places=1)
+
+    def test_whole_lane_offset_keeps_its_shape(self):
+        out = self.src.parent / "Demo-offset.ardour"
+        code, _, err = _run_cli(["offset", str(self.src), str(out), "Lead Vocal", "Volume", "-2"])
+        self.assertEqual(code, 0, err)
+        pts, at = self._levels(out)
+        self.assertAlmostEqual(20 * math.log10(at(8.0)), 20 * math.log10(0.4) - 2, places=1)

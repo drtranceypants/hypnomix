@@ -256,33 +256,18 @@ def cmd_offset(a):
         else:
             _fail(RULES.sentence([RULES.unknown(RULES.kind(control))]))
         if t0 is None and t1 is None:
-            # shift the whole curve: for level lanes, start and end on the existing line with S-curves so rules hold
-            if level and len(pts_db) >= 2:
-                span_t0 = pts_db[0][0]
-                span_t1 = pts_db[-1][0]
-                ramp = min(RULES.RAMP_S, max(0.0, (span_t1 - span_t0) / 3.0))
-                if ramp >= RULES.shortest(a.db) + 0.02 and span_t1 - span_t0 > 2 * ramp:
-                    new_pts = [(span_t0, pts_db[0][1]), (span_t0 + ramp, pts_db[0][1] + a.db),
-                               (span_t1 - ramp, pts_db[-1][1] + a.db), (span_t1, pts_db[-1][1])]
-                else:
-                    new_pts = [(tm, v + a.db) for tm, v in pts_db]
+            # shift the whole curve: start and end on the existing line with S-curves, keep the points between
+            span_t0 = pts_db[0][0]
+            span_t1 = pts_db[-1][0]
+            ramp = min(RULES.RAMP_S, max(0.0, (span_t1 - span_t0) / 3.0))
+            if level and len(pts_db) >= 2 and ramp >= RULES.shortest(a.db) + 0.02 and span_t1 - span_t0 > 2 * ramp:
+                inner = [(tm, v + a.db) for tm, v in pts_db if span_t0 + ramp < tm < span_t1 - ramp]
+                new_pts = ([(span_t0, pts_db[0][1]), (span_t0 + ramp, _interp(pts_db, span_t0 + ramp) + a.db)] + inner +
+                           [(span_t1 - ramp, _interp(pts_db, span_t1 - ramp) + a.db), (span_t1, pts_db[-1][1])])
             else:
                 new_pts = [(tm, v + a.db) for tm, v in pts_db]
         else:
-            lo = max(0.0, (t0 - RULES.RAMP_S) if t0 is not None else pts_db[0][0])
-            hi = (t1 + RULES.RAMP_S) if t1 is not None else max(pts_db[-1][0], (t0 or 0.0) + RULES.RAMP_S * 2)
-            base_at = lambda x: _interp(pts_db, x)
-            new_pts = []
-            if t0 is not None:
-                new_pts.append((lo, base_at(lo)))
-                new_pts.append((t0, base_at(t0) + a.db))
-            else:
-                new_pts.append((lo, base_at(lo) + a.db))
-            if t1 is not None:
-                new_pts.append((t1, base_at(t1) + a.db))
-                new_pts.append((hi, base_at(hi)))
-            else:
-                new_pts.append((hi, base_at(hi) + a.db))
+            new_pts = _s_curve_offset(pts_db, a.db, t0, t1, RULES.RAMP_S, vol_like=False)
         try:
             AA.write_file(p, t, control, new_pts, allow_existing=True)
         except ValueError as e:
@@ -361,7 +346,10 @@ def cmd_dip(a):
         b1 = t1 + ramp_s
         if t0 - a0 < RULES.shortest(a.db) + 0.02:
             _fail(RULES.sentence([f"BAR1 ({t0:.2f} s) is too close to the start for a smooth {a.db:+.1f} dB dip"]))
-        pts = [(a0, base_at(a0)), (t0, base_at(t0) + a.db), (t1, base_at(t1) + a.db), (b1, base_at(b1))]
+        if existing:
+            pts = _s_curve_offset(pts_db, a.db, t0, t1, ramp_s, vol_like=False)
+        else:
+            pts = [(a0, base), (t0, base + a.db), (t1, base + a.db), (b1, base)]
         try:
             AA.write_file(p, t, control, pts, allow_existing=True)
         except ValueError as e:
