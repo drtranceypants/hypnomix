@@ -289,6 +289,7 @@ class ClickPersistenceAndTemplateBackend(unittest.TestCase):
         self.assertIn("transport_set_click", daw.READ_ONLY_TOOLS)
         self.assertIn("midi_note_preview", daw.READ_ONLY_TOOLS)
         self.assertIn("session_list_templates", daw.READ_ONLY_TOOLS)
+        self.assertIn("session_save_template", daw.READ_ONLY_TOOLS)   # a template is written elsewhere: the session stays saved
         self.assertNotIn("transport_set_count_in", daw.READ_ONLY_TOOLS)
 
 
