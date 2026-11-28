@@ -19,7 +19,8 @@ The model is plain data:
             key="a unique id" (optional; default the name), output="the key of the bus it feeds" or None,
             regions=[dict(name=, file=Path, channels=[0, 1] or None, position=seconds, start=seconds in the file,
                           length=seconds, gain=1.0, muted=False, fade_in=seconds, fade_out=seconds,
-                          envelope=[(seconds in the region, gain), ...] or None)],
+                          envelope=[(seconds in the region, gain), ...] or None,
+                          warp=[(source_s, timeline_s), ...] or None)],
             midi=[dict(name=, position=beats, length=beats, muted=False,
                        notes=[(beat in the region, length in beats, key, velocity), ...])],
             sends=[dict(bus="the bus track's key", gain=1.0 (linear), pre=False)],
@@ -362,9 +363,14 @@ class Writer(A.Writer):
             sids = self.source_ids(names, sources_el, regions_el, src_len)
             env = r.get("envelope")
             env = [(max(0.0, min(length, t)), max(0.0, min(2.0, v))) for t, v in env] if env else None
+            warp_anchors = None
+            if r.get("warp"):
+                warp_anchors, warp_err = A.build_warp_map(r["warp"], float(r["position"]), start, src_len, self.sr)
+                if warp_err:
+                    tr.setdefault("notes", []).append(f"region {r.get('name') or path.stem!r}: {warp_err}")
             self.region(playlist, r.get("name") or path.stem, sids, float(r["position"]), length, start,
                         float(r.get("gain", 1.0)), bool(r.get("muted")), float(r.get("fade_in") or 0.0),
-                        float(r.get("fade_out") or 0.0), env)
+                        float(r.get("fade_out") or 0.0), env, warp_anchors=warp_anchors)
             tr.setdefault("notes", []).extend(r.get("notes") or [])     # lines about a region, only once it is placed
             made += 1
         return made

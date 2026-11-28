@@ -1741,5 +1741,79 @@ class LastListTest(unittest.TestCase):
         self.assertIn("1 video track(s): not carried", m["not_carried"])
 
 
+class WarpMapImportTest(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="hx-warp-imp-"))
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        tone(self.d / "clip.wav", seconds=6.0, sr=SR, channels=2)
+
+    def test_dawproject_bent_warps_and_fallback(self):
+        xml = '''<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0"><Application name="Test Host" version="1.0"/>
+<Transport><Tempo unit="bpm" value="120" min="20" max="999"/><TimeSignature numerator="4" denominator="4"/></Transport>
+<Structure>
+ <Track contentType="audio" name="BentDP" id="t1"><Channel role="regular" id="c1" destination="c_m"/></Track>
+ <Track contentType="audio" name="BadDP" id="t2"><Channel role="regular" id="c2" destination="c_m"/></Track>
+ <Track contentType="audio" name="StraightDP" id="t3"><Channel role="regular" id="c3" destination="c_m"/></Track>
+ <Channel role="master" id="c_m"/>
+</Structure>
+<Arrangement id="a1"><Lanes timeUnit="beats">
+ <Lanes track="t1"><Clips><Clip time="0" duration="6" contentTimeUnit="beats" playStart="0">
+  <Warps contentTimeUnit="seconds" timeUnit="beats">
+   <Audio channels="2" sampleRate="48000" duration="6"><File path="audio/clip.wav"/></Audio>
+   <Warp time="0" contentTime="1.0"/><Warp time="2" contentTime="1.9"/><Warp time="4" contentTime="3.1"/><Warp time="6" contentTime="4.0"/>
+  </Warps></Clip></Clips></Lanes>
+ <Lanes track="t2"><Clips><Clip time="0" duration="4" contentTimeUnit="beats" playStart="0">
+  <Warps contentTimeUnit="seconds" timeUnit="beats">
+   <Audio channels="2" sampleRate="48000" duration="6"><File path="audio/clip.wav"/></Audio>
+   <Warp time="0" contentTime="0.0"/><Warp time="1" contentTime="2.55"/><Warp time="4" contentTime="4.0"/>
+  </Warps></Clip></Clips></Lanes>
+ <Lanes track="t3"><Clips><Clip time="0" duration="4" contentTimeUnit="beats" playStart="0">
+  <Warps contentTimeUnit="seconds" timeUnit="beats">
+   <Audio channels="2" sampleRate="48000" duration="6"><File path="audio/clip.wav"/></Audio>
+   <Warp time="0" contentTime="0.0"/><Warp time="4" contentTime="2.0"/>
+  </Warps></Clip></Clips></Lanes>
+</Lanes></Arrangement></Project>'''
+        dp = self.d / "warps.dawproject"
+        with zipfile.ZipFile(dp, "w") as z:
+            z.writestr("project.xml", xml)
+            z.write(self.d / "clip.wav", "audio/clip.wav")
+        f, rep, _ = import_project.convert(dp, self.d / "out_dp", log=lambda *a: None)
+        p = ardour.read(f)
+        c = p.track("BentDP").clips[0]
+        self.assertIsNotNone(c.take.warp_map)
+        self.assertEqual(len(c.take.warp_map), 6)  # 4 markers + 2 guard anchors
+        self.assertEqual([s for _, s in c.take.warp_map[1:-1]], [int(round(x * SR)) for x in (1.0, 1.9, 3.1, 4.0)])
+        self.assertIsNone(p.track("BadDP").clips[0].take.warp_map)
+        self.assertIsNone(p.track("StraightDP").clips[0].take.warp_map)
+        self.assertIn("warp map not carried: segment at x5.1 is outside 0.25x..4x", rep.read_text(encoding="utf-8"))
+
+    def test_reaper_stretch_markers_and_fallback(self):
+        rpp = (
+            '<REAPER_PROJECT 0.1 "7.0"\n  TEMPO 120 4 4\n  SAMPLERATE 48000 0 0\n'
+            '  <TRACK\n    NAME "BentRPP"\n'
+            '    <ITEM\n      POSITION 0\n      LENGTH 3\n      SOFFS 1\n      NAME "it1"\n'
+            '      SM 0 1 + 1 1.9 + 2 3.1 + 3 4\n'
+            '      <SOURCE WAVE\n        FILE "clip.wav"\n      >\n    >\n  >\n'
+            '  <TRACK\n    NAME "BadRPP"\n'
+            '    <ITEM\n      POSITION 0\n      LENGTH 2\n      SOFFS 0\n      NAME "it2"\n'
+            '      SM 0 0 + 0.5 2.55 + 2 4\n'
+            '      <SOURCE WAVE\n        FILE "clip.wav"\n      >\n    >\n  >\n>\n'
+        )
+        proj = self.d / "rpp_proj"
+        proj.mkdir()
+        shutil.copy(self.d / "clip.wav", proj / "clip.wav")
+        src = proj / "warps.rpp"
+        src.write_text(rpp, encoding="utf-8")
+        f, rep, _ = import_project.convert(src, self.d / "out_rpp", log=lambda *a: None)
+        p = ardour.read(f)
+        c = p.track("BentRPP").clips[0]
+        self.assertIsNotNone(c.take.warp_map)
+        self.assertEqual(len(c.take.warp_map), 6)  # 4 markers + 2 guard anchors
+        self.assertEqual([s for _, s in c.take.warp_map[1:-1]], [int(round(x * SR)) for x in (1.0, 1.9, 3.1, 4.0)])
+        self.assertIsNone(p.track("BadRPP").clips[0].take.warp_map)
+        self.assertIn("warp map not carried: segment at x5.1 is outside 0.25x..4x", rep.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -158,7 +158,10 @@ def read(path):
                 other_takes += len(c.takes) - 1
             if abs(tk.rate - 1.0) > 1e-6:
                 not_carried.append(f"{where}: plays at x{tk.rate:.4f} in the project: placed at its own speed")
-            if c.stretch_markers or tk.stretch:
+            warp = None
+            if tk.stretch and len(tk.stretch) >= 2:
+                warp = [(src_s, c.start + take_t) for take_t, src_s in tk.stretch]
+            elif c.stretch_markers or tk.stretch:
                 not_carried.append(f"{where}: stretch markers (placed unstretched)")
             start = tk.offset
             if tk.section:
@@ -174,6 +177,8 @@ def read(path):
                        file=tk.path, position=c.start, start=max(0.0, start), length=c.length,
                        gain=abs(c.level), muted=c.muted, fade_in=c.fade_in, fade_out=c.fade_out,
                        envelope=c.envelope)
+            if warp:
+                reg["warp"] = warp
             if tk.extra_paths:
                 reg["files"] = [tk.path] + list(tk.extra_paths)
             if loop_note:

@@ -22,9 +22,11 @@ What is carried
               import does; a file at another sample rate is resampled). Nothing points back into the Live project
   warping     a clip whose warp markers make one straight line plays at one speed: at the set's own tempo it is
               carried exactly; at another speed it is carried as a stretched copy (Rubber Band, pitch kept), and
-              said so. Clips with real warp markers (the timing bends between markers) are NOT carried as warps
-              (HypnoMix Studio has no warp maps yet): they are placed along the straight line from their first to last
-              marker and listed with how far that drifts from what Live plays
+              said so. Clips with real warp markers (the timing bends between markers) are carried as non-destructive
+              HypnoMix Studio warp maps (<WarpMap> in frames of the original source, with guard anchors outside the
+              clip; Phase A renders offline, Phase B real-time playback is not built yet). Any segment outside
+              0.25x..4x, or markers that run backwards, falls back to straight-line placement and is listed in the
+              report
   MIDI clips  notes (one .mid file per clip, loops unrolled); the instrument is not carried
   groups      a Live group becomes a HypnoMix Studio route group of its tracks, and a bus (its children feed it) when the
               group has devices, a fader, pan, sends or automation of its own; otherwise its tracks feed the
@@ -40,7 +42,8 @@ What is carried
               the (tiny) amount the report states. Audio regions are placed in seconds exactly as Live plays them
 
 What is NOT carried (all listed in IMPORT-REPORT.md): every other device and plug-in (never guessed: each track's
-Live devices are listed), take lanes, Session-view clips, real warp maps, device automation, MIDI instruments, and the
+Live devices are listed), take lanes, Session-view clips, warp maps whose segments fall outside 0.25x..4x or run
+backwards, device automation, MIDI instruments, and the
 Live features that change what you hear and have no equivalent here: a clip's transpose (Transpose / Detune), the
 Re-Pitch warp mode (speed and pitch together), track delay, split stereo pan, clip grooves, the crossfader's A / B
 assignment, fade curve shapes and crossfades, MIDI note probability and controller envelopes, time-signature changes,
@@ -519,6 +522,42 @@ def warp_line(markers):
     return constant, slope, b0, s0, worst
 
 
+def build_warp_map(pairs, region_pos_s, region_start_s, src_len_s, sr, pad_s=0.5):
+    """Build and validate a HypnoMix Studio WarpMap from [(source_s, timeline_s), ...].
+    Returns (anchors, None) where anchors is [(natural_frame, source_frame), ...] with guard anchors
+    outside the clip, or (None, reason) when a segment is outside 0.25x..4x or markers run backwards."""
+    if not pairs or len(pairs) < 2:
+        return None, None
+    src_len_f = int(round(src_len_s * sr))
+    anchors = []
+    for source_s, timeline_s in pairs:
+        nat = int(round((region_start_s + (timeline_s - region_pos_s)) * sr))
+        src_f = int(round(source_s * sr))
+        if -2 <= src_f < 0:
+            src_f = 0
+        elif src_len_f < src_f <= src_len_f + 2:
+            src_f = src_len_f
+        if src_f < 0 or src_f > src_len_f:
+            return None, "warp map not carried: marker is outside the source audio"
+        anchors.append((nat, src_f))
+    for i in range(1, len(anchors)):
+        dn = anchors[i][0] - anchors[i - 1][0]
+        ds = anchors[i][1] - anchors[i - 1][1]
+        if dn <= 0 or ds <= 0:
+            return None, "warp map not carried: markers run backwards"
+        speed = ds / dn
+        if speed < 0.25 or speed > 4.0:
+            return None, f"warp map not carried: segment at x{speed:.1f} is outside 0.25x..4x"
+    pad_f = max(1, int(round(pad_s * sr)))
+    if anchors[0][1] > 0:
+        step = min(anchors[0][1], pad_f)
+        anchors.insert(0, (anchors[0][0] - step, anchors[0][1] - step))
+    if anchors[-1][1] < src_len_f:
+        step = min(src_len_f - anchors[-1][1], pad_f)
+        anchors.append((anchors[-1][0] + step, anchors[-1][1] + step))
+    return anchors, None
+
+
 def clip_pieces(c, tempo):
     """How an audio clip plays: [(timeline seconds, length seconds, source seconds, content position, start beat)] at
     speed `rate` (source seconds per timeline second), plus notes about warping. Loops are unrolled, one piece per
@@ -536,7 +575,7 @@ def clip_pieces(c, tempo):
         spb = 60.0 / tempo.bpm_at(s)
         rate = slope / spb if spb > 0 else 1.0                    # source seconds per timeline second
         info.update(rate=rate, drift_ms=worst, kind="straight" if constant else "bent",
-                    tempo_follow=not tempo.constant)
+                    tempo_follow=not tempo.constant, warp_markers=markers)
         to_src = lambda cb: s0 + (cb - b0) * slope                 # clip beats -> source seconds
         pos_unit, span_len = "beats", e - s                         # loop/start values are in beats
     else:
@@ -1073,8 +1112,9 @@ class Writer:
         self.tempo = song["tempo"]
         self.at = ""                                  # what is being built now, for the message if it fails
         self.outside = {}                             # sample outside the project folder -> clips that use it
-        self.report = dict(tracks=[], warped=[], bent=[], missing=[], notes=[], uncarried_env=[], clamped=[],
-                           pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], split_pan=[], groove=[], crossfade=[])
+        self.report = dict(tracks=[], warped=[], warp_carried=[], bent=[], missing=[], notes=[], uncarried_env=[],
+                           clamped=[], pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], split_pan=[],
+                           groove=[], crossfade=[])
 
     # ---- small parts
     def controllables(self, rt, tr, kind):
@@ -1227,17 +1267,38 @@ class Writer:
             except ValueError:
                 self.outside[str(path)] = self.outside.get(str(path), 0) + 1
             if info["warped"] and info["markers"] >= 2:
-                if info["kind"] == "bent":
-                    self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
-                                                    rate=rate))
-                elif not straight:
+                if info["kind"] != "bent" and not straight:
                     self.report["warped"].append(dict(where=where, rate=rate))
                 if info.get("tempo_follow"):
                     self.report["notes"].append(f"{where}: warped, and the set's tempo changes: the clip is "
                                                 f"placed at its start tempo's speed (Live would follow the tempo)")
+            piece_warps = None
+            warp_err = None
             use_rate = 1.0 if straight else rate
             got = None
-            if not straight:
+            if info["warped"] and info["kind"] == "bent" and info.get("warp_markers"):
+                orig = srcs.add(path, 1.0)
+                if orig is not None:
+                    orig_names, orig_len = orig
+                    built = []
+                    for ts, length, src, cpos, cbeat in pieces:
+                        pairs = [(sec, self.tempo.seconds(cbeat + (b - cpos))) for b, sec in info["warp_markers"]]
+                        anc, err = build_warp_map(pairs, ts, max(0.0, src), orig_len, self.sr,
+                                                  pad_s=60.0 / self.tempo.bpm_at(cbeat))
+                        if err:
+                            warp_err = err
+                            built = None
+                            break
+                        built.append(anc)
+                    if built is not None:
+                        piece_warps = built
+                        got = orig
+                        use_rate = 1.0
+                        self.report["warp_carried"].append(dict(where=where, markers=info["markers"]))
+                    else:
+                        self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
+                                                        rate=rate, why=warp_err))
+            if got is None and not straight:
                 try:
                     got = srcs.add(path, use_rate)
                 except Exception as e:
@@ -1278,8 +1339,9 @@ class Writer:
                 if env:
                     renv = self.region_envelope(env, info["warped"] and info["markers"] >= 2, cpos, cbeat,
                                                 ts, length)
+                w_anc = piece_warps[k] if piece_warps is not None else None
                 self.region(playlist, cname, sids, ts, length, src, gain, muted,
-                            fi if first else 0.0, fo if last else 0.0, renv)
+                            fi if first else 0.0, fo if last else 0.0, renv, warp_anchors=w_anc)
                 made += 1
         return made
 
@@ -1356,7 +1418,7 @@ class Writer:
         self.src_ids[key] = ids
         return list(ids)
 
-    def region(self, playlist, name, sids, ts, length, src, gain, muted, fi, fo, env):
+    def region(self, playlist, name, sids, ts, length, src, gain, muted, fi, fo, env, warp_anchors=None):
         if fi + fo > length:                       # Live never lets the two fades overlap; keep their proportion
             k = length / (fi + fo)
             fi, fo = fi * k, fo * k
@@ -1387,6 +1449,10 @@ class Writer:
             from hypnomix.project.ardour_edit import fade_curve
             pts = [(x * L, g if rising else 1.0 - g) for x, g in fade_curve("linear")]
             alist(node, self.ids, "fadein" if rising else "fadeout", pts, "Curved")
+        if warp_anchors:
+            wm = sub(rg, "WarpMap", original_sources=" ".join(sids))
+            for nat, src_f in warp_anchors:
+                sub(wm, "Anchor", natural=nat, source=src_f)
         return rg
 
     def midi_extras(self, tr, c, k):
@@ -1783,7 +1849,7 @@ def report_md(song, w, f, sr):
     L += ["", f"Master: fader {20 * math.log10(m['volume']) if m['volume'] > 0 else -math.inf:+.1f} dB. "
           f"Main-track devices: {', '.join(device_cells(dict(devices=song.get('main_devices', []), device_entries=song.get('main_entries', [])))) or 'none'}.", ""]
     L += ["## Warped clips", ""]
-    if not w.report["warped"] and not w.report["bent"]:
+    if not w.report["warped"] and not w.report["warp_carried"] and not w.report["bent"]:
         L += ["Every warped clip plays at the set's own tempo along one straight line: carried exactly, no "
               "stretching.", ""]
     if w.report["warped"]:
@@ -1791,11 +1857,17 @@ def report_md(song, w, f, sr):
               "recorded. Carried as a stretched copy of the file (Rubber Band, pitch kept), so timing matches; the "
               "copy is new audio, not the original file.", ""]
         L += [f"- {x['where']}: plays at x{x['rate']:.4f}" for x in w.report["warped"]] + [""]
+    if w.report["warp_carried"]:
+        L += [f"**Warp maps carried ({len(w.report['warp_carried'])}):** carried as non-destructive HypnoMix Studio "
+              "warp maps (in frames of the original source, with guard anchors outside the clip). Phase A renders "
+              "offline; Phase B real-time playback is not built yet.", ""]
+        L += [f"- {x['where']}: {x['markers']} markers" for x in w.report["warp_carried"]] + [""]
     if w.report["bent"]:
-        L += [f"**Real warp markers: NOT carried ({len(w.report['bent'])}).** HypnoMix Studio has no warp maps yet; these "
-              "are placed along the straight line from their first to last marker, so their timing drifts from "
-              "Live between markers by up to the amount shown.", ""]
-        L += [f"- {x['where']}: {x['markers']} markers, up to {x['drift']:.0f} ms off" for x in w.report["bent"]]
+        L += [f"**Real warp markers: NOT carried ({len(w.report['bent'])}).** These fell back to straight-line "
+              "placement from their first to last marker:", ""]
+        L += [f"- {x['where']}: {x['why']}" if x.get("why")
+              else f"- {x['where']}: {x['markers']} markers, up to {x['drift']:.0f} ms off"
+              for x in w.report["bent"]]
         L += [""]
     L += ["Live's own warp algorithms (Beats, Tones, Texture, Complex) are not Rubber Band, so a stretched copy "
           "sounds a little different from Live's playback of the same clip.", ""] if w.report["warped"] else []

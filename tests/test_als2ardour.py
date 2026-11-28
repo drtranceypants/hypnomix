@@ -302,7 +302,7 @@ class Als2Ardour(unittest.TestCase):
         self.assertIn("EQ Eight", r)
         self.assertIn("Limiter", r)                             # the main track's
         self.assertIn("Simpler", r)
-        self.assertIn("Real warp markers: NOT carried (1)", r)
+        self.assertIn("Warp maps carried (1)", r)
         self.assertIn("Bent / c5", r)
         self.assertIn("missing.wav", r)
         self.assertIn("44100 Hz, resampled", r)
@@ -902,6 +902,53 @@ class Meters(unittest.TestCase):
             self.assertEqual((m.get("divisions-per-bar"), m.get("note-value")), (num, den))
             self.assertEqual([t.get("bbt") for t in root.iter("Tempo")][1], bbt)         # the step at beat 16
             self.assertIn(f"{num}/{den}", rep.read_text(encoding="utf-8"))
+
+
+class WarpMaps(unittest.TestCase):
+    def test_four_marker_bent_warp_and_guard_anchors(self):
+        from hypnomix.project import ardour, als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        # 4-marker bent warp starting at source 1.0 s (so both before and after guard anchors fit in 8 s vox.wav)
+        markers = ((0, 1.0), (2, 1.9), (4, 3.1), (6, 4.0))
+        bent4 = _audio_track(16, "Bent4", _clip(9, 0, 6, td / "vox.wav", warped=True, markers=markers, le=6),
+                             270, out="AudioOut/Main")
+        als = make_set(td, extra=bent4)
+        f, rep, w = X.convert(als, td / "S", log=lambda *a: None)
+        p = ardour.read(f)
+        c = p.track("Bent4").clips[0]
+        self.assertIsNotNone(c.take.warp_map)
+        self.assertEqual(len(c.take.warp_map), 6)  # 4 markers + 2 guard anchors
+        # inner 4 anchors match markers in source frames
+        inner = c.take.warp_map[1:-1]
+        self.assertEqual([s for _, s in inner], [int(round(sec * SR)) for _, sec in markers])
+        # guard anchors outside the clip at speed 1
+        self.assertLess(c.take.warp_map[0][1], inner[0][1])
+        self.assertGreater(c.take.warp_map[-1][1], inner[-1][1])
+        self.assertEqual(inner[0][0] - c.take.warp_map[0][0], inner[0][1] - c.take.warp_map[0][1])
+        self.assertEqual(c.take.warp_map[-1][0] - inner[-1][0], c.take.warp_map[-1][1] - inner[-1][1])
+        # straight-line warped clip (Gtr) has no WarpMap
+        self.assertIsNone(p.track("Gtr _ DI").clips[0].take.warp_map)
+
+    def test_out_of_range_and_backwards_fall_back_with_report_line(self):
+        from hypnomix.project import ardour, als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        # 1 beat = 0.5 s at 120 BPM; source advances 2.55 s in 0.5 s -> 5.1x (outside 0.25x..4x)
+        fast_seg = _audio_track(17, "TooFast", _clip(10, 0, 4, td / "vox.wav", warped=True,
+                                                     markers=((0, 0.0), (1, 2.55), (4, 4.0)), le=4),
+                                280, out="AudioOut/Main")
+        back_seg = _audio_track(18, "Backwards", _clip(11, 0, 4, td / "vox.wav", warped=True,
+                                                       markers=((0, 1.0), (2, 2.0), (4, 1.5)), le=4),
+                                290, out="AudioOut/Main")
+        als = make_set(td, extra=fast_seg + back_seg)
+        f, rep, w = X.convert(als, td / "S", log=lambda *a: None)
+        p = ardour.read(f)
+        self.assertIsNone(p.track("TooFast").clips[0].take.warp_map)
+        self.assertIsNone(p.track("Backwards").clips[0].take.warp_map)
+        txt = rep.read_text(encoding="utf-8")
+        self.assertIn("warp map not carried: segment at x5.1 is outside 0.25x..4x", txt)
+        self.assertIn("warp map not carried: markers run backwards", txt)
 
 
 if __name__ == "__main__":

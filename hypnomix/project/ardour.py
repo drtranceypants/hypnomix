@@ -273,8 +273,22 @@ def region(rg, clock, srcs, version, sr, warn, tname):
     paths = [c[1] for c in chans if c[0] == "audio" and c[1] is not None]
     if kind == "audio" and not paths:
         kind = "empty"
+    wm = rg.find("WarpMap")
+    warp_anchors = None
+    if wm is not None:
+        pts = []
+        for anc in wm.findall("Anchor"):
+            nat, src_f = anc.get("natural"), anc.get("source")
+            if nat is not None and src_f is not None:
+                try:
+                    pts.append((int(nat), int(src_f)))
+                except ValueError:
+                    pass
+        if pts:
+            warp_anchors = pts
     take = Take(name=rg.get("name", ""), path=paths[0] if paths else None, offset=offset,
-                gain=num(rg.get("scale-amplitude"), 1.0), kind=kind, extra_paths=paths[1:], native=rg)
+                gain=num(rg.get("scale-amplitude"), 1.0), kind=kind, extra_paths=paths[1:],
+                warp_map=warp_anchors, native=rg)
     audio = kind == "audio"
     fi, fic = _fade(rg, "FadeIn", clock, audio and yes(rg.get("fade-in-active", "1")), sr)
     fo, foc = _fade(rg, "FadeOut", clock, audio and yes(rg.get("fade-out-active", "1")), sr)
@@ -286,6 +300,7 @@ def region(rg, clock, srcs, version, sr, warn, tname):
     # a stretched region (stretch != 1) already plays a new, stretched file: nothing to follow here
     return Clip(name=rg.get("name", ""), start=start, length=length, takes=[take], gain=1.0, fade_in=fi,
                 fade_out=fo, fade_in_curve=fic, fade_out_curve=foc, envelope=env, muted=yes(rg.get("muted", "0")),
+                stretch_markers=len(warp_anchors) if warp_anchors else 0,
                 opaque=yes(rg.get("opaque", "1")), layer=int(num(rg.get("layering-index"), 0)), native=rg)
 
 
