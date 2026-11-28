@@ -1741,5 +1741,122 @@ class LastListTest(unittest.TestCase):
         self.assertIn("1 video track(s): not carried", m["not_carried"])
 
 
+class DAWprojectDevicesTest(unittest.TestCase):
+    """Built-in DAWproject devices (Equalizer, Compressor, Limiter, NoiseGate) carried into Studio plug-ins."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="hx-dp-dev-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_builtin_devices_and_opaque_plugin(self):
+        wav = tone(self.d / "lead.wav", seconds=2.0)
+        xml = '''<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0"><Application name="Test Host" version="1.0"/>
+<Transport><Tempo unit="bpm" value="120"/><TimeSignature numerator="4" denominator="4"/></Transport>
+<Structure>
+  <Track contentType="audio" name="Lead" id="t1">
+    <Channel role="regular" id="c1" destination="c_m">
+      <Devices>
+        <Equalizer id="d_eq" deviceName="Stock EQ">
+          <Enabled value="true"/>
+          <OutputGain value="2.5" unit="decibel"/>
+          <Band type="highPass" order="8">
+            <Enabled value="true"/>
+            <Freq value="80" unit="hertz"/>
+          </Band>
+          <Band type="lowShelf" order="2">
+            <Enabled value="true"/>
+            <Freq value="150" unit="hertz"/>
+            <Gain value="25.0" unit="decibel"/>
+          </Band>
+          <Band type="bell" order="2">
+            <Enabled value="true"/>
+            <Freq value="1200" unit="hertz"/>
+            <Gain value="-3.5" unit="decibel"/>
+            <Q value="2.0" unit="linear"/>
+          </Band>
+        </Equalizer>
+        <Compressor id="d_comp" deviceName="Stock Comp">
+          <Enabled value="true"/>
+          <Threshold value="-18.0" unit="decibel"/>
+          <Ratio value="4.0" unit="linear"/>
+          <Attack value="0.25" unit="seconds"/>
+          <Release value="0.12" unit="seconds"/>
+          <OutputGain value="3.0" unit="decibel"/>
+        </Compressor>
+        <Limiter id="d_lim" deviceName="Stock Limiter">
+          <Enabled value="false"/>
+          <InputGain value="4.0" unit="decibel"/>
+          <Threshold value="-1.5" unit="decibel"/>
+          <Release value="0.08" unit="seconds"/>
+        </Limiter>
+        <NoiseGate id="d_gate" deviceName="Stock Gate">
+          <Enabled value="true"/>
+          <Threshold value="-42.0" unit="decibel"/>
+          <Ratio value="8.0" unit="linear"/>
+          <Attack value="0.005" unit="seconds"/>
+          <Release value="0.15" unit="seconds"/>
+        </NoiseGate>
+        <Vst3Plugin id="d_vst" deviceName="Opaque FX" deviceVendor="Example Audio" deviceRole="audioFX"/>
+      </Devices>
+      <Volume unit="linear" value="1.0"/><Pan unit="normalized" value="0.5"/>
+    </Channel>
+  </Track>
+  <Channel role="master" id="c_m"><Volume unit="linear" value="1.0"/></Channel>
+</Structure>
+<Arrangement id="a1"><Lanes timeUnit="beats"><Lanes track="t1"><Clips>
+  <Clip time="0" duration="4"><Audio channels="2" sampleRate="48000" duration="2"><File path="audio/lead.wav"/></Audio></Clip>
+</Clips></Lanes></Lanes></Arrangement></Project>'''
+        src = dp_zip(self.d, xml, {"audio/lead.wav": wav}, name="devices.dawproject")
+        f, rep, _ = import_project.convert(src, self.d / "out", log=quiet)
+        proj = ardour.read(f)
+        lead = proj.track("Lead")
+        self.assertEqual([d.uid for d in lead.devices], [
+            "urn:ardour:a-eq",
+            "urn:ardour:a-comp#stereo",
+            "urn:hypnomix:limiter",
+            "urn:ardour:a-exp#stereo",
+        ])
+        eq, comp, lim, gate = lead.devices
+        self.assertTrue(eq.on)
+        self.assertEqual(eq.params["High Pass"], 1)
+        self.assertAlmostEqual(eq.params["High Pass Frequency"], 80.0, places=3)
+        self.assertEqual(eq.params["High Pass Slope"], 48)
+        self.assertEqual(eq.params["Filter L"], 1)
+        self.assertAlmostEqual(eq.params["Frequency L"], 150.0, places=3)
+        self.assertAlmostEqual(eq.params["Gain L"], 20.0, places=3)                 # clamped from +25 dB
+        self.assertEqual(eq.params["Filter 1"], 1)
+        self.assertAlmostEqual(eq.params["Frequency 1"], 1200.0, places=3)
+        self.assertAlmostEqual(eq.params["Gain 1"], -3.5, places=3)
+        self.assertAlmostEqual(eq.params["Master Gain"], 2.5, places=3)
+
+        self.assertTrue(comp.on)
+        self.assertAlmostEqual(comp.params["Threshold"], -18.0, places=3)
+        self.assertAlmostEqual(comp.params["Ratio"], 4.0, places=3)
+        self.assertAlmostEqual(comp.params["Attack"], 100.0, places=3)              # clamped from 250 ms
+        self.assertAlmostEqual(comp.params["Release"], 120.0, places=3)
+        self.assertAlmostEqual(comp.params["Makeup"], 3.0, places=3)
+
+        self.assertFalse(lim.on)                                                    # switched off -> deactivated
+        self.assertAlmostEqual(lim.params["Gain"], 4.0, places=3)
+        self.assertAlmostEqual(lim.params["Ceiling"], -1.5, places=3)
+        self.assertAlmostEqual(lim.params["Release"], 80.0, places=3)
+
+        self.assertTrue(gate.on)
+        self.assertAlmostEqual(gate.params["Threshold"], -42.0, places=3)
+        self.assertAlmostEqual(gate.params["Ratio"], 8.0, places=3)
+        self.assertAlmostEqual(gate.params["Attack"], 5.0, places=3)
+        self.assertAlmostEqual(gate.params["Release"], 150.0, places=3)
+
+        report = rep.read_text(encoding="utf-8")
+        self.assertIn("outside the plug-in's range", report)
+        self.assertIn("+25.0 dB", report)
+        self.assertIn("250 ms", report)
+        self.assertIn("Limiter: switched off in the project, carried deactivated", report)
+        self.assertIn("Opaque FX (VST3, Example Audio)", report)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ The model is plain data:
             midi=[dict(name=, position=beats, length=beats, muted=False,
                        notes=[(beat in the region, length in beats, key, velocity), ...])],
             sends=[dict(bus="the bus track's key", gain=1.0 (linear), pre=False)],
-            plugins=["names of the track's plug-ins, as the reader found them"],
+            plugins=["names of plug-ins not carried, or dicts {uri, ports, active} for carried LV2 plug-ins"],
             notes=["anything about this track the report should say"])],
         not_carried=["what the reader saw and could not carry"],
         warnings=[],
@@ -189,7 +189,17 @@ def sanitize(p):
                          f"{NAME_CHARS} characters: written as {tr['name']!r}")
         if tr.get("group") is not None:
             tr["group"] = clean(tr["group"]) or None
-        tr["plugins"] = [clean(x) for x in tr.get("plugins", []) if clean(x)]
+        cleaned_plugins = []
+        for x in tr.get("plugins", []):
+            if isinstance(x, dict) and clean(x.get("uri")):
+                entry = dict(uri=clean(x.get("uri")), ports=dict(x.get("ports") or {}),
+                             active=bool(x.get("active", True)))
+                if x.get("name"):
+                    entry["name"] = clean(x.get("name"))
+                cleaned_plugins.append(entry)
+            elif isinstance(x, str) and clean(x):
+                cleaned_plugins.append(clean(x))
+        tr["plugins"] = cleaned_plugins
         tr["volume"] = fader(tr.get("volume", 1.0), "its fader", notes)
         tr["pan"] = lim(tr.get("pan", 0.0), -1.0, 1.0, 0.0)
         for s in tr.get("sends", []):
@@ -270,6 +280,79 @@ def tempo_points(bpm, segments):
 
 def rgba(r, g, b, a=255):
     return (int(r) & 0xFF) << 24 | (int(g) & 0xFF) << 16 | (int(b) & 0xFF) << 8 | (int(a) & 0xFF)
+
+
+def _plugin_spec(uri, name=None):
+    """Look up (name, ports, width) for an LV2 URI, reusing als_devices port tables when present."""
+    from hypnomix.project import als_devices as AD
+    for pname, (puri, ports, width) in AD.PLUGINS.items():
+        if puri == uri:
+            return name or pname, ports, width
+    limiter_ports = getattr(AD, "LIMITER_PORTS", [
+        (0, "gain", "Gain", 0.0, -12.0, 24.0, False),
+        (1, "ceiling", "Ceiling", -1.0, -12.0, 0.0, False),
+        (2, "release", "Release", 100.0, 5.0, 1000.0, False),
+        (3, "lookahead", "Lookahead", 1.5, 0.5, 10.0, False),
+        (4, "truepeak", "True Peak", 1, 0, 1, True),
+        (5, "enable", "Enable", 1, 0, 1, True),
+    ])
+    exp_ports = getattr(AD, "ACE_EXP_PORTS", [
+        (0, "att", "Attack", 10.0, 0.1, 100.0, False),
+        (1, "rel", "Release", 80.0, 1.0, 2000.0, False),
+        (2, "kn", "Knee", 0.0, 0.0, 8.0, False),
+        (3, "rat", "Ratio", 2.0, 1.0, 20.0, False),
+        (4, "thr", "Threshold", -60.0, -60.0, 0.0, False),
+        (5, "mak", "Makeup", 0.0, 0.0, 30.0, False),
+        (9, "sidech", "Sidechain", 0, 0, 1, True),
+        (10, "enable", "Enable", 1, 0, 1, True),
+    ])
+    extra = {
+        "urn:hypnomix:limiter": ("Hypnomix Limiter", limiter_ports, 2),
+        "urn:ardour:a-exp#stereo": ("ACE Expander (stereo)", exp_ports, 2),
+    }
+    if uri in extra:
+        pname, ports, width = extra[uri]
+        return name or pname, ports, width
+    return None
+
+
+def _insert_plugins(rt, specs, ids, channels=2):
+    """Insert LV2 Processor elements for carried `{uri, ports, active}` specs into route `rt` before sends/amp."""
+    from hypnomix.project import als_devices as AD
+    if not specs:
+        return
+    at = len(rt)
+    for i, child in enumerate(rt):
+        if child.tag == "Processor" and child.get("type") in ("intsend", "send", "amp"):
+            at = i
+            break
+    for spec in specs:
+        found = _plugin_spec(spec["uri"], spec.get("name"))
+        if found is None:
+            continue
+        pname, ports, width = found
+        vals = spec.get("ports") or {}
+        p = ET.Element("Processor", {
+            "id": str(ids()), "name": pname, "active": "1" if spec.get("active", True) else "0",
+            "user-latency": "0", "use-user-latency": "0", "type": "lv2", "unique-id": spec["uri"],
+            "count": str(max(1, channels // width)), "custom": "0",
+        })
+        lv2 = ET.SubElement(p, "lv2", {"last-preset-uri": "", "last-preset-label": "",
+                                       "parameter-changed-since-last-preset": "1"})
+        rows = []
+        for idx, sym, cname, dflt, lo, hi, toggle in ports:
+            if cname in AD.NEW_CONTROLS and cname not in vals and sym not in vals:
+                continue
+            raw = vals[cname] if cname in vals else vals.get(sym, dflt)
+            val = min(hi, max(lo, float(raw)))
+            txt = str(int(round(val))) if toggle or float(val).is_integer() else f"{val:.6g}"
+            ET.SubElement(lv2, "Port", {"symbol": sym, "value": txt})
+            rows.append((idx, sym, cname, txt, toggle))
+        for idx, sym, cname, txt, toggle in rows:
+            ET.SubElement(p, "Controllable", {"name": cname, "id": str(ids()), "flags": "Toggle" if toggle else "",
+                                              "value": txt, "parameter": str(idx), "symbol": sym})
+        rt.insert(at, p)
+        at += 1
 
 
 class Writer(A.Writer):
@@ -499,13 +582,16 @@ class Writer(A.Writer):
             for tr in members:
                 tr["route_group"] = n
 
-        self.route(routes, master, "master", 0, None)
+        mrt = self.route(routes, master, "master", 0, None)
+        _insert_plugins(mrt, [x for x in p.get("master_plugins", []) if isinstance(x, dict)], self.ids, channels=2)
         for order, tr in enumerate(tracks, 1):
             self.at = f"track {tr['name']!r}"
             kind = tr["kind"]
             if kind in ("audio", "midi"):
                 tr["playlist_id"] = self.ids()
             rt = self.route(routes, tr, kind, order, out_of.get(tr["ardour_name"]))
+            if kind != "midi":
+                _insert_plugins(rt, [x for x in tr.get("plugins", []) if isinstance(x, dict)], self.ids, channels=2)
             self._route_colour(rt, tr)
             if kind in ("audio", "midi"):
                 pl = A.sub(playlists, "Playlist", id=tr["playlist_id"], name=f"{tr['ardour_name']}.1", type=kind,
@@ -619,10 +705,11 @@ def report_md(project, w, f, sr):
           "|---|---|---|---|---|---|---|---|"]
     for t in w.tracks:
         pan = t.get("pan", 0.0)
+        opaque = [x for x in t.get("plugins", []) if isinstance(x, str)]
         L.append(f"| {_cell(t['name'])} | {t['kind']} | {_db(t.get('volume', 1.0))} | "
                  f"{'C' if abs(pan) < 1e-3 else (f'{-pan * 100:.0f}L' if pan < 0 else f'{pan * 100:.0f}R')} | "
                  f"{'yes' if t['muted'] else ''} | {'yes' if t['solo'] else ''} | {t.get('made', 0)} | "
-                 f"{_cell(', '.join(t.get('plugins', [])), 300)} |")
+                 f"{_cell(', '.join(opaque), 300)} |")
     L.append("")
     if w.made["missing"]:
         L += ["## Left out: audio not found or not usable", ""] + [f"- {_line(m)}" for m in w.made["missing"]] + [""]
