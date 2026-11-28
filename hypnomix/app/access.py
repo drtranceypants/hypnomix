@@ -53,6 +53,9 @@ Routes that do NOT require the token (and why they are safe):
     Max for Live devices and REAPER scripts running inside the DAW that
     cannot hold a browser cookie; they are bounded to 127.0.0.1 with no
     foreign Origin or cross-site fetch, and never overwrite a project file.
+    This is a gap that remains on a shared computer: another user account
+    can reach 127.0.0.1 too, so it can call these routes (step and record
+    decisions, read the align and probe cards) even with the switch on.
 """
 import hmac
 import html
@@ -61,7 +64,6 @@ import secrets
 import subprocess
 import sys
 import threading
-from http.cookies import SimpleCookie
 from pathlib import Path
 
 from hypnomix.core import paths
@@ -206,13 +208,13 @@ def _cookie_session(headers):
     raw = headers.get("Cookie") if headers else None
     if not raw:
         return ""
-    c = SimpleCookie()
-    try:
-        c.load(raw)
-    except Exception:
-        return ""
-    morsel = c.get(COOKIE_NAME)
-    return morsel.value if morsel else ""
+    # split by hand: SimpleCookie drops the rest of the header at one odd cookie, and cookies on 127.0.0.1 are shared
+    # with every other program serving on it (any port), so one of theirs must not lock this app out
+    for part in str(raw).split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and name.strip() == COOKIE_NAME:
+            return value.strip().strip('"')
+    return ""
 
 
 def is_authorized(headers, token):

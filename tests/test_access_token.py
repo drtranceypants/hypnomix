@@ -202,6 +202,12 @@ class AccessTokenTests(unittest.TestCase):
         live_js = Path(S.__file__).with_name("daw") / "js" / "live.js"
         self.assertNotIn("/api/daw/meters?t=", live_js.read_text(encoding="utf-8"))
 
+    def test_odd_cookie_from_another_local_program_does_not_hide_the_session(self):
+        sid = AC.new_session()
+        for raw in (f'a=b c; {AC.COOKIE_NAME}={sid}', f'{{"j":1}}; {AC.COOKIE_NAME}={sid}', f'x="q; {AC.COOKIE_NAME}={sid}'):
+            self.assertTrue(AC.is_authorized({"Cookie": raw}, S.TOKEN), raw)
+        self.assertFalse(AC.is_authorized({"Cookie": f"{AC.COOKIE_NAME}=nope"}, S.TOKEN))
+
     def test_prefs_has_ask_code_switch(self):
         from hypnomix.workflow import prefs as P
         keys = {q["key"]: q for q in P.QUESTIONS}
