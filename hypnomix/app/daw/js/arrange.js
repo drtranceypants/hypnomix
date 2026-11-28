@@ -384,7 +384,9 @@
       if (commit && next && next !== sel.name) {
         HX.edit({ trackId: sel.id, param: 'name' }, next, 'Rename ' + sel.name + ' to ' + next);
       }
-      try { r.el.focus({ preventScroll: true }); } catch (e) {}
+      /* the rename re-draws the headers (and the Mixer): focus the header row as it is now */
+      const back = hdrRefs[sel.id] || r;
+      try { back.el.focus({ preventScroll: true }); } catch (e) {}
     };
     inp.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); finish(true); }
@@ -397,7 +399,7 @@
     inp.select();
     return true;
   };
-  HX.on('param', (op) => { const t = HX.track(op.trackId); if (t) syncHeader(t); if (op.param === 'name') { HX.emit('select'); A.dirty = true; } if (/^(clip|mute|solo)/.test(op.param)) A.dirty = true; });
+  HX.on('param', (op) => { const t = HX.track(op.trackId); if (t) syncHeader(t); if (op.param === 'name') { HX.emit('session-light'); HX.emit('select'); A.dirty = true; } if (/^(clip|mute|solo)/.test(op.param)) A.dirty = true; });
   HX.on('select', () => { HX.allTracks().forEach(syncHeader); A.dirty = true; });
   HX.on('preview', () => { HX.allTracks().forEach(syncHeader); A.dirty = true; });
   HX.on('findings', () => (A.dirty = true));

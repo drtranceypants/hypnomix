@@ -307,6 +307,8 @@ HX.mountArrange();
 const t1 = HX.S.session.tracks[0];
 const origName = t1.name;
 HX.S.ui.trackId = t1.id;
+let redrawn = 0;
+HX.on('session-light', () => { redrawn++; });
 const started = HX.renameSelectedTrack();
 const inp = document.querySelector('input.th-rename');
 const inputPresent = !!inp;
@@ -314,6 +316,7 @@ inp.value = 'Lead Vox';
 inp.dispatch('keydown', { key: 'Enter' });
 const nameAfterEnter = t1.name;
 const inputGoneAfterEnter = !document.querySelector('input.th-rename');
+const redrawnAfterEnter = redrawn;
 
 /* 2. Cancel rename via Escape */
 HX.renameSelectedTrack();
@@ -330,7 +333,7 @@ Promise.resolve().then(() => Promise.resolve().then(() => {
   const mockLogHasRename = HX.S.log.some((l) => l.text.includes('track_rename') && l.text.includes('Lead Vox'));
   console.log(JSON.stringify({
     origName, started, inputPresent, nameAfterEnter, mockLogHasRename,
-    inputGoneAfterEnter, nameAfterEsc, masterAllowed,
+    inputGoneAfterEnter, nameAfterEsc, masterAllowed, redrawnAfterEnter,
   }));
 }));
 """
@@ -342,6 +345,8 @@ Promise.resolve().then(() => Promise.resolve().then(() => {
         self.assertTrue(res["inputGoneAfterEnter"])
         self.assertEqual(res["nameAfterEsc"], "Lead Vox")
         self.assertFalse(res["masterAllowed"])
+        # the Mixer and the other views show the new name too (they re-draw on session-light)
+        self.assertGreaterEqual(res["redrawnAfterEnter"], 1)
 
 
 class ShortcutsDrift(unittest.TestCase):
