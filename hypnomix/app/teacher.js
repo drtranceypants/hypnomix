@@ -14,7 +14,7 @@ const T = {st: null, daw: '', level: '', at: '', pending: null, result: {}, busy
   .teach aside a i{font-style:normal;width:1.1em;color:var(--mute)}.teach aside a.done i{color:var(--ok)}
   .teach .daws{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px}.teach .daws button.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
   .lesson{min-width:0;line-height:1.6}.lesson .no{color:var(--accent);font-size:.78rem;letter-spacing:.14em;text-transform:uppercase}
-  .lesson h1{font-size:1.7rem;margin:2px 0 10px}.lesson h3{font-size:1rem;margin:22px 0 6px}
+  .lesson h1{font-size:1.7rem;margin:2px 0 10px;scroll-margin-top:calc(var(--hh,49px) + 12px)}.lesson h3{font-size:1rem;margin:22px 0 6px}
   .lesson dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0}.lesson dt{font-weight:600}.lesson dd{margin:0}
   .lesson table td,.lesson table th{border-top:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
   .lesson ol li{margin:4px 0}.lesson .listen{border-left:3px solid var(--info);padding:4px 12px;margin:14px 0}
@@ -30,7 +30,7 @@ const T = {st: null, daw: '', level: '', at: '', pending: null, result: {}, busy
   .lesson .opts button.right{border-color:var(--ok);color:var(--ok)}.lesson .opts button.wrong{border-color:var(--hi);color:var(--hi)}
   .lesson .hear .pl{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.lesson .hear .pl button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
   .gl{margin:0}.gl h2{font-size:1.1rem;margin:20px 0 4px;color:var(--accent)}.gl p{margin:4px 0}.gl a{cursor:pointer;text-decoration:underline;color:var(--mute);font-size:.88rem}
-  @media (max-width:760px){.teach{grid-template-columns:1fr}.teach aside{position:static;max-height:none}}`;
+  @media (max-width:760px){.teach{grid-template-columns:1fr}.teach aside{position:static;max-height:none;order:1}}`;
   document.head.appendChild(st);
 })();
 
@@ -68,7 +68,7 @@ async function teachView() {
         <button class="primary" data-tnext="${esc(s.id)}">${i === all.length - 1 ? 'Done: finish the course' : st.done.includes(s.id) ? 'Next step' : 'Done, next step'}</button></span></div></div></div>`;
 }
 
-// The card that opens the guided tours inside the HypnoMix Studio (hypnomix/app/daw/js/tour.js). Only where the DAW view is there at all:
+// The card that opens the guided tours inside HypnoMix Studio (hypnomix/app/daw/js/tour.js). Only where the DAW view is there at all:
 // the same test as the Studio tab's (a DAW-mode app, or an engine found, attached or connected).
 async function dawTourCard() {
   if (T.dawOk === undefined) {
@@ -146,8 +146,13 @@ function glossaryList() {
 async function teachJump(id) {
   T.view = '';
   await teachLoad(T.daw);
+  const lv0 = T.level;
   if (!tsteps().some(s => s.id === id)) { T.level = 'az'; await teachLoad(T.daw); }
-  T.at = id; T.pending = null; await teachMark('', true, id); await render(); window.scrollTo(0, 0); teachFocus();
+  if (!tsteps().some(s => s.id === id)) {   // the course the person was on stays chosen
+    if (T.level !== lv0) { T.level = lv0; await teachLoad(T.daw); }
+    if (typeof showMsg === 'function') showMsg("That lesson is not in this DAW's course."); return;
+  }
+  T.at = id; T.pending = null; await teachMark('', true, id); await render(); teachScroll(); teachFocus();
 }
 
 function teachPlay(b) {
@@ -198,6 +203,7 @@ function teachRedraw() {
 }
 // After the person moves to another step the keyboard goes to its title, so the next Tab starts in the lesson and a screen reader says where it is.
 function teachFocus() { const h = document.querySelector('.lesson h1'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } }
+function teachScroll() { const h = document.querySelector('.lesson h1'); if (h && h.scrollIntoView) h.scrollIntoView({block: 'start'}); }
 
 async function teachMark(id, done, at) { T.st = await post('/api/teach/mark', {daw: T.daw, step: id, done, at, level: T.level}); }
 
@@ -218,12 +224,12 @@ document.addEventListener('click', async e => {
       return teachRedraw();
     }
     if (ds.tdaw) { T.view = ''; T.daw = ds.tdaw; T.at = ''; T.pending = null; T.result = {}; await post('/api/setup/daw', {daw: ds.tdaw}); return teachRedraw(); }
-    if (ds.tlevel) { T.view = ''; T.level = ds.tlevel; T.at = ''; T.pending = null; if (T.st && T.st.teach) await post('/api/setup/daw', {teach_level: ds.tlevel}); return teachRedraw(); }
+    if (ds.tlevel) { T.view = ''; T.level = ds.tlevel; T.at = ''; T.pending = null; if (T.st && T.st.teach) await post('/api/setup/daw', {teach_level: ds.tlevel}); await teachMark('', true, undefined); return teachRedraw(); }
     if (b.id === 'tmode') { await post('/api/setup/daw', {teach_level: b.checked ? T.level : ''}); return; }
-    if (ds.tstep) { T.at = ds.tstep; T.pending = null; await teachMark('', true, T.at); await render(); window.scrollTo(0, 0); teachFocus(); return; }
+    if (ds.tstep) { T.at = ds.tstep; T.pending = null; await teachMark('', true, T.at); await render(); teachScroll(); teachFocus(); return; }
     const all = tsteps(), i = all.findIndex(s => s.id === T.at);
-    if (ds.tgo) { T.at = all[Math.max(0, i - 1)].id; T.pending = null; await teachMark('', true, T.at); await render(); window.scrollTo(0, 0); teachFocus(); return; }
-    if (ds.tnext) { const nx = all[Math.min(all.length - 1, i + 1)].id; await teachMark(ds.tnext, true, nx); T.at = nx; T.pending = null; await render(); window.scrollTo(0, 0); teachFocus(); return; }
+    if (ds.tgo) { T.at = all[Math.max(0, i - 1)].id; T.pending = null; await teachMark('', true, T.at); await render(); teachScroll(); teachFocus(); return; }
+    if (ds.tnext) { const nx = all[Math.min(all.length - 1, i + 1)].id; await teachMark(ds.tnext, true, nx); T.at = nx; T.pending = null; await render(); teachScroll(); teachFocus(); return; }
     if (ds.task) {
       const s = all[i];
       if (typeof C !== 'undefined') C.draft = `I'm on the Teacher tab in ${T.st.daws[T.daw]}, at "${s.title}" (${s.chapter.title}). Explain this step to me simply, then tell me exactly what to click.`;

@@ -2,7 +2,10 @@
 // One set of articles for the app and the website (hypnomix/app/wiki/articles/): the app shows the newest of
 // this computer's files and the website's copy; Edit and Publish change both.
 const W = {index: null, id: null, art: null, q: ''};
-try { W.id = localStorage.getItem('hypnomix.wiki') || null; } catch (e) {}
+try {
+  const m = location.hash.match(/^#wiki\/(.+)$/);
+  W.id = (m && decodeURIComponent(m[1])) || localStorage.getItem('hypnomix.wiki') || null;
+} catch (e) {}
 
 (function () {   // the tab's own look, on top of the page's styles
   const st = document.createElement('style');
@@ -204,6 +207,17 @@ function wikiVideos() {     // videos that stream from the website: say so, and 
   });
 }
 
+function wikiCopyText(pre) {
+  let out = '', afterP = false;
+  for (const n of pre.childNodes) {
+    if (n.classList && n.classList.contains('p')) { afterP = true; continue; }
+    let s = n.textContent || '';
+    if (afterP) { s = s.replace(/^ /, ''); afterP = false; }
+    out += s;
+  }
+  return out.replace(/^\s*\$\s?/gm, '');
+}
+
 function wikiAfter() {
   wikiVideos();
   clearTimeout(W.recheck);
@@ -211,18 +225,35 @@ function wikiAfter() {
     if (S.view === 'wiki' && document.activeElement.id !== 'wq') render(); }, 2500);
   document.querySelectorAll('.wa .term pre').forEach(pre => {
     const b = document.createElement('button'); b.className = 'wcopy'; b.textContent = 'copy';
-    b.onclick = () => { const t = [...pre.childNodes].filter(n => !(n.classList && n.classList.contains('p'))).map(n => n.textContent).join('');
-      navigator.clipboard.writeText(t.replace(/^\s*\$\s?/gm, '')).then(() => { b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy', 1200); }); };
+    b.onclick = () => {
+      navigator.clipboard.writeText(wikiCopyText(pre)).then(() => { b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy', 1200); }); };
     pre.parentNode.insertBefore(b, pre);
   });
 }
 
-function wikiOpen(id) {
+function wikiOpen(id, fromHistory) {
+  const prev = W.id;
   W.id = id; try { localStorage.setItem('hypnomix.wiki', id); } catch (e) {}
+  if (!fromHistory) {
+    const h = '#wiki/' + encodeURIComponent(id);
+    try {   // the article on screen before the first link gets its own address too, so Back returns to it
+      if (S.view === 'wiki' && prev && prev !== id && !/^#wiki\//.test(location.hash)) history.replaceState({wiki: prev}, '', '#wiki/' + encodeURIComponent(prev));
+      if (location.hash !== h) history.pushState({wiki: id}, '', h);
+    } catch (e) {}
+  }
   if (S.view !== 'wiki') { go('wiki'); return; }
   W.keep = true;
   render().then(() => { W.keep = false; window.scrollTo(0, 0); const h = document.querySelector('.wa h1'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } });   // the keyboard follows to the article
 }
+
+function wikiFromHash() {
+  const m = location.hash.match(/^#wiki\/(.+)$/);
+  if (!m) return;
+  let id = ''; try { id = decodeURIComponent(m[1]); } catch (e) { return; }
+  if (id && (S.view !== 'wiki' || W.id !== id)) wikiOpen(id, true);
+}
+window.addEventListener('popstate', wikiFromHash);
+window.addEventListener('hashchange', wikiFromHash);
 
 document.addEventListener('click', e => {      // a link to a section of the same article
   const j = e.target.closest('a[data-jump]');

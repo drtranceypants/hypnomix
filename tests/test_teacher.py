@@ -484,5 +484,50 @@ class Wiki(unittest.TestCase):
         self.assertIn("teacher", arts)
 
 
+class TeacherQA(unittest.TestCase):
+    def test_m4_narrow_width_puts_lesson_first_and_scrolls_to_heading(self):
+        """M4: at phone width the lesson comes before the step list, and step navigation scrolls to the heading."""
+        js = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "teacher.js").read_text(encoding="utf-8")
+        self.assertRegex(js, r"@media \(max-width:760px\)\{[^\n]*order:")
+        self.assertIn("scrollIntoView", js)
+        self.assertNotIn("window.scrollTo(0, 0)", js)
+
+    def test_m5_read_next_links_exist_for_every_daw_and_teachJump_guards_missing(self):
+        """M5: every kept step: link in more exists for that DAW, and teachJump handles missing ids."""
+        for d in T.DAWS:
+            valid = {s["id"] for c in T.steps(d, "az") for s in c["steps"]}
+            for lv in T.LEVELS:
+                for c in T.steps(d, lv):
+                    for s in c["steps"]:
+                        for m in s.get("more") or []:
+                            if m.startswith("step:"):
+                                self.assertIn(m[5:], valid, (d, lv, s["id"], m))
+        js = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "teacher.js").read_text(encoding="utf-8")
+        jump = js[js.index("async function teachJump"):js.index("function teachPlay")]
+        self.assertIn("showMsg", jump)
+
+    def test_m8_chosen_level_persists_when_teacher_mode_is_off(self):
+        """m8: choosing a course level while teacher mode is off survives reload without turning teacher mode on."""
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            with mock.patch("hypnomix.app.setup.load", return_value={"daw": "live", "teach_level": "", "teach": False}), \
+                    mock.patch.object(T, "progress_file", return_value=p / "teacher.json"):
+                T.mark("live", "", True, None, "az")
+                st = T.state("live")
+                self.assertEqual(st["level"], "az")
+                self.assertFalse(st["teach"])
+        js = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "teacher.js").read_text(encoding="utf-8")
+        line = next(l for l in js.splitlines() if "if (ds.tlevel)" in l)
+        self.assertIn("teachMark", line)
+
+    def test_c7_no_the_hypnomix_studio_noun(self):
+        """c7: HypnoMix Studio is a name, not 'the HypnoMix Studio'."""
+        root = Path(__file__).resolve().parents[1]
+        for rel in ("hypnomix/app/teacher.js", "hypnomix/app/wiki/articles/18-daw.html",
+                    "hypnomix/app/wiki/articles/18-daw-tour.html", "README.md"):
+            txt = (root / rel).read_text(encoding="utf-8")
+            self.assertNotIn("the HypnoMix Studio", txt, rel)
+
+
 if __name__ == "__main__":
     unittest.main()

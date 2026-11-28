@@ -87,6 +87,7 @@ def steps(daw, level=DEFAULT_LEVEL, honesty=True):
     resolved for it. `honesty=False` leaves out the honesty line (the wiki says it in its HypnoMix Studio article only)."""
     if level not in LEVELS:
         level = DEFAULT_LEVEL
+    valid_ids = {s["id"] for ch in CHAPTERS for s in ch["steps"] if daw in s.get("daws", ALL)}
     out = []
     for ch in CHAPTERS:
         ss = []
@@ -96,7 +97,14 @@ def steps(daw, level=DEFAULT_LEVEL, honesty=True):
             t = {k: s[k] for k in ("id", "title", "say") if k in s}
             for k in EXTRA:
                 if s.get(k):
-                    t[k] = _for_daw(s[k], daw) if k == "settings" else s[k]
+                    if k == "settings":
+                        t[k] = _for_daw(s[k], daw)
+                    elif k == "more":
+                        kept = [m for m in s[k] if not (isinstance(m, str) and m.startswith("step:")) or m[5:] in valid_ids]
+                        if kept:
+                            t[k] = kept
+                    else:
+                        t[k] = s[k]
             if s.get("hear"):
                 t["hear"] = _hear(s["hear"])
             t["how"] = (s.get("how") or {}).get(daw, [])
@@ -603,8 +611,9 @@ def choice():
 def state(daw=None, level=None):
     d, lv, mode = choice()
     daw = daw if daw in DAWS else d if d in DAWS else ""
-    level = level if level in LEVELS else lv or "101"
     p = load_progress()
+    saved_lv = p.get("level") if p.get("level") in LEVELS else ""
+    level = level if level in LEVELS else lv or saved_lv or "101"
     return dict(daw=daw, daws=DAWS, level=level, levels=LEVELS, teach=bool(lv), mode=mode,
                 chapters=steps(daw, level) if daw else [],
                 done=sorted(p.get(daw, {}).get("done", [])) if daw else [], at=p.get(daw, {}).get("at", "") if daw else "",
@@ -620,11 +629,13 @@ def mark(daw, sid, done=True, at=None, level=None):
     q["done"] = sorted(s)
     if at is not None:
         q["at"] = at
+    if level in LEVELS:
+        p["level"] = level
     save_progress(p)
     return state(daw, level)
 
 
-# ---------------------------------------------------------------- the tours inside the HypnoMix Studio
+# ---------------------------------------------------------------- the tours inside HypnoMix Studio
 # The DAW page (hypnomix/app/daw/js/tour.js) keeps its progress here as well as in the browser: the answer to the first offer
 # ("accepted" / "declined"), which tours are done, and the step each unfinished one was left at. Kept under the key "dawtour" of
 # the same progress file, apart from the courses' own entries. The page sends its whole state; this keeps only what is sane.

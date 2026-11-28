@@ -32,7 +32,7 @@ def slug(t):
 def inline(s):
     s = html.escape(s, quote=False)
     s = re.sub(r"`([^`]+)`", lambda m: f"<code>{m.group(1)}</code>", s)
-    s = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"\*\*((?:[^*]|\*(?!\*))+)\*\*", r"<b>\1</b>", s)
     s = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"<i>\1</i>", s)
 
     def link(m):
@@ -210,9 +210,11 @@ def link_files(arts):
     """Mentions of a repo file become links: to its article when it is in the wiki (`docs/LIVE.md`,
     [the app](docs/APP.md)), else to the file on GitHub ([the guide](GUIDE.md))."""
     by = {a["src"]: a["id"] for a in arts if a.get("src")}
+    ids = {a["id"] for a in arts if a.get("id")}
     code = re.compile(r"<code>(" + "|".join(re.escape(k) for k in sorted(by, key=len, reverse=True)) + r")</code>") \
         if by else None
     href = re.compile(r'<a href="((?:docs/)?[\w./-]+\.md)(#[^"]*)?">')
+    art_href = re.compile(r'<a href="(?:\.\./)*hypnomix/app/wiki/articles/\d+-([\w-]+)\.html(?:#[^"]*)?">')
 
     def to(m):
         path = m.group(1)
@@ -222,6 +224,7 @@ def link_files(arts):
     out = []
     for a in arts:
         h = href.sub(to, a["html"])
+        h = art_href.sub(lambda m: f'<a data-wiki="{m.group(1)}" href="#">' if m.group(1) in ids else m.group(0), h)
         if code:
             h = code.sub(lambda m: f'<a data-wiki="{by[m.group(1)]}" href="#"><code>{m.group(1)}</code></a>', h)
         out.append(dict(a, html=h) if h != a["html"] else a)
