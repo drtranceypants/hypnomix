@@ -24,7 +24,7 @@ import json, math, os, re, unicodedata
 READ_ONLY = frozenset({
     "hello_world", "session_get_info", "session_list_snapshots", "transport_get_state", "markers_list",
     "tracks_list", "track_get_info", "track_get_regions", "track_get_fader", "region_get_info", "region_get_peaks",
-    "plugin_get_description", "plugin_list_available", "midi_note_list", "midi_note_get_json", "meters_get",
+    "plugin_get_description", "plugin_list_available", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close", "midi_note_list", "midi_note_get_json", "meters_get",
     "export_status", "region_get_warp", "playlist_list", "take_list", "plugin_get_sidechain", "group_list",
     "session_get_card", "cue_list", "ab_list",
     # MIDI inputs and MPE (only an engine that lists them has them): the port list, a track's MPE setting and the
@@ -941,7 +941,7 @@ SECOND_FORMS = """
 
 
 # Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py).
-NEVER_OFFERED = frozenset({"meters_stream_info"})
+NEVER_OFFERED = frozenset({"meters_stream_info", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close"})
 
 
 def _order(enabled):

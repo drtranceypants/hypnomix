@@ -235,8 +235,10 @@
   HX.mockDeviceTools = {
     call(name, args) {
       args = args || {};
-      const d = findDev(args.id, args.pluginIndex);
-      if (!d) return Promise.reject(new Error('Unknown device: ' + args.id + '[' + args.pluginIndex + ']'));
+      const tid = args.track !== undefined ? args.track : args.id;
+      const pix = args.plugin !== undefined ? args.plugin : args.pluginIndex;
+      const d = findDev(tid, pix);
+      if (!d) return Promise.reject(new Error('Unknown device: ' + tid + '[' + pix + ']'));
       if (name === 'plugin_get_description') {
         return Promise.resolve({
           plugin: { name: d.name, maker: d.maker || 'HypnoMix' },
@@ -260,7 +262,7 @@
         p.v = args.value;
         return Promise.resolve({ ok: true, value: p.v });
       }
-      const k = devKey(args.id, args.pluginIndex);
+      const k = devKey(tid, pix);
       const hasEditor = d.hasEditor !== undefined ? !!d.hasEditor : d.kind !== 'hx';
       if (name === 'plugin_editor_state') {
         return Promise.resolve({ hasEditor, open: !!(hasEditor && editorState.get(k)) });

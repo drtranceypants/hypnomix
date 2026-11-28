@@ -65,12 +65,19 @@
     if (HX.mockDeviceTools) return HX.mockDeviceTools.call(name, args || {});
     return Promise.reject(new Error('Tool unavailable: ' + name));
   }
+  function isHxDevice(d) {
+    if (!d) return false;
+    if (d.kind === 'hx') return true;
+    const n = (d.name || '').trim();
+    return /^hx\b/i.test(n) || (d.maker && /hypnomix/i.test(d.maker));
+  }
   function loadEditorState(t, d, di) {
     if (!hasEditorTools() || d._editorLoading || (d._editor && d._editor.loaded)) return Promise.resolve(d._editor || null);
     d._editorLoading = true;
     const pluginIndex = d.real ? d.index : di;
-    return callDeviceTool('plugin_editor_state', { id: t.id, pluginIndex }).then((st) => {
-      d._editor = { hasEditor: !!(st && st.hasEditor), open: !!(st && st.open), loaded: true };
+    return callDeviceTool('plugin_editor_state', { track: t.id, plugin: pluginIndex }).then((st) => {
+      const hasEd = (st && typeof st.hasEditor === 'boolean') ? st.hasEditor : !isHxDevice(d);
+      d._editor = { hasEditor: hasEd, open: !!(st && st.open), loaded: true };
       d._editorLoading = false;
       render();
       return d._editor;
@@ -85,11 +92,17 @@
     const pluginIndex = d.real ? d.index : di;
     const nextOpen = !d._editor.open;
     try {
-      const r = await callDeviceTool(nextOpen ? 'plugin_editor_open' : 'plugin_editor_close', { id: t.id, pluginIndex });
+      const r = await callDeviceTool(nextOpen ? 'plugin_editor_open' : 'plugin_editor_close', { track: t.id, plugin: pluginIndex });
       d._editor.open = r && typeof r.open === 'boolean' ? r.open : nextOpen;
       render();
     } catch (e) {
-      HX.toast && HX.toast((nextOpen ? 'Open' : 'Close') + ' window failed: ' + e.message, 3200);
+      const msg = (e && e.message) ? e.message : String(e);
+      if (nextOpen && /no (editor|window)/i.test(msg)) {
+        d._editor.hasEditor = false;
+        d._editor.open = false;
+        render();
+      }
+      HX.toast && HX.toast(msg, 3200);
     }
   }
   HX.loadPluginEditorState = loadEditorState;
