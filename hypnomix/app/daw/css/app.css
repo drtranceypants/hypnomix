@@ -534,6 +534,14 @@ button { cursor: default; }
 .br-note { padding: var(--s3) var(--s5); color: var(--tx3); font-size: var(--fs-xs); line-height: 1.45; white-space: normal; }
 .br-note code { display: block; margin-top: var(--s2); font-family: var(--mono); color: var(--tx2); word-break: break-all; user-select: all; }
 .br-note .btn { display: block; margin-top: var(--s3); }
+.br-item.subcat { color: var(--tx3); font-weight: 600; font-size: var(--fs-xs); padding-left: var(--s6); height: 19px; }
+.br-item.plugin-bad { color: var(--tx3); opacity: .55; cursor: not-allowed; }
+.br-item.plugin-bad:hover { background: transparent; color: var(--tx3); }
+.br-item .br-reason { margin-left: auto; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.br-plug-bar { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s4); border-bottom: 1px solid var(--line); background: var(--bg1); font-size: var(--fs-xs); color: var(--tx2); }
+.br-plug-bar .btn { margin-left: auto; height: 18px; padding: 0 var(--s3); font-size: var(--fs-xs); }
+.br-plug-prog { height: 3px; background: var(--bg0); overflow: hidden; }
+.br-plug-prog i { display: block; height: 100%; background: var(--acc); transition: width .15s linear; }
 
 /* ───────────── assistant dock ───────────── */
 .assistant { display: flex; flex-direction: column; position: relative; }

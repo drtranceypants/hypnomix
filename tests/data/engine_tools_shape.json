@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (157 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (160 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3709,6 +3709,52 @@
     "bar"
    ],
    "title_len": 9
+  },
+  {
+   "name": "plugin_rescan",
+   "desc_len": 64,
+   "properties": {
+    "formats": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "force": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "plugin_scan_status",
+   "desc_len": 72,
+   "properties": {},
+   "required": [],
+   "title_len": 18
+  },
+  {
+   "name": "plugin_blocklist",
+   "desc_len": 76,
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "list",
+      "remove"
+     ]
+    },
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 16
   }
  ]
 }

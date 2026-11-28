@@ -8,12 +8,16 @@
      double-click     puts it on a new track at the playhead
      Enter            puts it on the selected audio track at the playhead (a new track when none is selected)
      drag             onto a track, or below the tracks for a new one
-   A file's path never comes from the page: the app works it out from the id, and only for an id it listed. */
+   A file's path never comes from the page: the app works it out from the id, and only for an id it listed.
+   The "Plug-ins" section lists scanned plug-ins (plugin_list_available + plugin_scan_status + plugin_blocklist),
+   grouped by format and category, with search, Rescan (plugin_rescan) and insert on double-click, Enter or drag onto
+   a track (live.js addPlugin); it is hidden when the engine has no plugin_list_available. */
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   let root, list, cats, query = '', cat = 'afx', selItem = null;
   let previewing = null, prevBtn = null, prevName = null, prevMeta = null;
+  let scannedPlugins = [], scanStatus = { scanning: false, scanned: 0, total: 0, current: '' }, scanTimer = null, rescanBusy = false;
 
   const ICON = {
     sounds: 'M2 9c2-6 4 6 6 0s4 6 6 0', drums: 'M3 6h10v5H3zM3 6l2-3h6l2 3', inst: 'M2 4h12v8H2zM5 4v5M8 4v5M11 4v5', afx: 'M3 12V4M8 12V4M13 12V4M1.5 9h3M6.5 6h3M11.5 10h3',
@@ -198,6 +202,160 @@
     }
   }
 
+  function hasTool(name) {
+    if (HX.mcp && HX.mcp.connected) return HX.mcp.has(name);
+    return !!(HX.mockPluginTools);
+  }
+  function pluginsFeatureEnabled() {
+    return hasTool('plugin_list_available');
+  }
+  function callPluginTool(name, args) {
+    if (HX.mcp && HX.mcp.connected) return HX.mcp.call(name, args || {});
+    if (HX.mockPluginTools) return HX.mockPluginTools.call(name, args || {});
+    return Promise.reject(new Error('Tool unavailable: ' + name));
+  }
+
+  async function refreshPlugins() {
+    if (!pluginsFeatureEnabled()) {
+      scannedPlugins = [];
+      if (cat === 'plug') cat = 'afx';
+      if (root) { renderCats(); renderItems(); }
+      return;
+    }
+    try {
+      const [avail, status, blk] = await Promise.all([
+        callPluginTool('plugin_list_available', {}),
+        hasTool('plugin_scan_status') ? callPluginTool('plugin_scan_status', {}).catch(() => null) : Promise.resolve(null),
+        hasTool('plugin_blocklist') ? callPluginTool('plugin_blocklist', {}).catch(() => null) : Promise.resolve(null),
+      ]);
+      const byId = new Map();
+      ((avail && avail.plugins) || []).forEach((p) => {
+        if (p.hidden || p.status === 'hidden' || p.status === 'concealed') return;
+        const id = p.pluginId || p.uniqueId || p.name;
+        byId.set(id, Object.assign({
+          pluginId: p.pluginId || id,
+          uniqueId: p.uniqueId || id,
+          name: p.name,
+          format: p.format || p.typeLabel || p.type || 'Other',
+          type: p.type || p.format || '',
+          category: p.category || (p.isInstrument ? 'Instrument' : p.isEffect ? 'Effect' : 'Other'),
+          maker: p.maker || p.creator || '',
+          status: p.status || 'ok',
+          reason: p.reason || '',
+        }, p));
+      });
+      /* the engine keys its blocklist and watchdog list by the plug-in's uniqueId and its scan failures by path,
+         while the list's pluginId is "type:uniqueId": find a listed plug-in by any of the three */
+      const alias = new Map();
+      byId.forEach((p) => [p.pluginId, p.uniqueId, p.path].forEach((k) => { if (k && !alias.has(k)) alias.set(k, p); }));
+      const arr = (v) => (Array.isArray(v) ? v : []);
+      const bypassed = arr(status && status.bypassed).map((b) => Object.assign({ status: 'failed' }, b));   /* scan_status: plug-ins the watchdog switched off */
+      const failed = arr(status && status.failed).map((f) => {                                               /* scan_status: files the last scan could not load */
+        const base = String(f.path || '').split(/[\\/]/).filter(Boolean).pop() || 'Plug-in';
+        return Object.assign({}, f, { id: f.path, name: base.replace(/\.[A-Za-z0-9]+$/, ''), format: String(f.format || 'Other').toUpperCase(),
+          status: f.status === 'blacklisted' ? 'blocklisted' : 'failed', reason: f.reason || 'Scan failed' });
+      });
+      arr(blk && (blk.entries || blk.plugins)).concat(bypassed, failed).forEach((b) => {
+        const id = b.pluginId || b.uniqueId || b.id || b.name;
+        const prev = byId.get(id) || alias.get(id) || alias.get(b.uniqueId) || alias.get(b.path);
+        if (prev) {
+          prev.status = b.status || 'blocklisted';
+          prev.reason = b.reason || prev.reason || 'Blocklisted';
+        } else {
+          const row = {
+            pluginId: id,
+            uniqueId: b.uniqueId || id,
+            name: b.name || id,
+            format: b.format || b.type || 'Other',
+            type: b.type || b.format || '',
+            category: b.category || 'Other',
+            maker: b.maker || '',
+            status: b.status || 'blocklisted',
+            reason: b.reason || 'Blocklisted',
+          };
+          byId.set(id, row);
+          [id, b.uniqueId, b.path].forEach((k) => { if (k && !alias.has(k)) alias.set(k, row); });
+        }
+      });
+      scannedPlugins = Array.from(byId.values());
+      if (status) scanStatus = Object.assign({ scanning: false, scanned: scannedPlugins.length, total: scannedPlugins.length, current: '' }, normScan(status));
+      if (root) { renderCats(); renderItems(); }
+      if (scanStatus.scanning) scheduleScanPoll();
+    } catch (e) {
+      if (HX.log) HX.log('err', 'plugin_list_available · ' + e.message);
+      if (root) { renderCats(); renderItems(); }   /* the other lists (live.js filled them) are still shown */
+    }
+  }
+
+  /* the engine's plugin_scan_status: { scanning, currentPlugin, counts: {au, vst3, ...} } (no total); older shapes carry scanned/total/current */
+  function normScan(st) {
+    const o = Object.assign({}, st);
+    if (st.currentPlugin != null && o.current == null) o.current = st.currentPlugin;
+    if (st.counts && typeof st.counts === 'object' && o.scanned == null) {
+      o.scanned = Object.keys(st.counts).reduce((a, k) => a + (Number(st.counts[k]) || 0), 0);
+    }
+    return o;
+  }
+
+  function scheduleScanPoll() {
+    clearTimeout(scanTimer);
+    if (!hasTool('plugin_scan_status')) return;
+    scanTimer = setTimeout(async () => {
+      try {
+        const st = await callPluginTool('plugin_scan_status', {});
+        if (st) scanStatus = Object.assign({}, scanStatus, normScan(st), rescanBusy ? { scanning: true } : {});
+        if (root && cat === 'plug') renderItems();
+        if (scanStatus.scanning) scheduleScanPoll();
+        else await refreshPlugins();
+      } catch (e) { scanStatus.scanning = false; if (root && cat === 'plug') renderItems(); }
+    }, 120);
+  }
+
+  async function rescanPlugins() {
+    if (!hasTool('plugin_rescan') || scanStatus.scanning) return;
+    try {
+      /* the engine's plugin_rescan starts the scan and returns ({started: true}); scan_status then says scanning until it is done.
+         Progress shows at once and the poll keeps going while scan_status says scanning */
+      scanStatus = Object.assign({}, scanStatus, { scanning: true, scanned: 0, total: 0, current: '' });
+      if (root) renderItems();
+      rescanBusy = true;
+      scheduleScanPoll();
+      const r = await callPluginTool('plugin_rescan', {});
+      rescanBusy = false;
+      if (r && r.total) scanStatus.total = r.total;
+      if (!(r && r.scanning)) { scanStatus.scanning = false; clearTimeout(scanTimer); await refreshPlugins(); }
+    } catch (e) {
+      rescanBusy = false; scanStatus.scanning = false; clearTimeout(scanTimer); if (root) renderItems();
+      if (HX.toast) HX.toast('Rescan failed: ' + e.message, 3200);
+    }
+  }
+
+  async function insertPlugin(track, p) {
+    if (!p) return;
+    if (p.status === 'failed' || p.status === 'blocklisted') {
+      if (HX.toast) HX.toast(p.name + ': ' + (p.reason || p.status), 3200);
+      return;
+    }
+    const t = track || HX.track(S.ui.trackId);
+    if (!t) return HX.toast && HX.toast('Pick a track first');
+    if (HX.mcp && HX.mcp.connected) {
+      /* through live.js: checks the edit lock, reads the chain back and records one undo step (plugChain) */
+      if (HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p, { viaAdd: HX.mcp.has('plugin_add') });
+      return;
+    }
+    try {
+      await callPluginTool('plugin_add', { id: t.id, pluginId: p.pluginId, uniqueId: p.uniqueId, type: p.type, name: p.name });
+      HX.log && HX.log('mock', 'plugin_add ' + JSON.stringify({ id: t.id, pluginId: p.pluginId }));
+      HX.toast && HX.toast('Added ' + p.name + ' to ' + t.name);
+      S.ui.bottom = 'devices'; HX.emit('devices'); HX.emit('session-light');
+    } catch (e) {
+      HX.toast && HX.toast('Could not add ' + p.name + ': ' + e.message, 3200);
+    }
+  }
+  HX.insertPlugin = insertPlugin;
+  HX.refreshBrowserPlugins = refreshPlugins;
+  HX.rescanBrowserPlugins = rescanPlugins;
+
   HX.mountBrowser = function () {
     root = HX.$('#browser');
     root.innerHTML = '';
@@ -222,6 +380,7 @@
     );
     renderCats(); renderItems(); updatePreviewUI();
     SN.load();
+    refreshPlugins();
   };
 
   function pick(id) { cat = id; selItem = null; renderCats(); renderItems(); updatePreviewUI(); if (SOUND_CATS.includes(id) || placeKey(id)) SN.load(); }
@@ -229,7 +388,7 @@
   function renderCats() {
     cats.innerHTML = '';
     cats.append(h('div.br-group.label', null, 'Categories'));
-    HX.BROWSER.cats.forEach((c) => cats.append(catRow(c)));
+    HX.BROWSER.cats.forEach((c) => { if (c.id !== 'plug' || pluginsFeatureEnabled()) cats.append(catRow(c)); });
     cats.append(h('div.br-group.label', null, 'Places'));
     const d = HX.api && HX.api.inApp ? SN.data : null;
     /* in the app the places are the app's own (one This Project, the User Library, added folders, Other Apps) */
@@ -254,17 +413,105 @@
     cats.append(h('div.br-cat', { onclick: () => HX.leavePage('/#store'), 'data-info': 'Store · get free plug-ins, instruments, drum kits and sample packs' }, svg('plug'), 'Store', h('small', null, '↗')));
   }
   function catRow(c) {
-    const n = c.id === 'snaps' ? S.session.snapshots.length : c.n;
-    return h('div.br-cat' + (cat === c.id ? '.on' : ''), { tabIndex: 0, role: 'button', onclick: () => pick(c.id), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
+    const n = c.id === 'snaps' ? S.session.snapshots.length : c.id === 'plug' ? scannedPlugins.length : c.n;
+    return h('div.br-cat' + (cat === c.id ? '.on' : ''), { 'data-cat': c.id, tabIndex: 0, role: 'button', onclick: () => pick(c.id), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
   }
 
   function items() {
     if (cat === 'snaps') return (S.session.snapshots || []).map((s) => ({ name: s.name, sub: s.current ? 'current' : (s.when || ''), snap: true, current: !!s.current, raw: s }));
     return (HX.BROWSER.items[cat] || []).map(asItem);
   }
+  function renderPluginsSection() {
+    const bar = h('div.br-plug-bar');
+    const pct = scanStatus.total > 0 ? Math.min(100, Math.round((scanStatus.scanned / scanStatus.total) * 100)) : 0;
+    const label = scanStatus.scanning
+      ? 'Scanning ' + scanStatus.scanned + '/' + (scanStatus.total || '?') + (scanStatus.current ? ' · ' + scanStatus.current : '…')
+      : scannedPlugins.length + ' plug-ins';
+    bar.append(h('span.br-plug-status', null, label));
+    if (hasTool('plugin_rescan')) {
+      bar.append(h('button.btn.ghost.br-rescan', {
+        disabled: !!scanStatus.scanning,
+        onclick: () => rescanPlugins(),
+        'data-info': 'Rescan installed plug-ins',
+      }, scanStatus.scanning ? 'Scanning…' : 'Rescan'));
+    }
+    list.append(bar);
+    if (scanStatus.scanning) {
+      const prog = h('div.br-plug-prog', null, h('i', { style: { width: pct + '%' } }));
+      list.append(prog);
+    }
+    const filtered = scannedPlugins.filter((p) => {
+      if (!query) return true;
+      return (p.name || '').toLowerCase().includes(query)
+        || (p.format || '').toLowerCase().includes(query)
+        || (p.category || '').toLowerCase().includes(query)
+        || (p.maker || '').toLowerCase().includes(query)
+        || (p.reason || '').toLowerCase().includes(query);
+    });
+    if (!filtered.length) {
+      list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, query ? 'No matching plug-ins' : 'No scanned plug-ins'));
+      return;
+    }
+    const byFormat = new Map();
+    filtered.forEach((p) => {
+      const fmt = p.format || 'Other';
+      const c = p.category || 'Other';
+      if (!byFormat.has(fmt)) byFormat.set(fmt, new Map());
+      const byCat = byFormat.get(fmt);
+      if (!byCat.has(c)) byCat.set(c, []);
+      byCat.get(c).push(p);
+    });
+    Array.from(byFormat.keys()).sort().forEach((fmt) => {
+      list.append(h('div.br-item.folder', { 'data-format': fmt }, fmt));
+      const byCat = byFormat.get(fmt);
+      Array.from(byCat.keys()).sort().forEach((cName) => {
+        list.append(h('div.br-item.subcat', { 'data-category': cName }, cName));
+        byCat.get(cName).slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((p) => {
+          const bad = p.status === 'failed' || p.status === 'blocklisted';
+          const reason = p.reason || (p.status === 'failed' ? 'Scan failed' : p.status === 'blocklisted' ? 'Blocklisted' : '');
+          const info = bad ? p.name + ' · ' + reason : p.name + ' (' + fmt + ' · ' + cName + ') · double-click or drag onto a track';
+          const row = h('div.br-item' + (selItem === p.pluginId ? '.sel' : '') + (bad ? '.plugin-bad' : ''), {
+            draggable: bad ? 'false' : 'true',
+            tabindex: bad ? '-1' : '0',
+            title: bad ? reason : info,
+            'data-plugin-id': p.pluginId,
+            'data-status': p.status || 'ok',
+            'data-info': info,
+          }, h('i.ico.fx'), p.name, bad ? h('small.br-reason', null, reason) : null);
+          row.addEventListener('click', () => select(row, p.pluginId));
+          row.addEventListener('dblclick', () => insertPlugin(null, p));
+          row.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); insertPlugin(null, p); } });
+          if (!bad) {
+            row.addEventListener('dragstart', (e) => {
+              HX._dragPlugin = p;
+              if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'copy';
+                e.dataTransfer.setData('application/x-hypnomix-plugin', JSON.stringify(p));
+                e.dataTransfer.setData('text/plain', p.name);
+              }
+            });
+            row.addEventListener('dragend', () => { HX._dragPlugin = null; });
+          }
+          list.append(row);
+        });
+      });
+    });
+  }
+
   const placeName = (k) => { const p = SN.data && SN.data.places.find((x) => x.id === k); return p ? p.name : null; };
   function renderItems() {
     list.innerHTML = '';
+    if (cat === 'plug' && pluginsFeatureEnabled()) {
+      renderPluginsSection();
+      /* plug-ins on the disk the engine does not list (SN.fill): greyed, never insertable */
+      const off = query ? [] : (HX.BROWSER.items.plug || []).filter((x) => x && x.off);
+      if (off.length) {
+        list.append(h('div.br-item.folder', null, 'Installed, not scanned'));
+        off.forEach((it) => list.append(h('div.br-item.off', { 'data-info': hint('plug', it) }, h('i.ico.fx'), h('span.br-name', null, it.name), h('small', null, it.sub))));
+      }
+      if (!query && SN.data) footNote();
+      return;
+    }
     if (cat === 'snaps' && !query) {
       const bar = h('div.snap-bar', null,
         h('button.btn', { type: 'button', id: 'btnNewSnapshot', onclick: () => HX.newSnapshot && HX.newSnapshot(), 'data-info': 'Save a quick snapshot of the open session (session_quick_snapshot)' }, 'New snapshot'));
@@ -282,6 +529,12 @@
         if (it.id) seen.add(it.id);
         arr.push(Object.assign({}, it, { cat: k }));
       }));
+      if (pluginsFeatureEnabled()) {
+        scannedPlugins.forEach((p) => {
+          if (!((p.name || '') + ' ' + (p.format || '') + ' ' + (p.category || '')).toLowerCase().includes(query)) return;
+          arr.push({ name: p.name, cat: 'plug', plugin: p, sub: p.status === 'failed' || p.status === 'blocklisted' ? (p.reason || p.status) : p.format });
+        });
+      }
     }
     const more = Math.max(0, arr.length - ROWS_MAX);
     if (more) arr = arr.slice(0, ROWS_MAX);
@@ -306,7 +559,8 @@
       const switchBtn = it.snap && !it.current
         ? h('button.snap-go', { type: 'button', onclick: (e) => { e.stopPropagation(); HX.switchSnapshot && HX.switchSnapshot(it.raw); }, 'data-info': 'Switch to snapshot ' + it.name }, 'Open')
         : null;
-      const row = h('div.br-item' + (selItem === key ? '.sel' : '') + (it.current ? '.cur' : '') + (it.off ? '.off' : '') + (it.kind === 'kit' ? '.kit' : ''), {
+      const bad = it.plugin && (it.plugin.status === 'failed' || it.plugin.status === 'blocklisted');
+      const row = h('div.br-item' + (selItem === key ? '.sel' : '') + (it.current ? '.cur' : '') + (it.off ? '.off' : '') + (bad ? '.plugin-bad' : '') + (it.kind === 'kit' ? '.kit' : ''), {
         'data-info': hint(k, it),
         'aria-current': it.current ? 'true' : undefined,
         draggable: snd ? 'true' : undefined,
@@ -327,7 +581,7 @@
         });
       }
       row.addEventListener('click', () => select(row, key));
-      row.addEventListener('dblclick', () => activate(k, it));
+      row.addEventListener('dblclick', () => (it.plugin ? insertPlugin(null, it.plugin) : activate(k, it)));
       list.append(row);
     });
     if (more) list.append(h('div.br-note', null, more + ' more here: type in Search to find them'));
@@ -373,6 +627,10 @@
   /* what a plug-in of the engine's list is, in 1 to 3 words ("room reverb"): shown next to its name, and searched */
   const what = (n) => (HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.whatFor(n)) || '';
   function hint(k, it) {
+    if (it.plugin) {
+      const bad = it.plugin.status === 'failed' || it.plugin.status === 'blocklisted';
+      return bad ? it.plugin.name + ' · ' + (it.plugin.reason || it.plugin.status) : it.plugin.name + ' · double-click to add to the selected track';
+    }
     if (it.off) return it.name + ' · installed on this computer, but the engine has not scanned it, so it cannot be added yet';
     if (it.id) return it.name + (fmtMeta(it) ? ' · ' + fmtMeta(it) : '') + ' · ▶ or Space: hear it · double-click: new track at the playhead · Enter: onto the selected track · or drag onto a track'
       + (it.kind === 'loop' && it.src === 'built-in' ? ' · made at ' + S.session.tempo + ' bpm' : '') + (it.kind === 'kit' ? ' · this is the kit’s demo: its loops are listed under it, its hits under Samples' : '') + (it.note ? ' · ' + it.note : '');
@@ -457,7 +715,8 @@
   };
 
   HX.on('session', () => { if (root) { SN.load(true); renderCats(); renderItems(); } DK.afterImport(); });
-  HX.on('browser', () => root && (renderCats(), renderItems()));
+  HX.on('browser', () => root && (renderCats(), renderItems()));   /* the sounds or the engine's plug-in list arrived (live.js) */
+  HX.on('live', () => root && refreshPlugins());
   HX.on('snapshots', () => { if (root) { renderCats(); if (cat === 'snaps') renderItems(); } });
   HX.on('transport', () => { if (HX.T && HX.T.playing && previewing) stopPreview(); });
   HX.showSnapshots = () => { cat = 'snaps'; renderCats(); renderItems(); };
