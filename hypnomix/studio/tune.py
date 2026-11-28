@@ -11,15 +11,19 @@ pitch while leaving everything inside the note (vibrato, scoops, slides, breath)
   amount   how far to pull each note (default 0.35: extremely gentle; 1.0 = fully in tune)
   leave    notes already within --tolerance cents are untouched; a note sung halfway between two
            notes that neither the key nor the guide can settle is flagged, not changed
+  sure     a note's pitch is read where it settles (not its scoop in or fall off). A note with too little
+           settled pitch to measure (very short, or sliding all the way) is moved less, or left alone (UNSURE)
   drift    optional (--drift 0.5): also flatten slow pitch drift inside long notes; vibrato stays
   chord    every correction is checked against the chord the instruments play under the note (--chords
            INSTRUMENTAL.wav, else the --ref mix). A target that clashes with the chord while the other neighbour
            fits it is NOT moved: it is asked about (ASK in the report). Answer with --note-answer 0:15.32=C.
            Applying corrections without a chord source is refused (--no-chord-check to override).
 
-The shift is done by Rubber Band (R3 engine, formants preserved so the voice keeps its character),
-then the output is aligned back to the input sample-for-sample so it drops straight into Live. Only the
-notes that move are replaced (each +-20 ms, 10 ms crossfades): every other sample is the original take.
+The shift is done by Rubber Band (R3 engine, formants preserved so the voice keeps its character). Each
+correction glides in and out over about 80 ms (an S-curve, not a step), moved notes that follow each other
+within 0.2 s stay shifted across the gap, and each shifted stretch is joined to the take where its waveform
+lines up with the original, so there is no click, level dip or pitch jump at a join. Only the stretches
+with a moved note are replaced (about 0.1 s past each end): every other sample is the original take.
 
 Usage:
   hypnomix tune IN.wav OUT.wav --ref MIX.wav [--chords INSTRUMENTAL.wav] [--key "A minor"] [--amount 0.35] [--guide LEAD.wav]
@@ -156,11 +160,55 @@ def _track_pitch(y, sr):
         coarse_m = librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0))
         fine_m = librosa.hz_to_midi(np.maximum(fine[: len(f0)], 1.0))
         best = np.where(np.abs(fine_m - coarse_m) < 0.5, fine_m, coarse_m)
-        m = np.where(voiced & (prob > 0.3), best, np.nan)
+        m = fold_octave_slips(np.where(voiced & (prob > 0.3), best, np.nan))
         k0 = i0 // HOP
         k1 = min(n_frames, k0 + len(m))
         midi[k0:k1] = m[: k1 - k0]
     return midi
+
+
+def fold_octave_slips(m, max_s=0.08):
+    """The tracker sometimes reads a few frames an octave off in the middle of a note. A run shorter than max_s
+    that sits a whole octave (within 0.6 semitone) from the voiced frames on BOTH sides is folded back."""
+    m = np.array(m, float)
+    ok = np.isfinite(m)
+    n, k, lim = len(m), 1, max(1, int(max_s / (HOP / SR_A)))
+    while k < n - 1:
+        if ok[k] and ok[k - 1] and abs(abs(m[k] - m[k - 1]) - 12) < 0.6:
+            j = k
+            while j < n and ok[j] and abs(m[j] - m[k]) < 0.6:
+                j += 1
+            if j < n and ok[j] and j - k <= lim and abs(m[j] - m[k - 1]) < 0.6:
+                m[k:j] += 12 * round((m[k - 1] - m[k]) / 12)
+                k = j
+                continue
+        k += 1
+    return m
+
+
+def note_centre(body):
+    """(centre, sure) for one note's pitch frames. The centre is where the note SETTLES: the median of the frames
+    where the pitch is not travelling (vibrato averaged out over ~170 ms first), so a scoop in, a fall off or a
+    slide to the next note does not pull it. `sure` (0-1) says how much settled pitch there was to measure:
+    under ~50 ms the centre can be tens of cents out (measured on synthetic notes), from ~150 ms it is within
+    a few cents. A wide spread of the settled part lowers it too."""
+    from scipy.ndimage import uniform_filter1d
+    body = np.asarray(body, float)
+    L = len(body)
+    core = body[int(L * 0.2): max(int(L * 0.2) + 1, int(L * 0.85))]     # the old estimate: the middle of the note
+    fallback = float(np.nanmedian(core)) if np.isfinite(core).any() else float("nan")
+    if L < 8 or not np.isfinite(body).all():
+        return fallback, 0.0 if L < 8 else 0.5
+    dt = HOP / SR_A
+    s = uniform_filter1d(body, min(17, L | 1), mode="nearest")
+    still = np.abs(np.gradient(s)) / dt < 1.5                            # semitones per second
+    still[:max(1, int(L * 0.1))] = False
+    if still.sum() < 5:
+        return fallback, 0.0
+    centre = float(np.median(s[still]))
+    spread = 1.4826 * float(np.median(np.abs(s[still] - centre)))
+    sure = np.clip((still.sum() * dt - 0.05) / 0.10, 0, 1) * np.clip(1 - (spread - 0.10) / 0.20, 0, 1)
+    return centre, float(sure)
 
 
 def frame_time(k):
@@ -205,10 +253,7 @@ def segment_notes(midi, min_s=0.12, split=0.7):
                     notes.append(dict(k0=k + a, k1=k + b))
         k = j
     for nt in notes:
-        body = midi[nt["k0"]:nt["k1"]]
-        L = len(body)
-        core = body[int(L * 0.2): max(int(L * 0.2) + 1, int(L * 0.85))]  # skip the scoop in and the fall off
-        nt["centre"] = float(np.nanmedian(core))
+        nt["centre"], nt["sure"] = note_centre(midi[nt["k0"]:nt["k1"]])  # where it settles, and how surely
         nt["t0"], nt["t1"] = frame_time(nt["k0"]), frame_time(nt["k1"])
     return notes
 
@@ -428,7 +473,11 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
             n["target"], n["why"] = best + off, "your answer"
             n["cents"] = (n["centre"] - n["target"]) * 100
             n["action"] = "fix" if abs(n["cents"]) >= 1 else "ok"
-        n["shift"] = -n["cents"] / 100 * a.amount if n["action"] == "fix" else 0.0
+        # a note too short or unsteady to measure well is moved less, or not at all (your own answer is trusted)
+        sure = 1.0 if ans is not None else float(n.get("sure", 1.0))
+        if n["action"] == "fix" and sure < 0.25:
+            n["action"] = "unsure"
+        n["shift"] = -n["cents"] / 100 * a.amount * sure if n["action"] == "fix" else 0.0
     return notes
 
 
@@ -446,26 +495,90 @@ def parse_note_answers(items):
 
 
 # ---------------------------------------------------------------- shift curve + render
-def shift_curve(midi, notes, a, ramp_s=0.03):
-    """Semitone shift per analysis frame: constant inside a note, ramped between notes."""
-    n = len(midi)
-    curve = np.full(n, np.nan)
-    for nt in notes:
-        curve[nt["k0"]:nt["k1"]] = nt["shift"]
-        if a.drift > 0 and nt["action"] == "fix" and nt["t1"] - nt["t0"] > 0.4:
-            body = midi[nt["k0"]:nt["k1"]]
-            slow = _median(np.nan_to_num(body, nan=nt["centre"]), int(0.3 / (HOP / SR_A)) | 1)
-            curve[nt["k0"]:nt["k1"]] += -(slow - nt["centre"]) * a.drift
-    # fill gaps by linear interpolation (unvoiced bits glide from one correction to the next)
-    idx = np.arange(n)
-    have = np.isfinite(curve)
+RAMP_S = 0.08         # a correction glides in and out over about this long (an S-curve, never a step)
+BRIDGE_S = 0.2        # moved notes closer than this stay in the shifted audio across the gap between them
+LEAD_S = 0.08         # the shifter starts reacting ~40 ms before a pitch change: join the original before that
+TAIL_S = 0.015        # ...and join back this long after the glide out has ended
+XFADE_S = 0.03        # length of each join
+MERGE_S = 0.2         # two corrections closer than this share one pass (no room for two clean joins between them)
+EPS_ST = 0.002        # inside a shared pass the shifter never returns to exactly zero (it would re-sync with a glitch)
+
+
+def soften_curve(raw, still=None, ramp_s=RAMP_S, bridge_s=BRIDGE_S):
+    """Turn per-frame shifts (semitones; NaN where nothing moves) into the curve the shifter follows.
+
+    Each moved stretch keeps its values and is held a little past its edges, then everything is smoothed
+    with a raised-cosine window, so a correction glides in and out over `ramp_s` (up to twice that for a move
+    of 50 cents) and two neighbouring corrections glide into each other. A gap shorter than `bridge_s` between two moved stretches is bridged
+    (the audio stays shifted through it, instead of dropping back to the original pitch for a moment).
+    `still`: frames that belong to notes that must stay as sung. The curve is exactly zero there: next to
+    such a note the glide happens inside the moved note instead."""
+    raw = np.asarray(raw, float)
+    n = len(raw)
+    if still is None:
+        still = np.zeros(n, bool)
+    have = np.isfinite(raw) & ~still
     if not have.any():
         return np.zeros(n)
-    curve = np.interp(idx, idx[have], curve[have])
-    # soften steps at note edges
-    w = max(1, int(ramp_s / (HOP / SR_A)))
-    kernel = np.ones(w) / w
-    return np.convolve(np.pad(curve, (w // 2, w - 1 - w // 2), mode="edge"), kernel, mode="valid")
+    dt = HOP / SR_A
+    h = max(1, int(round(ramp_s / dt / 2)))
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], have.astype(np.int8), [0]))))
+    runs = [[int(a), int(b)] for a, b in zip(edges[::2], edges[1::2])]
+    plateau = np.where(have, raw, 0.0)
+    groups = [[runs[0]]]
+    for r in runs[1:]:                                   # bridge short gaps that hold no note to keep
+        g0 = groups[-1][-1][1]
+        if r[0] - g0 <= int(bridge_s / dt) and not still[g0:r[0]].any():
+            plateau[g0:r[0]] = np.interp(np.arange(g0, r[0]), [g0 - 1, r[0]], [raw[g0 - 1], raw[r[0]]])
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+    spans = [(g[0][0], g[-1][1]) for g in groups]
+    out = np.zeros(n)
+    for i, (a, b) in enumerate(spans):
+        # a bigger move glides for longer (80 ms up to 25 cents, 160 ms from 50): never faster than ~5 cents per 10 ms
+        step = max(abs(plateau[a]), abs(plateau[b - 1]), float(np.abs(np.diff(plateau[a:b])).max(initial=0.0)))
+        hh = int(np.clip(round(h * step / 0.25), h, 2 * h))
+        hh = max(1, min(hh, max(2, (b - a) // 3)))        # ...but a short note keeps a short glide
+        lo = spans[i - 1][1] if i else 0                 # room on each side: up to the nearest still frame,
+        hi = spans[i + 1][0] if i + 1 < len(spans) else n   # or half-way to the next correction
+        st = np.flatnonzero(still[lo:a])
+        free_l = a - (lo + st[-1] + 1) if len(st) else ((a - lo) // 2 if i else a + 2 * hh)
+        st = np.flatnonzero(still[b:hi])
+        free_r = int(st[0]) if len(st) else ((hi - b) // 2 if i + 1 < len(spans) else n - b + 2 * hh)
+        cap = min(hh, max(0, (b - a) // 3))
+        el, er = int(np.clip(free_l - hh, -cap, hh)), int(np.clip(free_r - hh, -cap, hh))
+        p0, p1 = max(0, a - max(el, 0)), min(n, b + max(er, 0))
+        seg = np.zeros(n)
+        seg[a:b] = plateau[a:b]
+        seg[p0:a], seg[b:p1] = plateau[a], plateau[b - 1]
+        if el < 0:
+            seg[a:a - el] = 0.0
+        if er < 0:
+            seg[b + er:b] = 0.0
+        k = np.hanning(2 * hh + 3)[1:-1]
+        w0, w1 = max(0, p0 - hh), min(n, p1 + hh)        # smooth just this correction (no glide at a file edge)
+        out[w0:w1] += np.convolve(np.pad(seg[w0:w1], (hh, hh), mode="edge"), k / k.sum(), mode="valid")
+    out[np.abs(out) < 1e-7] = 0.0
+    out[still] = 0.0
+    return out
+
+
+def shift_curve(midi, notes, a, ramp_s=RAMP_S):
+    """Semitone shift per analysis frame: each moved note's own shift, gliding in and out (see soften_curve)."""
+    n = len(midi)
+    raw = np.full(n, np.nan)
+    still = np.zeros(n, bool)
+    for nt in notes:
+        if nt["action"] != "fix" or abs(nt["shift"]) <= 1e-4:
+            still[nt["k0"]:nt["k1"]] = True
+            continue
+        raw[nt["k0"]:nt["k1"]] = nt["shift"]
+        if a.drift > 0 and nt["t1"] - nt["t0"] > 0.4:
+            body = midi[nt["k0"]:nt["k1"]]
+            slow = _median(np.nan_to_num(body, nan=nt["centre"]), int(0.3 / (HOP / SR_A)) | 1)
+            raw[nt["k0"]:nt["k1"]] += -(slow - nt["centre"]) * a.drift
+    return soften_curve(raw, still, ramp_s)
 
 
 def merge_spans(spans):
@@ -491,85 +604,191 @@ def crossfade_in(out, new, i0, i1, sr, fade_s=0.01):
     out[i0:i1] = out[i0:i1] * (1 - w[:, None]) + new[i0:i1] * w[:, None]
 
 
+def _lag_corr(ref, y, w0, w1, max_lag):
+    """Correlation of y[w0+lag:w1+lag] with ref[w0:w1] for lag in -max_lag..max_lag (None if it does not fit)."""
+    L = int(min(max_lag, w0, len(y) - w1))
+    if w1 - w0 < 16 or L < 1:
+        return None, 0
+    r, seg = ref[w0:w1].astype(np.float64), y[w0 - L:w1 + L].astype(np.float64)
+    cc = np.correlate(seg, r, "valid")
+    en = np.sqrt(np.maximum(np.convolve(seg * seg, np.ones(w1 - w0), "valid") * float(r @ r), 1e-20))
+    return cc / en, L
+
+
+def _join_lag(ref, y, w0, w1, sr, near, level, max_s):
+    """Where the shifted audio lines up, waveform on waveform, with the original inside a join window.
+    Returns (lag in samples, correlation there, sounding). Of the lags that fit about as well as the best one
+    (a held note fits at every whole period), the one nearest `near` is taken."""
+    seg = ref[w0:w1]
+    if w1 - w0 < 16 or float(np.sqrt(np.mean(seg * seg) + 1e-20)) < max(1e-4, level * 0.03):
+        return near, 0.0, False                          # quiet there: nothing to line up, nothing to cancel
+    r, L = _lag_corr(ref, y, w0, w1, int(max_s * sr))
+    if r is None:
+        return near, 0.0, True
+    peaks = [i for i in range(len(r)) if r[i] >= r.max() - 0.04
+             and (i == 0 or r[i] >= r[i - 1]) and (i == len(r) - 1 or r[i] >= r[i + 1])]
+    i = min(peaks, key=lambda i: abs(i - L - near))
+    return int(i - L), float(r[i]), True
+
+
+def curve_spans(curve, sr, merge_s=MERGE_S):
+    """Sample ranges [s0, s1) where the curve moves anything; ranges closer than merge_s become one."""
+    nz = np.abs(curve) > 0
+    if not nz.any():
+        return []
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], nz.astype(np.int8), [0]))))
+    f2s = HOP / SR_A * sr
+    spans = [[int((a - 1) * f2s), int(b * f2s)] for a, b in zip(edges[::2], edges[1::2])]
+    out = [spans[0]]
+    for a, b in spans[1:]:
+        if a - out[-1][1] < merge_s * sr:
+            out[-1][1] = b
+        else:
+            out.append([a, b])
+    return out
+
+
+def _rubberband(x, sr, times, shifts):
+    """x through Rubber Band (R3, formants kept) following a pitch map: `shifts` semitones at sample `times`."""
+    with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
+        seg_in, seg_out, pm = Path(td) / "in.wav", Path(td) / "out.wav", Path(td) / "pm.txt"
+        sf.write(str(seg_in), x, sr, subtype="FLOAT")
+        with open(pm, "w", encoding="utf-8") as f:
+            for fr, sh in zip(times, shifts):
+                f.write(f"{int(fr)} {sh:.5f}\n")
+        r = subprocess.run(["rubberband", "-3", "-F", "-q", "--pitchmap", str(pm), str(seg_in), str(seg_out)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr[-300:])
+        y, _ = sf.read(str(seg_out), dtype="float32", always_2d=True)
+    return y
+
+
+def splice(out, y, i0, sa, sb, sr, move_c, whole=False):
+    """Put the shifted audio `y` (which starts at sample i0 of `out`) into `out` around the correction [sa, sb).
+
+    The two joins sit where the shifted audio is at the original pitch again: one before the glide in, one
+    after the glide out. At each join the shifted audio is slid until its waveform lies on the original's
+    (found by correlation), so the 30 ms crossfade adds two copies of the same wave and the level does not
+    dip. Lining up both ends usually needs the shifted note a fraction of a period longer or shorter: that is
+    spread evenly over the whole correction, which changes its pitch by a cent or so (never more than half
+    the move or 8 cents; a join that would need more keeps its timing and is crossfaded at constant
+    loudness instead). The shifted audio also gets the original's loudness shape back, so attacks stay as
+    sharp as they were played. `whole`: the joins are the ends of `y` (a whole phrase, in the quiet around it).
+    Returns (first sample changed, last + 1, pitch change from lining up in cents, joins not lined up)."""
+    N = len(out)
+    xf = int(XFADE_S * sr)
+    if whole:
+        a0, b1 = i0, min(N, i0 + len(y))
+        a1, b0 = min(a0 + xf, b1), max(b1 - xf, a0)
+    else:
+        a1 = max(0, sa - int(LEAD_S * sr))
+        a0 = max(0, a1 - xf)
+        b0 = min(N, sb + int(TAIL_S * sr))
+        b1 = min(N, b0 + xf)
+    if a0 < i0:
+        a0 = a1 = i0
+    if b1 > i0 + len(y):
+        b0 = b1 = min(N, i0 + len(y))
+    if b1 - a0 < 8:
+        return a0, a0, 0.0, 0
+    ref, ym = out[i0:i0 + len(y)].mean(1), y.mean(1)
+    level = float(np.sqrt(np.mean(ref[max(0, sa - i0):max(1, sb - i0)] ** 2) + 1e-20))
+    d1, r1, _ = _join_lag(ref, ym, a0 - i0, a1 - i0, sr, 0, level, 0.002)
+    d2, r2, sounding = _join_lag(ref, ym, b0 - i0, b1 - i0, sr, d1, level, 0.006)
+    span = max(1, sb - sa)
+    bias = 1200 * np.log2(1 + (d2 - d1) / span) if abs(d2 - d1) < span else 99.0
+    missed = 0
+    if abs(bias) > float(np.clip(0.5 * move_c, 2.0, 8.0)):
+        missed, d2, bias = int(sounding), d1, 0.0        # too far to absorb: keep the timing
+        r, L = _lag_corr(ref, ym, b0 - i0, b1 - i0, abs(d1) + 1)
+        r2 = float(r[L + d1]) if r is not None and sounding else 0.0
+    idx = np.arange(a0, b1, dtype=np.float64)
+    delay = d1 + (d2 - d1) * np.clip((idx - sa) / span, 0.0, 1.0)
+    pos = idx - i0 + delay
+    if d1 == d2:
+        seg = y[np.clip(pos.astype(np.int64), 0, len(y) - 1)]
+    else:
+        from scipy.ndimage import map_coordinates
+        seg = np.stack([map_coordinates(y[:, c], [pos], order=3, mode="nearest") for c in range(y.shape[1])], 1)
+    seg = seg.astype(np.float32)
+    orig = out[a0:b1]
+    # the shifter blurs fast level changes (it softens a bow attack and fills in a short dip): give the shifted
+    # audio the original's loudness shape back, moment by moment (6 ms smoothing, slower than any pitch period)
+    from scipy.ndimage import gaussian_filter1d
+    eo = gaussian_filter1d(orig.mean(1).astype(np.float64) ** 2, 0.006 * sr, mode="nearest")
+    es = gaussian_filter1d(seg.mean(1).astype(np.float64) ** 2, 0.006 * sr, mode="nearest")
+    shape = np.minimum(np.sqrt((eo + 1e-11) / (es + 1e-11)), 2.0)    # also takes its pre-echo out of the silence
+    seg = seg * shape.astype(np.float32)[:, None]
+    w = np.ones(b1 - a0)
+    g = np.ones(b1 - a0)
+    for lo, hi, rho, up in ((0, a1 - a0, r1, True), (b0 - a0, b1 - a0, r2, False)):
+        if hi > lo:
+            x = (np.arange(hi - lo) + 0.5) / (hi - lo)
+            ww = 0.5 - 0.5 * np.cos(np.pi * (x if up else 1 - x))
+            w[lo:hi] = ww                                # constant loudness for however alike the two are
+            g[lo:hi] = 1 / np.sqrt(ww ** 2 + (1 - ww) ** 2 + 2 * float(np.clip(rho, -0.5, 1.0)) * ww * (1 - ww))
+    w, g = w.astype(np.float32)[:, None], g.astype(np.float32)[:, None]
+    out[a0:b1] = np.where(w > 0, (orig * (1 - w) + seg * w) * g, orig)
+    return a0, b1, float(bias), missed
+
+
 def render(in_path, out_path, curve, sr, n_samples, channels, keep=(), moved=None, pad_s=0.02):
-    """Shift each sung phrase separately (Rubber Band's pitch-map mode drifts over long files) and line it up
-    with the original sample-for-sample. Only the notes that move are spliced in (each note +-pad_s, 10 ms
-    crossfades); everything else, notes left alone included, stays the original audio bit for bit.
-    `moved`: [(t0, t1)] of the moved notes (None: the whole phrase, the old behaviour)."""
+    """Shift every correction on its own (a short stretch of audio around it through Rubber Band, so the
+    shifter starts fresh each time and cannot drift) and join it into the take with splice(): everything
+    outside the corrections, notes left alone included, stays the original audio bit for bit.
+    `moved` None: every phrase with a correction in it goes through the shifter whole (--whole-phrases).
+    `keep` and `pad_s` are no longer needed (the curve itself is zero on notes that stay as sung).
+    Returns ((corrections, largest pitch change from lining up in cents, joins not lined up), output)."""
     from concurrent.futures import ThreadPoolExecutor
     from hypnomix.core.tools import need_rubberband
     need_rubberband("tune")
     from hypnomix.core import dsp
     src = dsp.load(in_path)[0].astype(np.float32)          # the checked loader: a broken file ends in one sentence
-    mono = src.mean(1)
     peak = float(np.abs(src).max()) or 1.0
     scale = 0.9 / peak                      # Rubber Band writes fixed-point: keep float overs intact
     out = src.copy()
-    shifted = src.copy()
-    regions = active_regions(mono, sr, pad=0.4)
-    work = []
-    for a, b in regions:
-        i0, i1 = int(a * sr), min(len(src), int(b * sr))
-        k0, k1 = int(a * SR_A / HOP), min(len(curve), int(b * SR_A / HOP) + 1)
-        seg_curve = curve[k0:k1]
-        if not len(seg_curve) or np.max(np.abs(seg_curve)) < 1e-4:
-            continue                        # nothing to change in this phrase
-        work.append((i0, i1, k0, seg_curve))
+    N = len(src)
+    f2s = HOP / SR_A * sr
+    work = []                               # (context start, context end, correction start, end, whole phrase)
+    if moved is None:
+        for a, b in active_regions(src.mean(1), sr, pad=0.4):
+            i0, i1 = int(a * sr), min(N, int(b * sr))
+            if np.abs(curve[int(i0 / f2s):int(i1 / f2s) + 1]).max(initial=0.0) > 1e-4:
+                work.append((i0, i1, i0, i1, True))
+    else:
+        for sa, sb in curve_spans(curve, sr):
+            sa, sb = max(0, sa), min(N, sb)
+            work.append((max(0, sa - int(0.5 * sr)), min(N, sb + int(0.35 * sr)), sa, sb, False))
 
     def one(job):
-        i0, i1, k0, seg_curve = job
-        with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
-            seg_in, seg_out, pm = Path(td) / "in.wav", Path(td) / "out.wav", Path(td) / "pm.txt"
-            sf.write(str(seg_in), src[i0:i1] * scale, sr, subtype="FLOAT")
-            frames = ((k0 + np.arange(len(seg_curve))) * HOP / SR_A * sr).astype(int) - i0
-            with open(pm, "w", encoding="utf-8") as f:
-                for fr, sh in zip(frames, seg_curve):
-                    if fr >= 0:
-                        f.write(f"{fr} {sh:.5f}\n")
-            r = subprocess.run(["rubberband", "-3", "-F", "-q", "--pitchmap", str(pm), str(seg_in), str(seg_out)],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if r.returncode != 0:
-                raise RuntimeError(r.stderr[-300:])
-            y, _ = sf.read(str(seg_out), dtype="float32", always_2d=True)
-        return i0, i1, y / scale, lag_env(src[i0:i1].mean(1), y.mean(1) / scale, sr)
+        i0, i1, sa, sb, whole = job
+        step = max(1, int(0.0025 * sr))     # the pitch map in 2.5 ms steps: a glide, not a staircase
+        t = np.arange(0, i1 - i0, step)
+        c = np.interp((t + i0) / f2s, np.arange(len(curve)), curve)
+        if not whole:                       # between two corrections sharing a pass: never exactly zero
+            inside = (t + i0 >= sa) & (t + i0 < sb)
+            c = np.where(inside & (np.abs(c) < EPS_ST), EPS_ST * np.where(c < 0, -1.0, 1.0), c)
+        x = src[i0:i1] * scale
+        pre = min(int(0.25 * sr), len(x) - 1) if i0 == 0 else 0     # a take that starts or ends mid-note: give the
+        post = min(int(0.25 * sr), len(x) - 1) if i1 == N else 0    # shifter a mirrored run-up, then drop it
+        if pre or post:
+            x = np.concatenate([x[pre:0:-1], x, x[-2:-post - 2:-1]])
+            t = np.concatenate([[0], t + pre]) if pre else t
+            c = np.concatenate([[c[0]], c]) if pre else c
+        y = _rubberband(x, sr, t, c) / scale
+        return y[pre:pre + i1 - i0]
 
     with ThreadPoolExecutor(max_workers=6) as ex:
         results = list(ex.map(one, work))
-    # Rubber Band's latency is the same for every phrase: one robust value for all of them
-    lags = [lag for *_, lag in results]
-    latency = int(round(np.median(lags))) if lags else 0
-    for i0, i1, y_raw, _ in results:
-        n = i1 - i0
-        idx = np.arange(n) + latency
-        ok = (idx >= 0) & (idx < len(y_raw))
-        y = np.zeros((n, y_raw.shape[1]), np.float32)
-        y[ok] = y_raw[idx[ok]]
-        if n > 0:
-            fade = min(int(0.02 * sr), n // 4)
-            w = np.ones(n, np.float32)
-            w[:fade] = np.linspace(0, 1, fade)
-            w[n - fade:] = np.linspace(1, 0, fade)
-            shifted[i0:i1] = shifted[i0:i1] * (1 - w[:, None]) + y[:n] * w[:, None]
-    if moved is None:
-        out = shifted
-    else:                                   # the moved notes only; the rest stays exactly as sung
-        for t0, t1 in merge_spans([(t0 - pad_s, t1 + pad_s) for t0, t1 in moved]):
-            crossfade_in(out, shifted, max(0, int(t0 * sr)), min(len(src), int(t1 * sr)), sr)
-    for t0, t1 in keep:                     # held notes: the original audio, sample for sample, 10 ms crossfades
-        i0, i1 = max(0, int(t0 * sr)), min(len(src), int(t1 * sr))
-        n = i1 - i0
-        if n <= 0:
-            continue
-        fade = min(int(0.01 * sr), n // 4)
-        w = np.ones(n, np.float32)
-        if fade:
-            w[:fade] = np.linspace(0, 1, fade)
-            w[n - fade:] = np.linspace(1, 0, fade)
-        out[i0:i1] = out[i0:i1] * (1 - w[:, None]) + src[i0:i1] * w[:, None]
+    worst, missed = 0.0, 0
+    for (i0, i1, sa, sb, whole), y in zip(work, results):
+        move_c = float(np.abs(curve[int(sa / f2s):int(sb / f2s) + 1]).max(initial=0.0)) * 100
+        _, _, bias, miss = splice(out, y, i0, sa, sb, sr, move_c, whole)
+        worst, missed = max(worst, abs(bias)), missed + miss
     info = sf.info(str(in_path))
     sf.write(str(out_path), out if channels > 1 else out[:, 0], sr, subtype=info.subtype)
-    spread = float(np.median([abs(l - latency) for l in lags])) if lags else 0.0
-    return (latency, spread, len(lags)), out
+    return (len(work), worst, missed), out
 
 
 def envelope(x, sr, smooth_s=0.002):
@@ -595,10 +814,8 @@ def lag_env(ref, y, sr, max_s=0.25):
 def verify(out_mono, sr, notes):
     midi2 = track_pitch(out_mono, sr)
     for nt in notes:
-        body = midi2[nt["k0"]:nt["k1"]]
-        L = len(body)
-        core = body[int(L * 0.2): max(int(L * 0.2) + 1, int(L * 0.85))]
-        nt["after"] = float((np.nanmedian(core) - nt["target"]) * 100) if np.isfinite(core).sum() else float("nan")
+        c = note_centre(midi2[nt["k0"]:nt["k1"]])[0] - nt["target"]
+        nt["after"] = float((c - 12 * round(c / 12)) * 100)          # a whole octave off is the tracker, not the singer
     return midi2
 
 
@@ -628,8 +845,11 @@ def write_report(path, notes, tuning_c, key, keysrc, a, lag=None):
         why = "" if n["why"] == "nearest" else f" ({n['why']})"
         act = {"ok": "ok", "fix": f"moved {n['shift'] * 100:+.0f}",
                "flag": "FLAG: between two notes, left alone",
+               "unsure": "UNSURE: too short or unsteady to measure, left alone",
                "hold": "HOLD: disputed note, key unsure here, left as sung",
                "ask": "ASK: target clashes with the chord, left as sung"}[n["action"]]
+        if n["action"] == "fix" and n.get("sure", 1.0) < 0.999 and n["why"] != "your answer":
+            act += f" (less sure of this one: {n['sure']:.0%} of the move)"
         if n.get("out_of_key") and n["action"] != "hold":
             act += " [out of key]"
         if n.get("chord"):
@@ -844,13 +1064,13 @@ def main():
 
     curve = shift_curve(midi, notes, a)
     print("shifting with Rubber Band…")
-    keep = [(nt["t0"] - 0.01, nt["t1"] + 0.01) for nt in notes if nt["action"] in ("hold", "ask")]
     moved = [(nt["t0"], nt["t1"]) for nt in notes if nt["action"] == "fix" and abs(nt["shift"]) > 1e-4]
-    lags, out = render(a.input, out_path, curve, sr, len(y), y2.shape[1], keep,
+    lags, out = render(a.input, out_path, curve, sr, len(y), y2.shape[1],
                        moved=None if a.whole_phrases else moved)
     untouched = float(np.mean(np.all(out == y2, axis=1))) if out.shape == y2.shape else float("nan")
-    lag = f"{lags[2]} phrases, Rubber Band latency {lags[0]} samples (removed from all), " \
-          f"per-phrase estimates within {lags[1]:.0f} samples of it"
+    lag = f"{lags[0]} stretch{'es' if lags[0] != 1 else ''} shifted, each joined to the take where its waveform lines up with the original" \
+          + (f" (lining up changed a correction's pitch by at most {lags[1]:.1f} cents)" if lags[1] >= 0.05 else "") \
+          + (f"; {lags[2]} joins could not be lined up and are plain crossfades" if lags[2] else "")
     print("checking the result…")
     midi2 = verify(out.mean(1), sr, notes)
     head = write_report(report_path, notes, tuning_c, key, keysrc, a, lag)
@@ -860,9 +1080,11 @@ def main():
     nflag = sum(n["action"] == "flag" for n in notes)
     nhold = sum(n["action"] == "hold" for n in notes)
     nask = sum(n["action"] == "ask" for n in notes)
+    nuns = sum(n["action"] == "unsure" for n in notes)
     print(f"{len(notes)} notes: {nfix} moved, {nflag} flagged (left alone)"
           + (f", {nhold} held as sung (disputed note where the key is unsure)" if nhold else "")
-          + (f", {nask} ASKED and left as sung (the nearest note clashes with the chord; answer with --note-answer)" if nask else "") + ".")
+          + (f", {nask} ASKED and left as sung (the nearest note clashes with the chord; answer with --note-answer)" if nask else "")
+          + (f", {nuns} too short or unsteady to measure (left alone)" if nuns else "") + ".")
     print(f"{untouched:.0%} of the take is the original audio, bit for bit"
           + (" (--whole-phrases: every phrase with a moved note went through the shifter)" if a.whole_phrases
              else " (only moved notes are replaced)"))
