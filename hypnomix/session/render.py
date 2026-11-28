@@ -31,7 +31,7 @@ with several warp markers that bend the timing will drift between markers. Unwar
 Output is 32-bit float, so nothing clips. Write re-renders to a NEW folder: Live caches audio by file
 path and keeps playing the old audio if you overwrite a file it has loaded.
 """
-import argparse, gzip, heapq, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, concurrent.futures, gzip, heapq, os, re, shutil, subprocess, sys, tempfile, threading, time
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -335,25 +335,35 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
             ok.append(k)
     if len(ok) < 2 or ok[-1][0] - ok[0][0] < 2048:
         return None
+    # Merge neighbouring segments with near-equal stretch ratios to avoid unnecessary joins and processes
+    segs = []
+    for i in range(len(ok) - 1):
+        x0, y0 = ok[i]
+        x1, y1 = ok[i + 1]
+        dx, dy = x1 - x0, y1 - y0
+        if int(round(y1)) <= int(round(y0)):
+            continue
+        k = dy / dx
+        if k < 0.05 or k > 20.0:
+            return None
+        if segs and abs(k - segs[-1][4]) < 1e-3:
+            px0, py0 = segs[-1][0], segs[-1][1]
+            segs[-1] = (px0, py0, x1, y1, (y1 - py0) / (x1 - px0))
+        else:
+            segs.append((x0, y0, x1, y1, k))
+    if not segs:
+        return None
     pad = 4096                                           # context samples on each side for Rubber Band's FFT window
-    xfade = 128                                          # ~3 ms crossfade at segment boundaries
-    out = np.zeros(clip_len, dtype=np.float64)
-    w = np.zeros(clip_len, dtype=np.float64)
+    xfade = 256                                          # ~5.8 ms raised-cosine crossfade at segment boundaries
+    max_lag = int(round(0.003 * SR))                     # +-3 ms phase-alignment search window
     try:
         with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
-            for i in range(len(ok) - 1):
-                x0, y0 = ok[i]
-                x1, y1 = ok[i + 1]
-                dx, dy = x1 - x0, y1 - y0
+            def _render_seg(item):
+                i, (x0, y0, x1, y1, k) = item
                 oy0, oy1 = int(round(y0)), int(round(y1))
                 olen = oy1 - oy0
-                if olen <= 0:
-                    continue
-                k = dy / dx
-                if k < 0.05 or k > 20.0:
-                    return None
-                ext_l = min(xfade, olen // 2) if i > 0 else 0
-                ext_r = min(xfade, olen // 2) if i < len(ok) - 2 else 0
+                ext_l = (xfade + max_lag) if i > 0 else 0
+                ext_r = (xfade + max_lag) if i < len(segs) - 1 else 0
                 need_out = olen + ext_l + ext_r
                 if abs(k - 1.0) < 1e-4:
                     idx = x0 + (np.arange(need_out) - ext_l) / k
@@ -372,20 +382,54 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                     st = sf.read(fo, always_2d=True)[0].mean(1)
                     start = int(round(pad * k))
                     seg = np.pad(st, (0, max(0, start + need_out - len(st))))[start:start + need_out]
-                wt = np.ones(need_out, dtype=np.float64)
-                if ext_l > 0:
-                    wt[:ext_l] = np.linspace(0.0, 1.0, ext_l, endpoint=False)
-                if ext_r > 0:
-                    wt[-ext_r:] = np.linspace(1.0, 0.0, ext_r, endpoint=False)
-                p0, p1 = oy0 - ext_l, oy0 - ext_l + need_out
-                s0, s1 = max(0, -p0), need_out - max(0, p1 - clip_len)
-                p0c, p1c = max(0, p0), min(clip_len, p1)
-                if p1c > p0c:
-                    out[p0c:p1c] += seg[s0:s1] * wt[s0:s1]
-                    w[p0c:p1c] += wt[s0:s1]
+                return oy0, oy1, ext_l, ext_r, seg
+
+            nw = min(4, os.cpu_count() or 1, len(segs))
+            if nw > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=nw) as ex:
+                    rendered = list(ex.map(_render_seg, enumerate(segs)))
+            else:
+                rendered = [_render_seg((0, segs[0]))]
     except Exception:
         return None
-    return np.where(w > 1e-9, out / np.maximum(w, 1e-9), 0.0)
+    out = np.zeros(clip_len, dtype=np.float64)
+    for i, (oy0, oy1, ext_l, ext_r, seg) in enumerate(rendered):
+        olen = oy1 - oy0
+        if i == 0:
+            end = min(clip_len, oy1 + (min(xfade, ext_r) if len(rendered) > 1 else 0))
+            n = end - oy0
+            if n > 0:
+                out[oy0:end] = seg[ext_l:ext_l + n]
+            continue
+        ov = min(xfade, olen, clip_len - oy0)
+        best_lag = 0
+        if ov >= 32:
+            ref = out[oy0:oy0 + ov]
+            ref_e = float(np.dot(ref, ref))
+            if ref_e > 1e-12:
+                lo = -min(max_lag, ext_l)
+                hi = min(max_lag, len(seg) - (ext_l + ov))
+                if hi >= lo:
+                    win = seg[ext_l + lo:ext_l + hi + ov].astype(np.float64)
+                    corr = np.correlate(win, ref, mode="valid")
+                    cs = np.concatenate([[0.0], np.cumsum(win * win)])
+                    ce = cs[ov:] - cs[:-ov]
+                    denom = np.sqrt(ref_e * np.maximum(ce, 1e-18))
+                    scores = np.where(ce > 1e-12, corr / denom, -2.0)
+                    best_lag = lo + int(np.argmax(scores))
+        if ov > 0:
+            fade = 0.5 - 0.5 * np.cos(np.pi * np.arange(ov) / ov)
+            s_start = ext_l + best_lag
+            out[oy0:oy0 + ov] = out[oy0:oy0 + ov] * (1.0 - fade) + seg[s_start:s_start + ov] * fade
+        rem_start = oy0 + ov
+        rem_end = min(clip_len, oy1 + (min(xfade, ext_r) if i < len(rendered) - 1 else 0))
+        n = rem_end - rem_start
+        if n > 0:
+            s_rem = ext_l + best_lag + ov
+            avail = min(n, len(seg) - s_rem)
+            if avail > 0:
+                out[rem_start:rem_start + avail] = seg[s_rem:s_rem + avail]
+    return out
 
 
 def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on):

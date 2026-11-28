@@ -295,6 +295,45 @@ class TimingPairs(TimingBase):
             self.assertAlmostEqual(o_tm, exp, delta=0.003)
             self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
 
+    def test_held_note_does_not_dip_at_warp_markers(self):
+        # 8 s held note (196 Hz, 6 harmonics, 0.3% vibrato) through 16 markers 0.5 s apart:
+        # one-period (225-sample) rolling RMS must not drop more than 1.5 dB at a marker vs varying-speed read
+        t = np.arange(int(10.0 * SR)) / SR
+        vib = 0.003 * np.sin(2 * np.pi * 5.0 * t)
+        phase = 2 * np.pi * 196.0 * (t + np.cumsum(vib) / SR)
+        held = sum((0.5 ** (h - 1)) * np.sin(h * phase) for h in range(1, 7)).astype(np.float32)
+        held /= np.max(np.abs(held)) * 1.2
+        wav = self.td / "held.wav"
+        sf.write(wav, held, SR, subtype="PCM_24")
+
+        def marker_dips(y, times, win=225):
+            sq = y.astype(np.float64) ** 2
+            cs = np.concatenate([[0.0], np.cumsum(sq)])
+            rms = np.sqrt(np.maximum(1e-12, (cs[win:] - cs[:-win]) / win))
+            dips = []
+            for m in times:
+                c = int(round(m * SR)) - win // 2
+                base = np.median(np.concatenate([rms[c - 2000:c - 500], rms[c + 500:c + 2000]]))
+                dips.append(float(20 * np.log10(np.min(rms[c - 300:c + 300]) / base)))
+            return dips
+
+        for pct in (0.04, 0.25):
+            mk, cur_s = [(0.0, 0.0)], 0.0
+            for i in range(16):
+                r = (1.0 + pct) if (i % 2 == 0) else (1.0 - pct)
+                cur_s += 0.5 / r
+                mk.append((cur_s, (i + 1) * 1.0))
+            als = write_set(self.td / f"held_{int(pct * 100)}.als", [track_xml(1, "Keys", wav, mk)])
+            y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
+            with mock.patch.object(R, "_HAVE_RB", [False]):
+                y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
+            times = [0.5 * i for i in range(1, 16)]
+            d_tm = marker_dips(y_tm["Keys"], times)
+            d_vs = marker_dips(y_vs["Keys"], times)
+            for t_m, tm_db, vs_db in zip(times, d_tm, d_vs):
+                self.assertGreaterEqual(tm_db - vs_db, -1.5,
+                                        f"pct={pct:.0%} at {t_m:.1f}s: tm={tm_db:.2f} dB vs={vs_db:.2f} dB")
+
     def test_a_midi_note_nudge_is_refused_with_the_reason(self):
         f = dict(self.f, problem="beat hit 40 ms early against the band (MIDI note)")
         m, _ = self.run_preview([f])
