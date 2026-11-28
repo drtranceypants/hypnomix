@@ -37,6 +37,15 @@ How this module closes those gaps:
       * Every data route (GET and POST) requires either the X-Hypnomix header
         or a valid session cookie, and refuses everything else with 403.
 
+What stays open:
+  - With the switch off (the default), gaps 1 and 2 above stay open: another
+    user account can still load GET / (and read TOKEN from it) and read the
+    GET data routes. Only gaps 3 and 4 are closed for everyone.
+  - Browsers do not keep cookies apart by port: the session cookie for
+    127.0.0.1 is also sent to any other server on 127.0.0.1 that your browser
+    opens. If another user account runs a server there and you open it, it can
+    read your session cookie. Open only your own pages on 127.0.0.1.
+
 Routes that do NOT require the token (and why they are safe):
   - GET /, GET /daw, GET /daw/: the app's entry pages (show the unlock screen
     without TOKEN when `access.ask_code` is on; issue the session cookie when
