@@ -78,47 +78,46 @@ class LoopbackDeviceSelection(unittest.TestCase):
         self.assertEqual(len(msg.splitlines()), 1)
         self.assertEqual(msg.count("."), 1)
 
-    def test_windows_picks_default_wasapi_output(self):
-        sd = _FakeSD(
+    @staticmethod
+    def _win_devices(default_out=2):
+        return _FakeSD(
             devices=[
                 {"name": "Speakers (MME)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
-                {"name": "Speakers (WASAPI)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
-                {"name": "Headphones (WASAPI)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
+                {"name": "Speakers (Demo Audio)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
+                {"name": "Headphones (Demo Audio)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
+                {"name": "Speakers (Demo Audio) [Loopback]", "hostapi": 1, "max_input_channels": 2, "max_output_channels": 0, "default_samplerate": 48000.0},
+                {"name": "Headphones (Demo Audio) [Loopback]", "hostapi": 1, "max_input_channels": 2, "max_output_channels": 0, "default_samplerate": 44100.0},
             ],
             hostapis=[
                 {"name": "MME", "default_output_device": 0},
-                {"name": "Windows WASAPI", "default_output_device": 2},
+                {"name": "Windows WASAPI", "default_output_device": default_out},
             ],
         )
+
+    def test_windows_picks_loopback_of_default_wasapi_output(self):
+        sd = self._win_devices(default_out=2)
         dev, sr, extra = loop.pick_loopback_device(sd, platform="win32")
-        self.assertEqual(dev, 2)
-        self.assertEqual(sr, 48000)
+        self.assertEqual(dev, 4)           # the loopback input, never the output device itself
+        self.assertEqual(sr, 44100)
         self.assertIsInstance(extra, _FakeWasapiSettings)
         self.assertTrue(extra.auto_convert)
 
-    def test_windows_falls_back_to_first_wasapi_output_when_no_default(self):
-        sd = _FakeSD(
-            devices=[
-                {"name": "Speakers (MME)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
-                {"name": "Speakers (WASAPI)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
-            ],
-            hostapis=[
-                {"name": "MME", "default_output_device": 0},
-                {"name": "Windows WASAPI", "default_output_device": -1},
-            ],
-        )
+    def test_windows_falls_back_to_first_loopback_when_no_default(self):
+        sd = self._win_devices(default_out=-1)
         dev, sr, extra = loop.pick_loopback_device(sd, platform="win32")
-        self.assertEqual(dev, 1)
+        self.assertEqual(dev, 3)
         self.assertEqual(sr, 48000)
         self.assertIsInstance(extra, _FakeWasapiSettings)
 
-    def test_windows_missing_wasapi_output_refuses_in_one_sentence_exit_2(self):
+    def test_windows_output_without_loopback_input_refuses_in_one_sentence_exit_2(self):
         sd = _FakeSD(
             devices=[
                 {"name": "Speakers (MME)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
+                {"name": "Speakers (Demo Audio)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
             ],
             hostapis=[
                 {"name": "MME", "default_output_device": 0},
+                {"name": "Windows WASAPI", "default_output_device": 1},
             ],
         )
         err = io.StringIO()
@@ -131,16 +130,10 @@ class LoopbackDeviceSelection(unittest.TestCase):
         self.assertEqual(len(msg.splitlines()), 1)
         self.assertEqual(msg.count("."), 1)
 
-    def test_windows_explicit_device_name_matches_wasapi_output(self):
-        sd = _FakeSD(
-            devices=[
-                {"name": "Speakers (WASAPI)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
-                {"name": "Headphones (WASAPI)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
-            ],
-            hostapis=[{"name": "Windows WASAPI", "default_output_device": 0}],
-        )
+    def test_windows_explicit_device_name_matches_loopback_input(self):
+        sd = self._win_devices()
         dev, sr, extra = loop.pick_loopback_device(sd, device="Headphones", platform="win32")
-        self.assertEqual(dev, 1)
+        self.assertEqual(dev, 4)
         self.assertEqual(sr, 44100)
         self.assertIsInstance(extra, _FakeWasapiSettings)
 
@@ -158,7 +151,8 @@ class LoopbackDeviceSelection(unittest.TestCase):
     def test_recorder_passes_wasapi_extra_settings_on_windows_and_callers_unchanged(self):
         sd = _FakeSD(
             devices=[
-                {"name": "Speakers (WASAPI)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
+                {"name": "Speakers (Demo Audio)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
+                {"name": "Speakers (Demo Audio) [Loopback]", "hostapi": 0, "max_input_channels": 2, "max_output_channels": 0, "default_samplerate": 48000.0},
             ],
             hostapis=[{"name": "Windows WASAPI", "default_output_device": 0}],
         )
@@ -169,7 +163,7 @@ class LoopbackDeviceSelection(unittest.TestCase):
             rec = loop.record(0.05, wav)
             rec.wait()
             self.assertTrue(wav.exists())
-            self.assertEqual(sd.stream_kwargs["device"], 0)
+            self.assertEqual(sd.stream_kwargs["device"], 1)
             self.assertIsInstance(sd.stream_kwargs["extra_settings"], _FakeWasapiSettings)
 
         # Verify chain.verify still calls loop.record with only (secs, wav) — no caller changes needed.

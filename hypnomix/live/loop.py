@@ -46,9 +46,10 @@ def pick_loopback_device(sd=None, device=None, channels=2, platform=None):
     """Choose the loopback capture device for this platform.
 
     Returns (device_index, sample_rate, extra_settings). On macOS, picks BlackHole 2ch (or
-    `device`) as an input. On Windows, picks the default WASAPI output (or a matching WASAPI
-    output) in loopback mode via PortAudio's WASAPI backend. Refuses in one sentence with
-    exit code 2 when no loopback device is available.
+    `device`) as an input. On Windows, picks the WASAPI loopback input of the default output
+    (PortAudio lists each output's loopback as an input named "... [Loopback]"; a plain output
+    device cannot be opened for recording). Refuses in one sentence with exit code 2 when no
+    loopback device is available.
     """
     if sd is None:
         import sounddevice as sd
@@ -59,27 +60,34 @@ def pick_loopback_device(sd=None, device=None, channels=2, platform=None):
         hostapis = list(sd.query_hostapis()) if hasattr(sd, "query_hostapis") else []
         wasapi_apis = {i for i, h in enumerate(hostapis) if "wasapi" in str(h.get("name", "")).lower()}
         extra = sd.WasapiSettings(auto_convert=True) if hasattr(sd, "WasapiSettings") else None
+        loopbacks = [i for i, d in enumerate(devices)
+                     if d.get("hostapi") in wasapi_apis and "[loopback]" in d["name"].lower()
+                     and d.get("max_input_channels", 0) >= channels]
 
         if device is None:
+            defaults = []
             for api_idx in sorted(wasapi_apis):
-                default_out = hostapis[api_idx].get("default_output_device", -1)
-                if isinstance(default_out, int) and 0 <= default_out < len(devices):
-                    d = devices[default_out]
-                    if d.get("max_output_channels", 0) >= channels:
-                        return default_out, int(d["default_samplerate"]), extra
-            for i, d in enumerate(devices):
-                if d.get("hostapi") in wasapi_apis and d.get("max_output_channels", 0) >= channels:
-                    return i, int(d["default_samplerate"]), extra
-            _refuse("No Windows WASAPI output device was found for loopback capture; check your Windows audio output settings.")
+                out = hostapis[api_idx].get("default_output_device", -1)
+                if isinstance(out, int) and 0 <= out < len(devices):
+                    defaults.append(devices[out]["name"].lower().strip())
+            for name in defaults:
+                for i in loopbacks:
+                    if devices[i]["name"].lower().startswith(name):
+                        return i, int(devices[i]["default_samplerate"]), extra
+            if loopbacks:
+                i = loopbacks[0]
+                return i, int(devices[i]["default_samplerate"]), extra
+            _refuse("No Windows WASAPI loopback input was found, so HypnoMix cannot record what Windows plays "
+                    "on this computer; pass --device with a loopback input.")
 
         q = device.lower()
-        for i, d in enumerate(devices):
-            if d.get("hostapi") in wasapi_apis and q in d["name"].lower() and d.get("max_output_channels", 0) >= channels:
-                return i, int(d["default_samplerate"]), extra
+        for i in loopbacks:
+            if q in devices[i]["name"].lower():
+                return i, int(devices[i]["default_samplerate"]), extra
         for i, d in enumerate(devices):
             if q in d["name"].lower() and d.get("max_input_channels", 0) >= channels:
-                return i, int(d["default_samplerate"]), None
-        _refuse(f'No loopback capture device matching "{device}" was found; check your Windows audio settings.')
+                return i, int(d["default_samplerate"]), extra if d.get("hostapi") in wasapi_apis else None
+        _refuse(f'No loopback capture input matching "{device}" was found; check your Windows audio settings.')
 
     if plat == "darwin":
         target = device or "BlackHole 2ch"
