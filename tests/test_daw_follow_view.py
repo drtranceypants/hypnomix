@@ -215,8 +215,9 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
 
     def test_alt_tab_toggle_and_plain_tab_stays_untouched(self):
         app_js = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
-        # Alt+Tab is listed in KEYS under Views
-        self.assertIn("['Switch Arrange / Session', '⌥Tab']", app_js)
+        # Alt+Tab is listed in the shortcuts table (js/shortcuts.js) under Views
+        sc_js = (ROOT / "js" / "shortcuts.js").read_text(encoding="utf-8")
+        self.assertIn("label: 'Switch Arrange / Session', keys: '⌥Tab'", sc_js)
         # Alt+Tab handler exists and toggles Session/Arrangement
         self.assertIn("e.altKey && !mod && !e.shiftKey && e.key === 'Tab'", app_js)
         self.assertIn("HX.toggleSessionArrange", app_js)
@@ -246,10 +247,10 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
             "case k === '?':",
             "if (mod && /^[1-4]$/.test(e.key))",
             "if (mod && e.key.toLowerCase() === 'z')",
-            "if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's')",
+            "if (mod && !e.altKey && e.key.toLowerCase() === 's')",
             "if (mod && e.key.toLowerCase() === 'k')",
             "if (mod && e.key.toLowerCase() === 'j')",
-            "if (mod && e.key.toLowerCase() === 'f')",
+            "if (mod && !e.altKey && e.key.toLowerCase() === 'f')",
             "if (mod && e.altKey && e.code === 'KeyB')",
         ]
         for snippet in expected_cases:

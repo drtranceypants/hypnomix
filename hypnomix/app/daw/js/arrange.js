@@ -5,7 +5,7 @@
   const HX = window.HX, S = HX.S, h = HX.h, TV = HX.tv;
   const GAP = 6, TOP_OVW = 14, TOP_SEC = 18, TOP_BAR = 20, TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
   const A = (HX.arrange = { dirty: true });
-  S.ui.follow = HX.prefs.get('follow', true) !== false;   /* remembered on this computer */
+  S.ui.follow = !HX.prefs || HX.prefs.get('follow', true) !== false;   /* remembered on this computer */
   Object.defineProperty(A, 'follow', {
     get() { return !!S.ui.follow; },
     set(v) { S.ui.follow = !!v; if (!S.ui.follow) S.ui.followPaused = false; },
@@ -242,7 +242,7 @@
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = on ? 'var(--acc)' : '';
   }
   function syncFollow() {
-    HX.prefs.set('follow', !!S.ui.follow);
+    if (HX.prefs) HX.prefs.set('follow', !!S.ui.follow);
     const active = A.isFollowing();
     const b = HX.$('#followBtn');
     if (b) { b.classList.toggle('on', active); b.setAttribute('aria-pressed', String(active)); b.style.color = active ? 'var(--acc)' : ''; }
