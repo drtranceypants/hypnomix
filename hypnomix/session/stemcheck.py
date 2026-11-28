@@ -9,11 +9,19 @@ REAPER or HypnoMix Studio.
 When the stems do not null cleanly, it names the likely cause in plain words:
   - sample_rate: a stem has a different sample rate from the mix
   - offset: the stems and mix start at different points (even 1 sample off)
-  - dither: 16-bit dither or quantisation noise floor
+  - dither: 16-bit dither or quantisation noise floor (a leftover no louder than that floor)
   - level: only a flat gain difference (a master fader or trim)
-  - master_chain: master-bus processing (limiting, soft clipping or compression on peaks)
-  - missing_stem: a missing stem, return or bus (or sends not included)
+  - master_chain: master-bus processing (limiting, soft clipping or compression on peaks,
+    with or without makeup gain)
+  - small_difference: the leftover is more than 50 dB below the mix but not a null (a gentle
+    master EQ or glue, or an effect that renders slightly differently each time)
+  - missing_stem: a missing stem, return or bus
+  - sends_not_included: stems.json says the sends were left out of the stems
   - length: the stems and mix have different lengths
+  - channels: the mix has a different channel count from the stems (a mono mix of stereo stems)
+
+A null means the leftover is at least 90 dB below the mix. A missing, silent or unreadable mix or
+stem is refused in one sentence with exit code 2.
 
 If the stems came from source separation (or do not null), it also prints a short note that
 separated stems are a fallback and will not null bit-for-bit against a mix.
@@ -26,6 +34,7 @@ Usage:
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -74,12 +83,20 @@ def _read_stems_json(folder):
 
 
 def _audio_info(path):
+    """(sample rate, frames, subtype, channels); an unreadable file is a StemCheckError."""
     try:
         info = sf.info(str(path))
-        return info.samplerate, info.frames, info.subtype
+        return info.samplerate, info.frames, info.subtype, info.channels
     except Exception:
-        y, sr = dsp.load(path)
-        return sr, len(y), ""
+        p = Path(path).expanduser()
+        if not p.is_file():
+            raise StemCheckError(f"{p}: no such file")
+        try:
+            y, sr = dsp.load(p)
+        except Exception as e:
+            reason = str(e).split("as audio: ", 1)[-1] if isinstance(e, dsp.AudioReadError) else "not an audio file HypnoMix can read"
+            raise StemCheckError(f"can't read {p.name} as audio: {reason}")
+        return sr, len(y), "", (1 if np.ndim(y) == 1 else int(np.shape(y)[1]))
 
 
 def _read_audio(path):
@@ -143,8 +160,9 @@ def _apply_lag(total, mix, lag):
     return total[:n], mix[:n]
 
 
-def _section_residuals(total_al, mix_al, sr, bpm=None):
-    """Per-section residual in dB using hypnomix.ears.sections helpers."""
+def _section_residuals(total_al, mix_al, sr, bpm=None, notes=None):
+    """Per-section residual in dB using hypnomix.ears.sections helpers. When the section
+    analysis fails, one whole-song section is returned and a note says why."""
     dur = len(mix_al) / sr
     if dur < 4.0:
         rdb = _residual_db(total_al, mix_al)
@@ -185,8 +203,11 @@ def _section_residuals(total_al, mix_al, sr, bpm=None):
             })
         if out:
             return out
-    except Exception:
-        pass
+        reason = "no sections were found"
+    except Exception as e:
+        reason = f"{type(e).__name__}: {e}"
+    if notes is not None:
+        notes.append(f"Section analysis did not work ({reason}), so the whole song is shown as one section.")
     rdb = _residual_db(total_al, mix_al)
     return [{
         "n": 1,
@@ -201,7 +222,19 @@ def _section_residuals(total_al, mix_al, sr, bpm=None):
 
 def _is_master_chain_limiting(total_al, mix_al):
     """Detect master-bus limiting / soft clipping: residual is concentrated on loud peaks
-    while quiet passages match closely, and the mix peaks sit below the stem sum peaks."""
+    while quiet passages match closely, and the mix peaks sit below the stem sum peaks.
+    A makeup gain before the limiter is fitted on the quiet passages first, so a mix that is
+    louder overall and limited on its peaks is still recognised."""
+    abs_t0 = np.abs(total_al)
+    nonzero0 = abs_t0 > 1e-4
+    if np.count_nonzero(nonzero0) < 100:
+        return False
+    quiet0 = nonzero0 & (abs_t0 <= float(np.percentile(abs_t0[nonzero0], 50)))
+    den = float(np.sum(total_al[quiet0] ** 2))
+    g = float(np.sum(mix_al[quiet0] * total_al[quiet0]) / den) if den > 0 else 1.0
+    if not np.isfinite(g) or g <= 0:
+        g = 1.0
+    total_al = total_al * g
     abs_t = np.abs(total_al)
     abs_m = np.abs(mix_al)
     abs_r = np.abs(mix_al - total_al)
@@ -254,17 +287,22 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
 
     if not mix_path.is_file():
         raise StemCheckError(f"{mix_path}: no such file")
-    mix_sr, mix_frames, mix_subtype = _audio_info(mix_path)
+    mix_sr, mix_frames, mix_subtype, mix_ch = _audio_info(mix_path)
 
     stem_infos = {}
     stem_srs = {}
     subtypes = {mix_subtype} if mix_subtype else set()
+    n_16bit = 1 if "16" in (mix_subtype or "") else 0
+    max_stem_ch = 0
     for f in files:
-        sr, frames, sub = _audio_info(f)
+        sr, frames, sub, ch = _audio_info(f)
         stem_infos[f.name] = {"sample_rate": sr, "frames": frames, "subtype": sub}
         stem_srs[f.name] = sr
+        max_stem_ch = max(max_stem_ch, ch)
         if sub:
             subtypes.add(sub)
+            if "16" in sub:
+                n_16bit += 1
 
     # 1. Sample rate mismatch check
     bad_srs = {name: sr for name, sr in stem_srs.items() if sr != mix_sr}
@@ -305,6 +343,10 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
     else:
         total, sr_stems = _read_audio(files[0])
         longest_s = shortest_s = len(total) / sr_stems
+    if len(mix) == 0 or float(np.max(np.abs(mix))) < 1e-7:
+        raise StemCheckError(f"{mix_path.name} is silent; export the mix again")
+    if len(total) == 0 or float(np.max(np.abs(total))) < 1e-7:
+        raise StemCheckError(f"the stems in {stems_dir.name} are all silent; export them again")
 
     # 3. Unaligned null test (reusing engineer/versions.py)
     base = V.null_test(total, mix, sr)
@@ -316,11 +358,18 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
     aligned_rdb = round(_residual_db(total_al, mix_al), 1)
 
     # 5. Per-section residual (on aligned signals)
-    sec_list = _section_residuals(total_al, mix_al, sr, bpm=bpm)
+    sec_notes = []
+    sec_list = _section_residuals(total_al, mix_al, sr, bpm=bpm, notes=sec_notes)
 
     # 6. Diagnose cause and verdict
     length_mismatch = abs(len(total) - len(mix)) / sr > 0.05 or (longest_s - shortest_s) > 0.05
-    has_16bit = any("16" in s for s in subtypes)
+    # 16-bit floor: TPDF dither plus rounding is about LSB/2 RMS per 16-bit file (-96.3 dBFS), and
+    # the files' floors add up. Allow 12 dB on top for noise-shaped dither.
+    n_al = min(len(total_al), len(mix_al))
+    resid_dbfs = float(20.0 * np.log10(np.sqrt(np.mean((mix_al[:n_al] - total_al[:n_al]) ** 2)) + 1e-20)) if n_al else 0.0
+    dither_floor_dbfs = 20.0 * np.log10(0.5 / 32768.0) + 10.0 * np.log10(max(1, n_16bit)) + 12.0
+    has_16bit = n_16bit > 0 and resid_dbfs <= dither_floor_dbfs
+    channels_differ = mix_ch != max_stem_ch
     sends_excluded = isinstance(meta, dict) and meta.get("sends_included") is False
     from_separation = _is_separation_stems(meta)
 
@@ -344,7 +393,7 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
             f"Start offset: the mix runs {abs(lag)} sample(s) ({abs(lag) / sr * 1000:.2f} ms) {direction} "
             f"than the stems. Unaligned residual is {rdb:.1f} dB; aligned it drops to {aligned_rdb:.1f} dB."
         )
-    elif has_16bit and aligned_rdb <= -45.0:
+    elif has_16bit:
         verdict = "dither"
         adds_up = True
         cause = "dither"
@@ -368,8 +417,26 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
             f"Master-chain processing (limiter or soft clip on peaks): the stems do not null ({aligned_rdb:.1f} dB). "
             "Quiet passages match closely, but the mix peaks are compressed or clipped relative to the stem sum."
         )
+    elif aligned_rdb <= -50.0:
+        verdict = "nearly"
+        adds_up = False
+        cause = "small_difference"
+        causes.append("small_difference")
+        text = (
+            f"The stems nearly null ({V.db_text(aligned_rdb)} below the mix) but not bit for bit: something small "
+            "happens after the stems (a gentle master EQ or glue), or an effect renders slightly differently each time."
+        )
+    elif channels_differ:
+        verdict = "not quite" if aligned_rdb <= -15.0 else "no"
+        adds_up = False
+        cause = "channels"
+        causes.append("channels")
+        text = (
+            f"Different channel count: the mix has {mix_ch} channel(s) and the stems up to {max_stem_ch} "
+            f"({aligned_rdb:.1f} dB residual). Export the mix and the stems with the same channels."
+        )
     else:
-        verdict = base["verdict"]
+        verdict = "not quite" if aligned_rdb <= -15.0 else "no"
         adds_up = False
         if sends_excluded:
             cause = "sends_not_included"
@@ -388,8 +455,12 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
 
     if length_mismatch and "length" not in causes:
         causes.append("length")
+    if channels_differ and "channels" not in causes:
+        causes.append("channels")
 
-    notes = list(base.get("notes") or [])
+    # versions.py's notes talk about building versions; keep only the ones about level and offset.
+    notes = [n for n in (base.get("notes") or []) if "version" not in n.lower() and "built from the stems" not in n]
+    notes += sec_notes
     if from_separation:
         notes.append(
             "These stems were created by source separation (stems.json), which is an approximate fallback "
@@ -427,9 +498,23 @@ def check_stems(stems_dir, mix_path, bpm=None, write_json=True):
 
 
 def _write_stems_json(meta, meta_path, result):
+    """Write the result under "null_check" (replacing an earlier check) through a temporary file,
+    so a failed write never leaves a half-written stems.json. A folder that cannot be written to
+    is not an error: the result says so in its notes."""
     data = dict(meta) if isinstance(meta, dict) else {}
     data["null_check"] = result
-    meta_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp = meta_path.with_name(f".{meta_path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, meta_path)
+        result["stems_json_written"] = True
+    except OSError as e:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        result["stems_json_written"] = False
+        result["notes"].append(f"Could not write {meta_path.name} ({e.strerror or e}); the result is only printed.")
 
 
 def format_report(res):

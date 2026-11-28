@@ -185,6 +185,84 @@ class StemCheckTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no such folder", err)
 
+    def test_makeup_gain_then_limiter_is_master_chain(self):
+        st = _make_stems()
+        st_dir = _write_wavs(self.root / "stems", st)
+        tot = sum(st.values())
+        mix_path = self.root / "mix.wav"
+        sf.write(str(mix_path), np.clip(tot * dsp.undb(6.0), -0.89, 0.89), SR, subtype="PCM_24")
+        res = SC.check_stems(st_dir, mix_path, bpm=120, write_json=False)
+        self.assertFalse(res["adds_up"])
+        self.assertEqual(res["cause"], "master_chain")
+
+    def test_small_leftover_is_nearly_not_a_contradiction(self):
+        st = _make_stems()
+        st_dir = _write_wavs(self.root / "stems", st)
+        tot = sum(st.values())
+        rms = float(np.sqrt(np.mean(tot ** 2)))
+        mix = tot + np.random.default_rng(3).standard_normal(tot.shape) * rms * dsp.undb(-60.0)
+        mix_path = self.root / "mix.wav"
+        sf.write(str(mix_path), mix, SR, subtype="FLOAT")
+        res = SC.check_stems(st_dir, mix_path, bpm=120, write_json=False)
+        self.assertEqual((res["verdict"], res["cause"], res["adds_up"]), ("nearly", "small_difference", False))
+        self.assertFalse(any("version" in n.lower() for n in res["notes"]))
+
+    def test_16bit_mix_with_a_quiet_missing_stem_is_not_dither(self):
+        st = _make_stems()
+        st["Pad"] = st["Pad"] * 0.05
+        st_dir = _write_wavs(self.root / "stems", {k: v for k, v in st.items() if k != "Pad"}, subtype="PCM_16")
+        mix_path = self.root / "mix.wav"
+        sf.write(str(mix_path), sum(st.values()), SR, subtype="PCM_16")
+        res = SC.check_stems(st_dir, mix_path, bpm=120, write_json=False)
+        self.assertFalse(res["adds_up"])
+        self.assertNotEqual(res["cause"], "dither")
+
+    def test_mono_mix_of_stereo_stems_names_channels(self):
+        st = _make_stems()
+        st_dir = _write_wavs(self.root / "stems", st)
+        mix_path = self.root / "mix.wav"
+        sf.write(str(mix_path), sum(st.values()).mean(axis=1), SR, subtype="PCM_24")
+        res = SC.check_stems(st_dir, mix_path, bpm=120, write_json=False)
+        self.assertEqual(res["cause"], "channels")
+
+    def test_broken_inputs_are_refused_in_one_sentence(self):
+        st = _make_stems(seconds=2.0)
+        st_dir = _write_wavs(self.root / "stems", st)
+        mix_path = self.root / "mix.wav"
+        mix_path.write_text("not audio", encoding="utf-8")
+        code, out, err = _run_cli([st_dir, "--mix", mix_path])
+        self.assertEqual(code, 2)
+        self.assertIn("can't read mix.wav as audio", err)
+        self.assertNotIn("Traceback", err)
+        sf.write(str(mix_path), np.zeros((SR, 2)), SR, subtype="PCM_24")
+        code, out, err = _run_cli([st_dir, "--mix", mix_path])
+        self.assertEqual(code, 2)
+        self.assertIn("silent", err)
+        sf.write(str(mix_path), sum(st.values()), SR, subtype="PCM_24")
+        (st_dir / "Broken.wav").write_text("junk", encoding="utf-8")
+        code, out, err = _run_cli([st_dir, "--mix", mix_path])
+        self.assertEqual(code, 2)
+        self.assertIn("Broken.wav", err)
+        (st_dir / "Broken.wav").unlink()
+        (st_dir / "stems.json").write_text("[1, 2]", encoding="utf-8")
+        code, out, err = _run_cli([st_dir, "--mix", mix_path])
+        self.assertEqual(code, 2)
+        self.assertIn("JSON object", err)
+
+    def test_read_only_folder_still_reports(self):
+        st = _make_stems(seconds=2.0)
+        st_dir = _write_wavs(self.root / "stems", st)
+        mix_path = self.root / "mix.wav"
+        sf.write(str(mix_path), sum(st.values()), SR, subtype="PCM_24")
+        st_dir.chmod(0o555)
+        try:
+            res = SC.check_stems(st_dir, mix_path)
+        finally:
+            st_dir.chmod(0o755)
+        self.assertFalse(res["stems_json_written"])
+        self.assertTrue(any("Could not write stems.json" in n for n in res["notes"]))
+        self.assertEqual(sorted(p.name for p in st_dir.iterdir()), sorted(f"{k}.wav" for k in st))
+
 
 if __name__ == "__main__":
     unittest.main()

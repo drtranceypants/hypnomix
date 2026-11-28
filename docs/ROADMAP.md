@@ -157,6 +157,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `masking` (an approved cut is written as an EQ Eight band in Live or a ReaEQ band in REAPER, in a new file),
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
 - **Release:** `translate`, `qc`, `release`, `versions`, `compare`, `album`.
+  A stems null check (`python -m hypnomix.session.stemcheck STEMS --mix MIX.wav`, not a listed command yet; meant
+  to become `bounce --check`) aligns the stems with the mix, reports the leftover overall and per section, names the
+  likely cause and writes it into `stems.json`. Checked on synthetic stems only (a missing stem, a limiter with and
+  without makeup gain, offsets, sample rate, channels, 16-bit dither); not yet on a real export from Live or REAPER.
 - **Free plug-ins and sounds (Mac only):** `store` (`search`, `info`, `install`, `uninstall`, `updates`, `check`).
 - **Live set into HypnoMix Studio, and mastering there:** `als2ardour` (a new session folder and an import report) and
   `chain master --ardour` (the chain built in the open HypnoMix Studio session).
