@@ -333,6 +333,12 @@
     apply(op, v) { const c = findC(op.key); if (!c || !v) return; c.fadeIn = v.fin; c.fadeOut = v.fout; c.fadesKnown = true; rememberFades(c); },
     call: (op, v) => ({ tool: 'region_set_fades', args: { region_id: op.key, fade_in_samples: b2s(v.fin), fade_out_samples: b2s(v.fout) } }),
   };
+  H.regionEnvelope = {
+    undo: 'set region gain envelope',
+    get: (op) => { const c = findC(op.key); return c && HX.envelope ? { points: HX.envelope.getPoints(c), shape: c.envelopeShape || 's_curve' } : null; },
+    apply(op, v) { const c = findC(op.key); if (!c || !v || !v.points) return; c.envelope = v.points.map((p) => ({ t: p.t, db: p.db })); c.envelopeShape = v.shape || 's_curve'; c.envelopeActive = c.envelope.some((p) => Math.abs(p.db) > 1e-6); if (HX.envelope) HX.envelope.remember(c); },
+    call: (op, v) => ({ tool: 'region_set_envelope', args: { region_id: op.key, points: (v && v.enginePoints) || (HX.envelope && v && v.points ? HX.envelope.toEnginePoints(v.points, v.shape) : []) } }),
+  };
   H.regionMute = {
     undo: (op, v) => (v ? 'mute region' : 'unmute region'),
     get: (op) => { const c = findC(op.key); return c && !!c.muted; },

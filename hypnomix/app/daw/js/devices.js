@@ -262,6 +262,7 @@
         h('span', null, 'Source'), h('span', null, c.real ? 'HypnoMix Studio region' : 'mock peaks')),
       cv);
     chain.append(wrap);
+    if (HX.envelope && c.kind !== 'midi') HX.envelope.mount(wrap, cv, t, c, () => drawClipDetail(cv, t, c));
     requestAnimationFrame(() => drawClipDetail(cv, t, c));
     HX._clipGainEl = gain;
   }
@@ -285,6 +286,7 @@
       const pk = Math.min(1, m * g) * (mid - 2), rms = Math.min(1, Math.sqrt(s / n) * 0.72 * g) * (mid - 2);
       ctx.globalAlpha = 0.45; ctx.fillRect(x, mid - pk, 1, pk * 2); ctx.globalAlpha = 1; ctx.fillRect(x, mid - rms, 1, rms * 2);
     }
+    if (HX.envelope) HX.envelope.draw(ctx, w, hh, t, c);
   }
 
   HX.on('select', render);
