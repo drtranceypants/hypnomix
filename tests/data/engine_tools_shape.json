@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (172 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (236 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -669,7 +669,7 @@
   },
   {
    "name": "track_get_regions",
-   "desc_len": 79,
+   "desc_len": 223,
    "properties": {
     "id": {
      "type": "string"
@@ -685,7 +685,7 @@
   },
   {
    "name": "region_get_info",
-   "desc_len": 148,
+   "desc_len": 292,
    "properties": {
     "regionId": {
      "type": "string"
@@ -1895,10 +1895,10 @@
     "paths": {
      "type": "array",
      "minItems": 1,
-     "desc_len": 65,
      "items": {
       "type": "string"
-     }
+     },
+     "desc_len": 65
     },
     "mode": {
      "type": "string",
@@ -1918,10 +1918,10 @@
     },
     "names": {
      "type": "array",
-     "desc_len": 49,
      "items": {
       "type": "string"
-     }
+     },
+     "desc_len": 49
     }
    },
    "required": [
@@ -1973,10 +1973,10 @@
    "properties": {
     "route_ids": {
      "type": "array",
-     "desc_len": 29,
      "items": {
       "type": "string"
-     }
+     },
+     "desc_len": 29
     },
     "ensure_rms": {
      "type": "boolean"
@@ -2049,7 +2049,10 @@
     "points": {
      "type": "array",
      "items": {
-      "type": "array"
+      "type": "array",
+      "items": {
+       "type": "number"
+      }
      }
     }
    },
@@ -2868,7 +2871,7 @@
   },
   {
    "name": "cue_list",
-   "desc_len": 404,
+   "desc_len": 502,
    "properties": {
     "track_id": {
      "type": "string",
@@ -2954,10 +2957,10 @@
     },
     "jump_targets": {
      "type": "array",
-     "desc_len": 39,
      "items": {
       "type": "integer"
-     }
+     },
+     "desc_len": 39
     },
     "follow_action2": {
      "type": "string",
@@ -3015,8 +3018,8 @@
     },
     "beats": {
      "type": "number",
-     "maximum": 4096,
      "exclusiveMinimum": 0,
+     "maximum": 4096,
      "desc_len": 85
     },
     "cue_isolated": {
@@ -3090,10 +3093,10 @@
     },
     "jump_targets": {
      "type": "array",
-     "desc_len": 39,
      "items": {
       "type": "integer"
-     }
+     },
+     "desc_len": 39
     },
     "follow_action2": {
      "type": "string",
@@ -3151,8 +3154,8 @@
     },
     "beats": {
      "type": "number",
-     "maximum": 4096,
      "exclusiveMinimum": 0,
+     "maximum": 4096,
      "desc_len": 85
     },
     "cue_isolated": {
@@ -3264,56 +3267,62 @@
   {
    "name": "plugin_editor_open",
    "desc_len": 128,
-   "title_len": 26,
    "properties": {
     "track": {
-     "type": "string"
+     "type": "string",
+     "desc_len": 15
     },
     "plugin": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "desc_len": 34
     }
    },
    "required": [
     "track",
     "plugin"
-   ]
+   ],
+   "title_len": 26
   },
   {
    "name": "plugin_editor_close",
    "desc_len": 68,
-   "title_len": 27,
    "properties": {
     "track": {
-     "type": "string"
+     "type": "string",
+     "desc_len": 15
     },
     "plugin": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "desc_len": 34
     }
    },
    "required": [
     "track",
     "plugin"
-   ]
+   ],
+   "title_len": 27
   },
   {
    "name": "plugin_editor_state",
    "desc_len": 101,
-   "title_len": 27,
    "properties": {
     "track": {
-     "type": "string"
+     "type": "string",
+     "desc_len": 15
     },
     "plugin": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "desc_len": 34
     }
    },
    "required": [
     "track",
     "plugin"
-   ]
+   ],
+   "title_len": 27
   },
   {
    "name": "midi_ports_list",
@@ -3574,8 +3583,8 @@
     "points": {
      "type": "array",
      "maxItems": 20000,
-     "desc_len": 72,
-     "items": {}
+     "items": {},
+     "desc_len": 72
     },
     "mode": {
      "type": "string",
@@ -3693,7 +3702,7 @@
   },
   {
    "name": "tempo_set_points",
-   "desc_len": 920,
+   "desc_len": 756,
    "properties": {
     "points": {
      "type": "array",
@@ -3766,41 +3775,51 @@
   },
   {
    "name": "plugin_rescan",
-   "desc_len": 64,
+   "desc_len": 231,
    "properties": {
     "formats": {
      "type": "array",
      "items": {
-      "type": "string"
-     }
+      "type": "string",
+      "enum": [
+       "vst3",
+       "au",
+       "vst",
+       "lv2"
+      ]
+     },
+     "desc_len": 56
     },
     "force": {
-     "type": "boolean"
+     "type": "boolean",
+     "desc_len": 99
     },
     "timeoutSec": {
      "type": "integer",
-     "minimum": 1
+     "minimum": 1,
+     "desc_len": 49
     }
    },
    "required": [],
-   "title_len": 14
+   "title_len": 15
   },
   {
    "name": "plugin_scan_status",
-   "desc_len": 72,
+   "desc_len": 184,
    "properties": {},
    "required": [],
-   "title_len": 18
+   "title_len": 19
   },
   {
    "name": "plugin_blocklist",
-   "desc_len": 76,
+   "desc_len": 184,
    "properties": {
     "action": {
      "type": "string",
      "enum": [
       "list",
-      "remove"
+      "remove",
+      "clear_bypassed"
      ]
     },
     "id": {
@@ -3808,7 +3827,7 @@
     }
    },
    "required": [],
-   "title_len": 16
+   "title_len": 17
   },
   {
    "name": "region_fx_list",
@@ -3931,67 +3950,1445 @@
   },
   {
    "name": "device_watch",
-   "desc_len": 96,
+   "desc_len": 323,
    "properties": {
     "route": {
-     "type": "string"
+     "type": "string",
+     "desc_len": 34
     },
     "device": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "desc_len": 35
     },
     "kinds": {
      "type": "array",
+     "minItems": 1,
      "items": {
       "type": "string",
       "enum": [
        "spectrum",
        "dynamics"
       ]
-     }
+     },
+     "desc_len": 41
     }
    },
    "required": [
     "route",
-    "device"
+    "device",
+    "kinds"
    ],
-   "title_len": 12
+   "title_len": 19
   },
   {
    "name": "device_unwatch",
-   "desc_len": 64,
+   "desc_len": 71,
    "properties": {
     "route": {
-     "type": "string"
+     "type": "string",
+     "desc_len": 34
     },
     "device": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "desc_len": 35
     }
    },
    "required": [
     "route",
     "device"
    ],
-   "title_len": 14
+   "title_len": 21
   },
   {
    "name": "device_response",
-   "desc_len": 88,
+   "desc_len": 211,
    "properties": {
     "route": {
-     "type": "string"
+     "type": "string",
+     "desc_len": 34
     },
     "device": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "desc_len": 35
     }
    },
    "required": [
     "route",
     "device"
    ],
+   "title_len": 25
+  },
+  {
+   "name": "cue_record_arm",
+   "desc_len": 385,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 9
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 36
+    },
+    "bars": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 86
+    },
+    "start_transport": {
+     "type": "boolean",
+     "desc_len": 56
+    }
+   },
+   "required": [
+    "track_id",
+    "slot"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "cue_record_stop",
+   "desc_len": 243,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 9
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 84
+    },
+    "stop_transport": {
+     "type": "boolean",
+     "desc_len": 67
+    },
+    "wait": {
+     "type": "boolean",
+     "desc_len": 82
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "session_set_cue_record",
+   "desc_len": 188,
+   "properties": {
+    "enabled": {
+     "type": "boolean",
+     "desc_len": 43
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "cue_capture_to_arrangement",
+   "desc_len": 165,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 37
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 36
+    },
+    "at_sample": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 61
+    },
+    "target_track_id": {
+     "type": "string",
+     "desc_len": 53
+    }
+   },
+   "required": [
+    "track_id",
+    "slot",
+    "at_sample"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "engine_get_latency",
+   "desc_len": 208,
+   "properties": {},
+   "required": [],
+   "title_len": 30
+  },
+  {
+   "name": "track_get_latency",
+   "desc_len": 300,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 26
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "scene/list",
+   "desc_len": 128,
+   "properties": {},
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "scene/rename",
+   "desc_len": 82,
+   "properties": {
+    "index": {
+     "type": "integer",
+     "desc_len": 31
+    },
+    "name": {
+     "type": "string",
+     "desc_len": 25
+    }
+   },
+   "required": [
+    "index",
+    "name"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "track_set_solo_isolate",
+   "desc_len": 115,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 26
+    },
+    "on": {
+     "type": "boolean",
+     "desc_len": 46
+    }
+   },
+   "required": [
+    "track_id",
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "track_set_solo_safe",
+   "desc_len": 87,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 26
+    },
+    "on": {
+     "type": "boolean",
+     "desc_len": 43
+    }
+   },
+   "required": [
+    "track_id",
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "track_set_listen",
+   "desc_len": 180,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 26
+    },
+    "on": {
+     "type": "boolean",
+     "desc_len": 40
+    }
+   },
+   "required": [
+    "track_id",
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "session_set_solo_mode",
+   "desc_len": 120,
+   "properties": {
+    "mode": {
+     "type": "string",
+     "enum": [
+      "in_place",
+      "after_fader",
+      "pre_fader"
+     ],
+     "desc_len": 65
+    }
+   },
+   "required": [
+    "mode"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "session_clear_solos",
+   "desc_len": 54,
+   "properties": {},
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "session_set_monitor_section",
+   "desc_len": 92,
+   "properties": {
+    "on": {
+     "type": "boolean",
+     "desc_len": 52
+    }
+   },
+   "required": [
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "vca_list",
+   "desc_len": 121,
+   "properties": {},
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "vca_create",
+   "desc_len": 79,
+   "properties": {
+    "name": {
+     "type": "string",
+     "desc_len": 36
+    }
+   },
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "vca_remove",
+   "desc_len": 125,
+   "properties": {
+    "vca_id": {
+     "type": "string",
+     "desc_len": 40
+    },
+    "confirm": {
+     "type": "boolean",
+     "desc_len": 47
+    }
+   },
+   "required": [
+    "vca_id",
+    "confirm"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "vca_assign",
+   "desc_len": 62,
+   "properties": {
+    "vca_id": {
+     "type": "string",
+     "desc_len": 30
+    },
+    "track_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "desc_len": 44
+    }
+   },
+   "required": [
+    "vca_id",
+    "track_ids"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "vca_unassign",
+   "desc_len": 66,
+   "properties": {
+    "vca_id": {
+     "type": "string",
+     "desc_len": 30
+    },
+    "track_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "desc_len": 48
+    }
+   },
+   "required": [
+    "vca_id",
+    "track_ids"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "vca_set_gain_db",
+   "desc_len": 61,
+   "properties": {
+    "vca_id": {
+     "type": "string",
+     "desc_len": 30
+    },
+    "db": {
+     "type": "number",
+     "desc_len": 48
+    }
+   },
+   "required": [
+    "vca_id",
+    "db"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "vca_set_mute",
+   "desc_len": 29,
+   "properties": {
+    "vca_id": {
+     "type": "string",
+     "desc_len": 30
+    },
+    "on": {
+     "type": "boolean",
+     "desc_len": 30
+    }
+   },
+   "required": [
+    "vca_id",
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "vca_set_solo",
+   "desc_len": 29,
+   "properties": {
+    "vca_id": {
+     "type": "string",
+     "desc_len": 30
+    },
+    "on": {
+     "type": "boolean",
+     "desc_len": 30
+    }
+   },
+   "required": [
+    "vca_id",
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_capture_status",
+   "desc_len": 134,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 39
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_capture",
+   "desc_len": 127,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 39
+    },
+    "at": {
+     "type": "string",
+     "enum": [
+      "playhead",
+      "original_time"
+     ],
+     "desc_len": 139
+    },
+    "trim_silence": {
+     "type": "boolean",
+     "desc_len": 191
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_capture_clear",
+   "desc_len": 48,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 39
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "track_add_midi",
+   "desc_len": 92,
+   "properties": {
+    "name": {
+     "type": "string",
+     "desc_len": 11
+    },
+    "instrument": {
+     "type": "string",
+     "desc_len": 74
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 65
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "instrument_set",
+   "desc_len": 73,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 14
+    },
+    "instrument": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "desc_len": 129
+    }
+   },
+   "required": [
+    "track_id",
+    "instrument"
+   ],
+   "title_len": 20
+  },
+  {
+   "name": "sf2_load",
+   "desc_len": 122,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "processor_id": {
+     "type": "string",
+     "desc_len": 92
+    },
+    "path": {
+     "type": "string",
+     "desc_len": 48
+    }
+   },
+   "required": [
+    "track_id",
+    "path"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "plugin_inline_display",
+   "desc_len": 241,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 15
+    },
+    "processor_id": {
+     "type": "string",
+     "desc_len": 46
+    },
+    "width": {
+     "type": "integer",
+     "minimum": 16,
+     "maximum": 1024
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 16,
+     "maximum": 1024
+    }
+   },
+   "required": [
+    "track_id",
+    "processor_id"
+   ],
+   "title_len": 22
+  },
+  {
+   "name": "stems_export",
+   "desc_len": 420,
+   "properties": {
+    "tracks": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "desc_len": 42
+    },
+    "tap": {
+     "type": "string",
+     "enum": [
+      "dry",
+      "pre_fader",
+      "post_fader",
+      "via_master"
+     ],
+     "desc_len": 70
+    },
+    "folder": {
+     "type": "string",
+     "desc_len": 63
+    },
+    "name_pattern": {
+     "type": "string",
+     "desc_len": 87
+    },
+    "bit_depth": {
+     "type": "integer",
+     "enum": [
+      16,
+      24,
+      32
+     ],
+     "desc_len": 54
+    },
+    "sample_rate": {
+     "type": "integer",
+     "desc_len": 94
+    },
+    "dither": {
+     "desc_len": 96
+    },
+    "tail_seconds": {
+     "type": "number",
+     "desc_len": 72
+    },
+    "range": {
+     "type": "object",
+     "desc_len": 78
+    },
+    "start_samples": {
+     "type": "number",
+     "desc_len": 59
+    },
+    "end_samples": {
+     "type": "number",
+     "desc_len": 55
+    },
+    "include_master_chain": {
+     "type": "boolean",
+     "desc_len": 78
+    },
+    "wait_ms": {
+     "type": "number",
+     "desc_len": 75
+    }
+   },
+   "required": [
+    "tracks",
+    "folder"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "macro_list",
+   "desc_len": 114,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 16
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "macro_set",
+   "desc_len": 142,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 16
+    },
+    "macro_index": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 7,
+     "desc_len": 18
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "desc_len": 29
+    },
+    "name": {
+     "type": "string",
+     "desc_len": 26
+    }
+   },
+   "required": [
+    "track_id",
+    "macro_index"
+   ],
    "title_len": 15
+  },
+  {
+   "name": "macro_map",
+   "desc_len": 171,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 16
+    },
+    "macro_index": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 7,
+     "desc_len": 18
+    },
+    "plugin_index": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 34
+    },
+    "parameter_index": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 31
+    },
+    "control_id": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 65
+    },
+    "min": {
+     "type": "number",
+     "desc_len": 80
+    },
+    "max": {
+     "type": "number",
+     "desc_len": 61
+    },
+    "curve": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "log",
+      "exp"
+     ],
+     "desc_len": 32
+    },
+    "replace": {
+     "type": "boolean",
+     "desc_len": 61
+    }
+   },
+   "required": [
+    "track_id",
+    "macro_index",
+    "plugin_index"
+   ],
+   "title_len": 30
+  },
+  {
+   "name": "macro_unmap",
+   "desc_len": 67,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 16
+    },
+    "macro_index": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 7,
+     "desc_len": 18
+    },
+    "mapping_id": {
+     "type": "string",
+     "desc_len": 46
+    }
+   },
+   "required": [
+    "track_id",
+    "macro_index",
+    "mapping_id"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "rack_create",
+   "desc_len": 149,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 15
+    },
+    "name": {
+     "type": "string",
+     "desc_len": 25
+    },
+    "plugin_indices": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "desc_len": 47
+    }
+   },
+   "required": [
+    "track_id",
+    "name",
+    "plugin_indices"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "rack_list",
+   "desc_len": 126,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 37
+    }
+   },
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "rack_set",
+   "desc_len": 104,
+   "properties": {
+    "rack_id": {
+     "type": "string",
+     "desc_len": 44
+    },
+    "name": {
+     "type": "string",
+     "desc_len": 16
+    },
+    "enabled": {
+     "type": "boolean",
+     "desc_len": 45
+    },
+    "collapsed": {
+     "type": "boolean",
+     "desc_len": 34
+    }
+   },
+   "required": [
+    "rack_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "rack_delete",
+   "desc_len": 132,
+   "properties": {
+    "rack_id": {
+     "type": "string",
+     "desc_len": 17
+    },
+    "keep_plugins": {
+     "type": "boolean",
+     "desc_len": 48
+    },
+    "confirm": {
+     "type": "boolean",
+     "desc_len": 35
+    }
+   },
+   "required": [
+    "rack_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "plugin_get_files",
+   "desc_len": 304,
+   "properties": {
+    "id": {
+     "type": "string",
+     "desc_len": 8
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 37
+    },
+    "timeoutMs": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 5000,
+     "desc_len": 85
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex"
+   ],
+   "title_len": 26
+  },
+  {
+   "name": "plugin_set_file",
+   "desc_len": 243,
+   "properties": {
+    "id": {
+     "type": "string",
+     "desc_len": 8
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 37
+    },
+    "property": {
+     "type": "string",
+     "desc_len": 55
+    },
+    "path": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "timeoutMs": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 60000,
+     "desc_len": 83
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "property",
+    "path"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "plugin_set_property",
+   "desc_len": 199,
+   "properties": {
+    "id": {
+     "type": "string",
+     "desc_len": 19
+    },
+    "trackId": {
+     "type": "string",
+     "desc_len": 11
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "desc_len": 37
+    },
+    "propertyUri": {
+     "type": "string",
+     "desc_len": 51
+    },
+    "value": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "valueType": {
+     "type": "string",
+     "enum": [
+      "path",
+      "string"
+     ],
+     "desc_len": 29
+    }
+   },
+   "required": [
+    "pluginIndex",
+    "propertyUri",
+    "value"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "io_list_hardware",
+   "desc_len": 65,
+   "properties": {
+    "direction": {
+     "type": "string",
+     "enum": [
+      "input",
+      "output"
+     ],
+     "desc_len": 30
+    }
+   },
+   "required": [],
+   "title_len": 25
+  },
+  {
+   "name": "track_get_io",
+   "desc_len": 91,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$",
+     "desc_len": 42
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "track_connect_input",
+   "desc_len": 126,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$"
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 39
+    },
+    "port": {
+     "type": "string",
+     "minLength": 1
+    },
+    "exclusive": {
+     "type": "boolean",
+     "desc_len": 66
+    }
+   },
+   "required": [
+    "track_id",
+    "port"
+   ],
+   "title_len": 25
+  },
+  {
+   "name": "track_disconnect_input",
+   "desc_len": 100,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$"
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 39
+    },
+    "port": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "route_connect_output",
+   "desc_len": 88,
+   "properties": {
+    "route_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$"
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 40
+    },
+    "port": {
+     "type": "string",
+     "minLength": 1
+    },
+    "exclusive": {
+     "type": "boolean",
+     "desc_len": 66
+    }
+   },
+   "required": [
+    "route_id",
+    "port"
+   ],
+   "title_len": 26
+  },
+  {
+   "name": "route_disconnect_output",
+   "desc_len": 123,
+   "properties": {
+    "route_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$"
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 40
+    },
+    "port": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "route_id"
+   ],
+   "title_len": 29
+  },
+  {
+   "name": "route_set_output_auto",
+   "desc_len": 139,
+   "properties": {
+    "route_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$"
+    }
+   },
+   "required": [
+    "route_id"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "tracks_from_inputs",
+   "desc_len": 95,
+   "properties": {
+    "ports": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     }
+    },
+    "mono": {
+     "type": "boolean",
+     "desc_len": 79
+    },
+    "name_prefix": {
+     "type": "string",
+     "desc_len": 40
+    }
+   },
+   "required": [
+    "ports"
+   ],
+   "title_len": 34
+  },
+  {
+   "name": "track_set_monitoring",
+   "desc_len": 60,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "input",
+      "disk"
+     ]
+    }
+   },
+   "required": [
+    "track_id",
+    "mode"
+   ],
+   "title_len": 25
+  },
+  {
+   "name": "region_consolidate",
+   "desc_len": 208,
+   "properties": {
+    "track_id": {
+     "type": "string"
+    },
+    "start": {
+     "type": "integer",
+     "desc_len": 54
+    },
+    "end": {
+     "type": "integer",
+     "desc_len": 48
+    },
+    "start_bar": {
+     "type": "integer"
+    },
+    "start_beat": {
+     "type": "integer"
+    },
+    "start_tick": {
+     "type": "integer"
+    },
+    "end_bar": {
+     "type": "integer"
+    },
+    "end_beat": {
+     "type": "integer"
+    },
+    "end_tick": {
+     "type": "integer"
+    },
+    "start_bbt": {
+     "type": "string",
+     "desc_len": 32
+    },
+    "end_bbt": {
+     "type": "string",
+     "desc_len": 32
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "render",
+      "combine"
+     ]
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "region_unconsolidate",
+   "desc_len": 126,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_virtual_note",
+   "desc_len": 139,
+   "properties": {
+    "note": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "velocity": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "on": {
+     "type": "boolean"
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    }
+   },
+   "required": [
+    "note",
+    "on"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_virtual_panic",
+   "desc_len": 80,
+   "properties": {},
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "midi_virtual_route",
+   "desc_len": 107,
+   "properties": {
+    "track_id": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "track_freeze_state",
+   "desc_len": 189,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 49
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "track_freeze",
+   "desc_len": 464,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 25
+    },
+    "wait_ms": {
+     "type": "number",
+     "desc_len": 127
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "track_unfreeze",
+   "desc_len": 167,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 28
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_map_learn_start",
+   "desc_len": 403,
+   "properties": {
+    "target": {
+     "type": "object"
+    },
+    "port": {
+     "type": "string"
+    },
+    "timeout_ms": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "target"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_map_learn_cancel",
+   "desc_len": 37,
+   "properties": {},
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "midi_map_list",
+   "desc_len": 66,
+   "properties": {},
+   "required": [],
+   "title_len": 0
+  },
+  {
+   "name": "midi_map_set",
+   "desc_len": 245,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "min": {
+     "type": "number"
+    },
+    "max": {
+     "type": "number"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "absolute",
+      "relative"
+     ]
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_map_remove",
+   "desc_len": 194,
+   "properties": {
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "title_len": 0
+  },
+  {
+   "name": "midi_map_clear",
+   "desc_len": 288,
+   "properties": {
+    "confirm": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "confirm"
+   ],
+   "title_len": 0
   }
  ]
 }

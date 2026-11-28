@@ -964,6 +964,8 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         warp_status warp_set_options
         plugin_editor_state plugin_editor_open plugin_editor_close
         plugin_scan_status plugin_blocklist plugin_rescan device_watch device_unwatch device_response
+        engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
+        plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
     """.split())
 
     def test_the_read_list_is_exactly_this(self):
@@ -972,11 +974,11 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
     def test_every_engine_tool_is_one_or_the_other(self):
         shape = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["tools"]
         names = [t["name"] for t in shape]
-        self.assertTrue(self.EXPECTED_READS <= set(names), sorted(self.EXPECTED_READS - set(names)))
+        self.assertTrue(self.EXPECTED_READS <= {n.replace("/", "_") for n in names}, sorted(self.EXPECTED_READS - set(names)))
         for name in names:
             with self.subTest(tool=name):
                 got = DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}})
-                want = [] if name in self.EXPECTED_READS else [(1, "save" if name == "session_save" else "change")]
+                want = [] if name.replace("/", "_") in self.EXPECTED_READS else [(1, "save" if name == "session_save" else "change")]
                 self.assertEqual(got, want)
         for name in ("group_create", "group_add", "group_remove", "group_delete", "group_set", "plugin_set_sidechain",
                      "comp_range", "playlist_new", "playlist_select", "cue_set_clip", "cue_set_props", "ab_use_playlist"):

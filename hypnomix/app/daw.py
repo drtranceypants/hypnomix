@@ -308,6 +308,7 @@ def is_engine(url, timeout=1.5):
 # warp mode, follow-tempo switch and a bake are kept in the session file: changes.
 # Plug-in health: the scan status, the blocklist and a rescan belong to the engine's plug-in list on this computer, not
 # to the open session, so reading them (the app does, on every connection) or trying a plug-in again never marks it unsaved.
+# (scene_list is the engine's scene/list: _events() turns a / in a tool name into _ before it looks here.)
 READ_ONLY_TOOLS = frozenset("""
     hello_world session_get_info session_list_snapshots session_quick_snapshot session_export_mix export_status
     meters_get markers_list midi_note_get_json midi_note_list plugin_get_description plugin_list_available
@@ -322,6 +323,8 @@ READ_ONLY_TOOLS = frozenset("""
     warp_status warp_set_options
     plugin_editor_state plugin_editor_open plugin_editor_close
     plugin_scan_status plugin_blocklist plugin_rescan
+    engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
+    plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
 """.split())
 # Tools the page may not call through POST /mcp: the meter stream's address and token are the app's (daw_meters.py
 # relays the stream on the app's own origin), so neither reaches a page or the Assistant.

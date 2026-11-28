@@ -41,6 +41,10 @@ READ_ONLY = frozenset({
     # live device displays (only an engine that lists them has them): tap a device on the meter stream, untap it, or
     # read a plug-in's magnitude response. None changes the session.
     "device_watch", "device_unwatch", "device_response",
+    # latency, VCAs, MIDI capture, macros, racks, plug-in files, hardware I/O, freeze state, scenes and MIDI mappings
+    # (engine 0.3.0): each only reads what the engine holds. plugin_inline_display draws a picture for the page: never offered.
+    "engine_get_latency", "track_get_latency", "scene/list", "vca_list", "midi_capture_status", "plugin_inline_display",
+    "macro_list", "rack_list", "plugin_get_files", "io_list_hardware", "track_get_io", "track_freeze_state", "midi_map_list",
 })
 
 
@@ -651,6 +655,29 @@ TITLES = {
     "automation_write": "Write automation", "automation_clear": "Clear automation",
     "automation_set_state": "Switch automation playback on or off",
     "tempo_set_points": "Change the tempo map", "tempo_set_meter": "Change the time signature",
+    "cue_record_arm": "Arm a cue slot for recording", "cue_record_stop": "Stop recording into a cue slot",
+    "session_set_cue_record": "Switch cue recording to the timeline on or off",
+    "cue_capture_to_arrangement": "Copy a cue clip onto the timeline", "scene/rename": "Rename a scene",
+    "track_set_solo_isolate": "Switch solo isolate on or off", "track_set_solo_safe": "Switch solo safe on or off",
+    "track_set_listen": "Switch a track's listen on or off", "session_set_solo_mode": "Change the solo mode",
+    "session_clear_solos": "Clear every solo", "session_set_monitor_section": "Switch the monitor section on or off",
+    "vca_create": "Make a VCA fader", "vca_remove": "Remove a VCA fader", "vca_assign": "Put tracks on a VCA fader",
+    "vca_unassign": "Take tracks off a VCA fader", "vca_set_gain_db": "Change a VCA fader", "vca_set_mute": "Mute or unmute a VCA fader",
+    "vca_set_solo": "Solo or unsolo a VCA fader",
+    "midi_capture": "Capture what was just played as a MIDI region", "midi_capture_clear": "Empty the MIDI capture buffer",
+    "track_add_midi": "Add a MIDI track", "instrument_set": "Change a track's instrument", "sf2_load": "Load a soundfont",
+    "stems_export": "Export stems to a folder", "macro_set": "Change a track macro", "macro_map": "Map a macro to a plug-in setting",
+    "macro_unmap": "Unmap a macro", "rack_create": "Group plug-ins into a rack", "rack_set": "Change a plug-in rack",
+    "rack_delete": "Unwrap or delete a plug-in rack", "plugin_set_file": "Set a plug-in's file", "plugin_set_property": "Set a plug-in property",
+    "track_connect_input": "Connect a track's audio input", "track_disconnect_input": "Disconnect a track's audio input",
+    "route_connect_output": "Connect an audio output", "route_disconnect_output": "Disconnect an audio output",
+    "route_set_output_auto": "Put an output back to its default", "tracks_from_inputs": "Make tracks from hardware inputs",
+    "track_set_monitoring": "Change a track's monitoring", "region_consolidate": "Consolidate regions into one",
+    "region_unconsolidate": "Split a consolidated region back", "midi_virtual_note": "Play a note on the virtual keyboard",
+    "midi_virtual_panic": "Stop all hanging virtual keyboard notes", "midi_virtual_route": "Route the virtual keyboard to a track",
+    "track_freeze": "Freeze a track", "track_unfreeze": "Unfreeze a track", "midi_map_learn_start": "Start MIDI learn",
+    "midi_map_learn_cancel": "Cancel MIDI learn", "midi_map_set": "Change a MIDI mapping", "midi_map_remove": "Remove a MIDI mapping",
+    "midi_map_clear": "Clear every MIDI mapping",
 }
 
 
@@ -673,6 +700,8 @@ UNDO_STEP = frozenset("""
     midi_note_import_json_to_new_region_bbt comp_range track_set_mpe
     automation_write automation_clear tempo_set_points tempo_set_meter
     region_set_warp_mode region_set_follow_tempo region_bake_warp
+    cue_capture_to_arrangement scene/rename midi_capture macro_set macro_map macro_unmap rack_set tracks_from_inputs
+    region_consolidate region_unconsolidate
 """.split())
 PLAYBACK = frozenset("""transport_play transport_stop transport_goto_start transport_goto_end transport_locate_sample
     transport_locate_bbt transport_prev_marker transport_next_marker transport_set_speed cue_launch cue_stop
@@ -752,6 +781,28 @@ UNDO_NOTES = {
     "warp_set_options": ("back", "Not an undo step and not saved: it lasts until the engine is stopped. Set the old "
                                  "values again with another card (the card shows them) to take it back."),
     "tempo_set_meter": ("step", "One undo step in the engine: Undo puts the old time signature back."),
+    # engine 0.3.0 (the engine's own words where it gives them; where it says nothing, the card says it is not listed)
+    "vca_create": ("none", "Not an engine undo step: remove the VCA fader with another card."),
+    "vca_remove": ("none", "Not an engine undo step: the fader goes and its tracks are unassigned; make a new one to get it back."),
+    "track_freeze": ("none", "Not an engine undo step: Unfreeze (another card) restores the original playlist and plug-ins."),
+    "track_unfreeze": ("none", "Not an engine undo step: Freeze again (another card) to freeze it again."),
+    "midi_map_learn_start": ("none", "Not an engine undo step (the engine has none for controller mappings): remove the mapping with another card."),
+    "midi_map_set": ("none", "Not an engine undo step (the engine has none for controller mappings): set the old values again with another card."),
+    "midi_map_remove": ("none", "Not an engine undo step (the engine has none for controller mappings); learn the control again to get it back."),
+    "midi_map_clear": ("none", "Not an engine undo step (the engine has none for controller mappings); every mapping learned in this session is gone."),
+    "midi_map_learn_cancel": ("none", "Only stops a MIDI learn that is waiting: nothing in the session changes."),
+    "midi_virtual_note": ("none", "A live note on the virtual keyboard: nothing in the session's content changes."),
+    "midi_virtual_panic": ("none", "Only stops hanging notes: nothing in the session's content changes."),
+    "midi_virtual_route": ("back", "Not an engine undo step: route the virtual keyboard to the old track again to take it back."),
+    "midi_capture_clear": ("none", "Empties the capture buffer: what was played in it is gone."),
+    "stems_export": ("none", "Writes new audio files; delete them to take it back. The session itself does not change."),
+    "instrument_set": ("none", "The engine does not list it as an undo step, and replacing or removing an instrument loses its settings: adding it again starts from its defaults."),
+    "sf2_load": ("back", "Not an engine undo step: load the old soundfont again to take it back."),
+    "track_add_midi": ("none", "The engine does not undo track creation; remove the new track with its own card."),
+    "rack_create": ("none", "The engine does not list it as an undo step: delete the rack (keeping its plug-ins) with another card."),
+    "rack_delete": ("none", "The engine does not list it as an undo step, and removing the plug-ins with it loses their settings; make the rack again to group them."),
+    "cue_record_arm": ("none", "Only arms a slot to record: disarm it with another card. What it records is a new clip in the slot."),
+    "cue_record_stop": ("none", "Stops recording into the slot; the clip it recorded stays in the slot (clear the slot with another card to remove it)."),
 }
 UNDO_TEXT = {
     "step": "One undo step in the engine: Undo takes it back.",
@@ -994,6 +1045,8 @@ def group_of(tool):
         return "core"
     if t in MPE_TOOLS:
         return "mpe"
+    if t.startswith("scene/"):
+        return "cues"
     if t in AUTOMATION_TOOLS or t.startswith("automation_"):
         return "automation"
     if t in TEMPO_TOOLS or t.startswith("tempo_"):
@@ -1002,7 +1055,9 @@ def group_of(tool):
                    ("device_", "plugins"),
                    ("midi_", "midi"), ("track_", "tracks"), ("tracks_", "tracks"), ("buses_", "tracks"),
                    ("playlist_", "tracks"), ("take_", "tracks"), ("comp_", "tracks"), ("group_", "tracks"),
-                   ("ab_", "tracks"), ("cue_", "cues"), ("scene_", "cues")):
+                   ("ab_", "tracks"), ("cue_", "cues"), ("scene_", "cues"),
+                   ("vca_", "tracks"), ("route_", "tracks"), ("io_", "tracks"), ("instrument_", "plugins"), ("sf2_", "plugins"),
+                   ("macro_", "plugins"), ("rack_", "plugins"), ("stems_", "session"), ("engine_", "session")):
         if t.startswith(pre):
             return g
     if t == "session_import_audio":
@@ -1039,7 +1094,7 @@ SECOND_FORMS = """
 # blocklist or a rescan is the person's choice in that dialog, never the model's (and they cost no tool budget). device_watch and
 # device_unwatch are the UI's own live-display taps.
 PLUGIN_HEALTH_TOOLS = frozenset({"plugin_scan_status", "plugin_blocklist", "plugin_rescan"})
-NEVER_OFFERED = frozenset({"meters_stream_info", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close", "device_watch", "device_unwatch"}) | PLUGIN_HEALTH_TOOLS
+NEVER_OFFERED = frozenset({"meters_stream_info", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close", "device_watch", "device_unwatch", "plugin_inline_display"}) | PLUGIN_HEALTH_TOOLS
 
 
 def _order(enabled):

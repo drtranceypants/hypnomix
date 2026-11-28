@@ -549,6 +549,21 @@ class Flow(unittest.TestCase):
 # limits and the length of their texts; none of the engine's own wording is kept in this repository).
 SHAPE = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["tools"]
 N_TOOLS = len(SHAPE)                     # the count the note of that file states
+# The 64 tools engine 0.3.0 added (cue recording, solo, VCAs, MIDI capture, macros, racks, hardware I/O, freeze, MIDI mapping...):
+# the group-limit tests below were written for the engine without them, so those tests leave them out of the list they use.
+NEW_030 = frozenset("""
+    cue_record_arm cue_record_stop session_set_cue_record cue_capture_to_arrangement engine_get_latency
+    track_get_latency scene/list scene/rename track_set_solo_isolate track_set_solo_safe track_set_listen
+    session_set_solo_mode session_clear_solos session_set_monitor_section vca_list vca_create vca_remove vca_assign
+    vca_unassign vca_set_gain_db vca_set_mute vca_set_solo midi_capture_status midi_capture midi_capture_clear
+    track_add_midi instrument_set sf2_load plugin_inline_display stems_export macro_list macro_set macro_map
+    macro_unmap rack_create rack_list rack_set rack_delete plugin_get_files plugin_set_file plugin_set_property
+    io_list_hardware track_get_io track_connect_input track_disconnect_input route_connect_output
+    route_disconnect_output route_set_output_auto tracks_from_inputs track_set_monitoring region_consolidate
+    region_unconsolidate midi_virtual_note midi_virtual_panic midi_virtual_route track_freeze_state track_freeze
+    track_unfreeze midi_map_learn_start midi_map_learn_cancel midi_map_list midi_map_set midi_map_remove
+    midi_map_clear
+""".split())
 
 
 def filler(n):
@@ -1650,14 +1665,14 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         full = DA.offered(names, enabled=DA.GROUPS, cut=cut, put_away=away)
         self.assertLessEqual(len(full), DA.MAX_OFFERED)
         self.assertEqual(len(set(full)), len(full))
-        self.assertEqual(away, ["regions"])
+        self.assertEqual(away, ["regions", "markers", "transport", "plugins", "tracks"])        # 236 tools (engine 0.3.0): the oldest five groups go, whole
         for keep in ("track_set_fader_db", "plugin_set_parameter_by_index_value", "session_save", "tempo_set_points",
                      "automation_write", "track_set_mpe"):
             self.assertIn(keep, full)
         self.assertTrue(DA.CORE <= set(full))
         gone = [n for n in names if n not in full]
         self.assertEqual(sorted(gone), sorted(cut + sorted(DA.NEVER_OFFERED)))
-        self.assertTrue(set(gone) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in names if DA.group_of(n) == "regions"}, gone)
+        self.assertTrue(set(gone) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in names if DA.group_of(n) in away}, gone)
         self.assertFalse([n for n in full if DA.group_of(n) == "regions"])       # a group is put away whole, never in part
         # asked for regions last: it stays, and the groups asked for longest ago (markers, then transport: the live
         # warp tools made regions five bigger, the six region_fx tools six more,
@@ -1665,7 +1680,7 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         order = [g for g in DA.GROUPS if g != "regions"] + ["regions"]
         away = []
         again = DA.offered(names, enabled=order, put_away=away)
-        self.assertEqual(away, ["markers", "transport", "plugins"])
+        self.assertEqual(away, ["markers", "transport", "plugins", "tracks"])    # and engine 0.3.0's 64 tools tipped tracks over
         self.assertIn("region_move_to_sample", again)
         self.assertLessEqual(len(again), DA.MAX_OFFERED)
         few = DA.offered(names, enabled=("regions",))
@@ -1725,7 +1740,7 @@ class MidiInputsAndMpe(unittest.TestCase):
         return e
 
     def without(self):
-        return [t for t in self.tools if t["name"] not in self.MPE]
+        return [t for t in self.tools if t["name"] not in self.MPE and t["name"] not in NEW_030]
 
     def engine_request(self, tools, groups=()):
         """The tools one request carries and the daw_more_tools definition, for an engine listing `tools`."""
@@ -1738,8 +1753,8 @@ class MidiInputsAndMpe(unittest.TestCase):
     def test_the_shape_has_the_eight_and_its_note_says_how_many(self):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
-        self.assertEqual(N_TOOLS, 172)
-        self.assertEqual(self.names[-28:-20], list(self.MPE))             # the engine's own order (automation, tempo, the 3 plug-in scan tools, then region_fx; the 3 editor tools sit before them; the 3 device taps come last)
+        self.assertEqual(N_TOOLS, 236)
+        self.assertEqual(self.names[-92:-84], list(self.MPE))             # the engine's own order (automation, tempo, the 3 plug-in scan tools, then region_fx; the 3 editor tools sit before them; the 3 device taps and the 64 tools added in engine 0.3.0 come last)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
         self.assertEqual(len(self.without()), 164)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
@@ -1826,7 +1841,7 @@ class MidiInputsAndMpe(unittest.TestCase):
         self.assertTrue(DA.CORE <= set(full))
         self.assertIn("session_save", full)
         self.assertTrue(set(cut) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in self.names if DA.group_of(n) in away}, cut)
-        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS | {"device_watch", "device_unwatch", "device_response"} and not n.startswith("region_fx_")]     # no group put away
+        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS | {"device_watch", "device_unwatch", "device_response"} | NEW_030 and not n.startswith("region_fx_")]     # no group put away
         cut_mpe, away_mpe = [], []
         self.assertLessEqual(len(DA.offered(mpe_engine, enabled=DA.GROUPS, cut=cut_mpe, put_away=away_mpe)), DA.MAX_OFFERED)
         self.assertEqual(away_mpe, [])
@@ -1903,7 +1918,7 @@ class AutomationAndTempo(unittest.TestCase):
         self.names = [t["name"] for t in self.tools]
 
     def without(self):
-        return [t for t in self.tools if t["name"] not in self.AUTO + self.TEMPO]
+        return [t for t in self.tools if t["name"] not in self.AUTO + self.TEMPO and t["name"] not in NEW_030]
 
     def engine_request(self, tools, groups=()):
         e = FakeEngine()
@@ -1914,7 +1929,7 @@ class AutomationAndTempo(unittest.TestCase):
         return sent, CH.CHAT["daw_tools"]["daw_more_tools"]
 
     def test_the_shape_has_them_at_the_end_in_the_engines_order(self):
-        self.assertEqual(self.names[-20:-12], list(self.AUTO + self.TEMPO))   # the engine lists plugin_rescan, _scan_status, _blocklist, then the 6 region_fx tools and the 3 device taps after them
+        self.assertEqual(self.names[-84:-76], list(self.AUTO + self.TEMPO))   # the engine lists plugin_rescan, _scan_status, _blocklist, then the 6 region_fx tools and the 3 device taps after them
         self.assertEqual(set(self.AUTO), DA.AUTOMATION_TOOLS)
         self.assertEqual(set(self.TEMPO), DA.TEMPO_TOOLS)
         w = next(t for t in self.tools if t["name"] == "automation_write")["inputSchema"]
@@ -1992,7 +2007,7 @@ class AutomationAndTempo(unittest.TestCase):
         self.assertTrue({"daw_" + n for n in self.TEMPO} <= sent)                  # the newest stays
         self.assertLess(len(CH.anthropic_tools(list(CH.CHAT["daw_tools"][n] for n in sent if n in CH.CHAT["daw_tools"]))), 128)
         notes = [it["text"] for it in CH.CHAT["items"] if it.get("kind") == "note"]
-        self.assertTrue(any("regions group is put away" in n for n in notes), notes)
+        self.assertTrue(any("regions, markers, transport, plugins, tracks groups are put away" in n for n in notes), notes)
         self.assertIn("put away", CH.CHAT["history"][-1]["content"])               # the model is told too
         CH.more_tools({"group": "regions"})                                        # asked again: back, markers goes
         sent = {t["name"] for t in CH._reoffer()}
@@ -2228,7 +2243,7 @@ class LiveWarp(unittest.TestCase):
         self.names = [t["name"] for t in self.tools]
 
     def without(self):
-        return [t for t in self.tools if t["name"] not in self.NEW]
+        return [t for t in self.tools if t["name"] not in self.NEW and t["name"] not in NEW_030]
 
     def engine_request(self, tools, groups=()):
         e = FakeEngine()
