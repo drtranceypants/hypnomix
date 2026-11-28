@@ -87,7 +87,8 @@ LIVE_EQ_NAMES = {"Low Cut 12": "lowcut12", "Low Cut 48": "lowcut48", "High Cut 1
                  "High Cut 48": "highcut48", "Bell": "bell", "Low Shelf": "lowshelf", "High Shelf": "highshelf",
                  "Notch": "notch"}
 
-# LV2 port indices for snapshot XML writing (from libs/plugins/a-*.lv2 and hx-*.lv2)
+# LV2 port indices for snapshot XML writing, as libs/plugins/a-*.lv2 and hx-*.lv2 number them (the engine restores
+# a control by this number, so a wrong one sets a different control)
 LV2_PORTS = {
     "urn:ardour:a-eq": {
         "Frequency L": 0, "Gain L": 1, "Frequency 1": 2, "Gain 1": 3, "Bandwidth 1": 4,
@@ -113,9 +114,11 @@ LV2_PORTS = {
         "Blend": 4, "Room Size": 5, "Enable": 6,
     },
     "urn:hypnomix:utility": {
-        "Gain": 2, "Width": 3, "Mono": 4, "Bass Mono": 5, "Bass Mono Frequency": 6, "Enable": 11,
+        "Gain": 0, "Width": 1, "Mono": 2, "Bass Mono": 3, "Bass Mono Frequency": 4, "Enable": 10,
     },
 }
+LV2_TOGGLES = {"Enable", "Filter L", "Filter 1", "Filter 2", "Filter 3", "Filter 4", "Filter H", "High Pass",
+               "Low Pass", "Sidechain", "Auto Release", "Invert", "Sync BPM", "Dotted", "Mono", "Bass Mono"}
 
 
 class MCPError(RuntimeError):
@@ -973,7 +976,7 @@ def _append_lv2_processor(root, route_el, dev, params):
         ET.SubElement(pr, "Controllable", {
             "name": label,
             "id": str(AE._next_id(root)),
-            "flags": "",
+            "flags": "Toggle" if label in LV2_TOGGLES else "",
             "value": AE.num(float(val)),
             "parameter": str(ports[label]),
         })

@@ -297,6 +297,36 @@ class ChainStudioFX(unittest.TestCase):
                 self.assertGreaterEqual(ep["Ratio"], 1.0)
                 self.assertLessEqual((ep["Ratio"] - 1.0) * max(0.0, ep["Threshold"] - floor), 10.0 + 1e-6, (t, dev, ep))
 
+    def test_snapshot_port_numbers_are_the_plugins_own(self):
+        """The engine restores a control by its port number: every one written must be the plug-in's own (the .ttl
+        files in the engine; ACE EQ and ACE Compressor as `als_devices` has them)."""
+        from hypnomix.project import als_devices as AD
+        ttl = {
+            "urn:ardour:a-exp#stereo": {"Attack": 0, "Release": 1, "Knee": 2, "Ratio": 3, "Threshold": 4, "Makeup": 5,
+                                        "Sidechain": 9, "Enable": 10},
+            "urn:ardour:a-delay": {"Invert": 3, "Sync BPM": 4, "Time": 5, "Divisor": 6, "Dry/Wet": 7, "Feedback": 8,
+                                   "LPF": 9, "Output Gain": 10, "Enable": 12, "Dotted": 13},
+            "urn:ardour:a-reverb": {"Blend": 4, "Room Size": 5, "Enable": 6},
+            "urn:hypnomix:utility": {"Gain": 0, "Width": 1, "Mono": 2, "Bass Mono": 3, "Bass Mono Frequency": 4,
+                                     "Enable": 10},
+            "urn:ardour:a-eq": {name: idx for idx, _, name, *_ in AD.ACE_EQ_PORTS},
+            "urn:ardour:a-comp#stereo": {name: idx for idx, _, name, *_ in AD.ACE_COMP_PORTS},
+        }
+        for uid, ports in CA.LV2_PORTS.items():
+            for label, idx in ports.items():
+                self.assertEqual(ttl[uid].get(label), idx, (uid, label))
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            sess = _make_session(td / "Demo.ardour")
+            rec = td / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+            snap, _ = CA.write_strips_snapshot(sess, rec)
+            import xml.etree.ElementTree as ET
+            util = next(p for p in ET.parse(snap).iter("Processor") if p.get("unique-id") == "urn:hypnomix:utility")
+            got = {c.get("name"): (c.get("parameter"), c.get("flags")) for c in util.findall("Controllable")}
+            self.assertEqual(got["Gain"], ("0", ""))
+            self.assertEqual(got["Enable"], ("10", "Toggle"))
+
 
 if __name__ == "__main__":
     unittest.main()
