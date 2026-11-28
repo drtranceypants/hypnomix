@@ -525,7 +525,8 @@ def analyse(source, recursive=False, tol=0.05, max_lag=5.0, progress=True):
             raise SystemExit(f"{src.name}: not {what} I can read" if why.startswith("not a") else f"{src.name}: cannot be read as {what} ({why})")
         present = [Path(p) for p in uses if Path(p).exists()]
         paths = sorted(present, key=lambda p: str(p))
-        kind, proj_sr, folder = {"reaper": "REAPER project", "live": "Live set", "ardour": "HypnoMix Studio session"}[PJ.daw_of(src)], proj.sample_rate, False
+        kind, proj_sr, folder = {"reaper": "REAPER project", "live": "Live set", "ardour": "HypnoMix Studio session",
+                                 "session_info": "session-info text export"}[PJ.daw_of(src)], proj.sample_rate, False
         notes.append(f"{len(uses)} source file(s) used by the project, {len(missing)} place(s) where one is missing")
         notes.append("lengths and starts are not compared: the clips of a project are placed by their positions")
         names_to_check = list(uses) + [str(src)]

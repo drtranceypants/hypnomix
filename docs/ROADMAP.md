@@ -180,6 +180,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   HypnoMix Main, the A/B review panel, the Align panel, `snapshot`, `loop`, `diagnose`), `chain --reaper`.
 - **HypnoMix Studio:** `project` and `scan` on a session (`.ardour`), and `fix` writes approved fades, gain, dips and
   fader, pan and mute moves into a new `.ardour` snapshot.
+- **Session-info text exports:** `project` and `scan FOLDER` read a commercial DAW's plain-text session-info export
+  (tracks, clips with source file names and times in min:sec, timecode, samples or bars|beats, markers, tempo if
+  present), read-only and fail-soft (unknown sections skipped with a note). Tested on hand-made exports and generated
+  audio only; not yet tried on a real export from that DAW.
 - **The app and teacher mode:** `app` (the first pass by clicking), the Assistant and the optional Listener, and the
   Teacher tab: three courses per DAW, including the complete course A to Z.
 - **Your own profile in the scan:** `scan --mix` compares the mix with your own profile ranges (built by
@@ -244,7 +248,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 | Ableton Live | yes (`.als`) | yes: a new `.als` | yes (AbletonOSC, the Max for Live devices) |
 | REAPER | yes (`.rpp`) | yes: a new `.rpp` | yes: through the bridge |
 | HypnoMix Studio | yes (`.ardour`) | yes: a new `.ardour` snapshot (not yet opened in a released DAW) | yes, in DAW mode: the open HypnoMix Studio session (an add-on; Apple-silicon Macs only so far) |
-| A commercial DAW with a session-info text export | audio folders only today | audio folders only today | later |
+| A commercial DAW with a session-info text export | yes: session-info `.txt` (read-only; tested on hand-made exports only) | audio folders only today | later |
 | A commercial DAW with a closed binary project | audio folders only today (there is no reader for it) | audio folders only today | later (a control surface) |
 
 For any DAW, `hypnomix scan FOLDER` on exported tracks works today: review, `fix` writes repaired copies, and

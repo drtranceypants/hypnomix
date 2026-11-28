@@ -175,9 +175,16 @@ class Group:
 
 
 @dataclass
+class Marker:
+    name: str
+    time: float                    # timeline seconds
+    comment: str = ""
+
+
+@dataclass
 class Project:
     path: Path
-    daw: str                       # "live" | "reaper" | "ardour"
+    daw: str                       # "live" | "reaper" | "ardour" | "session_info"
     tempo: float = 120.0
     beats_per_bar: float = 4       # quarter notes per bar (6/8: 3, 5/8: 2.5); whole numbers stay int
     sample_rate: int = 44100
@@ -188,6 +195,8 @@ class Project:
     native: object = None
     renderer: object = None        # DAW-specific track renderer, set by the reader: f(track, N, sr, warn) -> mono
     groups: list = field(default_factory=list)   # route groups: [Group]
+    markers: list = field(default_factory=list)  # timeline markers: [Marker]
+    warnings: list = field(default_factory=list) # non-fatal notes from the reader
 
     @property
     def meter_text(self):

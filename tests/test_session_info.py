@@ -1,0 +1,248 @@
+"""Tests for hypnomix.project.session_info: reading a commercial DAW's plain-text session-info export."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from hypnomix import project as PJ
+from hypnomix.project import session_info as SI
+
+
+def _wav(path, secs=2.0, sr=48000, freq=220.0, amp=0.25):
+    t = np.arange(int(round(secs * sr))) / sr
+    y = (amp * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+    sf.write(str(path), y, sr)
+
+
+def _minsec_export():
+    return (
+        "SESSION NAME:\tDemo Song\n"
+        "SAMPLE RATE:\t48000.000000\n"
+        "BIT DEPTH:\t24-bit\n"
+        "SESSION START TIMECODE:\t00:00:00:00\n"
+        "TIMECODE FORMAT:\t30 Frame\n"
+        "TEMPO:\t120.000000\n"
+        "METER:\t4/4\n"
+        "\n"
+        "F I L E S  I N  S E S S I O N\n"
+        "Filename\tLocation\n"
+        "Lead_01.wav\tAudio Files\n"
+        "Drums_01.wav\tAudio Files\n"
+        "\n"
+        "O N L I N E  C L I P S  I N  S E S S I O N\n"
+        "Clip Name\tSource File\n"
+        "Lead_01-01\tLead_01.wav\n"
+        "Drums_01\tDrums_01.wav\n"
+        "\n"
+        "P L U G - I N S  L I S T I N G\n"
+        "MANUFACTURER\tPLUG-IN NAME\tVERSION\tFORMAT\tSTEMS\tNUMBER OF INSTANCES\n"
+        "Stock\tEQ\t1.0\tNative\tMono\t1\n"
+        "\n"
+        "T R A C K  L I S T I N G\n"
+        "TRACK NAME:\tLead\n"
+        "COMMENTS:\tMain vocal\n"
+        "USER DELAY:\t0 Samples\n"
+        "STATE: Active\n"
+        "CHANNEL \tEVENT   \tCLIP NAME                     \tSTART TIME    \tEND TIME      \tDURATION      \tSTATE\n"
+        "1       \t1       \tLead_01-01                    \t00:01.500     \t00:03.500     \t00:02.000     \tUnmuted\n"
+        "\n"
+        "TRACK NAME:\tDrums\n"
+        "STATE: Active Muted\n"
+        "CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+        "1\t1\tDrums_01\t00:00.000\t00:02.000\t00:02.000\tUnmuted\n"
+        "\n"
+        "M A R K E R S  L I S T I N G\n"
+        "#   \tLOCATION     \tTIME REFERENCE    \tUNITS    \tNAME                             \tCOMMENTS\n"
+        "1   \t00:00.000    \t0                 \tSamples  \tIntro                            \tStart\n"
+        "2   \t00:04.000    \t192000            \tSamples  \tChorus                           \tLoud\n"
+    )
+
+
+def _timecode_export():
+    return (
+        "SESSION NAME:\tDemo TC\n"
+        "SAMPLE RATE:\t48000.000000\n"
+        "BIT DEPTH:\t24-bit\n"
+        "SESSION START TIMECODE:\t01:00:00:00\n"
+        "TIMECODE FORMAT:\t24 Frame\n"
+        "\n"
+        "TRACK LISTING\n"
+        "TRACK NAME:\tLead\n"
+        "STATE: Active\n"
+        "CHANNEL\tEVENT\tREGION NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+        "1\t1\tLead_01.wav\t01:00:02:12\t01:00:05:00\t00:00:02:12\tUnmuted\n"
+        "\n"
+        "MARKERS LISTING\n"
+        "#\tLOCATION\tTIME REFERENCE\tUNITS\tNAME\tCOMMENTS\n"
+        "1\t01:00:10:00\t480000\tSamples\tVerse\t\n"
+    )
+
+
+def _samples_export():
+    return (
+        "SESSION NAME:\tDemo Samples\n"
+        "SAMPLE RATE:\t48000.000000\n"
+        "BIT DEPTH:\t24-bit\n"
+        "\n"
+        "T R A C K  L I S T I N G\n"
+        "TRACK NAME:\tBass\n"
+        "STATE: Active\n"
+        "CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+        "1\t1\tBass_01.wav\t48000\t144000\t96000\tUnmuted\n"
+        "\n"
+        "M A R K E R S  L I S T I N G\n"
+        "#\tLOCATION\tTIME REFERENCE\tUNITS\tNAME\tCOMMENTS\n"
+        "1\t96000\t96000\tSamples\tDrop\t\n"
+    )
+
+
+def _bars_export():
+    return (
+        "SESSION NAME:\tDemo Bars\n"
+        "SAMPLE RATE:\t44100.000000\n"
+        "BIT DEPTH:\t24-bit\n"
+        "TEMPO:\t120.000000\n"
+        "TIME SIGNATURE:\t4/4\n"
+        "\n"
+        "T R A C K  L I S T I N G\n"
+        "TRACK NAME:\tKeys\n"
+        "STATE: Active\n"
+        "CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+        "1\t1\tKeys_01.wav\t2|1|000\t3|3|480\t1|2|480\tUnmuted\n"
+        "\n"
+        "M A R K E R S  L I S T I N G\n"
+        "#\tLOCATION\tTIME REFERENCE\tUNITS\tNAME\tCOMMENTS\n"
+        "1\t3|1|000\t176400\tSamples\tBridge\t\n"
+    )
+
+
+class TestSessionInfoReader(unittest.TestCase):
+    def test_minsec_and_unknown_sections(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            _wav(d / "Lead_01.wav", secs=2.0)
+            _wav(d / "Drums_01.wav", secs=2.0)
+            txt = d / "Demo Song.txt"
+            txt.write_text(_minsec_export(), encoding="utf-8")
+
+            self.assertEqual(PJ.daw_of(txt), "session_info")
+            self.assertEqual(PJ.daw_of(d), "session_info")
+
+            p = PJ.load(txt)
+            self.assertEqual(p.daw, "session_info")
+            self.assertEqual(p.sample_rate, 48000)
+            self.assertAlmostEqual(p.tempo, 120.0)
+            self.assertEqual(len(p.tracks), 2)
+
+            lead, drums = p.tracks
+            self.assertEqual(lead.name, "Lead")
+            self.assertFalse(lead.muted)
+            self.assertEqual(len(lead.clips), 1)
+            self.assertAlmostEqual(lead.clips[0].start, 1.5, places=3)
+            self.assertAlmostEqual(lead.clips[0].length, 2.0, places=3)
+            self.assertEqual(lead.clips[0].path.name, "Lead_01.wav")
+            self.assertTrue(lead.clips[0].path.exists())
+
+            self.assertEqual(drums.name, "Drums")
+            self.assertTrue(drums.muted)
+            self.assertAlmostEqual(drums.clips[0].start, 0.0, places=3)
+            self.assertAlmostEqual(drums.clips[0].length, 2.0, places=3)
+
+            self.assertEqual(len(p.markers), 2)
+            self.assertEqual(p.markers[0].name, "Intro")
+            self.assertAlmostEqual(p.markers[0].time, 0.0, places=3)
+            self.assertEqual(p.markers[1].name, "Chorus")
+            self.assertAlmostEqual(p.markers[1].time, 4.0, places=3)
+
+            self.assertTrue(any("PLUG-INS LISTING" in w for w in p.warnings))
+
+    def test_timecode_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            txt = Path(td) / "tc.txt"
+            txt.write_text(_timecode_export(), encoding="utf-8")
+            p = SI.read(txt)
+            c = p.tracks[0].clips[0]
+            # 01:00:02:12 - 01:00:00:00 at 24 fps = 2.5 s; end = 5.0 s -> length = 2.5 s
+            self.assertAlmostEqual(c.start, 2.5, places=3)
+            self.assertAlmostEqual(c.length, 2.5, places=3)
+            self.assertEqual(len(p.markers), 1)
+            self.assertAlmostEqual(p.markers[0].time, 10.0, places=3)
+
+    def test_samples_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            txt = Path(td) / "samples.txt"
+            txt.write_text(_samples_export(), encoding="utf-8")
+            p = SI.read(txt)
+            c = p.tracks[0].clips[0]
+            self.assertAlmostEqual(c.start, 1.0, places=4)
+            self.assertAlmostEqual(c.length, 2.0, places=4)
+            self.assertAlmostEqual(p.markers[0].time, 2.0, places=4)
+
+    def test_bars_beats_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            txt = Path(td) / "bars.txt"
+            txt.write_text(_bars_export(), encoding="utf-8")
+            p = SI.read(txt)
+            c = p.tracks[0].clips[0]
+            # At 120 BPM 4/4: 1 beat = 0.5 s, 1 bar = 2.0 s.
+            # 2|1|000 = bar 2 beat 1 = 2.0 s.
+            # 3|3|480 = bar 3 beat 3.5 = (2*4 + 2.5) * 0.5 = 5.25 s -> length = 3.25 s.
+            self.assertAlmostEqual(c.start, 2.0, places=4)
+            self.assertAlmostEqual(c.length, 3.25, places=4)
+            self.assertAlmostEqual(p.markers[0].time, 4.0, places=4)
+
+    def test_broken_file_refused_in_one_sentence(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "broken.txt"
+            bad.write_text("not a session info file at all\n", encoding="utf-8")
+            with self.assertRaises(PJ.ProjectReadError) as ctx:
+                PJ.load(bad)
+            msg = str(ctx.exception)
+            self.assertTrue(msg.startswith("not a readable session-info text export"))
+            self.assertEqual(len(msg.splitlines()), 1)
+
+            # Empty file too
+            empty = Path(td) / "empty.txt"
+            empty.write_text("", encoding="utf-8")
+            with self.assertRaises(PJ.ProjectReadError):
+                PJ.load(empty)
+
+            # CLI exits with code 2 and one sentence, no traceback
+            env = dict(os.environ, HOME=td, HYPNOMIX_HOME=f"{td}/hm",
+                       HYPNOMIX_APP_HOME=f"{td}/app", HYPNOMIX_DISKCARE="off")
+            r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "project", str(bad)],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 2)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn("not a readable session-info text export", r.stderr)
+
+    def test_scan_folder_uses_session_info_reader(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "song"
+            d.mkdir()
+            _wav(d / "Lead_01.wav", secs=2.0, sr=48000, freq=261.63)
+            _wav(d / "Drums_01.wav", secs=2.0, sr=48000, freq=110.0)
+            (d / "Demo Song.txt").write_text(_minsec_export(), encoding="utf-8")
+            out = Path(td) / "scan_out"
+            env = dict(os.environ, HOME=td, HYPNOMIX_HOME=f"{td}/hm",
+                       HYPNOMIX_APP_HOME=f"{td}/app", HYPNOMIX_USER_HOME=f"{td}/u",
+                       HYPNOMIX_DISKCARE="off")
+            r = subprocess.run(
+                [sys.executable, "-m", "hypnomix.cli", "scan", str(d), "--out", str(out),
+                 "--only", "files", "--only", "clips"],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertEqual(r.returncode, 0, msg=r.stderr + "\n" + r.stdout)
+            self.assertTrue((out / "REVIEW.md").exists())
+            self.assertTrue((out / "findings.json").exists())
+            scan_json = (out / "scan.json").read_text(encoding="utf-8")
+            self.assertIn('"mode": "session_info"', scan_json)
+
+
+if __name__ == "__main__":
+    unittest.main()

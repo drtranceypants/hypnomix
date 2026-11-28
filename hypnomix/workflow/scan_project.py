@@ -71,6 +71,8 @@ WORDS = {
                    "opens, or re-link it in the item's properties (Choose new file)"),
     "ardour": dict(daw="HypnoMix Studio", item="region", relink="HypnoMix Studio asks for missing files when the session opens "
                    "(Session > Properties > Misc lists the search paths), or import it again"),
+    "session_info": dict(daw="your DAW", item="clip", relink="re-link the missing audio file in your DAW, or export it into "
+                         "the same folder as the session-info text file"),
 }
 W = dict(WORDS["reaper"])
 

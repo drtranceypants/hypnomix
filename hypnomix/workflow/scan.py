@@ -1785,7 +1785,7 @@ def write_review(od, setp, findings, notes, meta, pref_lines=(), prefs=None):
     counts = {s: sum(1 for f in findings if f.get("severity") == s) for s in SEV}
     from hypnomix import project as PJ
     daw = PJ.daw_of(setp) if setp else None
-    rpp_ = daw in ("reaper", "ardour")
+    rpp_ = daw in ("reaper", "ardour", "session_info")
     files_ = bool(setp) and not rpp_ and not str(setp).lower().endswith(".als")      # a folder of recordings (or one file)
     L = [f"# First-pass review: {Path(setp).stem if setp else od.name}", "",
          f"{'Project' if rpp_ else 'Folder' if files_ else 'Set'}: `{setp}`  ", "Nothing has been changed. Go through the items one at a time: "
@@ -2074,7 +2074,7 @@ def main():
         sys.exit(f"not found: {als}")
     from hypnomix import project as PJ
     daw = PJ.daw_of(als)
-    reaper = daw in ("reaper", "ardour")      # a project read through the shared model (an Ardour folder too)
+    reaper = daw in ("reaper", "ardour", "session_info")      # a project read through the shared model (an Ardour or session-info folder too)
     folder = als.is_dir() and not reaper
     # everything that can be refused is refused here, before a scan folder is made
     if not folder and daw is None:             # a single file that is neither a set nor a project

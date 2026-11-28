@@ -10,7 +10,7 @@ Supported: REAPER (.rpp), Ardour (.ardour) and Ableton Live (.als).
 from pathlib import Path
 
 SUFFIXES = {".rpp": "reaper", ".als": "live", ".ardour": "ardour"}
-NAMES = {"reaper": "REAPER", "live": "Live", "ardour": "HypnoMix Studio"}
+NAMES = {"reaper": "REAPER", "live": "Live", "ardour": "HypnoMix Studio", "session_info": "session-info export"}
 
 
 def ardour_session(path):
@@ -39,9 +39,20 @@ def ardour_alternatives(path):
     return [x for x in found if x != chosen] if len(found) > 1 else []
 
 
+def session_info_file(path):
+    """A session-info .txt export, or a folder holding one -> that .txt file (else None)."""
+    from hypnomix.project import session_info
+    p = Path(path)
+    if p.is_dir():
+        return session_info.find_session_info(p)
+    return p if session_info.is_session_info(p) else None
+
+
 def daw_of(path):
     if ardour_session(path) is not None:
         return "ardour"
+    if session_info_file(path) is not None:
+        return "session_info"
     return SUFFIXES.get(Path(path).suffix.lower())
 
 
@@ -50,7 +61,8 @@ class ProjectReadError(ValueError):
     with "not a readable ..." (the command line prints it after the file name, `e.name`, and exits with code 2, no traceback)."""
 
     def __init__(self, name, kind):
-        what = {"reaper": "a REAPER project", "ardour": "a HypnoMix Studio session", "live": "a Live set"}.get(kind, "a project")
+        what = {"reaper": "a REAPER project", "ardour": "a HypnoMix Studio session", "live": "a Live set",
+                "session_info": "a session-info text export"}.get(kind, "a project")
         app = NAMES.get(kind, "its program")
         super().__init__(f"not a readable {what[2:]}: the file is empty, damaged or another kind of file; open it in "
                          f"{app} to check it, or give another")
@@ -66,7 +78,9 @@ def unreadable_errors():
 def load(path):
     kind = daw_of(path)
     if kind is None:
-        raise SystemExit(f"{Path(path).name}: not a project HypnoMix can read (use a .rpp, .ardour or .als)")
+        if Path(path).suffix.lower() == ".txt":
+            raise ProjectReadError(Path(path).name, "session_info")
+        raise SystemExit(f"{Path(path).name}: not a project HypnoMix can read (use a .rpp, .ardour, .als or a session-info .txt)")
     try:
         if kind == "reaper":
             from hypnomix.project import reaper
@@ -74,6 +88,9 @@ def load(path):
         if kind == "ardour":
             from hypnomix.project import ardour
             return ardour.read(ardour_session(path) or path)
+        if kind == "session_info":
+            from hypnomix.project import session_info
+            return session_info.read(session_info_file(path) or path)
         from hypnomix.project import als
         return als.read(path)
     except unreadable_errors() as e:
