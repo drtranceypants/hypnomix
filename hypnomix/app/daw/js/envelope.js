@@ -186,16 +186,17 @@
   }
 
   /* ── coordinate mapping ── */
+  /* the drawing area starts below the warp markers' strip (16 px, css .warp-overlay) plus 8 px, so a point at the top of
+     the range is under the pointer, not under the strip; the same two numbers draw the line and find the clicks */
+  const PAD_TOP = 24, PAD_BOT = 8;
   function dbToY(db, hh) {
-    const pad = 8;
-    const span = Math.max(1, hh - pad * 2);
+    const span = Math.max(1, hh - PAD_TOP - PAD_BOT);
     const frac = (DB_MAX - HX.clamp(db, DB_MIN, DB_MAX)) / (DB_MAX - DB_MIN);
-    return pad + frac * span;
+    return PAD_TOP + frac * span;
   }
   function yToDb(y, hh) {
-    const pad = 8;
-    const span = Math.max(1, hh - pad * 2);
-    const frac = HX.clamp((y - pad) / span, 0, 1);
+    const span = Math.max(1, hh - PAD_TOP - PAD_BOT);
+    const frac = HX.clamp((y - PAD_TOP) / span, 0, 1);
     return Math.round((DB_MAX - frac * (DB_MAX - DB_MIN)) * 10) / 10;
   }
   function tToX(t, dur, w) {
