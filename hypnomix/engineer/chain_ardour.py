@@ -1055,9 +1055,12 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                     notes.append(f"Return {rname}: could not create {kind} bus ({e})")
                     rows.append((f"NOT BUILT: Return {rname}", f"could not create {kind} bus ({e})", "return bus"))
                     continue
-                created = res.get("created") or []
+                created = res.get("created")                 # the engine answers {"count": n, "routes": [{id, name, ...}]}
+                if isinstance(created, dict):
+                    created = created.get("routes")
                 if not isinstance(created, list) or not created or not isinstance(created[0], dict) or not created[0].get("id"):
-                    raise MCPError(f"buses_add: created bus '{rname}' without returning its id")
+                    raise MCPError(f"buses_add: the engine's reply has no id for the new bus '{rname}', so it may be "
+                                   "left in the session: look for it and remove it by hand")
                 rid = str(created[0]["id"])
                 actual_name = str(created[0].get("name") or rname)
                 created_buses.append((rid, actual_name))
@@ -1105,6 +1108,12 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                 if dry:
                     rows.append((f"{t['stem']}: send -> {target_name}", f"{send_db:g} dB (post-fader)", f"{kind} send"))
                     continue
+                have = obj(m, "track_get_info", id=rid).get("sends") or []
+                if any(isinstance(x, dict) and str(x.get("targetRouteId")) == str(target_rid) for x in have):
+                    # the person's own send: the engine would only change its level, and a rollback would remove it
+                    rows.append((f"{t['stem']}: send -> {target_name}", f"already there, its level left as it is "
+                                 f"(the recipe says {send_db:g} dB)", f"{kind} send"))
+                    continue
                 try:
                     res = obj(m, "track_add_send", id=rid, targetId=target_rid, db=send_db, postFader=True, enabled=True)
                 except MCPToolError as e:
@@ -1112,9 +1121,14 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                     rows.append((f"NOT BUILT: {t['stem']} send -> {target_name}", f"could not add send ({e})", f"{kind} send"))
                     continue
                 send_obj = res.get("send") if isinstance(res.get("send"), dict) else {}
-                send_idx = send_obj.get("index")
+                send_idx = send_obj.get("sendIndex", send_obj.get("index"))     # the engine names it sendIndex
                 if send_idx is None:
-                    raise MCPError(f"track_add_send: added send from {t['stem']} to {target_name} without returning send index")
+                    raise MCPError(f"track_add_send: added send from {t['stem']} to {target_name} without returning "
+                                   "its index, so it may be left in place: look at the track's sends")
+                if res.get("created") is False:          # appeared since the check above: it is not ours to remove
+                    rows.append((f"{t['stem']}: send -> {target_name}", f"already there, set to {send_db:g} dB",
+                                 f"{kind} send"))
+                    continue
                 added_sends.append((rid, name_by_rid.get(rid, t["stem"]), int(send_idx), target_rid, target_name))
                 rows.append((f"{t['stem']}: send -> {target_name}", f"{send_db:g} dB (post-fader)", f"{kind} send"))
 

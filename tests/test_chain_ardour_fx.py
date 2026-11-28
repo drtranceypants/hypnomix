@@ -38,6 +38,11 @@ class FakeStudioMulti:
         self.fail_on = fail_on
         self.old_eq = old_eq
 
+    def _sends_json(self, rid):
+        """A route's sends as the engine lists them (send_list_json): index, targetRouteId, db, postFader."""
+        return [dict(index=x["index"], targetRouteId=x["targetId"], db=x["db"], postFader=x["postFader"])
+                for x in self.sends[rid]]
+
     def tool(self, name, a):
         self.calls.append((name, a))
         if self.fail_on and self.fail_on(name, a, len(self.calls)):
@@ -57,7 +62,9 @@ class FakeStudioMulti:
                 self.plugins[rid] = []
                 self.sends[rid] = []
                 created.append(r)
-            return {"kind": "bus", "type": a.get("type", "audio"), "created": created}
+            return {"kind": "bus", "type": a.get("type", "audio"),           # the engine's shape (route_list_json)
+                    "created": {"count": len(created), "routes": [dict(id=r["id"], name=r["name"], type="bus")
+                                                                  for r in created]}}
         if name == "track_remove":
             if set(a) != {"track_id", "confirm"} or a["confirm"] is not True:
                 raise RuntimeError("track_remove takes track_id and confirm:true")
@@ -68,11 +75,17 @@ class FakeStudioMulti:
             return {"id": rid, "removed": True}
         if name == "track_add_send":
             rid = a["id"]
+            old = next((x for x in self.sends[rid] if x["targetId"] == a["targetId"]), None)
+            if old is not None:                      # the engine only updates an existing send's state
+                old["db"] = a.get("db", old["db"])
+                return {"created": False, "send": dict(sendIndex=old["index"], targetRouteId=old["targetId"], db=old["db"]),
+                        "sends": self._sends_json(rid)}
             idx = len(self.sends[rid])
             s = {"index": idx, "targetId": a["targetId"], "db": a.get("db", 0.0),
                  "postFader": bool(a.get("postFader", True)), "enabled": bool(a.get("enabled", True))}
             self.sends[rid].append(s)
-            return {"created": True, "send": s, "sends": list(self.sends[rid])}
+            return {"created": True, "send": dict(sendIndex=idx, targetRouteId=a["targetId"], db=s["db"],
+                                                  postFader=s["postFader"]), "sends": self._sends_json(rid)}
         if name == "track_remove_send":
             rid, si = a["id"], int(a["sendIndex"])
             cur = self.sends[rid][si]
@@ -85,7 +98,7 @@ class FakeStudioMulti:
         if name == "track_get_info":
             rid = a["id"]
             return {"id": rid, "plugins": [dict(index=i, **p) for i, p in enumerate(self.plugins[rid])],
-                    "sends": list(self.sends[rid])}
+                    "sends": self._sends_json(rid)}
         if name == "plugin_list_available":
             return {"plugins": [{"pluginId": "lua-hpf", "name": "ACE High/Low Pass Filter"}]}
         if name == "plugin_add_by_plugin_id":
@@ -425,6 +438,52 @@ class ChainStudioFX(unittest.TestCase):
                 srv3.close()
             self.assertIn("Lead", str(cm3.exception))
             self.assertNotIn("the master", str(cm3.exception).lower())
+
+    def test_mcp_keeps_the_persons_own_send_and_never_removes_it(self):
+        routes = [
+            {"id": "10", "name": "Master", "type": "master"},
+            {"id": "20", "name": "Lead", "type": "audio"},
+            {"id": "30", "name": "Drums", "type": "audio"},
+            {"id": "40", "name": "Bass", "type": "audio"},
+            {"id": "50", "name": "A-Plate", "type": "bus"},
+            {"id": "60", "name": "B-Delay", "type": "bus"},
+        ]
+
+        made = []
+
+        def run(refuse_drums_send):
+            fake = FakeStudioMulti(routes, fail_on=None if refuse_drums_send else
+                                   (lambda n, a, c: n == "track_add_send" and a.get("id") == "30"))
+            fake.sends["20"].append(dict(index=0, targetId="50", db=-7.0, postFader=True, enabled=True))
+            made.append(fake)
+            if refuse_drums_send:
+                orig = fake.tool
+
+                def tool(name, a):
+                    if name == "track_add_send" and a.get("id") == "30":
+                        raise LookupError("Failed to add send")      # an engine refusal: that send is NOT BUILT
+                    return orig(name, a)
+                fake.tool = tool
+            srv = Server(fake)
+            try:
+                return fake, CA.build_strips(CA.MCP(srv.url, timeout=5), rec)
+            finally:
+                srv.close()
+
+        with tempfile.TemporaryDirectory() as td:
+            rec = Path(td) / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+            # Lead already sends to the reverb bus at the person's own level: it is left alone, level too
+            fake, (rows, notes) = run(refuse_drums_send=True)
+            self.assertEqual([(s["targetId"], s["db"]) for s in fake.sends["20"]], [("50", -7.0), ("60", -16.0)])
+            self.assertTrue(any("already there" in r[1] for r in rows if r[0] == "Lead: send -> A-Plate"))
+            self.assertTrue(any(r[0].startswith("NOT BUILT: Drums send") for r in rows))
+            # a lost connection later on takes out only the send this run added, never the person's own
+            with self.assertRaises(CA.MCPError) as cm:
+                run(refuse_drums_send=False)
+            self.assertIn("1 send(s) removed", str(cm.exception))
+            self.assertEqual([(s["targetId"], s["db"]) for s in made[-1].sends["20"]], [("50", -7.0)])
+            self.assertEqual(made[-1].plugins["20"], [])
 
     def test_mcp_existing_guard_rollback_and_old_eq_fallback(self):
         routes = [
