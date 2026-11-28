@@ -660,6 +660,25 @@ button { cursor: default; }
 button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height: 1.4; }
 .cue-chip[aria-pressed="true"] { outline: 2px solid var(--tx0); outline-offset: 1px; }
 .cue-chip:focus-visible { outline: 2px solid var(--tx0); outline-offset: 1px; }
+/* selected cue slot launch settings panel (js/clips.js), matching .clipd .props */
+.cue-props { flex: none; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--bg0); border-top: 1px solid var(--line); }
+.cue-props[hidden] { display: none; }
+.cue-props-head { display: flex; align-items: center; gap: var(--s3); font-weight: 600; color: var(--tx0); font-size: var(--fs-s); }
+.cue-props-head i { width: 4px; height: 12px; border-radius: 1px; flex: none; }
+.cue-props-head small { color: var(--tx3); font-weight: 400; font-family: var(--mono); }
+.cue-props-grid { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s5); align-items: center; }
+.cue-prop { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--fs-s); }
+.cue-prop label { color: var(--tx3); white-space: nowrap; }
+.cue-prop input[type="text"], .cue-prop input[type="number"], .cue-prop select { height: 22px; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); padding: 0 var(--s2); color: var(--tx0); font-family: var(--mono); font-size: var(--fs-s); }
+.cue-prop input[type="text"] { width: 120px; }
+.cue-prop input[type="number"] { width: 64px; }
+.cue-prop input:focus-visible, .cue-prop select:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; border-color: var(--acc); }
+.cue-prop input[type="checkbox"] { accent-color: var(--acc); cursor: pointer; }
+.cue-prop input[type="checkbox"]:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.cue-jumps { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.cue-jump { min-width: 20px; height: 20px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--r1); background: var(--bg1); color: var(--tx2); font-family: var(--mono); font-size: 10px; cursor: pointer; }
+.cue-jump[aria-pressed="true"] { background: var(--acc); border-color: var(--acc); color: #121212; font-weight: 600; }
+.cue-jump:focus-visible { outline: 2px solid var(--tx0); outline-offset: 1px; }
 /* a take's Comp button (the keyboard's way to comp) and its dialog's bar boxes */
 .th.take { grid-template-columns: 4px 1fr auto; }
 .th.take .take-comp { grid-column: 3; grid-row: 1; background: none; border: 1px solid var(--line2); border-radius: 3px; color: var(--tx2); font-size: 10px; padding: 0 5px; cursor: pointer; }

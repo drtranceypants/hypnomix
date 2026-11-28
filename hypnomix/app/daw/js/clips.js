@@ -6,7 +6,7 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 150;
-  let root, grid, mix, strip, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let root, grid, mix, strip, propsPanel, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -22,11 +22,14 @@
     grid = h('div.sg');
     mix = h('div.sg-mix');
     strip = h('div.cue-strip');
+    propsPanel = h('div.cue-props', { role: 'region', 'aria-label': 'Selected cue slot settings' });
+    propsPanel.hidden = true;
+    propsPanel.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
-    root.append(h('div.sg-scroll', null, grid), strip, mix);
+    root.append(h('div.sg-scroll', null, grid), propsPanel, strip, mix);
     render();
   };
 
@@ -40,6 +43,7 @@
     cells = [];
     engine = live();
     strip.hidden = !engine;
+    if (!engine && propsPanel) propsPanel.hidden = true;
     if (engine) return renderEngine();
     const tracks = S.session.tracks;
     grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', ' + COL + 'px) ' + SCN + 'px';
@@ -88,7 +92,7 @@
         if (s && !s.empty) {
           filled++;
           const x = h('button.cue-x', { tabindex: '-1', 'aria-label': 'Clear the slot of ' + t.name, 'data-info': 'Clear this slot (the clip goes; the Arrangement is not touched) · Delete on the focused slot', onclick: (e) => { e.stopPropagation(); HX.cueClear(t.id, n); } }, '×');
-          el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click or Enter to launch (' + quantWords(s.quantize) + ') · ' + loopWords(s) + ' · Delete clears' },
+          el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': slotInfo(s) },
             h('i.tri'), h('span', null, s.name), x, h('i.prog'));
           el.addEventListener('click', () => { HX.select(t.id, 'cue:' + t.id + ':' + n); HX.launch(t.id, n); });
         } else {
@@ -109,11 +113,173 @@
     stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)');
     renderMix(tracks);
     renderStrip();
+    renderProps();
     syncLaunch();
   }
   const dragOk = (e, t) => { const ty = Array.from(e.dataTransfer.types || []); return ty.includes('application/x-hx-region') || (ty.includes('Files') && t.kind === 'audio'); };
   const quantWords = (q) => ({ none: 'at once', bar: 'on the next bar', '2bars': 'on the next 2 bars', '4bars': 'on the next 4 bars', '8bars': 'on the next 8 bars', half: 'on the next half bar', beat: 'on the next beat', eighth: 'on the next eighth', sixteenth: 'on the next sixteenth' })[q] || 'quantised';
-  const loopWords = (s) => s.followAction === 'again' ? 'loops' : s.followAction === 'stop' ? 'plays once' : 'then ' + s.followAction;
+  const styleWords = (st) => ({ oneshot: 'one-shot', retrigger: 'retrigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' })[st] || '';
+  const loopWords = (s) => {
+    const fa = prop(s, 'followAction', 'follow_action', 'none');
+    return fa === 'again' ? 'loops' : fa === 'stop' ? 'plays once' : fa === 'none' ? 'no follow action' : 'then ' + fa;
+  };
+  const slotInfo = (s) => {
+    const st = styleWords(prop(s, 'launchStyle', 'launch_style', ''));
+    return s.name + ' · click or Enter to launch (' + quantWords(s.quantize) + (st ? ', ' + st : '') + ') · ' + loopWords(s) + ' · Delete clears';
+  };
+  const prop = (s, camel, snake, fallback) => (s && s[camel] !== undefined ? s[camel] : s && s[snake] !== undefined ? s[snake] : fallback);
+
+  /* exact cue_set_props schema options and plain-English labels */
+  const LAUNCH_STYLES = [
+    ['oneshot', 'One-shot'], ['retrigger', 'Retrigger'], ['gate', 'Gate'],
+    ['toggle', 'Toggle'], ['repeat', 'Repeat'],
+  ];
+  const QUANTIZES = [
+    ['none', 'At once (none)'], ['sixteenth', '1/16'], ['eighth', '1/8'],
+    ['beat', '1 beat'], ['half', '1/2 bar'], ['bar', '1 bar'],
+    ['2bars', '2 bars'], ['4bars', '4 bars'], ['8bars', '8 bars'],
+  ];
+  const FOLLOW_ACTIONS = [
+    ['none', 'None'], ['stop', 'Stop'], ['again', 'Loop (again)'],
+    ['next', 'Next slot'], ['prev', 'Previous slot'], ['first', 'First slot'],
+    ['last', 'Last slot'], ['jump', 'Jump to slot'],
+  ];
+
+  function selectedCue() {
+    if (!engine || !S.ui.clipId || !String(S.ui.clipId).startsWith('cue:')) return null;
+    const rest = String(S.ui.clipId).slice(4), i = rest.lastIndexOf(':');
+    if (i < 0) return null;
+    const tid = rest.slice(0, i), n = +rest.slice(i + 1);
+    const s = C().slot(tid, n);
+    if (!s || s.empty) return null;
+    return { tid, n, slot: s, track: HX.track(tid) };
+  }
+
+  function renderProps() {
+    if (!propsPanel) return;
+    if (propsPanel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return;
+    const sel = selectedCue();
+    if (!sel) { propsPanel.hidden = true; propsPanel.innerHTML = ''; return; }
+    const { tid, n, slot: s, track: t } = sel;
+    propsPanel.hidden = false;
+    propsPanel.innerHTML = '';
+
+    const send = (field, value) => HX.cueSetProps(tid, n, { [field]: value });
+    const wrap = (id, label, ctl, info) => {
+      const box = h('div.cue-prop', info ? { 'data-info': info } : null, h('label', { for: id }, label), ctl);
+      return box;
+    };
+    const mkSelect = (id, field, opts, cur, info) => {
+      const selEl = h('select', { id, 'data-prop': field }, ...opts.map(([v, txt]) => {
+        const o = h('option', { value: v }, txt);
+        if (v === cur) o.selected = true;
+        return o;
+      }));
+      selEl.addEventListener('change', () => send(field, selEl.value));
+      return selEl;
+    };
+    const mkNum = (id, field, val, min, max, step, opts) => {
+      const o = opts || {};
+      const inp = h('input', { id, type: 'number', 'data-prop': field, value: val == null ? '' : String(val), min: String(min), max: String(max), step: String(step) });
+      inp.addEventListener('change', () => {
+        const raw = Number(inp.value);
+        if (!Number.isFinite(raw) || (o.exclusiveMin && raw <= min) || (!o.exclusiveMin && raw < min) || raw > max) {
+          inp.value = val == null ? '' : String(val);
+          return;
+        }
+        const v = o.integer ? Math.round(raw) : raw;
+        inp.value = String(v);
+        send(field, v);
+      });
+      return inp;
+    };
+    const mkJumps = (field, cur) => {
+      const set = new Set((Array.isArray(cur) ? cur : []).filter((x) => Number.isInteger(x) && x >= 0 && x <= 15));
+      const row = h('div.cue-jumps', { 'data-prop': field, role: 'group', 'aria-label': field === 'jump_targets' ? 'Jump target slots' : 'Second jump target slots' });
+      for (let i = 0; i < 16; i++) {
+        const on = set.has(i);
+        const btn = h('button.cue-jump', { type: 'button', 'aria-pressed': String(on), 'aria-label': 'Slot ' + (i + 1) }, String(i + 1));
+        btn.addEventListener('click', () => {
+          const next = new Set(set);
+          if (next.has(i)) next.delete(i); else next.add(i);
+          send(field, Array.from(next).sort((a, b) => a - b));
+        });
+        row.append(btn);
+      }
+      return row;
+    };
+
+    const head = h('div.cue-props-head', null,
+      h('i', { style: { background: (t && t.color) || 'var(--acc)' } }),
+      (t ? t.name + ' · ' : '') + 'Slot ' + (n + 1),
+      h('small', null, s.name || ''));
+
+    const gridEl = h('div.cue-props-grid');
+
+    /* name */
+    const nameInp = h('input', { id: 'cuePropName', type: 'text', 'data-prop': 'name', value: s.name || '' });
+    nameInp.addEventListener('change', () => { if (nameInp.value !== (s.name || '')) send('name', nameInp.value); });
+    gridEl.append(wrap('cuePropName', 'Name', nameInp, 'Clip name in this slot'));
+
+    /* launch_style */
+    const launchStyle = prop(s, 'launchStyle', 'launch_style', 'oneshot');
+    gridEl.append(wrap('cuePropStyle', 'Launch style', mkSelect('cuePropStyle', 'launch_style', LAUNCH_STYLES, launchStyle), 'How pressing the slot behaves'));
+
+    /* quantize */
+    const quantize = prop(s, 'quantize', 'quantize', 'bar');
+    gridEl.append(wrap('cuePropQuant', 'Launch quantise', mkSelect('cuePropQuant', 'quantize', QUANTIZES, quantize), 'When the clip starts after you trigger it'));
+
+    /* follow_action */
+    const followAction = prop(s, 'followAction', 'follow_action', 'none');
+    gridEl.append(wrap('cuePropFollow', 'Follow action', mkSelect('cuePropFollow', 'follow_action', FOLLOW_ACTIONS, followAction), 'What happens after the clip finishes'));
+
+    if (followAction === 'jump') {
+      gridEl.append(h('div.cue-prop', { 'data-info': 'Slots this clip can jump to (1–16)' }, h('label', null, 'Jump targets'), mkJumps('jump_targets', prop(s, 'jumpTargets', 'jump_targets', []))));
+    }
+
+    if (followAction !== 'none') {
+      const followAction2 = prop(s, 'followAction2', 'follow_action2', 'none');
+      gridEl.append(wrap('cuePropFollow2', 'Second follow action', mkSelect('cuePropFollow2', 'follow_action2', FOLLOW_ACTIONS, followAction2), 'Optional alternative follow action'));
+      if (followAction2 === 'jump') {
+        gridEl.append(h('div.cue-prop', { 'data-info': 'Slots the second follow action can jump to (1–16)' }, h('label', null, 'Second jump targets'), mkJumps('jump_targets2', prop(s, 'jumpTargets2', 'jump_targets2', []))));
+      }
+      if (followAction2 !== 'none') {
+        const prob = prop(s, 'followProbability', 'follow_probability', 100);
+        gridEl.append(wrap('cuePropProb', 'First action %', mkNum('cuePropProb', 'follow_probability', prob, 0, 100, 1), 'Chance (0–100%) of the first follow action vs the second'));
+      }
+      const count = prop(s, 'followCount', 'follow_count', 1);
+      gridEl.append(wrap('cuePropCount', 'Follow after (plays)', mkNum('cuePropCount', 'follow_count', count, 1, 128, 1, { integer: true }), 'Number of plays (1–128) before the follow action runs'));
+      const lenBars = prop(s, 'followLengthBars', 'follow_length_bars', 0);
+      gridEl.append(wrap('cuePropLenBars', 'Follow length (bars)', mkNum('cuePropLenBars', 'follow_length_bars', lenBars, 0, 1024, 1, { integer: true }), 'Length in bars before following (0 = clip length)'));
+    }
+
+    /* gain_db */
+    const gainDb = prop(s, 'gainDb', 'gain_db', 0);
+    gridEl.append(wrap('cuePropGain', 'Gain (dB)', mkNum('cuePropGain', 'gain_db', gainDb, -60, 12, 0.5), 'Clip gain in decibels (-60 to +12 dB)'));
+
+    /* stretchable, tempo, beats */
+    const stretchable = !!prop(s, 'stretchable', 'stretchable', false);
+    const stretchCb = h('input', { id: 'cuePropStretch', type: 'checkbox', 'data-prop': 'stretchable' });
+    stretchCb.checked = stretchable;
+    stretchCb.addEventListener('change', () => send('stretchable', stretchCb.checked));
+    gridEl.append(wrap('cuePropStretch', 'Time-stretch', stretchCb, 'Match the clip to the session tempo'));
+
+    if (stretchable) {
+      const tempo = prop(s, 'tempo', 'tempo', S.session.tempo || 120);
+      gridEl.append(wrap('cuePropTempo', 'Clip tempo (BPM)', mkNum('cuePropTempo', 'tempo', tempo, 20, 400, 0.5), 'Original tempo of the clip (20–400 BPM)'));
+      const beats = prop(s, 'beats', 'beats', 4);
+      gridEl.append(wrap('cuePropBeats', 'Length (beats)', mkNum('cuePropBeats', 'beats', beats, 0, 4096, 0.25, { exclusiveMin: true }), 'Clip length in beats (must be greater than 0, up to 4096)'));
+    }
+
+    /* cue_isolated */
+    const isolated = !!prop(s, 'cueIsolated', 'cue_isolated', false);
+    const isoCb = h('input', { id: 'cuePropIso', type: 'checkbox', 'data-prop': 'cue_isolated' });
+    isoCb.checked = isolated;
+    isoCb.addEventListener('change', () => send('cue_isolated', isoCb.checked));
+    gridEl.append(wrap('cuePropIso', 'Isolate from scenes', isoCb, 'Keep this slot from being triggered or stopped by scenes'));
+
+    propsPanel.append(head, gridEl);
+  }
 
   /* the stop buttons under the grid: one per track, and Stop all under the scenes */
   function stopRow(tracks, row, stopAll, when) {
@@ -195,7 +361,10 @@
     const to = row(r)[Math.min(c, row(r).length - 1)];
     if (to && to !== el) {
       focusKey = to.dataset.key; rove(); to.focus(); to.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      if (to.dataset.tid && to.dataset.tid !== S.ui.trackId && HX.select) HX.select(to.dataset.tid);   /* the strip under the grid follows */
+      if (to.dataset.tid && HX.select) {
+        if (engine && to.classList.contains('clip')) HX.select(to.dataset.tid, 'cue:' + to.dataset.key);
+        else if (to.dataset.tid !== S.ui.trackId) HX.select(to.dataset.tid);
+      }
     }
   }
   /* what a screen reader hears follows the lights: queued, playing, stopping */
@@ -281,7 +450,7 @@
   }
 
   HX.on('launch', () => grid && syncLaunch());
-  HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) renderStrip(); });
+  HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
   HX.on('param', (op) => { const t = HX.track(op.trackId); t && sync(t); });
   HX.on('session', () => root && render());
   HX.on('live', () => root && live() !== engine && render());

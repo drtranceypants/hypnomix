@@ -56,8 +56,8 @@
     }
     C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
     C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
-    /* what the grid shows (names, filled slots, rows) vs what only its lights show (states) */
-    const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => s.slot + '=' + s.name + '/' + s.regionId).join(',')).join(';');
+    /* what the grid shows (names, filled slots, rows, launch settings) vs what only its lights show (states) */
+    const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => [s.slot, s.name, s.regionId, s.launchStyle, s.quantize, s.followAction, s.followAction2, s.followProbability, s.followCount, s.followLengthBars, s.gainDb, s.stretchable, s.tempo, s.beats, s.cueIsolated, (s.jumpTargets || []).join('.'), (s.jumpTargets2 || []).join('.')].join('/')).join(',')).join(';');
     if (sig !== C.sig) { C.sig = sig; HX.emit('cues-structure'); } else HX.emit('cues');
   }
 
@@ -125,6 +125,38 @@
   };
   HX.cueClear = async function (trackId, n) {
     try { await HX.cueSetClip(trackId, n, { clear: true }); } catch (err) { HX.toast('Not cleared: ' + err.message, 3600); }
+  };
+
+  /* change one or more launch/clip properties on a cue slot (cue_set_props): one call per change */
+  const PROP_CAMEL = {
+    name: 'name', launch_style: 'launchStyle', quantize: 'quantize',
+    follow_action: 'followAction', jump_targets: 'jumpTargets',
+    follow_action2: 'followAction2', jump_targets2: 'jumpTargets2',
+    follow_probability: 'followProbability', follow_count: 'followCount',
+    follow_length_bars: 'followLengthBars', gain_db: 'gainDb',
+    stretchable: 'stretchable', tempo: 'tempo', beats: 'beats',
+    cue_isolated: 'cueIsolated',
+  };
+  HX.cueSetProps = async function (trackId, n, props) {
+    if (!C.available()) throw new Error('cue settings need the engine (connect first)');
+    if (HX.editBlocked && HX.editBlocked()) throw new Error(HX.editBlocked());
+    const args = Object.assign({ track_id: trackId, slot: n }, props);
+    try {
+      const r = await HX.mcp.call('cue_set_props', args);
+      const s = C.slot(trackId, n);
+      if (s) {
+        for (const k in props) {
+          if (Object.prototype.hasOwnProperty.call(PROP_CAMEL, k)) s[PROP_CAMEL[k]] = props[k];
+        }
+        HX.emit('cues-structure');
+      }
+      C.kick();
+      return r;
+    } catch (err) {
+      if (!(HX.exportRefused && HX.exportRefused(err))) HX.toast('Cue settings: ' + err.message, 3600);
+      C.kick();
+      return null;
+    }
   };
 
   /* where a playing clip is, between polls: the engine's fraction, moved on by the wall clock */

@@ -1,0 +1,354 @@
+"""Per-clip launch settings panel in Session view (cue_set_props): schema contract + mock-engine DOM tests."""
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+from hypnomix.app import daw as DW
+
+ROOT = Path(DW.ROOT)
+REPO = Path(__file__).resolve().parent.parent
+SHAPE = REPO / "tests" / "data" / "engine_tools_shape.json"
+
+
+def _cue_set_props_schema():
+    data = json.loads(SHAPE.read_text(encoding="utf-8"))
+    tools = data.get("tools", data)
+    for t in (tools.values() if isinstance(tools, dict) else tools):
+        if t.get("name") == "cue_set_props":
+            return t
+    raise AssertionError("cue_set_props not found in engine_tools_shape.json")
+
+
+class CuePropsSchema(unittest.TestCase):
+    def test_clips_js_covers_every_cue_set_props_field_and_enum(self):
+        schema = _cue_set_props_schema()
+        props = schema["properties"]
+        clips_src = (ROOT / "js" / "clips.js").read_text(encoding="utf-8")
+        cues_src = (ROOT / "js" / "cues.js").read_text(encoding="utf-8")
+        self.assertIn("cue_set_props", cues_src)
+        for field in props:
+            if field in ("track_id", "slot"):
+                self.assertIn(field, cues_src)
+                continue
+            self.assertIn(f"'{field}'", clips_src, f"missing field {field} in clips.js")
+            if "enum" in props[field]:
+                for val in props[field]["enum"]:
+                    self.assertIn(f"'{val}'", clips_src, f"missing enum value {val} for {field}")
+
+
+class CuePropsPanel(unittest.TestCase):
+    def test_panel_renders_sends_and_guards_invalid_combinations(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        cues_js = str(ROOT / "js" / "cues.js")
+        clips_js = str(ROOT / "js" / "clips.js")
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.dataset = {};
+    this.style = { setProperty(k, v) { this[k] = v; } };
+    this.attrs = {};
+    this.listeners = {};
+    this.hidden = false;
+    this.value = '';
+    this.checked = false;
+    this.selected = false;
+    this.tabIndex = 0;
+    this._text = '';
+    const classes = new Set();
+    this._classes = classes;
+    this.classList = {
+      add: (...cs) => cs.forEach((c) => classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      toggle: (c, on) => (on === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (on ? classes.add(c) : classes.delete(c))),
+      contains: (c) => classes.has(c),
+    };
+  }
+  get textContent() { return this._text; }
+  set textContent(v) { this._text = String(v); }
+  get innerHTML() { return ''; }
+  set innerHTML(v) { this.children = []; this._text = ''; }
+  get lastChild() { return this.children[this.children.length - 1] || null; }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n == null || n === false) continue;
+      if (typeof n === 'string' || typeof n === 'number') { this._text += String(n); continue; }
+      n.parentNode = this;
+      this.children.push(n);
+      if (this.tagName === 'SELECT' && n.tagName === 'OPTION' && n.selected) this.value = n.value;
+    }
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    if (k.startsWith('data-')) {
+      const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      this.dataset[dk] = String(v);
+    }
+    if (k === 'value') this.value = String(v);
+  }
+  getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; }
+  addEventListener(ev, fn) { (this.listeners[ev] || (this.listeners[ev] = [])).push(fn); }
+  dispatch(ev, extra) {
+    const e = Object.assign({ target: this, preventDefault() {}, stopPropagation() {} }, extra || {});
+    for (const fn of (this.listeners[ev] || [])) fn(e);
+  }
+  click() { this.dispatch('click'); }
+  focus() { document.activeElement = this; }
+  scrollIntoView() {}
+  contains(node) {
+    let cur = node;
+    while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+    return false;
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur) {
+      if (sel.startsWith('.') && cur.classList.contains(sel.slice(1))) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const match = (el) => {
+      const propM = sel.match(/^\[data-prop="([^"]+)"\]$/);
+      if (propM) return el.getAttribute('data-prop') === propM[1];
+      if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+      return false;
+    };
+    const walk = (el) => {
+      for (const c of el.children) { if (match(c)) out.push(c); walk(c); }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const viewSession = new El('section');
+const document = {
+  activeElement: null,
+  createElement: (tag) => new El(tag),
+  querySelector: (sel) => sel === '#viewSession' ? viewSession : null,
+};
+
+const listeners = {};
+const calls = [];
+const mockSlot = {
+  slot: 0, empty: false, name: 'Demo Loop', regionId: 'r1', state: 'stopped',
+  launchStyle: 'oneshot', quantize: 'bar', followAction: 'again',
+  jumpTargets: [], followAction2: 'none', jumpTargets2: [],
+  followProbability: 100, followCount: 1, followLengthBars: 0,
+  gainDb: -1.5, stretchable: false, tempo: 120, beats: 4, cueIsolated: false,
+};
+
+const HX = {
+  S: {
+    ui: { view: 'session', trackId: 't1', clipId: null },
+    session: {
+      tempo: 120, sampleRate: 48000,
+      tracks: [{ id: 't1', name: 'Drums', kind: 'audio', color: '#c8b37c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} }],
+      master: { id: 'm', name: 'Master', faderDb: 0, meter: {} },
+    },
+    scenes: [], launched: {},
+  },
+  $: (sel, root) => (root ? root.querySelector(sel) : document.querySelector(sel)),
+  $$: (sel, root) => (root ? root.querySelectorAll(sel) : []),
+  h(spec, attrs, ...children) {
+    const parts = spec.split('.');
+    const el = new El(parts[0]);
+    for (let i = 1; i < parts.length; i++) el.classList.add(parts[i]);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+        else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v);
+      }
+    }
+    el.append(...children);
+    return el;
+  },
+  on(ev, fn) { (listeners[ev] || (listeners[ev] = [])).push(fn); },
+  emit(ev, data) { for (const fn of (listeners[ev] || [])) fn(data); },
+  onFrame() {},
+  track: (id) => id === 'm' ? HX.S.session.master : HX.S.session.tracks.find((t) => t.id === id),
+  isTrackSelected: (id) => HX.S.ui.trackId === id,
+  select(tid, cid) { HX.S.ui.trackId = tid; HX.S.ui.clipId = cid || null; HX.emit('select'); },
+  bindDrag() {},
+  fmtDb: (v) => String(v),
+  fmtPan: (v) => String(v),
+  toast() {},
+  log() {},
+  mcp: {
+    connected: true,
+    has: (name) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop', 'scene_launch', 'cue_set_clip'].includes(name),
+    async call(name, args) {
+      calls.push({ name, args });
+      if (name === 'cue_list') {
+        return { scenes: 8, sample: 0, rolling: false, sampleRate: 48000, tracks: [{ trackId: 't1', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: [Object.assign({}, mockSlot)] }] };
+      }
+      if (name === 'cue_set_props') {
+        const map = {
+          name: 'name', launch_style: 'launchStyle', quantize: 'quantize',
+          follow_action: 'followAction', jump_targets: 'jumpTargets',
+          follow_action2: 'followAction2', jump_targets2: 'jumpTargets2',
+          follow_probability: 'followProbability', follow_count: 'followCount',
+          follow_length_bars: 'followLengthBars', gain_db: 'gainDb',
+          stretchable: 'stretchable', tempo: 'tempo', beats: 'beats',
+          cue_isolated: 'cueIsolated',
+        };
+        for (const [k, v] of Object.entries(args)) {
+          if (map[k]) mockSlot[map[k]] = v;
+        }
+        return { ok: true };
+      }
+      return {};
+    },
+  },
+};
+
+const ctx = {
+  window: { HX },
+  HX,
+  document,
+  performance: { now: () => Date.now() },
+  setTimeout: () => 1,
+  clearTimeout: () => {},
+  WeakMap, Set, Map, Array, Object, Number, String, Boolean, Math, Date,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
+
+(async () => {
+  HX.mountSession();
+  /* feed initial cue_list state */
+  HX.cues.tracks = { t1: { playingSlot: -1, slots: { 0: Object.assign({}, mockSlot) }, name: 'Drums', dataType: 'audio' } };
+  HX.emit('cues-structure');
+
+  const panel = viewSession.querySelector('.cue-props');
+  assert.strictEqual(panel.hidden, true, 'panel hidden when no cue slot selected');
+
+  /* select slot 0 on t1 */
+  HX.select('t1', 'cue:t1:0');
+  assert.strictEqual(panel.hidden, false, 'panel visible when filled cue slot selected');
+
+  /* check current values shown */
+  assert.strictEqual(panel.querySelector('[data-prop="name"]').value, 'Demo Loop');
+  assert.strictEqual(panel.querySelector('[data-prop="launch_style"]').value, 'oneshot');
+  assert.strictEqual(panel.querySelector('[data-prop="quantize"]').value, 'bar');
+  assert.strictEqual(panel.querySelector('[data-prop="follow_action"]').value, 'again');
+  assert.strictEqual(panel.querySelector('[data-prop="gain_db"]').value, '-1.5');
+  assert.strictEqual(panel.querySelector('[data-prop="stretchable"]').checked, false);
+  assert.strictEqual(panel.querySelector('[data-prop="cue_isolated"]').checked, false);
+
+  /* invalid combinations NOT offered */
+  assert.strictEqual(panel.querySelector('[data-prop="jump_targets"]'), null, 'jump_targets hidden when follow_action != jump');
+  assert.strictEqual(panel.querySelector('[data-prop="follow_probability"]'), null, 'follow_probability hidden when follow_action2 == none');
+  assert.strictEqual(panel.querySelector('[data-prop="tempo"]'), null, 'tempo hidden when stretchable == false');
+  assert.strictEqual(panel.querySelector('[data-prop="beats"]'), null, 'beats hidden when stretchable == false');
+
+  async function setField(prop, val, ev = 'change') {
+    calls.length = 0;
+    const el = panel.querySelector(`[data-prop="${prop}"]`);
+    assert(el, `control for ${prop} should exist`);
+    if (el.attrs.type === 'checkbox') el.checked = val;
+    else el.value = String(val);
+    el.dispatch(ev);
+    await new Promise((r) => setImmediate(r));
+    return JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props')));
+  }
+
+  /* each field sends ONE cue_set_props call */
+  let sent = await setField('name', 'Kick Loop');
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, name: 'Kick Loop' } }]);
+
+  sent = await setField('launch_style', 'toggle');
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, launch_style: 'toggle' } }]);
+
+  sent = await setField('quantize', 'beat');
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, quantize: 'beat' } }]);
+
+  /* tooltip updated with new values */
+  const slotEl = viewSession.querySelector('.slot');
+  assert(slotEl.dataset.info.includes('Kick Loop'), 'tooltip has new name');
+  assert(slotEl.dataset.info.includes('on the next beat'), 'tooltip has new quantize');
+  assert(slotEl.dataset.info.includes('toggle'), 'tooltip has new launch style');
+
+  /* follow_action = jump reveals jump_targets */
+  sent = await setField('follow_action', 'jump');
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action: 'jump' } }]);
+  const jumps = panel.querySelector('[data-prop="jump_targets"]');
+  assert(jumps, 'jump_targets shown when follow_action === jump');
+  calls.length = 0;
+  jumps.children[2].click(); /* slot 3 -> index 2 */
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props'))), [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, jump_targets: [2] } }]);
+
+  /* follow_action2 = jump reveals jump_targets2 and follow_probability */
+  sent = await setField('follow_action2', 'jump');
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action2: 'jump' } }]);
+  const jumps2 = panel.querySelector('[data-prop="jump_targets2"]');
+  assert(jumps2, 'jump_targets2 shown when follow_action2 === jump');
+  calls.length = 0;
+  jumps2.children[4].click(); /* slot 5 -> index 4 */
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props'))), [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, jump_targets2: [4] } }]);
+
+  sent = await setField('follow_probability', 60);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_probability: 60 } }]);
+
+  sent = await setField('follow_count', 4);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_count: 4 } }]);
+
+  sent = await setField('follow_length_bars', 2);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_length_bars: 2 } }]);
+
+  /* follow_action = none hides all follow sub-controls */
+  sent = await setField('follow_action', 'none');
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action: 'none' } }]);
+  assert.strictEqual(panel.querySelector('[data-prop="follow_action2"]'), null);
+  assert.strictEqual(panel.querySelector('[data-prop="follow_count"]'), null);
+  assert.strictEqual(panel.querySelector('[data-prop="follow_length_bars"]'), null);
+
+  /* gain_db, stretchable, tempo, beats, cue_isolated */
+  sent = await setField('gain_db', -3);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, gain_db: -3 } }]);
+
+  sent = await setField('stretchable', true);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, stretchable: true } }]);
+
+  sent = await setField('tempo', 128);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, tempo: 128 } }]);
+
+  sent = await setField('beats', 8);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, beats: 8 } }]);
+
+  /* out-of-range beats (0 is forbidden by exclusiveMinimum: 0) does NOT send */
+  sent = await setField('beats', 0);
+  assert.deepStrictEqual(sent, [], 'beats=0 must be rejected');
+
+  sent = await setField('cue_isolated', true);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, cue_isolated: true } }]);
+
+  console.log('OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run([node, "-e", script, cues_js, clips_js], capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

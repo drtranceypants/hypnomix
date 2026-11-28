@@ -497,7 +497,7 @@ drag a region from the strip under the grid (the selected track's regions) onto 
 as for an import, then `cue_set_clip {file}`); × clears it. `cue_set_clip` answers once the clip is loaded, so the app
 gives it 90 s. While any slot of a track holds a clip (launched or not), that track's Arrangement regions do not
 play (the engine's default; clearing the track's last clip brings them back at once), so loops go on their own track: `hypnomix loops SESSION.ardour --track T --cues` and `hypnomix variations SESSION.ardour --cues`
-make one next to the part (`hypnomix/project/ardour_cues.py`). Slot changes are not undo steps; save to keep them.
+make one next to the part (`hypnomix/project/ardour_cues.py`). Slot changes are not undo steps; save to keep them. Selecting a filled slot (by clicking or arrowing onto it) opens a keyboard-reachable properties panel under the grid for that slot's `cue_set_props` settings: name, launch style, launch quantise, follow action (with jump target slots when set to jump, second follow action, probability, follow count, and follow length in bars), gain (dB), time-stretch (with clip tempo and beats when enabled), and scene isolation; each change sends one `cue_set_props` call (marking the session unsaved) and updates the slot's tooltip.
 The command-line writers into the open engine (these two with `--cues`, and `tidy`, `order` and `duck` on a
 session with `--engine --ids`) first check that the engine has that very session file open, by its full path: a
 copy of the same name in another folder, another session, or an engine that names no saved file is refused with
