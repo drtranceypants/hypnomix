@@ -681,6 +681,12 @@ class Double(unittest.TestCase):
         existing_mt = ET.fromstring(_template_midi_track_xml(tid="2", n_slots=2, n_sends=0, base_id=400))
         existing_mt.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events").append(ET.fromstring(_template_midi_clip_xml()))
         existing_mt.find("./DeviceChain/DeviceChain/Devices").append(ET.Element("OldDevice", Id="0"))
+        # the track to clone is armed, frozen, soloed and panned, and its clip has a groove: none of that carries over
+        ET.SubElement(existing_mt.find("./DeviceChain/MainSequencer/Recorder"), "IsArmed", Value="true")
+        existing_mt.find("./Freeze").set("Value", "true")
+        existing_mt.find("./DeviceChain/Mixer/SoloSink").set("Value", "true")
+        existing_mt.find("./DeviceChain/Mixer/Pan/Manual").set("Value", "0.7")
+        existing_mt.find(".//MidiClip/GrooveSettings/GrooveId").set("Value", "3")
         root.find(".//Tracks").append(existing_mt)
         dls = self.dir / "Builtin/Templates/DefaultLiveSet.als"
         if dls.exists():
@@ -702,6 +708,15 @@ class Double(unittest.TestCase):
         self.assertIsNone(new_mt.find("./DeviceChain/DeviceChain/Devices/OldDevice"))
         self.assertIsNotNone(new_mt.find("./DeviceChain/DeviceChain/Devices/Drift"))
         self.assertEqual(len(new_mt.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot")), 2)
+        self.assertEqual(new_mt.find("./DeviceChain/MainSequencer/Recorder/IsArmed").get("Value"), "false")
+        self.assertEqual(new_mt.find("./Freeze").get("Value"), "false")
+        self.assertEqual(new_mt.find("./DeviceChain/Mixer/SoloSink").get("Value"), "false")
+        parent_pan = next(t for t in root.find(".//Tracks") if t.tag == "AudioTrack"
+                          and t.find("./Name/EffectiveName").get("Value") == props[0]["part"]).find("./DeviceChain/Mixer/Pan/Manual")
+        self.assertEqual(new_mt.find("./DeviceChain/Mixer/Pan/Manual").get("Value"),
+                         parent_pan.get("Value") if parent_pan is not None else "0")
+        clip = new_mt.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip")
+        self.assertEqual(clip.find("./GrooveSettings/GrooveId").get("Value"), "-1")
 
     def test_double_refused_for_live_older_than_11_3(self):
         from unittest.mock import patch

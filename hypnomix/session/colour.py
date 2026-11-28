@@ -602,6 +602,17 @@ def new_midi_track(root, parent, name, db_under, lib=None):
     sp = mt.find("./DeviceChain/Mixer/Speaker/Manual")
     if sp is not None:
         sp.set("Value", "false")
+    # a track cloned from the set may be armed, frozen, soloed, linked or panned: the new track is none of those,
+    # and it sits where the part it doubles sits
+    for path, val in (("./DeviceChain/MainSequencer/Recorder/IsArmed", "false"), ("./Freeze", "false"),
+                      ("./DeviceChain/Mixer/SoloSink", "false"), ("./LinkedTrackGroupId", "-1"),
+                      ("./SavedPlayingSlot", "-1"), ("./Name/Annotation", "")):
+        el = mt.find(path)
+        if el is not None:
+            el.set("Value", val)
+    p_pan, pan = parent.find("./DeviceChain/Mixer/Pan/Manual"), mt.find("./DeviceChain/Mixer/Pan/Manual")
+    if pan is not None:
+        pan.set("Value", p_pan.get("Value") if p_pan is not None else "0")
     p_vol_el = parent.find("./DeviceChain/Mixer/Volume/Manual")
     p_vol = float(p_vol_el.get("Value")) if p_vol_el is not None else 1.0
     vol = max(1e-4, p_vol * (10.0 ** (-float(db_under) / 20.0)))
@@ -633,7 +644,8 @@ def midi_clip_xml(notes, tempo, a_beat, b_beat, name, template):
     clip.set("Id", "0")
     clip.set("Time", repr(float(a_beat)))
     for tag, val in (("CurrentStart", repr(float(a_beat))), ("CurrentEnd", repr(float(b_beat))),
-                     ("Name", name), ("Disabled", "false")):
+                     ("Name", name), ("Annotation", ""), ("Disabled", "false"),
+                     ("GrooveSettings/GrooveId", "-1")):   # no groove: a groove would move the transcribed timing
         el = clip.find(f"./{tag}")
         if el is not None:
             el.set("Value", val)
