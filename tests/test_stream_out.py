@@ -1,0 +1,155 @@
+"""Tests for the Mixer's Streaming output (hypnomix/app/daw/js/streamout.js) with a mock engine."""
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+from hypnomix.app import daw as DW
+
+ROOT = Path(DW.ROOT)
+STREAM_JS = ROOT / "js" / "streamout.js"
+WIKI_DAW = ROOT.parent / "wiki" / "articles" / "18-daw.html"
+
+
+def run_node(script):
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not on PATH")
+    src = f"""
+global.window = {{}};
+global.localStorage = {{ _d: {{}}, getItem(k) {{ return this._d[k] || null; }}, setItem(k, v) {{ this._d[k] = String(v); }} }};
+require({json.dumps(str(STREAM_JS))});
+const S = window.HX.streamOut;
+(async () => {{
+{script}
+}})().catch((e) => {{ console.error(e && e.stack || e); process.exit(1); }});
+"""
+    p = subprocess.run([node, "-e", src], capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        raise AssertionError(f"node failed ({p.returncode}):\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}")
+    return json.loads(p.stdout)
+
+
+class StreamOutLogic(unittest.TestCase):
+    def test_add_and_remove_mock_engine(self):
+        out = run_node("""
+const calls = [];
+const HX = window.HX;
+HX.S = { session: { tracks: [], returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, sends: [] } } };
+HX.liveEngine = {
+  plugins: [
+    { pluginId: 'hx-probe-1', name: 'HypnoMix Probe', creator: 'HypnoMix', isEffect: true, isInstrument: false },
+    { pluginId: 'hx-lim-1', name: 'HypnoMix Limiter', creator: 'HypnoMix', isEffect: true, isInstrument: false },
+  ],
+  async refresh() {
+    if (!HX.S.session.returns.some((r) => r.id === 'bus-stream')) {
+      HX.S.session.returns.push({ id: 'bus-stream', name: 'Stream', isReturn: true, real: true, faderDb: 0, devices: [], sends: [], meter: { pk: -120 } });
+    }
+    HX.S.session.master.sends = [{ index: 0, name: 'Stream', targetId: 'bus-stream', db: 0, postFader: true }];
+  },
+};
+HX.mcp = {
+  connected: true,
+  has: () => true,
+  async call(name, args) {
+    calls.push([name, args]);
+    if (name === 'io_list_hardware') return { outputs: ['system:playback_1', 'system:playback_2', 'system:playback_3', 'system:playback_4'] };
+    if (name === 'buses_add') return { id: 'bus-stream' };
+    if (name === 'plugin_add_by_plugin_id') return { pluginIndex: args.pluginId === 'hx-lim-1' ? 1 : 0 };
+    if (name === 'plugin_get_description') return { parameters: [{ index: 2, label: 'Ceiling', isControl: true, isInput: true, isHidden: false }] };
+    return {};
+  },
+};
+const bus = await S.add();
+const addedCalls = calls.slice();
+const busAfterAdd = !!S.findBus();
+const masterFaderAfterAdd = HX.S.session.master.faderDb;
+await S.routeBusOutput(bus, { id: 'out:1-2', label: 'Outputs 1–2', ports: ['system:playback_1', 'system:playback_2'] });
+const removed = await S.remove();
+console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd, removed }));
+""")
+        self.assertTrue(out["busAfterAdd"])
+        self.assertEqual(out["masterFaderAfterAdd"], 0)
+        names = [c[0] for c in out["addedCalls"]]
+        self.assertIn("io_list_hardware", names)
+        self.assertIn("buses_add", names)
+        self.assertIn("track_add_send", names)
+        self.assertIn("route_connect_output", names)
+        self.assertIn("plugin_add_by_plugin_id", names)
+        self.assertIn("plugin_set_parameter_by_index_value", names)
+        # Verify Master output was never re-routed
+        route_calls = [c[1] for c in out["calls"] if c[0] == "route_connect_output"]
+        self.assertTrue(all(c["id"] == "bus-stream" for c in route_calls))
+        # Verify limiter ceiling set to -1 dBTP
+        ceil_calls = [c[1] for c in out["addedCalls"] if c[0] == "plugin_set_parameter_by_index_value"]
+        self.assertEqual(ceil_calls[0]["value"], -1)
+        # Verify clean one-step remove
+        self.assertTrue(out["removed"])
+        all_names = [c[0] for c in out["calls"]]
+        self.assertIn("track_remove_send", all_names)
+        self.assertIn("track_remove", all_names)
+
+    def test_routing_picks_parse_hardware_pairs(self):
+        out = run_node("""
+const p1 = S.parseHardwarePairs({ outputs: ['hw:1', 'hw:2', 'hw:3', 'hw:4'] });
+const p2 = S.parseHardwarePairs([{ id: 'main', label: 'Main 1-2', ports: ['a', 'b'] }]);
+const p3 = S.parseHardwarePairs({});
+console.log(JSON.stringify({ p1, p2, p3 }));
+""")
+        self.assertEqual(len(out["p1"]), 2)
+        self.assertEqual(out["p1"][1]["ports"], ["hw:3", "hw:4"])
+        self.assertEqual(out["p2"][0]["label"], "Main 1-2")
+        self.assertEqual(len(out["p3"]), 2)
+
+    def test_meter_text_probe_stream_and_fallback(self):
+        out = run_node("""
+const tProbe = {
+  devices: [{ name: 'HypnoMix Probe', outs: [
+    { name: 'Short-term LUFS', unit: 'LUFS', v: -14.2 },
+    { name: 'Integrated LUFS', unit: 'LUFS', v: -15.1 },
+  ] }],
+  _loud: { corr: 0.91 },
+  meter: { pk: -2.0 },
+};
+const tStream = { devices: [], _loud: { s: -16.0, i: -16.4, corr: 0.85 }, meter: { pk: -3.0 } };
+const tFallback = { devices: [], meter: { pk: -6.4 } };
+console.log(JSON.stringify({
+  probe: S.formatMeterText(S.readLoudness(tProbe)),
+  stream: S.formatMeterText(S.readLoudness(tStream)),
+  fallback: S.formatMeterText(S.readLoudness(tFallback)),
+}));
+""")
+        self.assertIn("S -14.2 · I -15.1 LUFS", out["probe"])
+        self.assertIn("C +0.91", out["probe"])
+        self.assertIn("S -16.0 · I -16.4 LUFS", out["stream"])
+        self.assertIn("Level -6.4 dBFS", out["fallback"])
+        self.assertIn("LUFS not available", out["fallback"])
+
+    def test_target_maths_and_no_gain_riding(self):
+        out = run_node("""
+const over = S.targetDelta({ lufsAvailable: true, shortTerm: -11.7, integrated: -12.0 }, -14);
+const under = S.targetDelta({ lufsAvailable: true, shortTerm: -18.5, integrated: -19.0 }, -16);
+const onTgt = S.targetDelta({ lufsAvailable: true, shortTerm: -23.2, integrated: -23.0 }, -23);
+const noLufs = S.targetDelta({ lufsAvailable: false, peakDb: -5.0 }, -14);
+console.log(JSON.stringify({ over, under, onTgt, noLufs }));
+""")
+        self.assertEqual(out["over"]["state"], "over")
+        self.assertEqual(out["over"]["text"], "+2.3 dB over -14 LUFS")
+        self.assertEqual(out["under"]["state"], "under")
+        self.assertEqual(out["under"]["text"], "-2.5 dB under -16 LUFS")
+        self.assertEqual(out["onTgt"]["state"], "on")
+        self.assertEqual(out["onTgt"]["text"], "On target (-23 LUFS)")
+        self.assertFalse(out["noLufs"]["ok"])
+        self.assertIn("LUFS not available", out["noLufs"]["text"])
+
+    def test_wiki_and_page_wiring(self):
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn('src="js/streamout.js"', html)
+        wiki = WIKI_DAW.read_text(encoding="utf-8")
+        self.assertIn("Streaming output.", wiki)
+        self.assertIn("LUFS not available", wiki)
+
+
+if __name__ == "__main__":
+    unittest.main()
