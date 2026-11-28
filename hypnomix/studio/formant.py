@@ -6,8 +6,9 @@
              without more takes. Done in two Rubber Band R3 passes: shift pitch and formants together, then shift
              the pitch back with formants kept.
 
-Both can be limited to time ranges (--formant-at 62-70,90-101): outside them the audio stays sample for sample
-(10 ms crossfades). The output is lined up with the input sample for sample.
+Both can be limited to time ranges (--formant-at 62-70,90-101): outside them the audio stays sample for sample,
+joined with phase-aligned or equal-power crossfades (placed in a nearby quiet gap when there is one). The output
+is lined up with the input sample for sample.
 """
 import subprocess, tempfile
 from pathlib import Path
@@ -54,6 +55,101 @@ def shift(y, sr, formant=0.0, transpose=0.0, ranges=None):
     if not ranges:
         return out.astype(np.asarray(orig).dtype)
     res = np.array(orig, copy=True)                       # outside the ranges: the input, bit for bit
+    dtype = np.asarray(orig).dtype
     for a, b in ranges:
-        T.crossfade_in(res, out, max(0, int(a * sr)), min(n, int(b * sr)), sr)
+        _splice_range(res, y, out, max(0, int(a * sr)), min(n, int(b * sr)), sr, abs(transpose) < 1e-4, dtype)
     return res
+
+
+def _quiet_window(ref_m, lo, hi, xf, thresh_p):
+    """Quietest `xf`-sample window inside [lo, hi) if its mean power is <= thresh_p, else None."""
+    if hi - lo < xf or xf < 1:
+        return None
+    sq = ref_m[lo:hi].astype(np.float64) ** 2
+    cs = np.concatenate(([0.0], np.cumsum(sq)))
+    e = (cs[xf:] - cs[:-xf]) / xf
+    k = int(np.argmin(e))
+    return (lo + k, lo + k + xf) if e[k] <= thresh_p else None
+
+
+def _splice_range(res, y, out, sa, sb, sr, formant_only, dtype):
+    """Join `out` into `res` over [sa, sb) without level dips or clicks."""
+    from scipy.ndimage import gaussian_filter1d, map_coordinates
+    n = len(y)
+    if sb <= sa:
+        return
+    xf = min(int(T.XFADE_S * sr), (sb - sa) // 2)
+    if xf < 1:
+        res[sa:sb] = out[sa:sb].astype(dtype)
+        return
+    ref_m, out_m = y.mean(1), out.mean(1)
+    level = float(np.sqrt(np.mean(ref_m[sa:sb] ** 2) + 1e-20))
+    thresh_p = (level ** 2) * (10.0 ** (-12.0 / 10.0))    # 12 dB below the range's level
+    pad = int(0.06 * sr)
+    left_q = _quiet_window(ref_m, max(0, sa - pad), sa, xf, thresh_p)
+    right_q = _quiet_window(ref_m, sb, min(n, sb + pad), xf, thresh_p)
+    a0, a1 = left_q if left_q is not None else (sa, sa + xf)
+    b0, b1 = right_q if right_q is not None else (sb - xf, sb)
+
+    d1 = d2 = 0
+    r1 = r2 = 0.0
+    align1 = align2 = False
+    if formant_only:
+        max_s = 1.0 / 70.0                                # at most one period of the lowest sung pitch (70 Hz)
+        d1, r1, s1 = T._join_lag(ref_m, out_m, a0, a1, sr, 0, level, max_s)
+        near2 = d1 if (s1 and r1 >= 0.5) else 0
+        d2, r2, s2 = T._join_lag(ref_m, out_m, b0, b1, sr, near2, level, max_s)
+        ok1, ok2 = (s1 and r1 >= 0.5), (s2 and r2 >= 0.5)
+        if ok1 and ok2:
+            if abs(d2 - d1) < 0.001 * sr:                 # under 1 ms: warp delay linearly across the range
+                align1 = align2 = True
+            elif r1 >= r2:                                # larger: line up the better edge, equal-power the other
+                d2, align1 = d1, True
+            else:
+                d1, align2 = d2, True
+        elif ok1:
+            d2, align1 = d1, True
+        elif ok2:
+            d1, align2 = d2, True
+        else:
+            d1 = d2 = 0
+
+    idx = np.arange(a0, b1, dtype=np.float64)
+    if d1 == d2:
+        pos = np.clip((idx + d1).astype(np.int64), 0, n - 1)
+        seg = out[pos].astype(np.float32)
+    else:
+        span = max(1, b0 - a1)
+        delay = d1 + (d2 - d1) * np.clip((idx - a1) / span, 0.0, 1.0)
+        pos = np.clip(idx + delay, 0.0, n - 1.0)
+        seg = np.stack([map_coordinates(out[:, c], [pos], order=3, mode="nearest")
+                        for c in range(out.shape[1])], 1).astype(np.float32)
+
+    orig = y[a0:b1]
+    sig = 0.006 * sr
+    eo = np.stack([gaussian_filter1d(orig[:, c].astype(np.float64) ** 2, sig, mode="nearest")
+                   for c in range(orig.shape[1])], 1)
+    es = np.stack([gaussian_filter1d(seg[:, c].astype(np.float64) ** 2, sig, mode="nearest")
+                   for c in range(seg.shape[1])], 1)
+    seg = seg * np.minimum(np.sqrt((eo + 1e-11) / (es + 1e-11)), 2.0).astype(np.float32)
+
+    mix = seg.copy()
+    for lo, hi, aligned, rho, up in ((0, a1 - a0, align1, r1, True), (b0 - a0, b1 - a0, align2, r2, False)):
+        if hi <= lo:
+            continue
+        x = (np.arange(hi - lo, dtype=np.float64) + 0.5) / (hi - lo)
+        if aligned:
+            ww = 0.5 - 0.5 * np.cos(np.pi * (x if up else 1.0 - x))
+            g = 1.0 / np.sqrt(ww ** 2 + (1.0 - ww) ** 2 + 2.0 * float(np.clip(rho, -0.5, 1.0)) * ww * (1.0 - ww))
+            mix[lo:hi] = ((orig[lo:hi] * (1.0 - ww)[:, None] + seg[lo:hi] * ww[:, None]) * g[:, None]).astype(np.float32)
+        else:
+            ang = 0.5 * np.pi * (x if up else 1.0 - x)
+            m = orig[lo:hi] * np.cos(ang).astype(np.float32)[:, None] + seg[lo:hi] * np.sin(ang).astype(np.float32)[:, None]
+            sig_xf = 0.003 * sr
+            em = np.stack([gaussian_filter1d(m[:, c].astype(np.float64) ** 2, sig_xf, mode="nearest")
+                           for c in range(m.shape[1])], 1)
+            eo_xf = np.stack([gaussian_filter1d(orig[lo:hi, c].astype(np.float64) ** 2, sig_xf, mode="nearest")
+                              for c in range(orig.shape[1])], 1)
+            scale = np.clip(np.sqrt((eo_xf + 1e-11) / (em + 1e-11)), 0.5, 2.0).astype(np.float32)
+            mix[lo:hi] = m * scale
+    res[a0:b1] = mix.astype(dtype)
