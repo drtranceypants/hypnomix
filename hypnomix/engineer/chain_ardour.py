@@ -719,7 +719,39 @@ def _load_recipe(recipe):
     if not isinstance(data, dict) or not isinstance(data.get("tracks"), list):
         print(f"recipe has no tracks list: {p}", file=sys.stderr)
         raise SystemExit(2)
+    problem = _recipe_problem(data)
+    if problem:                        # checked before anything is built, so a broken recipe changes nothing
+        print(f"recipe is broken ({problem}): {p}", file=sys.stderr)
+        raise SystemExit(2)
     return data
+
+
+RECIPE_NUMBERS = {"Compressor": ("threshold_db", "ratio", "attack_ms", "release_ms"), "Utility": ("gain_db",)}
+
+
+def _recipe_problem(data):
+    """The first thing in the recipe this command cannot use, in a few words; None when it is all usable."""
+    def number(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    for i, t in enumerate(data["tracks"], 1):
+        if not isinstance(t, dict) or not isinstance(t.get("stem"), str) or not t["stem"].strip():
+            return f"track {i} has no stem name"
+        devs = t.get("live_devices", [])
+        if not isinstance(devs, list) or not all(isinstance(d, dict) for d in devs):
+            return f"{t['stem']}: live_devices is not a list of devices"
+        for d in devs:
+            for key in RECIPE_NUMBERS.get(d.get("device"), ()):
+                if not number(d.get(key)):
+                    return f"{t['stem']}: {d['device']} has no number for {key}"
+            if d.get("device") == "EQ Eight":
+                for b in d.get("bands") or []:
+                    if not isinstance(b, dict) or (b.get("type") in LIVE_EQ_NAMES and not all(
+                            number(b.get(k)) for k in ("freq_hz", "gain_db", "q"))):
+                        return f"{t['stem']}: an EQ Eight band has no frequency, gain or Q"
+    rets = data.get("returns") or []
+    if not isinstance(rets, list) or not all(isinstance(r, dict) for r in rets):
+        return "returns is not a list of return buses"
+    return None
 
 
 def _track_key(name):

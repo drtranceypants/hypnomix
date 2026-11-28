@@ -285,6 +285,18 @@ class ChainStudioFX(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm2:
                 CA.write_strips_snapshot(td / "missing.ardour", bad_rec)
             self.assertEqual(cm2.exception.code, 2)
+            # usable JSON that this command cannot use: refused before anything is written or built
+            for broken in ({"tracks": [{"name": "Lead"}]},
+                           {"tracks": [{"stem": "Lead", "live_devices": [{"device": "Compressor", "ratio": 2}]}]},
+                           {"tracks": [{"stem": "Lead", "live_devices": [{"device": "Utility", "gain_db": "loud"}]}]}):
+                bad_rec.write_text(json.dumps(broken), encoding="utf-8")
+                with self.assertRaises(SystemExit) as cm3:
+                    CA.write_strips_snapshot(sess, bad_rec)
+                self.assertEqual(cm3.exception.code, 2, broken)
+                with self.assertRaises(SystemExit) as cm4:
+                    CA.build_strips(None, bad_rec)
+                self.assertEqual(cm4.exception.code, 2, broken)
+            self.assertEqual(sorted(x.name for x in td.glob("*.ardour")), ["Demo.ardour"])
 
     def test_expander_never_takes_the_noise_floor_down_more_than_10_db(self):
         cases = [dict(role="vocal", noise_floor_db=-46.0), dict(role="drums", noise_floor_db=-64.0),
