@@ -3,12 +3,12 @@
 // Uses the page's get/post/esc.
 (() => {
 const css = `
-#dc{background:none;border:0;color:var(--mute);font:inherit;font-size:.8rem;cursor:pointer;padding:4px 8px}
+#dc{background:none;border:0;color:var(--mute);font:inherit;font-size:.8rem;cursor:pointer;padding:4px 8px;white-space:nowrap}
 #dc:hover{color:var(--accent)}#dc.low{color:var(--hi);font-weight:600}
 #dcban{background:var(--card);border:1px solid var(--hi);border-radius:12px;margin:14px auto 0;max-width:1100px;padding:12px 16px;display:none}
 #dcban.on{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#dcban b{margin-right:auto}
-#dcpop{position:absolute;right:12px;top:48px;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;
-  box-shadow:0 10px 30px rgba(0,0,0,.18);width:360px;font-size:.92rem;max-height:75vh;overflow:auto}
+#dcpop{position:fixed;right:12px;top:calc(var(--hh,49px) + 8px);z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;
+  box-shadow:0 10px 30px rgba(0,0,0,.18);width:360px;font-size:.92rem;max-height:calc(100vh - var(--hh,49px) - 24px);overflow:auto}#dcpop .row:has(#dcoldgo){position:sticky;bottom:-12px;background:var(--card);padding:8px 0}
 #dcpop label{display:flex;gap:8px;margin-top:8px;align-items:flex-start}#dcpop .small,#dcban .small{color:var(--mute);font-size:.86rem}
 #dcpop textarea{width:100%;box-sizing:border-box;font:inherit;font-size:.82rem;margin-top:4px;min-height:44px}
 #dcpop .row{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}

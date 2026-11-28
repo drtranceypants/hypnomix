@@ -7,7 +7,7 @@ const T = {st: null, daw: '', level: '', at: '', pending: null, result: {}, busy
   const st = document.createElement('style');
   st.textContent = `main:has(.teach){max-width:1120px}
   .teach{display:grid;grid-template-columns:260px 1fr;gap:26px;align-items:start}
-  .teach aside{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding-right:4px}
+  .teach aside{position:sticky;top:calc(var(--hh,49px) + 12px);max-height:calc(100vh - var(--hh,49px) - 24px);overflow:auto;padding-right:4px}
   .teach aside h4{margin:16px 0 4px;font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
   .teach aside a{display:flex;gap:8px;padding:4px 8px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:.93rem;cursor:pointer}
   .teach aside a:hover{background:var(--card)}.teach aside a.on{background:var(--card);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)}

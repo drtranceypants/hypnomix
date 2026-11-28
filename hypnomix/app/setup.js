@@ -2,7 +2,7 @@
 // Uses the page's own helpers: $, esc, get, post, go.
 (() => {
 const css = `
-#su{position:fixed;inset:0;z-index:50;background:rgba(20,18,16,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:4vh 12px}
+#su{position:fixed;inset:0;z-index:50;background:rgba(20,18,16,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:4vh 12px;scroll-padding-bottom:84px}
 #su .box{background:var(--card);color:var(--ink);width:min(880px,100%);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.35);padding:26px 28px 22px}
 #su h2{margin:0 0 4px;font-size:1.45rem}#su .sub{color:var(--mute);margin:0 0 18px}
 #su .steps{display:flex;gap:6px;margin:0 0 18px;flex-wrap:wrap}#su .steps span{font-size:.78rem;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}

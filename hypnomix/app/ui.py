@@ -8,11 +8,15 @@ PAGE = r"""<!doctype html>
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
+:root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}
+:root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:4px;
 align-items:center;padding:8px 16px;flex-wrap:wrap}
 header .brand{font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-right:12px}
-header nav{display:flex;gap:4px;flex-wrap:wrap}header .live{margin-left:auto;font-size:.82rem;color:var(--mute)}
+header nav{display:flex;gap:4px;flex-wrap:wrap}header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap}
+@media(max-width:1100px){header nav{flex:1 1 auto;min-width:0}}
+a{color:var(--accent)}
 header .live b{color:var(--ok)}
 main{max-width:900px;margin:0 auto;padding:20px 16px 140px}
 h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:28px 0 8px}.sub{color:var(--mute);margin:0 0 16px}
@@ -94,6 +98,7 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 <div id="msg" role="alert"></div><div id="sr" class="sr" role="status" aria-live="polite"></div>
 <main id="main" tabindex="-1"></main>
 <script>
+try { const t0 = localStorage.getItem('hx.theme'); if (t0 === 'light' || t0 === 'dark') document.documentElement.dataset.theme = t0; } catch (e) {}
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -313,6 +318,8 @@ async function openReview(dir) {
   S.review = r; S.histOpen = false; S.hist = null; S.rvScroll = true; go('review'); }
 
 // ---------------------------------------------------------------- preferences
+function themePref() { try { const t = localStorage.getItem('hx.theme'); return t === 'light' || t === 'dark' ? t : ''; } catch (e) { return ''; } }
+function setTheme(t) { try { if (t) localStorage.setItem('hx.theme', t); else localStorage.removeItem('hx.theme'); } catch (e) {} if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
 async function prefsView() {
   const qs = await get('/api/prefs');
   return `<h1>Preferences</h1><p class="sub">Asked once. They shape what is proposed; taste calls are still always asked.</p>
@@ -326,6 +333,7 @@ async function prefsView() {
       : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}" placeholder="names, separated by commas" aria-describedby="${id}-why">`;
     return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(q.ask)}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(q.why)}</p></div>`;
   }).join('')}
+  <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Light or dark look</label><select id="pf-theme"><option value="">Follow this computer</option><option value="light" ${themePref() === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${themePref() === 'dark' ? 'selected' : ''}>Dark</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 
@@ -347,7 +355,7 @@ function liveView() {
   ${P.error ? `<div class="warn">The probe receiver is not running: ${esc(P.error)}</div>` : ''}
   <div class="card"><div class="row">
     ${P.recording ? '<button class="primary" id="probestop">Stop and review</button><span class="note"><span class="spin"></span>recording what the probes hear…</span>'
-                  : '<button class="primary" id="probestart">Record</button><span class="note">Press Record, play the song (or the part you are working on) in Live, then Stop. A review is made from what was heard.</span>'}
+                  : `<button class="primary" id="probestart"${P.error ? ' disabled title="The probe receiver is not running, so there is nothing to record (see above)."' : ''}>Record</button><span class="note">${P.error ? 'Record is off until the probe receiver is running (see above).' : 'Press Record, play the song (or the part you are working on) in Live, then Stop. A review is made from what was heard.'}</span>`}
   </div></div>
   <div id="probes">${liveRows(P)}</div>`;
 }
@@ -452,7 +460,7 @@ document.addEventListener('click', async e => {
     else if (b.id === 'stop') await post('/api/stop');
     else if (b.id === 'saveprefs') {
       const body = {}; document.querySelectorAll('[data-pref]').forEach(el => { if (el.value !== '' || (el.tagName === 'INPUT' && !el.dataset.num)) body[el.dataset.pref] = el.value; });
-      await post('/api/prefs', body); $('#saved').textContent = 'Saved.'; refresh();
+      await post('/api/prefs', body); $('#saved').textContent = 'Saved.'; showMsg('Preferences saved.', 'ok'); refresh();
     }
     else if (ds.tool) { S.tool = ds.tool; S.toolArgs = ''; S.toolHelp = ''; render(); const h = await get('/api/help?cmd=' + encodeURIComponent(ds.tool)); S.toolHelp = h.help; if (S.view === 'tools') render(); }
     else if (b.id === 'backtools') { S.tool = null; render(); }
@@ -474,6 +482,7 @@ document.addEventListener('pointerdown', () => { ptrDown = true; }, true);
 document.addEventListener('pointerup', () => { setTimeout(() => { ptrDown = false; }); }, true);
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'pf-theme') { setTheme(t.value); return; }
   if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); if (ptrDown) setTimeout(render, 0); else render(); return; }   // a click on Start that blurred the box must not lose its button to a redraw
   if (t.id === 'deep' || t.id === 'devices') { S.form[t.id] = t.checked; saveForm(); return; }
   if (t.id === 'out' && S.review) {
