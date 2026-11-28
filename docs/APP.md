@@ -386,6 +386,7 @@ one engine undo step:
 | click (sets the playhead), ⌘E | `regionSplit` | `region_split` | split region |
 | drag a top-corner handle | `regionFades` | `region_set_fades` | set region fades |
 | drag the gain line (4 px a dB, shift = fine) | `clipGain` | `region_set_gain_db` (sent once, on release) | set region gain |
+| Clip view: click, drag, Delete, arrows, Reset on the gain envelope | `regionEnvelope` | `region_set_envelope` (sent once, on release) | set region envelope |
 | 0 | `regionMute` | `region_mute` | mute / unmute region |
 | Delete / Backspace | `regionRemove` | `region_remove` | remove region |
 | drop files, or **Import…** | `regionImport` | `session_import_audio` | insert file |

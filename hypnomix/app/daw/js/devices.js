@@ -304,6 +304,8 @@
     } else if (op.param === 'devOn') render();
     else if (op.param === 'clipGain' && S.ui.bottom === 'clip' && HX._clipGainEl) {
       const f = HX.findClip(op.key); if (f) { HX._clipGainEl.textContent = HX.fmtDb(f.clip.gainDb, true) + ' dB'; drawClipDetail(chain.querySelector('canvas'), f.track, f.clip); }
+    } else if (op.param === 'regionEnvelope' && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
+      const f = HX.findClip(op.key); if (f) drawClipDetail(chain.querySelector('canvas'), f.track, f.clip);   /* an undo or redo of the gain envelope */
     }
   });
   window.addEventListener('resize', () => { clearTimeout(render._t); render._t = setTimeout(render, 120); });

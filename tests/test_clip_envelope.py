@@ -212,6 +212,20 @@ return { firstOk: first.ok, drift, calls: engineCalls.length };
         block = env_js[i:env_js.index("return { bar,", i)]
         self.assertEqual(block.count("e.stopPropagation()"), 4)
 
+    def test_engine_undo_matches_the_engine_and_puts_the_line_back(self):
+        regions_js = (ROOT / "js" / "regions.js").read_text(encoding="utf-8")
+        i = regions_js.index("H.regionEnvelope = {")
+        block = regions_js[i:regions_js.index("};", i)]
+        # the engine names the step "set region envelope" (region_set_envelope); engineUndo compares it
+        self.assertIn("undo: 'set region envelope'", block)
+        # session_undo / session_redo change the engine only: the page-side line must follow them
+        j = regions_js.index("HX.engineUndo = async function")
+        body = regions_js[j:regions_js.index("\n  };", j)]
+        self.assertIn("o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after)", body)
+        # and the Clip view redraws the line when it changes that way
+        devices_js = (ROOT / "js" / "devices.js").read_text(encoding="utf-8")
+        self.assertIn("op.param === 'regionEnvelope' && S.ui.bottom === 'clip'", devices_js)
+
     def test_static_wiring_and_no_line_comments(self):
         env_js = (ROOT / "js" / "envelope.js").read_text(encoding="utf-8")
         index_html = (ROOT / "index.html").read_text(encoding="utf-8")

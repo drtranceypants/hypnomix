@@ -334,7 +334,7 @@
     call: (op, v) => ({ tool: 'region_set_fades', args: { region_id: op.key, fade_in_samples: b2s(v.fin), fade_out_samples: b2s(v.fout) } }),
   };
   H.regionEnvelope = {
-    undo: 'set region gain envelope',
+    undo: 'set region envelope',                     /* the engine's own step name (region_set_envelope) */
     get: (op) => { const c = findC(op.key); return c && HX.envelope ? { points: HX.envelope.getPoints(c), shape: c.envelopeShape || 's_curve' } : null; },
     apply(op, v) { const c = findC(op.key); if (!c || !v || !v.points) return; c.envelope = v.points.map((p) => ({ t: p.t, db: p.db })); c.envelopeShape = v.shape || 's_curve'; c.envelopeActive = c.envelope.some((p) => Math.abs(p.db) > 1e-6); if (HX.envelope) HX.envelope.remember(c); },
     call: (op, v) => ({ tool: 'region_set_envelope', args: { region_id: op.key, points: (v && v.enginePoints) || (HX.envelope && v && v.points ? HX.envelope.toEnginePoints(v.points, v.shape) : []) } }),
@@ -424,6 +424,8 @@
     /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself
        (a newer one's are read back by refreshRegions below, with region_get_info) */
     if (!bad && !engineFades) for (const o of seq) if (o.param === 'regionFades') H.regionFades.apply(o, dir === 'undo' ? o.before : o.after);
+    /* no engine tool reads envelope points back: the view puts the undone (or redone) line back itself */
+    if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
     for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);
     if (eops.some((o) => o.param === 'regionImport')) await reloadKeepingHistory();
     else await HX.refreshRegions(opTracks(eops));
