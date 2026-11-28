@@ -193,7 +193,98 @@
   }
   document.addEventListener('pointerdown', (e) => {
     if (gridPop && !gridPop.contains(e.target) && e.target !== HX.$('#gridBtn')) closeGridMenu();
+    if (addTrackPop && !addTrackPop.contains(e.target) && e.target !== HX.$('#addTrackBtn')) closeAddTrackMenu();
   });
+
+  let addTrackPop = null, emptyHint = null, mockTrackSeq = 0;
+  function closeAddTrackMenu() {
+    if (!addTrackPop) return;
+    addTrackPop.remove(); addTrackPop = null;
+    const b = HX.$('#addTrackBtn'); if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  const ADD_TRACK_KINDS = [
+    { kind: 'audio', label: 'Audio', name: 'Audio', color: '#5b8def' },
+    { kind: 'midi', label: 'MIDI', name: 'MIDI', color: '#a78bfa' },
+    { kind: 'bus', label: 'Bus', name: 'Bus', color: '#38bdf8' },
+  ];
+  HX.opHandlers = HX.opHandlers || {};
+  HX.opHandlers.trackAdd = {
+    get: (op) => op.before,
+    apply(op, v) {
+      if (HX.mcp && HX.mcp.connected) return;
+      if (v) {
+        if (!S.session.tracks.includes(v)) S.session.tracks.push(v);
+        if (HX.select) HX.select(v.id);
+      } else if (op.after) {
+        const i = S.session.tracks.indexOf(op.after);
+        if (i >= 0) S.session.tracks.splice(i, 1);
+      }
+      renderHeaders();
+      HX.emit('session-light');
+    },
+    async send(op, v) {
+      if (!HX.mcp || !HX.mcp.connected) {
+        HX.log && HX.log('mock', (v ? (op.key === 'bus' ? 'buses_add ' : 'tracks_add ') : 'track_remove ') + JSON.stringify(v || op.after));
+        return;
+      }
+      if (v) {
+        const res = op.key === 'bus'
+          ? await HX.mcp.call('buses_add', { type: 'audio', count: 1, inputChannels: 2, outputChannels: 2 })
+          : await HX.mcp.call('tracks_add', { type: op.key, count: 1 });
+        const made = res && res.created && res.created.routes && res.created.routes[0];
+        const id = res && (res.id || (res.ids && res.ids[0]) || (made && made.id));
+        if (id) v.id = id;
+        if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh().catch(() => {});
+      } else if (op.after && op.after.id && HX.mcp.has && HX.mcp.has('track_remove')) {
+        await HX.mcp.call('track_remove', { track_id: op.after.id, confirm: true });
+        if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh().catch(() => {});
+      }
+    },
+  };
+  function addTrack(kind) {
+    const info = ADD_TRACK_KINDS.find((k) => k.kind === kind) || ADD_TRACK_KINDS[0];
+    const n = S.session.tracks.length + 1;
+    const spec = {
+      id: 'mock-track-' + (++mockTrackSeq),
+      name: info.name + ' ' + n,
+      color: info.color,
+      kind: kind === 'midi' ? 'midi' : 'audio',
+      isBus: kind === 'bus',
+      real: false,
+      height: TV.DEF,
+      clips: [],
+      devices: [],
+      sends: [],
+      faderDb: 0,
+      pan: 0,
+      mute: false,
+      solo: false,
+      arm: false,
+    };
+    return HX.commit('Add ' + info.label.toLowerCase() + (kind === 'bus' ? '' : ' track'), [
+      { trackId: '', param: 'trackAdd', key: kind, before: null, after: spec },
+    ]);
+  }
+  function openAddTrackMenu() {
+    if (addTrackPop) { closeAddTrackMenu(); return; }
+    const btn = HX.$('#addTrackBtn');
+    const r = btn && btn.getBoundingClientRect ? btn.getBoundingClientRect() : { bottom: 60, right: 200 };
+    const left = Math.max(8, Math.min(r.left || 8, Math.max(8, innerWidth - 170)));
+    const top = (r.bottom || 60) + 6;
+    const opt = (info) => h('button.grid-opt', {
+      type: 'button', role: 'menuitem',
+      onclick: () => { closeAddTrackMenu(); addTrack(info.kind); },
+    }, h('span', null, info.label));
+    addTrackPop = h('div.grid-pop.add-track-pop', { role: 'menu', 'aria-label': 'Add track', style: { top: top + 'px', left: left + 'px' } },
+      ...ADD_TRACK_KINDS.map(opt));
+    document.body.append(addTrackPop);
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    const first = addTrackPop.querySelector('button'); if (first) first.focus();
+    addTrackPop.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAddTrackMenu(); if (btn) btn.focus(); }
+    });
+  }
+  HX.openAddTrackMenu = openAddTrackMenu;
 
   HX.mountArrange = function () {
     root = HX.$('#viewArrange');
@@ -218,11 +309,13 @@
       tool('#gridBtn', 'Auto', 'Grid and snap · ⌥1 narrower · ⌥2 wider · ⌥3 triplet · ⌥4 snap · right-click the ruler', () => openGridMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
+      tool('#addTrackBtn', 'Add track', 'Add an audio track, MIDI track, or bus · ⇧⌘T', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
     root.append(h('div.arr-top', null, topLeft, tools));
     lanesCv = h('canvas');
     ph = h('div.playhead');
-    lanesWrap = h('div.arr-lanes', null, lanesCv, ph);
+    emptyHint = h('div.arr-empty', { role: 'status' }, 'No tracks yet: Add track, or drop audio files here');
+    lanesWrap = h('div.arr-lanes', null, lanesCv, ph, emptyHint);
     headers = h('div.arr-headers');
     body = h('div.arr-body', null, h('div.arr-grid', null, lanesWrap, headers));
     root.append(body);
@@ -314,6 +407,7 @@
     S.session.returns.forEach((t) => { headers.append(header(t, 'return')); lanes(t); });
     headers.append(header(S.session.master, 'master'));
     restoreHeaderFocus(hadFocus);
+    if (emptyHint) emptyHint.hidden = S.session.tracks.length > 0;
     syncTempo();
     A.dirty = true;
   }

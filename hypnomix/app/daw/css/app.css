@@ -284,7 +284,7 @@ button { cursor: default; }
 .view-arrange { flex-direction: column; }
 .arr-top { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); border-bottom: 1px solid var(--line); background: var(--bg1); flex: none; }
 .arr-top canvas { display: block; width: 100%; }
-.arr-top .arr-tools { border-left: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: var(--s1) var(--s1); padding: 0 var(--s2); min-width: 0; max-height: 52px; overflow: hidden; }
+.arr-top .arr-tools { border-left: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: var(--s1) var(--s1); padding: 0 var(--s2); min-width: 0; max-height: 76px; overflow: hidden; }
 /* two rows: zoom in time and track height (each a small labelled pair of buttons), then Follow, Tempo, Group, Import */
 .arr-tools .arr-zoom { display: flex; align-items: center; gap: 1px; }
 .arr-tools .arr-zoom + .arr-zoom { margin-left: auto; }
@@ -298,6 +298,8 @@ button { cursor: default; }
 .arr-grid { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); position: relative; }
 .arr-lanes { position: relative; overflow: hidden; }
 .arr-lanes canvas { display: block; }
+.arr-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; color: var(--tx2); font: 500 var(--fs-sm)/1.4 var(--ui); text-align: center; padding: var(--s4); z-index: 2; }
+.arr-empty[hidden] { display: none; }
 .arr-headers { border-left: 1px solid var(--line); background: var(--bg1); }
 .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; z-index: 3; box-shadow: 0 0 6px rgba(255,181,71,.35); }
 .playhead.ruler { top: 0; }

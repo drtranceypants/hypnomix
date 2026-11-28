@@ -562,6 +562,12 @@ class TestDawClickEverything(unittest.TestCase):
         document.fire('keydown', { key: 'g', metaKey: true });
         results.groupToasts = toasts.slice();
 
+        document.fire('keydown', { key: 't', metaKey: true, shiftKey: true });
+        var addPop = document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
+        results.addTrackOpenedByKey = !!addPop;
+        if (addPop) addPop.fire('keydown', { key: 'Escape' });
+        results.addTrackClosedByEsc = !document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
+
         Promise.resolve().then(function () {
           print(JSON.stringify({
             helpOpenedByBtn: helpOpenedByBtn,
@@ -598,6 +604,8 @@ class TestDawClickEverything(unittest.TestCase):
         self.assertTrue(r["helpOpenedByKey"])
         self.assertTrue(r["helpClosedByKey"])
         self.assertTrue(any("Groups need the engine" in m for m in r["groupToasts"]), r["groupToasts"])
+        self.assertTrue(r["addTrackOpenedByKey"])
+        self.assertTrue(r["addTrackClosedByEsc"])
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["rejections"], [])
 

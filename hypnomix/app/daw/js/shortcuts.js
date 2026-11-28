@@ -25,6 +25,7 @@
     { group: 'Editing', label: 'Undo / redo', keys: '⌘Z  ⇧⌘Z', binds: ['Mod+Z', 'Mod+Shift+Z'] },
     { group: 'Editing', label: 'Save the session', keys: '⌘S', binds: ['Mod+S'] },
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
+    { group: 'Editing', label: 'Add track', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
     { group: 'Editing', label: 'Rename selected track', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Split clip at playhead', keys: '⌘E', binds: ['Mod+E'] },
     { group: 'Editing', label: 'Crossfade adjacent clips', keys: '⌥⌘F', binds: ['Mod+Alt+F'] },
