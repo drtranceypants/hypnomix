@@ -106,6 +106,21 @@ def device_name(d):
     return d.name
 
 
+def match_names(d):
+    """[(name, known)] to match one device against the jobs. A third-party plug-in is matched by its real name,
+    against the job words and the known products; one of Live's own devices by what it is (its tag), never by the
+    name you gave it: an EQ renamed after the limiter that follows it is still an EQ. A rack or a Max for Live
+    device has only your name to go by, so that is matched against the job words alone, not the products."""
+    el = getattr(d, "native", None)
+    if el is None or not hasattr(el, "find") or not hasattr(el, "tag"):
+        return [(d.name, True)]
+    if any(el.find(q) is not None and el.find(q).get("Value") for q in PLUGIN_NAME):
+        return [(device_name(d), True)]
+    if el.find("./Branches") is not None or el.tag.startswith("MxDevice"):
+        return [(d.name, False), (_live_label(el), False)]
+    return [(el.tag, True)]
+
+
 RACK_DEPTH = 8
 
 
@@ -144,8 +159,8 @@ def _live_inside(el, depth=0):
         for chain in br.findall("./DeviceChain/*/Devices"):
             for d in list(chain):
                 on = chain_on and _live_on(d)
-                out.append(Device(name=_live_label(d), on=on))
-                out += [Device(name=x.name, on=on and x.on) for x in _live_inside(d, depth + 1)]
+                out.append(Device(name=_live_label(d), on=on, native=d))
+                out += [Device(name=x.name, on=on and x.on, native=x.native) for x in _live_inside(d, depth + 1)]
     return out
 
 
@@ -488,10 +503,11 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
             seen.add(id(up))                             # a group's chain works on every track in it; a damaged set
             live_devs += working_devices(up.devices)     # whose groups name each other must not go round for ever
             up = up.parent
-        names = [device_name(d) for d in live_devs] + [d.name for d in live_devs]
+        matches = [m for d in live_devs for m in match_names(d)]
+        names = [n for n, _ in matches] + [d.name for d in live_devs]
         covered = set()
         for job in JOBS:
-            if any(does_job(n, job) for n in names):
+            if any(does_job(n, job) if known else _hit(n, JOB_KEYS[job]) for n, known in matches):
                 covered.add(job)
         if with_defaults and is_main:
             covered |= {"eq", "compressor", "limiter", "meter"} if daw == "live" else {"meter"}
