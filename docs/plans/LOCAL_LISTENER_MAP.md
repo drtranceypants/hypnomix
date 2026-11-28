@@ -39,11 +39,12 @@ HypnoMix is MIT-licensed and is used by independent artists releasing music comm
 
 | Model | Licence | Eligible? | Notes |
 |---|---|---|---|
-| **Qwen2.5-Omni-3B** / **7B** | Apache-2.0 ([HF 3B](https://huggingface.co/Qwen/Qwen2.5-Omni-3B), [HF 7B](https://huggingface.co/Qwen/Qwen2.5-Omni-7B)) | **Yes (primary candidate)** | End-to-end audio+text understanding; GGUF + `mmproj` builds already exist for `llama.cpp` ([ggml-org GGUF](https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF)). |
-| **Qwen2-Audio-7B-Instruct** | Apache-2.0 ([HF](https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct)) | **Yes (fallback)** | Predecessor to Qwen2.5-Omni; weaker on music reasoning benchmarks. |
-| **Voxtral-Mini-3B-2507** | Apache-2.0 ([Mistral](https://mistral.ai/news/voxtral)) | **Yes (secondary)** | Strong speech/audio understanding, Apache-2.0; music-mix critique quality *(to verify)*. |
+| **Qwen2.5-Omni-7B** | Apache-2.0 ([HF 7B](https://huggingface.co/Qwen/Qwen2.5-Omni-7B)) | **Yes (primary candidate)** | End-to-end audio+text understanding; GGUF builds exist for `llama.cpp` ([ggml-org GGUF](https://huggingface.co/ggml-org/Qwen2.5-Omni-7B-GGUF)), but that GGUF repo is tagged `qwen-research`, not Apache-2.0: which licence the converted files carry is *(to verify)*; HypnoMix may need to convert and host the GGUF itself. |
+| **Qwen2.5-Omni-3B** | Qwen Research License (`qwen-research`, [HF 3B](https://huggingface.co/Qwen/Qwen2.5-Omni-3B)) | **No — excluded** | Non-commercial research licence, unlike the 7B. |
+| **Qwen2-Audio-7B-Instruct** | Apache-2.0 ([HF](https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct)) | **Yes (fallback)** | Predecessor to Qwen2.5-Omni; weaker on music reasoning benchmarks *(to verify)*. |
+| **Voxtral-Mini-3B-2507** | Apache-2.0 ([Mistral](https://mistral.ai/news/voxtral), [HF](https://huggingface.co/mistralai/Voxtral-Mini-3B-2507)) | **Yes (small-computer candidate)** | Speech-focused; the model card says it handles up to 40 minutes of audio for understanding with a 32k context, so a whole song fits in one pass; music-mix critique quality and `llama.cpp` support *(to verify)*. |
 | **Phi-4-multimodal-instruct** (5.6B) | MIT ([HF](https://huggingface.co/microsoft/Phi-4-multimodal-instruct)) | **Yes (secondary)** | Speech-focused (OpenASR); music understanding and `llama.cpp` audio-projector support *(to verify)*. |
-| **Audio Flamingo 2 / 3 / Music Flamingo** | NVIDIA OneWay Noncommercial License ([GitHub](https://github.com/NVIDIA/audio-flamingo)) | **No — excluded** | Strong long-audio music benchmarks (up to 5–15 min), but weights are non-commercial research only. |
+| **Audio Flamingo 2 / 3 / Music Flamingo** | NVIDIA OneWay Noncommercial License ([GitHub](https://github.com/NVIDIA/audio-flamingo)) | **No — excluded** | Strong long-audio music benchmarks (up to 5–15 min, *(to verify)*), but weights are non-commercial research only. |
 | **Gemma 3n** (`e2b` / `e4b`) | Gemma Terms of Use ([Google](https://ai.google.dev/gemma/terms)) | **Excluded for now** | Custom licence with use restrictions rather than Apache-2.0/MIT; revisit only if legal review clears it *(to verify)*. |
 
 ### Sizes, memory, and speed estimates (3–4 minute song)
@@ -54,15 +55,14 @@ At `Q4_K_M` quantization plus an F16/Q8 audio projector (`mmproj`) in `llama.cpp
 
 | Model (`Q4_K_M` + `mmproj`) | Download size *(to verify)* | RAM / VRAM needed (8k ctx) *(to verify)* | Apple-silicon Mac (16 GB, Metal) *(to verify)* | Windows + GPU (8–12 GB VRAM, CUDA/Vulkan) *(to verify)* | Windows CPU-only (16 GB RAM, AVX2) *(to verify)* |
 |---|---|---|---|---|---|
-| **Qwen2.5-Omni-3B** | ~2.3–2.8 GB | ~4.5–5.5 GB | ~20–45 s total | ~15–35 s total | ~2–5 min total |
-| **Qwen2.5-Omni-7B** | ~4.8–5.5 GB | ~7.5–9.0 GB | ~40–90 s total | ~25–60 s total (needs ≥8 GB VRAM; spills to RAM on 6 GB) | ~5–12 min total |
+| **Qwen2.5-Omni-7B** | ~4.7 GB (Q4_K_M, [ggml-org](https://huggingface.co/ggml-org/Qwen2.5-Omni-7B-GGUF)) + `mmproj` *(to verify)* | ~7.5–9.0 GB | ~40–90 s total | ~25–60 s total (needs ≥8 GB VRAM; spills to RAM on 6 GB) | ~5–12 min total |
 | **Voxtral-Mini-3B-2507** | ~2.5–3.0 GB | ~5.0–6.0 GB | ~25–50 s total | ~20–40 s total | ~2–6 min total |
 
-*Practical default:* **Qwen2.5-Omni-3B** for laptops with 8–16 GB RAM or CPU-only Windows; **Qwen2.5-Omni-7B** as an optional "higher quality" tier for 16 GB+ Apple-silicon Macs or Windows PCs with ≥8 GB VRAM.
+*Practical default:* **Voxtral-Mini-3B-2507** for laptops with 8–16 GB RAM or CPU-only Windows (the Qwen2.5-Omni-3B is excluded by its licence); **Qwen2.5-Omni-7B** as an optional "higher quality" tier for 16 GB+ Apple-silicon Macs or Windows PCs with ≥8 GB VRAM. Both choices depend on the Phase 0 ear test *(to verify)*.
 
 ### Quality notes from published evaluations
 - **MMAU (Massive Multi-Task Audio Understanding and Reasoning Benchmark, [arXiv:2410.19168](https://arxiv.org/abs/2410.19168)):** Evaluates speech, environmental sound, and music reasoning (genre, instruments, structure, music QA).
-  - **Qwen2.5-Omni-7B** scored ~65.6–68.4% overall and up to ~69.2% on the MMAU Music subset ([Qwen2.5-Omni](https://github.com/QwenLM/Qwen2.5-Omni)), leading open-weights models at release.
+  - **Qwen2.5-Omni-7B** reports 65.60 average and 69.16 on the MMAU Music subset ([model card](https://huggingface.co/Qwen/Qwen2.5-Omni-7B)); whether it led open-weights models at release is *(to verify)*.
 - **Gap between benchmarks and HypnoMix:** MMAU clips are short (typically ≤30 s) and test recognition/QA rather than full-song mix engineering (energy arc, vocal intelligibility in a chorus, low-end mud, harshness). Before shipping a default model, run it on the same internal listening check noted in `hypnomix/ears/critique.py:44-46` (tempo, when a line is first sung, when an instrument fades, plus mix-balance notes) and compare against the cloud picks *(to verify)*.
 
 ---
@@ -77,7 +77,7 @@ A local listener needs both a native inference runtime (`llama-server` from [lla
 
 - **Shipped manifest:** `hypnomix/app/listener_addon.json` inside the app package (never overridden by environment variables or web requests, mirroring `engine_addon.py:20-21, :81-102`).
   - `runtime`: per-platform `llama-server` archive (`mac-arm64`, `windows-x64-cpu`, `windows-x64-vulkan`, `windows-x64-cuda`), each with `url`, `sha256`, `size`, and licence (`MIT`).
-  - `models`: named model kits (e.g. `qwen2.5-omni-3b-q4_k_m`, `qwen2.5-omni-7b-q4_k_m`), each with `files` (`model.gguf`, `mmproj.gguf`), per-file `url`, `sha256`, `size`, `licence` (`Apache-2.0`), `min_ram_gb`, and `max_audio_seconds`.
+  - `models`: named model kits (e.g. `voxtral-mini-3b-q4_k_m`, `qwen2.5-omni-7b-q4_k_m`), each with `files` (`model.gguf`, `mmproj.gguf`), per-file `url`, `sha256`, `size`, `licence` (`Apache-2.0`), `min_ram_gb`, and `max_audio_seconds`.
 - **Storage location:** `$HYPNOMIX_HOME/listener/` (`runtime/<version>/` and `models/<model-id>/`), following `paths.HOME` (`engine_addon.py:148-153`).
 - **Download and verification:** reuse `hypnomix/store/install.py` (`check_space`, `download`, `unpack`) just as `engine_addon.py:443-522` does:
   1. Check free disk space (`size * 2 + 512 MB` for raw GGUFs, or `size * 3` for `.tar.gz` runtimes).
@@ -138,7 +138,7 @@ The local listener inherits every guardrail already enforced on the cloud Listen
 ## 7. Step-by-step plan with tests
 
 ### Phase 0 — Feasibility spike (no repo changes)
-1. Run `llama-server` (`llama.cpp` `mtmd`) with `Qwen2.5-Omni-3B` (Q4_K_M) and `Qwen2.5-Omni-7B` (Q4_K_M) on an Apple-silicon Mac and a Windows machine (with and without GPU).
+1. Run `llama-server` (`llama.cpp` `mtmd`) with `Voxtral-Mini-3B-2507` (Q4_K_M) and `Qwen2.5-Omni-7B` (Q4_K_M) on an Apple-silicon Mac and a Windows machine (with and without GPU).
 2. Verify:
    - Exact `input_audio` format accepted by `llama-server` (`wav` vs `mp3`, sample rate).
    - Behaviour on a 3–4 minute song (native long-audio handling vs 30 s windowing).
