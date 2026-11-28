@@ -182,7 +182,7 @@ cellK('stop:all').focus(); key('Enter');
 out.calls = calls.slice();
 /* moving onto a track's slot selects the track, so the strip shows its regions */
 slot('a:0').focus(); key('ArrowRight'); out.selected = HX.S.ui.trackId;
-var strip = viewSession.kids[1];
+var strip = viewSession.kids.filter(function (k) { return k.cls && k.cls.indexOf('cue-strip') >= 0; })[0];   /* found by its class: the cue settings panel sits between the grid and the strip */
 var chip = strip.all(function (k) { return k.cls.indexOf('cue-chip') >= 0; })[0];
 out.chip = [chip.tag, chip.attrs['aria-pressed'], chip.attrs['aria-label']];
 chip.click();                                                 /* Enter on the chip: picked, and the focus goes back to the grid */
