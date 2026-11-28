@@ -36,8 +36,8 @@ HX.mcp = { connected: false, tools: [], has: function (n) { return !this.tools.l
 var dialogs = [];
 HX.dialog = function (opts) {
   dialogs.push(opts);
-  /* choose 'retry' for the first plug-in, 'keep' for the rest */
-  return Promise.resolve(dialogs.length === 1 ? 'retry' : 'keep');
+  /* choose 'retry' for failed & blocklisted, 'keep' for bypassed */
+  return Promise.resolve(opts.buttons.length > 1 ? 'retry' : 'keep');
 };
 
 var out = {};
@@ -47,6 +47,7 @@ HX.pluginHealth.check().then(function (first) {
   out.firstTitle = dialogs[0] ? dialogs[0].title : '';
   out.firstBody = dialogs[0] ? dialogs[0].body : '';
   out.firstButtons = dialogs[0] ? dialogs[0].buttons.map(function (b) { return b.label; }) : [];
+  out.bypassedButtons = dialogs[1] ? dialogs[1].buttons.map(function (b) { return b.label; }) : [];
   out.rescanCallsAfterRetry = HX.MOCK_PLUGIN_HEALTH.rescanCalls;
   out.blocklistAfterRetry = HX.MOCK_PLUGIN_HEALTH.blocklist.length;
   out.stoppedNamed = HX.pluginHealth.formatStoppedMessage({});
@@ -67,13 +68,15 @@ HX.pluginHealth.check().then(function (first) {
 """,
             ["store.js", "mock.js", "plugin_health.js"],
         )
-        self.assertGreaterEqual(r["firstCount"], 2)
-        self.assertEqual(r["dialogCount1"], r["firstCount"])
+        self.assertEqual(r["firstCount"], 3)
+        self.assertEqual(r["dialogCount1"], 3)
+        self.assertIn("BrokenDemo.vst3", r["firstTitle"])
         self.assertIn("Your session is safe.", r["firstBody"])
         self.assertEqual(r["firstButtons"], ["Keep it off", "Try again"])
+        self.assertEqual(r["bypassedButtons"], ["Keep it off"])
         self.assertEqual(r["rescanCallsAfterRetry"], 1)
         self.assertEqual(r["blocklistAfterRetry"], 0)
-        self.assertIn("Vintage Tape", r["stoppedNamed"])
+        self.assertIn("au:bad-crash", r["stoppedNamed"])
         self.assertEqual(r["secondCount"], 0)
         self.assertEqual(r["dialogCount2"], r["dialogCount1"])
         self.assertFalse(r["availableWhenMissing"])

@@ -3578,41 +3578,55 @@
   },
   {
    "name": "plugin_scan_status",
-   "desc_len": 72,
+   "desc_len": 184,
+   "title_len": 18,
    "properties": {},
-   "required": [],
-   "title_len": 18
+   "required": []
   },
   {
    "name": "plugin_blocklist",
-   "desc_len": 76,
+   "desc_len": 85,
+   "title_len": 16,
    "properties": {
     "action": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "list",
+      "remove"
+     ]
     },
-    "pluginId": {
+    "id": {
      "type": "string"
     }
    },
-   "required": [],
-   "title_len": 16
+   "required": []
   },
   {
    "name": "plugin_rescan",
-   "desc_len": 64,
+   "desc_len": 231,
+   "title_len": 13,
    "properties": {
-    "force": {
-     "type": "boolean"
-    },
     "formats": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+       "vst3",
+       "au",
+       "vst",
+       "lv2"
+      ]
      }
+    },
+    "force": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "integer",
+     "minimum": 1
     }
    },
-   "required": [],
-   "title_len": 14
+   "required": []
   }
  ]
 }

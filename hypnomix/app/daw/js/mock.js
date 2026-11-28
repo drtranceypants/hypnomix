@@ -227,15 +227,15 @@
   /* ── mock plug-in health tools (plugin_scan_status, plugin_blocklist, plugin_rescan) ── */
   const mockHealth = {
     scanning: false,
-    lastLoading: 'Vintage Tape',
+    currentPlugin: '',
     failed: [
-      { pluginId: 'au:bad-scan', name: 'Vintage Tape', status: 'failed', reason: 'Crashed during scan' },
+      { format: 'vst3', path: '/Library/Audio/Plug-Ins/VST3/BrokenDemo.vst3', status: 'blacklisted', reason: 'Cannot load VST3 module' },
     ],
     bypassed: [
-      { pluginId: 'vst3:watchdog-1', name: 'Heavy Reverb', status: 'bypassed', reason: 'Bypassed by the watchdog after an audio stall' },
+      { id: 'vst3:watchdog-1', name: 'Heavy Reverb', elapsedMs: 620, reason: 'Process call stalled past watchdog limit' },
     ],
     blocklist: [
-      { pluginId: 'au:bad-scan', name: 'Vintage Tape', status: 'blocklisted', reason: 'Blocklisted after a crash' },
+      { id: 'au:bad-crash', reason: 'Crashed engine during previous load' },
     ],
     rescanCalls: 0,
   };
@@ -246,23 +246,24 @@
       if (name === 'plugin_scan_status') {
         return Promise.resolve({
           scanning: mockHealth.scanning,
-          lastLoading: mockHealth.lastLoading,
+          currentPlugin: mockHealth.currentPlugin,
           failed: mockHealth.failed.map((x) => Object.assign({}, x)),
           bypassed: mockHealth.bypassed.map((x) => Object.assign({}, x)),
         });
       }
       if (name === 'plugin_blocklist') {
-        if (args.action === 'remove' && args.pluginId) {
-          mockHealth.blocklist = mockHealth.blocklist.filter((x) => x.pluginId !== args.pluginId);
-          mockHealth.failed = mockHealth.failed.filter((x) => x.pluginId !== args.pluginId);
-          mockHealth.bypassed = mockHealth.bypassed.filter((x) => x.pluginId !== args.pluginId);
-          return Promise.resolve({ ok: true, removed: args.pluginId });
+        if (args.action === 'remove') {
+          if (!args.id) return Promise.reject(new Error('Missing id for plugin_blocklist remove'));
+          const before = mockHealth.blocklist.length;
+          mockHealth.blocklist = mockHealth.blocklist.filter((x) => x.id !== args.id);
+          return Promise.resolve({ ok: true, action: 'remove', id: args.id, removed: mockHealth.blocklist.length < before, count: mockHealth.blocklist.length, entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
         }
-        return Promise.resolve({ entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
+        return Promise.resolve({ ok: true, action: 'list', count: mockHealth.blocklist.length, entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
       }
       if (name === 'plugin_rescan') {
         mockHealth.rescanCalls++;
-        return Promise.resolve({ started: true, scanning: false });
+        if (args.force) mockHealth.failed = [];
+        return Promise.resolve({ ok: true, started: true, scanning: false });
       }
       return Promise.reject(new Error('Unknown mock plugin health tool: ' + name));
     },
