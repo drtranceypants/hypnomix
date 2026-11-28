@@ -1253,7 +1253,25 @@ def page(token, nonce):
     from hypnomix.app import update as UP
     html = (ROOT / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", UP.current())
     html = html.replace("__TEACHER__", "true" if _teacher_on() else "false")
-    return html.replace("<script>", f'<script nonce="{nonce}">').encode()
+    html = html.replace("<script>", f'<script nonce="{nonce}">')
+    if _personal("personal.css"):
+        html = html.replace("</head>", '<link rel="stylesheet" href="personal/personal.css">\n</head>', 1)
+    if _personal("personal.js"):
+        html = html.replace("</body>", '<script src="personal/personal.js"></script>\n</body>', 1)
+    return html.encode()
+
+
+PERSONAL = ("personal.css", "personal.js")
+
+
+def _personal(name):
+    """An optional local stylesheet and script (<HypnoMix home>/studio/), loaded after everything else when present.
+    Only these two names, only from that folder."""
+    if name not in PERSONAL:
+        return None
+    home = Path(os.environ.get("HYPNOMIX_HOME", "~/.hypnomix")).expanduser()
+    f = home / "studio" / name
+    return f if f.is_file() else None
 
 
 def static(rel):
@@ -1292,6 +1310,9 @@ def handle_get(path, q, token):
     if path == "/daw/":
         nonce = secrets.token_urlsafe(16)
         return 200, page(token, nonce), TYPES[".html"], None, nonce
+    if path.startswith("/daw/personal/"):
+        f = _personal(path[len("/daw/personal/"):])
+        return (200, f.read_bytes(), TYPES[f.suffix]) if f else (404, {"error": "not found"})
     if path.startswith("/daw/"):
         return static(path[len("/daw/"):]) or (404, {"error": "not found"})
     if path == "/api/daw/state":
