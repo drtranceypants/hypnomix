@@ -256,7 +256,16 @@
     syncSave();
     HX.emit('mode', m);                            // 'noengine' | 'demo' | 'engine' (the guided tours wait for a session)
   }
+  /* the app's version (put in the page by the server) and the engine's, once connected, in the top bar */
+  function syncVersion() {
+    const el = HX.$('#verLabel'); if (!el) return;
+    const app = window.HX_VERSION && !/^__/.test(window.HX_VERSION) ? 'v' + window.HX_VERSION : '';
+    const eng = HX.mcp.connected && HX.mcp.serverInfo && typeof HX.mcp.serverInfo.version === 'string' ? HX.mcp.serverInfo.version.trim().slice(0, 32) : '';
+    el.textContent = app + (app && eng ? ' · ' : '') + (eng ? 'engine ' + eng : '');
+    el.hidden = !el.textContent;
+  }
   function setConn(state, label) {
+    syncVersion();
     btnC.classList.remove('on', 'busy', 'err'); if (state) btnC.classList.add(state);
     HX.$('#connectLabel').textContent = label;
     const es = HX.$('#engineStatus');

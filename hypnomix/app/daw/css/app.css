@@ -209,7 +209,9 @@ button { cursor: default; }
 .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 0 1 auto; width: calc(var(--browser-w) - var(--s5)); overflow: hidden; }
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
 .brand-name { font-weight: 650; color: var(--tx0); letter-spacing: .01em; font-size: var(--fs-m); }
-.session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); }
+.session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); flex: 0 0 auto; min-width: 6ch; max-width: 22ch; }   /* the name keeps its room: the brand's words give way first */
+.brand-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ver { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx3); white-space: nowrap; margin-right: var(--s3); }
 .session-name::before { content: "/"; margin-right: var(--s3); color: var(--tx3); }
 .transport { display: flex; align-items: center; gap: var(--s2); margin-left: auto; }
 .field { height: 24px; display: inline-flex; align-items: baseline; gap: var(--s2); padding: 0 var(--s4); background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); line-height: 22px; color: var(--tx0); }
