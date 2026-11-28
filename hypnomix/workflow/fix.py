@@ -111,6 +111,11 @@ def safe_name(track):
     return re.sub(r'[\\/:*?"<>|]', "-", track)
 
 
+def _name_from_decision(entry):
+    """The track name a person typed in a decision note, or '' when the note came from a bulk or "like this" approve."""
+    return O.name_note(entry)
+
+
 def fingerprint(f):
     """What a finding IS, independent of its number in the list."""
     return (f.get("tool"), f.get("track") or "", f.get("kind") or "", f.get("where") or "", f.get("device") or "")
@@ -1054,7 +1059,7 @@ def main():
             gone_n |= {f["track"].split(" → ")[0] for f in set_items if f.get("kind") == "consolidate" and f.get("removes")}
             name_items = [f for f in name_items if f["old"] not in gone_n]
         for f in name_items:
-            note = ((dec.get(f["id"]) or {}).get("note") or "").strip()
+            note = _name_from_decision(dec.get(f["id"]))
             mapping[f["old"]] = note or f["new"]
             if f.get("kind") == "track-name-question" and not note:
                 print(f"name       {f['old']}: approved without a name from the person; using the guess {f['new']!r}")

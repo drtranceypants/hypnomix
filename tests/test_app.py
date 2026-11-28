@@ -424,9 +424,9 @@ class AppFlow(unittest.TestCase):
         r = self.review(d)
         self.assertEqual(r["decisions"]["retire-1"]["decision"], "skip")
         self.assertEqual([f["id"] for f in self.S.apply_plan(r["findings"], r["decisions"])["auto"]], ["order-1", "merge-1"])
-        # the song list counts them too
+        # the song list counts them too (by-hand items are separated out to match the review bar)
         row = call(self.base, "/api/state")[1]["scans"][0]
-        self.assertEqual((row["approved"], row["on_default"]), (1, 2))
+        self.assertEqual((row["approved"], row["on_default"], row["by_hand"]), (0, 2, 1))
 
     def test_apply_refuses_when_nothing_can_be_written_and_names_what_will_be(self):
         als = self.source("Song.als")
@@ -1131,6 +1131,61 @@ history: logged as v1 (`hypnomix history "x"`)
         self.assertIn(str(Path("/some/where").resolve()), parts)
         self.assertTrue(all(os.path.isabs(x) for x in parts))
 
+    def test_decide_low_leaves_out_name_questions_and_preview_has_plain_wording(self):
+        sd = self.S.work() / "scan" / "bulk_name_test"
+        sd.mkdir(parents=True, exist_ok=True)
+        q = {"id": "name-1", "tool": "name", "kind": "track-name-question", "severity": "low",
+             "applies": "als", "track": "Audio 1", "old": "Audio 1", "new": "Pad",
+             "problem": "track name is unclear",
+             "fix": 'ask what it is, then record the name: `fix DIR --decide name-1=approve --note "<name>"`'}
+        ok_f = {"id": "smooth-1", "tool": "smooth", "kind": "edge", "severity": "low",
+                "applies": "audio", "track": "Vocal", "problem": "hard cut",
+                "fix": 'add 10 ms fade: `fix DIR --decide smooth-1=approve`'}
+        (sd / "findings.json").write_text(json.dumps({"set": "S.als", "findings": [q, ok_f]}), encoding="utf-8")
+        r = self.S.decide_low(sd, dry_run=True)
+        self.assertEqual([x["id"] for x in r["items"]], ["smooth-1"])
+        self.assertEqual(r["left_out"].get("name"), 1)
+        self.assertNotIn("--decide", r["items"][0]["fix"])
+        self.assertNotIn("fix DIR", r["items"][0]["fix"])
+        rec = self.S.decide_low(sd, ids=["name-1", "smooth-1"], dry_run=False)
+        self.assertEqual(rec["ids"], ["smooth-1"])
+        self.assertEqual(rec["refused"], ["name-1"])
+
+    def test_scan_summary_matches_review_bar_and_separates_by_hand(self):
+        sd = self.S.work() / "scan" / "by_hand_count_test"
+        sd.mkdir(parents=True, exist_ok=True)
+        fs = [
+            {"id": "a-1", "tool": "smooth", "kind": "edge", "severity": "low", "applies": "audio", "track": "Vocal"},
+            {"id": "a-2", "tool": "smooth", "kind": "edge", "severity": "low", "applies": "audio", "track": "Bass"},
+            {"id": "h-1", "tool": "mix", "kind": "clip", "severity": "medium", "applies": "manual", "track": "Drum"},
+            {"id": "i-1", "tool": "mix", "kind": "note", "severity": "info", "applies": "info", "track": "Main"},
+        ]
+        dec = {"a-1": {"decision": "approve"}, "h-1": {"decision": "approve"}}
+        (sd / "findings.json").write_text(json.dumps({"set": "S.als", "findings": fs}), encoding="utf-8")
+        (sd / "decisions.json").write_text(json.dumps(dec), encoding="utf-8")
+        self.S._SCAN_CACHE.clear()
+        row = self.S.scan_summary(sd)
+        self.assertEqual(row["findings"], 2)
+        self.assertEqual(row["by_hand"], 1)
+        self.assertEqual(row["decided"], 1)
+        self.assertEqual(row["approved"], 1)
+        listed = next(x for x in self.S.scans() if x["name"] == "by_hand_count_test")
+        self.assertEqual(listed["findings"], 2)
+        self.assertEqual(listed["by_hand"], 1)
+
+    def test_scan_summary_counts_by_hand_the_way_a_studio_session_review_does(self):
+        # a HypnoMix Studio session leaves set edits other than fades, cuts, dips and mixer moves by hand (applies_here)
+        sd = self.S.work() / "scan" / "ardour_count_test"
+        sd.mkdir(parents=True, exist_ok=True)
+        fs = [{"id": "s-1", "tool": "smooth", "kind": "edge", "severity": "low", "applies": "set", "track": "Vocal",
+               "edit": {"op": "fade"}},
+              {"id": "o-1", "tool": "devices", "kind": "eq", "severity": "low", "applies": "set", "track": "Bass",
+               "edit": {"op": "device"}}]
+        (sd / "findings.json").write_text(json.dumps({"set": "S.ardour", "findings": fs}), encoding="utf-8")
+        self.S._SCAN_CACHE.clear()
+        row = self.S.scan_summary(sd)
+        self.assertEqual((row["findings"], row["by_hand"]), (1, 1))
+
 
 class Device(unittest.TestCase):
     def test_builds_a_device_live_can_read(self):
@@ -1320,7 +1375,7 @@ class ReviewB(unittest.TestCase):
         self.assertEqual((r["n"], r["with_preview"], r["heard"]), (2, 1, 1))
         row = next(x for x in r["items"] if x["id"] == "smooth-1")
         self.assertEqual((row["track"], row["where"], row["fix"], row["preview"], row["heard"]), ("Vox", "1.1.00", "a fix", True, True))
-        self.assertEqual(r["left_out"], dict(taste=7, tidy=4, protected=1, by_hand=1))
+        self.assertEqual(r["left_out"], dict(taste=7, tidy=4, name=0, protected=1, by_hand=1))
         self.assertEqual(self.saved(d), {"smooth-6": dict(decision="skip")})          # listing records nothing
 
     def test_approve_all_low_records_only_what_it_listed_and_refuses_anything_else(self):

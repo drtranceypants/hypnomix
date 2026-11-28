@@ -224,7 +224,7 @@ function songCard(s) {
   if (s.incomplete) tags.push(`<span class="tag">${s.running ? 'scanning now…' : 'the scan did not finish'}</span>`);
   if (s.stale) tags.push('<span class="tag prot">saved after the scan</span>');
   if (s.source_missing) tags.push('<span class="tag prot">original not found</span>');
-  const counts = s.incomplete ? '' : `${s.findings} to review · ${s.decided} decided · ${s.approved} approved${s.on_default ? ' · ' + s.on_default + ' on by default' : ''}${s.applied ? ' · applied' : ''} · `;
+  const counts = s.incomplete ? '' : `${s.findings} to review${s.by_hand ? ' · ' + s.by_hand + ' by hand' : ''} · ${s.decided} decided · ${s.approved} approved${s.on_default ? ' · ' + s.on_default + ' on by default' : ''}${s.applied ? ' · applied' : ''} · `;
   return `<div class="card song"><div class="name">${esc(s.name)} ${tags.join(' ')}
     <div class="note">${esc(KIND_WORD[s.kind] || '')}${s.same_name && s.parent ? ' in ' + esc(s.parent) : ''}</div></div>
     <span class="note">${counts}${esc(s.when)}</span>

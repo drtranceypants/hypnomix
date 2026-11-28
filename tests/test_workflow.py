@@ -378,14 +378,16 @@ class FinalRoundScan(unittest.TestCase):
               dict(id="i", tool="smooth", kind="spike", severity="low", applies="info"),
               dict(id="j", tool="smooth", kind="click", severity="low", applies="set", taste=True),
               dict(id="k", tool="smooth", kind="click", severity="low", applies="set"),
-              dict(id="l", tool="tidy", kind="retire-off", severity="low", applies="set")]
+              dict(id="l", tool="tidy", kind="retire-off", severity="low", applies="set"),
+              dict(id="m", tool="name", kind="track-name-question", severity="low", applies="set")]    # the person's own answer
         ok, left = O.bulk_low(fs, {"h": {"decision": "skip"}})
         self.assertEqual([f["id"] for f in ok], ["a", "k"])
-        self.assertEqual(left, dict(taste=2, tidy=3, protected=1, by_hand=1))
+        self.assertEqual(left, dict(taste=2, tidy=3, name=1, protected=1, by_hand=1))
         payload = RV.bulk_payload(fs)
         self.assertEqual(payload["ok"], ["a", "h", "k"])                      # decisions are looked at on the page
         self.assertEqual(sorted(payload["taste"]), ["b", "j"])
         self.assertEqual(sorted(payload["tidy"]), ["c", "d", "l"])
+        self.assertEqual(payload["name"], ["m"])
         page = RV.PAGE
         self.assertNotIn("DATA.findings.filter(f => f.severity === 'low'", page)      # the old rule is gone
         self.assertIn("Nothing is recorded until you confirm", page)

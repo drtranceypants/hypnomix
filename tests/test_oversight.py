@@ -323,6 +323,51 @@ class Collaborators(unittest.TestCase):
             r = O.merge(mine, Path(td) / "x.json")
             self.assertEqual(r["adopted"], ["smooth-2"])                         # same finding, other number
 
+    def test_bulk_low_leaves_out_track_name_questions(self):
+        from hypnomix.workflow import oversight as O, review as R
+        q = {"id": "name-1", "tool": "name", "kind": "track-name-question", "severity": "low",
+             "applies": "als", "track": "Audio 1", "old": "Audio 1", "new": "Pad",
+             "problem": "track name is unclear", "fix": 'ask what it is, then record the name: `fix DIR --decide name-1=approve --note "<name>"`'}
+        ok_f = {"id": "smooth-1", "tool": "smooth", "kind": "edge", "severity": "low",
+                "applies": "audio", "track": "Vocal", "problem": "hard cut", "fix": "add 10 ms fade"}
+        self.assertEqual(O.bulk_class(q), "name")
+        ok, left = O.bulk_low([q, ok_f], {})
+        self.assertEqual([f["id"] for f in ok], ["smooth-1"])
+        self.assertEqual(left.get("name"), 1)
+        bp = R.bulk_payload([q, ok_f])
+        self.assertEqual(bp["ok"], ["smooth-1"])
+        self.assertEqual(bp.get("name"), ["name-1"])
+
+    def test_fix_ignores_bulk_note_as_track_name(self):
+        from hypnomix.workflow import fix as FX, fix_project as FP
+        from hypnomix import project as PJ
+        f = {"id": "name-1", "tool": "name", "kind": "track-name-question", "old": "Audio 1", "new": "Pad",
+             "edit": {"op": "rename", "index": 0}}
+        dec = {"name-1": {"decision": "approve", "note": "batch: all low (the list was shown first)", "via": "bulk-low"}}
+        with tempfile.TemporaryDirectory() as td:
+            rpp = Path(td) / "song.rpp"
+            rpp.write_text('<REAPER_PROJECT 0.1 "7.0"\n  <TRACK {00000000-0000-0000-0000-000000000001}\n    NAME "Audio 1"\n  >\n>\n', encoding="utf-8")
+            p = PJ.load(rpp)
+            log, failed, skipped = [], [], []
+            done = FP.apply_edits(p, [f], dec, log, failed, skipped)
+            self.assertEqual(done, ["name-1"])
+            self.assertFalse(failed)
+            self.assertEqual(p.tracks[0].name, "Pad")
+            self.assertTrue(any("approved without a name" in line for line in log))
+        self.assertEqual(FX._name_from_decision(dec["name-1"]), "")
+        self.assertEqual(FX._name_from_decision({"decision": "approve", "note": "batch: anything"}), "")
+        self.assertEqual(FX._name_from_decision({"decision": "approve", "note": "Lead Synth"}), "Lead Synth")
+
+    def test_like_this_copy_of_a_note_is_never_a_track_name(self):
+        # `fix --decide-like name-1=approve --note X` copies X onto every finding like it (via "like:name-1"); only the
+        # example itself takes the typed name, the copies keep their own guesses
+        from hypnomix.workflow import oversight as O
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth"}), "Lead Synth")
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth", "via": "like:name-1"}), "")
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth", "via": "batch"}), "")
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth", "via": "DAW view"}), "Lead Synth")
+        self.assertEqual(O.name_note("approve"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

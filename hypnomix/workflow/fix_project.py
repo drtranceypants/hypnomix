@@ -140,7 +140,8 @@ def apply_edits(p, items, dec, log, failed, skipped):
                     if t is None or t.name != f["old"]:
                         skipped.append((f, f"track '{f['old']}' is not where the scan found it (renamed since?)"))
                         continue
-                    note = ((dec.get(f["id"]) or {}).get("note") or "").strip()
+                    from hypnomix.workflow import oversight as O
+                    note = O.name_note(dec.get(f["id"]))      # a bulk or "like this" note is never a track name
                     new = note if note and "=" not in note else f["new"]
                     if f.get("kind") == "track-name-question" and not note:
                         log.append(f"- {f['id']}: approved without a name from the person; using the guess {new!r}")
