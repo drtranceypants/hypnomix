@@ -2197,7 +2197,7 @@
   },
   {
    "name": "warp_status",
-   "desc_len": 450,
+   "desc_len": 534,
    "properties": {
     "wait_idle_ms": {
      "type": "integer",
