@@ -36,7 +36,9 @@ What the workflow does with them:
                    lead that is never moved. Unanswered (or `ask`): it is asked for every song, never assumed
   cleanup.*        the tidy steps of the first clean-up, all on by default: cleanup.order, cleanup.retire,
                    cleanup.consolidate (on or off)
-  learned          approve / skip / change counts per finding kind from past reviews (advice, never auto-apply)
+  access.ask_code  on a computer with more than one user account: on asks for a one-time code before the app's page
+                   or any data route answers a browser that has not been let in (default off; read on every request)
+  learned         approve / skip / change counts per finding kind from past reviews (advice, never auto-apply)
 """
 import json, os, sys, time
 from pathlib import Path

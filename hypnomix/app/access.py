@@ -148,9 +148,12 @@ def read_token_file(path=None):
         return ""
 
 
-def remove_token_file(path=None):
-    """Remove the token file when the server shuts down."""
+def remove_token_file(path=None, token=None):
+    """Remove the token file when the server shuts down. Given `token`, only while the file still holds it: a second
+    copy of the app (on another port) that started later wrote its own, and quitting this one must not remove that."""
     p = Path(path) if path is not None else token_path()
+    if token is not None and read_token_file(p) != str(token):
+        return
     try:
         p.unlink()
     except OSError:

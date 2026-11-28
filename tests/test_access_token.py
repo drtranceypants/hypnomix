@@ -177,7 +177,9 @@ class AccessTokenTests(unittest.TestCase):
                 self.assertEqual(mode, 0o600)
                 dir_mode = stat.S_IMODE(p.parent.stat().st_mode)
                 self.assertEqual(dir_mode, 0o700)
-            AC.remove_token_file(path=p)
+            AC.remove_token_file(p, "another-copy")             # a copy that is not the file's owner leaves it
+            self.assertTrue(p.exists())
+            AC.remove_token_file(p, "secret-token-123")
             self.assertFalse(p.exists())
 
             # Windows ACL tightening uses icacls with /inheritance:r and /grant:r

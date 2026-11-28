@@ -2681,7 +2681,7 @@ def main():
     import atexit, signal
     from hypnomix.app import access as AC, daw as DW
     AC.write_token_file(TOKEN)                                   # owner-only (0600 / Windows ACL); never in a URL or command line
-    atexit.register(AC.remove_token_file)
+    atexit.register(AC.remove_token_file, None, TOKEN)          # only while the file is still ours (another copy may have written its own)
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
     for sig in ("SIGTERM", "SIGHUP"):                            # (the Mac app quits its server with SIGTERM)
         if hasattr(signal, sig):
