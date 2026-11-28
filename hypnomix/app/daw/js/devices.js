@@ -10,13 +10,13 @@
 
   /* ── live device displays (gated on engine tools device_watch, device_unwatch, device_response) ── */
   const MAX_WATCH = 4;
-  const DYN_BLOCKS = 60;          // 60 * 50 ms = 3.0 s scrolling trace
+  const DYN_BLOCKS = 60;          /* 60 * 50 ms = 3.0 s scrolling trace */
   const PEAK_HOLD_MS = 400;
   const PEAK_FALL_DB_S = 24;
   const RESP_DEBOUNCE_MS = 150;
-  const watched = new Map();      // "route/index" -> { route, device, kind }
-  const tapState = new Map();     // "route/index" -> { kind, pre, post, peak, peakAt, blocks, lastAt }
-  const respTimers = new Map();   // "route/index" -> timeout id
+  const watched = new Map();      /* "route/index" -> { route, device, kind } */
+  const tapState = new Map();     /* "route/index" -> { kind, pre, post, peak, peakAt, blocks, lastAt } */
+  const respTimers = new Map();   /* "route/index" -> timeout id */
   let liveRolling = false;
   let rafId = null;
 
