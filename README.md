@@ -196,7 +196,7 @@ changed since the scan, never overwrites a file, and won't touch tracks you mark
 again. Every set it writes gets a structure check (`hypnomix check`) and a plain list of what changed
 (`hypnomix diff`). `prep`, `automix` and `master` take `--plan`: instead of doing everything at once, each move
 becomes a finding you approve or skip. `prefs` remembers what you usually approve and skip, so each review starts closer to how you work.
-See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything the newest release added in real DAWs and on real songs; after that, colour for REAPER and HypnoMix Studio and previews (`ab`) for REAPER projects, then readers for more DAWs: [docs/ROADMAP.md](docs/ROADMAP.md).
+See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything the newest release added in real DAWs and on real songs; after that, colour for HypnoMix Studio and previews (`ab`) for REAPER projects, then readers for more DAWs: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## What's in the box
 
@@ -257,6 +257,7 @@ See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything 
 | `abset` | One new set with every proposed fix next to what you have, switched off (a copy of the changed device, or a muted copy of the track): the Hypnomix device switches A / B / Blind instantly with every plug-in, loudness-matched from the probe on Main. |
 | `plugrender` | Renders tracks from a set offline through their real VST3/AU plug-ins, restored from the state Live saved (optional `plugins` extra, pedalboard). Live's Utility, Compressor, Glue and Limiter are modelled; other devices are named as skipped. `ab --plugins` previews device fixes through the chain. |
 | `plugins` | Lists the plug-ins installed on this computer in the standard folders (VST3, Audio Units, CLAP, LV2), marks the ones on the free list below, and with `--check` loads each VST3 / AU without its window, each in its own process with a time limit (optional `plugins` extra). `--save` keeps the list in your preferences (`tools.plugins`); `--json` for agents. Read-only apart from your preferences file. |
+| `plugrecs` | Recommends plug-ins per track and for Main, for a `.als`, `.rpp` or `.ardour` project: the jobs still open (EQ, compressor, de-esser, noise reduction, limiter, loudness meter) from each track's role and, with `--scan DIR`, the scan's findings, leaving out what a switched-on device already does. It names what you have installed first, then the DAW's own device, then a free Store item. Advice only: it writes `plugrecs.json` and `PLUGRECS.md` and never touches the project; `--json` for agents. See [docs/PLUGINS.md](docs/PLUGINS.md). |
 
 **Session files** (a saved `.als`, with Live open or closed; every change goes into a new set)
 

@@ -435,8 +435,9 @@ def mixdown(project, sr=44100, tracks=None, length=None, warn=None):
     for t in tracks:
         y = project.render(t, sr, length, warn)[:n]
         g, p = t.volume, max(-1.0, min(1.0, t.pan))
-        par = t.parent
-        while par is not None:
+        par, seen = t.parent, {id(t)}
+        while par is not None and id(par) not in seen:   # a damaged set whose groups name each other ends here
+            seen.add(id(par))
             g *= par.volume
             par = par.parent
         if t.polarity:

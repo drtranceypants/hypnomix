@@ -154,17 +154,6 @@
     }
   }
 
-  /* ── MIDI notes: one engine note as the page's, keeping noteId and channel (the piano roll edits by noteId) ── */
-  HX.mapMidiNote = function (n) {
-    return {
-      noteId: n.noteId != null ? String(n.noteId) : '',
-      t: typeof n.startRegionBeats === 'number' ? n.startRegionBeats : (typeof n.t === 'number' ? n.t : 0),
-      len: typeof n.lengthBeats === 'number' ? n.lengthBeats : (typeof n.len === 'number' ? n.len : 0.25),
-      pitch: typeof n.note === 'number' ? n.note : (typeof n.pitch === 'number' ? n.pitch : 60),
-      vel: typeof n.velocity === 'number' ? n.velocity : (typeof n.vel === 'number' ? n.vel : 100),
-      channel: typeof n.channel === 'number' ? n.channel : 1,
-    };
-  };
   /* region info (its gain: track_get_regions does not carry it), then one coarse pass into clip.peaks */
   const coarse = [];
   let coarseBusy = 0;

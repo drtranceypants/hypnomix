@@ -337,7 +337,7 @@ are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. Output para
 loudness and peaks, a compressor's gain reduction) are shown as readings, refreshed every second while playing (the
 Hypnomix devices' readings also arrive with the meter stream, as they change).
 Transport: play, stop, locate, loop (the range is set from the view first: `transport_loop_location_samples`; `⌘L` sets the loop range to the selected clip and switches looping on with `transport_loop_toggle` only if it was off) and
-record, with the loop range read from the session's markers. `⌘R` renames the selected track inline via `track_rename`. The shortcut help overlay (`?` or the **?** button) is built from one table in `daw/js/shortcuts.js` (`HX.SHORTCUTS`), grouped into Transport, Editing, Views, Browser, Assistant, Session and Review; `Esc` closes it and restores focus. The time signature and track colours come from the
+record, with the loop range read from the session's markers. `⌘R` renames the selected track inline via `track_rename`. The shortcut help overlay (`?` or the **?** button) is built from one table in `daw/js/shortcuts.js` (`HX.SHORTCUTS`), grouped into Transport, Editing, Views, Browser, Assistant, Session, Piano roll and Review; `Esc` closes it and restores focus. The time signature and track colours come from the
 saved session file (`POST /api/daw/meta`, `hypnomix/app/daw_meta.py`), since no MCP tool reports them; a colour set
 since the last save is remembered by the browser for that session.
 

@@ -240,6 +240,16 @@ class Candidates(unittest.TestCase):
         p.tracks[0].parent, p.tracks[1].parent, p.tracks[2].parent = p.tracks[1], p.tracks[2], p.tracks[1]
         self.assertEqual(recs(plan(p), "Lead Vox"), {})                           # both groups counted once, then it stops
 
+    def test_a_rough_mix_of_groups_that_name_each_other_ends(self):
+        from hypnomix.project import model
+        p = proj(tracks=[("Lead Vox", "audio", []), ("A", "folder", []), ("B", "folder", [])])
+        p.tracks[0].parent, p.tracks[1].parent, p.tracks[2].parent = p.tracks[1], p.tracks[2], p.tracks[1]
+        p.tracks[1].volume, p.tracks[2].volume = 0.5, 0.5
+        y = model.mixdown(p, sr=8000, tracks=[p.tracks[0]], length=0.1)          # each group counted once, then it stops
+        self.assertEqual(y.shape[1], 2)
+        p.tracks[0].parent = p.tracks[0]                                         # a track that is its own group
+        self.assertEqual(model.mixdown(p, sr=8000, tracks=[p.tracks[0]], length=0.1).shape[1], 2)
+
     def test_json_shape(self):
         d = plan(proj(tracks=[("Lead Vox", "audio", [("Reverb", True)])]), [row("Zds")], source="song.als")
         d = json.loads(json.dumps(d))
