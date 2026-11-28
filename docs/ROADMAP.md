@@ -200,6 +200,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Tested Live versions:** HypnoMix has been tested with Live 11 and Live 12. A tool that writes a new set refuses
   one saved by a newer major version of Live than 12 unless forced (the environment variable `HYPNOMIX_FORCE_LIVE_VERSION=1`, or
   `--force-live-version` on a command that has it); reading and scanning still work, with one warning line.
+- **Stem finishing (a library, no command yet):** naming patterns, tails (fixed or `auto`), sample rate, 16/24/32-bit float
+  with TPDF dither, mono when left and right match, and `stems.json` with levels and the add-up check against the
+  mix (see WORKFLOW.md, "Finishing exported stems"). Checked on generated audio; not yet called by an export or run
+  on stems from a DAW.
 - **Safety and care:** a security pass (the Assistant runs only read-only commands without a click, wiki content is
   cleaned, updates are checked harder, and updates verify an Ed25519 publisher signature `SHA256SUMS.txt.sig` over
   `SHA256SUMS.txt` with `tools/sign_sums.py` for offline signing — checked with RFC 8032 vectors, simulated update
