@@ -397,6 +397,7 @@
     if (pop && pop.stEl) pop.stEl.textContent = state === 'on' ? 'Engine running · connected' : state === 'busy' ? label : pop.stEl.textContent;   /* an open Engine panel follows the connection */
     es.classList.toggle('on', state === 'on');
     es.textContent = state === 'on' ? 'MCP · ' + HX.engineLabel(HX.mcp.serverInfo) + ' · ' + HX.mcp.tools.length + ' tools · ' + S.session.sampleRate / 1000 + ' kHz · ' + (HX.liveEngine.stream && HX.liveEngine.stream.live ? 'meters streaming' : HX.liveEngine.metersLive ? 'meters live' : 'meters simulated (no meters_get)')
+      : state === 'busy' ? label
       : HX.mode === 'demo' ? 'Demo song · made up: it plays no sound, saves nothing and sends nothing to an engine'
       : HX.mode === 'noengine' ? (HX.api.inApp ? 'No engine connected' : 'Opened outside the HypnoMix app: only the demo song')
       : es.textContent;
@@ -428,6 +429,19 @@
     if (restoreFocus && r && r.isConnected) r.focus();
   }
   const mkBtn = (label, cls, fn) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: fn }, label);
+  /* lasting notice banner (e.g. unsaved edits lost after a crash restart): stays until dismissed or the next save */
+  function showEngineNotice(text) {
+    const bar = HX.$('#engineNotice');
+    if (!bar) return;
+    if (!text) { bar.hidden = true; bar.replaceChildren(); return; }
+    const dismiss = h('button.link-btn', { type: 'button', onclick: () => { bar.hidden = true; bar.replaceChildren(); } }, 'Dismiss');
+    bar.replaceChildren(h('span', null, text), dismiss);
+    bar.hidden = false;
+  }
+  function clearEngineNotice() { showEngineNotice(''); }
+  HX.showEngineNotice = showEngineNotice;
+  HX.on('saved', clearEngineNotice);
+
   /* the no-engine screen: what is missing, and the ways on (look again, start the engine, the demo song by choice) */
   let noEngSig = '';
   function renderNoEngine(st) {
@@ -438,6 +452,28 @@
     if (!st) { title.textContent = 'Looking for the engine…'; body.textContent = ''; err.textContent = ''; btns.replaceChildren(); return; }
     const demo = mkBtn('Practice with the demo song', '', () => HX.enterDemo());
     const again = mkBtn('Look again', '', async () => { noEngSig = ''; await watchEngine(); HX.toast('Looked again'); });
+    const makePathControls = (initialPath) => {
+      const where = h('input', { type: 'text', id: 'noEngWhere', value: initialPath || '~/Music/HypnoMix/My Song', spellcheck: 'false', autocomplete: 'off',
+        'aria-label': 'Folder and name of the new session, or the path of a session to open' });
+      const go = async (isNew) => {
+        const v = where.value.trim();
+        if (!v) { HX.toast('Type a folder and a name first, for example ~/Music/HypnoMix/My Song', 6000); where.focus(); return; }
+        setConn('busy', isNew ? 'Making…' : 'Opening…');
+        watchEngine.busy = true;               /* the poll must not draw the screen again while the engine starts (it can take minutes) */
+        HX.mcp._starting = true;
+        try {
+          const now = await HX.api.post(isNew ? '/api/daw/new' : '/api/daw/open', isNew ? HX.splitNewPath(v) : { path: v });
+          if (!now.connected) throw new Error(now.error || ('the engine is ' + now.state));
+          HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
+          await connectNow();
+          watchEngine.pid = now.pid;
+          if (now.notice) showEngineNotice(now.notice);
+        } catch (e) { setConn(null, idleLabel()); HX.toast((isNew ? 'Could not make the session: ' : 'Could not open it: ') + e.message, 8000); }
+        finally { watchEngine.busy = false; HX.mcp._starting = false; setTimeout(() => watchEngine(), 300); }
+      };
+      where.addEventListener('keydown', e => { if (e.key === 'Enter') go(false); });
+      return { where, go };
+    };
     if (st.state === 'starting') {
       /* the engine is on its way (a New or Open is waiting for it): the same state as the top bar, and nothing to press but Look again */
       const nm = st.new ? st.new[1] : st.session ? st.session.split('/').pop() : '';
@@ -453,25 +489,14 @@
       /* the engine starts with a session, so with none known "Start" can only fail: offer the two ways to get one */
       title.textContent = 'No session is open yet';
       body.textContent = 'HypnoMix Studio starts its engine when a session is open. Make a new one, or open one you already have: type where it goes (or where it is) below. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-      const where = h('input', { type: 'text', id: 'noEngWhere', value: '~/Music/HypnoMix/My Song', spellcheck: 'false', autocomplete: 'off',
-        'aria-label': 'Folder and name of the new session, or the path of a session to open' });
-      const go = async (isNew) => {
-        const v = where.value.trim();
-        if (!v) { HX.toast('Type a folder and a name first, for example ~/Music/HypnoMix/My Song', 6000); where.focus(); return; }
-        setConn('busy', isNew ? 'Making…' : 'Opening…');
-        watchEngine.busy = true;               /* the poll must not draw the screen again while the engine starts (it can take minutes) */
-        try {
-          const now = await HX.api.post(isNew ? '/api/daw/new' : '/api/daw/open', isNew ? HX.splitNewPath(v) : { path: v });
-          if (!now.connected) throw new Error(now.error || ('the engine is ' + now.state));
-          HX.engineLost = false; HX.userMock = false;
-          await connectNow();
-          watchEngine.pid = now.pid;
-          if (now.notice) HX.toast(now.notice, 9000);
-        } catch (e) { setConn(null, idleLabel()); HX.toast((isNew ? 'Could not make the session: ' : 'Could not open it: ') + e.message, 8000); }
-        finally { watchEngine.busy = false; setTimeout(() => watchEngine(), 300); }
-      };
-      where.addEventListener('keydown', e => { if (e.key === 'Enter') go(true); });
+      const { where, go } = makePathControls('~/Music/HypnoMix/My Song');
       btns.replaceChildren(where, mkBtn('New session', 'primary', () => go(true)), mkBtn('Open session', '', () => go(false)), again, demo);
+    } else if (st.binary && st.state === 'failed') {
+      /* failed to start (e.g. session path moved or renamed): let the person open another session right here */
+      title.textContent = 'The engine could not start';
+      body.textContent = 'The session could not be opened. Type the path of a session to open (or a folder and name for a new one) below, or try starting again.';
+      const { where, go } = makePathControls(st.session || '~/Music/HypnoMix/My Song');
+      btns.replaceChildren(where, mkBtn('Open session', 'primary', () => go(false)), mkBtn('New session', '', () => go(true)), mkBtn('Start the engine', '', () => startAgain()), again, demo);
     } else if (st.binary) {
       title.textContent = 'The engine is not running';
       body.textContent = 'The DAW view shows and edits what the HypnoMix Studio engine has open: it plays, records and saves nothing by itself. Start the engine, then open or make a session. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
@@ -592,21 +617,21 @@
     try {
       const st = await HX.guardedPost(isNew ? '/api/daw/new' : '/api/daw/open', isNew ? { folder: req.folder, name: req.name } : { path: req.path },
         'To ' + what + ', the engine closes ' + S.session.name + '.',
-        { before: () => { watchEngine.busy = true; setConn('busy', isNew ? 'Making…' : 'Opening…'); } });
+        { before: () => { watchEngine.busy = true; HX.mcp._starting = true; setConn('busy', isNew ? 'Making…' : 'Opening…'); } });
       if (st == null) return;                     // cancelled: nothing was touched
       if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
       HX.mcp.disconnect();
-      HX.engineLost = false; HX.userMock = false;
+      HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
       await connectNow();
       watchEngine.pid = st.pid;
-      if (st.notice) HX.toast(st.notice, 9000);
+      if (st.notice) showEngineNotice(st.notice);
     } catch (e) {
       const now = await HX.api.get('/api/daw/state').catch(() => null);
       if (now && now.connected && HX.mcp.connected) setConn('on', 'Engine');   /* refused before the engine was touched */
       else if (HX.mcp.connected) { HX.mcp.disconnect(); setConn('err', 'Start'); HX.engineLost = true; }
       else setConn(null, idleLabel());
       HX.toast('Could not ' + what + ': ' + e.message, 6000); HX.log('err', 'session · ' + e.message);
-    } finally { watchEngine.busy = false; }
+    } finally { watchEngine.busy = false; HX.mcp._starting = false; }
   };
   /* from the engine's session to the demo song: asked first (nothing is closed in the engine; the page stops showing it and stops its transport) */
   async function showDemoInstead() {
@@ -639,26 +664,72 @@
     const btn = (label, fn, info) => h('button.btn', { type: 'button', onclick: () => act(fn), 'data-info': info }, label);
     const act = async (fn) => {
       err.textContent = '';
-      try { const st = await fn(); if (st == null) return; stEl.textContent = engLine(st); if (st && st.connected) await attempt(); }
-      catch (e) { err.textContent = e.message; }
+      try {
+        const st = await fn();
+        if (st == null) return;
+        stEl.textContent = engLine(st);
+        if (st && st.connected) {
+          watchEngine.pid = st.pid;
+          await attempt();
+        }
+      } catch (e) { err.textContent = e.message; }
     };
+    const panelGuarded = (url, body, what, busyLabel) => async () => {
+      let pollId = null;
+      const startPoll = () => {
+        watchEngine.busy = true;
+        HX.mcp._starting = true;
+        setConn('busy', busyLabel);
+        stEl.textContent = busyLabel;
+        pollId = setInterval(async () => {
+          try {
+            const cur = await HX.api.get('/api/daw/state');
+            if (cur && pop && pop.stEl) pop.stEl.textContent = cur.state === 'starting' ? busyLabel + '\n' + engLine(cur) : engLine(cur);
+            if (cur && cur.connected) { clearInterval(pollId); pollId = null; }
+          } catch (e) {}
+        }, 1000);
+      };
+      try {
+        const st = await HX.guardedPost(url, body, what, { before: startPoll });
+        if (st && st.pid) watchEngine.pid = st.pid;
+        return st;
+      } finally {
+        if (pollId) clearInterval(pollId);
+        watchEngine.busy = false;
+        HX.mcp._starting = false;
+      }
+    };
+    const logEl = h('pre.eng.eng-log', { hidden: true, 'aria-label': 'Engine log' });
+    const viewLogBtn = HX.api.inApp ? h('button.btn', {
+      type: 'button',
+      'data-info': 'Show or hide the engine log (read-only)',
+      onclick: async () => {
+        if (!logEl.hidden) { logEl.hidden = true; return; }
+        logEl.textContent = 'Loading log…';
+        logEl.hidden = false;
+        try {
+          const cur = await HX.api.get('/api/daw/state');
+          logEl.textContent = (cur && cur.log && cur.log.length) ? cur.log.join('\n') : '(no engine log yet)';
+        } catch (e) { logEl.textContent = 'Could not read log: ' + e.message; }
+      }
+    }, 'View log') : null;
     const outside = h('input', { type: 'checkbox', 'aria-label': 'Also copy audio from outside the project' });
     const outsideRow = HX.api.inApp ? h('label.row.left', { title: 'Import: also copy audio the project points to outside its own folder (left out and listed in the report otherwise)' },
       outside, ' Import: also copy audio from outside the project') : null;
     const ctl = HX.api.inApp ? h('div.row.left', null,
       btn('Start', () => HX.api.post('/api/daw/start', {}).then((st) => { if (st.connected) HX.engineLost = false; else if (st.state === 'stopped' && st.error) throw new Error(st.error); return st; }), 'Start the HypnoMix Studio engine (or use a HypnoMix Studio window that is already running)'),
-      btn('Restart', () => HX.guardedPost('/api/daw/restart', {}, 'Restarting the engine closes the open session; it opens again from its saved file.'), 'Stop the engine and start it again on the same session'),
+      btn('Restart', panelGuarded('/api/daw/restart', {}, 'Restarting the engine closes the open session; it opens again from its saved file.', 'Restarting…'), 'Stop the engine and start it again on the same session'),
       btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
-      btn('Open', () => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.'), 'Open this session in the engine'),
-      btn('New', () => { const f = HX.splitNewPath(sess.value); return HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.'); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
+      btn('Open', () => panelGuarded('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.', 'Opening…')(), 'Open this session in the engine'),
+      btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded('/api/daw/new', f, 'Making a new session closes this one.', 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
       btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     popReturn = document.activeElement || btnC;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', right: (innerWidth - r.right) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
-      stEl, HX.api.inApp ? sess : null, ctl, outsideRow, err,
-      h('div.row', null, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
+      stEl, logEl, HX.api.inApp ? sess : null, ctl, outsideRow, err,
+      h('div.row', null, viewLogBtn, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
         connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Leave the engine’s session and show the made-up demo song (asks first)' }, 'Show the demo song') : null,
         connected ? null : go));
     document.body.append(pop);
@@ -694,6 +765,19 @@
       }
       if (typeof st.dirty === 'boolean' && t0 > dirtyAt && HX.mcp.connected) { HX.dirty = st.dirty; syncSave(); }   // the app's count, unless an edit was made since this was asked
       if (watchEngine.busy) return;           /* a connect (or File → Open / New Session) is under way */
+      if (!st.notice) { watchEngine.said = ''; clearEngineNotice(); }
+      if (st.state === 'crashed') {
+        HX.mcp._starting = true;
+        HX.freezeTransport();
+        setConn('err', 'Restarting…');
+        HX.$('#engineStatus').textContent = 'Engine stopped: starting it again…';
+      } else if (st.state === 'starting') {
+        HX.mcp._starting = true;
+        setConn('busy', 'Starting…');
+        HX.$('#engineStatus').textContent = 'Engine starting…';
+      } else if (st.connected) {
+        HX.mcp._starting = false;
+      }
       if (HX.mode === 'noengine') renderNoEngine(st);
       if (!st.connected && st.state === 'stopped' && /no session is open yet/.test(st.error || '') && !watchEngine.toldNoSession) {
         watchEngine.toldNoSession = true;     /* the first start with the engine: nothing to open yet */
@@ -703,12 +787,24 @@
       if (st.connected && !HX.mcp.connected && !HX.userMock && !watchEngine.busy) {
         HX.engineLost = false;
         watchEngine.busy = true;
-        try { await connectNow(); watchEngine.pid = st.pid; if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; HX.toast(st.notice, 9000); } } catch (e) { HX.mcp.disconnect(); setConn('err', idleLabel()); HX.log('err', 'connect · ' + e.message); }
+        try {
+          await connectNow();
+          watchEngine.pid = st.pid;
+          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
+        } catch (e) { HX.mcp.disconnect(); setConn('err', idleLabel()); HX.log('err', 'connect · ' + e.message); }
         watchEngine.busy = false;
       }
       if (st.connected && HX.mcp.connected && watchEngine.pid && st.pid !== watchEngine.pid) {
-        /* the engine was started again (after a crash, or Restart): it reopened the saved session, so read it again */
-        try { await HX.loadFromEngine(); HX.dirty = false; dirtyAt = performance.now(); syncSave(); HX.toast('The engine was started again: the session was read again', 3600); } catch (e) { HX.log('err', 'reload · ' + e.message); }
+        /* the engine was started again (after a crash): it reopened the saved session, so read it again */
+        try {
+          await HX.loadFromEngine();
+          HX.dirty = false; dirtyAt = performance.now(); syncSave();
+          setConn('on', 'Engine');
+          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
+          else HX.toast('The engine was started again: the session was read again', 3600);
+        } catch (e) { HX.log('err', 'reload · ' + e.message); }
+      } else if (st.connected && HX.mcp.connected && !btnC.classList.contains('on')) {
+        setConn('on', 'Engine');
       }
       if (st.connected) watchEngine.pid = st.pid;   // kept while it restarts ("starting"), so the new pid is noticed
       if (!st.connected && HX.mcp.connected && st.state !== 'crashed' && st.state !== 'starting') {

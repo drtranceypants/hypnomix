@@ -887,7 +887,44 @@ class Engine:
         with self.lock:
             if self.notice == LOST_NOTICE:
                 self.notice = ""
+        self._sync_session()
         return self.status()
+
+    def _sync_session(self, url=None):
+        """Read the open session's path back from the engine and update self.session and daw.json ("last").
+        Keeps Restart and crash recovery pointed at the right file after session_rename or save."""
+        if self.mode != "engine" or self.state != "running":
+            return
+        u = url or self.url()
+        if not u:
+            return
+        info = self._read_tool(u, "session_get_info", {}) or {}
+        raw = info.get("sessionPath") or info.get("path")
+        folder = info.get("sessionFolder") or info.get("folder")
+        name = info.get("snapshotName") or info.get("sessionName")
+        if not raw and not folder:
+            snaps = self._read_tool(u, "session_list_snapshots", {}) or {}
+            folder = snaps.get("folder")
+            name = snaps.get("current") or name
+        candidate = None
+        if isinstance(raw, str) and raw.strip():
+            p = Path(raw.strip())
+            if p.suffix == ".ardour":
+                candidate = str(p)
+            elif p.is_dir():
+                try:
+                    candidate = str(snapshot(p))
+                except ValueError:
+                    if isinstance(name, str) and name.strip():
+                        candidate = str(p / f"{name.strip()}.ardour")
+        elif isinstance(folder, str) and folder.strip() and isinstance(name, str) and name.strip():
+            candidate = str(Path(folder.strip()) / f"{name.strip()}.ardour")
+        if not candidate:
+            return
+        with self.lock:
+            if self.session != candidate:
+                self.session, self.new = candidate, None
+        remember(candidate)
 
     def _track(self, payload, edits0, code, raw):
         """After a call went through: what it did to 'unsaved'. code None: no answer (a timeout may still have applied
@@ -1075,6 +1112,10 @@ class Engine:
                 self.error = f"the HypnoMix Studio window at {url} stopped answering"
             return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
         self._track(payload, edits0, code, raw)
+        if code == 200 and (_calls_tool(payload, "session_rename") or _calls_tool(payload, "session_save")):
+            bad = _failed_ids(code, raw)
+            if bad is not True and not bad:
+                self._sync_session(url)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
