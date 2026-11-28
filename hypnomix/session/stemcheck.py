@@ -22,7 +22,7 @@ Prints a short verdict and writes the result under "null_check" in stems.json in
 folder (pass --no-write to skip writing stems.json). Your audio files are only read.
 
 Usage:
-    hypnomix stemcheck STEMS_DIR --mix MIX.wav [--bpm N] [--no-write] [--json]
+    python -m hypnomix.session.stemcheck STEMS_DIR --mix MIX.wav [--bpm N] [--no-write] [--json]
 """
 import argparse
 import json
@@ -451,7 +451,7 @@ def format_report(res):
 
 def main():
     p = argparse.ArgumentParser(
-        prog="hypnomix stemcheck",
+        prog="python -m hypnomix.session.stemcheck",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
