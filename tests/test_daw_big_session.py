@@ -256,13 +256,15 @@ class TestDawBigSession(unittest.TestCase):
         self.assertEqual(out["autoLanes"], 20)
         self.assertEqual(out["cues"], 64)
         self.assertGreater(out["drawCalls"], 100)
-        # Tight limits (~10x baseline, minimum 50 ms floor to avoid CI jitter)
-        self.assertLess(out["buildMs"], 250.0)
-        self.assertLess(out["arrangeMountDrawMs"], 500.0)
-        self.assertLess(out["arrangeScrollDrawMs"], 250.0)
-        self.assertLess(out["mountMixerMs"], 400.0)
+        # Limits near 10x the measured baseline (Node and JavaScriptCore on a Mac, 2026-11-28:
+        # build 4-10, arrange 10-17, scroll 2-5, mixer 5-8, session 6-17, devices 1-2, edits <1 ms),
+        # with a 50 ms floor for the fast steps so noise does not fail it
+        self.assertLess(out["buildMs"], 100.0)
+        self.assertLess(out["arrangeMountDrawMs"], 200.0)
+        self.assertLess(out["arrangeScrollDrawMs"], 50.0)
+        self.assertLess(out["mountMixerMs"], 100.0)
         self.assertLess(out["mountSessionMs"], 150.0)
-        self.assertLess(out["devicesRender10Ms"], 150.0)
+        self.assertLess(out["devicesRender10Ms"], 50.0)
         self.assertLess(out["twentyEditsMs"], 50.0)
 
 
