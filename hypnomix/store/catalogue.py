@@ -16,7 +16,9 @@ Also optional: "note" (one or two plain sentences a person should know BEFORE in
 unsigned build that needs approval in System Settings, an installer that installs for all users and asks for a password;
 shown in the item's details), "mpe" (true only where the maker documents MPE, per-note pitch bend, pressure and slide from
 controllers that send them; leave it out otherwise) and "mpe_note" (one sentence: what the maker documents and how MPE is
-switched on in that instrument; required when "mpe" is true).
+switched on in that instrument; required when "mpe" is true) and "mpe_level" (only with "mpe": leave it out for an
+instrument whose maker documents MPE and how to switch it on; "partial" where the maker only hints at it or you have to
+build the MPE part yourself; "tool" for something that is not an instrument, such as a MIDI plug-in that makes MPE).
 
 A catalogue is checked when it is loaded (validate below): a bad one is refused, not used.
 """
@@ -38,6 +40,15 @@ LICENCES = ("GPL-2.0", "GPL-2.0-or-later", "GPL-3.0", "AGPL-3.0", "LGPL-2.1", "L
             "CC-BY-SA-4.0", "freeware")
 OPEN = {"GPL-2.0", "GPL-2.0-or-later", "GPL-3.0", "AGPL-3.0", "LGPL-2.1", "LGPL-3.0", "MIT", "BSD-2-Clause",
         "BSD-3-Clause", "ISC", "Apache-2.0", "MPL-2.0", "CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "CC-BY-SA-3.0", "CC-BY-SA-4.0"}
+MPE_LEVELS = {"partial": "MPE?", "tool": "MPE tool"}   # what the mark reads; no level reads "MPE"
+
+
+def mpe_mark(it):
+    """The short mark for an item: "MPE" (the maker documents it), "MPE?" (hinted at, or you build it yourself),
+    "MPE tool" (not an instrument), or "" when the item has no MPE field."""
+    return (MPE_LEVELS.get(it.get("mpe_level"), "MPE")) if it.get("mpe") else ""
+
+
 TEXT_MAX = {"note": 500, "mpe_note": 400}        # longest optional free text, in characters
 REQUIRED = ("id", "name", "kind", "vendor", "licence", "open_source", "formats", "macos_arm64", "homepage", "about",
             "source", "method")
@@ -157,6 +168,8 @@ def validate(data):
             errs.append(f"{where}: mpe must be true (leave it out when the maker does not document MPE)")
         if it.get("mpe") is True and not isinstance(it.get("mpe_note"), str):
             errs.append(f"{where}: an item with mpe true needs an mpe_note (what the maker documents, and how it is switched on)")
+        if "mpe_level" in it and (it.get("mpe") is not True or it["mpe_level"] not in MPE_LEVELS):
+            errs.append(f"{where}: mpe_level is partial or tool, and only for items with mpe true")
         if "mpe_note" in it and it.get("mpe") is not True:
             errs.append(f"{where}: mpe_note is only for items with mpe true")
         if str(it["licence"]).startswith("CC-BY") and not str(it.get("credit", "")).strip():

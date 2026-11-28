@@ -154,7 +154,7 @@
       "source": {"type": "github", "repo": "VASTDynamics/Vaporizer2", "asset": "^Vaporizer2_installer_OSX64_.*\\.zip$"},
       "method": "pkg",
       "size": "637 MB",
-      "mpe": true,
+      "mpe": true, "mpe_level": "partial",
       "mpe_note": "The release notes mention MPE fixes and some factory presets are made for MPE, but no maker page says how MPE is switched on: try it with your controller.",
       "note": "A large download (about 640 MB): a zip holding the maker's own installer, whose kind is not known before it is opened, so this one may need installing by hand from the maker's page. No release since March 2024."
     },
@@ -172,7 +172,7 @@
       "source": {"type": "github", "repo": "plugdata-team/plugdata", "asset": "^plugdata-macOS-Universal\\.pkg$"},
       "method": "pkg",
       "size": "771 MB",
-      "mpe": true,
+      "mpe": true, "mpe_level": "partial",
       "mpe_note": "Its bundled ELSE library has an [mpe.in] object that turns raw MIDI into per-voice MPE data; there is no ready-made MPE voice, so you build the patch yourself.",
       "note": "A very large installer package (about 770 MB) that may ask for your password."
     },
@@ -190,7 +190,7 @@
       "source": {"type": "github", "repo": "asb2m10/dexed", "asset": "^Dexed-[0-9.]+-macOS\\.zip$"},
       "method": "bundles",
       "size": "23 MB",
-      "mpe": true,
+      "mpe": true, "mpe_level": "partial",
       "mpe_note": "The release notes say MPE support is initial (since 0.9.5); the maker has no page on how to switch it on, so try it with your controller."
     },
     {
@@ -207,7 +207,7 @@
       "source": {"type": "github", "repo": "DISTRHO/Cardinal", "asset": "^Cardinal-macOS-universal-.*\\.pkg$"},
       "method": "pkg",
       "size": "975 MB",
-      "mpe": true,
+      "mpe": true, "mpe_level": "partial",
       "mpe_note": "Found in the maker's source rather than the README: the Host MIDI modules have an MPE mode, and you patch per-note pitch, pressure and slide yourself.",
       "note": "Some artwork in its bundled modules is under a non-commercial, no-derivatives or custom licence (the project's README says so): the licence label shown here is still to be checked against it."
     },
@@ -225,7 +225,7 @@
       "source": {"type": "github", "repo": "attilammagyar/mpe-emulator", "asset": "^mpe-emulator-.*-macos-universal-vst3_bundle-signed\\.pkg$"},
       "method": "pkg",
       "size": "2 MB",
-      "mpe": true,
+      "mpe": true, "mpe_level": "tool",
       "mpe_note": "Giving MPE to controllers that lack it is its whole job (README): it turns aftertouch, bend or a control change into per-note expression. It does not turn velocity into pressure or slide.",
       "note": "Your DAW has to pass a MIDI plug-in's output on to the instrument after it, and not every one does. An installer package signed by the maker; it may ask for your password."
     },

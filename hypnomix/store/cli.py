@@ -40,7 +40,7 @@ def _row(it, st):
     s = st.get(it["id"], {})
     mark = "installed " + (s.get("version") or "") if s.get("installed") else ""
     oss = "open source" if it["open_source"] else "freeware"
-    return f"  {it['id']:<26} {it['name']:<34} {it['kind']:<15} {it['licence']:<13} {oss:<12} {'MPE' if it.get('mpe') else '':<4}{mark}"
+    return f"  {it['id']:<26} {it['name']:<34} {it['kind']:<15} {it['licence']:<13} {oss:<12} {C.mpe_mark(it):<9}{mark}"
 
 
 def _parser():
@@ -90,7 +90,7 @@ def main():
             if it.get("credit"):
                 print(f"{'credit':>12}: {it['credit']}")
             if it.get("mpe"):
-                print(f"{'MPE':>12}: {it['mpe_note']}")
+                print(f"{C.mpe_mark(it):>12}: {it['mpe_note']}")
             if it.get("note"):
                 print(f"{'note':>12}: {it['note']}")
             r = I.resolve(it)

@@ -1265,6 +1265,13 @@ class Additions(unittest.TestCase):
         check(lambda by, p: p.update(mpe="yes", mpe_note="One sentence."), "mpe must be true")
         check(lambda by, p: p.update(mpe=True), "needs an mpe_note")
         check(lambda by, p: p.update(mpe_note="One sentence."), "only for items with mpe true")
+        check(lambda by, p: p.update(mpe_level="partial"), "mpe_level is partial or tool")
+        check(lambda by, p: by["six-sines"].update(mpe_level="yes"), "mpe_level is partial or tool")
+        marks = {it["id"]: C.mpe_mark(it) for it in C.load()["items"] if it.get("mpe")}
+        self.assertEqual(sorted(i for i, m in marks.items() if m == "MPE?"), ["cardinal", "dexed", "plugdata", "vaporizer2"])
+        self.assertEqual([i for i, m in marks.items() if m == "MPE tool"], ["mpe-emulator"])
+        self.assertEqual(sum(m == "MPE" for m in marks.values()), 7)
+        self.assertEqual(C.mpe_mark(next(i for i in C.load()["items"] if not i.get("mpe"))), "")
         for bad_note in ("", "a\nb", "x" * 401, 5):
             check(lambda by, p, n=bad_note: by["six-sines"].update(mpe_note=n), "mpe_note must be one short paragraph")
         self.assertEqual(C.validate(C.load()), [])
@@ -1320,7 +1327,7 @@ class Additions(unittest.TestCase):
         self.assertTrue(all("MPE" in r for r in rows))
         everything = run("list").splitlines()
         self.assertGreater(len(everything), len(rows))
-        self.assertEqual(sum(1 for r in everything if r.split()[-1] == "MPE" or " MPE " in r), len(MPE_DOCUMENTED))
+        self.assertEqual(sum(1 for r in everything if " MPE" in r), len(MPE_DOCUMENTED))
         self.assertEqual({r.split()[0] for r in run("search", "--mpe", "--open", "--kind", "synth").splitlines()} - set(MPE_DOCUMENTED), set())
         info = {"version": "v1", "url": "https://example.org/a", "sha256": None}
         with mock.patch.object(I, "resolve", return_value=info):
