@@ -47,8 +47,8 @@ level consistency, and writes a comp list: the best take for each section. All t
 point. `--no-pitch` for drums, strummed chords and pads.
 
 With `--comp-into SET.als`, `takes` plans a comp track from the take tracks you name in the set: clip edits on your own
-take clips (never rendered copies), with 10 ms crossfades moved off word-initial consonants and switches on bar
-lines unless a phrase crosses them. Dry run by default; add `--apply` to write the NEW set (numbered, so an
+take clips (never rendered copies), with 10 ms crossfades moved off word-initial consonants and switches on the set's bar
+lines (its own time signature) unless a phrase crosses them. A looped take clip that wraps is refused. Dry run by default; add `--apply` to write the NEW set (numbered, so an
 earlier comp is never replaced, with the take tracks switched off so only the comp plays), and `--pick SECTION=TAKE` to override any section.
 
 ## Comp edges: edges

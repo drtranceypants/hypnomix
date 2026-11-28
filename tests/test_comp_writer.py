@@ -199,6 +199,44 @@ class CompWriterTest(unittest.TestCase):
             second = comp.apply_plan(comp.build_plan(als, track_names=("Take 1", "Take 2"), do_pitch=False))
             self.assertEqual((first.name, second.name), ("Demo (comp).als", "Demo (comp 2).als"))
 
+    def test_bar_lines_follow_the_sets_time_signature(self):
+        from hypnomix.studio import comp
+        with tempfile.TemporaryDirectory() as td:
+            als, _, _ = _make_take_set(td)
+            with gzip.open(als, "rb") as fh:
+                xml = fh.read().replace(b'<TimeSignature><Manual Value="201"/>', b'<TimeSignature><Manual Value="200"/>')
+            with gzip.open(als, "wb") as fh:                   # 3/4: three beats a bar
+                fh.write(xml)
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=2, do_pitch=False)
+            self.assertEqual(plan["beats_per_bar"], 3.0)
+            self.assertEqual([round(s["b0"], 3) for s in plan["sections"]], [0.0, 6.0, 12.0, 18.0, 24.0, 30.0])
+            self.assertEqual([s["bar_start"] for s in plan["sections"]], [1, 3, 5, 7, 9, 11])
+
+    def test_out_elsewhere_or_looped_take_clip_is_refused_with_exit_2(self):
+        from hypnomix.studio import comp
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as other:
+            als, _, _ = _make_take_set(td)
+            orig = als.read_bytes()
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), do_pitch=False)
+            for out in (Path(other) / "Demo (comp).als", Path(td) / "Demo comp.txt"):
+                with self.assertRaises(SystemExit) as cm:
+                    comp.apply_plan(plan, out_path=out)
+                self.assertEqual(cm.exception.code, 2)
+                self.assertFalse(out.exists())
+            with gzip.open(als, "rb") as fh:                   # loop Take 1's clip over its first 4 s only
+                root = ET.fromstring(fh.read())
+            c = root.find(".//AudioTrack/DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip")
+            c.find("./Loop/LoopOn").set("Value", "true")
+            c.find("./Loop/LoopEnd").set("Value", "4.0")
+            looped = Path(td) / "Looped.als"
+            with gzip.open(looped, "wb") as fh:
+                fh.write(ET.tostring(root, encoding="utf-8"))
+            with self.assertRaises(SystemExit) as cm:
+                comp.build_plan(looped, track_names=("Take 1", "Take 2"), do_pitch=False)
+            self.assertEqual(cm.exception.code, 2)
+            self.assertEqual(als.read_bytes(), orig)
+
+
 
 if __name__ == "__main__":
     unittest.main()

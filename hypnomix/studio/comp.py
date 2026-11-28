@@ -118,6 +118,18 @@ def adjust_switch(t_bar, y_out, y_in, sr, xfade_s=0.010, lo_s=0.0, hi_s=None):
     return float(np.clip(t_sw, lo_s, hi_s)), reason
 
 
+def set_beats_per_bar(root):
+    """Quarter-note beats per bar from the set's time signature (6/8 -> 3, 3/4 -> 3, 4/4 -> 4)."""
+    main = root.find(".//MainTrack")
+    if main is None:
+        main = root.find(".//MasterTrack")
+    ts = main.find("./DeviceChain/Mixer/TimeSignature/Manual") if main is not None else None
+    if ts is not None and (ts.get("Value") or "").isdigit():
+        v = int(ts.get("Value"))
+        return (v % 99 + 1) * 4.0 / 2 ** (v // 99)
+    return float(aa.BPB)
+
+
 def _collect_als_takes(root, als_dir, tempo, names=()):
     """Find audio tracks in a Live set that hold take clips."""
     tracks = [t for t in root.find(".//Tracks") if t.tag == "AudioTrack"]
@@ -130,6 +142,11 @@ def _collect_als_takes(root, als_dir, tempo, names=()):
         clips = [ci for ci in clips if not ci["disabled"] and ci["path"].exists()]
         if not clips:
             continue
+        for ci in clips:                             # a looped clip that wraps can't be cut as one region
+            k = 1.0 if ci["warped"] else 60.0 / tempo
+            if ci["loop_on"] and (ci["end"] - ci["start"]) * k > ci["le"] - (ci["ls"] + ci["rel"]) + 1e-6:
+                _die(f"clip {ci['name']!r} on {name!r} is looped past its loop end: turn its loop off in Live "
+                     f"(or consolidate it) and try again")
         clips.sort(key=lambda ci: ci["start"])
         out.append(dict(name=name, track=t, clips=clips))
     return out
@@ -277,7 +294,7 @@ def _clone_comp_track(root, template_track, name):
     return new, ev
 
 
-def build_plan(src, track_names=(), section_bars=4, beats_per_bar=4, do_pitch=True, picks=(), xfade_ms=DEFAULT_XFADE_MS):
+def build_plan(src, track_names=(), section_bars=4, beats_per_bar=None, do_pitch=True, picks=(), xfade_ms=DEFAULT_XFADE_MS):
     """Analyse takes in a Live set and build the comp plan (read-only)."""
     src = Path(src)
     if not src.exists():
@@ -290,6 +307,8 @@ def build_plan(src, track_names=(), section_bars=4, beats_per_bar=4, do_pitch=Tr
     LV.warn_read(root)
     tempo = B.set_tempo(root)
     spb = 60.0 / tempo
+    if not beats_per_bar:                            # bar lines follow the set's own time signature
+        beats_per_bar = set_beats_per_bar(root)
 
     audio_names = [t.find("./Name/EffectiveName").get("Value") for t in root.find(".//Tracks") if t.tag == "AudioTrack"]
     if len(track_names) < 2:
@@ -425,6 +444,8 @@ def apply_plan(plan, out_path=None, comp_name="Comp"):
             out = src.with_name(f"{src.stem} (comp {k}).als")
     if out.exists():
         _die(f"{out.name} already exists: nothing is ever overwritten, give a new name with --out")
+    if out.suffix.lower() != ".als" or out.resolve().parent != src.resolve().parent:
+        _die(f"--out must be a new .als in the same folder as {src.name}, so the set still finds its audio files")
 
     template = plan["takes"][0]["track"]
     _, ev = _clone_comp_track(root, template, comp_name)

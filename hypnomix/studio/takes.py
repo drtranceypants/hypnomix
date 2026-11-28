@@ -18,7 +18,7 @@ at which the files start, so the grid lines up. Use --no-pitch for drums, strumm
 With --comp-into SET.als, the names given are the set's take tracks (two or more): hypnomix ranks them and
 plans a comp track made of clip edits
 on your own take clips (never rendered copies), with 10 ms crossfades moved off word-initial consonants and
-switches on bar lines unless a phrase crosses them. Dry run by default; add --apply to write the NEW set
+switches on the set's bar lines (its own time signature) unless a phrase crosses them. Dry run by default; add --apply to write the NEW set
 ("SET (comp).als", then "SET (comp 2).als": an earlier comp is never replaced), where the take tracks are
 switched off so only the comp plays.
 Override any section with --pick SECTION=TAKE (repeatable, e.g. --pick 2=Take1 or --pick bar5=Take1).
@@ -104,7 +104,7 @@ def main():
     ap = argparse.ArgumentParser(prog="hypnomix takes", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("takes", nargs="*")
     ap.add_argument("--bpm", type=A.number(20, 400)); ap.add_argument("--start-beat", type=float, default=0)
-    ap.add_argument("--section-bars", type=int, default=4); ap.add_argument("--beats-per-bar", type=int, default=4)
+    ap.add_argument("--section-bars", type=int, default=4); ap.add_argument("--beats-per-bar", type=int)
     ap.add_argument("--no-pitch", action="store_true"); ap.add_argument("--out")
     ap.add_argument("--comp-into", metavar="PROJECT", help="Live set (.als) whose take tracks to comp")
     ap.add_argument("--pick", action="append", default=[], metavar="SECTION=TAKE", help="override a section's take (repeatable)")
@@ -128,6 +128,7 @@ def main():
         return
     if len(a.takes) < 2:
         sys.exit("give at least two takes")
+    a.beats_per_bar = a.beats_per_bar or 4
     sr, data = None, []
     for f in a.takes:
         y, s = dsp.load(f, sr)
