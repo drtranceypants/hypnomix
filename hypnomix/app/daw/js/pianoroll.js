@@ -35,9 +35,99 @@
     playhead: null,
     velEl: null,
     infoEl: null,
+    mpeEl: null,
     gridSel: null,
     drag: null,
+    mpeByTrack: {},
   };
+
+  /* ── MPE helpers (read once on mount via track_get_mpe, never polled) ── */
+  function activeMpe(mpe) {
+    if (!mpe || !mpe.on || !mpe.zone || mpe.zone === 'off') return null;
+    if (!Array.isArray(mpe.memberChannels) || !mpe.memberChannels.length) return null;
+    return mpe;
+  }
+
+  function mpeForTrack(trackId) {
+    if (!trackId || !HX.mcp || !HX.mcp.connected) return null;
+    return activeMpe(state.mpeByTrack[trackId]);
+  }
+
+  function mpeTooltip(mpe) {
+    const m = activeMpe(mpe);
+    if (!m) return '';
+    const count = typeof m.members === 'number' ? m.members : m.memberChannels.length;
+    return 'MPE ' + m.zone + ' zone, ' + count + ' member channels';
+  }
+
+  function updateMpeBadge(trackId, c) {
+    if (!state.mpeEl) return;
+    const m = (c && c.real) ? mpeForTrack(trackId) : null;
+    if (m) {
+      state.mpeEl.textContent = 'MPE';
+      state.mpeEl.title = mpeTooltip(m);
+      state.mpeEl.style.display = '';
+    } else {
+      state.mpeEl.textContent = '';
+      state.mpeEl.title = '';
+      state.mpeEl.style.display = 'none';
+    }
+  }
+
+  function loadTrackMpe(t, c) {
+    if (!t || !c || !c.real || !HX.mcp || !HX.mcp.connected || !HX.mcp.call) {
+      updateMpeBadge(t && t.id, c);
+      return Promise.resolve(null);
+    }
+    return HX.mcp.call('track_get_mpe', { track_id: t.id }, { quiet: true }).then((res) => {
+      state.mpeByTrack[t.id] = (res && typeof res === 'object') ? res : null;
+      if (state.trackId === t.id) updateMpeBadge(t.id, c);
+      return state.mpeByTrack[t.id];
+    }).catch(() => {
+      state.mpeByTrack[t.id] = null;
+      if (state.trackId === t.id) updateMpeBadge(t.id, c);
+      return null;
+    });
+  }
+
+  function spanOverlaps(a0, a1, b0, b1) {
+    return a0 < b1 - 1e-9 && b0 < a1 - 1e-9;
+  }
+
+  function channelFreeOver(notes, ch, t, len) {
+    const end = t + len;
+    return !(notes || []).some((n) => (typeof n.channel === 'number' ? n.channel : 1) === ch && spanOverlaps(n.t, n.t + n.len, t, end));
+  }
+
+  function pickMemberChannel(notes, t, len, mpe, opts) {
+    const m = activeMpe(mpe);
+    if (!m) return 1;
+    const members = m.memberChannels.filter((ch) => ch !== m.globalChannel);
+    if (!members.length) return 1;
+    for (let i = 0; i < members.length; i++) {
+      if (channelFreeOver(notes, members[i], t, len)) return members[i];
+    }
+    let bestCh = members[0];
+    let bestEnd = Infinity;
+    for (let i = 0; i < members.length; i++) {
+      const ch = members[i];
+      let lastEnd = -Infinity;
+      (notes || []).forEach((n) => {
+        if ((typeof n.channel === 'number' ? n.channel : 1) === ch) {
+          const e = n.t + n.len;
+          if (e > lastEnd) lastEnd = e;
+        }
+      });
+      if (lastEnd < bestEnd) {
+        bestEnd = lastEnd;
+        bestCh = ch;
+      }
+    }
+    if (!(opts && opts.quiet) && HX.toast) {
+      HX.toast('All MPE member channels are busy here; using channel ' + bestCh + '.', 3200);
+    }
+    return bestCh;
+  }
 
   function pitchName(p) {
     const n = Math.max(0, Math.min(127, Math.round(p)));
@@ -187,14 +277,38 @@
     if (!hasEdits && !hasAdds) return Promise.resolve();
     const afterNotes = cloneNotes(spec.afterNotes || c.notes);
     if (hasEdits) {
-      const op = {
-        trackId: t.id,
-        param: 'midiNotes',
-        key: c.id,
-        before: { notes: cloneNotes(beforeNotes), edits: [] },
-        after: { notes: afterNotes, edits: spec.edits },
+      let chCount = 0;
+      spec.edits.forEach((ed) => {
+        if (typeof ed.channel !== 'number') return;
+        const b = (beforeNotes || []).find((n) => String(n.noteId) === String(ed.noteId));
+        if (!b) return;
+        const cur = typeof b.channel === 'number' ? b.channel : 1;
+        if (ed.channel !== cur) chCount++;
+      });
+      const sendEdit = () => {
+        const op = {
+          trackId: t.id,
+          param: 'midiNotes',
+          key: c.id,
+          before: { notes: cloneNotes(beforeNotes), edits: [] },
+          after: { notes: afterNotes, edits: spec.edits },
+        };
+        return HX.commit(label, [op]);
       };
-      return HX.commit(label, [op]);
+      if (chCount > 0) {
+        const body = (chCount === 1 ? '1 note moves' : chCount + ' notes move') + ' to another MIDI channel. Their expression stays on the old channel.';
+        return Promise.resolve(HX.confirm ? HX.confirm('Change MIDI channel?', body, 'Change channel') : false).then((yes) => {
+          if (!yes) {
+            c.notes = cloneNotes(beforeNotes);
+            state.dirty = true;
+            if (HX.arrange) HX.arrange.dirty = true;
+            HX.emit('midiNotes', c.id);
+            return { cancelled: true };
+          }
+          return sendEdit();
+        });
+      }
+      return sendEdit();
     }
     const op = {
       trackId: t.id,
@@ -251,14 +365,28 @@
     const minT = Math.min(...sel.map((n) => n.t));
     const maxEnd = Math.max(...sel.map((n) => n.t + n.len));
     const span = Math.max(MIN_LEN, maxEnd - minT);
-    const added = sel.map((n, idx) => ({
-      noteId: 'dup_' + Date.now() + '_' + idx,
-      t: n.t + span,
-      len: n.len,
-      pitch: n.pitch,
-      vel: n.vel,
-      channel: typeof n.channel === 'number' ? n.channel : 1,
-    }));
+    const mpe = c.real ? mpeForTrack(f.track.id) : null;
+    const pool = cloneNotes(c.notes);
+    const added = sel.map((n, idx) => {
+      const nt = n.t + span;
+      let ch = typeof n.channel === 'number' ? n.channel : 1;
+      if (mpe) {
+        const isMember = mpe.memberChannels.indexOf(ch) !== -1 && ch !== mpe.globalChannel;
+        if (!isMember || !channelFreeOver(pool, ch, nt, n.len)) {
+          ch = pickMemberChannel(pool, nt, n.len, mpe);
+        }
+      }
+      const item = {
+        noteId: 'dup_' + Date.now() + '_' + idx,
+        t: nt,
+        len: n.len,
+        pitch: n.pitch,
+        vel: n.vel,
+        channel: ch,
+      };
+      pool.push(item);
+      return item;
+    });
     const next = cloneNotes(c.notes).concat(added);
     state.selected = new Set(added.map((n) => n.noteId));
     return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next });
@@ -293,13 +421,15 @@
     const t0 = snapBeat(beat, ev);
     const len = Math.max(MIN_LEN, lengthBeats || pageGridBeats() || 0.25);
     const p = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(pitch)));
+    const mpe = c.real ? mpeForTrack(f.track.id) : null;
+    const ch = mpe ? pickMemberChannel(c.notes, t0, len, mpe) : 1;
     const added = [{
       noteId: 'new_' + Date.now(),
       t: t0,
       len,
       pitch: p,
       vel: 100,
-      channel: 1,
+      channel: ch,
     }];
     const next = cloneNotes(c.notes).concat(added);
     state.selected = new Set([added[0].noteId]);
@@ -470,7 +600,9 @@
         const before = cloneNotes(c.notes);
         const tempId = 'new_' + Date.now();
         const defLen = pageGridBeats() || 0.25;
-        const draft = { noteId: tempId, t: startBeat, len: defLen, pitch, vel: 100, channel: 1 };
+        const mpe = c.real ? mpeForTrack(f.track.id) : null;
+        const draftCh = mpe ? pickMemberChannel(before, startBeat, defLen, mpe, { quiet: true }) : 1;
+        const draft = { noteId: tempId, t: startBeat, len: defLen, pitch, vel: 100, channel: draftCh };
         c.notes.push(draft);
         state.selected.add(tempId);
         state.dirty = true;
@@ -494,6 +626,8 @@
           cv.removeEventListener('pointermove', mv);
           cv.removeEventListener('pointerup', up);
           cv.removeEventListener('pointercancel', cancel);
+          const mpeNow = c.real ? mpeForTrack(f.track.id) : null;
+          draft.channel = mpeNow ? pickMemberChannel(before, draft.t, draft.len, mpeNow) : 1;
           const after = cloneNotes(c.notes);
           c.notes = cloneNotes(before);
           commitGesture(f.track, c, 'Draw note', before, { added: [draft], afterNotes: after });
@@ -664,13 +798,15 @@
     const velDown = h('button.btn', { type: 'button', 'aria-label': 'Decrease velocity', onclick: () => adjustVelocitySelected(-10) }, '−');
     const velUp = h('button.btn', { type: 'button', 'aria-label': 'Increase velocity', onclick: () => adjustVelocitySelected(10) }, '+');
     const infoEl = h('span.pr-info', null, (c.notes ? c.notes.length : 0) + ' notes · ⌘/⌥ no snap · ⌘D duplicate');
+    const mpeEl = h('span.pr-mpe', null, '');
+    mpeEl.style.display = 'none';
 
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
     const playhead = h('div.pr-playhead');
     const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
     const body = h('div.pr-body', null, keysCv, gridWrap);
-    const bar = h('div.pr-bar', null, gridSel, velEl, velDown, velUp, infoEl);
+    const bar = h('div.pr-bar', null, gridSel, velEl, velDown, velUp, infoEl, mpeEl);
     const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, body);
 
     root.addEventListener('focusin', () => { state.focused = true; });
@@ -685,7 +821,11 @@
     state.playhead = playhead;
     state.velEl = velEl;
     state.infoEl = infoEl;
+    state.mpeEl = mpeEl;
     state.gridSel = gridSel;
+
+    updateMpeBadge(t.id, c);
+    loadTrackMpe(t, c);
 
     requestAnimationFrame(draw);
   }
@@ -721,6 +861,7 @@
     moveSelected,
     resizeSelected,
     commitGesture,
+    pickMemberChannel,
     MIXED_REFUSAL,
   };
 })();

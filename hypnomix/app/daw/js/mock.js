@@ -101,8 +101,8 @@
     return notes;
   }
 
-  /* mock engine for MIDI note tools (midi_note_list, midi_note_edit, midi_note_import_json_into_region) */
-  HX.createMockMidiEngine = function (initialByRegion) {
+  /* mock engine for MIDI note tools (midi_note_list, midi_note_edit, midi_note_import_json_into_region, track_get_mpe) */
+  HX.createMockMidiEngine = function (initialByRegion, mpeByTrack) {
     const store = new Map();
     let seq = 1000;
     if (initialByRegion) {
@@ -175,6 +175,35 @@
         });
         store.set(rid, list);
         return { regionId: rid, importedNotes: added };
+      }
+      if (tool === 'track_get_mpe') {
+        const tid = (args && (args.track_id || args.trackId)) || '';
+        const cfg = mpeByTrack && mpeByTrack[tid];
+        if (cfg && cfg.on) {
+          const members = Array.isArray(cfg.memberChannels) ? cfg.memberChannels.slice() : [];
+          return {
+            trackId: tid,
+            name: cfg.name || 'Track',
+            on: true,
+            zone: cfg.zone || 'lower',
+            members: typeof cfg.members === 'number' ? cfg.members : members.length,
+            memberBendRange: cfg.memberBendRange != null ? cfg.memberBendRange : 48,
+            globalBendRange: cfg.globalBendRange != null ? cfg.globalBendRange : 2,
+            globalChannel: cfg.globalChannel != null ? cfg.globalChannel : (cfg.zone === 'upper' ? 16 : 1),
+            memberChannels: members,
+          };
+        }
+        return {
+          trackId: tid,
+          name: (cfg && cfg.name) || 'Track',
+          on: false,
+          zone: 'off',
+          members: null,
+          memberBendRange: null,
+          globalBendRange: null,
+          globalChannel: null,
+          memberChannels: [],
+        };
       }
       throw new Error('mock midi engine: unknown tool ' + tool);
     }

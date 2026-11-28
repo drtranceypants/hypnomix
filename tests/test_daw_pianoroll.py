@@ -419,6 +419,208 @@ class PianoRollTests(unittest.TestCase):
         self.assertAlmostEqual(ev[0]["l"], 1.0, places=4)
         self.assertEqual(r["countAfterDraw"], r["cancelDraw"]["before"] + 1)
 
+    def test_mpe_channels_badge_confirm_and_demo(self):
+        """MPE zone channel allocation, badge/tooltip, duplicate, busy fallback, confirm guard, and demo mode."""
+        script = HARNESS + """
+(async () => {
+  const out = {};
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  let dirtyCount = 0;
+  HX.markDirty = () => { dirtyCount++; };
+
+  /* Helper: swap mock engine with custom MPE config */
+  function useEngine(notesByRegion, mpeByTrack) {
+    const eng = HX.createMockMidiEngine(notesByRegion, mpeByTrack);
+    HX.mcp.call = async (tool, args) => {
+      const READS = /(_get_|_get$|_list|_status|_describe)/;
+      const res = eng.call(tool, args);
+      if (!READS.test(tool) && HX.markDirty) HX.markDirty();
+      return res;
+    };
+    return eng;
+  }
+
+  /* 1. Zone off: drawn note on ch 1, no badge, track_get_mpe does not mark dirty */
+  const engOff = useEngine({ r1: [] }, {});
+  clip.notes = [];
+  clip.notesLoaded = true;
+  dirtyCount = 0;
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  out.offMpeCalls = engOff.calls.filter((c) => c.tool === 'track_get_mpe').length;
+  out.offDirtyAfterMount = dirtyCount;
+  out.offBadge = { text: HX.pianoRoll.state.mpeEl.textContent, display: HX.pianoRoll.state.mpeEl.style.display };
+  await HX.pianoRoll.drawNewNote(0, 60, 1, { metaKey: true });
+  out.offDrawnCh = clip.notes[0].channel;
+
+  /* 2. Demo mode (not connected): no track_get_mpe call, no badge, ch 1 */
+  const engDemo = useEngine({ r1: [] }, { t1: { on: true, zone: 'lower', globalChannel: 1, memberChannels: [2, 3, 4] } });
+  HX.mcp.connected = false;
+  clip.notes = [];
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  out.demoMpeCalls = engDemo.calls.filter((c) => c.tool === 'track_get_mpe').length;
+  out.demoBadge = { text: HX.pianoRoll.state.mpeEl.textContent, display: HX.pianoRoll.state.mpeEl.style.display };
+  await HX.pianoRoll.drawNewNote(0, 60, 1, { metaKey: true });
+  out.demoDrawnCh = clip.notes[0].channel;
+  HX.mcp.connected = true;
+
+  /* 3. Lower zone (global 1, members 2..16): empty -> 2, overlap -> 3, after both -> 2 */
+  const lowerMembers = Array.from({ length: 15 }, (_, i) => i + 2);
+  const engLower = useEngine({ r1: [] }, {
+    t1: { on: true, zone: 'lower', members: 15, globalChannel: 1, memberChannels: lowerMembers },
+  });
+  clip.notes = [];
+  dirtyCount = 0;
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  out.lowerDirtyAfterMount = dirtyCount;
+  out.lowerBadge = {
+    text: HX.pianoRoll.state.mpeEl.textContent,
+    title: HX.pianoRoll.state.mpeEl.title,
+    display: HX.pianoRoll.state.mpeEl.style.display,
+  };
+  await HX.pianoRoll.drawNewNote(0, 60, 1, { metaKey: true });
+  await HX.pianoRoll.drawNewNote(0.5, 64, 1, { metaKey: true });
+  await HX.pianoRoll.drawNewNote(2.0, 67, 1, { metaKey: true });
+  out.lowerChannels = clip.notes.map((n) => n.channel);
+
+  /* 4. Upper zone (global 16, members 15..1): never 16, first goes on 15 */
+  const upperMembers = Array.from({ length: 15 }, (_, i) => 15 - i);
+  const engUpper = useEngine({ r1: [] }, {
+    t1: { on: true, zone: 'upper', members: 15, globalChannel: 16, memberChannels: upperMembers },
+  });
+  clip.notes = [];
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  out.upperBadge = {
+    text: HX.pianoRoll.state.mpeEl.textContent,
+    title: HX.pianoRoll.state.mpeEl.title,
+  };
+  await HX.pianoRoll.drawNewNote(0, 60, 1, { metaKey: true });
+  await HX.pianoRoll.drawNewNote(0, 64, 1, { metaKey: true });
+  out.upperChannels = clip.notes.map((n) => n.channel);
+
+  /* 5. All members busy: earliest-ending member is used and 1 toast is shown */
+  const smallMpe = { on: true, zone: 'lower', members: 2, globalChannel: 1, memberChannels: [2, 3] };
+  toasts.length = 0;
+  const busyNotes = [
+    { noteId: 'a', t: 0, len: 4, pitch: 60, vel: 100, channel: 2 },
+    { noteId: 'b', t: 0, len: 2, pitch: 64, vel: 100, channel: 3 },
+  ];
+  out.busyPicked = HX.pianoRoll.pickMemberChannel(busyNotes, 0.5, 1, smallMpe);
+  out.busyToasts = toasts.slice();
+
+  /* 6. Duplicate: keeps channel when free, moves when busy */
+  const engDup = useEngine({
+    r1: [
+      { noteId: 'd1', note: 60, velocity: 90, channel: 2, startRegionBeats: 0, lengthBeats: 1 },
+      { noteId: 'd2', note: 64, velocity: 90, channel: 3, startRegionBeats: 1, lengthBeats: 1 },
+    ],
+  }, { t1: { on: true, zone: 'lower', members: 15, globalChannel: 1, memberChannels: lowerMembers } });
+  await HX.loadClipNotes(clip);
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  /* d1 (ch 2, [0,1)) duplicated to [1,2): ch 2 is free -> keeps ch 2 */
+  HX.pianoRoll.state.selected = new Set(['d1']);
+  await HX.pianoRoll.duplicateSelected();
+  const dupFree = clip.notes.find((n) => n.noteId !== 'd1' && n.noteId !== 'd2');
+  /* Now duplicate d2 (ch 3, [1,2)) when [2,3) already has a ch 3 note -> must move off ch 3 */
+  const engDup2 = useEngine({
+    r1: [
+      { noteId: 'e1', note: 60, velocity: 90, channel: 3, startRegionBeats: 0, lengthBeats: 1 },
+      { noteId: 'e2', note: 67, velocity: 90, channel: 3, startRegionBeats: 1, lengthBeats: 1 },
+    ],
+  }, { t1: { on: true, zone: 'lower', members: 15, globalChannel: 1, memberChannels: lowerMembers } });
+  await HX.loadClipNotes(clip);
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  HX.pianoRoll.state.selected = new Set(['e1']);
+  await HX.pianoRoll.duplicateSelected();
+  const dupBusy = clip.notes.find((n) => n.noteId !== 'e1' && n.noteId !== 'e2');
+  out.dupFreeCh = dupFree.channel;
+  out.dupBusyCh = dupBusy.channel;
+
+  /* 7. commitGesture channel-change guard: asks once, sends nothing on "no", restores before */
+  const confirms = [];
+  HX.confirm = async (title, body, okLabel) => {
+    confirms.push({ title, body, okLabel });
+    return false;
+  };
+  engDup2.calls.length = 0;
+  const beforeNotes = clip.notes.map((n) => Object.assign({}, n));
+  const afterNotes = clip.notes.map((n) => Object.assign({}, n, n.noteId === 'e1' ? { channel: 5 } : {}));
+  const resNo = await HX.pianoRoll.commitGesture(track, clip, 'Change channel', beforeNotes, {
+    edits: [{ noteId: 'e1', channel: 5 }],
+    afterNotes,
+  });
+  out.confirmCount = confirms.length;
+  out.confirmBody = confirms[0] ? confirms[0].body : '';
+  out.confirmNoResult = resNo;
+  out.confirmNoCalls = engDup2.calls.length;
+  out.confirmNoRestoredCh = clip.notes.find((n) => n.noteId === 'e1').channel;
+
+  /* Moves and transposes never ask and keep channels */
+  confirms.length = 0;
+  HX.pianoRoll.state.selected = new Set(['e1']);
+  await HX.pianoRoll.moveSelected(0.25, 0, { metaKey: true });
+  await HX.pianoRoll.transposeSelected(2);
+  out.moveTransposeConfirms = confirms.length;
+  out.moveTransposeCh = clip.notes.find((n) => n.noteId === 'e1').channel;
+
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = _run_node(script)
+
+        # 1. Zone off
+        self.assertEqual(r["offMpeCalls"], 1)
+        self.assertEqual(r["offDirtyAfterMount"], 0)
+        self.assertEqual(r["offBadge"]["display"], "none")
+        self.assertEqual(r["offDrawnCh"], 1)
+
+        # 2. Demo mode
+        self.assertEqual(r["demoMpeCalls"], 0)
+        self.assertEqual(r["demoBadge"]["display"], "none")
+        self.assertEqual(r["demoDrawnCh"], 1)
+
+        # 3. Lower zone
+        self.assertEqual(r["lowerDirtyAfterMount"], 0)
+        self.assertEqual(r["lowerBadge"]["text"], "MPE")
+        self.assertEqual(r["lowerBadge"]["title"], "MPE lower zone, 15 member channels")
+        self.assertEqual(r["lowerBadge"]["display"], "")
+        self.assertEqual(r["lowerChannels"], [2, 3, 2])
+
+        # 4. Upper zone
+        self.assertEqual(r["upperBadge"]["text"], "MPE")
+        self.assertEqual(r["upperBadge"]["title"], "MPE upper zone, 15 member channels")
+        self.assertEqual(r["upperChannels"], [15, 14])
+        self.assertNotIn(16, r["upperChannels"])
+
+        # 5. All members busy
+        self.assertEqual(r["busyPicked"], 3)
+        self.assertEqual(len(r["busyToasts"]), 1)
+
+        # 6. Duplicate
+        self.assertEqual(r["dupFreeCh"], 2)
+        self.assertEqual(r["dupBusyCh"], 2)
+
+        # 7. Confirm guard on channel change; moves/transposes never ask
+        self.assertEqual(r["confirmCount"], 1)
+        self.assertIn("1 note moves", r["confirmBody"])
+        self.assertTrue(r["confirmNoResult"]["cancelled"])
+        self.assertEqual(r["confirmNoCalls"], 0)
+        self.assertEqual(r["confirmNoRestoredCh"], 3)
+        self.assertEqual(r["moveTransposeConfirms"], 0)
+        self.assertEqual(r["moveTransposeCh"], 3)
+
+    def test_no_bare_confirm_in_pianoroll(self):
+        """pianoroll.js must never call browser confirm(), only HX.confirm."""
+        import re
+        src = (ROOT / "js" / "pianoroll.js").read_text(encoding="utf-8")
+        bare = re.findall(r"(?<![.\w])confirm\s*\(", src)
+        self.assertEqual(bare, [])
+
 
 if __name__ == "__main__":
     unittest.main()
