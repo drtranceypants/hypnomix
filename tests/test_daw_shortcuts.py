@@ -407,6 +407,8 @@ console.log(JSON.stringify(window.HX.SHORTCUTS));
         # Also check digit ranges in app.js
         if "/^[1-4]$/.test(e.key)" in files["app.js"]:
             expected.update({"Mod+1", "Mod+2", "Mod+3", "Mod+4"})
+        if "/^[1-5]$/.test(e.key)" in files["app.js"]:
+            expected.update({"Mod+1", "Mod+2", "Mod+3", "Mod+4", "Mod+5"})
         if "/^[1-8]$/.test(k)" in files["app.js"]:
             expected.update({str(i) for i in range(1, 9)})
 

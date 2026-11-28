@@ -353,7 +353,7 @@
       const t = {
         id: r.id, name: r.name, role, kind, color: isMaster ? '#bdb6aa' : kind === 'bus' ? '#9aa3ad' : PALETTE[ci++ % PALETTE.length],
         faderDb: ti.fader && ti.fader.db != null && isFinite(ti.fader.db) ? Math.max(-193, ti.fader.db) : ti.fader ? -193 : 0, pan: ti.pan ? 1 - 2 * ti.pan.position : 0,
-        mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, clips: [], height: 60,
+        mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, monitor: ti.monitoring || 'auto', clips: [], height: 60,
         sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: s.db, postFader: s.postFader !== false })),
         devices: (ti.plugins || []).map((p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader })),
         meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, real: true,

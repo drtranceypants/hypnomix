@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="css/live.css">
 <link rel="stylesheet" href="css/tour.css">
 <link rel="stylesheet" href="css/groups.css">
+<link rel="stylesheet" href="css/record.css">
 <script>
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
@@ -59,6 +60,7 @@
       <button data-view="session" data-info="Session clip grid · ⌘2 · ⌥Tab">Session</button>
       <button data-view="mixer" data-info="Mixer · ⌘3">Mixer</button>
       <button data-view="review" data-info="HypnoMix review loop: scan findings, A/B, approve · ⌘4">Review <span class="badge" id="reviewBadge"></span></button>
+      <button data-view="record" data-info="Record mode: inputs, big clock, meter bridge, soundcheck · ⌘5">Record</button>
     </nav>
 
     <div class="transport" id="transport">
@@ -137,6 +139,7 @@
     <section class="view view-session" id="viewSession"></section>
     <section class="view view-mixer" id="viewMixer"></section>
     <section class="view view-review" id="viewReview"></section>
+    <section class="view view-record" id="viewRecord"></section>
   </main>
 
   <!-- ───────────── device chain ───────────── -->
@@ -195,6 +198,7 @@
 <script src="js/history.js"></script>
 <script src="js/browser.js"></script>
 <script src="js/review.js"></script>
+<script src="js/record.js"></script>
 <script src="js/assistant.js"></script>
 <script src="js/shortcuts.js"></script>
 <script src="js/app.js"></script>

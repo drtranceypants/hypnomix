@@ -245,7 +245,7 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
             "case (k === 's' || k === 'S') && sel && !sel.isMaster:",
             "case /^[1-8]$/.test(k) && S.ui.view === 'session':",
             "case k === '?':",
-            "if (mod && /^[1-4]$/.test(e.key))",
+            "if (mod && /^[1-5]$/.test(e.key))",
             "if (mod && e.key.toLowerCase() === 'z')",
             "if (mod && !e.altKey && e.key.toLowerCase() === 's')",
             "if (mod && e.key.toLowerCase() === 'k')",
