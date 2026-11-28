@@ -105,16 +105,21 @@ console.log(JSON.stringify({
     def test_generators(self):
         out = _run_node(BASE_JS + """
 const rhy = MT.generateRhythm({ steps: 16, pulses: 4, pitch: 36, stepLen: 0.25 });
+const tresillo = MT.generateRhythm({ steps: 8, pulses: 3, pitch: 36, stepLen: 0.5 }).notes.map((n) => n.t);
 const seed = MT.generateSeed({ count: 6, root: 0, scaleId: 'minor_pentatonic', minPitch: 60, maxPitch: 72, rng: () => 0.25 });
 const allInScale = seed.notes.every((n) => MT.inScale(n.pitch, 0, 'minor_pentatonic'));
 console.log(JSON.stringify({
   rhyCount: rhy.notes.length,
   rhyTimes: rhy.notes.map((n) => n.t),
+  tresillo,
   seedCount: seed.notes.length,
   allInScale,
 }));
 """)
         self.assertEqual(out["rhyCount"], 4)
+        # pulses start on the downbeat: 4 of 16 on each beat, 3 of 8 = x..x..x.
+        self.assertEqual(out["rhyTimes"], [0, 1, 2, 3])
+        self.assertEqual(out["tresillo"], [0, 1.5, 3])
         self.assertEqual(out["seedCount"], 6)
         self.assertTrue(out["allInScale"])
 
@@ -271,6 +276,16 @@ PR.state.scrollY = 99999;
 PR.clampScrollY();
 const clampedY = PR.state.scrollY;
 
+/* 6. Folding keeps the middle pitch in the middle of the view (notes stay on screen) */
+PR.state.foldToScale = false;
+PR.state.scrollY = (127 - 67) * 12 + 6 - 70;   /* E4 (64) .. G4 (67) area centred in a 140 px view */
+const midBefore = 127 - Math.floor((PR.state.scrollY + 70) / 12);
+PR.relayoutRows(() => {{ PR.state.foldToScale = true; }});
+const vpF = PR.visiblePitches();
+const midAfter = vpF[vpF.length - 1 - Math.floor((PR.state.scrollY + 70) / 12)];
+PR.relayoutRows(() => {{ PR.state.foldToScale = false; }});
+const midBack = 127 - Math.floor((PR.state.scrollY + 70) / 12);
+
 console.log(JSON.stringify({{
   seedCount: seedConst.notes.length,
   seedUnique: new Set(keys).size,
@@ -280,15 +295,19 @@ console.log(JSON.stringify({{
   maxUnfolded,
   maxFolded,
   clampedY,
+  midBefore, midAfter, midBack,
 }}));
 """)
         self.assertEqual(out["seedCount"], 10)
         self.assertEqual(out["seedUnique"], 10)
-        self.assertEqual(out["rhyLoop"], [{"t": 3, "len": 1}, {"t": 5, "len": 1}])
+        self.assertEqual(out["rhyLoop"], [{"t": 2, "len": 1}, {"t": 4, "len": 1}])
         self.assertTrue(out["seedSelInRange"])
         self.assertTrue(out["repRefused"])
         self.assertLess(out["maxFolded"], out["maxUnfolded"])
         self.assertEqual(out["clampedY"], out["maxFolded"])
+        self.assertEqual(out["midBefore"], 67)
+        self.assertEqual(out["midAfter"], 67)
+        self.assertEqual(out["midBack"], 67)
 
     def test_tools_against_mock_midi_engine(self):
         out = _run_node(f"""

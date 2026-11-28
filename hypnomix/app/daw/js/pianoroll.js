@@ -480,6 +480,25 @@
     state.scrollY = Math.max(0, Math.min(maxScrollY(), state.scrollY));
   }
 
+  /* change the rows (fold, key, scale) but keep the pitch in the middle of the view in the middle, so folding never
+     leaves the notes off screen */
+  function relayoutRows(change) {
+    const gh = (state.gridCv && state.gridCv.clientHeight) || 140;
+    const mid = pitchOfY(gh / 2);
+    change();
+    const vp = visiblePitches();
+    let row;
+    if (vp && vp.length) {
+      let p = vp[0];
+      vp.forEach((q) => { if (Math.abs(q - mid) < Math.abs(p - mid)) p = q; });
+      row = vp.length - 1 - vp.indexOf(p);
+    } else {
+      row = MAX_PITCH - mid;
+    }
+    state.scrollY = row * ROW_H + ROW_H / 2 - gh / 2;
+    clampScrollY();
+  }
+
   /* ── coordinate helpers ── */
   const xOfBeat = (b) => (b * state.zoom) - state.scrollX;
   const beatOfX = (x) => Math.max(0, (x + state.scrollX) / state.zoom);
@@ -833,7 +852,7 @@
 
     const keySel = h('select.pr-key-sel', {
       'aria-label': 'Scale root key',
-      onchange: (e) => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; clampScrollY(); state.dirty = true; draw(); },
+      onchange: (e) => { relayoutRows(() => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; }); state.dirty = true; draw(); },
     }, ...NOTE_NAMES.map((nm, idx) => h('option', { value: String(idx) }, nm)));
     keySel.value = String(state.scaleRoot);
 
@@ -845,7 +864,7 @@
     }
     const scaleSel = h('select.pr-scale-sel', {
       'aria-label': 'Piano roll scale',
-      onchange: (e) => { state.scaleId = e.target.value; state.scaleTouched = true; clampScrollY(); state.dirty = true; draw(); },
+      onchange: (e) => { relayoutRows(() => { state.scaleId = e.target.value; state.scaleTouched = true; }); state.dirty = true; draw(); },
     }, ...scaleOpts);
     scaleSel.value = state.scaleId;
 
@@ -854,9 +873,8 @@
       'aria-label': 'Fold to scale',
       'aria-pressed': String(state.foldToScale),
       onclick: () => {
-        state.foldToScale = !state.foldToScale;
+        relayoutRows(() => { state.foldToScale = !state.foldToScale; });
         foldBtn.setAttribute && foldBtn.setAttribute('aria-pressed', String(state.foldToScale));
-        clampScrollY();
         state.dirty = true;
         draw();
       },
@@ -1038,6 +1056,7 @@
     visiblePitches,
     maxScrollY,
     clampScrollY,
+    relayoutRows,
     generatorRange,
     applyMidiTool,
     midiToolAvailable,

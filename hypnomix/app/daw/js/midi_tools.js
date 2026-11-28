@@ -284,8 +284,9 @@
     const s = clamp(Math.round(steps || 16), 1, 64);
     const k = clamp(Math.round(pulses || 0), 0, s);
     const pat = [];
+    /* pulses spread evenly with the first on step 1 (the downbeat), e.g. 3 of 8 = x..x..x. */
     for (let i = 0; i < s; i++) {
-      pat.push(Math.floor(((i + 1) * k) / s) > Math.floor((i * k) / s));
+      pat.push((i * k) % s < k);
     }
     return pat;
   }
