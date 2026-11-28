@@ -39,7 +39,7 @@
   --tx0: #ede6da;
   --tx1: #c8bfb1;
   --tx2: #968c7f;
-  --tx3: #675f56;
+  --tx3: #92897d;
   --acc: #e0895d;
   --acc-2: rgba(224,137,93,.15);
   --acc-ink: #1b120c;
@@ -72,7 +72,7 @@
   --tx0: #25211d;
   --tx1: #3f3933;
   --tx2: #6b6259;
-  --tx3: #9a9084;
+  --tx3: #6b625a;                /* 4.5:1 on --bg2 needs about --tx2 here; never darker than it */
   --acc: #b2562d;
   --acc-2: rgba(178,86,45,.13);
   --acc-ink: #fff8f2;
@@ -185,7 +185,15 @@ button { cursor: default; }
 [data-theme="light"] .btn kbd, [data-theme="light"] .kbd { background: rgba(0,0,0,.08); }
 .tog {
   width: 18px; height: 16px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3);
-  font: 700 9px/14px var(--mono); color: var(--tx2); text-align: center; padding: 0;
+  font: 700 9px/14px var(--mono); color: var(--tx2); text-align: center; padding: 0; position: relative;
+}
+.tog::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); z-index: -1; }
+/* the hit areas overlap across the 2 px gaps: z-index -1 inside an isolated row keeps every drawn toggle above its
+   neighbours' hit areas, so a tap on the right edge of M never lands on S (or S on record arm) */
+.th-ctl, .s-foot .row, .rec-track-row, .cell > div { isolation: isolate; }
+:has(> .tog) { isolation: isolate; }
+@media (pointer: coarse) {
+  .tog::after { width: 32px; height: 32px; }
 }
 .tog:hover { color: var(--tx0); }
 .tog.m.on { background: var(--warn); border-color: var(--warn); color: #1c1600; }
@@ -777,6 +785,27 @@ button { cursor: default; }
   .app, .app.dock-short { grid-template-areas: "appbar appbar appbar" "top top top" "browser main main" "browser dev dock" "status status status"; }
   :root { --dock-w: 300px; }
   .views.seg button { padding: 0 var(--s4); }
+}
+/* phone / very narrow windows (<=600 px): single column, devices stack under lanes, Assistant collapses to a bar */
+@media (max-width: 600px) {
+  :root { --browser-w: 0px; --dock-w: 0px; --bottom-h: 180px; }
+  .app, .app.dock-short {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) var(--bottom-h) auto var(--status-h);
+    grid-template-areas:
+      "appbar"
+      "top"
+      "main"
+      "dev"
+      "dock"
+      "status";
+  }
+  .topbar > *:not(.brand) { flex-shrink: 1; min-width: 0; }
+  .topbar .views, .topbar .transport, .topbar .top-right { margin-left: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .topbar .views::-webkit-scrollbar, .topbar .transport::-webkit-scrollbar, .topbar .top-right::-webkit-scrollbar { display: none; }
+  .assistant { max-height: 32px; overflow: hidden; }
+  .assistant:focus-within { max-height: 42vh; }
+  .status { gap: var(--s3); overflow: hidden; }
 }
 
 /* the hypnomix app around the DAW view: links to its other tabs, and the engine panel */

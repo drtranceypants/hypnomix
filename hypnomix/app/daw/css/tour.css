@@ -67,6 +67,13 @@
   .tour-acts { justify-content: flex-start; }
   .tour-title { font-size: var(--fs-l); }
 }
+/* 1001–1100 px: wrap the top bar onto two rows and hide the version label (already in the status bar) so Tour, Theme and ? stay on screen */
+@media (max-width: 1100px) {
+  .app { --top-h: 72px; }
+  .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
+  .topbar .top-right { flex-wrap: wrap; }
+  .topbar .ver { display: none; }
+}
 /* a window narrower than the whole top bar (about 1000 px and less): the bar wraps onto more rows, so Save, Engine, Tour,
    Theme and ? are always on screen (the top row of the grid grows with it). Its three blocks (name and views, transport,
    Save to ?) take a row each from 1000 px down, measured in the real page at 1000, 900, 800 and 640 px: two rows hid the third */
@@ -78,6 +85,11 @@
 @media (max-width: 700px) {
   .tour-offer { right: calc(368px + 8px); }              /* clear of the Assistant's buttons (it is outside .app, so --dock-w is not here) */
   .app.dock-min ~ .tour-offer { right: 8px; }
+}
+@media (max-width: 600px) {
+  .tour-offer { left: 8px; right: 8px; bottom: calc(var(--status-h, 22px) + 40px); width: auto; }
+  .app { --top-h: auto; }                                /* phone: the wrapped top bar sets its own height (four rows at 390 px), so Save to ? are never cut off */
+  .noeng { top: calc(var(--app-h) + 151px); }            /* live.css sums --top-h for this overlay, which does not work with auto */
 }
 @media (prefers-reduced-motion: reduce) {
   .tour-spot { transition: none; }
