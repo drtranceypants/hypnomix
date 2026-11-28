@@ -62,6 +62,44 @@ class StudioDefaults(unittest.TestCase):
         all_ids = [int(el.get("id")) for el in root.iter() if el.get("id") and el.get("id").isdigit()]
         self.assertEqual(len(all_ids), len(set(all_ids)))
 
+    def test_ace_and_limiter_port_values_are_the_plugins_defaults(self):
+        out, _ = SD.insert_defaults(self.ardour)
+        root = ET.parse(out).getroot()
+        master = [rt for rt in root.find("Routes").findall("Route") if rt.get("name") == "Master"][0]
+        by_uid = {p.get("unique-id"): p for p in master.findall("Processor") if p.get("type") == "lv2"}
+
+        def ports(uid):
+            return {pt.get("symbol"): pt.get("value") for pt in by_uid[uid].find("lv2").findall("Port")}
+        eq = ports("urn:ardour:a-eq")
+        self.assertEqual((eq["g1"], eq["master"], eq["enable"]), ("0", "0", "1"))
+        self.assertNotIn("hpon", eq)                               # new controls only when a value needs them
+        comp = ports("urn:ardour:a-comp#stereo")
+        self.assertEqual((comp["thr"], comp["rat"], comp["mak"], comp["enable"]), ("0", "4", "0", "1"))
+        lim = ports("urn:hypnomix:limiter")
+        self.assertEqual(lim, {"gain": "0", "ceiling": "-1", "release": "100", "lookahead": "1.5",
+                               "truepeak": "1", "enable": "1"})
+        self.assertEqual(by_uid["urn:ardour:a-eq"].get("count"), "2")        # mono plug-in: one per channel
+
+    def test_an_active_plugin_already_there_is_not_added_again(self):
+        xml = SESSION_XML.replace(
+            '<Processor id="12" name="Amp" active="1" type="amp"/>',
+            '<Processor id="14" name="ACE EQ" active="1" type="lv2" unique-id="urn:ardour:a-eq"/>'
+            '<Processor id="12" name="Amp" active="1" type="amp"/>', 1)
+        self.ardour.write_text(xml, encoding="utf-8")
+        out, added = SD.insert_defaults(self.ardour)
+        self.assertEqual(added, 4)
+        lead = [rt for rt in ET.parse(out).getroot().find("Routes").findall("Route") if rt.get("name") == "Lead"][0]
+        uids = [p.get("unique-id") for p in lead.findall("Processor") if p.get("type") == "lv2"]
+        self.assertEqual(uids.count("urn:ardour:a-eq"), 1)
+
+    def test_renamed_folder_reads_the_original_not_an_earlier_copy(self):
+        moved = self.t / "Renamed"
+        self.sess.rename(moved)
+        out1, _ = SD.insert_defaults(moved)
+        out2, _ = SD.insert_defaults(moved)
+        self.assertEqual(out1.name, "Demo (hypnomix defaults).ardour")
+        self.assertEqual(out2.name, "Demo (hypnomix defaults 2).ardour")
+
     def test_second_run_writes_numbered_copy_and_folder_input_works(self):
         out1, _ = SD.insert_defaults(self.sess)
         out2, _ = SD.insert_defaults(self.sess)

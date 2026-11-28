@@ -19,14 +19,16 @@ from pathlib import Path
 from hypnomix.project import als_devices as AD
 from hypnomix.project import ardour as AR
 
-# Hypnomix Limiter LV2 ports (same shape as als_devices.PLUGINS entries).
+# Hypnomix Limiter LV2 control inputs (same shape as als_devices.PLUGINS entries), as its .ttl in HypnoMix Studio's
+# libs/plugins describes them: the plug-in's own defaults, so the copy starts exactly as one added from the menu.
 LIMITER_URI = "urn:hypnomix:limiter"
 LIMITER_PORTS = [
-    (0, "gain", "Gain", 0.0, -24.0, 24.0, False),
-    (1, "ceiling", "Ceiling", -1.0, -24.0, 0.0, False),
-    (2, "release", "Release", 50.0, 1.0, 500.0, False),
-    (3, "lookahead", "Lookahead", 1.5, 0.0, 10.0, False),
+    (0, "gain", "Gain", 0.0, -12.0, 24.0, False),
+    (1, "ceiling", "Ceiling", -1.0, -12.0, 0.0, False),
+    (2, "release", "Release", 100.0, 5.0, 1000.0, False),
+    (3, "lookahead", "Lookahead", 1.5, 0.5, 10.0, False),
     (4, "truepeak", "True Peak", 1, 0, 1, True),
+    (5, "enable", "Enable", 1, 0, 1, True),
 ]
 EXTRA_PLUGINS = {
     "Hypnomix Limiter": (LIMITER_URI, LIMITER_PORTS, 2),
@@ -45,10 +47,11 @@ def _resolve_session(path):
         exact = p / f"{p.name}.ardour"
         if exact.is_file():
             return exact
-        hits = sorted(p.glob("*.ardour"))
+        hits = sorted(x for x in p.glob("*.ardour") if x.is_file() and not x.name.startswith("."))
         if not hits:
             raise ValueError(f"{p.name}: no .ardour session file in this folder")
-        return hits[0]
+        own = [x for x in hits if "(hypnomix defaults" not in x.stem]     # a renamed folder: never an earlier copy
+        return (own or hits)[0]
     if p.suffix.lower() != ".ardour":
         raise ValueError(f"{p.name}: not a HypnoMix Studio session (.ardour)")
     return p

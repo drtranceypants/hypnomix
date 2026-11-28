@@ -18,7 +18,7 @@ for it, a free plug-in from the HypnoMix store.
 
   --with-defaults   count the HypnoMix default devices as covering what they provide (on Live: EQ, compressor,
                     limiter and meter on Main; on REAPER: the meter on Main; on HypnoMix Studio: EQ and compressor
-                    on every track, plus EQ, compressor and limiter on Main). It is on by itself when Main
+                    on every audio track, plus EQ, compressor and limiter on Main). It is on by itself when Main
                     already carries HypnoMix Main; give the flag to force it
   --rescan-plugins  look for plug-ins again now, instead of using the list saved in your preferences
                     (`hypnomix plugins --save`)
@@ -512,7 +512,10 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
                 covered.add(job)
         if with_defaults:
             if daw == "ardour":
-                covered |= {"eq", "compressor", "limiter"} if is_main else {"eq", "compressor"}
+                if is_main:
+                    covered |= {"eq", "compressor", "limiter"}
+                elif t.kind != "midi":                   # studiodefaults leaves MIDI tracks as they are
+                    covered |= {"eq", "compressor"}
             elif is_main:
                 covered |= {"eq", "compressor", "limiter", "meter"} if daw == "live" else {"meter"}
         if any(re.search(r"hypnomixprobe", PL.norm(n)) for n in names):

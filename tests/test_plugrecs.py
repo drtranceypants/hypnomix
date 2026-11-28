@@ -424,6 +424,11 @@ class StudioDefaultsCoverage(unittest.TestCase):
         self.assertNotIn("Bass", [t["track"] for t in d_on["tracks"]])
         self.assertEqual(set(recs(d_on, "Main")), {"meter"})
 
+    def test_ardour_with_defaults_leaves_midi_tracks_uncovered(self):
+        p = proj(daw="ardour", tracks=[("Bass Synth", "midi", [])])
+        d_on = plan(p, found=[], with_defaults=True)
+        self.assertIn("compressor", recs(d_on, "Bass Synth"))     # studiodefaults puts nothing on a MIDI track
+
 
 if __name__ == "__main__":
     unittest.main()
