@@ -407,6 +407,7 @@ class Reader:
                                     "not checked on a real project: check the notes); software instruments are not "
                                     "carried")
         self.not_carried += [
+            "MIDI controllers and per-note expression are not read from .logicx projects",
             "region gain and fades, Flex Time and Flex Pitch, take folders other than the active comp",
             "sends, buses and output routing, solo, automation, plug-in and instrument settings (each track's "
             "plug-ins are listed by name)",
