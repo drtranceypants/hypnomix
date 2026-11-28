@@ -332,7 +332,8 @@ def write_ardour(src, out, items, scale=1.0):
         E.save(p, out)
         errs = E.check(src, out)
         if errs:
-            bad = Path(out).with_name(Path(out).stem + " (BROKEN, do not open).ardour")
+            from hypnomix.project import rpp
+            bad = rpp.free_name(Path(out).with_name(Path(out).stem + " (BROKEN, do not open).ardour"))     # never over an earlier one
             Path(out).rename(bad)
             sys.exit("the written session failed its structure check (renamed " + bad.name + "): " + "; ".join(errs))
     return lines, skipped, done
