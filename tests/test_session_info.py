@@ -247,6 +247,25 @@ class TestSessionInfoReader(unittest.TestCase):
             self.assertIn("not a readable session-info text export", r.stderr)
             self.assertIn("open it in your DAW", r.stderr)
 
+    def test_zero_or_empty_header_values_and_padded_bars(self):
+        # A sample rate or tempo of 0 (or empty) falls back with a note instead of dividing by zero.
+        rows = ("TRACK LISTING\nTRACK NAME:\tLead\nCHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+                "1\t1\tA\t{s}\t{e}\t{d}\tUnmuted\n")
+        with tempfile.TemporaryDirectory() as td:
+            z = Path(td) / "z.txt"
+            z.write_text("SESSION NAME:\tX\nSAMPLE RATE:\t0\nBIT DEPTH:\t24-bit\nTEMPO:\t\n\n"
+                         + rows.format(s="44100", e="88200", d="44100"), encoding="utf-8")
+            p = SI.read(z)
+            self.assertEqual(p.sample_rate, 44100)
+            self.assertAlmostEqual(p.tracks[0].clips[0].start, 1.0, places=4)
+            self.assertTrue(any("sample rate" in w for w in p.warnings))
+            t = Path(td) / "t.txt"
+            t.write_text("SESSION NAME:\tX\nSAMPLE RATE:\t48000\nBIT DEPTH:\t24-bit\n\nTEMPO MAP\nTEMPO:\t0\n\n"
+                         + rows.format(s="2| 1| 000", e="3|1|000", d="1|0|000"), encoding="utf-8")
+            c = SI.read(t).tracks[0].clips[0]
+            self.assertAlmostEqual(c.start, 2.0, places=4)      # 120 BPM kept, padded bars|beats read
+            self.assertAlmostEqual(c.length, 2.0, places=4)
+
     def test_scan_folder_uses_session_info_reader(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td) / "song"

@@ -30,7 +30,7 @@ _KNOWN_SECTIONS = {
 
 _TC_RE = re.compile(r"^(\d+):(\d{2}):(\d{2})[:;](\d{2})(?:\.(\d+))?$")
 _MINSEC_RE = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2})\.(\d+)$")
-_BARS_RE = re.compile(r"^(\d+)\|(\d+)\|(\d+)$")
+_BARS_RE = re.compile(r"^(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)$")   # "2|1|000" or padded "2| 1| 000"
 _SAMPLES_RE = re.compile(r"^(\d+)(?:\s+samples?)?$", re.I)
 
 
@@ -225,7 +225,10 @@ def read(path, audio_dir=None):
             if k == "SAMPLE RATE":
                 try:
                     sr = int(round(float(v.split()[0])))
-                except ValueError:
+                except (ValueError, IndexError):
+                    sr = 0
+                if sr <= 0:
+                    sr = 44100
                     warnings.append(f"could not read sample rate ({v}); using 44100 Hz")
             elif k == "TIMECODE FORMAT":
                 fps = _parse_fps(v)
@@ -236,7 +239,7 @@ def read(path, audio_dir=None):
                     t_val = float(v.split()[0])
                     if t_val > 0:
                         tempo = t_val
-                except ValueError:
+                except (ValueError, IndexError):
                     pass
             elif k in ("METER", "TIME SIGNATURE"):
                 m = re.match(r"(\d+)\s*/\s*(\d+)", v)
@@ -286,8 +289,10 @@ def read(path, audio_dir=None):
                     k, v = s.split(":", 1)
                     if k.strip().upper() == "TEMPO":
                         try:
-                            tempo = float(v.strip().split()[0])
-                        except ValueError:
+                            t_val = float(v.strip().split()[0])
+                            if t_val > 0:
+                                tempo = t_val
+                        except (ValueError, IndexError):
                             pass
                     continue
                 cols = _split_row(ln)
