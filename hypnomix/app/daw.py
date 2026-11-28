@@ -505,6 +505,7 @@ class Engine:
         self._tools = (0.0, None)
         self.dummy = False                         # started on the Dummy backend because no audio device would start
         self.notice = ""                           # a plain note for the DAW view (why there is no sound)
+        self.hung_plugin = False                   # True after exit code 75 (audio thread hung by a plug-in)
         self.backend = ""                          # the backend the engine said it runs on (its READY line)
         self.dirty = False                         # a changing call went through since the last save (or since it started)
         self._edits = 0                            # changes so far: a save only clears what it saw
@@ -1008,7 +1009,11 @@ class Engine:
                 return
             self.restarts.append(now)
             self.state = "crashed"
-            self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
+            if code == 75:
+                self.hung_plugin = True
+                self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
+            else:
+                self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
         self.start(wait=False, _restart_gen=gen)
 
     # ---------------------------------------------------------------- talking to it
@@ -1164,6 +1169,7 @@ class Engine:
                         session=self.session, new=list(self.new) if self.new else None, error=self.error,
                         restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
                         backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
+                        hung_plugin=self.hung_plugin,
                         dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)

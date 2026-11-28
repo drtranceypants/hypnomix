@@ -138,12 +138,10 @@ streaming`): never the name the engine's MCP surface gives itself in its `initia
 changes nothing on the page. Tests: `tests/test_daw_topbar.py`.
 
 **Plug-in notices.** When the engine lists `plugin_scan_status` and `plugin_blocklist` (`tools/list`, read at runtime; the feature is hidden
-otherwise), a plug-in that failed its scan, was blocklisted after a crash or bypassed by the watchdog gets one calm dialog per
-plug-in (`js/plugin_health.js`): what happened, that the session is safe, **Keep it off** or **Try again** (`plugin_blocklist` remove +
-`plugin_rescan`). The three tools are on `READ_ONLY_TOOLS` (the engine's plug-in list, not the session), so they never mark it unsaved,
+otherwise), a plug-in that failed its scan, was blocklisted after a crash or audio-thread hang (exit code 75 sets `hung_plugin` in `ENGINE.status()`), or was bypassed by the watchdog gets one calm dialog per
+plug-in (`js/plugin_health.js`): what happened, that the session is safe, **Keep it off** (remembered per kind and id, and clearing bypassed entries via `plugin_blocklist` `clear_bypassed`) or **Try again** (`plugin_blocklist` remove, or `plugin_rescan` for the item's format; scan failures are skipped while `plugin_scan_status.scanning` is true). The three tools are on `READ_ONLY_TOOLS` (the engine's plug-in list, not the session), so they never mark it unsaved,
 and the Assistant is never offered them (`daw_assist.NEVER_OFFERED`): unblocking or rescanning is the person's choice in that dialog.
-When the engine stops unexpectedly the message names the last plug-in being loaded when known. Tested against the app mock only:
-`tests/test_daw_plugin_crash.py`. Wiki: the DAW article.
+Tested against the app mock and `daw.py`: `tests/test_daw_plugin_crash.py`. Wiki: the DAW article.
 
 **Guided tours.** The DAW view can show people around on its own screen, optionally: the first time it opens, a small
 card offers **Show me around** or **Not now** (it takes no focus, and the answer is remembered); the **Tour** button in the

@@ -1,10 +1,11 @@
-/* Hypnomix · calm plug-in crash / scan-failure / watchdog-bypass notices.
+/* Hypnomix · calm plug-in crash / hang / scan-failure / watchdog-bypass notices.
    Reads tools/list at runtime and hides itself when plugin_scan_status and plugin_blocklist are missing.
    Shows a calm message once per plug-in: what happened, that the session is safe, and Keep it off / Try again. */
 (function () {
   'use strict';
   const HX = window.HX;
   const STORAGE_KEY = 'hx_plugin_health_kept_off_v1';
+  const HANG_RE = /hung|watchdog/i;
 
   function loadKeptOff() {
     const s = new Set();
@@ -28,16 +29,21 @@
     const parts = String(p).replace(/[\\/]+$/, '').split(/[\\/]/);
     return parts[parts.length - 1] || String(p);
   }
+  function seenKey(item) {
+    const kind = (item && (item.kind || item.status)) || 'failed';
+    const id = (item && (item.id || item.name)) || '';
+    return kind + ':' + id;
+  }
 
   const seen = loadKeptOff();
-  const showing = new Set();   // plug-ins whose dialog is open now
+  const showing = new Set();   // kind:id whose dialog is open now
   let running = null;          // the check under way, if any
   const PH = (HX.pluginHealth = {
-    lastCrashed: '',
+    hungPlugin: false,
     seen,
-    noteLoading(name) { if (name) PH.lastCrashed = String(name); },
-    clearKeptOff(id) {
-      if (id) { seen.delete(String(id)); } else { seen.clear(); }
+    seenKey,
+    clearKeptOff(key) {
+      if (key) { seen.delete(String(key)); } else { seen.clear(); }
       saveKeptOff(seen);
     },
     available() {
@@ -60,20 +66,21 @@
       const st = item.kind || item.status || 'failed';
       let what = name + ' could not be loaded.';
       if (st === 'bypassed') what = name + ' was bypassed by the watchdog to keep audio running.';
-      else if (st === 'blocklisted') what = name + ' was blocklisted after a crash.';
-      else what = name + ' failed during plug-in scanning.';
+      else if (st === 'blocklisted') {
+        what = HANG_RE.test(item.reason || '')
+          ? name + ' hung the audio thread and was blocklisted.'
+          : name + ' was blocklisted after a crash.';
+      } else what = name + ' failed during plug-in scanning.';
       const reason = item.reason ? ' (' + item.reason + ')' : '';
       return what + reason + ' Your session is safe.';
     },
-    formatStoppedMessage(st) {
-      const last = (st && st.lastPlugin) || PH.lastCrashed;
-      if (last) return 'The engine stopped unexpectedly while loading ' + last + ': press Start (top right) to open the session again. Changes you had not saved may be lost with it, and the undo history is dropped when the session is read again.';
+    formatStoppedMessage() {
       return 'The engine stopped unexpectedly: press Start (top right) to open the session again. Changes you had not saved may be lost with it, and the undo history is dropped when the session is read again.';
     },
     async tryAgain(item) {
       const id = item.id || item.name;
       const kind = item.kind || item.status;
-      seen.delete(String(id));
+      seen.delete(seenKey(item));
       saveKeptOff(seen);
       /* a refused or failed call says so: never 'Removed' or 'Rescanning' when the engine did not do it */
       const failed = (e) => { HX.toast && HX.toast('Could not try ' + (item.name || id) + ' again: ' + ((e && e.message) || 'the engine did not answer') + '.', 5000); return false; };
@@ -81,14 +88,18 @@
         if (await PH.call('plugin_blocklist', { action: 'remove', id }).then(() => true, failed))
           HX.toast && HX.toast('Removed ' + (item.name || id) + ' from the blocklist.', 3200);
       } else if (kind === 'failed' && PH.hasTool('plugin_rescan')) {
-        if (await PH.call('plugin_rescan', { force: true }).then(() => true, failed))
-          HX.toast && HX.toast('Rescanning ' + (item.name || id) + '…', 3200);
+        const args = { force: true };
+        const fmt = item.format ? String(item.format).toLowerCase() : '';
+        if (fmt) args.formats = [fmt];
+        if (await PH.call('plugin_rescan', args).then(() => true, failed)) {
+          HX.toast && HX.toast(fmt ? 'Rescanning ' + fmt.toUpperCase() + ' plug-ins for ' + (item.name || id) + '…' : 'Rescanning plug-ins…', 3200);
+        }
       } else {
         HX.toast && HX.toast('Re-enable ' + (item.name || id) + ' in the device chain to try it again.', 3200);
       }
     },
     async notifyOne(item) {
-      const key = String(item.id || item.name || '');
+      const key = seenKey(item);
       if (seen.has(key) || showing.has(key)) return null;   // remembered, or its dialog is already open
       showing.add(key);
       try { return await PH._notify(item, key); } finally { showing.delete(key); }
@@ -108,6 +119,9 @@
         } else {
           seen.add(key);
           saveKeptOff(seen);
+          if (kind === 'bypassed' && PH.hasTool('plugin_blocklist')) {
+            PH.call('plugin_blocklist', { action: 'clear_bypassed', id: item.id || item.name }).catch(() => {});
+          }
         }
         return choice;
       }
@@ -118,12 +132,14 @@
     },
     /* one check at a time: the view says 'live' more than once as it connects (the poll, then the meter stream), and
        two checks at once would each open a dialog for the same plug-in */
-    check() {
+    check(opts) {
+      if (opts && opts.hungPlugin) PH.hungPlugin = true;
       if (!running) running = PH._check().finally(() => { running = null; });
       return running;
     },
     async _check() {
       if (!PH.available()) return [];
+      const hung = PH.hungPlugin;
       const items = [];
       const byKey = new Map();
       const add = (x, kind) => {
@@ -135,13 +151,15 @@
           const st = x.status || 'error';
           if (st !== 'error' && st !== 'timeout' && st !== 'incompatible' && st !== 'blacklisted' && st !== 'failed') return;
         }
-        const k = id + ':' + kind;
+        const k = kind + ':' + id;
         if (!byKey.has(k)) byKey.set(k, Object.assign({}, x, { id, name, kind, status: kind, reason: x.reason || '' }));
       };
       if (PH.hasTool('plugin_scan_status')) {
         try {
           const st = await PH.call('plugin_scan_status', {});
-          ((st && st.failed) || []).forEach((x) => add(x, 'failed'));
+          if (!(st && st.scanning)) {
+            ((st && st.failed) || []).forEach((x) => add(x, 'failed'));
+          }
           ((st && st.bypassed) || []).forEach((x) => add(x, 'bypassed'));
         } catch (e) {}
       }
@@ -150,13 +168,17 @@
           const bl = await PH.call('plugin_blocklist', { action: 'list' });
           const entries = (bl && bl.entries) || [];
           entries.forEach((x) => {
-            if (x && x.id && x.reason && /crash/i.test(x.reason)) PH.lastCrashed = x.name || x.id;
             add(x, 'blocklisted');
+            if (hung && x && x.id && HANG_RE.test(x.reason || '')) {
+              seen.delete('blocklisted:' + x.id);
+            }
           });
+          if (hung) PH.hungPlugin = false;
         } catch (e) {}
       }
       for (const item of byKey.values()) {
-        if (!seen.has(String(item.id)) && !showing.has(String(item.id))) {
+        const key = seenKey(item);
+        if (!seen.has(key) && !showing.has(key)) {
           items.push(item);
           await PH.notifyOne(item);
         }
@@ -166,4 +188,10 @@
   });
 
   HX.on && HX.on('live', () => { if (HX.mcp && HX.mcp.connected) PH.check(); });
+  HX.on && HX.on('engine-app', (st) => {
+    if (st && st.hung_plugin) {
+      PH.hungPlugin = true;
+      if (HX.mcp && HX.mcp.connected) PH.check();
+    }
+  });
 })();

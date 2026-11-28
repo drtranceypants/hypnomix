@@ -258,11 +258,25 @@
           mockHealth.blocklist = mockHealth.blocklist.filter((x) => x.id !== args.id);
           return Promise.resolve({ ok: true, action: 'remove', id: args.id, removed: mockHealth.blocklist.length < before, count: mockHealth.blocklist.length, entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
         }
+        if (args.action === 'clear_bypassed') {
+          const before = mockHealth.bypassed.length;
+          if (args.id) mockHealth.bypassed = mockHealth.bypassed.filter((x) => x.id !== args.id);
+          else mockHealth.bypassed = [];
+          return Promise.resolve({ ok: true, action: 'clear_bypassed', id: args.id || '', cleared: before - mockHealth.bypassed.length });
+        }
         return Promise.resolve({ ok: true, action: 'list', count: mockHealth.blocklist.length, entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
       }
       if (name === 'plugin_rescan') {
         mockHealth.rescanCalls++;
-        if (args.force) mockHealth.failed = [];
+        mockHealth.lastRescanArgs = Object.assign({}, args);
+        if (args.force) {
+          if (Array.isArray(args.formats) && args.formats.length) {
+            const fmts = new Set(args.formats.map((f) => String(f).toLowerCase()));
+            mockHealth.failed = mockHealth.failed.filter((x) => !fmts.has(String(x.format || '').toLowerCase()));
+          } else {
+            mockHealth.failed = [];
+          }
+        }
         return Promise.resolve({ ok: true, started: true, scanning: false });
       }
       return Promise.reject(new Error('Unknown mock plugin health tool: ' + name));

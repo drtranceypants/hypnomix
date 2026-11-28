@@ -1,7 +1,9 @@
-"""Tests for calm plug-in crash / scan-failure / watchdog-bypass notices
+"""Tests for calm plug-in crash / hang / scan-failure / watchdog-bypass notices
 (r24-app-plugin-crash-message): engine_tools_shape.json entries, mock tools,
-once-per-plugin calm dialog with Keep it off / Try again (blocklist remove + rescan),
-runtime hiding when tools are absent, and engine-stopped message naming last plug-in."""
+once-per-plugin calm dialog with Keep it off / Try again (blocklist remove,
+format-scoped rescan, clear_bypassed), exit code 75 hung plug-in handling,
+scanning suppression, kind:id remembered keys, and runtime hiding."""
+import io
 import json
 import unittest
 from pathlib import Path
@@ -43,8 +45,36 @@ class EngineToolsShapeHasHealthTools(unittest.TestCase):
         self.assertFalse(DA.PLUGIN_HEALTH_TOOLS & set(DA.offered(names, view="mixer", enabled=DA.GROUPS)))
 
 
+class DawExit75HungPlugin(unittest.TestCase):
+    """Exit code 75 (audio thread hung by a plug-in) sets hung_plugin in Engine.status() and restarts."""
+
+    def test_exit_75_sets_hung_plugin_flag_and_restarts(self):
+        from hypnomix.app.daw import Engine
+
+        eng = Engine(binary="/nonexistent/engine")
+        eng._gen = 1
+        eng.state = "running"
+        eng.mode = "engine"
+        restarted = []
+        eng.start = lambda **kw: restarted.append(kw)
+
+        class FakeProc:
+            pid = 42424
+            stdout = io.StringIO("")
+            def wait(self): return 75
+            def poll(self): return 75
+
+        eng._read(FakeProc(), 1)
+        st = eng.status()
+        self.assertEqual(st["state"], "crashed")
+        self.assertTrue(st["hung_plugin"])
+        self.assertIn("75", st["error"])
+        self.assertEqual(len(restarted), 1)
+        self.assertEqual(restarted[0]["_restart_gen"], 1)
+
+
 class PluginCrashMessageFlow(unittest.TestCase):
-    def test_once_per_plugin_retry_and_stopped_message(self):
+    def test_once_per_plugin_retry_clear_bypassed_and_stopped_message(self):
         r = run_js(
             self,
             TRACKS
@@ -66,8 +96,10 @@ HX.pluginHealth.check().then(function (first) {
   out.firstButtons = dialogs[0] ? dialogs[0].buttons.map(function (b) { return b.label; }) : [];
   out.bypassedButtons = dialogs[1] ? dialogs[1].buttons.map(function (b) { return b.label; }) : [];
   out.rescanCallsAfterRetry = HX.MOCK_PLUGIN_HEALTH.rescanCalls;
+  out.lastRescanArgs = HX.MOCK_PLUGIN_HEALTH.lastRescanArgs;
   out.blocklistAfterRetry = HX.MOCK_PLUGIN_HEALTH.blocklist.length;
-  out.stoppedNamed = HX.pluginHealth.formatStoppedMessage({});
+  out.bypassedAfterKeep = HX.MOCK_PLUGIN_HEALTH.bypassed.length;
+  out.stoppedMessage = HX.pluginHealth.formatStoppedMessage({});
   return HX.pluginHealth.check();
 }).then(function (second) {
   out.secondCount = second.length;
@@ -92,18 +124,79 @@ HX.pluginHealth.check().then(function (first) {
         self.assertEqual(r["firstButtons"], ["Keep it off", "Try again"])
         self.assertEqual(r["bypassedButtons"], ["Keep it off"])
         self.assertEqual(r["rescanCallsAfterRetry"], 1)
+        self.assertEqual(r["lastRescanArgs"], {"force": True, "formats": ["vst3"]})
         self.assertEqual(r["blocklistAfterRetry"], 0)
-        self.assertIn("au:bad-crash", r["stoppedNamed"])
+        self.assertEqual(r["bypassedAfterKeep"], 0)
+        self.assertNotIn("au:bad-crash", r["stoppedMessage"])
+        self.assertIn("stopped unexpectedly", r["stoppedMessage"])
         self.assertEqual(r["secondCount"], 0)
         self.assertEqual(r["dialogCount2"], r["dialogCount1"])
         self.assertFalse(r["availableWhenMissing"])
         self.assertEqual(r["countWhenMissing"], 0)
 
 
+class HungPluginAndScanningAndKindKey(unittest.TestCase):
+    """Exit-75 hung plug-in notice says it hung (not crashed) even if previously kept off;
+    scan failures are skipped while scanning is true; remembered choices are keyed by kind:id."""
+
+    def test_hung_plugin_message_scanning_skip_and_kind_key(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+HX.mcp = { connected: true, tools: ['plugin_scan_status', 'plugin_blocklist', 'plugin_rescan'],
+  has: function (n) { return this.tools.includes(n); },
+  call: function (n, a) { return HX.mockPluginHealthTools.call(n, a); } };
+
+HX.MOCK_PLUGIN_HEALTH.scanning = true;
+HX.MOCK_PLUGIN_HEALTH.failed = [
+  { format: 'vst3', path: '/Library/Audio/Plug-Ins/VST3/StillScanning.vst3', status: 'error', reason: 'Busy' }
+];
+HX.MOCK_PLUGIN_HEALTH.bypassed = [
+  { id: 'au:same-id', name: 'SamePlug', elapsedMs: 60, reason: 'Watchdog timeout' }
+];
+HX.MOCK_PLUGIN_HEALTH.blocklist = [
+  { id: 'au:hung-synth', reason: 'Hung audio thread past watchdog limit' }
+];
+
+/* pretend au:hung-synth was kept off earlier */
+HX.pluginHealth.seen.add('blocklisted:au:hung-synth');
+
+var dialogs = [];
+HX.dialog = function (opts) {
+  dialogs.push({ title: opts.title, body: opts.body });
+  return Promise.resolve('keep');
+};
+
+var out = {};
+/* trigger engine-app with hung_plugin: true -> should announce au:hung-synth as hung, skip StillScanning while scanning=true */
+HX.pluginHealth.check({ hungPlugin: true }).then(function () {
+  out.firstDialogs = dialogs.slice();
+  /* now au:same-id was kept off as bypassed; if it later appears as blocklisted, it must still be announced */
+  HX.MOCK_PLUGIN_HEALTH.blocklist.push({ id: 'au:same-id', reason: 'Crashed engine during previous load' });
+  dialogs.length = 0;
+  return HX.pluginHealth.check();
+}).then(function () {
+  out.secondDialogs = dialogs.slice();
+  print(JSON.stringify(out));
+});
+""",
+            ["store.js", "mock.js", "plugin_health.js"],
+        )
+        titles1 = [d["title"] for d in r["firstDialogs"]]
+        self.assertNotIn("Plug-in turned off: StillScanning.vst3", titles1)
+        hung = [d for d in r["firstDialogs"] if "au:hung-synth" in d["title"]]
+        self.assertEqual(len(hung), 1, r["firstDialogs"])
+        self.assertIn("hung the audio thread", hung[0]["body"])
+        self.assertNotIn("after a crash", hung[0]["body"])
+        self.assertEqual([d["title"] for d in r["secondDialogs"]], ["Plug-in turned off: au:same-id"])
+        self.assertIn("blocklisted after a crash", r["secondDialogs"][0]["body"])
+
+
 class OneDialogAtATimeAndHonestRetry(unittest.TestCase):
     """The view says 'live' twice as it connects (the poll, then the meter stream): one dialog per plug-in, not two.
     Try again on a blocklisted plug-in sends {action: 'remove', id}; a refused call never says 'Removed'. Keep it off is
-    remembered in localStorage and survives a reload of the page."""
+    remembered in localStorage by kind:id and survives a reload of the page."""
 
     def test_two_live_events_one_dialog_retry_shape_and_kept_off_after_reload(self):
         r = run_js_after(
@@ -141,6 +234,7 @@ ticks(40).then(function () {
   return ticks(40);
 }).then(function () {
   out.remove = calls.filter(function (c) { return c[0] === 'plugin_blocklist' && c[1].action === 'remove'; }).map(function (c) { return c[1]; });
+  out.clearBypassed = calls.filter(function (c) { return c[0] === 'plugin_blocklist' && c[1].action === 'clear_bypassed'; }).map(function (c) { return c[1]; });
   out.toasts = toasts.slice();
   out.dialogs = dialogs.slice();
   out.stored = JSON.parse(store['hx_plugin_health_kept_off_v1'] || '[]');
@@ -158,11 +252,12 @@ ticks(40).then(function () {
         self.assertEqual(r["openAtOnce"], ["Plug-in turned off: BrokenDemo.vst3"])      # one dialog, not one per 'live'
         self.assertEqual(len(r["dialogs"]), 3, r["dialogs"])
         self.assertEqual(r["remove"], [{"action": "remove", "id": "au:bad-crash"}])
+        self.assertEqual(r["clearBypassed"], [{"action": "clear_bypassed", "id": "vst3:watchdog-1"}])
         self.assertFalse([t for t in r["toasts"] if t.startswith("Removed")], r["toasts"])
         self.assertTrue([t for t in r["toasts"] if t.startswith("Could not try")], r["toasts"])
-        self.assertIn("/Library/Audio/Plug-Ins/VST3/BrokenDemo.vst3", r["stored"])
-        self.assertIn("vst3:watchdog-1", r["stored"])
-        self.assertNotIn("au:bad-crash", r["stored"])                                 # Try again forgets it
+        self.assertIn("failed:/Library/Audio/Plug-Ins/VST3/BrokenDemo.vst3", r["stored"])
+        self.assertIn("bypassed:vst3:watchdog-1", r["stored"])
+        self.assertNotIn("blocklisted:au:bad-crash", r["stored"])                      # Try again forgets it
         self.assertEqual(r["afterReload"], ["Plug-in turned off: au:bad-crash"])     # failed again: announced again
 
 
