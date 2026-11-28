@@ -52,9 +52,10 @@ def _rgba_of(rt):
     if not raw:
         return None
     try:
-        return int(raw) & 0xFFFFFFFF
+        rgba = int(raw) & 0xFFFFFFFF
     except ValueError:
         return None
+    return rgba or None          # 0 is "no colour set", not black
 
 
 def _hex_colour(rgba):
@@ -308,6 +309,9 @@ def _prepare_audio_file(tk, dest_dir, cache):
     else:
         chans = []
         sr = None
+        subtype = sf.info(str(paths[0])).subtype     # keep the bit depth of the split files
+        if not sf.check_format("WAV", subtype):
+            subtype = "FLOAT"
         for p in paths:
             y, r = sf.read(str(p), always_2d=True)
             if sr is None:
@@ -315,13 +319,13 @@ def _prepare_audio_file(tk, dest_dir, cache):
             chans.append(y[:, 0])
         n = min(len(c) for c in chans)
         interleaved = np.stack([c[:n] for c in chans], axis=1)
-        base = _safe_filename(paths[0].stem)
+        base = _safe_filename(re.sub(r"%[A-Za-z0-9]+$", "", paths[0].stem))   # "name%L" -> "name"
         name = f"{base}.wav"
         k = 2
         while (dest_dir / name).exists():
             name = f"{base}_{k}.wav"
             k += 1
-        sf.write(str(dest_dir / name), interleaved, sr)
+        sf.write(str(dest_dir / name), interleaved, sr, subtype=subtype)
         res = (name, interleaved.shape[1], sr, n / float(sr))
     cache[key] = res
     return res
@@ -734,7 +738,8 @@ def _write_report(data, out, fmt, not_carried):
     if proj.groups:
         items.append(f"{len(proj.groups)} route group(s) (mix-group linking is not carried)")
     for w in getattr(proj, "warnings", []):
-        items.append(w)
+        if not w.startswith("the session has a tempo map"):     # the tempo map is carried
+            items.append(w)
     if items:
         for item in items:
             lines.append(f"- {item}")

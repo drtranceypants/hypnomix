@@ -331,3 +331,35 @@ class ExportProjectTest(unittest.TestCase):
 
         with self.assertRaises(SystemExit):
             export_project.export_session(sess, self.tmp / "bad.als")
+
+    def test_split_stereo_keeps_bit_depth_and_unset_colour_stays_unset(self):
+        src_dir = self.tmp / "bd_src"
+        src_dir.mkdir()
+        tt = np.arange(2 * SR) / SR
+        y = 0.25 * np.sin(2 * np.pi * 220 * tt)
+        sf.write(str(src_dir / "pad.wav"), np.stack([y, y], 1), SR, subtype="PCM_24")
+        xml = ('<?xml version="1.0" encoding="UTF-8"?><Project version="1.0"><Application name="T" version="1"/>'
+               '<Transport><Tempo unit="bpm" value="120"/><TimeSignature numerator="4" denominator="4"/></Transport>'
+               '<Structure><Track contentType="audio" name="Pad" id="t1"><Channel role="regular" id="c1" '
+               'destination="c_m"/></Track><Channel role="master" id="c_m"/></Structure><Arrangement id="a">'
+               '<Lanes timeUnit="seconds"><Lanes track="t1"><Clips><Clip time="0" duration="2" playStart="0">'
+               '<Audio channels="2" sampleRate="48000" duration="2"><File path="audio/pad.wav"/></Audio></Clip>'
+               '</Clips></Lanes></Lanes></Arrangement></Project>')
+        src = src_dir / "bd.dawproject"
+        with zipfile.ZipFile(src, "w") as z:
+            z.writestr("project.xml", xml)
+            z.write(src_dir / "pad.wav", "audio/pad.wav")
+        sess, _, _ = import_project.convert(src, self.tmp / "bd_session", log=lambda *a: None)
+        out_dir = self.tmp / "bd_out"
+        out_dir.mkdir()
+        export_project.export_session(sess, out_dir / "bd.rpp")
+        wavs = list((out_dir / "bd-audio").iterdir())
+        self.assertEqual(len(wavs), 1)
+        self.assertNotIn("%", wavs[0].name)
+        info = sf.info(str(wavs[0]))
+        self.assertEqual((info.channels, info.subtype), (2, "PCM_24"))
+        self.assertNotIn("PEAKCOL", (out_dir / "bd.rpp").read_text(encoding="utf-8"))
+        _, rep, _ = export_project.export_session(sess, out_dir / "bd.dawproject")
+        with zipfile.ZipFile(out_dir / "bd.dawproject") as zf:
+            self.assertNotIn('color="#000000"', zf.read("project.xml").decode("utf-8"))
+        self.assertNotIn("tempo map", rep.read_text(encoding="utf-8"))
