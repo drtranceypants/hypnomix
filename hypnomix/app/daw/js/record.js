@@ -110,6 +110,7 @@
     const chosen = inputs || R.inputs.filter((inp) => R.selectedInputs[inp.id]);
     if (!chosen.length) { HX.toast && HX.toast('Select at least one input first'); return { created: [] }; }
     const res = await callTool('tracks_from_inputs', { inputs: chosen });
+    if (HX.mcp && HX.mcp.connected && HX.loadFromEngine) await HX.loadFromEngine();   /* a real session: read the new tracks back from the engine */
     R.inputsOpen = false;
     R.selectedInputs = {};
     render();
