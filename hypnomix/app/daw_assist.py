@@ -860,7 +860,7 @@ CORE = frozenset("""
 GROUPS = ("regions", "markers", "transport", "plugins", "tracks", "session", "midi", "cues", "mpe", "automation", "tempo",
           "other")
 GROUP_ABOUT = {
-    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp, peaks, remove",
+    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp, peaks, remove, effects on one audio region",
     "markers": "markers and the loop / punch ranges",
     "transport": "play, stop, move the playhead, loop and speed",
     "plugins": "the rest of the plug-in tools: other ways to set a parameter, reorder, place, add by unique id",

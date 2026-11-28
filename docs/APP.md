@@ -101,7 +101,7 @@ can't touch your real ones.
 
 ## DAW mode: HypnoMix Studio in the app
 
-**Clip effects.** The Clip view lists effects on the selected clip only (add from the same plug-in picker, bypass, remove, parameters on release so each gesture is one engine undo step). Arrangement clips with effects carry an `FX N` badge. It uses the engine's `region_fx_*` tools and is hidden when a connected engine does not list them; offline it runs on the mock.
+**Clip effects.** The Clip view lists effects on the selected audio clip only (add from the same plug-in picker, bypass, remove, parameters on release so each gesture is one engine undo step). Arrangement clips with effects carry an `FX N` badge. It uses the engine's `region_fx_*` tools and is hidden when a connected engine does not list them; offline it runs on the mock.
 
 What HypnoMix Studio is, and where it comes from: the wiki article "HypnoMix Studio".
 

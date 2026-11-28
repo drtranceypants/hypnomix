@@ -275,6 +275,13 @@ for (const f of ['store.js', 'mock.js', 'regions.js', 'devices.js']) {{
   // Back to offline mock
   ctx.HX.mcp.connected = false;
   ctx.HX.mcp.tools = [];
+
+  // A MIDI clip has no clip effects (the engine runs them on audio regions only)
+  const midiT = S.session.tracks.find((t) => t.kind === 'midi' && t.clips.length);
+  S.ui.trackId = midiT.id; S.ui.clipId = midiT.clips[0].id;
+  ctx.HX.renderDevices();
+  out.hiddenOnMidi = !devRoot.querySelector('.clip-fx');
+  S.ui.trackId = S.session.tracks[0].id; S.ui.clipId = S.session.tracks[0].clips[0].id;
   ctx.HX.renderDevices();
 
   // Add effect via UI (+ Add effect -> picker -> first item)
@@ -327,6 +334,7 @@ for (const f of ['store.js', 'mock.js', 'regions.js', 'devices.js']) {{
         data = json.loads(r.stdout.strip())
         self.assertTrue(data["offlineShown"])
         self.assertTrue(data["hiddenWithoutTools"])
+        self.assertTrue(data["hiddenOnMidi"])
         self.assertEqual(data["afterAddCount"], 1)
         self.assertEqual(data["afterAddBadge"], 1)
         self.assertEqual(data["historyAfterAdd"], 1)

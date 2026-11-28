@@ -267,7 +267,7 @@
     HX._clipGainEl = gain;
 
     /* Clip effects section (order shown = processing order); hidden when the engine has no region_fx_* tools */
-    if (HX.regionFx.hidden()) return;
+    if (HX.regionFx.hidden() || c.kind === 'midi') return;   // the engine's region effects are audio-only
     if (HX.regionFx.isLive() && c.real && !c._fxAsked) { c._fxAsked = true; HX.regionFx.list(c).then(() => HX.emit('select')).catch(() => {}); }
     const fxList = c.fx || [];
     const fxSec = h('div.clip-fx', { 'aria-label': 'Clip effects' },
