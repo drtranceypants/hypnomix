@@ -29,6 +29,8 @@ if (typeof process !== 'undefined' && process.on) {
 }
 function setTimeout(f, ms) { return 1; }
 function clearTimeout() {}
+function setInterval(f, ms) { return 1; }
+function clearInterval() {}
 function requestAnimationFrame(f) { return 1; }
 var performance = { now: function () { return 0; } };
 var localStorage = { getItem: function () { return null; }, setItem: function () {} };
@@ -44,7 +46,7 @@ var document = window.document = {
   createTextNode: function (t) { var n = new El('#text'); n.text = String(t); n.nodeType = 3; return n; },
   addEventListener: function (type, f) { (docL[type] = docL[type] || []).push(f); },
   fire: function (t, e) {
-    e = e || {}; e.type = t; e.preventDefault = function () { e.defaultPrevented = true; };
+    e = e || {}; e.type = t; e.target = e.target || document.body; e.preventDefault = function () { e.defaultPrevented = true; };
     var halt = false; e.stopImmediatePropagation = function () { halt = true; };
     (docL[t] || []).forEach(function (f) {
       if (!halt) {
@@ -82,6 +84,22 @@ El.prototype.append = function () {
     if (typeof k === 'string') k = document.createTextNode(k);
     k.parent = this; this.kids.push(k);
   }
+};
+El.prototype.insertBefore = function (k, ref) {
+  if (!k) return k;
+  k.parent = this;
+  var i = ref ? this.kids.indexOf(ref) : -1;
+  if (i < 0) this.kids.push(k); else this.kids.splice(i, 0, k);
+  return k;
+};
+El.prototype.replaceChildren = function () {
+  this.kids = [];
+  this.append.apply(this, arguments);
+};
+El.prototype.toggleAttribute = function (k, on) {
+  if (on === undefined) on = !(k in this.attrs);
+  if (on) this.attrs[k] = ''; else delete this.attrs[k];
+  return !!on;
 };
 El.prototype.remove = function () {
   if (this.parent) {
@@ -137,6 +155,7 @@ El.prototype.all = function (f, out) {
 };
 El.prototype.querySelectorAll = function (sel) { return this.all(function (k) { return matches(k, sel); }); };
 El.prototype.querySelector = function (sel) { return this.all(function (k) { return matches(k, sel); })[0] || null; };
+Object.defineProperty(El.prototype, 'parentElement', { get: function () { return this.parent; } });
 Object.defineProperty(El.prototype, 'innerHTML', { set: function () { this.kids = []; }, get: function () { return ''; } });
 Object.defineProperty(El.prototype, 'lastChild', { get: function () { return this.kids[this.kids.length - 1] || null; } });
 Object.defineProperty(El.prototype, 'textContent', {
@@ -196,6 +215,7 @@ var HX = window.HX = {
   posToDb: function () { return 0; },
   bbtStr: function (b) { return '1.1.1'; },
   watchVisible: function () {},
+  unwatchVisible: function () {},
   toast: function (m) { toasts.push(String(m)); },
   log: function () {},
   keyboardFocus: function () { return true; },
@@ -224,12 +244,12 @@ var HX = window.HX = {
 """
 
 
-def _run_js(body, script_names=("store.js", "mixer.js", "clips.js")):
+def _run_js(body, script_names=("store.js", "mixer.js", "clips.js"), pre_scripts=""):
     rt = _jscheck.runner()
     if not rt:
         raise unittest.SkipTest(_jscheck.NO_RUNNER)
     scripts = "\n".join((JS / name).read_text(encoding="utf-8") for name in script_names)
-    code = HARNESS + "\n" + scripts + "\n" + body
+    code = HARNESS + "\n" + pre_scripts + "\n" + scripts + "\n" + body
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
         f.write(code)
         path = Path(f.name)
@@ -414,38 +434,169 @@ class TestDawClickEverything(unittest.TestCase):
         self.assertEqual(out["rejections"], [])
 
     def test_topbar_and_shortcut_keys(self):
-        out = _run_js(r"""
-        function trk(id, name, color) {
-          return { id: id, name: name, kind: 'audio', color: color, real: false, faderDb: -3, pan: 0, mute: false, solo: false, recArm: false, sends: [], devices: [], clips: [] };
-        }
-        HX.S.session = {
-          name: 'Demo', tempo: 120, timeSig: [4, 4], lengthBeats: 32,
-          tracks: [trk('t1', 'Drums', '#e06c75'), trk('t2', 'Bass', '#98c379')],
-          returns: [],
-          master: trk('m', 'Master', '#61afef')
+        pre = r"""
+        var appEl = HX.h('div#app');
+        document.body.append(appEl);
+        var viewTabs = HX.h('div#viewTabs', null,
+          HX.h('button', { 'data-view': 'arrange' }, 'Arrange'),
+          HX.h('button', { 'data-view': 'session' }, 'Session'),
+          HX.h('button', { 'data-view': 'mixer' }, 'Mixer'),
+          HX.h('button', { 'data-view': 'review' }, 'Review')
+        );
+        var transport = HX.h('div#transport', null,
+          HX.h('button#btnMetro'), HX.h('button#btnStart'), HX.h('button#btnPlay'),
+          HX.h('button#btnStop'), HX.h('button#btnRec'), HX.h('button#btnLoop'),
+          HX.h('div.tempo-wrap', null, HX.h('span#tempo', null, '120.00'))
+        );
+        appEl.append(
+          HX.h('div#infoLine'), viewTabs, transport,
+          HX.h('button#btnTheme'), HX.h('button#btnSave'),
+          HX.h('button#btnConnect', null, HX.h('span#connectLabel')),
+          HX.h('button#btnHelp'),
+          HX.h('span#posBBT'), HX.h('span#posTime'),
+          HX.h('div', null, HX.h('div', null, HX.h('div#cpuBar'))),
+          HX.h('span#selStatus'), HX.h('span#sessionName'), HX.h('nav#appNav'),
+          HX.h('span#demoBadge'), HX.h('div#noEngine'), HX.h('span#engineStatus')
+        );
+        var playPos = 0;
+        HX.T.playing = false; HX.T.rec = false; HX.T.metro = false;
+        HX.pos = function () { return playPos; };
+        HX.locate = function (b) { playPos = b; };
+        HX.toggle = function () { HX.T.playing = !HX.T.playing; HX.emit('transport'); };
+        HX.stop = function () { HX.T.playing = false; HX.emit('transport'); };
+        HX.toggleRec = function () { HX.T.rec = !HX.T.rec; HX.emit('transport'); };
+        HX.toggleLoop = function () { HX.S.session.loop.on = !HX.S.session.loop.on; HX.emit('transport'); };
+        HX.scrollToBeat = function () {};
+        HX.cardKey = function () { return false; };
+        HX.mountDevices = function () {};
+        HX.mountBrowser = function () {};
+        HX.mountAssistant = function () {};
+        HX.modalOpen = function () { return !helpOverlay.hidden; };
+        HX.mcp.tools = [];
+        HX.buildScenes = function () { return []; };
+        HX.makeMockSession = function () {
+          function trk(id, name, color) {
+            return { id: id, name: name, kind: 'audio', color: color, real: false, faderDb: -3, pan: 0, mute: false, solo: false, recArm: false, sends: [], devices: [], clips: [] };
+          }
+          var m = trk('m', 'Master', '#61afef');
+          m.isMaster = true;
+          return {
+            name: 'Demo', tempo: 120, timeSig: [4, 4], lengthBeats: 32,
+            loop: { on: false, start: 0, end: 16 },
+            tracks: [trk('t1', 'Drums', '#e06c75'), trk('t2', 'Bass', '#98c379')],
+            returns: [],
+            master: m
+          };
         };
-        HX.S.session.master.isMaster = true;
-        HX.S.ui.trackId = 't1';
-        HX.S.ui.view = 'arrange';
-        HX.mountArrange();
-        HX.mountMixer();
-        HX.mountSession();
-        HX.mountReview();
-        var keys = [
-          { key: ' ' }, { key: 'Home' }, { key: 'ArrowLeft' }, { key: 'ArrowRight' },
-          { key: 'ArrowUp' }, { key: 'ArrowDown' }, { key: 'l' }, { key: 'k' },
-          { key: 'z' }, { key: 'f' }, { key: '+' }, { key: '-' }, { key: 'm' }, { key: 's' },
-          { key: '?' }, { key: 'Escape' },
-          { key: '1', metaKey: true }, { key: '2', metaKey: true }, { key: '3', metaKey: true }, { key: '4', metaKey: true }
-        ];
-        keys.forEach(function (ev) {
-          try { document.fire('keydown', ev); } catch (e) { errors.push(ev.key + ': ' + String(e)); }
+        """
+        out = _run_js(r"""
+        /* Click topbar buttons */
+        ['#btnMetro', '#btnPlay', '#btnStop', '#btnStart', '#btnRec', '#btnLoop', '#btnTheme', '#btnHelp'].forEach(function (sel) {
+          HX.$(sel).click();
         });
+        var helpOpenedByBtn = !helpOverlay.hidden;
+        document.fire('keydown', { key: 'Escape' });
+        var helpClosedByEsc = helpOverlay.hidden;
+        var themeAfterBtn = document.documentElement.dataset.theme;
+
+        /* Exercise global keydown shortcuts in app.js and groups.js */
+        var results = {};
+        document.fire('keydown', { key: ' ' });
+        results.playingAfterSpace = HX.T.playing;
+
+        document.fire('keydown', { key: 'ArrowRight' });
+        results.posAfterRight = playPos;
+        document.fire('keydown', { key: 'ArrowLeft' });
+        results.posAfterLeft = playPos;
+        document.fire('keydown', { key: 'ArrowRight' });
+        document.fire('keydown', { key: 'Home' });
+        results.posAfterHome = playPos;
+
+        document.fire('keydown', { key: 'ArrowDown' });
+        results.trackAfterDown = HX.S.ui.trackId;
+        document.fire('keydown', { key: 'ArrowUp' });
+        results.trackAfterUp = HX.S.ui.trackId;
+
+        var loopBefore = HX.S.session.loop.on;
+        document.fire('keydown', { key: 'l' });
+        results.loopToggled = HX.S.session.loop.on !== loopBefore;
+
+        var metroBefore = HX.T.metro;
+        document.fire('keydown', { key: 'k' });
+        results.metroToggled = HX.T.metro !== metroBefore;
+
+        var followBefore = !!HX.arrange.follow;
+        document.fire('keydown', { key: 'f' });
+        results.followToggled = !!HX.arrange.follow !== followBefore;
+
+        var zoomBefore = HX.S.ui.zoom;
+        document.fire('keydown', { key: '+' });
+        var zoomAfterPlus = HX.S.ui.zoom;
+        results.zoomIn = zoomAfterPlus > zoomBefore;
+        document.fire('keydown', { key: '-' });
+        results.zoomOut = HX.S.ui.zoom < zoomAfterPlus;
+
+        document.fire('keydown', { key: 'm' });
+        results.muted = HX.track('t1').mute;
+        document.fire('keydown', { key: 's' });
+        results.soloed = HX.track('t1').solo;
+
+        document.fire('keydown', { key: '2', metaKey: true });
+        results.view2 = HX.S.ui.view;
+        document.fire('keydown', { key: '3', metaKey: true });
+        results.view3 = HX.S.ui.view;
+        document.fire('keydown', { key: '4', metaKey: true });
+        results.view4 = HX.S.ui.view;
+        document.fire('keydown', { key: 'z' });
+        results.viewAfterZ = HX.S.ui.view;
+        document.fire('keydown', { key: '1', metaKey: true });
+        results.view1 = HX.S.ui.view;
+
+        document.fire('keydown', { key: '?' });
+        results.helpOpenedByKey = !helpOverlay.hidden;
+        document.fire('keydown', { key: 'Escape' });
+        results.helpClosedByKey = helpOverlay.hidden;
+
+        toasts.length = 0;
+        document.fire('keydown', { key: 'g', metaKey: true });
+        results.groupToasts = toasts.slice();
+
         Promise.resolve().then(function () {
-          print(JSON.stringify({ keysFired: keys.length, errors: errors, rejections: rejections }));
+          print(JSON.stringify({
+            helpOpenedByBtn: helpOpenedByBtn,
+            helpClosedByEsc: helpClosedByEsc,
+            themeAfterBtn: themeAfterBtn,
+            results: results,
+            errors: errors,
+            rejections: rejections
+          }));
         });
-        """, script_names=("store.js", "arrange.js", "mixer.js", "clips.js", "review.js"))
-        self.assertEqual(out["keysFired"], 20)
+        """, script_names=("store.js", "arrange.js", "mixer.js", "clips.js", "review.js", "groups.js", "app.js"), pre_scripts=pre)
+        self.assertTrue(out["helpOpenedByBtn"])
+        self.assertTrue(out["helpClosedByEsc"])
+        self.assertIn(out["themeAfterBtn"], ("dark", "light"))
+        r = out["results"]
+        self.assertTrue(r["playingAfterSpace"])
+        self.assertGreater(r["posAfterRight"], 0)
+        self.assertEqual(r["posAfterLeft"], 0)
+        self.assertEqual(r["posAfterHome"], 0)
+        self.assertEqual(r["trackAfterDown"], "t2")
+        self.assertEqual(r["trackAfterUp"], "t1")
+        self.assertTrue(r["loopToggled"])
+        self.assertTrue(r["metroToggled"])
+        self.assertTrue(r["followToggled"])
+        self.assertTrue(r["zoomIn"])
+        self.assertTrue(r["zoomOut"])
+        self.assertTrue(r["muted"])
+        self.assertTrue(r["soloed"])
+        self.assertEqual(r["view2"], "session")
+        self.assertEqual(r["view3"], "mixer")
+        self.assertEqual(r["view4"], "review")
+        self.assertEqual(r["viewAfterZ"], "arrange")
+        self.assertEqual(r["view1"], "arrange")
+        self.assertTrue(r["helpOpenedByKey"])
+        self.assertTrue(r["helpClosedByKey"])
+        self.assertTrue(any("Groups need the engine" in m for m in r["groupToasts"]), r["groupToasts"])
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["rejections"], [])
 
