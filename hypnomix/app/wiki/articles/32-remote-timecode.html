@@ -20,12 +20,12 @@ teaser: HypnoMix Studio's engine supports hardware control surfaces and external
         <tr><td><b>Generic MIDI</b></td><td>Any ordinary MIDI keyboard, knob box, or fader controller, using a <code>.map</code> file that maps each knob or button to a mixer control.</td><td>Fixed <code>.map</code> bindings work in the engine; interactive MIDI Learn is not in the app yet.</td></tr>
         <tr><td><b>WebSockets remote</b></td><td>Optional browser-based remote control on port <code>3818</code>. It listens on <code>127.0.0.1</code> only (this computer), not on all network interfaces, so a phone or tablet on your network cannot reach it.</td><td>On by default unless the engine is started with <code>--no-websockets</code>.</td></tr>
       </table></div>
-      <p><b>How to turn a control surface on today.</b> Until Setup has switches for control surfaces, open your engine configuration file (or the session's XML file) and add or edit the matching entry under <code>&lt;ControlProtocols&gt;</code> with <code>active="1"</code>:</p>
+      <p><b>How to turn a control surface on today.</b> Until Setup has switches for control surfaces, open your engine configuration file (or the session's XML file) and add or edit the matching entry under <code>&lt;ControlProtocols&gt;</code> with <code>active="1"</code>. Every entry needs a <code>config</code> attribute, even an empty one (<code>config=""</code>); the engine skips an entry without it:</p>
       <ul>
-        <li><b>OSC:</b> <code>&lt;Protocol name="Open Sound Control (OSC)" active="1"/&gt;</code> (default receive port is <code>3819</code>, set by <code>osc-port</code>).</li>
+        <li><b>OSC:</b> <code>&lt;Protocol name="Open Sound Control (OSC)" active="1" config=""/&gt;</code> (default receive port is <code>3819</code>, set by <code>osc-port</code>).</li>
         <li><b>Mackie Control:</b> <code>&lt;Protocol name="Mackie" active="1" config="..."/&gt;</code> with your device profile and MIDI port connections.</li>
-        <li><b>Push surface:</b> <code>&lt;Protocol name="Push 2" active="1"/&gt;</code> (detected over USB and MIDI).</li>
-        <li><b>Generic MIDI:</b> <code>&lt;Protocol name="Generic MIDI" active="1" config="&lt;device&gt;"/&gt;</code> where <code>&lt;device&gt;</code> matches a <code>.map</code> file in the engine's <code>midi_maps</code> folder.</li>
+        <li><b>Push surface:</b> <code>&lt;Protocol name="Ableton Push 2" active="1" config=""/&gt;</code> (the name must be written exactly like this; the pads are detected over USB and MIDI).</li>
+        <li><b>Generic MIDI:</b> <code>&lt;Protocol name="Generic MIDI" active="1" config="&lt;device&gt;"/&gt;</code> where <code>&lt;device&gt;</code> is the name given inside one of the <code>.map</code> files in the engine's <code>midi_maps</code> folder.</li>
       </ul>
       <p>The engine loads active surfaces automatically the next time HypnoMix Studio opens a session.</p>
     </div>
