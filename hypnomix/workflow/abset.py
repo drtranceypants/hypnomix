@@ -268,6 +268,7 @@ def candidates(findings, ids=None):
 
 
 NOT_COPIED = {"history", "ab"}      # `fix` never reads these; and a throwaway run must never write into the real history
+OWN_FOLDER = {"raw"}                # `fix` writes its re-check files (raw/recheck-<tool>-<tag>.json) here
 
 
 def link_or_copy(src, dst, **_):
@@ -292,6 +293,15 @@ def scratch_scan(sd):
                 continue
             if p.is_file():
                 shutil.copy2(p, tmp / p.name)
+                continue
+            if p.name in OWN_FOLDER:            # the inner run writes here: a folder of its own with its contents
+                (tmp / p.name).mkdir()          # linked, so parallel builds never share (or touch the real) re-check files
+                try:
+                    for q in p.iterdir():
+                        os.symlink(q.resolve(), tmp / p.name / q.name)
+                except OSError:                 # no symlinks here: rebuilt from hard links, as for any other folder
+                    shutil.rmtree(tmp / p.name)
+                    shutil.copytree(p, tmp / p.name, copy_function=link_or_copy)
                 continue
             try:
                 os.symlink(p.resolve(), tmp / p.name)

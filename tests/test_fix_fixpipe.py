@@ -650,5 +650,67 @@ class HistoryForProjects(Base):
         self.assertTrue(list(proj.parent.glob("Song (v1 without *.rpp")))
 
 
+class AbsetOnACopiedScan(Base):
+    """A copied scan's A/B build runs its fixes in parallel and writes nothing beside the original set or in the
+    original scan folder; each parallel worker has its own re-check files."""
+
+    def snapshot(self, *dirs):
+        return {d: sorted(str(p.relative_to(d)) for p in Path(d).rglob("*")) for d in dirs}
+
+    def test_the_scratch_scan_keeps_its_own_raw_folder(self):
+        from hypnomix.workflow import abset as A
+        sd, als = scenario(self.td / "a", [RENAME])
+        (sd / "raw" / "names").mkdir(parents=True)
+        (sd / "raw" / "names" / "names.json").write_text('{"tracks": []}', encoding="utf-8")
+        (sd / "raw" / "recheck-name-pre1.json").write_text("{}", encoding="utf-8")
+        one, two = A.scratch_scan(sd), A.scratch_scan(sd)
+        try:
+            self.assertFalse((one / "raw").is_symlink())
+            self.assertEqual((one / "raw" / "names" / "names.json").read_text(encoding="utf-8"), '{"tracks": []}')
+            (one / "raw" / "recheck-name-pre1.json").unlink()        # what fix's re-check does before it writes
+            (one / "raw" / "recheck-eq-pre1.json").write_text("one", encoding="utf-8")
+            self.assertFalse((two / "raw" / "recheck-eq-pre1.json").exists())
+            self.assertFalse((sd / "raw" / "recheck-eq-pre1.json").exists())
+            self.assertTrue((sd / "raw" / "recheck-name-pre1.json").exists())
+        finally:
+            shutil.rmtree(one)
+            shutil.rmtree(two)
+        self.assertTrue((sd / "raw" / "names" / "names.json").exists())
+
+    def test_a_copied_scan_builds_in_parallel_into_its_own_ab_folder(self):
+        from hypnomix.workflow import abset as A
+        sd, als = scenario(self.td / "a", [RENAME, VOCALLEVEL])
+        info = json.loads((sd / "scan.json").read_text(encoding="utf-8"))
+        info["scan_dir"] = str(sd.resolve())                     # a scan made by this version records its folder
+        (sd / "scan.json").write_text(json.dumps(info), encoding="utf-8")
+        copy = self.td / "elsewhere" / "scan"
+        shutil.copytree(sd, copy)
+        before = self.snapshot(als.parent)
+        env = dict(os.environ, HYPNOMIX_HOME=str(self.home), HOME=str(self.home), HYPNOMIX_DISKCARE="off")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", buf):
+            out, spec = A.build(copy, ids="name-1,vocallevel-1")
+        self.assertEqual(out, copy / "ab" / "Song (A-B).als")
+        self.assertTrue(out.exists())
+        self.assertEqual(self.snapshot(als.parent), before)       # nothing beside the set, nothing in the first scan
+        self.assertIn("building B 0 of 2", buf.getvalue())
+        self.assertIn("building B 2 of 2", buf.getvalue())
+        self.assertNotIn("could not be built", spec["items"]["name-1"]["note"])    # its fix was built and read
+        self.assertIn("could not be built", spec["items"]["vocallevel-1"]["note"])     # its own error, reported alone
+        self.assertEqual(spec.get("redirected"), "this scan was copied or moved from its original folder")
+
+    def test_an_old_copied_scan_without_the_folder_field_still_builds_as_before(self):
+        from hypnomix.workflow import abset as A
+        sd, als = scenario(self.td / "a", [RENAME])
+        copy = self.td / "elsewhere" / "scan"
+        shutil.copytree(sd, copy)
+        env = dict(os.environ, HYPNOMIX_HOME=str(self.home), HOME=str(self.home), HYPNOMIX_DISKCARE="off")
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", io.StringIO()):
+            out, spec = A.build(copy, ids="name-1")
+        self.assertEqual(out, als.parent / "Song (A-B).als")       # beside the set, as before this version
+        self.assertNotIn("could not be built", spec["items"]["name-1"]["note"])    # its fix was built and read
+        self.assertNotIn("redirected", spec)
+
+
 if __name__ == "__main__":
     unittest.main()
