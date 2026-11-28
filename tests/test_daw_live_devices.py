@@ -115,6 +115,7 @@ HX.clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
 HX.bindDrag = function () {};
 HX.loadDeviceParams = function () {};
 HX.liveEngine = { plugins: null };
+HX.prefs = HX.prefs || { get: function () { return null; }, set: function () {} };
 
 HX.mcp = {
   connected: true,
