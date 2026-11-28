@@ -105,3 +105,25 @@ goes on. CLAP and LV2 are not opened (the host, pedalboard, hosts VST3 and Audio
 plug-ins that are installed and, with `--check`, load; names you added by hand are kept unless `--replace`) and
 `tools.plugins_found` (everything found, with its format and folder). `hypnomix prefs` shows them, and `hypnomix colour`
 reads them so its alternatives only name what is installed.
+
+**The app's first pass saves the list by itself.** For a Live set, a REAPER project or a HypnoMix Studio session, the
+first pass runs `hypnomix plugins --save` as its first step, without asking: it rewrites `tools.plugins` and
+`tools.plugins_found` in the preferences file. That is the one thing the first pass writes outside the scan folder.
+
+## Which plug-ins a song could use: `hypnomix plugrecs`
+
+```bash
+hypnomix plugrecs SONG.als|.rpp|.ardour     # what each track and Main could use that they do not have yet
+hypnomix plugrecs SONG --scan DIR           # also use a scan's track roles and findings
+hypnomix plugrecs SONG --json               # the result as data
+```
+
+Advice only: it writes `plugrecs.json` and `PLUGRECS.md` (into `--out`, else the scan folder, else
+`hypnomix-out/plugrecs/<song>/`) and never touches the project. For each track and for Main it works out the jobs
+still open (EQ, compressor, de-esser, noise reduction, limiter, loudness meter) from the track's role and the scan's
+findings, leaves out a job a switched-on device on the track or on a group above it already does (devices inside a
+Live rack count; an offline or bypassed REAPER plug-in, or a master chain switched off, does not), and names what you
+have installed first (from the saved list above), then the DAW's own device, then a free Store item when you have
+nothing for the job. `--with-defaults` counts HypnoMix Main as covering what it builds on Main; it is on by itself
+when Main carries HypnoMix Main. The app's first pass runs it as its last step and Review shows the result under
+**Plug-ins to consider**; a re-scan removes the earlier advice first, so what Review shows is always from that scan.

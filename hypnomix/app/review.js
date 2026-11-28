@@ -222,12 +222,16 @@ function listHTML() {
 function plugrecsHTML(R) {                                               // "Plug-ins to consider": advice only, from plugrecs.json (nothing here writes a plug-in anywhere)
   const P = R.plugrecs;
   if (!P || !Array.isArray(P.tracks)) return '';
+  try { return plugrecsDraw(R, P); } catch (e) { return ''; }            // a file of another shape: no advice section, the review still draws
+}
+function plugrecsDraw(R, P) {
   const daw = dawOf(R);
+  const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
   const recs = rec => {
-    const has = (rec.installed || []).map(x => `${esc(x.name)}${x.paid ? ' (paid)' : ''}`).join(', ');
-    return `<li><b>${esc(rec.label)}</b> ${esc(rec.why)}${has ? `<br>You have: ${has}` : ''}${rec.stock ? `<br>Or ${esc(daw)}'s ${esc(rec.stock)}` : ''}${rec.store ? `<br><button type="button" data-plugstore="${esc(rec.store.id)}">Get ${esc(rec.store.name)} in the Store</button>` : ''}</li>`;
+    const has = list(rec.installed).map(x => `${esc(x.name)}${x.paid ? ' (paid)' : ''}`).join(', ');
+    return `<li><b>${esc(rec.label)}</b> ${esc(rec.why)}${has ? `<br>You have: ${has}` : ''}${rec.stock ? `<br>Or ${esc(daw)}'s ${esc(rec.stock)}` : ''}${rec.store && typeof rec.store === 'object' ? `<br><button type="button" data-plugstore="${esc(rec.store.id)}">Get ${esc(rec.store.name)} in the Store</button>` : ''}</li>`;
   };
-  const tracks = P.tracks.filter(t => (t.recs || []).length).map(t => `<p class="note"><b>${esc(t.track)}</b>${t.role ? ' · ' + esc(t.role) : ''}</p><ul class="plain">${t.recs.map(recs).join('')}</ul>`).join('');
+  const tracks = list(P.tracks).filter(t => list(t.recs).length).map(t => `<p class="note"><b>${esc(t.track)}</b>${t.role ? ' · ' + esc(t.role) : ''}</p><ul class="plain">${list(t.recs).map(recs).join('')}</ul>`).join('');
   const none = P.nothing_more ? `<p class="note">Nothing more to add: ${P.with_defaults ? 'the HypnoMix devices and ' : ''}what is already on your tracks cover${P.with_defaults ? '' : 's'} it.</p>` : '';
   if (!tracks && !none) return '';
   return `<details class="plugrecs" id="plugrecs"><summary>Plug-ins to consider</summary>

@@ -138,8 +138,9 @@ class Track:
     @property
     def on(self):
         """Heard: not muted, and no folder above it muted."""
-        t = self
-        while t is not None:
+        t, seen = self, set()
+        while t is not None and id(t) not in seen:       # a damaged set whose groups name each other ends here
+            seen.add(id(t))
             if t.muted:
                 return False
             t = t.parent

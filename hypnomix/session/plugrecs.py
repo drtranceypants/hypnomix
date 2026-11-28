@@ -98,12 +98,66 @@ def device_name(d):
     """What a person calls a device: a Live set stores a third-party plug-in as AuPluginDevice / PluginDevice, with
     its real name inside; a renamed Live device keeps its own name too ("Low-mid dip")."""
     el = getattr(d, "native", None)
-    if el is not None and hasattr(el, "find"):
+    if el is not None and hasattr(el, "find") and hasattr(el, "tag"):
         for path in PLUGIN_NAME:
             e = el.find(path)
             if e is not None and e.get("Value"):
                 return e.get("Value")
     return d.name
+
+
+RACK_DEPTH = 8
+
+
+def _live_label(el):
+    """The name of one device element of a Live set: the plug-in's real name, else the name you gave it, else its tag;
+    the HypnoMix devices (Max for Live, named by their file) by their own names."""
+    def v(path):
+        e = el.find(path)
+        return e.get("Value", "") if e is not None else ""
+    label = next((el.find(q).get("Value") for q in PLUGIN_NAME if el.find(q) is not None and el.find(q).get("Value")),
+                 "") or v("./UserName") or el.tag
+    if el.find("./Branches") is None:                        # a rack's own blob would hold every device inside it
+        blob = PL.norm(json.dumps([e.attrib for e in el.iter()]))
+        for key, nice in (("hypnomixmain", "HypnoMix Main"), ("hypnomixprobe", "HypnoMix Probe")):
+            if key in blob or key in PL.norm(label):
+                label = nice
+    return label
+
+
+def _live_on(el):
+    e = el.find("./On/Manual")
+    return e is None or e.get("Value", "").lower() != "false"
+
+
+def _live_inside(el, depth=0):
+    """The devices inside a Live rack (Audio Effect Rack, and racks in racks), as Device rows: a device counts as on
+    only when it, its chain and every rack around it are switched on. [] for a device that is not a rack."""
+    from hypnomix.project.model import Device
+    out = []
+    if depth >= RACK_DEPTH or el is None or not hasattr(el, "find") or not hasattr(el, "tag"):
+        return out
+    rack_on = _live_on(el)
+    for br in el.findall("./Branches/*"):
+        sp = br.find("./MixerDevice/Speaker/Manual")         # the chain's own activator
+        chain_on = rack_on and (sp is None or sp.get("Value", "").lower() != "false")
+        for chain in br.findall("./DeviceChain/*/Devices"):
+            for d in list(chain):
+                on = chain_on and _live_on(d)
+                out.append(Device(name=_live_label(d), on=on))
+                out += [Device(name=x.name, on=on and x.on) for x in _live_inside(d, depth + 1)]
+    return out
+
+
+def working_devices(track_devices):
+    """The switched-on devices of a chain, with the switched-on devices inside its racks."""
+    out = []
+    for d in track_devices:
+        if not d.on:
+            continue
+        out.append(d)
+        out += [x for x in _live_inside(getattr(d, "native", None)) if x.on]
+    return out
 
 
 def is_hm_main(name):
@@ -147,6 +201,15 @@ KNOWN = {
 }
 FREE_JOBS = {"TDR Nova": (["eq", "deess"], 5), "TDR Kotelnikov": (["compressor"], 5), "LoudMax": (["limiter"], 5),
              "Youlean Loudness Meter 2": (["meter"], 2), "SPAN": (["meter"], 4)}
+# The free Store items the advice itself points to: once installed they are something you have (never offered again
+# from the Store) and they do their job on a track. Matched on the plug-in's name as installed; \b keeps a
+# "Master Meter" from reading as the mastering chain. (shown key, pattern, jobs, rank, only)
+STORE_JOBS = [
+    ("ZL Equalizer", re.compile(r"\bzl[\s_-]*equali[sz]er", re.I), ["eq"], 5, None),
+    ("ZL Compressor", re.compile(r"\bzl[\s_-]*compressor", re.I), ["compressor"], 5, None),
+    ("master_me", re.compile(r"\bmaster[\s_-]?me\b", re.I), ["eq", "compressor", "limiter"], 5, "main"),
+    ("Noise Repellent", re.compile(r"\bnoise[\s_-]*repellent", re.I), ["denoise"], 5, None),
+]
 FORMAT_ORDER = ("vst3", "au", "clap", "lv2")
 FORMAT_SHOW = {"vst3": "VST3", "au": "AU", "clap": "CLAP", "lv2": "LV2"}
 HOSTS = {"live": ("vst3", "au"), "reaper": ("vst3", "au", "clap", "lv2"), "ardour": ("vst3", "au", "lv2")}
@@ -161,6 +224,7 @@ STOCK = {
 }
 STORE = {"eq": "zl-equalizer-2", "compressor": "zl-compressor", "limiter": "master-me", "denoise": "noise-repellent"}
 VOCAL = ("lead vocal", "harmony")
+GROUP_DEPTH = 64
 
 
 def fingerprint(key):
@@ -192,6 +256,9 @@ def _known_for(name):
     if f and f["name"] in FREE_JOBS:
         jobs, rank = FREE_JOBS[f["name"]]
         return f["name"], jobs, rank, None, False
+    for key, rx, jobs, rank, only in STORE_JOBS:
+        if rx.search(name or ""):
+            return key, list(jobs), rank, only, False
     return None
 
 
@@ -225,8 +292,7 @@ def guess_role(name):
 
     def has(*keys, pre=()):
         return any(w in keys or any(len(p) >= 4 and w.startswith(p) for p in pre) for w in words)
-    if has("bv", "bvs", "bgv", pre=("harm", "backing", "double", "stack")):
-        return "harmony"
+    # instruments first: a doubled guitar, a double bass and a harmonica are not harmony vocals
     if has("bass", "sub"):
         return "bass"
     if has("kick", "snare", "oh", "tom", "toms", "hat", "hats", "perc", pre=("drum", "overhead", "cymbal")):
@@ -235,6 +301,12 @@ def guess_role(name):
         return "guitar"
     if has("keys", "pad", "pads", pre=("piano", "synth", "organ", "rhodes")):
         return "keys"
+    if has("harmonica", "harmonium"):
+        return "other"
+    if has("bv", "bvs", "bgv", "bgvs", "harm", "harms", "harmony", "harmonies", "double", "doubles", "doubled", "dbl",
+           "stack", "stacks", "stacked") \
+            or (has("backing", "backings") and not has("track", "tracks")):          # "Backing Track" is a bounce
+        return "harmony"
     if has("vox", "lead", "vocal", "vocals", "singer"):
         return "lead vocal"
     return "other"
@@ -250,9 +322,12 @@ def read_roles(scan_dir):
     p = Path(scan_dir) / "raw" / "names" / "names.json"
     try:
         rows = json.loads(p.read_text(encoding="utf-8")).get("tracks", [])
+        if not isinstance(rows, list):
+            return {}
+        return {r["old"]: str(r.get("final") or r.get("label") or "") for r in rows
+                if isinstance(r, dict) and isinstance(r.get("old"), str) and r["old"]}
     except Exception:
         return {}
-    return {r["old"]: str(r.get("final") or r.get("label") or "") for r in rows if isinstance(r, dict) and r.get("old")}
 
 
 def read_findings(scan_dir):
@@ -307,19 +382,8 @@ def _live_main_devices(proj):
         if mt is None:
             mt = proj.native.find(".//MasterTrack")
         chain = mt.find("./DeviceChain/DeviceChain/Devices") if mt is not None else None
-        devs = []
-        for d in (list(chain) if chain is not None else []):
-            def v(path):
-                e = d.find(path)
-                return e.get("Value", "") if e is not None else ""
-            label = next((d.find(q).get("Value") for q in PLUGIN_NAME if d.find(q) is not None and d.find(q).get("Value")),
-                         "") or v("./UserName") or d.tag
-            blob = PL.norm(json.dumps([e.attrib for e in d.iter()]))
-            for key, nice in (("hypnomixmain", "HypnoMix Main"), ("hypnomixprobe", "HypnoMix Probe")):
-                if key in blob or key in PL.norm(label):
-                    label = nice
-            on = v("./On/Manual").lower() != "false"
-            devs.append(Device(name=label, on=on))
+        # native=d: the plan looks inside a rack on Main as it does on a track
+        devs = [Device(name=_live_label(d), on=_live_on(d), native=d) for d in (list(chain) if chain is not None else [])]
         return devs
     except Exception:
         return []
@@ -333,7 +397,11 @@ def _reaper_main_devices(path):
         lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
-    devs, depth, inside, bypass = [], 0, False, False
+    # MASTER_FX 0: the whole master chain is switched off (the track reader does the same with a track's FX line)
+    chain_on = not any(re.match(r"\s*MASTER_FX\s+0\b", ln) for ln in lines)
+    devs, depth, inside = [], 0, False
+    boxes = []                                # the containers we are inside: is each one on?
+    off = {}                                  # depth -> the BYPASS line waiting for the next plug-in at that depth
     for ln in lines:
         t = ln.strip()
         if not inside:
@@ -342,18 +410,24 @@ def _reaper_main_devices(path):
             continue
         if t.startswith("<"):
             depth += 1
-            if depth == 2 and re.match(r"<(VST3?|AU|JS|CLAP|LV2|DX)\b", t):
+            if depth != len(boxes) + 2:       # a chunk inside a plug-in, not a plug-in of the chain
+                continue
+            if re.match(r"<CONTAINER\b", t):  # an FX container: its plug-ins are one level down, each with its own BYPASS
+                boxes.append(not off.pop(depth - 1, False))
+            elif re.match(r"<(VST3?|AU|JS|CLAP|LV2|DX)\b", t):
                 quoted = re.findall(r'"([^"]*)"', t)
                 head = t.split()[1] if len(t.split()) > 1 and not t.split()[1].startswith('"') else ""
                 name = " ".join(x for x in [head] + quoted if x and not x.endswith(".dylib")).strip()
-                devs.append(Device(name=name or t[1:].split()[0], on=not bypass))
-                bypass = False
+                devs.append(Device(name=name or t[1:].split()[0], on=chain_on and all(boxes) and not off.pop(depth - 1, False)))
         elif t == ">":
+            if boxes and depth == len(boxes) + 1:
+                boxes.pop()
             depth -= 1
             if depth == 0:
                 break
-        elif depth == 1 and t.startswith("BYPASS"):
-            bypass = t.split()[1:2] == ["1"]
+        elif depth == len(boxes) + 1 and t.startswith("BYPASS"):
+            f = t.split()
+            off[depth] = f[1:2] == ["1"] or f[2:3] == ["1"]       # bypassed, or offline: neither works on the sound
     return devs
 
 
@@ -409,9 +483,10 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
             for fid, problem in hits:
                 add(job, f"The scan found: {_sentence(problem)}." if problem else "The scan flagged this.",
                     f"finding:{fid}")
-        live_devs, up = [d for d in t.devices if d.on], t.parent
-        while up is not None:                            # a group's chain works on every track in it
-            live_devs += [d for d in up.devices if d.on]
+        live_devs, up, seen = working_devices(t.devices), t.parent, {id(t)}
+        while up is not None and id(up) not in seen and len(seen) < GROUP_DEPTH:
+            seen.add(id(up))                             # a group's chain works on every track in it; a damaged set
+            live_devs += working_devices(up.devices)     # whose groups name each other must not go round for ever
             up = up.parent
         names = [device_name(d) for d in live_devs] + [d.name for d in live_devs]
         covered = set()
@@ -446,8 +521,6 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
                 sid = STORE.get(job)
                 if job == "limiter" and not is_main:
                     sid = None
-                if job == "denoise" and role in VOCAL:
-                    sid = "rnnoise-voice"
                 it = cat.get(sid) if sid else None
                 if it and (not it.get("formats") or hosted & {str(x).upper() for x in it["formats"]}):
                     store = dict(id=sid, name=it["name"])

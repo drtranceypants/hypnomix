@@ -25,9 +25,15 @@ class Steps(unittest.TestCase):
         self.assertEqual(n[1], "Listing your plug-ins")
         self.assertEqual(steps[1][1:], (["plugins", "--save"], False))
         self.assertEqual(n[-1], "Recommending plug-ins for each track and Main")
-        self.assertEqual(steps[-1][1], ["plugrecs", str(src), "--scan", str(self.d), "--with-defaults"])
         self.assertFalse(steps[-1][2])
         self.assertLess(n.index("A copy of the set with the HypnoMix devices on every track"), len(n) - 1)
+        # the flag is decided when the step runs: only when the copy with the devices was written
+        S.JOB["log"] = ["$ hypnomix probe insert a.als", "wrote a (probes).als"]
+        self.assertEqual(steps[-1][1](), [("Recommending plug-ins for each track and Main",
+                                           ["plugrecs", str(src), "--scan", str(self.d), "--with-defaults"], False)])
+        S.JOB["log"] = ["$ hypnomix probe insert a.als", "(A copy of the set with the HypnoMix devices on every track: exit code 2)"]
+        self.assertEqual(steps[-1][1]()[0][1], ["plugrecs", str(src), "--scan", str(self.d)])
+        S.JOB["log"] = []
 
     def test_reaper_project_with_devices(self):
         src = self.t / "a.rpp"
@@ -37,7 +43,23 @@ class Steps(unittest.TestCase):
         i = n.index("A copy of the project with the HypnoMix plug-ins on every track")
         self.assertEqual(steps[i][1], ["reaper", "probes", "insert", str(src)])
         self.assertLess(i, len(n) - 1)
-        self.assertEqual(steps[-1][1], ["plugrecs", str(src), "--scan", str(self.d), "--with-defaults"])
+        S.JOB["log"] = []
+        self.assertEqual(steps[-1][1]()[0][1], ["plugrecs", str(src), "--scan", str(self.d), "--with-defaults"])
+        S.JOB["log"] = ["(A copy of the project with the HypnoMix plug-ins on every track: exit code 1)"]
+        self.assertNotIn("--with-defaults", steps[-1][1]()[0][1])
+        S.JOB["log"] = []
+
+    def test_a_rescan_removes_the_earlier_advice(self):
+        src = self.t / "c.als"
+        src.write_bytes(b"")
+        self.d.mkdir()
+        (self.d / "plugrecs.json").write_text("{}", encoding="utf-8")
+        (self.d / "PLUGRECS.md").write_text("old", encoding="utf-8")
+        steps = S.scan_steps(src, self.d, {}, False)
+        self.assertEqual(steps[0][0], "Getting ready")
+        steps[0][1]()
+        self.assertFalse((self.d / "plugrecs.json").exists())
+        self.assertFalse((self.d / "PLUGRECS.md").exists())
 
     def test_no_defaults_flag_without_devices(self):
         for ext in (".als", ".rpp"):
@@ -78,6 +100,24 @@ class Payload(unittest.TestCase):
         fake = {"version": 1, "nothing_more": False, "tracks": [{"track": "Vox", "role": "lead vocal", "kind": "audio", "has": [], "recs": []}]}
         (d / "plugrecs.json").write_text(json.dumps(fake), encoding="utf-8")
         self.assertEqual(S.plugrecs_of(d), fake)
+
+    def test_plugrecs_of_keeps_only_what_the_page_can_draw(self):
+        d = Path(tempfile.mkdtemp())
+        good = {"job": "eq", "label": "EQ", "why": "w", "installed": [{"name": "A"}], "stock": "S", "store": {"id": "i", "name": "n"}}
+        odd = {"version": 1, "tracks": [None, "x", {"track": "T1", "recs": "many"}, {"track": "T2", "recs": [
+            None, dict(good), dict(good, installed="A", store="i"), dict(good, installed=[None, {"name": "B"}])]}]}
+        (d / "plugrecs.json").write_text(json.dumps(odd), encoding="utf-8")
+        v = S.plugrecs_of(d)
+        self.assertEqual([t["track"] for t in v["tracks"]], ["T2"])
+        recs = v["tracks"][0]["recs"]
+        self.assertEqual(len(recs), 3)
+        self.assertEqual(recs[0], good)
+        self.assertEqual((recs[1]["installed"], recs[1]["store"]), ([], None))
+        self.assertEqual(recs[2]["installed"], [{"name": "B"}])
+
+    def test_the_page_guards_the_advice_section(self):
+        js = (Path(S.__file__).parent / "review.js").read_text(encoding="utf-8")
+        self.assertIn("try { return plugrecsDraw(R, P); } catch (e) { return ''; }", js)
 
     def test_review_payload_carries_it(self):
         d = Path(tempfile.mkdtemp())

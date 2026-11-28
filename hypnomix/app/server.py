@@ -810,7 +810,23 @@ def plugrecs_of(d):
         v = json.loads((Path(d) / "plugrecs.json").read_text(encoding="utf-8"))
     except Exception:
         return None
-    return v if isinstance(v, dict) and isinstance(v.get("tracks"), list) else None
+    if not (isinstance(v, dict) and isinstance(v.get("tracks"), list)):
+        return None
+    # the page draws these without asking again what they are: a hand-edited or damaged file must not stop the review
+    tracks = []
+    for t in v["tracks"]:
+        if not (isinstance(t, dict) and isinstance(t.get("recs"), list)):
+            continue
+        recs = []
+        for r in t["recs"]:
+            if not isinstance(r, dict):
+                continue
+            inst = r.get("installed")
+            store = r.get("store")
+            recs.append(dict(r, installed=[x for x in inst if isinstance(x, dict)] if isinstance(inst, list) else [],
+                             store=store if isinstance(store, dict) else None))
+        tracks.append(dict(t, recs=recs))
+    return dict(v, tracks=tracks)
 
 
 def ov_payload(d, findings):
@@ -1730,6 +1746,11 @@ def scan_steps(src, d, opts, reused):
         if reused and not since:
             for line in set_aside_decisions(d):
                 JOB["log"].append(line)
+        for name in ("plugrecs.json", "PLUGRECS.md"):   # the last scan's plug-in advice: if this run's cannot be made,
+            try:                                        # the review must not show the old one as if it were new
+                (d / name).unlink()
+            except OSError:
+                pass
     steps.append(("Getting ready", remember, True))
     project = src.suffix.lower() in SET_KINDS if src.is_file() else src.is_dir() and any(src.glob("*.ardour"))      # a project or a Studio session folder, not a folder of recordings
     if project:
@@ -1739,14 +1760,28 @@ def scan_steps(src, d, opts, reused):
     steps.append(("Building before / after clips", ["ab", str(d)], False))
     steps.append(("Keeping the times of the clips", lambda: save_times(d), False))
     devices = bool(opts.get("devices")) and src.suffix.lower() in (".als", ".rpp")       # HypnoMix Studio has no insert command yet
+    copy = ""
     if devices and src.suffix.lower() == ".als":
-        steps.append(("A copy of the set with the HypnoMix devices on every track", ["probe", "insert", str(src)], False))
+        copy = "A copy of the set with the HypnoMix devices on every track"
+        steps.append((copy, ["probe", "insert", str(src)], False))
     elif devices:
-        steps.append(("A copy of the project with the HypnoMix plug-ins on every track", ["reaper", "probes", "insert", str(src)], False))
+        copy = "A copy of the project with the HypnoMix plug-ins on every track"
+        steps.append((copy, ["reaper", "probes", "insert", str(src)], False))
     if project:
-        steps.append(("Recommending plug-ins for each track and Main", ["plugrecs", str(src), "--scan", str(d)]
-                      + (["--with-defaults"] if devices else []), False))
+        label, recs = "Recommending plug-ins for each track and Main", ["plugrecs", str(src), "--scan", str(d)]
+        if devices:
+            def recommend():
+                # the HypnoMix devices count as covering Main only when the copy that holds them was really written
+                return [(label, recs + ([] if copy_failed(copy) else ["--with-defaults"]), False)]
+            steps.append((label, recommend, False))
+        else:
+            steps.append((label, recs, False))
     return steps
+
+
+def copy_failed(label):
+    """True when this job's step with this label ended with an error (its line in the job's log)."""
+    return any(str(line).startswith((f"({label}: exit code", f"{label}: could not be done")) for line in list(JOB["log"]))
 
 
 def bare_path(raw):

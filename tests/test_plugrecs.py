@@ -59,8 +59,22 @@ class Roles(unittest.TestCase):
     def test_guess(self):
         for name, role in [("Lead Vox", "lead vocal"), ("Vocal 2", "lead vocal"), ("BV 1", "harmony"),
                            ("Backing vox", "harmony"), ("Bass DI", "bass"), ("Kick In", "drums"), ("OH L", "drums"),
-                           ("Gtr Rhythm", "guitar"), ("Rhodes", "keys"), ("Tambourine fx", "other")]:
+                           ("Gtr Rhythm", "guitar"), ("Rhodes", "keys"), ("Tambourine fx", "other"),
+                           # instruments are not harmony vocals
+                           ("Harmonica", "other"), ("Harmonium", "other"), ("Gtr Double L", "guitar"),
+                           ("Double Bass", "bass"), ("Backing Track", "other"),
+                           ("Harmony 2", "harmony"), ("Harm 3", "harmony"), ("Harmonies", "harmony"),
+                           ("Vox Double", "harmony"), ("Vocal Stack", "harmony"), ("Backing Vocals", "harmony")]:
             self.assertEqual(R.guess_role(name), role, name)
+
+    def test_names_json_of_another_shape_is_no_roles(self):
+        for doc in ({"tracks": [{"old": ["a"], "final": "x"}, {"old": "Vox", "final": "Lead Vocal"}, 3]},
+                    {"tracks": "many"}, {"tracks": {"old": "a"}}, ["x"], "x"):
+            d = Path(tempfile.mkdtemp())
+            (d / "raw" / "names").mkdir(parents=True)
+            (d / "raw" / "names" / "names.json").write_text(json.dumps(doc), encoding="utf-8")
+            got = R.read_roles(d)
+            self.assertEqual(got, {"Vox": "Lead Vocal"} if isinstance(doc, dict) and isinstance(doc["tracks"], list) else {})
 
     def test_core_needs(self):
         d = plan(proj(tracks=[("Lead Vox", "audio", []), ("Bass", "audio", []), ("Kick", "audio", [])]))
@@ -185,10 +199,46 @@ class Candidates(unittest.TestCase):
         self.assertEqual(recs(d, "Lead Vox")["deess"]["stock"], "ReaXcomp (one high band)")
         self.assertEqual(recs(d, "Main")["meter"]["stock"], "JS: Loudness Meter")
 
-    def test_vocal_denoise_uses_rnnoise(self):
-        f = [dict(id="n", tool="t", kind="k", track="Lead Vox", problem="Hiss", fix="")]
-        d = plan(proj(tracks=[("Lead Vox", "audio", [])]), findings=f)
-        self.assertEqual(recs(d, "Lead Vox")["denoise"]["store"]["id"], "rnnoise-voice")
+    def test_vocal_denoise_is_never_the_speech_suppressor(self):
+        # the Store's speech suppressor says itself that it can damage a sung vocal
+        f = [dict(id="n", tool="t", kind="k", track=n, problem="Hiss", fix="") for n in ("Lead Vox", "Harmony 1", "Gtr")]
+        d = plan(proj(tracks=[("Lead Vox", "audio", []), ("Harmony 1", "audio", []), ("Gtr", "audio", [])]), findings=f)
+        for n in ("Lead Vox", "Harmony 1", "Gtr"):
+            self.assertEqual(recs(d, n)["denoise"]["store"]["id"], "noise-repellent", n)
+        self.assertNotIn("rnnoise", json.dumps(d))
+
+    def test_store_items_you_installed_are_what_you_have(self):
+        found = [row("ZL Equalizer 2"), row("ZL Compressor"), row("master_me"), row("Noise Repellent")]
+        p = R.installed_products(found, "live")
+        self.assertEqual(sorted(p), ["Noise Repellent", "ZL Compressor", "ZL Equalizer 2", "master_me"])
+        self.assertFalse(any(x["paid"] for x in p.values()))
+        f = [dict(id="1", tool="t", kind="k", track="Gtr", problem="Rumble under 80 Hz", fix=""),
+             dict(id="2", tool="t", kind="k", track="Gtr", problem="Hiss", fix="")]
+        d = plan(proj(tracks=[("Gtr", "audio", []), ("Bass", "audio", [])]), found, findings=f)
+        eq = recs(d, "Gtr")["eq"]
+        self.assertEqual(([i["name"] for i in eq["installed"]], eq["store"]), (["ZL Equalizer 2"], None))
+        self.assertEqual([i["name"] for i in recs(d, "Gtr")["denoise"]["installed"]], ["Noise Repellent"])
+        self.assertEqual([i["name"] for i in recs(d, "Bass")["compressor"]["installed"]], ["ZL Compressor"])
+        lim = recs(d, "Main")["limiter"]
+        self.assertEqual(([i["name"] for i in lim["installed"]], lim["store"]), (["master_me"], None))
+        self.assertNotIn("master_me", json.dumps(recs(d, "Bass")))               # a mastering chain: Main only
+
+    def test_the_store_limiter_does_the_limiter_job(self):
+        for n in ("master_me", "master me", "Master_Me"):
+            self.assertTrue(R.does_job(n, "limiter"), n)
+        self.assertFalse(R.does_job("Master Meter", "limiter"))
+        d = plan(proj(tracks=[("Main", "master", [("master_me", True)])]))
+        self.assertNotIn("limiter", recs(d, "Main"))                             # followed the advice: it does not come back
+        d = plan(proj(tracks=[("Main", "master", [("master_me", False)])]))
+        self.assertIn("limiter", recs(d, "Main"))
+
+    def test_groups_that_name_each_other_end(self):
+        p = proj(tracks=[("Lead Vox", "audio", [("Compressor", True)]), ("A", "folder", [("Eq8", True)]),
+                         ("B", "folder", [("MultibandDynamics", True)])])
+        p.tracks[0].parent = p.tracks[0]                                         # a track that is its own group
+        self.assertIn("deess", recs(plan(p), "Lead Vox"))
+        p.tracks[0].parent, p.tracks[1].parent, p.tracks[2].parent = p.tracks[1], p.tracks[2], p.tracks[1]
+        self.assertEqual(recs(plan(p), "Lead Vox"), {})                           # both groups counted once, then it stops
 
     def test_json_shape(self):
         d = plan(proj(tracks=[("Lead Vox", "audio", [("Reverb", True)])]), [row("Zds")], source="song.als")
@@ -236,6 +286,59 @@ class LiveSets(unittest.TestCase):
         self.assertNotIn("Lead Vox", [t["track"] for t in d["tracks"]])           # the group's vocal strip covers both jobs
         self.assertNotIn("Harmony 1", [t["track"] for t in d["tracks"]])
 
+    def _set(self, main_tag, devices_xml, tracks_xml=""):
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(f"<Ableton><LiveSet><Tracks>{tracks_xml}</Tracks><{main_tag}><DeviceChain><DeviceChain>"
+                             f"<Devices>{devices_xml}</Devices></DeviceChain></DeviceChain></{main_tag}></LiveSet></Ableton>")
+        p = Project(path=Path("song.als"), daw="live")
+        p.native = root
+        return p
+
+    def test_main_is_read_from_the_set(self):
+        off_limiter = '<Limiter><On><Manual Value="false"/></On></Limiter>'
+        for tag in ("MainTrack", "MasterTrack"):                                 # Live 12, and Live 11 and older
+            p = self._set(tag, off_limiter + '<Eq8><On><Manual Value="true"/></On></Eq8>')
+            self.assertEqual([(d.name, d.on) for d in R._live_main_devices(p)], [("Limiter", False), ("Eq8", True)], tag)
+            d = plan(p)
+            self.assertFalse(d["with_defaults"])
+            self.assertIn("limiter", recs(d, "Main"), tag)                        # the limiter is off: still needed
+            p = self._set(tag, '<Limiter><On><Manual Value="true"/></On></Limiter>')
+            self.assertNotIn("limiter", recs(plan(p), "Main"), tag)
+
+    def test_hypnomix_main_on_main_turns_the_defaults_on(self):
+        dev = ('<MxDeviceAudioEffect><On><Manual Value="true"/></On><SourceContext><Value>'
+               '<FileRef><Path Value="/x/Hypnomix Main.amxd"/></FileRef></Value></SourceContext></MxDeviceAudioEffect>')
+        p = self._set("MainTrack", dev)
+        self.assertEqual([d.name for d in R._live_main_devices(p)], ["HypnoMix Main"])
+        d = plan(p)
+        self.assertTrue(d["with_defaults"])
+        self.assertEqual(recs(d, "Main"), {})
+        p = self._set("MainTrack", dev.replace('Value="true"', 'Value="false"'))
+        self.assertFalse(plan(p)["with_defaults"])                                # switched off: it covers nothing
+
+    RACK = ('<AudioEffectGroupDevice><On><Manual Value="{rack}"/></On><Branches><AudioEffectBranch>'
+            '<DeviceChain><AudioToAudioDeviceChain><Devices>'
+            '<Compressor2><On><Manual Value="true"/></On></Compressor2>'
+            '<MultibandDynamics><On><Manual Value="{inner}"/></On></MultibandDynamics>'
+            '</Devices></AudioToAudioDeviceChain></DeviceChain>'
+            '<MixerDevice><Speaker><Manual Value="{chain}"/></Speaker></MixerDevice>'
+            '</AudioEffectBranch></Branches></AudioEffectGroupDevice>')
+
+    def test_devices_inside_a_rack_count(self):
+        import xml.etree.ElementTree as ET
+
+        def vox(**kw):
+            el = ET.fromstring(self.RACK.format(**dict(dict(rack="true", inner="true", chain="true"), **kw)))
+            p = proj(tracks=[("Lead Vox", "audio", [])])
+            p.tracks[0].devices = [Device(name="AudioEffectGroupDevice", on=kw.get("rack", "true") == "true", native=el)]
+            return recs(plan(p), "Lead Vox")
+        self.assertEqual(vox(), {})                                              # compressor and de-esser are in the rack
+        self.assertEqual(set(vox(inner="false")), {"deess"})
+        self.assertEqual(set(vox(chain="false")), {"compressor", "deess"})
+        self.assertEqual(set(vox(rack="false")), {"compressor", "deess"})
+        p = self._set("MainTrack", self.RACK.format(rack="true", inner="true", chain="true").replace("MultibandDynamics", "Limiter"))
+        self.assertNotIn("limiter", recs(plan(p), "Main"))                       # a rack on Main is looked into as well
+
     def test_plugin_real_name(self):
         import xml.etree.ElementTree as ET
         el = ET.fromstring('<AuPluginDevice><PluginDesc><AuPluginInfo><Name Value="Zmaster 10"/></AuPluginInfo></PluginDesc></AuPluginDevice>')
@@ -251,6 +354,29 @@ class ReaperMain(unittest.TestCase):
         devs = R._reaper_main_devices(rpp)
         self.assertEqual([(R.does_job(d.name, "limiter"), d.on) for d in devs], [(True, False), (False, True)])
         self.assertTrue(R.is_hm_main(devs[1].name))
+
+    def _main(self, body, head=""):
+        rpp = Path(tempfile.mkdtemp()) / "s.rpp"
+        rpp.write_text(f'<REAPER_PROJECT 0.1\n{head}  <MASTERFXLIST\n    SHOW 0\n{body}  >\n>\n', encoding="utf-8")
+        return [(R.does_job(d.name, "limiter"), d.on) for d in R._reaper_main_devices(rpp)]
+
+    LIMIT = '    <VST "VST: ReaLimit (Cockos)" realimit.vst.dylib 0 "" 1<56>\n      abc\n    >\n'
+
+    def test_offline_and_a_chain_switched_off_do_not_count(self):
+        self.assertEqual(self._main("    BYPASS 0 0 0\n" + self.LIMIT), [(True, True)])
+        self.assertEqual(self._main("    BYPASS 0 1 0\n" + self.LIMIT), [(True, False)])          # offline
+        self.assertEqual(self._main("    BYPASS 0 0 0\n" + self.LIMIT, head="  MASTER_FX 0\n"), [(True, False)])
+        self.assertEqual(self._main("    BYPASS 0 0 0\n" + self.LIMIT, head="  MASTER_FX 1\n"), [(True, True)])
+
+    def test_plugins_in_a_container_are_seen(self):
+        inner = self.LIMIT.replace("    ", "      ")
+
+        def box(outer, own):
+            return (f'    BYPASS {outer} 0 0\n    <CONTAINER Container ""\n      CONTAINER_CFG 2 2 2 0\n      SHOW 0\n'
+                    f'      BYPASS {own} 0 0\n{inner}    >\n    BYPASS 0 0 0\n    <JS utility/volume ""\n      0\n    >\n')
+        self.assertEqual(self._main(box(0, 0)), [(True, True), (False, True)])
+        self.assertEqual(self._main(box(1, 0)), [(True, False), (False, True)])                    # the container is bypassed
+        self.assertEqual(self._main(box(0, 1)), [(True, False), (False, True)])
 
 
 if __name__ == "__main__":
