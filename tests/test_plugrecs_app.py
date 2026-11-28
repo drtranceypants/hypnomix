@@ -79,7 +79,8 @@ class Steps(unittest.TestCase):
         i = n.index("A copy of the session with the HypnoMix plug-ins on every track")
         self.assertEqual(steps[i][1], ["studiodefaults", str(sess)])
         self.assertLess(i, len(n) - 1)
-        self.assertEqual(steps[-1][1], ["plugrecs", str(sess), "--scan", str(self.d), "--with-defaults"])
+        self.assertTrue(callable(steps[-1][1]))         # --with-defaults only once the copy was really written
+        self.assertEqual(steps[-1][1]()[0][1], ["plugrecs", str(sess), "--scan", str(self.d), "--with-defaults"])
         self.assertEqual(n[-1], "Recommending plug-ins for each track and Main")
 
         steps_off = S.scan_steps(sess, self.d, {"devices": False}, False)
