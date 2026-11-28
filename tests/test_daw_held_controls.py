@@ -80,6 +80,23 @@ HX.edit({ trackId: 'a', param: 'fader' }, -6, 'Drums volume').then(function () {
         self.assertEqual((r["hist2"], r["fut2"], r["sent2"]), (0, 1, 1))
         self.assertEqual((r["hist3"], r["fut3"], r["asked3"]), (0, 1, 1))
 
+    def test_a_fader_the_engine_clamped_is_kept_not_reverted(self):
+        live = read("live.js")
+        fn = live[live.index("  L.notTaken = async function"):live.index("  /* one track, right after a change made here")]
+        r = run_js(self, TRACKS + r"""
+var L = {}, reads = 0;
+function deviceNotTaken() { return ''; }
+L.readAuto = function () { reads++; return Promise.resolve(); };
+""" + fn + r"""
+var out = {}, op = { trackId: 'a', param: 'fader', before: 5, after: 6.5 };
+L.notTaken(op, { db: 6 }).then(function (m) {
+  out.clamped = m; out.after = op.after; out.local = HX.track('a').faderDb; out.reads = reads;
+  return L.notTaken({ trackId: 'a', param: 'fader', before: 5, after: 3 }, { db: 5 });
+}).then(function (m) { out.same = m; print(JSON.stringify(out)); });
+""", ["store.js"])
+        self.assertEqual((r["clamped"], r["after"], r["local"], r["reads"]), ("", 6, 6, 0))
+        self.assertIn("did not take the change", r["same"])                      # the old value back: still refused
+
     def test_switching_the_automation_off_frees_the_fader(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.setAuto('r', { gain: 'play' });
@@ -193,7 +210,7 @@ HX.edit({ trackId: 'a', param: 'devOn', key: 0 }, true, 'Comp on').then(function
         self.assertEqual(r["toast"], "Comp stayed off: the engine did not take the change")
         s = read("store.js")
         step = s[s.index("async function step("):]
-        self.assertIn("notTaken(Object.assign({}, o, { after: o[key] }), r)", step[:step.index("HX.undo")] if "HX.undo" in step else step)
+        self.assertIn("notTaken(Object.assign({}, o, { before: o[back], after: o[key] }), r)", step[:step.index("HX.undo")] if "HX.undo" in step else step)
         self.assertIn("if (op.param === 'devOn') return deviceNotTaken(op, r);", read("live.js"))
 
 

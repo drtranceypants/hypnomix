@@ -358,6 +358,8 @@
     if (op.param === 'devOn') return deviceNotTaken(op, r);
     if (op.param !== 'fader' || !r || typeof r.db !== 'number' || !isFinite(r.db)) return '';
     if (Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06) return '';
+    /* the answer is not the request but not the old value either: the engine clamped it (its range ends at +6 dB), so it did move: keep that value */
+    if (typeof op.before === 'number' && Math.abs(Math.max(-193, r.db) - Math.max(-193, op.before)) > 0.06) { op.after = r.db; HX.setLocal(op, r.db); return ''; }
     const t = HX.track(op.trackId);
     try { await L.readAuto(t); } catch (e) {}
     return HX.heldReason(op) || ((t ? t.name : 'The track') + ' volume stayed at ' + HX.fmtDb(r.db) + ' dB: the engine did not take the change');

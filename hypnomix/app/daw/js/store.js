@@ -204,7 +204,7 @@
       HX.setLocal(o, o[key]);
       try {
         const r = await send(o, o[key]);
-        const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { after: o[key] }), r) : '';
+        const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { before: o[back], after: o[key] }), r) : '';
         if (no) throw new Error(no);
         done.push(o);
       } catch (e) { bad.push(o); why = e.message; HX.setLocal(o, o[back]); }
