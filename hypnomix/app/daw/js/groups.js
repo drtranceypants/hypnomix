@@ -145,8 +145,9 @@
     if (HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
     const tr = HX.track(trackId);
     const label = tr ? tr.name : trackId;
+    const last = (g.members || []).length <= 1;
     const yes = await HX.confirm('Remove “' + label + '” from “' + g.name + '”?',
-      label + ' leaves the group and routes back to the master. The engine cannot undo this.', 'Remove');
+      label + ' leaves the group and routes back to the master' + (last ? '; it is the last track, so the group and its bus (with its plug-ins and sends) are removed too' : '') + '. The engine cannot undo this.', 'Remove');
     if (!yes) return false;
     try {
       await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
@@ -211,6 +212,7 @@
       pop.append(h('div.grp-pop-addrow', null, sel, addBtn));
     }
     pop.append(h('button.grp-pop-un', { onclick: () => { G.closeMenu(); G.ungroup(g); } }, 'Ungroup…'));
+    pop.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') G.closeMenu(true); });
     menuPop = pop; menuAnchor = anchor || null;
     document.body.append(pop);
     const first = pop.querySelector('input');

@@ -377,7 +377,7 @@ sends the tracks to the master again and removes the bus. Both ask first: the en
 plug-ins out of its undo history, so neither is a step of ⌘Z. The **⋯** menu on a group's header and mixer strip (`G.openMenu`) has
 checkboxes for the shared `gain`, `relative`, `mute` and `solo` flags (`group_set`; the engine reports them under
 `shares` in `group_list`), adds an ungrouped track (`group_add`) and removes a member (`group_remove` with
-`confirm: true` only after a confirmation); none of these is a step of ⌘Z either. A device that can take a key (`plugin_get_sidechain`:
+`confirm: true` only after a confirmation, which says so when it is the last member: the engine then removes the group and its bus); none of these is a step of ⌘Z either. A device that can take a key (`plugin_get_sidechain`:
 an ACE Compressor, Expander, any plug-in with sidechain pins) shows **Sidechain: none / <track>** (every other track and bus but the master and its own group's bus, which would feed back): choosing a track
 calls `plugin_set_sidechain` (a pre-fader send from that track into the plug-in's key input, and the plug-in's own
 Sidechain switch on), **none** removes the send; that choice is an ordinary op, so ⌘Z sends the previous source

@@ -318,6 +318,12 @@ async function run() {
   results.removeConfirmedCalls = calls.slice();
   results.membersAfterRemove = g.members.map((m) => m.trackId);
 
+  /* the last member: the engine dissolves the group and its bus, and the question says so */
+  const bodies = [];
+  HX.confirm = async (q, body) => { bodies.push(body); return true; };
+  await HX.groups.removeMember(g, 't2');
+  results.lastMemberBody = bodies[0] || '';
+
   console.log(JSON.stringify(results));
 }
 run().catch((e) => { console.error(e); process.exit(1); });
@@ -388,6 +394,7 @@ class MixerExtrasTests(unittest.TestCase):
             [{"tool": "group_remove", "args": {"group_id": "g1", "track_ids": ["t1"], "confirm": True}}],
         )
         self.assertEqual(self.res["membersAfterRemove"], ["t2"])
+        self.assertIn("the group and its bus", self.res["lastMemberBody"])
 
 
 if __name__ == "__main__":

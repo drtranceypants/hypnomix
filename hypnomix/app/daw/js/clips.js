@@ -431,7 +431,7 @@
       r.meter = h('canvas', { style: { width: '6px', height: '22px' } });
       r.vol = h('span.val'); r.pan = h('span.val', { style: { minWidth: '32px' } });
       r.m = h('button.tog.m', { 'aria-label': 'Mute ' + t.name, onclick: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) }, 'M');
-      r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, onclick: () => HX.edit({ trackId: t.id, param: 'solo' }, !t.solo, (t.solo ? 'Unsolo ' : 'Solo ') + t.name) }, 'S');
+      r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => HX.soloTrack(t, !!e.altKey) }, 'S');
       HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
       mix.append(h('div.cell', { style: { width: COL + 'px' } }, r.meter, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, r.vol, r.pan), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', marginLeft: 'auto' } }, r.m, r.s)));
