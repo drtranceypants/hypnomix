@@ -24,7 +24,7 @@ import json, math, os, re, unicodedata
 READ_ONLY = frozenset({
     "hello_world", "session_get_info", "session_list_snapshots", "transport_get_state", "markers_list",
     "tracks_list", "track_get_info", "track_get_regions", "track_get_fader", "region_get_info", "region_get_peaks",
-    "plugin_get_description", "plugin_list_available", "midi_note_list", "midi_note_get_json", "meters_get",
+    "plugin_get_description", "plugin_list_available", "plugin_scan_status", "midi_note_list", "midi_note_get_json", "meters_get",
     "export_status", "region_get_warp", "playlist_list", "take_list", "plugin_get_sidechain", "group_list",
     "session_get_card", "cue_list", "ab_list",
     # MIDI inputs and MPE (only an engine that lists them has them): the port list, a track's MPE setting and the
@@ -549,7 +549,8 @@ TITLES = {
     "plugin_set_parameter_by_control_value": "Change a plug-in setting", "plugin_set_parameter_by_control_interface": "Change a plug-in setting",
     "plugin_set_enabled": "Switch a plug-in on or off", "plugin_remove": "Remove a plug-in", "plugin_reorder": "Reorder plug-ins",
     "plugin_set_position": "Move a plug-in before or after the fader", "plugin_add_by_plugin_id": "Add a plug-in",
-    "plugin_add_by_unique_id": "Add a plug-in",
+    "plugin_add_by_unique_id": "Add a plug-in", "plugin_add": "Add a plug-in",
+    "plugin_rescan": "Rescan plug-ins", "plugin_blocklist": "Manage the plug-in blocklist",
     "track_select": "Select a track", "track_rename": "Rename a track", "track_set_mute": "Mute or unmute a track",
     "track_set_solo": "Solo or unsolo a track", "track_set_rec_enable": "Arm or disarm a track for recording",
     "track_set_rec_safe": "Switch record-safe on or off", "track_set_pan": "Change a track's pan",
@@ -613,6 +614,9 @@ UNDO_NOTES = {
                                   "from the defaults. Save a snapshot first if you may want it back as it is."),
     "plugin_add_by_plugin_id": ("none", "Not an engine undo step. To take it back, remove the plug-in with another card."),
     "plugin_add_by_unique_id": ("none", "Not an engine undo step. To take it back, remove the plug-in with another card."),
+    "plugin_add": ("none", "Not an engine undo step. To take it back, remove the plug-in with another card."),
+    "plugin_rescan": ("none", "Scans installed plug-ins on disk; it does not change the session."),
+    "plugin_blocklist": ("none", "Updates the plug-in blocklist on disk; it does not change the session."),
     "track_add_send": ("none", "Not an engine undo step. To take it back, remove the send with another card."),
     "track_remove": ("none", "This cannot be undone. Save a snapshot first if you may want the track back."),
     "track_reorder": ("none", "The engine cannot undo a change of track order."),
@@ -941,7 +945,7 @@ SECOND_FORMS = """
 
 
 # Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py).
-NEVER_OFFERED = frozenset({"meters_stream_info"})
+NEVER_OFFERED = frozenset({"meters_stream_info", "plugin_rescan", "plugin_scan_status", "plugin_add", "plugin_blocklist"})
 
 
 def _order(enabled):

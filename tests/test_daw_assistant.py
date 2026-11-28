@@ -1656,7 +1656,7 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
             self.assertIn(keep, full)
         self.assertTrue(DA.CORE <= set(full))
         gone = [n for n in names if n not in full]
-        self.assertEqual(sorted(gone), sorted(cut + ["meters_stream_info"]))
+        self.assertEqual(sorted(gone), sorted(cut + sorted(DA.NEVER_OFFERED)))
         self.assertTrue(set(gone) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in names if DA.group_of(n) == "regions"}, gone)
         self.assertFalse([n for n in full if DA.group_of(n) == "regions"])       # a group is put away whole, never in part
         # asked for regions last: it stays, and the group asked for longest ago (markers) is the one put away
@@ -1684,7 +1684,7 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         got = DA.offered(names, view="mixer", enabled=DA.GROUPS, cut=cut, put_away=away)
         self.assertLessEqual(len(got), DA.MAX_OFFERED)
         self.assertTrue({n for n in names if n in DA.CORE} <= set(got))           # session_save and the rest of the core
-        self.assertTrue({n for n in names if DA.group_of(n) == "plugins"} - set(DA.SECOND_FORMS) <= set(got))   # the view's
+        self.assertTrue({n for n in names if DA.group_of(n) == "plugins"} - set(DA.SECOND_FORMS) - DA.NEVER_OFFERED <= set(got))   # the view's
         self.assertEqual(sorted(cut), sorted(n for n in names if n not in got and n not in DA.NEVER_OFFERED))
         self.assertEqual([n for n in got if DA.group_of(n) == "other"], [])     # 'other' goes first...
         self.assertEqual(away[:2], ["other", "regions"])                          # ...then the group asked for longest ago
@@ -1736,10 +1736,10 @@ class MidiInputsAndMpe(unittest.TestCase):
     def test_the_shape_has_the_eight_and_its_note_says_how_many(self):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
-        self.assertEqual(N_TOOLS, 152)
+        self.assertEqual(N_TOOLS, 156)
         self.assertEqual(self.names[-16:-8], list(self.MPE))              # the engine's own order (automation and tempo after them)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
-        self.assertEqual(len(self.without()), 144)
+        self.assertEqual(len(self.without()), 148)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
         self.assertEqual(mpe["required"], ["track_id", "zone"])
         self.assertEqual(mpe["properties"]["zone"]["enum"], ["off", "lower", "upper"])
