@@ -38,7 +38,7 @@
   /* ── arrange.js hooks ── */
   T.rows = function (t, y) {
     const d = T.data[t.id];
-    if (!d || !T.shown(t)) return [];
+    if (!d || !T.shown(t) || HX.isSimple()) return [];
     return d.takes.map((k, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, lane: true, take: k }));
   };
   T.count = (t) => { const d = T.data[t.id]; return d ? d.takes.length : 0; };
@@ -227,7 +227,7 @@
       takes.forEach((k) => k.clips.forEach((c) => c.loading && HX.loadClipPeaks && HX.loadClipPeaks(c)));
       changed = true;
     }
-    if (changed) { HX.renderArrangeHeaders && HX.renderArrangeHeaders(); HX.arrange.dirty = true; }
+    if (changed) { HX.renderArrangeHeaders && HX.renderArrangeHeaders(); HX.arrange.dirty = true; if (HX.syncSimpleNotice) HX.syncSimpleNotice(); }
   };
 
   /* HX.findClip falls back to this (store.js), so a take's peaks load and draw like any region's */

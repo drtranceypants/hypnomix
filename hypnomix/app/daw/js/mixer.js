@@ -50,11 +50,18 @@
     for (const id in refs) HX.unwatchVisible(refs[id].el);
     root.innerHTML = ''; refs = {};
     const mx = h('div.mx');
-    S.session.tracks.forEach((t, i) => { if (HX.groups && HX.groups.hidden(t)) return; const el = strip(t, i + 1, null, 'tracks'); if (HX.groups) HX.groups.decorateStrip(t, el); mx.append(el); });
-    mx.append(h('div.mx-gap'));
-    S.session.returns.forEach((t, i) => mx.append(strip(t, String.fromCharCode(65 + i), 'return', 'returns')));
-    mx.append(h('div.mx-gap'));
-    mx.append(strip(S.session.master, 'M', 'master'));
+    if (HX.isSimple && HX.isSimple()) {
+      const sel = HX.track(S.ui.trackId) || S.session.tracks[0];
+      if (sel && !sel.isMaster) mx.append(strip(sel, 1, sel.isReturn ? 'return' : null, sel.isReturn ? 'returns' : 'tracks'));
+      mx.append(h('div.mx-gap'));
+      mx.append(strip(S.session.master, 'M', 'master'));
+    } else {
+      S.session.tracks.forEach((t, i) => { if (HX.groups && HX.groups.hidden(t)) return; const el = strip(t, i + 1, null, 'tracks'); if (HX.groups) HX.groups.decorateStrip(t, el); mx.append(el); });
+      mx.append(h('div.mx-gap'));
+      S.session.returns.forEach((t, i) => mx.append(strip(t, String.fromCharCode(65 + i), 'return', 'returns')));
+      mx.append(h('div.mx-gap'));
+      mx.append(strip(S.session.master, 'M', 'master'));
+    }
     root.append(mx);
     root.scrollLeft = sx;
   }

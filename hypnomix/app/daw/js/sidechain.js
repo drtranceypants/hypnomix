@@ -22,7 +22,7 @@
       const e = r && r.sidechains && r.sidechains[0];
       const before = JSON.stringify(SC.info.get(k) || null);
       if (e) SC.info.set(k, e); else SC.info.delete(k);
-      if (JSON.stringify(e || null) !== before && HX.renderDevices) HX.renderDevices();
+      if (JSON.stringify(e || null) !== before) { if (HX.renderDevices) HX.renderDevices(); if (HX.syncSimpleNotice) HX.syncSimpleNotice(); }
     } catch (err) { /* an older engine: no picker */ } finally { pending.delete(k); }
   }
   const sourceOf = (e) => (e && e.sources && e.sources[0] && e.sources[0].trackId) || '';
@@ -65,7 +65,8 @@
   SC.decorate = function (t, d, body) {
     if (!d.real || !t.real || !SC.available()) return;
     const e = SC.info.get(key(t.id, d.index));
-    if (!e) { read(t, d); return; }
+    if (!e) { read(t, d); return; }   /* read in Simple too, so its notice can name a sidechain */
+    if (HX.isSimple && HX.isSimple()) return;
     if (!e.canSidechain) return;
     const cur = sourceOf(e);
     const sel = h('select.sc-src', { 'aria-label': 'Sidechain source for ' + d.name, 'data-info': d.name + ' · Sidechain: the track that keys it (a pre-fader send, after that track’s plug-ins)' });

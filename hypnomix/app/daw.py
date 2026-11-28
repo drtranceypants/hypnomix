@@ -1238,11 +1238,21 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png"}
 
 
+def _teacher_on():
+    """True when teacher mode is on in Setup (new installs with teacher mode start the DAW in Simple layout)."""
+    try:
+        from hypnomix.app import teacher as TE
+        return bool(TE.choice()[1])
+    except Exception:
+        return False
+
+
 def page(token, nonce):
     """The DAW view's page: the token in, and the nonce on each of its inline scripts (the CSP lets nothing else
     inline run; its other scripts are files of this folder)."""
     from hypnomix.app import update as UP
     html = (ROOT / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", UP.current())
+    html = html.replace("__TEACHER__", "true" if _teacher_on() else "false")
     return html.replace("<script>", f'<script nonce="{nonce}">').encode()
 
 
@@ -1295,7 +1305,7 @@ def handle_get(path, q, token):
             addon = engine_addon.brief()                  # the add-on: added, or a newer one wanted (the view says so)
         except Exception:
             addon = {}
-        return 200, dict(st, daw_mode=STATE["daw"], available=available(), addon=addon)
+        return 200, dict(st, daw_mode=STATE["daw"], available=available(), addon=addon, teacher=_teacher_on())
     if path == "/api/daw/import":
         return 200, import_status(str(q.get("job") or ""))
     return None

@@ -135,6 +135,22 @@ button { cursor: default; }
 .app[data-view="review"] { --bottom-h: 0px; }               /* the Review view has no use for the panel: its row goes to the findings */
 .app[data-view="review"] .devices { display: none; }
 .app:not(.bottom-min) #btnShowBottom { display: none; }
+.app[data-layout="simple"] { --browser-w: 0px; }
+.app[data-layout="simple"] .browser { display: none; }
+.app[data-layout="simple"] .sc-row { display: none; }
+.app[data-layout="simple"] .tog.tk, .app[data-layout="simple"] #tempoBtn, .app[data-layout="simple"] #groupBtn { display: none; }
+.layout-seg button { padding: 0 var(--s4); }
+/* the views fill .main (absolute, inset 0): in Simple the one-line notice sits above them, not under them */
+.simple-notice {
+  position: absolute; top: 0; left: 0; right: 0; height: 30px; box-sizing: border-box; z-index: 2;
+  display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s5); white-space: nowrap; overflow: hidden;
+  background: var(--bg2); border-bottom: 1px solid var(--line); color: var(--tx2); font-size: var(--fs-s);
+}
+.app[data-layout="simple"] .main > .view { top: 30px; }
+.simple-notice .link-btn {
+  background: none; border: 0; padding: 0; color: var(--acc); font-weight: 500; text-decoration: underline; cursor: pointer;
+}
+.simple-notice .link-btn:hover { color: var(--tx0); }
 .topbar { grid-area: top; }
 .browser { grid-area: browser; }
 .main { grid-area: main; }
@@ -212,6 +228,7 @@ button { cursor: default; }
 /* the page never scrolls sideways: what does not fit in the top bar scrolls inside it (no scrollbar drawn) */
 .topbar::-webkit-scrollbar { display: none; }
 .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 0 1 auto; width: calc(var(--browser-w) - var(--s5)); overflow: hidden; }
+.app[data-layout="simple"] .brand { width: auto; }   /* no browser column: the session name keeps its room */
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
 .brand-name { font-weight: 650; color: var(--tx0); letter-spacing: .01em; font-size: var(--fs-m); }
 .session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); flex: 0 0 auto; min-width: 6ch; max-width: 22ch; }   /* the name keeps its room: the brand's words give way first */
