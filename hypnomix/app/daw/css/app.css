@@ -18,7 +18,7 @@
   --browser-w: 212px;
   --dock-w: 368px;        /* the Assistant column (full height on the right) */
   --bottom-h: 276px;
-  --hdr-w: 212px;       /* arrangement track headers (right side, Live-style) */
+  --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
   --ease: cubic-bezier(.2,.7,.2,1);
 }
 
@@ -248,7 +248,7 @@ button { cursor: default; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* ───────────── views ───────────── */
-.main { position: relative; overflow: hidden; }
+.main { position: relative; overflow: clip; }       /* clip, not hidden: a focused control out of sight can never scroll the view sideways */
 .view { position: absolute; inset: 0; display: none; }
 .app[data-view="arrange"] .view-arrange,
 .app[data-view="session"] .view-session,
