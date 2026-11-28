@@ -30,6 +30,8 @@
   }
 
   const seen = loadKeptOff();
+  const showing = new Set();   // plug-ins whose dialog is open now
+  let running = null;          // the check under way, if any
   const PH = (HX.pluginHealth = {
     lastCrashed: '',
     seen,
@@ -73,19 +75,25 @@
       const kind = item.kind || item.status;
       seen.delete(String(id));
       saveKeptOff(seen);
+      /* a refused or failed call says so: never 'Removed' or 'Rescanning' when the engine did not do it */
+      const failed = (e) => { HX.toast && HX.toast('Could not try ' + (item.name || id) + ' again: ' + ((e && e.message) || 'the engine did not answer') + '.', 5000); return false; };
       if (kind === 'blocklisted' && PH.hasTool('plugin_blocklist')) {
-        await PH.call('plugin_blocklist', { action: 'remove', id }).catch(() => {});
-        HX.toast && HX.toast('Removed ' + (item.name || id) + ' from the blocklist.', 3200);
+        if (await PH.call('plugin_blocklist', { action: 'remove', id }).then(() => true, failed))
+          HX.toast && HX.toast('Removed ' + (item.name || id) + ' from the blocklist.', 3200);
       } else if (kind === 'failed' && PH.hasTool('plugin_rescan')) {
-        await PH.call('plugin_rescan', { force: true }).catch(() => {});
-        HX.toast && HX.toast('Rescanning ' + (item.name || id) + '…', 3200);
+        if (await PH.call('plugin_rescan', { force: true }).then(() => true, failed))
+          HX.toast && HX.toast('Rescanning ' + (item.name || id) + '…', 3200);
       } else {
         HX.toast && HX.toast('Re-enable ' + (item.name || id) + ' in the device chain to try it again.', 3200);
       }
     },
     async notifyOne(item) {
       const key = String(item.id || item.name || '');
-      if (seen.has(key)) return null;
+      if (seen.has(key) || showing.has(key)) return null;   // remembered, or its dialog is already open
+      showing.add(key);
+      try { return await PH._notify(item, key); } finally { showing.delete(key); }
+    },
+    async _notify(item, key) {
       const kind = item.kind || item.status;
       const body = PH.describeIssue(item);
       const title = 'Plug-in turned off: ' + (item.name || item.id || 'Plug-in');
@@ -108,7 +116,13 @@
       HX.toast && HX.toast(body, 6000);
       return 'keep';
     },
-    async check() {
+    /* one check at a time: the view says 'live' more than once as it connects (the poll, then the meter stream), and
+       two checks at once would each open a dialog for the same plug-in */
+    check() {
+      if (!running) running = PH._check().finally(() => { running = null; });
+      return running;
+    },
+    async _check() {
       if (!PH.available()) return [];
       const items = [];
       const byKey = new Map();
@@ -142,7 +156,7 @@
         } catch (e) {}
       }
       for (const item of byKey.values()) {
-        if (!seen.has(String(item.id))) {
+        if (!seen.has(String(item.id)) && !showing.has(String(item.id))) {
           items.push(item);
           await PH.notifyOne(item);
         }
