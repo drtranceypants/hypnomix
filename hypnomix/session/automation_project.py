@@ -78,22 +78,39 @@ def _check_out(src, out):
 
 
 def _reaper_facts(p, track):
-    kids = []
+    """automation_list's route facts for a REAPER track: a folder, or a track that receives sends (AUXRECV), is a
+    bus, and it carries every track inside it or sending to it (a bus among them followed in turn)."""
+    by_index = {t.index: t for t in p.tracks}
+
+    def sources(x):
+        out = [t for t in p.tracks if t.parent is x]
+        for ln in (x.native.lines("AUXRECV") if x.native is not None else []):
+            try:
+                src = by_index.get(int(float(ln.tokens[1])))
+            except (IndexError, ValueError):
+                src = None
+            if src is not None and src is not x:
+                out.append(src)
+        return out
+
+    kids, seen = [], {id(track)}
+
+    def walk(x):
+        for k in sources(x):
+            if id(k) in seen:
+                continue
+            seen.add(id(k))
+            if k.clips or not sources(k):
+                kids.append({"name": k.name, "routeType": "midi_track" if k.kind == "midi" else "audio_track"})
+            walk(k)
+
     if track.kind == "master":
         kids = [{"name": t.name, "routeType": "midi_track" if t.kind == "midi" else "audio_track"}
                 for t in p.tracks if t.kind in ("audio", "midi")]
-    elif track.kind in ("folder", "return"):
-        for t in p.tracks:
-            if t is track or t.kind in ("folder", "return", "master"):
-                continue
-            cur = t.parent
-            while cur is not None:
-                if cur is track:
-                    kids.append({"name": t.name, "routeType": "midi_track" if t.kind == "midi" else "audio_track"})
-                    break
-                cur = cur.parent
-    return {"trackName": track.name, "isBus": track.kind in ("folder", "return"),
-            "isMaster": track.kind == "master", "feeders": kids}
+    else:
+        walk(track)
+    is_bus = track.kind in ("folder", "return") or bool(kids)
+    return {"trackName": track.name, "isBus": is_bus, "isMaster": track.kind == "master", "feeders": kids}
 
 
 def _check_bus(p, track, kind):
@@ -110,8 +127,91 @@ def _check_level_delta(delta_db, is_trim=False):
         _fail(RULES.sentence([f"a move of {delta_db:+.1f} dB exceeds the {lim:g} dB limit ({who} stays within {lim:g} dB)"]))
 
 
+def _shape(ln):
+    """A PT line's shape: 0 linear, 1 square, 2 slow start/end, 3 fast start, 4 fast end, 5 bezier."""
+    try:
+        return int(float(ln.tokens[3])) if len(ln.tokens) > 3 else 0
+    except ValueError:
+        return 0
+
+
+def _curved_in(pts, w0, w1):
+    """The time of the first existing point whose segment to the next is not a straight line and overlaps
+    [w0, w1], else None: new points there would split the curve and change the ride by more than asked."""
+    for (a, va, ln), (b, vb, _) in zip(pts, pts[1:]):
+        if _shape(ln) != 0 and abs(vb - va) > 1e-9 and a < w1 and b > w0:
+            return a
+    return None
+
+
+def _reaper_range(env):
+    """The values an envelope can hold, (low, high), or None when unknown."""
+    name = env.name
+    if name in ("VOLENV2", "VOLENV", "VOLENV3") or name.startswith("AUXVOLENV"):
+        return (0.0, RE.MAX_LIN)
+    if name == "PARMENV":
+        try:
+            lo, hi = float(env.tokens[2]), float(env.tokens[3])
+        except (IndexError, ValueError):
+            lo, hi = 0.0, 1.0
+        return (lo, hi) if hi > lo else (0.0, 1.0)
+    if name.startswith("PANENV") or name.startswith("WIDTHENV"):
+        return (-1.0, 1.0)
+    if name == "MUTEENV":
+        return (0.0, 1.0)
+    return None
+
+
+def _reaper_edit(p, t, a, out, delta, t0, t1, ramp_s):
+    """offset and dip on an .rpp: one envelope changed with S-curve ramps, written to `out` and checked."""
+    env, vl = RE.find_envelope(t, a.target)
+    if env is None and a.target.lower() == "volume":
+        env = RE.volume_envelope(t, create=True)
+        vl = True
+    if env is None:
+        _fail(f"no active envelope {a.target!r} on {t.name}.")
+    is_trim = a.target.lower() == "trim volume"
+    _check_bus(p, t, "trim" if is_trim else ("gain" if vl else "plugin"))
+    if vl:
+        _check_level_delta(delta, is_trim=is_trim)
+    pts3 = RE.points(env)
+    if t0 is not None or t1 is not None:
+        w0 = -math.inf if t0 is None else t0 - ramp_s
+        w1 = math.inf if t1 is None else t1 + ramp_s
+        bad = _curved_in(pts3, w0, w1)
+        if bad is not None:
+            _fail(f"the {a.target} envelope on {t.name} is curved at {bad:.2f} s, inside the change: "
+                  "make this change by hand.")
+    pts = [(tm, v) for tm, v, _ in pts3]
+    new_pts = _s_curve_offset(pts, delta, t0, t1, ramp_s, vol_like=vl, fader=vl and RE.is_fader(env), step=STEP_S)
+    RE.write_envelope_points(env, new_pts, clamp=_reaper_range(env))
+    RE.save(p, out)
+    errs = RE.check(p.path, out)
+    if errs:
+        out.unlink(missing_ok=True)
+        _fail("written project failed structure check: " + "; ".join(errs))
+    print(f"wrote {out}")
+
+
+LANE_LABELS = {"gain": "Volume", "trim": "Trim Volume"}
+
+
+def _ardour_existing(t, control, label):
+    """The lane's points as the model reads them, or None. A lane that holds points but is switched off is
+    refused: writing it would throw those points away."""
+    al, _ = AA._list_of(t.native, control)
+    if al is not None and al.get("state", "Off") == "Off":
+        ev = al.find("events")
+        if ev is not None and (ev.text or "").strip():
+            _fail(f"the {label} automation on {t.name} is switched off but holds points: switch it on, "
+                  "or clear it, and try again.")
+    low = label.lower()
+    return next((v for k, v in t.envelopes.items() if k.lower() == low), None)
+
+
 def _ardour_control(track, target):
-    """Map a target label ('Volume', 'Trim Volume', '<Plugin>/<Param>') to (control, is_level, base_value)."""
+    """Map a target label ('Volume', 'Trim Volume', '<Plugin>/<Param>') to (control, is_level, base_value, the
+    lane's label in the model)."""
     low = str(target or "").strip().lower()
     rt = track.native
     if low in ("volume", "gain", "fader"):
@@ -119,13 +219,13 @@ def _ardour_control(track, target):
         ctl = AR.controllable(pr, "gaincontrol") if pr is not None else None
         raw = AR.num(ctl.get("value"), None) if ctl is not None else None
         base = _db(raw) if isinstance(raw, (int, float)) and raw > 0 else None
-        return "gain", True, base
+        return "gain", True, base, LANE_LABELS["gain"]
     if low in ("trim volume", "trim"):
         pr = next((x for x in rt.findall("Processor") if x.get("type") == "trim"), None)
         ctl = AR.controllable(pr, "trimcontrol") if pr is not None else None
         raw = AR.num(ctl.get("value"), None) if ctl is not None else None
         base = _db(raw) if isinstance(raw, (int, float)) and raw > 0 else None
-        return "trim", True, base
+        return "trim", True, base, LANE_LABELS["trim"]
     for pr in rt.findall("Processor"):
         if pr.get("type") not in AR.PLUGIN_TYPES:
             continue
@@ -136,12 +236,18 @@ def _ardour_control(track, target):
                 continue
             cname = ctl.get("name") or f"param {idx}"
             if f"{pname}/{cname}".lower() == low or f"{pname}/param {idx}".lower() == low:
-                return f"plugin:{pr.get('id')}:{idx}", False, AR.num(ctl.get("value"), 0.0)
+                return f"plugin:{pr.get('id')}:{idx}", False, AR.num(ctl.get("value"), 0.0), f"{pname}/{cname}"
     _fail(f"no automatable target {target!r} on {track.name}.")
 
 
-def _s_curve_offset(pts, delta, t0, t1, ramp_s, vol_like=True, fader=False):
-    """Return new [(t, v)] with `delta` (dB if vol_like else raw) applied over [t0, t1] (open ends allowed)."""
+STEP_S = 0.05     # a point every this many seconds through a ramp, so the S-curve is in the file
+
+
+def _s_curve_offset(pts, delta, t0, t1, ramp_s, vol_like=True, fader=False, step=None):
+    """Return new [(t, v)] with `delta` (dB if vol_like else raw) applied over [t0, t1] (open ends allowed), with
+    cosine S-curve ramps of `ramp_s` outside each closed end. Every existing point is kept where it sits (two at one
+    time, a step, stay two), moved by the curve there; points are added at the ramp edges and, with `step`, every
+    `step` s through each ramp."""
     if t0 is None and t1 is None:
         if vol_like:
             scale = RE.lin(delta)
@@ -152,8 +258,6 @@ def _s_curve_offset(pts, delta, t0, t1, ramp_s, vol_like=True, fader=False):
     def val(t):
         return float(envelope_at(pts, t, fader)) if pts else (1.0 if vol_like else 0.0)
 
-    lo = -math.inf if t0 is None else t0
-    hi = math.inf if t1 is None else t1
     a0 = (t0 - ramp_s) if t0 is not None else None
     b1 = (t1 + ramp_s) if t1 is not None else None
 
@@ -170,16 +274,21 @@ def _s_curve_offset(pts, delta, t0, t1, ramp_s, vol_like=True, fader=False):
             return 0.5 * (1.0 - math.cos(math.pi * f))
         return 1.0
 
-    times = sorted({t for t, _ in pts} | {x for x in (a0, t0, t1, b1) if x is not None and x >= 0.0})
-    out = []
-    for t in times:
-        base = val(t)
+    def moved(t, v):
         w = factor(t)
-        if vol_like:
-            out.append((t, base * RE.lin(delta * w)))
-        else:
-            out.append((t, base + delta * w))
-    return out
+        return v * RE.lin(delta * w) if vol_like else v + delta * w
+
+    extra = [x for x in (a0, t0, t1, b1) if x is not None]
+    if step:
+        for lo, hi in ((a0, t0), (t1, b1)):
+            if lo is None or hi is None:
+                continue
+            n = int(math.ceil((hi - lo) / step - 1e-9))
+            extra += [lo + (hi - lo) * k / n for k in range(1, n)]
+    have = [t for t, _ in pts]
+    extra = sorted({x for x in extra if x >= 0.0 and all(abs(x - h) > 1e-6 for h in have)})
+    out = [(t, moved(t, v)) for t, v in pts] + [(t, moved(t, val(t))) for t in extra]
+    return sorted(out, key=lambda q: q[0])
 
 
 # ---------------------------------------------------------------- commands
@@ -221,36 +330,19 @@ def cmd_offset(a):
         _fail("--to must be after --from.")
 
     if p.daw == "reaper":
-        env, vl = RE.find_envelope(t, a.target)
-        if env is None and a.target.lower() == "volume":
-            env = RE.volume_envelope(t, create=True)
-            vl = True
-        if env is None:
-            _fail(f"no active envelope {a.target!r} on {t.name}.")
-        is_trim = a.target.lower() == "trim volume"
-        _check_bus(p, t, "trim" if is_trim else ("gain" if vl else "plugin"))
-        if vl:
-            _check_level_delta(a.db, is_trim=is_trim)
-        pts = [(tm, v) for tm, v, _ in RE.points(env)]
-        new_pts = _s_curve_offset(pts, a.db, t0, t1, RULES.RAMP_S, vol_like=vl, fader=vl and RE.is_fader(env))
-        RE.write_envelope_points(env, new_pts, clamp=(0.0, RE.MAX_LIN) if vl else None)
-        RE.save(p, out)
-        errs = RE.check(p.path, out)
-        if errs:
-            out.unlink(missing_ok=True)
-            _fail("written project failed structure check: " + "; ".join(errs))
-        print(f"wrote {out}")
+        _reaper_edit(p, t, a, out, a.db, t0, t1, RULES.RAMP_S)
         return
 
     if p.daw == "ardour":
-        control, level, base = _ardour_control(t, a.target)
+        control, level, base, label = _ardour_control(t, a.target)
         _check_bus(p, t, RULES.kind(control))
         if level:
             _check_level_delta(a.db, is_trim=(control == "trim"))
-        existing = t.envelopes.get(a.target) or next(
-            (v for k, v in t.envelopes.items() if k.lower() == a.target.lower()), None)
+        existing = _ardour_existing(t, control, label)
         if existing:
             pts_db = [(tm, _db(v) if level else v) for tm, v in existing]
+        elif t0 is None and t1 is None:
+            _fail(f"{t.name} has no {label} automation to shift: give --from and --to for a range, or use dip.")
         elif base is not None:
             pts_db = [(0.0, base), (max(10.0, (t1 or t0 or 0.0) + RULES.RAMP_S + 1.0), base)]
         else:
@@ -304,39 +396,17 @@ def cmd_dip(a):
     ramp_s = max(_beats_to_s(p, a.ramp), RULES.RAMP_S)
 
     if p.daw == "reaper":
-        env, vl = RE.find_envelope(t, a.target)
-        if env is None and a.target.lower() == "volume":
-            env = RE.volume_envelope(t, create=True)
-            vl = True
-        if env is None:
-            _fail(f"no active envelope {a.target!r} on {t.name}.")
-        is_trim = a.target.lower() == "trim volume"
-        _check_bus(p, t, "trim" if is_trim else ("gain" if vl else "plugin"))
-        if vl:
-            _check_level_delta(a.db, is_trim=is_trim)
-        if a.target.lower() == "volume" and a.db <= 0:
-            RE.dip(t, t0, t1, abs(a.db), ramp=ramp_s)
-        else:
-            pts = [(tm, v) for tm, v, _ in RE.points(env)]
-            new_pts = _s_curve_offset(pts, a.db, t0, t1, ramp_s, vol_like=vl, fader=vl and RE.is_fader(env))
-            RE.write_envelope_points(env, new_pts, clamp=(0.0, RE.MAX_LIN) if vl else None)
-        RE.save(p, out)
-        errs = RE.check(p.path, out)
-        if errs:
-            out.unlink(missing_ok=True)
-            _fail("written project failed structure check: " + "; ".join(errs))
-        print(f"wrote {out}")
+        _reaper_edit(p, t, a, out, a.db, t0, t1, ramp_s)
         return
 
     if p.daw == "ardour":
-        control, level, base = _ardour_control(t, a.target)
+        control, level, base, label = _ardour_control(t, a.target)
         _check_bus(p, t, RULES.kind(control))
         if level:
             _check_level_delta(a.db, is_trim=(control == "trim"))
         if base is None:
             _fail(RULES.sentence([RULES.unknown(RULES.kind(control))]))
-        existing = t.envelopes.get(a.target) or next(
-            (v for k, v in t.envelopes.items() if k.lower() == a.target.lower()), None)
+        existing = _ardour_existing(t, control, label)
         if existing:
             pts_db = [(tm, _db(v) if level else v) for tm, v in existing]
             base_at = lambda x: _interp(pts_db, x)

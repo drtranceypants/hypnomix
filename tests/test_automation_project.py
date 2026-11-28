@@ -280,9 +280,6 @@ class TestArdourAutomation(unittest.TestCase):
         self.assertIn("Drums", err)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestArdourKeepsLane(unittest.TestCase):
     """An edit of part of a lane, or of a whole lane, keeps the points it did not touch."""
@@ -313,3 +310,125 @@ class TestArdourKeepsLane(unittest.TestCase):
         self.assertEqual(code, 0, err)
         pts, at = self._levels(out)
         self.assertAlmostEqual(20 * math.log10(at(8.0)), 20 * math.log10(0.4) - 2, places=1)
+
+
+class TestReviewFixes(unittest.TestCase):
+    """Refusals and the shape of what is written, found in review."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.folder = Path(self._td.name)
+
+    def _rpp(self, extra_track="", vol_pts="PT 0 1 0\n      PT 8 0.5 0\n"):
+        src = _make_rpp(self.folder)
+        text = src.read_text(encoding="utf-8").replace("PT 0 1 0\n      PT 8 0.5 0\n", vol_pts, 1)
+        if extra_track:
+            text = text.rstrip()[:-1] + extra_track + ">\n"
+        src.write_text(text, encoding="utf-8")
+        return src
+
+    @staticmethod
+    def _pt_lines(path, env="VOLENV2"):
+        lines, inside = [], False
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            st = ln.strip()
+            if st.startswith("<" + env):
+                inside = True
+            elif inside and st == ">":
+                break
+            elif inside and st.startswith("PT "):
+                lines.append(st)
+        return lines
+
+    def test_reaper_track_fed_by_sends_counts_as_a_bus(self):
+        src = self._rpp(extra_track="""  <TRACK {66666666-6666-6666-6666-666666666666}
+    NAME "Reverb"
+    VOLPAN 1 0 -1 -1 1
+    ISBUS 0 0
+    AUXRECV 2 0 1 0 0 0 0 0 0 -1:U 0 -1 ''
+  >
+""")
+        code, _, err = _run_cli(["dip", str(src), str(self.folder / "Demo-ret.rpp"), "Reverb", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("Drums", err)
+        self.assertFalse((self.folder / "Demo-ret.rpp").exists())
+
+    def test_reaper_parameter_stays_in_its_range(self):
+        src = self._rpp()
+        out = self.folder / "Demo-prm.rpp"
+        code, _, err = _run_cli(["offset", str(src), str(out), "Lead Vocal", "Demo Filter/param 0", "0.5"])
+        self.assertEqual(code, 0, err)
+        vals = [v for _, v in PJ.load(out).track("Lead Vocal").envelopes["Demo Filter/param 0"]]
+        self.assertAlmostEqual(vals[0], 0.75, places=6)
+        self.assertAlmostEqual(vals[1], 1.0, places=6)
+
+    def test_reaper_points_keep_their_shape(self):
+        src = self._rpp(vol_pts="PT 0 1 2\n      PT 8 0.5 5 0.3\n")
+        out = self.folder / "Demo-off.rpp"
+        code, _, err = _run_cli(["offset", str(src), str(out), "Lead Vocal", "Volume", "-1"])
+        self.assertEqual(code, 0, err)
+        pts = self._pt_lines(out)
+        self.assertEqual(len(pts), 2)
+        self.assertTrue(pts[0].endswith(" 2"), pts)
+        self.assertTrue(pts[1].endswith(" 5 0.3"), pts)
+
+    def test_reaper_refuses_to_split_a_curve(self):
+        src = self._rpp(vol_pts="PT 0 1 5 0.3\n      PT 8 0.5 0\n")
+        out = self.folder / "Demo-dip.rpp"
+        code, _, err = _run_cli(["dip", str(src), str(out), "Lead Vocal", "Volume", "-2", "2", "3"])
+        self.assertEqual(code, 2)
+        self.assertIn("curved", err)
+        self.assertFalse(out.exists())
+
+    def test_reaper_dip_ramps_are_s_curves(self):
+        src = self._rpp(vol_pts="PT 0 1 0\n")
+        out = self.folder / "Demo-dip.rpp"
+        code, _, err = _run_cli(["dip", str(src), str(out), "Lead Vocal", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(RE.check(src, out), [])
+        pts = PJ.load(out).track("Lead Vocal").envelopes["Volume"]
+        ramp = [(t, 20 * math.log10(v)) for t, v in pts if 2.8 - 1e-6 <= t <= 4.0 + 1e-6]
+        self.assertGreater(len(ramp), 10)                       # sampled, not one straight line
+        mid = min(ramp, key=lambda q: abs(q[0] - 3.4))
+        self.assertAlmostEqual(mid[1], -1.0, delta=0.1)          # half way down at the middle of the ramp
+        early = min(ramp, key=lambda q: abs(q[0] - 3.1))
+        self.assertGreater(early[1], -0.5)                       # slow start: under a straight line's -0.5 dB
+        self.assertLessEqual(max(20 * math.log10(v) for _, v in pts), 1e-6)
+        self.assertAlmostEqual(min(20 * math.log10(v) for _, v in pts), -2.0, places=3)
+
+    def test_ardour_switched_off_lane_with_points_is_refused(self):
+        src = _make_ardour(self.folder, with_gain_env=True)
+        src.write_text(src.read_text(encoding="utf-8").replace('id="206" state="Play"', 'id="206" state="Off"'),
+                       encoding="utf-8")
+        before = src.read_bytes()
+        out = src.parent / "Demo-dip.ardour"
+        code, _, err = _run_cli(["dip", str(src), str(out), "Lead Vocal", "Volume", "-2", "3", "4"])
+        self.assertEqual(code, 2)
+        self.assertIn("switched off", err)
+        self.assertFalse(out.exists())
+        self.assertEqual(src.read_bytes(), before)
+
+    def test_ardour_gain_alias_keeps_the_lane(self):
+        src = _make_ardour(self.folder, with_gain_env=True)
+        text = src.read_text(encoding="utf-8")
+        src.write_text(text.replace(f"{_a(10.0)} 0.5\n", f"{_a(2.0)} 0.5\n{_a(8.0)} 0.4\n{_a(10.0)} 0.5\n", 1),
+                       encoding="utf-8")
+        out = src.parent / "Demo-dip.ardour"
+        code, _, err = _run_cli(["dip", str(src), str(out), "Lead Vocal", "gain", "-2", "3", "4"])
+        self.assertEqual(code, 0, err)
+        pts = PJ.load(out).track("Lead Vocal").envelopes["Volume"]
+        at8 = min(pts, key=lambda q: abs(q[0] - 8.0))[1]
+        self.assertAlmostEqual(20 * math.log10(at8), 20 * math.log10(0.4), places=1)
+
+    def test_ardour_whole_offset_without_automation_is_refused(self):
+        src = _make_ardour(self.folder)
+        out = src.parent / "Demo-off.ardour"
+        code, _, err = _run_cli(["offset", str(src), str(out), "Lead Vocal", "Volume", "-2"])
+        self.assertEqual(code, 2)
+        self.assertIn("--from", err)
+        self.assertFalse(out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -284,17 +284,38 @@ def find_envelope(track, target):
 
 
 def write_envelope_points(env, pts, clamp=None):
-    """Replace the PT lines of any envelope chunk (VOLENV2, PANENV2, PARMENV, AUXVOLENV, ...) with `pts` [(t, v)]."""
+    """Replace the PT lines of any envelope chunk (VOLENV2, PANENV2, PARMENV, AUXVOLENV, ...) with `pts` [(t, v)].
+    A point at the time of an existing one keeps that line's shape, tension and flags (only its value changes, and
+    a point whose value is unchanged is written back exactly as it was); new points are straight-line points."""
     old = env.lines("PT")
     ind = old[0].indent if old else env._child_indent()
     at = env.children.index(old[0]) if old else len(env.children)
+    by_time = {}
+    for ln in old:
+        try:
+            by_time.setdefault(float(ln.tokens[1]), []).append(ln)
+        except (IndexError, ValueError):
+            pass
     for ln in old:
         env.children.remove(ln)
     for k, (t, v) in enumerate(sorted(pts, key=lambda q: q[0])):
         val = float(v)
         if clamp is not None:
             val = max(clamp[0], min(clamp[1], val))
-        env.add(rpp.Line(["PT", float(t), val, 0], indent=ind), at=at + k)
+        same = by_time.get(float(t))
+        ln = same.pop(0) if same else None
+        if ln is None:
+            ln = rpp.Line(["PT", float(t), val, 0], indent=ind)
+        else:
+            try:
+                was = float(ln.tokens[2])
+            except (IndexError, ValueError):
+                was = None
+            if was is None or abs(was - val) > 1e-12:
+                tk = list(ln.tokens)
+                tk[2] = val
+                ln.set(*tk[1:])
+        env.add(ln, at=at + k)
     return len(pts)
 
 

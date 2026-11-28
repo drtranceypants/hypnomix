@@ -174,6 +174,9 @@ comp cuts and dips over spikes (as track volume automation), item edges opened t
 consonant, track names and order (folders and sends kept), the suggested threshold, ratio, attack and release on
 each approved ReaComp, and tuned vocals as **new takes** on your own items,
 so the original take is one click away. Checked against REAPER 7.86's own renders.
+`hypnomix automation list/show/offset/dip` works on an `.rpp` (and a HypnoMix Studio `.ardour`) as on a Live set:
+`offset` and `dip` write a new project beside the original, with S-curve ramps and moves of at most 3 dB, and never
+on a folder or send-fed track that carries anything but vocals.
 `hypnomix reaper start` runs a small bridge inside the REAPER that is open (nothing is installed; every change is
 one undo step), and `hypnomix chain master BOUNCE.wav --reaper --verify` builds the mastering chain on REAPER's
 master from stock plug-ins only (ReaEQ, ReaComp, ReaLimit, JS Mid/Side for a clean bass-mono), then has REAPER
