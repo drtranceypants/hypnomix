@@ -97,6 +97,15 @@ class TrackToggleHitAream25(unittest.TestCase):
         coarse = [b for b in media_blocks(app_css) if "pointer: coarse" in b and ".tog::after" in b]
         self.assertGreaterEqual(len(coarse), 1, "missing @media (pointer: coarse) rule for .tog::after")
 
+    def test_hit_areas_never_cover_a_neighbouring_toggle(self):
+        # measured at 390 px with a coarse pointer: without this, the right 5 px of M toggled S and of S armed recording
+        app_css = read("css/app.css")
+        self.assertRegex(app_css, r"\.tog::after\s*\{[^}]*z-index:\s*-1")
+        rule = re.search(r"([^{}]*)\{\s*isolation:\s*isolate;\s*\}", app_css)
+        self.assertIsNotNone(rule, "the rows that hold toggles must be isolated")
+        for row in (".th-ctl", ".s-foot .row", ".rec-track-row"):
+            self.assertIn(row, rule.group(1))
+
 
 class LabelContrastC18(unittest.TestCase):
     """c18: --tx3 in both dark and light themes meets >= 4.5:1 contrast on bg0, bg1, bg2."""
@@ -114,6 +123,8 @@ class LabelContrastC18(unittest.TestCase):
             self.assertGreaterEqual(cr, 4.5, f"dark --tx3 ({v['--tx3']}) on {bg} ({v[bg]}) is {cr:.2f}:1 < 4.5:1")
         # Not louder than main text (--tx0)
         self.assertLess(contrast_ratio(v["--tx3"], v["--bg1"]), contrast_ratio(v["--tx0"], v["--bg1"]))
+        # Still the quietest grey: never louder than the secondary text (--tx2)
+        self.assertLessEqual(contrast_ratio(v["--tx3"], v["--bg1"]), contrast_ratio(v["--tx2"], v["--bg1"]))
 
     def test_light_tx3_contrast_at_least_4_5(self):
         v = self._theme_vars(r"\[data-theme=\"light\"\]")
@@ -122,6 +133,8 @@ class LabelContrastC18(unittest.TestCase):
             self.assertGreaterEqual(cr, 4.5, f"light --tx3 ({v['--tx3']}) on {bg} ({v[bg]}) is {cr:.2f}:1 < 4.5:1")
         # Not louder than main text (--tx0)
         self.assertLess(contrast_ratio(v["--tx3"], v["--bg1"]), contrast_ratio(v["--tx0"], v["--bg1"]))
+        # Still the quietest grey: never louder than the secondary text (--tx2)
+        self.assertLessEqual(contrast_ratio(v["--tx3"], v["--bg1"]), contrast_ratio(v["--tx2"], v["--bg1"]))
 
 
 class TourOfferNarrowC19(unittest.TestCase):
