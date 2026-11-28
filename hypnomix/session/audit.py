@@ -14,8 +14,13 @@ A HypnoMix Studio session (a .ardour file or its folder) gets the same audit fro
 Range, Auto Release and Mix, and Hypnomix Saturator's curve and drive are shown in the chain; a plug-in whose Enable
 control is off counts as bypassed; limiters, doubled dynamics on a group bus and its tracks, and faders are flagged
 as for a Live set. Sends are not in the shared model, so they are not checked there.
+A REAPER project (.rpp) gets the same audit from its saved chunks (`project.load` and `rpp_edit.ReaEQ`): ReaEQ's
+shelves, bells and high-pass bands, ReaLimit and ReaComp for stacked and doubled dynamics (folder tracks as the
+group bus), bypassed or offline plug-ins and whole FX chains switched off, faders above +3 dB, and sends at 0 dB
+from AUXRECV volume. Plug-ins whose state is not read (third-party, JS, ReaGate) are listed as not read, never
+guessed.
 
-Usage: hypnomix audit SET.als|SESSION.ardour [BOUNCE.wav] [--name NAME]
+Usage: hypnomix audit SET.als|SESSION.ardour|PROJECT.rpp [BOUNCE.wav] [--name NAME]
 """
 import argparse, gzip, json, math, re, sys
 from hypnomix.core.gz import read_gz
@@ -24,8 +29,8 @@ from pathlib import Path
 
 from hypnomix.core.paths import out as out_dir
 TYPES = {0: "LowCut48", 1: "LowCut12", 2: "LowShelf", 3: "Bell", 4: "Notch", 5: "HighShelf", 6: "HighCut12", 7: "HighCut48"}
-LIMITERS = ("Limiter", "Maximizer", "LoudMax")
-DYNAMICS = ("compressor", "glue", "limiter", "maximizer", "loudmax", "kotelnikov", "channel strip")
+LIMITERS = ("Limiter", "Maximizer", "LoudMax", "ReaLimit")
+DYNAMICS = ("compressor", "glue", "limiter", "maximizer", "loudmax", "kotelnikov", "channel strip", "reacomp", "realimit")
 
 
 def val(n, p, d=None):
@@ -75,6 +80,8 @@ def low_hp_flag(name, freq, where):
 def audit(als):
     if _is_ardour(als):
         return audit_ardour(als)
+    if _is_reaper(als):
+        return audit_reaper(als)
     r = ET.fromstring(read_gz(als))
     tracks = list(r.find(".//Tracks"))
     master = r.find(".//MainTrack") if r.find(".//MainTrack") is not None else r.find(".//MasterTrack")
@@ -251,6 +258,94 @@ def audit_ardour(path):
     return chains, flags, limit_count
 
 
+# ------------------------------------------------------------------ REAPER projects
+def _is_reaper(path):
+    return Path(path).suffix.lower() == ".rpp"
+
+
+def _reaper_known_fx(d):
+    low = d.name.lower()
+    return any(w in low for w in ("reaeq", "reacomp", "realimit"))
+
+
+def audit_reaper(path):
+    """The same audit from a REAPER project (.rpp). -> (chains, flags, limiter count)"""
+    from hypnomix import project
+    from hypnomix.project import rpp_edit as E
+    p = project.load(path)
+    flags, chains, limit_count = [], {}, 0
+    for t in p.tracks:
+        name = t.name
+        vdb = 20 * math.log10(t.volume) if t.volume > 0 else -99
+        chain_off = (bool(t.devices) and all(not d.on for d in t.devices) and t.native is not None
+                     and t.native.get("FX", cast=int, default=1) == 0)
+        if chain_off:
+            flags.append(f"{name}: whole FX chain is switched off ({len(t.devices)} plug-ins)")
+        chain = []
+        for d in t.devices:
+            n, on = d.name, d.on
+            known = _reaper_known_fx(d)
+            label = n + ("" if known else " [not read]") + ("" if on else " (off)")
+            chain.append(label)
+            if not on and not chain_off:
+                flags.append(f"{name}: bypassed `{n}` left in the chain")
+            if on and any(x in n for x in LIMITERS) and t.kind != "master":
+                limit_count += 1
+                flags.append(f"**{name}**: `{n}` on a {'group' if t.kind == 'folder' else 'track'}. Limiting before "
+                             "the master limiter (stacked)")
+            if on and d.native is not None and E._is_reaeq(d.native):
+                try:
+                    st = E.ReaEQ(d.native)
+                except ValueError:
+                    chain[-1] = n + " [not read]"
+                else:
+                    for i, b in enumerate(st.bands, 1):
+                        if not b["on"]:
+                            continue
+                        btype, f, g, bw = b["type"], b["freq"], st.gain_db(b), b["bw"]
+                        q = math.sqrt(2 ** bw) / (2 ** bw - 1) if bw > 0 else 0.71
+                        if btype == 1 and f < 1500 and abs(g) >= 1:
+                            flags.append(f"**{name}**: ReaEQ band {i} is a HIGH shelf at {f:.0f} Hz, {g:+.1f} dB. "
+                                         "That tilts everything above it. Intended?")
+                        if btype == 0 and f > 400 and abs(g) >= 1:
+                            flags.append(f"**{name}**: ReaEQ band {i} is a LOW shelf at {f:.0f} Hz, {g:+.1f} dB")
+                        if btype in (2, 8) and abs(g) >= 3:
+                            flags.append(f"{name}: ReaEQ band {i} bell {f:.0f} Hz {g:+.1f} dB (Q {q:.2f})")
+                        if btype == 4 and low_hp_flag(name, f, f"ReaEQ band {i}"):
+                            flags.append(low_hp_flag(name, f, f"ReaEQ band {i}"))
+        chains[name] = {"type": {"folder": "Group", "master": "Master", "midi": "Midi"}.get(t.kind, "Audio"),
+                        "fader_db": round(vdb, 1), "muted": t.muted, "chain": chain,
+                        "group": t.parent.name if t.parent is not None else None}
+        if vdb > 3:
+            flags.append(f"{name}: fader at {vdb:+.1f} dB (mix down rather than up)")
+        if t.native is not None:
+            for ln in t.native.lines("AUXRECV"):
+                tk = ln.tokens
+                if len(tk) < 4 or not tk[1].lstrip("-").isdigit():
+                    continue
+                if len(tk) > 5 and tk[5] == "1":
+                    continue
+                src_idx = int(tk[1])
+                if not 0 <= src_idx < len(p.tracks):
+                    continue
+                try:
+                    svol = float(tk[3])
+                except ValueError:
+                    continue
+                if svol >= 0.99:
+                    flags.append(f"{p.tracks[src_idx].name}: send to {name} at 0 dB (full)")
+    for t in p.tracks:                       # the same dynamics on a folder and on a child track it carries
+        if t.parent is None or t.parent.name not in chains or t.name not in chains:
+            continue
+        strip = lambda c: c.split(" [")[0].split(" (")[0]
+        gc = {strip(c) for c in chains[t.parent.name]["chain"] if not c.endswith("(off)")}
+        tc = {strip(c) for c in chains[t.name]["chain"] if not c.endswith("(off)")}
+        dup = [x for x in gc & tc if any(k in x.lower() for k in DYNAMICS)]
+        if dup:
+            flags.append(f"{t.name} and its group {t.parent.name} both run `{sorted(dup)[0]}` (double processing)")
+    return chains, flags, limit_count
+
+
 def bounce_vs_profile(bounce):
     from hypnomix.session.profile import audio_metrics, profile_ranges
     from hypnomix.ears.measure import measure
@@ -272,7 +367,8 @@ def main():
     a = ap.parse_args()
     name = a.name or Path(a.set).stem
     chains, flags, nlim = audit(a.set)
-    md = [f"# {name}: offline audit", f"{'Session' if _is_ardour(a.set) else 'Set'}: `{a.set}`", ""]
+    md = [f"# {name}: offline audit",
+          f"{'Session' if _is_ardour(a.set) else 'Project' if _is_reaper(a.set) else 'Set'}: `{a.set}`", ""]
     if a.bounce:
         md += [f"## Bounce vs your profile (`{Path(a.bounce).name}`)", "| metric | song | your range | |", "|---|---|---|---|"]
         for k, v, lo, hi, f in bounce_vs_profile(a.bounce):
