@@ -248,6 +248,30 @@ setTimeout(function () {
         self.assertAlmostEqual(r["after"][0]["timeline_time"], 3.01)
         self.assertAlmostEqual(r["after"][0]["source_time"], 1.0)
 
+    def test_a_key_adds_a_marker_at_the_playhead_in_one_commit(self):
+        r = run_js(self, r"""
+HX.mockWarp.reset();
+HX.pos = function () { return 8; };
+var ui = HX.warp.mountClip(HX.h('div.clipd'), HX.h('canvas'), tr, clip1);
+setTimeout(function () {
+  var k = ui.overlay._listeners.keydown[0];
+  k({ key: 'a', preventDefault: function () {}, stopPropagation: function () {} });
+  setTimeout(function () {
+    HX.pos = function () { return 40; };
+    k({ key: 'A', preventDefault: function () {}, stopPropagation: function () {} });
+    setTimeout(function () {
+      console.log(JSON.stringify({ n: commits.length, after: commits[0].ops[0].after, tab: ui.overlay.attrs.tabindex, toasts: toasts }));
+    }, 0);
+  }, 0);
+}, 0);
+""")
+        self.assertEqual(r["n"], 1)
+        self.assertEqual(r["tab"], "0")
+        self.assertEqual(len(r["after"]), 1)
+        self.assertAlmostEqual(r["after"][0]["timeline_time"], 4.0)
+        self.assertAlmostEqual(r["after"][0]["source_time"], 2.0)
+        self.assertTrue(any("outside" in t for t in r["toasts"]), r["toasts"])
+
     def test_draw_arrange_draws_marker_lines(self):
         r = run_js(self, r"""
 HX.warp.setCached('r1', [

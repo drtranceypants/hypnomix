@@ -258,7 +258,12 @@
     if (selClipId !== c.id) { selClipId = c.id; selAnchor = -1; }
 
     const stage = h('div.warp-stage');
-    const overlay = h('div.warp-overlay', { 'aria-label': 'Warp markers on ' + c.name });
+    const overlay = h('div.warp-overlay', {
+      tabindex: '0',
+      role: 'group',
+      'aria-label': 'Warp markers on ' + c.name + ' (double-click or press A to add one at the playhead)',
+      'data-info': 'Double-click to add a warp marker · A adds one at the playhead',
+    });
     const badge = h('span.warp-delta', { hidden: true });
     const clearBtn = h('button.btn.warp-clear', {
       type: 'button',
@@ -381,9 +386,7 @@
       });
     }
 
-    overlay.addEventListener('dblclick', async (e) => {
-      if (e.target && e.target.classList && e.target.classList.contains('warp-handle')) return;
-      const sec = secForClientX(e.clientX);
+    async function addAt(sec) {
       if (c.real && HX.mcp && HX.mcp.connected && !getCached(c.id).anchors.length) {
         srcOff.delete(c.id);
         await readSourceOffset(c);
@@ -394,7 +397,24 @@
         return;
       }
       selAnchor = prop.index;
-      commitSet(t, c, prop.anchors, 'Add warp marker on ' + c.name).then(renderHandles);
+      await commitSet(t, c, prop.anchors, 'Add warp marker on ' + c.name);
+      renderHandles();
+    }
+
+    overlay.addEventListener('dblclick', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('warp-handle')) return;
+      return addAt(secForClientX(e.clientX));
+    });
+
+    /* keyboard: A (or Insert) adds a marker at the playhead, as on the automation lanes */
+    overlay.addEventListener('keydown', (e) => {
+      if (HX.modalOpen && HX.modalOpen()) return;
+      if (e.metaKey || e.ctrlKey) return;
+      if (e.key !== 'a' && e.key !== 'A' && e.key !== 'Insert') return;
+      if (!HX.pos) return;
+      e.preventDefault();
+      e.stopPropagation();
+      return addAt(HX.beatsToSec(HX.pos()));
     });
 
     clearBtn.addEventListener('click', () => {
