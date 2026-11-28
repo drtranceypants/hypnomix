@@ -208,6 +208,14 @@ class AccessTokenTests(unittest.TestCase):
             self.assertTrue(AC.is_authorized({"Cookie": raw}, S.TOKEN), raw)
         self.assertFalse(AC.is_authorized({"Cookie": f"{AC.COOKIE_NAME}=nope"}, S.TOKEN))
 
+    def test_sessions_are_capped_and_the_newest_stay(self):
+        first = AC.new_session()
+        for _ in range(AC.MAX_SESSIONS + 10):
+            last = AC.new_session()
+        self.assertLessEqual(len(AC._SESSIONS), AC.MAX_SESSIONS)
+        self.assertFalse(AC.is_authorized({"Cookie": f"{AC.COOKIE_NAME}={first}"}, S.TOKEN))
+        self.assertTrue(AC.is_authorized({"Cookie": f"{AC.COOKIE_NAME}={last}"}, S.TOKEN))
+
     def test_prefs_has_ask_code_switch(self):
         from hypnomix.workflow import prefs as P
         keys = {q["key"]: q for q in P.QUESTIONS}

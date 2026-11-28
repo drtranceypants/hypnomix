@@ -24,8 +24,8 @@ How the page gets in, and how another web page is kept out:
             side for IDLE seconds is closed (the engine sends about 20 frames a second, so quiet means gone); a page
             that stops reading is dropped after SEND_TIMEOUT rather than holding the thread
 
-The page opens `ws://<the app>/api/daw/meters?t=<the page's token>`; this module checks the token, asks the engine
-over MCP where its stream is, opens the engine's WebSocket with the browser's own Sec-WebSocket-Key, answers the
+The page opens `ws://<the app>/api/daw/meters` (no token in the URL: its session cookie goes along); this module
+checks the cookie or the X-Hypnomix header, asks the engine over MCP where its stream is, opens the engine's WebSocket with the browser's own Sec-WebSocket-Key, answers the
 browser with the 101, and then copies bytes both ways until either side closes. Nothing is parsed or buffered on
 the way, so the relay costs nothing beyond the copy. With no stream (an engine without it, or attached to a window
 that has none) it answers 503 and the page polls `meters_get` instead.

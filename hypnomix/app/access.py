@@ -72,7 +72,8 @@ COOKIE_NAME = "hypnomix_session"
 TOKEN_FILENAME = "app-token"
 
 _LOCK = threading.Lock()
-_SESSIONS = set()          # active HttpOnly session cookie values for this server run
+_SESSIONS = {}             # active HttpOnly session cookie values for this server run, oldest first
+MAX_SESSIONS = 256         # every page load without a cookie makes one: keep only the newest, so a loop of loads cannot grow it
 _ONE_TIME_CODES = set()    # single-use unlock codes for this server run
 
 # Routes that are intentionally exempt from token/cookie checks (see docstring above).
@@ -160,7 +161,9 @@ def new_session():
     """Create and register a new session cookie value."""
     sid = secrets.token_urlsafe(24)
     with _LOCK:
-        _SESSIONS.add(sid)
+        _SESSIONS[sid] = True
+        while len(_SESSIONS) > MAX_SESSIONS:
+            del _SESSIONS[next(iter(_SESSIONS))]
     return sid
 
 
