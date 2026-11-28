@@ -1160,8 +1160,9 @@ def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=
     than `limit`; past it:
       1. the SECOND_FORMS go first (another form of a tool that stays does the same job);
       2. then whole groups are put away, least relevant first: 'other' first, then enabled groups not needed by the
-         view, `question` or the last named group asked for (oldest first), then the last named group if `question`
-         named others, then least-relevant `question` groups. Never the core or the view's groups. Each one put away
+         view, `question` or the last named group asked for (oldest first), then least-relevant `question` groups.
+         Never the core, the view's groups or the last named group asked for (the one daw_more_tools just brought
+         back, so its answer never says it is offered while it is put away). Each one put away
          is added to `put_away` (a list), so the model can be told that daw_more_tools brings it back;
       3. only if the remaining groups are still too big, tool by tool by priority (the core, the view's groups and
          `question`'s groups are kept ahead of the rest; 'other' goes first).
@@ -1187,10 +1188,8 @@ def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=
         for g in order:
             if g != "other" and g not in view_groups and g not in rel_set and g != newest:
                 evict.append(g)
-        if newest and newest not in view_groups and newest not in rel_set and rel_set:
-            evict.append(newest)
         for g in reversed(rel):
-            if g not in view_groups:
+            if g not in view_groups and g != newest:          # the group daw_more_tools just asked for always stays
                 evict.append(g)
         for g in evict:
             if len(out) <= limit:
@@ -1209,7 +1208,7 @@ def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=
                 return 0
             if g in view_groups:
                 return 1
-            if g in rel_set:
+            if g in rel_set or g == newest:
                 return 2
             return 4 if g == "other" else 3
         keep = set(sorted(out, key=lambda n: (rank(n), out.index(n)))[:limit])

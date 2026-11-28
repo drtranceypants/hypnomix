@@ -1762,6 +1762,17 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         self.assertEqual(DA.group_of(got[0]), "regions")          # current view's tools still come first
         self.assertTrue(away)
 
+    def test_a_question_never_puts_away_the_group_daw_more_tools_just_asked_for(self):
+        names = [t["name"] for t in SHAPE]
+        for view, asked, question in (("arrange", "tracks", "add a reverb plugin"), ("mixer", "regions", "add a track"),
+                                      ("arrange", "session", "add a track")):
+            order = [g for g in DA.GROUPS if g != asked] + [asked]       # daw_more_tools makes it the newest
+            away = []
+            got = DA.offered(names, view=view, enabled=order, put_away=away, question=question)
+            self.assertLessEqual(len(got), DA.MAX_OFFERED)
+            self.assertNotIn(asked, away, (view, asked, question))
+            self.assertTrue(any(DA.group_of(n) == asked for n in got), (view, asked, question))
+
 
 class MidiInputsAndMpe(unittest.TestCase):
     """The eight MIDI input and MPE tools a newer engine lists (ports and their flags, a track's MIDI input, the per-note
