@@ -628,6 +628,10 @@
     });
     const f = S.findings[cur], t = trackOf(f);
     const det = h('div.rv-detail');
+    if (confirm === 'scan') {
+      det.append(h('div.rv-confirm', null, h('span', null, 'Save and scan again? The scan listens to every track and replaces the current findings list.'),
+        h('button.btn.primary', { onclick: () => HX.runScan(true) }, 'Save and scan ', h('kbd', null, '⏎')), h('button.btn', { onclick: () => { confirm = null; render(); } }, 'Cancel')));
+    }
     if (confirm === 'apply') {
       const n = count(['approved', 'changed']);
       det.append(h('div.rv-confirm', null, h('span', null, 'Write ' + n + ' approved fix' + (n > 1 ? 'es' : '') + ' to a new snapshot “' + nextSnap() + '”? ' + (HX.mcp.connected ? 'The engine switches to it; the original stays as the scan saved it.' : 'The original session is not touched.')),

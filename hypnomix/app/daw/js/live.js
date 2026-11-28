@@ -761,7 +761,7 @@
     } catch (e) { HX.toast('Could not add ' + p.name + ': ' + e.message, 3600); }
   };
   L.removePlugin = async function (t, d) {
-    if (!d.real) { t.devices = t.devices.filter((x) => x !== d); HX.emit('devices'); HX.emit('session-light'); return; }
+    if (!d.real) { t.devices = t.devices.filter((x) => x !== d); HX.emit('devices'); HX.emit('session-light'); HX.toast('Removed ' + d.name + ' (demo devices cannot be undone)'); return; }
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     try {
       let spec = null;
