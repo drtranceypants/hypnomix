@@ -2,7 +2,7 @@
    the playhead is a 1px element moved with transform every frame. Track headers sit on the right, as in Live. */
 (function () {
   'use strict';
-  const HX = window.HX, S = HX.S, h = HX.h;
+  const HX = window.HX, S = HX.S, h = HX.h, TV = HX.tv;
   const GAP = 6, TOP_OVW = 14, TOP_SEC = 18, TOP_BAR = 20, TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
   const A = (HX.arrange = { follow: true, dirty: true });
   let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, body, hdrRefs = {}, colors = {};
@@ -41,13 +41,22 @@
     topCv = h('canvas');
     phTop = h('div.playhead.ruler');
     const topLeft = h('div', { style: { position: 'relative', overflow: 'hidden' } }, topCv, phTop);
+    /* a button of the tools: its words in the status line (data-info) and as a tooltip (title), so it explains itself on hover */
+    const tool = (sel, label, info, fn, attrs) => h('button.btn.ghost' + sel, Object.assign({ type: 'button', title: info, 'data-info': info, onclick: fn }, attrs || {}), label);
     const tools = h('div.arr-tools', null,
-      h('button.btn.ghost', { 'aria-label': 'Zoom out', 'data-info': 'Zoom out · −', onclick: () => zoomBy(1 / 1.4) }, '−'),
-      h('button.btn.ghost', { 'aria-label': 'Zoom in', 'data-info': 'Zoom in · +', onclick: () => zoomBy(1.4) }, '+'),
-      h('button.btn.ghost', { 'data-info': 'Zoom to fit the song · Z', onclick: () => HX.zoomFit() }, 'Fit'),
-      h('button.btn.ghost#followBtn', { 'data-info': 'Follow playhead · F', onclick: () => { A.follow = !A.follow; syncFollow(); } }, 'Follow'),
-      h('button.btn.ghost#tempoBtn', { 'aria-pressed': 'false', 'data-info': 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', onclick: () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); } }, 'Tempo'),
-      h('button.btn.ghost#importBtn', { style: { marginLeft: 'auto' }, 'data-info': 'Import audio: type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', onclick: openImport }, 'Import…'));
+      h('div.arr-zoom', { role: 'group', 'aria-label': 'Zoom in time' },
+        h('span.label', { 'aria-hidden': 'true' }, 'Zoom'),
+        tool('.zb#zoomOutBtn', '−', 'Zoom out: more of the song · key −, or pinch, or ⌘-scroll over the lanes', () => zoomBy(1 / TV.ZOOM_STEP), { 'aria-label': 'Zoom out' }),
+        tool('.zb#zoomInBtn', '+', 'Zoom in: more detail · key +, or pinch, or ⌘-scroll over the lanes', () => zoomBy(TV.ZOOM_STEP), { 'aria-label': 'Zoom in' }),
+        tool('#zoomFitBtn', 'Fit', 'Zoom to fit the whole song · key Z', () => HX.zoomFit(), { 'aria-label': 'Zoom to fit the whole song' })),
+      h('div.arr-zoom', { role: 'group', 'aria-label': 'Track height' },
+        h('span.label', { 'aria-hidden': 'true' }, 'Height'),
+        tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
+        tool('.zb#tracksTallerBtn', '+', 'All tracks taller · ⌥+ , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(1), { 'aria-label': 'All tracks taller' })),
+      h('span.arr-break', { 'aria-hidden': 'true' }),
+      tool('#followBtn', 'Follow', 'Follow the playhead: the view moves along while the song plays · key F', () => { A.follow = !A.follow; syncFollow(); }),
+      tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
+      tool('#importBtn', 'Import…', 'Import audio: type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
     root.append(h('div.arr-top', null, topLeft, tools));
     lanesCv = h('canvas');
     ph = h('div.playhead');
@@ -58,6 +67,7 @@
     bindLanes(); bindTop();
     body.addEventListener('scroll', () => { A.dirty = true; }, { passive: true });   // only the rows in view are drawn: the ones scrolled in need drawing
     new ResizeObserver(() => { A.dirty = true; if (!A.fitted && lanesWrap.clientWidth > 0) { A.fitted = true; HX.zoomFit(); } }).observe(lanesWrap);
+    bindZoom(topCv); bindZoom(headers, true);
     renderHeaders();
     syncFollow();
   };
@@ -67,18 +77,25 @@
     b.hidden = !(HX.auto && HX.auto.tempoAvailable());
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = on ? 'var(--acc)' : '';
   }
-  function syncFollow() { const b = HX.$('#followBtn'); if (b) b.classList.toggle('on', A.follow); b && (b.style.color = A.follow ? 'var(--acc)' : ''); }
+  function syncFollow() { const b = HX.$('#followBtn'); if (!b) return; b.classList.toggle('on', A.follow); b.setAttribute('aria-pressed', String(!!A.follow)); b.style.color = A.follow ? 'var(--acc)' : ''; }
+  A.syncFollow = syncFollow;
 
+  /* zoom in time by a factor, around anchorX (px from the left of the lanes): the pointer for a wheel or a pinch, else
+     the playhead when it is in view, else the middle */
   function zoomBy(f, anchorX) {
     const w = lanesWrap.clientWidth;
-    const ax = anchorX == null ? (HX.T.playing ? X(HX.pos()) : w / 2) : anchorX;
-    const beatAt = B(ax);
-    S.ui.zoom = HX.clamp(S.ui.zoom * f, 0.25, 96);
-    S.ui.scrollX = beatAt - ax / S.ui.zoom;
+    const ax = anchorX == null ? TV.anchor(X(HX.pos()), w) : anchorX;
+    const z = TV.zoomAt(S.ui.zoom, S.ui.scrollX, f, ax);
+    S.ui.zoom = z.zoom; S.ui.scrollX = z.scrollX;
     clampScroll(); A.dirty = true; HX.peaks.hold();
   }
   HX.zoomBy = zoomBy;
-  HX.zoomFit = function () { const w = lanesWrap.clientWidth || 800; S.ui.zoom = HX.clamp((w - 8) / S.session.lengthBeats, 0.25, 96); S.ui.scrollX = 0; A.dirty = true; };
+  HX.zoomFit = function () { const w = lanesWrap.clientWidth || 800; S.ui.zoom = TV.fit(w, S.session.lengthBeats); S.ui.scrollX = 0; A.dirty = true; };
+  /* every track taller (1) or shorter (-1) by one step; remembered for this session */
+  HX.trackHeights = function (dir) {
+    if (!TV.nudgeAll(dir)) return HX.toast(dir > 0 ? 'The tracks are as tall as they go' : 'The tracks are as short as they go');
+    TV.save(); syncHeights();
+  };
   function clampScroll() { const w = lanesWrap.clientWidth || 800; S.ui.scrollX = HX.clamp(S.ui.scrollX, 0, Math.max(0, S.session.lengthBeats - w / S.ui.zoom + 8)); }
   HX.scrollToBeat = function (beat) {
     const w = lanesWrap.clientWidth;
@@ -89,7 +106,7 @@
   /* the headers are drawn again on every structural change (a T or fold button, a poll, an edit): a control that had the
      focus gets it back afterwards, found by its header (data-hk: the track, or the take lane) and its kind (its class),
      never by its name, which changes with its state. A track folded away hands it to its group's header. */
-  const CTL_KINDS = ['tk', 'au', 'auto-state', 'auto-hide', 'grp-fold', 'grp-x', 'take-comp', 'm', 's', 'r'];
+  const CTL_KINDS = ['tk', 'au', 'auto-state', 'auto-hide', 'grp-fold', 'grp-x', 'take-comp', 'm', 's', 'r', 'th-size'];
   function focusedHeaderKey() {
     const a = document.activeElement;
     if (!a || !headers || !headers.contains(a)) return null;
@@ -133,13 +150,13 @@
 
   function header(t, cls) {
     const r = {};
-    const el = h('div.th' + (cls ? '.' + cls : ''), { style: { height: t.height + 'px' }, role: 'group', 'aria-label': t.name, tabindex: '0', 'data-hk': t.id, onpointerdown: (e) => HX.selectPress(e, t.id),
+    const el = h('div.th.th-' + TV.tier(t.height) + (cls ? '.' + cls : ''), { style: { height: t.height + 'px' }, role: 'group', 'aria-label': t.name, tabindex: '0', 'data-hk': t.id, onpointerdown: (e) => HX.selectPress(e, t.id),
       onkeydown: (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); HX.selectClick(e, t.id); } } });
     r.el = el;
     r.meter = h('canvas.meter-v');
     HX.watchVisible(r.meter);
     const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + ' devices' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + ' devices';
-    const name = h('div.th-name', { ondblclick: () => { t.height = t.height > 36 ? 30 : 52; renderHeaders(); }, 'data-info': t.name + ' · double-click to resize the lane' }, h('b', null, t.name), h('small', null, sub));
+    const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height' }, h('b', null, t.name), h('small', null, sub));
     const ctl = h('div.th-ctl');
     if (!t.isMaster) {
       r.m = h('button.tog.m', { 'data-info': 'Mute ' + t.name + ' · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
@@ -165,11 +182,56 @@
     }
     el.append(h('i.chip', { style: { background: t.color } }), name, ctl, r.meter);
     if (HX.groups) HX.groups.decorateHeader(t, el, name);   /* group bus header / member indent: js/groups.js */
-    if (t.height > 36) el.append(ctl2);
+    el.append(ctl2, sizer(t, r));       /* the volume / pan row is hidden by the header's tier (css: .th-s) when the row is short */
     hdrRefs[t.id] = r;
     syncHeader(t);
     return el;
   }
+  /* the lower edge of a header: drag it to make the track taller or shorter (⌥-drag: every track), double-click for the
+     usual height; with the keyboard it is a separator: ↑ ↓ change it (⇧ = fine), Home / End the smallest and tallest,
+     Enter the usual height. The header is resized in place while dragging (drawn again only when the track list changes). */
+  function sizer(t, r) {
+    const info = 'Track height of ' + t.name + ' · drag up or down (⌥-drag: every track) · double-click: the usual height · keys ↑ ↓, Home, End, Enter';
+    const el = h('div.th-size', { role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0', title: 'Drag to change the track height', 'data-info': info,
+      'aria-label': 'Height of ' + t.name, 'aria-valuemin': String(TV.MIN), 'aria-valuemax': String(TV.MAX), 'aria-valuenow': String(t.height) });
+    r.size = el;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const y0 = e.clientY, h0 = t.height;
+      let moved = false;
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      el.classList.add('drag');
+      const mv = (ev) => {
+        const v = TV.clampH(h0 + ev.clientY - y0);
+        if ((ev.altKey ? TV.setAll(v) : TV.set(t, v))) { moved = true; syncHeights(); }
+      };
+      const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); el.classList.remove('drag'); if (moved) TV.save(); };
+      el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    });
+    el.addEventListener('dblclick', (e) => { e.stopPropagation(); if (TV.reset(t)) { TV.save(); syncHeights(); } });
+    el.addEventListener('click', (e) => e.stopPropagation());
+    el.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const v = TV.keyHeight(e.key, t.height, e.shiftKey);
+      if (v == null) return;
+      e.preventDefault(); e.stopPropagation();
+      if (TV.set(t, v)) { TV.save(); syncHeights(); }
+    });
+    return el;
+  }
+  /* heights changed: every header takes its new height and tier where it stands, and the lanes are drawn again */
+  function syncHeights() {
+    for (const id in hdrRefs) {
+      const r = hdrRefs[id], t = HX.track(id); if (!t) continue;
+      r.el.style.height = t.height + 'px';
+      const tier = TV.tier(t.height);
+      ['s', 'm', 'l'].forEach((k) => r.el.classList.toggle('th-' + k, k === tier));
+      if (r.size) r.size.setAttribute('aria-valuenow', String(t.height));
+    }
+    A.dirty = true;
+  }
+  A.syncHeights = syncHeights;
   function syncHeader(t) {
     const r = hdrRefs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
@@ -408,11 +470,7 @@
 
   /* ── interaction ── */
   function bindLanes() {
-    lanesWrap.addEventListener('wheel', (e) => {
-      if (e.ctrlKey || e.metaKey) { e.preventDefault(); const r = lanesWrap.getBoundingClientRect(); zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX - r.left); return; }
-      const dx = e.shiftKey ? e.deltaY : e.deltaX;
-      if (Math.abs(dx) > 0.5) { e.preventDefault(); S.ui.scrollX += dx / S.ui.zoom; clampScroll(); A.dirty = true; HX.peaks.hold(); }
-    }, { passive: false });
+    bindZoom(lanesWrap);
     lanesWrap.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const rect = lanesWrap.getBoundingClientRect();
@@ -498,10 +556,35 @@
       const hv = c ? c.id : null;
       if (A.hover !== hv) { A.hover = hv; A.dirty = true; }
       lanesWrap.style.cursor = c ? CURSOR[hit.zone] : '';
-      HX.info(hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · ⌘-scroll to zoom · shift-scroll to move in time · drop audio files here to import');
+      HX.info(hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch or ⌘-scroll to zoom · shift-scroll to move in time · ⌥-scroll: track height · drop audio files here to import');
     });
     lanesWrap.addEventListener('mouseleave', () => { if (A.hover) { A.hover = null; A.dirty = true; } });
     bindDrop();
+  }
+  /* wheel and pinch over the lanes, the ruler and the headers (js/trackview.js says what a turn means): pinch or
+     ⌘ / ctrl + wheel zooms in time at the pointer, ⌥ + wheel makes every track taller or shorter, shift or a sideways
+     turn moves in time */
+  function bindZoom(el, noTime) {
+    const ax = (e) => { const r = lanesWrap.getBoundingClientRect(); return HX.clamp(e.clientX - r.left, 0, r.width); };
+    let hAcc = 0, hSave = 0;
+    el.addEventListener('wheel', (e) => {
+      const a = TV.wheel(e);
+      if (!a || (noTime && a.kind !== 'height')) return;
+      e.preventDefault();
+      if (a.kind === 'zoom') zoomBy(a.factor, ax(e));
+      else if (a.kind === 'scroll') { S.ui.scrollX += a.dx / S.ui.zoom; clampScroll(); A.dirty = true; HX.peaks.hold(); }
+      else {                                              /* a trackpad sends many small turns: one step every 40 px of them */
+        hAcc += Math.abs(e.deltaY || e.deltaX || 0) * (e.deltaMode === 1 ? 16 : 1);
+        if (hAcc < 40) return;
+        hAcc = 0;
+        if (TV.nudgeAll(a.dir, 6)) { syncHeights(); clearTimeout(hSave); hSave = setTimeout(TV.save, 300); }
+      }
+    }, { passive: false });
+    if (noTime) return;
+    let last = 1;                                         /* Safari and the app's own window: a pinch is a gesture */
+    el.addEventListener('gesturestart', (e) => { e.preventDefault(); last = e.scale || 1; });
+    el.addEventListener('gesturechange', (e) => { e.preventDefault(); const f = TV.pinch(last, e.scale); last = e.scale || 1; if (f !== 1) zoomBy(f, ax(e)); });
+    el.addEventListener('gestureend', (e) => e.preventDefault());
   }
   /* what is under the pointer: the lane, the clip (the topmost, as drawn last) and which part of it */
   function hitAt(x, y) {
@@ -656,7 +739,7 @@
     });
     topCv.addEventListener('mousemove', (e) => {
       const y = e.clientY - topCv.getBoundingClientRect().top;
-      HX.info(y < TOP_OVW ? 'Overview · click or drag to move the view' : y < TOP_OVW + TOP_SEC ? 'Sections (locators) · click to jump' : 'Ruler · click to place the playhead · shift-drag to set the loop');
+      HX.info(y < TOP_OVW ? 'Overview · click or drag to move the view' : y < TOP_OVW + TOP_SEC ? 'Sections (locators) · click to jump' : 'Ruler · click to place the playhead · shift-drag to set the loop · pinch or ⌘-scroll to zoom');
     });
   }
 

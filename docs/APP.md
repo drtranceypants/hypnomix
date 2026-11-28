@@ -400,6 +400,16 @@ on undo and redo, and read back with `track_get_info` a moment later. Edits, und
 after another, so an undo never overtakes the edit it undoes, and an op the engine refuses is taken out of the view's
 history (it is not in the engine's either). With the demo song the same ops apply locally.
 
+**Zoom and track heights** (`daw/js/trackview.js`, used by `arrange.js`). The sums live in `trackview.js` so they
+can be tested without a page: a track is 24 to 240 px tall (60 by default), and a header shows what fits its row
+(`tier`: from 60 px the name, the line under it and the volume / pan row; from 44 px the name and volume / pan; below
+that the name and its buttons), so a header never overflows its row. The lower edge of a header is a separator: drag
+it (⌥-drag: every track), double-click it for the default, or focus it and use ↑ ↓ (⇧ = 2 px), Home, End, Enter. The
+tools have **Zoom − + Fit** and **Height − +** with tooltips; keys `+` `−` `Z` and `⌥+` `⌥−`. A wheel turn with ctrl
+or ⌘ (a trackpad pinch arrives as ctrl + wheel) zooms in time at the pointer, a WebKit pinch (`gesturechange`, the
+app's own window) does the same, ⌥ + wheel changes every track's height, shift or a sideways turn moves in time.
+Heights are kept per session name in the browser's `localStorage` (`hx.track.heights`), never on the engine.
+
 **Automation lanes and the tempo track** (`daw/js/automation.js`, with small hooks in `arrange.js` and
 `regions.js`). On an engine that lists `automation_list`, a track header's **A** button opens a chooser of the route's
 automatable controls (`automation_list`: fader, trim, pan, width, mute, sends, plug-in parameters); each ticked one is a

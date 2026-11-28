@@ -122,7 +122,7 @@
   const COMP = (thr, ratio, att, rel, mk) => dev('ACE Compressor', 'comp', [P('Threshold', thr, -40, 0, 'dB'), P('Ratio', ratio, 1, 20, ':1'), P('Attack', att, 0.1, 100, 'ms', { log: true }), P('Release', rel, 10, 1000, 'ms', { log: true }), P('Makeup', mk, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]);
 
   function makeTrack(id, name, role, kind, color, faderDb, pan, devices, sendDb) {
-    return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb }], height: 52, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
+    return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb }], height: 60, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
   }
 
   HX.makeMockSession = function () {

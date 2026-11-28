@@ -296,7 +296,7 @@
       const t = {
         id: r.id, name: r.name, role, kind, color: isMaster ? '#bdb6aa' : kind === 'bus' ? '#9aa3ad' : PALETTE[ci++ % PALETTE.length],
         faderDb: ti.fader && ti.fader.db != null && isFinite(ti.fader.db) ? Math.max(-193, ti.fader.db) : ti.fader ? -193 : 0, pan: ti.pan ? 1 - 2 * ti.pan.position : 0,
-        mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, clips: [], height: 52,
+        mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, clips: [], height: 60,
         sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: s.db })),
         devices: (ti.plugins || []).map((p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader })),
         meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, real: true,
@@ -315,7 +315,7 @@
       else if (kind === 'bus') { t.isReturn = true; sess.returns.push(t); }
       else sess.tracks.push(t);
     }
-    if (!sess.master) sess.master = { id: 'master-local', name: 'Master', role: 'master', kind: 'master', color: '#bdb6aa', faderDb: 0, pan: 0, mute: false, solo: false, arm: false, clips: [], sends: [], devices: [], height: 52, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, isMaster: true };
+    if (!sess.master) sess.master = { id: 'master-local', name: 'Master', role: 'master', kind: 'master', color: '#bdb6aa', faderDb: 0, pan: 0, mute: false, solo: false, arm: false, clips: [], sends: [], devices: [], height: 60, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, isMaster: true };
     sess.lengthBeats = Math.ceil(maxBeat / 4) * 4 + 16;
     sess.sections = [];
     try {

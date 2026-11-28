@@ -488,7 +488,7 @@
   /* ── help ── */
   const KEYS = [
     ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
-    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
+    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out in time', '+ −  (pinch, ⌘-scroll)'], ['Zoom to fit the song', 'Z'], ['Move in time', '⇧-scroll'], ['All tracks taller / shorter', '⌥+ ⌥−  (⌥-scroll)'], ['One track taller / shorter', 'drag its header’s lower edge'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
     ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
     ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'],
     ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
@@ -561,9 +561,12 @@
       case k === 'F9': HX.toggleRec(); break;
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;
-      case k === 'f' || k === 'F': HX.arrange.follow = !HX.arrange.follow; HX.toast('Follow ' + (HX.arrange.follow ? 'on' : 'off')); { const b = HX.$('#followBtn'); b && (b.style.color = HX.arrange.follow ? 'var(--acc)' : ''); } break;
-      case k === '+' || k === '=': HX.zoomBy(1.4); break;
-      case k === '-' || k === '_': HX.zoomBy(1 / 1.4); break;
+      case k === 'f' || k === 'F': HX.arrange.follow = !HX.arrange.follow; HX.toast('Follow ' + (HX.arrange.follow ? 'on' : 'off')); HX.arrange.syncFollow(); break;
+      /* ⌥ with + or − : every track taller or shorter (by the key's place: ⌥ changes the character it types) */
+      case e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(1); break;
+      case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
+      case k === '+' || k === '=': HX.zoomBy(HX.tv.ZOOM_STEP); break;
+      case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
       case (k === 'm' || k === 'M') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); break;
       case (k === 's' || k === 'S') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'solo' }, !sel.solo, (sel.solo ? 'Unsolo ' : 'Solo ') + sel.name); break;
       case /^[1-8]$/.test(k) && S.ui.view === 'session': HX.launchScene(+k - 1); break;
