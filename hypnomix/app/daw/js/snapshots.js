@@ -111,7 +111,7 @@
       s.current = (s.name === snap.name);
       if (s.current) s.when = 'current';
     });
-    if (HX.tv) HX.tv.save();                       // the track heights follow the rename: kept under the old name, then the new
+    if (HX.tv) HX.tv.save();                       /* the track heights follow the rename: kept under the old name, then the new */
     S.session.name = snap.name;
     if (HX.tv) HX.tv.save();
     HX.emit('snapshots');
