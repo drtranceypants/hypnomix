@@ -148,7 +148,17 @@
     name = String(name || '').trim();
     if (!name) { HX.toast('Type a snapshot name first'); return false; }
     if (/[\/\\:]/.test(name)) { HX.toast('A snapshot name cannot have / \\ or : in it'); return false; }
-    if (name === S.session.name) { HX.toast('That is the open session’s own name: use Save (⌘S), or type a new name'); return false; }
+    const snaps = S.session.snapshots || [], open = snaps.find((s) => s.current);
+    if (name === (open ? open.name : S.session.name)) { HX.toast('That is the open session’s own name: use Save (⌘S), or type a new name'); return false; }
+    if (snaps.some((s) => s.name === name)) {          /* the engine writes over a snapshot of that name without asking */
+      const over = await HX.dialog({
+        title: 'Replace snapshot?',
+        cancel: null,
+        body: ['There is already a snapshot called “' + name + '”. Saving writes the open session over it, and what that snapshot had is lost.'],
+        buttons: [{ label: 'Replace', value: 'replace', kind: 'danger' }, { label: 'Cancel', value: null, focus: true }],
+      });
+      if (over !== 'replace') return false;
+    }
     saving = true; syncSave();
     try {
       await HX.mcp.save(name);

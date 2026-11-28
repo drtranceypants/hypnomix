@@ -45,15 +45,32 @@
   };
 
   /* Jump to a history item: runs `steps` undos or redos in order, stopping on the first failure. */
+  /* how far the item is from where the history is now (the list can be older than the stacks: a second click while
+     a jump is on its way); null when its step is not in the history any more */
+  function stepsNow(item) {
+    if (!item.entry) return { dir: 'undo', steps: (S.history || []).length };
+    const hi = (S.history || []).indexOf(item.entry);
+    if (hi >= 0) return { dir: 'undo', steps: S.history.length - 1 - hi };
+    const fi = (S.future || []).indexOf(item.entry);
+    if (fi >= 0) return { dir: 'redo', steps: S.future.length - fi };
+    return null;
+  }
+  let jumping = false;
   HX.jumpHistory = async function (item) {
-    if (!item || !item.steps) return { ok: true, done: 0, total: 0 };
+    if (!item) return { ok: true, done: 0, total: 0 };
+    if (jumping) return { ok: false, done: 0, total: 0, error: 'busy' };   /* a double click or a second Enter: one jump at a time */
+    const at = stepsNow(item);
+    if (!at) { HX.toast('That step is not in the history any more'); return { ok: false, done: 0, total: 0, error: 'gone' }; }
+    if (!at.steps) return { ok: true, done: 0, total: 0 };
     if (HX.editBlocked && HX.editBlocked()) {
       const why = HX.editBlocked();
       HX.toast(why, 3600);
-      return { ok: false, done: 0, total: item.steps, error: why };
+      return { ok: false, done: 0, total: at.steps, error: why };
     }
-    const dir = item.dir === 'redo' ? 'redo' : 'undo';
-    const total = item.steps;
+    jumping = true;
+    try { return await run(at.dir, at.steps); } finally { jumping = false; }
+  };
+  async function run(dir, total) {
     let done = 0;
     for (let i = 0; i < total; i++) {
       const stack = dir === 'undo' ? S.history : S.future;
@@ -70,7 +87,7 @@
       done++;
     }
     return { ok: true, done, total };
-  };
+  }
 
   HX.renderHistory = function (container) {
     if (!container) return;

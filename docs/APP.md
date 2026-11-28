@@ -404,12 +404,13 @@ history (it is not in the engine's either). With the demo song the same ops appl
 **Save As, snapshots and undo history** (`daw/js/snapshots.js`, `daw/js/history.js`, `daw/js/browser.js`,
 `daw/js/assistant.js`, `daw/js/app.js`). **Save As…** (`#btnSaveAs`, `⇧⌘S`) asks for a snapshot name and calls
 `session_save {snapshotName, switchToSnapshot: false}` (handled in `daw.py` without clearing the current session's
-dirty flag; a name with `/`, `\` or `:`, or the open snapshot's own name, is refused in the page). The browser's **Snapshots** place lists snapshots from `session_list_snapshots` with the current one
+dirty flag; a name with `/`, `\` or `:`, or the open snapshot's own name, is refused in the page, and the name of another snapshot asks Replace / Cancel first, since the engine writes over it). The browser's **Snapshots** place lists snapshots from `session_list_snapshots` with the current one
 marked; **New snapshot** calls `session_quick_snapshot {switchToSnapshot: false}`, and switching to another snapshot
 opens it through `POST /api/daw/open` via `HX.guardedPost`, respecting the unsaved save contract (Save / Don't save /
 Cancel, and 409 `"unsaved"`). The right-hand dock's **History** tab lists `S.future` and `S.history` newest at the top;
 clicking or pressing Enter (with ↑ / ↓ keyboard navigation) runs the required number of `HX.undo()` / `HX.redo()` steps
-in order and stops with a message on the first failure.
+in order and stops with a message on the first failure. The count is taken from where the step is when the jump starts, and
+a second click or Enter while a jump is still going is ignored, so a double click never undoes twice as far.
 
 **Automation lanes and the tempo track** (`daw/js/automation.js`, with small hooks in `arrange.js` and
 `regions.js`). On an engine that lists `automation_list`, a track header's **A** button opens a chooser of the route's

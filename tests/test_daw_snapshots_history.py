@@ -290,6 +290,64 @@ class MockEngineBehavior(unittest.TestCase):
         self.assertEqual(res["tabAfterDown"], [-1, 0, -1])
         self.assertEqual(res["jumped"], {"label": "Mute Lead", "steps": 1, "dir": "undo"})
 
+    def test_history_double_click_jumps_once(self):
+        """a second click while a jump is on its way is ignored: never twice as far"""
+        res = run_node(HARNESS + r"""
+(async () => {
+  HX.loadMock();
+  HX.mcp.connected = true;
+  let calls = 0;
+  HX.engineUndoOp = () => true;
+  HX.engineUndo = async () => { calls++; await new Promise((r) => setTimeout(r, 5)); return true; };
+  HX.S.history = [1, 2, 3, 4].map((n) => ({ label: 'Step ' + n, ops: [{ trackId: 't1', param: 'regionMove', before: n - 1, after: n }] }));
+  HX.S.future = [];
+  const items = HX.historyItems();
+  const a = HX.jumpHistory(items[2]);
+  const b = HX.jumpHistory(items[2]);
+  const ra = await a, rb = await b;
+  /* the stale item from the old list: still counted from where its step is now */
+  const stale = await HX.jumpHistory(items[2]);
+  console.log(JSON.stringify({ calls, ra, rb, stale, hist: HX.S.history.map((e) => e.label) }));
+})();
+""")
+        self.assertEqual(res["calls"], 2)
+        self.assertEqual(res["ra"], {"ok": True, "done": 2, "total": 2})
+        self.assertEqual(res["rb"]["error"], "busy")
+        self.assertEqual(res["stale"], {"ok": True, "done": 0, "total": 0})
+        self.assertEqual(res["hist"], ["Step 1", "Step 2"])
+
+    def test_save_as_refusals_and_replace_question(self):
+        """app.js's HX.saveAsSession, lifted out with its two neighbours stood in: refusals send nothing, another
+        snapshot's name asks before it is written over"""
+        src = read("js/app.js")
+        a = src.index("  HX.saveAsSession = async function")
+        b = src.index("  HX.on('live', syncSave);", a)
+        fn = src[a:b]
+        res = run_node(HARNESS + "let saving = false; const syncSave = () => {}; const h = HX.h, S = HX.S;\n" + fn + r"""
+(async () => {
+  HX.loadMock();
+  const calls = [], dialogs = [];
+  HX.mcp.connected = true;
+  HX.mcp.call = async (name, args) => { calls.push({ name, args }); return HX.mockCall(name, args); };
+  let answer = null;
+  HX.dialog = async (o) => { dialogs.push(o.title); return answer; };
+  const out = {};
+  out.slash = await HX.saveAsSession('a/b');
+  out.colon = await HX.saveAsSession('a:b');
+  out.own = await HX.saveAsSession('Practice Song');
+  out.otherCancel = await HX.saveAsSession('Practice Song — rough 3');
+  answer = 'replace';
+  out.otherReplace = await HX.saveAsSession('Practice Song — rough 3');
+  out.fresh = await HX.saveAsSession('Demo v2');
+  console.log(JSON.stringify({ out, dialogs, saves: calls.filter((c) => c.name === 'session_save').map((c) => c.args) }));
+})();
+""")
+        self.assertEqual(res["out"], {"slash": False, "colon": False, "own": False, "otherCancel": False, "otherReplace": True, "fresh": True})
+        self.assertEqual(res["dialogs"], ["Replace snapshot?", "Replace snapshot?"])
+        self.assertEqual(res["saves"], [
+            {"snapshotName": "Practice Song — rough 3", "switchToSnapshot": False},
+            {"snapshotName": "Demo v2", "switchToSnapshot": False},
+        ])
 
 if __name__ == "__main__":
     unittest.main()
