@@ -354,7 +354,8 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
     if not segs:
         return None
     pad = 4096                                           # context samples on each side for Rubber Band's FFT window
-    xfade = 256                                          # ~5.8 ms raised-cosine crossfade at segment boundaries
+    xfade = 1024                                         # ~23 ms crossfade at segment boundaries (a short one dips held
+                                                         # notes: neighbouring runs come out at different phases)
     max_lag = int(round(0.003 * SR))                     # +-3 ms phase-alignment search window
     try:
         with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
@@ -389,7 +390,7 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                 with concurrent.futures.ThreadPoolExecutor(max_workers=nw) as ex:
                     rendered = list(ex.map(_render_seg, enumerate(segs)))
             else:
-                rendered = [_render_seg((0, segs[0]))]
+                rendered = [_render_seg(it) for it in enumerate(segs)]
     except Exception:
         return None
     out = np.zeros(clip_len, dtype=np.float64)
@@ -402,7 +403,7 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                 out[oy0:end] = seg[ext_l:ext_l + n]
             continue
         ov = min(xfade, olen, clip_len - oy0)
-        best_lag = 0
+        best_lag, best_r = 0, 1.0
         if ov >= 32:
             ref = out[oy0:oy0 + ov]
             ref_e = float(np.dot(ref, ref))
@@ -417,10 +418,14 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                     denom = np.sqrt(ref_e * np.maximum(ce, 1e-18))
                     scores = np.where(ce > 1e-12, corr / denom, -2.0)
                     best_lag = lo + int(np.argmax(scores))
+                    best_r = float(np.clip(scores[best_lag - lo], 0.0, 1.0))
         if ov > 0:
             fade = 0.5 - 0.5 * np.cos(np.pi * np.arange(ov) / ov)
             s_start = ext_l + best_lag
-            out[oy0:oy0 + ov] = out[oy0:oy0 + ov] * (1.0 - fade) + seg[s_start:s_start + ov] * fade
+            fo = 1.0 - fade
+            # keep the level through the join: equal gain where the two runs match, equal power where they do not
+            g = 1.0 / np.sqrt(fo * fo + fade * fade + 2.0 * best_r * fo * fade)
+            out[oy0:oy0 + ov] = out[oy0:oy0 + ov] * (fo * g) + seg[s_start:s_start + ov] * (fade * g)
         rem_start = oy0 + ov
         rem_end = min(clip_len, oy1 + (min(xfade, ext_r) if i < len(rendered) - 1 else 0))
         n = rem_end - rem_start

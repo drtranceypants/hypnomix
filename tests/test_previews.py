@@ -295,9 +295,19 @@ class TimingPairs(TimingBase):
             self.assertAlmostEqual(o_tm, exp, delta=0.003)
             self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
 
+    def test_a_one_core_computer_renders_every_stretch(self):
+        # the stretches run in parallel; with one core they run one after another, and none is left silent
+        with mock.patch.dict("os.environ", {"HYPNOMIX_NO_CACHE": "1"}):
+            y_many, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+            with mock.patch.object(R.os, "cpu_count", return_value=1):
+                y_one, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        self.assertGreater(np.max(np.abs(y_one["Keys"][int(5.9 * SR):int(6.2 * SR)])), 0.1)   # the last hit
+        np.testing.assert_allclose(y_one["Keys"], y_many["Keys"], atol=1e-4)
+
     def test_held_note_does_not_dip_at_warp_markers(self):
-        # 8 s held note (196 Hz, 6 harmonics, 0.3% vibrato) through 16 markers 0.5 s apart:
-        # one-period (225-sample) rolling RMS must not drop more than 1.5 dB at a marker vs varying-speed read
+        # 8 s held note (196 Hz, 6 harmonics, 0.3% vibrato) through 16 markers 0.5 s apart: the one-period
+        # (225-sample) rolling RMS across each join (the marker and the crossfade after it) never drops more than
+        # 1.5 dB below the varying-speed read, nor more than 2 dB below the level around it
         t = np.arange(int(10.0 * SR)) / SR
         vib = 0.003 * np.sin(2 * np.pi * 5.0 * t)
         phase = 2 * np.pi * 196.0 * (t + np.cumsum(vib) / SR)
@@ -313,17 +323,21 @@ class TimingPairs(TimingBase):
             dips = []
             for m in times:
                 c = int(round(m * SR)) - win // 2
-                base = np.median(np.concatenate([rms[c - 2000:c - 500], rms[c + 500:c + 2000]]))
-                dips.append(float(20 * np.log10(np.min(rms[c - 300:c + 300]) / base)))
+                base = np.median(np.concatenate([rms[c - 4000:c - 600], rms[c + 1700:c + 5000]]))
+                dips.append(float(20 * np.log10(np.min(rms[c - 300:c + 1400]) / base)))
             return dips
 
-        for pct in (0.04, 0.25):
+        rng = np.random.default_rng(7)
+        patterns = {f"+-{p:.0%}": [(1.0 + p) if i % 2 == 0 else (1.0 - p) for i in range(16)]
+                    for p in (0.04, 0.10, 0.12, 0.25)}
+        patterns["random within +-15%"] = list(1.0 + rng.uniform(-0.15, 0.15, 16))
+        patterns["rising 1% a stretch"] = [1.0 + 0.01 * i for i in range(16)]
+        for n, (pct, ratios) in enumerate(patterns.items()):
             mk, cur_s = [(0.0, 0.0)], 0.0
-            for i in range(16):
-                r = (1.0 + pct) if (i % 2 == 0) else (1.0 - pct)
+            for i, r in enumerate(ratios):
                 cur_s += 0.5 / r
                 mk.append((cur_s, (i + 1) * 1.0))
-            als = write_set(self.td / f"held_{int(pct * 100)}.als", [track_xml(1, "Keys", wav, mk)])
+            als = write_set(self.td / f"held_{n}.als", [track_xml(1, "Keys", wav, mk)])
             y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
             with mock.patch.object(R, "_HAVE_RB", [False]):
                 y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
@@ -331,8 +345,9 @@ class TimingPairs(TimingBase):
             d_tm = marker_dips(y_tm["Keys"], times)
             d_vs = marker_dips(y_vs["Keys"], times)
             for t_m, tm_db, vs_db in zip(times, d_tm, d_vs):
-                self.assertGreaterEqual(tm_db - vs_db, -1.5,
-                                        f"pct={pct:.0%} at {t_m:.1f}s: tm={tm_db:.2f} dB vs={vs_db:.2f} dB")
+                msg = f"{pct} at {t_m:.1f}s: tm={tm_db:.2f} dB vs={vs_db:.2f} dB"
+                self.assertGreaterEqual(tm_db - vs_db, -1.5, msg)
+                self.assertGreaterEqual(tm_db, -2.0, msg)
 
     def test_a_midi_note_nudge_is_refused_with_the_reason(self):
         f = dict(self.f, problem="beat hit 40 ms early against the band (MIDI note)")
