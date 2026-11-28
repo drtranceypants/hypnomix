@@ -842,6 +842,10 @@ def device_preview(f, orig, scan, sd, sr, hx, before_cache, plugins=False):
             if r.get("id") in {d.get("Id") for d in changed} and r["status"].startswith("skipped"):
                 return dict(note=f"no offline preview: '{r['device']}' {r['status'].replace('skipped: ', 'was left out: ')}")
     a, skipped = before_cache[track]
+    left_out = [i["name"] for i in infos if i["name"] in skipped]       # ...or out of the render of the set as it is
+    if left_out:                                                         # (a Saturator curve with no model, say)
+        return dict(note=f"no offline preview: '{left_out[0]}' was left out of the set as it is (a setting HypnoMix "
+                         "has no model of). Apply this one fix into a new set (fix --approve) and listen in Live.")
     if a is None or b is None:
         return dict(note="no preview: the track has no audio to render")
     names = sorted({STOCK[i["tag"]] for i in infos if i["kind"] == "stock"})

@@ -85,8 +85,9 @@ hypnomix review "hypnomix-out/scan/Song" --serve   # a page with players and but
 
 Previews cover clip fixes, vocal tuning, repaired recordings, timing nudges (the clip stretched along its warp
 markers, pitch kept), frequency-fight cuts, and changes to Live's Compressor, Glue Compressor, Gate, EQ Eight,
-Utility and Limiter. A device preview is **a model of the device, not Live itself**, and says so on the page. What
-can't be previewed offline (a Saturator or Reverb change, a plug-in, a return track, a MIDI note moved by a nudge)
+Utility, Limiter, Saturator, Delay and Reverb (the last three as simple approximations). A device preview is **a
+model of the device, not Live itself**, and says so on the page. What can't be previewed offline (a rack, another
+Live device, a plug-in, a return track, a MIDI note moved by a nudge)
 says why next to the item: apply that one fix into a new set and listen in Live. `ab` plays Live sets and folders
 of recordings. On a REAPER project it plays repaired recordings and says, for each other fix, why it has no clip; `abset` builds
 a project with each fix switched off next to yours (guide 8), or apply one fix at a time and listen.

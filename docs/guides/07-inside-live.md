@@ -105,10 +105,10 @@ Moving to another finding puts the last one back to A. The A/B set is for listen
 review and Apply writes the real new set from the original.
 
 You do not need Live to hear most fixes first: `hypnomix ab` writes level-matched before / after clips for clip fixes,
-tuning, timing nudges, frequency-fight cuts and changes to a Compressor, Glue Compressor, Gate, EQ Eight, Utility or
-Limiter. For a device those clips are HypnoMix's **model of the device, not Live itself**, and say so. The A/B set above
-plays the real devices, so use it for anything `ab` could not preview (a Saturator or Reverb change, a plug-in, a return
-track) and to confirm the rest.
+tuning, timing nudges, frequency-fight cuts and changes to a Compressor, Glue Compressor, Gate, EQ Eight, Utility,
+Limiter, Saturator, Delay or Reverb. For a device those clips are HypnoMix's **model of the device, not Live itself**,
+and say so (Saturator, Delay and Reverb are simple approximations). The A/B set above plays the real devices, so use
+it for anything `ab` could not preview (a rack, another Live device, a plug-in, a return track) and to confirm the rest.
 
 ## 5. The mastering chain on HypnomixMain
 

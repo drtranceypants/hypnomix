@@ -244,6 +244,16 @@ class DevicePairs(unittest.TestCase):
         self.assertIn("Overdrive", r["note"])
         self.assertIn("no model", r["note"])
 
+    def test_a_saturator_curve_with_no_model_is_refused_before_or_after(self):
+        sat = lambda typ, drv: (f'<Saturator Id="0"><On><Manual Value="true"/></On><PreDrive><Manual Value="{drv}"/>'
+                                f'</PreDrive><Type><Manual Value="{typ}"/></Type></Saturator>')
+        for before, after in ((sat(3, 12), sat(3, 6)), (sat(3, 12), sat(0, 12)), (sat(0, 12), sat(3, 12))):
+            with self.subTest(before=before, after=after):
+                r = self.preview(before, after)
+                self.assertNotIn("before", r)
+                self.assertIn("Saturator", r["note"])
+                self.assertIn("no offline preview", r["note"])
+
     def test_ab_previews_saturator_delay_and_reverb_as_approximate_models(self):
         cases = [
             ("Saturator",
