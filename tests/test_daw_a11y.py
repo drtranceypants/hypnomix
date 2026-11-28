@@ -90,6 +90,11 @@ docKey('Tab');
 out.afterTabFromLast = document.activeElement.attrs['aria-label'];
 docKey('Tab', { shiftKey: true });
 out.afterShiftTabFromFirst = document.activeElement.attrs['aria-label'];
+/* a dialog over the popover keeps its own keys: Tab and Escape are left alone */
+var modal0 = HX.modalOpen; HX.modalOpen = function () { return true; };
+var held = document.activeElement, tabUnder = docKey('Tab'), escUnder = docKey('Escape');
+out.underDialog = { prevented: !!(tabUnder.defaultPrevented || escUnder.defaultPrevented), focusKept: document.activeElement === held, open: swatches().length };
+HX.modalOpen = modal0; cardEscapes = 0;
 /* Verify every dynamically built button in the mixer strip + colour popover has an accessible name */
 function btnName(b) { return (b.attrs && (b.attrs['aria-label'] || b.attrs.title)) || (b.textContent || '').trim(); }
 out.unnamedMixerBtns = viewMixer.querySelectorAll('button').concat(swatches()).filter(function (b) { return !btnName(b); }).length;
@@ -122,6 +127,8 @@ class MixerColourPopoverByKeyboard(unittest.TestCase):
         # Tab wraps inside the popover instead of escaping behind it
         self.assertEqual(out["afterTabFromLast"], "Colour #111111")
         self.assertEqual(out["afterShiftTabFromFirst"], "Colour #888")
+        # with a dialog open over it, the popover takes neither Tab nor Escape (the dialog's own trap does)
+        self.assertEqual(out["underDialog"], {"prevented": False, "focusKept": True, "open": 3})
         # Every dynamically created button in the rendered mixer strip and popover has an accessible name
         self.assertEqual(out["unnamedMixerBtns"], 0)
         # Escape closes the popover, puts the focus back on the chip, and is not also an Escape for the rest of the
