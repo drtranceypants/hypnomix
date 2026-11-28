@@ -735,7 +735,7 @@
     }
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
-    if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
+    if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }

@@ -27,6 +27,8 @@
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
     { group: 'Editing', label: 'Rename selected track', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Split clip at playhead', keys: '⌘E', binds: ['Mod+E'] },
+    { group: 'Editing', label: 'Crossfade adjacent clips', keys: '⌥⌘F', binds: ['Mod+Alt+F'] },
+    { group: 'Editing', label: 'Crossfade shape', keys: '⇧⌥⌘F', binds: ['Mod+Shift+Alt+F'] },
     { group: 'Editing', label: 'Mute / unmute clip', keys: '0', binds: ['0'] },
     { group: 'Editing', label: 'Delete clip', keys: '⌫', binds: ['Delete', 'Backspace'] },
     { group: 'Editing', label: 'Group selected tracks', keys: '⌘G', binds: ['Mod+G'] },
