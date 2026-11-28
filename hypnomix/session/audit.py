@@ -296,7 +296,7 @@ def audit_reaper(path):
             if on and d.native is not None and E._is_reaeq(d.native):
                 try:
                     st = E.ReaEQ(d.native)
-                except ValueError:
+                except Exception:            # a damaged state (bad base64, cut short) is listed, not read
                     chain[-1] = n + " [not read]"
                 else:
                     for i, b in enumerate(st.bands, 1):

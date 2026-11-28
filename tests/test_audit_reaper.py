@@ -96,6 +96,20 @@ class AuditReaper(unittest.TestCase):
         self.assertEqual(len(flags), 1, flags)
         self.assertIn("whole FX chain is switched off (2 plug-ins)", flags[0])
 
+    def test_damaged_reaeq_is_listed_as_not_read(self):
+        import base64
+        proj = write_project(self.dir / "bad", [
+            track("11111111-1111-1111-1111-111111111111", "Lead Vocal", item("Audio/vox.wav"), extra=chain(reaeq())),
+        ], name="Bad")
+        lines = proj.read_text(encoding="utf-8").split("\n")
+        i = next(k for k, ln in enumerate(lines) if "<VST" in ln and "ReaEQ" in ln) + 1
+        head = lines[i].strip()
+        lines[i] = lines[i].replace(head, base64.b64encode(base64.b64decode(head)[:14]).decode())
+        proj.write_text("\n".join(lines), encoding="utf-8")
+        chains, flags, _ = AU.audit(proj)
+        self.assertEqual(flags, [])
+        self.assertEqual(chains["Lead Vocal"]["chain"], ["ReaEQ (Cockos) [not read]"])
+
 
 if __name__ == "__main__":
     unittest.main()
