@@ -432,6 +432,7 @@
         anchors: [],
       };
     },
+  };
 
   /* ── mock engine tempo/meter tools (matching tests/data/engine_tools_shape.json) ── */
   HX.makeMockTempoEngine = function (opts) {

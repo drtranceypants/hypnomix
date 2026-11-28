@@ -75,7 +75,7 @@ class PageMarkup(unittest.TestCase):
             self.assertIn(want, html)
         app_js = read("js/app.js")
         self.assertNotIn("change the tempo in the engine itself", app_js)
-        self.assertIn("['Tap tempo', 'T']", app_js)
+        self.assertIn("label: 'Tap tempo', keys: 'T', binds: ['T']", read("js/shortcuts.js"))   # the ? overlay table
         self.assertIn("case k === 't' && !e.shiftKey:", app_js)
 
     def test_tempo_get_map_read_never_marks_session_unsaved(self):
