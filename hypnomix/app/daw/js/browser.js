@@ -82,6 +82,7 @@
       if (scanStatus.scanning) scheduleScanPoll();
     } catch (e) {
       if (HX.log) HX.log('err', 'plugin_list_available · ' + e.message);
+      if (root) { renderCats(); renderItems(); }   // the other lists (live.js filled them) are still shown
     }
   }
 
@@ -120,19 +121,8 @@
     const t = track || HX.track(S.ui.trackId);
     if (!t) return HX.toast && HX.toast('Pick a track first');
     if (HX.mcp && HX.mcp.connected) {
-      if (HX.mcp.has('plugin_add')) {
-        try {
-          await HX.mcp.call('plugin_add', { id: t.id, pluginId: p.pluginId, uniqueId: p.uniqueId, type: p.type });
-          if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(t.id, 50);
-          HX.toast && HX.toast('Added ' + p.name + ' to ' + t.name, 2600);
-          S.ui.bottom = 'devices'; HX.emit('devices'); HX.emit('session-light');
-          return;
-        } catch (e) {
-          HX.toast && HX.toast('Could not add ' + p.name + ': ' + e.message, 3600);
-          return;
-        }
-      }
-      if (HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p);
+      /* through live.js: checks the edit lock, reads the chain back and records one undo step (plugChain) */
+      if (HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p, { viaAdd: HX.mcp.has('plugin_add') });
       return;
     }
     try {

@@ -738,14 +738,21 @@
     } catch (e) { HX.toast('Plug-in chain: ' + e.message, 4200); HX.log('err', 'plug-in chain · ' + e.message); throw e; }
     finally { await plugReread(t).catch(() => {}); }
   };
-  L.addPlugin = async function (t, p) {
+  /* opts.viaAdd (the Browser's Plug-ins section): one plugin_add call, no fallback (a refusal stays a refusal) */
+  L.addPlugin = async function (t, p, opts) {
     t = t || HX.track(S.ui.trackId);
     if (!t || !t.real) return HX.toast('Pick a track of the engine’s session first');
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     try {
       let r;
-      try { r = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: p.pluginId }); }
-      catch (e) { r = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: p.type }); }
+      if (opts && opts.viaAdd) {
+        const a = { id: t.id, pluginId: p.pluginId, uniqueId: p.uniqueId, type: p.type };
+        Object.keys(a).forEach((k) => { if (a[k] == null || a[k] === '') delete a[k]; });
+        r = await HX.mcp.call('plugin_add', a);
+      } else {
+        try { r = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: p.pluginId }); }
+        catch (e) { r = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: p.type }); }
+      }
       const devs = await rereadDevices(t);
       const ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
       const nd = devs.find((d) => d.index === ix);

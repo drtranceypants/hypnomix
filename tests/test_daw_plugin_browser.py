@@ -146,5 +146,37 @@ HX.refreshBrowserPlugins().then(function () {
         self.assertTrue(r["hiddenWhenMissing"])
 
 
+class ConnectedInsertIsOneUndoStep(unittest.TestCase):
+    def test_connected_insert_goes_through_live_add_plugin(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+document.createElementNS = function (ns, tag) { return document.createElement(tag); };
+var calls = [];
+HX.mcp = { connected: true, tools: ['plugin_list_available', 'plugin_add'], has: function (n) { return this.tools.includes(n); } };
+HX.liveEngine = { addPlugin: function (t, p, opts) { calls.push({ t: t.id, p: p.pluginId, viaAdd: !!(opts && opts.viaAdd) }); return Promise.resolve(); } };
+HX.insertPlugin(HX.track('a'), { pluginId: 'x:1', uniqueId: 'u1', name: 'Good', type: 'LV2', status: 'ok' })
+.then(function () { return HX.insertPlugin(HX.track('a'), { pluginId: 'x:2', name: 'Bad', status: 'blocklisted', reason: 'nope' }); })
+.then(function () { HX.mcp.tools = ['plugin_list_available']; return HX.insertPlugin(HX.track('a'), { pluginId: 'x:3', name: 'Old', status: 'ok' }); })
+.then(function () { print(JSON.stringify({ calls: calls })); });
+""",
+            ["store.js", "mock.js", "browser.js"],
+        )
+        self.assertEqual(r["calls"], [{"t": "a", "p": "x:1", "viaAdd": True}, {"t": "a", "p": "x:3", "viaAdd": False}])
+
+    def test_live_add_plugin_via_add_is_one_call_and_records_history(self):
+        lv = (ROOT / "hypnomix" / "app" / "daw" / "js" / "live.js").read_text(encoding="utf-8")
+        add = lv[lv.index("L.addPlugin = async function"):lv.index("L.removePlugin = async function")]
+        via = add[add.index("if (opts && opts.viaAdd)"):add.index("} else {")]
+        self.assertEqual(via.count("HX.mcp.call("), 1)
+        self.assertIn("'plugin_add'", via)
+        self.assertIn("param: 'plugChain'", add)
+        self.assertLess(add.index("HX.editBlocked()"), add.index("'plugin_add'"))
+        shape = {t["name"]: t for t in json.loads(SHAPE.read_text(encoding="utf-8"))["tools"]}
+        for k in ("id", "pluginId", "uniqueId", "type"):
+            self.assertIn(k, shape["plugin_add"]["properties"])
+
+
 if __name__ == "__main__":
     unittest.main()
