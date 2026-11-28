@@ -171,6 +171,8 @@ def project_clips(proj_path, track_name):
         seg = render_clip(c, sr, warn, t.name)
         if seg is None:
             continue
+        if seg.ndim == 1:
+            seg = seg[:, None]                    # (samples, channels), as analyse / apply_fir expect
         bar = p.bar(c.start)
         label = f"{len(out) + 1}. {c.name or Path(c.path).stem} @ bar {bar:.0f}"
         out.append((c, label, seg, has_item_volume_automation(c, p.daw)))

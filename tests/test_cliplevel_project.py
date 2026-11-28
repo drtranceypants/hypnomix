@@ -301,6 +301,25 @@ class ClipMatchProjectTest(unittest.TestCase):
             self.assertEqual(src.read_text(encoding="utf-8"), before)
             self._assert_even(out)
 
+    def test_clipmatch_command_default_tone(self):
+        """The command itself, default --tone (tone curves on rendered mono clips), --apply NEW and bare --apply."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            _sine_wav(d / "vox.wav", 300.0, 2.0, amp=0.2)
+            src = _make_rpp(d, self._three_clips_spec())
+            before = src.read_text(encoding="utf-8")
+            out = d / "Demo (matched).rpp"
+            argv = ["clipmatch", "--project", str(src), "--track", "Lead Vocal", "--apply", str(out), "--out", str(d / "o")]
+            with mock.patch("sys.argv", argv):
+                CM.main()
+            self.assertEqual(RE.check(src, out), [])
+            self.assertEqual(src.read_text(encoding="utf-8"), before)
+            with mock.patch("sys.argv", argv[:5] + ["--apply", "--out", str(d / "o")]), \
+                    self.assertRaises(SystemExit) as cm:
+                CM.main()
+            self.assertEqual(cm.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
