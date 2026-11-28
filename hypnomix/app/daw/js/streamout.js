@@ -140,17 +140,35 @@
   }
 
   /* one call per channel: route_id, channel, port; exclusive so the bus no longer also feeds Master */
-  async function connectPair(busId, ports) {
+  async function connectPair(busId, ports, exclusive) {
     for (let ch = 0; ch < 2; ch++) {
-      await HX.mcp.call('route_connect_output', { route_id: busId, channel: ch, port: ports[ch] || ports[0], exclusive: true });
+      await HX.mcp.call('route_connect_output', {
+        route_id: busId,
+        channel: ch,
+        port: ports[ch] || ports[0],
+        exclusive: exclusive !== false,
+      });
     }
+  }
+
+  function extractInputPorts(io, busName) {
+    const name = (io && io.name) || busName || BUS_NAME;
+    const fromList = (list) => (list || []).map((x) => {
+      if (typeof x === 'string') return x;
+      if (x && typeof x === 'object' && !Array.isArray(x)) return x.port || x.name || '';
+      if (Array.isArray(x) && typeof x[0] === 'string' && /audio_in/i.test(x[0])) return x[0];
+      return '';
+    }).filter(Boolean);
+    const found = fromList(io && (io.inputPorts || io.input_ports || io.inputs));
+    if (found.length >= 2) return found.slice(0, 2);
+    return [name + '/audio_in 1', name + '/audio_in 2'];
   }
 
   async function routeBusOutput(bus, pair) {
     if (!bus || !pair) return;
     bus.streamPair = pair.id;
     if (HX.mcp && HX.mcp.connected && HX.mcp.has('route_connect_output')) {
-      await connectPair(bus.id, pair.ports);
+      await connectPair(bus.id, pair.ports, true);
     } else if (HX.log) {
       HX.log('mock', 'route_connect_output ' + JSON.stringify({ route_id: bus.id, ports: pair.ports }));
     }
@@ -175,13 +193,30 @@
           busId = found && found.id;
         }
         if (!busId) throw new Error('the engine did not return the Stream bus');
+        let streamInPorts = null;
+        let masterConnected = false;
         try {
-          if (master) {
-            await HX.mcp.call('track_add_send', { id: master.id, targetId: busId, postFader: true, db: 0 });
+          // Order matters: move Stream's output off Master first (exclusive: true) to avoid a feedback loop,
+          // then read Stream's input ports and connect Master's output to them (exclusive: false) so Master's
+          // own hardware output stays connected.
+          if (chosen && HX.mcp.has('route_connect_output')) {
+            await connectPair(busId, chosen.ports, true);
           }
-          if (chosen && HX.mcp.has('route_connect_output')) await connectPair(busId, chosen.ports);
+          if (master && HX.mcp.has('route_connect_output')) {
+            const io = HX.mcp.has('track_get_io')
+              ? await HX.mcp.call('track_get_io', { track_id: busId }, { quiet: true })
+              : null;
+            streamInPorts = extractInputPorts(io, BUS_NAME);
+            await connectPair(master.id, streamInPorts, false);
+            masterConnected = true;
+          }
         } catch (e) {
-          // no half-built Stream bus: take away the bus this add just made, then say why
+          // no half-built Stream bus: undo Master's port connections if any, then remove the bus
+          if (masterConnected && master && streamInPorts && HX.mcp.has('route_disconnect_output')) {
+            for (let ch = 0; ch < 2; ch++) {
+              await HX.mcp.call('route_disconnect_output', { route_id: master.id, channel: ch, port: streamInPorts[ch] }).catch(() => {});
+            }
+          }
           await HX.mcp.call('track_remove', { track_id: busId, confirm: true }).catch(() => {});
           if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh().catch(() => {});
           throw e;
@@ -195,6 +230,8 @@
         if (probe) {
           await HX.mcp.call('plugin_add_by_plugin_id', { id: busId, pluginId: probe.pluginId }).catch(() => {});
         }
+        // Note: plugin_add_by_plugin_id inserts at the engine's default (pre-fader) position;
+        // keep the Stream fader at 0 dB or below so the -1 dBTP ceiling holds.
         const lim = pickLimiter(plugins);
         if (lim) {
           const lr = await HX.mcp.call('plugin_add_by_plugin_id', { id: busId, pluginId: lim.pluginId });
@@ -209,21 +246,24 @@
         }
         if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh();
         const bus = findBus();
-        if (bus && chosen) bus.streamPair = chosen.id;
+        if (bus) {
+          if (chosen) bus.streamPair = chosen.id;
+          if (streamInPorts) bus.streamInputPorts = streamInPorts;
+        }
         HX.toast && HX.toast('Added streaming output (' + chosen.label + ')');
         return bus;
       }
       // Mock session
       const sess = HX.S.session;
-      const bus = {
-        id: 'stream', name: BUS_NAME, kind: 'return', isReturn: true, isStream: true,
+      const bus = HX.makeMockStreamBus ? HX.makeMockStreamBus(chosen.id) : {
+        id: 'stream', name: BUS_NAME, kind: 'bus', isReturn: true, isStream: true,
         color: '#5ba8a0', faderDb: 0, pan: 0, mute: false, solo: false, arm: false,
         streamPair: chosen.id,
         devices: [
-          { name: 'Limiter', kind: 'limiter', on: true, params: [{ name: 'Ceiling', v: LIMITER_CEILING_DB, min: -6, max: 0, unit: 'dBTP' }] },
+          { name: 'Limiter', kind: 'limiter', on: true, params: [{ n: 'Ceiling', v: LIMITER_CEILING_DB, min: -6, max: 0, unit: 'dBTP' }] },
         ],
-        sends: [], regions: [],
-        meter: { l: -120, r: -120, rl: -120, rr: -120, pk: -120, clip: false },
+        sends: [], clips: [],
+        meter: { l: -120, r: -120, pk: -120, pkT: 0, clip: false },
       };
       sess.returns.push(bus);
       if (master) {
@@ -245,15 +285,22 @@
     if (!bus) return false;
     const real = !!(HX.mcp && HX.mcp.connected && bus.real);
     if (HX.confirm && !(await HX.confirm('Remove the Stream bus?', real
-      ? 'The engine cannot undo this. The Stream bus, its limiter and its send from Master go; Master’s own output stays as it is.'
+      ? 'The engine cannot undo this. The Stream bus, its limiter and its feed from Master go; Master’s own output stays as it is.'
       : 'This is the mock session: nothing leaves this page.', 'Remove stream'))) return false;
     busy = true;
     try {
       const master = HX.S && HX.S.session && HX.S.session.master;
       if (real) {
-        const ms = master && (master.sends || []).find((s) => s.targetId === bus.id || s.name === BUS_NAME);
-        if (ms && HX.mcp.has('track_remove_send')) {
-          await HX.mcp.call('track_remove_send', { id: master.id, sendIndex: ms.index }).catch(() => {});
+        if (master && HX.mcp.has('route_disconnect_output')) {
+          let ports = bus.streamInputPorts;
+          if (!ports && HX.mcp.has('track_get_io')) {
+            const io = await HX.mcp.call('track_get_io', { track_id: bus.id }, { quiet: true }).catch(() => null);
+            ports = extractInputPorts(io, bus.name);
+          }
+          ports = ports || [bus.name + '/audio_in 1', bus.name + '/audio_in 2'];
+          for (let ch = 0; ch < 2; ch++) {
+            await HX.mcp.call('route_disconnect_output', { route_id: master.id, channel: ch, port: ports[ch] }).catch(() => {});
+          }
         }
         await HX.mcp.call('track_remove', { track_id: bus.id, confirm: true });
         if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh();
@@ -310,7 +357,7 @@
     const meterTxt = h('div.stream-readout.mono');
     const deltaTxt = h('div.stream-delta.mono');
     const remBtn = h('button.btn.sm.stream-rem', {
-      'data-info': 'Remove the Stream bus and its send from Master in one step (it asks first: the engine cannot undo it)',
+      'data-info': 'Disconnect Master’s feed and remove the Stream bus in one click (asks first: not one engine undo step, and removing a bus cannot be undone)',
       onclick: (e) => { e.stopPropagation(); remove().catch((err) => HX.toast && HX.toast('Remove stream: ' + err.message, 3600)); },
     }, 'Remove stream');
 
@@ -330,7 +377,7 @@
 
   HX.streamOut = {
     BUS_NAME, TARGETS, LIMITER_CEILING_DB, DEFAULT_PAIRS,
-    isStreamBus, findBus, parseHardwarePairs, pickLimiter, pickProbe, findCeilingParam,
+    isStreamBus, findBus, parseHardwarePairs, extractInputPorts, pickLimiter, pickProbe, findCeilingParam,
     readLoudness, formatMeterText, targetDelta,
     listHardwareOutputs, routeBusOutput, add, remove, setTarget,
     getTarget: () => targetLufs,

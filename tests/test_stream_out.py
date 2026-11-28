@@ -56,6 +56,7 @@ HX.mcp = {
     calls.push([name, args]);
     if (name === 'io_list_hardware') return { outputs: ['system:playback_1', 'system:playback_2', 'system:playback_3', 'system:playback_4'] };
     if (name === 'buses_add') return { id: 'bus-stream' };
+    if (name === 'track_get_io') return { trackId: 'bus-stream', name: 'Stream', inputs: [[], []], outputs: [['system:playback_3'], ['system:playback_4']] };
     if (name === 'plugin_add_by_plugin_id') return { pluginIndex: args.pluginId === 'hx-lim-1' ? 1 : 0 };
     if (name === 'plugin_get_description') return { parameters: [{ index: 2, label: 'Ceiling', isControl: true, isInput: true, isHidden: false }] };
     return {};
@@ -74,25 +75,34 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         names = [c[0] for c in out["addedCalls"]]
         self.assertIn("io_list_hardware", names)
         self.assertIn("buses_add", names)
-        self.assertIn("track_add_send", names)
+        self.assertNotIn("track_add_send", names)
+        self.assertIn("track_get_io", names)
         self.assertIn("route_connect_output", names)
         self.assertIn("plugin_add_by_plugin_id", names)
         self.assertIn("plugin_set_parameter_by_index_value", names)
-        # Verify Master output was never re-routed
-        route_calls = [c[1] for c in out["calls"] if c[0] == "route_connect_output"]
-        self.assertTrue(route_calls)
-        self.assertTrue(all(c["route_id"] == "bus-stream" and c["exclusive"] is True for c in route_calls))
-        self.assertEqual(sorted({c["channel"] for c in route_calls}), [0, 1])
+        # Verify order: Stream output moved off Master (exclusive: true) BEFORE Master connects to Stream (exclusive: false)
+        add_route_calls = [c[1] for c in out["addedCalls"] if c[0] == "route_connect_output"]
+        self.assertEqual(len(add_route_calls), 4)
+        self.assertTrue(all(c["route_id"] == "bus-stream" and c["exclusive"] is True for c in add_route_calls[:2]))
+        self.assertTrue(all(c["route_id"] == "m" and c["exclusive"] is False for c in add_route_calls[2:]))
+        self.assertEqual([c["port"] for c in add_route_calls[2:]], ["Stream/audio_in 1", "Stream/audio_in 2"])
+        self.assertEqual(sorted({c["channel"] for c in add_route_calls[:2]}), [0, 1])
+        self.assertEqual(sorted({c["channel"] for c in add_route_calls[2:]}), [0, 1])
         hw = [c[1] for c in out["calls"] if c[0] == "io_list_hardware"]
         self.assertEqual(hw[0], {"direction": "output"})
         # Verify limiter ceiling set to -1 dBTP
         ceil_calls = [c[1] for c in out["addedCalls"] if c[0] == "plugin_set_parameter_by_index_value"]
         self.assertEqual(ceil_calls[0]["value"], -1)
-        # Verify clean one-step remove
+        # Verify clean remove: disconnects Master output from Stream before track_remove
         self.assertTrue(out["removed"])
         all_names = [c[0] for c in out["calls"]]
-        self.assertIn("track_remove_send", all_names)
+        self.assertIn("route_disconnect_output", all_names)
         self.assertIn("track_remove", all_names)
+        disc_calls = [c[1] for c in out["calls"] if c[0] == "route_disconnect_output"]
+        self.assertEqual(len(disc_calls), 2)
+        self.assertTrue(all(c["route_id"] == "m" for c in disc_calls))
+        self.assertEqual([c["port"] for c in disc_calls], ["Stream/audio_in 1", "Stream/audio_in 2"])
+        self.assertLess(all_names.index("route_disconnect_output"), all_names.index("track_remove"))
 
     def test_remove_asks_first_and_failed_add_leaves_no_bus(self):
         out = run_node("""
@@ -109,7 +119,8 @@ HX.mcp = {
     if (name === 'io_list_hardware') return { ports: [{ port: 'hw:out1', channel: 0 }, { port: 'hw:out2', channel: 1 }] };
     if (name === 'buses_add') return { created: [] };
     if (name === 'tracks_list') return { tracks: [{ id: '77', name: 'Stream' }] };
-    if (name === 'track_add_send') throw new Error('Cannot add send from singleton route');
+    if (name === 'track_get_io') return { trackId: '77', name: 'Stream', inputs: [[], []], outputs: [] };
+    if (name === 'route_connect_output' && args.route_id === 'm') throw new Error('Feedback loop refused');
     return {};
   },
 };
@@ -124,7 +135,7 @@ const removed = await S.remove();
 console.log(JSON.stringify({ trackNamedStream, err, rollback, asked, removed, callsAfterNo: calls.length }));
 """)
         self.assertFalse(out["trackNamedStream"])
-        self.assertIn("singleton", out["err"])
+        self.assertIn("Feedback loop", out["err"])
         self.assertEqual(out["rollback"], [{"track_id": "77", "confirm": True}])
         self.assertEqual(out["asked"], 1)
         self.assertFalse(out["removed"])

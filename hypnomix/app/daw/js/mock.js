@@ -125,6 +125,16 @@
     return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb }], height: 52, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
   }
 
+  HX.makeMockStreamBus = function (pairId) {
+    const bus = makeTrack('stream', 'Stream', 'return', 'bus', '#5ba8a0', 0, 0, [
+      dev('Limiter', 'limiter', [P('Ceiling', -1, -6, 0, 'dBTP')]),
+    ], null);
+    bus.isReturn = true;
+    bus.isStream = true;
+    bus.streamPair = pairId || 'out:3-4';
+    return bus;
+  };
+
   HX.makeMockSession = function () {
     clipSeq = 0;
     const t = [
