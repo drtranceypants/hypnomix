@@ -9,7 +9,7 @@ Usage:
 Noise reduction uses the `noisereduce` library (MIT) with a noise profile learned from the quietest part of
 the file, so it only removes what is there when nobody is playing.
 """
-from hypnomix.core.paths import out_at
+from hypnomix.core.paths import check_out, out_at
 import argparse, sys
 from pathlib import Path
 
@@ -76,7 +76,7 @@ def main():
     ap.add_argument("--no-hum", action="store_true"); ap.add_argument("--no-noise", action="store_true")
     ap.add_argument("--keep-ends", action="store_true"); ap.add_argument("--out")
     a = ap.parse_args()
-    od = None
+    check_out(a.out); od = None                 # an unwritable --out ends in one sentence before any work
     for f in a.files:
         y, sr = dsp.load(f)
         z, log = clean(y, sr, a.strength, not a.no_hum, not a.no_noise, not a.keep_ends)

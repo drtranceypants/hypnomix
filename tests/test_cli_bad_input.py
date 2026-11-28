@@ -29,9 +29,16 @@ SAMPLE_FILE_COMMANDS = [
     "tempomap", "loops", "tighten", "breathe", "variations", "colour",
 ]
 
-EXTRA_ARGS = {
+EXTRA_ARGS = {                 # "{names}" is a valid names.json in the fixtures, so `order` reaches its set
     "key": ("--audio",),
     "tighten": ("--track", "Drums"),
+    "order": ("--names", "{names}"),
+}
+
+# Commands that write audio or reports, and how their output is named: ("dir", --out FOLDER) or ("pos", positional OUT)
+OUTPUT_COMMANDS = {
+    "measure": "dir", "spectrogram": "dir", "cleanup": "dir", "master": "dir",
+    "dehiss": "pos", "deess": "pos", "breaths": "pos",
 }
 
 _WORKERS = min(8, os.cpu_count() or 4)
@@ -102,6 +109,8 @@ class TestCliBadInput(unittest.TestCase):
             uni_dir = fixtures / "spacé 🎵"
             uni_dir.mkdir()
             missing_uni = uni_dir / "missing.wav"
+            names = fixtures / "names.json"
+            names.write_text('{"tracks": []}', encoding="utf-8")
 
             bad_inputs = [
                 ("missing", str(fixtures / "does-not-exist.wav")),
@@ -124,7 +133,7 @@ class TestCliBadInput(unittest.TestCase):
 
             def _run_case(case):
                 cmd, label, arg = case
-                extra = EXTRA_ARGS.get(cmd, ())
+                extra = [str(names) if x == "{names}" else x for x in EXTRA_ARGS.get(cmd, ())]
                 rc, out, err = run_cli(td, cmd, *extra, arg)
                 errs = []
                 if rc == 0:
@@ -142,6 +151,64 @@ class TestCliBadInput(unittest.TestCase):
             extra = sorted(after_files - before_files)
             self.assertEqual(extra, [], f"unexpected files written outside home/hx/app: {extra}")
             self.assertEqual(failures, [], "\n".join(failures))
+
+
+class TestOutputPaths(unittest.TestCase):
+    """A read-only output folder and an output path that already exists: one plain refusal (or the existing file
+    left as it was), never a traceback, and nothing written into the read-only folder."""
+
+    def test_read_only_folder_and_existing_output(self):
+        import numpy as np
+        import soundfile as sf
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            src = base / "tone.wav"
+            t = np.arange(3 * 44100) / 44100
+            sf.write(str(src), 0.3 * np.sin(2 * np.pi * 220 * t), 44100)
+            ro = base / "read-only"
+            ro.mkdir()
+            existing = base / "existing.wav"
+            existing.write_bytes(src.read_bytes())
+            keep = existing.read_bytes()
+            ro.chmod(0o555)
+            try:
+                def _run(case):
+                    cmd, how, where = case
+                    if how == "dir":
+                        args = (cmd, src, "--out", ro if where == "ro" else existing)
+                    else:
+                        args = (cmd, src, ro / "out.wav" if where == "ro" else existing)
+                    rc, out, err = run_cli(td, *args)
+                    errs = []
+                    tok = _has_traceback(out, err)
+                    if tok:
+                        errs.append(f"{cmd} ({where}): leaked {tok} -> {(err or out).strip()[:160]}")
+                    if where == "ro" and rc == 0:
+                        errs.append(f"{cmd} (read-only folder): exited 0")
+                    if where == "ro" and "can't write to" not in (out + err):
+                        errs.append(f"{cmd} (read-only folder): no plain refusal -> {(err or out).strip()[:160]}")
+                    return errs
+
+                cases = [(c, how, w) for c, how in OUTPUT_COMMANDS.items() if c in CLI.COMMANDS for w in ("ro", "exists")]
+                failures = []
+                with concurrent.futures.ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+                    for errs in pool.map(_run, cases):
+                        failures.extend(errs)
+                self.assertEqual(sorted(p.name for p in ro.iterdir()), [], "something was written into the read-only folder")
+                self.assertEqual(existing.read_bytes(), keep, "an existing output file was overwritten")
+                self.assertEqual(failures, [], "\n".join(failures))
+            finally:
+                ro.chmod(0o755)
+
+    def test_spectrogram_out_under_a_file_is_one_sentence(self):
+        with tempfile.TemporaryDirectory() as td:
+            blocker = Path(td) / "a-file"
+            blocker.write_text("x", encoding="utf-8")
+            rc, out, err = run_cli(td, "spectrogram", Path(td) / "missing.wav", "--out", blocker / "sub")
+            self.assertEqual(rc, 2, err)
+            self.assertIsNone(_has_traceback(out, err), err)
+            self.assertIn("part of that path is a file", err)
+            self.assertEqual(len([x for x in err.splitlines() if x.strip()]), 1, err)
 
 
 class TestRefusedBeforeAnything(unittest.TestCase):

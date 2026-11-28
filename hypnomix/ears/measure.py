@@ -10,7 +10,7 @@ file was measured, 1 if a file was silent, 2 if a file could not be read as audi
 no samples in it, more than five channels, or broken NaN / infinite samples: it says which); a batch still
 measures the other files first.
 """
-from hypnomix.core.paths import out_at
+from hypnomix.core.paths import check_out, out_at
 import argparse, json, re, subprocess, sys, warnings
 from pathlib import Path
 
@@ -140,7 +140,7 @@ def main():
     ap.add_argument("files", nargs="+")
     ap.add_argument("--out")
     a = ap.parse_args()
-    outdir = None
+    check_out(a.out); outdir = None             # an unwritable --out ends in one sentence before any work
     unreadable = silent = 0
     for f in a.files:
         try:
