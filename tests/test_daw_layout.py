@@ -227,6 +227,19 @@ console.log(JSON.stringify({ inSimple, afterShowAll }));
         self.assertFalse(f["sessInert"])
         self.assertTrue(f["noticeHidden"])
 
+    def test_notice_sees_takes_and_automation_in_their_real_stores(self):
+        app_js = read("js/app.js")
+        m = re.search(r"(/\* ── layout \(Simple / Full\) ── \*/.*?HX\.\$\$\('#layoutSwitch button'\)\.forEach\([^\n]*\);)", app_js, re.S)
+        out = self._run_js("""
+const S = HX.S, h = HX.h, app = appEl;
+HX.setView = (v) => { S.ui.view = v; };
+HX.takes = { data: { t1: { takes: [{ id: 'k1' }] } } };
+HX.auto = { data: { t1: { lanes: { gain: { points: [{ t: 0, v: 0 }] }, pan_azimuth: { points: [{ t: 0, v: 0 }] } } } } };
+""" + m.group(1) + """
+console.log(JSON.stringify({ used: HX.simpleHiddenFeatures() }));
+""")
+        self.assertEqual(out["used"], ["takes", "automation"])
+
 
 if __name__ == "__main__":
     unittest.main()

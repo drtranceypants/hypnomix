@@ -38,7 +38,7 @@
   /* ── arrange.js hooks ── */
   T.rows = function (t, y) {
     const d = T.data[t.id];
-    if (!d || !T.shown(t)) return [];
+    if (!d || !T.shown(t) || HX.isSimple()) return [];
     return d.takes.map((k, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, lane: true, take: k }));
   };
   T.count = (t) => { const d = T.data[t.id]; return d ? d.takes.length : 0; };

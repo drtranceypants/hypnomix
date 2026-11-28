@@ -27,9 +27,10 @@
         if (e && e.sources && e.sources.length) { used.push('sidechains'); break; }
       }
     }
-    if (HX.takes && HX.takes.byTrack) {
-      for (const tk of HX.takes.byTrack.values()) {
-        if (tk && tk.lanes && tk.lanes.length) { used.push('takes'); break; }
+    if (HX.takes && HX.takes.data) {
+      for (const id in HX.takes.data) {
+        const d = HX.takes.data[id];
+        if (d && d.takes && d.takes.length) { used.push('takes'); break; }
       }
     }
     if (HX.cues && HX.cues.tracks) {
@@ -38,10 +39,10 @@
         if (Array.isArray(slots) && slots.some((s) => s && (s.name || s.clip))) { used.push('cues'); break; }
       }
     }
-    if (HX.auto && HX.auto.lanes) {
-      for (const id in HX.auto.lanes) {
-        const list = HX.auto.lanes[id];
-        if (Array.isArray(list) && list.some((l) => l && l.kind !== 'gain' && l.kind !== 'volume' && (l.points && l.points.length))) { used.push('automation'); break; }
+    if (HX.auto && HX.auto.data) {
+      for (const id in HX.auto.data) {
+        const lanes = (HX.auto.data[id] || {}).lanes || {};
+        if (Object.keys(lanes).some((c) => c !== 'gain' && lanes[c] && lanes[c].points && lanes[c].points.length)) { used.push('automation'); break; }
       }
     }
     return used;
