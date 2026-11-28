@@ -304,6 +304,9 @@ def is_engine(url, timeout=1.5):
 # settings, not the session), track input connections (saved with the session) and track_set_mpe are changes.
 # Automation and the tempo map: automation_list, automation_get and tempo_get_map only read; a write, a clear, a state
 # change, a tempo or meter change are kept in the session file.
+# Live warp (an engine that has it): warp_status only reads; warp_set_options sets the unit cache and read-ahead for
+# this run of the engine only (not saved, no undo, and the engine does not mark its session changed). A region's warp,
+# warp mode, follow-tempo switch and a bake are kept in the session file: changes.
 READ_ONLY_TOOLS = frozenset("""
     hello_world session_get_info session_list_snapshots session_quick_snapshot session_export_mix export_status
     meters_get markers_list midi_note_get_json midi_note_list plugin_get_description plugin_list_available
@@ -314,6 +317,7 @@ READ_ONLY_TOOLS = frozenset("""
     cue_list ab_list cue_launch cue_stop scene_launch
     midi_ports_list track_get_mpe midi_monitor_get midi_monitor_stop
     automation_list automation_get tempo_get_map
+    warp_status warp_set_options
 """.split())
 # Tools the page may not call through POST /mcp: the meter stream's address and token are the app's (daw_meters.py
 # relays the stream on the app's own origin), so neither reaches a page or the Assistant.
