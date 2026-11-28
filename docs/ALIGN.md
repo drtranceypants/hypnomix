@@ -19,10 +19,20 @@ and a part that would not end up closer is left as it was.
 HypnoMix asks what the parts should line up to. It never assumes. Two answers:
 
 - **The group's average** (`--to-average`): nobody is forced onto one lead; every part is nudged, the first
-  one too. Only the parts singing the same words at the same time are compared. Word by word, a word clearly off
-  the group (beyond the song's own looseness, at least 30 ms) moves 80% of the way (`--fix-strength`); every
-  other word 10% (`--stack-strength`). With `--bpm` the stack is pulled 30% toward the song's own grid. Never
-  more than 60 ms (`--cap-ms`).
+  one too. Only the parts singing the same words at the same time are compared. Syllable by syllable: every part's
+  syllable starts are found (rising level in five bands, change of sound, the voice starting), matched across the
+  parts (a missed or extra one can't shift the rest), and measured against the group's middle (the median, so one
+  late part doesn't drag the target). Within 8 ms of it nothing moves (`--keep-ms`, the looseness that stays). Past
+  that a syllable moves a share of the rest that grows smoothly from 10% (`--stack-strength`) to 80%
+  (`--fix-strength`) as it gets clearly off (beyond the song's own looseness, at least 30 ms); an unsure onset moves
+  less, or not at all. Shared cut-offs are pulled together the same way (`--no-ends` leaves them). Each part gets one
+  smooth warp: consonants and attacks are copied as they are, the stretch is taken in the vowels and gaps, never
+  faster or slower than ±25% (`--max-stretch`). With `--bpm` the targets lean 30% toward the song's own grid, by no
+  more than the kept looseness. Never more than 60 ms (`--cap-ms`). `--lead-weight 2` lets the first part count
+  double in the middle.
+- **Tight stack** (`--preset tight-stack`, toward the average): the same, at full strength: every shared syllable
+  to within 5 ms of the group's middle, up to 150 ms, stretch up to ±35%. Clearly tighter, still not a snap onto one
+  part.
 - **One lead** (`--to-lead`): the parts follow the lead you name, and the lead itself is never moved. The lead
   is the first file (or `--guide` in a set); `--lead NAME` names another one. `--strength` says how far the parts
   go: the default is 0.5, halfway, the same as the Tight dial in the device and the panel; 1 goes all the way and `--max-ms` is the largest move; `--mode gentle` gives
@@ -40,7 +50,8 @@ writes nothing. One part on its own follows its guide. The report's second line 
 
 | preset | for | what it sets |
 |---|---|---|
-| `gentle-stack` | harmony stacks lined up to the group's average (its own defaults, named) | worst words 80%, the rest 10%, grid 30%, cap 60 ms |
+| `gentle-stack` | harmony stacks lined up to the group's average (its own defaults, named) | clearly-off syllables 80%, the rest 10%, 8 ms kept, grid 30%, cap 60 ms |
+| `tight-stack` | a stack that should sound tight, still as a group | every syllable to within 5 ms of the group's middle, cap 150 ms, stretch up to 35% |
 | `natural-double` | a double that should still sound like two takes | to the guide, 70%, gentle speed changes, cap 80 ms |
 | `tight-pop` | pop / R&B stacks | to the guide, 100%, tails trimmed, pitch 0.35, vibrato 0.3 |
 | `loose-folk` | folk, country, indie | worst words only, 50%, no grid pull, cap 40 ms |

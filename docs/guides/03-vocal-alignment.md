@@ -42,18 +42,36 @@ far, and the largest move.
 
 Nobody is forced onto one lead.
 
-1. Only parts singing **the same words at the same time** are compared. A part on its own line keeps its timing.
-2. Each word is measured against the other parts singing it.
-3. A word clearly off the group (beyond the song's own looseness, and at least 30 ms) moves **80%** of the way.
-4. Every other word moves only **10%**: a gentle tightening that keeps the feel.
-5. With `--bpm`, the whole stack is pulled 30% toward the song's own grid (it detects triplets too).
-6. Nothing ever moves more than 60 ms. Each word moves as a whole; the change happens in the gap before it.
+1. Every part's **syllable starts** are found, from three signs at once: the level rising, the sound changing, the
+   voice starting. Cut-offs (where a part stops) are found too.
+2. The syllables are **matched across the parts**. A part that misses a syllable, adds one or drops out can't shift
+   the others. A part on its own line keeps its timing.
+3. The target is the **group's middle** (the median), so one late part doesn't drag everyone. `--lead-weight 2`
+   makes the first part count double.
+4. Within **8 ms** of the middle nothing moves (`--keep-ms`): that looseness is the human feel, and it stays.
+5. Past that, a syllable moves a share of the rest that grows smoothly from **10%** to **80%** as it gets clearly off
+   (beyond the song's own looseness, and at least 30 ms). No syllable jumps while its neighbour stays.
+6. An unsure onset moves less, or not at all.
+7. With `--bpm`, the targets lean 30% toward the song's own grid (it detects triplets too), by no more than the
+   kept looseness.
+8. Nothing ever moves more than 60 ms.
+
+Each part then gets **one smooth warp**. Consonants and attacks are copied as they are; the stretch is taken in the
+vowels and the gaps, never faster or slower than ±25% (`--max-stretch`), and the speed never steps. Late cut-offs
+are pulled in the same way (`--no-ends` leaves them). Where nothing moves, the take is kept sample for sample.
+
+For a stack that should sound tight, `--preset tight-stack` runs the same thing at full strength: every shared
+syllable to within 5 ms of the group's middle, up to 150 ms, stretch up to ±35%.
+
+> If the takes are very loose (parts 100 ms and more apart), no natural fix makes them one voice. The report's
+> spread line ("22 ms → 10 ms") tells you how far it got; past that, re-sing or comp the worst lines.
 
 ```bash
 hypnomix vocalign "Lead.wav" "Harm 1.wav" "Harm 2.wav" "Dbl.wav" --to-average --bpm 106
 ```
 
-The report lists the problem areas ("1:50.2–1:51.4: Harmony 1 early, 20 ms") and the worst words fixed.
+The report gives the spread per syllable before and after, each part's moves and most stretch, the problem areas
+("1:50.2–1:51.4: Harmony 1 early, 20 ms") and the worst syllables.
 
 ### To one lead (`--to-lead`)
 
@@ -81,7 +99,8 @@ A preset is a starting point. Any option you set yourself still wins.
 
 | preset | for | sets |
 |---|---|---|
-| `gentle-stack` | harmony stacks lined up to the group's average (its own defaults, named) | worst words 80%, the rest 10%, grid 30%, cap 60 ms |
+| `gentle-stack` | harmony stacks lined up to the group's average (its own defaults, named) | clearly-off syllables 80%, the rest 10%, 8 ms kept, grid 30%, cap 60 ms |
+| `tight-stack` | a stack that should sound tight, still as a group | every syllable to within 5 ms of the group's middle, cap 150 ms, stretch up to 35% |
 | `natural-double` | a double that should still sound like two takes | to the guide, 70%, smooth speed changes, cap 80 ms |
 | `tight-pop` | pop and R&B stacks | to the guide, 100%, tails trimmed, pitch 0.35, vibrato 0.3 |
 | `loose-folk` | folk, country, indie | worst words only, half way, no grid pull, cap 40 ms |
@@ -252,6 +271,7 @@ REAPER's selected tracks, time selection and edit cursor. The REAPER guide has t
 | situation | reach for |
 |---|---|
 | a big harmony stack that's mostly fine | `--to-average`, with `--bpm` |
+| a stack that still sounds loose after that | `--preset tight-stack` |
 | a double that should sit right on the lead | `--preset natural-double` or `tight-pop` |
 | one phrase drags, the rest is lovely | `--to-average`, or `--sync` on that phrase plus `--protect` around what you love |
 | doubles slightly out of tune with the lead | `--pitch 0.35 --chords …` (asks on chord clashes) |
