@@ -885,7 +885,11 @@ def g_intent(p, R, od, a):
             elif c.level > 10 ** (9 / 20):
                 add(t.name, f"{W['item']} '{c.name}' is turned up {20 * math.log10(c.level):+.1f} dB", _where(p, c.start),
                     what="item gain")
-            if c.stretch_markers:
+            w = getattr(c, "warp", None)
+            if w and w.get("follow"):
+                add(t.name, f"{W['item']} '{c.name}' follows the tempo map (warp, {w.get('mode') or 'smooth'}); the checks' "
+                    f"renders play it at its own speed", _where(p, c.start), what="stretch markers")
+            elif c.stretch_markers:
                 add(t.name, f"{W['item']} '{c.name}' has {c.stretch_markers} stretch marker(s) (followed in the checks' renders)",
                     _where(p, c.start), what="stretch markers")
     return out, [f"intent: {n} thing(s) that look deliberate, listed as questions"]

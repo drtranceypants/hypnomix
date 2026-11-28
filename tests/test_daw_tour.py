@@ -247,7 +247,7 @@ out.lastLabel = last().m.nextLabel; TR.next();
 out.finished = { open: TR.isOpen(), done: TR.state().done, at: TR.state().at['edit-region'], toast: toasts[toasts.length - 1] };
 print(JSON.stringify(out));
 """)
-        self.assertEqual(r["first"], {"i": 0, "n": 10, "back": False, "label": "I’ll do it later"})
+        self.assertEqual(r["first"], {"i": 0, "n": 11, "back": False, "label": "I’ll do it later"})
         self.assertEqual((r["third"]["i"], r["third"]["title"]), (2, "The timeline and its regions"))
         self.assertEqual(r["backTo"], 1)
         self.assertEqual(r["at"], 1)
@@ -306,7 +306,7 @@ print(JSON.stringify(out));
     def test_the_view_is_switched_for_a_step_and_the_card_says_so(self):
         r = run_js(r"""
 var out = {};
-TR.start('first-look'); TR.next(); TR.next(); TR.next();             // transport, tracks, timeline, mixer
+TR.start('first-look'); TR.next(); TR.next(); TR.next(); TR.next();  // transport, tracks, timeline, automation, mixer
 out.mixer = { view: HX.S.ui.view, note: last().m.note };
 TR.next(); TR.next(); TR.next();                                     // devices, browser, review
 out.review = { view: HX.S.ui.view, note: last().m.note };
@@ -319,7 +319,7 @@ print(JSON.stringify(out));
         r = run_js(r"""
 var out = {};
 hidden['#browser'] = true;
-TR.start('first-look'); for (var i = 0; i < 5; i++) TR.next();       // the browser
+TR.start('first-look'); for (var i = 0; i < 6; i++) TR.next();       // the browser
 out.missing = { kind: last().t.kind, rect: last().t.rect, note: last().m.note };
 hidden['#browser'] = false; K.refresh(true);
 out.found = { kind: last().t.kind, note: last().m.note };

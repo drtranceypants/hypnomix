@@ -1659,11 +1659,12 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         self.assertEqual(sorted(gone), sorted(cut + ["meters_stream_info"]))
         self.assertTrue(set(gone) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in names if DA.group_of(n) == "regions"}, gone)
         self.assertFalse([n for n in full if DA.group_of(n) == "regions"])       # a group is put away whole, never in part
-        # asked for regions last: it stays, and the group asked for longest ago (markers) is the one put away
+        # asked for regions last: it stays, and the groups asked for longest ago (markers, then transport: the live
+        # warp tools made regions five bigger) are the ones put away, whole
         order = [g for g in DA.GROUPS if g != "regions"] + ["regions"]
         away = []
         again = DA.offered(names, enabled=order, put_away=away)
-        self.assertEqual(away, ["markers"])
+        self.assertEqual(away, ["markers", "transport"])
         self.assertIn("region_move_to_sample", again)
         self.assertLessEqual(len(again), DA.MAX_OFFERED)
         few = DA.offered(names, enabled=("regions",))
@@ -1736,10 +1737,10 @@ class MidiInputsAndMpe(unittest.TestCase):
     def test_the_shape_has_the_eight_and_its_note_says_how_many(self):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
-        self.assertEqual(N_TOOLS, 152)
+        self.assertEqual(N_TOOLS, 157)
         self.assertEqual(self.names[-16:-8], list(self.MPE))              # the engine's own order (automation and tempo after them)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
-        self.assertEqual(len(self.without()), 144)
+        self.assertEqual(len(self.without()), 149)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
         self.assertEqual(mpe["required"], ["track_id", "zone"])
         self.assertEqual(mpe["properties"]["zone"]["enum"], ["off", "lower", "upper"])
@@ -1824,7 +1825,7 @@ class MidiInputsAndMpe(unittest.TestCase):
         self.assertTrue(DA.CORE <= set(full))
         self.assertIn("session_save", full)
         self.assertTrue(set(cut) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in self.names if DA.group_of(n) in away}, cut)
-        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS]     # 144: no group put away
+        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS]     # 144: no group put away
         cut_mpe, away_mpe = [], []
         self.assertLessEqual(len(DA.offered(mpe_engine, enabled=DA.GROUPS, cut=cut_mpe, put_away=away_mpe)), DA.MAX_OFFERED)
         self.assertEqual(away_mpe, [])
@@ -2215,6 +2216,132 @@ print(JSON.stringify(out));
         self.assertEqual(r["back"], [True, "clip", False, "d"])
         self.assertEqual(r["noStorage"], ["fallback", True])
 
+class LiveWarp(unittest.TestCase):
+    """The five live-warp tools a round-4 engine lists (warp heard as it plays, regions that follow the tempo): their
+    group (regions, with the other warp tools), titles and true undo words, what runs unasked and what never makes the
+    session unsaved, the cards, the note the model reads, and an engine without them."""
+    NEW = ("region_set_follow_tempo", "region_set_warp_mode", "region_bake_warp", "warp_status", "warp_set_options")
+
+    def setUp(self):
+        self.tools = real_tools()
+        self.names = [t["name"] for t in self.tools]
+
+    def without(self):
+        return [t for t in self.tools if t["name"] not in self.NEW]
+
+    def engine_request(self, tools, groups=()):
+        e = FakeEngine()
+        e.listed = tools
+        with mock.patch.object(DW, "ENGINE", e):
+            CH.CHAT.update(daw_tools={}, view=None, daw_groups=set(groups), daw_group_order=[], engine_mark=None)
+            sent = CH._load_daw_tools()
+        return sent, CH.CHAT["daw_tools"]["daw_more_tools"]
+
+    def test_the_shape_has_them_and_the_new_arguments(self):
+        self.assertEqual(set(self.NEW), DA.LIVE_WARP_TOOLS)
+        self.assertTrue(set(self.NEW) <= set(self.names))
+        sch = {t["name"]: t["inputSchema"] for t in self.tools}
+        self.assertEqual(sch["region_set_warp"]["properties"]["engine"]["enum"], ["live", "render"])
+        self.assertEqual(sch["region_set_warp"]["properties"]["mode"]["enum"], ["smooth", "mixed", "crisp"])
+        self.assertEqual(sch["region_set_warp_mode"]["required"], ["region_id", "mode"])
+        self.assertIn("realtime", sch["track_bounce"]["properties"])
+
+    def test_groups_titles_and_true_undo_words(self):
+        for n in self.NEW:
+            self.assertEqual(DA.group_of(n), "regions", n)
+        for n in ("region_set_follow_tempo", "region_set_warp_mode", "region_bake_warp"):
+            self.assertIn(n, DA.TITLES)
+            self.assertEqual(DA.undo_info(n)[0], "step", n)
+        self.assertIn("puts it back exactly", DA.undo_info("region_set_follow_tempo")[1])
+        self.assertIn("no longer follows the tempo", DA.undo_info("region_bake_warp")[1])
+        kind, words = DA.undo_info("warp_set_options")
+        self.assertEqual(kind, "back")
+        self.assertIn("not saved", words)
+        self.assertIn("follow the tempo", DA.undo_info("tempo_set_points")[1])
+        self.assertIn("follow the tempo", DA.GROUP_ABOUT["regions"])
+
+    def test_what_runs_unasked_and_what_never_makes_the_session_unsaved(self):
+        self.assertEqual(DA.READ_ONLY & DA.LIVE_WARP_TOOLS, {"warp_status"})
+        self.assertEqual(DA.read_args("warp_status", {"reset": True, "wait_idle_ms": 100}), ({"wait_idle_ms": 100}, ["reset"]))
+        status = next(t for t in self.tools if t["name"] == "warp_status")
+        self.assertNotIn("reset", DA.schema(status)["properties"])
+        self.assertEqual(DW.READ_ONLY_TOOLS & DA.LIVE_WARP_TOOLS, {"warp_status", "warp_set_options"})
+        for n in self.NEW:
+            got = DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": n, "arguments": {"region_id": "7"}}})
+            self.assertEqual(got, [] if n in ("warp_status", "warp_set_options") else [(1, "change")], n)
+
+    def test_the_cards_say_what_changes(self):
+        warp = {"7": dict(warped=True, engine="live", mode="smooth", followTempo=False, anchors=[{}, {}, {}]),
+                "8": dict(warped=False, engine=None, followTempo=True, mode="mixed", anchors=[])}
+        def read(tool, a):
+            if tool == "region_get_info":
+                return {"name": "Lead " + a["regionId"]}
+            if tool == "region_get_warp":
+                return warp.get(a["region_id"])
+            if tool == "warp_status":
+                return {"cache": {"budgetMb": 256}, "prefetchSeconds": 10, "defaultEngine": "live"}
+        rows = DA.preview("region_set_warp_mode", {"region_id": "7", "mode": "crisp"}, read)
+        self.assertEqual(rows, [dict(what="region Lead 7 · warp mode", before="smooth", after="crisp (drums)")])
+        rows = DA.preview("region_set_follow_tempo", {"region_id": "7"}, read)
+        self.assertEqual((rows[0]["before"], rows[0]["after"][:2]), ("off", "on"))
+        self.assertIn("nothing moves now", rows[0]["after"])
+        rows = DA.preview("region_set_follow_tempo", {"region_id": "8", "on": False}, read)
+        self.assertEqual(rows[0]["before"], "on")
+        self.assertIn("keeps what it plays now", rows[0]["after"])
+        rows = DA.preview("region_set_warp", {"region_id": "7", "anchors": [{}, {}], "mode": "mixed"}, read)
+        self.assertEqual(rows[0]["before"], "3 warp points, stretched as it plays, smooth mode")
+        self.assertEqual(rows[0]["after"], "2 warp points, mixed mode")
+        rows = DA.preview("region_set_warp", {"region_id": "7", "anchors": [{}, {}], "engine": "render"}, read)
+        self.assertIn("new region", rows[0]["after"])
+        rows = DA.preview("region_clear_warp", {"region_id": "8"}, read)
+        self.assertEqual(rows[0]["before"], "follows the tempo (mixed mode)")
+        self.assertIn("still following the tempo", rows[0]["after"])
+        rows = DA.preview("region_bake_warp", {"region_id": "8"}, read)
+        self.assertIn("no longer following the tempo", rows[0]["after"])
+        rows = DA.preview("warp_set_options", {"cache_mb": 512}, read)
+        self.assertEqual(rows, [dict(what="warp cache (MB)", before="256", after="512")])
+        title, summary = DA.describe("region_set_warp_mode", {"region_id": "7", "mode": "crisp"},
+                                     DA.preview("region_set_warp_mode", {"region_id": "7", "mode": "crisp"}, read))
+        self.assertEqual(title, "Change a region's warp mode")
+        self.assertEqual(summary, "region Lead 7 · warp mode: from smooth to crisp (drums).")
+
+    def test_a_following_regions_long_lists_reach_the_model_as_counts(self):
+        sc = {"followTempo": True, "effectiveAnchors": [{"source_sample": i, "timeline_sample": i} for i in range(400)],
+              "units": {"count": 9, "cached": 9, "joinSamples": list(range(8))}, "anchors": []}
+        out = json.loads(DA.trim("region_get_warp", sc))
+        self.assertEqual(out["effectiveAnchors"]["count"], 400)
+        self.assertEqual(out["effectiveAnchors"]["last"], {"source_sample": 399, "timeline_sample": 399})
+        self.assertEqual(out["units"]["joinSamples"], 8)
+        self.assertIn("followTempo", DA.REGION_KEEP)
+
+    def test_an_engine_with_them_offers_them_in_the_regions_group_with_a_note(self):
+        sent, more = self.engine_request(self.tools)
+        self.assertFalse({t["name"] for t in sent} & {"daw_" + n for n in self.NEW})        # never in the core
+        out = CH.more_tools({"group": "regions"})
+        for n in self.NEW:
+            self.assertIn("daw_" + n, out)
+        note = CH._daw_note()
+        for words in ("heard as it plays", "daw_region_set_follow_tempo", "smooth (vocals", "crisp (drums)",
+                      "Never use warp or follow-tempo to force", "unless they follow the tempo"):
+            self.assertIn(words, note)
+
+    def test_an_engine_without_them_shows_nothing_about_them(self):
+        sent, more = self.engine_request(self.without(), groups=DA.GROUPS)
+        text = json.dumps(CH.anthropic_tools(sent))
+        for n in self.NEW:
+            self.assertNotIn(n, text)
+        note = CH._daw_note()
+        self.assertNotIn("follow_tempo", note)
+        self.assertNotIn("unless they follow the tempo", note)
+        self.assertIn("audio regions keep their time, MIDI", note)
+
+    def test_every_group_on_still_fits(self):
+        cut, away = [], []
+        full = DA.offered(self.names, enabled=DA.GROUPS, cut=cut, put_away=away)
+        self.assertLessEqual(len(full), DA.MAX_OFFERED)
+        self.assertTrue(DA.CORE <= set(full))
+        got = DA.offered(self.names, view="arrange", enabled=DA.GROUPS)
+        self.assertTrue(set(self.NEW) <= set(got))                                  # the arrange view keeps them
 
 
 if __name__ == "__main__":

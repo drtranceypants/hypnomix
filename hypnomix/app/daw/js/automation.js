@@ -24,8 +24,9 @@
    turns or is flat); the many points of an S-curve between them are drawn, not dragged.
 
    The tempo track (the Tempo button above the lanes) shows the engine's tempo map: each tempo point, and a ramp as a
-   slope from its tempo to the tempo it reaches at the next point. The bar grid still assumes the session's first
-   tempo. Tempo changes are made with the Assistant, `hypnomix tempomap --follow` or `hypnomix breathe`.
+   slope from its tempo to the tempo it reaches at the next point (a ramp is even in beats, so in time it is drawn
+   as the curve the tempo map gives, js/timemap.js). The bar grid, the ruler, snapping and the bar / beat readout
+   follow the same map (js/tempogrid.js). Tempo changes are made with the Assistant, `hypnomix tempomap --follow` or `hypnomix breathe`.
 
    With the mock session the first vocal track has a fader lane with one ride, edited locally.
    Hooks: arrange.js (rows, headers, the A and Tempo buttons, drawing, the pointer), regions.js (the op path: each
@@ -389,10 +390,14 @@
       const y0 = r.y + 6, hh = r.hgt - 12, Y = (b) => y0 + hh * (1 - (b - lo) / (hi - lo));
       const XS = (s) => X(HX.secToBeats(s));
       ctx.strokeStyle = colors['--acc']; ctx.lineWidth = 1.5; ctx.beginPath();
+      /* a ramp's tempo at each few pixels from the tempo map (even in beats, so a curve in time) */
+      const tm = HX.grid && HX.grid.map ? HX.grid.get() : null;
       pts.forEach((p, i) => {
         const x0 = XS(p.time), x1 = i + 1 < pts.length ? XS(pts[i + 1].time) : w;
         if (i === 0) ctx.moveTo(Math.min(0, x0), Y(p.bpm)); else ctx.lineTo(x0, Y(p.bpm));
-        ctx.lineTo(x1, Y(p.ramped && i + 1 < pts.length ? p.bpmEnd : p.bpm));
+        const ramp = p.ramped && i + 1 < pts.length;
+        if (ramp && tm) for (let x = Math.max(x0, 0) + 3; x < Math.min(x1, w); x += 3) ctx.lineTo(x, Y(tm.bpmAt(tm.secToBeat(HX.beatsToSec(x / S.ui.zoom + S.ui.scrollX)))));
+        ctx.lineTo(x1, Y(ramp ? p.bpmEnd : p.bpm));
       });
       ctx.stroke();
       ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'top'; ctx.fillStyle = colors['--tx1'];
@@ -710,6 +715,7 @@
   A.loadTempo = async function () {
     if (!HX.mcp.connected) { A.tempo.points = [{ time: 0, bar: 1, bpm: S.session.tempo, bpmEnd: S.session.tempo, ramped: false }]; A.tempo.loaded = true; A.refreshHeaders(); return; }
     const r = await HX.mcp.call('tempo_get_map', {}, { quiet: true });
+    if (HX.grid) HX.grid.set(r);
     A.tempo.points = (r.tempos || []).map((p) => ({ time: p.time, bar: p.bbt ? p.bbt.bar : null, bpm: p.bpm, bpmEnd: typeof p.bpmEnd === 'number' ? p.bpmEnd : p.bpm, ramped: !!p.ramped }));
     A.tempo.loaded = true;
     A.refreshHeaders();

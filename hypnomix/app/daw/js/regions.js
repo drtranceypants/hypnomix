@@ -38,6 +38,7 @@
       id: g.regionId, name: g.name, start, len, gainDb: 0, kind: g.type === 'midi' ? 'midi' : 'audio', seed: HX.hash(g.regionId),
       source: baseName(g.sourceName), real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
       fadeIn: (memo ? memo[0] : 64) / sb, fadeOut: (memo ? memo[1] : 64) / sb, fadesKnown: !!memo,
+      warped: !!g.warped, warpEngine: g.warpEngine || null, followTempo: !!g.followTempo,   /* live warp (js/warpctl.js) */
     };
     if (c.kind === 'midi') { c.notes = []; c.notesLoaded = false; }
     else {
@@ -306,7 +307,8 @@
         if (o && o.kind === n.kind) {
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
-          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS }, n.source ? { source: n.source } : {});
+          if (o.warped !== n.warped || o.warpEngine !== n.warpEngine || o.followTempo !== n.followTempo) o.warpRead = false;
+          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS, warped: n.warped, warpEngine: n.warpEngine, followTempo: n.followTempo }, n.source ? { source: n.source } : {});
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
           else rereadNotes(o);                                                            // another client's note edits show up too (at most every few seconds; audio is skipped)
           return o;

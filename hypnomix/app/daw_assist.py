@@ -34,10 +34,13 @@ READ_ONLY = frozenset({
     # automation and the tempo map (only an engine that lists them has them): a route's automatable controls and the
     # facts about what it carries, one control's points, and the tempo map. None of them has an argument that writes.
     "automation_list", "automation_get", "tempo_get_map",
+    # live warp (only an engine that lists it has it): the unit cache, its renders and the regions that stretch as
+    # they play. Its `reset` clears those counters, which the person may be reading: taken out of the call (STRIP_ARGS).
+    "warp_status",
 })
 
 
-STRIP_ARGS = {"meters_get": ("ensure_rms", "ensureRms")}
+STRIP_ARGS = {"meters_get": ("ensure_rms", "ensureRms"), "warp_status": ("reset",)}
 
 
 def read_args(tool, args):
@@ -304,6 +307,29 @@ def _region(read, a):
     return (read("region_get_info", {"regionId": str(rid)}) or {}) if rid else {}
 
 
+# A live warp's three modes (the engine's words for what each is for).
+WARP_MODES = {"smooth": "vocals, pads, mixes", "mixed": "guitars, keys, bass", "crisp": "drums"}
+
+
+def _warp(read, a):
+    """The region's warp as the engine reads it now (region_get_warp), or {}."""
+    rid = a.get("regionId") or a.get("region_id")
+    return (read("region_get_warp", {"region_id": str(rid)}) or {}) if rid else {}
+
+
+def _warp_now(w):
+    """A region's warp in a few words, for the card's 'before'."""
+    if not w:
+        return "its current warp"
+    if w.get("followTempo"):
+        return f"follows the tempo ({w.get('mode') or 'smooth'} mode)"
+    if not w.get("warped"):
+        return "no warp (original timing)"
+    n = len(w.get("anchors") or [])
+    how = "stretched as it plays" if w.get("engine") == "live" else "rendered" if w.get("engine") == "render" else "warped"
+    return f"{n} warp points, {how}" + (f", {w['mode']} mode" if w.get("engine") == "live" and w.get("mode") else "")
+
+
 def _rname(r, a):
     return str(r.get("name") or a.get("regionId") or a.get("region_id") or "(selected)")
 
@@ -354,8 +380,44 @@ def _more_rows(tool, a, read, ti, name, plugins):
                          after=f"{len(a.get('points') or [])} points"))
     elif tool in ("region_set_warp", "region_clear_warp"):
         r = _region(read, a)
-        rows.append(dict(what=f"region {_rname(r, a)} · warp", before="its current warp",
-                         after="no warp (original timing)" if tool == "region_clear_warp" else f"{len(a.get('anchors') or [])} warp points"))
+        w = _warp(read, a)
+        if tool == "region_clear_warp":
+            after = "no warp (original timing)" + (", still following the tempo" if w.get("followTempo") else "")
+        elif not a.get("anchors"):
+            after = "no warp (original timing)"
+        else:
+            after = f"{len(a.get('anchors') or [])} warp points" + (
+                ", rendered to new files (a new region)" if a.get("engine") == "render" else
+                f", {a['mode']} mode" if a.get("mode") in WARP_MODES else "")
+        rows.append(dict(what=f"region {_rname(r, a)} · warp", before=_warp_now(w), after=after))
+    elif tool == "region_set_warp_mode":
+        r = _region(read, a)
+        w = _warp(read, a)
+        rows.append(dict(what=f"region {_rname(r, a)} · warp mode", before=str(w.get("mode") or "smooth"),
+                         after=f"{a.get('mode')} ({WARP_MODES.get(str(a.get('mode')), 'the stretched spans')})"))
+    elif tool == "region_set_follow_tempo":
+        r = _region(read, a)
+        w = _warp(read, a)
+        on = a.get("on") is not False
+        rows.append(dict(what=f"region {_rname(r, a)} · follows the tempo", before=_onoff(bool(w.get("followTempo"))),
+                         after=(_onoff(True) + (f" (clip tempo {a['clip_bpm']:g} BPM)" if isinstance(a.get("clip_bpm"), (int, float)) and not isinstance(a.get("clip_bpm"), bool) else
+                                               " (nothing moves now; later tempo changes stretch it)")) if on else
+                         _onoff(False) + " (keeps what it plays now)"))
+    elif tool == "region_bake_warp":
+        r = _region(read, a)
+        w = _warp(read, a)
+        rows.append(dict(what=f"region {_rname(r, a)} · warp", before=_warp_now(w),
+                         after="rendered into new audio files with the same sound (a new region" +
+                               (", no longer following the tempo)" if w.get("followTempo") else ")")))
+    elif tool == "warp_set_options":
+        st = read("warp_status", {}) or {}
+        cache = st.get("cache") if isinstance(st.get("cache"), dict) else {}
+        now = {"cache_mb": cache.get("budgetMb"),
+               "prefetch_seconds": st.get("prefetchSeconds"), "default_engine": st.get("defaultEngine")}
+        label = {"cache_mb": "warp cache (MB)", "prefetch_seconds": "warp read-ahead (s)", "default_engine": "new warps"}
+        for k in ("cache_mb", "prefetch_seconds", "default_engine"):
+            if a.get(k) is not None:
+                rows.append(dict(what=label[k], before="?" if now[k] is None else str(now[k]), after=str(a[k])))
     elif tool == "markers_delete_by_name":
         rows.append(dict(what=f"marker {a.get('name')}", before="in the session", after="deleted"))
     elif tool == "markers_delete_by_location_id":
@@ -544,6 +606,8 @@ TITLES = {
     "region_move_to_bbt": "Move a region", "region_move_by_samples": "Move a region", "region_move_by_beats": "Move a region",
     "region_set_fades": "Change a region's fades", "region_set_envelope": "Change a region's gain envelope",
     "region_set_warp": "Change a region's warp", "region_clear_warp": "Clear a region's warp",
+    "region_set_warp_mode": "Change a region's warp mode", "region_set_follow_tempo": "Make a region follow the tempo",
+    "region_bake_warp": "Render a region's warp into files", "warp_set_options": "Change the warp cache settings",
     "region_mute": "Mute or unmute a region", "region_remove": "Remove a region from the timeline",
     "plugin_set_parameter_by_index_value": "Change a plug-in setting", "plugin_set_parameter_by_index_interface": "Change a plug-in setting",
     "plugin_set_parameter_by_control_value": "Change a plug-in setting", "plugin_set_parameter_by_control_interface": "Change a plug-in setting",
@@ -599,13 +663,14 @@ UNDO_STEP = frozenset("""
     midi_note_add_bbt midi_note_edit midi_note_import_json_into_region midi_note_import_json_to_new_region_samples
     midi_note_import_json_to_new_region_bbt comp_range track_set_mpe
     automation_write automation_clear tempo_set_points tempo_set_meter
+    region_set_warp_mode region_set_follow_tempo region_bake_warp
 """.split())
 PLAYBACK = frozenset("""transport_play transport_stop transport_goto_start transport_goto_end transport_locate_sample
     transport_locate_bbt transport_prev_marker transport_next_marker transport_set_speed cue_launch cue_stop
     scene_launch""".split())
 # Said in their own words: these are not taken back by an undo step, or not by anything. (Verified against the engine's
-# source: a plug-in or a send added or removed is not a reversible command, so Undo does not touch it; a warp is, it
-# replaces the region in the playlist as one undo step.)
+# source: a plug-in or a send added or removed is not a reversible command, so Undo does not touch it; a warp is: a live
+# warp changes the region in place, a rendered one replaces it in the playlist, one undo step either way.)
 UNDO_NOTES = {
     "plugin_remove": ("none", "Not an engine undo step, and removing a plug-in loses its settings: adding it again starts "
                               "from its defaults. Save a snapshot first if you may want it back as it is."),
@@ -661,7 +726,17 @@ UNDO_NOTES = {
     "automation_set_state": ("back", "Not an engine undo step (as in the editor): set the old state again with another "
                                      "card (the engine's reply says what it was)."),
     "tempo_set_points": ("step", "One undo step in the engine: Undo puts the old tempo map back. Audio regions keep "
-                                 "their time; MIDI follows the bars."),
+                                 "their time unless they follow the tempo (those are re-stretched, and put back exactly "
+                                 "on undo); MIDI follows the bars."),
+    # live warp (the engine's own words): a mode, follow-tempo or bake change is one undo step; the cache settings
+    # last for this run of the engine only (not saved, no undo, the session is not marked changed)
+    "region_set_follow_tempo": ("step", "One undo step in the engine: Undo puts the region back as it was. While it "
+                                        "follows, every tempo change re-stretches it, and undoing that tempo change "
+                                        "puts it back exactly."),
+    "region_bake_warp": ("step", "One undo step in the engine: Undo brings the live warp back. The baked region plays "
+                                 "new audio files (same sound) and no longer follows the tempo."),
+    "warp_set_options": ("back", "Not an undo step and not saved: it lasts until the engine is stopped. Set the old "
+                                 "values again with another card (the card shows them) to take it back."),
     "tempo_set_meter": ("step", "One undo step in the engine: Undo puts the old time signature back."),
 }
 UNDO_TEXT = {
@@ -857,7 +932,7 @@ CORE = frozenset("""
 GROUPS = ("regions", "markers", "transport", "plugins", "tracks", "session", "midi", "cues", "mpe", "automation", "tempo",
           "other")
 GROUP_ABOUT = {
-    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp, peaks, remove",
+    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), peaks, remove",
     "markers": "markers and the loop / punch ranges",
     "transport": "play, stop, move the playhead, loop and speed",
     "plugins": "the rest of the plug-in tools: other ways to set a parameter, reorder, place, add by unique id",
@@ -885,6 +960,10 @@ MPE_TOOLS = frozenset("""
 AUTOMATION_TOOLS = frozenset("automation_list automation_get automation_write automation_clear automation_set_state".split())
 TEMPO_TOOLS = frozenset("tempo_get_map tempo_set_points tempo_set_meter".split())
 OPTIONAL_GROUPS = {"mpe": MPE_TOOLS, "automation": AUTOMATION_TOOLS, "tempo": TEMPO_TOOLS}
+# Live warp (an engine that renders warps as they play, and lets regions follow the tempo): in the regions group with
+# the other warp tools, so no new group and nothing more in the core; offered only when the engine lists them.
+LIVE_WARP_TOOLS = frozenset("""region_set_warp_mode region_set_follow_tempo region_bake_warp warp_status
+    warp_set_options""".split())
 
 
 def groups_for(names):
@@ -905,7 +984,7 @@ def group_of(tool):
         return "automation"
     if t in TEMPO_TOOLS or t.startswith("tempo_"):
         return "tempo"
-    for pre, g in (("region_", "regions"), ("markers_", "markers"), ("transport_", "transport"), ("plugin_", "plugins"),
+    for pre, g in (("region_", "regions"), ("warp_", "regions"), ("markers_", "markers"), ("transport_", "transport"), ("plugin_", "plugins"),
                    ("midi_", "midi"), ("track_", "tracks"), ("tracks_", "tracks"), ("buses_", "tracks"),
                    ("playlist_", "tracks"), ("take_", "tracks"), ("comp_", "tracks"), ("group_", "tracks"),
                    ("ab_", "tracks"), ("cue_", "cues"), ("scene_", "cues")):
@@ -1139,8 +1218,22 @@ def _cut(o, depth=0):
 
 
 PLUGIN_KEEP = ("pluginId", "name", "typeLabel", "creator", "isInstrument")
-REGION_KEEP = ("regionId", "name", "type", "startSample", "lengthSamples", "muted", "locked")
+REGION_KEEP = ("regionId", "name", "type", "startSample", "lengthSamples", "muted", "locked", "warped", "warpEngine",
+               "followTempo")
 PARAM_KEEP = ("index", "controlId", "label", "lower", "upper", "currentValue", "isOutput")
+
+
+def _warp_summary(sc):
+    """region_get_warp without the long lists: a following region's tempo-made anchors (one a quarter note) and the
+    unit joins become counts, with the first and last anchor kept."""
+    out = dict(sc)
+    eff = sc.get("effectiveAnchors")
+    if isinstance(eff, list) and len(eff) > 8:
+        out["effectiveAnchors"] = {"count": len(eff), "first": eff[0], "last": eff[-1]}
+    u = sc.get("units")
+    if isinstance(u, dict) and isinstance(u.get("joinSamples"), list):
+        out["units"] = dict(u, joinSamples=len(u["joinSamples"]))
+    return out
 
 
 def trim(tool, sc):
@@ -1157,6 +1250,8 @@ def trim(tool, sc):
                                   if not p.get("isHidden")])
     elif tool == "track_get_regions" and isinstance(sc, dict):
         sc = dict(sc, regions=[{k: r.get(k) for k in REGION_KEEP if k in r} for r in sc.get("regions") or []])
+    elif tool == "region_get_warp" and isinstance(sc, dict):
+        sc = _warp_summary(sc)
     elif tool == "meters_get" and isinstance(sc, dict):
         sc = dict(sc, routes=[{k: r.get(k) for k in ("id", "name", "peakDb", "maxPeakDb", "rmsDb")} for r in sc.get("routes") or []])
     text = home_short(json.dumps(_cut(sc), default=str, separators=(",", ":")))

@@ -1424,10 +1424,20 @@ def _automation_note():
                 "(ride the vocal tracks instead). A plug-in parameter (in its own units) is never automated on such a "
                 "bus either (automate a vocal track's plug-in instead). The app refuses a write that breaks these, "
                 "before any card.")
+    live_warp = bool(have & DA.LIVE_WARP_TOOLS)
     if have & DA.TEMPO_TOOLS:
         out += (" The tempo map (group tempo): daw_tempo_get_map reads it; daw_tempo_set_points sets tempo points and "
-                "ramps (bpm_end) by bar; audio regions keep their time, MIDI follows the bars. Keep tempo changes "
+                "ramps (bpm_end) by bar; audio regions keep their time"
+                + (" unless they follow the tempo (they stretch with it)" if live_warp else "")
+                + ", MIDI follows the bars. Keep tempo changes "
                 "small and musical (human feel): never snap a played performance to a rigid grid.")
+    if live_warp:
+        out += (" Warp (group regions): a region's warp is heard as it plays, no render to wait for. "
+                "daw_region_get_warp reads it; daw_region_set_warp_mode picks smooth (vocals, pads, mixes), mixed "
+                "(guitars, keys, bass) or crisp (drums); daw_region_set_follow_tempo makes a region follow the tempo map "
+                "(nothing moves when it is switched on; later tempo changes stretch it); daw_region_bake_warp renders it "
+                "into new files (for sharing with older versions or other programs). Unmoved audio plays its original "
+                "samples. Never use warp or follow-tempo to force a played part onto the grid.")
     return out
 
 

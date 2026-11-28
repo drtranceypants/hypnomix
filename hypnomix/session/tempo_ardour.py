@@ -2,14 +2,22 @@
 tempo points (project/ardour_automation.py) into the open engine (--engine [URL], tempo_set_points: one undo step)
 or into a NEW .ardour snapshot in the session's folder (--apply NEW.ardour).
 
-In HypnoMix Studio audio regions keep their time when the tempo map changes (audio that follows the tempo is not built
-yet); MIDI and regions placed in music time follow the bars. So:
-  tempomap --follow   the bar grid follows a take played without a click; the take stays exactly as played. One
-                      tempo a bar (or a beat, --per beat), a bar or more of steady lead-in so the take's first bar line
-                      lands on a bar line; bar lines then land on the take's within a millisecond or so
+In HypnoMix Studio an audio region keeps its time when the tempo map changes, unless it follows the tempo (Follow
+tempo, on an engine with live warp): then the engine re-places and re-stretches it with the map, heard at once, and
+undo puts it back exactly. MIDI and regions placed in music time follow the bars. So:
+  tempomap --follow   the bar grid follows a take played without a click; the take stays exactly as played (it must
+                      not itself follow the tempo). One tempo a bar (or a beat, --per beat), a bar or more of steady
+                      lead-in so the take's first bar line lands on a bar line; bar lines then land on the take's
+                      within a millisecond or so. Other regions that follow the tempo stretch with the new map
+  tempomap --conform  the take follows the grid: live warp anchors on its bar lines (or beats, --per beat), written
+                      into the open engine (--engine, an engine with live warp), heard at once, one undo step. Bar
+                      lines only keep the feel inside each bar exactly as played
   breathe             the grid (and MIDI) breathe: each section a little faster or slower, a ramp into it (the
-                      --glide beats, a HypnoMix Studio ramp: linear per beat, as the plan is). The recorded audio does NOT
-                      breathe with it, so a session with audio regions needs --grid-only to say that is what you want
+                      --glide beats, a HypnoMix Studio ramp: linear per beat, as the plan is). Audio regions that
+                      follow the tempo breathe with it; a region that keeps its time would not, so a session with such
+                      regions needs --grid-only to say that is what you want
+A region that follows the tempo is re-placed only by the engine, so a map is written into a new snapshot (--apply)
+only when no region follows the tempo.
 """
 import math
 import sys
@@ -18,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from hypnomix.project import ardour_automation as AA
+from hypnomix.project import ardour_warp as AW
 
 
 def is_session(src):
@@ -77,6 +86,13 @@ def write(a, p, pts, bpb, what):
     if moving:
         print(f"  note: {len(moving)} region(s) placed in music time follow the bars: "
               + ", ".join(f"{t} ({r})" for t, r in moving[:6]) + (" …" if len(moving) > 6 else ""))
+    fol, fixed = AW.following(p)
+    if fol and where != "engine":
+        sys.exit(f"nothing written: {len(fol)} audio region(s) follow the tempo, and only the engine re-places them with "
+                 "a new map: write it into the open session with --engine")
+    if fol:
+        print(f"  note: {len(fol)} audio region(s) follow the tempo and stretch with the new map (heard at once; undo "
+              f"puts them back exactly); {len(fixed)} keep their time")
     if where == "engine":
         from hypnomix.project import ardour_groups as AG
         try:
@@ -85,13 +101,17 @@ def write(a, p, pts, bpb, what):
                 sys.exit(f"the engine at {eng.url} does not answer, or has no tempo map tools (an older HypnoMix "
                          f"engine); {AG.WHERE_URL}")
             AG.require_open(eng, p.path)
-            AA.write_tempo_engine(eng, pts, bpb)
+            r = AA.write_tempo_engine(eng, pts, bpb) or {}
             back = eng.call("tempo_get_map", {})
         except (AG.EngineError, ValueError) as e:
             sys.exit(f"nothing written: {e}")
         n = len(back.get("tempos") or [])
+        moved = r.get("followRegions") or [] if isinstance(r, dict) else []
+        far = sum(1 for x in moved if isinstance(x, dict) and x.get("outOfRange"))
         print(f"wrote {what} into the open session: {n} tempo point(s), "
-              f"{sum(1 for x in back.get('tempos') or [] if x.get('ramped'))} ramp(s), one undo step. {AG.APP_NOTICES}.")
+              f"{sum(1 for x in back.get('tempos') or [] if x.get('ramped'))} ramp(s), one undo step. {AG.APP_NOTICES}."
+              + (f"\n  {len(moved)} region(s) that follow the tempo were re-placed and re-stretched" if moved else "")
+              + (f"; {far} of them stretch past the engine's range (check them by ear)" if far else ""))
         return 0
     from hypnomix.project import ardour_edit as AE
     try:
@@ -116,9 +136,10 @@ def write(a, p, pts, bpb, what):
 # ---------------------------------------------------------------- tempomap --follow
 def follow(a, p, t, clip, m):
     """The bar grid follows the take (it stays as played)."""
+    if a.conform and a.follow:
+        sys.exit("choose one of --conform and --follow")
     if a.conform:
-        sys.exit("--conform warps the take onto the grid, and in HypnoMix Studio audio does not follow the tempo yet: "
-                 "use --follow (the grid follows the take)")
+        return conform(a, p, t, clip, m)
     if not a.follow:
         print("\nnothing written. Add --follow with --engine or --apply NEW.ardour (see -h).")
         return 0
@@ -127,6 +148,9 @@ def follow(a, p, t, clip, m):
                  "--downbeat, or add --anyway if the click check really sounds right.")
     if p.tempo_changes > 1 and not a.replace_tempo:
         sys.exit("the session already has a tempo map with changes: add --replace-tempo to replace it")
+    if (clip.warp or {}).get("follow"):
+        sys.exit(f"{t.name!r}: the take follows the tempo, so a map made from it would move it as it is written. Switch "
+                 "Follow tempo off for it first (the clip detail in HypnoMix Studio, or the Assistant)")
     bpb = a.bpb
     beats = np.asarray(m["beats"], dtype=float)
     T = clip.start + (beats - clip.take.offset)                       # where each beat plays in the session
@@ -162,6 +186,74 @@ def follow(a, p, t, clip, m):
           f"{K} bar(s) of lead-in at {bpm0:.2f} BPM; the take's first bar line is bar {K + 1}; bar lines land within "
           f"{err:.1f} ms of the take's. The take itself stays exactly as played")
     return write(a, p, pts, bpb, f"a tempo map that follows {t.name}")
+
+
+# ---------------------------------------------------------------- tempomap --conform
+def conform_anchors(beats, down, bpb, per, start, end, offset, tempo):
+    """Live warp anchors [(source seconds, session seconds)] that put the take's bar lines (or beats) on the grid of
+    one steady tempo: its first full bar inside the region moves to the nearest bar line, every later bar line (or
+    beat) to the grid's. Between anchors the take plays as played, stretched evenly; with bar lines only the feel
+    inside each bar stays exactly as played. Returns (anchors, first bar index, shift seconds, played BPM)."""
+    beats = np.asarray(beats, dtype=float)
+    T = start + (beats - offset)                                      # where each beat plays now
+    bars = [i for i in range(down, len(beats), bpb) if start + 1e-4 <= T[i] <= end - 1e-4]
+    if len(bars) < 2:
+        raise ValueError("fewer than one full bar of the take lies inside the region")
+    d, e = bars[0], bars[-1]
+    spb, bar = 60.0 / tempo, bpb * 60.0 / tempo
+    g0 = round(T[d] / bar) * bar
+    if g0 < start - 1e-9:
+        g0 += bar
+    step = bpb if per == "bar" else 1
+    idx = list(range(d, e + 1, step))
+    anchors = [(float(beats[i]), float(g0 + (i - d) * spb)) for i in idx]
+    anchors = [(s, g) for s, g in anchors if start - 1e-9 <= g <= end - 1e-4]
+    if len(anchors) < 2:
+        raise ValueError("the take's bar lines would move outside the region: trim or move it so a bar of room is left")
+    played = bpb * 60.0 * ((e - d) // bpb) / (beats[e] - beats[d])
+    return anchors, int(round(g0 / bar)), float(g0 - T[d]), float(played)
+
+
+def conform(a, p, t, clip, m):
+    """The take follows the grid: live warp anchors written into the open engine (one undo step, heard at once)."""
+    from hypnomix.project import ardour_groups as AG
+    if a.apply or getattr(a, "engine", None) is None:
+        sys.exit("--conform warps the take in the open session, heard at once: use --engine (it is not written into "
+                 "a snapshot)")
+    if m["snapped"] < 0.5 and not a.anyway:
+        sys.exit("not written: the tempo map is mostly guesswork (see above). Fix it with --bpm / --half / --double / "
+                 "--downbeat, or add --anyway if the click check really sounds right.")
+    if clip.warp:
+        sys.exit(f"{t.name!r}: the take is warped already ({'follows the tempo' if clip.warp.get('follow') else clip.warp['engine']}): "
+                 "clear its warp first (the Assistant), so the bar lines are read from the audio as played")
+    if p.tempo_changes > 1:
+        sys.exit("--conform puts the take on one steady tempo, and this session has a tempo map with changes: use "
+                 "--follow, or make the tempo steady first")
+    try:
+        anchors, bar0, shift, played = conform_anchors(m["beats"], m["down"], a.bpb, a.per, clip.start, clip.end,
+                                                       clip.take.offset, float(p.tempo))
+    except ValueError as e:
+        sys.exit(f"nothing written: {e}")
+    try:
+        eng = AG.Engine(a.engine or None)
+        schemas = eng.tool_schemas()
+        if not AW.live(eng, schemas):
+            sys.exit(f"the engine at {eng.url} does not answer, or has no live warp (an older HypnoMix engine): "
+                     f"--conform needs it; --follow works without it. {AG.WHERE_URL}")
+        if AG.require_open(eng, p.path):
+            sys.exit("the open session has unsaved changes: save it in HypnoMix Studio first, so the take read here is "
+                     "the one the engine plays")
+        rid, how, r = AW.set_anchors(eng, AW.region_id(clip), anchors, mode=getattr(a, "warp_mode", None) or "crisp",
+                                     is_live=True)
+    except (AG.EngineError, ValueError) as e:
+        sys.exit(f"nothing written: {e}")
+    stretch = (float(p.tempo) / played - 1) * 100
+    print(f"\nconform: {len(anchors)} live warp anchors (one per {a.per}) on {t.name}; the take plays "
+          f"{abs(stretch):.1f}% {'faster' if stretch > 0 else 'slower'} than played, its first full bar on bar "
+          f"{bar0 + 1} ({shift * 1000:+.0f} ms). Heard at once (nothing rendered), one undo step; the region keeps its "
+          f"place and id. {AG.APP_NOTICES}."
+          + ("" if abs(stretch) < 8 else "\n  a big stretch: consider setting the session's tempo near the take's"))
+    return 0
 
 
 # ---------------------------------------------------------------- breathe
@@ -211,10 +303,13 @@ def breathe(a, src):
         grid = np.arange(0, min(end, len(y) / sr * tempo / 60.0) + 1e-9, 0.5)
         pairs = list(zip(grid * 60.0 / tempo, B.beat_seconds(line, tempo, grid)))
         sf.write(a.preview, B.warp_render(y, sr, pairs, crisp=False), sr, subtype="PCM_24")
-        print(f"\npreview → {a.preview}\n  (the bounce bent along the new tempo: how it would breathe if the audio "
-              "followed; in HypnoMix Studio today it does not)")
-    if (a.apply or getattr(a, "engine", None) is not None) and audio and not a.grid_only:
-        sys.exit(f"\nnot written: in HypnoMix Studio the {audio} audio region(s) keep their time when the tempo changes "
-                 "(audio that follows the tempo map is not built yet), so the recording would not breathe; only the "
-                 "bar grid and MIDI would. Add --grid-only to write the tempo map anyway.")
+        print(f"\npreview → {a.preview}\n  (the bounce bent along the new tempo: how it breathes when every audio "
+              "region follows the tempo; a region that keeps its time does not)")
+    fol, fixed = AW.following(p)
+    if (a.apply or getattr(a, "engine", None) is not None) and fixed and not a.grid_only:
+        sys.exit(f"\nnot written: {len(fixed)} of the {audio} audio region(s) keep their time when the tempo changes, "
+                 "so they would not breathe; only the bar grid, MIDI"
+                 + (f" and the {len(fol)} region(s) that follow the tempo" if fol else "") + " would. Make them follow "
+                 "the tempo (Follow tempo in HypnoMix Studio's clip detail, on an engine with live warp) or add "
+                 "--grid-only to write the tempo map anyway.")
     return write(a, p, pts, bpb, "the breathing tempo map")

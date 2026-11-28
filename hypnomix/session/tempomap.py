@@ -5,6 +5,7 @@
   hypnomix tempomap SET.als --track "Drums" --conform --apply "SET (conformed).als" [--preview OUT.wav]
   hypnomix tempomap SET.als --track "Drums" --follow  --apply "SET (tempo map).als"
   hypnomix tempomap SESSION.ardour --track "Drums" --follow (--engine [URL] | --apply "SESSION (tempo map).ardour")
+  hypnomix tempomap SESSION.ardour --track "Drums" --conform --engine [URL] [--warp-mode crisp]
 
 It follows the beat through the take (the tempo is allowed to wander), puts every beat on the start of
 its hit, guesses which beat is "one" from the low end, and reports the tempo of every bar.
@@ -30,8 +31,12 @@ without Live, so you can hear the result first. Close the set in Live before --a
 A HypnoMix Studio session (.ardour, or its folder): --follow writes the tempo map as tempo points, one a bar (or a
 beat), with a bar or more of steady lead-in so the take's first bar line falls on a bar line, into the open session
 (--engine: one undo step) or a new snapshot in the session's folder (--apply NEW.ardour). The take is left exactly as
-played: in HypnoMix Studio audio keeps its time when the tempo changes. --conform needs audio that follows the tempo,
-which HypnoMix Studio does not have yet, so it is refused there.
+played (it must not itself follow the tempo); other audio regions keep their time, except those that follow the tempo
+(Follow tempo, on an engine with live warp), which the engine re-places and re-stretches with the new map (so the map
+then goes in with --engine only). --conform puts live warp anchors on the take's bar lines (or beats, --per beat) so it
+plays on the session's steady grid: written into the open engine (--engine, one with live warp; one undo step, heard at
+once, nothing rendered, the region keeps its id), with --warp-mode crisp (default: drums), mixed or smooth. A take
+that is warped already is refused (clear its warp first); --preview and --set-tempo are for Live sets.
 
 Limits: one time signature (--bpb, default 4 beats per bar). A long silence or a free-time passage
 inside the take is bridged at the last tempo: check those spots. --follow changes the tempo of the
@@ -98,6 +103,9 @@ def main(argv=None):
     ap.add_argument("--follow", action="store_true", help="make the set's tempo follow the take")
     ap.add_argument("--per", choices=("bar", "beat"), default="bar", help="one marker / tempo value per bar (default) or per beat")
     ap.add_argument("--set-tempo", action="store_true", help="with --conform: also set the set's tempo to the take's median")
+    ap.add_argument("--warp-mode", choices=("crisp", "mixed", "smooth"), default="crisp",
+                    help="HypnoMix Studio --conform: how stretched spans sound (crisp: drums, mixed: guitars, keys and "
+                         "bass, smooth: vocals and pads)")
     ap.add_argument("--replace-tempo", action="store_true", help="with --follow: replace tempo automation that is already there")
     ap.add_argument("--preview", metavar="OUT.wav", help="with --conform: render the conformed take with a click, without Live")
     ap.add_argument("--anyway", action="store_true", help="use a tempo map that looks unreliable")

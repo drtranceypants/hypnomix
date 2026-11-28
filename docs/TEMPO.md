@@ -7,6 +7,7 @@ set they write, and can be previewed without opening Live. Nothing here snaps a 
 |---|---|---|
 | a take played without a click | to know its tempo, bar by bar | `tempomap TAKE.wav --click CHECK.wav` |
 | | the take on Live's steady grid | `tempomap SET.als --track T --conform --apply NEW.als` |
+| | the take on a HypnoMix Studio session's steady grid | `tempomap SESSION.ardour --track T --conform --engine` |
 | | Live's grid to follow the take | `tempomap SET.als --track T --follow --apply NEW.als` |
 | | the best loops in it, lined up to try | `loops SET.als --track T --apply NEW.als` |
 | a take played to a click, a bit loose | it tighter, still human | `tighten SET.als --track T --apply NEW.als` |
@@ -96,10 +97,22 @@ ramps. `--engine [URL]` writes it into the open session (`tempo_set_points`, rep
 must have this very session open); `--apply NAME.ardour` writes a new snapshot in the session's folder, with each
 point's position, BBT and ramp factor computed as the engine stores them, and a structure check (only the tempo
 points may differ; music-time regions move with the bars, audio regions must not). A session with meter changes, a
-meter that is not x/4, or BBT markers is refused. Audio keeps its time when the tempo changes: `--follow` (the grid
-follows a take played without a click) is exactly what that suits; `breathe` makes only the grid and MIDI breathe, so a
-session with audio needs `--grid-only`; `--conform` is refused. HypnoMix reads a session's ramps exactly too
-(`project/ardour.py`), so bars and music-time positions after a ramp are right.
+meter that is not x/4, or BBT markers is refused. An audio region keeps its time when the tempo changes, unless it
+**follows the tempo** (Follow tempo in the clip detail, or the Assistant, on an engine with live warp): then the engine
+re-places and re-stretches it with every new map, heard at once, and undo puts it back exactly; the region's own beats
+stay on their bars, so a played part keeps its feel (it is never pulled onto the grid). So: `--follow` (the grid follows
+a take played without a click) leaves the take as played, refuses a take that itself follows the tempo, and stretches
+the other regions that follow it; `breathe` makes the grid, MIDI and the regions that follow the tempo breathe, and asks
+for `--grid-only` only when a region keeps its time (it names how many). A region that follows the tempo is re-placed by
+the engine only, so with one in the session the map goes in with `--engine`, not `--apply`; the reply says how many
+regions were re-placed. `--conform --engine` (an engine with live warp; `project/ardour_warp.py` reads that from its
+tool list, and an older engine is refused with the reason) puts live warp anchors on the take's bar lines (or beats,
+`--per beat`) so it plays on the session's steady grid: its first full bar moves to the nearest bar line, one undo step,
+heard at once, nothing rendered, the region keeps its id; `--warp-mode crisp` (the default, drums), `mixed` or `smooth`.
+A take that is warped already, a session whose tempo changes, or unsaved changes in the open session are refused.
+HypnoMix reads a session's ramps exactly too (`project/ardour.py`), so bars and music-time positions after a ramp are
+right, and it reads each region's warp: a live warp's anchors are followed in the checks' renders, and a region that
+follows the tempo is named in the scan.
 
 ## Limits
 

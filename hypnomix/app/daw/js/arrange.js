@@ -429,25 +429,27 @@
     // returns gap
     const gy = R.find((r) => r.t.isReturn || r.t.isMaster).y - GAP;
     ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, gy, w, GAP);
-    /* grid: bar lines (thinned when zoomed far out), plus subdivision lines following the active grid setting */
-    const b0 = Math.floor(sx), b1 = Math.ceil(B(w));
-    let gEvery = 1; while (gEvery * 4 * z < 10) gEvery *= 2;
-    const barStart = Math.floor(b0 / 4) * 4;
-    for (let b = barStart; b <= b1; b += 4) {
-      if ((b / 4) % gEvery) continue;
-      const x = Math.round(X(b)) + 0.5;
-      ctx.fillStyle = (b / 4) % (4 * gEvery) === 0 ? colors['--grid2'] : colors['--grid1'];
+    // grid
+    /* bars from the tempo map (js/tempogrid.js): a tempo change or a ramp moves them; zoomed far out every 2nd,
+       4th… bar, never a solid wash. Between them, lines for the active grid setting (its step in music beats, so
+       they follow the tempo map too). */
+    const GL = HX.grid.lines(Math.floor(sx), Math.ceil(B(w)), z);
+    for (const gl of GL) {
+      if (gl.kind !== 'bar') continue;
+      const x = Math.round(X(gl.at)) + 0.5;
+      ctx.fillStyle = (gl.bar - 1) % (4 * GL.step) === 0 ? colors['--grid2'] : colors['--grid1'];
       ctx.fillRect(x, 0, 1, R.total);
     }
     const step = snapBeats();
     if (step < 4 && step * z >= 6) {
-      const i0 = Math.floor(sx / step), i1 = Math.ceil(B(w) / step);
+      const tm = HX.grid.get();
+      const m0 = Math.max(0, HX.grid.music(Math.max(0, sx))), m1 = HX.grid.music(Math.max(0, B(w)));
       ctx.fillStyle = colors['--grid1'];
-      for (let i = i0; i <= i1; i++) {
-        const b = i * step;
-        if (Math.abs(b - Math.round(b / 4) * 4) < 1e-6) continue;
-        const x = Math.round(X(b)) + 0.5;
-        ctx.globalAlpha = Math.abs(b - Math.round(b)) < 1e-6 ? 0.5 : 0.3;
+      for (let i = Math.floor(m0 / step), i1 = Math.ceil(m1 / step); i <= i1; i++) {
+        const mb = i * step, bar = tm.beatToBar(mb);
+        if (Math.abs(bar - Math.round(bar)) < 1e-6) continue;          // a bar line is drawn above
+        const x = Math.round(X(HX.grid.view(mb))) + 0.5;
+        ctx.globalAlpha = Math.abs(mb - Math.round(mb)) < 1e-6 ? 0.5 : 0.3;
         ctx.fillRect(x, 0, 1, R.total);
       }
       ctx.globalAlpha = 1;
@@ -632,14 +634,15 @@
     }
     ctx.globalAlpha = 1;
     // bars
-    const minPx = 34; let every = 1; while (every * 4 * z < minPx) every *= 2;
+    const RL = HX.grid.lines(S.ui.scrollX, B(w), z).filter((gl) => gl.kind === 'bar');
+    const minPx = 34; let every = 1; while (every * RL.barPx < minPx && every < 1024) every *= 2;
     ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'alphabetic';
-    for (let bar = Math.floor(S.ui.scrollX / 4); bar * 4 < B(w); bar++) {
-      const x = Math.round(X(bar * 4)) + 0.5;
-      const major = bar % every === 0;
+    for (const gl of RL) {
+      const x = Math.round(X(gl.at)) + 0.5;
+      const major = (gl.bar - 1) % every === 0;
       ctx.fillStyle = major ? colors['--tx2'] : colors['--tx3'];
       ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
-      if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(bar + 1), x + 3, TOP_H - 6); }
+      if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
     }
     // findings markers in the ruler
     S.findings.forEach((f) => {
@@ -982,7 +985,7 @@
     const useSnap = opts && typeof opts.snap === 'boolean' ? opts.snap : S.ui.snap;
     if (!useSnap) return b;
     const s = opts ? snapBeats(opts.zoom, opts.grid, opts.triplet) : snapBeats();
-    return Math.round(b / s) * s;
+    return HX.grid ? HX.grid.snap(b, s) : Math.round(b / s) * s;      /* to the bars and beats of the tempo map */
   }
   A.snap = snap;
 
