@@ -1337,6 +1337,14 @@ def job_progress():
         out.update(kind="ab", done=n, total=None, eta=None if left is None else round(left),
                    last_total=None if not prior.get("ab_wall") else round(prior["ab_wall"]),
                    over=bool(prior.get("ab_wall") and elapsed > prior["ab_wall"]))
+    elif step.startswith("Building every fix"):
+        done, total = 0, None
+        for x in log:
+            m = re.search(r"building B (\d+) of (\d+)", x)
+            if m:
+                done, total = int(m.group(1)), int(m.group(2))
+        eta = round(elapsed * (total - done) / done) if (total and done and done < total and elapsed > 0) else None
+        out.update(kind="abset", done=done, total=total, eta=eta)
     elif step.startswith("Applying"):
         n = sum(1 for x in log if FIX_DONE.match(x))
         out.update(kind="fix", done=n, total=JOB.get("expect") or None)

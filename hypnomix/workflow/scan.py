@@ -404,6 +404,7 @@ def g_vocals(als, od, a, role):
     if lead:
         info = AT.load_json(od / "scan.json", {}) or {}
         info["lead"] = lead
+        info.setdefault("scan_dir", str(od.resolve()))
         AT.write_json(od / "scan.json", info)
     findings, notes = [], []
     kf, kq = key_map(als, od, a)
@@ -1597,6 +1598,25 @@ def carry_decisions(od, old_findings, findings):
     return len(dropped)
 
 
+def safe_output_dir(sd, orig_parent, subdir):
+    """Where review actions (abset, handoff, fix) should write project copies.
+    If scan.json recorded a different scan_dir (the scan was copied or moved) or orig_parent is not writable,
+    write into sd/subdir instead of beside the foreign set. Old scans without scan_dir behave as before."""
+    sd = Path(sd)
+    orig_parent = Path(orig_parent)
+    info = AT.load_json(sd / "scan.json", {}) or {}
+    recorded = info.get("scan_dir")
+    if recorded:
+        try:
+            if Path(recorded).resolve() != sd.resolve():
+                return sd / subdir, "this scan was copied or moved from its original folder"
+        except OSError:
+            return sd / subdir, "this scan was copied or moved from its original folder"
+    if not os.access(orig_parent, os.W_OK):
+        return sd / subdir, "the original set's folder is not writable"
+    return orig_parent, None
+
+
 # ---------------------------------------------------------------- merge + review
 def merge(od, remap=True):
     from hypnomix.workflow import prefs as P
@@ -1625,8 +1645,9 @@ def merge(od, remap=True):
     secs = {g: round(float(v), 1) for g, v in meta.items() if isinstance(v, (int, float))}
     if secs and sjp.exists():                  # what the app reads for its progress estimate
         info = AT.load_json(sjp, {}) or {}
-        if info.get("group_seconds") != secs:
+        if info.get("group_seconds") != secs or not info.get("scan_dir"):
             info["group_seconds"] = secs
+            info.setdefault("scan_dir", str(od.resolve()))
             AT.write_json(sjp, info)
     findings.sort(key=lambda f: (SEV.get(f.get("severity"), 9), ALL_GROUPS.index(f["group"]), f.get("track", "")))
     for n, f in enumerate(findings, 1):
@@ -2196,7 +2217,7 @@ def main():
     _paths.OUT = od / "raw" / "tools"                   # a scan writes only under its own folder: a tool that
     os.environ["HYPNOMIX_OUT"] = str(_paths.OUT)        # defaults to hypnomix-out/ (audit does) lands here instead
     told = told_in_live(als, a) if not folder and not reaper else {}
-    info = {"set": str(als), "mode": "folder" if folder else daw if reaper else "set", "mix": a.mix, "ref": a.ref, "backing": a.backing, "key": a.key, "lead": None,
+    info = {"set": str(als), "scan_dir": str(od.resolve()), "mode": "folder" if folder else daw if reaper else "set", "mix": a.mix, "ref": a.ref, "backing": a.backing, "key": a.key, "lead": None,
             "set_mtime": als.stat().st_mtime}
     if told:
         info["told"] = told

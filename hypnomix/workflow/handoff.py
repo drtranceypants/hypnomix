@@ -49,7 +49,13 @@ JOBS = [
           ardour="Move the {t} strip's fader, or draw gain automation on the track.",
           generic="Move the {t} fader, or draw a few volume-automation points."),
      "whether the part is easy to follow without covering the singer; compare with the part solo-ed a bar either side"),
-    ("fade", ("fade", "click", "pop", "edge", "seam", "cut", "splice", "spike", "plosive"),
+    ("plosive", ("plosive", "p-pop", "thump"),
+     dict(live="Zoom on the thump on {t} and draw a short volume-automation dip (or split the clip and lower its Clip Gain), or add a high-pass filter around 80-100 Hz on just that spot.",
+          reaper="Zoom on the thump on {t} and draw a short dip on its Volume envelope (or split the item and lower its volume), or put a high-pass around 80-100 Hz in ReaEQ on that spot.",
+          ardour="Zoom on the thump on {t} and draw a short gain-automation dip (or split the region and lower its gain), or put a high-pass around 80-100 Hz on that region.",
+          generic="Zoom on the thump on {t} and make a short volume dip or clip-gain cut over it, or put a high-pass around 80-100 Hz on that region."),
+     "the low-end thump disappearing while the consonant stays natural; compare with the vocal in the mix"),
+    ("fade", ("fade", "click", "pop", "edge", "seam", "cut", "splice", "spike"),
      dict(live="Zoom on the clip edge in Arrangement, open the Clip view and lengthen the Fade In or Fade Out (a few ms is enough).",
           reaper="Zoom on the item edge and drag the fade handle out a few ms (or set it in the item properties).",
           ardour="Zoom on the region edge and drag its fade handle out a few ms.",
@@ -153,10 +159,13 @@ RECORDING_JOBS = {k: j for j in (_PEAKS, _QUIET, _NOISE, _DC, _UNREADABLE, _SILE
 
 
 def job_for(f):
-    """The kind of job: recording problems first (by their kind), then the finding's tool and kind, then the words of
-    its problem and fix."""
+    """The kind of job: recording problems first (by their kind), then plosives (even when kind is spike),
+    then the finding's tool and kind, then the words of its problem and fix."""
     if f.get("tool") in RECORDING_TOOLS and f.get("kind") in RECORDING_JOBS:
         return RECORDING_JOBS[f["kind"]]
+    full = " ".join(str(f.get(k) or "") for k in ("kind", "problem", "fix")).lower()
+    if "plosive" in full or "p-pop" in full:
+        return next(j for j in JOBS if j[0] == "plosive")
     for fields in (("tool", "kind"), ("problem", "fix")):
         text = " ".join(str(f.get(k) or "") for k in fields).lower()
         for job in JOBS:
@@ -352,16 +361,17 @@ def midi_bytes(rows, names, tempo):
     return b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppq) + b"MTrk" + struct.pack(">I", len(body)) + body
 
 
-def new_name(src, suffix):
-    out = src.with_name(f"{src.stem} (handoff){suffix}")
+def new_name(src, suffix, out_dir=None):
+    base = Path(out_dir) if out_dir is not None else src.parent
+    out = base / f"{src.stem} (handoff){suffix}"
     k = 1
     while out.exists():
         k += 1
-        out = src.with_name(f"{src.stem} (handoff {k}){suffix}")
+        out = base / f"{src.stem} (handoff {k}){suffix}"
     return out
 
 
-def write_als(src, rows, names, tempo):
+def write_als(src, rows, names, tempo, out_dir=None):
     """A new set with a locator at each spot (Time is in beats). Existing locators stay."""
     from hypnomix.session import automation as aa
     from hypnomix.session import check as C
@@ -386,7 +396,7 @@ def write_als(src, rows, names, tempo):
         ET.SubElement(loc, "Name", Value=nm)
         ET.SubElement(loc, "Annotation", Value="")
         ET.SubElement(loc, "IsSongStart", Value="false")
-    out = new_name(src, ".als")
+    out = new_name(src, ".als", out_dir=out_dir)
     aa.save(tree, src, out)
     errs, _, _ = C.check(out, src)
     if errs:
@@ -398,7 +408,7 @@ def write_als(src, rows, names, tempo):
     return out
 
 
-def write_rpp(src, rows, names):
+def write_rpp(src, rows, names, out_dir=None):
     """A new project with a marker at each spot, after any markers it already has."""
     from hypnomix.project import rpp
     from hypnomix.project import rpp_edit as E
@@ -417,7 +427,7 @@ def write_rpp(src, rows, names):
         ln = rpp.Line(["MARKER", idx, round(r["t"], 6), nm, 0, 0, 1, "B", E.guid(), 0], indent="  ")
         root.children.insert(at + k, ln)
         k += 1
-    out = new_name(Path(src), ".rpp")
+    out = new_name(Path(src), ".rpp", out_dir=out_dir)
     rpp.save(root, out)
     errs = E.check(src, out)
     if errs:
@@ -453,6 +463,7 @@ def handoff(sd, daw=None, bpm=None, bpb=None, undecided=False, markers=True, out
     md.write_text(checklist(song, rows, daw, tempo, bar_len), encoding="utf-8")
     written = [md]
     placed = [r for r in rows if r["t"] is not None]
+    redirected = None
     if markers and placed:
         names = marker_names(rows)
         csvp = od / md.name.replace("HANDOFF", "markers").replace(".md", ".csv")
@@ -460,11 +471,15 @@ def handoff(sd, daw=None, bpm=None, bpb=None, undecided=False, markers=True, out
         write_csv(csvp, rows, names, tempo, bar_len)
         midp.write_bytes(midi_bytes(rows, names, tempo))
         written += [csvp, midp]
-        if path is not None and kind == "live" and tempo:
-            written.append(write_als(path, rows, names, tempo))
-        elif path is not None and kind == "reaper":
-            written.append(write_rpp(path, rows, names))
-    return dict(rows=rows, files=written, daw=daw, items=len(items), placed=len(placed))
+        if path is not None and kind in ("live", "reaper"):
+            from hypnomix.workflow.scan import safe_output_dir
+            proj_dir, redirected = safe_output_dir(sd, path.parent, "handoff")
+            target_dir = od if redirected else None
+            if kind == "live" and tempo:
+                written.append(write_als(path, rows, names, tempo, out_dir=target_dir))
+            elif kind == "reaper":
+                written.append(write_rpp(path, rows, names, out_dir=target_dir))
+    return dict(rows=rows, files=written, daw=daw, items=len(items), placed=len(placed), redirected=redirected)
 
 
 def main(argv=None):
@@ -481,6 +496,8 @@ def main(argv=None):
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     res = handoff(a.scan_dir, a.daw, a.bpm, a.bpb, a.undecided, not a.no_markers, a.out)
+    if res.get("redirected"):
+        print(f"note: wrote the handoff project inside the scan folder ({res['redirected']})")
     print(f"{res['items']} item(s) for {NAME[res['daw']]}, {res['placed']} spot(s) with a position.")
     for p in res["files"]:
         print(f"wrote {p}")

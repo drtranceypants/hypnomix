@@ -757,13 +757,18 @@ def main():
             sys.exit("this scan has no Live set: set changes cannot be applied")
         if not a.out:
             sys.exit("approved set changes need --out NEW" + (".rpp" if reaper_ else ".ardour" if ardour_ else ".als"))
+        from hypnomix.workflow.scan import safe_output_dir
+        target_dir, redirected = safe_output_dir(sd, src.parent, "fixed")
+        if redirected:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            print(f"note: writing output into {target_dir} ({redirected})")
         out = Path(a.out)
         if not out.is_absolute():
-            here = out.resolve()                  # a path from where you are that already points into the project's folder
-            out = here if here.parent == src.resolve().parent else src.parent / out    # else a name beside the project
+            here = out.resolve()                  # a path from where you are that already points into the target folder
+            out = here if here.parent == target_dir.resolve() else target_dir / out    # else a name in the target folder
         out = Path(os.path.normpath(str(out)))    # "a/../b.als" is "b.als"
-        if out.resolve().parent != src.resolve().parent:
-            sys.exit(f"--out must be in the same folder as the original ({src.parent}); {a.out!r} points at {out.parent}")
+        if out.resolve().parent != target_dir.resolve():
+            sys.exit(f"--out must be in the same folder as the target ({target_dir}); {a.out!r} points at {out.parent}")
         if out.resolve() in (src.resolve(), orig.resolve()):
             sys.exit("refusing to overwrite the original set")
         if out.exists():

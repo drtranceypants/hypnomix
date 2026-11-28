@@ -131,6 +131,34 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(list(self.d.glob("*.als")) + list(self.d.glob("*.rpp")), [])
         self.assertIn("bar 9.1", (sd / "handoff" / "HANDOFF.md").read_text(encoding="utf-8"))
 
+    def test_copied_scan_writes_handoff_als_into_scan_folder_not_beside_original(self):
+        orig_dir = self.d / "orig"
+        orig_dir.mkdir()
+        als = make_set(orig_dir / "Song.als")
+        sd = scan_folder(self.d, als)
+        sj = json.loads((sd / "scan.json").read_text(encoding="utf-8"))
+        sj["scan_dir"] = str((self.d / "original_scan").resolve())
+        (sd / "scan.json").write_text(json.dumps(sj), encoding="utf-8")
+        res = H.handoff(sd, daw="live")
+        self.assertEqual([p.name for p in orig_dir.iterdir()], ["Song.als"])
+        self.assertTrue((sd / "handoff" / "Song (handoff).als").exists())
+        self.assertTrue(res.get("redirected"))
+
+    def test_plosive_gets_its_own_job_and_non_plosive_spike_keeps_fade(self):
+        for f in (
+            dict(id="p-1", tool="recording", kind="plosive", problem="low-end thump on vocal", fix="dip the thump", track="Vocals", applies="manual"),
+            dict(id="p-2", tool="clips", kind="spike", problem="plosive thump at 0:12", fix="reduce plosive", track="Vocals", applies="manual"),
+        ):
+            job = H.job_for(f)
+            self.assertEqual(job[0], "plosive")
+            for daw in H.DAWS:
+                todo = job[2][daw].format(t="Vocals")
+                self.assertNotIn("Fade In", todo)
+                self.assertNotIn("fade handle", todo)
+                self.assertIn("80-100 Hz", todo)
+        click_spike = dict(id="s-1", tool="clips", kind="spike", problem="sharp click at 0:10", fix="short fade", track="Vocals", applies="manual")
+        self.assertEqual(H.job_for(click_spike)[0], "fade")
+
 class RecordingJobTests(unittest.TestCase):
     def test_recording_problems_get_their_own_to_do_and_listen_for_in_every_daw(self):
         not_these = ("drag its volume fader", "volume-automation", "Move the", "covering the singer")

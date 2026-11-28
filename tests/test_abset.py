@@ -92,5 +92,71 @@ class Build(unittest.TestCase):
         self.assertEqual(devs[pb["b"][0]].find("./UserName").get("Value"), "B · b")
 
 
+class WritePathAndProgress(unittest.TestCase):
+    def test_copied_scan_writes_abset_into_scan_folder_not_beside_original(self):
+        import io, json, tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest.mock import patch
+        from tests.test_workflow import make_set
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            orig_dir = root / "orig"
+            orig_dir.mkdir()
+            als = make_set(orig_dir / "Song.als")
+            sd = root / "copied_scan"
+            sd.mkdir()
+            (sd / "scan.json").write_text(json.dumps(dict(set=str(als), scan_dir=str(root / "original_scan"))), encoding="utf-8")
+            (sd / "findings.json").write_text(json.dumps(dict(set=str(als), findings=[
+                dict(id="f-1", tool="smooth", kind="level", applies="set", track="Vox", problem="p", fix="f")
+            ])), encoding="utf-8")
+            fx_copy = root / "fx.als"
+            fx_copy.write_bytes(als.read_bytes())
+
+            def fake_fixed_copy(scan_d, fid, orig, extra=(), suffix=".als"):
+                tmp_fx = root / f"tmp-{fid}.als"
+                tmp_fx.write_bytes(fx_copy.read_bytes())
+                return tmp_fx, []
+
+            buf = io.StringIO()
+            with patch.object(A, "fixed_copy", side_effect=fake_fixed_copy), redirect_stdout(buf):
+                out, spec = A.build(sd)
+            self.assertEqual(out.parent.resolve(), (sd / "ab").resolve())
+            self.assertTrue(out.exists())
+            self.assertEqual([p.name for p in orig_dir.iterdir()], ["Song.als"])
+
+    def test_build_prints_n_of_m_and_keeps_result_order_with_pool(self):
+        import io, json, tempfile, time
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest.mock import patch
+        from tests.test_workflow import make_set
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            als = make_set(root / "Song.als")
+            sd = root / "scan"
+            sd.mkdir()
+            fids = ["f-1", "f-2", "f-3", "f-4"]
+            (sd / "scan.json").write_text(json.dumps(dict(set=str(als), scan_dir=str(sd.resolve()))), encoding="utf-8")
+            (sd / "findings.json").write_text(json.dumps(dict(set=str(als), findings=[
+                dict(id=fid, tool="smooth", kind="level", applies="set", track="Vox", problem="p", fix="f") for fid in fids
+            ])), encoding="utf-8")
+
+            def fake_fixed_copy(scan_d, fid, orig, extra=(), suffix=".als"):
+                # finish later ids slightly earlier to test stable ordering
+                time.sleep(0.02 * (5 - int(fid.split("-")[1])))
+                tmp_fx = root / f"tmp-{fid}.als"
+                tmp_fx.write_bytes(als.read_bytes())
+                return tmp_fx, []
+
+            buf = io.StringIO()
+            with patch.object(A, "fixed_copy", side_effect=fake_fixed_copy), redirect_stdout(buf):
+                out, spec = A.build(sd)
+            txt = buf.getvalue()
+            self.assertIn("building B 0 of 4", txt)
+            self.assertIn("building B 4 of 4", txt)
+            self.assertEqual(list(spec["items"].keys()), fids)
+
+
 if __name__ == "__main__":
     unittest.main()
