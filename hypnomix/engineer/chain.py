@@ -299,6 +299,8 @@ def main():
     s = sub.add_parser("strips"); s.add_argument("recipe"); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--session", help="HypnoMix Studio .ardour session file: write strips and return buses into a new snapshot")
     s.add_argument("--out", help="path for the new .ardour snapshot (with --session)")
+    s.add_argument("--existing", choices=("refuse", "bypass", "keep"), default="refuse",
+                   help="what to do if a track or return bus already has plug-ins (with --ardour)")
     for p_ in (m, s):
         p_.add_argument("--reaper", action="store_true", help="build it in the REAPER that is open (stock ReaEQ, "
                         "ReaComp, ReaLimit and JS plug-ins) instead of Live")

@@ -27,15 +27,19 @@ FX_UNIQUE = dict(UNIQUE, **{
 class FakeStudioMulti:
     """Multi-route stand-in MCP server for testing `chain strips --ardour` across tracks and return buses."""
 
-    def __init__(self, routes):
+    def __init__(self, routes, fail_on=None, old_eq=False):
         # routes: list of dict(id=..., name=..., type="audio"|"bus"|"master")
         self.routes = list(routes)
         self.plugins = {r["id"]: [] for r in self.routes}
         self.values = {}
         self.calls = []
+        self.fail_on = fail_on
+        self.old_eq = old_eq
 
     def tool(self, name, a):
         self.calls.append((name, a))
+        if self.fail_on and self.fail_on(name, a, len(self.calls)):
+            raise RuntimeError("simulated engine failure")
         if name == "session_get_info":
             return {"name": "Demo", "sampleRate": 48000}
         if name == "tracks_list":
@@ -43,6 +47,13 @@ class FakeStudioMulti:
         if name == "track_get_info":
             rid = a["id"]
             return {"id": rid, "plugins": [dict(index=i, **p) for i, p in enumerate(self.plugins[rid])]}
+        if name == "plugin_list_available":
+            return {"plugins": [{"pluginId": "lua-hpf", "name": "ACE High/Low Pass Filter"}]}
+        if name == "plugin_add_by_plugin_id":
+            rid = a["id"]
+            pos = a.get("position", len(self.plugins[rid]))
+            self.plugins[rid].insert(pos, dict(name="ACE High/Low Pass Filter", enabled=True))
+            return {"id": rid, "pluginIndex": pos, "plugins": []}
         if name == "plugin_add_by_unique_id":
             uid = a["uniqueId"]
             if uid not in FX_UNIQUE:
@@ -52,16 +63,30 @@ class FakeStudioMulti:
             pos = a.get("position", len(self.plugins[rid]))
             self.plugins[rid].insert(pos, dict(name=shown, enabled=True))
             return {"id": rid, "pluginIndex": pos, "plugins": []}
+        if name == "plugin_remove":
+            rid, pi = a["id"], a["pluginIndex"]
+            self.plugins[rid].pop(pi)
+            return {"id": rid, "removed": pi}
+        if name == "plugin_set_enabled":
+            rid, pi = a["id"], a["pluginIndex"]
+            self.plugins[rid][pi]["enabled"] = bool(a["enabled"])
+            return {"id": rid, "pluginIndex": pi, "enabled": bool(a["enabled"])}
         if name == "plugin_get_description":
             rid, pi = a["id"], a["pluginIndex"]
             p = self.plugins[rid][pi]
+            plist = FX_PARAMS[p["name"]]
+            if self.old_eq and p["name"] == "ACE EQ":
+                plist = [x for x in plist if not x[0].startswith(("High Pass", "Low Pass"))]
             ps = [dict(index=i, controlId=100 + i, label=lab, lower=lo, upper=hi, isInput=True, isOutput=False)
-                  for i, (lab, lo, hi) in enumerate(FX_PARAMS[p["name"]])]
+                  for i, (lab, lo, hi) in enumerate(plist)]
             return {"plugin": {"index": pi, "name": p["name"]}, "parameters": ps}
         if name == "plugin_set_parameter_by_control_value":
             rid, pi = a["id"], a["pluginIndex"]
             p = self.plugins[rid][pi]
-            lab = FX_PARAMS[p["name"]][a["controlId"] - 100][0]
+            plist = FX_PARAMS[p["name"]]
+            if self.old_eq and p["name"] == "ACE EQ":
+                plist = [x for x in plist if not x[0].startswith(("High Pass", "Low Pass"))]
+            lab = plist[a["controlId"] - 100][0]
             self.values[(rid, pi, lab)] = a["value"]
             return {"id": rid, "pluginIndex": pi, "controlId": a["controlId"], "value": a["value"]}
         raise LookupError(f"unknown tool {name}")
@@ -252,10 +277,11 @@ class ChainStudioFX(unittest.TestCase):
             srv = Server(fake)
             try:
                 m = CA.MCP(srv.url, timeout=5)
-                lines = CA.build_strips(m, rec)
+                rows, notes = CA.build_strips(m, rec)
             finally:
                 srv.close()
 
+            self.assertFalse(CA.incomplete(rows))
             self.assertEqual([p["name"] for p in fake.plugins["20"]],
                              ["ACE EQ", "ACE Compressor (stereo)", "Hypnomix Utility", "ACE Expander (stereo)"])
             self.assertLessEqual(fake.value("20", "ACE Expander (stereo)", "Ratio"), 2.0)
@@ -271,7 +297,109 @@ class ChainStudioFX(unittest.TestCase):
             self.assertEqual(fake.value("60", "ACE Delay", "Sync BPM"), 1)
             self.assertEqual(fake.value("60", "ACE Delay", "Divisor"), 8)
             self.assertEqual(fake.value("60", "ACE Delay", "Dry/Wet"), 100.0)
-            self.assertTrue(any("ACE Expander" in ln for ln in lines))
+            self.assertTrue(any("ACE Expander" in r[0] for r in rows))
+
+    def test_mcp_existing_guard_rollback_and_old_eq_fallback(self):
+        routes = [
+            {"id": "10", "name": "Master", "type": "master"},
+            {"id": "20", "name": "Lead", "type": "audio"},
+            {"id": "30", "name": "Drums", "type": "audio"},
+            {"id": "40", "name": "Bass", "type": "audio"},
+            {"id": "50", "name": "A-Plate", "type": "bus"},
+            {"id": "60", "name": "B-Delay", "type": "bus"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            rec = Path(td) / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+
+            # 1) --existing refuse stops before changing anything
+            fake = FakeStudioMulti(routes)
+            fake.plugins["20"].append(dict(name="User EQ", enabled=True))
+            srv = Server(fake)
+            try:
+                m = CA.MCP(srv.url, timeout=5)
+                with self.assertRaises(SystemExit):
+                    CA.build_strips(m, rec, existing="refuse")
+                self.assertEqual([p["name"] for p in fake.plugins["20"]], ["User EQ"])
+                self.assertEqual(fake.plugins["30"], [])
+                # --existing bypass builds and switches User EQ off
+                rows, _ = CA.build_strips(m, rec, existing="bypass")
+                self.assertFalse(CA.incomplete(rows))
+                self.assertFalse(fake.plugins["20"][0]["enabled"])
+            finally:
+                srv.close()
+
+            # 2) mid-build failure rolls back every route
+            fake2 = FakeStudioMulti(routes, fail_on=lambda n, a, c: n == "plugin_add_by_unique_id" and a.get("id") == "30")
+            srv2 = Server(fake2)
+            try:
+                m2 = CA.MCP(srv2.url, timeout=5)
+                with self.assertRaises(CA.MCPError):
+                    CA.build_strips(m2, rec)
+                self.assertEqual(fake2.plugins["20"], [])
+                self.assertEqual(fake2.plugins["30"], [])
+            finally:
+                srv2.close()
+
+            # 3) older ACE EQ without cut bands falls back to ACE High/Low Pass Filter
+            fake3 = FakeStudioMulti(routes, old_eq=True)
+            srv3 = Server(fake3)
+            try:
+                m3 = CA.MCP(srv3.url, timeout=5)
+                rows3, notes3 = CA.build_strips(m3, rec)
+                self.assertFalse(CA.incomplete(rows3))
+                self.assertIn("ACE High/Low Pass Filter", [p["name"] for p in fake3.plugins["20"]])
+                self.assertIn("ACE High/Low Pass Filter", [p["name"] for p in fake3.plugins["50"]])
+            finally:
+                srv3.close()
+
+    def test_stem_name_fallback_uses_word_boundaries(self):
+        for stem in ("Bottom", "Custom", "Lead Guitar", "Lead Synth"):
+            self.assertFalse(CA._is_noisy_vocal_or_drum({"stem": stem, "noisy": True}), stem)
+        for stem in ("Lead Vocal", "Vox", "Drums", "Snare", "HiHat"):
+            self.assertTrue(CA._is_noisy_vocal_or_drum({"stem": stem, "noisy": True}), stem)
+
+    def test_snapshot_xml_reuses_als2ardour_and_als_devices(self):
+        import xml.etree.ElementTree as ET
+        from hypnomix.project import ardour_edit as AE
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            sess = _make_session(td / "Demo.ardour")
+            rec = td / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+            snap, _ = CA.write_strips_snapshot(sess, rec)
+            root = ET.parse(snap).getroot()
+            # unique IDs and well-formed structure
+            p = PJ.load(snap)
+            self.assertEqual(AE._problems(p, p.native), [])
+            # return bus has intreturn, polarity, trim, meter, main-outs, Slavable, Input IO ports, PresentationInfo order
+            rev = next(r for r in root.findall("./Routes/Route") if r.get("name") == "A-Plate")
+            ptypes = [pr.get("type") for pr in rev.findall("Processor")]
+            for needed in ("intreturn", "polarity", "trim", "amp", "meter", "main-outs"):
+                self.assertIn(needed, ptypes)
+            self.assertIsNotNone(rev.find("Slavable"))
+            self.assertTrue((rev.find("PresentationInfo").get("order") or "").isdigit())
+            in_io = next(io for io in rev.findall("IO") if io.get("direction") == "Input")
+            self.assertEqual(len(in_io.findall("Port")), 2)
+            # intsend has bitslot, PannerShell, Pannable, allow-feedback, and sits after amp
+            lead = next(r for r in root.findall("./Routes/Route") if r.get("name") == "Lead")
+            l_procs = lead.findall("Processor")
+            amp_i = next(i for i, pr in enumerate(l_procs) if pr.get("type") == "amp")
+            sends = [(i, pr) for i, pr in enumerate(l_procs) if pr.get("type") == "intsend"]
+            self.assertEqual(len(sends), 2)
+            self.assertGreater(sends[0][0], amp_i)
+            self.assertEqual(sends[0][1].get("bitslot"), "0")
+            self.assertEqual(sends[1][1].get("bitslot"), "1")
+            self.assertEqual(sends[0][1].get("allow-feedback"), "0")
+            self.assertIsNotNone(sends[0][1].find("PannerShell"))
+            self.assertIsNotNone(sends[0][1].find("Pannable"))
+            # LV2 processors have <lv2><Port symbol> and mono plug-ins (ACE EQ, ACE Delay) have count="2" on stereo routes
+            eq_pr = next(pr for pr in root.iter("Processor") if pr.get("unique-id") == "urn:ardour:a-eq")
+            self.assertEqual(eq_pr.get("count"), "2")
+            self.assertIsNotNone(eq_pr.find("lv2/Port"))
+            del_pr = next(pr for pr in root.iter("Processor") if pr.get("unique-id") == "urn:ardour:a-delay")
+            self.assertEqual(del_pr.get("count"), "2")
+            self.assertIsNotNone(del_pr.find("lv2/Port"))
 
     def test_broken_inputs_exit_code_2(self):
         with tempfile.TemporaryDirectory() as td:

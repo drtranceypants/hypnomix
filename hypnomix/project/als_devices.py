@@ -65,12 +65,41 @@ SATURATOR_PORTS = [
     (2, "output", "Output", 0.0, -36.0, 12.0, False), (3, "mix", "Mix", 100.0, 0.0, 100.0, False),
     (4, "enable", "Enable", 1, 0, 1, True),
 ]
+ACE_EXP_PORTS = [
+    (0, "att", "Attack", 0.1, 0.1, 100.0, False), (1, "rel", "Release", 500.0, 1.0, 2000.0, False),
+    (2, "kn", "Knee", 0.0, 0.0, 8.0, False), (3, "rat", "Ratio", 4.0, 1.0, 100.0, False),
+    (4, "thr", "Threshold", -30.0, -60.0, 0.0, False), (5, "mak", "Makeup", 0.0, 0.0, 30.0, False),
+    (9, "sidech", "Sidechain", 0, 0, 1, True), (10, "enable", "Enable", 1, 0, 1, True),
+]
+ACE_DELAY_PORTS = [
+    (3, "inv", "Invert", 0, 0, 1, True), (4, "sync", "Sync BPM", 0, 0, 1, True),
+    (5, "time", "Time", 160.0, 1.0, 8000.0, False), (6, "div", "Divisor", 4, 1, 48, False),
+    (7, "drywet", "Dry/Wet", 50.0, 0.0, 100.0, False), (8, "feedback", "Feedback", 20.0, 0.0, 100.0, False),
+    (9, "lpf", "LPF", 6000.0, 20.0, 20000.0, False), (10, "gain", "Output Gain", 0.0, -60.0, 20.0, False),
+    (12, "enable", "Enable", 1, 0, 1, True), (13, "dot", "Dotted", 0, 0, 1, True),
+]
+ACE_REVERB_PORTS = [
+    (4, "blend", "Blend", 0.3, 0.0, 1.0, False), (5, "roomsz", "Room Size", 0.5, 0.5, 1.0, False),
+    (6, "enable", "Enable", 1, 0, 1, True),
+]
+UTILITY_PORTS = [
+    (0, "gain", "Gain", 0.0, -70.0, 35.0, False), (1, "width", "Width", 100.0, 0.0, 200.0, False),
+    (2, "mono", "Mono", 0, 0, 1, True), (3, "bassmono", "Bass Mono", 0, 0, 1, True),
+    (4, "bassfreq", "Bass Mono Frequency", 120.0, 20.0, 500.0, False),
+    (5, "phase_l", "Phase Invert L", 0, 0, 1, True), (6, "phase_r", "Phase Invert R", 0, 0, 1, True),
+    (7, "dc", "DC Filter", 0, 0, 1, True), (8, "mute", "Mute", 0, 0, 1, True),
+    (9, "balance", "Balance", 0.0, -100.0, 100.0, False), (10, "enable", "Enable", 1, 0, 1, True),
+]
 # the controls a HypnoMix Studio from before ACE EQ's cuts and ACE Compressor's extras does not have: written only when used
 NEW_CONTROLS = {"High Pass", "High Pass Frequency", "High Pass Slope", "Low Pass", "Low Pass Frequency",
                 "Low Pass Slope", "Range", "Auto Release", "Mix"}
 PLUGINS = {
     "ACE EQ": ("urn:ardour:a-eq", ACE_EQ_PORTS, 1),                     # mono: one instance per channel
     "ACE Compressor (stereo)": ("urn:ardour:a-comp#stereo", ACE_COMP_PORTS, 2),
+    "ACE Expander (stereo)": ("urn:ardour:a-exp#stereo", ACE_EXP_PORTS, 2),
+    "ACE Delay": ("urn:ardour:a-delay", ACE_DELAY_PORTS, 1),            # mono: one instance per channel
+    "ACE Reverb": ("urn:ardour:a-reverb", ACE_REVERB_PORTS, 2),
+    "Hypnomix Utility": ("urn:hypnomix:utility", UTILITY_PORTS, 2),
     "Hypnomix Saturator": ("urn:hypnomix:saturator", SATURATOR_PORTS, 2),
 }
 
