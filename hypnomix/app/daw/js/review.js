@@ -359,6 +359,7 @@
         h('button.btn.primary', { disabled: !nApp || !!R.busy, onclick: () => { R.confirm = 'apply'; draw(); }, 'data-info': 'Write the approved fixes into ONE new snapshot beside the original (asks first)' }, 'Apply ' + nApp + ' → new snapshot'))));
 
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
+    const clipWarn = R.data && R.data.clip_warning ? h('div.rv-confirm', { style: { borderColor: 'var(--warn)', background: 'transparent' } }, h('span', { style: { color: 'var(--warn)' } }, R.data.clip_warning)) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
       const box = h('div.rv-empty', { style: { maxWidth: '440px' } });
       if (R.busy === 'scan') add(box, h('h3', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split('/').pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
@@ -374,7 +375,7 @@
       el.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
     }
-    if (!L.length) { el.append(h('div', { style: { flex: 1, display: 'flex' } }, h('div.rv-empty', null, err, h('h3', null, 'Nothing to fix'), h('p', null, 'The scan found nothing in this session.')))); return; }
+    if (!L.length) { el.append(h('div', { style: { flex: 1, display: 'flex' } }, h('div.rv-empty', null, err, clipWarn, h('h3', null, 'Nothing to fix'), h('p', null, 'The scan found nothing in this session.')))); return; }
 
     const lst = h('div.rv-list');
     L.forEach((f, i) => {
@@ -388,6 +389,7 @@
     });
     const f = L[R.cur] || L[0], det = h('div.rv-detail');
     if (err) det.append(err);
+    if (clipWarn) det.append(clipWarn);
     if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') det.append(h('div.rv-confirm', null, h('span', null, busyWord + ' ', h('span.scanstage.mono', { style: { color: 'var(--tx3)' } }, (R.job && R.job.step) || '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } }))));
     if (R.confirm === 'scan') {
       det.append(h('div.rv-confirm', null, h('span', null, 'Save the session, bounce the mix and scan again? Your decisions stay with the findings that are still there.' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
@@ -408,7 +410,7 @@
     }
     const t = trackOf(f);
     det.append(h('h2', null, f.problem),
-      h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f)))));
+      h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f))), f.clipped_bounce ? h('span', { style: { color: 'var(--warn)' } }, 'Measured on a clipped file') : null));
     const canApprove = !['blocked', 'question', 'info'].includes(f.handling);
     det.append(h('div.rv-actions.rv-main', null,
       h('button.btn', { disabled: f.at_s == null, onclick: () => { const b = HX.secToBeats(Math.max(0, f.at_s - 2)); HX.locate(b); HX.play(); }, 'data-info': f.at_s == null ? 'Whole-song finding: no single spot to play' : 'Play from two seconds before · P' }, '▶  Play here ', h('kbd', null, 'P')),

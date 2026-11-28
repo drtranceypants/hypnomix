@@ -107,6 +107,108 @@ def bounce_levels(mix, analysis):
     return f"true peak {f(tp, '+')} dBTP, {f(lufs)} LUFS"
 
 
+def _export_mix_args(engine, mix):
+    """Arguments for session_export_mix: ask for 32-bit float when the engine's tool schema offers it."""
+    args = {"path": str(mix)}
+    tools = []
+    if hasattr(engine, "tools"):
+        try:
+            tools = engine.tools() or []
+        except Exception:
+            tools = []
+    tool = next((t for t in tools if isinstance(t, dict) and t.get("name") == "session_export_mix"), None)
+    props = ((tool or {}).get("inputSchema") or {}).get("properties") or (tool or {}).get("properties") or {}
+    bd = props.get("bit_depth")
+    if isinstance(bd, dict):
+        enum = bd.get("enum")
+        if (isinstance(enum, list) and 32 in enum) or (enum is None and bd.get("type") == "integer"):
+            args["bit_depth"] = 32
+    sf_prop = props.get("sample_format")
+    if isinstance(sf_prop, dict) and isinstance(sf_prop.get("enum"), list):
+        for cand in ("float32", "f32", "float"):
+            if cand in sf_prop["enum"]:
+                args["sample_format"] = cand
+                break
+    return args
+
+
+def _has_full_scale_runs(mix, min_run=3, thresh=0.9999):
+    """True when the bounced audio file contains runs of >= min_run consecutive full-scale samples."""
+    try:
+        import numpy as np
+        import soundfile as sf
+        with sf.SoundFile(str(mix)) as fh:
+            tail = None
+            while True:
+                blk = fh.read(65536, dtype="float32", always_2d=True)
+                if not len(blk):
+                    return False
+                hot = np.abs(blk) >= thresh
+                if tail is not None:
+                    hot = np.vstack([tail, hot])
+                for ch in range(hot.shape[1]):
+                    col = hot[:, ch]
+                    if col.sum() >= min_run:
+                        # check for min_run consecutive True values
+                        cs = np.cumsum(col, dtype=np.int32)
+                        cs[min_run:] = cs[min_run:] - cs[:-min_run]
+                        if np.any(cs[min_run - 1:] >= min_run):
+                            return True
+                tail = hot[-(min_run - 1):] if min_run > 1 else None
+    except Exception:
+        return False
+
+
+def _is_float_file(mix):
+    """True when the bounce was written as floating point (it then keeps peaks above 0 dBFS unclipped)."""
+    try:
+        import soundfile as sf
+        return str(sf.info(str(mix)).subtype).upper() in ("FLOAT", "DOUBLE")
+    except Exception:
+        return False
+
+
+def bounce_clip_warning(mix, analysis):
+    """Plain warning line when the engine's analysis or the written bounce file shows clipping, else ''.
+    A floating-point bounce is not clipped by the export, so its line says so instead (see bounce_clipped)."""
+    tp = (analysis or {}).get("truePeakDb")
+    if isinstance(tp, (int, float)) and tp > 0.0:
+        if _is_float_file(mix):
+            return (f"warning: the mix goes about {tp:.1f} dB over 0 dBTP; the bounce is 32-bit float, so the scan "
+                    "measured it unclipped, but a 16- or 24-bit export or an MP3 of it will clip; lower the master "
+                    "or a bus and scan again")
+        return (f"warning: the mix clips by about {tp:.1f} dB; levels and true-peak findings were measured on a "
+                "clipped copy; lower the master or a bus and scan again")
+    if _has_full_scale_runs(mix):
+        return ("warning: the mix clips (runs of full-scale samples); levels and true-peak findings were measured "
+                "on a clipped copy; lower the master or a bus and scan again")
+    return ""
+
+
+def _mix_duration_str(mix):
+    """Mix length from the bounced audio file as 'm:ss' (or 'h:mm:ss'), or None if unreadable."""
+    try:
+        import soundfile as sf
+        sec = int(round(float(sf.info(str(mix)).duration)))
+        if sec < 0:
+            return None
+        m, s = divmod(sec, 60)
+        if m >= 60:
+            h, m = divmod(m, 60)
+            return f"{h}:{m:02d}:{s:02d}"
+        return f"{m}:{s:02d}"
+    except Exception:
+        return None
+
+
+def _is_true_peak_finding(f):
+    """True when a finding is about mix true peak, loudness targets, or clipping on the bounced mix."""
+    if str(f.get("tool") or "").lower() in ("measure", "qc", "translate"):
+        return True
+    blob = " ".join(str(f.get(k) or "") for k in ("id", "kind", "problem")).lower()
+    return any(tok in blob for tok in ("true peak", "true_peak", "dbtp", "clipping"))
+
+
 def start_scan(srv, save=True):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
@@ -137,7 +239,7 @@ def start_scan(srv, save=True):
     def bounce():
         seen.setdefault("edits", getattr(engine, "_edits", None))
         d.mkdir(parents=True, exist_ok=True)
-        r = _tool(engine, "session_export_mix", {"path": str(mix)}, timeout=30)
+        r = _tool(engine, "session_export_mix", _export_mix_args(engine, mix), timeout=30)
         jid, t0 = r.get("jobId"), time.time()
         while r.get("state") == "running":
             if time.time() - t0 > 1800:
@@ -152,9 +254,19 @@ def start_scan(srv, save=True):
             raise RuntimeError("the session was changed while the mix was bounced, so the scan would not match it: "
                                "scan again when you have finished editing")
         a = r.get("analysis") or {}
-        say(f"bounced the mix → {mix.name} ({r.get('elapsedSeconds', 0):.0f} s; {bounce_levels(mix, a)})")
+        elapsed = float(r.get("elapsedSeconds", 0) or 0)
+        dur_s = _mix_duration_str(mix)
+        timing = f"mix {dur_s}, rendered in {elapsed:.0f} s" if dur_s else f"rendered in {elapsed:.0f} s"
+        say(f"bounced the mix → {mix.name} ({timing}; {bounce_levels(mix, a)})")
+        clip_warn = bounce_clip_warning(mix, a)
+        if clip_warn:
+            say(clip_warn)
         from hypnomix.core import atomic
-        atomic.write_json(d / "daw-session.json", dict(session=str(session), mix=str(mix), when=time.time()))
+        meta = dict(session=str(session), mix=str(mix), when=time.time())
+        if clip_warn:
+            meta["clip_warning"] = clip_warn
+            meta["bounce_clipped"] = "clipped copy" in clip_warn
+        atomic.write_json(d / "daw-session.json", meta)
 
     steps = ([("Saving the session", save, True)] if dirty else []) + [
              ("Bouncing the mix", bounce, True),
@@ -257,18 +369,23 @@ def applied_ids(log):
 def findings(srv, d):
     p = srv.review_payload(d, light=True)
     tempo, bpb, names = _grid(p["source"]) if p.get("source") else (120.0, 4, [])
+    from hypnomix.core import atomic
+    meta = atomic.load_json(d / "daw-session.json", {}, warn=False)
+    meta = meta if isinstance(meta, dict) else {}
+    clip_warn = meta.get("clip_warning") or ""
     for f in p["findings"]:
         f["at_s"] = seconds_of(f, tempo, bpb)
         f["engine_track"] = engine_track(f.get("track"), names)
         f["handling"], f["handling_text"] = handling(f)
         if f.get("default") == "approve" and f["id"] not in p["decisions"] and f["handling"] != "question":
             f["handling_text"] += " · on by default: Apply counts it as approved unless you skip it"
-    from hypnomix.core import atomic
-    meta = atomic.load_json(d / "daw-session.json", {}, warn=False)
-    meta = meta if isinstance(meta, dict) else {}
+        if clip_warn and meta.get("bounce_clipped", True) and _is_true_peak_finding(f):
+            f["clipped_bounce"] = True
+            f["handling_text"] += " · measured on a clipped file"
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
-    p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log))
+    p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
+             clip_warning=clip_warn)
     return p
 
 
