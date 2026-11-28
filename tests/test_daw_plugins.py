@@ -166,6 +166,44 @@ class Lv2(unittest.TestCase):
         self.assertEqual(calls, ["plugin_list_available"] * 2)
 
 
+class Review1(unittest.TestCase):
+    """Review round 1: hostile input always returns, and one bad bundle never empties the answer."""
+    def test_lua_reader_returns_on_unterminated_and_level_long_strings(self):
+        for body in ('{ { name = "A", doc = [[ never closed, default = 1 },\n }',
+                     '{ { name = "A", doc = [==[ has ]] inside, default = 1 },\n }',
+                     '{ x = f([[ open', '{ ' + '{ ' * 5000, '{ --[==[ open comment', '{ "a' + "\\" * 10):
+            P._lua_table("function dsp_params ()\n return " + body + "\nend\n", "dsp_params")     # must return, whatever it gives
+        ok = P._lua_table('function dsp_params ()\n return { { name = "A", doc = [==[ has [[ and ]] inside ]==], default = 1 },\n }\nend\n', "dsp_params")
+        self.assertEqual(ok[0]["doc"], " has [[ and ]] inside ")
+        self.assertEqual(ok[0]["default"], 1)
+
+    def test_lua_reader_stops_at_its_step_cap(self):
+        r = P._Lua("x", 0)
+        r.cap = 3
+        with self.assertRaises(ValueError):
+            for _ in range(10):
+                r.tick()
+
+    def test_a_broken_bundle_beside_a_good_one_keeps_the_good_one(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
+            root = Path(tmp)
+            for name, ttl in (("a-bad.lv2", "<a> <b> " + "[ <c> " * 3000 + "1" + " ]" * 3000 + " ."), ("b-good.lv2", PLUGIN)):
+                (root / name).mkdir()
+                (root / name / "m.ttl").write_text(ttl, encoding="utf-8")
+            r = P.catalogue([{"type": "lv2", "uniqueId": "urn:test:comp", "pluginId": "c", "name": "C"}], dirs=[root])
+            self.assertIn("urn:test:comp", r["meta"])
+            rel = P.catalogue([{"type": "lv2", "uniqueId": "urn:test:comp", "pluginId": "c", "name": "C"}], dirs=[Path(tmp).relative_to(Path(tmp).anchor)])
+            self.assertIn("c", rel["what"])                                  # a relative folder does not raise
+
+    def test_deep_nesting_does_not_raise(self):
+        P.parse_turtle("<a> <b> " + "[ <c> " * 3000 + "1" + " ]" * 3000 + " .", P.Graph(), "file:///x/")
+
+    def test_a_custom_units_escaped_percent_reads_as_one(self):
+        g = P.Graph()
+        P.parse_turtle('@prefix unit: <http://lv2plug.in/ns/extensions/units#> .\n<u> unit:render "%f %%" .', g, "file:///x/")
+        self.assertEqual(P._unit(g, ("iri", "file:///x/u"))[0], "%")
+
+
 class Lua(unittest.TestCase):
     def test_a_scripts_tables_give_units_defaults_and_presets_by_place(self):
         with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
