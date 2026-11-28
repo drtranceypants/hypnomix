@@ -559,5 +559,24 @@ class SavedReviewPage(unittest.TestCase):
         self.assertIn("#showmore", page)                                     # and the person can ask for the next page
 
 
+# ---------------------------------------------------------------- the commands the app starts
+class CommandStartup(unittest.TestCase):
+    def test_import_of_the_cli_loads_no_heavy_library(self):
+        import subprocess
+        import sys
+        code = "import sys, hypnomix.cli; print(','.join(m for m in ('torch', 'tensorflow', 'matplotlib', 'librosa', 'scipy', 'numba') if m in sys.modules))"
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "")
+
+    def test_the_app_keeps_compiled_code_between_commands(self):
+        from hypnomix.app import server
+        with mock.patch.dict(os.environ, {"HYPNOMIX_HOME": "/nowhere/hm"}, clear=False):
+            os.environ.pop("NUMBA_CACHE_DIR", None)
+            self.assertEqual(server.cli_env()["NUMBA_CACHE_DIR"], str(Path("/nowhere/hm") / "numba"))
+        with mock.patch.dict(os.environ, {"NUMBA_CACHE_DIR": "/mine"}):
+            self.assertEqual(server.cli_env()["NUMBA_CACHE_DIR"], "/mine")
+
+
 if __name__ == "__main__":
     unittest.main()

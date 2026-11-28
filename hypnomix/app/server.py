@@ -128,6 +128,7 @@ def cli_env():
     env["PYTHONPATH"] = os.pathsep.join([root] + [x for x in rest if x != root])
     env["PYTHONIOENCODING"] = "utf-8"            # a command's report is read back as UTF-8 (a pipe on Windows is cp1252 otherwise)
     env["PYTHONUTF8"] = "1"
+    env.setdefault("NUMBA_CACHE_DIR", str(Path(os.environ.get("HYPNOMIX_HOME", "~/.hypnomix")).expanduser() / "numba"))   # librosa's compiled code is kept between commands: the first run compiles for 15 s or more, later ones load it
     return env
 
 
