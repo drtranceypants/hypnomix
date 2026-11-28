@@ -1152,7 +1152,7 @@ def build_strips(m, recipe, existing="refuse", dry=False):
             all_problems.extend(_rollback(m, rid, before_r, b_r, bp_r, route_name=rname))
         for bus_rid, bus_name in reversed(created_buses):
             try:
-                m.call("track_remove", id=bus_rid)
+                m.call("track_remove", track_id=bus_rid, confirm=True)
             except Exception as e2:
                 all_problems.append(f"created return bus {bus_name} ({bus_rid}) was left in place: {e2}")
         why = str(e) if isinstance(e, MCPError) else ("interrupted" if isinstance(e, KeyboardInterrupt) else f"{type(e).__name__}: {e}")

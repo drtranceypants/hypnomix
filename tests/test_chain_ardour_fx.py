@@ -59,7 +59,9 @@ class FakeStudioMulti:
                 created.append(r)
             return {"kind": "bus", "type": a.get("type", "audio"), "created": created}
         if name == "track_remove":
-            rid = a["id"]
+            if set(a) != {"track_id", "confirm"} or a["confirm"] is not True:
+                raise RuntimeError("track_remove takes track_id and confirm:true")
+            rid = a["track_id"]
             self.routes = [r for r in self.routes if r["id"] != rid]
             self.plugins.pop(rid, None)
             self.sends.pop(rid, None)
