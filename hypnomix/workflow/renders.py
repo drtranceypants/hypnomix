@@ -1,7 +1,7 @@
 """hypnomix renders: the folder a song's renders go in, so exports don't pile up loose on the Desktop.
 
-    hypnomix renders "Hollow"                     → ~/Desktop/HypnoMix/Hollow/ (created if missing)
-    hypnomix renders "~/Music/Hollow Project/Hollow (recheck 3).als"
+    hypnomix renders "My Song"                     → ~/Desktop/HypnoMix/My Song/ (created if missing)
+    hypnomix renders "~/Music/My Song Project/My Song (recheck 3).als"
     hypnomix renders --root                        → ~/Desktop/HypnoMix
 
 One folder per song, named after the set without version words ("v2", "(remix final)", " Project").

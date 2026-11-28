@@ -122,7 +122,7 @@ class Discovery(unittest.TestCase):
 
 
     def test_renders_dir(self):
-        self.assertEqual(L.project_title("/x/Hollow Project/Hollow (recheck 3).als"), "Hollow")
+        self.assertEqual(L.project_title("/x/My Song Project/My Song (recheck 3).als"), "My Song")
         self.assertEqual(L.project_title("Take Me Back v2.als"), "Take Me Back")
         self.assertEqual(L.project_title("Bon Voyage Project"), "Bon Voyage")
         self.assertEqual(L.project_title("A: test?.als"), "A- test-")
