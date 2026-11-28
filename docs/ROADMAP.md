@@ -186,7 +186,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   the tracks next to the `.txt`, each clip plays its own span of the export. Not checked: the export has no offset into
   a clip's source file, so an edited clip read from the session's audio files plays from the file's start (noted in the
   project's warnings). Tested on hand-made exports and generated audio only; not yet tried on a real export from that DAW.
-- **The app and teacher mode:** `app` (the first pass by clicking), the Assistant and the optional Listener, and the
+- **The app and teacher mode:** `app` (the first pass by clicking, with system file and folder pickers on macOS and Windows; the Windows PowerShell dialogs are checked by unit tests with mocked subprocesses and not yet clicked through on a Windows desktop), the Assistant and the optional Listener, and the
   Teacher tab: three courses per DAW, including the complete course A to Z.
 - **Your own profile in the scan:** `scan --mix` compares the mix with your own profile ranges (built by
   `profile build`); `--no-profile` skips it, and `prefs set taste.profile=off` turns it off for every scan.
@@ -225,7 +225,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
    `chain master --ardour` builds the mastering chain there; next is an engine for Intel Macs and Windows, opening it on more real songs, and the DAW's own
    plug-ins (EQ, compressor, expander, delay, reverb) in the chain beyond the test sessions.
-4. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
+4. **Windows parity:** loopback capture without a macOS-only device for the loops that
    verify a chain.
 5. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
 

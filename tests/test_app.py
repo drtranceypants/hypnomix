@@ -514,42 +514,46 @@ class AppFlow(unittest.TestCase):
     # ---- 3. the song chooser and the file manager
     def test_the_chooser_takes_every_kind_of_project_and_never_fails_silently(self):
         S = self.S
+        P = S.PICKER
         calls = []
 
         def fake(argv, **kw):
-            calls.append(argv)
+            calls.append((argv, kw))
             return subprocess.CompletedProcess(argv, self.rc, self.out, self.err)
-        real_run, real_plat = S.subprocess.run, S.sys.platform
-        S.subprocess.run = fake
+        real_run, real_plat, real_ps = P.subprocess.run, P.sys.platform, P._powershell_exe
+        P.subprocess.run = fake
         try:
-            S.sys.platform = "darwin"
+            P.sys.platform = "darwin"
             self.rc, self.out, self.err = 0, "/x/Song.rpp\n", ""
             self.assertEqual(S.pick("song"), "/x/Song.rpp")
-            script = calls[-1][2]
-            for ext in ('"als"', '"rpp"', '"ardour"'):
-                self.assertIn(ext, script)
+            argv, _ = calls[-1]
+            self.assertEqual(argv[0], "osascript")
+            for ext in ("als", "rpp", "ardour"):
+                self.assertIn(ext, argv[4:])
             S.pick("folder")
-            self.assertIn("choose folder", calls[-1][2])
+            self.assertIn("choose folder", calls[-1][0][2])
             self.rc, self.out, self.err = 1, "", "execution error: User canceled. (-128)"
             self.assertEqual(S.pick("song"), "")                                       # Cancel is not an error
             self.rc, self.err = 1, "execution error: something else (-1)"
             with self.assertRaises(S.PickUnavailable) as cm:
                 S.pick("song")
             self.assertIn("paste the path", str(cm.exception))
-            S.sys.platform = "win32"                                                 # Windows: the standard library's own chooser, in a process of its own
-            self.rc, self.out, self.err = 0, "C:/Music/Song.rpp", ""
-            self.assertEqual(S.pick("song"), "C:/Music/Song.rpp")
-            self.assertEqual(calls[-1][1], "-c")
-            self.assertEqual(calls[-1][3], "song")
-            self.rc, self.out, self.err = 3, "", "tkinter is not installed (No module named 'tkinter')"
+            P.sys.platform = "win32"                                                 # Windows: PowerShell System.Windows.Forms in a hidden STA process
+            P._powershell_exe = lambda: "powershell.exe"
+            self.rc, self.out, self.err = 0, "C:\\Music\\Song.rpp", ""
+            self.assertEqual(S.pick("song"), "C:\\Music\\Song.rpp")
+            argv, kw = calls[-1]
+            self.assertEqual(argv[0], "powershell.exe")
+            self.assertIn("-STA", argv)
+            self.assertIn("*.ardour", kw["env"]["HYPNOMIX_PICK_FILTER"])
+            self.rc, self.out, self.err = 1, "", "dialog failed"
             with self.assertRaises(S.PickUnavailable) as cm:
                 S.pick("song")
             self.assertIn("Path box", str(cm.exception))
             with self.assertRaises(ValueError):
                 S.pick("../../etc")
         finally:
-            S.subprocess.run, S.sys.platform = real_run, real_plat
-        self.assertIn("*.ardour", S._TK)
+            P.subprocess.run, P.sys.platform, P._powershell_exe = real_run, real_plat, real_ps
         # the route says why in a plain sentence (409), a bad kind is a 400
         real_pick = S.pick
         S.pick = lambda kind: (_ for _ in ()).throw(S.PickUnavailable("the file chooser is not available here: type or paste the path in the Path box instead"))

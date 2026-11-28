@@ -294,11 +294,13 @@ class GuiServer(unittest.TestCase):
         S = self.S
         code, st, _ = call(self.base, "/api/state")
         self.assertIn("chooser", st)
-        with mock.patch.object(S.sys, "platform", "win32"), mock.patch("importlib.util.find_spec", return_value=None):
+        with mock.patch.object(S.PICKER.sys, "platform", "win32"), mock.patch.object(S.PICKER, "_powershell_exe", return_value=None):
             self.assertFalse(S.chooser_available())
-        with mock.patch.object(S.sys, "platform", "win32"), mock.patch("importlib.util.find_spec", return_value=object()):
+        with mock.patch.object(S.PICKER.sys, "platform", "win32"), mock.patch.object(S.PICKER, "_powershell_exe", return_value="powershell.exe"):
             self.assertTrue(S.chooser_available())
-        with mock.patch.object(S.sys, "platform", "darwin"):
+        with mock.patch.object(S.PICKER.sys, "platform", "linux"), mock.patch("importlib.util.find_spec", return_value=None):
+            self.assertFalse(S.chooser_available())
+        with mock.patch.object(S.PICKER.sys, "platform", "darwin"):
             self.assertTrue(S.chooser_available())
         ui = src("ui.py")
         self.assertIn("st.chooser !== false", ui)

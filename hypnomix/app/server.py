@@ -1562,53 +1562,23 @@ def bounce_file(raw):
     return str(f)
 
 
-class PickUnavailable(RuntimeError):
-    """The file chooser could not be shown: the page tells the person to type or paste the path instead."""
+from hypnomix.app import picker as PICKER
+from hypnomix.app.picker import PickUnavailable
 
 
 PICK_KINDS = ("set", "song", "audio", "folder")
-_TK = r"""
-import sys
-try:
-    import tkinter
-    from tkinter import filedialog
-except Exception as e:
-    sys.stderr.write("tkinter is not installed (%s)" % e)
-    sys.exit(3)
-kind = sys.argv[1]
-try:
-    root = tkinter.Tk()
-    root.withdraw()
-    try:
-        root.attributes("-topmost", True)
-    except Exception:
-        pass
-    if kind == "folder":
-        p = filedialog.askdirectory(title="Choose a folder of recordings or stems")
-    elif kind == "audio":
-        p = filedialog.askopenfilename(title="Choose an audio file", filetypes=[("Audio", "*.wav *.aif *.aiff *.flac *.mp3 *.m4a"), ("All files", "*.*")])
-    elif kind == "set":
-        p = filedialog.askopenfilename(title="Choose a Live set", filetypes=[("Live set", "*.als")])
-    else:
-        p = filedialog.askopenfilename(title="Choose a Live set, REAPER project or HypnoMix Studio session",
-                                       filetypes=[("Live set, REAPER project or HypnoMix Studio session", "*.als *.rpp *.ardour"), ("All files", "*.*")])
-except Exception as e:
-    sys.stderr.write("no window could be opened (%s)" % e)
-    sys.exit(4)
-sys.stdout.write(p or "")
-"""
+_PICK_SPECS = {
+    "set": ("Choose a Live set", [("Live set", ("als",))]),
+    "song": ("Choose a Live set, REAPER project or HypnoMix Studio session",
+             [("Live set, REAPER project or HypnoMix Studio session", ("als", "rpp", "ardour"))]),
+    "audio": ("Choose an audio file", [("Audio", ("wav", "aif", "aiff", "flac", "mp3", "m4a"))]),
+}
 
 
 def chooser_available():
-    """Whether Choose… can open anything here: macOS has its own; elsewhere the chooser is the standard library's tkinter, which
-    an installed app may not carry. The page leaves the Choose buttons out when it is false (the Path box still works)."""
-    if sys.platform == "darwin":
-        return True
-    try:
-        import importlib.util
-        return importlib.util.find_spec("tkinter") is not None
-    except (ImportError, ValueError):
-        return False
+    """Whether Choose… can open anything here: macOS uses osascript, Windows uses PowerShell's system dialogs,
+    and other platforms fall back to tkinter. The page leaves the Choose buttons out when it is false (the Path box still works)."""
+    return PICKER.available()
 
 
 def pick(kind):
@@ -1616,28 +1586,10 @@ def pick(kind):
     the words to show) when there is no chooser to show: nothing fails silently."""
     if kind not in PICK_KINDS:
         raise ValueError("kind must be one of: " + ", ".join(PICK_KINDS))
-    if sys.platform == "darwin":
-        script = {"set": 'POSIX path of (choose file with prompt "Choose a Live set" of type {"als"})',
-                  "song": 'POSIX path of (choose file with prompt "Choose a Live set, REAPER project or HypnoMix Studio session" of type {"als","rpp","ardour"})',
-                  "audio": 'POSIX path of (choose file with prompt "Choose an audio file" of type {"wav","aif","aiff","flac","mp3","m4a"})',
-                  "folder": 'POSIX path of (choose folder with prompt "Choose a folder of recordings or stems")'}[kind]
-        try:
-            r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        except OSError as e:
-            raise PickUnavailable(f"the file chooser could not be opened ({e}): type or paste the path in the Path box instead")
-        if r.returncode == 0:
-            return r.stdout.strip()
-        if "-128" in r.stderr:                       # the person pressed Cancel
-            return ""
-        raise PickUnavailable(f"macOS did not open its file chooser ({r.stderr.strip()[:160]}): type or paste the path in the Path box instead")
-    try:                                             # Windows and Linux: the standard library's own chooser, in a process of its own
-        r = subprocess.run([sys.executable, "-c", _TK, kind], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise PickUnavailable(f"the file chooser could not be opened ({e}): type or paste the path in the Path box instead")
-    if r.returncode != 0:
-        raise PickUnavailable(f"the file chooser is not available here ({r.stderr.strip()[:160] or 'it did not start'}): "
-                              "type or paste the path in the Path box instead")
-    return r.stdout.strip()
+    if kind == "folder":
+        return PICKER.open_folder("Choose a folder of recordings or stems") or ""
+    prompt, filetypes = _PICK_SPECS[kind]
+    return PICKER.open_file(prompt, filetypes=filetypes) or ""
 
 
 def is_windows():
