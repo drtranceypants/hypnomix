@@ -984,7 +984,7 @@ history: logged as v1 (`hypnomix history "x"`)
         try:
             with mock.patch.object(self.S, "LocalServer", FakeServer), mock.patch.object(self.S, "start_probe_hub"), \
                     mock.patch.object(UP, "check_in_background"), mock.patch.object(DC, "start_in_background"), \
-                    mock.patch.object(RP, "install_hooks"), \
+                    mock.patch.object(RP, "install_hooks"), mock.patch.object(self.S, "warm_help_cache"), \
                     mock.patch.object(sys, "argv", ["hypnomix-app"] + argv), mock.patch("builtins.print"):
                 self.S.main()
             return os.environ.get("HYPNOMIX_PORT")

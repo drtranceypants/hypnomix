@@ -529,14 +529,45 @@ def scans():
 
 
 _HELP = {}
+_HELP_LOCK = threading.Lock()
+FAVICON_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    b'<rect width="32" height="32" rx="7" fill="#8e3f3f"/>'
+    b'<text x="16" y="22" text-anchor="middle" font-family="system-ui,sans-serif" font-size="16" font-weight="700" fill="#fff">H</text>'
+    b'</svg>'
+)
 
 
 def command_help(cmd):
-    """`hypnomix CMD -h`, run once per command for as long as the app runs (it starts a Python process: about a second)."""
-    if cmd not in _HELP:
-        r = subprocess.run([sys.executable, "-m", "hypnomix.cli", cmd, "-h"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=cli_env())
-        _HELP[cmd] = (r.stdout + r.stderr)[-12000:]
-    return _HELP[cmd]
+    """`hypnomix CMD -h`, cached per command for as long as the app runs."""
+    with _HELP_LOCK:
+        cached = _HELP.get(cmd)
+    if cached is not None:
+        return cached
+    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", cmd, "-h"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=cli_env())
+    text = (r.stdout + r.stderr)[-12000:]
+    with _HELP_LOCK:
+        _HELP[cmd] = text
+    return text
+
+
+def warm_help_cache(cmds=None):
+    """Pre-fill `_HELP` in a background daemon thread so tool forms show their help without waiting."""
+    names = list(cmds) if cmds is not None else [c["name"] for c in command_list()]
+
+    def _run():
+        for name in names:
+            with _HELP_LOCK:
+                if name in _HELP:
+                    continue
+            try:
+                command_help(name)
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_run, name="warm-help-cache", daemon=True)
+    t.start()
+    return t
 
 
 _COMMANDS = []
@@ -2083,6 +2114,8 @@ def make_handler(port):
                     html = PAGE.replace("__TOKEN__", TOKEN).replace("__DAWMODE__", "true" if DW.STATE["daw"] and SU.is_done() else "false")
                     html = html.replace("<script>", f'<script nonce="{nonce}">')
                     return self.send(200, html.encode(), "text/html; charset=utf-8", extra=extra, nonce=nonce)
+                if u.path == "/favicon.ico":
+                    return self.send(200, FAVICON_SVG, "image/svg+xml", {"Cache-Control": "public, max-age=86400"})
                 if u.path == "/api/daw/meters":     # DAW mode: the engine's meter stream (a WebSocket), same origin, cookie or header
                     from hypnomix.app import daw as DW, daw_meters as DM
                     return DM.relay(self, q, TOKEN, DW.ENGINE)
@@ -2511,11 +2544,30 @@ def make_handler(port):
                 if u.path == "/api/prefs":
                     from hypnomix.workflow import prefs as P
                     pr = P.load()
-                    keys = {q_["key"] for q_ in P.QUESTIONS}
+                    by_key = {q_["key"]: q_ for q_ in P.QUESTIONS}
+                    errors = []
+                    valid = 0
                     for k, v in body.items():
-                        if k in keys:
-                            P.put(pr, k, P.parse(k, str(v)))
-                    P.save(pr)
+                        if k not in by_key:
+                            continue
+                        raw = "" if v is None else str(v)
+                        if raw.strip() == "" and k not in P.LISTS:
+                            P.delete(pr, k)
+                            valid += 1
+                            continue
+                        try:
+                            P.put(pr, k, P.parse(k, raw))
+                            valid += 1
+                        except (P.PrefError, ValueError) as e:
+                            msg = str(e)
+                            if msg.startswith(k + " "):
+                                msg = msg[len(k) + 1:]
+                                msg = msg[:1].upper() + msg[1:]
+                            errors.append({"key": k, "question": by_key[k]["ask"], "message": msg})
+                    if valid or not errors:
+                        P.save(pr)
+                    if errors:
+                        return self.send(400, {"error": errors[0]["message"], "errors": errors, "saved": bool(valid)})
                     return self.send(200, {"saved": True})
                 if u.path == "/api/scan":
                     return self.send(200, start_scan(body))
@@ -2699,6 +2751,7 @@ def main():
     from hypnomix.app import reporting as RP
     RP.install_hooks()                        # a thread that dies with an unhandled error leaves a crash record on this computer
     start_probe_hub()
+    warm_help_cache()
     from hypnomix.app import update as UP
     UP.check_in_background()                  # at most once a day, and only if it's switched on
     from hypnomix.app import diskcare as DC
