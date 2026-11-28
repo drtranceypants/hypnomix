@@ -20,6 +20,7 @@ FAKE = textwrap.dedent('''\
         elif a == "--new": opts["new"] = True
         elif a == "-b": opts["backend"] = next(it)
         elif a == "--parent-pid": opts["parent_pid"] = int(next(it))
+        elif a == "--no-websockets": opts["no_websockets"] = True
         elif a in ("--output-device", "--input-device", "-d"): opts[a.strip("-")] = next(it)
         else: args.append(a)
     opts["dir"], opts["snapshot"] = (args + [None, None])[:2]
@@ -236,6 +237,7 @@ class Supervisor(unittest.TestCase):
         argv = self.eng.call("tools/call", {"name": "session_get_info", "arguments": {}})["structuredContent"]["argv"]
         self.assertEqual((argv["dir"], argv["new"], argv["port"]), (str(Path(self.td.name) / "Song"), False, st["port"]))   # on the port it was given
         self.assertEqual(argv["parent_pid"], os.getpid())     # the engine stops by itself if the app dies
+        self.assertTrue(argv.get("no_websockets"))            # network surface stays off
         self.assertNotEqual(st["port"], 4820)                                               # never the window's port
         self.assertEqual(len(self.eng.tools()), 5)
         st = self.eng.stop()
@@ -372,6 +374,31 @@ class Supervisor(unittest.TestCase):
             st = self.eng.start()
         self.assertEqual((st["state"], st["dummy"], st["notice"]), ("failed", False, ""))
         self.assertIn("cannot start the audio engine", st["error"])
+
+    def test_no_websockets_is_passed_once_on_every_start(self):
+        # Dummy fallback start
+        with mock.patch.dict(os.environ, {"HYPNOMIX_FAKE_ENGINE_MODE": "noaudio"}):
+            os.environ.pop("HYPNOMIX_ENGINE_ARGS", None)
+            st = self.eng.start()
+            argv = self.eng.call("tools/call", {"name": "session_get_info", "arguments": {}})["structuredContent"]["argv"]
+        self.assertEqual((st["state"], st["dummy"], argv["backend"]), ("running", True, "None (Dummy)"))
+        self.assertTrue(argv.get("no_websockets"))
+        dummy_cmd = [l for l in st["log"] if l.startswith("$ ")][-1]
+        self.assertEqual(dummy_cmd.count("--no-websockets"), 1)
+        # --new start
+        st = self.eng.new_session(self.td.name, "Fresh")
+        argv = self.eng.call("tools/call", {"name": "session_get_info", "arguments": {}})["structuredContent"]["argv"]
+        self.assertEqual((argv["new"], argv.get("no_websockets")), (True, True))
+        new_cmd = [l for l in st["log"] if l.startswith("$ ")][-1]
+        self.assertEqual(new_cmd.count("--no-websockets"), 1)
+        # HYPNOMIX_ENGINE_ARGS already holds --no-websockets: still passed once
+        self.eng.stop()
+        with mock.patch.dict(os.environ, {"HYPNOMIX_ENGINE_ARGS": "--no-websockets"}):
+            st = self.eng.start(session=Path(self.td.name) / "Song" / "Song.ardour")
+            argv = self.eng.call("tools/call", {"name": "session_get_info", "arguments": {}})["structuredContent"]["argv"]
+        self.assertTrue(argv.get("no_websockets"))
+        dup_cmd = [l for l in st["log"] if l.startswith("$ ")][-1]
+        self.assertEqual(dup_cmd.count("--no-websockets"), 1)
 
     def test_a_working_device_says_its_backend(self):
         with mock.patch.dict(os.environ):

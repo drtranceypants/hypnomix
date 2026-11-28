@@ -585,9 +585,12 @@ class Engine:
                 self.notice = LOST_NOTICE              # kept until the next Save or Restart: never lose work silently
             args = extra_args()
             port = free_port()
-            argv = [str(b), "--port", str(port), "--parent-pid", str(os.getpid()), *args]   # stops if the app dies
+            base = [str(b), "--port", str(port), "--parent-pid", str(os.getpid())]         # stops if the app dies
+            if "--no-websockets" not in args:
+                base.append("--no-websockets")
+            argv = base + args
             if self.dummy and not chose_backend(args):
-                argv = argv[:5] + without_devices(args) + ["-b", DUMMY]   # no sound; everything else works
+                argv = base + without_devices(args) + ["-b", DUMMY]   # no sound; everything else works
             elif not self.dummy:
                 argv += audio_args(args)
             if self.new:                               # after "--" a name is a name, never an option
