@@ -654,7 +654,7 @@ def add_jsfx(tr, effect, sliders, label=""):
     """Append a stock JSFX plug-in to a TRACK chunk's FXCHAIN (creating the FXCHAIN if needed)."""
     chain = tr.chunk("FXCHAIN")
     ind = (chain.indent + "  ") if chain is not None else (tr.indent + "    ")
-    vals = " ".join(rpp.fmt(v) for v in sliders)
+    vals = " ".join([rpp.fmt(v) for v in sliders] + ["-"] * (64 - len(sliders)))     # REAPER writes all 64
     text = [f"{ind}BYPASS 0 0 0",
             f'{ind}<JS {rpp.quote(effect)} {rpp.quote(label)}',
             f"{ind}  {vals}",

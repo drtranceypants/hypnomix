@@ -43,8 +43,8 @@ Options:
   --json OUT.json    the proposals as data
 
 Before / after: for each proposal, four bars of the part as it is, and the same bars through a model of the chain
-(A and B, level matched). The model is an approximation written for HypnoMix, not Live's device: it shows the
-direction, and only Live plays the real thing.
+(A and B, level matched). The model is an approximation written for HypnoMix, not the DAW's device: it shows the
+direction, and only Live or REAPER plays the real thing.
 
 What is not here yet: HypnoMix Studio projects (.ardour) are not written yet (Live .als and REAPER .rpp are supported).
 Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
@@ -884,6 +884,9 @@ def main():
         if unknown:
             sys.exit(f"no such proposal: {', '.join(sorted(unknown))} (this run's are {', '.join(p['id'] for p in props) or 'none'})")
         if daw == "reaper":
+            if out.suffix.lower() != ".rpp":
+                print("a REAPER project is written as a new .rpp: give --apply a name ending in .rpp", file=sys.stderr)
+                sys.exit(2)
             if RPP.same_file(out, src):
                 sys.exit("refusing to overwrite the original project; give a new file name")
             out = RPP.free_name(out)
