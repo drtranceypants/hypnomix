@@ -207,6 +207,21 @@ console.log(JSON.stringify({ p1, p2, p3, p4 }));
         self.assertEqual(len(out["p3"]), 2)
         self.assertEqual(out["p4"][0]["ports"], ["hw:o1", "hw:o2"])
 
+    def test_hidden_on_an_engine_without_the_routing_tools(self):
+        out = run_node("""
+const HX = window.HX;
+HX.mcp = { connected: false, tools: [], has(n) { return !this.tools.length || this.tools.includes(n); } };
+const offline = S.available();
+HX.mcp.connected = true; HX.mcp.tools = ['plugin_add', 'track_get_io'];
+const without = S.available();
+HX.mcp.tools = ['io_list_hardware', 'buses_add', 'route_connect_output', 'route_disconnect_output'];
+const withTools = S.available();
+console.log(JSON.stringify({ offline, without, withTools }));
+""")
+        self.assertEqual(out, {"offline": True, "without": False, "withTools": True})
+        mixer = (ROOT / "js" / "mixer.js").read_text(encoding="utf-8")
+        self.assertIn("HX.streamOut.available()", mixer)
+
     def test_meter_text_probe_stream_and_fallback(self):
         out = run_node("""
 const tProbe = {

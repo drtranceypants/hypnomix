@@ -62,7 +62,7 @@
       mx.append(h('div.mx-gap'));
       mx.append(strip(S.session.master, 'M', 'master'));
     }
-    if (HX.streamOut && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
+    if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
     root.append(mx);
     root.scrollLeft = sx;
   }

@@ -356,6 +356,12 @@
     HX.emit && HX.emit('stream-out');
   }
 
+  /* a connected engine without the io-routing tools gets no Stream button (offline the mock shows it) */
+  const NEEDS = ['io_list_hardware', 'buses_add', 'route_connect_output', 'route_disconnect_output'];
+  function available() {
+    return !(HX.mcp && HX.mcp.connected) || NEEDS.every((n) => HX.mcp.has(n));
+  }
+
   function renderAddButton() {
     const h = HX.h;
     return h('div.mx-stream-add', null,
@@ -412,6 +418,6 @@
     readLoudness, formatMeterText, targetDelta,
     listHardwareOutputs, routeBusOutput, add, remove, setTarget,
     getTarget: () => targetLufs,
-    renderAddButton, mountStrip,
+    renderAddButton, mountStrip, available,
   };
 })();
