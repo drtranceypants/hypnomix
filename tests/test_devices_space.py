@@ -31,9 +31,12 @@ def _live_delay(synced=False, time_s=0.29, tag="Delay"):
 
 
 def _live_reverb(low_cut_on=False, low_cut_hz=250.0):
+    # Live stores the input filter as a centre (BandFreq) and a width in octaves (BandWidth): 2 octaves wide puts the
+    # low cut at half the centre.
     return (f'<Reverb><On><Manual Value="true"/></On>'
-            f'<InFilter_LowCutOn><Manual Value="{"true" if low_cut_on else "false"}"/></InFilter_LowCutOn>'
-            f'<InFilter_LowCutFreq><Manual Value="{low_cut_hz}"/></InFilter_LowCutFreq></Reverb>')
+            f'<BandLowOn><Manual Value="{"true" if low_cut_on else "false"}"/></BandLowOn>'
+            f'<BandFreq><Manual Value="{low_cut_hz * 2}"/></BandFreq>'
+            f'<BandWidth><Manual Value="2"/></BandWidth></Reverb>')
 
 
 def _reaverbate():
@@ -68,6 +71,10 @@ class LiveSpaceChecks(unittest.TestCase):
         t_close = _live_track("ReturnTrack", "Delay B", _live_delay(synced=False, time_s=0.258))  # 3.2% off 250 ms
         items_c, _ = DV.review_track("Delay B", "other", t_close, None, 120.0, root_tag="ReturnTrack")
         self.assertEqual(items_c, [])
+
+        t_short = _live_track("ReturnTrack", "Double", _live_delay(synced=False, time_s=0.022))  # a doubling, not an echo
+        items_d, _ = DV.review_track("Double", "other", t_short, None, 120.0, root_tag="ReturnTrack")
+        self.assertEqual(items_d, [])
 
     def test_reverb_low_cut_and_bass_note(self):
         # No low cut -> finding

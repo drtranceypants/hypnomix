@@ -147,7 +147,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Around the scan:** `preflight` (the files before any work), `demo` (a 40-second song with labelled problems, to
   learn the loop on nothing of your own), `handoff` (the by-hand list in your DAW's words, with markers).
 - **Clean-up in a set:** `smooth`, `edges`, `clicks`, `name`, `order`, `tidy`, `unroll`, `devices` (including delay-time
-  and reverb low-cut checks for Live, REAPER and HypnoMix Studio; checked on synthetic fixtures, not yet on real songs),
+  and reverb low-cut checks for Live, REAPER and HypnoMix Studio; in REAPER only a ReaEQ high pass counts and ReaDelay is
+  not read; checked on synthetic fixtures, not yet on real songs),
   `distortion`, `sidechain`, `duck`, `automation`, `check`, `diff`.
 - **Vocals and recordings:** `tune` (with the chord check), `key`, `vocalign`, `alignset` (and the Hypnomix Align
   device and panel), `voices`, `cliplevel`, `vocallevel`, `deess`, `breaths`, `dehiss`, `cleanup`, `clipmatch`,

@@ -17,9 +17,10 @@ through its FX chain in order, so each plug-in is judged on the signal it really
   ReaEQ     read from the .rpp (`rpp_edit.ReaEQ`): a part that is not bass or drums, with real energy under
             80 Hz, a ReaEQ on the track and no high-pass band switched on gets a low-cut suggestion (by hand).
   ReaDelay, space checks (by hand): an unsynced delay more than ~5 % off the nearest musical value at the
-  ReaVerbate, song's tempo gets a suggestion; a reverb with no low cut (from its own controls or a ReaEQ on
-  ReaVerb   the track), or a low cut under ~150 Hz on a send/return, gets a low-cut suggestion, and a reverb
-            on a bass or kick track gets a note.
+  ReaVerbate, song's tempo gets a suggestion; a reverb with no low cut (a ReaEQ high pass on the track), or
+  ReaVerb   one under ~150 Hz on a send/return, gets a low-cut suggestion, and a reverb on a bass or kick
+            track gets a note. ReaDelay's and ReaVerbate's own saved settings are not read (their state's
+            layout has not been measured), so a ReaDelay is not judged and only a ReaEQ high pass counts.
   ReaGate,  their saved settings are not read: the layout of their state in the .rpp has not been measured in
   ReaLimit  REAPER, so they are listed as not judged, never guessed at.
 

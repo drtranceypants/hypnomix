@@ -16,7 +16,8 @@ order, so each device is judged on the signal it really gets:
   Limiter            on a track: how hard it works (more than ~3 dB on the loud moments = turn its Gain down)
   EQ Eight           a part that isn't bass or kick with real energy under 80 Hz and no low cut: suggest one
   Delay, Echo        an unsynced delay more than ~5 % off the nearest musical value at the song's tempo (1/4, 1/8,
-                     dotted, triplets): suggest the nearest value in ms and notes (by hand, suggestion only)
+                     dotted, triplets; shorter than a 1/16 triplet is a doubling, left alone): suggest the nearest
+                     value in ms and notes (by hand, suggestion only)
   Reverb             no low cut, or a low cut under ~150 Hz on a return/send: suggest a low cut around 200-400 Hz
                      (by hand); a reverb on a bass or kick track gets a note
 
@@ -194,8 +195,8 @@ def judge_delay(label, synced, time_ms, tempo, tol=0.05):
     if res is None:
         return None
     name, target, err = res
-    if err <= tol:
-        return None
+    if err <= tol or time_ms < (60000.0 / float(tempo)) / 6.0 * (1 - tol):
+        return None                                     # shorter than a 1/16 triplet: a doubling or slap, not an echo
     return dict(kind="delay-time", device=label, time_ms=float(time_ms), nearest=name, target_ms=float(target),
                 err=float(err), tempo=float(tempo))
 
@@ -314,15 +315,15 @@ def _live_delay_item(d, label, tempo):
 
 
 def _live_reverb_low_cut(d):
-    """Built-in low-cut frequency in Hz for a Live Reverb, or None when off."""
-    on = (v(d, "./InFilter_LowCutOn/Manual") == "true" or v(d, "./LowCutOn/Manual") == "true")
-    if not on:
+    """The low edge in Hz of a Live Reverb's input filter when its Low Cut is on, else None. The set stores the filter
+    as a centre (BandFreq, Hz) and a width (BandWidth, octaves), so the low cut sits half the width below the centre."""
+    if v(d, "./BandLowOn/Manual") != "true":
         return None
-    for k in ("InFilter_LowCutFreq", "LowCutFreq", "BandFreq"):
-        hz = manual(d, k, None)
-        if hz is not None and hz > 0:
-            return float(hz)
-    return 200.0
+    hz = manual(d, "BandFreq", None)
+    width = manual(d, "BandWidth", None)
+    if hz is None or hz <= 0:
+        return 200.0
+    return float(hz) / 2 ** (max(0.0, float(width or 0.0)) / 2)
 
 
 def review_track(name, role, t, x, tempo, root_tag="AudioTrack", probe=None):
