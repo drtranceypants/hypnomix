@@ -249,8 +249,9 @@ class PageWiring(unittest.TestCase):
         self.assertLess(app.index("case e.altKey && (e.code === 'Equal'"), app.index("case k === '+' || k === '=':"), "⌥+ is the height key before + is the zoom key")
         for old in ("case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;", "case k === '+' || k === '=': HX.zoomBy(", "case k === '-' || k === '_': HX.zoomBy(", "case k === 'f' || k === 'F':"):
             self.assertIn(old, app, "an existing key keeps its meaning")
-        for row in ("['Zoom in / out in time', '+ −  (pinch, ⌘-scroll)']", "['Zoom to fit the song', 'Z']", "['All tracks taller / shorter', '⌥+ ⌥−  (⌥-scroll)']", "['One track taller / shorter',"):
-            self.assertIn(row, app)
+        keys = (ROOT / "hypnomix" / "app" / "daw" / "js" / "shortcuts.js").read_text(encoding="utf-8")   # the '?' overlay's list lives in shortcuts.js
+        for row in ("label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)'", "label: 'Zoom to fit the song', keys: 'Z'", "label: 'All tracks taller / shorter', keys: '⌥+ ⌥−  (⌥-scroll)'", "label: 'One track taller / shorter',"):
+            self.assertIn(row, keys)
 
     def test_the_wiki_and_the_docs_say_it(self):
         wiki = (ROOT / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
