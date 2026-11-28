@@ -244,7 +244,7 @@
   function devOp(t, devName, pName, v) {
     const di = t.devices.findIndex((d) => d.name === devName); if (di < 0) return null;
     const pi = t.devices[di].params.findIndex((p) => p.n === pName); if (pi < 0) return null;
-    return { trackId: t.id, param: 'devParam', key: [di, pi], after: v, realIndex: t.devices[di].params[pi].realIndex };
+    return Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], after: v, realIndex: t.devices[di].params[pi].realIndex }, t.devices[di].real ? { pluginIndex: t.devices[di].index } : null);
   }
   const clipOp = (t, name, add) => { const c = t && t.clips.find((c) => c.name === name); return c ? { trackId: t.id, param: 'clipGain', key: c.id, after: Math.round((c.gainDb + add) * 10) / 10 } : null; };
 

@@ -988,7 +988,7 @@
     values.forEach(([pi, v]) => {
       const p = d.params[pi]; if (!p) return;
       const val = HX.clamp(v, p.min, p.max);
-      const op = { trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex };
+      const op = Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
       const before = HX.getVal(op);
       if (Math.abs(before - val) < 1e-9) return;
       HX.live(op, val);

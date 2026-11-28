@@ -330,7 +330,9 @@ changes made by the Assistant or another client, and a track added or removed el
 session again. Track order is `track_reorder {order}` (one undo step in the view; the engine cannot undo it), delete
 is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color`. The device chain is the track's
 real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in describes them) call
-`plugin_set_parameter_by_index_value`, the light `plugin_set_enabled`, dragging a title `plugin_reorder`, × twice
+`plugin_set_parameter_by_index_value`, the light `plugin_set_enabled` (the plug-in index sent is the engine's own
+index from `track_get_info`, not the device's place in the chain shown, because the engine hides some processors),
+dragging a title `plugin_reorder`, × twice
 `plugin_remove`, and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
 are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. Output parameters (the Hypnomix Probe's
 loudness and peaks, a compressor's gain reduction) are shown as readings, refreshed every second while playing (the

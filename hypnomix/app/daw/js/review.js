@@ -540,7 +540,7 @@
       const pi = t.devices[di].params.findIndex((p) => p.n === x.p); const p = t.devices[di].params[pi];
       const base = p.v;
       const after = x.p === 'Hi-Mid' ? base + amount : amount;
-      return [{ trackId: t.id, param: 'devParam', key: [di, pi], before: base, after: Math.round(after * 100) / 100 }];
+      return [Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], before: base, after: Math.round(after * 100) / 100 }, t.devices[di].real ? { pluginIndex: t.devices[di].index } : null)];
     }
     return [];
   }
