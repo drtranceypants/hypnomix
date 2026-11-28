@@ -311,9 +311,9 @@
 
   /* the tempo track: a row above the tracks */
   const TEMPO_T = { id: '__tempo', name: 'Tempo', clips: [], devices: [], sends: [], color: '#888' };
-  A.tempoRows = () => (A.tempo.shown && !HX.isSimple() ? [{ t: TEMPO_T, y: 0, hgt: TEMPO_H, tempoLane: true }] : []);   /* Simple hides it */
+  A.tempoRows = () => (A.tempo.shown && !(HX.isSimple && HX.isSimple()) ? [{ t: TEMPO_T, y: 0, hgt: TEMPO_H, tempoLane: true }] : []);   /* Simple hides it */
   A.tempoHeader = function () {
-    if (!A.tempo.shown || HX.isSimple()) return [];
+    if (!A.tempo.shown || (HX.isSimple && HX.isSimple())) return [];
     const pts = A.tempo.points, ramps = pts.filter((p) => p.ramped).length;
     const sub = pts.length ? pts.length + ' tempo' + (pts.length === 1 ? '' : 's') + (ramps ? ' · ' + ramps + ' ramp' + (ramps === 1 ? '' : 's') : '') : A.tempo.loaded ? 'no tempo map' : 'reading…';
     return [h('div.th.tempo', { style: { height: TEMPO_H + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'tempo',

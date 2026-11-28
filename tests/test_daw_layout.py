@@ -250,8 +250,8 @@ console.log(JSON.stringify({ used: HX.simpleHiddenFeatures() }));
         self.assertIn("HX.on('cues-structure', () => HX.syncSimpleNotice());", app_js)
         auto_js = read("js/automation.js")
         # a tempo track left shown in Full is not drawn in Simple (its button is hidden there)
-        self.assertIn("A.tempo.shown && !HX.isSimple()", auto_js)
-        self.assertIn("if (!A.tempo.shown || HX.isSimple()) return [];", auto_js)
+        self.assertIn("A.tempo.shown && !(HX.isSimple && HX.isSimple())", auto_js)
+        self.assertIn("if (!A.tempo.shown || (HX.isSimple && HX.isSimple())) return [];", auto_js)
 
 
 if __name__ == "__main__":
