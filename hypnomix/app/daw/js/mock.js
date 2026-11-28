@@ -867,4 +867,63 @@
       HX.emit('select');
     },
   };
+
+  /* ── mock plug-in health tools (plugin_scan_status, plugin_blocklist, plugin_rescan) ── */
+  const mockHealth = {
+    scanning: false,
+    currentPlugin: '',
+    failed: [
+      { format: 'vst3', path: '/Library/Audio/Plug-Ins/VST3/BrokenDemo.vst3', status: 'blacklisted', reason: 'Cannot load VST3 module' },
+    ],
+    bypassed: [
+      { id: 'vst3:watchdog-1', name: 'Heavy Reverb', elapsedMs: 620, reason: 'Process call stalled past watchdog limit' },
+    ],
+    blocklist: [
+      { id: 'au:bad-crash', reason: 'Crashed engine during previous load' },
+    ],
+    rescanCalls: 0,
+  };
+  HX.MOCK_PLUGIN_HEALTH = mockHealth;
+  HX.mockPluginHealthTools = {
+    call(name, args) {
+      args = args || {};
+      if (name === 'plugin_scan_status') {
+        return Promise.resolve({
+          scanning: mockHealth.scanning,
+          currentPlugin: mockHealth.currentPlugin,
+          failed: mockHealth.failed.map((x) => Object.assign({}, x)),
+          bypassed: mockHealth.bypassed.map((x) => Object.assign({}, x)),
+        });
+      }
+      if (name === 'plugin_blocklist') {
+        if (args.action === 'remove') {
+          if (!args.id) return Promise.reject(new Error('Missing id for plugin_blocklist remove'));
+          const before = mockHealth.blocklist.length;
+          mockHealth.blocklist = mockHealth.blocklist.filter((x) => x.id !== args.id);
+          return Promise.resolve({ ok: true, action: 'remove', id: args.id, removed: mockHealth.blocklist.length < before, count: mockHealth.blocklist.length, entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
+        }
+        if (args.action === 'clear_bypassed') {
+          const before = mockHealth.bypassed.length;
+          if (args.id) mockHealth.bypassed = mockHealth.bypassed.filter((x) => x.id !== args.id);
+          else mockHealth.bypassed = [];
+          return Promise.resolve({ ok: true, action: 'clear_bypassed', id: args.id || '', cleared: before - mockHealth.bypassed.length });
+        }
+        return Promise.resolve({ ok: true, action: 'list', count: mockHealth.blocklist.length, entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
+      }
+      if (name === 'plugin_rescan') {
+        mockHealth.rescanCalls++;
+        mockHealth.lastRescanArgs = Object.assign({}, args);
+        if (args.force) {
+          if (Array.isArray(args.formats) && args.formats.length) {
+            const fmts = new Set(args.formats.map((f) => String(f).toLowerCase()));
+            mockHealth.failed = mockHealth.failed.filter((x) => !fmts.has(String(x.format || '').toLowerCase()));
+          } else {
+            mockHealth.failed = [];
+          }
+        }
+        return Promise.resolve({ ok: true, started: true, scanning: false });
+      }
+      return Promise.reject(new Error('Unknown mock plugin health tool: ' + name));
+    },
+  };
 })();

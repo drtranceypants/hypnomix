@@ -306,6 +306,8 @@ def is_engine(url, timeout=1.5):
 # Live warp (an engine that has it): warp_status only reads; warp_set_options sets the unit cache and read-ahead for
 # this run of the engine only (not saved, no undo, and the engine does not mark its session changed). A region's warp,
 # warp mode, follow-tempo switch and a bake are kept in the session file: changes.
+# Plug-in health: the scan status, the blocklist and a rescan belong to the engine's plug-in list on this computer, not
+# to the open session, so reading them (the app does, on every connection) or trying a plug-in again never marks it unsaved.
 READ_ONLY_TOOLS = frozenset("""
     hello_world session_get_info session_list_snapshots session_quick_snapshot session_export_mix export_status
     meters_get markers_list midi_note_get_json midi_note_list plugin_get_description plugin_list_available
@@ -318,6 +320,7 @@ READ_ONLY_TOOLS = frozenset("""
     automation_list automation_get tempo_get_map
     warp_status warp_set_options
     plugin_editor_state plugin_editor_open plugin_editor_close
+    plugin_scan_status plugin_blocklist plugin_rescan
 """.split())
 # Tools the page may not call through POST /mcp: the meter stream's address and token are the app's (daw_meters.py
 # relays the stream on the app's own origin), so neither reaches a page or the Assistant.
@@ -506,6 +509,8 @@ class Engine:
         self._tools = (0.0, None)
         self.dummy = False                         # started on the Dummy backend because no audio device would start
         self.notice = ""                           # a plain note for the DAW view (why there is no sound)
+        self.hung_plugin = False                   # True after exit code 75 (audio thread hung by a plug-in)
+        self.hung_at = 0.0                         # when that exit 75 was seen: the page tells one hang from the next
         self.backend = ""                          # the backend the engine said it runs on (its READY line)
         self.dirty = False                         # a changing call went through since the last save (or since it started)
         self._imports = 0                          # session_import_audio calls in flight: the engine answers nothing else meanwhile
@@ -545,6 +550,8 @@ class Engine:
         """Start our engine (on a session, a new one, or none). Without an engine program, attach instead."""
         if session:
             session = snapshot(session)                # a folder works too (`--session DIR`, /api/daw/start)
+        if _restart_gen is None:
+            self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
@@ -1014,7 +1021,11 @@ class Engine:
                 return
             self.restarts.append(now)
             self.state = "crashed"
-            self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
+            if code == 75:
+                self.hung_plugin, self.hung_at = True, round(time.time(), 3)
+                self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
+            else:
+                self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
         self.start(wait=False, _restart_gen=gen)
 
     # ---------------------------------------------------------------- talking to it
@@ -1186,6 +1197,7 @@ class Engine:
                         session=self.session, new=list(self.new) if self.new else None, error=self.error,
                         restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
                         backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
+                        hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
                         dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)

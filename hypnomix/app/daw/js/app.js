@@ -515,7 +515,7 @@
     HX.mcp.disconnect();
     setConn('err', 'Start');
     HX.$('#engineStatus').textContent = 'Engine stopped unexpectedly · ' + S.session.name + ' stays on screen (edits wait): press Start to open it again';
-    HX.toast('The engine stopped unexpectedly: press Start (top right) to open the session again. Changes you had not saved may be lost with it, and the undo history is dropped when the session is read again.', 8000);
+    HX.toast(HX.pluginHealth ? HX.pluginHealth.formatStoppedMessage(st) : 'The engine stopped unexpectedly: press Start (top right) to open the session again. Changes you had not saved may be lost with it, and the undo history is dropped when the session is read again.', 8000);
     HX.log('err', 'engine · ' + ((st && st.error) || 'stopped unexpectedly'));
   }
   HX.engineLostShown = engineLost;

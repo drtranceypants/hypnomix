@@ -140,6 +140,12 @@ bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engin
 streaming`): never the name the engine's MCP surface gives itself in its `initialize` reply, so renaming that surface
 changes nothing on the page. Tests: `tests/test_daw_topbar.py`.
 
+**Plug-in notices.** When the engine lists `plugin_scan_status` and `plugin_blocklist` (`tools/list`, read at runtime; the feature is hidden
+otherwise), a plug-in that failed its scan, was blocklisted after a crash or audio-thread hang (exit code 75 sets `hung_plugin` and `hung_at` in `ENGINE.status()` until a start the person asks for; the page acts on each `hung_at` once, a reload included), or was bypassed by the watchdog gets one calm dialog per
+plug-in (`js/plugin_health.js`): what happened, that the session is safe, **Keep it off** (remembered per kind and id, and clearing bypassed entries via `plugin_blocklist` `clear_bypassed`) or **Try again** (`plugin_blocklist` remove, or `plugin_rescan` for the item's format, or every format when it is not one `plugin_rescan` takes; scan failures are skipped while `plugin_scan_status.scanning` is true). The three tools are on `READ_ONLY_TOOLS` (the engine's plug-in list, not the session), so they never mark it unsaved,
+and the Assistant is never offered them (`daw_assist.NEVER_OFFERED`): unblocking or rescanning is the person's choice in that dialog.
+Tested against the app mock and `daw.py`: `tests/test_daw_plugin_crash.py`. Wiki: the DAW article.
+
 **Guided tours.** The DAW view can show people around on its own screen, optionally: the first time it opens, a small
 card offers **Show me around** or **Not now** (it takes no focus, and the answer is remembered); the **Tour** button in the
 top bar (and **Take a tour** in the `?` list) opens the six tours (First look, Edit a region, Mix, Scan and review, Ask the
