@@ -1024,7 +1024,8 @@ def _append_intsend(root, route_el, target_route_el, send_db):
         "name": f"Send to {target_route_el.get('name', '')}",
         "active": "1",
         "type": "intsend",
-        "send-to": target_route_el.get("id", ""),
+        "role": "Aux",
+        "target": target_route_el.get("id", ""),
     })
     amp = ET.SubElement(pr, "Processor", {"id": str(AE._next_id(root)), "name": "Amp", "active": "1", "type": "amp"})
     ET.SubElement(amp, "Controllable", {
