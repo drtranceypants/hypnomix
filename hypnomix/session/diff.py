@@ -285,12 +285,17 @@ def main():
     a = ap.parse_args()
     from hypnomix import project as PJ
     ka, kb = PJ.daw_of(a.old), PJ.daw_of(a.new)
+    refusal = None
     if ka is None:
-        raise SystemExit(f"{Path(a.old).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)")
-    if kb is None:
-        raise SystemExit(f"{Path(a.new).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)")
-    if ka != kb:
-        raise SystemExit(f"cannot compare a {PJ.NAMES[ka]} project with a {PJ.NAMES[kb]} project: give two of the same kind")
+        refusal = f"{Path(a.old).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)"
+    elif kb is None:
+        refusal = f"{Path(a.new).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)"
+    elif ka != kb:
+        kinds = {"live": "a Live set", "reaper": "a REAPER project", "ardour": "a HypnoMix Studio session"}
+        refusal = f"cannot compare {kinds[ka]} with {kinds[kb]}: give two of the same kind"
+    if refusal:                                     # one sentence, exit code 2, like any other refused input
+        print(refusal, file=sys.stderr)
+        sys.exit(2)
     if ka == "live":
         rows = diff(a.old, a.new, a.all)
     else:

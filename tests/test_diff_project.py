@@ -33,8 +33,8 @@ def _run_cli(*args):
             except SystemExit as e:
                 if isinstance(e.code, int):
                     code = e.code
-                else:
-                    code = 2
+                else:                       # SystemExit("text") ends the real program with exit code 1
+                    code = 1
                     msg = str(e.code)
     finally:
         sys.argv = old_argv
@@ -171,6 +171,10 @@ class TestDiffMixedKinds(unittest.TestCase):
             self.assertEqual(code2, 2)
             self.assertIn("same kind", msg2)
             self.assertEqual(len(msg2.strip().splitlines()), 1)
+
+            code3, _, msg3 = _run_cli(Path(td) / "Demo.txt", rpp)
+            self.assertEqual(code3, 2)
+            self.assertIn("not a project HypnoMix can read", msg3)
 
 
 if __name__ == "__main__":
