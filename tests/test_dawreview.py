@@ -222,5 +222,100 @@ class JobSteps(unittest.TestCase):
         self.assertTrue(any("division by zero" in x for x in SV.JOB["log"]))
 
 
+class SpectrumEvidence(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.home = Path(self.td.name).resolve()
+        self.env = mock.patch.dict("os.environ", {"HYPNOMIX_APP_HOME": str(self.home / "app")})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.td.cleanup()
+
+    def _write_wav(self, path, y, sr=48000):
+        import soundfile as sf
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(str(path), y, sr, subtype="PCM_16")
+
+    def test_1khz_tone_peaks_in_1khz_band(self):
+        import numpy as np
+        sr = 48000
+        t = np.arange(sr * 2, dtype=np.float32) / sr
+        y = 0.5 * np.sin(2.0 * np.pi * 1000.0 * t)
+        p = self.home / "tone.wav"
+        self._write_wav(p, y, sr)
+        vals = DR._spectrum(p, 0.0, 2.0)
+        self.assertEqual(len(vals), len(DR._SPEC_FREQS))
+        peak_hz = DR._SPEC_FREQS[int(np.argmax(vals))]
+        self.assertAlmostEqual(peak_hz, 1000.0, delta=1.0)
+        self.assertGreater(max(vals) - float(np.median(vals)), 30.0)
+
+    def test_pink_noise_is_flat_within_3db(self):
+        import numpy as np
+        sr = 48000
+        rng = np.random.default_rng(42)
+        n = sr * 4
+        white = rng.standard_normal(n)
+        X = np.fft.rfft(white)
+        f = np.fft.rfftfreq(n, 1.0 / sr)
+        scale = np.where(f > 0, 1.0 / np.sqrt(np.maximum(f, 1.0)), 0.0)
+        pink = np.fft.irfft(X * scale, n=n).astype(np.float32)
+        pink = 0.25 * pink / (np.max(np.abs(pink)) + 1e-9)
+        p = self.home / "pink.wav"
+        self._write_wav(p, pink, sr)
+        vals = DR._spectrum(p, 0.0, 4.0)
+        mid = [v for fc, v in zip(DR._SPEC_FREQS, vals) if 80.0 <= fc <= 12000.0]
+        self.assertLessEqual(max(mid) - min(mid), 3.0)
+
+    def test_finding_band_for_masking_and_others(self):
+        m = dict(tool="masking", kind="masking", track="Keys", where="220 Hz",
+                 problem="fights with 'Lead' in 160–315 Hz (warmth/mud): similar level there 60% of the time",
+                 eq=dict(freq=224.0, q=1.4, gain_db=-2.0))
+        self.assertEqual(DR.finding_band(m), [160.0, 315.0])
+        m2 = dict(tool="masking", kind="masking", track="Keys", where="3500 Hz",
+                  problem="fights with 'Lead' in 2.5–5k (bite/intelligibility)")
+        self.assertEqual(DR.finding_band(m2), [2500.0, 5000.0])
+        sib = dict(tool="deess", kind="sibilance", track="Lead", problem="harsh 's' sounds")
+        self.assertEqual(DR.finding_band(sib), [4000.0, 10000.0])
+        mud = dict(tool="eq", kind="mud", track="Keys", problem="muddy low mids")
+        self.assertEqual(DR.finding_band(mud), [160.0, 500.0])
+        low = dict(tool="devices", kind="eq-lowcut", track="Lead", problem="low end rumble")
+        self.assertEqual(DR.finding_band(low), [20.0, 120.0])
+        plain = dict(tool="clips", kind="spike", track="Keys", where="2.1.01 (2.00 s)", problem="a burst")
+        self.assertIsNone(DR.finding_band(plain))
+
+    def test_route_and_cache(self):
+        import numpy as np
+        d = SV.work() / "scan" / "Demo (DAW)"
+        d.mkdir(parents=True)
+        sess = self.home / "Demo" / "Demo.ardour"
+        sess.parent.mkdir(parents=True)
+        sess.write_text('<Session version="7003"/>', encoding="utf-8")
+        sr = 48000
+        t = np.arange(sr * 2, dtype=np.float32) / sr
+        trk = d / "raw" / "renders" / "Keys.wav"
+        mix = d / DR.MIX_NAME
+        self._write_wav(trk, 0.5 * np.sin(2.0 * np.pi * 1000.0 * t), sr)
+        self._write_wav(mix, 0.2 * np.sin(2.0 * np.pi * 440.0 * t), sr)
+        (d / "daw-session.json").write_text(json.dumps(dict(session=str(sess), mix=str(mix))), encoding="utf-8")
+        fs = [dict(id="mask-1", tool="masking", kind="masking", severity="medium", track="Keys",
+                   where="1000 Hz", problem="fights with 'Lead' in 630–1.25k (honk)", applies="manual")]
+        (d / "findings.json").write_text(json.dumps(dict(set=str(sess), notes=[], findings=fs)), encoding="utf-8")
+        code, ev = DR.handle_get(SV, "/api/dawreview/evidence", {"dir": str(d), "id": "mask-1"})
+        self.assertEqual(code, 200)
+        self.assertEqual(ev["band"], [630.0, 1250.0])
+        self.assertIsNotNone(ev["spectrum"])
+        self.assertEqual(len(ev["spectrum"]["curves"]), 2)
+        self.assertEqual(ev["spectrum"]["curves"][0]["label"], "Keys")
+        self.assertEqual(ev["spectrum"]["curves"][1]["label"], "mix")
+        self.assertTrue((d / "evidence-spectrum.json").exists())
+        # second call uses the cache without recomputing _spectrum
+        with mock.patch.object(DR, "_spectrum", side_effect=AssertionError("should use cache")):
+            code2, ev2 = DR.handle_get(SV, "/api/dawreview/evidence", {"dir": str(d), "id": "mask-1"})
+        self.assertEqual(code2, 200)
+        self.assertEqual(ev2["spectrum"]["curves"], ev["spectrum"]["curves"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -286,6 +286,127 @@ def _env(path, t0, t1, points=320):
     return [round(max(-90.0, float(x)), 1) for x in v]
 
 
+_SPEC_FREQS = [round(1000.0 * (2.0 ** (k / 6.0)), 1) for k in range(-34, 26)
+               if 20.0 <= 1000.0 * (2.0 ** (k / 6.0)) <= 20000.0]
+
+
+def _spectrum(path, t0, t1):
+    """Average 1/6-octave spectrum (20 Hz–20 kHz, dBFS) of an audio file between t0 and t1 seconds, numpy only."""
+    import numpy as np
+    import soundfile as sf
+    info = sf.info(str(path))
+    sr = info.samplerate
+    a, b = max(0, int(t0 * sr)), min(info.frames, int(t1 * sr))
+    if b <= a:
+        return []
+    n_fft = 16384
+    span_n = b - a
+    max_frames = 32
+    frames = []
+    if span_n > sr * 20:
+        with sf.SoundFile(str(path)) as fh:
+            for i in range(max_frames):
+                s = a + int(i * max(0, span_n - n_fft) / max(1, max_frames - 1))
+                fh.seek(s)
+                y = fh.read(n_fft, dtype="float32", always_2d=True).mean(1)
+                if len(y) < n_fft:
+                    y = np.pad(y, (0, n_fft - len(y)))
+                frames.append(y)
+    else:
+        y, _ = sf.read(str(path), start=a, stop=b, dtype="float32", always_2d=True)
+        y = y.mean(1)
+        if len(y) <= n_fft:
+            frames.append(np.pad(y, (0, n_fft - len(y))))
+        else:
+            hop = max(n_fft // 2, (len(y) - n_fft) // max(1, max_frames - 1))
+            for s in range(0, len(y) - n_fft + 1, hop):
+                frames.append(y[s:s + n_fft])
+                if len(frames) >= max_frames:
+                    break
+    w = np.hanning(n_fft).astype(np.float32)
+    X = np.fft.rfft(np.stack(frames) * w, axis=1)
+    P = np.mean(X.real ** 2 + X.imag ** 2, axis=0) * (2.0 / (float(w.sum()) ** 2))
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / sr)
+    half = 2.0 ** (1.0 / 12.0)
+    out = []
+    for fc in _SPEC_FREQS:
+        lo, hi = fc / half, fc * half
+        mask = (freqs >= lo) & (freqs < hi)
+        if np.any(mask):
+            e = float(P[mask].sum())
+        else:
+            idx = int(np.argmin(np.abs(freqs - fc)))
+            e = float(P[idx])
+        out.append(round(max(-90.0, float(10.0 * np.log10(e + 1e-12))), 1))
+    return out
+
+
+def _cached_spectrum(d, path, t0, t1):
+    """Cache 1/6-octave spectra next to the scan (invalidated when the audio file's mtime or size changes)."""
+    from hypnomix.core import atomic
+    st = path.stat()
+    key = f"{path.name}|{st.st_mtime_ns}|{st.st_size}|{t0:.3f}|{t1:.3f}"
+    cp = Path(d) / "evidence-spectrum.json"
+    cache = atomic.load_json(cp, {}, warn=False)
+    cache = cache if isinstance(cache, dict) else {}
+    if key in cache and isinstance(cache[key], list) and len(cache[key]) == len(_SPEC_FREQS):
+        return cache[key]
+    vals = _spectrum(path, t0, t1)
+    if vals:
+        cache[key] = vals
+        try:
+            atomic.write_json(cp, cache)
+        except OSError:
+            pass
+    return vals
+
+
+def _parse_hz(val, unit):
+    v = float(val)
+    return v * 1000.0 if unit and unit.lower().startswith("k") else v
+
+
+def finding_band(f):
+    """Frequency range [lo, hi] in Hz to highlight for a finding, or None when it is not frequency-specific."""
+    b = f.get("band")
+    if isinstance(b, (list, tuple)) and len(b) == 2 and all(isinstance(x, (int, float)) for x in b):
+        return [round(max(20.0, float(b[0])), 1), round(min(20000.0, float(b[1])), 1)]
+    text = " ".join(str(f.get(k) or "") for k in ("problem", "where", "fix"))
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(k)?(?:hz)?\s*(?:–|-|to)\s*(\d+(?:\.\d+)?)\s*(k)?(?:hz)?", text, re.I)
+    if m and (m.group(2) or m.group(4) or "hz" in m.group(0).lower()):
+        u2 = m.group(4) or ""
+        u1 = m.group(2) or (u2 if float(m.group(1)) < 30 and u2 else "")
+        lo, hi = _parse_hz(m.group(1), u1), _parse_hz(m.group(3), u2)
+        if 20.0 <= lo < hi <= 20000.0:
+            return [round(lo, 1), round(hi, 1)]
+    m = re.search(r"below\s+(\d+(?:\.\d+)?)\s*(k)?hz", text, re.I)
+    if m:
+        hi = _parse_hz(m.group(1), m.group(2))
+        if 20.0 < hi <= 20000.0:
+            return [20.0, round(hi, 1)]
+    eq = f.get("eq") if isinstance(f.get("eq"), dict) else {}
+    if isinstance(eq.get("freq"), (int, float)) and eq["freq"] > 0:
+        fc = float(eq["freq"])
+        q = max(0.3, float(eq.get("q") or 1.4))
+        r = (1.0 + 1.0 / (4.0 * q * q)) ** 0.5 + 1.0 / (2.0 * q)
+        return [round(max(20.0, fc / r), 1), round(min(20000.0, fc * r), 1)]
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(k)?hz\b", str(f.get("where") or ""), re.I)
+    if m:
+        fc = _parse_hz(m.group(1), m.group(2))
+        if 20.0 <= fc <= 20000.0:
+            return [round(max(20.0, fc / 1.414), 1), round(min(20000.0, fc * 1.414), 1)]
+    tag = " ".join(str(f.get(k) or "").lower() for k in ("tool", "kind", "problem"))
+    if any(w in tag for w in ("deess", "sibilan", "harsh", "ess")):
+        return [4000.0, 10000.0]
+    if any(w in tag for w in ("mud", "boxy", "boxiness", "lowmid")):
+        return [160.0, 500.0]
+    if any(w in tag for w in ("low end", "low-end", "low_end", "sub bass", "rumble", "eq-lowcut", "highpass")):
+        return [20.0, 120.0]
+    if any(w in tag for w in ("dehiss", "hiss")):
+        return [6000.0, 20000.0]
+    return None
+
+
 def evidence(srv, d, fid):
     p = findings(srv, d)
     f = next((x for x in p["findings"] if x["id"] == fid), None)
@@ -304,23 +425,28 @@ def evidence(srv, d, fid):
     import soundfile as sf
     ref = src or mix
     if ref is None:
-        return dict(id=fid, curves=[], note="no audio to show for this finding")
+        return dict(id=fid, curves=[], spectrum=None, band=finding_band(f), note="no audio to show for this finding")
     dur = sf.info(str(ref)).duration
     at = f.get("at_s")
     e = f.get("edit") or {}
-    if at is None:
+    if at is None or at >= dur:
         t0, t1, span = 0.0, dur, None
+        st0, st1 = 0.0, dur
     else:
         end = float(e["t1"]) if isinstance(e.get("t1"), (int, float)) else at
         t0, t1, span = max(0.0, at - 3.0), min(dur, end + 3.0), [at, end]
-    curves = []
+        st0, st1 = (at, min(dur, end)) if end > at + 0.05 else (max(0.0, at - 2.0), min(dur, at + 2.0))
+    curves, spec_curves = [], []
     if src:
-        curves.append(dict(label=f.get("engine_track") or src.stem, values=_env(src, t0, t1)))
-    if mix and f.get("track") != "mix":
+        lbl = f.get("engine_track") or src.stem
+        curves.append(dict(label=lbl, values=_env(src, t0, t1)))
+        spec_curves.append(dict(label=lbl, values=_cached_spectrum(d, src, st0, st1)))
+    if mix:
         curves.append(dict(label="mix", values=_env(mix, t0, t1)))
-    elif mix:
-        curves.append(dict(label="mix", values=_env(mix, t0, t1)))
+        spec_curves.append(dict(label="mix", values=_cached_spectrum(d, mix, st0, st1)))
+    spectrum = dict(freqs=_SPEC_FREQS, t0=round(st0, 3), t1=round(st1, 3), curves=spec_curves) if spec_curves else None
     return dict(id=fid, t0=round(t0, 3), t1=round(t1, 3), span=span, curves=curves,
+                spectrum=spectrum, band=finding_band(f),
                 source=str(src or mix), note="short-term level (RMS, dBFS)")
 
 

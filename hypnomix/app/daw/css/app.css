@@ -522,6 +522,7 @@ button { cursor: default; }
 .rv-detail .meta span b { color: var(--tx0); font-weight: 500; font-family: var(--mono); }
 .rv-detail p { margin: 0; color: var(--tx1); line-height: 1.55; max-width: 72ch; font-size: var(--fs-m); }
 .rv-detail canvas { width: 100%; height: 150px; display: block; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); }
+.rv-detail canvas.rv-spec { height: 120px; }
 .rv-fix { border: 1px solid var(--line2); border-radius: var(--r3); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); background: var(--bg2); }
 .rv-fix .fx { display: flex; align-items: center; gap: var(--s4); flex-wrap: wrap; }
 .rv-fix .fx .what { color: var(--tx0); font-weight: 500; font-size: var(--fs-m); }

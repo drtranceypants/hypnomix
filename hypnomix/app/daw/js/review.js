@@ -407,7 +407,8 @@
     const t = trackOf(f);
     det.append(h('h2', null, f.problem),
       h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f)))));
-    const cv = h('canvas'); det.append(cv);
+    const cv = h('canvas'), sp = h('canvas.rv-spec', { role: 'img', tabindex: '0', 'aria-label': 'Track spectrum' });
+    det.append(cv, sp);
     const fx = h('div.rv-fix', null,
       h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix || '—')),
       h('div.fx', null, h('span.tool', null, f.handling_text + (f.edit ? ' · ' + JSON.stringify(f.edit) : ''))));
@@ -436,7 +437,7 @@
     if (R.data.fix_log && count('applied')) det.append(h('details', null, h('summary.label', null, 'What Apply wrote (fix log)'), h('pre.mono', { style: { whiteSpace: 'pre-wrap', fontSize: '10.5px', color: 'var(--tx2)' } }, R.data.fix_log.split('\n## fix run').pop().slice(-2400))));
     det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change with a note · B A/B · P play here'));
     el.append(h('div.rv-split', null, lst, det));
-    evidence(cv, f);
+    evidence(cv, sp, f);
   }
   function abBox(f) {
     const row = abRow(f), box = h('div.rv-actions');
@@ -452,16 +453,69 @@
     return box;
   }
 
-  /* ── evidence: the level of the finding's track (and of the bounced mix) around the spot, from the scan ── */
-  async function evidence(cv, f) {
+  /* ── evidence: the level and spectrum of the finding's track (and of the bounced mix) around the spot, from the scan ── */
+  async function evidence(cv, sp, f) {
     let ev = R.ev[f.id];
     if (!ev) {
       paint(cv, null, 'Reading the evidence…');
+      paintSpectrum(sp, null, 'Reading the spectrum…');
       try { ev = R.ev[f.id] = await api.get('/api/dawreview/evidence?' + qs({ dir: R.data.dir, id: f.id })); }
-      catch (e) { ev = R.ev[f.id] = { curves: [], note: e.message }; }
+      catch (e) { ev = R.ev[f.id] = { curves: [], spectrum: null, note: e.message }; }
       if (list()[R.cur] !== f) return;
     }
-    requestAnimationFrame(() => paint(cv, ev));
+    requestAnimationFrame(() => { paint(cv, ev); paintSpectrum(sp, ev); });
+  }
+  function fmtHz(hz) { return hz >= 1000 ? (Math.round(hz / 100) / 10).toString().replace(/\.0$/, '') + ' kHz' : Math.round(hz) + ' Hz'; }
+  function spectrumSummary(ev) {
+    const sp = ev && ev.spectrum;
+    if (!sp || !sp.freqs || !sp.freqs.length || !sp.curves || !sp.curves.length) return 'No spectrum for this finding';
+    const tr = sp.curves[0], mx = sp.curves.length > 1 ? sp.curves[1] : null;
+    if (!tr.values || !tr.values.length) return 'No spectrum for this finding';
+    let best = 0;
+    for (let i = 1; i < tr.values.length; i++) if (tr.values[i] > tr.values[best]) best = i;
+    const fc = sp.freqs[best], lo = fc / Math.pow(2, 1 / 6), hi = fc * Math.pow(2, 1 / 6);
+    const span = fmtHz(lo) + '–' + fmtHz(hi);
+    let txt = 'Spectrum: strongest at ' + span;
+    if (mx && mx.values && mx.values[best] != null) {
+      const diff = Math.round(tr.values[best] - mx.values[best]);
+      txt += diff > 0 ? ', ' + diff + ' dB over the mix' : diff < 0 ? ', ' + Math.abs(diff) + ' dB under the mix' : ', matching the mix';
+    }
+    if (ev.band && ev.band.length === 2) txt += ' · problem band ' + fmtHz(ev.band[0]) + '–' + fmtHz(ev.band[1]);
+    return txt;
+  }
+  function paintSpectrum(cv, ev, msg) {
+    if (!cv) return;
+    const summary = ev ? spectrumSummary(ev) : (msg || 'Track spectrum');
+    cv.setAttribute && cv.setAttribute('aria-label', summary);
+    if (!cv.isConnected) return;
+    const w = cv.clientWidth, hh = cv.clientHeight, ctx = HX.fitCanvas(cv, w, hh);
+    const C = { g: HX.css('--grid2'), t3: HX.css('--tx3'), ai: HX.css('--ai'), bad: HX.css('--bad') };
+    ctx.clearRect(0, 0, w, hh);
+    ctx.font = '9.5px ' + HX.css('--mono'); ctx.fillStyle = C.t3;
+    const sp = ev && ev.spectrum;
+    if (!sp || !sp.freqs || !sp.freqs.length || !sp.curves || !sp.curves.length) { ctx.fillText(msg || 'No spectrum for this finding', 10, hh / 2); return; }
+    const pad = 30, pw = w - pad - 8, ph = hh - 26, lo = -72, hi = 0;
+    const lMin = Math.log10(20), lMax = Math.log10(20000);
+    const xAt = (hz) => pad + ((Math.log10(HX.clamp(hz, 20, 20000)) - lMin) / (lMax - lMin)) * pw;
+    const yAt = (v) => 8 + (1 - (HX.clamp(v, lo, hi) - lo) / (hi - lo)) * ph;
+    ctx.strokeStyle = C.g; ctx.lineWidth = 1;
+    [-12, -36, -60].forEach((v) => { const y = Math.round(yAt(v)) + 0.5; ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - 8, y); ctx.stroke(); ctx.fillText(String(v), 4, y + 3); });
+    [[100, '100'], [1000, '1k'], [10000, '10k']].forEach(([hz, lab]) => {
+      const x = Math.round(xAt(hz)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, 8); ctx.lineTo(x, 8 + ph); ctx.stroke();
+      ctx.fillText(lab, x - ctx.measureText(lab).width / 2, hh - 6);
+    });
+    if (ev.band && ev.band.length === 2) {
+      const x0 = xAt(ev.band[0]), x1 = Math.max(x0 + 2, xAt(ev.band[1]));
+      ctx.fillStyle = C.bad || C.ai; ctx.globalAlpha = 0.16; ctx.fillRect(x0, 8, x1 - x0, ph); ctx.globalAlpha = 1;
+    }
+    sp.curves.slice().reverse().forEach((c, k, arr) => {
+      const main = k === arr.length - 1, n = Math.min(sp.freqs.length, (c.values || []).length); if (!n) return;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) { const x = xAt(sp.freqs[i]), y = yAt(c.values[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.strokeStyle = main ? C.ai : C.t3; ctx.lineWidth = main ? 1.5 : 1; ctx.setLineDash(main ? [] : [3, 3]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = main ? C.ai : C.t3; ctx.fillText(c.label, w - 8 - ctx.measureText(c.label).width, 18 + (arr.length - 1 - k) * 12);
+    });
   }
   function paint(cv, ev, msg) {
     if (!cv.isConnected) return;
@@ -501,7 +555,7 @@
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }
 
-  HX.realReview = { render, scan, select, key, refresh: (force) => refresh(force), leave: () => { stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.err = ''; } };
+  HX.realReview = { render, scan, select, key, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.err = ''; } };
 })();
 
 /* Hypnomix · the review loop as a view: Scan → findings → A/B → Approve / Skip / Change →
