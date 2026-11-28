@@ -664,7 +664,7 @@ def _rubberband(x, sr, times, shifts):
     return y
 
 
-def splice(out, y, i0, sa, sb, sr, move_c, whole=False):
+def join_in(out, y, i0, sa, sb, sr, move_c, whole=False):
     """Put the shifted audio `y` (which starts at sample i0 of `out`) into `out` around the correction [sa, sb).
 
     The two joins sit where the shifted audio is at the original pitch again: one before the glide in, one
@@ -735,7 +735,7 @@ def splice(out, y, i0, sa, sb, sr, move_c, whole=False):
 
 def render(in_path, out_path, curve, sr, n_samples, channels, keep=(), moved=None, pad_s=0.02):
     """Shift every correction on its own (a short stretch of audio around it through Rubber Band, so the
-    shifter starts fresh each time and cannot drift) and join it into the take with splice(): everything
+    shifter starts fresh each time and cannot drift) and join it into the take with join_in(): everything
     outside the corrections, notes left alone included, stays the original audio bit for bit.
     `moved` None: every phrase with a correction in it goes through the shifter whole (--whole-phrases).
     `keep` and `pad_s` are no longer needed (the curve itself is zero on notes that stay as sung).
@@ -784,7 +784,7 @@ def render(in_path, out_path, curve, sr, n_samples, channels, keep=(), moved=Non
     worst, missed = 0.0, 0
     for (i0, i1, sa, sb, whole), y in zip(work, results):
         move_c = float(np.abs(curve[int(sa / f2s):int(sb / f2s) + 1]).max(initial=0.0)) * 100
-        _, _, bias, miss = splice(out, y, i0, sa, sb, sr, move_c, whole)
+        _, _, bias, miss = join_in(out, y, i0, sa, sb, sr, move_c, whole)
         worst, missed = max(worst, abs(bias)), missed + miss
     info = sf.info(str(in_path))
     sf.write(str(out_path), out if channels > 1 else out[:, 0], sr, subtype=info.subtype)

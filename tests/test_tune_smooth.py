@@ -114,7 +114,7 @@ class Measure(unittest.TestCase):
         self.assertTrue(np.isnan(f[10:14]).all())
 
 
-class Splice(unittest.TestCase):
+class JoinIn(unittest.TestCase):
     """The join itself, with a stand-in for the shifter: the same tone, lower in the middle."""
 
     def _case(self, f0=220.0, down=0.975, n=SR * 2):
@@ -129,7 +129,7 @@ class Splice(unittest.TestCase):
         for f0 in (196.0, 220.0, 233.1, 329.6):
             src, y, sa, sb = self._case(f0)
             out = src.copy()
-            a0, b1, bias, missed = tune.splice(out, y, 0, sa, sb, SR, move_c=44.0)
+            a0, b1, bias, missed = tune.join_in(out, y, 0, sa, sb, SR, move_c=44.0)
             self.assertEqual(missed, 0)
             self.assertLess(abs(bias), 8.0)
             self.assertTrue(np.array_equal(out[:a0], src[:a0]) and np.array_equal(out[b1:], src[b1:]))
@@ -155,7 +155,7 @@ class Splice(unittest.TestCase):
         fade = np.clip((1.312 - np.arange(len(src)) / SR) / 0.02, 0, 1)[:, None].astype(np.float32)
         src, y = src * fade, y * fade                      # the note ends: silence at the second join
         out = src.copy()
-        _, _, bias, missed = tune.splice(out, y, 0, sa, sb, SR, move_c=44.0)
+        _, _, bias, missed = tune.join_in(out, y, 0, sa, sb, SR, move_c=44.0)
         self.assertEqual((bias, missed), (0.0, 0))
 
 

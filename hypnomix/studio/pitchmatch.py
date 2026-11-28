@@ -15,7 +15,7 @@ note: it is flagged, not moved. Before a note moves, the chord under it is check
 
 The part must already be in time with the guide (this runs after the timing step). Only the moved notes are replaced
 (Rubber Band R3, formants kept; corrections glide in and out and are joined where the waveform lines up with the
-original, see tune.splice); every other sample is the part as it was.
+original, see tune.join_in); every other sample is the part as it was.
 """
 import numpy as np
 
