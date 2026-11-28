@@ -1,0 +1,189 @@
+"""Space checks in `devices`: delay times against the song's tempo, and reverb low cuts (plus bass/kick notes),
+across Live (.als), REAPER (.rpp) and HypnoMix Studio (.ardour). Small synthetic fixtures, no DAW needed."""
+import gzip
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from types import SimpleNamespace
+
+from hypnomix import project as PJ
+from hypnomix.engineer import devices as DV
+from hypnomix.workflow import devices_project as DP
+from tests.test_ardour_devices3 import ctl, eq as ardour_eq
+from tests.test_ardour_groups import SR, route
+from tests.test_reaper_devices import chain, no_highpass, reaeq, track as rpp_track, write_project
+
+
+def _live_track(tag, name, devices_xml):
+    return ET.fromstring(
+        f'<{tag}><Name><EffectiveName Value="{name}"/></Name>'
+        f'<DeviceChain><Mixer><Speaker><Manual Value="true"/></Speaker></Mixer>'
+        f'<DeviceChain><Devices>{devices_xml}</Devices></DeviceChain></DeviceChain></{tag}>'
+    )
+
+
+def _live_delay(synced=False, time_s=0.29, tag="Delay"):
+    p = "DelayLine_" if tag == "Delay" else "Delay_"
+    return (f'<{tag}><On><Manual Value="true"/></On>'
+            f'<{p}SyncL><Manual Value="{"true" if synced else "false"}"/></{p}SyncL>'
+            f'<{p}TimeL><Manual Value="{time_s}"/></{p}TimeL></{tag}>')
+
+
+def _live_reverb(low_cut_on=False, low_cut_hz=250.0):
+    return (f'<Reverb><On><Manual Value="true"/></On>'
+            f'<InFilter_LowCutOn><Manual Value="{"true" if low_cut_on else "false"}"/></InFilter_LowCutOn>'
+            f'<InFilter_LowCutFreq><Manual Value="{low_cut_hz}"/></InFilter_LowCutFreq></Reverb>')
+
+
+def _reaverbate():
+    return ('      BYPASS 0 0 0\n'
+            '      <VST "VST: ReaVerbate (Cockos)" reaverbate.vst.dylib 0 "" 1919252066<56535472657662726561766572626174> ""\n'
+            '        Z2VyduVe7f4CAAAAAQAAAAAAAAACAAAAAAAAAAIAAAABAAAAAAAAAAIAAAAAAAAACAAAAAAAAAAAABAA\n'
+            '        776t3g3wrd4=\n        AAAQAAAA\n      >\n'
+            '      FXID {55555555-5555-5555-5555-555555555555}\n')
+
+
+class LiveSpaceChecks(unittest.TestCase):
+    def test_unsynced_delay_off_tempo_gets_suggestion(self):
+        t = _live_track("ReturnTrack", "Delay Return", _live_delay(synced=False, time_s=0.275))
+        items, notes = DV.review_track("Delay Return", "other", t, None, 120.0, root_tag="ReturnTrack")
+        self.assertEqual(notes, [])
+        for it in items:
+            it.update(track="Delay Return", role="other")
+        fs = DV.findings(items)
+        self.assertEqual(len(fs), 1)
+        f = fs[0]
+        self.assertEqual(f["kind"], "delay-time")
+        self.assertEqual(f["applies"], "manual")
+        self.assertIn("250 ms", f["problem"])
+        self.assertIn("1/8", f["problem"])
+        self.assertIn("free", f["fix"].lower())
+
+    def test_synced_delay_and_free_within_5_percent_get_no_finding(self):
+        t_sync = _live_track("ReturnTrack", "Delay A", _live_delay(synced=True, time_s=0.29))
+        items_s, _ = DV.review_track("Delay A", "other", t_sync, None, 120.0, root_tag="ReturnTrack")
+        self.assertEqual(items_s, [])
+
+        t_close = _live_track("ReturnTrack", "Delay B", _live_delay(synced=False, time_s=0.258))  # 3.2% off 250 ms
+        items_c, _ = DV.review_track("Delay B", "other", t_close, None, 120.0, root_tag="ReturnTrack")
+        self.assertEqual(items_c, [])
+
+    def test_reverb_low_cut_and_bass_note(self):
+        # No low cut -> finding
+        t_none = _live_track("ReturnTrack", "Hall", _live_reverb(low_cut_on=False))
+        items, _ = DV.review_track("Hall", "other", t_none, None, 120.0, root_tag="ReturnTrack")
+        for it in items:
+            it.update(track="Hall", role="other")
+        fs = DV.findings(items)
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["kind"], "reverb-lowcut")
+        self.assertEqual(fs[0]["applies"], "manual")
+        self.assertIn("200-400 Hz", fs[0]["fix"])
+
+        # Return with low cut under 150 Hz -> finding
+        t_low = _live_track("ReturnTrack", "Hall", _live_reverb(low_cut_on=True, low_cut_hz=90.0))
+        items_l, _ = DV.review_track("Hall", "other", t_low, None, 120.0, root_tag="ReturnTrack")
+        for it in items_l:
+            it.update(track="Hall", role="other")
+        fs_l = DV.findings(items_l)
+        self.assertEqual(len(fs_l), 1)
+        self.assertIn("90 Hz", fs_l[0]["problem"])
+        self.assertIn("200-400 Hz", fs_l[0]["fix"])
+
+        # Return with low cut at 250 Hz -> no finding
+        t_ok = _live_track("ReturnTrack", "Hall", _live_reverb(low_cut_on=True, low_cut_hz=250.0))
+        items_ok, _ = DV.review_track("Hall", "other", t_ok, None, 120.0, root_tag="ReturnTrack")
+        self.assertEqual(items_ok, [])
+
+        # Reverb on a bass track -> gets a note
+        t_bass = _live_track("AudioTrack", "Bass", _live_reverb(low_cut_on=True, low_cut_hz=250.0))
+        items_b, notes_b = DV.review_track("Bass", "bass", t_bass, None, 120.0, root_tag="AudioTrack")
+        self.assertEqual(items_b, [])
+        self.assertTrue(any("bass or kick" in n.lower() for n in notes_b), notes_b)
+
+
+class ReaperSpaceChecks(unittest.TestCase):
+    def test_reaverbate_without_and_with_reaeq_low_cut(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = write_project(td, [
+                rpp_track("11111111-1111-1111-1111-111111111111", "Reverb", chain(_reaverbate())),
+                rpp_track("22222222-2222-2222-2222-222222222222", "Kick", chain(_reaverbate(), reaeq())),
+            ])
+            no_highpass(p, "Kick", 1)
+            proj = PJ.load(p)
+            items, notes = DP.review(proj, SimpleNamespace(files={}), {"Kick": "kick"})
+            fs = DP.findings(proj, items)
+            rev_fs = [f for f in fs if f["kind"] == "reverb-lowcut"]
+            self.assertEqual(len(rev_fs), 2)
+            self.assertTrue(all(f["applies"] == "manual" for f in rev_fs))
+            self.assertTrue(any("200-400 Hz" in f["fix"] for f in rev_fs))
+            self.assertTrue(any("Kick" in n and "bass or kick" in n.lower() for n in notes), notes)
+
+    def test_readelay_params_off_tempo_synced_and_close(self):
+        mk = lambda name, params: SimpleNamespace(
+            daw="reaper", tempo=120.0,
+            tracks=[SimpleNamespace(name=name, index=0, kind="audio", native=None,
+                                    devices=[SimpleNamespace(name="VST: ReaDelay (Cockos)", on=True,
+                                                             kind="VST", uid="", native=None, params=params)])])
+        # Off-tempo: 275 ms at 120 BPM (10% off 1/8 = 250 ms)
+        p_off = mk("Delay", {"Sync": 0, "Length (time)": 275.0})
+        fs_off = DP.findings(p_off, DP.review(p_off, SimpleNamespace(files={}), {})[0])
+        self.assertEqual([f["kind"] for f in fs_off], ["delay-time"])
+        self.assertIn("250 ms", fs_off[0]["problem"])
+        self.assertIn("1/8", fs_off[0]["problem"])
+
+        # Synced -> no finding
+        p_sync = mk("Delay", {"Sync": 1, "Length (time)": 290.0})
+        self.assertEqual(DP.review(p_sync, SimpleNamespace(files={}), {})[0], [])
+
+        # Within 5 % -> no finding
+        p_close = mk("Delay", {"Sync": 0, "Length (time)": 258.0})
+        self.assertEqual(DP.review(p_close, SimpleNamespace(files={}), {})[0], [])
+
+
+class StudioSpaceChecks(unittest.TestCase):
+    def _ace_delay(self, pid, sync, time_ms):
+        body = ctl("Sync", sync, 0) + ctl("Delay Time", time_ms, 1)
+        return (f'<Processor id="{pid}" name="ACE Delay" active="1" type="lv2" '
+                f'unique-id="urn:ardour:a-delay"><lv2/>{body}</Processor>')
+
+    def _ace_reverb(self, pid, hp=0, hp_freq=90):
+        body = ctl("High Pass", hp, 0) + ctl("High Pass Frequency", hp_freq, 1)
+        return (f'<Processor id="{pid}" name="ACE Reverb" active="1" type="lv2" '
+                f'unique-id="urn:ardour:a-reverb"><lv2/>{body}</Processor>')
+
+    def _session(self, routes_xml):
+        return (f'<?xml version="1.0" encoding="UTF-8"?><Session version="7004" name="Demo" sample-rate="{SR}">'
+                f'<Sources/><Routes>{routes_xml}</Routes><Playlists/>'
+                f'<TempoMap superclocks-per-second="282240000"><Tempos><Tempo npm="120" enpm="120" note-type="4" '
+                f'type="Constant" quarters="0:0" sclock="0"/></Tempos><Meters><Meter divisions-per-bar="4" note-value="4"/>'
+                f'</Meters></TempoMap></Session>')
+
+    def test_studio_delay_and_reverb_checks(self):
+        routes = (route(10, "Master", 0, "MasterOut", outs=None)
+                  + route(100, "Delay Off", 1, "AudioTrack", procs=self._ace_delay(201, 0, 290))
+                  + route(101, "Delay Sync", 2, "AudioTrack", procs=self._ace_delay(202, 1, 290))
+                  + route(102, "Delay Close", 3, "AudioTrack", procs=self._ace_delay(203, 0, 258))
+                  + route(103, "Reverb Bus", 4, "AudioTrack", procs=self._ace_reverb(204, hp=0))
+                  + route(104, "Hall Return", 5, "AudioTrack", procs=self._ace_reverb(205, hp=1, hp_freq=80))
+                  + route(105, "Room OK", 6, "AudioTrack", procs=self._ace_reverb(206, hp=1, hp_freq=250))
+                  + route(106, "Bass", 7, "AudioTrack", procs=self._ace_reverb(207, hp=1, hp_freq=250) + ardour_eq(208, hp=1)))
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "Demo.ardour"
+            sp.write_text(self._session(routes), encoding="utf-8")
+            p = PJ.load(sp)
+            items, notes = DP.review(p, SimpleNamespace(files={}), {"Bass": "bass"})
+            fs = DP.findings(p, items)
+            by_track = {(x["track"], x["kind"]): x for x in fs}
+            self.assertIn(("Delay Off", "delay-time"), by_track)
+            self.assertNotIn(("Delay Sync", "delay-time"), by_track)
+            self.assertNotIn(("Delay Close", "delay-time"), by_track)
+            self.assertIn(("Reverb Bus", "reverb-lowcut"), by_track)
+            self.assertIn(("Hall Return", "reverb-lowcut"), by_track)
+            self.assertNotIn(("Room OK", "reverb-lowcut"), by_track)
+            self.assertTrue(any("Bass" in n and "bass or kick" in n.lower() for n in notes), notes)
+
+
+if __name__ == "__main__":
+    unittest.main()

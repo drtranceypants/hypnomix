@@ -15,6 +15,10 @@ order, so each device is judged on the signal it really gets:
                      words, below the noise it does nothing
   Limiter            on a track: how hard it works (more than ~3 dB on the loud moments = turn its Gain down)
   EQ Eight           a part that isn't bass or kick with real energy under 80 Hz and no low cut: suggest one
+  Delay, Echo        an unsynced delay more than ~5 % off the nearest musical value at the song's tempo (1/4, 1/8,
+                     dotted, triplets): suggest the nearest value in ms and notes (by hand, suggestion only)
+  Reverb             no low cut, or a low cut under ~150 Hz on a return/send: suggest a low cut around 200-400 Hz
+                     (by hand); a reverb on a bass or kick track gets a note
 
 Glue's Range and Release Auto (as a 300 ms release) and both compressors' Dry/Wet are modelled: Range caps the
 reduction, and Dry/Wet mixes the dry signal back in, so what is measured is what is heard. A compressor with Dry/Wet under 97 % (parallel
@@ -167,6 +171,67 @@ def times_for(role, tempo, f0):
     return att, rel
 
 
+def nearest_musical_ms(ms, tempo):
+    """(note_name, target_ms, rel_err) for the nearest musical note value at `tempo` BPM."""
+    if not ms or ms <= 0 or not tempo or tempo <= 0:
+        return None
+    beat = 60000.0 / float(tempo)
+    values = (
+        ("1/16T", beat / 6.0), ("1/16", beat / 4.0), ("1/8T", beat / 3.0), ("1/16D", beat * 3.0 / 8.0),
+        ("1/8", beat / 2.0), ("1/4T", beat * 2.0 / 3.0), ("1/8D", beat * 3.0 / 4.0),
+        ("1/4", beat), ("1/2T", beat * 4.0 / 3.0), ("1/4D", beat * 3.0 / 2.0),
+        ("1/2", beat * 2.0), ("1/2D", beat * 3.0), ("1 bar", beat * 4.0),
+    )
+    name, target = min(values, key=lambda kv: abs(ms - kv[1]) / kv[1])
+    return name, target, abs(ms - target) / target
+
+
+def judge_delay(label, synced, time_ms, tempo, tol=0.05):
+    """An unsynced delay more than `tol` (5 %) off the nearest musical value at `tempo` gets a suggestion."""
+    if synced or time_ms is None or time_ms <= 0 or not tempo or tempo <= 0:
+        return None
+    res = nearest_musical_ms(time_ms, tempo)
+    if res is None:
+        return None
+    name, target, err = res
+    if err <= tol:
+        return None
+    return dict(kind="delay-time", device=label, time_ms=float(time_ms), nearest=name, target_ms=float(target),
+                err=float(err), tempo=float(tempo))
+
+
+def judge_reverb(label, low_cut_hz, is_return, is_low_end, track_name):
+    """(item or None, note or None) for a reverb: low cut check, and a note when it sits on a bass or kick track."""
+    note = None
+    if is_low_end:
+        note = (f"{track_name}: '{label}' is a reverb on a bass or kick track — reverb on low end usually muddies "
+                "the mix; check by ear or high-pass the wet signal")
+    if low_cut_hz is None:
+        return dict(kind="reverb-lowcut", device=label, low_cut_hz=None, is_return=bool(is_return)), note
+    if is_return and low_cut_hz < 150.0:
+        return dict(kind="reverb-lowcut", device=label, low_cut_hz=float(low_cut_hz), is_return=True), note
+    return None, note
+
+
+def format_delay_finding(base, it):
+    return dict(base, kind="delay-time", severity="low", applies="manual",
+                problem=(f"'{it['device']}': free delay at {it['time_ms']:.0f} ms is {it['err']:.0%} off the nearest "
+                         f"musical value at {it['tempo']:g} BPM ({it['nearest']}, {it['target_ms']:.0f} ms)"),
+                fix=(f"try {it['target_ms']:.0f} ms ({it['nearest']} at {it['tempo']:g} BPM) or turn Sync on, by ear "
+                     "(some delays are meant to be free). An option"))
+
+
+def format_reverb_finding(base, it):
+    if it["low_cut_hz"] is None:
+        return dict(base, kind="reverb-lowcut", severity="low", applies="manual",
+                    problem=f"'{it['device']}': reverb has no low cut (low end in the tail can muddy the mix)",
+                    fix="add a low cut around 200-400 Hz on the reverb (or an EQ after it), by ear. An option")
+    return dict(base, kind="reverb-lowcut", severity="low", applies="manual",
+                problem=(f"'{it['device']}': reverb low cut is at {it['low_cut_hz']:.0f} Hz on a return/send "
+                         "(under 150 Hz lets bass and kick into the tail)"),
+                fix="raise the reverb low cut to around 200-400 Hz, by ear. An option")
+
+
 def id_numbers(ids):
     """{12, 15} for "devices-12,devices-15" (a set or list of ids too); an empty set when there is nothing to go by (no ids,
     or one that is not a devices id): the whole set is then judged, as it always was."""
@@ -181,7 +246,7 @@ def id_numbers(ids):
     return nums
 
 
-def count_items(name, role, t, wav, tempo):
+def count_items(name, role, t, wav, tempo, root_tag="AudioTrack"):
     """(how many items review_track will make for this track, its notes), without judging it: the same walk over the
     chain on a few seconds of noise. When the count depends on the audio itself (an EQ Eight with no low cut gets one more
     item when the part has rumble) the walk is made again on the track's own audio (`wav`, its render), with the
@@ -190,10 +255,10 @@ def count_items(name, role, t, wav, tempo):
     try:
         probe = {"light": True, "noise": True}
         x = np.random.default_rng(0).normal(0.0, 0.05, SC.SR * 3) if wav is not None else None
-        items, notes = review_track(name, role, t, x, tempo, probe=probe)
+        items, notes = review_track(name, role, t, x, tempo, root_tag=root_tag, probe=probe)
         if probe.get("audio_decides"):
             probe = {"light": True}                             # the track's own audio this time, still no judging
-            items, notes = review_track(name, role, t, SC.load_mono(str(wav)), tempo, probe=probe)
+            items, notes = review_track(name, role, t, SC.load_mono(str(wav)), tempo, root_tag=root_tag, probe=probe)
     except Exception:
         return None
     return len(items), notes
@@ -235,31 +300,72 @@ def judge_compressor(x, act, c, role, tempo, f0):
     return gr, m, new, m2, problems, (lo, hi)
 
 
+def _live_delay_item(d, label, tempo):
+    p = "DelayLine_" if d.tag == "Delay" else "Delay_"
+    sync_l = v(d, f"./{p}SyncL/Manual")
+    synced = sync_l != "false" if sync_l is not None else True
+    if synced:
+        return None
+    t = manual(d, f"{p}TimeL", None)
+    if t is None:
+        return None
+    ms = t * 1000.0 if 0 < t < 10 else t
+    return judge_delay(label, False, ms, tempo)
+
+
+def _live_reverb_low_cut(d):
+    """Built-in low-cut frequency in Hz for a Live Reverb, or None when off."""
+    on = (v(d, "./InFilter_LowCutOn/Manual") == "true" or v(d, "./LowCutOn/Manual") == "true")
+    if not on:
+        return None
+    for k in ("InFilter_LowCutFreq", "LowCutFreq", "BandFreq"):
+        hz = manual(d, k, None)
+        if hz is not None and hz > 0:
+            return float(hz)
+    return 200.0
+
+
 def review_track(name, role, t, x, tempo, root_tag="AudioTrack", probe=None):
     """Walk the track's devices in order on its signal; return (findings, notes)."""
     from hypnomix.core import dsp
     out, notes = [], []
-    if x is None:
-        return out, [f"{name}: no audio (MIDI: export it and pass --stems)"]
     devs = t.find("./DeviceChain/DeviceChain/Devices")
+    dev_list = list(devs) if devs is not None else []
     known = True
-    f0 = SC.lowest_note(x) if role in ("bass", "drums") else None
+    f0 = SC.lowest_note(x) if x is not None and role in ("bass", "drums") else None
     lo_cut_seen = False
-    for d in (list(devs) if devs is not None else []):
+    eq_lo_cut_hz = None
+    reverbs = []
+    if x is None and root_tag != "ReturnTrack":
+        notes.append(f"{name}: no audio (MIDI: export it and pass --stems)")
+    for d in dev_list:
         if v(d, "./On/Manual") == "false":
             continue
         label = v(d, "./UserName") or d.tag
         if d.tag in PLUGINS:
             known = False
             continue
-        if d.tag == "StereoGain":
-            x = x * float(manual(d, "Gain", 1.0) or 1.0)       # Utility gain is linear
-            continue
         if d.tag == "Eq8":
             for b in d.iter():
                 if b.tag.startswith("Bands.") and v(b, "./ParameterA/IsOn/Manual") == "true" and \
                         int(float(v(b, "./ParameterA/Mode/Manual") or 3)) in (0, 1):
                     lo_cut_seen = True
+                    hz = manual(b.find("./ParameterA"), "Freq", None) if b.find("./ParameterA") is not None else None
+                    if hz is not None:
+                        eq_lo_cut_hz = max(eq_lo_cut_hz or 0.0, float(hz))
+            continue
+        if d.tag in ("Delay", "Echo"):
+            it = _live_delay_item(d, label, tempo)
+            if it is not None:
+                out.append(it)
+            continue
+        if d.tag == "Reverb":
+            reverbs.append((label, _live_reverb_low_cut(d)))
+            continue
+        if x is None:
+            continue
+        if d.tag == "StereoGain":
+            x = x * float(manual(d, "Gain", 1.0) or 1.0)       # Utility gain is linear
             continue
         act, noise, phrase = active(x)
         if d.tag in ("Compressor2", "GlueCompressor"):
@@ -313,7 +419,18 @@ def review_track(name, role, t, x, tempo, root_tag="AudioTrack", probe=None):
             out.append(dict(kind="limiter", device=label, el=d, loud=loud, gain=gain, problems=problems, new_gain=new_gain))
             x = np.clip(x * dsp.undb(gain), -dsp.undb(ceil), dsp.undb(ceil))
             continue
-    if role not in ("bass", "drums") and not lo_cut_seen and devs is not None and any(d.tag == "Eq8" for d in devs):
+    if reverbs:
+        is_ret = (root_tag == "ReturnTrack"
+                  or bool(re.search(r"\b(reverb|verb|return|send|aux|bus|room|hall|plate|space)\b", name, re.I)))
+        is_low = (role == "bass" or bool(re.search(r"\b(bass|kick|808|sub)\b", name, re.I)))
+        for rlabel, rcut in reverbs:
+            eff_cut = max(c for c in (rcut, eq_lo_cut_hz) if c is not None) if (rcut is not None or eq_lo_cut_hz is not None) else None
+            it, nt = judge_reverb(rlabel, eff_cut, is_ret, is_low, name)
+            if it is not None:
+                out.append(it)
+            if nt is not None:
+                notes.append(nt)
+    if x is not None and role not in ("bass", "drums") and not lo_cut_seen and devs is not None and any(d.tag == "Eq8" for d in devs):
         if probe is not None and probe.get("noise"):        # counting on noise: one more item follows or not by the audio
             probe["audio_decides"] = True
             return out, notes
@@ -337,7 +454,7 @@ def propose(set_path, names_json=None, stems=None, tracks=None, ids=None, focus=
     if names_json and Path(names_json).exists():
         labels = {r["old"]: str(r.get("final") or r.get("label") or "") for r in json.loads(Path(names_json).read_text(encoding="utf-8", errors="replace"))["tracks"]
                   if float(r.get("confidence") or 0) >= 0.5}
-    pick = [t for t in root.find(".//Tracks") if t.tag in ("AudioTrack", "MidiTrack")
+    pick = [t for t in root.find(".//Tracks") if t.tag in ("AudioTrack", "MidiTrack", "ReturnTrack")
             and v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false"
             and (not tracks or v(t, "./Name/EffectiveName") in tracks)
             and t.find("./DeviceChain/DeviceChain/Devices") is not None and len(t.find("./DeviceChain/DeviceChain/Devices"))]
@@ -362,13 +479,13 @@ def propose(set_path, names_json=None, stems=None, tracks=None, ids=None, focus=
                 f = cand[0] if cand else f
             role = role_of(nm, labels.get(nm, ""), t)
             if restricted:
-                counted = count_items(nm, role, t, f if f.exists() else None, tempo)
+                counted = count_items(nm, role, t, f if f.exists() else None, tempo, root_tag=t.tag)
                 if counted is not None and nm not in focus and not any(len(out) < k <= len(out) + counted[0] for k in want_n):
                     out += [None] * counted[0]         # owns none of the ids: numbered like the others, not judged
                     notes += counted[1]
                     continue
             x = SC.load_mono(str(f)) if f.exists() else None
-            fs, ns = review_track(nm, role, t, x, tempo)
+            fs, ns = review_track(nm, role, t, x, tempo, root_tag=t.tag)
             for it in fs:
                 it.update(track=nm, role=role)
             out += fs; notes += ns
@@ -415,6 +532,10 @@ def findings(items):
             fs.append(dict(base, kind="eq-lowcut", severity="low", problem="; ".join(it["problems"]),
                            fix="add a low cut (EQ Eight band 1, 48 dB/oct) around 80-100 Hz, by ear: it clears room for the bass",
                            applies="manual"))
+        elif it["kind"] == "delay-time":
+            fs.append(format_delay_finding(base, it))
+        elif it["kind"] == "reverb-lowcut":
+            fs.append(format_reverb_finding(base, it))
         elif it["kind"] == "unknown":
             fs.append(dict(base, kind="unknown-level", severity="info", problem=it["problem"], fix="check it by ear",
                            applies="info"))

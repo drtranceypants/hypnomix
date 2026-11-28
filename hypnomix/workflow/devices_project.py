@@ -16,6 +16,10 @@ through its FX chain in order, so each plug-in is judged on the signal it really
             never rewritten. The level after a parallel ReaComp is not modelled, so later plug-ins are not judged.
   ReaEQ     read from the .rpp (`rpp_edit.ReaEQ`): a part that is not bass or drums, with real energy under
             80 Hz, a ReaEQ on the track and no high-pass band switched on gets a low-cut suggestion (by hand).
+  ReaDelay, space checks (by hand): an unsynced delay more than ~5 % off the nearest musical value at the
+  ReaVerbate, song's tempo gets a suggestion; a reverb with no low cut (from its own controls or a ReaEQ on
+  ReaVerb   the track), or a low cut under ~150 Hz on a send/return, gets a low-cut suggestion, and a reverb
+            on a bass or kick track gets a note.
   ReaGate,  their saved settings are not read: the layout of their state in the .rpp has not been measured in
   ReaLimit  REAPER, so they are listed as not judged, never guessed at.
 
@@ -35,6 +39,9 @@ HypnoMix Studio sessions (.ardour), the plug-ins' saved controls (`project/ardou
                   with the controls to set (`manual`).
   ACE EQ          its High Pass band switched on counts as a low cut, as does an ACE High/Low Pass Filter with its
                   high pass on; a part with rumble, an EQ and no low cut gets the low-cut suggestion (by hand).
+  ACE Delay,      space checks (by hand): an unsynced delay more than ~5 % off the nearest musical value at the
+  ACE Reverb      song's tempo gets a suggestion; a reverb with no low cut (or under ~150 Hz on a send/return)
+                  gets a low-cut suggestion, and a reverb on a bass or kick track gets a note.
   Hypnomix Saturator
                   Drive, Curve, Output, Mix: the peak going into the curve (the level reaching it plus Drive) against
                   where the curves saturate (-1.5 dBFS): over it by more than 9 dB into Soft Sine or Analog Clip, or 4
@@ -48,6 +55,7 @@ in REAPER. A session saved before ACE Compressor had Range / Auto Release / Mix 
 with the plug-in's defaults (no Range, no Auto Release, Mix 100 %, the band off).
 """
 import math
+import re
 
 import numpy as np
 
@@ -76,6 +84,101 @@ def ace_eq_low_cut(d):
     if "high/low pass" in low:
         return float(d.params.get("High Pass Steepness", 0.0)) > 0.5
     return None
+
+
+def ace_eq_low_cut_hz(d):
+    """High-pass frequency in Hz when an ACE EQ or ACE High/Low Pass Filter cuts the lows, else None."""
+    if not ace_eq_low_cut(d):
+        return None
+    for k in ("High Pass Frequency", "High Pass Freq", "Low Cut", "Low Cut Frequency"):
+        if k in d.params:
+            return float(d.params[k])
+    return 90.0
+
+
+def is_ace_reverb(d):
+    return (d.uid or "").startswith("urn:ardour:a-reverb") or "ace reverb" in d.name.lower()
+
+
+def is_ace_delay(d):
+    return (d.uid or "").startswith("urn:ardour:a-delay") or "ace delay" in d.name.lower()
+
+
+def is_return_track(t):
+    return t.kind in ("bus", "aux", "return") or bool(
+        re.search(r"\b(reverb|verb|return|send|aux|bus|room|hall|plate|space)\b", t.name, re.I))
+
+
+def is_low_end_track(t, role_name, kind):
+    return (kind == "bass" or role_name in ("bass", "kick")
+            or bool(re.search(r"\b(bass|kick|808|sub)\b", t.name, re.I)))
+
+
+def _param_delay_item(d, label, tempo):
+    """Judge a delay whose controls are in `d.params` (ACE Delay, or ReaDelay when controls are present)."""
+    pm = {k.lower(): float(v) for k, v in (d.params or {}).items() if isinstance(v, (int, float))}
+    synced = False
+    for k in ("sync", "bpm sync", "tempo sync"):
+        if k in pm:
+            synced = pm[k] > 0.5
+            break
+    if not synced and pm.get("length (musical)", 0.0) > 0:
+        synced = True
+    if synced:
+        return None
+    val = None
+    for k in ("delay time", "time", "delay", "length (time)"):
+        if k in pm:
+            val = pm[k]
+            break
+    if val is None or val <= 0:
+        return None
+    ms = val * 1000.0 if 0 < val < 10 else val
+    return DV.judge_delay(label, False, ms, tempo)
+
+
+def _param_reverb_low_cut(d):
+    """Built-in low-cut frequency in Hz from `d.params`, or None when off / absent."""
+    pm = {k.lower(): float(v) for k, v in (d.params or {}).items() if isinstance(v, (int, float))}
+    for k in ("high pass", "low cut", "highpass", "lowcut"):
+        if k in pm:
+            v_ = pm[k]
+            if v_ <= 0.5:
+                return None
+            if v_ >= 20.0:
+                return v_
+            for fk in ("high pass frequency", "low cut frequency", "high pass freq", "low cut freq"):
+                if fk in pm and pm[fk] > 0:
+                    return pm[fk]
+            return 200.0
+    for fk in ("high pass frequency", "low cut frequency", "high pass freq", "low cut freq"):
+        if fk in pm and pm[fk] >= 20.0:
+            return pm[fk]
+    return None
+
+
+def _review_space_devices(p, t, devs, role_name, kind, eq_lo_cut_hz, items, notes):
+    """Delay-time and reverb low-cut checks for one track (works with or without a track render)."""
+    is_ret = is_return_track(t)
+    is_low = is_low_end_track(t, role_name, kind)
+    for k, d in enumerate(devs):
+        if not d.on:
+            continue
+        low = d.name.lower()
+        label = d.name if p.daw == "ardour" else _label(d)
+        base = dict(track=t.name, index=t.index, fx=k, device=label, role=kind)
+        if (p.daw == "ardour" and is_ace_delay(d)) or (p.daw == "reaper" and "readelay" in low):
+            it = _param_delay_item(d, label, p.tempo)
+            if it is not None:
+                items.append(dict(base, **it))
+        elif (p.daw == "ardour" and is_ace_reverb(d)) or (p.daw == "reaper" and ("reaverbate" in low or "reaverb" in low)):
+            rcut = _param_reverb_low_cut(d)
+            eff = max(c for c in (rcut, eq_lo_cut_hz) if c is not None) if (rcut is not None or eq_lo_cut_hz is not None) else None
+            it, nt = DV.judge_reverb(label, eff, is_ret, is_low, t.name)
+            if it is not None:
+                items.append(dict(base, **it))
+            if nt is not None:
+                notes.append(nt)
 
 
 def is_saturator(d):
@@ -203,14 +306,33 @@ def review(p, R, role):
                 dup.append(t.name)
             continue
         if t.kind == "folder" or t.name not in R.files:
+            if not (p.daw == "reaper" and t.native is not None and t.native.get("FX", cast=int, default=1) == 0):
+                eq_hz = None
+                for d in devs:
+                    if not d.on:
+                        continue
+                    if p.daw == "ardour":
+                        hz = ace_eq_low_cut_hz(d)
+                        if hz is not None:
+                            eq_hz = max(eq_hz or 0.0, hz)
+                    elif "reaeq" in d.name.lower():
+                        try:
+                            for b in E.ReaEQ(d.native).bands:
+                                if b["on"] and b["type"] == 4:
+                                    eq_hz = max(eq_hz or 0.0, float(b["freq"]))
+                        except Exception:
+                            pass
+                rname = role.get(t.name)
+                _review_space_devices(p, t, devs, rname, part(rname), eq_hz, items, notes)
             skipped.append(t.name)
             continue
         if p.daw == "reaper" and t.native is not None and t.native.get("FX", cast=int, default=1) == 0:
             continue                                   # the effects group says the chain is off
         x = SC.load_mono(str(R.files[t.name]))
-        kind = part(role.get(t.name))
+        rname = role.get(t.name)
+        kind = part(rname)
         f0 = SC.lowest_note(x) if kind in ("bass", "drums") else None
-        known, eqs, lo_cut, unread = True, 0, False, []
+        known, eqs, lo_cut, eq_lo_cut_hz, unread = True, 0, False, None, []
         for k, d in enumerate(devs):
             if not d.on:
                 continue
@@ -218,6 +340,9 @@ def review(p, R, role):
             label = _label(d)
             base = dict(track=t.name, index=t.index, fx=k, device=label, role=kind)
             if p.daw == "ardour":
+                hz = ace_eq_low_cut_hz(d)
+                if hz is not None:
+                    eq_lo_cut_hz = max(eq_lo_cut_hz or 0.0, hz)
                 x, known, eqs, lo_cut = ardour_device(p, t, d, k, x, kind, f0, base, items, notes, known, eqs, lo_cut)
                 continue
             if "reaeq" in low:
@@ -227,8 +352,10 @@ def review(p, R, role):
                     unread.append(label)
                     continue
                 eqs += 1                               # only a ReaEQ whose bands were read counts
-                if any(b["on"] and b["type"] == 4 for b in st.bands):    # 4 = high pass
-                    lo_cut = True
+                for b in st.bands:
+                    if b["on"] and b["type"] == 4:     # 4 = high pass
+                        lo_cut = True
+                        eq_lo_cut_hz = max(eq_lo_cut_hz or 0.0, float(b["freq"]))
                 continue
             if "reacomp" in low:
                 try:
@@ -269,6 +396,7 @@ def review(p, R, role):
             if what:
                 items.append(dict(base, kind="unread", what=what))
             known = False                              # the level after it is not modelled
+        _review_space_devices(p, t, devs, rname, kind, eq_lo_cut_hz, items, notes)
         if kind not in ("bass", "drums") and eqs and not lo_cut:
             spec = np.abs(np.fft.rfft(x[: SC.SR * 60]))
             fr = np.fft.rfftfreq(min(len(x), SC.SR * 60), 1 / SC.SR)
@@ -335,6 +463,10 @@ def findings(p, items):
                                     "is a high pass: rumble under the bass",
                             fix="open the ReaEQ on the track and set a free band's type to High Pass at about 80-100 Hz, "
                                 "by ear: it clears room for the bass", applies="manual"))
+        elif it["kind"] == "delay-time":
+            out.append(DV.format_delay_finding(base, it))
+        elif it["kind"] == "reverb-lowcut":
+            out.append(DV.format_reverb_finding(base, it))
         elif it["kind"] == "saturator-drive":
             st = it["sat"]
             out.append(dict(base, kind="saturator-drive", severity="high" if it["over"] - it["allow"] >= 6 else "medium",
