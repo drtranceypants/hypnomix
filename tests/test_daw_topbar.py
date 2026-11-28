@@ -99,18 +99,18 @@ class TopBarLoudness(unittest.TestCase):
         self.assertRegex(app, r"\.topbar::-webkit-scrollbar \{ display: none; \}")
         self.assertIn("overflow: hidden", app.split(".brand {", 1)[1].split("}", 1)[0])
         # below the full width the less used readouts give way first, and the name block may shrink to the mark
-        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar" in b and "max-width: 1520px" in b]
+        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar .cpu" in b and "max-width: 1520px" in b]   # the two-row wrap block shares the width
         self.assertEqual(len(narrow), 1)
         self.assertIn(".topbar .brand { min-width: 24px; }", narrow[0])
         self.assertIn(".topbar .cpu", narrow[0])
 
 
 class TopBarNarrowAndVersion(unittest.TestCase):
-    """r16 fix-topbar: at 1000 px and less the bar wraps (Save, Engine, Tour, Theme and ? stay on screen), the app and
+    """r16 fix-topbar: at 1100 px and less the bar wraps onto three rows (Save, Engine, Tour, Theme and ? stay on screen), the app and
     engine versions are in the bar, and the session name keeps its room."""
 
     def test_the_bar_wraps_and_its_grid_row_grows_at_narrow_widths(self):
-        blocks = [b for b in media_blocks(read("css/tour.css")) if "max-width: 1000px" in b]
+        blocks = [b for b in media_blocks(read("css/tour.css")) if "max-width: 1100px" in b]   # 1000 px left 1001-1090 px on three rows in a 72 px bar
         self.assertEqual(len(blocks), 1)
         self.assertIn(".topbar { flex-wrap: wrap;", blocks[0])
         self.assertRegex(blocks[0], r"--top-h: \d+px")                  # a length, not auto: the no-engine screen sums it

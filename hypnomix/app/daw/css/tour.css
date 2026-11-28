@@ -67,17 +67,20 @@
   .tour-acts { justify-content: flex-start; }
   .tour-title { font-size: var(--fs-l); }
 }
-/* 1001–1100 px: wrap the top bar onto two rows and hide the version label (already in the status bar) so Tour, Theme and ? stay on screen */
-@media (max-width: 1100px) {
+/* 1101–1520 px: wrap the top bar onto two rows and hide the version label (already in the status bar) so Tour, Theme and ? stay on screen.
+   Measured in the real page with the engine's loudness shown: one row needs about 1620 px, so at 1401–1440 px a 1400 px
+   breakpoint scrolled ? (and Theme) out of the bar */
+@media (max-width: 1520px) {
   .app { --top-h: 72px; }
   .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
   .topbar .top-right { flex-wrap: wrap; }
   .topbar .ver { display: none; }
 }
-/* a window narrower than the whole top bar (about 1000 px and less): the bar wraps onto more rows, so Save, Engine, Tour,
+/* a window narrower than the whole top bar (about 1100 px and less): the bar wraps onto more rows, so Save, Engine, Tour,
    Theme and ? are always on screen (the top row of the grid grows with it). Its three blocks (name and views, transport,
-   Save to ?) take a row each from 1000 px down, measured in the real page at 1000, 900, 800 and 640 px: two rows hid the third */
-@media (max-width: 1000px) {
+   Save to ?) take a row each from about 1090 px down, measured in the real page at 1080, 1050, 1001, 1000, 900, 800 and
+   640 px: two rows hid the third */
+@media (max-width: 1100px) {
   .app { --top-h: 104px; }
   .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
   .topbar .top-right { flex-wrap: wrap; }

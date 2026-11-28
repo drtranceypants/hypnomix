@@ -110,7 +110,7 @@ hypnomix app --daw --session "Song/Song.ardour" # ... and opens that session in 
 ```
 
 The **DAW** tab (first in the navigation; the page the app opens on in DAW mode) is HypnoMix Studio's window:
-Arrangement (with an **Add track** menu — Audio, MIDI or Bus, `⇧⌘T` — and an empty-session hint when no tracks exist yet, adaptive or fixed 1 bar to 1/16 grid, triplet and snap toggles via the grid menu, ruler right-click or `⌥1`–`⌥4`, the grid choice remembered per session in this browser, and a draggable loop brace that sends one `transport_loop_location_samples` call on release), Session clips, Mixer and Review, the browser on the left (its **Plug-ins** section lists the engine's scanned plug-ins by format and category with search and a **Rescan** button, inserts on double-click, Enter or drag onto a track, and greys out failed or blocklisted ones with the reason; it is hidden when the engine has no `plugin_list_available`), one device chain along the bottom and the
+Arrangement (with an **Add track** menu — Audio, MIDI or Bus, `⌥⌘N` — and an empty-session hint when no tracks exist yet, adaptive or fixed 1 bar to 1/16 grid, triplet and snap toggles via the grid menu, ruler right-click or `⌥1`–`⌥4`, the grid choice remembered per session in this browser, and a draggable loop brace that sends one `transport_loop_location_samples` call on release), Session clips, Mixer and Review, the browser on the left (its **Plug-ins** section lists the engine's scanned plug-ins by format and category with search and a **Rescan** button, inserts on double-click, Enter or drag onto a track, and greys out failed or blocklisted ones with the reason; it is hidden when the engine has no `plugin_list_available`), one device chain along the bottom and the
 Assistant in its own column on the right. **Songs**, **Assistant** and **Wiki** at the top go back to the rest of the
 app. Press `?` in it for every shortcut, `⌥Tab` to switch between Arrangement and Session (`Tab` stays for keyboard
 focus), and `F` (or the **Follow** button in the transport bar) for page-by-page playhead following in Arrangement
@@ -132,13 +132,13 @@ that plays no sound, saves nothing and sends nothing, and is labelled **Demo** w
 place of a session you have open: leaving the engine's session for it is **Show the demo song** in the engine panel, and
 that asks first.
 
-**Top bar and status bar.** The page never scrolls sideways: at every width, whatever does not fit in the top bar scrolls
+**Top bar, narrow screens and status bar.** The page never scrolls sideways: at every width, whatever does not fit in the top bar scrolls
 inside the bar (the tours scroll a control they point at into view). At 1520 px wide or less the top bar gives way first:
-the DSP meter, the clock and the time signature are hidden, and the name block may shrink down to the mark. The engine's loudness in the top bar is
+the DSP meter, the clock and the time signature are hidden, and the name block may shrink down to the mark. At 1520 px wide or less the top bar wraps onto two rows (and hides the version label, which stays in the status bar) so Save, Engine, Tour, Theme and `?` stay on screen, with the engine's loudness shown too; at 1100 px or less it wraps onto three rows. At phone widths (`<= 600 px`), Studio switches to a single-column layout with an auto-height wrapped top bar, a capped Assistant height, and a full-width tour offer above the status bar. Track toggle buttons (`M`, `S`, `R`, `A`, `T`) keep their compact 18×16 drawn size while enlarging their hit area to at least 24×24 px (and larger on coarse/touch pointers) without overlapping neighbouring toggles, and muted labels (`--tx3`) meet WCAG AA 4.5:1 contrast in both dark and light themes. The engine's loudness in the top bar is
 one number (short-term LUFS) at every width; momentary LUFS, true peak and correlation are in the status bar. The status
 bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.2.0 · … tools · … kHz · meters
 streaming`): never the name the engine's MCP surface gives itself in its `initialize` reply, so renaming that surface
-changes nothing on the page. Tests: `tests/test_daw_topbar.py`.
+changes nothing on the page. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`.
 
 **Plug-in notices.** When the engine lists `plugin_scan_status` and `plugin_blocklist` (`tools/list`, read at runtime; the feature is hidden
 otherwise), a plug-in that failed its scan, was blocklisted after a crash or audio-thread hang (exit code 75 sets `hung_plugin` and `hung_at` in `ENGINE.status()` until a start the person asks for; the page acts on each `hung_at` once, a reload included), or was bypassed by the watchdog gets one calm dialog per

@@ -1,4 +1,4 @@
-"""Tests for Studio narrow-screen layout, top-bar wrapping at 1024-1100 px,
+"""Tests for Studio narrow-screen layout, top-bar wrapping from 1520 px down (checked in a real browser too),
 track toggle touch targets, --tx3 contrast, and the tour offer at <=600 px.
 
 Covers QA bugs M13, m24, m25, c18, and c19.
@@ -63,16 +63,74 @@ class NarrowScreenLayoutM13(unittest.TestCase):
         self.assertRegex(tour, r"--top-h:\s*auto")
 
 
-class TopBar1024To1100m24(unittest.TestCase):
-    """m24: at 1024-1100 px the top bar wraps so Tour, Theme and ? stay on screen."""
+class TopBar1101To1520m24(unittest.TestCase):
+    """m24 / QA follow-up: from 1101 to 1520 px (covering 1200, 1280, 1366 and 1440 px) the top bar wraps onto two rows,
+    and from 1100 px down onto three, so Tour, Theme and ? stay on screen."""
 
-    def test_topbar_wraps_at_1100px(self):
+    def test_topbar_wraps_up_to_1520px(self):
         tour_css = read("css/tour.css")
-        blocks = [b for b in media_blocks(tour_css) if "max-width: 1100px" in b]
-        self.assertGreaterEqual(len(blocks), 1, "missing @media (max-width: 1100px) rule in tour.css")
-        block = "\n".join(blocks)
-        self.assertIn("flex-wrap: wrap", block)
-        self.assertRegex(block, r"--top-h:\s*\d+px")
+        blocks = [b for b in media_blocks(tour_css) if "max-width: 1520px" in b and "flex-wrap: wrap" in b]
+        self.assertEqual(len(blocks), 1, "missing the two-row @media (max-width: 1520px) rule in tour.css")
+        block = blocks[0]
+        self.assertIn(".topbar .ver { display: none; }", block)
+        self.assertRegex(block, r"--top-h:\s*72px")
+        three = [b for b in media_blocks(tour_css) if "max-width: 1100px" in b]
+        self.assertEqual(len(three), 1, "missing the three-row @media (max-width: 1100px) rule in tour.css")
+        self.assertRegex(three[0], r"--top-h:\s*104px")
+
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+WIDTHS = [390, 1001, 1050, 1100, 1200, 1280, 1366, 1401, 1440]
+HARNESS = """<!doctype html><meta charset="utf-8"><body style="margin:0"><script>
+var W = %s, SRC = %s, out = {}, left = W.length;
+function measure(f, w) {
+  var d = f.contentDocument, bar = d.querySelector('.topbar');
+  var loud = d.getElementById('loudField'); if (loud) { loud.hidden = false; d.getElementById('loudS').textContent = '-23.4'; }
+  var demo = d.getElementById('demoBadge'); if (demo) demo.hidden = true;
+  var ver = d.getElementById('verLabel'); if (ver) { ver.textContent = 'v0.4.3 \u00b7 engine 0.2.0'; ver.hidden = false; }
+  setTimeout(function () {
+    var br = bar.getBoundingClientRect(), bad = [];
+    bar.querySelectorAll('.views button, .transport button, .top-right button').forEach(function (el) {
+      if (!el.offsetParent) return;
+      var r = el.getBoundingClientRect();
+      if (r.right > w + 0.5 || r.right > br.right + 0.5 || r.bottom > br.bottom + 0.5) bad.push(el.id || el.textContent.trim());
+    });
+    out[w] = bad;
+    if (--left === 0) { var p = document.createElement('pre'); p.id = 'OUT'; p.textContent = JSON.stringify(out); document.body.appendChild(p); }
+  }, 200);
+}
+W.forEach(function (w) {
+  var f = document.createElement('iframe'); f.style.cssText = 'display:block;border:0;width:' + w + 'px;height:700px';
+  f.onload = function () { setTimeout(function () { measure(f, w); }, 1200); };
+  f.src = SRC; document.body.appendChild(f);
+});
+</script>"""
+
+
+class TopBarInARealBrowser(unittest.TestCase):
+    """QA follow-up: measured in headless Chrome, as an engine-connected session looks (loudness and both versions shown),
+    no top-bar button sits past the right edge or below the bar at 390 to 1440 px. Skipped where Chrome is not installed."""
+
+    def test_every_topbar_button_is_inside_the_bar_and_the_window(self):
+        import json
+        import subprocess
+        import tempfile
+        if not Path(CHROME).is_file():
+            self.skipTest("Google Chrome is not installed")
+        with tempfile.TemporaryDirectory() as t:
+            page = Path(t) / "harness.html"
+            page.write_text(HARNESS % (json.dumps(WIDTHS), json.dumps((ROOT / "index.html").resolve().as_uri())),
+                            encoding="utf-8")
+            p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                "--user-data-dir=" + str(Path(t) / "profile"), "--window-size=1600,900",
+                                "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
+                               capture_output=True, text=True, timeout=120)
+        m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
+        if not m:
+            self.skipTest("headless Chrome gave no measurement")
+        out = json.loads(m.group(1))
+        self.assertEqual(sorted(out, key=int), [str(w) for w in WIDTHS])
+        self.assertEqual({w: bad for w, bad in out.items() if bad}, {}, "top-bar buttons cut off, by window width")
 
 
 class TrackToggleHitAream25(unittest.TestCase):

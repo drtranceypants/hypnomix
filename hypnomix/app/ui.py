@@ -142,7 +142,7 @@ document.addEventListener('click', e => { if (e.target.closest('#msgx')) showMsg
 __OVJS__
 function go(view, extra) {
   Object.assign(S, extra || {}); S.view = view; saveNav(); showMsg('');
-  if (location.hash.startsWith('#tools/') && !(view === 'tools' && S.tool)) {
+  if ((location.hash.startsWith('#tools/') && !(view === 'tools' && S.tool)) || (location.hash.startsWith('#wiki/') && view !== 'wiki')) {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   }
   render(); window.scrollTo(0, 0);
@@ -189,6 +189,11 @@ function fromHash() {
   if (v.startsWith('tools/')) {
     const cmd = decodeURIComponent(v.slice(6));
     if (cmd) { openTool(cmd, false); return; }
+  }
+  if (v.startsWith('wiki/')) {
+    const id = decodeURIComponent(v.slice(5));
+    if (id && typeof wikiOpen === 'function') { if (S.view !== 'wiki' || W.id !== id) wikiOpen(id, true); return; }   // Back already drew it (popstate comes first)
+    if (id) { go('wiki'); return; }
   }
   if (v === 'setup') { const b = document.querySelector('button.tab[data-setup]'); if (b) b.click(); }
   else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(v)) go(v, v === 'tools' ? {tool: null} : undefined);
@@ -570,7 +575,7 @@ window.addEventListener('resize', headerHeight);
 if (window.ResizeObserver) new ResizeObserver(headerHeight).observe(document.querySelector('header'));      // the disk and update notices make it taller later
 function start() {
   headerHeight();
-  if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(location.hash.slice(1)) || location.hash.slice(1).startsWith('tools/')) { fromHash(); return; }   // a link to a tab or tool wins over where the person last was
+  if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(location.hash.slice(1)) || location.hash.slice(1).startsWith('tools/') || location.hash.slice(1).startsWith('wiki/')) { fromHash(); return; }   // a link to a tab, tool or wiki article wins over where the person last was
   const nav = LS.get('hx.nav', {});
   if (nav.view === 'review' && typeof nav.dir === 'string' && nav.dir) { openReview(nav.dir).catch(() => go('home')); return; }
   if (['home', 'prefs', 'tools', 'chat', 'wiki', 'live', 'teach', 'store'].includes(nav.view)) S.view = nav.view;
