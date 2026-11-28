@@ -7,6 +7,9 @@
    put back at once and said, whatever the cause.
 2. Imported MIDI clips were empty boxes ("the drum MIDI did not import"): the page never read a region's notes. Now it
    does (midi_note_list), and a MIDI track with no instrument says it is silent.
+3. An effect's round on/off button "turns it off, never on". The engine's plugin_set_enabled does not touch the
+   plug-in's own Enable switch; with that switch at 0 it answers "enabled: false" to a request for on. Now the page
+   reads the answer, sets the plug-in's own switch as well, and says so if the effect still did not change.
 
 The store's part RUNS on the stand-in page of test_daw_keys; the rest is held to the source here and was checked in a
 running copy with the real engine when it was made."""
@@ -110,6 +113,68 @@ HX.edit({ trackId: 'b', param: 'fader' }, -20, 'Bass volume').then(function () {
         self.assertGreaterEqual(auto.count("HX.setAuto("), 3)                     # the lane's own Play / Off button keeps it true
         css = (JS.parent / "css" / "app.css").read_text(encoding="utf-8")
         self.assertIn(".held { cursor: not-allowed !important;", css)
+
+
+ON_OFF = r"""
+var L = {}, calls = [], pluginOn = false, hasSwitch = true, reread = 0;
+function quiet(tool, args) { return HX.mcp.call(tool, args); }
+function readDevice() { reread++; }
+HX.log = function () {};
+HX.mcp.call = function (tool, a) {
+  calls.push(tool);
+  if (tool === 'plugin_get_description') return Promise.resolve({ parameters: [
+    { index: 0, label: 'Threshold', isControl: true, isInput: true, lower: -60, upper: 0 },
+    { index: 7, label: 'Enable', isControl: true, isInput: true, isOutput: false, lower: 0, upper: 1 }].slice(0, hasSwitch ? 2 : 1) });
+  if (tool === 'plugin_set_parameter_by_index_value') { out.set = a; pluginOn = a.value === 1; return Promise.resolve({}); }
+  if (tool === 'track_get_info') return Promise.resolve({ plugins: [{ index: 3, enabled: pluginOn }] });
+  return Promise.resolve({});
+};
+var out = {};
+HX.track('a').devices = [{ name: 'Comp', real: true, index: 3, on: false }];
+var op = { trackId: 'a', param: 'devOn', key: 0, after: true };
+"""
+
+
+class AnEffectsOnButtonTurnsItOn(unittest.TestCase):
+    def body(self):
+        live = read("live.js")
+        return live[live.index("  const isEnableSwitch ="):live.index("  L.notTaken = async function")]
+
+    def test_the_plug_ins_own_switch_is_set_when_the_engine_answers_still_off(self):
+        r = run_js(self, TRACKS + ON_OFF + self.body() + r"""
+deviceNotTaken(op, { enabled: true }).then(function (m) {
+  out.taken = m; out.takenCalls = calls.length;                                 // the usual case: nothing more is asked
+  return deviceNotTaken(op, { requestedEnabled: true, enabled: false });
+}).then(function (m) {
+  out.fixed = m; out.calls = calls.slice(); out.reread = reread;
+  hasSwitch = false; pluginOn = false; calls = [];
+  return deviceNotTaken(op, { enabled: false });
+}).then(function (m) { out.stuck = m; out.stuckCalls = calls.slice(); print(JSON.stringify(out)); });
+""", ["store.js"])
+        self.assertEqual((r["taken"], r["takenCalls"]), ("", 0))
+        self.assertEqual(r["fixed"], "")
+        self.assertEqual(r["calls"], ["plugin_get_description", "plugin_set_parameter_by_index_value", "track_get_info"])
+        self.assertEqual(r["set"], {"id": "a", "pluginIndex": 3, "parameterIndex": 7, "value": 1})
+        self.assertEqual(r["reread"], 1)                                          # its panel shows the switch on too
+        self.assertEqual(r["stuck"], "Comp stayed off: the engine did not take the change")
+        self.assertEqual(r["stuckCalls"], ["plugin_get_description"])
+
+    def test_a_button_the_engine_did_not_take_goes_back_and_undo_asks_too(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.track('a').devices = [{ name: 'Comp', real: true, index: 0, on: false }];
+HX.describeOp = function (op) { return { tool: 'plugin_set_enabled', args: { id: op.trackId, pluginIndex: op.key, enabled: op.after } }; };
+HX.liveEngine = { ref: function () {}, send: function () {}, touch: function () {}, afterChange: function () {},
+  notTaken: function () { return Promise.resolve('Comp stayed off: the engine did not take the change'); } };
+HX.edit({ trackId: 'a', param: 'devOn', key: 0 }, true, 'Comp on').then(function () {
+  print(JSON.stringify({ on: HX.track('a').devices[0].on, history: HX.S.history.length, toast: toasts[toasts.length - 1] }));
+});
+""", ["store.js"])
+        self.assertEqual((r["on"], r["history"]), (False, 0))
+        self.assertEqual(r["toast"], "Comp stayed off: the engine did not take the change")
+        s = read("store.js")
+        step = s[s.index("async function step("):]
+        self.assertIn("notTaken(Object.assign({}, o, { after: o[key] }), r)", step[:step.index("HX.undo")] if "HX.undo" in step else step)
+        self.assertIn("if (op.param === 'devOn') return deviceNotTaken(op, r);", read("live.js"))
 
 
 class ImportedMidiClipsShowTheirNotes(unittest.TestCase):

@@ -327,7 +327,31 @@
   HX.on('session', () => { if (L.on && HX.mcp.connected) setTimeout(readAllAuto, 0); });
   /* the engine answered a fader write without an error: did it take the value? If not (its automation plays, or
      anything else that holds it), the reason, and the states are read again so the control is drawn held. */
+  /* An effect's round on/off button. The engine's plugin_set_enabled switches the plug-in's processing on or off, but a
+     plug-in that has its own Enable switch (the engine's own effects all do) is only on when that switch is on as
+     well: with the switch at 0 (set from the Enable control in its panel, or saved that way) the call answers
+     "enabled: false" and the button could turn the effect off but never on. Then the plug-in's own switch is set
+     too, and the engine is asked again what is true. */
+  const isEnableSwitch = (q) => q && q.isControl && q.isInput && !q.isOutput && /^enabled?$/i.test(String(q.label || '').trim()) && q.lower === 0 && q.upper === 1;
+  L.isEnableSwitch = isEnableSwitch;
+  async function deviceNotTaken(op, r) {
+    if (!r || typeof r.enabled !== 'boolean' || r.enabled === !!op.after) return '';
+    const t = HX.track(op.trackId), d = t && t.devices[op.key];
+    if (!d || !d.real) return '';
+    try {
+      const desc = await quiet('plugin_get_description', { id: t.id, pluginIndex: d.index });
+      const sw = ((desc && desc.parameters) || []).find(isEnableSwitch);
+      if (sw) {
+        await HX.mcp.call('plugin_set_parameter_by_index_value', { id: t.id, pluginIndex: d.index, parameterIndex: sw.index, value: op.after ? 1 : 0 });
+        const ti = await quiet('track_get_info', { id: t.id });
+        const now = ((ti && ti.plugins) || []).find((p) => p.index === d.index);
+        if (now && !!now.enabled === !!op.after) { readDevice(t, d, 0); return ''; }   // its Enable control in the panel shows it too
+      }
+    } catch (e) { HX.log('err', 'on/off of ' + d.name + ' · ' + e.message); }
+    return d.name + ' stayed ' + (op.after ? 'off' : 'on') + ': the engine did not take the change';
+  }
   L.notTaken = async function (op, r) {
+    if (op.param === 'devOn') return deviceNotTaken(op, r);
     if (op.param !== 'fader' || !r || typeof r.db !== 'number' || !isFinite(r.db)) return '';
     if (Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06) return '';
     const t = HX.track(op.trackId);
