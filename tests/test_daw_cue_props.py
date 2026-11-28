@@ -371,7 +371,7 @@ vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
-        proc = subprocess.run([node, "-e", script, cues_js, clips_js], capture_output=True, text=True, timeout=15)
+        proc = subprocess.run([node, "-e", script, cues_js, clips_js], capture_output=True, text=True, encoding="utf-8", timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)
 

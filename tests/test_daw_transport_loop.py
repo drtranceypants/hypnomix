@@ -122,7 +122,7 @@ class PlugInUndoFollowsTheChain(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
             f = Path(tmp) / "check.js"
             f.write_text(HARNESS + live[a:b] + body, encoding="utf-8")
-            r = subprocess.run(run + [str(f)], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(run + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         return json.loads(r.stdout.strip().splitlines()[-1])
 

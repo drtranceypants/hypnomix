@@ -21,7 +21,7 @@ def run_node(js_body):
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node is not on PATH")
-    p = subprocess.run([node, "-e", js_body], capture_output=True, text=True, timeout=15)
+    p = subprocess.run([node, "-e", js_body], capture_output=True, text=True, encoding="utf-8", timeout=15)
     if p.returncode != 0:
         raise AssertionError(f"node exited {p.returncode}:\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}")
     return json.loads(p.stdout.strip().splitlines()[-1])

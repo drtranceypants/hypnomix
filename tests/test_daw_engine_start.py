@@ -59,7 +59,7 @@ class ModuleEntry(unittest.TestCase):
     def test_python_m_hypnomix_help_exits_0(self):
         with tempfile.TemporaryDirectory() as t:
             env = dict(os.environ, HOME=t, HYPNOMIX_HOME=t + "/hm", HYPNOMIX_APP_HOME=t + "/app", HYPNOMIX_DISKCARE="off")
-            r = subprocess.run([sys.executable, "-m", "hypnomix", "--help"], capture_output=True, text=True, env=env, cwd=ROOT, timeout=120)
+            r = subprocess.run([sys.executable, "-m", "hypnomix", "--help"], capture_output=True, text=True, encoding="utf-8", env=env, cwd=ROOT, timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 

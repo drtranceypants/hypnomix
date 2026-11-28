@@ -53,7 +53,7 @@ print(JSON.stringify(HX.devGroups(d).map(function (g) { return g.items.map(funct
         with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
             f = Path(tmp) / "check.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(run + [str(f)], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(run + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1]), [["Enable Boost#2", "Enable#3", "Level#4"]])   # the index of each stays the engine's
 
@@ -85,7 +85,7 @@ class ClipView(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
             f = Path(tmp) / "check.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(run + [str(f)], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(run + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1]), ["Drums_Loop.wav", "Lead.wav", "Bass.wav", ""])
 

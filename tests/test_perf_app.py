@@ -565,7 +565,7 @@ class CommandStartup(unittest.TestCase):
         import subprocess
         import sys
         code = "import sys, hypnomix.cli; print(','.join(m for m in ('torch', 'tensorflow', 'matplotlib', 'librosa', 'scipy', 'numba') if m in sys.modules))"
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)})
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "")
 
