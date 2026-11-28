@@ -102,11 +102,10 @@
   const streamFresh = () => ST.live && performance.now() - ST.last < 1000;
   L.openStream = function () {
     clearTimeout(stTimer);
-    const tok = window.HX_TOKEN;
-    if (!L.on || !HX.api.inApp || HX.mcp.endpoint !== '/mcp' || !tok || typeof WebSocket !== 'function') return;
+    if (!L.on || !HX.api.inApp || HX.mcp.endpoint !== '/mcp' || typeof WebSocket !== 'function') return;
     if (ST.ws) return;
     let ws;
-    try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/daw/meters?t=' + encodeURIComponent(tok)); }
+    try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/daw/meters'); }
     catch (e) { return; }
     const g = gen;
     ST.ws = ws;

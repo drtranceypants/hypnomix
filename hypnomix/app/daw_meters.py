@@ -24,8 +24,8 @@ How the page gets in, and how another web page is kept out:
             side for IDLE seconds is closed (the engine sends about 20 frames a second, so quiet means gone); a page
             that stops reading is dropped after SEND_TIMEOUT rather than holding the thread
 
-The page opens `ws://<the app>/api/daw/meters?t=<the page's token>`; this module checks the token, asks the engine
-over MCP where its stream is, opens the engine's WebSocket with the browser's own Sec-WebSocket-Key, answers the
+The page opens `ws://<the app>/api/daw/meters` (no token in the URL: its session cookie goes along); this module
+checks the cookie or the X-Hypnomix header, asks the engine over MCP where its stream is, opens the engine's WebSocket with the browser's own Sec-WebSocket-Key, answers the
 browser with the 101, and then copies bytes both ways until either side closes. Nothing is parsed or buffered on
 the way, so the relay costs nothing beyond the copy. With no stream (an engine without it, or attached to a window
 that has none) it answers 503 and the page polls `meters_get` instead.
@@ -101,8 +101,12 @@ def _read_head(sock, limit=8192, timeout=HEAD_TIMEOUT):
 
 
 def relay(handler, q, token, engine):
-    """GET /api/daw/meters?t=TOKEN with a WebSocket upgrade: the engine's meter stream, same origin."""
-    if not hmac.compare_digest(str(q.get("t", "")).encode("utf-8", "replace"), str(token).encode("utf-8")):
+    """GET /api/daw/meters with a WebSocket upgrade: the engine's meter stream, same origin.
+    Authenticated by the HttpOnly SameSite=Strict session cookie or X-Hypnomix header (never a token in the URL)."""
+    from hypnomix.app import access as AC
+    if "t" in q or "token" in q:
+        return _refuse(handler, 403, "do not send the access token in a URL")
+    if not AC.is_authorized(handler.headers, token):
         return _refuse(handler, 403, "open the app's own page to do this")
     hd = handler.headers
     key = hd.get("Sec-WebSocket-Key", "")
@@ -208,10 +212,12 @@ def pump(a, b, idle=IDLE, send_timeout=SEND_TIMEOUT):
 class Client:
     """A minimal WebSocket client: text frames in, small text commands out (no extensions, no fragments)."""
 
-    def __init__(self, host, port, path, origin=None, timeout=5.0):
+    def __init__(self, host, port, path, origin=None, timeout=5.0, headers=None):
         self.sock = socket.create_connection((host, port), timeout=timeout)
         key = base64.b64encode(bytes(range(16))).decode()
         extra = f"Origin: {origin}\r\n" if origin else ""
+        for k, v in (headers or {}).items():
+            extra += f"{k}: {v}\r\n"
         self.sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n").encode())
         head, self.buf = _read_head(self.sock, timeout=timeout)

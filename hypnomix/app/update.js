@@ -71,7 +71,9 @@ function waitForNewVersion(target) {
   // the server stops during the install; when the new version answers, reload (Windows: this browser tab)
   const t0 = Date.now();
   const tick = async () => {
-    try { const s = await get('/api/update/state'); if (s.current === target) return location.reload(); } catch (e) {}
+    // the new server makes a new session: with access.ask_code on it refuses this tab's old one (403), so reload too
+    // and let it show the unlock page
+    try { const s = await get('/api/update/state'); if (s.current === target || (s.error && !s.current)) return location.reload(); } catch (e) {}
     if (Date.now() - t0 < 10 * 60e3) setTimeout(tick, 2000);
     else { installing = false; box.innerHTML = `<div class="small err">The update is taking long. If HypnoMix doesn't come back, open it again from the Start menu or Applications.</div>`; }
   };

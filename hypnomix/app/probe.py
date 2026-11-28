@@ -1272,7 +1272,11 @@ def app_up():
 
 
 def app_token():
-    """The running app's page token, read from its own page the way a browser gets it (this computer only)."""
+    """The running app's access token, read from the owner-only token file (0600) first, never from a URL."""
+    from hypnomix.app import access as AC
+    tok = AC.read_token_file(port=app_port())
+    if tok:
+        return tok
     import urllib.request
     from hypnomix.core import loopback
     with loopback.urlopen(urllib.request.Request(f"http://127.0.0.1:{app_port()}/"), timeout=10) as r:

@@ -139,7 +139,9 @@ class Relay(unittest.TestCase):
 
     def open(self, token=None, origin="self"):
         o = f"http://127.0.0.1:{self.port}" if origin == "self" else origin
-        return DM.Client("127.0.0.1", self.port, f"/api/daw/meters?t={token or self.S.TOKEN}", origin=o)
+        tok = self.S.TOKEN if token is None else token
+        hdrs = {"X-Hypnomix": tok} if tok else {}
+        return DM.Client("127.0.0.1", self.port, "/api/daw/meters", origin=o, headers=hdrs)
 
     def test_frames_come_through_and_commands_go_back(self):
         c = self.open()
@@ -185,10 +187,10 @@ class Relay(unittest.TestCase):
     def test_a_foreign_origin_is_refused_even_with_the_token(self):
         t = self.S.TOKEN
         for origin in ("http://example.com", "null", f"http://127.0.0.1:{self.port + 1}", f"http://evil.localhost:{self.port}"):
-            self.assertEqual(self.raw(f"/api/daw/meters?t={t}", f"Origin: {origin}\r\n"), 403, origin)
-        self.assertEqual(self.raw(f"/api/daw/meters?t={t}", "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: websocket\r\n"), 403)
-        self.assertEqual(self.raw(f"/api/daw/meters?t={t}", "", host=f"rebound.example:{self.port}"), 403)    # DNS rebinding
-        self.assertEqual(self.raw(f"/api/daw/meters?t={t}", f"Origin: http://localhost:{self.port}\r\n",
+            self.assertEqual(self.raw("/api/daw/meters", f"X-Hypnomix: {t}\r\nOrigin: {origin}\r\n"), 403, origin)
+        self.assertEqual(self.raw("/api/daw/meters", f"X-Hypnomix: {t}\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: websocket\r\n"), 403)
+        self.assertEqual(self.raw("/api/daw/meters", f"X-Hypnomix: {t}\r\n", host=f"rebound.example:{self.port}"), 403)    # DNS rebinding
+        self.assertEqual(self.raw("/api/daw/meters", f"X-Hypnomix: {t}\r\nOrigin: http://localhost:{self.port}\r\n",
                                   host=f"localhost:{self.port}"), 101)                                     # the app's own
 
     def test_a_new_stream_closes_the_oldest_when_all_places_are_taken(self):
@@ -230,8 +232,9 @@ class Relay(unittest.TestCase):
 
     def test_not_a_websocket(self):
         import urllib.request, urllib.error
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/daw/meters", headers={"X-Hypnomix": self.S.TOKEN})
         with self.assertRaises(urllib.error.HTTPError) as e:
-            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/daw/meters?t={self.S.TOKEN}", timeout=5)
+            urllib.request.urlopen(req, timeout=5)
         self.assertEqual(e.exception.code, 400)
 
     def test_no_stream_says_503_and_the_view_polls(self):

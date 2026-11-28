@@ -36,7 +36,9 @@ What the workflow does with them:
                    lead that is never moved. Unanswered (or `ask`): it is asked for every song, never assumed
   cleanup.*        the tidy steps of the first clean-up, all on by default: cleanup.order, cleanup.retire,
                    cleanup.consolidate (on or off)
-  learned          approve / skip / change counts per finding kind from past reviews (advice, never auto-apply)
+  access.ask_code  on a computer with more than one user account: on asks for a one-time code before the app's page
+                   or any data route answers a browser that has not been let in (default off; read on every request)
+  learned         approve / skip / change counts per finding kind from past reviews (advice, never auto-apply)
 """
 import json, os, sys, time
 from pathlib import Path
@@ -110,6 +112,10 @@ QUESTIONS = [
          options=None, default=[], why="taste calls are always asked; this just makes the first proposal closer"),
     dict(key="tools.plugins", ask="Which free plug-ins do you have installed? (names, commas; empty = stock only; `hypnomix plugins --save` fills it in)",
          options=None, default=[], why="proposals only name devices you actually have"),
+    dict(key="access.ask_code", ask="Ask for a code when another person on this computer opens HypnoMix",
+         options=["off", "on"], default="off",
+         why="on a shared computer with multiple user accounts, off lets any local browser tab open the app; "
+         "on requires a one-time code (exchanged for an HttpOnly SameSite=Strict cookie) before the page or any data route answers"),
 ]
 LISTS = {"protect.tracks", "protect.notes", "taste.notes", "tools.plugins"}
 

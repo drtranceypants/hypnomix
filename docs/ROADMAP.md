@@ -198,10 +198,14 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `SHA256SUMS.txt` with `tools/sign_sums.py` for offline signing — checked with RFC 8032 vectors, simulated update
   feeds, and a placeholder-key release guard that scan-release runs, with the signature check, before it publishes a
   draft; not yet checked with a real published release key or on GitHub's runners; the signed list names no version, so
-  a re-uploaded older signed release is refused on a Mac only) and automatic disk care.
+  a re-uploaded older signed release is refused on a Mac only), automatic disk care, and a private access token for shared computers
+  (`hypnomix/app/access.py`: owner-only token file, `HttpOnly; SameSite=Strict` session cookie, no token in URLs or
+  command lines, and the `access.ask_code` Preferences switch; checked by unit tests on macOS, not yet tried on Windows
+  or in a multi-user browser session).
 - **Windows loopback capture:** `loop` and `chain --verify` capture the default Windows WASAPI output in loopback mode
   behind the same `record()` helper Mac uses with BlackHole (device selection and one-sentence refusal tested with
   mocked device lists; real Windows WASAPI capture not yet tested on Windows hardware).
+
 
 ### Why the review is the product
 
@@ -230,7 +234,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    plug-ins (EQ, compressor, expander, delay, reverb) in the chain beyond the test sessions.
 4. **Windows parity, checked on Windows:** the file and folder choosers and loopback capture (WASAPI) are built; next is trying
    them on a real Windows desktop with real audio hardware.
-5. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
+
 
 ## (c) Later
 
