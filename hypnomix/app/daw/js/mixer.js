@@ -33,12 +33,14 @@
   let pop = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); });
+  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); closePop(); } });
+  HX.on('view', closePop);
   function colourPicker(t, anchor) {
     closePop();
     const r = anchor.getBoundingClientRect();
     pop = h('div.hx-swatches', { style: { left: Math.min(r.left, innerWidth - 176) + 'px', top: r.bottom + 4 + 'px' } });
     HX.liveEngine.PALETTE.forEach((c) => pop.append(h('button', {
-      style: { background: c }, 'data-info': c, class: c === t.color ? 'on' : null,
+      style: { background: c }, 'data-info': c, 'aria-label': 'Colour ' + c, class: c === t.color ? 'on' : null,
       onclick: () => { closePop(); HX.edit({ trackId: t.id, param: 'color' }, c, t.name + ' colour'); },
     })));
     document.body.append(pop);
