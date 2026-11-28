@@ -280,10 +280,10 @@ def _layout(project, new, extra_sends=()):
             if len(ln.tokens) > 1 and ln.tokens[1].lstrip("-").isdigit() and int(ln.tokens[1]) in old_to_new:
                 src_old = int(ln.tokens[1])
                 tk = list(ln.tokens)
-                tk[1] = old_to_new[src_old]
+                tk[1] = str(old_to_new[src_old])          # tokens stay text: a later layout reads them again
                 ln.set(*tk[1:])
                 for k in mirror.get(src_old, []):     # the copy sends where its original sends
-                    dup = rpp.Line(["AUXRECV", k, *tk[2:]], indent=ln.indent)
+                    dup = rpp.Line(["AUXRECV", str(k), *tk[2:]], indent=ln.indent)
                     t.native.add(dup, at=t.native.children.index(ln) + 1)
     root = project.native
     slots = [k for k, c in enumerate(root.children) if isinstance(c, rpp.Chunk) and c.name == "TRACK"]

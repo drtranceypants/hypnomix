@@ -160,6 +160,40 @@ class ColourReaper(unittest.TestCase):
         self.assertFalse(out.exists())
 
 
+class ColourReaperFixRun(unittest.TestCase):
+    def test_two_colour_copies_and_a_reorder_in_one_fix_run_on_a_project_with_a_send(self):
+        """Each approved colour finding inserts its copy on its own; with a send in the project the second insert
+        used to crash, and a reorder approved in the same run used to refuse the extra tracks."""
+        from hypnomix import project as PJ
+        from hypnomix.project import rpp_edit as E
+        from hypnomix.workflow import fix_project as FP
+        with tempfile.TemporaryDirectory() as td:
+            src = make_rpp_song(td, name="Sends.rpp")
+            text = src.read_text(encoding="utf-8").rstrip().rstrip(">")
+            text += ('  <TRACK {00000000-0000-0000-0000-000000000009}\n    NAME "Verb"\n    ISBUS 0 0\n'
+                     "    AUXRECV 0 0 0.5 0 0 0 0 0 0 -1:U 0 -1 ''\n  >\n>\n")
+            src.write_text(text, encoding="utf-8")
+            sd = Path(td) / "scan"
+            code, txt = hx("colour", src, "--out", Path(td) / "report", "--block", "8", "--no-clips", "--part", "Pad",
+                           "--family", "grit", "--max", "2", "--per-part", "2", "--plan", sd)
+            self.assertEqual(code, 0, txt)
+            items = json.loads((sd / "findings.json").read_text(encoding="utf-8"))["findings"]
+            self.assertEqual(len(items), 2)
+            items.append(dict(id="order-1", tool="order", kind="order", track="", where="",
+                              edit=dict(op="order", order=[0, 1, 2, 4, 3])))
+            p = PJ.load(src)
+            log, failed, skipped = [], [], []
+            done = FP.apply_edits(p, items, {}, log, failed, skipped)
+            self.assertEqual(sorted(done), ["colour-1", "colour-2", "order-1"], (failed, skipped))
+            out = Path(td) / "Sends (fixed).rpp"
+            E.save(p, out)
+            self.assertEqual(E.check(src, out, added=p.added_tracks), [])
+            proj = RP.read(out)
+            verb = next(t for t in proj.tracks if t.name == "Verb")
+            senders = sorted(proj.tracks[int(l.tokens[1])].name for l in verb.native.lines("AUXRECV"))
+            self.assertEqual(senders, ["Pad"] + sorted(p.added_tracks))
+
+
 class ColourReaperMeter(unittest.TestCase):
     def test_bars_in_three_four_are_the_projects_own_bars(self):
         """In 3/4 a bar is three beats: the copy --apply writes starts on the bar the report names."""

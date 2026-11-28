@@ -46,7 +46,8 @@ def apply_edits(p, items, dec, log, failed, skipped):
             if f["id"] in ok:
                 log.append(f"- {f['id']}: {f['track']} @ {f['where']}: nudged {ed['move'] * 1000:+.0f} ms (stretch markers)")
         items = [f for f in items if (f.get("edit") or {}).get("op") != "timing"]
-    rank = {"sidechain": 0, "reacomp": 0, "edges": 0, "fade": 0, "cut": 1, "dip": 1, "stack": 2, "order": 3, "rename": 4}
+    rank = {"sidechain": 0, "reacomp": 0, "edges": 0, "fade": 0, "cut": 1, "dip": 1, "stack": 2, "order": 3, "rename": 4,
+            "colour": 5}                # colour copies last: after the reorder (which lists every scanned track) and renames
     for f in sorted(items, key=lambda f: (rank.get(f.get("edit", {}).get("op"), 1), f["id"])):
         ed = f.get("edit")
         if not ed:
@@ -87,7 +88,7 @@ def apply_edits(p, items, dec, log, failed, skipped):
             continue
         if ed["op"] == "colour":
             from hypnomix.session import colour as CO
-            prop = dict(ed, id=f["id"])
+            prop = dict(ed, id=f["id"], part=getattr(p, "renamed", {}).get(ed["part"], ed["part"]))
             tw = {}
             if "amount" in kv:
                 try:
