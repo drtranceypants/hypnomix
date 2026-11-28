@@ -33,7 +33,8 @@
   let pop = null, popAnchor = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); });
-  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); const a = popAnchor; closePop(); if (a && a.isConnected) a.focus(); } });
+  /* Escape closes only the popover: app.js (loaded later) would also cancel the newest pending Assistant card with it */
+  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); const a = popAnchor; closePop(); if (a && a.isConnected) a.focus(); } });
   HX.on('view', closePop);
   function colourPicker(t, anchor) {
     closePop();
