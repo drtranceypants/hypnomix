@@ -8,7 +8,8 @@
 #
 # The gate: a tagged build makes a DRAFT release (installers.yml) and calls this with publish: true. Only when
 # Defender, ClamAV and every VirusTotal engine find nothing in all three installers is the draft published and made
-# the latest release (which the download page and the app's updater follow). Otherwise it stays a draft, nobody
+# the latest release (which the download page and the app's updater follow), and only when the tagged source ships a
+# real publisher key and the draft's SHA256SUMS.txt.sig (signed offline, uploaded by hand) verifies against it. Otherwise it stays a draft, nobody
 # gets it, and this run fails naming the engine. A machine-learning engine can flag one particular build of
 # unchanged code (v0.1.4's Apple silicon image: Microsoft's Wacatac.B!ml; two rebuilds of the same tag were clean),
 # so the usual fix is to cut the next version and let it be scanned again.
@@ -201,6 +202,26 @@ jobs:
           summary=$(grep -E '^- `|^Not run|^Engine|^ClamAV' SECURITY-SCAN.md | head -20)
           printf '%s\n\n## Security scan\n\n%s\n\nFull report: SECURITY-SCAN.md (attached).\n' "$notes" "$summary" > notes.md
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: inputs.publish
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: src
+          persist-credentials: false
+      - name: Check the publisher signature, only then publish
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the tagged source must ship a real publisher key, and the draft's SHA256SUMS.txt.sig (signed offline and
+          # uploaded by hand, packaging/README.md) must verify against it: an unsigned release would break every update
+          python3 -I src/tools/sign_sums.py --check-release-key || {
+            echo "::error::Not published: PUBLISHER_PUBLIC_KEY in hypnomix/app/update.py is still the placeholder. The release stays a draft. Set the real key, then cut the next version."; exit 1; }
+          mkdir -p signed
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -p SHA256SUMS.txt.sig -D signed --clobber || {
+            echo "::error::Not published: the draft has no SHA256SUMS.txt.sig. The release stays a draft. Sign SHA256SUMS.txt offline (tools/sign_sums.py), upload the .sig, then run scan-release again for this tag with publish ticked."; exit 1; }
+          python3 -I src/tools/sign_sums.py --verify signed/SHA256SUMS.txt --sig signed/SHA256SUMS.txt.sig || {
+            echo "::error::Not published: SHA256SUMS.txt.sig does not verify against the tagged source's publisher key. The release stays a draft."; exit 1; }
       - name: Publish the release, only if every scan is clean
         if: inputs.publish
         env:

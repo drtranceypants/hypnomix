@@ -196,7 +196,9 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Safety and care:** a security pass (the Assistant runs only read-only commands without a click, wiki content is
   cleaned, updates are checked harder, and updates verify an Ed25519 publisher signature `SHA256SUMS.txt.sig` over
   `SHA256SUMS.txt` with `tools/sign_sums.py` for offline signing — checked with RFC 8032 vectors, simulated update
-  feeds, and a placeholder-key release guard; not yet checked with a real published release key) and automatic disk care.
+  feeds, and a placeholder-key release guard that scan-release runs, with the signature check, before it publishes a
+  draft; not yet checked with a real published release key or on GitHub's runners; the signed list names no version, so
+  a re-uploaded older signed release is refused on a Mac only) and automatic disk care.
 
 ### Why the review is the product
 

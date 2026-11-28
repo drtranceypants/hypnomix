@@ -161,7 +161,13 @@ shipped in `hypnomix/app/update.py` (`PUBLISHER_PUBLIC_KEY`). Never store the pr
    ```bash
    python tools/sign_sums.py SHA256SUMS.txt --key /path/to/publisher.key
    python tools/sign_sums.py --verify SHA256SUMS.txt --sig SHA256SUMS.txt.sig
+   gh release upload vX.Y.Z SHA256SUMS.txt.sig
    ```
+4. scan-release only publishes the draft when the tagged source's key is not the placeholder and the draft's
+   `SHA256SUMS.txt.sig` verifies against it (it runs `tools/sign_sums.py --check-release-key` and `--verify`). The run
+   that follows the tagged build usually comes before the signature is uploaded, so it stays a draft: upload the
+   signature, then run scan-release again for the tag with publish ticked. A release without a signature would break
+   one-click updates for every signed copy of the app, so it is never published.
 
 ## Signing
 
@@ -197,7 +203,7 @@ test beside a running copy, `HYPNOMIX_PORT` and `HYPNOMIX_UPDATE_URL` (a release
 `HYPNOMIX_UPDATE_URL` is set, `http://127.0.0.1` and `http://localhost` addresses are also accepted, nothing else.
 
 What the check protects against: a damaged download, a file swapped on GitHub's download servers, and a hijacked GitHub
-release or token (`SHA256SUMS.txt` must carry a valid Ed25519 signature in `SHA256SUMS.txt.sig` verified against
+release or token publishing an installer the publisher never signed (`SHA256SUMS.txt` must carry a valid Ed25519 signature in `SHA256SUMS.txt.sig` verified against
 `PUBLISHER_PUBLIC_KEY` in the app; the installer's SHA-256 must match that signed list; the app hashes the file again
 right before it runs the helper, and the helper once more before it opens the image). Release names must be a plain
 version (ASCII digits and dots), and asset, checksum and signature addresses must be https on github.com in that same
@@ -206,6 +212,8 @@ release's download folder, `/drtranceypants/hypnomix/releases/download/<tag>/<fi
 used). On a Mac the helper runs `codesign --verify --deep --strict` on the new app and compares its
 `CFBundleShortVersionString` with the release version, and keeps the old app if either fails: that shows the bundle is
 whole and is the version claimed, not who made it. What it does **not** protect against: someone who holds the
-publisher's offline signing key itself, or a build compromised before `SHA256SUMS.txt` is signed. Nothing in the updater
-touches quarantine attributes.
+publisher's offline signing key itself, a build compromised before `SHA256SUMS.txt` is signed, or a rollback: the
+signed list names no version, so whoever controls the GitHub release can re-upload an older release's installer, list
+and signature under a newer tag (the Mac version check refuses it; Windows installs the older version). Nothing in the
+updater touches quarantine attributes.
 

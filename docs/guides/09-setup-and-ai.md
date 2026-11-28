@@ -65,9 +65,11 @@ the new app is intact (`codesign --verify`) and says it is the version the relea
 one, and leaves the old one in place if not. The files must sit in that release's own download folder, so a release
 can't point at an older version's installer. If you use a proxy, the update check uses your computer's proxy settings
 like any other app. That protects you from a damaged download, from a file on GitHub's download servers being swapped
-for another, and from a hijacked GitHub release or token. It does **not** protect you from someone who holds the
-publisher's offline signing key itself, or from a build compromised before `SHA256SUMS.txt` is signed (the Mac check
-shows the app is whole, not who made it). If you want to inspect changes before updating, update from the source:
+for another, and from a hijacked GitHub release or token publishing an installer the publisher never signed. It does
+**not** protect you from someone who holds the publisher's offline signing key itself, or from a build compromised
+before `SHA256SUMS.txt` is signed (the Mac check shows the app is whole, not who made it). The signed list names no
+version, so someone who controls the GitHub release could re-upload an older release's files, signature included,
+under a newer version number: on a Mac the version check refuses it, on Windows the older version would be installed. If you want to inspect changes before updating, update from the source:
 `git pull`.
 
 HypnoMix's own settings and state files in `~/.hypnomix` (updates, setup, Disk care) can be read by your account alone

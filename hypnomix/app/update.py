@@ -10,7 +10,8 @@ Install Mac: a helper quits the app, swaps the new Hypnomix.app in place of this
 
 What the check protects against, and what it does not
   It protects against a damaged or half-finished download, against a file on GitHub's download servers (the CDN)
-  being swapped for a different one, and against a hijacked GitHub release or token: the release's SHA256SUMS.txt
+  being swapped for a different one, and against a hijacked GitHub release or token publishing an installer the
+  publisher never signed: the release's SHA256SUMS.txt
   must carry a valid Ed25519 signature (SHA256SUMS.txt.sig) from the publisher's private key, checked against the
   public key shipped in this app. The installer's SHA-256 must match that signed SHA256SUMS.txt, it is checked
   again just before the installer runs, and the helper checks it a third time before the Mac image is opened. It also
@@ -20,7 +21,9 @@ What the check protects against, and what it does not
   checks that the new app says it is the version the release claimed, so an older app can't be installed under a
   newer release name.
   It does NOT protect against someone who holds the publisher's offline signing key itself, or against a build
-  compromised before SHA256SUMS.txt is signed. On a Mac the helper also runs "codesign --verify" on the new
+  compromised before SHA256SUMS.txt is signed. The signed list names no version, so someone who controls the GitHub
+  release could re-upload an older release's installer, list and signature together under a newer release name: on
+  a Mac the version check above refuses it, on Windows the older version would be installed. On a Mac the helper also runs "codesign --verify" on the new
   app, which only shows the bundle is whole and unmodified since it was signed (ad hoc or not): it does not show who
   made it. If you want to inspect changes before updating, update from source with git pull.
 
