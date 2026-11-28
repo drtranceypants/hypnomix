@@ -237,7 +237,7 @@ See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything 
 
 | command | what it does |
 |---|---|
-| `scan` | Runs every check on a Live set, a REAPER project, a HypnoMix Studio session or a folder of recordings. Changes nothing; writes `REVIEW.md`. |
+| `scan` | Runs every check on a Live set, a REAPER project, a HypnoMix Studio session or a folder of recordings (with a plain-text session-info export beside them, read for track names, clip positions and markers). Changes nothing; writes `REVIEW.md`. |
 | `preflight` | Sanity of the files before any work: mixed sample rates or bit depths, stems of different length, duplicates, fake stereo, silent or clipped files, lossy sources, missing files, names that will not travel. Report first; `prep` repairs what it can. |
 | `demo` | A 40-second synthetic song with six labelled problems, as a folder of stems or a REAPER project (`--kind reaper`, the one with the full scan, hear, apply loop), to try it on nothing of your own. |
 | `handoff` | Turns the by-hand list into your DAW's own words: `HANDOFF.md`, a checklist in song order, plus markers (a new Live set with locators, a new REAPER project with markers, or a MIDI marker file and CSV for any DAW). |
