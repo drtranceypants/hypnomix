@@ -145,6 +145,8 @@ class PrefsAndAppShell(unittest.TestCase):
     def test_c2_header_does_not_wrap(self):
         from hypnomix.app import ui
         self.assertIn("header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto", ui.PAGE)
+        # the other header items (version, Report a problem, disk) keep one line too: the nav is what shrinks
+        self.assertIn("header>:not(nav){flex-shrink:0;white-space:nowrap}", ui.PAGE)
 
     def test_c4_free_text_prefs_use_per_question_hint(self):
         from hypnomix.app import ui

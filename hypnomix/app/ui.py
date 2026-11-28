@@ -19,6 +19,7 @@ header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;min-width:0;fle
 header nav::-webkit-scrollbar{display:none}
 header nav button.tab{flex-shrink:0;white-space:nowrap}
 header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap;flex-shrink:0}
+header>:not(nav){flex-shrink:0;white-space:nowrap}@media(max-width:700px){header{flex-wrap:wrap}}
 [aria-invalid="true"]{border-color:var(--hi)}
 a{color:var(--accent)}
 header .live b{color:var(--ok)}
@@ -175,7 +176,7 @@ async function openTool(cmd, push) {
   render(); window.scrollTo(0, 0);
   try {
     const h = await get('/api/help?cmd=' + encodeURIComponent(cmd));
-    if (S.view === 'tools' && S.tool === cmd) { S.toolHelp = h.help; render(); }
+    if (S.view === 'tools' && S.tool === cmd) { S.toolHelp = h.help || h.error || 'No help for this command.'; render(); }
   } catch (e) { /* help stays as is */ }
 }
 // A link to a tab (/#prefs, /#teach, /#setup, /#tools/<cmd> …), from the Studio screen's bar or a bookmark, opens that tab.
