@@ -38,7 +38,7 @@
       real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
       fadeIn: (memo ? memo[0] : 64) / sb, fadeOut: (memo ? memo[1] : 64) / sb, fadesKnown: !!memo,
     };
-    if (c.kind === 'midi') c.notes = [];
+    if (c.kind === 'midi') { c.notes = []; c.notesLoaded = false; }
     else {
       /* the coarse pass is a fallback while finer tiles load, and what the clip detail reads: a long region gets fewer points a
          beat so the arrays stay small (a two-hour region would take 2 MB at the full rate; at most COARSE_MAX points here) */
@@ -154,11 +154,41 @@
     }
   }
 
+  /* ── MIDI notes: read real notes from midi_note_list, keeping noteId and channel ── */
+  HX.mapMidiNote = function (n) {
+    return {
+      noteId: n.noteId != null ? String(n.noteId) : '',
+      t: typeof n.startRegionBeats === 'number' ? n.startRegionBeats : (typeof n.t === 'number' ? n.t : 0),
+      len: typeof n.lengthBeats === 'number' ? n.lengthBeats : (typeof n.len === 'number' ? n.len : 0.25),
+      pitch: typeof n.note === 'number' ? n.note : (typeof n.pitch === 'number' ? n.pitch : 60),
+      vel: typeof n.velocity === 'number' ? n.velocity : (typeof n.vel === 'number' ? n.vel : 100),
+      channel: typeof n.channel === 'number' ? n.channel : 1,
+    };
+  };
+  HX.loadClipNotes = async function (c) {
+    if (!c || !c.real || c.temp || c.kind !== 'midi' || !HX.mcp.connected) return c && c.notes;
+    try {
+      const res = await HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true });
+      const raw = (res && Array.isArray(res.notes)) ? res.notes : (Array.isArray(res) ? res : []);
+      c.notes = raw.map(HX.mapMidiNote);
+      c.notesLoaded = true;
+      HX.arrange.dirty = true;
+      HX.emit('midiNotes', c.id);
+    } catch (e) {
+      HX.log('err', 'midi notes of ' + c.name + ' · ' + e.message);
+    }
+    return c.notes;
+  };
+
   /* region info (its gain: track_get_regions does not carry it), then one coarse pass into clip.peaks */
   const coarse = [];
   let coarseBusy = 0;
-  HX.loadClipPeaks = (c) => loadClip(c);   // take lanes (js/takes.js)
-  function loadClip(c) { if (c.real && !c.temp && c.kind === 'audio') { coarse.push(c); pumpCoarse(); } }
+  HX.loadClipPeaks = (c) => loadClip(c);   /* take lanes (js/takes.js) */
+  function loadClip(c) {
+    if (!c.real || c.temp) return;
+    if (c.kind === 'midi') { HX.loadClipNotes(c); return; }
+    if (c.kind === 'audio') { coarse.push(c); pumpCoarse(); }
+  }
   function pumpCoarse() {
     while (coarseBusy < 2 && coarse.length) {
       const c = coarse.shift();
@@ -248,7 +278,8 @@
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS });
-          if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } }
+          if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else if (o.kind === 'midi') { loadClip(o); } }
+          else if (o.kind === 'midi') { loadClip(o); }
           return o;
         }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out

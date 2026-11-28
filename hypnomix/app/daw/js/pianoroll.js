@@ -1,0 +1,698 @@
+/* HypnoMix · Piano Roll for the selected MIDI clip (bottom Clip tab).
+   Keys down the side, grid, notes; click-drag to move, drag right edge to resize,
+   up/down arrows transpose (Shift = octave), Delete removes, drag on empty grid draws a new note,
+   Cmd+D duplicates selection, velocity shown as note shade with readout and vertical Alt-drag or step buttons.
+   Every gesture is ONE engine undo step: moves/lengths/transposes/velocity/deletes via ONE midi_note_edit;
+   adds and duplicates via ONE midi_note_import_json_into_region.
+   A gesture that both adds and edits is refused with one sentence until the engine adds `add` on midi_note_edit. */
+(function () {
+  'use strict';
+  const HX = window.HX, S = HX.S, h = HX.h;
+
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const BLACK = new Set([1, 3, 6, 8, 10]);
+  const KEY_W = 44;
+  const ROW_H = 12;
+  const MIN_PITCH = 0;
+  const MAX_PITCH = 127;
+  const MIN_LEN = 1 / 64;
+  const TPQ = 480;
+  const MIXED_REFUSAL = 'Adding and editing notes in one step is not supported yet.';
+
+  const state = {
+    clipId: null,
+    trackId: null,
+    selected: new Set(),
+    scrollX: 0,
+    scrollY: (MAX_PITCH - 76) * ROW_H,
+    zoom: 48,
+    grid: 'auto',
+    focused: false,
+    dirty: true,
+    root: null,
+    keysCv: null,
+    gridCv: null,
+    playhead: null,
+    velEl: null,
+    infoEl: null,
+    gridSel: null,
+    drag: null,
+  };
+
+  function pitchName(p) {
+    const n = Math.max(0, Math.min(127, Math.round(p)));
+    return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
+  }
+
+  function cloneNotes(list) {
+    return (list || []).map((n) => ({
+      noteId: n.noteId != null ? String(n.noteId) : '',
+      t: n.t,
+      len: n.len,
+      pitch: n.pitch,
+      vel: n.vel,
+      channel: typeof n.channel === 'number' ? n.channel : 1,
+    }));
+  }
+
+  function pageGridBeats() {
+    if (state.grid === 'off') return 0;
+    if (state.grid !== 'auto') return parseFloat(state.grid) || 0.25;
+    const z = (S && S.ui && S.ui.zoom) || 16;
+    return z < 5 ? 4 : z < 16 ? 1 : 0.25;
+  }
+
+  function snapBeat(b, ev) {
+    if (ev && (ev.metaKey || ev.altKey)) return Math.max(0, b);
+    const g = pageGridBeats();
+    if (!g) return Math.max(0, b);
+    return Math.max(0, Math.round(b / g) * g);
+  }
+
+  /* convert page notes to midi_note_import_json_into_region payload (region-relative bar/b/t/l, keeping channel) */
+  function notesToImportJson(notes) {
+    const bpb = (S && S.session && S.session.sig && S.session.sig[0]) || 4;
+    const byBar = new Map();
+    notes.forEach((n) => {
+      const start = Math.max(0, n.t);
+      const bar = Math.floor(start / bpb) + 1;
+      const rem = start - (bar - 1) * bpb;
+      const beat = Math.floor(rem) + 1;
+      const tick = Math.round((rem - Math.floor(rem)) * TPQ);
+      const lenTicks = Math.max(1, Math.round(Math.max(MIN_LEN, n.len) * TPQ));
+      if (!byBar.has(bar)) byBar.set(bar, []);
+      byBar.get(bar).push({
+        n: Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch))),
+        v: Math.max(1, Math.min(127, Math.round(n.vel != null ? n.vel : 100))),
+        c: typeof n.channel === 'number' ? Math.max(1, Math.min(16, Math.round(n.channel))) : 1,
+        b: beat,
+        t: tick,
+        l: lenTicks,
+      });
+    });
+    const bars = [...byBar.keys()].sort((a, b) => a - b).map((bar) => ({ bar, notes: byBar.get(bar) }));
+    const sig = (S && S.session && S.session.sig) ? (S.session.sig[0] + '/' + S.session.sig[1]) : '4/4';
+    return { ticks_per_quarter: TPQ, time_signature: sig, bars };
+  }
+
+  /* ── opHandlers: one engine undo step per gesture ── */
+  const H = (HX.opHandlers = HX.opHandlers || {});
+  const findC = (id) => { const f = HX.findClip && HX.findClip(id); return f ? f.clip : null; };
+
+  H.midiNotes = {
+    undo: 'edit midi notes',
+    get: (op) => { const c = findC(op.key); return c ? { notes: cloneNotes(c.notes), edits: [] } : null; },
+    apply(op, v) {
+      const c = findC(op.key);
+      if (!c || !v) return;
+      c.notes = cloneNotes(v.notes);
+      state.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('midiNotes', c.id);
+    },
+    call: (op, v) => {
+      if (!v || !v.edits || !v.edits.length) return null;
+      return { tool: 'midi_note_edit', args: { regionId: op.key, edits: v.edits } };
+    },
+    done: async (op) => {
+      const c = findC(op.key);
+      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
+    },
+  };
+
+  H.midiNotesImport = {
+    undo: 'import midi json',
+    get: (op) => { const c = findC(op.key); return c ? { notes: cloneNotes(c.notes), added: [] } : null; },
+    apply(op, v) {
+      const c = findC(op.key);
+      if (!c || !v) return;
+      c.notes = cloneNotes(v.notes);
+      state.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('midiNotes', c.id);
+    },
+    call: (op, v) => {
+      if (!v || !v.added || !v.added.length) return null;
+      return { tool: 'midi_note_import_json_into_region', args: { regionId: op.key, midi: notesToImportJson(v.added) } };
+    },
+    done: async (op) => {
+      const c = findC(op.key);
+      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
+    },
+  };
+
+  function currentPair() {
+    const id = state.clipId || (S && S.ui && S.ui.clipId);
+    const f = id && HX.findClip && HX.findClip(id);
+    if (!f || f.clip.kind !== 'midi') return null;
+    return f;
+  }
+
+  function selectedNotes(c) {
+    return (c.notes || []).filter((n) => state.selected.has(n.noteId));
+  }
+
+  function updateReadout(c) {
+    if (!state.velEl) return;
+    const sel = c ? selectedNotes(c) : [];
+    if (!sel.length) {
+      state.velEl.textContent = 'Vel: —';
+    } else if (sel.length === 1) {
+      state.velEl.textContent = 'Vel: ' + Math.round(sel[0].vel) + ' (' + pitchName(sel[0].pitch) + ')';
+    } else {
+      const vels = sel.map((n) => Math.round(n.vel));
+      const lo = Math.min(...vels), hi = Math.max(...vels);
+      state.velEl.textContent = 'Vel: ' + (lo === hi ? String(lo) : lo + '–' + hi) + ' (' + sel.length + ')';
+    }
+    if (state.infoEl && c) {
+      state.infoEl.textContent = (c.notes ? c.notes.length : 0) + ' notes';
+    }
+  }
+
+  /* ── commit helpers (always ONE engine undo step, or refuse mixed add+edit) ── */
+  function refuseMixedGesture() {
+    if (HX.toast) HX.toast(MIXED_REFUSAL, 3600);
+    return { refused: true, message: MIXED_REFUSAL };
+  }
+
+  function commitGesture(t, c, label, beforeNotes, spec) {
+    const hasEdits = !!(spec && spec.edits && spec.edits.length);
+    const hasAdds = !!(spec && spec.added && spec.added.length);
+    if (hasEdits && hasAdds) return refuseMixedGesture();
+    if (!hasEdits && !hasAdds) return Promise.resolve();
+    const afterNotes = cloneNotes(spec.afterNotes || c.notes);
+    if (hasEdits) {
+      const op = {
+        trackId: t.id,
+        param: 'midiNotes',
+        key: c.id,
+        before: { notes: cloneNotes(beforeNotes), edits: [] },
+        after: { notes: afterNotes, edits: spec.edits },
+      };
+      return HX.commit(label, [op]);
+    }
+    const op = {
+      trackId: t.id,
+      param: 'midiNotesImport',
+      key: c.id,
+      before: { notes: cloneNotes(beforeNotes), added: [] },
+      after: { notes: afterNotes, added: spec.added },
+    };
+    return HX.commit(label, [op]);
+  }
+
+  function transposeSelected(delta) {
+    const f = currentPair();
+    if (!f || !delta) return null;
+    const c = f.clip;
+    const sel = selectedNotes(c);
+    if (!sel.length) return null;
+    const before = cloneNotes(c.notes);
+    const edits = [];
+    const next = cloneNotes(c.notes);
+    next.forEach((n) => {
+      if (!state.selected.has(n.noteId)) return;
+      const np = Math.max(MIN_PITCH, Math.min(MAX_PITCH, n.pitch + delta));
+      const d = np - n.pitch;
+      if (d !== 0) {
+        n.pitch = np;
+        edits.push({ noteId: n.noteId, note: np });
+      }
+    });
+    if (!edits.length) return null;
+    return commitGesture(f.track, c, 'Transpose notes', before, { edits, afterNotes: next });
+  }
+
+  function deleteSelected() {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const sel = selectedNotes(c);
+    if (!sel.length) return null;
+    const before = cloneNotes(c.notes);
+    const edits = sel.map((n) => ({ noteId: n.noteId, delete: true }));
+    const next = cloneNotes(c.notes).filter((n) => !state.selected.has(n.noteId));
+    state.selected.clear();
+    return commitGesture(f.track, c, 'Delete notes', before, { edits, afterNotes: next });
+  }
+
+  function duplicateSelected() {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const sel = selectedNotes(c);
+    if (!sel.length) return null;
+    const before = cloneNotes(c.notes);
+    const minT = Math.min(...sel.map((n) => n.t));
+    const maxEnd = Math.max(...sel.map((n) => n.t + n.len));
+    const span = Math.max(MIN_LEN, maxEnd - minT);
+    const added = sel.map((n, idx) => ({
+      noteId: 'dup_' + Date.now() + '_' + idx,
+      t: n.t + span,
+      len: n.len,
+      pitch: n.pitch,
+      vel: n.vel,
+      channel: typeof n.channel === 'number' ? n.channel : 1,
+    }));
+    const next = cloneNotes(c.notes).concat(added);
+    state.selected = new Set(added.map((n) => n.noteId));
+    return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next });
+  }
+
+  function adjustVelocitySelected(delta) {
+    const f = currentPair();
+    if (!f || !delta) return null;
+    const c = f.clip;
+    const sel = selectedNotes(c);
+    if (!sel.length) return null;
+    const before = cloneNotes(c.notes);
+    const edits = [];
+    const next = cloneNotes(c.notes);
+    next.forEach((n) => {
+      if (!state.selected.has(n.noteId)) return;
+      const nv = Math.max(1, Math.min(127, Math.round(n.vel + delta)));
+      if (nv !== n.vel) {
+        n.vel = nv;
+        edits.push({ noteId: n.noteId, velocity: nv });
+      }
+    });
+    if (!edits.length) return null;
+    return commitGesture(f.track, c, 'Edit note velocity', before, { edits, afterNotes: next });
+  }
+
+  function drawNewNote(beat, pitch, lengthBeats, ev) {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const before = cloneNotes(c.notes);
+    const t0 = snapBeat(beat, ev);
+    const len = Math.max(MIN_LEN, lengthBeats || pageGridBeats() || 0.25);
+    const p = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(pitch)));
+    const added = [{
+      noteId: 'new_' + Date.now(),
+      t: t0,
+      len,
+      pitch: p,
+      vel: 100,
+      channel: 1,
+    }];
+    const next = cloneNotes(c.notes).concat(added);
+    state.selected = new Set([added[0].noteId]);
+    return commitGesture(f.track, c, 'Draw note', before, { added, afterNotes: next });
+  }
+
+  function moveSelected(deltaBeats, deltaPitch, ev) {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const sel = selectedNotes(c);
+    if (!sel.length) return null;
+    const before = cloneNotes(c.notes);
+    const edits = [];
+    const next = cloneNotes(c.notes);
+    next.forEach((n) => {
+      if (!state.selected.has(n.noteId)) return;
+      const rawT = Math.max(0, n.t + deltaBeats);
+      const nt = (ev && (ev.metaKey || ev.altKey)) ? rawT : (deltaBeats !== 0 ? snapBeat(rawT, ev) : n.t);
+      const np = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch + deltaPitch)));
+      const ed = { noteId: n.noteId };
+      let changed = false;
+      if (Math.abs(nt - n.t) > 1e-6) { ed.startBeats = nt; n.t = nt; changed = true; }
+      if (np !== n.pitch) { ed.note = np; n.pitch = np; changed = true; }
+      if (changed) edits.push(ed);
+    });
+    if (!edits.length) return null;
+    return commitGesture(f.track, c, 'Move notes', before, { edits, afterNotes: next });
+  }
+
+  function resizeSelected(deltaLen, ev) {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const sel = selectedNotes(c);
+    if (!sel.length) return null;
+    const before = cloneNotes(c.notes);
+    const edits = [];
+    const next = cloneNotes(c.notes);
+    next.forEach((n) => {
+      if (!state.selected.has(n.noteId)) return;
+      const rawEnd = Math.max(n.t + MIN_LEN, n.t + n.len + deltaLen);
+      const snappedEnd = (ev && (ev.metaKey || ev.altKey)) ? rawEnd : Math.max(n.t + MIN_LEN, snapBeat(rawEnd, ev));
+      const nl = Math.max(MIN_LEN, snappedEnd - n.t);
+      if (Math.abs(nl - n.len) > 1e-6) {
+        n.len = nl;
+        edits.push({ noteId: n.noteId, lengthBeats: nl });
+      }
+    });
+    if (!edits.length) return null;
+    return commitGesture(f.track, c, 'Resize notes', before, { edits, afterNotes: next });
+  }
+
+  /* ── coordinate helpers ── */
+  const xOfBeat = (b) => (b * state.zoom) - state.scrollX;
+  const beatOfX = (x) => Math.max(0, (x + state.scrollX) / state.zoom);
+  const yOfPitch = (p) => ((MAX_PITCH - p) * ROW_H) - state.scrollY;
+  const pitchOfY = (y) => Math.max(MIN_PITCH, Math.min(MAX_PITCH, MAX_PITCH - Math.floor((y + state.scrollY) / ROW_H)));
+
+  function hitTestNote(c, x, y) {
+    const notes = c.notes || [];
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      const nx = xOfBeat(n.t);
+      const nw = Math.max(6, n.len * state.zoom);
+      const ny = yOfPitch(n.pitch);
+      if (x >= nx && x <= nx + nw && y >= ny && y <= ny + ROW_H) {
+        const edge = (x >= nx + nw - 6) ? 'right' : 'body';
+        return { note: n, edge };
+      }
+    }
+    return null;
+  }
+
+  /* ── drawing ── */
+  function draw() {
+    if (!state.root || !state.gridCv || !state.keysCv) return;
+    const f = currentPair();
+    if (!f) return;
+    const t = f.track, c = f.clip;
+    const gw = state.gridCv.clientWidth || 400;
+    const gh = state.gridCv.clientHeight || 140;
+    const kctx = HX.fitCanvas(state.keysCv, KEY_W, gh);
+    const ctx = HX.fitCanvas(state.gridCv, gw, gh);
+    const bg0 = HX.css('--bg0') || '#18181b';
+    const bg1 = HX.css('--bg1') || '#1f1f24';
+    const bg2 = HX.css('--bg2') || '#27272d';
+    const grid1 = HX.css('--grid1') || '#2c2c34';
+    const grid2 = HX.css('--grid2') || '#3a3a44';
+    const tx0 = HX.css('--tx0') || '#f4f4f5';
+    const tx2 = HX.css('--tx2') || '#a1a1aa';
+    const mono = HX.css('--mono') || 'monospace';
+
+    kctx.fillStyle = bg1;
+    kctx.fillRect(0, 0, KEY_W, gh);
+    ctx.fillStyle = bg0;
+    ctx.fillRect(0, 0, gw, gh);
+
+    const pTop = Math.min(MAX_PITCH, pitchOfY(0) + 1);
+    const pBot = Math.max(MIN_PITCH, pitchOfY(gh) - 1);
+    for (let p = pBot; p <= pTop; p++) {
+      const y = yOfPitch(p);
+      const isBlack = BLACK.has(p % 12);
+      kctx.fillStyle = isBlack ? bg0 : bg2;
+      kctx.fillRect(0, y, KEY_W - 1, ROW_H - 1);
+      if (p % 12 === 0) {
+        kctx.fillStyle = tx2;
+        kctx.font = '9px ' + mono;
+        kctx.fillText(pitchName(p), 4, y + ROW_H - 2);
+      }
+      ctx.fillStyle = isBlack ? bg0 : bg1;
+      ctx.fillRect(0, y, gw, ROW_H);
+      ctx.fillStyle = grid1;
+      ctx.fillRect(0, y + ROW_H - 1, gw, 1);
+    }
+
+    const step = pageGridBeats() || 0.25;
+    const b0 = Math.max(0, Math.floor(beatOfX(0) / step) * step);
+    const b1 = Math.ceil(beatOfX(gw) / step) * step;
+    for (let b = b0; b <= b1; b += step) {
+      const x = Math.round(xOfBeat(b));
+      if (x < 0 || x > gw) continue;
+      const isBar = Math.abs(b % 4) < 1e-6;
+      const isBeat = Math.abs(b % 1) < 1e-6;
+      ctx.fillStyle = isBar ? grid2 : grid1;
+      ctx.globalAlpha = isBar ? 1 : (isBeat ? 0.7 : 0.4);
+      ctx.fillRect(x, 0, 1, gh);
+    }
+    ctx.globalAlpha = 1;
+
+    (c.notes || []).forEach((n) => {
+      const nx = xOfBeat(n.t);
+      const nw = Math.max(4, n.len * state.zoom - 1);
+      const ny = yOfPitch(n.pitch) + 1;
+      if (nx + nw < 0 || nx > gw || ny + ROW_H < 0 || ny > gh) return;
+      ctx.fillStyle = t.color || '#8eaab8';
+      ctx.globalAlpha = 0.45 + (Math.max(1, Math.min(127, n.vel || 100)) / 127) * 0.55;
+      ctx.fillRect(nx, ny, nw, ROW_H - 2);
+      ctx.globalAlpha = 1;
+      if (state.selected.has(n.noteId)) {
+        ctx.strokeStyle = tx0;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(nx + 0.5, ny + 0.5, Math.max(2, nw - 1), ROW_H - 3);
+      }
+    });
+    updateReadout(c);
+    state.dirty = false;
+  }
+
+  /* ── pointer interaction on the grid canvas ── */
+  function bindGridPointer(cv) {
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const f = currentPair();
+      if (!f) return;
+      const c = f.clip;
+      if (state.root && state.root.focus) state.root.focus();
+      state.focused = true;
+      const rect = cv.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const hit = hitTestNote(c, x, y);
+
+      if (!hit) {
+        /* drag on empty grid draws a new note */
+        state.selected.clear();
+        const startBeat = snapBeat(beatOfX(x), e);
+        const pitch = pitchOfY(y);
+        const before = cloneNotes(c.notes);
+        const tempId = 'new_' + Date.now();
+        const defLen = pageGridBeats() || 0.25;
+        const draft = { noteId: tempId, t: startBeat, len: defLen, pitch, vel: 100, channel: 1 };
+        c.notes.push(draft);
+        state.selected.add(tempId);
+        state.dirty = true;
+        if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+        const mv = (ev) => {
+          const mx = ev.clientX - rect.left;
+          const endBeat = snapBeat(beatOfX(mx), ev);
+          draft.len = Math.max(MIN_LEN, endBeat - startBeat || defLen);
+          state.dirty = true;
+        };
+        const up = () => {
+          cv.removeEventListener('pointermove', mv);
+          cv.removeEventListener('pointerup', up);
+          const after = cloneNotes(c.notes);
+          c.notes = cloneNotes(before);
+          commitGesture(f.track, c, 'Draw note', before, { added: [draft], afterNotes: after });
+        };
+        cv.addEventListener('pointermove', mv);
+        cv.addEventListener('pointerup', up);
+        return;
+      }
+
+      if (e.shiftKey) {
+        if (state.selected.has(hit.note.noteId)) state.selected.delete(hit.note.noteId);
+        else state.selected.add(hit.note.noteId);
+      } else if (!state.selected.has(hit.note.noteId)) {
+        state.selected = new Set([hit.note.noteId]);
+      }
+      state.dirty = true;
+      updateReadout(c);
+
+      const before = cloneNotes(c.notes);
+      const startX = x, startY = y;
+      const mode = hit.edge === 'right' ? 'resize' : (e.altKey ? 'vel' : 'move');
+      let moved = false;
+      if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+
+      const mv = (ev) => {
+        const mx = ev.clientX - rect.left;
+        const my = ev.clientY - rect.top;
+        if (!moved && Math.abs(mx - startX) < 3 && Math.abs(my - startY) < 3) return;
+        moved = true;
+        const dxBeats = (mx - startX) / state.zoom;
+        const dyPitch = -Math.round((my - startY) / ROW_H);
+        const next = cloneNotes(before);
+        next.forEach((n) => {
+          if (!state.selected.has(n.noteId)) return;
+          if (mode === 'move') {
+            const rawT = Math.max(0, n.t + dxBeats);
+            n.t = (ev.metaKey || ev.altKey) ? rawT : snapBeat(rawT, ev);
+            n.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, n.pitch + dyPitch));
+          } else if (mode === 'resize') {
+            const rawEnd = Math.max(n.t + MIN_LEN, n.t + n.len + dxBeats);
+            const end = (ev.metaKey || ev.altKey) ? rawEnd : Math.max(n.t + MIN_LEN, snapBeat(rawEnd, ev));
+            n.len = Math.max(MIN_LEN, end - n.t);
+          } else if (mode === 'vel') {
+            const dv = Math.round(-(my - startY));
+            n.vel = Math.max(1, Math.min(127, n.vel + dv));
+          }
+        });
+        c.notes = next;
+        state.dirty = true;
+      };
+
+      const up = () => {
+        cv.removeEventListener('pointermove', mv);
+        cv.removeEventListener('pointerup', up);
+        if (!moved) return;
+        const after = cloneNotes(c.notes);
+        const edits = [];
+        after.forEach((n) => {
+          if (!state.selected.has(n.noteId)) return;
+          const b = before.find((o) => o.noteId === n.noteId);
+          if (!b) return;
+          const ed = { noteId: n.noteId };
+          let ch = false;
+          if (Math.abs(n.t - b.t) > 1e-6) { ed.startBeats = n.t; ch = true; }
+          if (Math.abs(n.len - b.len) > 1e-6) { ed.lengthBeats = n.len; ch = true; }
+          if (n.pitch !== b.pitch) { ed.note = n.pitch; ch = true; }
+          if (n.vel !== b.vel) { ed.velocity = n.vel; ch = true; }
+          if (ch) edits.push(ed);
+        });
+        c.notes = cloneNotes(before);
+        if (edits.length) {
+          const label = mode === 'resize' ? 'Resize notes' : (mode === 'vel' ? 'Edit note velocity' : 'Move notes');
+          commitGesture(f.track, c, label, before, { edits, afterNotes: after });
+        }
+      };
+
+      cv.addEventListener('pointermove', mv);
+      cv.addEventListener('pointerup', up);
+    });
+
+    cv.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        state.zoom = Math.max(16, Math.min(240, state.zoom * Math.exp(-e.deltaY * 0.005)));
+      } else {
+        state.scrollX = Math.max(0, state.scrollX + e.deltaX);
+        state.scrollY = Math.max(0, Math.min((MAX_PITCH - 12) * ROW_H, state.scrollY + e.deltaY));
+      }
+      state.dirty = true;
+    }, { passive: false });
+  }
+
+  /* ── keyboard shortcuts (must check HX.modalOpen(), HX.noEngineScreen(), typingNow(); never capture Tab) ── */
+  const typingNow = () => {
+    const el = document.activeElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  };
+
+  function isActive() {
+    if (!S || !S.ui || S.ui.bottom !== 'clip') return false;
+    const f = currentPair();
+    if (!f) return false;
+    if (state.root && document.activeElement && (document.activeElement === state.root || state.root.contains(document.activeElement))) return true;
+    return state.focused;
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen()) || typingNow()) return;
+    if (!isActive()) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const k = e.key;
+    if (k === 'ArrowUp') { e.preventDefault(); transposeSelected(e.shiftKey ? 12 : 1); return; }
+    if (k === 'ArrowDown') { e.preventDefault(); transposeSelected(e.shiftKey ? -12 : -1); return; }
+    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
+    if (mod && k.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
+    if (mod && k.toLowerCase() === 'a') {
+      const f = currentPair();
+      if (!f) return;
+      e.preventDefault();
+      state.selected = new Set((f.clip.notes || []).map((n) => n.noteId));
+      state.dirty = true;
+      updateReadout(f.clip);
+    }
+  });
+
+  /* ── mount into #devices Clip tab ── */
+  function mount(container, t, c) {
+    state.clipId = c.id;
+    state.trackId = t.id;
+    state.dirty = true;
+    if (c.real && !c.notesLoaded && HX.mcp && HX.mcp.connected && HX.loadClipNotes) {
+      HX.loadClipNotes(c);
+    }
+    if (c.notes && c.notes.length) {
+      const avg = c.notes.reduce((a, n) => a + n.pitch, 0) / c.notes.length;
+      state.scrollY = Math.max(0, (MAX_PITCH - Math.round(avg) - 6) * ROW_H);
+    }
+
+    const gridSel = h('select.pr-grid-sel', {
+      'aria-label': 'Piano roll grid',
+      onchange: (e) => { state.grid = e.target.value; state.dirty = true; },
+    },
+      h('option', { value: 'auto' }, 'Grid: Auto'),
+      h('option', { value: '1' }, '1/4'),
+      h('option', { value: '0.5' }, '1/8'),
+      h('option', { value: '0.25' }, '1/16'),
+      h('option', { value: '0.125' }, '1/32'),
+      h('option', { value: 'off' }, 'Off'));
+    gridSel.value = state.grid;
+
+    const velEl = h('span.pr-vel', null, 'Vel: —');
+    const velDown = h('button.btn', { type: 'button', 'aria-label': 'Decrease velocity', onclick: () => adjustVelocitySelected(-10) }, '−');
+    const velUp = h('button.btn', { type: 'button', 'aria-label': 'Increase velocity', onclick: () => adjustVelocitySelected(10) }, '+');
+    const infoEl = h('span.pr-info', null, (c.notes ? c.notes.length : 0) + ' notes · ⌘/⌥ no snap · ⌘D duplicate');
+
+    const keysCv = h('canvas.pr-keys');
+    const gridCv = h('canvas.pr-grid');
+    const playhead = h('div.pr-playhead');
+    const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
+    const body = h('div.pr-body', null, keysCv, gridWrap);
+    const bar = h('div.pr-bar', null, gridSel, velEl, velDown, velUp, infoEl);
+    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, body);
+
+    root.addEventListener('focusin', () => { state.focused = true; });
+    root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) state.focused = false; });
+
+    bindGridPointer(gridCv);
+    container.append(root);
+
+    state.root = root;
+    state.keysCv = keysCv;
+    state.gridCv = gridCv;
+    state.playhead = playhead;
+    state.velEl = velEl;
+    state.infoEl = infoEl;
+    state.gridSel = gridSel;
+
+    requestAnimationFrame(draw);
+  }
+
+  if (HX.onFrame) {
+    HX.onFrame((beat) => {
+      if (!state.root || !state.root.isConnected) return;
+      if (state.dirty) draw();
+      const f = currentPair();
+      if (f && state.playhead) {
+        const rel = beat - f.clip.start;
+        const x = xOfBeat(rel);
+        state.playhead.style.transform = 'translateX(' + Math.round(x) + 'px)';
+        state.playhead.style.opacity = (rel >= 0 && rel <= f.clip.len) ? '1' : '0';
+      }
+    });
+  }
+
+  HX.on('midiNotes', (cid) => { if (cid === state.clipId) { state.dirty = true; draw(); } });
+  HX.on('theme', () => { state.dirty = true; });
+
+  HX.pianoRoll = {
+    mount,
+    draw,
+    state,
+    notesToImportJson,
+    snapBeat,
+    transposeSelected,
+    deleteSelected,
+    duplicateSelected,
+    adjustVelocitySelected,
+    drawNewNote,
+    moveSelected,
+    resizeSelected,
+    commitGesture,
+    MIXED_REFUSAL,
+  };
+})();

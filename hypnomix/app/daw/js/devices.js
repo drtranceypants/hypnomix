@@ -248,6 +248,11 @@
     if (!f) { HX.$('#devSub').textContent = 'no clip selected'; chain.append(h('div.dev-add', { style: { width: '100%' } }, 'Select a clip in the Arrangement or Session view')); return; }
     const c = f.clip;
     HX.$('#devSub').textContent = c.name + ' · ' + (c.kind === 'midi' ? 'MIDI' : 'audio') + (c.real ? ' · region ' + c.id : ' · mock');
+    if (c.kind === 'midi' && HX.pianoRoll && HX.pianoRoll.mount) {
+      HX.pianoRoll.mount(chain, t, c);
+      HX._clipGainEl = null;
+      return;
+    }
     const gain = h('span.val', { 'data-info': 'Clip gain · drag, double-click = 0 dB' }, HX.fmtDb(c.gainDb, true) + ' dB');
     HX.bindDrag(gain, () => ({ trackId: t.id, param: 'clipGain', key: c.id }), { min: -24, max: 12, sens: 0.1, step: 0.1, reset: 0, label: (o, v) => c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB' });
     const cv = h('canvas');
