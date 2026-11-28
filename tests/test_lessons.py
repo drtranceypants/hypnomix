@@ -264,7 +264,7 @@ class NoNumpy(unittest.TestCase):
         self.assertGreater(int(r.stdout.strip() or 0), 100)
 
 
-HONESTY = "HypnoMix Studio is new: its first engine (0.1.0) is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet."
+HONESTY = "HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet."
 
 
 def texts(x, skip=("id", "more", "daws", "levels", "fx", "action", "app", "kind")):

@@ -97,6 +97,27 @@ print(JSON.stringify(out));
         self.assertEqual(r["back"], ["t1:100", "t2:60", "t3:60", "new:60", "r1:60", "m:30"])
         self.assertEqual(r["cleared"], {"Other": {"t3": 44}})
 
+    def test_a_height_of_zero_is_the_minimum_names_like_constructor_work_and_a_snapshot_keeps_heights(self):
+        r = run_js(self, r"""
+var out = { zero: TV.clampH(0), nul: TV.clampH(null), nan: TV.clampH('x'), str: TV.clampH(''), names: [] };
+['constructor', '__proto__', 'toString'].forEach(function (name) {
+  S.session = song(name); S.session.tracks[0].height = 100; TV.save();
+  S.session = song(name); TV.restore();
+  out.names.push(S.session.tracks[0].height);
+});
+S.session = song('Plain'); TV.restore(); out.plain = S.session.tracks[0].height;
+S.session = song('Demo'); S.session.tracks[1].height = 90; TV.save();
+S.session.name = 'Snap'; TV.save(); TV.restore(); out.snap = S.session.tracks[1].height;   /* what snapshots.js does around a rename */
+out.saved = Object.keys(JSON.parse(store['hx.track.heights'])).sort();
+print(JSON.stringify(out));
+""")
+        self.assertEqual((r["zero"], r["nul"], r["nan"], r["str"]), (24, 60, 60, 60))
+        self.assertEqual((r["names"], r["plain"]), ([100, 100, 100], 60))
+        self.assertEqual(r["snap"], 90)
+        self.assertIn("__proto__", r["saved"])
+        snaps = (JS / "snapshots.js").read_text(encoding="utf-8")
+        self.assertRegex(snaps, r"HX\.tv\.save\(\);[^\n]*\n\s*S\.session\.name = snap\.name;\n\s*if \(HX\.tv\) HX\.tv\.save\(\);")
+
     def test_bad_or_blocked_storage_does_not_stop_the_page(self):
         r = run_js(self, r"""
 HX.emit('session'); var a = TV.tracks().map(function (x) { return x.height; });
@@ -224,6 +245,12 @@ class PageWiring(unittest.TestCase):
         self.assertIn("h('span.label', { 'aria-hidden': 'true' }, 'Zoom')", arr)
         self.assertIn("h('span.label', { 'aria-hidden': 'true' }, 'Height')", arr)
         self.assertIn("h('button.btn.ghost#groupBtn', { title: ", (JS / "groups.js").read_text(encoding="utf-8"))
+
+    def test_a_resize_drag_listens_on_the_window_so_a_redraw_of_the_headers_does_not_end_it(self):
+        arr = self.arr
+        self.assertIn("window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);", arr)
+        self.assertNotIn("el.addEventListener('pointermove', mv)", arr)
+        self.assertIn("window.removeEventListener('pointerup', up)", arr)
 
     def test_the_resize_handle_is_a_keyboard_separator(self):
         arr = self.arr

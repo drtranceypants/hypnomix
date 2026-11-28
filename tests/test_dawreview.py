@@ -222,5 +222,24 @@ class JobSteps(unittest.TestCase):
         self.assertTrue(any("division by zero" in x for x in SV.JOB["log"]))
 
 
+class BounceNumbers(unittest.TestCase):
+    def test_the_log_line_gives_the_figures_the_findings_quote_to_one_decimal(self):
+        from hypnomix.workflow import scan
+        with mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value=dict(integrated_lufs=-8.1, lra_lu=3.0, true_peak_dbtp=0.3)):
+            line = DR.bounce_levels("mix.wav", dict(truePeakDb=0.4501, integratedLufs=-8.0912))
+        self.assertEqual(line, "true peak +0.3 dBTP, -8.1 LUFS")
+        out = "mix.wav: -8.1 LUFS (pyln -8.1), TP 0.3 dBTP, LRA 3.0 LU"
+        with mock.patch("hypnomix.workflow.prefs.load", return_value={"targets": {"lufs": -14, "true_peak": -1.0}}):
+            found = scan.target_check(out)
+        self.assertIn("true peak +0.3 dBTP", found[0]["problem"])           # the finding and the log say the same
+        self.assertIn("-8.1 LUFS", found[1]["problem"])
+
+    def test_without_ffmpeg_the_engines_figures_are_rounded_the_same_way(self):
+        with mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value=dict(integrated_lufs=None, lra_lu=None, true_peak_dbtp=None)):
+            self.assertEqual(DR.bounce_levels("mix.wav", dict(truePeakDb=0.4501, integratedLufs=-8.0912)),
+                             "true peak +0.5 dBTP, -8.1 LUFS")
+            self.assertEqual(DR.bounce_levels("mix.wav", {}), "true peak ? dBTP, ? LUFS")
+
+
 if __name__ == "__main__":
     unittest.main()

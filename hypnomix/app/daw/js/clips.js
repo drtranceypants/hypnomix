@@ -347,10 +347,11 @@
   function slotKey(e) {
     const el = e.target;
     if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey || e.ctrlKey) return;
-    if (HX.keyboardFocus && !HX.keyboardFocus()) return;   /* a slot the mouse just clicked: Space still plays, arrows still move */
+    const k = e.key;
+    /* a slot the mouse just clicked: Space still plays, arrows still move; Delete and Backspace clear it too */
+    if (HX.keyboardFocus && !HX.keyboardFocus() && k !== 'Delete' && k !== 'Backspace') return;
     const at = where(el); if (!at) return;
     let r = at[0], c = at[1];
-    const k = e.key;
     if (k === 'Escape' && pick) { e.preventDefault(); e.stopPropagation(); setPick(null); HX.toast('Let go of the region'); return; }
     if (k === 'Enter' && pick && el.classList.contains('slot') && engine) {
       e.preventDefault(); e.stopPropagation();
@@ -406,7 +407,8 @@
     const t = HX.track(S.ui.trackId);
     const clips = t && t.real && t.clips ? t.clips.filter((c) => c.real && !c.temp && (c.kind === 'audio' || c.kind === 'midi')) : [];
     strip.append(h('span.label', null, t ? t.name + ' regions' : 'Select a track'));
-    if (!clips.length) strip.append(h('span.hint', null, t ? 'no regions on this track: drop an audio file from the Finder on a slot instead' : ''));
+    const others = clips.length || !t ? [] : C().columns().filter((o) => o.id !== t.id && (o.clips || []).some((c) => c.real && !c.temp && (c.kind === 'audio' || c.kind === 'midi'))).map((o) => o.name);
+    if (!clips.length) strip.append(h('span.hint', null, t ? 'no regions on this track' + (others.length ? ' (regions are on ' + others.join(', ') + ': select one of those)' : ': drop an audio file from the Finder on a slot instead') : ''));
     clips.slice(0, 60).forEach((c) => {
       const chip = h('button.cue-chip', { type: 'button', draggable: 'true', style: { '--c': t.color }, 'data-rid': c.id, 'aria-pressed': String(!!(pick && pick.regionId === c.id)),
         'aria-label': 'Region ' + c.name + ' of ' + t.name + ': Enter picks it, then Enter on a slot puts it there',
@@ -482,6 +484,8 @@
   HX.on('session', () => root && render());
   HX.on('live', () => root && live() !== engine && render());
   HX.on('cues-structure', () => root && render());
+  HX.on('regions', () => { if (grid && engine) renderStrip(); });
+  HX.on('view', (v) => { if (v === 'session' && grid && engine) renderStrip(); });
   HX.on('cues-error', () => { if (grid && engine) renderStrip(); });
   HX.on('cues', () => { if (!grid) return; if (live() !== engine) render(); else syncLaunch(); });
 

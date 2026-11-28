@@ -168,7 +168,12 @@
   const keysOf = (step) => (step.target ? [].concat(step.target) : []);
   /* once a step is done it may point at what the person's action made (`then`): the findings after a scan */
   const keysNow = (step) => (C.status === 'done' && step.then ? [].concat(step.then) : keysOf(step));
-  const sayOf = (step) => (HX.mode === 'demo' && step.demoSay ? step.demoSay : step.say);
+  /* a real session with nothing on its tracks yet: a step that says `emptySay` says that instead (nothing to click), and waits for nothing */
+  const noRegions = () => HX.mode === 'engine' && !HX.allTracks().some((t) => (t.clips || []).length);
+  const emptyStep = (step) => !!step.emptySay && noRegions();
+  const waitOf = (step) => (emptyStep(step) ? '' : step.wait);
+  const sayOf = (step) => (HX.mode === 'demo' && step.demoSay ? step.demoSay : emptyStep(step) ? step.emptySay : step.say);
+  const doingOf = (step) => (HX.mode === 'demo' && step.demoDoing ? step.demoDoing : step.doing || '');
 
   /* ───────────────────────────── the running tour ───────────────────────────── */
   const C = { tour: null, i: 0, status: '', note: '', before: null, offs: [], start: undefined, target: null, sig: '', viewDone: false, scrolled: false, listening: false };
@@ -194,7 +199,7 @@
   function disarm() { C.offs.forEach((f) => f()); C.offs = []; }
   function arm(step) {
     disarm();
-    const ck = step.wait && CHECKS[step.wait];
+    const ck = waitOf(step) && CHECKS[step.wait];
     if (!ck) return;
     C.start = ck.start ? ck.start() : undefined;
     ck.events.forEach((ev) => C.offs.push(HX.on(ev, (data) => {
@@ -212,7 +217,7 @@
   }
   /* a check that is about the state of the page (the mixer is open, it is playing) counts if it is already so */
   function recheck(pause) {
-    const step = cur(), ck = step && step.wait && CHECKS[step.wait];
+    const step = cur(), ck = step && waitOf(step) && CHECKS[step.wait];
     if (C.status !== 'waiting' || pause || !ck || !ck.state) return;
     let ok = false;
     try { ok = ck.test(null, C.start); } catch (e) { ok = false; }
@@ -232,7 +237,7 @@
     const status = pause ? 'paused' : C.status;
     return {
       tourId: C.tour.id, tourTitle: C.tour.title, i: C.i, n,
-      title: pause ? D.ui.paused : step.title, say: pause ? [] : sayOf(step), demo: HX.mode === 'demo', doing: !pause && step.wait ? step.doing || '' : '', doneText: step.done || D.ui.done,
+      title: pause ? D.ui.paused : step.title, say: pause ? [] : sayOf(step), demo: HX.mode === 'demo', doing: !pause && waitOf(step) ? doingOf(step) : '', doneText: step.done || D.ui.done,
       status, pause, kind: t.kind, note: note ? say(note) : '',
       canBack: C.i > 0 && !pause, canNext: !pause, last: C.i === n - 1,
       nextLabel: C.i === n - 1 ? D.ui.finish : status === 'waiting' ? D.ui.later : D.ui.next,
@@ -264,15 +269,25 @@
   function go(i, spoken) {
     const tour = C.tour, step = tour.steps[i];
     C.i = i; C.note = ''; C.viewDone = false; C.scrolled = false; C.sig = '';
-    C.status = step.wait ? 'waiting' : 'ready';
+    C.status = waitOf(step) ? 'waiting' : 'ready';
     P.at[tour.id] = i; P.active = tour.id; persist();
     arm(step);
     refresh(true);
-    announce(spoken || fill(D.ui.step, { i: i + 1, n: tour.steps.length }) + '. ' + step.title + '. ' + sayOf(step).map(plain).join(' ') + (step.wait && step.doing ? ' ' + plain(step.doing) : ''));
+    announce(spoken || fill(D.ui.step, { i: i + 1, n: tour.steps.length }) + '. ' + step.title + '. ' + sayOf(step).map(plain).join(' ') + (waitOf(step) && step.doing ? ' ' + plain(doingOf(step)) : ''));
+  }
+  /* a tour that works on regions, started on a real session with none: it offers the practice song or an import first */
+  async function offerRegions(tour) {
+    closeList(); hideOffer();
+    const pick = await HX.dialog({ title: D.ui.noRegionsTitle, cancel: 'cancel', body: [D.ui.noRegionsText],
+      buttons: [{ label: D.ui.noRegionsDemo, value: 'demo', focus: true }, { label: D.ui.noRegionsImport, value: 'import' }, { label: D.ui.noRegionsGo, value: 'go' }] });
+    if (pick === 'demo') { if (HX.showDemo) await HX.showDemo(); if (HX.mode === 'demo') start(tour.id, { noOffer: true }); }
+    else if (pick === 'import') { HX.setView('arrange'); const b = HX.$ && HX.$('#importBtn'); if (b && b.click) b.click(); }
+    else if (pick === 'go') start(tour.id, { noOffer: true });
   }
   function start(id, o) {
     const tour = tourById(id);
     if (!tour) return false;
+    if (tour.needsRegions && noRegions() && HX.dialog && !(o && (o.noOffer || o.resumed))) { offerRegions(tour); return true; }
     const prior = listEl ? listBefore : (typeof document !== 'undefined' && document.activeElement) || null;
     closeList(); hideOffer();
     if (C.tour) disarm(); else C.before = prior;
@@ -459,24 +474,31 @@
       }
       card.classList.remove('top');
       card.classList.remove('dock');
-      const cw = Math.min(card.offsetWidth || 340, vw - 20), ch = card.offsetHeight || 230, g = 14, m = 10;
-      let x, y;
-      if (!r) { x = (vw - cw) / 2; y = Math.max(m, (vh - ch) / 3); }
-      else {
-        const room = { right: vw - r.right - m, left: r.left - m, below: vh - r.bottom - m, above: r.top - m };
-        const fits = { right: room.right >= cw + g, left: room.left >= cw + g, below: room.below >= ch + g, above: room.above >= ch + g };
-        const side = (r.width > vw * 0.5 ? ['below', 'above', 'right', 'left'] : ['right', 'left', 'below', 'above']).find((s) => fits[s]);
-        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        if (side === 'right') { x = r.right + g; y = cy - ch / 2; }
-        else if (side === 'left') { x = r.left - g - cw; y = cy - ch / 2; }
-        else if (side === 'below') { y = r.bottom + g; x = cx - cw / 2; }
-        else if (side === 'above') { y = r.top - g - ch; x = cx - cw / 2; }
-        else { x = cx < vw / 2 ? vw - cw - m : m; y = cy < vh / 2 ? vh - ch - m : m; }   // no room beside it: the corner farthest from it
-      }
-      card.style.left = Math.round(clamp(x, m, vw - cw - m)) + 'px';
-      card.style.top = Math.round(clamp(y, m, vh - ch - m)) + 'px';
+      const cw = Math.min(card.offsetWidth || 340, vw - 20), ch = card.offsetHeight || 230;
+      const bar = typeof document.querySelector === 'function' ? document.querySelector('.topbar') : null;
+      const p = cardSpot(r, vw, vh, cw, ch, bar && bar.getBoundingClientRect ? bar.getBoundingClientRect().bottom : 0);
+      card.style.left = p.x + 'px';
+      card.style.top = p.y + 'px';
     },
   };
+  /* where the card goes: beside the target (below it for a wide one), clear of the window's edges and of the top bar */
+  function cardSpot(r, vw, vh, cw, ch, barBottom) {
+    const g = 14, m = 10, top0 = Math.max(m, Math.ceil(barBottom || 0) + (barBottom ? 6 : 0));
+    let x, y;
+    if (!r) { x = (vw - cw) / 2; y = Math.max(top0, (vh - ch) / 3); }
+    else {
+      const room = { right: vw - r.right - m, left: r.left - m, below: vh - r.bottom - m, above: r.top - top0 };
+      const fits = { right: room.right >= cw + g, left: room.left >= cw + g, below: room.below >= ch + g, above: room.above >= ch + g };
+      const side = (r.width > vw * 0.5 ? ['below', 'above', 'right', 'left'] : ['right', 'left', 'below', 'above']).find((s) => fits[s]);
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      if (side === 'right') { x = r.right + g; y = cy - ch / 2; }
+      else if (side === 'left') { x = r.left - g - cw; y = cy - ch / 2; }
+      else if (side === 'below') { y = r.bottom + g; x = cx - cw / 2; }
+      else if (side === 'above') { y = r.top - g - ch; x = cx - cw / 2; }
+      else { x = cx < vw / 2 ? vw - cw - m : m; y = cy < vh / 2 ? vh - ch - m : top0; }   // no room beside it: the corner farthest from it (below the top bar)
+    }
+    return { x: Math.round(clamp(x, m, vw - cw - m)), y: Math.round(clamp(y, top0, Math.max(top0, vh - ch - m))) };
+  }
   ui = domUI;
 
   /* ───────────────────────────── the first offer ───────────────────────────── */
@@ -558,7 +580,7 @@
     if (b) b.addEventListener('click', openList);
     HX.on('help', (o) => {                               // the shortcuts list carries a way in too
       const help = o && o.querySelector && o.querySelector('.help');
-      if (help) help.append(h('p.tour-helpline', null, h('button.btn', { type: 'button', onclick: () => { o.hidden = true; openList(); } }, D.ui.helpButton)));
+      if (help) help.append(h('p.tour-helpline', null, h('button.btn', { type: 'button', onclick: () => { HX.hideHelp(); openList(); } }, D.ui.helpButton)));
     });
     const asked = location.hash === '#tour';
     const settled = new Promise((res) => { const t = setTimeout(res, 1500); pullServer().then(() => { clearTimeout(t); res(); }); });
@@ -581,7 +603,7 @@
     open: openList, start, end, next, back, state: () => P, isOpen: () => !!C.tour, current: () => (C.tour ? { tour: C.tour.id, step: C.i, status: C.status } : null),
     checks: CHECKS, resolvers: RESOLVERS, mod: MOD,
     /* seams for tests/test_daw_tour.py */
-    _core: { C, go, refresh, decide, act, resolve, resolveKey, pauseReason, sane, readLocal, merge, boot, answer, showOffer, openList, onKey, env, model, plain, rich, setPage: (p) => { P = p; } },
+    _core: { C, go, refresh, decide, act, resolve, resolveKey, pauseReason, sane, readLocal, merge, boot, answer, showOffer, openList, onKey, env, model, plain, rich, cardSpot, noRegions, sayOf, doingOf, setPage: (p) => { P = p; } },
     _setUI: (u) => { ui = u || domUI; },
   };
   if (!HX.tourManual) boot();

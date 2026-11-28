@@ -572,6 +572,102 @@ print(JSON.stringify(TR.resolvers.clip(lanes)));
         self.assertEqual((r["left"], r["right"], r["top"], r["bottom"]), (116, 148, 91, 139))
 
 
+class TheEmptySession(unittest.TestCase):
+    """r16 fix-tours: on a real session with nothing on its tracks the tours do not talk about the demo song or ask for a
+    click on a region, a tour that edits regions offers the demo song or an import first, and the card keeps clear of
+    the top bar."""
+
+    def test_first_look_on_an_empty_real_session_never_says_demo_song_or_asks_for_a_region(self):
+        r = run_js(r"""
+HX.mode = 'engine'; HX._tracks = [{ id: 't1', clips: [] }];
+var out = { texts: [], waits: [] };
+TR.start('first-look');
+var n = last().m.n;
+for (var i = 0; i < n; i++) { var m = last().m; out.texts.push(m.say.join(' ') + ' ' + m.doing + ' ' + m.doneText + ' ' + m.note); out.waits.push(m.status); if (i < n - 1) TR.next(); }
+var ids = HX.TOURS.tours[0].steps.map(function (s) { return s.id; });
+out.ids = ids; out.targets = HX.TOURS.tours[0].steps.map(function (s) { return [].concat(s.target || []).join(); });
+print(JSON.stringify(out));
+""")
+        for t in r["texts"]:
+            self.assertNotIn("demo song", t.lower())
+            self.assertNotIn("stays grey", t)
+        self.assertIn("timeline", r["ids"])
+        i = r["ids"].index("timeline")
+        self.assertIn("This session has none yet", r["texts"][i])
+        self.assertNotIn("Click a region", r["texts"][i])
+        self.assertEqual(r["waits"][i], "ready")                       # nothing to wait for
+        self.assertIn("engine", r["targets"][r["ids"].index("engine")])  # the last step still points at the engine button
+        self.assertEqual(r["ids"][-1], "engine")
+
+    def test_the_demo_song_keeps_its_own_words(self):
+        r = run_js(r"""
+HX.mode = 'demo'; TR.start('first-look'); var a = last().m.doing;
+TR.next(); TR.next(); var b = last().m.say.join(' ') + ' ' + last().m.doing;
+print(JSON.stringify({ a: a, b: b }));
+""")
+        self.assertIn("demo song is made up", r["a"])
+        self.assertIn("Click a region", r["b"])
+
+    def test_edit_a_region_with_no_regions_offers_the_demo_or_an_import(self):
+        r = run_js(r"""
+HX.mode = 'engine'; HX._tracks = [{ id: 't1', clips: [] }];
+var asked = null;
+HX.dialog = function (o) { asked = o; return Promise.resolve('go'); };
+var ret = TR.start('edit-region');
+var out = { ret: ret, sync: TR.isOpen() };
+Promise.resolve().then(function () { return Promise.resolve(); }).then(function () {
+  out.labels = asked.buttons.map(function (b) { return b.label; });
+  out.openAfter = TR.isOpen();
+  out.say = last().m.say.join(' ');
+  out.status = last().m.status;
+  print(JSON.stringify(out));
+});
+""")
+        self.assertTrue(r["ret"])
+        self.assertFalse(r["sync"])                                    # the offer comes first
+        self.assertEqual(r["labels"], ["Open the practice song", "Import audio first", "Start the tour anyway"])
+        self.assertTrue(r["openAfter"])
+        self.assertIn("has none yet", r["say"])
+        self.assertEqual(r["status"], "ready")
+
+    def test_with_regions_the_tour_starts_at_once(self):
+        r = run_js(r"""
+HX.mode = 'engine'; HX._tracks = [{ id: 't1', clips: [{ id: 'c' }] }];
+HX.dialog = function () { throw new Error('no offer'); };
+TR.start('edit-region'); print(JSON.stringify({ open: TR.isOpen(), status: last().m.status }));
+""")
+        self.assertTrue(r["open"])
+        self.assertEqual(r["status"], "waiting")
+
+    def test_the_card_stays_below_the_top_bar(self):
+        r = run_js(r"""
+var bar = 70, out = [];
+[[{ left: 300, top: 10, right: 520, bottom: 50, width: 220, height: 40 }], [{ left: 10, top: 10, right: 30, bottom: 50, width: 20, height: 40 }], [{ left: 0, top: 80, right: 1200, bottom: 700, width: 1200, height: 620 }]].forEach(function (a) {
+  var p = K.cardSpot(a[0], 1280, 800, 340, 230, bar); out.push(p.y);
+});
+out.push(K.cardSpot(null, 1280, 800, 340, 230, bar).y);
+print(JSON.stringify(out));
+""")
+        for y in r:
+            self.assertGreaterEqual(y, 76)
+
+    def test_text_rules_hold_for_the_new_fields(self):
+        d = tours_data()["d"]
+        for t in d["tours"]:
+            for st in t["steps"]:
+                for field in ("emptySay",):
+                    if st.get(field):
+                        self.assertTrue(1 <= len(st[field]) <= 2 and all(10 <= len(p) <= 260 for p in st[field]), (t["id"], st["id"]))
+                        self.assertEqual(st[field][0].count("**") % 2, 0)
+                if st.get("demoDoing"):
+                    self.assertLessEqual(len(st["demoDoing"]), 160)
+        edit = next(t for t in d["tours"] if t["id"] == "edit-region")
+        self.assertTrue(edit.get("needsRegions"))
+        self.assertTrue(all(st.get("emptySay") for st in edit["steps"] if st["id"] in ("select", "move", "trim", "split", "fades")))
+        export = next(st for t in d["tours"] if t["id"] == "save-export" for st in t["steps"] if st["id"] == "export")
+        self.assertIn("coming soon", " ".join(export["say"]))
+
+
 class TheRules(unittest.TestCase):
     def test_no_inline_handler_or_inline_script_comes_from_the_tour_files(self):
         for name in ("js/tours.js", "js/tour.js", "css/tour.css"):
@@ -652,7 +748,7 @@ class TheServer(unittest.TestCase):
 
     def test_the_teacher_tab_card_and_the_route_are_there(self):
         js = Path(TE.__file__).with_name("teacher.js").read_text(encoding="utf-8")
-        self.assertIn("Take the tour inside the HypnoMix Studio", js)
+        self.assertIn("Take the tour inside HypnoMix Studio", js)
         self.assertIn("/daw/#tour", js)
         self.assertIn("dawTourCard", js)
         self.assertIn("/api/daw/state", js, "the card is shown only where the DAW view is available")

@@ -104,7 +104,7 @@ def run_page(case):
     if not node:
         raise unittest.SkipTest("node is not on PATH")
     src = PAGE % {"env": json.dumps(str(DAW / "js" / "envelope.js")), "warp": json.dumps(str(DAW / "js" / "warp.js"))}
-    res = subprocess.run([node, "-e", src], capture_output=True, text=True, check=False)
+    res = subprocess.run([node, "-e", src], capture_output=True, text=True, encoding="utf-8", check=False)
     case.assertEqual(res.returncode, 0, res.stdout + res.stderr)
     return json.loads(res.stdout.strip().splitlines()[-1])
 

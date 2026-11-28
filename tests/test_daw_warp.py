@@ -110,6 +110,24 @@ class Wiring(unittest.TestCase):
             self.assertIn(sel, css)
 
 
+    def test_undo_of_a_warp_edit_redraws_the_clip_view_and_a_refused_one_keeps_the_cache(self):
+        dev = (DAW / "js" / "devices.js").read_text(encoding="utf-8")
+        self.assertIn("(op.param === 'regionWarp' || op.param === 'regionClearWarp') && S.ui.bottom === 'clip' && op.key === S.ui.clipId", dev)
+        reg = (DAW / "js" / "regions.js").read_text(encoding="utf-8")
+        self.assertIn("if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(", reg)
+
+
+    def test_the_envelope_area_starts_below_the_warp_strip_in_drawing_and_hit_testing(self):
+        env = (DAW / "js" / "envelope.js").read_text(encoding="utf-8")
+        css = (DAW / "css" / "app.css").read_text(encoding="utf-8")
+        strip = int(re.search(r"^\.warp-overlay \{[^}]*\bheight: (\d+)px", css, re.M).group(1))
+        top = int(re.search(r"const PAD_TOP = (\d+), PAD_BOT = \d+;", env).group(1))
+        self.assertGreater(top, strip)                                            # the highest point (+6 dB) is clear of the strip
+        a, b = env.index("function dbToY"), env.index("function tToX")
+        self.assertNotIn("pad = 8", env[a:b])
+        self.assertEqual(env[a:b].count("PAD_TOP"), 4)                            # both the drawing's and the clicks' mapping use it
+
+
 class WarpLogic(unittest.TestCase):
     def test_mock_engine_warp_tools_roundtrip(self):
         r = run_js(self, r"""

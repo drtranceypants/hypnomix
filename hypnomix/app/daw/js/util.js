@@ -15,6 +15,12 @@
   };
   HX.hash = function (s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 
+  /* the viewer's layout (dock hidden, bottom panel tab, Follow) in localStorage; every read and write is guarded, so a page without storage still works */
+  HX.prefs = {
+    get(k, d) { try { const v = localStorage.getItem('hx.pref.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('hx.pref.' + k, JSON.stringify(v)); } catch (e) {} },
+  };
+
   HX.clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   HX.lerp = (a, b, t) => a + (b - a) * t;
   HX.dbToGain = (db) => (db <= -192 ? 0 : Math.pow(10, db / 20));

@@ -18,7 +18,7 @@
   --browser-w: 212px;
   --dock-w: 368px;        /* the Assistant column (full height on the right) */
   --bottom-h: 276px;
-  --hdr-w: 212px;       /* arrangement track headers (right side, Live-style) */
+  --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
   --ease: cubic-bezier(.2,.7,.2,1);
 }
 
@@ -127,8 +127,14 @@ button { cursor: default; }
 .app.dock-short { grid-template-areas: "appbar appbar appbar" "top top top" "browser main main" "browser dev dock" "status status status"; }
 .app.dock-min { --dock-w: 0px; }
 .app.dock-min .assistant { display: none; }
+.app:not(.dock-min) #btnShowDock { display: none; }
 .app.browser-min { --browser-w: 0px; }
 .app.browser-min .browser { display: none; }
+.app.bottom-min { --bottom-h: 0px; }                       /* the Devices / Clip panel folded away (the button at the top right, ⌘⌥P) */
+.app.bottom-min .devices { display: none; }
+.app[data-view="review"] { --bottom-h: 0px; }               /* the Review view has no use for the panel: its row goes to the findings */
+.app[data-view="review"] .devices { display: none; }
+.app:not(.bottom-min) #btnShowBottom { display: none; }
 .topbar { grid-area: top; }
 .browser { grid-area: browser; }
 .main { grid-area: main; }
@@ -208,7 +214,9 @@ button { cursor: default; }
 .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 0 1 auto; width: calc(var(--browser-w) - var(--s5)); overflow: hidden; }
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
 .brand-name { font-weight: 650; color: var(--tx0); letter-spacing: .01em; font-size: var(--fs-m); }
-.session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); }
+.session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); flex: 0 0 auto; min-width: 6ch; max-width: 22ch; }   /* the name keeps its room: the brand's words give way first */
+.brand-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ver { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx3); white-space: nowrap; margin-right: var(--s3); }
 .session-name::before { content: "/"; margin-right: var(--s3); color: var(--tx3); }
 .transport { display: flex; align-items: center; gap: var(--s2); margin-left: auto; }
 .field { height: 24px; display: inline-flex; align-items: baseline; gap: var(--s2); padding: 0 var(--s4); background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); line-height: 22px; color: var(--tx0); }
@@ -247,7 +255,7 @@ button { cursor: default; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* ───────────── views ───────────── */
-.main { position: relative; overflow: hidden; }
+.main { position: relative; overflow: clip; }       /* clip, not hidden: a focused control out of sight can never scroll the view sideways */
 .view { position: absolute; inset: 0; display: none; }
 .app[data-view="arrange"] .view-arrange,
 .app[data-view="session"] .view-session,
@@ -648,7 +656,7 @@ button { cursor: default; }
 .connect-pop { position: fixed; z-index: 40; width: 320px; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); }
 .connect-pop input { height: 22px; background: var(--bg0); border: 1px solid var(--line2); border-radius: var(--r2); padding: 0 var(--s4); color: var(--tx0); font-family: var(--mono); font-size: var(--fs-xs); outline: none; }
 .connect-pop p { margin: 0; color: var(--tx2); line-height: 1.5; }
-.connect-pop .err { color: var(--bad); }
+.connect-pop .err { color: var(--bad); overflow-wrap: anywhere; }
 .connect-pop .row { display: flex; gap: var(--s2); justify-content: flex-end; }
 .grid-pop { position: fixed; z-index: 45; min-width: 152px; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s2); display: flex; flex-direction: column; gap: 1px; }
 .grid-pop .grid-sep { height: 1px; background: var(--line); margin: var(--s2) 0; }

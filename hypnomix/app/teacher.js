@@ -7,7 +7,7 @@ const T = {st: null, daw: '', level: '', at: '', pending: null, result: {}, busy
   const st = document.createElement('style');
   st.textContent = `main:has(.teach){max-width:1120px}
   .teach{display:grid;grid-template-columns:260px 1fr;gap:26px;align-items:start}
-  .teach aside{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding-right:4px}
+  .teach aside{position:sticky;top:calc(var(--hh,49px) + 12px);max-height:calc(100vh - var(--hh,49px) - 24px);overflow:auto;padding-right:4px}
   .teach aside h4{margin:16px 0 4px;font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
   .teach aside a{display:flex;gap:8px;padding:4px 8px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:.93rem;cursor:pointer}
   .teach aside a:hover{background:var(--card)}.teach aside a.on{background:var(--card);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)}
@@ -77,7 +77,7 @@ async function dawTourCard() {
   if (!T.dawOk) return '';
   let n = '';
   try { const t = await get('/api/teach/tour'); if (t.done && t.done.length) n = ` ${t.done.length} tour${t.done.length === 1 ? '' : 's'} done.`; } catch (e) { /* the count is a nicety */ }
-  return `<div class="card" id="tdawtour"><b>Take the tour inside the HypnoMix Studio</b><p class="note" style="margin:4px 0 8px">Short, optional tours point at the real controls of the DAW view, one step at a time. Nothing changes unless you do it yourself.${esc(n)}</p><button data-tdawtour="1">Open the tours</button></div>`;
+  return `<div class="card" id="tdawtour"><b>Take the tour inside HypnoMix Studio</b><p class="note" style="margin:4px 0 8px">Short, optional tours point at the real controls of the DAW view, one step at a time. Nothing changes unless you do it yourself.${esc(n)}</p><button data-tdawtour="1">Open the tours</button></div>`;
 }
 
 function lessonHTML(s, i, n) {
@@ -256,7 +256,8 @@ document.addEventListener('input', e => {
 
 window.teachChanged = () => { T.st = null; T.daw = ''; T.level = ''; T.at = ''; if (S.view === 'teach') render(); };
 // teacher mode on: the app opens on this tab
-get('/api/teach/state').then(st => { if (st.teach && st.daw && S.view === 'home') go('teach'); }).catch(() => {});
+const linked = !!location.hash;      // an address that names a tab (the Songs link of the DAW page) wins over this
+get('/api/teach/state').then(st => { if (!linked && st.teach && st.daw && S.view === 'home') go('teach'); }).catch(() => {});
 
-// "Take the tour inside the HypnoMix Studio": the DAW view opens with its list of tours (hypnomix/app/daw/js/tour.js reads the #tour in the address)
+// "Take the tour inside HypnoMix Studio": the DAW view opens with its list of tours (hypnomix/app/daw/js/tour.js reads the #tour in the address)
 document.addEventListener('click', e => { if (e.target.closest('[data-tdawtour]')) location.href = '/daw/#tour'; });

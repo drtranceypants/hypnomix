@@ -297,9 +297,9 @@ def update_settings(body):
     return view
 
 
-def active():
+def active(provider=None):
     c = load_conf()
-    p = c.get("provider") or "anthropic"
+    p = provider if provider in PROVIDERS else c.get("provider") or "anthropic"
     d = PROVIDERS[p]
     model = (c.get("models") or {}).get(p) or d["model"]
     base = (c.get("base_urls") or {}).get(p) or d["base_url"]
@@ -307,8 +307,8 @@ def active():
     return p, d, model, base, key
 
 
-def list_models():
-    p, d, model, base, key = active()
+def list_models(provider=None):
+    p, d, model, base, key = active(provider)
     if not key:
         raise ValueError(f"save a {d['label']} key first")
     if d["kind"] == "anthropic":
@@ -2427,9 +2427,9 @@ def handle_post(path, body):
         return 200, update_settings(body)
     if path == "/api/chat/models":
         try:
-            return 200, {"models": list_models()}
+            return 200, {"models": list_models(body.get("provider"))}
         except Exception as e:
-            return 400, {"error": scrub(_friendly(e, active()[1]["label"]) if not isinstance(e, ValueError) else str(e))}
+            return 400, {"error": scrub(_friendly(e, active(body.get("provider"))[1]["label"]) if not isinstance(e, ValueError) else str(e))}
     if path == "/api/chat/listen-models":
         from hypnomix.ears import critique as L
         try:

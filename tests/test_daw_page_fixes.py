@@ -130,5 +130,39 @@ class SmallerThings(unittest.TestCase):
             self.assertIn("HypnoMix", head, f)
 
 
+class AutomationStatesGoRoundEveryTrack(unittest.TestCase):
+    def test_each_round_takes_the_next_routes_and_the_selected_track(self):
+        live = read("live.js")
+        fn = live[live.index("  let autoAt = 0;"):live.index("  L.refresh = async function")]
+        r = run_js(self, "var AUTO_PER_TICK = 4;\n" + fn + r"""
+var routes = []; for (var i = 0; i < 10; i++) routes.push({ id: 'r' + i });
+var seen = {}, rounds = [];
+for (var k = 0; k < 3; k++) { var ids = autoSlice(routes, 'r1').map(function (r) { return r.id; }); rounds.push(ids); ids.forEach(function (x) { seen[x] = 1; }); }
+print(JSON.stringify({ rounds: rounds, all: Object.keys(seen).length, none: autoSlice([], 'x').length }));
+""", [])
+        self.assertEqual(r["all"], 10)
+        self.assertEqual(r["none"], 0)
+        for ids in r["rounds"]:
+            self.assertIn("r1", ids)
+
+    def test_one_full_pass_at_a_time_with_one_follow_up(self):
+        live = read("live.js")
+        fn = live[live.index("  let autoPass = false"):live.index("  HX.on('session', () => { if (L.on && HX.mcp.connected) setTimeout(readAllAuto")]
+        r = run_js(self, r"""
+var gen = 1, L = { on: true }, started = 0, release = null, HX = { allTracks: function () { return [{ id: 'a' }]; } };
+L.readAuto = function () { started++; return new Promise(function (res) { release = res; }); };
+""" + fn + r"""
+var queue = []; setTimeout = function (f) { queue.push(f); };
+var tick = function () { return new Promise(function (r) { Promise.resolve().then(function () { Promise.resolve().then(function () { Promise.resolve().then(r); }); }); }); };
+readAllAuto(); readAllAuto(); readAllAuto();
+tick().then(function () {
+  var during = started; release(); return tick().then(function () { return [during, queue.length]; });
+}).then(function (d) {
+  queue.shift()(); return tick().then(function () { var after = started; release(); return tick().then(function () { print(JSON.stringify({ during: d[0], queued: d[1], after: after, end: started, more: queue.length })); }); });
+});
+""", [])
+        self.assertEqual((r["during"], r["queued"], r["after"], r["end"], r["more"]), (1, 1, 2, 2, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

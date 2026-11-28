@@ -60,6 +60,58 @@ HX.edit({ trackId: 'm', param: 'fader' }, -12, 'Master volume').then(function ()
         self.assertEqual(r["freeSent"], ["track_set_fader_db"])
         self.assertEqual(r["freeHistory"], 1)
 
+    def test_undo_and_redo_of_a_control_now_held_are_refused_and_history_stays(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+var out = {};
+HX.edit({ trackId: 'a', param: 'fader' }, -6, 'Drums volume').then(function () {
+  HX.setAuto('a', { gain: 'play' }); sent.length = 0; asked.length = 0;
+  return HX.undo();
+}).then(function () {
+  out.hist = HX.S.history.length; out.fut = HX.S.future.length; out.sent = sent.length; out.local = HX.track('a').faderDb; out.asked = asked.length;
+  HX.setAuto('a', { gain: 'manual' });
+  return HX.undo();
+}).then(function () {
+  out.hist2 = HX.S.history.length; out.fut2 = HX.S.future.length; out.sent2 = sent.length;
+  HX.setAuto('a', { gain: 'play' }); asked.length = 0;
+  return HX.redo();
+}).then(function () { out.hist3 = HX.S.history.length; out.fut3 = HX.S.future.length; out.asked3 = asked.length; print(JSON.stringify(out)); });
+""", ["store.js"])
+        self.assertEqual((r["hist"], r["fut"], r["sent"], r["local"], r["asked"]), (1, 0, 0, -6, 1))
+        self.assertEqual((r["hist2"], r["fut2"], r["sent2"]), (0, 1, 1))
+        self.assertEqual((r["hist3"], r["fut3"], r["asked3"]), (0, 1, 1))
+
+    def test_a_fader_the_engine_clamped_is_kept_not_reverted(self):
+        live = read("live.js")
+        fn = live[live.index("  L.notTaken = async function"):live.index("  /* one track, right after a change made here")]
+        r = run_js(self, TRACKS + r"""
+var L = {}, reads = 0;
+function deviceNotTaken() { return ''; }
+L.readAuto = function () { reads++; return Promise.resolve(); };
+""" + fn + r"""
+var out = {}, op = { trackId: 'a', param: 'fader', before: 5, after: 6.5 };
+L.notTaken(op, { db: 6 }).then(function (m) {
+  out.clamped = m; out.after = op.after; out.local = HX.track('a').faderDb; out.reads = reads;
+  return L.notTaken({ trackId: 'a', param: 'fader', before: 5, after: 3 }, { db: 5 });
+}).then(function (m) { out.same = m; print(JSON.stringify(out)); });
+""", ["store.js"])
+        self.assertEqual((r["clamped"], r["after"], r["local"], r["reads"]), ("", 6, 6, 0))
+        self.assertIn("did not take the change", r["same"])                      # the old value back: still refused
+
+    def test_notes_changed_in_the_engine_are_read_again_at_a_modest_rate(self):
+        s = read("regions.js")
+        self.assertIn("else rereadNotes(o);", s)                                  # refreshRegions: same length, notes may differ
+        self.assertIn("c.notesAt = o.notesAt; rereadNotes(c);", s)                # the full session re-read
+        fn = s[s.index("  const NOTES_AGAIN_MS"):s.index("  HX.rereadNotes = rereadNotes;")]
+        r = run_js(self, "var HX = { mcp: { connected: true, tools: ['midi_note_list'] } }, noteQ = [], pumped = 0;\nfunction pumpNotes() { pumped++; }\n" + fn + r"""
+var c = { real: true, kind: 'midi', notesAt: Date.now() }, out = {};
+rereadNotes(c); out.fresh = noteQ.length;                  /* read a moment ago: not asked */
+c.notesAt = Date.now() - 5000; rereadNotes(c); rereadNotes(c); out.stale = noteQ.length;   /* old: asked once, not twice */
+noteQ.length = 0; c.notesAt = 0; c.loading = true; rereadNotes(c); out.loading = noteQ.length;
+c.loading = false; c.kind = 'audio'; rereadNotes(c); out.audio = noteQ.length;
+print(JSON.stringify(out));
+""", [])
+        self.assertEqual((r["fresh"], r["stale"], r["loading"], r["audio"]), (0, 1, 0, 0))
+
     def test_switching_the_automation_off_frees_the_fader(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.setAuto('r', { gain: 'play' });
@@ -103,7 +155,7 @@ HX.edit({ trackId: 'b', param: 'fader' }, -20, 'Bass volume').then(function () {
         live = read("live.js")
         self.assertIn("quiet('automation_list', { track_id: t.id })", live)
         self.assertIn("setTimeout(readAllAuto, 0);", live)                        # every track once the engine is connected
-        self.assertIn("slice('auto', routes, S.ui.trackId)", live)                # and again in the light refresh
+        self.assertIn("autoSlice(routes, S.ui.trackId)", live)                   # and again in the light refresh
         nt = live[live.index("L.notTaken = async function"):live.index("/* one track, right after a change made here")]
         self.assertIn("Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06", nt)
         self.assertIn("await L.readAuto(t)", nt)
@@ -173,7 +225,7 @@ HX.edit({ trackId: 'a', param: 'devOn', key: 0 }, true, 'Comp on').then(function
         self.assertEqual(r["toast"], "Comp stayed off: the engine did not take the change")
         s = read("store.js")
         step = s[s.index("async function step("):]
-        self.assertIn("notTaken(Object.assign({}, o, { after: o[key] }), r)", step[:step.index("HX.undo")] if "HX.undo" in step else step)
+        self.assertIn("notTaken(Object.assign({}, o, { before: o[back], after: o[key] }), r)", step[:step.index("HX.undo")] if "HX.undo" in step else step)
         self.assertIn("if (op.param === 'devOn') return deviceNotTaken(op, r);", read("live.js"))
 
 

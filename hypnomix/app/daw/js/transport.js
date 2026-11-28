@@ -17,7 +17,13 @@
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
     }
-    if (b >= S.session.lengthBeats) { T.playing = false; T.stopBeat = S.session.lengthBeats; setTimeout(() => HX.emit('transport')); return T.stopBeat; }
+    if (b >= S.session.lengthBeats) {
+      T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
+      setTimeout(() => HX.emit('transport'));
+      /* the engine does not stop at the end by itself: without this it rolls on, silently, while the view says stopped */
+      if (HX.mcp.connected) { T.graceUntil = performance.now() + 2000; HX.mcp.stop().then(sent, refused); }
+      return T.stopBeat;
+    }
     return b;
   };
 
@@ -35,7 +41,16 @@
     if (fromBeat != null) T.stopBeat = fromBeat;
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
-    if (HX.mcp.connected) { HX.mcp.play().then(sent, refused); T.graceUntil = performance.now() + 2000; }
+    if (HX.mcp.connected) {
+      /* Loop is on: the engine's loop playback is asked for now (it was not while stopped, see HX.toggleLoop).
+         The engine starts a loop at the loop's start; the next poll puts the playhead where it really is. */
+      const lp = S.session.loop;
+      if (lp.on && HX.liveEngine && HX.liveEngine.loop) {
+        if (T.stopBeat < lp.start || T.stopBeat >= lp.end) { T.stopBeat = lp.start; T.anchorBeat = lp.start; HX.emit('transport'); }
+        HX.liveEngine.loop(true).then(sent);
+      } else HX.mcp.play().then(sent, refused);
+      T.graceUntil = performance.now() + 2000;
+    }
     else HX.log('mock', 'transport_play {}');
   };
   HX.stop = async function () {
@@ -45,10 +60,15 @@
       HX.locate(0);
       return;
     }
+    const wasRec = T.rec;
     T.stopBeat = HX.pos(); T.playing = false; T.lastStop = performance.now();
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
-    if (HX.mcp.connected) { HX.mcp.stop().then(sent, refused); T.graceUntil = performance.now() + 2000; }
+    if (HX.mcp.connected) {
+      /* a take was being recorded: the engine writes its region as it stops, so the armed tracks are read again after a moment (not on the next 3 s refresh) */
+      HX.mcp.stop().then((r) => { sent(r); if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300); }, refused);
+      T.graceUntil = performance.now() + 2000;
+    }
     else HX.log('mock', 'transport_stop {}');
   };
   HX.toggle = () => (T.playing ? HX.stop() : HX.play());
@@ -73,7 +93,9 @@
     if (busy()) return;
     S.session.loop.on = !S.session.loop.on;
     HX.emit('transport');
-    if (HX.mcp.connected) HX.liveEngine.loop(S.session.loop.on);
+    /* The engine's loop switch also starts playback. While stopped, Loop on is only remembered here (and the range
+       is sent); HX.play asks the engine for the loop. Turning it off, or on while playing, goes to the engine at once. */
+    if (HX.mcp.connected) HX.liveEngine.loop(S.session.loop.on, !T.playing && S.session.loop.on);
     else HX.log('mock', 'transport_loop_toggle ' + JSON.stringify({ enabled: S.session.loop.on }));
   };
   /* enable: also switch the loop on (shift-drag sets a new loop); moving the brace only moves the range, one call */
@@ -82,7 +104,7 @@
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
       const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
-      (enable ? p.then(() => HX.mcp.loopToggle(true)) : p).catch((e) => HX.exportRefused(e));
+      (enable && T.playing ? p.then(() => HX.mcp.loopToggle(true)) : p).catch((e) => HX.exportRefused(e));   // stopped: the range only (the engine's loop switch starts playback)
     } else HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
   };
   HX.loopToSelectedClip = function () {

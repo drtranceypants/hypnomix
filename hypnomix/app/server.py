@@ -128,6 +128,7 @@ def cli_env():
     env["PYTHONPATH"] = os.pathsep.join([root] + [x for x in rest if x != root])
     env["PYTHONIOENCODING"] = "utf-8"            # a command's report is read back as UTF-8 (a pipe on Windows is cp1252 otherwise)
     env["PYTHONUTF8"] = "1"
+    env.setdefault("NUMBA_CACHE_DIR", str(Path(os.environ.get("HYPNOMIX_HOME", "~/.hypnomix")).expanduser() / "numba"))   # librosa's compiled code is kept between commands: the first run compiles for 15 s or more, later ones load it
     return env
 
 
@@ -544,6 +545,15 @@ def command_list():
 def commands_rev():
     import hashlib
     return hashlib.sha1(json.dumps(command_list(), sort_keys=True).encode()).hexdigest()[:10]
+
+
+def _has_review(d):
+    """True when this job's folder is one of the app's scans with a review to open (a stopped demo or scan has none)."""
+    try:
+        scan_dir(d)
+        return True
+    except (ValueError, OSError, TypeError):
+        return False
 
 
 def scan_dir(raw):
@@ -2084,7 +2094,7 @@ def make_handler(port):
                     pr = P.load()
                     return self.send(200, state_reply(dict(
                         scans=scans(), prefs=P.summary(pr), unanswered=len(P.unanswered(pr)), home=str(work()), daw=P.daw(pr),
-                        job={k: JOB[k] for k in ("id", "status", "title", "kind", "dir", "step", "stopped")},
+                        job=dict({k: JOB[k] for k in ("id", "status", "title", "kind", "dir", "step", "stopped")}, has_review=_has_review(JOB["dir"])),
                         live=time.time() - LIVE["seen"] < 3.0, mac=sys.platform == "darwin", platform=sys.platform,
                         demo=demo_available(), chooser=chooser_available(), commands_rev=commands_rev()), q.get("rev")))
                 if u.path == "/api/commands":            # sent once: /api/state says (commands_rev) when it changes

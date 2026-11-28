@@ -13,6 +13,12 @@
 
   G.ofMember = (t) => (t && G.byMember.get(t.id)) || null;
   G.ofBus = (t) => (t && G.byBus.get(t.id)) || null;
+  /* solo and mute on a group bus are set and cleared on its members in the same step (one undo), so no member stays lit behind the bus */
+  G.withMembers = function (op, after) {
+    if (op.param !== 'solo' && op.param !== 'mute') return [];
+    const g = G.ofBus(HX.track(op.trackId)); if (!g) return [];
+    return (g.members || []).map((m) => HX.track(m.trackId)).filter((m) => m && m.id !== op.trackId).map((m) => ({ trackId: m.id, param: op.param, before: m[op.param], after }));
+  };
   G.hidden = (t) => { const g = G.ofMember(t); return !!(g && g.folded && g.busId); };
   G.available = () => !!(HX.mcp.connected && HX.mcp.has('group_list') && HX.mcp.has('group_create'));
   /* a track folded away is never the selected one: the selection moves to its group's header (the bus), which shows */
@@ -225,12 +231,13 @@
     const g = G.ofBus(t);
     if (g) {
       el.classList.add('th-group');
+      const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = (g.members || []).length;
       const tog = h('button.grp-fold', { 'aria-label': (g.folded ? 'Unfold ' : 'Fold ') + g.name, 'aria-expanded': String(!g.folded), 'data-info': (g.folded ? 'Unfold ' : 'Fold ') + g.name + ' (' + n + ' track' + (n === 1 ? '' : 's') + ')',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.fold(g, !g.folded); } }, g.folded ? '▸' : '▾');
       (nameEl.querySelector('b') || nameEl).prepend(tog);
       const small = nameEl.querySelector('small');
-      if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's') + ' · the group fader';
+      if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's');
       const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
       const un = h('button.grp-x', { 'aria-label': 'Ungroup ' + g.name, 'data-info': 'Ungroup ' + g.name + ': its tracks go to the master again, the group bus goes', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.ungroup(g); } }, 'Ungroup');
@@ -244,6 +251,7 @@
     const g = G.ofBus(t);
     if (g) {
       el.classList.add('strip-group'); el.dataset.groupName = g.name;
+      const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = el.querySelector('.s-name');
       if (n) {
         n.dataset.info = 'Group ' + g.name + ' · its bus: this fader is the group fader (' + (g.members || []).length + ' tracks)';
@@ -306,6 +314,7 @@
     try { await HX.mcp.call('group_delete', { group_id: g.groupId, confirm: true }); }
     catch (e) { return HX.toast('Not ungrouped: ' + e.message, 4200); }
     HX.toast('Ungrouped ' + g.name);
+    apply(G.list.filter((x) => x !== g)); sig = '';   // the tracks are free at once: Group… does not wait for the next read
     try { await HX.loadFromEngine(); }
     catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
   };

@@ -46,6 +46,7 @@
     { group: 'Views', label: 'Grid narrower / wider', keys: '⌥1 ⌥2', binds: ['Alt+1', 'Alt+2'] },
     { group: 'Views', label: 'Triplet grid · Snap on/off', keys: '⌥3 ⌥4', binds: ['Alt+3', 'Alt+4'] },
     { group: 'Views', label: 'Follow playhead', keys: 'F', binds: ['F'] },
+    { group: 'Views', label: 'Hide / show the Devices / Clip panel', keys: '⌘⌥P', binds: ['Mod+Alt+P'] },
     { group: 'Views', label: 'Light / dark theme', keys: '⇧T', binds: ['Shift+T'] },
     { group: 'Views', label: 'Keyboard shortcuts', keys: '?', binds: ['?'] },
     { group: 'Views', label: 'Close overlay / dialog', keys: 'Esc', binds: ['Escape'] },
@@ -102,12 +103,13 @@
 
     /* Review */
     { group: 'Review', label: 'Next / previous finding', keys: 'J K', binds: ['J', 'K'] },
-    { group: 'Review', label: 'Approve · skip · change', keys: 'Y N C', binds: ['Y', 'N', 'C'] },
+    { group: 'Review', label: 'Approve · skip · change', keys: 'Y N C  (or A S C)', binds: ['Y', 'N', 'C'] },
     { group: 'Review', label: 'A/B', keys: 'B', binds: ['B'] },
     { group: 'Review', label: 'Play from finding', keys: 'P', binds: ['P'] },
   ];
 
   let prevFocus = null;
+  const typing = () => { const a = document.activeElement; return !!(a && (/INPUT|TEXTAREA|SELECT/.test(a.tagName) || a.isContentEditable)); };
 
   HX.hideHelp = function () {
     const o = HX.$('#helpOverlay');
@@ -133,13 +135,24 @@
       cols.append(h('div.k', null, h('span', null, item.label), h('kbd', null, item.keys)));
     });
     const closeBtn = h('button.btn.help-close', { type: 'button', 'aria-label': 'Close shortcuts', onclick: HX.hideHelp }, 'Close');
-    const dialog = h('div.help', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Keyboard shortcuts' },
+    const dialog = h('div.help', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Keyboard shortcuts', tabindex: '-1' },
       h('h3', null, 'Keyboard shortcuts', h('small', null, 'Esc to close'), closeBtn),
       cols);
     o.replaceChildren(dialog);
     o.hidden = false;
     HX.emit('help', o);
     o.onclick = (e) => { if (e.target === o) HX.hideHelp(); };
+    /* the list takes the keyboard while it is open: Esc and ? close it whatever has the focus, and Tab goes round the
+       list's own controls (Close, the tour button), never to the page behind it */
+    o.onkeydown = (e) => {
+      if (e.key === 'Escape' || (e.key === '?' && !typing())) { e.preventDefault(); e.stopPropagation(); HX.hideHelp(); return; }
+      if (e.key !== 'Tab') return;
+      e.preventDefault(); e.stopPropagation();
+      const f = [...o.querySelectorAll('button, a[href], [tabindex]')].filter((x) => x !== dialog && !x.disabled && x.tabIndex >= 0);
+      if (!f.length) { dialog.focus(); return; }
+      const i = f.indexOf(document.activeElement);
+      f[i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+    };
     try { closeBtn.focus(); } catch (e) {}
   };
 })();

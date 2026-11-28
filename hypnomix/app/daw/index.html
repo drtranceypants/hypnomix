@@ -97,6 +97,13 @@
 
 
     <div class="top-right">
+      <button class="tbtn" id="btnShowDock" data-info="Show the Assistant · ⌘J" aria-label="Show the Assistant">
+        <svg viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg>
+      </button>
+      <button class="tbtn" id="btnShowBottom" data-info="Show the Devices / Clip panel · ⌘⌥P" aria-label="Show the Devices and Clip panel">
+        <svg viewBox="0 0 16 16"><path d="M2 3.5h12v9H2zM2 9h12" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+      <span class="ver" id="verLabel" data-info="The HypnoMix app's version, and the engine's once it is connected"></span>
       <div class="cpu" data-info="Engine DSP load (simulated on the demo song)"><span>DSP</span><div class="cpu-bar"><i id="cpuBar"></i></div></div>
       <button class="btn save" id="btnSave" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)">Save</button>
       <button class="btn save-as" id="btnSaveAs" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S">Save As…</button>

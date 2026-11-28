@@ -130,6 +130,7 @@
     const run = () => Promise.resolve().then(fn).finally(() => { inflight--; });
     return (chain = chain.then(run, run));
   };
+  HX.serial = serial;                                  // js/live.js runs a plug-in add / remove in this queue, so an undo waits for it
   HX.editBusy = () => inflight > 0;                    // an edit, undo or redo is still on its way to the engine
   HX.commit = function (label, ops, source) {
     ops = ops.filter((o) => o.before !== o.after);
@@ -143,7 +144,7 @@
       ops = ops.filter((o) => !heldOps.includes(o));
       if (!ops.length) return Promise.resolve();
     }
-    ops.forEach((o) => HX.setLocal(o, o.after));
+    ops.forEach((o) => { HX.setLocal(o, o.after); if (HX.liveEngine) HX.liveEngine.touch(o.trackId); });   // a poll asked before this says the old state: ignored
     const entry = { label, ops, source: source || 'you', t: Date.now() };
     S.history.push(entry);
     S.future = [];
@@ -172,7 +173,8 @@
   };
   HX.edit = function (op, after, label) {
     const before = op.before !== undefined ? op.before : HX.getVal(op);
-    return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after })]);
+    const more = HX.groups && HX.groups.withMembers ? HX.groups.withMembers(op, after) : [];   // a group bus's solo / mute is its members' too
+    return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...more]);
   };
   /* solo: plain click toggles one track; Alt/Option-click solos only that track (unsolos the others in one batch) */
   HX.soloTrack = function (t, exclusive) {
@@ -212,12 +214,20 @@
     const ops = dir === 'undo' ? [...h.ops].reverse() : h.ops, key = dir === 'undo' ? 'before' : 'after', back = dir === 'undo' ? 'after' : 'before';
     const done = [], bad = [];
     let why = '';
+    const held = ops.find((o) => !viaEngine(o) && HX.autoHeld(o));   // a control that follows its automation now: not sent, said why, history as it was
+    if (held) {
+      from.push(h); HX.emit('history');
+      HX.log('err', dir + ' refused · ' + HX.heldReason(held));
+      HX.askHeld(held);
+      return;
+    }
     for (const o of ops) {
       if (viaEngine(o)) { done.push(o); continue; }
       HX.setLocal(o, o[key]);
+      if (HX.liveEngine && HX.liveEngine.touch) HX.liveEngine.touch(o.trackId);
       try {
         const r = await send(o, o[key]);
-        const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { after: o[key] }), r) : '';
+        const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { before: o[back], after: o[key] }), r) : '';
         if (no) throw new Error(no);
         done.push(o);
       } catch (e) { bad.push(o); why = e.message; HX.setLocal(o, o[back]); }
@@ -387,7 +397,7 @@
   };
 
   /* ── a control that follows its automation ──
-     While a control's automation plays (state play, touch or latch) the engine keeps the control on its automation
+     While a control's automation plays (state play; touch and latch while stopped) the engine keeps the control on its automation
      line and ignores a move made by hand, WITHOUT an error: the fader used to follow the mouse and jump back at the
      next read. The page keeps each track's automation states (t.auto: control → state, read by js/live.js) and
      refuses such a move before it is sent: the control is drawn held, says why, and a press on it asks whether to
@@ -398,8 +408,11 @@
   HX.autoControl = (op) => (AUTO_CONTROL[op.param] ? AUTO_CONTROL[op.param](op) : null);
   HX.autoHeld = function (op) {
     const t = HX.track(op.trackId), c = HX.autoControl(op), st = t && t.auto && c ? t.auto[c] : '';
-    return AUTO_HOLDS.includes(st) ? st : '';
+    if (st === 'touch' || st === 'latch') return HX.T && HX.T.playing ? '' : st;   // rolling: a move is a touch, the engine records it
+    return st === 'play' ? st : '';
   };
+  /* Touch and Latch hold or free their controls as the transport starts and stops: the controls are drawn again */
+  HX.on('transport', () => HX.allTracks().forEach((t) => { if (t.auto && Object.keys(t.auto).some((k) => t.auto[k] === 'touch' || t.auto[k] === 'latch')) HX.emit('param', { trackId: t.id, param: 'auto' }); }));
   HX.heldReason = function (op) {
     if (!HX.autoHeld(op)) return '';
     const t = HX.track(op.trackId);

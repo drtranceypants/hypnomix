@@ -99,10 +99,45 @@ class TopBarLoudness(unittest.TestCase):
         self.assertRegex(app, r"\.topbar::-webkit-scrollbar \{ display: none; \}")
         self.assertIn("overflow: hidden", app.split(".brand {", 1)[1].split("}", 1)[0])
         # below the full width the less used readouts give way first, and the name block may shrink to the mark
-        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar" in b]
+        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar" in b and "max-width: 1520px" in b]
         self.assertEqual(len(narrow), 1)
         self.assertIn(".topbar .brand { min-width: 24px; }", narrow[0])
         self.assertIn(".topbar .cpu", narrow[0])
+
+
+class TopBarNarrowAndVersion(unittest.TestCase):
+    """r16 fix-topbar: at 1000 px and less the bar wraps (Save, Engine, Tour, Theme and ? stay on screen), the app and
+    engine versions are in the bar, and the session name keeps its room."""
+
+    def test_the_bar_wraps_and_its_grid_row_grows_at_narrow_widths(self):
+        blocks = [b for b in media_blocks(read("css/tour.css")) if "max-width: 1000px" in b]
+        self.assertEqual(len(blocks), 1)
+        self.assertIn(".topbar { flex-wrap: wrap;", blocks[0])
+        self.assertRegex(blocks[0], r"--top-h: \d+px")                  # a length, not auto: the no-engine screen sums it
+        # three blocks, three rows: with two rows (72 px) the Save to ? block was cut off between 700 and 1000 px
+        self.assertGreaterEqual(int(re.search(r"--top-h: (\d+)px", blocks[0]).group(1)), 104)
+
+    def test_the_tour_offer_stays_clear_of_the_assistant_at_640(self):
+        css = read("css/tour.css")
+        self.assertIn(".tour-offer { right: calc(368px + 8px); }", css)
+        self.assertIn(".app.dock-min ~ .tour-offer { right: 8px; }", css)
+
+    def test_the_versions_are_in_the_top_bar(self):
+        html = read("index.html")
+        right = html[html.index('<div class="top-right">'):html.index("</header>")]
+        self.assertIn('id="verLabel"', right)
+        js = read("js/app.js")
+        body = js[js.index("function syncVersion"):js.index("function setConn")]
+        self.assertIn("'v' + window.HX_VERSION", body)
+        self.assertIn("'engine ' + eng", body)
+        self.assertIn("syncVersion();", js[js.index("function setConn"):][:200])
+
+    def test_the_session_name_keeps_its_room_and_the_brand_words_give_way(self):
+        app = read("css/app.css")
+        name = [l for l in app.splitlines() if l.startswith(".session-name {")][0]
+        self.assertIn("flex: 0 0 auto", name)
+        self.assertIn("min-width: 6ch", name)
+        self.assertRegex(app, r"\.brand-name \{[^}]*flex: 0 1 auto; min-width: 0")
 
 
 class EngineName(unittest.TestCase):

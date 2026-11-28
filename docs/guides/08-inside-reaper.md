@@ -60,7 +60,7 @@ and its automation. Add `--items` for every item: position, length, which take p
 hypnomix project "Song.rpp" --render
 ```
 
-Renders every track you can hear to its own WAV from the start of the song, without opening REAPER: item and take
+Renders every track you can hear to its own mono WAV (stereo is summed to one channel) from the start of the song, without opening REAPER: item and take
 volume, fades and crossfades, loops, sections, playrate and stretch markers are included; faders, plug-ins and
 automation are not (these are the raw parts, for checking and for stems).
 

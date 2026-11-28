@@ -308,7 +308,7 @@ def master(y, sr, target=-14.0, ceiling=-1.0, reference=None, match=0.6, glue_gr
     act = gr < -0.1
     avg_gr = float(-np.mean(gr[act])) if act.any() else 0.0      # how hard it works when it works
     pct = float(np.mean(act) * 100)
-    log.append(("Limiter", f"input +{g:.1f} dB, true-peak ceiling {used_ceiling} dBTP, look-ahead 5 ms, release 80 ms; "
+    log.append(("Limiter", f"input {g:+.1f} dB, true-peak ceiling {used_ceiling} dBTP, look-ahead 5 ms, release 80 ms; "
                            f"limiting {pct:.0f}% of the time, avg {avg_gr:.1f} dB when it does, max {-gr.min():.1f} dB",
                 "The limiter sets the final loudness. Watch the average reduction: under ~2 dB is transparent, 3–6 dB "
                 "starts to flatten drums, above that the mix needs to be louder before mastering."))
@@ -331,23 +331,30 @@ def master(y, sr, target=-14.0, ceiling=-1.0, reference=None, match=0.6, glue_gr
                     "punch: the tallest few samples of each hit are shaved instead of the whole mix ducking around "
                     "them, so drums keep their snap at the same loudness. loud: a soft clip adds density and "
                     "harmonics; louder for the same limiting, with more colour."))
+    def trade_text(crest_after):
+        gained = L - before["lufs"]
+        return (f"{abs(gained):.1f} LU {'louder' if gained >= 0 else 'quieter'} than the mix, crest factor {before['crest']:.1f} → {crest_after:.1f} dB "
+                f"({before['crest'] - crest_after:.1f} dB of peaks traded; {pre_crest:.1f} dB going into the limiter), "
+                f"{stat['clipped']} sample(s) clipped, limiter avg {avg_gr:.1f} dB when working")
     crest_after = stages.crest_db(out)
-    trade = (f"{L - before['lufs']:+.1f} LU louder than the mix, crest factor {before['crest']:.1f} → {crest_after:.1f} dB "
-             f"({before['crest'] - crest_after:.1f} dB of peaks traded; {pre_crest:.1f} dB going into the limiter), "
-             f"{stat['clipped']} sample(s) clipped, limiter avg {avg_gr:.1f} dB when working")
+    trade, extra = trade_text(crest_after), ""
     if mode != "clean":
         c_out, c_gr, _, _ = loudness_to_target(y, sr, target, used_ceiling)
         c_act = c_gr < -0.1
         c_avg = float(-np.mean(c_gr[c_act])) if c_act.any() else 0.0
-        trade += (f"; the clean limiter at the same target: crest {stages.crest_db(c_out):.1f} dB, limiter avg "
-                  f"{c_avg:.1f} dB / max {-c_gr.min():.1f} dB")
-    log.append(("Loudness vs damage", trade,
+        extra = (f"; the clean limiter at the same target: crest {stages.crest_db(c_out):.1f} dB, limiter avg "
+                 f"{c_avg:.1f} dB / max {-c_gr.min():.1f} dB")
+    trade_at = len(log)
+    log.append(("Loudness vs damage", trade + extra,
                 "Every dB of loudness past the mix is paid for in peaks (crest factor). Under ~3 dB traded is "
                 "usually inaudible; past ~6 dB drums lose their attack. Compare at matched loudness before choosing."))
     st["tradeoff"] = dict(lufs_gained=L - before["lufs"], crest_before=pre_crest, crest_after=crest_after,
                           samples_clipped=stat["clipped"], mode=mode)
     if on("toptail"):
         out = top_and_tail(out, sr, log)
+        crest_after = stages.crest_db(out)                  # the same crest as the table: of the file that is written
+        log[trade_at] = (log[trade_at][0], trade_text(crest_after) + extra, log[trade_at][2])
+        st["tradeoff"]["crest_after"] = crest_after
     tp = dsp.true_peak(out, sr)
     after = dict(lufs=L, tp=tp, corr_low=dsp.correlation(out, sr, 150), avg_gr=avg_gr, max_gr=float(-gr.min()), pct_limiting=pct,
                  crest=stages.crest_db(out))

@@ -86,7 +86,7 @@
       fails = 0;
     } catch (e) {
       if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; HX.emit('live'); }
-      if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
+      if (HX.mcp._importing) { /* an import holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
     } finally { inFlight = false; }
     if (g !== gen) return;
     const now = performance.now();
@@ -279,12 +279,13 @@
 
   function dbOf(f) { return f && f.db != null && isFinite(f.db) ? Math.max(-193, f.db) : -193; }
   /* apply one track_get_info; returns true when the track's structure (sends, plug-ins) changed */
-  function applyInfo(t, ti, force) {
+  function applyInfo(t, ti, force, asked) {
     if (!t || !ti) return false;
     const emit = (param, key) => HX.emit('param', { trackId: t.id, param, key });
     let structural = false;
     if (ti.name && ti.name !== t.name) { t.name = ti.name; structural = true; }
-    if (force || !fresh(t.id)) {
+    const stale = asked != null && (touched.get(t.id) || 0) > asked;   // asked before the last change made here: the reply says the old state
+    if (!stale && (force || !fresh(t.id))) {
       const db = dbOf(ti.fader);
       if (Math.abs(db - t.faderDb) > 0.05) { t.faderDb = Math.round(db * 100) / 100; emit('fader'); }
       if (ti.pan && ti.pan.position != null) { const p = 1 - 2 * ti.pan.position; if (Math.abs(p - t.pan) > 0.005) { t.pan = Math.round(p * 1000) / 1000; emit('pan'); } }
@@ -301,7 +302,7 @@
     const pl = ti.plugins || [];
     const same = pl.length === t.devices.length && pl.every((p, i) => t.devices[i].real && t.devices[i].index === p.index && t.devices[i].name === (p.displayName || p.name));
     if (!same) { t.devices = pl.map(devFrom); dropDevUndo(t); structural = true; HX.emit('devices'); HX.emit('history'); }
-    else pl.forEach((p, i) => { if (!!p.enabled !== !!t.devices[i].on && (force || !fresh(t.id))) { t.devices[i].on = !!p.enabled; emit('devOn', i); } });
+    else pl.forEach((p, i) => { if (!!p.enabled !== !!t.devices[i].on && !stale && (force || !fresh(t.id))) { t.devices[i].on = !!p.enabled; emit('devOn', i); } });
     return structural;
   }
   /* device indices moved (here or in another client): undo steps that point into this chain by position would
@@ -323,9 +324,13 @@
     if (HX.track(t.id) === t) HX.setAuto(t.id, st);
   };
   /* every track once, after a session is read (in the background: the view does not wait for it) */
+  let autoPass = false, autoAgain = false;   // one pass at a time; a request while one runs queues one follow-up
   async function readAllAuto() {
+    if (autoPass) { autoAgain = true; return; }
+    autoPass = true;
     const g = gen;
-    for (const t of HX.allTracks()) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} }
+    try { for (const t of HX.allTracks()) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} } }
+    finally { autoPass = false; if (autoAgain && g === gen && L.on) { autoAgain = false; setTimeout(readAllAuto, 0); } else autoAgain = false; }
   }
   HX.on('session', () => { if (L.on && HX.mcp.connected) setTimeout(readAllAuto, 0); });
   /* the engine answered a fader write without an error: did it take the value? If not (its automation plays, or
@@ -357,6 +362,8 @@
     if (op.param === 'devOn') return deviceNotTaken(op, r);
     if (op.param !== 'fader' || !r || typeof r.db !== 'number' || !isFinite(r.db)) return '';
     if (Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06) return '';
+    /* the answer is not the request but not the old value either: the engine clamped it (its range ends at +6 dB), so it did move: keep that value */
+    if (typeof op.before === 'number' && Math.abs(Math.max(-193, r.db) - Math.max(-193, op.before)) > 0.06) { op.after = r.db; HX.setLocal(op, r.db); return ''; }
     const t = HX.track(op.trackId);
     try { await L.readAuto(t); } catch (e) {}
     return HX.heldReason(op) || ((t ? t.name : 'The track') + ' volume stayed at ' + HX.fmtDb(r.db) + ' dB: the engine did not take the change');
@@ -370,7 +377,8 @@
     rb.set(trackId, setTimeout(async () => {
       rb.delete(trackId);
       const t = HX.track(trackId); if (!t || !t.real) return;
-      try { if (applyInfo(t, await quiet('track_get_info', { id: trackId }), true)) HX.emit('session-light'); } catch (e) {}
+      const asked = performance.now();
+      try { if (applyInfo(t, await quiet('track_get_info', { id: trackId }), true, asked)) HX.emit('session-light'); } catch (e) {}
     }, delay == null ? 250 : delay));
   };
   L.afterChange = function (ops) {
@@ -404,6 +412,17 @@
     if (a && !out.includes(a)) out.push(a);
     return out;
   }
+  /* AUTO_PER_TICK routes per round, going round every route over the rounds, and the selected track in each round */
+  let autoAt = 0;
+  function autoSlice(list, always) {
+    if (!list.length) return list;
+    const n = Math.min(AUTO_PER_TICK, list.length), out = [];
+    for (let i = 0; i < n; i++) out.push(list[(autoAt + i) % list.length]);
+    autoAt = (autoAt + n) % list.length;
+    const a = list.find((x) => x.id === always);
+    if (a && !out.includes(a)) out.push(a);
+    return out;
+  }
   L.refresh = async function () {
     if (refreshing || !HX.mcp.connected || HX.dragging) return;
     refreshing = true;
@@ -425,9 +444,10 @@
       for (const r of slice('info', routes, S.ui.trackId)) {
         if (g !== gen) return;
         const t = HX.track(r.id); if (!t) continue;
-        if (applyInfo(t, await quiet('track_get_info', { id: r.id }))) structural = true;
+        const asked = performance.now();
+        if (applyInfo(t, await quiet('track_get_info', { id: r.id }), false, asked)) structural = true;
       }
-      for (const r of slice('auto', routes, S.ui.trackId).slice(-AUTO_PER_TICK)) {   // a state changed elsewhere (the Assistant, a command)
+      for (const r of autoSlice(routes, S.ui.trackId)) {   // a state changed elsewhere (the Assistant, a command)
         if (g !== gen) return;
         try { await L.readAuto(HX.track(r.id)); } catch (e) {}
       }
@@ -453,7 +473,8 @@
     if (!HX.refreshRegions || HX.dragging || (HX.editBusy && HX.editBusy())) return;
     const changed = [];
     const withRegions = HX.allTracks().filter((t) => t.real && !t.isMaster && !t.isReturn && t.kind !== 'bus' && t.clips);
-    for (const t of slice('regions', withRegions, S.ui.trackId)) {
+    const armed = withRegions.filter((t) => t.arm);   // a take is being recorded on these: always looked at
+    for (const t of [...new Set([...slice('regions', withRegions, S.ui.trackId), ...armed])]) {
       if (g !== gen || HX.dragging) return;
       let rg; try { rg = await quiet('track_get_regions', { id: t.id }); } catch (e) { continue; }
       const list = ((rg && rg.regions) || []).filter((x) => !x.hidden).sort((a, b) => a.startSample - b.startSample);
@@ -568,7 +589,12 @@
         const sr = S.session.sampleRate;
         S.session.loop.start = HX.secToBeats(lp.startSample / sr); S.session.loop.end = HX.secToBeats(lp.endSample / sr);
         L.loopSet = true; HX.emit('transport');
-      } else L.loopSet = false;
+      } else {
+        L.loopSet = false;
+        /* no loop range in the session yet: the first four bars, not the demo song's bars 25 to 41 (which can lie
+           past the end of a short song) */
+        if (!S.session.loop.on) { S.session.loop.start = 0; S.session.loop.end = 4 * ((S.session.meter || [4, 4])[0] * 4 / (S.session.meter || [4, 4])[1]); HX.emit('transport'); }
+      }
     } catch (e) {}
   }
 
@@ -618,10 +644,11 @@
   HX.exportBusy = () => !!(L.on && L.exporting);
 
   /* ── 4. transport commands with read-back ── */
-  L.loop = async function (on) {
+  L.loop = async function (on, rangeOnly) {
     const sr = S.session.sampleRate, lp = S.session.loop;
     try {
       if (on) await HX.mcp.loopRange(HX.beatsToSec(lp.start) * sr, HX.beatsToSec(lp.end) * sr);
+      if (rangeOnly) return;                 // stopped: the engine's loop switch would start playback (HX.toggleLoop)
       /* the reply's playLoop is the state *before* the request (the engine applies it on its process thread),
          so it is not read back here: the button shows what was asked */
       await HX.mcp.loopToggle(on);
@@ -698,7 +725,7 @@
       if (mm.doc) q.doc = mm.doc;
       if (mm.group) q.group = mm.group;
     }
-    if (!q.unit && pf) q.unit = pf[1].trim();
+    if (!q.unit && pf) q.unit = pf[1].trim().replace(/%%/g, '%');
     if (!q.unit && !m) {
       const lbl = p.label.toLowerCase();
       if (/\b(gain|threshold|makeup|level|ceiling|output|input)\b/.test(lbl) && p.lower < 0) q.unit = 'dB';
@@ -828,8 +855,8 @@
     if (!HX.mcp.connected) return HX.log('mock', (value ? 'plugin_add_by_unique_id ' : 'plugin_remove ') + op.key);
     const other = value ? null : (op.before || op.after);
     try {
-      if (value) value.index = await plugPut(t, value);
-      else await plugTake(t, other);
+      if (value) { value.index = await plugPut(t, value); L.plugShift(t, value.index, 1, value); }
+      else { await plugTake(t, other); L.plugShift(t, other.index, -1, other); }
     } catch (e) { HX.toast('Plug-in chain: ' + e.message, 4200); HX.log('err', 'plug-in chain · ' + e.message); throw e; }
     finally { await plugReread(t).catch(() => {}); }
   };
@@ -845,6 +872,7 @@
       const ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
       const nd = devs.find((d) => d.index === ix);
       if (nd) {
+        L.plugShift(t, ix, 1, null);
         let spec = { uniqueId: p.uniqueId, type: p.type, name: nd.name, index: ix, params: [] };
         try { spec = await plugSpec(t, nd); if (p.type) spec.type = p.type; if (!spec.uniqueId) spec.uniqueId = p.uniqueId; } catch (e) {}
         S.history.push({ label: 'Add ' + nd.name + ' to ' + t.name, ops: [{ trackId: t.id, param: 'plugChain', key: nd.name, before: null, after: spec }], source: 'you', t: Date.now() });
@@ -855,6 +883,8 @@
       S.ui.bottom = 'devices'; HX.emit('bottom');
     } catch (e) { HX.toast('Could not add ' + p.name + ': ' + e.message, 3600); }
   };
+  const addBody = L.addPlugin;
+  L.addPlugin = (t, p) => (HX.serial ? HX.serial(() => addBody(t, p)) : addBody(t, p));   // one step in the edit queue: an early ⌘Z finds its history entry
   L.removePlugin = async function (t, d) {
     if (!d.real) { t.devices = t.devices.filter((x) => x !== d); HX.emit('devices'); HX.emit('session-light'); return; }
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
@@ -862,6 +892,7 @@
       let spec = null;
       try { spec = await plugSpec(t, d); } catch (e) { HX.log('err', 'plug-in ' + d.name + ' · ' + e.message); }
       await HX.mcp.call('plugin_remove', { id: t.id, pluginIndex: d.index });
+      L.plugShift(t, d.index, -1, spec);
       await rereadDevices(t);
       if (spec && spec.uniqueId) {
         S.history.push({ label: 'Remove ' + d.name + ' from ' + t.name, ops: [{ trackId: t.id, param: 'plugChain', key: d.name, before: spec, after: null }], source: 'you', t: Date.now() });
@@ -871,14 +902,35 @@
       HX.toast('Removed ' + d.name);
     } catch (e) { HX.toast('Not removed: ' + e.message, 3600); }
   };
+  const removeBody = L.removePlugin;
+  L.removePlugin = (t, d) => (HX.serial ? HX.serial(() => removeBody(t, d)) : removeBody(t, d));
   L.movePlugin = async function (t, from, to) {
     if (from === to) return;
     const d = t.devices[from];
     if (!d || !d.real) { const [x] = t.devices.splice(from, 1); t.devices.splice(to, 0, x); HX.emit('devices'); HX.emit('session-light'); return; }
+    const fromIx = d.index, toIx = t.devices[to].index;
     try {
-      await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: d.index, toIndex: t.devices[to].index });
+      await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: fromIx, toIndex: toIx });
+      L.plugMoved(t, fromIx, toIx);
       await rereadDevices(t);
     } catch (e) { HX.toast('Not moved: ' + e.message, 3600); }
+  };
+  /* where the plug-in at place i is after the one at `from` went to `to` (the ones between move up or down by one) */
+  L.movedIndex = (i, from, to) => (i === from ? to : from < i && i <= to ? i - 1 : to <= i && i < from ? i + 1 : i);
+  /* a move is not an undo step, but the Add / Remove steps of this chain remember a place: they follow the move, so
+     ⌘Z after a reorder still takes out the plug-in that was added (it would be refused as "not at place n any more") */
+  const plugSpecs = (t, fn) => [...S.history, ...S.future].forEach((e) => e.ops.forEach((o) => {
+    if (o.trackId !== t.id || o.param !== 'plugChain') return;
+    [o.before, o.after].forEach((sp) => { if (sp && typeof sp.index === 'number') fn(sp); });
+  }));
+  L.plugMoved = (t, from, to) => plugSpecs(t, (sp) => { sp.index = L.movedIndex(sp.index, from, to); });
+  /* the same when a plug-in went into the chain at place `at` (delta 1: the ones from there on are one further along)
+     or came out of it (delta -1: the ones after it are one nearer). `keep` is the step's own plug-in: its place stays */
+  L.plugShift = function (t, at, delta, keep) {
+    plugSpecs(t, (sp) => {
+      if (sp === keep || (keep && sp.name === keep.name && sp.index === at)) return;
+      if (delta > 0 ? sp.index >= at : sp.index > at) sp.index += delta;
+    });
   };
 
   /* ── 7. the browser's plug-in lists from the engine ── */

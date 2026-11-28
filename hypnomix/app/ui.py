@@ -8,11 +8,15 @@ PAGE = r"""<!doctype html>
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
+:root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}
+:root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:4px;
 align-items:center;padding:8px 16px;flex-wrap:wrap}
 header .brand{font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-right:12px}
-header nav{display:flex;gap:4px;flex-wrap:wrap}header .live{margin-left:auto;font-size:.82rem;color:var(--mute)}
+header nav{display:flex;gap:4px;flex-wrap:wrap}header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap}
+@media(max-width:1100px){header nav{flex:1 1 auto;min-width:0}}
+a{color:var(--accent)}
 header .live b{color:var(--ok)}
 main{max-width:900px;margin:0 auto;padding:20px 16px 140px}
 h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:28px 0 8px}.sub{color:var(--mute);margin:0 0 16px}
@@ -88,12 +92,13 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 </style></head><body>
 <a class="skiplink" href="#main">Skip to the page</a>
 <header><span class="brand">HypnoMix</span>
-<nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: the HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
+<nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
 <button class="tab" data-view="chat">Assistant</button><button class="tab" data-view="wiki">Wiki</button><button class="tab" data-view="teach" title="Teacher: make a song from scratch, step by step, in your DAW">Teacher</button><button class="tab" data-view="live">Live</button><button class="tab" data-view="tools">Tools</button><button class="tab" data-view="job" id="jobtab" hidden>Activity</button><button class="tab" data-setup title="How you work with HypnoMix: AI provider, keys, your DAW, teacher mode">Setup</button></nav>
 <span class="live" id="live" role="status"></span></header>
 <div id="msg" role="alert"></div><div id="sr" class="sr" role="status" aria-live="polite"></div>
 <main id="main" tabindex="-1"></main>
 <script>
+try { const t0 = localStorage.getItem('hx.theme'); if (t0 === 'light' || t0 === 'dark') document.documentElement.dataset.theme = t0; } catch (e) {}
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -147,7 +152,7 @@ function restoreFocus(root, key) {
 }
 // Where the person was, so a refresh reopens the same tab and the same review (a job or a result is not reopened).
 function saveNav() { LS.set('hx.nav', {view: ['job', 'result'].includes(S.view) ? 'home' : S.view, dir: S.view === 'review' && S.review ? S.review.dir : ''}); }
-document.addEventListener('click', e => { const t = e.target.closest('button[data-view]'); if (t) go(t.dataset.view); });
+document.addEventListener('click', e => { const t = e.target.closest('button[data-view]'); if (t) go(t.dataset.view, t.dataset.view === 'tools' && t.classList.contains('tab') ? {tool: null} : undefined); });   // the Tools tab opens the list of tools, not the last one
 document.addEventListener('click', e => { if (e.target.closest('button.tab[data-daw]')) location.href = '/daw/'; });   // the nav tab only: Setup's DAW choices are buttons with data-daw too
 // The Studio tab is shown only when there is an engine to drive: `hypnomix app --daw`, an engine program found, or a window attached.
 async function dawTab() {
@@ -208,12 +213,10 @@ function homeView() {
     <div class="row"><label>Song</label><span class="path">${esc(f.source) || 'a Live set (.als), REAPER project (.rpp), HypnoMix Studio session (.ardour), or a folder of recordings or stems from any DAW'}</span>
       ${ch ? '<button data-pick="source:song">Choose project…</button><button data-pick="source:folder">Choose folder…</button>' : ''}</div>
     <div class="row"><label for="src">Path</label><input type="text" id="src" placeholder="or paste the path here" value="${esc(f.source)}"></div>
-    <div class="row"><label${ch ? '' : ' for="mixp"'}>Bounce of the mix <span class="note">(optional)</span></label>${ch ? `<span class="path">${esc(f.mix) || 'adds loudness, release checks and the key'}</span>
-      <button data-pick="mix:audio">Choose…</button>` : `<input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">`}${f.mix && ch ? '<button data-clear="mix">Clear</button>' : ''}</div>
-    <div class="row"><label${ch ? '' : ' for="likep"'}>A song you love <span class="note">(optional)</span></label>${ch ? `<span class="path">${esc(f.like) || 'compare tone, dynamics and width with it'}</span>
-      <button data-pick="like:audio">Choose…</button>` : `<input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">`}${f.like && ch ? '<button data-clear="like">Clear</button>' : ''}</div>
+    <div class="row"><label for="mixp">Bounce of the mix <span class="note">(optional)</span></label><input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">${ch ? '<button data-pick="mix:audio">Choose…</button>' : ''}${f.mix ? '<button data-clear="mix">Clear</button>' : ''}</div>
+    <div class="row"><label for="likep">A song you love <span class="note">(optional)</span></label><input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">${ch ? '<button data-pick="like:audio">Choose…</button>' : ''}${f.like ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
-    <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">also render every track: frequency fights and mic phase (slower)</span></div>
+    <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">Also render every track to check frequency clashes and mic phase (slower)</span></div>
     ${/\.(als|rpp)$/i.test(f.source || '') ? `<div class="row"><label for="devices">${/\.rpp$/i.test(f.source) ? 'REAPER plug-ins' : 'Live devices'}</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the ${/\.rpp$/i.test(f.source) ? 'project with the HypnoMix plug-ins (a probe on every track, HypnoMix Main on the master)' : 'set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main)'}, next to yours</span></div>` : ''}
     <div class="row"><button class="primary" id="scan">Start the first pass</button>
       <span class="note">Read-only. Close nothing: your project is not touched (only your saved list of installed plug-ins is refreshed)${/\.(als|rpp)$/i.test(f.source || '') && f.devices ? ' (the devices go into a new copy)' : ''}. A song you scanned before is scanned again in its own folder.</span></div>
@@ -249,7 +252,7 @@ function jobView() {
   const why = !running && j.status === 'failed' && info.reason && !info.stopped ? `<div class="banner bad"><b>Why it stopped:</b> ${esc(info.reason)}<br><span class="note">The last lines of the log are below.</span> <button type="button" data-report="job">Report this</button></div>` : '';
   const files = !running && info.files && info.files.length ? `<h2>Files made</h2>${fileLines(info.files)}` : '';
   const text = !running && info.text ? `<h2>The handoff list</h2><pre>${esc(info.text)}</pre>` : '';
-  const back = !running && j.dir ? `<button class="primary" data-open="${esc(j.dir)}">${['fix', 'undo', 'handoff'].includes(j.kind) ? 'Back to the review' : 'Open the review'}</button>` : '';
+  const back = !running && j.dir && j.has_review ? `<button class="primary" data-open="${esc(j.dir)}">${['fix', 'undo', 'handoff'].includes(j.kind) ? 'Back to the review' : 'Open the review'}</button>` : '';
   return `<h1>${esc(j.title || 'Activity')}</h1>
   <p class="sub" id="jobsub" role="status" aria-live="polite">${sub}</p><div class="jprog" id="jobprog" role="status" aria-live="polite">${running ? progressHTML(S.progress) : ''}</div>${why}
   <div class="row">${running ? '<button id="stop">Stop</button>' : ''}${back}</div>${files}${text}
@@ -315,6 +318,11 @@ async function openReview(dir) {
   S.review = r; S.histOpen = false; S.hist = null; S.rvScroll = true; go('review'); }
 
 // ---------------------------------------------------------------- preferences
+function themePref() { try { const t = localStorage.getItem('hx.theme'); return t === 'light' || t === 'dark' ? t : ''; } catch (e) { return ''; } }
+function setTheme(t) { try { if (t) localStorage.setItem('hx.theme', t); else localStorage.removeItem('hx.theme'); } catch (e) {} if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
+const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoMix Studio', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
+const optWord = (key, o) => key === 'tools.daw' && OPTION_WORDS[o] ? OPTION_WORDS[o] : String(o);
+const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
 async function prefsView() {
   const qs = await get('/api/prefs');
   return `<h1>Preferences</h1><p class="sub">Asked once. They shape what is proposed; taste calls are still always asked.</p>
@@ -322,12 +330,13 @@ async function prefsView() {
     const v = Array.isArray(q.value) ? q.value.join(', ') : (q.value == null ? '' : q.value);
     const id = 'pf-' + q.key.replace(/[^\w-]/g, '-'), nums = !!q.options && q.options.length > 0 && q.options.every(o => typeof o === 'number');
     // A number question takes any number its help says (the usual ones are suggestions); a saved answer that is not in a list still shows as the answer.
-    const own = q.options && v !== '' && !q.options.some(o => String(o) === String(v)) ? `<option selected>${esc(v)}</option>` : '';
+    const own = q.options && v !== '' && !q.options.some(o => String(o) === String(v)) ? `<option value="${esc(v)}" selected>${esc(optWord(q.key, v))}</option>` : '';
     const field = nums ? `<input type="text" inputmode="decimal" autocomplete="off" id="${id}" data-pref="${esc(q.key)}" data-num="1" list="${id}-l" value="${esc(v)}" placeholder="not answered: ${esc(q.default)}" aria-describedby="${id}-why"><datalist id="${id}-l">${q.options.map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>`
-      : q.options ? `<select id="${id}" data-pref="${esc(q.key)}" aria-describedby="${id}-why"><option value="">(not answered: ${esc(q.default)})</option>${q.options.map(o => `<option ${String(o) === String(v) ? 'selected' : ''}>${esc(o)}</option>`).join('')}${own}</select>`
+      : q.options ? `<select id="${id}" data-pref="${esc(q.key)}" aria-describedby="${id}-why"><option value="">(not answered: ${esc(optWord(q.key, q.default))})</option>${q.options.map(o => `<option value="${esc(o)}" ${String(o) === String(v) ? 'selected' : ''}>${esc(optWord(q.key, o))}</option>`).join('')}${own}</select>`
       : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}" placeholder="names, separated by commas" aria-describedby="${id}-why">`;
-    return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(q.ask)}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(q.why)}</p></div>`;
+    return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(plainText(q.ask))}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(plainText(q.why))}</p></div>`;
   }).join('')}
+  <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Light or dark look</label><select id="pf-theme"><option value="">Follow this computer</option><option value="light" ${themePref() === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${themePref() === 'dark' ? 'selected' : ''}>Dark</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 
@@ -349,7 +358,7 @@ function liveView() {
   ${P.error ? `<div class="warn">The probe receiver is not running: ${esc(P.error)}</div>` : ''}
   <div class="card"><div class="row">
     ${P.recording ? '<button class="primary" id="probestop">Stop and review</button><span class="note"><span class="spin"></span>recording what the probes hear…</span>'
-                  : '<button class="primary" id="probestart">Record</button><span class="note">Press Record, play the song (or the part you are working on) in Live, then Stop. A review is made from what was heard.</span>'}
+                  : `<button class="primary" id="probestart"${P.error ? ' disabled title="The probe receiver is not running, so there is nothing to record (see above)."' : ''}>Record</button><span class="note">${P.error ? 'Record is off until the probe receiver is running (see above).' : 'Press Record, play the song (or the part you are working on) in Live, then Stop. A review is made from what was heard.'}</span>`}
   </div></div>
   <div id="probes">${liveRows(P)}</div>`;
 }
@@ -369,15 +378,16 @@ function pickFlag(kind) {
   });
   return flag ? flag + ' ' : '';
 }
+const READONLY_TOOLS = new Set(['measure', 'qc', 'translate', 'report', 'project', 'spectrogram', 'key', 'pitchcheck', 'clicks', 'punch', 'stems', 'reference', 'match', 'compare', 'tonal', 'harsh', 'sections', 'critique', 'doctor', 'plugins', 'refs', 'diff', 'check', 'preflight', 'mine', 'diagnose', 'soundcheck', 'watch']);   // tools that only read: no "writes a NEW set" note
 function toolsView() {
   const st = S.state;
   if (S.tool) {
     const c = S.commands.find(x => x.name === S.tool) || {name: S.tool, about: ''};
     return `<p><button id="backtools">← All tools</button></p><h1>hypnomix ${esc(c.name)}</h1><p class="sub">${esc(c.about)}</p>
-    <div class="card"><div class="row"><label for="args">Options</label><input type="text" id="args" placeholder='what you would type after "hypnomix ${esc(c.name)}"' value="${esc(S.toolArgs || '')}"></div>
+    <div class="card">${c.name === 'qc' ? '<div class="row"><label for="qc-target">Loudness target (LUFS)</label><input type="text" inputmode="decimal" id="qc-target" placeholder="-14" style="max-width:120px;min-width:90px"><label for="qc-for" style="min-width:0">Release for</label><select id="qc-for" style="max-width:160px;min-width:120px"><option value="">Streaming (default)</option><option value="cd">CD</option><option value="vinyl">Vinyl</option></select></div>' : ''}<div class="row"><label for="args">${c.name === 'qc' ? 'Advanced options' : 'Options'}</label><input type="text" id="args" placeholder='what you would type after "hypnomix ${esc(c.name)}"' value="${esc(S.toolArgs || '')}"></div>
     <div class="row">${st.chooser === false ? '' : '<button data-toolpick="set">Add a set…</button><button data-toolpick="audio">Add an audio file…</button><button data-toolpick="folder">Add a folder…</button>'}
     <button class="primary" id="runtool">Run</button></div>
-    <p class="note">Tools that write a set always write a NEW one. Read the options below first.</p></div>
+    ${READONLY_TOOLS.has(c.name) ? '' : '<p class="note">Tools that write a set always write a NEW one. Read the options below first.</p>'}</div>
     <pre>${esc(S.toolHelp || 'loading…')}</pre>`;
   }
   let last = '';
@@ -388,19 +398,21 @@ function toolsView() {
 
 // ---------------------------------------------------------------- render + events
 async function render() {
+  const gen = S.rgen = (S.rgen || 0) + 1;      // a view that is slow to build is dropped if the person has moved on (or drawn again) meanwhile
   if (!S.state) await refresh();
+  if (gen !== S.rgen) return;
   const m = $('#main'), fk = focusKey(m), v0 = S.view;
   if (S.view === 'home') m.innerHTML = homeView();
   else if (S.view === 'job') m.innerHTML = jobView();
   else if (S.view === 'review') { m.innerHTML = reviewView(); rvMounted(); }
   else if (S.view === 'result') m.innerHTML = resultView();
-  else if (S.view === 'prefs') m.innerHTML = await prefsView();
+  else if (S.view === 'prefs') { const h = await prefsView(); if (gen !== S.rgen) return; m.innerHTML = h; }
   else if (S.view === 'tools') m.innerHTML = toolsView();
   else if (S.view === 'chat') { m.innerHTML = chatView(); chatPoll(true).catch(() => {}); }
-  else if (S.view === 'wiki') { m.innerHTML = await wikiView(); wikiAfter(); }
-  else if (S.view === 'teach') m.innerHTML = await teachView();
-  else if (S.view === 'store') { m.innerHTML = await storeView(); storeAfter(); }
-  else if (S.view === 'live') { await pollProbe(); m.innerHTML = liveView(); }
+  else if (S.view === 'wiki') { const h = await wikiView(); if (gen !== S.rgen) return; m.innerHTML = h; wikiAfter(); }
+  else if (S.view === 'teach') { const h = await teachView(); if (gen !== S.rgen) return; m.innerHTML = h; }
+  else if (S.view === 'store') { const h = await storeView(); if (gen !== S.rgen) return; m.innerHTML = h; storeAfter(); }
+  else if (S.view === 'live') { await pollProbe(); if (gen !== S.rgen) return; m.innerHTML = liveView(); }
   if (S.view === v0) restoreFocus(m, fk);
   refresh();
 }
@@ -444,7 +456,7 @@ document.addEventListener('click', async e => {
       if (!confirm(`Apply now? ${made ? 'This writes ' + made + ' next to your original.' : 'This writes repaired copies in this scan\'s fixed folder.'} Your original is not changed.${S.review.kind === 'als' ? ' Is the set closed in Live?' : ''}`)) return;
       await post('/api/fix', body); await startJob();
     }
-    else if (ds.reveal) { const r = await post('/api/reveal', {path: ds.reveal}); if (!r.shown) showMsg(r.message || 'Could not open the folder.'); }
+    else if (ds.reveal) { const r = await post('/api/reveal', {path: ds.reveal}); showMsg(r.shown ? 'Showing it in your file manager: ' + ds.reveal : (r.message || 'Could not open the folder.')); }
     else if (b.id === 'probestart') { await post('/api/probe/start', {label: ''}); await pollProbe(); render(); }
     else if (b.id === 'probestop') { const r = await post('/api/probe/stop', {song: ''}); const j = await post('/api/probe/report', {capture: r.capture});
       S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
@@ -452,12 +464,12 @@ document.addEventListener('click', async e => {
     else if (b.id === 'stop') await post('/api/stop');
     else if (b.id === 'saveprefs') {
       const body = {}; document.querySelectorAll('[data-pref]').forEach(el => { if (el.value !== '' || (el.tagName === 'INPUT' && !el.dataset.num)) body[el.dataset.pref] = el.value; });
-      await post('/api/prefs', body); $('#saved').textContent = 'Saved.'; refresh();
+      await post('/api/prefs', body); $('#saved').textContent = 'Saved.'; showMsg('Preferences saved.', 'ok'); refresh();
     }
     else if (ds.tool) { S.tool = ds.tool; S.toolArgs = ''; S.toolHelp = ''; render(); const h = await get('/api/help?cmd=' + encodeURIComponent(ds.tool)); S.toolHelp = h.help; if (S.view === 'tools') render(); }
     else if (b.id === 'backtools') { S.tool = null; render(); }
     else if (ds.toolpick) { const r = await post('/api/pick', {kind: ds.toolpick}); if (r.path) { S.toolArgs = (($('#args').value || '') + ' ' + pickFlag(ds.toolpick) + '"' + r.path + '"').trim(); render(); } }
-    else if (b.id === 'runtool') { S.toolArgs = $('#args').value; await post('/api/tool', {cmd: S.tool, args: S.toolArgs}); S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
+    else if (b.id === 'runtool') { S.toolArgs = $('#args').value; if (S.tool === 'qc') { const tg = ($('#qc-target') || {}).value, fr = ($('#qc-for') || {}).value; if (tg && tg.trim() && !/--target\b/.test(S.toolArgs)) S.toolArgs += ' --target ' + tg.trim(); if (fr && !/--for\b/.test(S.toolArgs)) S.toolArgs += ' --for ' + fr; S.toolArgs = S.toolArgs.trim(); } await post('/api/tool', {cmd: S.tool, args: S.toolArgs}); S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
   } catch (err) { showMsg(err.message); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.cmd')) e.target.click(); });
@@ -469,9 +481,13 @@ document.addEventListener('input', e => {
   else if (t.dataset && t.dataset.form) { S.form[t.dataset.form] = barePath(t.value); saveForm(); }
   else if (t.id === 'out' && S.review) { S.outName[S.review.dir] = t.value; const sh = $('#outshow'); if (sh) sh.textContent = t.value; }
 });
+let ptrDown = false;
+document.addEventListener('pointerdown', () => { ptrDown = true; }, true);
+document.addEventListener('pointerup', () => { setTimeout(() => { ptrDown = false; }); }, true);
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); render(); return; }
+  if (t.id === 'pf-theme') { setTheme(t.value); return; }
+  if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); if (ptrDown) setTimeout(render, 0); else render(); return; }   // a click on Start that blurred the box must not lose its button to a redraw
   if (t.id === 'deep' || t.id === 'devices') { S.form[t.id] = t.checked; saveForm(); return; }
   if (t.id === 'out' && S.review) {
     const v = withSuffix(t.value, S.review.suffix) || S.review.suggested_out;

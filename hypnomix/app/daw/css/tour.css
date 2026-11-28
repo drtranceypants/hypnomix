@@ -67,6 +67,18 @@
   .tour-acts { justify-content: flex-start; }
   .tour-title { font-size: var(--fs-l); }
 }
+/* a window narrower than the whole top bar (about 1000 px and less): the bar wraps onto more rows, so Save, Engine, Tour,
+   Theme and ? are always on screen (the top row of the grid grows with it). Its three blocks (name and views, transport,
+   Save to ?) take a row each from 1000 px down, measured in the real page at 1000, 900, 800 and 640 px: two rows hid the third */
+@media (max-width: 1000px) {
+  .app { --top-h: 104px; }
+  .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
+  .topbar .top-right { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  .tour-offer { right: calc(368px + 8px); }              /* clear of the Assistant's buttons (it is outside .app, so --dock-w is not here) */
+  .app.dock-min ~ .tour-offer { right: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .tour-spot { transition: none; }
 }

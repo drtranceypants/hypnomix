@@ -207,8 +207,7 @@ def remember(path):
         pass
 
 
-NO_SESSION = ("no session is open yet: make one (File → New Session…, or New in the engine panel) or open one "
-              "(File → Open Session…, or Open)")
+NO_SESSION = "no session is open yet: click New session or Open session (or use the Engine panel)."
 
 
 def extra_args():
@@ -504,6 +503,8 @@ class Engine:
         self.notice = ""                           # a plain note for the DAW view (why there is no sound)
         self.backend = ""                          # the backend the engine said it runs on (its READY line)
         self.dirty = False                         # a changing call went through since the last save (or since it started)
+        self._imports = 0                          # session_import_audio calls in flight: the engine answers nothing else meanwhile
+        self._imports_lock = threading.Lock()
         self._edits = 0                            # changes so far: a save only clears what it saw
         self.edirty = False                        # the engine's OWN unsaved flag, as last read (changes made without the app)
         self._eseen = 0.0                          # when it was last read (or last tried)
@@ -1026,14 +1027,30 @@ class Engine:
         held, switch = _without_meter_switch(payload)
         if switch and not self.dirty and not self.edirty:          # (the last reading: a call is never held up by a look)
             payload, self._meters_wanted = held, True          # a clean session stays clean: the switch waits for a change
+        importing = _calls_tool(payload, "session_import_audio")
+        if importing:
+            payload = _expand_import_paths(payload)           # a path typed with a leading ~ means the person's home
+        elif self._imports:                                # the engine's one service thread is copying files: a call now would only
+            return 503, _err(None, -32000, "busy importing; try again")   # wait out the 8 s timeout and come back as a 502
         edits0 = self._edits
+        if importing:
+            with self._imports_lock:
+                self._imports += 1
+        try:
+            return self._rpc_send(url, payload, timeout, edits0)
+        finally:
+            if importing:
+                with self._imports_lock:
+                    self._imports -= 1
+
+    def _rpc_send(self, url, payload, timeout, edits0):
         try:
             code, raw = post_json(url, payload, timeout)
         except Exception as e:
             refused = isinstance(e, (ConnectionRefusedError, ValueError)) or isinstance(getattr(e, "reason", None), ConnectionRefusedError)
             if not refused:                                    # it may have got there: count the change
                 self._track(payload, edits0, None, None)
-            if self.mode == "attached":
+            if self.mode == "attached" and not self._imports:      # (an import in flight is slow, not gone)
                 self.mode, self.state = None, "stopped"
                 self.error = f"the HypnoMix Studio window at {url} stopped answering"
             return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
@@ -1164,6 +1181,40 @@ class Engine:
                         dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)
+
+
+def _calls_tool(payload, tool):
+    """True when a JSON-RPC body (bytes, dict or list) calls this tool."""
+    try:
+        msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+    except ValueError:
+        return False
+    for m in (msg if isinstance(msg, list) else [msg]):
+        pr = m.get("params") if isinstance(m, dict) and isinstance(m.get("params"), dict) else {}
+        if isinstance(m, dict) and m.get("method") == "tools/call" and str(pr.get("name") or "").replace("/", "_") == tool:
+            return True
+    return False
+
+
+def _expand_import_paths(payload):
+    """A session_import_audio call with a path that starts with ~ gets the person's home there (the engine does not know it)."""
+    try:
+        msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+    except ValueError:
+        return payload
+    hit = False
+    for m in (msg if isinstance(msg, list) else [msg]):
+        if not isinstance(m, dict) or not isinstance(m.get("params"), dict):
+            continue
+        args = m["params"].get("arguments")
+        paths = args.get("paths") if isinstance(args, dict) else None
+        if isinstance(paths, list):
+            for i, p in enumerate(paths):
+                if isinstance(p, str) and (p == "~" or p.startswith("~/")):
+                    paths[i], hit = os.path.expanduser(p), True
+    if not hit:
+        return payload
+    return json.dumps(msg).encode() if isinstance(payload, (bytes, bytearray, str)) else msg
 
 
 def _err(rid, code, message):

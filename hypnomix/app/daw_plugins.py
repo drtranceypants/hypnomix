@@ -249,6 +249,7 @@ def parse_turtle(text, graph=None, base=""):
             toks.append((m.lastgroup, m.group()))
     prefixes, n, i = {}, len(toks), 0
     bn = [len(g)]
+    depth = [0]
 
     def unescape(s):
         return re.sub(r'\\(.)', lambda m: {"n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)), s)
@@ -281,8 +282,14 @@ def parse_turtle(text, graph=None, base=""):
             return ("lit", float(v) if re.search(r"[.eE]", v) else int(v)), k + 1
         if kind == "punct" and v == "[":
             bn[0] += 1
+            if depth[0] >= 64:
+                raise ValueError("brackets nested too deep")
+            depth[0] += 1
             b = ("bnode", f"_:b{bn[0]}")
-            k = pol(b[1], k + 1)
+            try:
+                k = pol(b[1], k + 1)
+            finally:
+                depth[0] -= 1
             if toks[k] != ("punct", "]"):
                 raise ValueError("]")
             return b, k + 1
@@ -327,7 +334,7 @@ def parse_turtle(text, graph=None, base=""):
                 i += 1
             else:
                 raise ValueError("no end of statement")
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, RecursionError):
             while i < n and toks[i] != ("punct", "."):       # skip to the end of the statement that could not be read
                 i += 1
             i += 1
@@ -357,7 +364,7 @@ def _unit(g, obj):
     if sym is None and isinstance(render, str):                       # "%.2f dB": the unit is what follows the number
         m = re.match(r"\s*%[-+ 0#]*\d*(?:\.\d+)?[a-zA-Z]\s*(.*)$", render)
         sym = m.group(1).strip() if m else None
-    sym = sym.strip() if isinstance(sym, str) else None
+    sym = sym.strip().replace("%%", "%") if isinstance(sym, str) else None     # a printf format escapes its percent sign
     return (sym or None), (render if isinstance(render, str) else None)
 
 
@@ -367,13 +374,14 @@ def lv2_bundle(folder):
     folder = Path(folder)
     try:
         files = sorted(p for p in folder.iterdir() if p.suffix == ".ttl" and p.is_file())
-    except OSError:
+        base = folder.resolve().as_uri() + "/"
+    except (OSError, ValueError):
         return {}
     for f in files:
         try:
             if f.stat().st_size <= MAX_TTL:
-                parse_turtle(f.read_text(encoding="utf-8", errors="replace"), g, folder.as_uri() + "/")
-        except OSError:
+                parse_turtle(f.read_text(encoding="utf-8", errors="replace"), g, base)
+        except (OSError, ValueError, RecursionError):
             continue
     out = {}
     for s, po in list(g.items()):
@@ -453,20 +461,45 @@ def lv2_dirs(engine=None):
 
 
 # ---------------------------------------------------------------- Lua (a script's literal tables)
+_LONG_OPEN = re.compile(r"\[(=*)\[")
+
+
 class _Lua:
     """Reads a Lua table constructor of literals. A value that is not a literal (a call, a variable, an expression)
     reads as None: nothing is run."""
     def __init__(self, text, pos):
         self.s, self.i = text, pos
+        self.steps, self.cap = 0, 20 * len(text) + 1000        # a hard stop: no input can make the reader spin
+
+    def tick(self):
+        self.steps += 1
+        if self.steps > self.cap:
+            raise ValueError("too many steps")
+
+    def long_open(self, i):
+        """The level of a long bracket ([[ is 0, [==[ is 2) that opens at i, or None."""
+        m = _LONG_OPEN.match(self.s, i)
+        return len(m.group(1)) if m else None
+
+    def long_end(self, i, level):
+        """Where the long bracket opened at i (after its opener) closes; an unclosed one is an error."""
+        e = self.s.find("]" + "=" * level + "]", i)
+        if e < 0:
+            raise ValueError("unterminated long bracket")
+        return e + level + 2
 
     def ws(self):
         s = self.s
         while self.i < len(s):
+            self.tick()
             if s[self.i].isspace():
                 self.i += 1
-            elif s.startswith("--[[", self.i):
-                e = s.find("]]", self.i)
-                self.i = len(s) if e < 0 else e + 2
+            elif s.startswith("--", self.i) and self.long_open(self.i + 2) is not None:
+                lv = self.long_open(self.i + 2)
+                try:
+                    self.i = self.long_end(self.i + 4 + lv, lv)
+                except ValueError:
+                    self.i = len(s)                              # an unclosed comment runs to the end
             elif s.startswith("--", self.i):
                 e = s.find("\n", self.i)
                 self.i = len(s) if e < 0 else e
@@ -476,11 +509,16 @@ class _Lua:
     def string(self):
         s, q = self.s, self.s[self.i]
         if q == "[":
-            e = s.find("]]", self.i)
-            v, self.i = s[self.i + 2:e], e + 2
+            lv = self.long_open(self.i)
+            if lv is None:
+                raise ValueError("[")
+            a = self.i + lv + 2
+            e = self.long_end(a, lv)
+            v, self.i = s[a:e - lv - 2], e
             return v
         j, out = self.i + 1, []
         while j < len(s) and s[j] != q:
+            self.tick()
             if s[j] == "\\" and j + 1 < len(s):
                 out.append({"n": "\n", "t": "\t"}.get(s[j + 1], s[j + 1]))
                 j += 2
@@ -494,8 +532,9 @@ class _Lua:
         """Past an expression that is not a literal, up to the , ; or } that ends it."""
         s, depth = self.s, 0
         while self.i < len(s):
+            self.tick()
             c = s[self.i]
-            if c in "\"'" or s.startswith("[[", self.i):
+            if c in "\"'" or self.long_open(self.i) is not None:
                 self.string()
                 continue
             if s.startswith("--", self.i):
@@ -520,7 +559,7 @@ class _Lua:
         v, ok = None, False
         if c == "{":
             v, ok = self.table(), True
-        elif c in "\"'" or s.startswith("[[", self.i):
+        elif c in "\"'" or self.long_open(self.i) is not None:
             v, ok = self.string(), True
         else:
             m = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)").match(s, self.i)
@@ -541,9 +580,19 @@ class _Lua:
 
     def table(self):
         s = self.s
+        self.depth = getattr(self, "depth", 0) + 1
+        if self.depth > 64:
+            raise ValueError("tables nested too deep")
+        try:
+            return self._table(s)
+        finally:
+            self.depth -= 1
+
+    def _table(self, s):
         self.i += 1
         arr, rec = [], {}
         while True:
+            self.tick()
             self.ws()
             if self.i >= len(s):
                 raise ValueError("unfinished table")
@@ -554,7 +603,7 @@ class _Lua:
             m = re.compile(r"([A-Za-z_]\w*)\s*=(?!=)").match(s, self.i)
             if m:
                 key, self.i = m.group(1), m.end()
-            elif s[self.i] == "[" and not s.startswith("[[", self.i):
+            elif s[self.i] == "[" and self.long_open(self.i) is None:
                 self.i += 1
                 key = self.value()
                 self.ws()
@@ -590,7 +639,7 @@ def _lua_table(text, func):
         return None
     try:
         return _Lua(text, b).table()
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, RecursionError):
         return None
 
 
@@ -652,10 +701,14 @@ def catalogue(plugins, engine=None, dirs=None):
         for d in (dirs if dirs is not None else lv2_dirs(engine)):
             try:
                 bundles = sorted(b for b in Path(d).iterdir() if b.suffix == ".lv2" and b.is_dir())
-            except OSError:
+            except (OSError, ValueError):
                 continue
             for b in bundles:
-                for uri, m in lv2_bundle(b).items():
+                try:
+                    found = lv2_bundle(b)
+                except Exception:                                # one unreadable bundle is skipped, the rest are kept
+                    continue
+                for uri, m in found.items():
                     lv2.setdefault(uri, m)                       # the first folder wins, as in the engine
     what, meta = {}, {}
     for p in plugins:

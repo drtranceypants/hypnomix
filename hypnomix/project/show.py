@@ -3,12 +3,13 @@ without opening the DAW.
 
   hypnomix project SONG.rpp                    tracks (folders, fader, pan, mute), items, plug-ins, automation
   hypnomix project SONG.rpp --items            also every item: position, length, take, file, volume, fades
-  hypnomix project SONG.rpp --render [DIR]     every heard audio track to a full-length WAV from 0 s
+  hypnomix project SONG.rpp --render [DIR]     every heard audio track to a full-length mono WAV from 0 s
                     [--tracks NAME ...] [--sr 44100]
 
 Renders include item and take volume, fades, loops, sections and playrate (pitch kept when the take keeps it);
 for HypnoMix Studio also region gain envelopes, stored fade curves and layering (an upper opaque region covers the ones
-under it); not faders, plug-ins or automation. Output is 32-bit float, so nothing clips.
+under it); not faders, plug-ins or automation. Output is 32-bit float, so nothing clips. A render is the project's length (no padding) and
+mono: stereo sources are summed to one channel.
 """
 import argparse
 import sys
@@ -25,7 +26,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("project")
     ap.add_argument("--items", action="store_true")
-    ap.add_argument("--render", nargs="?", const="", metavar="DIR")
+    ap.add_argument("--render", nargs="?", const="", metavar="DIR", help="write each heard track as a mono WAV, the project's length")
     ap.add_argument("--tracks", nargs="*")
     ap.add_argument("--sr", type=int, default=44100)
     a = ap.parse_args()
@@ -68,11 +69,11 @@ def main():
     for t in p.audio_tracks():
         if want and t.name.lower() not in want:
             continue
-        y = p.render(t, a.sr, L, warn)
+        y = p.render(t, a.sr, L, warn)[:int(round(L * a.sr))]    # render() pads 2 s for the mixdown; a stem is the project's length
         if not np.any(y):
             continue
         sf.write(str(od / f"{t.safe_name}.wav"), y.astype(np.float32), a.sr, subtype="FLOAT")
-        print(f"rendered {t.name:<30} peak {20 * np.log10(np.abs(y).max() + 1e-9):6.1f} dBFS")
+        print(f"rendered {t.name:<30} mono {len(y) / a.sr:6.1f} s peak {20 * np.log10(np.abs(y).max() + 1e-9):6.1f} dBFS")
     for w in sorted(set(warn)):
         print("  !", w, file=sys.stderr)
     print(f"→ {od}")

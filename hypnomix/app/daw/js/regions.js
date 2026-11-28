@@ -30,12 +30,13 @@
   HX.COARSE_MAX = COARSE_MAX;
 
   /* a region from track_get_regions → a clip of the view's model */
+  const baseName = (s) => (typeof s === 'string' ? s.split(/[\\/]/).pop() : '');   // the file's name, not where it lives
   HX.regionToClip = function (g, sr, bpm, sessionName) {
     const sb = (sr * 60) / bpm, start = g.startSample / sb, len = Math.max(1 / 64, g.lengthSamples / sb);
     const memo = fadeMemo[(sessionName != null ? sessionName : S.session ? S.session.name : '') + '|' + g.regionId];
     const c = {
       id: g.regionId, name: g.name, start, len, gainDb: 0, kind: g.type === 'midi' ? 'midi' : 'audio', seed: HX.hash(g.regionId),
-      real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
+      source: baseName(g.sourceName), real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
       fadeIn: (memo ? memo[0] : 64) / sb, fadeOut: (memo ? memo[1] : 64) / sb, fadesKnown: !!memo,
     };
     if (c.kind === 'midi') { c.notes = []; c.notesLoaded = false; }
@@ -195,12 +196,21 @@
     });
   }
   HX.loadClipNotes = loadNotes;
+  /* notes changed in the engine with the region's length the same (the Assistant, a command, an engine undo): read them again,
+     quietly (the old notes stay drawn), and at most once per NOTES_AGAIN_MS per clip so a busy session is not asked all the time */
+  const NOTES_AGAIN_MS = 4000;
+  function rereadNotes(c) {
+    if (!c.real || c.temp || c.kind !== 'midi' || c.loading || !HX.mcp.connected || !HX.mcp.tools.includes('midi_note_list')) return;
+    if (Date.now() - (c.notesAt || 0) < NOTES_AGAIN_MS || noteQ.some((x) => x.c === c)) return;
+    noteQ.push({ c, waiters: [] }); pumpNotes();
+  }
+  HX.rereadNotes = rereadNotes;
   function pumpNotes() {
     while (noteBusy < 2 && noteQ.length) {
       const q = noteQ.shift(), c = q.c;
       noteBusy++;
       HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })
-        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.notesLoaded = true; c.noteErr = null; })
+        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.notesLoaded = true; c.noteErr = null; c.notesAt = Date.now(); })
         .catch((e) => { c.noteErr = e.message; HX.log('err', 'notes of ' + c.name + ' · ' + e.message); })
         .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); HX.emit('midiNotes', c.id); q.waiters.forEach((w) => w(c.notes)); pumpNotes(); });
     }
@@ -217,6 +227,8 @@
     const info = await HX.mcp.call('region_get_info', { regionId: c.id }, { quiet: true });
     if (!info) return;
     const f = HX.findClip(c.id);
+    const src = baseName(info.sourceName || (info.audio && (info.audio.sourceName || info.audio.fileName)));   // the audio file the region plays, when the engine says
+    if (src) c.source = src;
     if (info.audio && typeof info.audio.gainDb === 'number') {
       const db = Math.round(info.audio.gainDb * 100) / 100;
       c.gainKnown = true;
@@ -269,7 +281,7 @@
     if (!HX.mcp.connected) { keep = null; return; }
     HX.allTracks().forEach((t) => t.clips.forEach((c) => {
       const o = keep && keep.get(c.id);
-      if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) c.notes = o.notes;
+      if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) { c.notes = o.notes; c.notesAt = o.notesAt; rereadNotes(c); }
       else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr });
       else loadClip(c);
     }));
@@ -294,9 +306,9 @@
         if (o && o.kind === n.kind) {
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
-          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS });
+          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS }, n.source ? { source: n.source } : {});
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
-          else if (o.kind === 'midi') loadNotes(o);                                       // another client's note edits show up too
+          else rereadNotes(o);                                                            // another client's note edits show up too (at most every few seconds; audio is skipped)
           return o;
         }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
@@ -516,6 +528,19 @@
     return HX.refreshRegions(opTracks(rops));
   };
 
+  /* the engine does not undo track creation: the tracks an import made are removed again when the undo left them empty */
+  async function dropImportTracks(ops) {
+    let gone = 0;
+    for (const o of ops) {
+      if (o.param !== 'regionImport' || !o.after || o.after.mode !== 'new_tracks') continue;
+      for (const id of o.after.trackIds || []) {
+        const t = HX.track(id);
+        if (!t || !t.real || t.clips.length) continue;
+        try { await HX.mcp.call('track_remove', { track_id: id, confirm: true }); gone++; } catch (e) { HX.log('err', 'track_remove · ' + e.message); }
+      }
+    }
+    if (gone) await reloadKeepingHistory();
+  }
   /* undo / redo of the engine ops of one history entry, one engine step at a time; each step's name is checked
      against the op, and when it does not match (someone else changed the session since) it is put back */
   HX.engineUndo = async function (entry, dir) {
@@ -545,8 +570,8 @@
     if (!bad && !engineFades) for (const o of seq) if (o.param === 'regionFades') H.regionFades.apply(o, dir === 'undo' ? o.before : o.after);
     /* no engine tool reads envelope points back: the view puts the undone (or redone) line back itself */
     if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
-    for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);
-    if (eops.some((o) => o.param === 'regionImport')) await reloadKeepingHistory();
+    if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);   // a refused step changed nothing: the caches keep what they had
+    if (eops.some((o) => o.param === 'regionImport')) { await reloadKeepingHistory(); if (!bad && dir === 'undo') await dropImportTracks(eops); }
     else await HX.refreshRegions(opTracks(eops));
     if (bad) { HX.toast('Not ' + (dir === 'undo' ? 'undone' : 'redone') + ': ' + bad, 4200); HX.log('err', tool + ' · ' + bad); return false; }
     return true;
@@ -580,6 +605,10 @@
       x.send(file);
     });
   };
+  /* MIDI is not audio: the engine refuses it on purpose (a real MIDI import is not here yet), so the page says so first */
+  HX.isMidiFile = (p) => /\.(mid|midi|smf)$/i.test(String(p));
+  HX.midiRefusal = (p) => 'MIDI files can’t be imported here yet (audio only): ' + String(p).split(/[\\/]/).pop();
+  HX.cleanEngineError = (m) => String(m).replace(/\s*\(-?\d+\)\s*$/, '');
   HX.importAudio = async function (paths, opts) {
     opts = opts || {};
     if (HX.editBlocked()) throw new Error(HX.editBlocked());
@@ -594,8 +623,9 @@
     const M = HX.mcp;
     if (!M._longCalls) M._baseTimeout = M.timeoutMs;
     M._longCalls = (M._longCalls || 0) + 1; M.timeoutMs = 600000;
+    M._importing = (M._importing || 0) + 1;                 /* the engine answers nothing else meanwhile: mcp.js sends no other call */
     let r;
-    try { r = await M.call('session_import_audio', args); } finally { if (--M._longCalls === 0) M.timeoutMs = M._baseTimeout; }
+    try { r = await M.call('session_import_audio', args); } finally { M._importing--; if (--M._longCalls === 0) M.timeoutMs = M._baseTimeout; }
     const ok = (r && r.imported) || [];
     if (ok.length) {
       await reloadKeepingHistory();

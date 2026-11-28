@@ -29,6 +29,8 @@
     async rpc(method, params, isNotification) {
       const body = { jsonrpc: '2.0', method };
       if (params !== undefined) body.params = params;
+      if (mcp._importing && method === 'tools/call' && params && params.name !== 'session_import_audio') throw new Error('busy importing; try again');   // the engine's one thread is copying files: the app would only answer 503
+
       if (!isNotification) body.id = ++mcp._id;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), mcp.timeoutMs);

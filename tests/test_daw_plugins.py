@@ -166,6 +166,44 @@ class Lv2(unittest.TestCase):
         self.assertEqual(calls, ["plugin_list_available"] * 2)
 
 
+class Review1(unittest.TestCase):
+    """Review round 1: hostile input always returns, and one bad bundle never empties the answer."""
+    def test_lua_reader_returns_on_unterminated_and_level_long_strings(self):
+        for body in ('{ { name = "A", doc = [[ never closed, default = 1 },\n }',
+                     '{ { name = "A", doc = [==[ has ]] inside, default = 1 },\n }',
+                     '{ x = f([[ open', '{ ' + '{ ' * 5000, '{ --[==[ open comment', '{ "a' + "\\" * 10):
+            P._lua_table("function dsp_params ()\n return " + body + "\nend\n", "dsp_params")     # must return, whatever it gives
+        ok = P._lua_table('function dsp_params ()\n return { { name = "A", doc = [==[ has [[ and ]] inside ]==], default = 1 },\n }\nend\n', "dsp_params")
+        self.assertEqual(ok[0]["doc"], " has [[ and ]] inside ")
+        self.assertEqual(ok[0]["default"], 1)
+
+    def test_lua_reader_stops_at_its_step_cap(self):
+        r = P._Lua("x", 0)
+        r.cap = 3
+        with self.assertRaises(ValueError):
+            for _ in range(10):
+                r.tick()
+
+    def test_a_broken_bundle_beside_a_good_one_keeps_the_good_one(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
+            root = Path(tmp)
+            for name, ttl in (("a-bad.lv2", "<a> <b> " + "[ <c> " * 3000 + "1" + " ]" * 3000 + " ."), ("b-good.lv2", PLUGIN)):
+                (root / name).mkdir()
+                (root / name / "m.ttl").write_text(ttl, encoding="utf-8")
+            r = P.catalogue([{"type": "lv2", "uniqueId": "urn:test:comp", "pluginId": "c", "name": "C"}], dirs=[root])
+            self.assertIn("urn:test:comp", r["meta"])
+            rel = P.catalogue([{"type": "lv2", "uniqueId": "urn:test:comp", "pluginId": "c", "name": "C"}], dirs=[Path(tmp).relative_to(Path(tmp).anchor)])
+            self.assertIn("c", rel["what"])                                  # a relative folder does not raise
+
+    def test_deep_nesting_does_not_raise(self):
+        P.parse_turtle("<a> <b> " + "[ <c> " * 3000 + "1" + " ]" * 3000 + " .", P.Graph(), "file:///x/")
+
+    def test_a_custom_units_escaped_percent_reads_as_one(self):
+        g = P.Graph()
+        P.parse_turtle('@prefix unit: <http://lv2plug.in/ns/extensions/units#> .\n<u> unit:render "%f %%" .', g, "file:///x/")
+        self.assertEqual(P._unit(g, ("iri", "file:///x/u"))[0], "%")
+
+
 class Lua(unittest.TestCase):
     def test_a_scripts_tables_give_units_defaults_and_presets_by_place(self):
         with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
@@ -214,6 +252,7 @@ out.defOutside = paramFrom({ label: 'Thing', index: 1, controlId: 8, lower: 0, u
 out.guess = paramFrom({ label: 'Threshold', index: 0, controlId: 0, lower: -60, upper: 0, flags: 0, currentValue: 0 }, null).unit;
 out.noGuess = paramFrom({ label: 'Threshold', index: 0, controlId: 0, lower: -60, upper: 0, flags: 0, currentValue: 0 }, { by: 'port', params: {} }).unit;
 out.fmtUnit = paramFrom({ label: 'X', index: 0, controlId: 0, lower: 0, upper: 1, flags: 0, currentValue: 0, printFmt: '%.1f Hz' }, null).unit;
+out.pcUnit = paramFrom({ label: 'X', index: 0, controlId: 0, lower: 0, upper: 100, flags: 0, currentValue: 0, printFmt: '%.1f%%' }, null).unit;
 out.ratio = paramFrom({ label: 'Ratio', index: 0, controlId: 0, lower: 1, upper: 20, flags: 0, currentValue: 4 }, { by: 'port', params: {} }).unit;
 var en = paramFrom({ label: 'Slope', index: 0, controlId: 0, lower: 0, upper: 2, flags: 3, currentValue: 0, scalePoints: [{ label: '24', value: 1 }, { label: '12', value: 0 }, { label: '48', value: 2 }] }, null);
 out.menu = [!!en.menu, en.points.map(function (p) { return p.label; }).join()];
@@ -263,10 +302,18 @@ class Page(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
                 f = Path(tmp) / "check.js"
                 f.write_text(src, encoding="utf-8")
-                r = subprocess.run(run + [str(f)], capture_output=True, text=True, timeout=60)
+                r = subprocess.run(run + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
             Page.out = json.loads(r.stdout.strip().splitlines()[-1])
         return Page.out
+
+    def test_a_percent_unit_from_a_printf_format_reads_percent_not_two(self):
+        self.assertEqual(self.run_js()["pcUnit"], "%")
+
+    def test_a_group_header_still_works_after_all_and_the_open_rule_says_so(self):
+        dev = (JS / "devices.js").read_text(encoding="utf-8")
+        self.assertIn("const open = !fold || gi === 0 || (og === undefined ? !!d.expanded : !!og);", dev)
+        self.assertNotIn("(d.openGroups && d.openGroups[g.name]) || d.expanded", dev)
 
     def test_a_control_takes_its_unit_default_group_and_words_from_the_plug_in(self):
         o = self.run_js()
@@ -288,8 +335,8 @@ class Page(unittest.TestCase):
 
     def test_controls_are_grouped_and_none_is_left_out(self):
         o = self.run_js()
-        self.assertEqual(o["small"], [":Blend|Room Size|Enable"])
-        self.assertEqual(o["bands"], [":Master Gain|Enable", "Band L:Frequency|Gain", "Band 1:Frequency|Gain|Bandwidth",
+        self.assertEqual(o["small"], [":Blend|Room Size"])             # its own Enable is the header's Active button
+        self.assertEqual(o["bands"], [":Master Gain", "Band L:Frequency|Gain", "Band 1:Frequency|Gain|Bandwidth",
                                       "Band 2:Frequency|Gain|Bandwidth", "High Pass:High Pass|Frequency|Slope"])
         self.assertEqual(o["named"], [":c", "Gate:a|b", "Limiter:d"])
         self.assertEqual(o["every"], 61)

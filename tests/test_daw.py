@@ -297,7 +297,7 @@ class Supervisor(unittest.TestCase):
         eng = DW.Engine(binary=self.bin, attach_url="http://127.0.0.1:9/mcp")
         st = eng.start()
         self.assertEqual((st["state"], st["mode"], st["pid"], st["connected"]), ("stopped", None, None, False))
-        self.assertIn("File → New Session", st["error"])
+        self.assertIn("New session", st["error"])
         sess = Path(self.td.name) / "Song" / "Song.ardour"
         with mock.patch.dict(os.environ, {"HYPNOMIX_HOME": self.td.name}):
             self.assertIsNone(DW.last_session())

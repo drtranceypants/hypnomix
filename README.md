@@ -295,7 +295,7 @@ See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything 
 **One download for everyone.** There is one app and one installer for each computer (below), with every HypnoMix tool, for
 Live, REAPER, HypnoMix Studio or any DAW. **HypnoMix Studio**, HypnoMix's own DAW, is an add-on to the one app: you add it from the app's Setup only if you want it, so nobody who keeps
 their own DAW downloads an engine they do not use. It is built on Ardour, a free open-source DAW under the GNU General Public License.
-HypnoMix Studio is new: its first engine (0.1.0) is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet.
+HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet.
 On an Apple-silicon Mac, Setup adds it with one click (a download of about 30 MB (about 105 MB once unpacked), fetched once from the
 project's release page and checked against a SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open,
 and Setup removes it again). There is **no engine for Intel Macs, Windows or Linux yet**: there the app says HypnoMix Studio is not available for that computer yet and downloads nothing. Its engine is a separate program under the GNU General Public License (version 2 or later);

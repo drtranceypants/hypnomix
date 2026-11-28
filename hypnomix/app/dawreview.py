@@ -93,6 +93,18 @@ class Unsaved(RuntimeError):
     """The session has changes that are not in its file: a scan would read a different song than the bounce plays."""
 
 
+def bounce_levels(mix, analysis):
+    """The bounce's loudness and true peak as one line, measured the way the scan measures it (ffmpeg's EBU R128
+    figures, which the findings quote), 1 decimal. Falls back to the engine's own figures when ffmpeg is not there."""
+    from hypnomix.ears import measure
+    m = measure.ffmpeg_ebur128(mix)
+    tp, lufs = m.get("true_peak_dbtp"), m.get("integrated_lufs")
+    if tp is None or lufs is None:
+        tp, lufs = analysis.get("truePeakDb"), analysis.get("integratedLufs")
+    f = lambda v, s="": "?" if not isinstance(v, (int, float)) else f"{v:{s}.1f}"
+    return f"true peak {f(tp, '+')} dBTP, {f(lufs)} LUFS"
+
+
 def start_scan(srv, save=True):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
@@ -138,8 +150,7 @@ def start_scan(srv, save=True):
             raise RuntimeError("the session was changed while the mix was bounced, so the scan would not match it: "
                                "scan again when you have finished editing")
         a = r.get("analysis") or {}
-        say(f"bounced the mix → {mix.name} ({r.get('elapsedSeconds', 0):.0f} s; "
-                   f"true peak {a.get('truePeakDb', '?')} dBTP, {a.get('integratedLufs', '?')} LUFS)")
+        say(f"bounced the mix → {mix.name} ({r.get('elapsedSeconds', 0):.0f} s; {bounce_levels(mix, a)})")
         from hypnomix.core import atomic
         atomic.write_json(d / "daw-session.json", dict(session=str(session), mix=str(mix), when=time.time()))
 

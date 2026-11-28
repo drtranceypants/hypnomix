@@ -47,7 +47,7 @@
     const n = T.count(t);
     if (!n || t.isReturn || t.isMaster) return null;
     const b = h('button.tog.tk', { 'data-info': (T.shown(t) ? 'Hide' : 'Show') + ' the ' + n + ' take lane' + (n > 1 ? 's' : '') + ' of ' + t.name + ' · drag across a take to comp that range',
-      onclick: (e) => { e.stopPropagation(); setShown(t, !T.shown(t)); } }, 'T');
+      title: 'Takes', 'aria-label': 'Takes', onclick: (e) => { e.stopPropagation(); setShown(t, !T.shown(t)); } }, 'T');
     b.classList.toggle('on', T.shown(t));
     b.setAttribute('aria-label', 'Take lanes of ' + t.name);
     b.setAttribute('aria-pressed', String(T.shown(t)));

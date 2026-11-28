@@ -2131,5 +2131,91 @@ class AutomationAndTempo(unittest.TestCase):
             self.assertEqual(DW.handle_post("/api/daw/carries", {"track_id": "301"})[0], 503)
 
 
+class DockPage(unittest.TestCase):
+    """The Assistant dock's scripted replies, cards and layout memory (r16 fix-assistant-dock), on the page stand-ins."""
+    run_js = PageScripts.run_js
+    ASK = r"""
+var drums = { id: 'd', name: 'Drums', faderDb: -1.5, sends: [], devices: [], clips: [], real: true };
+var appEl = { cls: [], classList: { toggle: function (c) { var i = appEl.cls.indexOf(c); if (i >= 0) appEl.cls.splice(i, 1); else appEl.cls.push(c); return i < 0; }, contains: function (c) { return appEl.cls.indexOf(c) >= 0; } } };
+HX.$ = function (s) { return s === '#app' ? appEl : null; };
+HX.allTracks = function () { return [drums]; }; HX.track = function (id) { return id === 'd' ? drums : null; }; HX.trackByName = function (n) { return n === 'Drums' ? drums : null; };
+HX.fmtDb = function (v) { return String(v); }; HX.mcp.call = function () { return Promise.resolve({}); }; HX.prefs = { get: function (k, d) { return d; }, set: function () {} };
+HX.S.session.tracks = [drums];
+function ask(t) { HX.assistantAsk(t); timers.filter(function (x) { return x[1] > 200; }).forEach(function (x) { x[0](); }); timers = []; return new Promise(function (r) { setTimeout(r, 0); }).then(function () { return Promise.resolve(); }); }
+"""
+
+    def test_the_chip_turns_a_fader_vocal_check_has_no_card_and_a_nothing_card_is_not_shown(self):
+        r = self.run_js(self.ASK + r"""
+var A = HX._assistant, out = {};
+ask('Turn the drums down 2 dB').then(function () {
+  var c = A.cards[0]; out.title = c && c.title; out.op = c && c.ops.map(function (o) { return o.param + ':' + o.after; });
+  A.cards.length = 0;
+  return ask('Check the vocal levels line to line');
+}).then(function () {
+  out.vocalCards = A.cards.length;
+  out.noBars = !/49/.test(JSON.stringify(A.cards));
+  print(JSON.stringify(out));
+});
+""")
+        self.assertEqual(r["title"], "Drums volume")
+        self.assertEqual(r["op"], ["fader:-3.5"])
+        self.assertEqual(r["vocalCards"], 0)
+
+    def test_a_commit_that_pushed_nothing_is_never_the_undo_of_the_earlier_edit(self):
+        r = self.run_js(self.ASK + r"""
+var A = HX._assistant, out = {};
+HX.S.history.push({ label: 'Bass volume' });
+HX.commit = function () { return Promise.resolve(); };          /* pushes nothing, as the store does for an op that changes nothing */
+var card = { title: 'Tighten', ops: [{ trackId: 'd', param: 'fader', after: -9 }] };
+out.shown = A.propose(card);
+A.approve(card).then(function () {
+  out.hist = card.hist; out.result = card.result; out.historyLen = HX.S.history.length;
+  var none = { title: 'Nothing', ops: [null, { trackId: 'd', param: 'fader', after: -1.5 }] };
+  out.noOps = A.propose(none);                                 /* the null is dropped and the same value is no change: no card */
+  out.cards = A.cards.length;
+  print(JSON.stringify(out));
+});
+""")
+        self.assertTrue(r["shown"])
+        self.assertIsNone(r["hist"])
+        self.assertEqual(r["result"], "Nothing changed")
+        self.assertFalse(r["noOps"])
+        self.assertEqual(r["cards"], 1)
+
+    def test_the_greeting_goes_when_connected_and_now_i_can_see_is_said_once_per_name(self):
+        src = (ROOT / "daw" / "js" / "assistant.js").read_text(encoding="utf-8")
+        self.assertIn("greeting = msgs[msgs.length - 1];", src)
+        self.assertIn("msgs.splice(gi, 1); greeting = null;", src)
+        self.assertIn("if (announced !== S.session.name) {", src)
+        self.assertIn("Add a track, then ask about it by name.", src)       # no dangling colon without tracks
+        self.assertNotIn("Calls session_save", src)
+        self.assertIn("HX.mcp.connected ? 'Saves the session, then runs the HypnoMix scan.", src)
+
+    def test_hide_has_a_way_back_and_the_layout_is_remembered_without_storage_too(self):
+        html = (ROOT / "daw" / "index.html").read_text(encoding="utf-8")
+        css = (ROOT / "daw" / "css" / "app.css").read_text(encoding="utf-8")
+        src = (ROOT / "daw" / "js" / "assistant.js").read_text(encoding="utf-8")
+        self.assertIn('id="btnShowDock"', html)
+        self.assertIn(".app:not(.dock-min) #btnShowDock { display: none; }", css)
+        self.assertIn("HX.$('#btnShowDock')", src)
+        self.assertIn("n: 'Toggle Assistant', kb: '⌘J'", src)
+        util = (ROOT / "daw" / "js" / "util.js").read_text(encoding="utf-8")
+        r = self.run_js("""
+var store = {}, mode = 'ok';
+var localStorage = { getItem: function (k) { if (mode === 'throw') throw new Error('no storage'); return k in store ? store[k] : null; },
+                     setItem: function (k, v) { if (mode === 'throw') throw new Error('no storage'); store[k] = String(v); } };
+""" + util + r"""
+var out = {};
+HX.prefs.set('dockMin', true); HX.prefs.set('bottom', 'clip'); HX.prefs.set('follow', false);
+out.back = [HX.prefs.get('dockMin', false), HX.prefs.get('bottom', 'devices'), HX.prefs.get('follow', true), HX.prefs.get('other', 'd')];
+mode = 'throw';
+HX.prefs.set('dockMin', false); out.noStorage = [HX.prefs.get('dockMin', 'fallback'), HX.prefs.get('follow', true)];
+print(JSON.stringify(out));
+""")
+        self.assertEqual(r["back"], [True, "clip", False, "d"])
+        self.assertEqual(r["noStorage"], ["fallback", True])
+
+
+
 if __name__ == "__main__":
     unittest.main()

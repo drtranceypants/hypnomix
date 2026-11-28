@@ -64,7 +64,7 @@ EXTRA = ("terms", "settings", "listen", "app", "mistakes", "try", "quiz", "hear"
 
 
 # Said once, at the first step of each HypnoMix Studio course (tour, 101, A to Z), because that DAW is new.
-HONESTY = ("HypnoMix Studio is new: its first engine (0.1.0) is for Apple-silicon Macs. Steps written here for it were written "
+HONESTY = ("HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written "
            "against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet.")
 
 
