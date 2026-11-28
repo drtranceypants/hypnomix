@@ -694,7 +694,7 @@ class WikiQA(unittest.TestCase):
         const out2 = wikiCopyText(pre2);
         if (out2 !== 'line1\\n  indented\\n    more') {{ console.error('out2:', JSON.stringify(out2)); process.exit(1); }}
         """
-        r = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
 

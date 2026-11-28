@@ -241,7 +241,7 @@ class TestSessionInfoReader(unittest.TestCase):
             env = dict(os.environ, HOME=td, HYPNOMIX_HOME=f"{td}/hm",
                        HYPNOMIX_APP_HOME=f"{td}/app", HYPNOMIX_DISKCARE="off")
             r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "project", str(bad)],
-                               capture_output=True, text=True, env=env)
+                               capture_output=True, text=True, encoding="utf-8", env=env)
             self.assertEqual(r.returncode, 2)
             self.assertNotIn("Traceback", r.stderr)
             self.assertIn("not a readable session-info text export", r.stderr)
@@ -280,7 +280,7 @@ class TestSessionInfoReader(unittest.TestCase):
             r = subprocess.run(
                 [sys.executable, "-m", "hypnomix.cli", "scan", str(d), "--out", str(out),
                  "--only", "files", "--only", "clips"],
-                capture_output=True, text=True, env=env,
+                capture_output=True, text=True, encoding="utf-8", env=env,
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr + "\n" + r.stdout)
             self.assertTrue((out / "REVIEW.md").exists())
@@ -307,7 +307,7 @@ class TestSessionInfoReader(unittest.TestCase):
             env = dict(os.environ, HOME=td, HYPNOMIX_HOME=f"{td}/hm", HYPNOMIX_APP_HOME=f"{td}/app",
                        HYPNOMIX_USER_HOME=f"{td}/u", HYPNOMIX_DISKCARE="off")
             r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "scan", str(d), "--out", str(out),
-                                "--only", "files"], capture_output=True, text=True, env=env)
+                                "--only", "files"], capture_output=True, text=True, encoding="utf-8", env=env)
             self.assertEqual(r.returncode, 0, msg=r.stderr + "\n" + r.stdout)
             self.assertNotIn("missing-audio", (out / "findings.json").read_text(encoding="utf-8"))
 

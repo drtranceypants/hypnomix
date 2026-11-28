@@ -263,7 +263,7 @@ class TestDawBigSession(unittest.TestCase):
           twentyEditsMs: +(tEdit1 - tEdit0).toFixed(2)
         }));
         """
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".js", delete=False) as f:
             f.write(HARNESS + "\n" + scripts + "\n" + body)
             path = Path(f.name)
         # Limits near 10x the measured baseline (Node and JavaScriptCore on a Mac, 2026-11-28:
@@ -275,7 +275,7 @@ class TestDawBigSession(unittest.TestCase):
         best = {}
         try:
             for _ in range(3):
-                p = subprocess.run([*rt, str(path)], capture_output=True, text=True, timeout=30)
+                p = subprocess.run([*rt, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=30)
                 self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
                 out = json.loads(p.stdout.strip().splitlines()[-1])
                 self.assertEqual(out["tracks"], 100)

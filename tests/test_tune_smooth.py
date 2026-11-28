@@ -173,7 +173,7 @@ class EndToEnd(unittest.TestCase):
             q = int(0.025 * SR)                            # the last 25 ms before an attack may hold a trace of it
             self.assertLess(max(np.abs(y[:len(pad) - q]).max(), np.abs(y[-len(pad) + q:]).max()), 1e-4, 'sound added to the silence')
             y = y[len(pad):-len(pad)]
-            report = (Path(d) / "out.notes.txt").read_text()
+            report = (Path(d) / "out.notes.txt").read_text(encoding="utf-8")
         return y, report
 
     def _checks(self, x, y):

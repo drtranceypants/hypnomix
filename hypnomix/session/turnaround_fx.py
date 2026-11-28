@@ -536,7 +536,7 @@ def main():
     sf.write(out, y, sr, subtype="PCM_24" if sf.info(a.infile).subtype != "FLOAT" else "FLOAT")
     fills = plan(len(y), sr, a.bpm, a.downbeat, **prm)
     if a.json:
-        Path(a.json).write_text(json.dumps(fills, indent=1))
+        Path(a.json).write_text(json.dumps(fills, indent=1), encoding="utf-8")
     for f in fills:
         print("fill %d  steps %d..%d  %s" % (f["fill_index"], f["first_step"], f["first_step"] + f["W"],
               ", ".join("%s@%d+%d" % (s["name"], s["start"], s["length"]) for s in f["segments"]) or "(none)"))

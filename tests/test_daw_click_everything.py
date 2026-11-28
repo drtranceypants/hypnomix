@@ -251,11 +251,11 @@ def _run_js(body, script_names=("store.js", "mixer.js", "clips.js"), pre_scripts
         raise unittest.SkipTest(_jscheck.NO_RUNNER)
     scripts = "\n".join((JS / name).read_text(encoding="utf-8") for name in script_names)
     code = HARNESS + "\n" + pre_scripts + "\n" + scripts + "\n" + body
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".js", delete=False) as f:
         f.write(code)
         path = Path(f.name)
     try:
-        p = subprocess.run([*rt, str(path)], capture_output=True, text=True, timeout=15)
+        p = subprocess.run([*rt, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=15)
     finally:
         path.unlink(missing_ok=True)
     if p.returncode != 0:

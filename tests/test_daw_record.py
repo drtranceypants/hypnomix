@@ -121,7 +121,7 @@ HX.mountRecord();
 """ + script_body + r"""
 })().catch((e) => { console.error(e); process.exit(1); });
 """
-    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(proc.stdout.strip())
 
 

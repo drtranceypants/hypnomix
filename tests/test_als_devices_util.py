@@ -197,7 +197,7 @@ class RealElementNames(unittest.TestCase):
         import sys
         r = subprocess.run([sys.executable, "-c", "import hypnomix.project.als_devices_util as u; "
                             "from hypnomix.project import als_devices as a; assert 'Limiter' in a.CARRIERS"],
-                           cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True)
+                           cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
 

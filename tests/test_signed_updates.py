@@ -113,25 +113,25 @@ class SigningScriptAndPlaceholderGuard(unittest.TestCase):
             sums_path.write_text(TU.SUMS_OK, encoding="utf-8")
 
             r_gen = subprocess.run([sys.executable, str(SIGN_SCRIPT), "--keygen", str(key_path)],
-                                   capture_output=True, text=True, check=True)
+                                   capture_output=True, text=True, encoding="utf-8", check=True)
             pub_hex = r_gen.stdout.strip()
             self.assertEqual(len(pub_hex), 64)
 
             r_sign = subprocess.run([sys.executable, str(SIGN_SCRIPT), str(sums_path), "--key", str(key_path)],
-                                    capture_output=True, text=True, check=True)
+                                    capture_output=True, text=True, encoding="utf-8", check=True)
             sig_path = Path(r_sign.stdout.strip())
             self.assertTrue(sig_path.is_file())
 
             r_ver = subprocess.run([sys.executable, str(SIGN_SCRIPT), "--verify", str(sums_path),
                                     "--sig", str(sig_path), "--pubkey", pub_hex],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r_ver.returncode, 0, r_ver.stderr)
 
             # Tampering with SHA256SUMS.txt must fail verification
             sums_path.write_text(TU.SUMS_OK + "tampered\n", encoding="utf-8")
             r_bad = subprocess.run([sys.executable, str(SIGN_SCRIPT), "--verify", str(sums_path),
                                     "--sig", str(sig_path), "--pubkey", pub_hex],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, encoding="utf-8")
             self.assertNotEqual(r_bad.returncode, 0)
 
     def test_placeholder_guard_fails_release_check_while_placeholder_is_in_place(self):
@@ -140,7 +140,7 @@ class SigningScriptAndPlaceholderGuard(unittest.TestCase):
         self.assertFalse(UP.verify_sums_signature(b"x", b"\0" * 64, UP.PUBLISHER_KEY_PLACEHOLDER))
         placeholder = UP.PUBLISHER_PUBLIC_KEY.lower() == UP.PUBLISHER_KEY_PLACEHOLDER
         r = subprocess.run([sys.executable, str(SIGN_SCRIPT), "--check-release-key"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode != 0, placeholder, r.stderr)        # the tool's verdict follows the shipped key
         if placeholder:
             self.assertIn("placeholder", r.stderr.lower())

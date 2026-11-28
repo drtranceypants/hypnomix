@@ -14,13 +14,13 @@ ROOT = Path(DW.ROOT)
 def _run_js(script: str) -> dict:
     node = shutil.which("node")
     if node:
-        proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        proc = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
         if proc.returncode != 0:
             raise AssertionError(f"node failed ({proc.returncode}): {proc.stderr}\n{proc.stdout}")
         return json.loads(proc.stdout.strip())
     osa = shutil.which("osascript")
     if osa:
-        proc = subprocess.run([osa, "-l", "JavaScript", "-e", script], capture_output=True, text=True, check=False)
+        proc = subprocess.run([osa, "-l", "JavaScript", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
         if proc.returncode != 0:
             raise AssertionError(f"osascript failed ({proc.returncode}): {proc.stderr}\n{proc.stdout}")
         return json.loads(proc.stdout.strip())

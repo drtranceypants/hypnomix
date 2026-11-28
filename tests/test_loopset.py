@@ -136,7 +136,7 @@ class LoopSet(unittest.TestCase):
             self.assertTrue(Path(v["file"]).is_file())
             self.assertEqual(sf.info(v["file"]).frames, sf.info(c["files"]["Drums"]).frames)
         import json
-        j = json.loads((self.out / "loopset.json").read_text())
+        j = json.loads((self.out / "loopset.json").read_text(encoding="utf-8"))
         self.assertEqual(j["bpm"], BPM)
         self.assertEqual(len(j["picks"]), 2)
 

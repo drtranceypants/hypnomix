@@ -131,7 +131,7 @@ ctx.window = ctx;
 
 vm.runInContext(fs.readFileSync({json.dumps(str(ROOT / "js/store.js"))}, 'utf8'), ctx);
 """ + snippet
-        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
         if r.returncode != 0:
             self.fail(f"node failed ({r.returncode}):\nSTDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}")
         return json.loads(r.stdout.strip())

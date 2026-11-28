@@ -21,7 +21,7 @@ def _run_node(script: str):
     res = subprocess.run(
         [node, "-e", script],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=20,
     )
     if res.returncode != 0:

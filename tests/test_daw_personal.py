@@ -30,8 +30,8 @@ class PersonalFiles(unittest.TestCase):
 
     def test_files_load_last_when_present(self):
         (self.home / "studio").mkdir()
-        (self.home / "studio" / "personal.css").write_text("body{color:red}")
-        (self.home / "studio" / "personal.js").write_text("window.X=1;")
+        (self.home / "studio" / "personal.css").write_text("body{color:red}", encoding="utf-8")
+        (self.home / "studio" / "personal.js").write_text("window.X=1;", encoding="utf-8")
         html = self.page()
         css = html.index('href="personal/personal.css"')
         self.assertGreater(css, html.rindex('rel="stylesheet" href="css/'))
@@ -47,9 +47,9 @@ class PersonalFiles(unittest.TestCase):
 
     def test_traversal_and_other_files_refused(self):
         (self.home / "studio").mkdir()
-        (self.home / "studio" / "personal.css").write_text("x")
-        (self.home / "studio" / "other.css").write_text("secret")
-        (self.home / "prefs.json").write_text("{}")
+        (self.home / "studio" / "personal.css").write_text("x", encoding="utf-8")
+        (self.home / "studio" / "other.css").write_text("secret", encoding="utf-8")
+        (self.home / "prefs.json").write_text("{}", encoding="utf-8")
         for p in ("/daw/personal/other.css", "/daw/personal/../prefs.json", "/daw/personal/..%2Fprefs.json",
                   "/daw/personal/studio/personal.css", "/daw/personal/", "/daw/personal/./personal.css"):
             self.assertEqual(DW.handle_get(p, {}, "tok")[0], 404, p)
