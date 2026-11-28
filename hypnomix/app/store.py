@@ -145,7 +145,7 @@ def state():
     return dict(version=data["version"], left_out=data.get("left_out", []), items=items, status=st,
                 supported=I.supported(), platform_note="" if I.supported() else I.PLATFORM_NOTE,
                 kinds=list(C.KINDS), formats=sorted({f for it in data["items"] for f in it["formats"]}),
-                licences=sorted({it["licence"] for it in data["items"]}), jobs=JOBS,
+                licences=sorted({it["licence"] for it in data["items"] if it["licence"].lower() != "freeware"}), jobs=JOBS,
                 targets=dict(plugins=str(I.plugins_dir()), library=str(I.library_dir()),
                              test_root=str(I.root()) if I.root() else ""))
 

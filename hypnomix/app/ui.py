@@ -374,7 +374,13 @@ function liveView() {
 }
 async function pollProbe() {
   if (S.view !== 'live') return;
+  const prevErr = (S.probe && S.probe.error) || '';
+  const prevRec = !!(S.probe && S.probe.recording);
   try { S.probe = await get('/api/probe/status'); } catch (e) { return; }
+  if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec) {
+    const m = $('#main'); if (m) m.innerHTML = liveView();
+    return;
+  }
   const el = $('#probes'); if (el) el.innerHTML = liveRows(S.probe);
 }
 

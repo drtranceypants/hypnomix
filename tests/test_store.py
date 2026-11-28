@@ -1665,5 +1665,13 @@ class UnpackTimeLimit(unittest.TestCase):
         self.assertIn("limit_s()", section("_run_watched"))
 
 
+class TestLicenceFilter(unittest.TestCase):
+    def test_store_state_licences_excludes_duplicate_freeware(self):
+        from hypnomix.app import store as ST
+        st = ST.state()
+        low = [x.lower() for x in st["licences"]]
+        self.assertNotIn("freeware", low)
+
+
 if __name__ == "__main__":
     unittest.main()

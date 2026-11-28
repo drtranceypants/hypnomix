@@ -35,7 +35,11 @@ def low_corr(y, sr):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("bounce"); ap.add_argument("--bars", type=int, default=8)
+    ap = argparse.ArgumentParser(prog="hypnomix doctor", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("set", help="Live set (.als) that is open in Live")
+    ap.add_argument("bounce", help="bounced audio file (.wav) of the set")
+    ap.add_argument("--bars", type=int, default=8, help="bars in the loudest section to solo (default: 8)")
     a = ap.parse_args()
     song = Path(a.set).stem
     out = {"song": song}
@@ -46,7 +50,8 @@ def main():
     # --- live session
     l = Live()
     if not l.ping():
-        sys.exit("Live not answering")
+        sys.exit("Live did not answer the OSC ping (checked AbletonOSC on localhost). "
+                 "Open the set in Live and check that the AbletonOSC remote script is enabled in Live's Preferences.")
     tr = [(t, n) for t, n in l.tracks() if t >= 0]
     groups = [(t, n) for t, n in tr if l.query("/live/track/get/is_foldable", t)[1]]
     grouped = {t for t, n in tr if l.query("/live/track/get/is_grouped", t)[1]}

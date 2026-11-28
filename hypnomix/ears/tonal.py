@@ -299,7 +299,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.cmd == "list":
-        for p in sorted(tonal_dir().glob("*.json")):
+        files = sorted(tonal_dir().glob("*.json"))
+        if not files:
+            print("No tonal targets yet. Build one with: hypnomix tonal build SONG.wav --name NAME (or --ref REF.wav)")
+            return
+        for p in files:
             t = json.loads(p.read_text(encoding="utf-8"))
             print(f"{t['name']}: {len(t['sources'])} song(s), {t['spread']}, built {t.get('built', '?')}")
         return

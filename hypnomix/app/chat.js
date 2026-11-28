@@ -1,6 +1,6 @@
 // The Assistant tab (served at /chat.js; uses the page's own helpers: $, esc, get, post, S, render).
 const C = {items: [], total: 0, busy: false, pending: null, settings: null, open: false, models: [], draft: '', usage: null,
-  lopen: false, lmodels: []};
+  lopen: false, lmodels: [], draftProv: null};
 
 (function () {   // the tab's own look, on top of the page's styles
   const st = document.createElement('style');
@@ -85,7 +85,8 @@ function chatMd(t) {
 
 function chatSettings() {
   const st = C.settings; if (!st) return '';
-  const p = st.providers.find(x => x.id === st.provider) || st.providers[0];
+  const pid = C.draftProv || st.provider;
+  const p = st.providers.find(x => x.id === pid) || st.providers[0];
   const opts = st.providers.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
   const needsBase = p.id === 'custom' || p.id === 'ollama';
   const dm = p.default_model || '', models = (dm ? [dm] : []).concat(C.models.filter(m => m !== dm));
@@ -96,8 +97,8 @@ function chatSettings() {
       <div class="row note">${p.keys_at ? 'Get a key at ' + esc(p.keys_at) + '. ' : ''}Kept on this computer only, and sent only to ${esc(p.label)}.${st.listen && st.listen.provider ? '' : ' Your audio never leaves this computer.'}</div>`}
     ${needsBase ? `<div class="row"><label for="cbase">Address</label><input type="text" id="cbase" value="${esc(p.base_url)}" placeholder="https://…/v1"></div>` : ''}
     <div class="row"><label for="cmodel">Model</label><input type="text" id="cmodel" list="cmodels" value="${esc(p.model)}" placeholder="choose with List models">
-      <datalist id="cmodels">${models.map(m => `<option value="${esc(m)}"${m === dm ? ' label="' + esc(m) + ' (default)"' : ''}>`).join('')}</datalist><button id="clist">List models</button></div>
-    ${dm ? `<div class="row note">${p.model === dm ? esc(dm) + ' is the default model.' : 'The default is <b>' + esc(dm) + '</b>.'} Every other model stays available: List models, or type its name.</div>` : ''}
+      <datalist id="cmodels">${models.map(m => `<option value="${esc(m)}"${m === dm ? ' label="' + esc(m) + ' (suggested)"' : ''}>`).join('')}</datalist><button id="clist">List models</button></div>
+    ${dm ? `<div class="row note">${p.model === dm ? esc(dm) + ' is the suggested default model.' : 'Suggested default: <b>' + esc(dm) + '</b>.'} You can overwrite it, use List models, or type any model name.</div>` : ''}
     <div class="row"><label for="cbudget">Ask me before one message uses more than</label><input type="number" id="cbudget" min="50000" step="50000" value="${st.budget_tokens}" style="width:9em"> <span>input tokens</span></div>
     <div class="row note">Each step re-reads the conversation, so a long message adds up. Past this it stops and asks "keep going?" (default ${(st.budget_default || 400000).toLocaleString('en-US')}).</div>
     ${C.notice ? `<div class="row note"><b>${esc(C.notice)}</b></div>` : ''}
@@ -181,6 +182,7 @@ async function chatSaveSettings() {
   if ($('#ckey') && $('#ckey').value) body.key = $('#ckey').value;
   if ($('#cbudget')) body.budget_tokens = $('#cbudget').value;
   C.settings = await post('/api/chat/settings', body);
+  C.draftProv = null;
   C.notice = C.settings.notice || '';
 }
 
@@ -214,7 +216,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'clisten') {
   post('/api/chat/settings', {listen_provider: e.target.value}).then(s => { C.settings = s; C.lmodels = []; C.lopen = true; chatDraw(); }); } });
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'cprov') {
-  post('/api/chat/settings', {provider: e.target.value}).then(s => { C.settings = s; C.models = []; C.open = true; chatDraw(); }); } });
+  C.draftProv = e.target.value; C.models = []; C.open = true; chatDraw(); } });
 document.addEventListener('keydown', e => { if (S.view === 'chat' && e.target.id === 'ctext' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
   e.preventDefault(); const s = $('#csend'); if (s && !s.disabled) s.click(); } });
 setInterval(() => { if (!document.hidden && (S.view === 'chat' || C.busy)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)

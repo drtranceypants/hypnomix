@@ -302,3 +302,23 @@ class ReportSurvivesMerge(unittest.TestCase):
             ids = {f["id"] for f in merged}
             self.assertIn("master-1", ids)
             self.assertTrue({f["id"] for f in F} <= ids)
+
+
+class PortInUseWarningAndRecord(unittest.TestCase):
+    def test_port_in_use_text_is_short_has_what_to_do_and_no_nested_brackets(self):
+        err = OSError("Address already in use on port 8792; the environment variable HYPNOMIX_PROBE_PORT "
+                      "changes the port (the devices made afterwards send to it)")
+        msg = P.port_in_use_text(8792, err)
+        self.assertNotIn("(", msg)
+        self.assertNotIn(")", msg)
+        self.assertIn("What to do:", msg)
+        self.assertIn("8792", msg)
+        self.assertIn("HYPNOMIX_PROBE_PORT", msg)
+        self.assertLess(len(msg.split()), 45)
+
+    def test_live_tab_disables_record_when_port_unbound_and_updates_on_poll(self):
+        from hypnomix.app import ui
+        src = Path(ui.__file__).read_text(encoding="utf-8")
+        self.assertIn('id="probestart"${P.error ? \' disabled', src)
+        poll_fn = src.split("async function pollProbe()", 1)[1].split("\n}", 1)[0]
+        self.assertIn("error", poll_fn)

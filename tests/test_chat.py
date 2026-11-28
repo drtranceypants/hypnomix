@@ -1191,5 +1191,22 @@ class StrictApproval(unittest.TestCase):
         self.assertEqual(CH.state(since=CH.state()["total"])["asks"][pid]["answer"], "ran")
 
 
+class TestProviderDefaultsAndDraftSwitch(unittest.TestCase):
+    def test_every_named_provider_has_a_suggested_default_model(self):
+        sv = CH.settings_view()
+        by_id = {p["id"]: p for p in sv["providers"]}
+        for pid in ("anthropic", "openai", "gemini", "openrouter", "groq", "mistral", "ollama"):
+            self.assertTrue(by_id[pid]["default_model"], f"{pid} should have a suggested default_model")
+            self.assertTrue(by_id[pid]["model"], f"{pid} should prefill model with its suggested default")
+
+    def test_changing_provider_in_ui_does_not_post_before_save(self):
+        js = (Path(CH.__file__).parent / "chat.js").read_text(encoding="utf-8")
+        # The #cprov change handler must not immediately POST /api/chat/settings
+        idx = js.index("e.target.id === 'cprov'")
+        handler = js[idx:idx + 220]
+        self.assertNotIn("/api/chat/settings", handler)
+        self.assertIn("suggested", js.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
