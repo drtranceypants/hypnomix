@@ -76,6 +76,8 @@ El.prototype.setAttribute = function (k, v) {
   }
 };
 El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+El.prototype.toggleAttribute = function (k, on) { if (on === undefined) on = !(k in this.attrs); if (on) this.attrs[k] = ''; else delete this.attrs[k]; return on; };
 El.prototype.addEventListener = function (t, f) { (this.L[t] = this.L[t] || []).push(f); };
 El.prototype.getBoundingClientRect = function () { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight, right: this.clientWidth, bottom: this.clientHeight }; };
 El.prototype.getContext = function () { return this._ctx || (this._ctx = new MockCtx()); };
@@ -120,6 +122,7 @@ reg('span', 'devSub');
 var frameFns = [];
 var subs = {};
 var HX = window.HX = {
+  prefs: { get: function () { return null; }, set: function () {} },
   h: function (sel, attrs) {
     var m = sel.match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i), el = document.createElement((m && m[1]) || 'div');
     if (m && m[2]) m[2].replace(/([.#])([\w-]+)/g, function (_, t, n) {
@@ -165,7 +168,7 @@ var HX = window.HX = {
   pos: function () { return 0; }, T: { playing: false },
   peaks: { hold: function () {}, level: function () { return 256; }, TILE: 256, origin: function () { return 0; }, want: function () {}, tile: function () { return null; } },
   mcp: { connected: false, has: function () { return false; } },
-  liveEngine: { PALETTE: ['#e06c75', '#98c379', '#61afef'], ref: function (t) { return t.id; }, afterChange: function () {} }
+  liveEngine: { PALETTE: ['#e06c75', '#98c379', '#61afef'], ref: function (t) { return t.id; }, afterChange: function () {}, touch: function () {} }
 };
 """
 
@@ -175,7 +178,7 @@ class TestDawBigSession(unittest.TestCase):
         rt = _jscheck.runner()
         if not rt:
             self.skipTest(_jscheck.NO_RUNNER)
-        script_names = ("mock.js", "store.js", "automation.js", "devices.js", "mixer.js", "clips.js", "arrange.js")
+        script_names = ("timemap.js", "mock.js", "store.js", "tempogrid.js", "trackview.js", "automation.js", "devices.js", "mixer.js", "clips.js", "arrange.js")
         scripts = "\n".join((JS / name).read_text(encoding="utf-8") for name in script_names)
         body = r"""
         var tBuild0 = performance.now();
