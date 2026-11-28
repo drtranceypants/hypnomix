@@ -211,7 +211,7 @@ def _studio_notes():
 
 
 class GrooveStudioTest(unittest.TestCase):
-    def test_studio_one_edit_call_with_real_arg_names(self):
+    def test_studio_sends_a_single_edit_call(self):
         g = groove.extract(_swung_notes(swing=0.06))
         engine = _MockEngine(_studio_notes())
         n = groove.apply_to_studio(engine, "reg-1", g, timing=1.0, velocity=0.0)
