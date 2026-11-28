@@ -299,9 +299,11 @@ def _register_extra():
     PLUGINS["Hypnomix Limiter"] = ("urn:hypnomix:limiter", LIMITER_PORTS, 2)
     CARRIERS["StereoGain"] = ("Utility", utility)
     CARRIERS["Limiter"] = ("Limiter", limiter)
-    AUTOMATABLE["StereoGain"] = ("Gain", "StereoWidth", "MidSideBalance", "Mono", "BassMono", "BassMonoFrequency",
-                                 "PhaseInvertL", "PhaseInvertR", "DCFilter", "Mute", "Balance")
-    AUTOMATABLE["Limiter"] = ("Gain", "Ceiling", "Release", "AutoRelease", "Lookahead", "TruePeak")
+    AUTOMATABLE["StereoGain"] = ("Gain", "StereoWidth", "MidSideBalance", "Mono", "BassMono",
+                                 "BassMonoFrequency", "PhaseInvertL", "PhaseInvertR", "DcFilter", "Mute", "Balance",
+                                 "ChannelMode")
+    AUTOMATABLE["Limiter"] = ("Gain", "Ceiling", "Release", "AutoRelease", "Lookahead", "Mode", "Routing",
+                              "LinkAmount")
 
 
 _register_extra()

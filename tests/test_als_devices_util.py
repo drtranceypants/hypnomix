@@ -14,19 +14,23 @@ from tests.test_als_devices import A_TRACK, el, m
 
 def util_xml(gain=1.0, width=1.0, mono="false", bass_mono="false", bass_freq=120.0,
              phase_l="false", phase_r="false", dc="false", mute="false", balance=0.0,
-             channel_mode=1, ms_mode="false", ms_bal=0.0, on="true"):
+             channel_mode=1, ms_mode="false", ms_bal=1.0, audition="false", on="true"):
+    # element names as in Live 12's own Utility presets
     return (f'<StereoGain Id="10">{m("On", on)}{m("Gain", gain)}{m("StereoWidth", width)}'
             f'{m("Mono", mono)}{m("BassMono", bass_mono)}{m("BassMonoFrequency", bass_freq)}'
             f'{m("PhaseInvertL", phase_l)}{m("PhaseInvertR", phase_r)}{m("DcFilter", dc)}'
             f'{m("Mute", mute)}{m("Balance", balance)}{m("ChannelMode", channel_mode)}'
-            f'{m("UseMidSideBalance", ms_mode)}{m("MidSideBalance", ms_bal)}</StereoGain>')
+            f'{m("MidSideBalance", ms_bal)}<MidSideBalanceOn Value="{ms_mode}" />'
+            f'<BassMonoAudition Value="{audition}" /></StereoGain>')
 
 
 def lim_xml(gain=0.0, ceiling=-1.0, release=100.0, auto_rel="false", lookahead=0,
-            true_peak="true", link_mode=0, on="true"):
+            mode=2, routing=0, link=1.0, maximize="false", on="true"):
+    # element names as in Live 12's own Limiter presets (Mode 2 = True Peak, Routing 1 = M/S)
     return (f'<Limiter Id="11">{m("On", on)}{m("Gain", gain)}{m("Ceiling", ceiling)}'
-            f'{m("Release", release)}{m("AutoRelease", auto_rel)}{m("Lookahead", lookahead)}'
-            f'{m("TruePeak", true_peak)}{m("Routing", link_mode)}</Limiter>')
+            f'{m("Release", release)}{m("AutoRelease", auto_rel)}{m("LinkAmount", link)}'
+            f'{m("LinkAmountMidSide", 0)}{m("Lookahead", lookahead)}{m("Routing", routing)}'
+            f'{m("Mode", mode)}{m("Maximize", maximize)}</Limiter>')
 
 
 class UtilityTests(unittest.TestCase):
@@ -95,7 +99,7 @@ class LimiterTests(unittest.TestCase):
     def test_ceiling_release_lookahead_and_true_peak(self):
         for idx, ms in ((0, 1.5), (1, 3.0), (2, 6.0)):
             ps, summary, notes = ADU.limiter(el(lim_xml(gain=4.5, ceiling=-1.5, release=250.0,
-                                                        lookahead=idx, true_peak="true")))
+                                                        lookahead=idx, mode=2)))
             v = ps[0].values
             self.assertEqual((v["Gain"], v["Ceiling"], v["Release"], v["Lookahead"], v["True Peak"]),
                              (4.5, -1.5, 250.0, ms, 1))
@@ -115,13 +119,13 @@ class LimiterTests(unittest.TestCase):
 
     def test_auto_release_noted_and_ms_link_not_carried_and_clamps(self):
         ps, _, notes = ADU.limiter(el(lim_xml(gain=30.0, ceiling=-18.0, release=2000.0,
-                                              auto_rel="true", link_mode=2, on="false")))
+                                              auto_rel="true", routing=1, on="false")))
         self.assertFalse(ps[0].active)
         v = ps[0].values
         self.assertEqual((v["Gain"], v["Ceiling"], v["Release"]), (24.0, -12.0, 1000.0))
         text = "\n".join(notes)
         self.assertIn("Auto Release is not carried", text)
-        self.assertIn("M/S link mode is not carried", text)
+        self.assertIn("M/S routing is not carried", text)
         self.assertIn("Gain +30.0 dB is outside", text)
         self.assertIn("Ceiling -18.00 dB is outside", text)
         self.assertIn("Release 2000 ms is outside", text)
@@ -133,7 +137,7 @@ class ConvertedUtilLimiter(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             devs = (util_xml(gain=0.5, width=0.8, bass_mono="true", bass_freq=110.0)
-                    + lim_xml(gain=3.0, ceiling=-1.0, release=120.0, lookahead=1, true_peak="true"))
+                    + lim_xml(gain=3.0, ceiling=-1.0, release=120.0, lookahead=1, mode=2))
             extra = A_TRACK.format(devs=devs, path=d / "vox.wav")
             als = make_set(d, extra=extra)
             out = d / "Demo (HypnoMix)"
@@ -151,6 +155,50 @@ class ConvertedUtilLimiter(unittest.TestCase):
             self.assertIn("Utility -> Hypnomix Utility", rep)
             self.assertIn("Limiter -> Hypnomix Limiter", rep)
             self.assertIn("Utility and Limiter", rep)
+
+
+class RealElementNames(unittest.TestCase):
+    def test_mid_side_balance(self):
+        for bal, width in ((0.0, 0.0), (0.5, 50.0), (1.0, 100.0), (1.5, 200.0), (2.0, 200.0)):
+            ps, _, notes = ADU.utility(el(util_xml(ms_mode="true", ms_bal=bal, width=1.0)))
+            self.assertAlmostEqual(ps[0].values["Width"], width, places=3)
+            self.assertEqual(any("Mid/Side balance" in x for x in notes), bal != 1.0, notes)
+        ps, _, notes = ADU.utility(el(util_xml(ms_mode="false", ms_bal=0.0, width=1.0)))
+        self.assertEqual(ps[0].values["Width"], 100.0)            # balance is ignored when M/S is off
+        self.assertFalse(notes, notes)
+
+    def test_bass_mono_audition_listed(self):
+        _, _, notes = ADU.utility(el(util_xml(bass_mono="true", audition="true")))
+        self.assertIn("Bass Mono audition", "\n".join(notes))
+
+    def test_limiter_modes_link_and_maximize(self):
+        ps, _, notes = ADU.limiter(el(lim_xml(mode=0)))
+        self.assertEqual(ps[0].values["True Peak"], 0)
+        self.assertFalse(notes, notes)
+        ps, _, notes = ADU.limiter(el(lim_xml(mode=1)))
+        self.assertEqual(ps[0].values["True Peak"], 0)
+        self.assertIn("Soft Clip mode is not carried", "\n".join(notes))
+        _, _, notes = ADU.limiter(el(lim_xml(link=0.0)))
+        self.assertIn("Link (0 %) is not carried", "\n".join(notes))
+        _, _, notes = ADU.limiter(el(lim_xml(maximize="true")))
+        self.assertIn("Maximize", "\n".join(notes))
+
+    def test_limiter_from_before_live_12(self):
+        old = ('<Limiter Id="1">' + m("On", "true") + m("Gain", 0) + m("Ceiling", -0.3) + m("Release", 300)
+               + m("AutoRelease", "false") + m("Lookahead", 1) + m("LinkChannels", "{}") + '</Limiter>')
+        ps, _, notes = ADU.limiter(el(old.format("true")))
+        self.assertEqual((ps[0].values["Lookahead"], ps[0].values["True Peak"]), (3.0, 0))
+        self.assertFalse(notes, notes)
+        _, _, notes = ADU.limiter(el(old.format("false")))
+        self.assertIn("L/R (unlinked) mode is not carried", "\n".join(notes))
+
+    def test_util_module_imports_on_its_own(self):
+        import subprocess
+        import sys
+        r = subprocess.run([sys.executable, "-c", "import hypnomix.project.als_devices_util as u; "
+                            "from hypnomix.project import als_devices as a; assert 'Limiter' in a.CARRIERS"],
+                           cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":
