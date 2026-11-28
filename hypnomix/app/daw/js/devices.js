@@ -79,11 +79,12 @@
     });
     del.addEventListener('pointerleave', () => { if (del.isConnected) disarm(); });   // not when a refresh took the button away
     const what = d.real ? (HX.liveEngine.plugins && HX.liveEngine.whatFor(d.name)) || '' : '';
+    const mpe = d.real ? (HX.liveEngine.plugins && HX.liveEngine.mpeFor && HX.liveEngine.mpeFor(d.name)) || '' : '';
     const hasDef = d.params.some((p) => p.def !== undefined);
     const pre = d.real && d.loaded && ((d.presets && d.presets.length) || hasDef)
       ? h('button.dev-pre', { 'aria-label': 'Presets of ' + d.name, 'data-info': d.name + ' · its own presets' + (hasDef ? ' and default settings' : ''), onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); } }, 'Presets')
       : null;
-    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, del);
+    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, del);
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
@@ -318,7 +319,7 @@
       sel = Math.min(sel, Math.max(0, shown.length - 1));
       ul.innerHTML = '';
       shown.forEach((p, i) => ul.append(h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); HX.liveEngine.addPlugin(t, p); } },
-        h('span', null, p.name), h('small', null, (p.what ? p.what + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : '')))));
+        h('span', null, p.name), h('small', null, (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : '')))));
       if (!shown.length) ul.append(h('div.pick-item', { style: { color: 'var(--tx3)' } }, 'No matches'));
     };
     q.addEventListener('input', () => { sel = 0; draw(); });

@@ -892,7 +892,7 @@
       /* what each one is, in 1 to 3 words, and what its own files declare (units, defaults, groups, presets) */
       try { L.plugInfo = HX.api.inApp ? await HX.api.post('/api/daw/plugins', {}) : null; } catch (e) { L.plugInfo = null; HX.log('err', 'plug-in descriptions · ' + e.message); }
       const what = (L.plugInfo && L.plugInfo.what) || {};
-      all.forEach((p) => { p.what = (what[p.pluginId] || {}).what || ''; });
+      all.forEach((p) => { const w = what[p.pluginId] || {}; p.what = w.what || ''; p.mpe = w.mpe || ''; });
       L.plugins = all;
       const B = HX.BROWSER;
       if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...B.cats, ...B.places].map((c) => c.n); }
@@ -925,6 +925,8 @@
   };
   /* what a plug-in is, in 1 to 3 words ("room reverb"), by the name the browser or a device shows; '' when unknown */
   L.whatFor = function (n) { const p = L.pluginByName(n); return (p && p.what) || ''; };
+  /* short MPE note for the engine's built-in instruments; '' for every other plug-in */
+  L.mpeFor = function (n) { const p = L.pluginByName(n); return (p && p.mpe) || ''; };
   /* a preset of the plug-in (or its declared defaults) as ONE undo step: every value goes to the engine */
   L.applyValues = function (t, d, values, label) {
     const di = t.devices.indexOf(d); if (di < 0) return;

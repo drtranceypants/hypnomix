@@ -11,7 +11,8 @@ its default, its group or the plug-in's presets, and `plugin_list_available` giv
 This module reads those files (it never loads or runs a plug-in) and answers POST /api/daw/plugins with, for the
 engine's list of plug-ins:
 
-  what   pluginId -> a 1 to 3 word description ("room reverb", "bus compressor"), for the browser and the device strip
+  what   pluginId -> {what, from[, mpe]}: a 1 to 3 word description ("room reverb", "bus compressor") for the browser
+         and the device strip, where it came from, and an optional short MPE note for the engine's built-in instruments
   meta   uniqueId -> {klass, inline, by, params: {key: {unit, def, doc, group, render}}, presets: [{name, values}]}
          `by` says what a params key is: "port" (the LV2 port index = the engine's controlId) or "index" (the
          position in the script's list = the engine's index); a preset's values are [key, value] pairs
@@ -44,6 +45,12 @@ STOCK = {
     "Hypnomix Limiter": "peak limiter", "Hypnomix Saturator": "saturation", "Hypnomix Utility": "gain and width",
     "LTC Reader": "timecode reader", "Lua IR Capture": "impulse capture", "MIDI Note Mapper": "note remapper",
     "SinGen": "sine tone", "Voice/Level Activate": "level-triggered record",
+}
+
+# Short MPE notes for the engine's own built-in instruments only (attached when describe() returns "stock").
+MPE_NOTES = {
+    "ACE Fluid Synth": "MPE: per-note bend; pressure adds vibrato; slide only if the SoundFont uses it",
+    "ACE Reasonable Synth": "not MPE: bend is fixed at 2 semitones; ignores pressure and slide",
 }
 
 # The Store catalogue's plug-ins (hypnomix/store/catalogue.json) and a few other open-source ones, by catalogue id: [(start of the plug-in's own name,
@@ -646,7 +653,7 @@ _lock = threading.Lock()
 
 
 def catalogue(plugins, engine=None, dirs=None):
-    """plugin_list_available's plug-ins -> {"what": {pluginId: {what, from}}, "meta": {uniqueId: meta}}."""
+    """plugin_list_available's plug-ins -> {"what": {pluginId: {what, from[, mpe]}}, "meta": {uniqueId: meta}}."""
     lv2 = {}
     if any(str(p.get("typeLabel") or p.get("type") or "").lower() == "lv2" for p in plugins):
         for d in (dirs if dirs is not None else lv2_dirs(engine)):
@@ -669,7 +676,12 @@ def catalogue(plugins, engine=None, dirs=None):
         if m and uid:
             meta[uid] = m
         w, src = describe(p, (m or {}).get("klass"))
-        what[str(p.get("pluginId") or uid or p.get("name"))] = {"what": w, "from": src}
+        entry = {"what": w, "from": src}
+        if src == "stock":
+            note = MPE_NOTES.get(str(p.get("name") or ""))
+            if note:
+                entry["mpe"] = note
+        what[str(p.get("pluginId") or uid or p.get("name"))] = entry
     return {"what": what, "meta": meta}
 
 
