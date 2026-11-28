@@ -91,9 +91,13 @@ def apply_edits(p, items, dec, log, failed, skipped):
             tw = {}
             if "amount" in kv:
                 try:
-                    tw[f["id"]] = {"amount": float(kv["amount"])}
+                    am = float(kv["amount"])
                 except ValueError:
-                    pass
+                    am = None
+                if am is None or not 0.0 <= am <= 1.0:
+                    skipped.append((f, f"amount={kv['amount']} is not a number from 0 to 1"))
+                    continue
+                tw[f["id"]] = {"amount": am}
             added, notes = CO.apply_to_rpp(p, [prop], {f["id"]}, tw)
             if added:
                 p.added_tracks = list(getattr(p, "added_tracks", ())) + added

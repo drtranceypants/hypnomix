@@ -483,8 +483,10 @@ def render_parts(root, src, tempo, only=()):
 
 
 def render_parts_rpp(proj):
-    """Render each heard audio track of a REAPER project into mono audio at SR."""
-    spb = 60.0 / proj.tempo
+    """Render each heard audio track of a REAPER project into mono audio at SR. The `spb` returned is a quarter of one
+    of the project's bars (colour counts a bar as 4 * spb), so in 3/4 or 6/8 the bar numbers match REAPER's ruler and
+    the bars --apply copies are the bars that were measured."""
+    spb = 60.0 / proj.tempo * proj.beats_per_bar / 4
     end = proj.end()
     length = end + 4 * spb
     N = int(length * SR)

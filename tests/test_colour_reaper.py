@@ -20,7 +20,7 @@ def hx(*args):
     return r.returncode, r.stdout + r.stderr
 
 
-def make_rpp_song(td, names=("Pad", "Bass", "Lead", "Drums")):
+def make_rpp_song(td, names=("Pad", "Bass", "Lead", "Drums"), beats=4, name="Song.rpp"):
     td = Path(td)
     rng = np.random.default_rng(3)
     audio = dict(Pad=pad(rng), Bass=bass(), Lead=lead(rng), Drums=drums(rng))
@@ -50,12 +50,12 @@ def make_rpp_song(td, names=("Pad", "Bass", "Lead", "Drums")):
     >
   >''')
     text = f'''<REAPER_PROJECT 0.1 "7.86" 1700000000
-  TEMPO {TEMPO:g} 4 4
+  TEMPO {TEMPO:g} {beats} 4
   SAMPLERATE {SR} 0 0
 {chr(10).join(tracks)}
 >
 '''
-    p = td / "Song.rpp"
+    p = td / name
     p.write_text(text, encoding="utf-8")
     return p
 
@@ -158,6 +158,27 @@ class ColourReaper(unittest.TestCase):
         self.assertEqual(code, 2, txt)
         self.assertIn(".rpp", txt)
         self.assertFalse(out.exists())
+
+
+class ColourReaperMeter(unittest.TestCase):
+    def test_bars_in_three_four_are_the_projects_own_bars(self):
+        """In 3/4 a bar is three beats: the copy --apply writes starts on the bar the report names."""
+        with tempfile.TemporaryDirectory() as td:
+            src = make_rpp_song(td, beats=3, name="Waltz.rpp")
+            out = Path(td) / "Waltz (colour).rpp"
+            code, txt = hx("colour", src, "--out", Path(td) / "report", "--block", "8", "--no-clips", "--part", "Pad",
+                           "--family", "grit", "--max", "1", "--json", Path(td) / "r.json", "--apply", out,
+                           "--ids", "colour-1")
+            self.assertEqual(code, 0, txt)
+            doc = json.loads((Path(td) / "r.json").read_text(encoding="utf-8"))
+            f = doc["findings"][0]["colour"]
+            bar = 3 * 60.0 / TEMPO
+            self.assertGreaterEqual(doc["sections"][-1]["bars"][1], int(BARS * BAR / bar), doc["sections"])
+            proj = RP.read(out)
+            names = [t.name for t in proj.tracks]
+            new_tr = proj.tracks[names.index("Pad") + 1]
+            self.assertAlmostEqual(new_tr.clips[0].start, (f["bar0"] - 1) * bar, places=3)
+            self.assertAlmostEqual(new_tr.clips[0].length, (f["bar1"] - f["bar0"] + 1) * bar, places=3)
 
 
 if __name__ == "__main__":
