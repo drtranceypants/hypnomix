@@ -343,5 +343,11 @@ class AccessTokenTests(unittest.TestCase):
                 self.assertEqual(code, 403, f"POST {path} returned {code} without token with switch off")
 
 
+    def test_after_an_update_the_page_reloads_even_when_the_new_server_refuses_its_old_session(self):
+        """With the switch on, the restarted server does not know the tab's cookie: waiting for the new version must
+        still reload (onto the unlock page) instead of polling a 403 until it gives up."""
+        js = (Path(S.__file__).resolve().parent / "update.js").read_text(encoding="utf-8")
+        self.assertIn("s.current === target || (s.error && !s.current)", js)
+
 if __name__ == "__main__":
     unittest.main()
