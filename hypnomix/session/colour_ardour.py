@@ -437,6 +437,9 @@ def apply_to_session(p, props, ids_want, tweaks=None):
         new_pl_id = str(next_id())
         pl_attrib = dict(src_pl.attrib)
         pl_attrib.update({"id": new_pl_id, "name": name, "type": pl_attrib.get("type", "audio")})
+        for k in ("shared-with-ids", "pgroup-id"):     # the copy's playlist is its own: not shared, in no playlist group
+            if k in pl_attrib:
+                pl_attrib[k] = ""
         new_pl = ET.Element("Playlist", pl_attrib)
         for rg in rgs:
             new_pl.append(rg)

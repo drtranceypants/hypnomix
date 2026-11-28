@@ -62,7 +62,7 @@ def make_studio_session(td, names=("Pad", "Bass", "Lead", "Drums")):
             f'    </Route>'
         )
         playlists.append(
-            f'    <Playlist id="{pid}" name="{n}" type="audio" frozen="0" combine-ops="0">\n'
+            f'    <Playlist id="{pid}" name="{n}" type="audio" frozen="0" combine-ops="0" pgroup-id="grp-{i}" shared-with-ids="{rid + 5}">\n'
             f'      <Region id="{600 + i}" name="{n}.1" muted="0" opaque="1" start="{a(0)}" length="{a(dur)}@{a(0)}" '
             f'layering-index="0" scale-amplitude="1" envelope-active="0" fade-in-active="0" fade-out-active="0" '
             f'type="audio" source-0="{sid}"/>\n'
@@ -191,6 +191,8 @@ class StudioColourSession(unittest.TestCase):
                       if pl.get("name") == tr.name)
         self.assertEqual(new_pl.get("frozen"), "0")
         self.assertEqual(new_pl.get("combine-ops"), "0")
+        self.assertEqual(new_pl.get("shared-with-ids"), "", "the copy's playlist is not shared with the part's")
+        self.assertEqual(new_pl.get("pgroup-id"), "", "and is in no playlist group")
 
     def test_plan_approve_and_fix_writes_snapshot(self):
         orig_bytes = self.snap.read_bytes()
