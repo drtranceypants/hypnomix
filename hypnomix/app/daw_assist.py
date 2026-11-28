@@ -569,6 +569,8 @@ TITLES = {
     "group_delete": "Ungroup", "group_set": "Change a group",
     "track_bounce": "Bounce one track to a new audio file", "session_set_card": "Change the song card",
     "meters_stream_info": "Open the meter stream",
+    "plugin_scan_status": "Read the plug-in scan status", "plugin_blocklist": "Change the plug-in blocklist",
+    "plugin_rescan": "Scan the plug-ins again",
     "cue_set_clip": "Put a clip into a cue slot", "cue_set_props": "Change a cue slot's settings",
     "cue_launch": "Launch a clip", "cue_stop": "Stop clips", "scene_launch": "Launch a scene",
     "ab_use_playlist": "Switch which playlist a track plays",
@@ -637,6 +639,9 @@ UNDO_NOTES = {
     "track_bounce": ("none", "Writes a new audio file; delete the file to take it back. The session itself does not change."),
     "session_set_card": ("back", "Not an engine undo step: set the old values again (the card is kept in the session file when it is saved)."),
     "meters_stream_info": ("none", "The app's own: never offered."),
+    "plugin_scan_status": ("none", "The app's own plug-in notice: never offered."),
+    "plugin_blocklist": ("none", "The app's own plug-in notice: never offered."),
+    "plugin_rescan": ("none", "The app's own plug-in notice: never offered."),
     "cue_set_clip": ("none", "Not an engine undo step: clear the slot with another card. While any slot of a track holds a "
                              "clip (launched or not), that track's Arrangement regions do not play; clearing its "
                              "last clip brings them back at once."),
@@ -940,8 +945,11 @@ SECOND_FORMS = """
 # those tools loses none of them.
 
 
-# Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py).
-NEVER_OFFERED = frozenset({"meters_stream_info"})
+# Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py), and
+# the plug-in health tools belong to the page's own notice (js/plugin_health.js): taking a crashed plug-in off the
+# blocklist or a rescan is the person's choice in that dialog, never the model's (and they cost no tool budget).
+PLUGIN_HEALTH_TOOLS = frozenset({"plugin_scan_status", "plugin_blocklist", "plugin_rescan"})
+NEVER_OFFERED = frozenset({"meters_stream_info"}) | PLUGIN_HEALTH_TOOLS
 
 
 def _order(enabled):

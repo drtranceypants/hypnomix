@@ -19,6 +19,12 @@ class EngineToolsShapeHasHealthTools(unittest.TestCase):
         for tool in ("plugin_scan_status", "plugin_blocklist", "plugin_rescan"):
             self.assertIn(tool, names, f"{tool} missing from engine_tools_shape.json")
 
+    def test_the_assistant_is_never_offered_them(self):
+        from hypnomix.app import daw_assist as DA
+        names = [t["name"] for t in json.loads(SHAPE.read_text(encoding="utf-8"))["tools"]]
+        self.assertTrue(DA.PLUGIN_HEALTH_TOOLS <= DA.NEVER_OFFERED)
+        self.assertFalse(DA.PLUGIN_HEALTH_TOOLS & set(DA.offered(names, view="mixer", enabled=DA.GROUPS)))
+
 
 class PluginCrashMessageFlow(unittest.TestCase):
     def test_once_per_plugin_retry_and_stopped_message(self):
