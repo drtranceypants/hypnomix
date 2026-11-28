@@ -207,8 +207,7 @@ def remember(path):
         pass
 
 
-NO_SESSION = ("no session is open yet: make one (File → New Session…, or New in the engine panel) or open one "
-              "(File → Open Session…, or Open)")
+NO_SESSION = "no session is open yet: click New session or Open session (or use the Engine panel)."
 
 
 def extra_args():
