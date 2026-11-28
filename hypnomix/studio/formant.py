@@ -59,7 +59,7 @@ def shift(y, sr, formant=0.0, transpose=0.0, ranges=None):
     res = np.array(orig, copy=True)                       # outside the ranges: the input, bit for bit
     dtype = np.asarray(orig).dtype
     for a, b in ranges:
-        _splice_range(res, y, out, max(0, int(a * sr)), min(n, int(b * sr)), sr, abs(transpose) < 1e-4, dtype)
+        _join_range(res, y, out, max(0, int(a * sr)), min(n, int(b * sr)), sr, abs(transpose) < 1e-4, dtype)
     return res
 
 
@@ -74,7 +74,7 @@ def _quiet_window(ref_m, lo, hi, xf, thresh_p):
     return (lo + k, lo + k + xf) if e[k] <= thresh_p else None
 
 
-def _splice_range(res, y, out, sa, sb, sr, formant_only, dtype):
+def _join_range(res, y, out, sa, sb, sr, formant_only, dtype):
     """Join `out` into `res` over [sa, sb) without level dips or clicks."""
     from scipy.ndimage import gaussian_filter1d, map_coordinates
     n = len(y)
