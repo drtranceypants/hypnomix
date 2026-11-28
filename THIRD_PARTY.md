@@ -49,3 +49,23 @@ licences of the libraries in its kit, GPL and LGPL ones among them). HypnoMix it
   source of that build is.
 - Not checked yet, and said so in the docs: playback and recording through a real sound card, real MPE controllers, signing and
   notarising the engine, and Intel Macs.
+
+## Sounds in HypnoMix Studio's browser
+The built-in loops, kits and hits are synthesised by HypnoMix's own code (`hypnomix/app/daw_sounds.py`) when asked for:
+no recording by anyone else is in them, so they carry no licence of their own and are free to use in anything. A
+built-in kit written as a SoundFont file for a drum track is made the same way.
+
+**Starter Hip Hop Drums** (`hypnomix/app/sounds/starter-hip-hop-drums/`, 52 FLAC files, 1,861,470 bytes) comes with the
+app. Licence: Creative Commons 0 1.0 (public domain dedication), no credit required. Source: the samples bundled with
+Sonic Pi, <https://github.com/sonic-pi-net/sonic-pi>, folder `etc/samples`, commit
+`25baaed3c28003bf141f591081217136194b0d69`; that folder's README states that the samples "are from freesound.org and have
+also been placed in the public domain via the Creative Commons 0 License". The files are byte-for-byte as published
+there; only their names were changed to say what each one is. `MANIFEST.json` in the pack lists every file's published
+name, size and SHA-256, and `NOTES.txt` carries the licence statement. One file of the approved list was left out
+because the README marks its source link as dead. Some of the hits were probably recorded from drum machines by the
+people who published them as CC0; that could not be checked further.
+
+A sound pack that is added later lives in its own folder (`sounds/packs/<pack>/` in HypnoMix's folder) with a
+`pack.json` naming its `name`, `licence`, `credit` and `url`; the browser shows that licence and credit beside each of
+its sounds. Sounds listed from other music programs on the person's computer are only read where they are; their own
+programs' terms apply to them.

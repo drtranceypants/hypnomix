@@ -266,10 +266,14 @@
     r.meter = h('canvas.meter-v');
     HX.watchVisible(r.meter);
     const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + (t.devices.length === 1 ? ' device' : ' devices') : t.kind === 'midi' && t.real && !t.devices.length ? 'MIDI · no instrument: silent' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + (t.devices.length === 1 ? ' device' : ' devices');
+    /* a MIDI track with notes and no instrument: where the engine can load one, a click on its line gives it the default drum kit */
+    const kitHere = HX.drumKit && HX.drumKit.silent(t) && HX.drumKit.ready();
+    const subEl = kitHere ? h('small.th-kit', { role: 'button', tabindex: '0', 'aria-label': 'Give ' + t.name + ' the default drum kit', 'data-info': t.name + ' has no instrument, so it is silent · click to give it the default drum kit',
+      onclick: (e) => { e.stopPropagation(); HX.drumKit.giveAndShow(t); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); HX.drumKit.giveAndShow(t); } } }, 'MIDI · no instrument: add drum kit')
+      : h('small', null, sub);
     r.nameEl = h('b', null, t.name);
-    const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height · ⌘R to rename' }, r.nameEl, h('small', null, sub));
-    r.nameWrap = name;
-    const ctl = h('div.th-ctl');
+    const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' + (kitHere ? ', or click the line under its name for a drum kit' : '') : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height · ⌘R to rename' }, r.nameEl, subEl);
+    r.nameWrap = name;    const ctl = h('div.th-ctl');
     if (!t.isMaster) {
       r.m = h('button.tog.m', { 'data-info': 'Mute ' + t.name + ' · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
       r.s = h('button.tog.s', { 'data-info': 'Solo ' + t.name + ' · Alt-click for exclusive solo · S on the selected track', 'aria-label': 'Solo ' + t.name, onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey); } }, 'S');
@@ -892,12 +896,8 @@
       if (!HX.mcp.connected) return HX.toast('Importing needs the engine: connect first', 3200);
       if (isBrowser) {
         const f = HX.browserDropFile && HX.browserDropFile(e.dataTransfer);    /* only a file the Browser listed (browser.js) */
-        if (!f) return HX.toast('That file is not in the Browser\'s Places', 3200);
-        try {
-          HX.toast('Importing ' + f.name + '…', 60000);
-          const r = await HX.importAudio([f.path], { trackId: tg.t && tg.t.id, beat: tg.beat });
-          reportImport(r);
-        } catch (err) { HX.toast('Import failed: ' + err.message, 4200); HX.log('err', 'import · ' + err.message); }
+        if (!f) return HX.toast('That is not a sound the Browser listed', 3200);
+        HX.browserPlace(f, { trackId: tg.t && tg.t.id, beat: tg.beat });      /* the app works the file out from the row's id */
         return;
       }
       await importFiles(Array.from(e.dataTransfer.files), { trackId: tg.t && tg.t.id, beat: tg.beat });

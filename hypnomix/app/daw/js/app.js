@@ -430,6 +430,7 @@
       body: [st.summary + '.', 'The new session is ' + st.session + '. What was left out or changed, and what the file type could not carry (plug-ins, instruments, automation…), is listed in IMPORT-REPORT.md beside it.'],
       buttons: [{ label: 'Not now', value: false }, { label: 'Open it', value: true, focus: true }] });
     if (!open) return st.session;
+    if (HX.drumKit) HX.drumKit.pending = true;      /* its drum tracks get the default kit once it is open (browser.js) */
     if (HX.api.inApp && HX.menuSession) await HX.menuSession({ op: 'open', path: st.session });
     return st.session;
   };

@@ -935,7 +935,7 @@
 
   /* ── 7. the browser's plug-in lists from the engine ── */
   let mockItems = null, mockCounts = null;
-  const MOCK_ONLY = ['sounds', 'drums', 'mfx', 'clips', 'samples', 'proj', 'user'];
+  const MOCK_ONLY = ['sounds', 'drums', 'mfx', 'clips', 'samples', 'proj', 'user', 'other'];
   const isHx = (p) => /^HypnoMix\b/i.test(p.name) || /hypnomix/i.test(p.creator || '');
   async function loadPlugins() {
     try {
@@ -960,6 +960,7 @@
       B.items.hx = [...hx, 'Scan session…', 'Vocal level check'];
       if (inst.length) B.items.inst = inst;
       [...B.cats, ...B.places].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
+      if (HX.sounds) HX.sounds.fill();          // the app's real Sounds, Drums, Clips, Samples and places (js/browser.js)
       HX.emit('browser');
     } catch (e) { HX.log('err', 'plugin_list_available · ' + e.message); }
   }
@@ -968,6 +969,7 @@
     Object.assign(HX.BROWSER.items, mockItems);
     [...HX.BROWSER.cats, ...HX.BROWSER.places].forEach((c, i) => (c.n = mockCounts[i]));
     mockItems = null;
+    if (HX.sounds) HX.sounds.fill();            // the places stay the app's own
     HX.emit('browser');
   }
   L.pluginByName = function (n) {
