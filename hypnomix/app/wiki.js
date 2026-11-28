@@ -232,10 +232,14 @@ function wikiAfter() {
 }
 
 function wikiOpen(id, fromHistory) {
+  const prev = W.id;
   W.id = id; try { localStorage.setItem('hypnomix.wiki', id); } catch (e) {}
   if (!fromHistory) {
     const h = '#wiki/' + encodeURIComponent(id);
-    if (location.hash !== h) { try { history.pushState({wiki: id}, '', h); } catch (e) {} }
+    try {   // the article on screen before the first link gets its own address too, so Back returns to it
+      if (S.view === 'wiki' && prev && prev !== id && !/^#wiki\//.test(location.hash)) history.replaceState({wiki: prev}, '', '#wiki/' + encodeURIComponent(prev));
+      if (location.hash !== h) history.pushState({wiki: id}, '', h);
+    } catch (e) {}
   }
   if (S.view !== 'wiki') { go('wiki'); return; }
   W.keep = true;
@@ -245,7 +249,7 @@ function wikiOpen(id, fromHistory) {
 function wikiFromHash() {
   const m = location.hash.match(/^#wiki\/(.+)$/);
   if (!m) return;
-  const id = decodeURIComponent(m[1]);
+  let id = ''; try { id = decodeURIComponent(m[1]); } catch (e) { return; }
   if (id && (S.view !== 'wiki' || W.id !== id)) wikiOpen(id, true);
 }
 window.addEventListener('popstate', wikiFromHash);

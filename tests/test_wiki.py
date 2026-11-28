@@ -662,6 +662,8 @@ class WikiQA(unittest.TestCase):
         self.assertIn("pushState", js)
         self.assertIn("popstate", js)
         self.assertIn("#wiki/", js)
+        opener = js[js.index("function wikiOpen"):js.index("function wikiFromHash")]
+        self.assertIn("replaceState", opener)   # the article on screen before the first link gets an address, so Back returns to it
 
     def test_c5_bold_with_asterisk_inside_renders_without_literal_stars(self):
         """c5: bold wrapping Lead*,Harm* renders as <b>...</b> without literal **."""

@@ -146,8 +146,12 @@ function glossaryList() {
 async function teachJump(id) {
   T.view = '';
   await teachLoad(T.daw);
+  const lv0 = T.level;
   if (!tsteps().some(s => s.id === id)) { T.level = 'az'; await teachLoad(T.daw); }
-  if (!tsteps().some(s => s.id === id)) { if (typeof showMsg === 'function') showMsg("That lesson is not in this DAW's course."); return; }
+  if (!tsteps().some(s => s.id === id)) {   // the course the person was on stays chosen
+    if (T.level !== lv0) { T.level = lv0; await teachLoad(T.daw); }
+    if (typeof showMsg === 'function') showMsg("That lesson is not in this DAW's course."); return;
+  }
   T.at = id; T.pending = null; await teachMark('', true, id); await render(); teachScroll(); teachFocus();
 }
 
@@ -220,7 +224,7 @@ document.addEventListener('click', async e => {
       return teachRedraw();
     }
     if (ds.tdaw) { T.view = ''; T.daw = ds.tdaw; T.at = ''; T.pending = null; T.result = {}; await post('/api/setup/daw', {daw: ds.tdaw}); return teachRedraw(); }
-    if (ds.tlevel) { T.view = ''; T.level = ds.tlevel; T.at = ''; T.pending = null; if (T.st && T.st.teach) await post('/api/setup/daw', {teach_level: ds.tlevel}); else await teachMark('', true, undefined); return teachRedraw(); }
+    if (ds.tlevel) { T.view = ''; T.level = ds.tlevel; T.at = ''; T.pending = null; if (T.st && T.st.teach) await post('/api/setup/daw', {teach_level: ds.tlevel}); await teachMark('', true, undefined); return teachRedraw(); }
     if (b.id === 'tmode') { await post('/api/setup/daw', {teach_level: b.checked ? T.level : ''}); return; }
     if (ds.tstep) { T.at = ds.tstep; T.pending = null; await teachMark('', true, T.at); await render(); teachScroll(); teachFocus(); return; }
     const all = tsteps(), i = all.findIndex(s => s.id === T.at);
