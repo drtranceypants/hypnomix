@@ -380,7 +380,7 @@
     const v = String(text || '').trim().replace(/\/+$/, ''), i = v.lastIndexOf('/');
     return i < 0 ? { folder: '.', name: v } : { folder: i === 0 ? '/' : v.slice(0, i), name: v.slice(i + 1) };
   };
-  /* another DAW's project (.als, .logicx, .ptx, .dawproject, .rpp, .aaf) -> a NEW session beside it, then open
+  /* another DAW's project (.als, .logicx, .ptx, .dawproject, .rpp, .aaf, .mid) -> a NEW session beside it, then open
      it (asked first, like Open). The server runs it as a job (POST /api/daw/import, then GET ?job=); the project is
      only read. `allowOutside`: also copy audio the project points to outside its folder (left out by default).
      Resolves to the new session's path, or null. */
@@ -474,7 +474,7 @@
       btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
       btn('Open', () => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.'), 'Open this session in the engine'),
       btn('New', () => { const f = HX.splitNewPath(sess.value); return HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.'); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
-      btn('Import', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
+      btn('Import', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', right: (innerWidth - r.right) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),

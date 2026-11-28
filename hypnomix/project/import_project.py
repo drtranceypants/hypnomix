@@ -10,6 +10,8 @@ PROJECT is any of these (the kind is found from the file itself, or named with -
                                                           (Apple-silicon Macs only so far): without it this kind cannot run
   dawproject  a .dawproject file: the open project format several DAWs save and open
   reaper      a .rpp project
+  midi        a .mid file (format 0 or 1): each track with notes becomes a MIDI track, every channel message kept as
+              it was (note channels, pitch bend, controllers, pressure), so MPE comes across whole
   aaf         an .aaf export: a project exchange file some DAWs and video editors can write. Read by the same
               add-on as .ptx (Apple-silicon Macs only so far)
 
@@ -32,9 +34,11 @@ from pathlib import Path
 KINDS = {
     "live": ".als set", "logicx": ".logicx project", "ptx": ".ptx session",
     "dawproject": ".dawproject file", "reaper": ".rpp project", "aaf": ".aaf export",
+    "midi": ".mid file",
 }
 EXT = {".als": "live", ".logicx": "logicx", ".band": "logicx", ".ptx": "ptx", ".ptf": "ptx",
-       ".pts": "ptx", ".dawproject": "dawproject", ".rpp": "reaper", ".aaf": "aaf"}
+       ".pts": "ptx", ".dawproject": "dawproject", ".rpp": "reaper", ".aaf": "aaf",
+       ".mid": "midi", ".midi": "midi"}
 FOLDER_KINDS = ("live", "reaper", "ptx")       # projects whose whole folder belongs to them (audio beside the file)
 
 
@@ -63,6 +67,8 @@ def kind_of(path):
                     return "dawproject"
         except zipfile.BadZipFile:
             return None
+    if h[:4] == b"MThd":                                       # a standard MIDI file
+        return "midi"
     if h.lstrip().startswith(b"<REAPER_PROJECT"):
         return "reaper"
     if h.lstrip().startswith(b"<?xml") and p.suffix.lower() == ".als":
@@ -142,6 +148,9 @@ def read(path, kind, media):
         return M.read(path)
     if kind == "logicx":
         from hypnomix.project import import_logic as M
+        return M.read(path)
+    if kind == "midi":
+        from hypnomix.project import import_midi as M
         return M.read(path)
     raise SystemExit(f"{Path(path).name}: not a project this can import")
 

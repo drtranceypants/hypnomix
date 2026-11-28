@@ -1630,7 +1630,7 @@ def _place_audio_route(place_id, rel):
 
 
 # ---------------------------------------------------------------- importing another DAW's project
-# POST /api/daw/import {path, out?, allow_outside?} reads a .als, .logicx, .ptx, .dawproject, .rpp or .aaf project and writes a NEW
+# POST /api/daw/import {path, out?, allow_outside?} reads a .als, .logicx, .ptx, .dawproject, .rpp, .aaf or .mid file and writes a NEW
 # session folder (hypnomix.project.import_project); the project is only read. It runs as a job (a big project takes
 # minutes): the answer is {job}, and GET /api/daw/import?job=ID answers {state: running | done | failed, session,
 # report, summary, error}. The page then opens the new session with the usual POST /api/daw/open (which asks about
@@ -1655,8 +1655,8 @@ def import_start(project, out=None, allow_outside=False):
     if not p.exists():
         raise ValueError(f"{project}: no such project")
     if import_project.kind_of(p) is None:
-        raise ValueError(f"{p.name}: not a project HypnoMix can import (.als, .logicx, .ptx, .dawproject, .rpp or "
-                         f".aaf)")
+        raise ValueError(f"{p.name}: not a project HypnoMix can import (.als, .logicx, .ptx, .dawproject, .rpp, "
+                         f".aaf or .mid)")
     target = Path(out).expanduser() if out else import_out(p)
     with IMPORT_LOCK:
         for j in IMPORT_JOBS.values():

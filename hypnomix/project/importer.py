@@ -58,6 +58,7 @@ MAX_NOTES = 500000
 NAME_CHARS = 200
 NAME_MAX = 255                      # the longest folder or file name NTFS, APFS and ext4 take
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ufffe\uffff]|[\ud800-\udfff]")   # what XML 1.0 cannot hold
+SMF_MAX = 32 * 1024 * 1024          # a region's own MIDI data (bend, pressure, controllers) kept as it was, up to this
 MAX_TEMPO_POINTS = 5000             # tempo points written; more are dropped (the report says so)
 
 
@@ -211,6 +212,13 @@ def sanitize(p):
             m["length"] = lim(m.get("length"), 0.0, 1e6, 0.0)
             m["notes"] = [(lim(a, 0.0, 1e6, 0.0), lim(d, 1e-6, 1e6, 0.25), int(lim(k, 0, 127, 60)), lim(v, 1, 127, 100))
                           for a, d, k, v in m.get("notes", [])]
+            smf = m.get("smf")
+            if smf is not None and (not isinstance(smf, (bytes, bytearray)) or len(smf) > SMF_MAX):
+                m.pop("smf")
+                m.pop("expressive", None)
+                p.setdefault("warnings", []).append(f"MIDI region {m['name']!r}: its MIDI data was over "
+                                                    f"{SMF_MAX // (1024 * 1024)} MB: only its notes are carried")
+            m["expressive"] = bool(m.get("expressive")) and "smf" in m
     if n:
         p.setdefault("warnings", []).append(f"{n} value(s) in the project were not numbers, or out of range (gain, "
                                             f"pan, position, tempo or time signature): limited to what a session holds")
@@ -369,6 +377,13 @@ class Writer(A.Writer):
             made += 1
         return made
 
+    @staticmethod
+    def _discrete(src, smf):
+        """Hold each bend, pressure and CC 74 value until the next one (the engine glides between points otherwise)."""
+        from hypnomix.project import mpe
+        for prm in mpe.discrete_params(mpe.Facts(mpe.read_smf(smf))):
+            A.sub(src, "InterpolationStyle", parameter=prm, style="Discrete")
+
     def _midi(self, tr, playlist, sources_el, midi_dir):
         made = 0
         for k, m in enumerate(tr.get("midi", [])):
@@ -382,9 +397,15 @@ class Writer(A.Writer):
             while fn.lower() in self.midi_names:
                 fn, i = f"{stem} (imported {k + 1}) {i}.mid", i + 1
             self.midi_names.add(fn.lower())
-            A.write_smf(midi_dir / fn, m.get("notes", []), L)
+            if m.get("smf"):
+                (midi_dir / fn).write_bytes(bytes(m["smf"]))
+            else:
+                A.write_smf(midi_dir / fn, m.get("notes", []), L)
             sid = self.ids()
-            A.sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid, origin="")
+            src = A.sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid,
+                        origin="")
+            if m.get("expressive"):
+                self._discrete(src, m["smf"])
             rg = A.sub(playlist, "Region", name=m.get("name") or tr["name"], muted=int(bool(m.get("muted"))), opaque=0,
                        locked=0, video_locked=0, automatic=0, whole_file=0, external=0, sync_marked=0, left_of_split=0,
                        right_of_split=0, hidden=0, position_locked=0, valid_transients=0, start="b0",
