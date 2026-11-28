@@ -107,7 +107,7 @@
   /* ── make a group ── */
   function addTool() {
     const tools = HX.$('.arr-tools'); if (!tools || HX.$('#groupBtn')) return;
-    const b = h('button.btn.ghost#groupBtn', { 'data-info': 'Group tracks (⌘G): a group track with its own bus and fader, as in Live', onclick: () => G.create() }, 'Group…');
+    const b = h('button.btn.ghost#groupBtn', { title: 'Group tracks (⌘G): a group track with its own bus and fader, as in Live', 'data-info': 'Group tracks (⌘G): a group track with its own bus and fader, as in Live', onclick: () => G.create() }, 'Group…');
     const imp = HX.$('#importBtn');
     tools.insertBefore(b, imp || null);
   }
