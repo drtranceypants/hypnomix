@@ -277,5 +277,25 @@ class TestPlanStages(unittest.TestCase):
         self.assertTrue(all(f["plan"]["key"] == f["kind"] for f in fs))
 
 
+class TestReportNumbers(unittest.TestCase):
+    def test_a_hot_mix_reads_with_one_sign_quieter_and_one_crest(self):
+        from hypnomix.engineer import master as M
+        rng = np.random.default_rng(5)
+        n = SR * 6
+        t = np.arange(n) / SR
+        kick = np.sin(2 * np.pi * 60 * t) * np.exp(-(t % 0.5) * 14)
+        y = np.stack([kick * 0.9, kick * 0.9], axis=1) + rng.standard_normal((n, 2)) * 0.1
+        y = np.concatenate([np.zeros((SR * 2, 2)), y])             # a silent lead-in: top and tail trims it, which moves the crest
+        out, before, after, log = M.master(y, SR, -20, -1.0, glue_gr=0)
+        text = M.notes("Demo", before, after, log, -20, [])
+        self.assertNotIn("+-", text)
+        self.assertIn("dB, true-peak ceiling", text)
+        trade = dict((s, v) for s, v, _ in log)["Loudness vs damage"]
+        self.assertIn("quieter than the mix", trade)
+        self.assertNotIn("-", trade.split(" LU")[0])
+        self.assertIn(f"→ {after['crest']:.1f} dB", trade)           # the summary and the table give the same crest
+        self.assertIn(f"| {before['crest']:.1f} dB | {after['crest']:.1f} dB |", text)
+
+
 if __name__ == "__main__":
     unittest.main()

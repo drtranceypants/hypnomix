@@ -52,7 +52,7 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose first en
       <p><b>How import was checked.</b> Checked: .als through als2ardour's own tests; .logicx decoded from real packages saved by version 10.7, with fader values, mutes, plug-in names and region places compared with the window image each package stores of itself (the program that made them was not run), and one of them imported, opened in the HypnoMix engine on its silent test backend and its tracks, faders and regions read back; .dawproject, .rpp, .ptx and .aaf only with files made by the tests or stand-in readers. No imported session has been opened in a released DAW.</p>
     </div>
     <div class="term" data-label="HypnoMix Studio"><pre><span class="p">$</span> hypnomix project "Song/"               <span class="c"># what is in the session: tracks, buses, regions, plug-ins, automation</span>
-<span class="p">$</span> hypnomix project "Song/" --render      <span class="c"># render every track the way the session layers the regions</span>
+<span class="p">$</span> hypnomix project "Song/" --render      <span class="c"># render every track (mono, the session's length) the way the session layers the regions</span>
 <span class="p">$</span> hypnomix scan "Song/"                  <span class="c"># the first pass: one review list (or point at Song.ardour)</span>
 <span class="p">$</span> hypnomix review "hypnomix-out/scan/Song" --serve   <span class="c"># play A and B, approve or skip</span>
 <span class="p">$</span> hypnomix als2ardour "Song.als" "~/HypnoMix/Song"   <span class="c"># a Live set into a NEW session folder; read IMPORT-REPORT.md</span></pre></div>
