@@ -229,8 +229,19 @@
     };
   };
 
-  /* session clip grid derived from the arrangement: one scene per section */
+  /* session clip grid derived from the arrangement: one scene per section (or explicit cues when present) */
   HX.buildScenes = function (S) {
+    if (S.cues && S.cues.length) {
+      const byKey = new Map();
+      S.cues.forEach((cue) => byKey.set(cue.trackId + ':' + cue.slot, cue));
+      return S.sections.map((sec, si) => ({
+        name: sec.name, start: sec.start, len: sec.len,
+        slots: S.tracks.map((tr) => {
+          const cue = byKey.get(tr.id + ':' + si);
+          return cue ? { clipId: cue.clipId, name: cue.name, len: 16 } : null;
+        }),
+      }));
+    }
     return S.sections.map((sec) => ({
       name: sec.name, start: sec.start, len: sec.len,
       slots: S.tracks.map((tr) => {

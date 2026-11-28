@@ -18,7 +18,21 @@
   });
 
   HX.allTracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
-  HX.track = (id) => HX.allTracks().find((t) => t.id === id);
+  let trackIdxSess = null, trackIdxLen = -1, trackIdxRet = -1, trackIdxMap = new Map();
+  HX.track = (id) => {
+    const sess = S.session;
+    if (!sess) return undefined;
+    if (sess.master && sess.master.id === id) return sess.master;
+    const tl = sess.tracks.length, rl = sess.returns.length;
+    if (sess !== trackIdxSess || tl !== trackIdxLen || rl !== trackIdxRet) {
+      trackIdxMap = new Map();
+      for (let i = 0; i < tl; i++) trackIdxMap.set(sess.tracks[i].id, sess.tracks[i]);
+      for (let i = 0; i < rl; i++) trackIdxMap.set(sess.returns[i].id, sess.returns[i]);
+      if (sess.master) trackIdxMap.set(sess.master.id, sess.master);
+      trackIdxSess = sess; trackIdxLen = tl; trackIdxRet = rl;
+    }
+    return trackIdxMap.get(id);
+  };
   HX.findClip = (clipId) => {
     for (const t of HX.allTracks()) { const c = t.clips.find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }
     return (HX.takes && HX.takes.findClip(clipId)) || null;   // a region on a take lane (js/takes.js)
@@ -257,8 +271,18 @@
     HX.selectClick(e, trackId);
   };
 
-  HX.loadMock = function () {
-    S.session = HX.makeMockSession();
+  function wantBigMock(opts) {
+    if (opts && typeof opts.big === 'boolean') return opts.big;
+    try {
+      const q = typeof location !== 'undefined' && location.search;
+      if (!q) return false;
+      const v = new URLSearchParams(q).get('big');
+      return v === '1' || v === 'true';
+    } catch (_) { return false; }
+  }
+
+  HX.loadMock = function (opts) {
+    S.session = HX.makeMockSession({ big: wantBigMock(opts) });
     S.scenes = HX.buildScenes(S.session);
     S.history = []; S.future = [];
     S.ui.trackId = 't1'; S.ui.clipId = null; S.ui.trackSel = []; S.ui.selAnchor = null;
