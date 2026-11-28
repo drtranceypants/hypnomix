@@ -60,6 +60,26 @@ HX.edit({ trackId: 'm', param: 'fader' }, -12, 'Master volume').then(function ()
         self.assertEqual(r["freeSent"], ["track_set_fader_db"])
         self.assertEqual(r["freeHistory"], 1)
 
+    def test_undo_and_redo_of_a_control_now_held_are_refused_and_history_stays(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+var out = {};
+HX.edit({ trackId: 'a', param: 'fader' }, -6, 'Drums volume').then(function () {
+  HX.setAuto('a', { gain: 'play' }); sent.length = 0; asked.length = 0;
+  return HX.undo();
+}).then(function () {
+  out.hist = HX.S.history.length; out.fut = HX.S.future.length; out.sent = sent.length; out.local = HX.track('a').faderDb; out.asked = asked.length;
+  HX.setAuto('a', { gain: 'manual' });
+  return HX.undo();
+}).then(function () {
+  out.hist2 = HX.S.history.length; out.fut2 = HX.S.future.length; out.sent2 = sent.length;
+  HX.setAuto('a', { gain: 'play' }); asked.length = 0;
+  return HX.redo();
+}).then(function () { out.hist3 = HX.S.history.length; out.fut3 = HX.S.future.length; out.asked3 = asked.length; print(JSON.stringify(out)); });
+""", ["store.js"])
+        self.assertEqual((r["hist"], r["fut"], r["sent"], r["local"], r["asked"]), (1, 0, 0, -6, 1))
+        self.assertEqual((r["hist2"], r["fut2"], r["sent2"]), (0, 1, 1))
+        self.assertEqual((r["hist3"], r["fut3"], r["asked3"]), (0, 1, 1))
+
     def test_switching_the_automation_off_frees_the_fader(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.setAuto('r', { gain: 'play' });

@@ -192,6 +192,13 @@
     const ops = dir === 'undo' ? [...h.ops].reverse() : h.ops, key = dir === 'undo' ? 'before' : 'after', back = dir === 'undo' ? 'after' : 'before';
     const done = [], bad = [];
     let why = '';
+    const held = ops.find((o) => !viaEngine(o) && HX.autoHeld(o));   // a control that follows its automation now: not sent, said why, history as it was
+    if (held) {
+      from.push(h); HX.emit('history');
+      HX.log('err', dir + ' refused · ' + HX.heldReason(held));
+      HX.askHeld(held);
+      return;
+    }
     for (const o of ops) {
       if (viaEngine(o)) { done.push(o); continue; }
       HX.setLocal(o, o[key]);
