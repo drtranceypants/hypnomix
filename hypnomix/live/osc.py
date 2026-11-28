@@ -522,11 +522,17 @@ class Live:
         self.server.server_close()
 
 
+_CLI_COMMANDS = {"status", "tracks", "db", "nudge", "send", "pan", "mute", "solo", "devices", "params", "param",
+                 "paramd", "play", "stop", "cues", "snapshot", "restore", "arm", "inputs", "input", "monitor",
+                 "record", "reenable"}
+
+
 def _cli(argv):
     if not argv or argv[0] == "help" or any(x in ("-h", "--help") for x in argv):   # asking for help ("live -h", "live status -h") does nothing else: it does not even ask Live to answer
         print(__doc__); return
-    if argv[0].startswith("-"):
-        sys.exit(f"Unknown option: {argv[0]} (run `hypnomix live --help` to see commands).")
+    if argv[0] not in _CLI_COMMANDS:   # a typo or a flag: say so before asking Live anything (it used to print help and exit 0)
+        what = "option" if argv[0].startswith("-") else "command"
+        sys.exit(f"Unknown {what}: {argv[0]} (run `hypnomix live --help` to see commands).")
     live, cmd, a = Live(), argv[0], argv[1:]
     if not live.ping():
         sys.exit("Live isn't answering on port 11000. Open Live, then Settings > Link, Tempo & MIDI > "

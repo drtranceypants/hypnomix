@@ -107,5 +107,43 @@ class TestCliBadInput(unittest.TestCase):
             self.assertEqual(failures, [], "\n".join(failures))
 
 
+class TestRefusedBeforeAnything(unittest.TestCase):
+    """In-process, so they do not depend on whether Live happens to be running: a typo or a flag on `live` and
+    any option on `doctor` end in one sentence before Live is asked anything or a check runs."""
+
+    def test_live_refuses_unknown_option_or_command_before_asking_live(self):
+        from unittest import mock
+        from hypnomix.live import osc
+        for bad in ("--hx-no-such-flag-999", "-x", "bogus"):
+            with mock.patch.object(osc, "Live") as live:
+                with self.assertRaises(SystemExit) as cm:
+                    osc._cli([bad])
+            self.assertIsInstance(cm.exception.code, str, bad)
+            self.assertIn(bad, cm.exception.code)
+            self.assertEqual(len(cm.exception.code.splitlines()), 1, cm.exception.code)
+            live.assert_not_called()
+
+    def test_live_command_list_matches_its_dispatch(self):
+        import inspect
+        import re
+        from hypnomix.live import osc
+        src = inspect.getsource(osc._cli)
+        found = set(re.findall(r'cmd == "(\w+)"', src))
+        for group in re.findall(r"cmd in \(([^)]*)\)", src):
+            found |= set(re.findall(r'"(\w+)"', group))
+        self.assertEqual(found, osc._CLI_COMMANDS)
+
+    def test_doctor_refuses_an_option_without_running_its_checks(self):
+        from unittest import mock
+        from hypnomix import install
+        with mock.patch.object(install, "doctor_rows") as rows:
+            with self.assertRaises(SystemExit) as cm:
+                install.doctor(["--hx-no-such-flag-999"])
+        self.assertIsInstance(cm.exception.code, str)
+        self.assertIn("--hx-no-such-flag-999", cm.exception.code)
+        self.assertEqual(len(cm.exception.code.splitlines()), 1, cm.exception.code)
+        rows.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
