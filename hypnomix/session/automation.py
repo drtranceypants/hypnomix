@@ -233,7 +233,12 @@ def main():
     p = s.add_parser("dip"); p.add_argument("set"); p.add_argument("out"); p.add_argument("track"); p.add_argument("target")
     p.add_argument("db", type=float); p.add_argument("bar1", type=float); p.add_argument("bar2", type=float)
     p.add_argument("--ramp", type=float, default=1.0, help="ramp length in beats (default 1)"); p.set_defaults(f=cmd_dip); LV.add_force_flag(p)
-    a = ap.parse_args(); a.f(a)
+    a = ap.parse_args()
+    from hypnomix.session import automation_project as AP
+    if AP.is_project(a.set):
+        AP.dispatch(a)
+        return
+    a.f(a)
 
 
 if __name__ == "__main__":
