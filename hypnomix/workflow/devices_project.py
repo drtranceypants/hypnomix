@@ -92,10 +92,10 @@ def ace_eq_low_cut_hz(d):
     """High-pass frequency in Hz when an ACE EQ or ACE High/Low Pass Filter cuts the lows, else None."""
     if not ace_eq_low_cut(d):
         return None
-    for k in ("High Pass Frequency", "High Pass Cut off frequency", "High Pass Freq", "Low Cut", "Low Cut Frequency"):
+    for k in ("High Pass Frequency", "High Pass Cut off frequency"):
         if k in d.params:
             return float(d.params[k])
-    return 90.0
+    return 100.0 if "high/low pass" in d.name.lower() else 30.0     # each plug-in's own default when not saved
 
 
 def is_ace_reverb(d):
@@ -412,7 +412,8 @@ def review(p, R, role):
         notes.append("devices: more than one track is called " + ", ".join(f"'{n}'" for n in dup[:8])
                      + (" ..." if len(dup) > 8 else "") + ": their plug-ins are not judged (rename them and re-scan)")
     if skipped:
-        notes.append("devices: plug-ins on folder, MIDI or silent tracks not judged (no render of their own; the "
+        notes.append("devices: plug-ins on folder, MIDI or silent tracks not judged, apart from the delay and reverb "
+                     "space checks (no render of their own; the "
                      "master track's plug-ins are not read at all): "
                      + ", ".join(skipped[:8]) + (" ..." if len(skipped) > 8 else ""))
     return items, notes
