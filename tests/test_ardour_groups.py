@@ -362,7 +362,8 @@ class SidechainTest(Fixture):
         fs = SCP.findings(self.p, res, None)
         self.assertEqual(len(fs), 1, fs)
         self.assertIn("ACE Compressor on 'Bass' ducked by Drums", fs[0]["problem"])
-        self.assertEqual(fs[0]["applies"], "manual")
+        self.assertEqual(fs[0]["applies"], "set")                      # fix writes it into a new snapshot
+        self.assertEqual(fs[0]["edit"]["op"], "ace-sidechain")
         v = fs[0]["ace"]["values"]
         self.assertTrue(-60 <= v["Threshold"] <= 0 and 1 <= v["Ratio"] <= 20 and 0 <= v["Knee"] <= 8, v)
         self.assertEqual(fs[0]["ace"]["route_id"], "150")
