@@ -182,7 +182,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Safety and care:** a security pass (the Assistant runs only read-only commands without a click, wiki content is
   cleaned, updates are checked harder) and automatic disk care.
 - **Offline render with many warp markers:** `render` stretches each segment between warp markers with Rubber Band
-  (when installed), keeping pitch and landing hits within 3 ms of their markers (looped clips and systems without
+  (when installed), keeping pitch, landing hits (including markers on hits at +-20%) within 3 ms of their markers,
+  and keeping held notes (196 Hz and 55 Hz bass) within 2 dB across joins (looped clips and systems without
   Rubber Band fall back to varying-speed reads). Verified by unit tests on synthetic audio; not yet judged by ear on
   real songs.
 

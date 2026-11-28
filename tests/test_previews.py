@@ -295,6 +295,34 @@ class TimingPairs(TimingBase):
             self.assertAlmostEqual(o_tm, exp, delta=0.003)
             self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
 
+    def test_markers_on_hits_land_within_3_ms(self):
+        # 180 Hz decaying hit every 0.5 s, a marker on every hit, alternating +-20% stretches:
+        # every hit lands within 3 ms of its marker and of the varying-speed read (onset threshold 0.05)
+        self.assertFalse(R.WARP_TIMEMAP[0])
+        hit_times = [0.5 * i for i in range(1, 16)]
+        sig = np.zeros(int(8.5 * SR), dtype=np.float32)
+        ht = np.arange(int(0.15 * SR)) / SR
+        hit = (0.8 * np.exp(-ht / 0.035) * np.sin(2 * np.pi * 180.0 * ht)).astype(np.float32)
+        for s_t in hit_times:
+            i0 = int(round(s_t * SR))
+            sig[i0:i0 + len(hit)] += hit
+        wav = self.td / "drums_on_markers.wav"
+        sf.write(wav, sig, SR, subtype="PCM_24")
+        ratios = [1.2 if i % 2 == 0 else 0.8 for i in range(16)]
+        mk, cur_b = [(0.0, 0.0)], 0.0
+        for i, r in enumerate(ratios):
+            cur_b += (0.5 * r) * 2.0
+            mk.append((0.5 * (i + 1), cur_b))
+        als = write_set(self.td / "drums_on_markers.als", [track_xml(1, "Keys", wav, mk, end=cur_b)])
+        y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
+        for exp in (b / 2.0 for _, b in mk[1:-1]):
+            o_tm = onset(y_tm["Keys"], exp - 0.15)
+            o_vs = onset(y_vs["Keys"], exp - 0.15)
+            self.assertAlmostEqual(o_tm, exp, delta=0.003)
+            self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
+
     def test_a_one_core_computer_renders_every_stretch(self):
         # the stretches run in parallel; with one core they run one after another, and none is left silent
         with mock.patch.dict("os.environ", {"HYPNOMIX_NO_CACHE": "1"}):
@@ -305,18 +333,13 @@ class TimingPairs(TimingBase):
         np.testing.assert_allclose(y_one["Keys"], y_many["Keys"], atol=1e-4)
 
     def test_held_note_does_not_dip_at_warp_markers(self):
-        # 8 s held note (196 Hz, 6 harmonics, 0.3% vibrato) through 16 markers 0.5 s apart: the one-period
-        # (225-sample) rolling RMS across each join (the marker and the crossfade after it) never drops more than
-        # 1.5 dB below the varying-speed read, nor more than 2 dB below the level around it
+        # 8 s held notes (196 Hz and 55 Hz bass, 6 harmonics, 0.3% vibrato) through 16 markers 0.5 s apart:
+        # the one-period rolling RMS across each join (the marker and the crossfade after it) never drops more
+        # than 1.5 dB below the varying-speed read, nor more than 2 dB below the level around it
         t = np.arange(int(10.0 * SR)) / SR
         vib = 0.003 * np.sin(2 * np.pi * 5.0 * t)
-        phase = 2 * np.pi * 196.0 * (t + np.cumsum(vib) / SR)
-        held = sum((0.5 ** (h - 1)) * np.sin(h * phase) for h in range(1, 7)).astype(np.float32)
-        held /= np.max(np.abs(held)) * 1.2
-        wav = self.td / "held.wav"
-        sf.write(wav, held, SR, subtype="PCM_24")
 
-        def marker_dips(y, times, win=225):
+        def marker_dips(y, times, win):
             sq = y.astype(np.float64) ** 2
             cs = np.concatenate([[0.0], np.cumsum(sq)])
             rms = np.sqrt(np.maximum(1e-12, (cs[win:] - cs[:-win]) / win))
@@ -332,22 +355,29 @@ class TimingPairs(TimingBase):
                     for p in (0.04, 0.10, 0.12, 0.25)}
         patterns["random within +-15%"] = list(1.0 + rng.uniform(-0.15, 0.15, 16))
         patterns["rising 1% a stretch"] = [1.0 + 0.01 * i for i in range(16)]
-        for n, (pct, ratios) in enumerate(patterns.items()):
-            mk, cur_s = [(0.0, 0.0)], 0.0
-            for i, r in enumerate(ratios):
-                cur_s += 0.5 / r
-                mk.append((cur_s, (i + 1) * 1.0))
-            als = write_set(self.td / f"held_{n}.als", [track_xml(1, "Keys", wav, mk)])
-            y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
-            with mock.patch.object(R, "_HAVE_RB", [False]):
-                y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
-            times = [0.5 * i for i in range(1, 16)]
-            d_tm = marker_dips(y_tm["Keys"], times)
-            d_vs = marker_dips(y_vs["Keys"], times)
-            for t_m, tm_db, vs_db in zip(times, d_tm, d_vs):
-                msg = f"{pct} at {t_m:.1f}s: tm={tm_db:.2f} dB vs={vs_db:.2f} dB"
-                self.assertGreaterEqual(tm_db - vs_db, -1.5, msg)
-                self.assertGreaterEqual(tm_db, -2.0, msg)
+
+        for freq, win in ((196.0, 225), (55.0, 802)):
+            phase = 2 * np.pi * freq * (t + np.cumsum(vib) / SR)
+            held = sum((0.5 ** (h - 1)) * np.sin(h * phase) for h in range(1, 7)).astype(np.float32)
+            held /= np.max(np.abs(held)) * 1.2
+            wav = self.td / f"held_{int(freq)}.wav"
+            sf.write(wav, held, SR, subtype="PCM_24")
+            for n, (pct, ratios) in enumerate(patterns.items()):
+                mk, cur_s = [(0.0, 0.0)], 0.0
+                for i, r in enumerate(ratios):
+                    cur_s += 0.5 / r
+                    mk.append((cur_s, (i + 1) * 1.0))
+                als = write_set(self.td / f"held_{int(freq)}_{n}.als", [track_xml(1, "Keys", wav, mk)])
+                y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
+                with mock.patch.object(R, "_HAVE_RB", [False]):
+                    y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
+                times = [0.5 * i for i in range(1, 16)]
+                d_tm = marker_dips(y_tm["Keys"], times, win)
+                d_vs = marker_dips(y_vs["Keys"], times, win)
+                for t_m, tm_db, vs_db in zip(times, d_tm, d_vs):
+                    msg = f"{int(freq)}Hz {pct} at {t_m:.1f}s: tm={tm_db:.2f} dB vs={vs_db:.2f} dB"
+                    self.assertGreaterEqual(tm_db - vs_db, -1.5, msg)
+                    self.assertGreaterEqual(tm_db, -2.0, msg)
 
     def test_a_midi_note_nudge_is_refused_with_the_reason(self):
         f = dict(self.f, problem="beat hit 40 ms early against the band (MIDI note)")

@@ -356,7 +356,10 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
     pad = 4096                                           # context samples on each side for Rubber Band's FFT window
     xfade = 1024                                         # ~23 ms crossfade at segment boundaries (a short one dips held
                                                          # notes: neighbouring runs come out at different phases)
-    max_lag = int(round(0.003 * SR))                     # +-3 ms phase-alignment search window
+    max_lag = int(round(0.012 * SR))                     # +-12 ms search covers a full half-period down to ~42 Hz
+    small_lag = int(round(0.003 * SR))                   # prefer +-3 ms when correlation is already high
+    trans_win = int(round(0.012 * SR))                   # 12 ms window on each side of a marker to spot a hit
+    pre_xfade = min(256, xfade)                          # ~5.8 ms pre-marker fade when a marker sits on a hit
     try:
         with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
             def _render_seg(item):
@@ -383,7 +386,7 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                     st = sf.read(fo, always_2d=True)[0].mean(1)
                     start = int(round(pad * k))
                     seg = np.pad(st, (0, max(0, start + need_out - len(st))))[start:start + need_out]
-                return oy0, oy1, ext_l, ext_r, seg
+                return x0, oy0, oy1, ext_l, ext_r, seg
 
             nw = min(4, os.cpu_count() or 1, len(segs))
             if nw > 1:
@@ -394,13 +397,33 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
     except Exception:
         return None
     out = np.zeros(clip_len, dtype=np.float64)
-    for i, (oy0, oy1, ext_l, ext_r, seg) in enumerate(rendered):
+    for i, (x0, oy0, oy1, ext_l, ext_r, seg) in enumerate(rendered):
         olen = oy1 - oy0
         if i == 0:
             end = min(clip_len, oy1 + (min(xfade, ext_r) if len(rendered) > 1 else 0))
             n = end - oy0
             if n > 0:
                 out[oy0:end] = seg[ext_l:ext_l + n]
+            continue
+        # If the marker sits on a transient (energy jumps sharply at x0 in the source), take the hit
+        # from the incoming run with zero lag shift and crossfade just before the marker so the
+        # outgoing run's extension never smears or pulls the attack early.
+        ix0 = int(round(x0))
+        pre_s = srcm[max(0, ix0 - trans_win):ix0]
+        post_s = srcm[ix0:min(len(srcm), ix0 + trans_win)]
+        pre_rms = float(np.sqrt(np.mean(pre_s * pre_s))) if len(pre_s) else 0.0
+        post_rms = float(np.sqrt(np.mean(post_s * post_s))) if len(post_s) else 0.0
+        if post_rms > 1e-3 and post_rms > 3.0 * max(pre_rms, 1e-6):
+            pov = min(pre_xfade, oy0, ext_l)
+            if pov > 0:
+                fade = 0.5 - 0.5 * np.cos(np.pi * np.arange(pov) / pov)
+                out[oy0 - pov:oy0] = out[oy0 - pov:oy0] * (1.0 - fade) + seg[ext_l - pov:ext_l] * fade
+            rem_end = min(clip_len, oy1 + (min(xfade, ext_r) if i < len(rendered) - 1 else 0))
+            n = rem_end - oy0
+            if n > 0:
+                avail = min(n, len(seg) - ext_l)
+                if avail > 0:
+                    out[oy0:oy0 + avail] = seg[ext_l:ext_l + avail]
             continue
         ov = min(xfade, olen, clip_len - oy0)
         best_lag, best_r = 0, 1.0
@@ -417,8 +440,14 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                     ce = cs[ov:] - cs[:-ov]
                     denom = np.sqrt(ref_e * np.maximum(ce, 1e-18))
                     scores = np.where(ce > 1e-12, corr / denom, -2.0)
-                    best_lag = lo + int(np.argmax(scores))
-                    best_r = float(np.clip(scores[best_lag - lo], 0.0, 1.0))
+                    s_lo = max(lo, -small_lag) - lo
+                    s_hi = min(hi, small_lag) - lo
+                    if s_hi >= s_lo and float(np.max(scores[s_lo:s_hi + 1])) >= 0.85:
+                        idx = s_lo + int(np.argmax(scores[s_lo:s_hi + 1]))
+                    else:
+                        idx = int(np.argmax(scores))
+                    best_lag = lo + idx
+                    best_r = float(np.clip(scores[idx], 0.0, 1.0))
         if ov > 0:
             fade = 0.5 - 0.5 * np.cos(np.pi * np.arange(ov) / ov)
             s_start = ext_l + best_lag
