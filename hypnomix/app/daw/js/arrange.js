@@ -251,6 +251,21 @@
       const label = c.name + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? '  · reading peaks…' : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
       ctx.fillText(label, Math.max(x, 0) + 4, y + head / 2 + 0.5);
     }
+    if (c.fx && c.fx.length) {
+      const badge = 'FX ' + c.fx.length;
+      ctx.font = '700 9px ' + HX.css('--mono');
+      const bw = Math.ceil(ctx.measureText(badge).width) + 8;
+      const bh0 = Math.min(13, Math.max(10, head || hgt - 2));
+      const bx = x + w - bw - 3;
+      const by0 = y + (head ? (head - bh0) / 2 : 1);
+      if (bx > x + 2) {
+        ctx.fillStyle = 'rgba(0,0,0,.72)';
+        ctx.fillRect(bx, by0, bw, bh0);
+        ctx.fillStyle = '#fff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badge, bx + 4, by0 + bh0 / 2 + 0.5);
+      }
+    }
     const by = y + head, bh = hgt - head;
     const ink = colors.light ? shade(col, 0.42) : col; // waveforms need more contrast on the pale body
     if (c.kind === 'midi') drawNotes(ctx, c, x, by, w, bh, ink);

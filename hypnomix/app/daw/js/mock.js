@@ -223,4 +223,121 @@
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
     },
   };
+
+  /* ── mock region effects (region_fx_* tools, used until the engine side is accepted) ── */
+  HX.MOCK_PLUGINS = [
+    { pluginId: 'lv2:urn:ardour:a-eq', name: 'ACE EQ', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Low', 0, -15, 15, 'dB'), P('Mid', 0, -15, 15, 'dB'), P('High', 0, -15, 15, 'dB'), P('Out', 0, -12, 12, 'dB')] },
+    { pluginId: 'lv2:urn:ardour:a-comp', name: 'ACE Compressor', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Thresh', -18, -48, 0, 'dB'), P('Ratio', 3, 1, 20, ':1'), P('Attack', 10, 0.1, 100, 'ms'), P('Release', 80, 10, 500, 'ms')] },
+    { pluginId: 'lv2:urn:ardour:a-reverb', name: 'ACE Reverb', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Room', 50, 0, 100, '%'), P('Decay', 1.8, 0.2, 8, 's'), P('Wet', 25, 0, 100, '%')] },
+    { pluginId: 'lv2:urn:ardour:a-delay', name: 'ACE Delay', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Time', 250, 10, 1000, 'ms'), P('Feedback', 30, 0, 95, '%'), P('Mix', 20, 0, 100, '%')] },
+    { pluginId: 'lv2:urn:hypnomix:saturator', name: 'HypnoMix Saturator', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Drive', 3, 0, 24, 'dB'), P('Mix', 50, 0, 100, '%')] },
+  ];
+
+  let rfxSeq = 0;
+  function findClipObj(regionId) {
+    const f = HX.findClip && HX.findClip(regionId);
+    return f ? f.clip : null;
+  }
+
+  HX.mockRegionFx = {
+    list(regionId) {
+      const c = findClipObj(regionId);
+      if (!c) return { regionId, effects: [] };
+      c.fx = c.fx || [];
+      return { regionId, effects: c.fx.map((e, i) => Object.assign({}, e, { index: i })) };
+    },
+    add(regionId, plugin) {
+      const c = findClipObj(regionId);
+      if (!c) return null;
+      c.fx = c.fx || [];
+      const tpl = HX.MOCK_PLUGINS.find((p) => p.pluginId === (plugin.pluginId || plugin.uniqueId) || p.name === plugin.name);
+      const params = (tpl ? tpl.params : [P('Mix', 50, 0, 100, '%')]).map((p) => Object.assign({}, p));
+      const fx = { id: 'rfx' + (++rfxSeq), pluginId: plugin.pluginId || plugin.uniqueId || plugin.name, name: plugin.name, on: true, params };
+      c.fx.push(fx);
+      return fx;
+    },
+    remove(regionId, fxId) {
+      const c = findClipObj(regionId);
+      if (!c || !c.fx) return false;
+      const idx = c.fx.findIndex((e) => e.id === fxId);
+      if (idx < 0) return false;
+      c.fx.splice(idx, 1);
+      return true;
+    },
+    setEnabled(regionId, fxId, enabled) {
+      const c = findClipObj(regionId);
+      const fx = c && c.fx && c.fx.find((e) => e.id === fxId);
+      if (!fx) return false;
+      fx.on = !!enabled;
+      return true;
+    },
+    setParam(regionId, fxId, paramIndex, value) {
+      const c = findClipObj(regionId);
+      const fx = c && c.fx && c.fx.find((e) => e.id === fxId);
+      if (!fx || !fx.params || !fx.params[paramIndex]) return false;
+      const p = fx.params[paramIndex];
+      p.v = Math.max(p.min, Math.min(p.max, Number(value)));
+      return true;
+    },
+  };
+
+  HX.regionFx = {
+    isLive() {
+      return !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.tools && HX.liveEngine.tools.has('region_fx_list'));
+    },
+    async list(c) {
+      if (this.isLive() && c.real) {
+        const res = await HX.mcp.call('region_fx_list', { regionId: c.id });
+        c.fx = (res && res.effects) || [];
+        return c.fx;
+      }
+      return HX.mockRegionFx.list(c.id).effects;
+    },
+    async add(t, c, plugin) {
+      if (this.isLive() && c.real) {
+        await HX.mcp.call('region_fx_add', { regionId: c.id, pluginId: plugin.pluginId || plugin.uniqueId });
+        await this.list(c);
+      } else {
+        HX.mockRegionFx.add(c.id, plugin);
+        HX.log('mock', 'region_fx_add ' + JSON.stringify({ regionId: c.id, plugin: plugin.name }));
+      }
+      HX.emit('select');
+      HX.emit('session');
+    },
+    async remove(t, c, fx) {
+      if (this.isLive() && c.real) {
+        await HX.mcp.call('region_fx_remove', { regionId: c.id, fxId: fx.id });
+        await this.list(c);
+      } else {
+        HX.mockRegionFx.remove(c.id, fx.id);
+        HX.log('mock', 'region_fx_remove ' + JSON.stringify({ regionId: c.id, fxId: fx.id }));
+      }
+      HX.emit('select');
+      HX.emit('session');
+    },
+    async setEnabled(t, c, fx, on) {
+      if (this.isLive() && c.real) {
+        await HX.mcp.call('region_fx_set_enabled', { regionId: c.id, fxId: fx.id, enabled: !!on });
+        await this.list(c);
+      } else {
+        HX.mockRegionFx.setEnabled(c.id, fx.id, on);
+        HX.log('mock', 'region_fx_set_enabled ' + JSON.stringify({ regionId: c.id, fxId: fx.id, enabled: !!on }));
+      }
+      HX.emit('select');
+    },
+    async setParam(t, c, fx, pIdx, val) {
+      if (this.isLive() && c.real) {
+        await HX.mcp.call('region_fx_set_param', { regionId: c.id, fxId: fx.id, index: pIdx, value: val });
+      } else {
+        HX.mockRegionFx.setParam(c.id, fx.id, pIdx, val);
+        HX.log('mock', 'region_fx_set_param ' + JSON.stringify({ regionId: c.id, fxId: fx.id, index: pIdx, value: val }));
+      }
+      HX.emit('select');
+    },
+  };
 })();
