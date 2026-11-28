@@ -169,6 +169,7 @@
     return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3);
   };
   HX.bbtStr = function (beats) {
+    if (HX.grid) return HX.grid.bbt(beats);   /* the tempo map's bars (js/tempogrid.js) */
     const bar = Math.floor(beats / 4) + 1;
     const beat = Math.floor(beats % 4) + 1;
     const six = Math.floor((beats % 1) * 4) + 1;

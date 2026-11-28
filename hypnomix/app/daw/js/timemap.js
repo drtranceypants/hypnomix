@@ -259,7 +259,11 @@
       barToBeat: barToBeat,
       beatToBar: beatToBar,
       bpmAt: bpmAt,
-      gridLines: gridLines
+      gridLines: gridLines,
+      meterAtBar: function (bar) {
+        const m = meterAtBar(meters, bar);
+        return { bar: m.bar, divisionsPerBar: m.divisionsPerBar, noteValue: m.noteValue, divQ: m.divQ, barQ: m.barQ };
+      }
     };
   };
 })();

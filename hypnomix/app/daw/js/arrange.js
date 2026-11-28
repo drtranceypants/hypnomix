@@ -207,12 +207,13 @@
     const gy = R.find((r) => r.t.isReturn || r.t.isMaster).y - GAP;
     ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, gy, w, GAP);
     // grid
-    const b0 = Math.floor(sx), b1 = Math.ceil(B(w));
-    let gEvery = 1; while (gEvery * 4 * z < 10) gEvery *= 2; // zoomed far out: every 2nd, 4th… bar, never a solid wash
-    for (let b = b0; b <= b1; b++) {
-      const x = Math.round(X(b)) + 0.5;
-      if (b % 4 === 0) { if ((b / 4) % gEvery) continue; ctx.fillStyle = (b / 4) % (4 * gEvery) === 0 ? colors['--grid2'] : colors['--grid1']; ctx.fillRect(x, 0, 1, R.total); }
-      else if (z > 14) { ctx.fillStyle = colors['--grid1']; ctx.globalAlpha = 0.5; ctx.fillRect(x, 0, 1, R.total); ctx.globalAlpha = 1; }
+    /* bars and beats from the tempo map (js/tempogrid.js): a tempo change or a ramp moves them; zoomed far out
+       every 2nd, 4th… bar, never a solid wash */
+    const GL = HX.grid.lines(Math.floor(sx), Math.ceil(B(w)), z);
+    for (const gl of GL) {
+      const x = Math.round(X(gl.at)) + 0.5;
+      if (gl.kind === 'bar') { ctx.fillStyle = (gl.bar - 1) % (4 * GL.step) === 0 ? colors['--grid2'] : colors['--grid1']; ctx.fillRect(x, 0, 1, R.total); }
+      else { ctx.fillStyle = colors['--grid1']; ctx.globalAlpha = gl.kind === 'sub' ? 0.25 : 0.5; ctx.fillRect(x, 0, 1, R.total); ctx.globalAlpha = 1; }
     }
     // loop
     const L = S.session.loop;
@@ -387,14 +388,15 @@
     ctx.fillStyle = Lp.on ? colors['--acc'] : colors['--tx3']; ctx.globalAlpha = Lp.on ? 0.9 : 0.35;
     ctx.fillRect(X(Lp.start), ly, (Lp.end - Lp.start) * z, 3); ctx.globalAlpha = 1;
     // bars
-    const minPx = 34; let every = 1; while (every * 4 * z < minPx) every *= 2;
+    const RL = HX.grid.lines(S.ui.scrollX, B(w), z).filter((gl) => gl.kind === 'bar');
+    const minPx = 34; let every = 1; while (every * RL.barPx < minPx && every < 1024) every *= 2;
     ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'alphabetic';
-    for (let bar = Math.floor(S.ui.scrollX / 4); bar * 4 < B(w); bar++) {
-      const x = Math.round(X(bar * 4)) + 0.5;
-      const major = bar % every === 0;
+    for (const gl of RL) {
+      const x = Math.round(X(gl.at)) + 0.5;
+      const major = (gl.bar - 1) % every === 0;
       ctx.fillStyle = major ? colors['--tx2'] : colors['--tx3'];
       ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
-      if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(bar + 1), x + 3, TOP_H - 6); }
+      if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
     }
     // findings markers in the ruler
     S.findings.forEach((f) => {
@@ -628,7 +630,7 @@
       finally { go.disabled = false; go.textContent = 'Import'; }
     });
   }
-  function snap(b) { const s = snapBeats(); return Math.round(b / s) * s; }
+  function snap(b) { return HX.grid.snap(b, snapBeats()); }   /* to the bars and beats of the tempo map */
 
   function bindTop() {
     topCv.addEventListener('pointerdown', (e) => {

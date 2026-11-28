@@ -427,9 +427,25 @@ the page asks the app what it carries (`POST /api/daw/carries {track_id}` → `{
 two refusals in the app's words, "" when allowed) and refuses a level or plug-in write there before sending it (a
 drag does not start); clearing a point is still allowed. The draggable points of a level lane are where its line turns or is flat; the
 S-curve's own points are drawn, not dragged. The **Tempo** button shows `tempo_get_map` as a row at the top: each
-tempo point, a ramp drawn as a slope to its end tempo, labelled; the bar grid still counts at the first tempo. With the
+tempo point, a ramp drawn as a slope to its end tempo (even in beats, so a curve in time), labelled. The bar grid,
+the bar ruler, snapping and the bar / beat readout go through the same map (`daw/js/tempogrid.js` over `HX.timemap`,
+read at load, after the Assistant's changes and when the first tempo changes): a tempo change moves the bars after it
+and a ramp spaces them as it goes, while clips and automation stay on the time axis; with no engine map the grid is the
+session's tempo and meter (`tests/test_daw_tempogrid.py`). With the
 mock session the first vocal track has a fader lane with one ride. Tested with stand-ins (`tests/test_daw_automation.py`)
 and in a browser against a development build of the engine on its silent test backend.
+
+**Live warp in the clip detail** (`daw/js/warpctl.js`, with small hooks in `devices.js`, `regions.js` and `live.js`).
+On an engine that lists `region_set_follow_tempo` (and with the mock session, as a local change) an audio clip's detail
+adds three rows: **Warp** (not warped, heard as it plays, follows the tempo, rendered into files, from the region
+listing's `warped` / `warpEngine` / `followTempo` and `region_get_warp`), a **Follow tempo** button (a real button with
+`aria-pressed`, so Tab and Space reach it; `region_set_follow_tempo {region_id, on}`, engine undo step *follow tempo* /
+*stop following tempo*) and a **Mode** select (smooth, mixed, crisp; `region_set_warp_mode`, step *warp mode*; enabled
+for a region with a live warp or that follows the tempo). Both are heard at once (the engine stretches while it plays).
+A region whose warp is rendered into files is not switched here (the engine would make it two undo steps): the button
+says to ask the Assistant. After each change the page reads `region_get_warp` back; the live refresh compares
+`warpEngine` and `followTempo` too, so a change made elsewhere shows up. Tested with stand-ins
+(`tests/test_daw_warpctl.py`) and in a browser against a development build of the engine.
 
 **Takes and comping** (`daw/js/takes.js`, with small hooks in `arrange.js`, `store.js` and `regions.js`). On the
 engine a track's takes are its playlists named `<track>.take N` (`take_list`); the track plays its comp, its active

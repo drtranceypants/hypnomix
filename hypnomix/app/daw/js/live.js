@@ -379,6 +379,7 @@
         const beat = HX.pos(); S.session.tempo = Math.round(info.tempoBpm * 100) / 100;
         if (T.playing) { T.anchorBeat = beat; T.anchorT = performance.now(); } else T.stopBeat = beat;
         HX.$('#tempo').textContent = S.session.tempo.toFixed(2);
+        if (HX.grid) HX.grid.load();
       }
       if (structural) HX.emit('session-light');
       if (g === gen) await L.refreshRegionsCheap(g);
@@ -390,8 +391,8 @@
      elsewhere shows up within a few refreshes without asking for every region every 3 seconds */
   const REGION_INFO_PER_TICK = 6;
   let regionCursor = 0;
-  const regionSig = (list) => list.map((g) => [g.regionId, g.startSample, g.lengthSamples, !!g.muted].join(':')).join('|');
-  const clipSig = (t) => t.clips.filter((c) => c.real).slice().sort((a, b) => a.pos - b.pos).map((c) => [c.id, c.pos, c.lenS, !!c.muted].join(':')).join('|');
+  const regionSig = (list) => list.map((g) => [g.regionId, g.startSample, g.lengthSamples, !!g.muted, g.warpEngine || '', !!g.followTempo].join(':')).join('|');
+  const clipSig = (t) => t.clips.filter((c) => c.real).slice().sort((a, b) => a.pos - b.pos).map((c) => [c.id, c.pos, c.lenS, !!c.muted, c.warpEngine || '', !!c.followTempo].join(':')).join('|');
   L.refreshRegionsCheap = async function (g) {
     if (!HX.refreshRegions || HX.dragging || (HX.editBusy && HX.editBusy())) return;
     const changed = [];
@@ -492,11 +493,11 @@
     el.textContent = m[0] + ' / ' + m[1];
     el.parentElement.dataset.info = 'Time signature' + (HX.mcp.connected ? (L.meta && L.meta.meter ? ' · from the saved session' : ' · the engine does not report it: 4 / 4 assumed') : '');
   }
-  /* bars and beats in the session's meter (beats are quarter notes) */
+  /* bars and beats in the session's meter (beats are quarter notes); js/tempogrid.js reads them from the tempo map */
   const bbt4 = HX.bbtStr;
   HX.bbtStr = function (beats) {
     const m = S.session && S.session.meter;
-    if (!m || (m[0] === 4 && m[1] === 4)) return bbt4(beats);
+    if (HX.grid || !m || (m[0] === 4 && m[1] === 4)) return bbt4(beats);
     const q = 4 / m[1], bar = m[0] * q;
     return (Math.floor(beats / bar) + 1) + '. ' + (Math.floor((beats % bar) / q) + 1) + '. ' + (Math.floor(((beats % q) / q) * 4) + 1);
   };
