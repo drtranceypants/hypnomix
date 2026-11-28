@@ -257,6 +257,46 @@ def _fade(rg, tag, clock, active, sr):
     return L, [(t / L, g) for t, g in pts]
 
 
+WARP_MODES = ("smooth", "mixed", "crisp")
+
+
+def parse_warp(text):
+    """A region's live warp (the region property "warp": "v=2;mode=..;follow=0|1;bpm=..;qref=..;sref=..;b=beat:src,..;
+    a=natural:source,..") -> {"engine": "live", "mode", "follow", "bpm", "qref", "sref", "beats": [(beat, source
+    frame)], "anchors": [(natural frame, source frame)]}, or None when there is none (empty, or not one the engine
+    would read: an unknown version, a bad number, no anchors and not following)."""
+    if not text:
+        return None
+    f = {}
+    for part in str(text).split(";"):
+        k, eq, v = part.partition("=")
+        if eq:
+            f[k.strip()] = v.strip()
+    if f.get("v") != "2":
+        return None
+
+    def pairs(s):
+        out = []
+        for item in (s or "").split(","):
+            a, colon, b = item.partition(":")
+            if colon:
+                out.append((float(a), float(b)))
+        return out
+    try:
+        follow = f.get("follow") == "1"
+        out = {"engine": "live", "mode": f.get("mode") if f.get("mode") in WARP_MODES else "smooth", "follow": follow,
+               "bpm": float(f["bpm"]) if follow and "bpm" in f else None,
+               "qref": float(f.get("qref", 0)) if follow else None, "sref": float(f.get("sref", 0)) if follow else None,
+               "beats": pairs(f.get("b")) if follow else [], "anchors": pairs(f.get("a"))}
+    except ValueError:
+        return None
+    if follow and not (out["bpm"] and out["bpm"] > 0):
+        return None
+    if not follow and not out["anchors"]:
+        return None
+    return out
+
+
 def region(rg, clock, srcs, version, sr, warn, tname):
     if version >= 7000:
         length, start = clock.cnt(rg.get("length"))
@@ -283,10 +323,22 @@ def region(rg, clock, srcs, version, sr, warn, tname):
         e = rg.find("Envelope")
         if e is not None and not yes(e.get("default")):
             env = events(e.find("AutomationList"), clock) or None
-    # a stretched region (stretch != 1) already plays a new, stretched file: nothing to follow here
+    # a stretched region (stretch != 1) already plays a new, stretched file: nothing to follow here; nor does a warp
+    # rendered into files (a WarpMap child: the region plays the rendered files). A live warp plays the original files
+    # through its anchors: followed as stretch markers (take time, source seconds). A region that follows the tempo
+    # plays its clip beats on the session's bars: marked as bent timing, heard at its own speed in the checks' renders
+    warp = parse_warp(rg.get("warp")) if audio else None
+    if warp is None and audio and rg.find("WarpMap") is not None:
+        warp = {"engine": "render", "mode": None, "follow": False, "bpm": None, "anchors": [], "beats": []}
+    bent = 0
+    if warp and warp["engine"] == "live":
+        if warp["anchors"] and not warp["follow"]:
+            take.stretch = [(n / sr - offset, s / sr) for n, s in warp["anchors"]]
+        bent = max(1, len(warp["anchors"]) or len(warp["beats"]))
     return Clip(name=rg.get("name", ""), start=start, length=length, takes=[take], gain=1.0, fade_in=fi,
                 fade_out=fo, fade_in_curve=fic, fade_out_curve=foc, envelope=env, muted=yes(rg.get("muted", "0")),
-                opaque=yes(rg.get("opaque", "1")), layer=int(num(rg.get("layering-index"), 0)), native=rg)
+                opaque=yes(rg.get("opaque", "1")), layer=int(num(rg.get("layering-index"), 0)), stretch_markers=bent,
+                warp=warp, native=rg)
 
 
 # ---------------------------------------------------------------- routes

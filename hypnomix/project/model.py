@@ -74,6 +74,7 @@ class Clip:
     envelope: list = None          # clip gain envelope [(seconds from the clip start, gain)]
     opaque: bool = False           # covers the clips under it (Ardour layers) instead of mixing with them
     layer: int = 0                 # stacking order when clips overlap: higher plays on top
+    warp: dict = None              # a HypnoMix Studio region's warp: engine live | render, mode, follow, bpm, anchors
     native: object = None
 
     @property

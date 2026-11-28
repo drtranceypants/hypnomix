@@ -78,16 +78,21 @@ class Engine:
             raise EngineError(f"{name}: {(out.get('content') or [{}])[0].get('text', 'error')}")
         return out.get("structuredContent", out)
 
-    def has(self, *tools):
-        """True when the engine offers these tools (an older engine has no group_* tools)."""
+    def tool_schemas(self):
+        """{tool name: input schema} the engine offers (tools/list); {} when it does not answer."""
         self.n += 1
         body = json.dumps({"jsonrpc": "2.0", "id": self.n, "method": "tools/list"}).encode()
         req = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
         try:
             with loopback.urlopen(req, timeout=self.timeout) as r:      # this computer only: no proxy, no redirect
-                names = {t.get("name") for t in json.loads(r.read()).get("result", {}).get("tools", [])}
+                tools = json.loads(r.read()).get("result", {}).get("tools", [])
+            return {t.get("name"): (t.get("inputSchema") or {}) for t in tools if isinstance(t, dict)}
         except (urllib.error.URLError, OSError, ValueError, AttributeError, TypeError):
-            return False
+            return {}
+
+    def has(self, *tools):
+        """True when the engine offers these tools (an older engine has no group_* tools)."""
+        names = self.tool_schemas()
         return all(t in names for t in tools)
 
 
