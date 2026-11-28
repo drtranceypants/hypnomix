@@ -532,6 +532,22 @@ anything that has to happen in the DAW (an EQ cut, a fader move) is listed as a 
 into a checklist with markers or a marker file). `preflight` checks the exported files first. `prep`, `automix`,
 `masking`, `tune`, `vocalign`, `master`, `translate` and `qc` all work on files from any DAW.
 
+### Finishing exported stems
+
+The stem finisher (a library the stem exports will call; there is no command for it yet) turns a folder of raw
+32-bit float stems that all start at the same sample into delivered files. It names them from a pattern
+(`{n}` track number, `{track}`, `{group}`, `{mode}`, `{song}`; characters other systems refuse become `-`, and two
+stems that would get the same name get ` 2`, ` 3`), converts the sample rate, writes 16-bit, 24-bit or 32-bit float
+(TPDF dither below 32-bit float only), and can write a stem whose left and right are identical as mono. The tail is
+the full length, a fixed number of seconds past the last moment the summed stems reach -90 dBFS, or `auto`: kept
+until the sum has stayed below -90 dBFS for 1 s, but never more than 30 s (or the cap you set) past the last
+moment it reaches -60 dBFS, so steady hiss cannot keep a long silence. Beside the files it writes `stems.json`: per
+stem the source track, group, mode (dry, fx, fader or sends), DAW, length, start offset (as given), sample rate,
+bit depth, dither, peak, true peak and integrated loudness, and, given the mix, whether the stems add up to it
+(the same check as `versions`, with the leftover in dB). It never overwrites: an output folder that already holds
+a name it would write is refused before anything is written, and a write that fails part way removes the files it
+wrote. Checked on generated audio only; not yet on stems exported from a DAW.
+
 ## With an AI agent
 
 The `first-pass` skill (`skills/first-pass/SKILL.md`) runs the whole loop: preferences, one read-only

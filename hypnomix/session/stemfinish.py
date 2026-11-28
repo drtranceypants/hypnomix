@@ -11,9 +11,13 @@ Public entry point:
     sample_rate   target sample rate in Hz, resampled with scipy.signal.resample_poly (default None = keep)
     bit_depth     "16", "24", or "32f" (also accepts ints 16, 24, 32; default "24")
     dither        "none" or "tpdf" (only applied below 32f; default "tpdf" for 16-bit, "none" otherwise)
-    tail          None (keep full length), fixed seconds (float >= 0), or "auto" (keep until the summed stems
-                  fall below -90 dBFS for 1 s, capped at max_tail_s)
-    max_tail_s    cap in seconds for auto tail past the last active audio (default 30.0)
+    tail          None (keep full length), fixed seconds (float >= 0), or "auto".
+                  Both trim modes measure the summed stems in 20 ms blocks. Fixed seconds keeps that many seconds
+                  past the last block at or above -90 dBFS (0 cuts right there: anything left is below -90 dBFS,
+                  and shorter stems are padded with silence). "auto" keeps until the sum has stayed below -90 dBFS
+                  for 1 s, but never more than max_tail_s past the last block at or above -60 dBFS, so a steady
+                  noise floor or hum between -90 and -60 dBFS cannot keep a long run of near-silence.
+    max_tail_s    cap in seconds for the auto tail, counted from the last block at or above -60 dBFS (default 30.0)
     mono_if_mono  write a 1-channel WAV when L and R are identical (default False)
     mix           optional path to a mix WAV for a sum / null check (reuses engineer/versions.py)
     song          song name for {song} and the manifest (default: raw_dir's folder name)
@@ -24,7 +28,12 @@ Public entry point:
     tracks        optional per-track metadata: dict keyed by raw filename or stem, or list aligned with sorted files
 
 Nothing existing is ever overwritten: if `out_dir` already holds any file this run would write (including
-`stems.json`), `finish` refuses with StemFinishError before writing anything.
+`stems.json`), `finish` refuses with StemFinishError before writing anything. A missing mix, an unreadable stem
+and a bad option are refused before anything is written too; if a write fails part way, the files this run
+wrote are removed again (and the folder, if this run made it and it is empty).
+
+`start_offset_s` in the manifest is metadata passed in (opts, `tracks` or a `meta.json` sidecar): the raw stems
+all start at the same sample and are not shifted.
 """
 from __future__ import annotations
 
@@ -43,6 +52,7 @@ from hypnomix.engineer import versions
 
 VALID_MODES = ("dry", "fx", "fader", "sends")
 TAIL_THRESHOLD_DB = -90.0
+TAIL_CAP_FROM_DB = -60.0
 TAIL_HOLD_S = 1.0
 DEFAULT_MAX_TAIL_S = 30.0
 MONO_TOL = 1e-6
@@ -171,7 +181,7 @@ def _format_stem_name(pattern: str, meta: dict, song: str) -> str:
     }
     try:
         rendered = pattern.format(**tokens)
-    except (KeyError, ValueError) as e:
+    except (KeyError, ValueError, IndexError, AttributeError, TypeError) as e:
         raise StemFinishError(f"invalid naming pattern {pattern!r}: {e}") from e
     if rendered.lower().endswith(".wav"):
         rendered = rendered[:-4]
@@ -239,9 +249,10 @@ def _target_length(total: np.ndarray, sr: int, tail, max_tail_s: float) -> int:
         if tail.strip().lower() != "auto":
             raise StemFinishError(f"unsupported tail mode {tail!r}: use a number of seconds or 'auto'")
         last = _last_active_sample(total, sr, TAIL_THRESHOLD_DB)
+        audible = _last_active_sample(total, sr, TAIL_CAP_FROM_DB)
         hold = int(round(TAIL_HOLD_S * sr))
         cap = int(round(max(0.0, float(max_tail_s)) * sr))
-        keep = min(n, last + min(hold, cap))
+        keep = min(n, last + hold, audible + cap)
         return max(1, keep) if n > 0 else 0
     try:
         tail_s = float(tail)
@@ -295,7 +306,10 @@ def finish(raw_dir, out_dir, opts=None) -> dict:
     bit_label, bits = _norm_bit_depth(_get_opt(opts, "bit_depth", "24"))
     dither = _norm_dither(_get_opt(opts, "dither"), bit_label)
     tail = _get_opt(opts, "tail")
-    max_tail_s = float(_get_opt(opts, "max_tail_s", DEFAULT_MAX_TAIL_S))
+    try:
+        max_tail_s = float(_get_opt(opts, "max_tail_s", DEFAULT_MAX_TAIL_S))
+    except (TypeError, ValueError) as e:
+        raise StemFinishError("max_tail_s must be a number of seconds") from e
     mono_if_mono = bool(_get_opt(opts, "mono_if_mono", False))
     mix_opt = _get_opt(opts, "mix")
     song = str(_get_opt(opts, "song") or sidecar.get("song") or raw_path.resolve().name)
@@ -304,6 +318,12 @@ def finish(raw_dir, out_dir, opts=None) -> dict:
     metas = [_track_meta(p, i, opts, sidecar) for i, p in enumerate(raw_files)]
     planned_names = _plan_names(raw_files, metas, pattern, song)
     _check_out_dir(out_path, planned_names)
+
+    mix_path = None
+    if mix_opt is not None:
+        mix_path = Path(mix_opt).expanduser()
+        if not mix_path.is_file():
+            raise StemFinishError(f"mix file not found: {mix_path}")
 
     # Load all raw stems (float64, 2D)
     loaded: list[tuple[np.ndarray, int]] = []
@@ -338,8 +358,38 @@ def finish(raw_dir, out_dir, opts=None) -> dict:
     final_len = _target_length(total_stereo, target_sr, tail, max_tail_s)
     trimmed = [_fit_length(y, final_len) for y in aligned]
 
-    out_path.mkdir(parents=True, exist_ok=True)
+    mix_y = None
+    if mix_path is not None:
+        try:
+            mix_y, mix_sr = dsp.load(mix_path)
+        except dsp.AudioReadError as e:
+            raise StemFinishError(str(e)) from e
+        mix_y = _resample(dsp.stereo(mix_y), mix_sr, target_sr)
 
+    made_dir = not out_path.exists()
+    out_path.mkdir(parents=True, exist_ok=True)
+    written_paths: list[Path] = []
+    try:
+        manifest = _deliver(out_path, raw_files, metas, planned_names, trimmed, final_len, target_sr, bits, bit_label,
+                            dither, daw, mono_if_mono, mix_y, song, tail, written_paths)
+    except BaseException:
+        for wp in written_paths:
+            try:
+                wp.unlink()
+            except OSError:
+                pass
+        if made_dir:
+            try:
+                out_path.rmdir()
+            except OSError:
+                pass
+        raise
+    return manifest
+
+
+def _deliver(out_path, raw_files, metas, planned_names, trimmed, final_len, target_sr, bits, bit_label, dither, daw,
+             mono_if_mono, mix_y, song, tail, written_paths) -> dict:
+    """Write every stem and stems.json; each path is added to `written_paths` before it is written."""
     stem_entries: list[dict] = []
     delivered_sum = np.zeros((final_len, 2), dtype=np.float64)
 
@@ -349,6 +399,7 @@ def finish(raw_dir, out_dir, opts=None) -> dict:
         else:
             y_out = y
 
+        written_paths.append(out_path / out_name)
         written = _write_stem(out_path / out_name, y_out, target_sr, bits, dither)
         delivered_sum += dsp.stereo(written)
 
@@ -376,15 +427,7 @@ def finish(raw_dir, out_dir, opts=None) -> dict:
         })
 
     sum_check = None
-    if mix_opt is not None:
-        mix_path = Path(mix_opt).expanduser()
-        if not mix_path.is_file():
-            raise StemFinishError(f"mix file not found: {mix_path}")
-        try:
-            mix_y, mix_sr = dsp.load(mix_path)
-        except dsp.AudioReadError as e:
-            raise StemFinishError(str(e)) from e
-        mix_y = _resample(dsp.stereo(mix_y), mix_sr, target_sr)
+    if mix_y is not None:
         sum_check = versions.null_test(delivered_sum, mix_y, target_sr)
 
     manifest = {
@@ -398,5 +441,6 @@ def finish(raw_dir, out_dir, opts=None) -> dict:
         "stems": stem_entries,
         "sum_check": sum_check,
     }
+    written_paths.append(out_path / "stems.json")
     (out_path / "stems.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

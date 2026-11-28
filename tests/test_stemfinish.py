@@ -205,6 +205,72 @@ class TestStemFinish(unittest.TestCase):
         self.assertFalse(m_bad["sum_check"]["adds_up"])
         self.assertGreater(m_bad["sum_check"]["residual_db"], -15.0)
 
+    def test_auto_tail_cap_limits_a_steady_noise_floor(self):
+        sr = 44100
+        rng = np.random.default_rng(1)
+        n = 8 * sr
+        y = np.zeros((n, 2))
+        y[:sr] = _sine(440.0, 1.0, sr, amp=0.5)
+        y += 10 ** (-80 / 20) * np.sqrt(2) * rng.standard_normal((n, 1))  # hiss at about -80 dBFS RMS, never below -90
+        _write_f32(self.raw / "Lead.wav", y, sr)
+        m = finish(self.raw, self.root / "capped", {"tail": "auto", "max_tail_s": 2.0, "bit_depth": "32f"})
+        self.assertAlmostEqual(m["stems"][0]["length_s"], 3.0, delta=0.05)
+        m = finish(self.raw, self.root / "uncapped", {"tail": "auto", "max_tail_s": 30.0, "bit_depth": "32f"})
+        self.assertAlmostEqual(m["stems"][0]["length_s"], 8.0, delta=0.05)
+
+    def test_bad_input_refused_before_writing(self):
+        sr = 44100
+        _write_f32(self.raw / "Lead.wav", _sine(440.0, 0.5, sr), sr)
+        out = self.root / "never"
+        with self.assertRaises(StemFinishError):
+            finish(self.raw, out, {"mix": str(self.root / "missing.wav")})
+        with self.assertRaises(StemFinishError):
+            finish(self.raw, out, {"pattern": "{0}-{track}"})
+        with self.assertRaises(StemFinishError):
+            finish(self.raw, out, {"pattern": "{track.nope}"})
+        with self.assertRaises(StemFinishError):
+            finish(self.raw, out, {"tail": "later"})
+        self.assertFalse(out.exists())
+
+    def test_pattern_collisions_get_numbered_names(self):
+        sr = 44100
+        _write_f32(self.raw / "a.wav", _sine(440.0, 0.5, sr), sr)
+        _write_f32(self.raw / "b.wav", _sine(220.0, 0.5, sr), sr)
+        m = finish(self.raw, self.root / "out", {"pattern": "{song}", "song": "Demo"})
+        self.assertEqual([s["file"] for s in m["stems"]], ["Demo.wav", "Demo 2.wav"])
+
+    def test_sum_check_with_mix_at_another_rate(self):
+        sr = 44100
+        a, b = _sine(440.0, 1.0, sr), _sine(660.0, 1.0, sr, amp=0.2)
+        _write_f32(self.raw / "a.wav", a, sr)
+        _write_f32(self.raw / "b.wav", b, sr)
+        from scipy.signal import resample_poly
+        mix = self.root / "mix48.wav"
+        _write_f32(mix, resample_poly(a + b, 160, 147, axis=0), 48000)
+        m = finish(self.raw, self.root / "out", {"mix": str(mix), "bit_depth": "32f"})
+        self.assertTrue(m["sum_check"]["adds_up"])
+
+    def test_failed_write_leaves_nothing_behind(self):
+        from unittest import mock
+        from hypnomix.session import stemfinish
+        sr = 44100
+        _write_f32(self.raw / "a.wav", _sine(440.0, 0.5, sr), sr)
+        _write_f32(self.raw / "b.wav", _sine(220.0, 0.5, sr), sr)
+        real = stemfinish._write_stem
+        calls = []
+
+        def flaky(path, *a, **k):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return real(path, *a, **k)
+
+        out = self.root / "partial"
+        with mock.patch.object(stemfinish, "_write_stem", flaky):
+            with self.assertRaises(OSError):
+                finish(self.raw, out, {})
+        self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
