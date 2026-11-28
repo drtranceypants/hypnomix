@@ -2092,7 +2092,7 @@ def make_handler(port):
                     return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
                 if AC.ask_code_enabled() and AC.route_requires_token("GET", u.path) and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
-                if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import"):   # DAW mode (an import's status needs its random job id)
+                if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import", "/api/daw/mpe"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
                     if r:
