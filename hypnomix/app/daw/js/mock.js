@@ -162,7 +162,7 @@
 
     return {
       name: 'Practice Song',
-      tempo: 92, sig: [4, 4], sampleRate: 48000,
+      tempo: 92, sig: [4, 4], meter: [4, 4], sampleRate: 48000,
       lengthBeats: B(105),
       sections: SECTIONS.map((s) => ({ name: s.name, start: B(s.bar), len: s.len * 4 })),
       loop: { on: false, start: B(25), end: B(41) },
@@ -222,5 +222,65 @@
       proj: ['Lead Vocal comp.wav', 'Harmony 1.wav', 'Harmony 2.wav', 'Drums (stem).wav', 'Bass DI.wav', 'Guitar L.wav', 'Keys.mid'],
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
     },
+  };
+
+  /* ── mock engine tempo/meter tools (matching tests/data/engine_tools_shape.json) ── */
+  HX.makeMockTempoEngine = function (opts) {
+    const o = opts || {};
+    let tempos = (o.tempos || [{ time: 0, bbt: { bar: 1, beat: 1 }, bpm: o.bpm || 120, bpmEnd: o.bpm || 120, ramped: false }]).map((p) => Object.assign({}, p));
+    let meters = (o.meters || [{ bar: 1, divisionsPerBar: 4, noteValue: 4 }]).map((m) => Object.assign({}, m));
+    const calls = [];
+    const VALID_NV = [1, 2, 4, 8, 16, 32];
+    return {
+      calls,
+      get tempos() { return tempos; },
+      get meters() { return meters; },
+      call(name, args) {
+        args = args || {};
+        calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
+        if (name === 'tempo_get_map') {
+          return Promise.resolve({ tempos: tempos.map((p) => Object.assign({}, p)), meters: meters.map((m) => Object.assign({}, m)) });
+        }
+        if (name === 'tempo_set_points') {
+          const pts = Array.isArray(args.points) ? args.points : [];
+          if (!pts.length) return Promise.reject(new Error('points must not be empty'));
+          for (const p of pts) {
+            if (typeof p.bpm !== 'number' || !isFinite(p.bpm) || p.bpm < 20 || p.bpm > 999) {
+              return Promise.reject(new Error('bpm must be between 20 and 999'));
+            }
+          }
+          const norm = (p) => ({
+            time: typeof p.time === 'number' ? p.time : 0,
+            bbt: { bar: p.bar || 1, beat: p.beat || 1 },
+            bpm: Math.round(p.bpm * 100) / 100,
+            bpmEnd: typeof p.bpm_end === 'number' ? Math.round(p.bpm_end * 100) / 100 : Math.round(p.bpm * 100) / 100,
+            ramped: typeof p.bpm_end === 'number' && Math.abs(p.bpm_end - p.bpm) > 1e-6,
+          });
+          if (args.mode === 'replace-range' && typeof args.start_bar === 'number') {
+            const sb = args.start_bar, eb = typeof args.end_bar === 'number' ? args.end_bar : sb;
+            tempos = tempos.filter((t) => { const b = t.bbt ? t.bbt.bar : 1; return b < sb || b > eb; }).concat(pts.map(norm));
+            tempos.sort((a, b) => (a.bbt.bar - b.bbt.bar) || (a.bbt.beat - b.bbt.beat));
+          } else {
+            tempos = pts.map(norm);
+          }
+          return Promise.resolve({ ok: true, count: tempos.length });
+        }
+        if (name === 'tempo_set_meter') {
+          const bar = args.bar;
+          if (!Number.isInteger(bar) || bar < 1) return Promise.reject(new Error('bar must be >= 1'));
+          if (args.remove) {
+            meters = meters.filter((m) => m.bar !== bar);
+            return Promise.resolve({ ok: true, removed: true });
+          }
+          const dpb = args.divisions_per_bar, nv = args.note_value;
+          if (!Number.isInteger(dpb) || dpb < 1 || dpb > 32) return Promise.reject(new Error('divisions_per_bar must be 1..32'));
+          if (!VALID_NV.includes(nv)) return Promise.reject(new Error('note_value must be 1, 2, 4, 8, 16 or 32'));
+          meters = meters.filter((m) => m.bar !== bar).concat([{ bar, divisionsPerBar: dpb, noteValue: nv }]);
+          meters.sort((a, b) => a.bar - b.bar);
+          return Promise.resolve({ ok: true, bar, divisionsPerBar: dpb, noteValue: nv });
+        }
+        return Promise.reject(new Error('unknown tool: ' + name));
+      },
+    };
   };
 })();
