@@ -462,7 +462,14 @@
   HX.on('devices', render);
   HX.on('browser', render); // the engine's plug-in list arrived: the + tile can add
   HX.on('session', render);
-  HX.on('regions', () => { if (S.ui.bottom === 'clip') render(); });
+  HX.on('regions', () => {
+    if (S.ui.bottom !== 'clip') return;
+    /* the engine's read-back redraws the Clip view: keep the keyboard focus on Normalize… if it was there */
+    const had = document.activeElement && document.activeElement.id === 'clipNormBtn';
+    render();
+    const b = had && document.getElementById('clipNormBtn');
+    if (b) b.focus();
+  });
   HX.on('theme', render);
   HX.on('preview', render);
   HX.on('param', (op) => {
