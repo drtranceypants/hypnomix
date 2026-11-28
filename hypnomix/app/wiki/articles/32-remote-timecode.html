@@ -11,14 +11,14 @@ teaser: HypnoMix Studio's engine supports hardware control surfaces and external
 
     <h3 class="sub-h">1 · Remote control surfaces</h3>
     <div class="prose paper">
-      <p>A control surface lets you press Play and Record, move faders, and toggle mute, solo, or pan from outside the app window—using a physical mixer, a pad controller, or a phone or tablet on the same network.</p>
+      <p>A control surface lets you press Play and Record, move faders, and toggle mute, solo, or pan from outside the app window—using a physical mixer, a pad controller, or a phone or tablet running an OSC app on the same network.</p>
       <div class="tablewrap"><table>
         <tr><th>Option</th><th>What it is for</th><th>Status today</th></tr>
         <tr><td><b>OSC (Open Sound Control)</b></td><td>Network remote control over UDP. Good for phone or tablet control apps and custom scripts. Listens on UDP port <code>3819</code> by default.</td><td>Works in the engine; turn on in engine config.</td></tr>
         <tr><td><b>Mackie Control</b></td><td>Motorised fader banks and transport controllers that speak the standard 8-channel control protocol (MCU / HUI) over USB MIDI or ipMIDI.</td><td>Works in the engine; turn on and wire MIDI ports in engine config.</td></tr>
         <tr><td><b>Push surface</b></td><td>Grid pad and encoder control surface over USB and MIDI for transport, mixing, and clip control.</td><td>Works in the engine when connected over USB and MIDI; turn on in engine config.</td></tr>
         <tr><td><b>Generic MIDI</b></td><td>Any ordinary MIDI keyboard, knob box, or fader controller, using a <code>.map</code> file that maps each knob or button to a mixer control.</td><td>Fixed <code>.map</code> bindings work in the engine; interactive MIDI Learn is not in the app yet.</td></tr>
-        <tr><td><b>WebSockets remote</b></td><td>Optional browser-based remote control on port <code>3818</code>.</td><td>On by default unless the engine is started with <code>--no-websockets</code>.</td></tr>
+        <tr><td><b>WebSockets remote</b></td><td>Optional browser-based remote control on port <code>3818</code>. It listens on <code>127.0.0.1</code> only (this computer), not on all network interfaces, so a phone or tablet on your network cannot reach it.</td><td>On by default unless the engine is started with <code>--no-websockets</code>.</td></tr>
       </table></div>
       <p><b>How to turn a control surface on today.</b> Until Setup has switches for control surfaces, open your engine configuration file (or the session's XML file) and add or edit the matching entry under <code>&lt;ControlProtocols&gt;</code> with <code>active="1"</code>:</p>
       <ul>
