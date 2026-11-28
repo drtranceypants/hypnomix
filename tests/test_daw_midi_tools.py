@@ -324,9 +324,11 @@ global.HX = {{
   S: {{ session: {{ tempo: 120, sig: [4, 4], sr: 48000, tracks: [] }}, ui: {{ clipId: 'r1', trackId: 't1', zoom: 16 }} }},
   on() {{}}, emit() {{}}, onFrame() {{}}, toast() {{}}, css: () => '#888', log() {{}}, hash: () => 1,
   opHandlers: {{}},
+  arrange: {{ dirty: false }},
   mcp: {{
     connected: true,
     has: () => true,
+    tools: {{ includes: () => true }},
     async call(tool, args) {{ return mockEngine.call(tool, args); }},
   }},
   findClip(id) {{
@@ -423,6 +425,7 @@ function mkEl(tag, attrs, ...children) {{
   const el = {{
     tagName: parts[0].toUpperCase(),
     className: parts.slice(1).join(' '),
+    style: {{}},
     attrs: Object.assign({{}}, attrs || {{}}),
     children: [],
     hidden: false,
@@ -434,6 +437,7 @@ function mkEl(tag, attrs, ...children) {{
     get textContent() {{
       return this.children.map((c) => typeof c === 'string' ? c : c.textContent).join('');
     }},
+    set textContent(v) {{ this.children = v === '' ? [] : [String(v)]; }},
     set innerHTML(v) {{ if (v === '') this.children = []; }},
   }};
   if (attrs && attrs.onchange) el.onchange = attrs.onchange;
