@@ -62,6 +62,9 @@ URL = os.environ.get("HYPNOMIX_MCP_URL", "http://127.0.0.1:4820/mcp")
 HPF = ("lua", "ACE High/Low Pass Filter", "ACE High/Low Pass Filter")
 AEQ = ("lv2", "urn:ardour:a-eq", "ACE EQ")
 ACOMP = ("lv2", "urn:ardour:a-comp#stereo", "ACE Compressor (stereo)")
+AEXP = ("lv2", "urn:ardour:a-exp#stereo", "ACE Expander (stereo)")
+ADELAY = ("lv2", "urn:ardour:a-delay", "ACE Delay")
+AREVERB = ("lv2", "urn:ardour:a-reverb", "ACE Reverb")
 UTILITY = ("lv2", "urn:hypnomix:utility", "Hypnomix Utility")
 LIMITER = ("lv2", "urn:hypnomix:limiter", "Hypnomix Limiter")
 SATURATOR = ("lv2", "urn:hypnomix:saturator", "Hypnomix Saturator")
@@ -73,6 +76,49 @@ BUTTERWORTH_Q = 0.7071
 CURVES = {"soft sine": 0, "analog clip": 1, "hard clip": 2, "digital clip": 2}  # Hypnomix Saturator's Curve
 CURVE_NAMES = {0: "Soft Sine", 1: "Analog Clip", 2: "Hard Clip"}
 ACE_RANGE_OFF = 60.0                  # ACE Compressor's Range at its top is off (no cap on the gain reduction)
+EXPANDER_MAX_RANGE_DB = 10.0          # gentle gate/expander rule: at most 10 dB down at the noise floor. ACE Expander has
+EXPANDER_FLOOR_DB = -60.0             # no Range port: its reduction is (ratio - 1) x (dB under the threshold), so the ratio
+                                      # is set from the span threshold -> noise floor (-60 dBFS when the recipe gives none)
+EXPANDER_MAX_RATIO = 2.0
+EXPANDER_ROLES = {"vocal", "vocals", "lead_vocal", "backing_vocal", "drums", "drum", "kick", "snare", "toms", "percussion"}
+DELAY_DIVISORS = {"1/1": 1, "whole": 1, "1/2": 2, "half": 2, "1/4": 4, "quarter": 4, "1/8": 8, "eighth": 8,
+                  "1/16": 16, "sixteenth": 16, "1/32": 32, "1/4t": 6, "1/8t": 12, "1/16t": 24, "1/32t": 48}
+LIVE_EQ_NAMES = {"Low Cut 12": "lowcut12", "Low Cut 48": "lowcut48", "High Cut 12": "highcut12",
+                 "High Cut 48": "highcut48", "Bell": "bell", "Low Shelf": "lowshelf", "High Shelf": "highshelf",
+                 "Notch": "notch"}
+
+# LV2 port indices for snapshot XML writing, as libs/plugins/a-*.lv2 and hx-*.lv2 number them (the engine restores
+# a control by this number, so a wrong one sets a different control)
+LV2_PORTS = {
+    "urn:ardour:a-eq": {
+        "Frequency L": 0, "Gain L": 1, "Frequency 1": 2, "Gain 1": 3, "Bandwidth 1": 4,
+        "Frequency 2": 5, "Gain 2": 6, "Bandwidth 2": 7, "Frequency 3": 8, "Gain 3": 9, "Bandwidth 3": 10,
+        "Frequency 4": 11, "Gain 4": 12, "Bandwidth 4": 13, "Frequency H": 14, "Gain H": 15,
+        "Master Gain": 16, "Filter L": 17, "Filter 1": 18, "Filter 2": 19, "Filter 3": 20, "Filter 4": 21,
+        "Filter H": 22, "Enable": 23, "High Pass": 26, "High Pass Frequency": 27, "High Pass Slope": 28,
+        "Low Pass": 29, "Low Pass Frequency": 30, "Low Pass Slope": 31,
+    },
+    "urn:ardour:a-comp#stereo": {
+        "Attack": 0, "Release": 1, "Knee": 2, "Ratio": 3, "Threshold": 4, "Makeup": 5,
+        "Sidechain": 9, "Enable": 10, "Range": 16, "Auto Release": 17, "Mix": 18,
+    },
+    "urn:ardour:a-exp#stereo": {
+        "Attack": 0, "Release": 1, "Knee": 2, "Ratio": 3, "Threshold": 4, "Makeup": 5,
+        "Sidechain": 9, "Enable": 10,
+    },
+    "urn:ardour:a-delay": {
+        "Invert": 3, "Sync BPM": 4, "Time": 5, "Divisor": 6, "Dry/Wet": 7, "Feedback": 8,
+        "LPF": 9, "Output Gain": 10, "Enable": 12, "Dotted": 13,
+    },
+    "urn:ardour:a-reverb": {
+        "Blend": 4, "Room Size": 5, "Enable": 6,
+    },
+    "urn:hypnomix:utility": {
+        "Gain": 0, "Width": 1, "Mono": 2, "Bass Mono": 3, "Bass Mono Frequency": 4, "Enable": 10,
+    },
+}
+LV2_TOGGLES = {"Enable", "Filter L", "Filter 1", "Filter 2", "Filter 3", "Filter 4", "Filter H", "High Pass",
+               "Low Pass", "Sidechain", "Auto Release", "Invert", "Sync BPM", "Dotted", "Mono", "Bass Mono"}
 
 
 class MCPError(RuntimeError):
@@ -100,7 +146,7 @@ class MCP:
     def __init__(self, url=URL, timeout=30):
         self.url, self.timeout, self.n = check_url(url), timeout, 0
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         self.n += 1
         body = json.dumps({"jsonrpc": "2.0", "id": self.n, "method": "tools/call",
                            "params": {"name": name, "arguments": args}}).encode()
@@ -178,7 +224,7 @@ class MCP:
         return self.call("session_get_info")
 
 
-def obj(m, name, **args):
+def obj(m, name, /, **args):
     """`m.call`, for tools whose answer is an object: anything else is an MCPError, not a crash further on."""
     r = m.call(name, **args)
     if not isinstance(r, dict):
@@ -385,35 +431,36 @@ def _name(p):
     return str(p.get("name", ""))
 
 
-OURS = {HPF[2], AEQ[2], ACOMP[2], UTILITY[2], LIMITER[2], SATURATOR[2]}       # the plug-ins this command adds (never the person's own)
+OURS = {HPF[2], AEQ[2], ACOMP[2], AEXP[2], ADELAY[2], AREVERB[2], UTILITY[2], LIMITER[2], SATURATOR[2]}       # the plug-ins this command adds (never the person's own)
 
 
-def _unknown_adds(before, now, position):
-    """The plug-ins now on the master that this run added although the engine's reply never said so. They were put in
+def _unknown_adds(before, now, position, route_name="the master"):
+    """The plug-ins now on the route that this run added although the engine's reply never said so. They were put in
     as one block, so they are the run of plug-ins that, taken out, leaves the list as it was. Found by position, never
     by name (the person may have a plug-in named like ours): [] when nothing is extra; a sentence (nothing is removed) when
     the block cannot be told from the person's own plug-ins or holds something that is not ours."""
     names_b, names_n = [_name(p) for p in before], [_name(p) for p in now]
+    strip = "the master strip" if route_name == "the master" else f"{route_name}'s strip"
     k = len(now) - len(before)
     if k < 0:
-        return "the master has fewer plug-ins than before this run: look at the master strip"
+        return f"{route_name} has fewer plug-ins than before this run: look at {strip}"
     if k == 0:
         return []
     starts = [i for i in range(len(before) + 1) if names_n[:i] == names_b[:i] and names_n[i + k:] == names_b[i:]]
     if position is not None and position in starts:
         starts = [position]                         # where the run was inserting when the reply was lost
     if len(starts) != 1:
-        return (f"{k} plug-in(s) too many on the master and it cannot be told which are the chain's (plug-ins "
-                f"0..{len(now) - 1}: {', '.join(names_n)}); nothing was removed, look at the master strip")
+        return (f"{k} plug-in(s) too many on {route_name} and it cannot be told which are the chain's (plug-ins "
+                f"0..{len(now) - 1}: {', '.join(names_n)}); nothing was removed, look at {strip}")
     block = now[starts[0]:starts[0] + k]
     if any(_name(p) not in OURS for p in block):
-        return "plug-ins appeared on the master that are not the chain's: look at the master strip"
+        return f"plug-ins appeared on {route_name} that are not the chain's: look at {strip}"
     return block
 
 
-def _rollback(m, rid, before, b, bypassed):
-    """Put the master back as it was before this run: remove what it added, switch the person's own plug-ins on again.
-    Never raises; returns the list of things it could not undo (empty = the master is as it was)."""
+def _rollback(m, rid, before, b, bypassed, route_name="the master"):
+    """Put the route back as it was before this run: remove what it added, switch the person's own plug-ins on again.
+    Never raises; returns the list of things it could not undo (empty = the route is as it was)."""
     problems = []
 
     def step(what, tool, **a):
@@ -424,28 +471,29 @@ def _rollback(m, rid, before, b, bypassed):
             problems.append(f"{what}: {e}")
             return False
     for pi, shown in sorted([x for x in b.added if x[0] is not None], reverse=True):     # highest first: indexes hold
-        step(f"could not remove {shown} (plug-in {pi})", "plugin_remove", pluginIndex=pi)
+        step(f"could not remove {shown} (plug-in {pi}) on {route_name}", "plugin_remove", pluginIndex=pi)
     try:                    # an add whose reply could not be read: find it by where it is, not by its name
         now = _existing(m, rid)
-        gone = _unknown_adds(before, now, b.start)
+        gone = _unknown_adds(before, now, b.start, route_name)
         if isinstance(gone, str):
             problems.append(gone)
         for p in sorted(gone if not isinstance(gone, str) else [], key=lambda p: -int(p["index"])):
-            step(f"could not remove {_name(p)} (plug-in {p['index']})", "plugin_remove", pluginIndex=int(p["index"]))
+            step(f"could not remove {_name(p)} (plug-in {p['index']}) on {route_name}", "plugin_remove",
+                 pluginIndex=int(p["index"]))
     except Exception as e:
-        problems.append(f"could not look at the master to check what was added: {e}")
+        problems.append(f"could not look at {route_name} to check what was added: {e}")
     if bypassed:
         try:
             now = {int(p["index"]): p for p in _existing(m, rid)}
         except Exception as e:
             now = None
-            problems.append(f"could not look at the master to switch your plug-ins back on: {e}")
+            problems.append(f"could not look at {route_name} to switch your plug-ins back on: {e}")
         for orig, name in bypassed:
             if now is not None and _name(now.get(orig, {})) != name:
-                problems.append(f"{name} (plug-in {orig}) is not where it was: switch it on again by hand")
+                problems.append(f"{name} (plug-in {orig}) on {route_name} is not where it was: switch it on again by hand")
             else:
-                step(f"could not switch {name} (plug-in {orig}) back on", "plugin_set_enabled", pluginIndex=orig,
-                     enabled=True)
+                step(f"could not switch {name} (plug-in {orig}) on {route_name} back on", "plugin_set_enabled",
+                     pluginIndex=orig, enabled=True)
     return problems
 
 
@@ -656,12 +704,722 @@ def _build_stages(b, plan):
     return rows
 
 
-def main_ardour(a, plan_master):
-    """`hypnomix chain master BOUNCE --ardour`: plan offline, build over MCP (or print the plan with --dry-run)."""
+# ---------------------------------------------------------------- strips & returns (mix chain)
+def _load_recipe(recipe):
+    """Read and validate an automix recipe.json; exit code 2 on a missing or broken file."""
     import sys
     from pathlib import Path
-    if a.cmd != "master":
-        sys.exit("chain strips --ardour isn't built yet: in HypnoMix Studio, use chain master (strips are Live and REAPER for now)")
+    p = Path(recipe)
+    if not p.is_file():
+        print(f"recipe not found: {p}", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+    except ValueError as e:
+        print(f"recipe is not valid JSON ({e}): {p}", file=sys.stderr)
+        raise SystemExit(2)
+    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list):
+        print(f"recipe has no tracks list: {p}", file=sys.stderr)
+        raise SystemExit(2)
+    problem = _recipe_problem(data)
+    if problem:                        # checked before anything is built, so a broken recipe changes nothing
+        print(f"recipe is broken ({problem}): {p}", file=sys.stderr)
+        raise SystemExit(2)
+    return data
+
+
+RECIPE_NUMBERS = {"Compressor": ("threshold_db", "ratio", "attack_ms", "release_ms"), "Utility": ("gain_db",)}
+
+
+def _recipe_problem(data):
+    """The first thing in the recipe this command cannot use, in a few words; None when it is all usable."""
+    def number(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    for i, t in enumerate(data["tracks"], 1):
+        if not isinstance(t, dict) or not isinstance(t.get("stem"), str) or not t["stem"].strip():
+            return f"track {i} has no stem name"
+        devs = t.get("live_devices", [])
+        if not isinstance(devs, list) or not all(isinstance(d, dict) for d in devs):
+            return f"{t['stem']}: live_devices is not a list of devices"
+        for d in devs:
+            for key in RECIPE_NUMBERS.get(d.get("device"), ()):
+                if not number(d.get(key)):
+                    return f"{t['stem']}: {d['device']} has no number for {key}"
+            if d.get("device") == "EQ Eight":
+                for b in d.get("bands") or []:
+                    if not isinstance(b, dict) or (b.get("type") in LIVE_EQ_NAMES and not all(
+                            number(b.get(k)) for k in ("freq_hz", "gain_db", "q"))):
+                        return f"{t['stem']}: an EQ Eight band has no frequency, gain or Q"
+    rets = data.get("returns") or []
+    if not isinstance(rets, list) or not all(isinstance(r, dict) for r in rets):
+        return "returns is not a list of return buses"
+    return None
+
+
+def _track_key(name):
+    return re.sub(r"^\d+\s*", "", str(name or "")).strip().lower()
+
+
+def _match_track(stem, names):
+    key = _track_key(stem)
+    if key in names:
+        return names[key]
+    hits = [v for k, v in names.items() if key and k and (key in k or k in key)]
+    return hits[0] if len(hits) == 1 else None
+
+
+_STEM_VOCAL_WORDS = {"vocal", "vocals", "vox"}
+_STEM_DRUM_WORDS = {"drum", "drums", "kick", "snare", "tom", "toms", "hat", "hats", "hihat", "perc", "percussion"}
+
+
+def _stem_words(name):
+    return set(re.findall(r"[a-z]+", _track_key(name)))
+
+
+def _is_noisy_vocal_or_drum(track):
+    """True when a vocal or drum track is marked noisy (or has a raised noise floor) and benefits from gentle expansion."""
+    role = str(track.get("role") or "").strip().lower()
+    words = _stem_words(track.get("stem", ""))
+    is_vd = role in EXPANDER_ROLES or bool(words & (_STEM_VOCAL_WORDS | _STEM_DRUM_WORDS))
+    if not is_vd:
+        return False
+    if track.get("noisy") or track.get("expander"):
+        return True
+    nf = track.get("noise_floor_db")
+    return isinstance(nf, (int, float)) and float(nf) > -65.0
+
+
+def _expander_params(track, dev=None):
+    """Gentle ACE Expander (stereo) settings: ratio <= 2:1 and low enough that the noise floor comes down at most
+    10 dB (the floor from noise_floor_db, else -60 dBFS), soft knee."""
+    dev = dev or {}
+    role = str(track.get("role") or "").strip().lower()
+    is_drum = role in ("drums", "drum", "kick", "snare", "toms", "percussion") or bool(
+        _stem_words(track.get("stem", "")) & _STEM_DRUM_WORDS)
+    nf = track.get("noise_floor_db")
+    default_th = max(-50.0, min(-24.0, float(nf) + 6.0)) if isinstance(nf, (int, float)) else -38.0
+    th = max(-60.0, min(0.0, float(dev.get("threshold_db", default_th))))
+    floor = float(nf) if isinstance(nf, (int, float)) else EXPANDER_FLOOR_DB
+    span = th - floor                                 # dB between the threshold and the quietest the track gets
+    cap = EXPANDER_MAX_RATIO if span <= 0 else min(EXPANDER_MAX_RATIO, 1.0 + EXPANDER_MAX_RANGE_DB / span)
+    ratio = math.floor(max(1.0, min(cap, float(dev.get("ratio", 1.8)))) * 1000) / 1000     # down, never past the cap
+    attack = max(0.1, min(100.0, float(dev.get("attack_ms", 2.0 if is_drum else 5.0))))
+    release = max(1.0, min(2000.0, float(dev.get("release_ms", 80.0 if is_drum else 120.0))))
+    knee = max(0.0, min(8.0, float(dev.get("knee", 2.0))))
+    return {
+        "Attack": attack, "Release": release, "Knee": knee, "Ratio": ratio,
+        "Threshold": th, "Makeup": 0.0, "Sidechain": 0, "Enable": 1,
+    }
+
+
+def _delay_params(ret):
+    """Tempo-synced ACE Delay settings for a return bus (100% wet, warm LPF, bounded feedback)."""
+    ret = ret or {}
+    raw_div = ret.get("division", ret.get("divisor", "1/8"))
+    if isinstance(raw_div, (int, float)) and int(raw_div) in (1, 2, 4, 6, 8, 12, 16, 24, 32, 48):
+        div = int(raw_div)
+    else:
+        div = DELAY_DIVISORS.get(str(raw_div).strip().lower(), 8)
+    dotted = 1 if ret.get("dotted") else 0
+    fb = max(0.0, min(75.0, float(ret.get("feedback_pct", 25.0))))
+    lpf = max(20.0, min(20000.0, float(ret.get("highcut_hz", ret.get("lpf_hz", 5000.0)))))
+    return {
+        "Invert": 0, "Sync BPM": 1, "Divisor": div, "Dotted": dotted,
+        "Dry/Wet": 100.0, "Feedback": fb, "LPF": lpf, "Output Gain": 0.0, "Enable": 1,
+    }
+
+
+def _reverb_params(ret):
+    """Return (eq_bands, ace_reverb_params) for a reverb return bus: low cut >= 180 Hz + 100% wet ACE Reverb."""
+    ret = ret or {}
+    lowcut = max(180.0, float(ret.get("lowcut_hz", 250.0)))
+    bands = [dict(type="lowcut12", freq=lowcut, gain=0.0, q=BUTTERWORTH_Q)]
+    if ret.get("highcut_hz"):
+        bands.append(dict(type="highcut12", freq=float(ret["highcut_hz"]), gain=0.0, q=BUTTERWORTH_Q))
+    decay = float(ret.get("decay_s", 1.8))
+    room = round(max(0.5, min(0.95, 0.5 + (decay - 0.8) * 0.15)), 3)
+    return bands, {"Blend": 1.0, "Room Size": room, "Enable": 1}
+
+
+def _plan_returns(rec):
+    """Normalise the recipe's return buses into reverb and tempo-synced delay specs."""
+    rets = list(rec.get("returns") or [])
+    has_delay = any("delay" in str(r.get("device", "")).lower() or "delay" in str(r.get("name", "")).lower() for r in rets)
+    wants_delay = any(t.get("send_b_db") is not None or t.get("delay_send_db") is not None for t in rec.get("tracks", []))
+    if wants_delay and not has_delay:
+        rets.append(dict(name="B-Delay", device="Delay", division="1/8", feedback_pct=25.0, lpf_hz=5000.0))
+    out = []
+    for r in rets:
+        tag = f"{r.get('name', '')} {r.get('device', '')}".lower()
+        kind = "delay" if ("delay" in tag or "echo" in tag) else "reverb"
+        out.append((kind, r))
+    return out
+
+
+def _eq_params_list(bands):
+    """Convert plan EQ bands to [{label: value}] dicts for one or more ACE EQ instances (used for snapshot XML)."""
+    tone = [x for x in bands if x["type"] in ("lowshelf", "highshelf", "bell", "notch")]
+    cut = [x for x in bands if x["type"].startswith(("lowcut", "highcut"))]
+    if not tone and not cut:
+        return []
+    ls = next((x for x in tone if x["type"] == "lowshelf"), None)
+    hs = next((x for x in tone if x["type"] == "highshelf"), None)
+    bells = [x for x in tone if x["type"] in ("bell", "notch")]
+    lo = next((x for x in cut if x["type"].startswith("lowcut")), None)
+    hi = next((x for x in cut if x["type"].startswith("highcut")), None)
+    out = []
+    for k in range(0, max(1, len(bells)), 4):
+        part = bells[k:k + 4]
+        first = k == 0
+        ps = {"Enable": 1, "Master Gain": 0.0}
+        if first:
+            ps["High Pass"] = 1 if lo else 0
+            if lo:
+                ps["High Pass Frequency"] = float(lo["freq"])
+                ps["High Pass Slope"] = SLOPE[lo["type"]]
+            ps["Low Pass"] = 1 if hi else 0
+            if hi:
+                ps["Low Pass Frequency"] = float(hi["freq"])
+                ps["Low Pass Slope"] = SLOPE[hi["type"]]
+            ps["Filter L"] = 1 if ls else 0
+            if ls:
+                ps["Frequency L"] = float(ls["freq"]); ps["Gain L"] = float(ls["gain"])
+            ps["Filter H"] = 1 if hs else 0
+            if hs:
+                ps["Frequency H"] = float(hs["freq"]); ps["Gain H"] = float(hs["gain"])
+        else:
+            ps["High Pass"] = 0; ps["Low Pass"] = 0; ps["Filter L"] = 0; ps["Filter H"] = 0
+        for n in range(1, 5):
+            if n <= len(part):
+                x = part[n - 1]
+                notch = x["type"] == "notch"
+                ps[f"Filter {n}"] = 1
+                ps[f"Frequency {n}"] = float(x["freq"])
+                ps[f"Gain {n}"] = -18.0 if notch else float(x["gain"])
+                ps[f"Bandwidth {n}"] = 0.1 if notch else round(min(4.0, max(0.1, q_to_octaves(x.get("q", 0.9)))), 3)
+            else:
+                ps[f"Filter {n}"] = 0; ps[f"Gain {n}"] = 0.0
+        out.append(ps)
+    return out
+
+
+def _add_eq_stage(b, rows, label, bands, why):
+    """Build ACE EQ (with ACE High/Low Pass Filter fallback on older builds) and append Stage row(s)."""
+    cuts = [x for x in bands if x["type"].startswith(("lowcut", "highcut"))]
+    tone = [x for x in bands if x["type"] in ("lowshelf", "highshelf", "bell", "notch")]
+    cut_text = "; ".join(f"{'high-pass' if x['type'].startswith('lowcut') else 'low-pass'} {x['freq']:g} Hz, "
+                         f"{SLOPE[x['type']]} dB/oct" for x in cuts)
+    tone_text = "; ".join(f"{x['type']} {x['freq']:g} Hz {x['gain']:+.1f} dB" for x in tone)
+    if not cuts and not tone:
+        return
+    st = Stage(b, f"{label}: ACE EQ", why)
+    eqs, on_eq = b.eq(bands)
+    st.name = f"{label}: ACE EQ" + (f" x{len(eqs)}" if len(eqs) > 1 else "")
+    if not on_eq and not tone:
+        if eqs:
+            b.take_back(eqs[0])
+    elif on_eq:
+        rows.append(st.done("; ".join(t for t in (cut_text, tone_text) if t), eqs))
+    else:
+        rows.append(st.done(tone_text, eqs))
+    if not on_eq:
+        b.notes.append(f"{label}: this HypnoMix Studio's ACE EQ has no High Pass / Low Pass bands (an older build): "
+                       "the cuts are on a separate ACE High/Low Pass Filter")
+        st_f = Stage(b, f"{label}: ACE High/Low Pass Filter", why)
+        st_f.pis = [b.filters(bands)]
+        rows.append(st_f.done(cut_text))
+
+
+def _ordered_devices(track):
+    """Return the track's live_devices with an auto-inserted gentle ACE Expander placed before the first Compressor
+    (so the compressor does not lift the noise floor before the expander sees it) when the track is a noisy vocal/drum."""
+    devs = list(track.get("live_devices", []))
+    has_exp = any(d.get("device") in ("Expander", "Gate") for d in devs)
+    if not has_exp and _is_noisy_vocal_or_drum(track):
+        exp = {"device": "Expander", "_auto": True}
+        idx = next((i for i, d in enumerate(devs) if d.get("device") == "Compressor"), None)
+        if idx is None:
+            idx = next((i for i, d in enumerate(devs) if d.get("device") == "Utility"), len(devs))
+        devs.insert(idx, exp)
+    return devs
+
+
+def build_strips(m, recipe, existing="refuse", dry=False):
+    """Build channel strips (ACE EQ, gentle ACE Expander on noisy vocals/drums, ACE Compressor, HypnoMix Utility),
+    return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb), and post-fader aux sends in the open
+    HypnoMix Studio session over MCP. Returns (rows, notes) with the same NOT BUILT / NOT SET / CLAMPED reporting,
+    --existing guard, and full rollback on failure as build_master."""
+    rec = _load_recipe(recipe)
+    routes = []
+    if not dry:
+        try:
+            routes = [r for r in obj(m, "tracks_list", includeHidden=True).get("tracks", []) if isinstance(r, dict)]
+        except MCPError as e:
+            raise MCPError(f"Nothing was changed: {e}") from e
+    tracks = {_track_key(r.get("name")): r["id"] for r in routes if r.get("type") == "audio"}
+    buses = {_track_key(r.get("name")): r["id"] for r in routes if r.get("type") == "bus" and r.get("name") != "Master"}
+    name_by_rid = {r["id"]: r.get("name") or r["id"] for r in routes if "id" in r}
+    planned_returns = _plan_returns(rec)
+
+    # Resolve all target routes and check --existing BEFORE changing anything
+    track_rids = {}
+    ret_rids = {}
+    before_by_rid = {}
+    others_by_rid = {}
+    pos_by_rid = {}
+    if not dry:
+        for i, t in enumerate(rec["tracks"]):
+            rid = _match_track(t["stem"], tracks)
+            if rid is not None:
+                track_rids[i] = rid
+        for i, (kind, ret) in enumerate(planned_returns):
+            rname = ret.get("name") or ("Delay" if kind == "delay" else "Reverb")
+            rid = _match_track(rname, buses) or _match_track(kind, buses)
+            if rid is not None:
+                ret_rids[i] = rid
+        all_rids = list(dict.fromkeys(list(track_rids.values()) + list(ret_rids.values())))
+        occupied = []
+        try:
+            for rid in all_rids:
+                have = _existing(m, rid)
+                before_by_rid[rid] = have
+                meters = [p for p in have if any(_name(p).lower().startswith(n.lower()) for n in METERS)]
+                others = [p for p in have if p not in meters]
+                others_by_rid[rid] = others
+                if others:
+                    rname = name_by_rid.get(rid, rid)
+                    occupied.append(f"{rname} ({[_name(p) for p in others]})")
+                main = next((p for p in meters if _name(p).lower().startswith("hypnomix main")), None)
+                pos_by_rid[rid] = int(main["index"]) if main is not None else None
+        except MCPError as e:
+            raise MCPError(f"Nothing was changed: {e}") from e
+        if occupied and existing not in ("bypass", "keep"):
+            raise SystemExit(f"tracks/buses already have plug-ins: {', '.join(occupied)}; use --existing bypass or --existing keep")
+
+    rows, notes = [], []
+    builders = []                                    # [(rid, rname, before, Builder)]
+    bypassed = []                                    # [(rid, orig_idx, name, cur_idx)]
+    created_buses = []                               # [(bus_rid, rname)]
+    added_sends = []                                 # [(rid, stem, send_idx, target_rid, target_name)]
+    ret_by_kind = {}                                 # kind -> (rid, rname)
+
+    try:
+        # 1) Channel strips on tracks
+        for i, t in enumerate(rec["tracks"]):
+            rid = "0" if dry else track_rids.get(i)
+            if rid is None:
+                rows.append((f"NOT BUILT: {t['stem']}", "no track with that name in the session (name the track after the stem)", "channel strip"))
+                continue
+            rname = t["stem"] if dry else name_by_rid.get(rid, t["stem"])
+            b = Builder(m, rid, dry, pos_by_rid.get(rid))
+            builders.append((rid, rname, before_by_rid.get(rid, []), b))
+            for dev in _ordered_devices(t):
+                if dev.get("device") == "EQ Eight" and dev.get("bands"):
+                    bands = [dict(type=LIVE_EQ_NAMES[x["type"]], freq=x["freq_hz"], gain=x["gain_db"], q=x["q"])
+                             for x in dev["bands"] if x["type"] in LIVE_EQ_NAMES]
+                    if bands:
+                        _add_eq_stage(b, rows, t["stem"], bands, "channel EQ")
+                elif dev.get("device") == "Compressor":
+                    st = Stage(b, f"{t['stem']}: ACE Compressor (stereo)", "channel compression")
+                    pi = b.add(ACOMP)
+                    b.set(pi, "Threshold", dev["threshold_db"])
+                    b.set(pi, "Ratio", dev["ratio"])
+                    b.set(pi, "Attack", dev["attack_ms"])
+                    b.set(pi, "Release", dev["release_ms"])
+                    b.set(pi, "Knee", round(float(dev.get("knee_db", 6)) / 6.0, 3))
+                    b.set(pi, "Makeup", dev.get("makeup_db", 0.0))
+                    b.set(pi, "Sidechain", 0)
+                    rows.append(st.done(f"threshold {dev['threshold_db']} dB, {dev['ratio']}:1, attack {dev['attack_ms']} ms, release {dev['release_ms']} ms", [pi]))
+                elif dev.get("device") in ("Expander", "Gate"):
+                    ep = _expander_params(t, None if dev.get("_auto") else dev)
+                    st = Stage(b, f"{t['stem']}: ACE Expander (stereo)", "gentle noise control")
+                    pi = b.add(AEXP)
+                    for k, v in ep.items():
+                        b.set(pi, k, v)
+                    rows.append(st.done(f"{ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)", [pi]))
+                elif dev.get("device") == "Utility":
+                    st = Stage(b, f"{t['stem']}: Hypnomix Utility", "channel trim")
+                    pi = b.add(UTILITY)
+                    b.set(pi, "Gain", dev["gain_db"])
+                    rows.append(st.done(f"gain {dev['gain_db']:+.1f} dB", [pi]))
+            notes.extend(b.notes)
+
+        # 2) Return buses (create missing ones with buses_add)
+        for i, (kind, ret) in enumerate(planned_returns):
+            rname = ret.get("name") or ("Delay" if kind == "delay" else "Reverb")
+            rid = f"ret-{i}" if dry else ret_rids.get(i)
+            if rid is None:
+                try:
+                    res = obj(m, "buses_add", type="audio", count=1, name=rname, inputChannels=2, outputChannels=2)
+                except MCPToolError as e:
+                    notes.append(f"Return {rname}: could not create {kind} bus ({e})")
+                    rows.append((f"NOT BUILT: Return {rname}", f"could not create {kind} bus ({e})", "return bus"))
+                    continue
+                created = res.get("created")                 # the engine answers {"count": n, "routes": [{id, name, ...}]}
+                if isinstance(created, dict):
+                    created = created.get("routes")
+                if not isinstance(created, list) or not created or not isinstance(created[0], dict) or not created[0].get("id"):
+                    raise MCPError(f"buses_add: the engine's reply has no id for the new bus '{rname}', so it may be "
+                                   "left in the session: look for it and remove it by hand")
+                rid = str(created[0]["id"])
+                actual_name = str(created[0].get("name") or rname)
+                created_buses.append((rid, actual_name))
+                name_by_rid[rid] = actual_name
+                before_by_rid[rid] = []
+                others_by_rid[rid] = []
+                rows.append((f"Return {actual_name}: bus", "created (stereo)", "return bus"))
+            ret_by_kind[kind] = (rid, name_by_rid.get(rid, rname))
+            b = Builder(m, rid, dry, pos_by_rid.get(rid))
+            builders.append((rid, name_by_rid.get(rid, rname), before_by_rid.get(rid, []), b))
+            if kind == "delay":
+                dp = _delay_params(ret)
+                st = Stage(b, f"Return {rname}: ACE Delay", "tempo-synced delay return")
+                pi = b.add(ADELAY)
+                for k, v in dp.items():
+                    b.set(pi, k, v)
+                rows.append(st.done(f"tempo-synced, divisor {dp['Divisor']}, feedback {dp['Feedback']:g}%, LPF {dp['LPF']:g} Hz, 100% wet", [pi]))
+            else:
+                eq_bands, rp = _reverb_params(ret)
+                _add_eq_stage(b, rows, f"Return {rname}", eq_bands, "reverb return low cut")
+                st = Stage(b, f"Return {rname}: ACE Reverb", "reverb return")
+                pi = b.add(AREVERB)
+                for k, v in rp.items():
+                    b.set(pi, k, v)
+                rows.append(st.done(f"room size {rp['Room Size']:g}, 100% wet", [pi]))
+            notes.extend(b.notes)
+
+        # 3) Post-fader aux sends from tracks to return buses
+        for i, t in enumerate(rec["tracks"]):
+            rid = "0" if dry else track_rids.get(i)
+            if rid is None:
+                continue
+            send_specs = []
+            if t.get("send_a_db") is not None:
+                send_specs.append(("reverb", float(t["send_a_db"])))
+            delay_send = t.get("send_b_db", t.get("delay_send_db"))
+            if delay_send is not None:
+                send_specs.append(("delay", float(delay_send)))
+            for kind, send_db in send_specs:
+                target = ret_by_kind.get(kind)
+                if target is None:
+                    rows.append((f"NOT BUILT: {t['stem']} send -> {kind}", "return bus was not built", f"{kind} send"))
+                    continue
+                target_rid, target_name = target
+                if dry:
+                    rows.append((f"{t['stem']}: send -> {target_name}", f"{send_db:g} dB (post-fader)", f"{kind} send"))
+                    continue
+                have = obj(m, "track_get_info", id=rid).get("sends") or []
+                if any(isinstance(x, dict) and str(x.get("targetRouteId")) == str(target_rid) for x in have):
+                    # the person's own send: the engine would only change its level, and a rollback would remove it
+                    rows.append((f"{t['stem']}: send -> {target_name}", f"already there, its level left as it is "
+                                 f"(the recipe says {send_db:g} dB)", f"{kind} send"))
+                    continue
+                try:
+                    res = obj(m, "track_add_send", id=rid, targetId=target_rid, db=send_db, postFader=True, enabled=True)
+                except MCPToolError as e:
+                    notes.append(f"{t['stem']} send -> {target_name}: could not add send ({e})")
+                    rows.append((f"NOT BUILT: {t['stem']} send -> {target_name}", f"could not add send ({e})", f"{kind} send"))
+                    continue
+                send_obj = res.get("send") if isinstance(res.get("send"), dict) else {}
+                send_idx = send_obj.get("sendIndex", send_obj.get("index"))     # the engine names it sendIndex
+                if send_idx is None:
+                    raise MCPError(f"track_add_send: added send from {t['stem']} to {target_name} without returning "
+                                   "its index, so it may be left in place: look at the track's sends")
+                if res.get("created") is False:          # appeared since the check above: it is not ours to remove
+                    rows.append((f"{t['stem']}: send -> {target_name}", f"already there, set to {send_db:g} dB",
+                                 f"{kind} send"))
+                    continue
+                added_sends.append((rid, name_by_rid.get(rid, t["stem"]), int(send_idx), target_rid, target_name))
+                rows.append((f"{t['stem']}: send -> {target_name}", f"{send_db:g} dB (post-fader)", f"{kind} send"))
+
+        if not dry and existing == "bypass":
+            any_others = any(others_by_rid.get(rid) for rid, _, _, _ in builders)
+            if any_others and incomplete(rows):
+                notes.append("Your own plug-ins were NOT bypassed, because the strips above are incomplete: "
+                             "switch them off by hand once the strips are finished.")
+            elif any_others:
+                for rid, rname, before_r, b_r in builders:
+                    others = others_by_rid.get(rid, [])
+                    if not others:
+                        continue
+                    now = _existing(m, rid)
+                    new_idx = {pi for pi, _ in b_r.added if pi is not None}
+                    old_now = [p for p in now if int(p["index"]) not in new_idx]
+                    if len(old_now) != len(before_r):
+                        raise MCPError(f"{rname} changed while the strips were being built")
+                    for was, cur in zip(before_r, old_now):
+                        if was in others and cur.get("enabled", True):
+                            bypassed.append((rid, int(was["index"]), _name(was), int(cur["index"])))
+                            m.call("plugin_set_enabled", id=rid, pluginIndex=int(cur["index"]), enabled=False)
+    except BaseException as e:
+        if dry or isinstance(e, SystemExit):
+            raise
+        all_problems = []
+        total_added = sum(1 for _, _, _, b_r in builders for pi, _ in b_r.added if pi is not None)
+        for rid, stem_name, send_idx, target_rid, target_name in reversed(added_sends):
+            try:
+                m.call("track_remove_send", id=rid, sendIndex=send_idx, targetId=target_rid)
+            except Exception as e2:
+                all_problems.append(f"could not remove send {send_idx} on {stem_name} -> {target_name}: {e2}")
+        for rid, rname, before_r, b_r in reversed(builders):
+            bp_r = [(o, n) for r2, o, n, _ in bypassed if r2 == rid]
+            all_problems.extend(_rollback(m, rid, before_r, b_r, bp_r, route_name=rname))
+        for bus_rid, bus_name in reversed(created_buses):
+            try:
+                m.call("track_remove", track_id=bus_rid, confirm=True)
+            except Exception as e2:
+                all_problems.append(f"created return bus {bus_name} ({bus_rid}) was left in place: {e2}")
+        why = str(e) if isinstance(e, MCPError) else ("interrupted" if isinstance(e, KeyboardInterrupt) else f"{type(e).__name__}: {e}")
+        summary_parts = [f"{total_added} plug-in(s) removed"]
+        if added_sends:
+            summary_parts.append(f"{len(added_sends)} send(s) removed")
+        if created_buses:
+            summary_parts.append(f"{len(created_buses)} return bus(es) removed")
+        summary_parts.append("your own plug-ins as they were")
+        if not all_problems:
+            raise MCPError(f"The strips were NOT built: {why}. Everything this run had changed was taken back out "
+                           f"({', '.join(summary_parts)}).") from e
+        raise MCPError(f"The strips were NOT built: {why}. It could not take everything back out: "
+                       + "; ".join(all_problems)) from e
+    return rows, notes
+
+
+def _numbered_snapshot(session_path, out_path=None):
+    """A new .ardour snapshot path beside the original (never overwriting the original or earlier snapshots)."""
+    from pathlib import Path
+    src = Path(session_path)
+    base = Path(out_path) if out_path else src.with_name(f"{src.stem}-chain.ardour")
+    if base.resolve() != src.resolve() and not base.exists():
+        return base
+    stem = base.stem
+    for n in range(2, 1000):
+        cand = base.with_name(f"{stem}-{n}.ardour")
+        if cand.resolve() != src.resolve() and not cand.exists():
+            return cand
+    raise RuntimeError(f"could not find a free snapshot name beside {base}")
+
+
+def _snapshot_writer(root, sr):
+    """Build an als2ardour.Writer whose ID counter starts past every existing ID in `root`."""
+    from pathlib import Path
+    from hypnomix.project import als2ardour as A2A
+    from hypnomix.project import ardour_edit as AE
+    w = A2A.Writer({"tempo": None}, Path("."), int(sr), [], name=root.get("name", "Session"))
+    w.ids.n = AE._next_id(root) - 1
+    return w
+
+
+def _route_channels(route_el):
+    """Channel count of a route from its Output IO audio ports (defaults to 2)."""
+    for io in route_el.findall("IO"):
+        if io.get("direction") == "Output":
+            n = sum(1 for p in io.findall("Port") if p.get("type") == "audio")
+            if n > 0:
+                return n
+    return 2
+
+
+def _append_lv2_processor(writer, route_el, dev, params):
+    """Insert an LV2 <Processor> element on `route_el` before the fader (amp) or HypnoMix meter using als_devices.write."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import als_devices as AD
+    _, _, shown = dev
+    tmp = ET.Element("_tmp")
+    pr = AD.write(tmp, AD.Plan(shown, params, active=True), writer.ids, channels=_route_channels(route_el))
+    children = list(route_el)
+    idx = len(children)
+    for i, ch in enumerate(children):
+        if ch.tag == "Processor" and (ch.get("type") == "amp" or any(
+                str(ch.get("name", "")).lower().startswith(n.lower()) for n in METERS)):
+            idx = i
+            break
+    route_el.insert(idx, pr)
+    return pr
+
+
+def _ensure_return_bus(writer, root, name):
+    """Find an existing bus matching `name` or create a new stereo return bus in <Routes> using als2ardour.Writer.route."""
+    import xml.etree.ElementTree as ET
+    routes_el = root.find("Routes")
+    if routes_el is None:
+        routes_el = ET.SubElement(root, "Routes")
+    key = _track_key(name)
+    max_order = 0
+    for rt in routes_el.findall("Route"):
+        pi = rt.find("PresentationInfo")
+        if pi is not None and (pi.get("order") or "").isdigit():
+            max_order = max(max_order, int(pi.get("order")))
+        if rt.get("name") == "Master":
+            continue
+        if _track_key(rt.get("name")) == key:
+            return rt
+    tr = {"ardour_name": name, "is_return": True, "solo": False, "muted": False,
+          "pan": 0.0, "volume": 1.0, "auto": {}}
+    return writer.route(routes_el, tr, "bus", order=max_order + 1, out_to="Master", n_in=2)
+
+
+def _append_intsend(writer, route_el, target_route_el, send_db):
+    """Insert a post-fader internal aux send (<Processor type='intsend'>) right after Amp using als2ardour.Writer.send."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import ardour_edit as AE
+    used = [int(p.get("bitslot")) for p in route_el.findall("Processor")
+            if p.get("type") == "intsend" and (p.get("bitslot") or "").isdigit()]
+    bitslot = max(used, default=-1) + 1
+    tmp = ET.Element("_tmp")
+    writer.send(tmp, {
+        "target_name": target_route_el.get("name", ""),
+        "target_id": target_route_el.get("id", ""),
+        "bitslot": bitslot,
+        "value": AE.lin(float(send_db)),
+    })
+    pr = tmp[0]
+    children = list(route_el)
+    idx = len(children)
+    for i, ch in enumerate(children):
+        if ch.tag == "Processor" and ch.get("type") == "amp":
+            idx = i + 1
+            while idx < len(children) and children[idx].tag == "Processor" and children[idx].get("type") == "intsend":
+                idx += 1
+            break
+    route_el.insert(idx, pr)
+    return pr
+
+
+def write_strips_snapshot(session_path, recipe, out_path=None, dry=False):
+    """Write channel strips (ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals/drums, HypnoMix Utility)
+    and return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb) into a NEW .ardour snapshot."""
+    import sys
+    from pathlib import Path
+    from hypnomix import project as PJ
+    from hypnomix.project import ardour_edit as AE
+    src = Path(session_path)
+    if not src.is_file() or src.suffix.lower() != ".ardour":
+        print(f"not a HypnoMix Studio session file (.ardour): {src}", file=sys.stderr)
+        raise SystemExit(2)
+    rec = _load_recipe(recipe)
+    try:
+        p = PJ.load(src)
+    except (Exception, SystemExit) as e:
+        print(f"could not read session {src}: {e}", file=sys.stderr)
+        raise SystemExit(2)
+    root = p.native
+    writer = None if dry else _snapshot_writer(root, p.sample_rate)
+    tracks = {_track_key(t.name): t for t in p.tracks if t.kind == "audio"}
+    # create/locate return buses first so tracks can send to them
+    ret_buses = {}
+    out_lines = []
+    for kind, ret in _plan_returns(rec):
+        rname = ret.get("name") or ("Delay" if kind == "delay" else "Reverb")
+        if not dry:
+            rt_el = _ensure_return_bus(writer, root, rname)
+            ret_buses[kind] = rt_el
+        if kind == "delay":
+            dp = _delay_params(ret)
+            if not dry:
+                _append_lv2_processor(writer, rt_el, ADELAY, dp)
+            out_lines.append(f"- Return {rname}: ACE Delay (tempo-synced, divisor {dp['Divisor']}, "
+                             f"feedback {dp['Feedback']:g}%, LPF {dp['LPF']:g} Hz, 100% wet)")
+        else:
+            eq_bands, rp = _reverb_params(ret)
+            if not dry:
+                for eqp in _eq_params_list(eq_bands):
+                    _append_lv2_processor(writer, rt_el, AEQ, eqp)
+                _append_lv2_processor(writer, rt_el, AREVERB, rp)
+            out_lines.append(f"- Return {rname}: ACE EQ (high-pass {eq_bands[0]['freq']:g} Hz) + "
+                             f"ACE Reverb (room size {rp['Room Size']:g}, 100% wet)")
+    track_lines = []
+    for t in rec["tracks"]:
+        tr = _match_track(t["stem"], tracks)
+        if tr is None:
+            track_lines.append(f"- {t['stem']}: no track with that name in the session (name the track after the stem)")
+            continue
+        rt_el = tr.native
+        done = []
+        for dev in _ordered_devices(t):
+            if dev.get("device") == "EQ Eight" and dev.get("bands"):
+                bands = [dict(type=LIVE_EQ_NAMES[x["type"]], freq=x["freq_hz"], gain=x["gain_db"], q=x["q"])
+                         for x in dev["bands"] if x["type"] in LIVE_EQ_NAMES]
+                if bands:
+                    if not dry:
+                        for eqp in _eq_params_list(bands):
+                            _append_lv2_processor(writer, rt_el, AEQ, eqp)
+                    done.append(f"ACE EQ ({len(bands)} bands)")
+            elif dev.get("device") == "Compressor":
+                cp = {
+                    "Threshold": float(dev["threshold_db"]), "Ratio": float(dev["ratio"]),
+                    "Attack": float(dev["attack_ms"]), "Release": float(dev["release_ms"]),
+                    "Knee": round(float(dev.get("knee_db", 6)) / 6.0, 3),
+                    "Makeup": float(dev.get("makeup_db", 0.0)), "Sidechain": 0, "Enable": 1,
+                }
+                if not dry:
+                    _append_lv2_processor(writer, rt_el, ACOMP, cp)
+                done.append(f"ACE Compressor {dev['ratio']}:1 @ {dev['threshold_db']} dB")
+            elif dev.get("device") in ("Expander", "Gate"):
+                ep = _expander_params(t, None if dev.get("_auto") else dev)
+                if not dry:
+                    _append_lv2_processor(writer, rt_el, AEXP, ep)
+                done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
+            elif dev.get("device") == "Utility":
+                if not dry:
+                    _append_lv2_processor(writer, rt_el, UTILITY, {"Gain": float(dev["gain_db"]), "Enable": 1})
+                done.append(f"Hypnomix Utility {dev['gain_db']:+.1f} dB")
+        if not dry and isinstance(t.get("pan"), (int, float)):
+            try:
+                AE.pan(tr, t["pan"])
+            except ValueError:
+                pass
+        if not dry and t.get("send_a_db") is not None and "reverb" in ret_buses:
+            _append_intsend(writer, rt_el, ret_buses["reverb"], t["send_a_db"])
+        delay_send = t.get("send_b_db", t.get("delay_send_db"))
+        if not dry and delay_send is not None and "delay" in ret_buses:
+            _append_intsend(writer, rt_el, ret_buses["delay"], delay_send)
+        track_lines.append(f"- {t['stem']}: " + (", ".join(done) or "nothing to add")
+                           + (f"; pan {t['pan']}" if isinstance(t.get("pan"), (int, float)) else "")
+                           + (f"; reverb send {t['send_a_db']} dB" if t.get("send_a_db") is not None else "")
+                           + (f"; delay send {delay_send} dB" if delay_send is not None else ""))
+    written = None
+    if not dry:
+        written = AE.save(p, _numbered_snapshot(src, out_path))
+    return written, track_lines + out_lines
+
+
+def main_ardour(a, plan_master):
+    """`hypnomix chain master BOUNCE --ardour` or `hypnomix chain strips recipe.json --ardour [--session S.ardour]`."""
+    import sys
+    from pathlib import Path
+    if a.cmd == "strips":
+        if getattr(a, "session", None):
+            written, lines = write_strips_snapshot(a.session, a.recipe, getattr(a, "out", None), a.dry_run)
+            if written is not None:
+                print(f"New snapshot written: {written}", file=sys.stderr)
+            print("\n".join(lines))
+            return written, lines
+        m = None
+        if not a.dry_run:
+            try:
+                m = MCP(getattr(a, "mcp_url", None) or URL)
+                info = m.ping()
+            except MCPError as e:
+                sys.exit(f"HypnoMix Studio isn't answering at {getattr(a, 'mcp_url', None) or URL}: open the session in HypnoMix Studio "
+                         f"(its MCP server is switched on in Preferences → Control Surfaces → MCPHttp) or start hypnomix-engine. ({e})")
+            name = info.get("name") if isinstance(info, dict) else None
+            print(f"HypnoMix Studio session {name or '(open)'}: building channel strips and return buses over MCP; "
+                  f"if a step fails, what this run added is taken back out.", file=sys.stderr)
+        try:
+            rows, notes = build_strips(m, a.recipe, getattr(a, "existing", "refuse"), a.dry_run)
+        except MCPError as e:
+            sys.exit(str(e))
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            sys.exit(f"The engine's answer was not what HypnoMix Studio sends ({type(e).__name__}: {e}); nothing was changed.")
+        md = [f"# Channel strips and return buses in HypnoMix Studio{' (plan only)' if a.dry_run else ''}", "",
+              "| strip / plug-in | settings | why |", "|---|---|---|", *[f"| {d} | {s} | {w} |" for d, s, w in rows]]
+        if notes:
+            md += ["", "Notes:", *[f"- {n}" for n in notes]]
+        print("\n".join(md))
+        if incomplete(rows):
+            sys.exit("The strips are incomplete: the rows marked NOT BUILT or NOT SET above were not done (see the notes). "
+                     "Remove any plug-ins this run added before running again, or finish the missing parts by hand.")
+        return rows, notes
     m = None
     if not a.dry_run:
         try:

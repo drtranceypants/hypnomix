@@ -274,7 +274,7 @@ multiband width → warmth → clipper (punch / loud) → limiter (codec-safe ce
   curve of the offline warmth; Soft Sine and Digital Clip map too, any other curve is listed and left out; drive, the
   Live chain's output trim, mix) and Hypnomix Limiter (true peak, 4x oversampled). On an older HypnoMix Studio whose ACE EQ
   has no cut bands the cut goes on a separate ACE High/Low Pass Filter, a build without Hypnomix Saturator leaves the
-  warmth stage out, and both are said in the notes. `--verify` is not available there yet (it needs an export over MCP), and `chain strips --ardour` is not built. If a step fails part-way
+  warmth stage out, and both are said in the notes. `--verify` is not available there yet (it needs an export over MCP). `chain strips --ardour` (channel strips, return buses and post-fader aux sends, docs/ROADMAP.md) creates missing return buses with `buses_add`, adds sends with `track_add_send`, and is taken back out the same way on failure (sends removed, plug-ins removed, new buses removed). If a step fails part-way
   the build is taken back out (what this run added is removed, yours are switched on again; yours are only bypassed with
   `--existing bypass` once the whole chain is in) and the message says what was undone; a stage that could not be built
   or set reads NOT BUILT / NOT SET in the table and the command exits with an error. The engine address must be on this
