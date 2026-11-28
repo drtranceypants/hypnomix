@@ -1,0 +1,165 @@
+"""Per-note expression in a Live set's MIDI clip comes across as MPE: one member channel per note, each note's
+pressure, slide and bend on that channel, values set to hold, the track's MPE mode on. A made-up set, no song."""
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import mpe_testset as T                                   # noqa: E402
+import test_als2ardour as TA                              # noqa: E402
+from hypnomix import project as PJ                        # noqa: E402
+from hypnomix.project import als2ardour as A              # noqa: E402
+from hypnomix.project import live_mpe as LM               # noqa: E402
+from hypnomix.project import mpe as MP                    # noqa: E402
+
+
+def _list(i, nid, cc, pts):
+    ev = "".join(f'<PerNoteEvent TimeOffset="{t}" Value="{v}"/>' for t, v in pts)
+    return f'<PerNoteEventList Id="{i}" NoteId="{nid}" CC="{cc}"><Events>{ev}</Events></PerNoteEventList>'
+
+
+# three notes that overlap: (key, start beat, length, velocity, note id) and what each carries
+NOTES = ((60, 0.0, 2.0, 100, 1), (64, 0.5, 2.0, 90, 2), (67, 1.0, 2.0, 80, 3), (72, 3.5, 0.25, 70, 4))
+LISTS = (_list(0, 1, -1, [(0, 0), (1, 100)]) + _list(1, 1, 74, [(0, 30)])
+         + _list(2, 2, -2, [(0.25, 1024), (1.0, -2048)])               # +6 semitones, then -12
+         + _list(3, 3, 74, [(0, 64), (0.5, 127)]) + _list(4, 3, 1, [(0, 5)]))      # CC 1: not a per-note kind
+
+
+def clip(loop=False, end=4):
+    tracks = "".join(
+        f'<KeyTrack Id="{i}"><Notes><MidiNoteEvent Time="{t}" Duration="{d}" Velocity="{v}" OffVelocity="0" '
+        f'NoteId="{nid}"/></Notes><MidiKey Value="{key}"/></KeyTrack>' for i, (key, t, d, v, nid) in enumerate(NOTES))
+    return (f'<MidiClip Id="1" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="{end}"/><Loop>'
+            f'<LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/>'
+            f'<LoopOn Value="{"true" if loop else "false"}"/></Loop><Name Value="m"/><Disabled Value="false"/>'
+            f'<Notes><KeyTracks>{tracks}</KeyTracks><PerNoteEventStore><EventLists>{LISTS}</EventLists>'
+            f'</PerNoteEventStore></Notes></MidiClip>')
+
+
+def track(tid=30, name="Pads", **kw):
+    plain = TA._midi(tid, name, 500)
+    a, b = plain.index("<MidiClip"), plain.index("</MidiClip>") + len("</MidiClip>")
+    return plain[:a] + clip(**kw) + plain[b:]
+
+
+def state(ev, beat):
+    return T.state_at(ev, int(beat * LM.TICKS))
+
+
+class Reader(unittest.TestCase):
+    def setUp(self):
+        self.c = ET.fromstring(clip())
+
+    def test_reads_the_three_kinds_and_counts_the_rest(self):
+        expr, other = LM.clip_expression(self.c)
+        self.assertEqual(other, 1)
+        self.assertEqual(sorted(expr), ["1", "2", "3"])
+        self.assertEqual(expr["2"], {"-2": [(0.25, 1024.0), (1.0, -2048.0)]})
+
+    def test_each_note_has_its_own_channel_and_values(self):
+        expr, _ = LM.clip_expression(self.c)
+        ev, facts = LM.events(A.midi_notes(self.c, ids=True), expr)
+        self.assertEqual(facts, dict(shared=0, with_expression=3, notes=4))
+        s = {d["key"]: d for d in state(ev, 1.75)}                   # all three sounding
+        self.assertEqual(len({d["ch"] for d in s.values()}), 3)
+        self.assertNotIn(0, {d["ch"] for d in s.values()})           # never the manager channel
+        self.assertEqual((s[60]["bend"], s[60]["slide"]), (8192, 30))
+        self.assertEqual(s[60]["pressure"], 100)                     # the line reached its end at beat 1
+        self.assertEqual(s[64]["bend"], 8192 - 2048)                 # note 2's own bend, nobody else's
+        self.assertEqual((s[67]["bend"], s[67]["slide"], s[67]["pressure"]), (8192, 127, 0))
+        self.assertEqual(T.semitones(s[64]["bend"]), -12.0)
+
+    def test_a_line_between_points_is_sampled_and_a_late_first_point_starts_the_note(self):
+        expr, _ = LM.clip_expression(self.c)
+        ev, _ = LM.events(A.midi_notes(self.c, ids=True), expr)
+        half = next(d for d in state(ev, 0.5) if d["key"] == 60)
+        self.assertEqual(half["pressure"], 50)                       # halfway along 0 -> 100
+        early = next(d for d in state(ev, 0.6) if d["key"] == 64)    # before its first point at +0.25
+        self.assertEqual(early["bend"], 8192 + 1024)
+        steps = [t for t, m in ev if m[0] == 0xD0 | half["ch"] and 0 < t < LM.TICKS]
+        self.assertTrue(all(b - a == LM.STEP for a, b in zip(steps, steps[1:])), steps[:5])
+
+    def test_values_go_back_to_neutral_with_the_note_off_and_start_before_the_note_on(self):
+        expr, _ = LM.clip_expression(self.c)
+        ev, _ = LM.events(A.midi_notes(self.c, ids=True), expr)
+        ch = next(m[0] & 15 for t, m in ev if m[0] & 0xF0 == 0x90 and m[1] == 64)
+        mine = [(t, m) for t, m in ev if m[0] & 15 == ch]
+        kinds = [m[0] & 0xF0 for _, m in mine]
+        self.assertLess(max(i for i, k in enumerate(kinds[:4]) if k != 0x90), kinds.index(0x90))
+        off = kinds.index(0x80)
+        self.assertEqual(sorted(kinds[off + 1:off + 4]), [0xB0, 0xD0, 0xE0])
+        self.assertEqual(mine[off + 1][0], mine[off][0])
+
+    def test_more_than_fifteen_at_once_share_and_say_so(self):
+        notes = [(0.0, 1.0, 40 + k, 100, str(k)) for k in range(17)]
+        ev, facts = LM.events(notes, {"0": {"-1": [(0, 9)]}})
+        self.assertEqual(facts["shared"], 2)
+        self.assertEqual(len({m[0] & 15 for _, m in ev if m[0] & 0xF0 == 0x90}), 15)
+
+    def test_a_looped_clip_repeats_the_expression_each_pass(self):
+        c = ET.fromstring(clip(loop=True, end=8))
+        expr, _ = LM.clip_expression(c)
+        ev, facts = LM.events(A.midi_notes(c, ids=True), expr)
+        self.assertEqual(facts["notes"], 8)
+        a = next(d for d in state(ev, 1.75) if d["key"] == 64)
+        b = next(d for d in state(ev, 5.75) if d["key"] == 64)
+        self.assertEqual((a["bend"], a["pressure"], a["slide"]), (b["bend"], b["pressure"], b["slide"]))
+
+    def test_plain_notes_are_read_as_before(self):
+        self.assertEqual(A.midi_notes(self.c), [(0.0, 2.0, 60, 100.0), (0.5, 2.0, 64, 90.0), (1.0, 2.0, 67, 80.0),
+                                                (3.5, 0.25, 72, 70.0)])
+
+
+class Whole(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._td = tempfile.TemporaryDirectory()
+        d = Path(cls._td.name)
+        als = TA.make_set(d, extra=track())
+        cls.out = d / "out"
+        TA._convert(als, cls.out)
+        cls.session = next(cls.out.glob("*.ardour"))
+        cls.root = ET.parse(cls.session).getroot()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._td.cleanup()
+
+    def route(self, name):
+        return next(r for r in self.root.iter("Route") if r.get("name") == name)
+
+    def test_the_track_is_set_to_mpe_and_the_plain_one_is_not(self):
+        m = self.route("Pads").find("MPE")
+        self.assertEqual((m.get("zone"), m.get("members"), m.get("member-bend-range"), m.get("global-bend-range")),
+                         ("lower", "15", "48", "2"))
+        self.assertIsNone(self.route("Keys").find("MPE"))
+
+    def test_the_file_holds_the_expression_and_the_values_hold(self):
+        f = next((self.out / "interchange").glob("*/midifiles/Pads*.mid"))
+        ev = T.events_of(f)
+        s = {d["key"]: d for d in state(ev, 1.75)}
+        self.assertEqual((s[64]["bend"], s[60]["pressure"], s[67]["slide"]), (6144, 100, 127))
+        src = next(x for x in self.root.iter("Source") if x.get("name") == f.name)
+        self.assertEqual(len(MP.styles(src)), 48)
+        self.assertTrue(all(v == "Discrete" for v in MP.styles(src).values()))
+        plain = next(x for x in self.root.iter("Source") if x.get("name", "").startswith("Keys"))
+        self.assertEqual(len(plain), 0)
+
+    def test_the_scan_finds_only_the_note_at_the_very_start(self):
+        # the made-up clip's first note sits on the clip's first tick, which the scan warns about for any clip;
+        # nothing else: not merged, not on the manager channel, no glide, MPE on, values back to neutral
+        found, _ = MP.checks(PJ.load(self.session))
+        self.assertEqual([x["kind"] for x in found if x["track"] == "Pads"], ["clip-start"])
+
+    def test_the_report_says_what_was_carried(self):
+        rep = (self.out / "IMPORT-REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("Per-note expression carried as MPE (1 clip(s))", rep)
+        self.assertIn("3 of 4 note(s)", rep)
+        self.assertIn("1 per-note list(s) for another controller left out", rep)
+
+
+if __name__ == "__main__":
+    unittest.main()
