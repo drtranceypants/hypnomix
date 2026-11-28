@@ -257,6 +257,76 @@ class GrooveReaperTest(unittest.TestCase):
             self.assertAlmostEqual(new_notes[1]["beat"], 0.31, places=2)
 
 
+class GrooveReaperEventsTest(unittest.TestCase):
+    def test_muted_notes_and_text_events_keep_their_ticks(self):
+        """Muted notes (Em) and text chunks (<X) carry deltas too: reading and writing must count them."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "mixed.rpp"
+            src.write_text("\n".join([
+                '<REAPER_PROJECT 0.1 "7.0" 1700000000',
+                "  <TRACK",
+                '    NAME "Keys"',
+                "    <ITEM",
+                "      <SOURCE MIDI",
+                "        HASDATA 1 960 QN",
+                "        E 0 90 3c 64",
+                "        E 240 80 3c 00",
+                "        Em 240 90 3e 64",          # muted note at tick 480
+                "        Em 240 80 3e 00",
+                "        <X 0 0",                   # text event at tick 720
+                "          /wEEdGV4dA==",
+                "        >",
+                "        E 240 90 40 64",           # note at tick 960 (beat 1.0)
+                "        E 240 80 40 00",
+                "        E 1680 b0 7b 00",          # end of item at tick 2880
+                "        IGNTEMPO 0 120 4 4",
+                "      >",
+                "    >",
+                "  >",
+                ">",
+            ]) + "\n", encoding="utf-8")
+            item = rpp.load(src).chunks("TRACK")[0].chunks("ITEM")[0]
+            notes = rpp_edit.read_midi_item(item)
+            self.assertEqual([round(n["beat"], 4) for n in notes], [0.0, 1.0])    # muted note left out
+            rpp_edit.write_midi_item(item, notes)                               # unchanged notes: same ticks
+            text = "\n".join(item.text_lines())
+            ticks, t = {}, 0
+            for ln in text.splitlines():
+                tok = ln.strip().lstrip("<").split()
+                if tok and tok[0] in ("E", "Em", "X") and len(tok) >= 2:
+                    t += int(tok[1])
+                    ticks.setdefault(tok[0] + (" " + tok[2] if len(tok) > 2 and tok[0] != "X" else ""), []).append(t)
+            self.assertEqual(ticks["Em 90"], [480])
+            self.assertEqual(ticks["X"], [720])
+            self.assertEqual(ticks["E b0"], [2880])
+            self.assertEqual(ticks["E 90"], [0, 960])
+            self.assertIn("IGNTEMPO 0 120 4 4", text)
+            self.assertIn("/wEEdGV4dA==", text)
+
+
+class GrooveNeverOverwritesTest(unittest.TestCase):
+    def test_existing_out_and_saved_groove_are_never_replaced(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src = td / "demo.rpp"
+            out = td / "demo (grooved).rpp"
+            _make_rpp(src, _swung_notes(swing=0.05))
+            out.write_text("earlier output\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HYPNOMIX_HOME": str(td / "hm")}):
+                groove.main(["extract", str(src), "--name", "demo-swing"])
+                groove.main(["extract", str(src), "--name", "demo-swing"])
+                self.assertEqual(groove.list_grooves(), ["demo-swing", "demo-swing-2"])
+                with self.assertRaises(SystemExit) as cm:
+                    groove.main(["apply", str(src), "--groove", "demo-swing", "--out", str(out)])
+                self.assertEqual(cm.exception.code, 2)
+                self.assertEqual(out.read_text(encoding="utf-8"), "earlier output\n")
+                bad = td / "bad.json"
+                bad.write_text('{"timing": [0.0, 0.1], "velocity": [1.0]}', encoding="utf-8")
+                with self.assertRaises(SystemExit) as cm:
+                    groove.main(["show", str(bad)])
+                self.assertEqual(cm.exception.code, 2)
+
+
 class GrooveLiveTest(unittest.TestCase):
     def test_live_als_extract_and_apply(self):
         with tempfile.TemporaryDirectory() as td:

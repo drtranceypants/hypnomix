@@ -69,24 +69,51 @@ def save_groove(groove, name=None, path=None):
         data["name"] = str(name)
     if path is not None:
         dest = Path(path).expanduser()
+        if dest.exists() or dest.is_symlink():
+            raise ValueError(f"{dest.name} already exists: choose a new name (nothing is ever overwritten)")
+        dest.parent.mkdir(parents=True, exist_ok=True)
     else:
         slug = _safe_name(data.get("name") or "groove")
-        dest = grooves_dir() / f"{slug}.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        d = grooves_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        dest, k = d / f"{slug}.json", 2
+        while dest.exists() or dest.is_symlink():          # a saved groove is never replaced: number the new one
+            dest, k = d / f"{slug}-{k}.json", k + 1
+        if dest.stem != slug:
+            data["name"] = dest.stem
+    with open(dest, "x", encoding="utf-8") as f:
+        f.write(json.dumps(data, indent=2) + "\n")
     return dest
 
 
 def load_groove(name_or_path):
     """Load a groove by file path or by saved name from <HypnoMix home>/grooves/."""
     p = Path(str(name_or_path)).expanduser()
-    if p.is_file():
-        return json.loads(p.read_text(encoding="utf-8"))
-    slug = _safe_name(name_or_path)
-    cand = grooves_dir() / (slug if slug.endswith(".json") else f"{slug}.json")
-    if cand.is_file():
-        return json.loads(cand.read_text(encoding="utf-8"))
-    raise FileNotFoundError(f"groove not found: {name_or_path}")
+    if not p.is_file():
+        slug = _safe_name(name_or_path)
+        p = grooves_dir() / (slug if slug.endswith(".json") else f"{slug}.json")
+        if not p.is_file():
+            raise FileNotFoundError(f"groove not found: {name_or_path}")
+    try:
+        g = json.loads(p.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError(f"{p.name} is not a groove file (not JSON)") from None
+    return _check_groove(g, p.name)
+
+
+def _check_groove(g, what):
+    """Refuse (ValueError, one sentence) a groove whose timing and velocity lists are missing, empty or uneven."""
+    ok = isinstance(g, dict) and isinstance(g.get("timing"), list) and isinstance(g.get("velocity"), list) \
+        and g["timing"] and len(g["timing"]) == len(g["velocity"])
+    if ok:
+        try:
+            ok = all(math.isfinite(float(x)) for x in g["timing"] + g["velocity"]) \
+                and int(g.get("grid", DEFAULT_GRID)) > 0 and float(g.get("bpb", BPB)) > 0
+        except (TypeError, ValueError):
+            ok = False
+    if not ok:
+        raise ValueError(f"{what} is not a usable groove (timing and velocity lists of the same length are needed)")
+    return g
 
 
 def list_grooves():
@@ -259,6 +286,14 @@ def apply(notes, groove, timing=0.5, velocity=0.5, random=0.0, seed=None):
     return out
 
 
+def _check_new_out(out_path):
+    """Refuse (ValueError, one sentence) an output that already exists or has no folder: nothing is overwritten."""
+    if out_path.exists() or out_path.is_symlink():
+        raise ValueError(f"{out_path.name} already exists: choose a new name (nothing is ever overwritten)")
+    if not out_path.parent.is_dir():
+        raise ValueError(f"no such folder: {out_path.parent}; check the name and the folder, then try again")
+
+
 # ---------------------------------------------------------------- Live (.als)
 def _als_midi_tracks(root, track_name=None):
     tracks = []
@@ -317,6 +352,7 @@ def apply_to_als(src, out_path, groove, track_name=None, timing=0.5, velocity=0.
     out_path = Path(out_path).expanduser()
     if out_path.resolve() == src.resolve():
         raise ValueError("refusing to overwrite the original .als; pass a new --out path")
+    _check_new_out(out_path)
     tree = aa.load(src)
     root = tree.getroot()
     tracks = _als_midi_tracks(root, track_name)
@@ -381,6 +417,7 @@ def apply_to_rpp(src, out_path, groove, track_name=None, timing=0.5, velocity=0.
     out_path = Path(out_path).expanduser()
     if out_path.resolve() == src.resolve():
         raise ValueError("refusing to overwrite the original .rpp; pass a new --out path")
+    _check_new_out(out_path)
     root = rpp.load(src)
     items = _rpp_midi_items(root, track_name)
     moved_count = 0
@@ -492,7 +529,7 @@ def main(argv=None):
             else:
                 raise ValueError("pass a source file (.als, .rpp, audio) or --region ID")
             dest = save_groove(g, name=a.name, path=a.out)
-            print(f"Saved groove '{g['name']}' to {dest}")
+            print(f"Saved groove '{dest.stem if a.out is None else g['name']}' to {dest}")
             return
 
         if a.cmd == "apply":

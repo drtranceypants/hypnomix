@@ -650,6 +650,13 @@ def add_reaeq_cut(track, freq, gain_db, q):
 
 
 # ---------------------------------------------------------------- MIDI items
+# Every event in a <SOURCE MIDI> carries a tick delta from the event before it: note and CC lines (E, e; Em, em when
+# muted), X / x lines and <X / <x chunks (text, notation and sysex). All of them count towards the running tick, or
+# every event after a muted note or a text event would land in the wrong place.
+_NOTE_KEYS = ("E", "e")                  # unmuted events; only these give the notes read and moved here
+_EVENT_KEYS = ("E", "e", "Em", "em", "X", "x", "Xm", "xm")
+
+
 def _midi_source(item):
     src = item.chunk("SOURCE")
     if src is None or len(src.tokens) < 2 or src.tokens[1] != "MIDI":
@@ -659,8 +666,39 @@ def _midi_source(item):
     return src, max(1, ppq)
 
 
+def _midi_event_delta(child):
+    """The tick delta of a MIDI event child (Line or Chunk), or None for a child that is not an event."""
+    if isinstance(child, rpp.Line):
+        ok = child.key in _EVENT_KEYS
+    elif isinstance(child, rpp.Chunk):
+        ok = child.name in ("X", "x")
+    else:
+        ok = False
+    if not ok or len(child.tokens) < 2:
+        return None
+    try:
+        return int(child.tokens[1])
+    except ValueError:
+        return None
+
+
+def _note_event(child):
+    """(kind, channel, d1, d2) of an unmuted note-on / note-off line, else None."""
+    if not isinstance(child, rpp.Line) or child.key not in _NOTE_KEYS or len(child.tokens) < 5:
+        return None
+    try:
+        status, d1, d2 = int(child.tokens[2], 16), int(child.tokens[3], 16), int(child.tokens[4], 16)
+    except ValueError:
+        return None
+    kind = status & 0xF0
+    if kind not in (0x80, 0x90):
+        return None
+    return kind, status & 0x0F, d1, d2
+
+
 def read_midi_item(item):
-    """Read MIDI notes from a REAPER <ITEM> chunk's <SOURCE MIDI> as dicts (beat, duration, pitch, velocity)."""
+    """Read MIDI notes from a REAPER <ITEM> chunk's <SOURCE MIDI> as dicts (beat, duration, pitch, velocity).
+    Muted notes are left out."""
     src, ppq = _midi_source(item)
     if src is None:
         return []
@@ -668,20 +706,17 @@ def read_midi_item(item):
     active = {}
     notes = []
     for ln in src.children:
-        if not isinstance(ln, rpp.Line) or ln.key not in ("E", "e"):
+        delta = _midi_event_delta(ln)
+        if delta is None:
             continue
-        if len(ln.tokens) < 5:
-            continue
-        delta = int(ln.tokens[1])
         tick += delta
-        status = int(ln.tokens[2], 16)
-        d1 = int(ln.tokens[3], 16)
-        d2 = int(ln.tokens[4], 16)
-        kind = status & 0xF0
-        ch = status & 0x0F
+        ev = _note_event(ln)
+        if ev is None:
+            continue
+        kind, ch, d1, d2 = ev
         if kind == 0x90 and d2 > 0:
             active.setdefault((ch, d1), []).append((tick, d2, ln.key))
-        elif kind == 0x80 or (kind == 0x90 and d2 == 0):
+        else:
             queue = active.get((ch, d1))
             if queue:
                 t0, vel, _ = queue.pop(0)
@@ -697,45 +732,47 @@ def read_midi_item(item):
 
 
 def write_midi_item(item, notes):
-    """Replace note events in a REAPER <ITEM> chunk's <SOURCE MIDI>, keeping non-note events intact."""
+    """Replace the unmuted note events in a REAPER <ITEM> chunk's <SOURCE MIDI> with `notes`. Every other event
+    (CCs, muted notes, text and sysex) stays at its own tick; the deltas are re-written around the new notes."""
     src, ppq = _midi_source(item)
     if src is None:
         raise ValueError("item has no <SOURCE MIDI> chunk")
     tick = 0
-    other_events = []
-    keep_children = []
-    first_ev_idx = None
-    for ch in src.children:
-        if isinstance(ch, rpp.Line) and ch.key in ("E", "e") and len(ch.tokens) >= 5:
-            if first_ev_idx is None:
-                first_ev_idx = len(keep_children)
-            tick += int(ch.tokens[1])
-            status = int(ch.tokens[2], 16)
-            kind = status & 0xF0
-            if kind not in (0x80, 0x90):
-                other_events.append((tick, ch.key, ch.tokens[2], ch.tokens[3], ch.tokens[4]))
-        else:
-            keep_children.append(ch)
+    kept = []                        # (tick, order, child): events that are not unmuted notes, with their absolute tick
+    before, after = [], []           # non-event children before the first event, and the rest
+    seen_event = False
+    for k, ch in enumerate(src.children):
+        delta = _midi_event_delta(ch)
+        if delta is None:
+            (after if seen_event else before).append(ch)
+            continue
+        seen_event = True
+        tick += delta
+        if _note_event(ch) is None:
+            kept.append((tick, 1, k, ch))
 
-    events = list(other_events)
-    for n in notes:
+    events = list(kept)
+    ind = src._child_indent()
+    for k, n in enumerate(notes):
         t0 = max(0, int(round(float(n["beat"]) * ppq)))
         dur = max(1, int(round(float(n.get("duration", 0.25)) * ppq)))
         pitch = max(0, min(127, int(n.get("pitch", 60))))
         vel = max(1, min(127, int(round(float(n.get("velocity", 100))))))
-        ch = max(0, min(15, int(n.get("channel", 0))))
-        events.append((t0, "E", f"{0x90 | ch:02x}", f"{pitch:02x}", f"{vel:02x}"))
-        events.append((t0 + dur, "E", f"{0x80 | ch:02x}", f"{pitch:02x}", "00"))
+        chn = max(0, min(15, int(n.get("channel", 0))))
+        events.append((t0, 2, k, rpp.Line(["E", 0, f"{0x90 | chn:02x}", f"{pitch:02x}", f"{vel:02x}"], indent=ind)))
+        events.append((t0 + dur, 0, k, rpp.Line(["E", 0, f"{0x80 | chn:02x}", f"{pitch:02x}", "00"], indent=ind)))
 
-    events.sort(key=lambda e: (e[0], 0 if int(e[2], 16) & 0xF0 == 0x80 else 1))
-    ind = src._child_indent()
-    new_lines = []
+    events.sort(key=lambda e: (e[0], e[1], e[2]))   # at one tick: note-offs, then other events, then note-ons
+    new_children = []
     prev = 0
-    for t, key, st, d1, d2 in events:
-        new_lines.append(rpp.Line([key, t - prev, st, d1, d2], indent=ind))
+    for t, _, _, ch in events:
+        if isinstance(ch, rpp.Chunk):
+            ch.tokens = [ch.tokens[0], t - prev, *ch.tokens[2:]]
+            ch.raw = None
+        else:
+            ch.set(t - prev, *ch.tokens[2:])
+        new_children.append(ch)
         prev = t
 
-    idx = first_ev_idx if first_ev_idx is not None else len(keep_children)
-    src.children = keep_children[:idx] + new_lines + keep_children[idx:]
+    src.children = before + new_children + after
     return len(notes)
-
