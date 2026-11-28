@@ -258,6 +258,14 @@ nothing without the page's token. The engine routes are `GET /api/daw/state` and
 open, 503 when the engine has no stream, 502 when the engine's stream does not answer or refuses:
 see "The meter stream" below).
 
+The page's MPE control on each MIDI track (`hypnomix/app/daw/js/mpe.js`, shown only when the engine lists `track_get_mpe` and
+`track_set_mpe`) uses `GET /api/daw/mpe[?track_id=ID]` (the four presets from `hypnomix/project/mpe_presets.py` with their plain
+descriptions, and the track's setting when an ID is given) and `POST /api/daw/mpe {track_id, zone: off|lower|upper, members 1-15,
+member_bend_range 0-96, global_bend_range 0-96, clear_channel_filter, resend}`. The app checks every field, calls `track_set_mpe`
+(one engine undo step), then reads `track_get_mpe` back and answers with what the engine now says. A channel-filter refusal
+answers 409 with the engine's sentence and `channel_filter: true`; the page only sends `clear_channel_filter` after the person
+clicks the button that says so.
+
 **The Assistant in the DAW.** With a model key set (the Assistant tab's settings) and the engine connected, the
 Assistant column is the app's real Assistant, the same conversation as the Assistant tab. It gets the engine's own
 tools (its `tools/list`, offered to the model as `daw_<tool>`, with any provider) on top of HypnoMix's, and calls them
