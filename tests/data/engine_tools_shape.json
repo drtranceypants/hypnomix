@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (155 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. The last three (plugin_scan_status, plugin_blocklist, plugin_rescan) come from the accepted plug-in host isolation engine branch. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (155 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. The last three (plugin_rescan, plugin_scan_status, plugin_blocklist, in the engine's order) come from the accepted plug-in host isolation engine branch. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3577,16 +3577,45 @@
    "title_len": 9
   },
   {
+   "name": "plugin_rescan",
+   "desc_len": 231,
+   "properties": {
+    "formats": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "vst3",
+       "au",
+       "vst",
+       "lv2"
+      ]
+     },
+     "desc_len": 56
+    },
+    "force": {
+     "type": "boolean",
+     "desc_len": 99
+    },
+    "timeoutSec": {
+     "type": "integer",
+     "minimum": 1,
+     "desc_len": 49
+    }
+   },
+   "required": [],
+   "title_len": 15
+  },
+  {
    "name": "plugin_scan_status",
    "desc_len": 184,
-   "title_len": 19,
    "properties": {},
-   "required": []
+   "required": [],
+   "title_len": 19
   },
   {
    "name": "plugin_blocklist",
    "desc_len": 184,
-   "title_len": 17,
    "properties": {
     "action": {
      "type": "string",
@@ -3600,34 +3629,8 @@
      "type": "string"
     }
    },
-   "required": []
-  },
-  {
-   "name": "plugin_rescan",
-   "desc_len": 231,
-   "title_len": 15,
-   "properties": {
-    "formats": {
-     "type": "array",
-     "items": {
-      "type": "string",
-      "enum": [
-       "vst3",
-       "au",
-       "vst",
-       "lv2"
-      ]
-     }
-    },
-    "force": {
-     "type": "boolean"
-    },
-    "timeoutSec": {
-     "type": "integer",
-     "minimum": 1
-    }
-   },
-   "required": []
+   "required": [],
+   "title_len": 17
   }
  ]
 }

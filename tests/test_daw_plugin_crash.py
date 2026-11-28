@@ -272,5 +272,74 @@ ticks(40).then(function () {
         self.assertEqual(r["afterReload"], ["Plug-in turned off: au:bad-crash"])     # failed again: announced again
 
 
+
+class HangNoticeOncePerHangAndKnownFormats(unittest.TestCase):
+    """The app's hung_plugin flag stays up until the person starts the engine: a reload of the page must not announce the
+    same hang again (hung_at is remembered), a new hang (another hung_at) is announced. A scan failure in a format
+    plugin_rescan does not take (ladspa, lua) rescans every format instead of sending an argument the engine refuses."""
+
+    def test_daw_status_carries_hung_at_only_while_the_flag_is_up(self):
+        from hypnomix.app.daw import Engine
+        eng = Engine(binary="/nonexistent/engine")
+        self.assertEqual(eng.status()["hung_at"], 0)
+        eng.hung_plugin, eng.hung_at = True, 123.5
+        self.assertEqual(eng.status()["hung_at"], 123.5)
+
+    def test_reload_does_not_ask_again_for_the_same_hang(self):
+        r = run_js_after(
+            self,
+            r"""
+var store = {};
+var localStorage = { getItem: function (k) { return k in store ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } };
+""",
+            ["store.js", "mock.js", "plugin_health.js"],
+            TRACKS
+            + r"""
+HX.mcp = { connected: true, tools: ['plugin_blocklist'],
+  has: function (n) { return this.tools.includes(n); }, call: function (n, a) { return HX.mockPluginHealthTools.call(n, a); } };
+HX.MOCK_PLUGIN_HEALTH.blocklist = [{ id: 'lv2:hang', reason: 'Hung audio thread past watchdog limit' }];
+var dialogs = [];
+HX.dialog = function (o) { dialogs.push(o.title); return Promise.resolve('keep'); };
+function ticks(n) { var p = Promise.resolve(); for (var i = 0; i < n; i++) p = p.then(function () {}); return p; }
+var out = {};
+HX.emit('engine-app', { hung_plugin: true, hung_at: 100.5 });
+ticks(40).then(function () {
+  out.first = dialogs.slice();
+  eval(PH_SOURCE);                      /* a reload: the flag is still up, same hang */
+  dialogs.length = 0;
+  HX.emit('engine-app', { hung_plugin: true, hung_at: 100.5 });
+  return ticks(40);
+}).then(function () {
+  out.afterReload = dialogs.slice();
+  eval(PH_SOURCE);                      /* another reload, and this time a new hang of the same plug-in */
+  HX.emit('engine-app', { hung_plugin: true, hung_at: 200.25 });
+  return ticks(40);
+}).then(function () {
+  out.newHang = dialogs.slice();
+  print(JSON.stringify(out));
+});
+""",
+        )
+        self.assertEqual(r["first"], ["Plug-in turned off: lv2:hang"])
+        self.assertEqual(r["afterReload"], [])
+        self.assertEqual(r["newHang"], ["Plug-in turned off: lv2:hang"])
+
+    def test_try_again_on_an_unknown_format_rescans_all(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+HX.mcp = { connected: true, tools: ['plugin_scan_status', 'plugin_rescan'],
+  has: function (n) { return this.tools.includes(n); }, call: function (n, a) { return HX.mockPluginHealthTools.call(n, a); } };
+HX.MOCK_PLUGIN_HEALTH.failed = [{ format: 'ladspa', path: '/usr/lib/ladspa/odd.so', status: 'error', reason: 'Scan failed' }];
+HX.MOCK_PLUGIN_HEALTH.bypassed = [];
+HX.dialog = function (o) { return Promise.resolve('retry'); };
+HX.pluginHealth.check().then(function () { print(JSON.stringify(HX.MOCK_PLUGIN_HEALTH.lastRescanArgs)); });
+""",
+            ["store.js", "mock.js", "plugin_health.js"],
+        )
+        self.assertEqual(r, {"force": True})
+
+
 if __name__ == "__main__":
     unittest.main()

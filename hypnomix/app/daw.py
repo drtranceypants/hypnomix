@@ -506,6 +506,7 @@ class Engine:
         self.dummy = False                         # started on the Dummy backend because no audio device would start
         self.notice = ""                           # a plain note for the DAW view (why there is no sound)
         self.hung_plugin = False                   # True after exit code 75 (audio thread hung by a plug-in)
+        self.hung_at = 0.0                         # when that exit 75 was seen: the page tells one hang from the next
         self.backend = ""                          # the backend the engine said it runs on (its READY line)
         self.dirty = False                         # a changing call went through since the last save (or since it started)
         self._edits = 0                            # changes so far: a save only clears what it saw
@@ -544,7 +545,7 @@ class Engine:
         if session:
             session = snapshot(session)                # a folder works too (`--session DIR`, /api/daw/start)
         if _restart_gen is None:
-            self.hung_plugin = False                   # a start the person asked for: the last hang is old news
+            self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
@@ -1012,7 +1013,7 @@ class Engine:
             self.restarts.append(now)
             self.state = "crashed"
             if code == 75:
-                self.hung_plugin = True
+                self.hung_plugin, self.hung_at = True, round(time.time(), 3)
                 self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
             else:
                 self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
@@ -1171,7 +1172,7 @@ class Engine:
                         session=self.session, new=list(self.new) if self.new else None, error=self.error,
                         restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
                         backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
-                        hung_plugin=self.hung_plugin,
+                        hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
                         dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)

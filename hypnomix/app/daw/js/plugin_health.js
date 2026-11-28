@@ -6,6 +6,8 @@
   const HX = window.HX;
   const STORAGE_KEY = 'hx_plugin_health_kept_off_v1';
   const HANG_RE = /hung|watchdog/i;
+  const HUNG_KEY = 'hx_plugin_health_hung_seen_v1';   /* the app's hung_at last acted on: a reload does not ask again */
+  const RESCAN_FORMATS = ['vst3', 'au', 'vst', 'lv2'];  /* the formats plugin_rescan takes (others: rescan them all) */
 
   function loadKeptOff() {
     const s = new Set();
@@ -23,6 +25,12 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(s)));
       }
     } catch (e) {}
+  }
+  function loadHungSeen() {
+    try { return (typeof localStorage !== 'undefined' && localStorage.getItem(HUNG_KEY)) || ''; } catch (e) { return ''; }
+  }
+  function saveHungSeen(v) {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(HUNG_KEY, String(v)); } catch (e) {}
   }
   function basename(p) {
     if (!p) return '';
@@ -89,7 +97,8 @@
           HX.toast && HX.toast('Removed ' + (item.name || id) + ' from the blocklist.', 3200);
       } else if (kind === 'failed' && PH.hasTool('plugin_rescan')) {
         const args = { force: true };
-        const fmt = item.format ? String(item.format).toLowerCase() : '';
+        let fmt = item.format ? String(item.format).toLowerCase() : '';
+        if (RESCAN_FORMATS.indexOf(fmt) < 0) fmt = '';
         if (fmt) args.formats = [fmt];
         if (await PH.call('plugin_rescan', args).then(() => true, failed)) {
           HX.toast && HX.toast(fmt ? 'Rescanning ' + fmt.toUpperCase() + ' plug-ins for ' + (item.name || id) + '…' : 'Rescanning plug-ins…', 3200);
@@ -173,7 +182,10 @@
               seen.delete('blocklisted:' + x.id);
             }
           });
-          if (hung) PH.hungPlugin = false;
+          if (hung) {
+            PH.hungPlugin = false;
+            if (PH._hungStamp) saveHungSeen(PH._hungStamp);
+          }
         } catch (e) {}
       }
       for (const item of byKey.values()) {
@@ -189,10 +201,13 @@
 
   HX.on && HX.on('live', () => { if (HX.mcp && HX.mcp.connected) PH.check(); });
   HX.on && HX.on('engine-app', (st) => {
-    /* the app's flag stays up until the engine is started by hand: act on it once, when it first rises */
+    /* the app's flag stays up until the engine is started by hand: act on it once, when it first rises, and not
+       again for the same hang after a reload of the page (hung_at is remembered once its notice was read) */
     const up = !!(st && st.hung_plugin);
-    if (up && !PH._hungUp) {
+    const stamp = up && st.hung_at ? String(st.hung_at) : '';
+    if (up && !PH._hungUp && !(stamp && stamp === loadHungSeen())) {
       PH.hungPlugin = true;
+      PH._hungStamp = stamp;
       if (HX.mcp && HX.mcp.connected) PH.check();
     }
     PH._hungUp = up;
