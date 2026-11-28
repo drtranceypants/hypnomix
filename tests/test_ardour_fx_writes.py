@@ -37,6 +37,31 @@ def ace_eq_full(pid, bands=None, auto_band=None):
     return f'<Processor id="{pid}" name="ACE EQ" active="1" type="lv2" unique-id="urn:ardour:a-eq"><lv2/>{auto}{body}</Processor>'
 
 
+COMP_SYMBOLS = {"Attack": "att", "Release": "rel", "Knee": "kn", "Ratio": "rat", "Threshold": "thr", "Makeup": "mak",
+                "Sidechain": "sidech", "Enable": "enable"}
+
+
+def with_ports(xml, symbols=COMP_SYMBOLS, symbol_attr=True):
+    """The plug-in as the DAW saves it: each Controllable names its LV2 port symbol, and the <lv2> state node keeps
+    every control again as <Port symbol=.. value=..> (applied after the Controllables when a session opens)."""
+    import re
+    ports = ""
+    for name, sym in symbols.items():
+        m = re.search(rf'<Controllable name="{name}" value="([^"]*)"', xml)
+        if m:
+            ports += f'<Port symbol="{sym}" value="{m.group(1)}"/>'
+            if symbol_attr:
+                xml = xml.replace(f'<Controllable name="{name}" ', f'<Controllable name="{name}" symbol="{sym}" ', 1)
+    return xml.replace("<lv2/>", f"<lv2>{ports}</lv2>", 1)
+
+
+def port_value(path, track, symbol):
+    import xml.etree.ElementTree as ET
+    root = ET.parse(path).getroot()
+    rt = next(r for r in root.iter("Route") if r.get("name") == track)
+    return float(next(pt for pt in rt.iter("Port") if pt.get("symbol") == symbol).get("value"))
+
+
 class DevicesAndSidechainWrites(unittest.TestCase):
     def _make_session(self, td, procs):
         d = Path(td) / "Demo"
@@ -100,6 +125,49 @@ class DevicesAndSidechainWrites(unittest.TestCase):
             self.assertEqual(len(skipped), 1)
             self.assertIn("plays automation", skipped[0][1])
 
+    def test_saved_lv2_ports_are_written_too(self):
+        # the DAW applies the plug-in's own <Port> values after the Controllables: a write that left them stale
+        # would be lost when the session opens
+        with tempfile.TemporaryDirectory() as td:
+            src, render = self._make_session(td, with_ports(comp(202, thr=-2, ratio=2, attack=10, release=120)))
+            p = PJ.load(src)
+            fs, _ = DP.g_devices(p, SimpleNamespace(files={"Keys": render}), Path(td), None, {"Keys": "keys"})
+            c = [f for f in fs if f["kind"] == "compressor"][0]
+            out = src.with_name("Demo (fixed).ardour")
+            got, _, failed, skipped = FA.run(Path(td), {}, src, out, [c], {c["id"]: {"decision": "approve"}}, verify=False)
+            self.assertEqual(got, out)
+            self.assertEqual((failed, skipped), ([], []))
+            self.assertEqual(E.check(src, out), [])
+            dev = PJ.load(out).track("Keys").devices[0]
+            self.assertAlmostEqual(port_value(out, "Keys", "thr"), dev.params["Threshold"], places=4)
+            self.assertAlmostEqual(port_value(out, "Keys", "rat"), dev.params["Ratio"], places=4)
+            self.assertNotAlmostEqual(port_value(out, "Keys", "thr"), -2.0, places=1)
+
+    def test_ports_without_a_symbol_to_match_are_refused_untouched(self):
+        with tempfile.TemporaryDirectory() as td:
+            src, render = self._make_session(td, with_ports(comp(202, thr=-2, ratio=2), symbol_attr=False))
+            p = PJ.load(src)
+            fs, _ = DP.g_devices(p, SimpleNamespace(files={"Keys": render}), Path(td), None, {"Keys": "keys"})
+            c = [f for f in fs if f["kind"] == "compressor"][0]
+            out = src.with_name("Demo (fixed).ardour")
+            got, _, failed, skipped = FA.run(Path(td), {}, src, out, [c], {c["id"]: {"decision": "approve"}}, verify=False)
+            self.assertIsNone(got)
+            self.assertFalse(out.exists())
+            self.assertIn("which port", skipped[0][1])
+
+    def test_a_compressor_that_is_gone_is_not_guessed_at(self):
+        # the scan's plug-in was replaced by another plug-in at the same place: nothing is written into that one
+        with tempfile.TemporaryDirectory() as td:
+            src, render = self._make_session(td, comp(202, thr=-2, ratio=2, attack=10, release=120))
+            p = PJ.load(src)
+            fs, _ = DP.g_devices(p, SimpleNamespace(files={"Keys": render}), Path(td), None, {"Keys": "keys"})
+            c = [f for f in fs if f["kind"] == "compressor"][0]
+            src.write_text(src.read_text(encoding="utf-8").replace('id="202"', 'id="203"'), encoding="utf-8")
+            out = src.with_name("Demo (fixed).ardour")
+            got, _, failed, skipped = FA.run(Path(td), {}, src, out, [c], {c["id"]: {"decision": "approve"}}, verify=False)
+            self.assertIsNone(got)
+            self.assertIn("no longer where the scan found it", skipped[0][1])
+
 
 class SidechainWrite(Fixture):
     def test_sidechain_fix_writes_ace_compressor_and_reads_back(self):
@@ -117,6 +185,21 @@ class SidechainWrite(Fixture):
         dev = next(d for d in p2.track(fs[0]["track"]).devices if SCP.is_ace_comp(d))
         self.assertAlmostEqual(dev.params["Threshold"], fs[0]["ace"]["values"]["Threshold"], places=1)
         self.assertAlmostEqual(dev.params["Ratio"], fs[0]["ace"]["values"]["Ratio"], places=1)
+
+    def test_sidechain_amount_moves_each_number_that_share_of_the_way(self):
+        src = self.dir / "Song.ardour"
+        p = PJ.load(src)
+        fs = SCP.findings(p, SCP.analyse(p), None)
+        cur = next(d for d in p.track(fs[0]["track"]).devices if SCP.is_ace_comp(d)).params
+        out = self.dir / "Song (sc half).ardour"
+        got, _, failed, skipped = FA.run(self.dir, {}, src, out, [fs[0]],
+                                         {fs[0]["id"]: {"decision": "approve", "amount": 50}}, verify=False)
+        self.assertEqual(got, out)
+        dev = next(d for d in PJ.load(out).track(fs[0]["track"]).devices if SCP.is_ace_comp(d))
+        want = fs[0]["ace"]["values"]
+        for k in ("Threshold", "Attack", "Release"):
+            self.assertAlmostEqual(dev.params[k], round(cur[k] + (want[k] - cur[k]) * 0.5, 2), places=2)
+        self.assertEqual(dev.params["Sidechain"], 1.0)
 
 
 class MaskingArdourWrite(unittest.TestCase):
@@ -154,6 +237,23 @@ class MaskingArdourWrite(unittest.TestCase):
             self.assertAlmostEqual(eq.params["Filter 2"], 1.0)
             self.assertAlmostEqual(eq.params["Frequency 2"], 450.0)
             self.assertAlmostEqual(eq.params["Gain 2"], -3.0)
+
+    def test_masking_apply_refuses_a_snapshot_outside_the_session_folder(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = self._session(td, ace_eq_full(301))
+            out = Path(td) / "Demo (cut).ardour"
+            fj = Path(td) / "findings.json"
+            fj.write_text(json.dumps(dict(findings=[dict(
+                id="mask-1", tool="masking", track="Keys",
+                eq=dict(freq=450.0, gain_db=-3.0, q=1.4, keep="Lead"))])), encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, "-m", "hypnomix.cli", "masking", str(src), "--apply", str(out),
+                 "--findings", str(fj), "--ids", "mask-1"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("same session folder", r.stderr)
+            self.assertFalse(out.exists())
 
     def test_masking_refuses_when_no_band_is_free_and_never_adds_plugin(self):
         with tempfile.TemporaryDirectory() as td:

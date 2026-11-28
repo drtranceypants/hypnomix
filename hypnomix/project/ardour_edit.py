@@ -331,19 +331,45 @@ def plugin_control_automated(track, plugin_id, name):
     return c is not None and _plugin_automation_plays(proc, c.get("parameter"))
 
 
-def set_plugin_control(track, plugin_id, name, value):
-    """Set one saved control on a route's plug-in (by Processor id and control name). Refuses a control that plays
-    automation."""
+def _plugin_port(proc, c):
+    """(ok, port): an LV2 plug-in also keeps each control as <Port symbol=.. value=..> in its own state node, and
+    the DAW applies those AFTER the Controllables when it opens the session, so both must be written or the new
+    value is lost. ok is False when the state has ports but none is named by the control's symbol."""
+    ports = [pt for st in proc if st.tag != "Controllable" for pt in st.findall("Port")]
+    sym = c.get("symbol")
+    port = next((pt for pt in ports if sym is not None and pt.get("symbol") == sym), None)
+    return (port is not None or not ports), port
+
+
+def plugin_control_refusal(track, plugin_id, name):
+    """None when the named control can be written, else the reason (one line) it is left alone."""
     proc = _plugin_proc(track, plugin_id)
     if proc is None:
-        raise ValueError(f"{track.name}: plug-in {plugin_id} is no longer in the session")
+        return f"{track.name}: plug-in {plugin_id} is no longer in the session"
     c = _controllable(proc, name)
     if c is None:
-        raise ValueError(f"{track.name}: {proc.get('name', '?')} has no '{name}' control")
+        return f"{track.name}: {proc.get('name', '?')} has no '{name}' control"
     if _plugin_automation_plays(proc, c.get("parameter")):
-        raise ValueError(f"{track.name}: {proc.get('name', '?')} '{name}' plays automation; change that by hand")
+        return f"{track.name}: {proc.get('name', '?')} '{name}' plays automation; change that by hand"
+    if not _plugin_port(proc, c)[0]:
+        return (f"{track.name}: {proc.get('name', '?')} '{name}': its saved plug-in state does not say which port it "
+                "is; change that by hand")
+    return None
+
+
+def set_plugin_control(track, plugin_id, name, value):
+    """Set one saved control on a route's plug-in (by Processor id and control name), in the Controllable and in the
+    plug-in's own saved port. Refuses (ValueError) a control that plays automation."""
+    why = plugin_control_refusal(track, plugin_id, name)
+    if why:
+        raise ValueError(why)
+    proc = _plugin_proc(track, plugin_id)
+    c = _controllable(proc, name)
+    port = _plugin_port(proc, c)[1]
     val = float(value)
     c.set("value", num(val))
+    if port is not None:
+        port.set("value", num(val))
     for d in track.devices:
         if d.native is proc:
             d.params[name] = val
@@ -381,7 +407,7 @@ def add_ace_eq_cut(track, freq, gain_db, q):
             ctls = [_controllable(proc, nm) for nm in names]
             if any(c is None for c in ctls):
                 continue
-            if any(_plugin_automation_plays(proc, c.get("parameter")) for c in ctls):
+            if any(plugin_control_refusal(track, pid, nm) for nm in names):
                 continue
             on = float(d.params.get(f"Filter {n}", 0.0)) > 0.5
             g_cur = float(d.params.get(f"Gain {n}", 0.0))
@@ -470,9 +496,16 @@ def _stripped(root, automation=False, tempo=False):
                 if c is not None:
                     c.attrib.pop("value", None)
             elif amp.get("type") in AR.PLUGIN_TYPES:
+                syms = set()
                 for c in amp.findall("Controllable"):
                     if c.get("parameter") is not None:
                         c.attrib.pop("value", None)
+                        if c.get("symbol") is not None:
+                            syms.add(c.get("symbol"))
+                for st in amp:                     # the plug-in's own saved ports (set_plugin_control writes both)
+                    for pt in st.findall("Port") if st.tag != "Controllable" else ():
+                        if pt.get("symbol") in syms:
+                            pt.attrib.pop("value", None)
         for owner in (rt, rt.find("Pannable")):
             if owner is None:
                 continue

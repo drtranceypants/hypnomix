@@ -39,28 +39,31 @@ def _find_route(p, name, route_id=None):
 
 
 def _find_ace_comp(tr, ed):
+    """The ACE Compressor the scan judged: by its plug-in id (an id that is gone is not guessed at), else, for a
+    finding without one, by its place in the chain. Anything that is not an ACE Compressor is never written."""
+    from hypnomix.workflow import sidechain_project as SCP
     pid = ed.get("plugin_id")
+    dev = None
     if pid is not None:
         dev = next((d for d in tr.devices if d.native is not None and d.native.get("id") == str(pid)), None)
-        if dev is not None:
-            return dev, str(pid)
-    fx = ed.get("fx")
-    if fx is not None and fx < len(tr.devices):
-        dev = tr.devices[fx]
-        if dev.native is not None:
-            return dev, dev.native.get("id")
-    return None, None
+    elif ed.get("fx") is not None and 0 <= ed["fx"] < len(tr.devices):
+        dev = tr.devices[ed["fx"]]
+    if dev is None or dev.native is None or not SCP.is_ace_comp(dev):
+        return None, None
+    return dev, dev.native.get("id")
 
 
 def _apply_ace_controls(tr, pid, dev, values, optional=()):
-    """Write `values` onto the ACE Compressor's controls. Refuses (raises ValueError) if any control plays
-    automation, before changing anything. Controls in `optional` are skipped when an older session lacks them."""
+    """Write `values` onto the ACE Compressor's controls. Refuses (raises ValueError) before changing anything if
+    any control plays automation or cannot be written. Controls in `optional` are skipped when an older session
+    lacks them."""
     to_write = []
     for k, v in values.items():
         if k in optional and k not in dev.params:
             continue
-        if E.plugin_control_automated(tr, pid, k):
-            raise ValueError(f"{tr.name}: {dev.name} '{k}' plays automation; change that by hand")
+        why = E.plugin_control_refusal(tr, pid, k)
+        if why:
+            raise ValueError(why)
         to_write.append((k, v))
     for k, v in to_write:
         E.set_plugin_control(tr, pid, k, v)
@@ -106,18 +109,24 @@ def apply_edits(p, items, dec, log, failed, skipped):
                 done.append(f["id"])
                 continue
             if ed["op"] == "ace-sidechain":
+                from hypnomix.workflow import oversight as O
                 tr = _find_route(p, ed["track"], ed.get("route_id"))
                 dev, pid = _find_ace_comp(tr, ed) if tr is not None else (None, None)
                 if tr is None or dev is None or pid is None:
                     skipped.append((f, f"the ACE Compressor on '{ed['track']}' is no longer where the scan found it"))
                     continue
+                share = O.amount_of(dec.get(f["id"])) / 100.0     # an amount moves each number that share of the way
+                vals = {k: (v if k in ("Sidechain", "Auto Release") or k not in dev.params or share >= 1
+                            else round(dev.params[k] + (v - dev.params[k]) * share, 2))
+                        for k, v in ed["values"].items()}
                 try:
-                    written = _apply_ace_controls(tr, pid, dev, ed["values"], optional=("Range", "Auto Release", "Mix"))
+                    written = _apply_ace_controls(tr, pid, dev, vals, optional=("Range", "Auto Release", "Mix"))
                 except ValueError as e:
                     skipped.append((f, str(e)))
                     continue
                 log.append(f"- {f['id']}: ACE Compressor sidechain on {tr.name}: "
-                           + ", ".join(f"{k} {v:g}" for k, v in written))
+                           + ", ".join(f"{k} {v:g}" for k, v in written)
+                           + (f" ({share * 100:.0f}% of the way)" if share < 1 else ""))
                 done.append(f["id"])
                 continue
             if ed["op"] == "masking":

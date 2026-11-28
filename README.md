@@ -187,7 +187,7 @@ in REAPER 7.86 on a two-track test project only, not on a real song. The REAPER 
 **HypnoMix Studio:** the same for a HypnoMix Studio session (`.ardour`; the wiki article "HypnoMix Studio" says what that is): `hypnomix project "Song/"` lists tracks, buses,
 regions, plug-ins and automation, `--render` plays the regions the way the DAW layers them (upper regions cover
 lower ones, with their own fade curves and gain envelopes), and `scan` runs the same checks as on an `.rpp`.
-`hypnomix fix` writes approved region fades, gain, dips and fader/pan/mute moves into ONE new `.ardour` snapshot next to the original (written and re-read by HypnoMix; not yet opened in a released DAW); the rest is listed to do by hand.
+`hypnomix fix` writes approved region fades, gain, dips, fader/pan/mute moves, ACE Compressor settings (devices, sidechain) and masking cuts (on a free band of an ACE EQ already on the track) into ONE new `.ardour` snapshot next to the original (written and re-read by HypnoMix; not yet opened in a released DAW); the rest is listed to do by hand.
 
 The scan runs every check below in parallel and writes one review list, most severe first. You (or an AI agent,
 item by item with you) approve what to fix; `fix` writes only those changes into **one new set** next to the

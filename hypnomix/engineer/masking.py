@@ -361,6 +361,9 @@ def main():
             sys.exit(f"{out.name} already exists: choose a new name (nothing is ever overwritten)")
         if out.suffix.lower() != src.suffix.lower():
             sys.exit(f"write a {src.suffix} file next to the source")
+        if src.suffix.lower() == ".ardour" and out.resolve().parent != src.resolve().parent:
+            sys.exit("a HypnoMix Studio snapshot goes next to the session, in the same session folder "
+                     "(that is where it finds the session's audio)")
         if not 0 < a.scale <= 1.0:
             sys.exit("--scale is a share of the cut from above 0 up to 1")
         items = chosen_cuts(a.findings, ids)
