@@ -147,6 +147,8 @@
     }
     name = String(name || '').trim();
     if (!name) { HX.toast('Type a snapshot name first'); return false; }
+    if (/[\/\\:]/.test(name)) { HX.toast('A snapshot name cannot have / \\ or : in it'); return false; }
+    if (name === S.session.name) { HX.toast('That is the open session’s own name: use Save (⌘S), or type a new name'); return false; }
     saving = true; syncSave();
     try {
       await HX.mcp.save(name);

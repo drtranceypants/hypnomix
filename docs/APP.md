@@ -404,7 +404,7 @@ history (it is not in the engine's either). With the demo song the same ops appl
 **Save As, snapshots and undo history** (`daw/js/snapshots.js`, `daw/js/history.js`, `daw/js/browser.js`,
 `daw/js/assistant.js`, `daw/js/app.js`). **Save As…** (`#btnSaveAs`, `⇧⌘S`) asks for a snapshot name and calls
 `session_save {snapshotName, switchToSnapshot: false}` (handled in `daw.py` without clearing the current session's
-dirty flag). The browser's **Snapshots** place lists snapshots from `session_list_snapshots` with the current one
+dirty flag; a name with `/`, `\` or `:`, or the open snapshot's own name, is refused in the page). The browser's **Snapshots** place lists snapshots from `session_list_snapshots` with the current one
 marked; **New snapshot** calls `session_quick_snapshot {switchToSnapshot: false}`, and switching to another snapshot
 opens it through `POST /api/daw/open` via `HX.guardedPost`, respecting the unsaved save contract (Save / Don't save /
 Cancel, and 409 `"unsaved"`). The right-hand dock's **History** tab lists `S.future` and `S.history` newest at the top;

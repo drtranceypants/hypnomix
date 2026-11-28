@@ -4,6 +4,8 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  /* a jump by keyboard re-renders the list: the focus goes to the new current step, so the keyboard stays on it */
+  let keepFocus = false;
 
   /* Build the display list, newest at top:
      - S.future[0 .. last] (redoable future steps, newest first)
@@ -105,7 +107,8 @@
       else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         e.stopPropagation();
-        HX.jumpHistory(items[cur]);
+        keepFocus = true;
+        Promise.resolve(HX.jumpHistory(items[cur])).finally(() => { keepFocus = false; });
         return;
       } else return;
       e.preventDefault();
@@ -115,5 +118,6 @@
     });
 
     container.append(list);
+    if (keepFocus && rows[curIdx]) rows[curIdx].focus();
   };
 })();
