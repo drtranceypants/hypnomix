@@ -768,7 +768,8 @@ def main():
             out = here if here.parent == target_dir.resolve() else target_dir / out    # else a name in the target folder
         out = Path(os.path.normpath(str(out)))    # "a/../b.als" is "b.als"
         if out.resolve().parent != target_dir.resolve():
-            sys.exit(f"--out must be in the same folder as the target ({target_dir}); {a.out!r} points at {out.parent}")
+            where = f"the original ({src.parent})" if not redirected else f"this scan's own fixed folder ({target_dir})"
+            sys.exit(f"--out must be in the same folder as {where}; {a.out!r} points at {out.parent}")
         if out.resolve() in (src.resolve(), orig.resolve()):
             sys.exit("refusing to overwrite the original set")
         if out.exists():
