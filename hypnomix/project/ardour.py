@@ -492,7 +492,9 @@ def read(path):
     path = Path(path).expanduser().resolve()
     if path.is_dir():
         cand = path / f"{path.name}.ardour"
-        found = [cand] if cand.exists() else sorted(path.glob("*.ardour"))
+        # a renamed folder: the session itself before a copy `hypnomix studiodefaults` wrote next to it
+        found = [cand] if cand.exists() else sorted(path.glob("*.ardour"),
+                                                    key=lambda x: ("(hypnomix defaults" in x.stem, x.name))
         if not found:
             raise SystemExit(f"{path.name}: no .ardour session file in this folder")
         path = found[0]

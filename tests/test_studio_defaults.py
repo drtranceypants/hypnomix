@@ -99,6 +99,19 @@ class StudioDefaults(unittest.TestCase):
         out2, _ = SD.insert_defaults(moved)
         self.assertEqual(out1.name, "Demo (hypnomix defaults).ardour")
         self.assertEqual(out2.name, "Demo (hypnomix defaults 2).ardour")
+        from hypnomix.project import ardour as AR
+        lead = next(t for t in AR.read(moved).tracks if t.name == "Lead")
+        self.assertEqual([d.name for d in lead.devices], [])     # the session reader reads the original, too
+
+    def test_new_ids_start_past_the_session_id_counter_and_move_it_on(self):
+        self.ardour.write_text(SESSION_XML.replace('name="Demo"', 'name="Demo" id-counter="500"', 1),
+                               encoding="utf-8")
+        out, _ = SD.insert_defaults(self.ardour)
+        root = ET.parse(out).getroot()
+        new = [int(e.get("id")) for e in root.iter() if e.get("id", "").isdigit() and int(e.get("id")) > 23]
+        self.assertTrue(new and min(new) >= 500)
+        self.assertEqual(len(new), len(set(new)))
+        self.assertGreater(int(root.get("id-counter")), max(new))
 
     def test_second_run_writes_numbered_copy_and_folder_input_works(self):
         out1, _ = SD.insert_defaults(self.sess)

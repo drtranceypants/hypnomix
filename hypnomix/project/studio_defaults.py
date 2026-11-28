@@ -68,8 +68,10 @@ def _next_copy_path(src):
 
 
 def _id_counter(root):
-    """Return a callable yielding numeric id strings above every numeric id in `root`."""
-    hi = 0
+    """Return a callable yielding numeric id strings above every numeric id in `root` and above the session's own
+    id-counter (where the engine goes on numbering when the copy is opened)."""
+    c = root.get("id-counter", "")
+    hi = int(c) - 1 if c.isdigit() else 0
     for el in root.iter():
         v = el.get("id")
         if v and v.isdigit():
@@ -166,6 +168,7 @@ def insert_defaults(path):
             _place_before_fader(rt, proc)
             added += 1
 
+    root.set("id-counter", ids())                        # the engine numbers new objects from here, past ours
     out = _next_copy_path(src)
     tree.write(out, encoding="utf-8", xml_declaration=True)
     return out, added
