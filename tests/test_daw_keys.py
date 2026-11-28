@@ -165,6 +165,52 @@ print(JSON.stringify(out));
         self.assertEqual(r["mouseSpace"], {"calls": 0, "prevented": False})
         self.assertEqual(r["afterRedraw"], {"focus": "b:1", "stops": ["b:1"], "inGrid": True})
 
+    def test_delete_clears_a_slot_the_mouse_just_clicked_and_the_strip_follows_the_regions(self):
+        r = run_js(self, TRACKS + ENGINE_CUES + r"""
+HX.track = function (id) { return HX.S.session.tracks.filter(function (t) { return t.id === id; })[0]; };
+HX.S.session.tracks[1].clips = [{ id: 'rg1', name: 'Bass riff', real: true, kind: 'audio' }];
+HX.mountSession();
+""" + GRID + r"""
+var out = {};
+keyboard = false; calls = [];
+slot('a:1').focus(); key('Delete'); slot('a:1').focus(); key('Backspace'); slot('a:0').focus(); key('ArrowDown'); key(' ');
+out.mouseCalls = calls.slice(); keyboard = true;
+var strip = viewSession.kids[0].parent.kids.filter(function (k) { return k.cls.indexOf('cue-strip') >= 0; })[0];
+function hint() { var h = strip.querySelector('.hint'); return h ? h.kids[0].text : ''; }
+HX.S.ui.trackId = 'a'; HX.emit('select');
+out.before = hint();
+HX.S.session.tracks[0].clips = [{ id: 'rg0', name: 'Kick', real: true, kind: 'audio' }];
+HX.emit('regions', ['a']);
+out.after = hint(); out.chips = strip.querySelectorAll('.cue-chip').length;
+print(JSON.stringify(out));
+""", self.FILES)
+        self.assertEqual(r["mouseCalls"], ["clear a 1", "clear a 1"])
+        self.assertIn("regions are on Bass", r["before"])
+        self.assertEqual((r["after"], r["chips"]), ("", 1))
+
+    def test_a_slot_put_or_cleared_is_one_undo_step(self):
+        r = run_js(self, TRACKS + r"""
+HX.track = function (id) { return HX.S.session.tracks.filter(function (t) { return t.id === id; })[0]; };
+var sent = [];
+HX.mcp.call = function (n, a) { sent.push(n + ' ' + JSON.stringify(a)); return Promise.resolve(n === 'cue_list' ? { tracks: [] } : {}); };
+HX.liveEngine = { on: false, send: function () { return undefined; }, afterChange: function () {} };
+HX.engineUndoOp = function () { return false; };
+HX.autoHeld = function () { return false; }; HX.refuseEdit = function () { return false; };
+HX.emit('live');
+HX.cues.tracks = { a: { slots: { 0: { slot: 0, name: 'Old', regionId: 'old1' } } } };
+HX.cueClear('a', 0).then(function () {
+  var out = { history: HX.S.history.map(function (h) { return h.label; }) };
+  sent.length = 0;
+  return HX.undo().then(function () {
+    out.undo = sent.slice(); sent.length = 0;
+    return HX.redo();
+  }).then(function () { out.redo = sent.slice(); print(JSON.stringify(out)); });
+});
+""", ["store.js", "cues.js"])
+        self.assertEqual(r["history"], ["Clear Drums slot 1"])
+        self.assertEqual(r["undo"], ['cue_set_clip {"track_id":"a","slot":0,"region_id":"old1"}'])
+        self.assertEqual(r["redo"], ['cue_set_clip {"track_id":"a","slot":0,"clear":true}'])
+
     def test_scenes_stops_and_region_chips_by_keyboard(self):
         r = run_js(self, TRACKS + ENGINE_CUES + r"""
 HX.S.session.tracks[1].clips = [{ id: 'rg1', name: 'Bass riff', real: true, kind: 'audio' }];

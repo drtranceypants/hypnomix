@@ -97,14 +97,39 @@
     finally { if (--M._longCalls === 0) M.timeoutMs = M._baseTimeout; C.kick(); }
   };
 
+  /* slot edits are undoable (⌘Z): one history entry, op cueSlot, before / after = the region in the slot (null = empty).
+     The entry is pushed after the engine took the change, so the store does not send it again; undo and redo send the
+     other value through liveEngine.send (hooked below) as cue_set_clip. A file drop has no region id: not recorded. */
+  const slotRegion = (trackId, n) => { const s = C.slot(trackId, n); return s && !s.empty && s.regionId ? s.regionId : null; };
+  function recordSlot(trackId, n, before, after, label) {
+    if (before === after) return;
+    S.history.push({ label, ops: [{ trackId, param: 'cueSlot', key: n, before, after }], source: 'you', t: Date.now() });
+    S.future = [];
+    HX.emit('history');
+  }
+  HX.opHandlers = HX.opHandlers || {};
+  HX.opHandlers.cueSlot = { storeOwned: true, get: (op) => op.before, apply() {} };
+  function hookSend() {
+    const L = HX.liveEngine; if (!L || L._cueHooked) return;
+    const prev = L.send;
+    L.send = function (op, value) {
+      if (op.param !== 'cueSlot') return prev.apply(this, arguments);
+      return HX.cueSetClip(op.trackId, op.key, value ? { regionId: value } : { clear: true });
+    };
+    L._cueHooked = true;
+  }
+  hookSend();
+  HX.on('live', hookSend);
+
   /* a drop on a slot: a region from the strip (application/x-hx-region) or audio files from the Finder */
   HX.cueDrop = async function (trackId, n, e) {
     const rid = e.dataTransfer.getData('application/x-hx-region');
-    const t = HX.track(trackId);
+    const t = HX.track(trackId), was = slotRegion(trackId, n);
     try {
       if (rid) {
         HX.toast('Putting the clip into ' + t.name + ' · slot ' + (n + 1) + '…', 3000);
         await HX.cueSetClip(trackId, n, { regionId: rid });
+        recordSlot(trackId, n, was, rid, 'Put a clip into ' + t.name + ' slot ' + (n + 1));
       } else if (e.dataTransfer.files && e.dataTransfer.files.length) {
         const f = e.dataTransfer.files[0];
         const up = await HX.uploadForImport(f, (p) => HX.toast('Sending ' + f.name + ' to the app · ' + Math.round(p * 100) + '%', 3000));
@@ -116,15 +141,17 @@
   };
   /* a region put into a slot by keyboard (a picked chip, then Enter on the slot): the same call and words as a drop */
   HX.cuePut = async function (trackId, n, regionId) {
-    const t = HX.track(trackId);
+    const t = HX.track(trackId), was = slotRegion(trackId, n);
     try {
       HX.toast('Putting the clip into ' + t.name + ' · slot ' + (n + 1) + '…', 3000);
       await HX.cueSetClip(trackId, n, { regionId });
+      recordSlot(trackId, n, was, regionId, 'Put a clip into ' + t.name + ' slot ' + (n + 1));
       HX.toast('In ' + t.name + ' · slot ' + (n + 1) + ': Enter launches it (on the next bar)', 2600);
     } catch (err) { HX.toast('Not put into the slot: ' + err.message, 4200); }
   };
   HX.cueClear = async function (trackId, n) {
-    try { await HX.cueSetClip(trackId, n, { clear: true }); } catch (err) { HX.toast('Not cleared: ' + err.message, 3600); }
+    const was = slotRegion(trackId, n);
+    try { await HX.cueSetClip(trackId, n, { clear: true }); recordSlot(trackId, n, was, null, 'Clear ' + ((HX.track(trackId) || {}).name || 'track') + ' slot ' + (n + 1)); } catch (err) { HX.toast('Not cleared: ' + err.message, 3600); }
   };
 
   /* change one or more launch/clip properties on a cue slot (cue_set_props): one call per change */
