@@ -14,7 +14,8 @@ note: it is flagged, not moved. Before a note moves, the chord under it is check
 --ref MIX.wav): a target that clashes with the chord while the other neighbour fits is ASKED, not moved.
 
 The part must already be in time with the guide (this runs after the timing step). Only the moved notes are replaced
-(Rubber Band R3, formants kept, 10 ms crossfades); every other sample is the part as it was.
+(Rubber Band R3, formants kept; corrections glide in and out and are joined where the waveform lines up with the
+original, see tune.splice); every other sample is the part as it was.
 """
 import numpy as np
 
@@ -89,15 +90,14 @@ def plan(guide_y, part_y, sr, amount=0.35, vibrato=0.0, tolerance=20.0, max_cent
                     row["vibrato"] = True
             if np.abs(seg).max() > 1e-4:
                 curve[k0:k1] = seg
-    idx = np.arange(n)
-    have = np.isfinite(curve)
-    if not have.any():
+    if not np.isfinite(curve).any():
         return np.zeros(n), out
-    full = np.interp(idx, idx[have], curve[have])
-    full[~have] = 0.0                                   # nothing moves outside the moved notes...
-    w = max(1, int(0.03 / (T.HOP / T.SR_A)))            # ...and the edges ramp over 30 ms
-    full = np.convolve(np.pad(full, (w // 2, w - 1 - w // 2), mode="edge"), np.ones(w) / w, mode="valid")
-    return full, out
+    still = np.zeros(n, bool)                           # notes that stay as sung: the curve is zero on them
+    for nt in notes:
+        k0, k1 = nt["k0"], min(nt["k1"], n)
+        if not np.isfinite(curve[k0:k1]).any():
+            still[k0:k1] = True
+    return T.soften_curve(curve, still), out            # corrections glide in and out; short gaps are bridged
 
 
 def apply(in_path, out_path, curve, notes, sr, n_samples, channels):

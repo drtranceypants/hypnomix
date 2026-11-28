@@ -64,8 +64,10 @@ As gentle as `tune`: only notes more than 20 cents off (`--pitch-tolerance`), by
 than 25 cents (`--pitch-max`). A note 45+ cents off is halfway to another note: flagged, not moved.
 **The chord under every note is checked first** (`--chords INSTRUMENTAL.wav` or `--ref MIX.wav`; alignset
 uses the set's own instrument tracks). A target that clashes with the chord while the other neighbour fits is
-ASKED, not moved. Without a chord source it refuses (`--no-chord-check` to override). Only the moved notes
-are replaced; every other sample is the part as it was.
+ASKED, not moved. Without a chord source it refuses (`--no-chord-check` to override). Only the stretches with
+a moved note are replaced; every other sample is the part as it was. A note's pitch is read from its settled part, and a note too short or unsteady to measure is left alone
+(`UNSURE`). Corrections glide in and out (about
+80 ms) and are joined where the waveform lines up with the original, so a join has no click or level dip.
 
 ## Formant and transpose
 
