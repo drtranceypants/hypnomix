@@ -176,6 +176,23 @@ def _rename_io(rt, old, new):
                 port.set("name", new + nm[len(old):])
 
 
+def _order_after(routes, src_rt, new_rt):
+    """The copy shows right after its part: every later track moves down one place (orders stay unique)."""
+    pi_src, pi_new = src_rt.find("PresentationInfo"), new_rt.find("PresentationInfo")
+    if pi_src is None or pi_new is None or not (pi_src.get("order") or "").isdigit():
+        return
+    k = int(pi_src.get("order"))
+    for rt in routes.findall("Route"):
+        pi = rt.find("PresentationInfo")
+        if rt is new_rt or pi is None or not (pi.get("order") or "").isdigit():
+            continue
+        if "MasterOut" in (pi.get("flags") or "") or "MonitorOut" in (pi.get("flags") or ""):
+            continue
+        if int(pi.get("order")) > k:
+            pi.set("order", str(int(pi.get("order")) + 1))
+    pi_new.set("order", str(k + 1))
+
+
 def _set_muted(rt, on=True):
     mm = rt.find("MuteMaster")
     if mm is not None:
@@ -327,6 +344,7 @@ def apply_to_session(p, props, ids_want, tweaks=None):
 
         idx = list(routes).index(src_rt)
         routes.insert(idx + 1, new_rt)
+        _order_after(routes, src_rt, new_rt)
         added.append(name)
         notes.append(f"{pr['id']}: {name!r}: {len(rgs)} region(s), " +
                      "; ".join(f"{st['label']} ({st['say']})" for st in steps) + "; switched off")

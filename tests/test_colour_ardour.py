@@ -175,6 +175,12 @@ class StudioColourSession(unittest.TestCase):
         self.assertTrue(tr.muted, "new colour track must be switched off (muted) by default")
         self.assertGreaterEqual(len(tr.clips), 1, "new colour track must hold the trimmed regions")
         self.assertGreaterEqual(len(tr.devices), 1, "new colour track must have Studio plug-ins")
+        import xml.etree.ElementTree as ET
+        orders = {rt.get("name"): int(rt.find("PresentationInfo").get("order"))
+                  for rt in ET.parse(new_snap).getroot().find("Routes").findall("Route")}
+        self.assertEqual(len(set(orders.values())), len(orders), "track orders stay unique")
+        part = tr.name.split(" (colour:")[0]
+        self.assertEqual(orders[tr.name], orders[part] + 1, "the copy sits right after its part")
 
     def test_apply_refuses_overwrite_and_other_folder(self):
         out_dir = Path(self.td.name) / "out"
