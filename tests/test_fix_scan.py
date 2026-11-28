@@ -385,11 +385,12 @@ class ArdourFixes(Base):
         self.assertNotIn("no audio files", out)
         self.assertIn("scanning the newest, Song (fixed).ardour", out)
 
-    def test_since_on_an_ardour_session_says_an_ardour(self):
+    def test_since_on_an_ardour_session_without_an_earlier_scan_is_refused(self):
         d = self.session()
         code, out = self.hx("scan", d, "--since", self.base / "x")
         self.assertNotEqual(code, 0)
-        self.assertIn("a HypnoMix Studio project", out)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("--since: no scan in", out)              # a session runs incrementally now, like a Live set
 
 
 # ---------------------------------------------------------------- the review page

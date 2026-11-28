@@ -301,7 +301,7 @@ class FinalRoundScan(unittest.TestCase):
         self.assertEqual(info["group_seconds"], {"names": 3.2, "mix": 12.0})
         self.assertEqual(info["set"], "x.als")
 
-    def test_since_is_refused_for_a_reaper_or_ardour_project_before_any_work(self):
+    def test_since_on_a_reaper_or_ardour_project_without_an_earlier_scan_is_refused_before_any_work(self):
         from unittest import mock
         from hypnomix.workflow import scan
         with tempfile.TemporaryDirectory() as td:
@@ -312,7 +312,7 @@ class FinalRoundScan(unittest.TestCase):
                 argv = ["scan", str(proj), "--since", str(Path(td) / "old"), "--out", str(out)]
                 with mock.patch("sys.argv", argv), self.assertRaises(SystemExit) as cm:
                     scan.main()
-                self.assertIn("--since is for a Live set", str(cm.exception))
+                self.assertIn("--since: no scan in", str(cm.exception))     # projects run incrementally too now
                 self.assertFalse(out.exists())
 
     def test_an_ardour_folder_and_the_file_inside_it_are_one_source(self):

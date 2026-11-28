@@ -147,6 +147,9 @@ def main():
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args()
     target = Path(a.als).expanduser().resolve()
+    if not target.exists():
+        print(f"not found: {target}", file=sys.stderr)
+        sys.exit(2)
     cur = watched_file(target)
     if cur is None:
         print(f"{target.name}: not a Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour)",

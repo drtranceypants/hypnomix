@@ -123,6 +123,28 @@ class TestWatchProjects(unittest.TestCase):
             watch_md = (od / "WATCH.md").read_text(encoding="utf-8")
             self.assertGreaterEqual(watch_md.count("\n## "), 2)
 
+    def test_a_group_left_out_of_a_since_scan_keeps_its_old_signature(self):
+        # a save that only the clips group sees, scanned without clips, must not hide the change from a later scan
+        from hypnomix.workflow import scan_project as SP
+
+        def scan(*args):
+            return subprocess.run([sys.executable, "-m", "hypnomix.cli", "scan", *map(str, args)], cwd=ROOT,
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace")
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rpp = make_rpp(td / "proj", [(0.5, 1.0, 0.01, "gtr.wav")], name="Demo")
+            od = td / "scan-out"
+            r = scan(rpp, "--only", "files", "--only", "clips", "--out", od)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            first = json.loads((od / "raw" / SP.SIG_FILE).read_text(encoding="utf-8"))
+            rpp.write_text(rpp.read_text(encoding="utf-8").replace("FADEIN 1 0.01", "FADEIN 1 0.0", 1), encoding="utf-8")
+            r = scan(rpp, "--only", "files", "--since", od, "--out", od)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(json.loads((od / "raw" / SP.SIG_FILE).read_text(encoding="utf-8"))["clips"], first["clips"])
+            r = scan(rpp, "--only", "files", "--only", "clips", "--since", od, "--out", od)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("clips     re-run: project changed", r.stdout)
+
     def test_refuses_non_project_in_one_sentence(self):
         with tempfile.TemporaryDirectory() as td:
             bad = Path(td) / "notes.txt"
