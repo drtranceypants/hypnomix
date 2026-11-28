@@ -463,20 +463,26 @@
       const hit = hitTestNote(c, x, y);
 
       if (!hit) {
-        /* drag on empty grid draws a new note */
+        /* drag on empty grid draws a new note; a plain click only clears the selection (nothing is sent) */
         state.selected.clear();
+        updateReadout(c);
+        state.dirty = true;
         const startBeat = snapBeat(beatOfX(x), e);
         const pitch = pitchOfY(y);
         const before = cloneNotes(c.notes);
         const tempId = 'new_' + Date.now();
         const defLen = pageGridBeats() || 0.25;
         const draft = { noteId: tempId, t: startBeat, len: defLen, pitch, vel: 100, channel: 1 };
-        c.notes.push(draft);
-        state.selected.add(tempId);
-        state.dirty = true;
+        let drawing = false;
         if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
         const mv = (ev) => {
           const mx = ev.clientX - rect.left;
+          if (!drawing) {
+            if (Math.abs(mx - x) < 3 && Math.abs((ev.clientY - rect.top) - y) < 3) return;
+            drawing = true;
+            c.notes.push(draft);
+            state.selected.add(tempId);
+          }
           const endBeat = snapBeat(beatOfX(mx), ev);
           draft.len = Math.max(MIN_LEN, endBeat - startBeat || defLen);
           state.dirty = true;
@@ -486,15 +492,15 @@
           cv.removeEventListener('pointermove', mv);
           cv.removeEventListener('pointerup', up);
           cv.removeEventListener('pointercancel', cancel);
-          c.notes = cloneNotes(before);
-          state.selected.clear();
-          state.dirty = true;
+          if (drawing) { c.notes = cloneNotes(before); state.selected.clear(); state.dirty = true; }
         };
         const up = () => {
           cv.removeEventListener('pointermove', mv);
           cv.removeEventListener('pointerup', up);
           cv.removeEventListener('pointercancel', cancel);
-          const after = cloneNotes(c.notes);
+          if (!drawing) return;
+          /* from the notes as they were plus the draft: a read-back in between does not drop the drawn note */
+          const after = cloneNotes(before).concat(cloneNotes([draft]));
           c.notes = cloneNotes(before);
           commitGesture(f.track, c, 'Draw note', before, { added: [draft], afterNotes: after });
         };
