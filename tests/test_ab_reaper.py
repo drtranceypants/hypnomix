@@ -328,5 +328,19 @@ class ReaperABTests(unittest.TestCase):
             self.assertEqual(rpp_path.stat().st_mtime, orig_mtime)
 
 
+class ReaperTimeTests(unittest.TestCase):
+    def test_spot_is_the_nudge_or_fade_not_the_item_start(self):
+        proj = mock.Mock(beats_per_bar=4, tempo=120.0)
+        item = {"guid": "{X}", "track": "Drums", "start": 0.0}
+        # a timing nudge's 'where' is a bar position (bar 5 at 120 bpm = 8 s), its item starts at 0 s
+        nudge = {"where": "5.1.00", "edit": {"op": "timing", "src": 8.0, "move": -0.02, "item": item}}
+        self.assertAlmostEqual(ab.reaper_time_s(nudge, proj), 8.0)
+        # a fade-out sits at the item's end, given in seconds in 'where'
+        fade = {"where": "3.1.00 (4.00 s)", "edit": {"op": "fade", "which": "out", "item": item}}
+        self.assertAlmostEqual(ab.reaper_time_s(fade, proj), 4.0)
+        # with no spot at all, the item's start
+        self.assertAlmostEqual(ab.reaper_time_s({"where": "", "edit": {"op": "fade", "item": item}}, proj), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -336,10 +336,7 @@ def reaper_time_s(f, p):
         return float(ed["t"])
     if "t0" in ed:
         return float(ed["t0"])
-    if "item" in ed and isinstance(ed["item"], dict) and "start" in ed["item"]:
-        return float(ed["item"]["start"])
-    if ed.get("targets") and isinstance(ed["targets"][0], dict) and "start" in ed["targets"][0]:
-        return float(ed["targets"][0]["start"])
+    # the spot itself before the item's start: a fade-out or a timing nudge sits well after where its item starts
     where = str(f.get("where") or "")
     m = re.search(r"\((\d+(?:\.\d+)?)\s*s\)", where)
     if m:
@@ -347,6 +344,10 @@ def reaper_time_s(f, p):
     b = beats_of(where.split()[0] if where else "", p.beats_per_bar)
     if b is not None and p.tempo:
         return b * 60.0 / float(p.tempo)
+    if "item" in ed and isinstance(ed["item"], dict) and "start" in ed["item"]:
+        return float(ed["item"]["start"])
+    if ed.get("targets") and isinstance(ed["targets"][0], dict) and "start" in ed["targets"][0]:
+        return float(ed["targets"][0]["start"])
     return None
 
 

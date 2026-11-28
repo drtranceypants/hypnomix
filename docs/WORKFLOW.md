@@ -200,7 +200,8 @@ itself" (and Saturator, Delay and Reverb as approximate models): HypnoMix plays 
 device. It cannot preview a device it has no model of (racks, plug-ins without `--plugins`, other Live devices such as
 Overdrive), a MIDI note moved by a nudge, or a return track: `ab.json` and the review page say why, and for
 those you apply that one fix into a new set and listen in Live. Clip previews are the track alone, without effects.
-`ab` plays Live sets and folders of recordings; on a REAPER project it plays repaired recordings and says, for each other fix, why it has no clip, and `abset`
+`ab` plays Live sets, REAPER projects and folders of recordings; on a REAPER project it renders clip fixes, timing nudges,
+ReaComp changes and masking cuts with HypnoMix's own renderer (never REAPER itself) and says, for each other fix, why it has no clip, and `abset`
 builds a project with each fix switched off next to yours (guide 8). On a HypnoMix Studio session `abset` writes one new
 snapshot, `<Song> (A-B).ardour`, where each clip fix (fade, cut, spike dip) is another playlist of its track
 (`<playlist>.B <id>`) and each mixer move is a pair of A/B values (`ab_ardour.json`); the DAW view's Review switches

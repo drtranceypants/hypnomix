@@ -196,7 +196,7 @@ changed since the scan, never overwrites a file, and won't touch tracks you mark
 again. Every set it writes gets a structure check (`hypnomix check`) and a plain list of what changed
 (`hypnomix diff`). `prep`, `automix` and `master` take `--plan`: instead of doing everything at once, each move
 becomes a finding you approve or skip. `prefs` remembers what you usually approve and skip, so each review starts closer to how you work.
-See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything the newest release added in real DAWs and on real songs; after that, colour for HypnoMix Studio and previews (`ab`) for REAPER projects, then readers for more DAWs: [docs/ROADMAP.md](docs/ROADMAP.md).
+See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything the newest release added in real DAWs and on real songs; after that, colour for HypnoMix Studio, then readers for more DAWs: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## What's in the box
 
