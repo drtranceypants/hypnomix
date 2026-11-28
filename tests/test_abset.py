@@ -157,6 +157,34 @@ class WritePathAndProgress(unittest.TestCase):
             self.assertIn("building B 4 of 4", txt)
             self.assertEqual(list(spec["items"].keys()), fids)
 
+    def test_one_finding_raising_is_reported_for_that_finding_only(self):
+        import io, json, tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest.mock import patch
+        from tests.test_workflow import make_set
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            als = make_set(root / "Song.als")
+            sd = root / "scan"
+            sd.mkdir()
+            (sd / "scan.json").write_text(json.dumps(dict(set=str(als), scan_dir=str(sd.resolve()))), encoding="utf-8")
+            (sd / "findings.json").write_text(json.dumps(dict(set=str(als), findings=[
+                dict(id=fid, tool="smooth", kind="level", applies="set", track="Vox", problem="p", fix="f") for fid in ("f-1", "f-2")
+            ])), encoding="utf-8")
+
+            def fake(scan_d, fid, orig, extra=(), suffix=".als"):
+                if fid == "f-1":
+                    raise OSError("disk full")
+                tmp_fx = root / f"tmp-{fid}.als"
+                tmp_fx.write_bytes(als.read_bytes())
+                return tmp_fx, []
+
+            with patch.object(A, "fixed_copy", side_effect=fake), redirect_stdout(io.StringIO()):
+                out, spec = A.build(sd)
+            self.assertIn("disk full", spec["items"]["f-1"]["note"])
+            self.assertIn("f-2", spec["items"])
+
 
 if __name__ == "__main__":
     unittest.main()

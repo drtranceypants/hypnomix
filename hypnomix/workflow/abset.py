@@ -330,6 +330,14 @@ def fail_reason(stdout, stderr):
     return last_line(stderr) or last_line(stdout) or "fix failed"
 
 
+def safe_fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
+    """fixed_copy that reports any unexpected error for this one finding instead of stopping the whole build."""
+    try:
+        return fixed_copy(sd, fid, orig, extra, suffix)
+    except Exception as e:
+        return None, [f"{type(e).__name__}: {e}"]
+
+
 def fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
     """Build this one fix into a temporary set inside a throwaway scratch folder (never beside the original).
     Returns (path, []) or (None, [why])."""
@@ -397,12 +405,12 @@ def build(sd, ids=None, out=None, extra=()):
     print(f"  building B 0 of {total} …", flush=True)
     built = [None] * total
     if total == 1:
-        built[0] = fixed_copy(sd, cands[0]["id"], orig, extra)
+        built[0] = safe_fixed_copy(sd, cands[0]["id"], orig, extra)
         print(f"  building B 1 of {total}: {cands[0]['id']}", flush=True)
     else:
         from concurrent.futures import ThreadPoolExecutor, as_completed
         with ThreadPoolExecutor(max_workers=min(3, total)) as pool:
-            futs = {pool.submit(fixed_copy, sd, f["id"], orig, extra): (i, f) for i, f in enumerate(cands)}
+            futs = {pool.submit(safe_fixed_copy, sd, f["id"], orig, extra): (i, f) for i, f in enumerate(cands)}
             done = 0
             for fut in as_completed(futs):
                 i, f = futs[fut]
