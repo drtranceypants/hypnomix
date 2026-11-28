@@ -609,7 +609,8 @@ class TheRules(unittest.TestCase):
         """Each wait names an event the page must send; if someone removes one, the step would wait for nothing."""
         want = {
             "js/store.js": ["HX.emit('edit', entry)", "HX.emit('undone', h)"],
-            "js/app.js": ["HX.emit('saved')", "HX.emit('mode', m)", "HX.emit('help', o)"],
+            "js/app.js": ["HX.emit('saved')", "HX.emit('mode', m)"],
+            "js/shortcuts.js": ["HX.emit('help', o)"],
             "js/review.js": ["what: 'scanned'", "what: 'decided'", "what: 'ab'", "what: 'applied'"],
             "js/assistant.js": ["what: 'asked'", "what: 'card'", "what: 'hear'", "what: 'answered'"],
             "js/transport.js": ["HX.emit('transport')"],

@@ -282,6 +282,7 @@ button { cursor: default; }
 .th .chip { align-self: stretch; }
 .th .th-name { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--s1); padding: var(--s2) 0; }
 .th .th-name b { line-height: 14px; font-weight: 600; color: var(--tx0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); }
+.th .th-name input.th-rename { width: 100%; box-sizing: border-box; font: 600 var(--fs-s)/1.2 var(--sans); color: var(--tx0); background: var(--bg2); border: 1px solid var(--acc); border-radius: var(--r1); padding: 1px 4px; outline: none; }
 .th .th-name small { line-height: 12px; color: var(--tx3); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .th .th-ctl { display: flex; gap: var(--s1); align-items: center; }
 .th .th-ctl2 { grid-column: 2 / 4; display: flex; gap: var(--s2); align-items: center; padding-bottom: var(--s2); }
@@ -635,8 +636,9 @@ button { cursor: default; }
 /* ───────────── overlay / toast ───────────── */
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; z-index: 50; backdrop-filter: blur(2px); }
 .help { background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s6) var(--s7); width: min(760px, 92vw); max-height: 86vh; overflow: auto; }
-.help h3 { margin: 0 0 var(--s5); color: var(--tx0); font-size: var(--fs-l); font-weight: 600; display: flex; }
+.help h3 { margin: 0 0 var(--s5); color: var(--tx0); font-size: var(--fs-l); font-weight: 600; display: flex; align-items: center; gap: var(--s3); }
 .help h3 small { margin-left: auto; color: var(--tx3); font-weight: 400; font-size: var(--fs-s); }
+.help .help-close { margin-left: var(--s2); }
 .help .cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1) var(--s7); }
 .help .k { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .help .k span { color: var(--tx1); }

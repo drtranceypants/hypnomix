@@ -266,7 +266,9 @@
     r.meter = h('canvas.meter-v');
     HX.watchVisible(r.meter);
     const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + ' devices' : t.kind === 'midi' && t.real && !t.devices.length ? 'MIDI · no instrument: silent' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + ' devices';
-    const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height' }, h('b', null, t.name), h('small', null, sub));
+    r.nameEl = h('b', null, t.name);
+    const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height · ⌘R to rename' }, r.nameEl, h('small', null, sub));
+    r.nameWrap = name;
     const ctl = h('div.th-ctl');
     if (!t.isMaster) {
       r.m = h('button.tog.m', { 'data-info': 'Mute ' + t.name + ' · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
@@ -345,6 +347,8 @@
   function syncHeader(t) {
     const r = hdrRefs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
+    if (r.nameEl && r.nameEl.textContent !== t.name) r.nameEl.textContent = t.name;
+    r.el.setAttribute('aria-label', t.name);
     r.vol.textContent = HX.fmtDb(t.faderDb);
     HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     if (r.send) HX.markHeld(r.send, { trackId: t.id, param: 'send', key: t.sends[0].index });
@@ -355,7 +359,45 @@
     r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
     ['vol', 'pan', 'send'].forEach((k) => r[k] && r[k].classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, k))));
   }
-  HX.on('param', (op) => { const t = HX.track(op.trackId); if (t) syncHeader(t); if (/^(clip|mute|solo)/.test(op.param)) A.dirty = true; });
+  HX.renameSelectedTrack = function () {
+    const why = HX.editBlocked && HX.editBlocked();
+    if (why) { HX.toast(why, 3600); return false; }
+    const hidden = (t) => !!(t && HX.groups && HX.groups.hidden(t));
+    const sel0 = HX.track(S.ui.trackId), sel = hidden(sel0) ? null : sel0;
+    if (!sel) { HX.toast('Select a track to rename'); return false; }
+    if (sel.isMaster) { HX.toast('Master cannot be renamed'); return false; }
+    if (S.ui.view !== 'arrange' && HX.setView) HX.setView('arrange');
+    const r = hdrRefs[sel.id];
+    if (!r || !r.nameWrap || !r.nameEl) return false;
+    const existing = r.nameWrap.querySelector('input.th-rename');
+    if (existing) { existing.focus(); existing.select(); return true; }
+    const inp = h('input.th-rename', { type: 'text', value: sel.name, 'aria-label': 'Rename ' + sel.name, spellcheck: 'false', autocomplete: 'off' });
+    r.nameEl.hidden = true;
+    r.nameWrap.insertBefore(inp, r.nameEl);
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const next = inp.value.trim();
+      inp.remove();
+      r.nameEl.hidden = false;
+      if (commit && next && next !== sel.name) {
+        HX.edit({ trackId: sel.id, param: 'name' }, next, 'Rename ' + sel.name + ' to ' + next);
+      }
+      try { r.el.focus({ preventScroll: true }); } catch (e) {}
+    };
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); finish(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+    });
+    inp.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    inp.addEventListener('dblclick', (ev) => ev.stopPropagation());
+    inp.addEventListener('blur', () => finish(true));
+    inp.focus();
+    inp.select();
+    return true;
+  };
+  HX.on('param', (op) => { const t = HX.track(op.trackId); if (t) syncHeader(t); if (op.param === 'name') { HX.emit('select'); A.dirty = true; } if (/^(clip|mute|solo)/.test(op.param)) A.dirty = true; });
   HX.on('select', () => { HX.allTracks().forEach(syncHeader); A.dirty = true; });
   HX.on('preview', () => { HX.allTracks().forEach(syncHeader); A.dirty = true; });
   HX.on('findings', () => (A.dirty = true));

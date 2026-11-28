@@ -46,6 +46,7 @@
       case 'mute': return [t, 'mute'];
       case 'solo': return [t, 'solo'];
       case 'arm': return [t, 'arm'];
+      case 'name': return [t, 'name'];
       case 'send': return [t.sends.find((s) => s.index === op.key), 'db'];
       case 'sendPos': return [t.sends.find((s) => s.index === op.key), 'postFader'];
       case 'devOn': return [t.devices[op.key], 'on'];

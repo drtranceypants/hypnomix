@@ -85,6 +85,28 @@
       (enable ? p.then(() => HX.mcp.loopToggle(true)) : p).catch((e) => HX.exportRefused(e));
     } else HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
   };
+  HX.loopToSelectedClip = function () {
+    if (busy()) return false;
+    const f = S.ui.clipId && HX.findClip(S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to loop'); return false; }
+    const c = f.clip, start = c.start, end = c.start + c.len;
+    const wasOn = !!(S.session.loop && S.session.loop.on);
+    S.session.loop.start = start;
+    S.session.loop.end = end;
+    S.session.loop.on = true;
+    HX.emit('transport');
+    if (HX.arrange) HX.arrange.dirty = true;
+    if (HX.mcp.connected) {
+      const sr = S.session.sampleRate;
+      const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
+      (wasOn ? p : p.then(() => HX.mcp.loopToggle(true))).catch((e) => HX.exportRefused(e));
+    } else {
+      HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
+      if (!wasOn) HX.log('mock', 'transport_loop_toggle ' + JSON.stringify({ enabled: true }));
+    }
+    HX.toast('Loop: ' + c.name);
+    return true;
+  };
   HX.toggleRec = function () {
     if (busy()) return;
     T.rec = !T.rec; HX.emit('transport');

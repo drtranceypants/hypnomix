@@ -110,6 +110,7 @@
     /* the schema's argument is `enabled`; the surface reads it with a throwing ptree get, so a wrong name is not a clean error */
     recEnable: (enabled) => mcp.call('transport_set_record_enable', { enabled }),
     setFaderDb: (id, db) => mcp.call('track_set_fader_db', { id, db: HX.clamp(db, -193, 6) }),
+    renameTrack: (id, newName) => mcp.call('track_rename', { id, newName }),
     /* Ardour pan: 0.0 = right, 0.5 = centre, 1.0 = left. UI pan: −1 left … +1 right */
     setPan: (id, pan) => mcp.call('track_set_pan', { id, position: HX.clamp((1 - pan) / 2, 0, 1) }),
     setMute: (id, value) => mcp.call('track_set_mute', { id, value }),
@@ -145,6 +146,7 @@
       case 'fader': return { tool: 'track_set_fader_db', args: { id: op.trackId, db: +op.after.toFixed(2) } };
       case 'pan': return { tool: 'track_set_pan', args: { id: op.trackId, position: +((1 - op.after) / 2).toFixed(3) } };
       case 'mute': return { tool: 'track_set_mute', args: { id: op.trackId, value: op.after } };
+      case 'name': return { tool: 'track_rename', args: { id: op.trackId, newName: op.after } };
       case 'solo': return { tool: 'track_set_solo', args: { id: op.trackId, value: op.after } };
       case 'send': return { tool: 'track_set_send_level_db', args: { id: op.trackId, sendIndex: op.key, db: +op.after.toFixed(2) } };
       case 'sendPos': return { tool: 'track_set_send_position', args: { id: op.trackId, sendIndex: op.key, postFader: !!op.after } };

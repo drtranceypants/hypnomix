@@ -533,32 +533,13 @@
   setTimeout(watchEngine, 300);
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target) && e.target !== btnC && !btnC.contains(e.target)) closePop(); });
 
-  /* ── help ── */
-  const KEYS = [
-    ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
-    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out in time', '+ −  (pinch, ⌘-scroll)'], ['Zoom to fit the song', 'Z'], ['Move in time', '⇧-scroll'], ['All tracks taller / shorter', '⌥+ ⌥−  (⌥-scroll)'], ['One track taller / shorter', 'drag its header’s lower edge'], ['Grid narrower / wider', '⌥1 ⌥2'], ['Triplet grid · Snap on/off', '⌥3 ⌥4'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
-    ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
-    ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'], ['Save As (new snapshot)', '⇧⌘S'],
-    ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
-    ['Assistant'], ['Palette + chat', '⌘K'], ['Approve / cancel newest card', '⏎  Esc'], ['Hide / show the Assistant', '⌘J'], ['Assistant full height / beside devices', '⌘⇧J'],
-    ['Review'], ['Next / previous finding', 'J K'], ['Approve · skip · change', 'Y N C'], ['A/B', 'B'], ['Play from finding', 'P'],
-  ];
-  HX.showHelp = function () {
-    const o = HX.$('#helpOverlay');
-    o.innerHTML = '';
-    const cols = h('div.cols');
-    KEYS.forEach((k) => cols.append(k.length === 1 ? h('div.grp.label', null, k[0]) : h('div.k', null, h('span', null, k[0]), h('kbd', null, k[1]))));
-    o.append(h('div.help', { role: 'dialog', 'aria-label': 'Keyboard shortcuts' }, h('h3', null, 'Keyboard', h('small', null, 'Esc to close')), cols));
-    o.hidden = false;
-    HX.emit('help', o);                            // the guided tours add their button to this list
-    o.onclick = (e) => { if (e.target === o) o.hidden = true; };
-  };
-  HX.$('#btnHelp').addEventListener('click', HX.showHelp);
+  /* ── help (table + overlay live in js/shortcuts.js) ── */
+  HX.$('#btnHelp').addEventListener('click', () => HX.showHelp());
 
   /* ── keyboard ──
      The page's keys are dead while a dialog, the shortcuts list or a popover is open, in a text field, and on the no-engine
      screen. A button, link or lane header reached with the keyboard keeps its own Enter and Space. Tab is never taken. */
-  const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable;
+  const typing = () => { const a = document.activeElement; return !!(a && (/INPUT|TEXTAREA|SELECT/.test(a.tagName) || a.isContentEditable)); };
   /* a control that has the focus because the keyboard put it there (Tab) answers Enter and Space itself; one the mouse
      just clicked does not (Space still plays). */
   let byMouse = true;
@@ -581,15 +562,17 @@
     }
     if (HX.noEngineScreen()) return;
     if (HX.modalOpen()) {
-      if (e.key === 'Escape') { const o = HX.$('#helpOverlay'); if (!o.hidden) o.hidden = true; else if (pop) closePop(); }
-      else if (e.key === '?' && !HX.$('#helpOverlay').hidden && !typing()) HX.$('#helpOverlay').hidden = true;
+      if (e.key === 'Escape') { const o = HX.$('#helpOverlay'); if (!o.hidden) { e.preventDefault(); HX.hideHelp(); } else if (pop) closePop(); }
+      else if (e.key === '?' && !HX.$('#helpOverlay').hidden && !typing()) { e.preventDefault(); HX.hideHelp(); }
       return;
     }
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
     if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
-    if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           // the focused control answers
+    if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
     if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
     if (mod && /^[1-4]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review'][+e.key - 1]); }
