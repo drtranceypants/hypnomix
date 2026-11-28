@@ -841,19 +841,22 @@ def main():
         timing_tracks, timing_melodic = tjd.get("tracks", []), tjd.get("melodic", [])
         timing_low = [("--bass", t) for t in tjd.get("bass", [])] + [("--drums", t) for t in tjd.get("drums", [])]
         cur, step, temps, applied_tools = src, 0, [], []
+        # a copied scan (and each parallel A/B worker, whose scratch scan is one) keeps its step sets in its own
+        # target folder, so two runs on the same set never share, overwrite or delete each other's step files
+        step_dir = target_dir if redirected else src.parent
         try:
             for tool in ORDER:
                 items = [f for f in set_items if f["tool"] == tool]
                 if not items:
                     continue
                 step += 1
-                nxt = src.parent / f"{src.stem} (fix step {step}).als"
+                nxt = step_dir / f"{src.stem} (fix step {step}).als"
                 temps.append(nxt)
                 txt = ""
                 if tool == "sidechain":  # addressed by host track, one at a time
                     tmp = cur
                     for k, f in enumerate(items):
-                        target = src.parent / f"{src.stem} (fix step {step}.{k}).als"
+                        target = step_dir / f"{src.stem} (fix step {step}.{k}).als"
                         temps.append(target)
                         extra = ["--glue-to-compressor"] if f.get("glue") else []
                         amt = amounts[f["id"]]
@@ -894,12 +897,12 @@ def main():
                         if not ids:
                             continue
                         any_ids = True
-                        gnxt = src.parent / f"{src.stem} (fix step {step}.{gi}).als"
+                        gnxt = step_dir / f"{src.stem} (fix step {step}.{gi}).als"
                         temps.append(gnxt)
                         mode = (O.SCALING.get(tool) or (None,))[0] if amt < 100 else None
                         made = gnxt
                         if mode == "blend":
-                            made = src.parent / f"{src.stem} (fix step {step}.{gi} full).als"
+                            made = step_dir / f"{src.stem} (fix step {step}.{gi} full).als"
                             temps.append(made)
                         args = apply_args(tool, gcur, made, ids, gitems, sd, scan, dec, src, timing_tracks,
                                           timing_melodic, timing_low)
