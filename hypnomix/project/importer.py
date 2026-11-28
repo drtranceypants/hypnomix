@@ -300,7 +300,7 @@ def _plugin_spec(uri, name=None):
         (0, "att", "Attack", 10.0, 0.1, 100.0, False),
         (1, "rel", "Release", 80.0, 1.0, 2000.0, False),
         (2, "kn", "Knee", 0.0, 0.0, 8.0, False),
-        (3, "rat", "Ratio", 2.0, 1.0, 20.0, False),
+        (3, "rat", "Ratio", 4.0, 1.0, 100.0, False),
         (4, "thr", "Threshold", -60.0, -60.0, 0.0, False),
         (5, "mak", "Makeup", 0.0, 0.0, 30.0, False),
         (9, "sidech", "Sidechain", 0, 0, 1, True),
@@ -592,6 +592,11 @@ class Writer(A.Writer):
             rt = self.route(routes, tr, kind, order, out_of.get(tr["ardour_name"]))
             if kind != "midi":
                 _insert_plugins(rt, [x for x in tr.get("plugins", []) if isinstance(x, dict)], self.ids, channels=2)
+            elif any(isinstance(x, dict) for x in tr.get("plugins", [])):
+                # no instrument on a MIDI track here, so no audio for an effect: list it rather than drop it
+                tr["plugins"] = [x if isinstance(x, str) else (x.get("name") or x["uri"]) for x in tr["plugins"]]
+                tr.setdefault("notes", []).append("its built-in effects are listed, not carried: a MIDI track here "
+                                                  "has no instrument")
             self._route_colour(rt, tr)
             if kind in ("audio", "midi"):
                 pl = A.sub(playlists, "Playlist", id=tr["playlist_id"], name=f"{tr['ardour_name']}.1", type=kind,

@@ -93,6 +93,12 @@ def _opaque_label(dev):
     return f"{name} ({meta})" if meta else name
 
 
+def _fin(x, d):
+    """A device value as a finite number (a broken one, such as NaN or inf, keeps the default)."""
+    v = _f(x, d)
+    return v if v is not None and math.isfinite(v) else d
+
+
 def _dev_enabled(dev):
     en = dev.find("Enabled")
     return _b(en.get("value"), True) if en is not None else True
@@ -102,7 +108,9 @@ def _param_db(dev, tag, default=0.0):
     el = dev.find(tag)
     if el is None:
         return None
-    v = _f(el.get("value"), default)
+    v = _fin(el.get("value"), default)
+    if v is None:
+        return None
     unit = (el.get("unit") or "decibel").lower()
     if unit == "linear":
         return -120.0 if v <= 0 else 20.0 * math.log10(v)
@@ -113,7 +121,9 @@ def _param_ms(dev, tag, default=None):
     el = dev.find(tag)
     if el is None:
         return default
-    v = _f(el.get("value"), default if default is not None else 0.0)
+    v = _fin(el.get("value"), None)
+    if v is None:
+        return default                                   # the default is in ms already
     unit = (el.get("unit") or "seconds").lower()
     return v if unit in ("milliseconds", "ms") else v * 1000.0
 
@@ -122,7 +132,7 @@ def _param_ratio(dev, tag, default=4.0):
     el = dev.find(tag)
     if el is None:
         return default
-    v = _f(el.get("value"), default)
+    v = _fin(el.get("value"), default)
     unit = (el.get("unit") or "linear").lower()
     if unit == "percent":
         return (100.0 / v) if v > 0 else 20.0
@@ -148,11 +158,11 @@ def _map_equalizer(dev):
             off += 1
             continue
         btype = (b.get("type") or "bell").strip()
-        freq = _f(b.find("Freq").get("value"), 1000.0) if b.find("Freq") is not None else 1000.0
+        freq = _fin(b.find("Freq").get("value"), 1000.0) if b.find("Freq") is not None else 1000.0
         gain = _param_db(b, "Gain", 0.0)
         gain = 0.0 if gain is None else gain
-        q = _f(b.find("Q").get("value"), AD.BUTTERWORTH_Q) if b.find("Q") is not None else AD.BUTTERWORTH_Q
-        order = int(_f(b.get("order"), 2))
+        q = _fin(b.find("Q").get("value"), AD.BUTTERWORTH_Q) if b.find("Q") is not None else AD.BUTTERWORTH_Q
+        order = int(max(1.0, min(16.0, _fin(b.get("order"), 2))))
         bands.append(dict(n=i, type=btype, freq=freq, gain=gain, q=q, order=order))
     if off:
         notes.append(f"Equalizer: {off} switched-off band(s) left out")
@@ -177,6 +187,9 @@ def _map_equalizer(dev):
             base[f"{word} Frequency"] = _clamp_val(b["freq"], 10.0, 20000.0, f"Equalizer band {b['n']} frequency", notes, "{:.0f} Hz")
             slope = 48 if b["order"] >= 6 else 12
             base[f"{word} Slope"] = slope
+            if slope != 6 * b["order"]:
+                notes.append(f"Equalizer: band {b['n']}'s {6 * b['order']} dB/oct slope is carried as {slope} dB/oct "
+                             "(ACE EQ's cuts are 12 or 48 dB/oct)")
     for k, lst in (("L", ls), ("H", hs)):
         if lst:
             b = lst[0]
@@ -265,7 +278,7 @@ def _map_noisegate(dev):
     rel = _param_ms(dev, "Release", 80.0)
     ports = {
         "Threshold": _clamp_val(thr, -60.0, 0.0, "NoiseGate threshold", notes, "{:.1f} dB"),
-        "Ratio": _clamp_val(ratio, 1.0, 20.0, "NoiseGate ratio", notes, "{:g}:1"),
+        "Ratio": _clamp_val(ratio, 1.0, 100.0, "NoiseGate ratio", notes, "{:g}:1"),
         "Attack": _clamp_val(att, 0.1, 100.0, "NoiseGate attack", notes, "{:g} ms"),
         "Release": _clamp_val(rel, 1.0, 2000.0, "NoiseGate release", notes, "{:g} ms"),
         "Sidechain": 0,

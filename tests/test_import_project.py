@@ -1857,6 +1857,40 @@ class DAWprojectDevicesTest(unittest.TestCase):
         self.assertIn("Limiter: switched off in the project, carried deactivated", report)
         self.assertIn("Opaque FX (VST3, Example Audio)", report)
 
+    def test_master_midi_track_and_broken_values(self):
+        """The master's Limiter is carried; a MIDI track's EQ is listed (not dropped); NaN/inf values never crash."""
+        xml = '''<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0"><Application name="Test Host" version="1.0"/>
+<Transport><Tempo unit="bpm" value="120"/><TimeSignature numerator="4" denominator="4"/></Transport>
+<Structure>
+  <Track contentType="notes" name="Keys" id="t1">
+    <Channel role="regular" id="c1" destination="c_m"><Devices>
+      <Equalizer id="d_eq" deviceName="Stock EQ"><Band type="bell" order="inf">
+        <Freq value="nan" unit="hertz"/><Gain value="NaN" unit="decibel"/><Q value="inf" unit="linear"/></Band>
+      </Equalizer>
+    </Devices></Channel>
+  </Track>
+  <Channel role="master" id="c_m"><Volume unit="linear" value="1.0"/><Devices>
+    <Limiter id="d_lim" deviceName="Stock Limiter"><Threshold value="-2.0" unit="decibel"/>
+      <Release value="nan" unit="seconds"/></Limiter>
+  </Devices></Channel>
+</Structure>
+<Arrangement id="a1"><Lanes timeUnit="beats"><Lanes track="t1"><Clips>
+  <Clip time="0" duration="4"><Notes><Note time="0" duration="1" key="60" vel="0.8"/></Notes></Clip>
+</Clips></Lanes></Lanes></Arrangement></Project>'''
+        src = dp_zip(self.d, xml, name="midi.dawproject")
+        f, rep, _ = import_project.convert(src, self.d / "out", log=quiet)
+        proj = ardour.read(f)
+        self.assertEqual(proj.track("Keys").devices, [])
+        master = [t for t in proj.tracks if t.kind == "master"][0]
+        self.assertEqual([d.uid for d in master.devices], ["urn:hypnomix:limiter"])
+        lim = master.devices[0]
+        self.assertAlmostEqual(lim.params["Ceiling"], -2.0, places=3)
+        self.assertAlmostEqual(lim.params["Release"], 100.0, places=3)             # NaN keeps the default
+        report = rep.read_text(encoding="utf-8")
+        self.assertIn("ACE EQ", report)
+        self.assertIn("built-in effects are listed, not carried", report)
+
 
 if __name__ == "__main__":
     unittest.main()
