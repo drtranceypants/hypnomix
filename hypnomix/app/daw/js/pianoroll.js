@@ -27,6 +27,10 @@
     scrollY: (MAX_PITCH - 76) * ROW_H,
     zoom: 48,
     grid: 'auto',
+    scaleRoot: 0,
+    scaleId: 'none',
+    scaleTouched: false,
+    foldToScale: false,
     focused: false,
     dirty: true,
     root: null,
@@ -426,7 +430,7 @@
     const before = cloneNotes(c.notes);
     const t0 = snapBeat(beat, ev);
     const len = Math.max(MIN_LEN, lengthBeats || pageGridBeats() || 0.25);
-    const p = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(pitch)));
+    const p = snapPitch(pitch);
     const mpe = c.real ? mpeForTrack(f.track.id) : null;
     const ch = mpe ? pickMemberChannel(c.notes, t0, len, mpe) : 1;
     const added = [{
@@ -455,7 +459,7 @@
     next.forEach((n) => {
       if (!state.selected.has(n.noteId)) return;
       const nt = Math.max(0, n.t + dt);
-      const np = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch + deltaPitch)));
+      const np = deltaPitch ? snapPitch(n.pitch + deltaPitch) : n.pitch;
       const ed = { noteId: n.noteId };
       let changed = false;
       if (Math.abs(nt - n.t) > 1e-6) { ed.startBeats = nt; n.t = nt; changed = true; }
@@ -488,11 +492,183 @@
     return commitGesture(f.track, c, 'Resize notes', before, { edits, afterNotes: next });
   }
 
+  function snapPitch(p) {
+    const clamped = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(p)));
+    if (state.scaleId && state.scaleId !== 'none' && HX.midiTools) {
+      return HX.midiTools.snapPitchToScale(clamped, state.scaleRoot, state.scaleId);
+    }
+    return clamped;
+  }
+
+  function visiblePitches() {
+    if (state.foldToScale && state.scaleId && state.scaleId !== 'none' && HX.midiTools) {
+      return HX.midiTools.scalePitches(state.scaleRoot, state.scaleId, MIN_PITCH, MAX_PITCH);
+    }
+    return null;
+  }
+
+  /* engine tools each MIDI tool needs (gated on the engine's tools/list; the menu hides a tool whose engine tool is missing) */
+  const EDIT_TOOL = 'midi_note_edit', IMPORT_TOOL = 'midi_note_import_json_into_region';
+  const MIDI_TOOL_NEEDS = {
+    strum: [EDIT_TOOL], velocityRamp: [EDIT_TOOL], velocityRandomize: [EDIT_TOOL], humanizeTiming: [EDIT_TOOL],
+    transposeScale: [EDIT_TOOL], chords: [IMPORT_TOOL], generateRhythm: [IMPORT_TOOL], generateSeed: [IMPORT_TOOL],
+    arpeggiate: [EDIT_TOOL, IMPORT_TOOL], chop: [EDIT_TOOL, IMPORT_TOOL],
+  };
+  function midiToolAvailable(toolName) {
+    const needs = MIDI_TOOL_NEEDS[toolName];
+    if (!needs) return false;
+    const has = HX.mcp && typeof HX.mcp.has === 'function' ? (n) => HX.mcp.has(n) : () => true;
+    return needs.every(has);
+  }
+
+  function generatorRange(c, sel) {
+    if (sel && sel.length) {
+      const start = Math.min(...sel.map((n) => n.t));
+      const end = Math.max(...sel.map((n) => n.t + n.len));
+      return { start: Math.max(0, start), lengthBeats: Math.max(0.25, end - start) };
+    }
+    const L = S && S.session && S.session.loop;
+    const clipStart = (c && c.start) || 0;
+    const clipLen = (c && c.len) || 4;
+    if (L && L.on && typeof L.start === 'number' && typeof L.end === 'number' && L.end > L.start) {
+      const relStart = Math.max(0, L.start - clipStart);
+      const relEnd = Math.min(clipLen, L.end - clipStart);
+      if (relEnd > relStart + 1e-6) {
+        return { start: relStart, lengthBeats: relEnd - relStart };
+      }
+    }
+    return { start: 0, lengthBeats: clipLen };
+  }
+
+  function applyMidiTool(toolName, opts) {
+    const f = currentPair();
+    if (!f || !HX.midiTools || !midiToolAvailable(toolName)) return null;
+    const c = f.clip;
+    const MT = HX.midiTools;
+    const sel = selectedNotes(c);
+    const useSel = sel.length > 0;
+    const target = useSel ? sel : (c.notes || []);
+    const tempo = (S && S.session && S.session.tempo) || 120;
+    const isGen = toolName === 'generateRhythm' || toolName === 'generateSeed';
+    const range = isGen ? generatorRange(c, sel) : { start: 0, lengthBeats: c.len || 4 };
+    const o = Object.assign({
+      tempo,
+      root: state.scaleRoot,
+      scaleId: state.scaleId,
+      start: range.start,
+      lengthBeats: range.lengthBeats,
+    }, opts || {});
+
+    const before = cloneNotes(c.notes);
+    let res = null;
+    if (toolName === 'strum') res = MT.strum(target, o);
+    else if (toolName === 'arpeggiate') res = MT.arpeggiate(target, o);
+    else if (toolName === 'chop') res = MT.chop(target, o);
+    else if (toolName === 'velocityRamp') res = MT.velocityRamp(target, o);
+    else if (toolName === 'velocityRandomize') res = MT.velocityRandomize(target, o);
+    else if (toolName === 'humanizeTiming') res = MT.humanizeTiming(target, o);
+    else if (toolName === 'chords') res = MT.chords(target, o);
+    else if (toolName === 'transposeScale') res = MT.transposeScale(target, o);
+    else if (toolName === 'generateRhythm') res = MT.generateRhythm(o);
+    else if (toolName === 'generateSeed') res = MT.generateSeed(o);
+    else return null;
+
+    if (!res) return null;
+    if (isGen && o.replace && sel.length) {
+      res.deletes = sel.filter((n) => n.noteId).map((n) => ({ noteId: n.noteId, delete: true }));
+    }
+    if (res.edits && res.edits.length) {
+      const byId = new Map(res.notes.map((n) => [n.noteId, n]));
+      const next = cloneNotes(c.notes).map((n) => byId.has(n.noteId) ? cloneNotes([byId.get(n.noteId)])[0] : n);
+      const mapped = res.edits.map((ed) => {
+        const out = { noteId: ed.noteId };
+        if (ed.start != null) out.startBeats = ed.start;
+        if (ed.length != null) out.lengthBeats = ed.length;
+        if (ed.pitch != null) out.note = ed.pitch;
+        if (ed.velocity != null) out.velocity = ed.velocity;
+        return out;
+      });
+      return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next });
+    }
+    if (toolName === 'strum') {
+      const msg = o.ms != null && !(Number(o.ms) > 0)
+        ? 'Strum time is 0 ms, so no notes moved.'
+        : 'No chords to strum (notes must start at the same time).';
+      if (HX.toast) HX.toast(msg, 3200);
+      return { noop: true, message: msg };
+    }
+    if (res.deletes && res.deletes.length) {
+      /* the engine's import only adds notes, so replacing notes would leave the originals in place: refuse, as for any add+edit */
+      return refuseMixedGesture();
+    }
+    if (res.added && res.added.length) {
+      /* the tools leave new notes without an id: give each its own, as drawing does, so the page can select them apart */
+      const stamp = Date.now();
+      const added = cloneNotes(res.added).map((n, i) => (n.noteId ? n : Object.assign(n, { noteId: 'new_' + stamp + '_' + i })));
+      /* on an MPE track the tools' new notes take free member channels, as drawn notes do (never the global channel) */
+      const mpe = c.real ? mpeForTrack(f.track.id) : null;
+      if (mpe) {
+        const taken = cloneNotes(c.notes);
+        added.forEach((n) => { n.channel = pickMemberChannel(taken, n.t, n.len, mpe, { quiet: true }); taken.push(n); });
+      }
+      const afterNotes = cloneNotes(c.notes).concat(cloneNotes(added));
+      return commitGesture(f.track, c, res.label, before, { added, afterNotes });
+    }
+    return null;
+  }
+
+  function maxScrollY() {
+    const vp = visiblePitches();
+    const rows = vp ? vp.length : (MAX_PITCH - MIN_PITCH + 1);
+    const gh = (state.gridCv && state.gridCv.clientHeight) || 140;
+    const visibleRows = Math.max(1, Math.floor(gh / ROW_H));
+    return Math.max(0, (rows - visibleRows) * ROW_H);
+  }
+
+  function clampScrollY() {
+    state.scrollY = Math.max(0, Math.min(maxScrollY(), state.scrollY));
+  }
+
+  /* change the rows (fold, key, scale) but keep the pitch in the middle of the view in the middle, so folding never
+     leaves the notes off screen */
+  function relayoutRows(change) {
+    const gh = (state.gridCv && state.gridCv.clientHeight) || 140;
+    const mid = pitchOfY(gh / 2);
+    change();
+    const vp = visiblePitches();
+    let row;
+    if (vp && vp.length) {
+      let p = vp[0];
+      vp.forEach((q) => { if (Math.abs(q - mid) < Math.abs(p - mid)) p = q; });
+      row = vp.length - 1 - vp.indexOf(p);
+    } else {
+      row = MAX_PITCH - mid;
+    }
+    state.scrollY = row * ROW_H + ROW_H / 2 - gh / 2;
+    clampScrollY();
+  }
+
   /* ── coordinate helpers ── */
   const xOfBeat = (b) => (b * state.zoom) - state.scrollX;
   const beatOfX = (x) => Math.max(0, (x + state.scrollX) / state.zoom);
-  const yOfPitch = (p) => ((MAX_PITCH - p) * ROW_H) - state.scrollY;
-  const pitchOfY = (y) => Math.max(MIN_PITCH, Math.min(MAX_PITCH, MAX_PITCH - Math.floor((y + state.scrollY) / ROW_H)));
+  const yOfPitch = (p) => {
+    const vp = visiblePitches();
+    if (vp) {
+      const idx = vp.indexOf(Math.round(p));
+      if (idx < 0) return -9999;
+      return ((vp.length - 1 - idx) * ROW_H) - state.scrollY;
+    }
+    return ((MAX_PITCH - p) * ROW_H) - state.scrollY;
+  };
+  const pitchOfY = (y) => {
+    const vp = visiblePitches();
+    if (vp && vp.length) {
+      const row = Math.floor((y + state.scrollY) / ROW_H);
+      const idx = Math.max(0, Math.min(vp.length - 1, vp.length - 1 - row));
+      return vp[idx];
+    }
+    return Math.max(MIN_PITCH, Math.min(MAX_PITCH, MAX_PITCH - Math.floor((y + state.scrollY) / ROW_H)));
+  };
 
   function hitTestNote(c, x, y) {
     const notes = c.notes || [];
@@ -533,19 +709,29 @@
     ctx.fillStyle = bg0;
     ctx.fillRect(0, 0, gw, gh);
 
-    const pTop = Math.min(MAX_PITCH, pitchOfY(0) + 1);
-    const pBot = Math.max(MIN_PITCH, pitchOfY(gh) - 1);
-    for (let p = pBot; p <= pTop; p++) {
+    const vp = visiblePitches();
+    const rowPitches = vp || (() => {
+      const arr = [];
+      const pTop = Math.min(MAX_PITCH, pitchOfY(0) + 1);
+      const pBot = Math.max(MIN_PITCH, pitchOfY(gh) - 1);
+      for (let p = pBot; p <= pTop; p++) arr.push(p);
+      return arr;
+    })();
+    const hasScale = state.scaleId && state.scaleId !== 'none' && HX.midiTools;
+    for (let i = 0; i < rowPitches.length; i++) {
+      const p = rowPitches[i];
       const y = yOfPitch(p);
+      if (y < -ROW_H || y > gh + ROW_H) continue;
       const isBlack = BLACK.has(p % 12);
-      kctx.fillStyle = isBlack ? bg0 : bg2;
+      const outOfScale = hasScale && !HX.midiTools.inScale(p, state.scaleRoot, state.scaleId);
+      kctx.fillStyle = outOfScale ? bg0 : (isBlack ? bg0 : bg2);
       kctx.fillRect(0, y, KEY_W - 1, ROW_H - 1);
-      if (p % 12 === 0) {
+      if (p % 12 === 0 || (vp && p % 12 === state.scaleRoot)) {
         kctx.fillStyle = tx2;
         kctx.font = '9px ' + mono;
         kctx.fillText(pitchName(p), 4, y + ROW_H - 2);
       }
-      ctx.fillStyle = isBlack ? bg0 : bg1;
+      ctx.fillStyle = outOfScale ? '#121216' : (isBlack ? bg0 : bg1);
       ctx.fillRect(0, y, gw, ROW_H);
       ctx.fillStyle = grid1;
       ctx.fillRect(0, y + ROW_H - 1, gw, 1);
@@ -738,7 +924,8 @@
         state.zoom = Math.max(16, Math.min(240, state.zoom * Math.exp(-e.deltaY * 0.005)));
       } else {
         state.scrollX = Math.max(0, state.scrollX + e.deltaX);
-        state.scrollY = Math.max(0, Math.min((MAX_PITCH - 12) * ROW_H, state.scrollY + e.deltaY));
+        state.scrollY = state.scrollY + e.deltaY;
+        clampScrollY();
       }
       state.dirty = true;
     }, { passive: false });
@@ -813,13 +1000,163 @@
     const mpeEl = h('span.pr-mpe', null, '');
     mpeEl.style.display = 'none';
 
+    if (!state.scaleTouched && HX.midiTools) {
+      const parsed = HX.midiTools.parseSongKeyScale(S && S.session);
+      if (parsed) { state.scaleRoot = parsed.root; state.scaleId = parsed.scaleId; }
+    }
+
+    const keySel = h('select.pr-key-sel', {
+      'aria-label': 'Scale root key',
+      onchange: (e) => { relayoutRows(() => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; }); state.dirty = true; draw(); },
+    }, ...NOTE_NAMES.map((nm, idx) => h('option', { value: String(idx) }, nm)));
+    keySel.value = String(state.scaleRoot);
+
+    const scaleOpts = [h('option', { value: 'none' }, 'Scale: Off')];
+    if (HX.midiTools && HX.midiTools.SCALES) {
+      Object.keys(HX.midiTools.SCALES).forEach((k) => {
+        scaleOpts.push(h('option', { value: k }, HX.midiTools.SCALES[k].label));
+      });
+    }
+    const scaleSel = h('select.pr-scale-sel', {
+      'aria-label': 'Piano roll scale',
+      onchange: (e) => { relayoutRows(() => { state.scaleId = e.target.value; state.scaleTouched = true; }); state.dirty = true; draw(); },
+    }, ...scaleOpts);
+    scaleSel.value = state.scaleId;
+
+    const foldBtn = h('button.btn.pr-fold-btn', {
+      type: 'button',
+      'aria-label': 'Fold to scale',
+      'aria-pressed': String(state.foldToScale),
+      onclick: () => {
+        relayoutRows(() => { state.foldToScale = !state.foldToScale; });
+        foldBtn.setAttribute && foldBtn.setAttribute('aria-pressed', String(state.foldToScale));
+        state.dirty = true;
+        draw();
+      },
+    }, 'Fold');
+
+    /* Chop and Arpeggiate replace notes, which needs one-step delete+add in the engine;
+       hide them from the menu until that engine route exists. */
+    const TOOL_DEFS = [
+      { id: 'strum', label: 'Strum…' },
+      { id: 'velocityRamp', label: 'Velocity Ramp…' },
+      { id: 'velocityRandomize', label: 'Randomise Velocity…' },
+      { id: 'humanizeTiming', label: 'Humanize Timing…' },
+      { id: 'chords', label: 'Add Chords…' },
+      { id: 'transposeScale', label: 'Transpose in Scale…' },
+      { id: 'generateRhythm', label: 'Generate Rhythm…' },
+      { id: 'generateSeed', label: 'Generate Seed…' },
+    ].filter((d) => midiToolAvailable(d.id));
+
+    const toolPanel = h('div.pr-tool-panel', { hidden: true, role: 'region', 'aria-label': 'MIDI tool parameters' });
+
+    function openToolPanel(toolId) {
+      toolPanel.innerHTML = '';
+      if (!toolId) { toolPanel.hidden = true; return; }
+      const def = TOOL_DEFS.find((d) => d.id === toolId);
+      if (!def) { toolPanel.hidden = true; return; }
+      const fields = {};
+      const numField = (key, lbl, val, min, max, step) => {
+        const inp = h('input', { type: 'number', value: String(val), min: String(min), max: String(max), step: String(step || 1), 'aria-label': lbl });
+        fields[key] = inp;
+        return h('label', null, lbl, inp);
+      };
+      const selField = (key, lbl, opts, val) => {
+        const s = h('select', { 'aria-label': lbl }, ...opts.map(([v, t]) => h('option', { value: v }, t)));
+        s.value = String(val);
+        fields[key] = s;
+        return h('label', null, lbl, s);
+      };
+      const chkField = (key, lbl, checked) => {
+        const inp = h('input', { type: 'checkbox', 'aria-label': lbl });
+        inp.checked = !!checked;
+        fields[key] = inp;
+        return h('label', null, inp, lbl);
+      };
+
+      const controls = [h('span.pr-tool-title', null, def.label.replace('…', ''))];
+      if (toolId === 'strum') {
+        controls.push(selField('direction', 'Dir', [['up', 'Up'], ['down', 'Down']], 'up'));
+        controls.push(numField('ms', 'ms', 25, 0, 100, 1));
+      } else if (toolId === 'arpeggiate') {
+        controls.push(selField('order', 'Order', [['up', 'Up'], ['down', 'Down'], ['up_down', 'Up-Down'], ['random', 'Random']], 'up'));
+        controls.push(selField('rate', 'Rate', [['1', '1/4'], ['0.5', '1/8'], ['0.25', '1/16'], ['0.125', '1/32']], '0.25'));
+        controls.push(numField('gatePct', 'Gate %', 80, 10, 100, 5));
+      } else if (toolId === 'chop') {
+        controls.push(numField('parts', 'Parts', 2, 2, 8, 1));
+      } else if (toolId === 'velocityRamp') {
+        controls.push(numField('from', 'From', 50, 1, 127, 1));
+        controls.push(numField('to', 'To', 115, 1, 127, 1));
+      } else if (toolId === 'velocityRandomize') {
+        controls.push(numField('min', 'Min', 65, 1, 127, 1));
+        controls.push(numField('max', 'Max', 110, 1, 127, 1));
+      } else if (toolId === 'humanizeTiming') {
+        controls.push(numField('ms', 'ms', 5, 0, 20, 1));
+      } else if (toolId === 'chords') {
+        controls.push(selField('mode', 'Mode', [['triad', 'Scale Triad'], ['seventh', 'Scale 7th'], ['fixed', 'Fixed Shape']], 'triad'));
+        controls.push(selField('shape', 'Shape', [['4,7', 'Major'], ['3,7', 'Minor'], ['5,7', 'Sus4'], ['4,7,11', 'Maj7'], ['3,7,10', 'Min7'], ['7', 'Fifth']], '4,7'));
+      } else if (toolId === 'transposeScale') {
+        controls.push(numField('steps', 'Steps', 1, -12, 12, 1));
+      } else if (toolId === 'generateRhythm') {
+        controls.push(numField('steps', 'Steps', 16, 1, 64, 1));
+        controls.push(numField('pulses', 'Pulses', 4, 0, 64, 1));
+        controls.push(numField('pitch', 'Pitch', 36, 0, 127, 1));
+      } else if (toolId === 'generateSeed') {
+        controls.push(numField('count', 'Notes (0 = use density)', 8, 0, 64, 1));
+        controls.push(numField('minPitch', 'Min', 48, 0, 127, 1));
+        controls.push(numField('maxPitch', 'Max', 72, 0, 127, 1));
+        controls.push(numField('densityPct', 'Density %', 50, 5, 100, 5));
+      }
+
+      const applyBtn = h('button.btn', {
+        type: 'button',
+        onclick: () => {
+          const o = {};
+          if (toolId === 'strum') { o.direction = fields.direction.value; o.ms = Number(fields.ms.value); }
+          else if (toolId === 'arpeggiate') { o.order = fields.order.value; o.rate = Number(fields.rate.value); o.gate = Number(fields.gatePct.value) / 100; }
+          else if (toolId === 'chop') { o.parts = Number(fields.parts.value); }
+          else if (toolId === 'velocityRamp') { o.from = Number(fields.from.value); o.to = Number(fields.to.value); }
+          else if (toolId === 'velocityRandomize') { o.min = Number(fields.min.value); o.max = Number(fields.max.value); }
+          else if (toolId === 'humanizeTiming') { o.ms = Number(fields.ms.value); }
+          else if (toolId === 'chords') {
+            o.mode = fields.mode.value;
+            o.intervals = String(fields.shape.value).split(',').map((x) => parseInt(x, 10)).filter((x) => !isNaN(x));
+          } else if (toolId === 'transposeScale') { o.steps = Number(fields.steps.value); }
+          else if (toolId === 'generateRhythm') {
+            o.steps = Number(fields.steps.value); o.pulses = Number(fields.pulses.value);
+            o.pitch = Number(fields.pitch.value);
+          } else if (toolId === 'generateSeed') {
+            const cnt = Number(fields.count.value);
+            o.count = cnt > 0 ? cnt : null;
+            o.minPitch = Number(fields.minPitch.value); o.maxPitch = Number(fields.maxPitch.value);
+            o.density = Number(fields.densityPct.value) / 100;
+          }
+          applyMidiTool(toolId, o);
+        },
+      }, 'Apply');
+      const closeBtn = h('button.btn', { type: 'button', 'aria-label': 'Close tool panel', onclick: () => { toolPanel.hidden = true; } }, '×');
+      controls.push(applyBtn, closeBtn);
+      toolPanel.append(...controls);
+      toolPanel.hidden = false;
+    }
+
+    const toolsSel = h('select.pr-tools-sel', {
+      'aria-label': 'MIDI tools',
+      onchange: (e) => {
+        const v = e.target.value;
+        e.target.value = '';
+        if (v) openToolPanel(v);
+      },
+    }, h('option', { value: '' }, 'Tools…'), ...TOOL_DEFS.map((d) => h('option', { value: d.id }, d.label)));
+    if (!TOOL_DEFS.length) toolsSel.hidden = true;
+
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
     const playhead = h('div.pr-playhead');
     const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
     const body = h('div.pr-body', null, keysCv, gridWrap);
-    const bar = h('div.pr-bar', null, gridSel, velEl, velDown, velUp, infoEl, mpeEl);
-    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, body);
+    const bar = h('div.pr-bar', null, gridSel, keySel, scaleSel, foldBtn, toolsSel, velEl, velDown, velUp, infoEl, mpeEl);
+    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, toolPanel, body);
 
     root.addEventListener('focusin', () => { state.focused = true; });
     root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) state.focused = false; });
@@ -873,6 +1210,14 @@
     drawNewNote,
     moveSelected,
     resizeSelected,
+    snapPitch,
+    visiblePitches,
+    maxScrollY,
+    clampScrollY,
+    relayoutRows,
+    generatorRange,
+    applyMidiTool,
+    midiToolAvailable,
     commitGesture,
     pickMemberChannel,
     MIXED_REFUSAL,
