@@ -206,7 +206,7 @@
     refresh(true);
   }
 
-  /* ── A/B: where `hypnomix ab` can build a pair for an Ardour session (repaired recordings, tuning) ── */
+  /* ── A/B: where `hypnomix ab` can build a pair for a HypnoMix Studio session (repaired recordings, tuning) ── */
   const abRow = (f) => (R.data && R.data.ab && R.data.ab[f.id]) || null;
   function buildAB() {
     const f = list()[R.cur];
