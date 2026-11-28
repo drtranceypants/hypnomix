@@ -159,10 +159,24 @@ def _has_full_scale_runs(mix, min_run=3, thresh=0.9999):
         return False
 
 
+def _is_float_file(mix):
+    """True when the bounce was written as floating point (it then keeps peaks above 0 dBFS unclipped)."""
+    try:
+        import soundfile as sf
+        return str(sf.info(str(mix)).subtype).upper() in ("FLOAT", "DOUBLE")
+    except Exception:
+        return False
+
+
 def bounce_clip_warning(mix, analysis):
-    """Plain warning line when the engine's analysis or the written bounce file shows clipping, else ''."""
+    """Plain warning line when the engine's analysis or the written bounce file shows clipping, else ''.
+    A floating-point bounce is not clipped by the export, so its line says so instead (see bounce_clipped)."""
     tp = (analysis or {}).get("truePeakDb")
     if isinstance(tp, (int, float)) and tp > 0.0:
+        if _is_float_file(mix):
+            return (f"warning: the mix goes about {tp:.1f} dB over 0 dBTP; the bounce is 32-bit float, so the scan "
+                    "measured it unclipped, but a 16- or 24-bit export or an MP3 of it will clip; lower the master "
+                    "or a bus and scan again")
         return (f"warning: the mix clips by about {tp:.1f} dB; levels and true-peak findings were measured on a "
                 "clipped copy; lower the master or a bus and scan again")
     if _has_full_scale_runs(mix):
@@ -251,6 +265,7 @@ def start_scan(srv, save=True):
         meta = dict(session=str(session), mix=str(mix), when=time.time())
         if clip_warn:
             meta["clip_warning"] = clip_warn
+            meta["bounce_clipped"] = "clipped copy" in clip_warn
         atomic.write_json(d / "daw-session.json", meta)
 
     steps = ([("Saving the session", save, True)] if dirty else []) + [
@@ -364,7 +379,7 @@ def findings(srv, d):
         f["handling"], f["handling_text"] = handling(f)
         if f.get("default") == "approve" and f["id"] not in p["decisions"] and f["handling"] != "question":
             f["handling_text"] += " · on by default: Apply counts it as approved unless you skip it"
-        if clip_warn and _is_true_peak_finding(f):
+        if clip_warn and meta.get("bounce_clipped", True) and _is_true_peak_finding(f):
             f["clipped_bounce"] = True
             f["handling_text"] += " · measured on a clipped file"
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)

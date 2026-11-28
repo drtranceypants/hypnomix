@@ -361,7 +361,7 @@ class BounceHeadroomAndLog(unittest.TestCase):
         self.env.stop()
         self.td.cleanup()
 
-    def _make_engine(self, tools=None, analysis=None, elapsed=41, wav_samples=None):
+    def _make_engine(self, tools=None, analysis=None, elapsed=41, wav_samples=None, subtype="PCM_24"):
         sess = str(self.sess)
         eng = types.SimpleNamespace(
             session=sess,
@@ -380,7 +380,7 @@ class BounceHeadroomAndLog(unittest.TestCase):
                 p = Path(args["path"])
                 if wav_samples is not None:
                     import soundfile as sf
-                    sf.write(str(p), wav_samples, 48000, subtype="PCM_24")
+                    sf.write(str(p), wav_samples, 48000, subtype=subtype)
                 else:
                     p.write_bytes(b"RIFF")
                 return {"structuredContent": dict(jobId="exp-1", state="done", progress=1,
@@ -448,6 +448,31 @@ class BounceHeadroomAndLog(unittest.TestCase):
             SV.JOB["log"] = log = []
             self.runs[-1][1][0][1]()
         self.assertTrue(any("levels and true-peak findings were measured on a clipped copy" in l for l in log), log)
+
+    def test_float_bounce_over_zero_warns_but_is_not_marked_clipped(self):
+        import numpy as np
+        y = np.zeros((4800, 2), dtype=np.float32)
+        y[100:104, 0] = 1.6
+        eng = self._make_engine(analysis={"truePeakDb": 4.44, "integratedLufs": -6.0}, elapsed=5, wav_samples=y,
+                                subtype="FLOAT")
+        with mock.patch.object(DR, "_engine", lambda: eng), \
+             mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value=dict(integrated_lufs=-6.0, lra_lu=2.0, true_peak_dbtp=4.4)):
+            r = DR.handle_post(SV, "/api/dawreview/scan", {})[1]
+            SV.JOB["log"] = log = []
+            self.runs[-1][1][0][1]()
+        warn = [l for l in log if l.startswith("warning:")]
+        self.assertEqual(len(warn), 1, log)
+        self.assertIn("about 4.4 dB over 0 dBTP", warn[0])
+        self.assertIn("measured it unclipped", warn[0])
+        self.assertNotIn("clipped copy", warn[0])
+        d = Path(r["dir"])
+        fs = [dict(id="mix-peak", tool="measure", kind="true-peak", severity="high", track="mix", where="",
+                   applies="manual", problem="true peak +4.4 dBTP is over target of -1.0 dBTP", fix="lower ceiling")]
+        (d / "findings.json").write_text(json.dumps(dict(set=str(self.sess), notes=[], findings=fs)), encoding="utf-8")
+        payload = DR.findings(SV, d)
+        self.assertIn("measured it unclipped", payload["clip_warning"])
+        self.assertFalse(payload["findings"][0].get("clipped_bounce"))
+        self.assertNotIn("measured on a clipped file", payload["findings"][0]["handling_text"])
 
     def test_bounce_log_shows_mix_length_and_render_time(self):
         eng = self._make_engine(analysis={"truePeakDb": -1.2, "integratedLufs": -14.0}, elapsed=41)
