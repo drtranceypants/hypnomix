@@ -57,7 +57,7 @@
   function device(t, d, di) {
     const touched = HX.preview && HX.preview.touchesDevice(t.id, di);
     const el = h('div.dev' + (d.on ? '' : '.off') + (touched ? '.ai-touch' : ''), { 'data-di': di });
-    const led = h('button.led', { 'aria-label': (d.on ? 'Bypass ' : 'Turn on ') + d.name + ' on ' + t.name, 'aria-pressed': String(!!d.on), 'data-info': (d.on ? 'Bypass ' : 'Turn on ') + d.name, onclick: () => HX.edit({ trackId: t.id, param: 'devOn', key: di }, !d.on, (d.on ? 'Bypass ' : 'Enable ') + d.name + ' on ' + t.name) });
+    const led = h('button.led', { 'aria-label': (d.on ? 'Bypass ' : 'Turn on ') + d.name + ' on ' + t.name, 'aria-pressed': String(!!d.on), 'data-info': (d.on ? 'Bypass ' : 'Turn on ') + d.name, onclick: () => HX.edit(Object.assign({ trackId: t.id, param: 'devOn', key: di }, d.real ? { pluginIndex: d.index } : null), !d.on, (d.on ? 'Bypass ' : 'Enable ') + d.name + ' on ' + t.name) });
     const del = h('button.dev-x', { 'aria-label': 'Remove ' + d.name + ' from ' + t.name + ' (press twice)', 'data-info': 'Remove ' + d.name + ' (click twice)' }, '×');
     /* the confirm stays armed for REMOVE_ARM_MS or until the pointer leaves the button; it is kept by track and
        device, so a refresh of the panel (the 3-second read) does not disarm it */
@@ -167,7 +167,7 @@
   const tip = (d, p, how) => d.name + ' · ' + p.n + (p.doc ? ' · ' + p.doc : '') + ' · ' + how;
   /* one control */
   function control(t, d, di, p, pi, el, name) {
-    const op = () => ({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex });
+    const op = () => Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
     const ai = HX.preview && HX.preview.touchesParam(t.id, di, pi);
     if (p.toggle) {
       const on = () => p.v > (p.min + p.max) / 2;

@@ -139,6 +139,15 @@
     },
   };
 
+  /* the engine's plug-in index for a devOn/devParam op (differs from list position when the engine hides processors) */
+  function opPluginIndex(op) {
+    if (typeof op.pluginIndex === 'number') return op.pluginIndex;
+    const pos = op.param === 'devOn' ? op.key : op.key[0];
+    const t = HX.track && HX.track(op.trackId);
+    const d = t && t.devices && t.devices[pos];
+    return d && typeof d.index === 'number' ? d.index : pos;
+  }
+
   /* what the UI would call, as text, for change cards and the log (mock or real) */
   HX.describeOp = function (op) {
     switch (op.param) {
@@ -148,8 +157,8 @@
       case 'solo': return { tool: 'track_set_solo', args: { id: op.trackId, value: op.after } };
       case 'send': return { tool: 'track_set_send_level_db', args: { id: op.trackId, sendIndex: op.key, db: +op.after.toFixed(2) } };
       case 'sendPos': return { tool: 'track_set_send_position', args: { id: op.trackId, sendIndex: op.key, postFader: !!op.after } };
-      case 'devOn': return { tool: 'plugin_set_enabled', args: { id: op.trackId, pluginIndex: op.key, enabled: op.after } };
-      case 'devParam': return { tool: 'plugin_set_parameter_by_index_value', args: { id: op.trackId, pluginIndex: op.key[0], parameterIndex: op.realIndex != null ? op.realIndex : op.key[1], value: op.after } };
+      case 'devOn': return { tool: 'plugin_set_enabled', args: { id: op.trackId, pluginIndex: opPluginIndex(op), enabled: op.after } };
+      case 'devParam': return { tool: 'plugin_set_parameter_by_index_value', args: { id: op.trackId, pluginIndex: opPluginIndex(op), parameterIndex: op.realIndex != null ? op.realIndex : op.key[1], value: op.after } };
       case 'clipGain': return { tool: 'region_set_gain_db', args: { regionId: op.key, db: +op.after.toFixed(2) } };
       case 'clipStart': return { tool: 'region_move_to_sample', args: { regionId: op.key, sample: Math.round(HX.beatsToSec(op.after) * HX.S.session.sampleRate) } };
       default: return (HX.describeRegionOp && HX.describeRegionOp(op)) || { tool: '(local)', args: {} };
