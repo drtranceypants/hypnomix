@@ -101,7 +101,7 @@ class Wiring(unittest.TestCase):
         reg = (DAW / "js" / "regions.js").read_text(encoding="utf-8")
         self.assertIn("shape_in", reg)
         self.assertIn("shape_out", reg)
-        app = (DAW / "js" / "app.js").read_text(encoding="utf-8")
+        app = (DAW / "js" / "shortcuts.js").read_text(encoding="utf-8")   # the help table lives in shortcuts.js
         self.assertIn("⌥⌘F", app)
         js = (DAW / "js" / "xfade.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML", js)
@@ -249,7 +249,7 @@ console.log(JSON.stringify({ l: pair && pair.left.id, r: pair && pair.right.id, 
         self.assertFalse(r["still"])
         arr = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
         self.assertIn("HX.xfade.pickShape(near)", arr)
-        self.assertIn("⇧⌥⌘F", (DAW / "js" / "app.js").read_text(encoding="utf-8"))
+        self.assertIn("⇧⌥⌘F", (DAW / "js" / "shortcuts.js").read_text(encoding="utf-8"))
 
     def test_pointercancel_opens_nothing(self):
         r = run_js(self, self.DOC + r"""
