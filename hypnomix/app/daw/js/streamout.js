@@ -22,7 +22,7 @@
   let busy = false;
 
   function isStreamBus(t) {
-    return !!(t && !t.isMaster && (t.isStream || t.name === BUS_NAME));
+    return !!(t && !t.isMaster && (t.isStream || (t.isReturn && t.name === BUS_NAME))); // a bus only: never a track someone named "Stream"
   }
 
   function findBus() {
@@ -42,7 +42,7 @@
         ports: p.ports.slice(0, 2),
       }));
     }
-    const names = raw.map((p) => (typeof p === 'string' ? p : (p.name || p.id || ''))).filter(Boolean);
+    const names = raw.map((p) => (typeof p === 'string' ? p : (p.port || p.name || p.id || ''))).filter(Boolean);
     const pairs = [];
     for (let i = 0; i < names.length; i += 2) {
       const l = names[i], r = names[i + 1] || names[i];
@@ -130,7 +130,7 @@
   async function listHardwareOutputs() {
     if (HX.mcp && HX.mcp.connected && HX.mcp.has('io_list_hardware')) {
       try {
-        const res = await HX.mcp.call('io_list_hardware', {}, { quiet: true });
+        const res = await HX.mcp.call('io_list_hardware', { direction: 'output' }, { quiet: true });
         hwPairs = parseHardwarePairs(res);
         return hwPairs;
       } catch (e) { HX.log && HX.log('err', 'io_list_hardware · ' + e.message); }
@@ -139,13 +139,20 @@
     return hwPairs;
   }
 
+  /* one call per channel: route_id, channel, port; exclusive so the bus no longer also feeds Master */
+  async function connectPair(busId, ports) {
+    for (let ch = 0; ch < 2; ch++) {
+      await HX.mcp.call('route_connect_output', { route_id: busId, channel: ch, port: ports[ch] || ports[0], exclusive: true });
+    }
+  }
+
   async function routeBusOutput(bus, pair) {
     if (!bus || !pair) return;
     bus.streamPair = pair.id;
     if (HX.mcp && HX.mcp.connected && HX.mcp.has('route_connect_output')) {
-      await HX.mcp.call('route_connect_output', { id: bus.id, ports: pair.ports });
+      await connectPair(bus.id, pair.ports);
     } else if (HX.log) {
-      HX.log('mock', 'route_connect_output ' + JSON.stringify({ id: bus.id, ports: pair.ports }));
+      HX.log('mock', 'route_connect_output ' + JSON.stringify({ route_id: bus.id, ports: pair.ports }));
     }
     HX.emit && HX.emit('stream-out');
   }
@@ -168,11 +175,16 @@
           busId = found && found.id;
         }
         if (!busId) throw new Error('the engine did not return the Stream bus');
-        if (master) {
-          await HX.mcp.call('track_add_send', { id: master.id, targetId: busId, postFader: true, db: 0 });
-        }
-        if (chosen && HX.mcp.has('route_connect_output')) {
-          await HX.mcp.call('route_connect_output', { id: busId, ports: chosen.ports });
+        try {
+          if (master) {
+            await HX.mcp.call('track_add_send', { id: master.id, targetId: busId, postFader: true, db: 0 });
+          }
+          if (chosen && HX.mcp.has('route_connect_output')) await connectPair(busId, chosen.ports);
+        } catch (e) {
+          // no half-built Stream bus: take away the bus this add just made, then say why
+          await HX.mcp.call('track_remove', { track_id: busId, confirm: true }).catch(() => {});
+          if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh().catch(() => {});
+          throw e;
         }
         let plugins = (HX.liveEngine && HX.liveEngine.plugins) || [];
         if (!plugins.length && HX.mcp.has('plugin_list_available')) {
@@ -231,10 +243,14 @@
     if (busy) return false;
     const bus = findBus();
     if (!bus) return false;
+    const real = !!(HX.mcp && HX.mcp.connected && bus.real);
+    if (HX.confirm && !(await HX.confirm('Remove the Stream bus?', real
+      ? 'The engine cannot undo this. The Stream bus, its limiter and its send from Master go; Master’s own output stays as it is.'
+      : 'This is the mock session: nothing leaves this page.', 'Remove stream'))) return false;
     busy = true;
     try {
       const master = HX.S && HX.S.session && HX.S.session.master;
-      if (HX.mcp && HX.mcp.connected && bus.real) {
+      if (real) {
         const ms = master && (master.sends || []).find((s) => s.targetId === bus.id || s.name === BUS_NAME);
         if (ms && HX.mcp.has('track_remove_send')) {
           await HX.mcp.call('track_remove_send', { id: master.id, sendIndex: ms.index }).catch(() => {});
@@ -294,7 +310,7 @@
     const meterTxt = h('div.stream-readout.mono');
     const deltaTxt = h('div.stream-delta.mono');
     const remBtn = h('button.btn.sm.stream-rem', {
-      'data-info': 'Remove the Stream bus and its send from Master in one step',
+      'data-info': 'Remove the Stream bus and its send from Master in one step (it asks first: the engine cannot undo it)',
       onclick: (e) => { e.stopPropagation(); remove().catch((err) => HX.toast && HX.toast('Remove stream: ' + err.message, 3600)); },
     }, 'Remove stream');
 

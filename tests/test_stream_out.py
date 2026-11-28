@@ -80,7 +80,11 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         self.assertIn("plugin_set_parameter_by_index_value", names)
         # Verify Master output was never re-routed
         route_calls = [c[1] for c in out["calls"] if c[0] == "route_connect_output"]
-        self.assertTrue(all(c["id"] == "bus-stream" for c in route_calls))
+        self.assertTrue(route_calls)
+        self.assertTrue(all(c["route_id"] == "bus-stream" and c["exclusive"] is True for c in route_calls))
+        self.assertEqual(sorted({c["channel"] for c in route_calls}), [0, 1])
+        hw = [c[1] for c in out["calls"] if c[0] == "io_list_hardware"]
+        self.assertEqual(hw[0], {"direction": "output"})
         # Verify limiter ceiling set to -1 dBTP
         ceil_calls = [c[1] for c in out["addedCalls"] if c[0] == "plugin_set_parameter_by_index_value"]
         self.assertEqual(ceil_calls[0]["value"], -1)
@@ -90,17 +94,55 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         self.assertIn("track_remove_send", all_names)
         self.assertIn("track_remove", all_names)
 
+    def test_remove_asks_first_and_failed_add_leaves_no_bus(self):
+        out = run_node("""
+const calls = [];
+const HX = window.HX;
+HX.S = { session: { tracks: [{ id: 't1', name: 'Stream', kind: 'audio', sends: [] }], returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, sends: [] } } };
+const trackNamedStream = S.isStreamBus(HX.S.session.tracks[0]);
+HX.liveEngine = { plugins: [], async refresh() {} };
+HX.mcp = {
+  connected: true,
+  has: () => true,
+  async call(name, args) {
+    calls.push([name, args]);
+    if (name === 'io_list_hardware') return { ports: [{ port: 'hw:out1', channel: 0 }, { port: 'hw:out2', channel: 1 }] };
+    if (name === 'buses_add') return { created: [] };
+    if (name === 'tracks_list') return { tracks: [{ id: '77', name: 'Stream' }] };
+    if (name === 'track_add_send') throw new Error('Cannot add send from singleton route');
+    return {};
+  },
+};
+let err = null;
+try { await S.add(); } catch (e) { err = e.message; }
+const rollback = calls.filter((c) => c[0] === 'track_remove').map((c) => c[1]);
+HX.S.session.returns.push({ id: '77', name: 'Stream', isReturn: true, real: true, sends: [], devices: [], meter: { pk: -120 } });
+calls.length = 0;
+let asked = 0;
+HX.confirm = async () => { asked++; return false; };
+const removed = await S.remove();
+console.log(JSON.stringify({ trackNamedStream, err, rollback, asked, removed, callsAfterNo: calls.length }));
+""")
+        self.assertFalse(out["trackNamedStream"])
+        self.assertIn("singleton", out["err"])
+        self.assertEqual(out["rollback"], [{"track_id": "77", "confirm": True}])
+        self.assertEqual(out["asked"], 1)
+        self.assertFalse(out["removed"])
+        self.assertEqual(out["callsAfterNo"], 0)
+
     def test_routing_picks_parse_hardware_pairs(self):
         out = run_node("""
 const p1 = S.parseHardwarePairs({ outputs: ['hw:1', 'hw:2', 'hw:3', 'hw:4'] });
 const p2 = S.parseHardwarePairs([{ id: 'main', label: 'Main 1-2', ports: ['a', 'b'] }]);
 const p3 = S.parseHardwarePairs({});
-console.log(JSON.stringify({ p1, p2, p3 }));
+const p4 = S.parseHardwarePairs({ direction: 'output', ports: [{ port: 'hw:o1', channel: 0 }, { port: 'hw:o2', channel: 1 }] });
+console.log(JSON.stringify({ p1, p2, p3, p4 }));
 """)
         self.assertEqual(len(out["p1"]), 2)
         self.assertEqual(out["p1"][1]["ports"], ["hw:3", "hw:4"])
         self.assertEqual(out["p2"][0]["label"], "Main 1-2")
         self.assertEqual(len(out["p3"]), 2)
+        self.assertEqual(out["p4"][0]["ports"], ["hw:o1", "hw:o2"])
 
     def test_meter_text_probe_stream_and_fallback(self):
         out = run_node("""
