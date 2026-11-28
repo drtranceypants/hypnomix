@@ -146,7 +146,7 @@ class MCP:
     def __init__(self, url=URL, timeout=30):
         self.url, self.timeout, self.n = check_url(url), timeout, 0
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         self.n += 1
         body = json.dumps({"jsonrpc": "2.0", "id": self.n, "method": "tools/call",
                            "params": {"name": name, "arguments": args}}).encode()
@@ -224,7 +224,7 @@ class MCP:
         return self.call("session_get_info")
 
 
-def obj(m, name, **args):
+def obj(m, name, /, **args):
     """`m.call`, for tools whose answer is an object: anything else is an MCPError, not a crash further on."""
     r = m.call(name, **args)
     if not isinstance(r, dict):
@@ -434,32 +434,33 @@ def _name(p):
 OURS = {HPF[2], AEQ[2], ACOMP[2], AEXP[2], ADELAY[2], AREVERB[2], UTILITY[2], LIMITER[2], SATURATOR[2]}       # the plug-ins this command adds (never the person's own)
 
 
-def _unknown_adds(before, now, position):
-    """The plug-ins now on the master that this run added although the engine's reply never said so. They were put in
+def _unknown_adds(before, now, position, route_name="the master"):
+    """The plug-ins now on the route that this run added although the engine's reply never said so. They were put in
     as one block, so they are the run of plug-ins that, taken out, leaves the list as it was. Found by position, never
     by name (the person may have a plug-in named like ours): [] when nothing is extra; a sentence (nothing is removed) when
     the block cannot be told from the person's own plug-ins or holds something that is not ours."""
     names_b, names_n = [_name(p) for p in before], [_name(p) for p in now]
+    strip = "the master strip" if route_name == "the master" else f"{route_name}'s strip"
     k = len(now) - len(before)
     if k < 0:
-        return "the master has fewer plug-ins than before this run: look at the master strip"
+        return f"{route_name} has fewer plug-ins than before this run: look at {strip}"
     if k == 0:
         return []
     starts = [i for i in range(len(before) + 1) if names_n[:i] == names_b[:i] and names_n[i + k:] == names_b[i:]]
     if position is not None and position in starts:
         starts = [position]                         # where the run was inserting when the reply was lost
     if len(starts) != 1:
-        return (f"{k} plug-in(s) too many on the master and it cannot be told which are the chain's (plug-ins "
-                f"0..{len(now) - 1}: {', '.join(names_n)}); nothing was removed, look at the master strip")
+        return (f"{k} plug-in(s) too many on {route_name} and it cannot be told which are the chain's (plug-ins "
+                f"0..{len(now) - 1}: {', '.join(names_n)}); nothing was removed, look at {strip}")
     block = now[starts[0]:starts[0] + k]
     if any(_name(p) not in OURS for p in block):
-        return "plug-ins appeared on the master that are not the chain's: look at the master strip"
+        return f"plug-ins appeared on {route_name} that are not the chain's: look at {strip}"
     return block
 
 
-def _rollback(m, rid, before, b, bypassed):
-    """Put the master back as it was before this run: remove what it added, switch the person's own plug-ins on again.
-    Never raises; returns the list of things it could not undo (empty = the master is as it was)."""
+def _rollback(m, rid, before, b, bypassed, route_name="the master"):
+    """Put the route back as it was before this run: remove what it added, switch the person's own plug-ins on again.
+    Never raises; returns the list of things it could not undo (empty = the route is as it was)."""
     problems = []
 
     def step(what, tool, **a):
@@ -470,28 +471,29 @@ def _rollback(m, rid, before, b, bypassed):
             problems.append(f"{what}: {e}")
             return False
     for pi, shown in sorted([x for x in b.added if x[0] is not None], reverse=True):     # highest first: indexes hold
-        step(f"could not remove {shown} (plug-in {pi})", "plugin_remove", pluginIndex=pi)
+        step(f"could not remove {shown} (plug-in {pi}) on {route_name}", "plugin_remove", pluginIndex=pi)
     try:                    # an add whose reply could not be read: find it by where it is, not by its name
         now = _existing(m, rid)
-        gone = _unknown_adds(before, now, b.start)
+        gone = _unknown_adds(before, now, b.start, route_name)
         if isinstance(gone, str):
             problems.append(gone)
         for p in sorted(gone if not isinstance(gone, str) else [], key=lambda p: -int(p["index"])):
-            step(f"could not remove {_name(p)} (plug-in {p['index']})", "plugin_remove", pluginIndex=int(p["index"]))
+            step(f"could not remove {_name(p)} (plug-in {p['index']}) on {route_name}", "plugin_remove",
+                 pluginIndex=int(p["index"]))
     except Exception as e:
-        problems.append(f"could not look at the master to check what was added: {e}")
+        problems.append(f"could not look at {route_name} to check what was added: {e}")
     if bypassed:
         try:
             now = {int(p["index"]): p for p in _existing(m, rid)}
         except Exception as e:
             now = None
-            problems.append(f"could not look at the master to switch your plug-ins back on: {e}")
+            problems.append(f"could not look at {route_name} to switch your plug-ins back on: {e}")
         for orig, name in bypassed:
             if now is not None and _name(now.get(orig, {})) != name:
-                problems.append(f"{name} (plug-in {orig}) is not where it was: switch it on again by hand")
+                problems.append(f"{name} (plug-in {orig}) on {route_name} is not where it was: switch it on again by hand")
             else:
-                step(f"could not switch {name} (plug-in {orig}) back on", "plugin_set_enabled", pluginIndex=orig,
-                     enabled=True)
+                step(f"could not switch {name} (plug-in {orig}) on {route_name} back on", "plugin_set_enabled",
+                     pluginIndex=orig, enabled=True)
     return problems
 
 
@@ -928,11 +930,25 @@ def _add_eq_stage(b, rows, label, bands, why):
         rows.append(st_f.done(cut_text))
 
 
+def _ordered_devices(track):
+    """Return the track's live_devices with an auto-inserted gentle ACE Expander placed before the first Compressor
+    (so the compressor does not lift the noise floor before the expander sees it) when the track is a noisy vocal/drum."""
+    devs = list(track.get("live_devices", []))
+    has_exp = any(d.get("device") in ("Expander", "Gate") for d in devs)
+    if not has_exp and _is_noisy_vocal_or_drum(track):
+        exp = {"device": "Expander", "_auto": True}
+        idx = next((i for i, d in enumerate(devs) if d.get("device") == "Compressor"), None)
+        if idx is None:
+            idx = next((i for i, d in enumerate(devs) if d.get("device") == "Utility"), len(devs))
+        devs.insert(idx, exp)
+    return devs
+
+
 def build_strips(m, recipe, existing="refuse", dry=False):
-    """Build channel strips (ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals/drums, HypnoMix Utility)
-    and return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb) in the open HypnoMix Studio session over MCP.
-    Returns (rows, notes) with the same NOT BUILT / NOT SET / CLAMPED reporting, --existing guard, and full rollback
-    on failure as build_master."""
+    """Build channel strips (ACE EQ, gentle ACE Expander on noisy vocals/drums, ACE Compressor, HypnoMix Utility),
+    return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb), and post-fader aux sends in the open
+    HypnoMix Studio session over MCP. Returns (rows, notes) with the same NOT BUILT / NOT SET / CLAMPED reporting,
+    --existing guard, and full rollback on failure as build_master."""
     rec = _load_recipe(recipe)
     routes = []
     if not dry:
@@ -942,6 +958,7 @@ def build_strips(m, recipe, existing="refuse", dry=False):
             raise MCPError(f"Nothing was changed: {e}") from e
     tracks = {_track_key(r.get("name")): r["id"] for r in routes if r.get("type") == "audio"}
     buses = {_track_key(r.get("name")): r["id"] for r in routes if r.get("type") == "bus" and r.get("name") != "Master"}
+    name_by_rid = {r["id"]: r.get("name") or r["id"] for r in routes if "id" in r}
     planned_returns = _plan_returns(rec)
 
     # Resolve all target routes and check --existing BEFORE changing anything
@@ -970,7 +987,7 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                 others = [p for p in have if p not in meters]
                 others_by_rid[rid] = others
                 if others:
-                    rname = next((r.get("name", rid) for r in routes if r.get("id") == rid), rid)
+                    rname = name_by_rid.get(rid, rid)
                     occupied.append(f"{rname} ({[_name(p) for p in others]})")
                 main = next((p for p in meters if _name(p).lower().startswith("hypnomix main")), None)
                 pos_by_rid[rid] = int(main["index"]) if main is not None else None
@@ -980,23 +997,23 @@ def build_strips(m, recipe, existing="refuse", dry=False):
             raise SystemExit(f"tracks/buses already have plug-ins: {', '.join(occupied)}; use --existing bypass or --existing keep")
 
     rows, notes = [], []
-    builders = []                                    # [(rid, before, Builder)]
+    builders = []                                    # [(rid, rname, before, Builder)]
     bypassed = []                                    # [(rid, orig_idx, name, cur_idx)]
-    wants_sends = any(t.get("send_a_db") is not None or t.get("send_b_db") is not None or t.get("delay_send_db") is not None
-                      for t in rec["tracks"])
-    if wants_sends:
-        notes.append("Aux sends (send_a_db / send_b_db) cannot be created over MCP yet: add them by hand or use --session.")
+    created_buses = []                               # [(bus_rid, rname)]
+    added_sends = []                                 # [(rid, stem, send_idx, target_rid, target_name)]
+    ret_by_kind = {}                                 # kind -> (rid, rname)
 
     try:
+        # 1) Channel strips on tracks
         for i, t in enumerate(rec["tracks"]):
             rid = "0" if dry else track_rids.get(i)
             if rid is None:
                 rows.append((f"NOT BUILT: {t['stem']}", "no track with that name in the session (name the track after the stem)", "channel strip"))
                 continue
+            rname = t["stem"] if dry else name_by_rid.get(rid, t["stem"])
             b = Builder(m, rid, dry, pos_by_rid.get(rid))
-            builders.append((rid, before_by_rid.get(rid, []), b))
-            has_exp = False
-            for dev in t.get("live_devices", []):
+            builders.append((rid, rname, before_by_rid.get(rid, []), b))
+            for dev in _ordered_devices(t):
                 if dev.get("device") == "EQ Eight" and dev.get("bands"):
                     bands = [dict(type=LIVE_EQ_NAMES[x["type"]], freq=x["freq_hz"], gain=x["gain_db"], q=x["q"])
                              for x in dev["bands"] if x["type"] in LIVE_EQ_NAMES]
@@ -1014,35 +1031,43 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                     b.set(pi, "Sidechain", 0)
                     rows.append(st.done(f"threshold {dev['threshold_db']} dB, {dev['ratio']}:1, attack {dev['attack_ms']} ms, release {dev['release_ms']} ms", [pi]))
                 elif dev.get("device") in ("Expander", "Gate"):
-                    ep = _expander_params(t, dev)
+                    ep = _expander_params(t, None if dev.get("_auto") else dev)
                     st = Stage(b, f"{t['stem']}: ACE Expander (stereo)", "gentle noise control")
                     pi = b.add(AEXP)
                     for k, v in ep.items():
                         b.set(pi, k, v)
-                    has_exp = True
                     rows.append(st.done(f"{ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)", [pi]))
                 elif dev.get("device") == "Utility":
                     st = Stage(b, f"{t['stem']}: Hypnomix Utility", "channel trim")
                     pi = b.add(UTILITY)
                     b.set(pi, "Gain", dev["gain_db"])
                     rows.append(st.done(f"gain {dev['gain_db']:+.1f} dB", [pi]))
-            if not has_exp and _is_noisy_vocal_or_drum(t):
-                ep = _expander_params(t)
-                st = Stage(b, f"{t['stem']}: ACE Expander (stereo)", "gentle noise control")
-                pi = b.add(AEXP)
-                for k, v in ep.items():
-                    b.set(pi, k, v)
-                rows.append(st.done(f"{ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)", [pi]))
             notes.extend(b.notes)
 
+        # 2) Return buses (create missing ones with buses_add)
         for i, (kind, ret) in enumerate(planned_returns):
             rname = ret.get("name") or ("Delay" if kind == "delay" else "Reverb")
-            rid = "0" if dry else ret_rids.get(i)
+            rid = f"ret-{i}" if dry else ret_rids.get(i)
             if rid is None:
-                rows.append((f"NOT BUILT: Return {rname}", f"no {kind} bus in the open session (create a bus named '{rname}' or use --session)", "return bus"))
-                continue
+                try:
+                    res = obj(m, "buses_add", type="audio", count=1, name=rname, inputChannels=2, outputChannels=2)
+                except MCPToolError as e:
+                    notes.append(f"Return {rname}: could not create {kind} bus ({e})")
+                    rows.append((f"NOT BUILT: Return {rname}", f"could not create {kind} bus ({e})", "return bus"))
+                    continue
+                created = res.get("created") or []
+                if not isinstance(created, list) or not created or not isinstance(created[0], dict) or not created[0].get("id"):
+                    raise MCPError(f"buses_add: created bus '{rname}' without returning its id")
+                rid = str(created[0]["id"])
+                actual_name = str(created[0].get("name") or rname)
+                created_buses.append((rid, actual_name))
+                name_by_rid[rid] = actual_name
+                before_by_rid[rid] = []
+                others_by_rid[rid] = []
+                rows.append((f"Return {actual_name}: bus", "created (stereo)", "return bus"))
+            ret_by_kind[kind] = (rid, name_by_rid.get(rid, rname))
             b = Builder(m, rid, dry, pos_by_rid.get(rid))
-            builders.append((rid, before_by_rid.get(rid, []), b))
+            builders.append((rid, name_by_rid.get(rid, rname), before_by_rid.get(rid, []), b))
             if kind == "delay":
                 dp = _delay_params(ret)
                 st = Stage(b, f"Return {rname}: ACE Delay", "tempo-synced delay return")
@@ -1060,13 +1085,46 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                 rows.append(st.done(f"room size {rp['Room Size']:g}, 100% wet", [pi]))
             notes.extend(b.notes)
 
+        # 3) Post-fader aux sends from tracks to return buses
+        for i, t in enumerate(rec["tracks"]):
+            rid = "0" if dry else track_rids.get(i)
+            if rid is None:
+                continue
+            send_specs = []
+            if t.get("send_a_db") is not None:
+                send_specs.append(("reverb", float(t["send_a_db"])))
+            delay_send = t.get("send_b_db", t.get("delay_send_db"))
+            if delay_send is not None:
+                send_specs.append(("delay", float(delay_send)))
+            for kind, send_db in send_specs:
+                target = ret_by_kind.get(kind)
+                if target is None:
+                    rows.append((f"NOT BUILT: {t['stem']} send -> {kind}", "return bus was not built", f"{kind} send"))
+                    continue
+                target_rid, target_name = target
+                if dry:
+                    rows.append((f"{t['stem']}: send -> {target_name}", f"{send_db:g} dB (post-fader)", f"{kind} send"))
+                    continue
+                try:
+                    res = obj(m, "track_add_send", id=rid, targetId=target_rid, db=send_db, postFader=True, enabled=True)
+                except MCPToolError as e:
+                    notes.append(f"{t['stem']} send -> {target_name}: could not add send ({e})")
+                    rows.append((f"NOT BUILT: {t['stem']} send -> {target_name}", f"could not add send ({e})", f"{kind} send"))
+                    continue
+                send_obj = res.get("send") if isinstance(res.get("send"), dict) else {}
+                send_idx = send_obj.get("index")
+                if send_idx is None:
+                    raise MCPError(f"track_add_send: added send from {t['stem']} to {target_name} without returning send index")
+                added_sends.append((rid, name_by_rid.get(rid, t["stem"]), int(send_idx), target_rid, target_name))
+                rows.append((f"{t['stem']}: send -> {target_name}", f"{send_db:g} dB (post-fader)", f"{kind} send"))
+
         if not dry and existing == "bypass":
-            any_others = any(others_by_rid.get(rid) for rid, _, _ in builders)
+            any_others = any(others_by_rid.get(rid) for rid, _, _, _ in builders)
             if any_others and incomplete(rows):
                 notes.append("Your own plug-ins were NOT bypassed, because the strips above are incomplete: "
                              "switch them off by hand once the strips are finished.")
             elif any_others:
-                for rid, before_r, b_r in builders:
+                for rid, rname, before_r, b_r in builders:
                     others = others_by_rid.get(rid, [])
                     if not others:
                         continue
@@ -1074,7 +1132,7 @@ def build_strips(m, recipe, existing="refuse", dry=False):
                     new_idx = {pi for pi, _ in b_r.added if pi is not None}
                     old_now = [p for p in now if int(p["index"]) not in new_idx]
                     if len(old_now) != len(before_r):
-                        raise MCPError("a track or bus changed while the strips were being built")
+                        raise MCPError(f"{rname} changed while the strips were being built")
                     for was, cur in zip(before_r, old_now):
                         if was in others and cur.get("enabled", True):
                             bypassed.append((rid, int(was["index"]), _name(was), int(cur["index"])))
@@ -1083,14 +1141,30 @@ def build_strips(m, recipe, existing="refuse", dry=False):
         if dry or isinstance(e, SystemExit):
             raise
         all_problems = []
-        total_added = sum(1 for _, _, b_r in builders for pi, _ in b_r.added if pi is not None)
-        for rid, before_r, b_r in reversed(builders):
+        total_added = sum(1 for _, _, _, b_r in builders for pi, _ in b_r.added if pi is not None)
+        for rid, stem_name, send_idx, target_rid, target_name in reversed(added_sends):
+            try:
+                m.call("track_remove_send", id=rid, sendIndex=send_idx, targetId=target_rid)
+            except Exception as e2:
+                all_problems.append(f"could not remove send {send_idx} on {stem_name} -> {target_name}: {e2}")
+        for rid, rname, before_r, b_r in reversed(builders):
             bp_r = [(o, n) for r2, o, n, _ in bypassed if r2 == rid]
-            all_problems.extend(_rollback(m, rid, before_r, b_r, bp_r))
+            all_problems.extend(_rollback(m, rid, before_r, b_r, bp_r, route_name=rname))
+        for bus_rid, bus_name in reversed(created_buses):
+            try:
+                m.call("track_remove", id=bus_rid)
+            except Exception as e2:
+                all_problems.append(f"created return bus {bus_name} ({bus_rid}) was left in place: {e2}")
         why = str(e) if isinstance(e, MCPError) else ("interrupted" if isinstance(e, KeyboardInterrupt) else f"{type(e).__name__}: {e}")
+        summary_parts = [f"{total_added} plug-in(s) removed"]
+        if added_sends:
+            summary_parts.append(f"{len(added_sends)} send(s) removed")
+        if created_buses:
+            summary_parts.append(f"{len(created_buses)} return bus(es) removed")
+        summary_parts.append("your own plug-ins as they were")
         if not all_problems:
             raise MCPError(f"The strips were NOT built: {why}. Everything this run had changed was taken back out "
-                           f"({total_added} plug-in(s) removed, your own plug-ins as they were).") from e
+                           f"({', '.join(summary_parts)}).") from e
         raise MCPError(f"The strips were NOT built: {why}. It could not take everything back out: "
                        + "; ".join(all_problems)) from e
     return rows, notes
@@ -1247,8 +1321,7 @@ def write_strips_snapshot(session_path, recipe, out_path=None, dry=False):
             continue
         rt_el = tr.native
         done = []
-        has_exp = False
-        for dev in t.get("live_devices", []):
+        for dev in _ordered_devices(t):
             if dev.get("device") == "EQ Eight" and dev.get("bands"):
                 bands = [dict(type=LIVE_EQ_NAMES[x["type"]], freq=x["freq_hz"], gain=x["gain_db"], q=x["q"])
                          for x in dev["bands"] if x["type"] in LIVE_EQ_NAMES]
@@ -1268,20 +1341,14 @@ def write_strips_snapshot(session_path, recipe, out_path=None, dry=False):
                     _append_lv2_processor(writer, rt_el, ACOMP, cp)
                 done.append(f"ACE Compressor {dev['ratio']}:1 @ {dev['threshold_db']} dB")
             elif dev.get("device") in ("Expander", "Gate"):
-                ep = _expander_params(t, dev)
+                ep = _expander_params(t, None if dev.get("_auto") else dev)
                 if not dry:
                     _append_lv2_processor(writer, rt_el, AEXP, ep)
-                has_exp = True
                 done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
             elif dev.get("device") == "Utility":
                 if not dry:
                     _append_lv2_processor(writer, rt_el, UTILITY, {"Gain": float(dev["gain_db"]), "Enable": 1})
                 done.append(f"Hypnomix Utility {dev['gain_db']:+.1f} dB")
-        if not has_exp and _is_noisy_vocal_or_drum(t):
-            ep = _expander_params(t)
-            if not dry:
-                _append_lv2_processor(writer, rt_el, AEXP, ep)
-            done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
         if not dry and isinstance(t.get("pan"), (int, float)):
             try:
                 AE.pan(tr, t["pan"])

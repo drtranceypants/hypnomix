@@ -31,6 +31,8 @@ class FakeStudioMulti:
         # routes: list of dict(id=..., name=..., type="audio"|"bus"|"master")
         self.routes = list(routes)
         self.plugins = {r["id"]: [] for r in self.routes}
+        self.sends = {r["id"]: [] for r in self.routes}
+        self._next_id = 100
         self.values = {}
         self.calls = []
         self.fail_on = fail_on
@@ -44,9 +46,44 @@ class FakeStudioMulti:
             return {"name": "Demo", "sampleRate": 48000}
         if name == "tracks_list":
             return {"tracks": self.routes}
+        if name == "buses_add":
+            created = []
+            for _ in range(int(a.get("count", 1))):
+                self._next_id += 1
+                rid = str(self._next_id)
+                r = {"id": rid, "name": a.get("name") or f"Bus {rid}", "type": "bus",
+                     "inputChannels": a.get("inputChannels", 2), "outputChannels": a.get("outputChannels", 2)}
+                self.routes.append(r)
+                self.plugins[rid] = []
+                self.sends[rid] = []
+                created.append(r)
+            return {"kind": "bus", "type": a.get("type", "audio"), "created": created}
+        if name == "track_remove":
+            rid = a["id"]
+            self.routes = [r for r in self.routes if r["id"] != rid]
+            self.plugins.pop(rid, None)
+            self.sends.pop(rid, None)
+            return {"id": rid, "removed": True}
+        if name == "track_add_send":
+            rid = a["id"]
+            idx = len(self.sends[rid])
+            s = {"index": idx, "targetId": a["targetId"], "db": a.get("db", 0.0),
+                 "postFader": bool(a.get("postFader", True)), "enabled": bool(a.get("enabled", True))}
+            self.sends[rid].append(s)
+            return {"created": True, "send": s, "sends": list(self.sends[rid])}
+        if name == "track_remove_send":
+            rid, si = a["id"], int(a["sendIndex"])
+            cur = self.sends[rid][si]
+            if a.get("targetId") and cur["targetId"] != a["targetId"]:
+                raise RuntimeError(f"targetId mismatch: expected {a['targetId']}, got {cur['targetId']}")
+            self.sends[rid].pop(si)
+            for i, x in enumerate(self.sends[rid]):
+                x["index"] = i
+            return {"id": rid, "removed": si}
         if name == "track_get_info":
             rid = a["id"]
-            return {"id": rid, "plugins": [dict(index=i, **p) for i, p in enumerate(self.plugins[rid])]}
+            return {"id": rid, "plugins": [dict(index=i, **p) for i, p in enumerate(self.plugins[rid])],
+                    "sends": list(self.sends[rid])}
         if name == "plugin_list_available":
             return {"plugins": [{"pluginId": "lua-hpf", "name": "ACE High/Low Pass Filter"}]}
         if name == "plugin_add_by_plugin_id":
@@ -282,12 +319,13 @@ class ChainStudioFX(unittest.TestCase):
                 srv.close()
 
             self.assertFalse(CA.incomplete(rows))
+            # Expander sits before Compressor so the compressor does not lift the noise floor first
             self.assertEqual([p["name"] for p in fake.plugins["20"]],
-                             ["ACE EQ", "ACE Compressor (stereo)", "Hypnomix Utility", "ACE Expander (stereo)"])
+                             ["ACE EQ", "ACE Expander (stereo)", "ACE Compressor (stereo)", "Hypnomix Utility"])
             self.assertLessEqual(fake.value("20", "ACE Expander (stereo)", "Ratio"), 2.0)
             self.assertEqual(fake.value("20", "ACE Expander (stereo)", "Threshold"), -40.0)
             self.assertEqual([p["name"] for p in fake.plugins["30"]],
-                             ["ACE Compressor (stereo)", "ACE Expander (stereo)"])
+                             ["ACE Expander (stereo)", "ACE Compressor (stereo)"])
             self.assertEqual([p["name"] for p in fake.plugins["40"]], ["Hypnomix Utility"])
             self.assertEqual([p["name"] for p in fake.plugins["50"]], ["ACE EQ", "ACE Reverb"])
             self.assertEqual(fake.value("50", "ACE EQ", "High Pass"), 1)
@@ -297,7 +335,94 @@ class ChainStudioFX(unittest.TestCase):
             self.assertEqual(fake.value("60", "ACE Delay", "Sync BPM"), 1)
             self.assertEqual(fake.value("60", "ACE Delay", "Divisor"), 8)
             self.assertEqual(fake.value("60", "ACE Delay", "Dry/Wet"), 100.0)
+            # Post-fader aux sends at the recipe's dB
+            self.assertEqual([(s["targetId"], s["db"], s["postFader"]) for s in fake.sends["20"]],
+                             [("50", -12.0, True), ("60", -16.0, True)])
+            self.assertEqual([(s["targetId"], s["db"], s["postFader"]) for s in fake.sends["30"]],
+                             [("50", -18.0, True)])
+            self.assertEqual(fake.sends["40"], [])
             self.assertTrue(any("ACE Expander" in r[0] for r in rows))
+            self.assertTrue(any("send -> A-Plate" in r[0] for r in rows))
+            self.assertTrue(any("send -> B-Delay" in r[0] for r in rows))
+
+    def test_mcp_creates_missing_return_buses_and_sends_and_rolls_back(self):
+        # Normal session with no return buses yet
+        base_routes = [
+            {"id": "10", "name": "Master", "type": "master"},
+            {"id": "20", "name": "Lead", "type": "audio"},
+            {"id": "30", "name": "Drums", "type": "audio"},
+            {"id": "40", "name": "Bass", "type": "audio"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            rec = Path(td) / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+
+            # 1) Missing return buses are created stereo via buses_add and sends are added post-fader
+            fake = FakeStudioMulti(base_routes)
+            srv = Server(fake)
+            try:
+                m = CA.MCP(srv.url, timeout=5)
+                rows, notes = CA.build_strips(m, rec)
+            finally:
+                srv.close()
+
+            self.assertFalse(CA.incomplete(rows))
+            bus_by_name = {r["name"]: r for r in fake.routes if r["type"] == "bus"}
+            self.assertIn("A-Plate", bus_by_name)
+            self.assertIn("B-Delay", bus_by_name)
+            self.assertEqual(bus_by_name["A-Plate"]["inputChannels"], 2)
+            self.assertEqual(bus_by_name["B-Delay"]["outputChannels"], 2)
+            rev_id = bus_by_name["A-Plate"]["id"]
+            del_id = bus_by_name["B-Delay"]["id"]
+            self.assertEqual([p["name"] for p in fake.plugins[rev_id]], ["ACE EQ", "ACE Reverb"])
+            self.assertEqual([p["name"] for p in fake.plugins[del_id]], ["ACE Delay"])
+            self.assertEqual([(s["targetId"], s["db"], s["postFader"]) for s in fake.sends["20"]],
+                             [(rev_id, -12.0, True), (del_id, -16.0, True)])
+            self.assertEqual([(s["targetId"], s["db"], s["postFader"]) for s in fake.sends["30"]],
+                             [(rev_id, -18.0, True)])
+            self.assertTrue(any("Return A-Plate: bus" in r[0] for r in rows))
+            self.assertTrue(any("Return B-Delay: bus" in r[0] for r in rows))
+
+            # 2) Failure after buses and sends are added rolls back sends, plugins, and created buses
+            send_count = [0]
+            def fail_second_send(name, a, c):
+                if name == "track_add_send":
+                    send_count[0] += 1
+                    return send_count[0] == 2
+                return False
+            fake2 = FakeStudioMulti(base_routes, fail_on=fail_second_send)
+            srv2 = Server(fake2)
+            try:
+                m2 = CA.MCP(srv2.url, timeout=5)
+                with self.assertRaises(CA.MCPError) as cm:
+                    CA.build_strips(m2, rec)
+            finally:
+                srv2.close()
+            self.assertIn("send(s) removed", str(cm.exception))
+            self.assertIn("return bus(es) removed", str(cm.exception))
+            self.assertEqual([r["name"] for r in fake2.routes], ["Master", "Lead", "Drums", "Bass"])
+            self.assertEqual(fake2.plugins["20"], [])
+            self.assertEqual(fake2.plugins["30"], [])
+            self.assertEqual(fake2.sends["20"], [])
+            self.assertEqual(fake2.sends["30"], [])
+
+            # 3) Rollback problem message names the actual strip, not "the master"
+            def fail_build_and_remove(name, a, c):
+                if name == "plugin_add_by_unique_id" and a.get("id") == "30":
+                    return True
+                if name == "plugin_remove" and a.get("id") == "20":
+                    return True
+                return False
+            fake3 = FakeStudioMulti(base_routes, fail_on=fail_build_and_remove)
+            srv3 = Server(fake3)
+            try:
+                m3 = CA.MCP(srv3.url, timeout=5)
+                with self.assertRaises(CA.MCPError) as cm3:
+                    CA.build_strips(m3, rec)
+            finally:
+                srv3.close()
+            self.assertIn("Lead", str(cm3.exception))
+            self.assertNotIn("the master", str(cm3.exception).lower())
 
     def test_mcp_existing_guard_rollback_and_old_eq_fallback(self):
         routes = [
