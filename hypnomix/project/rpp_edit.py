@@ -647,3 +647,95 @@ def add_reaeq_cut(track, freq, gain_db, q):
         for part in rpp.parse("<X\n" + "\n".join(text) + "\n>").children:
             chain.add(part)
     return f"{track.name}: new ReaEQ at the end of the chain: {gain_db:+.1f} dB at {freq:.0f} Hz (Q {q:g})", None
+
+
+# ---------------------------------------------------------------- MIDI items
+def _midi_source(item):
+    src = item.chunk("SOURCE")
+    if src is None or len(src.tokens) < 2 or src.tokens[1] != "MIDI":
+        return None, 960
+    hd = src.line("HASDATA")
+    ppq = int(float(hd.tokens[2])) if hd is not None and len(hd.tokens) >= 3 else 960
+    return src, max(1, ppq)
+
+
+def read_midi_item(item):
+    """Read MIDI notes from a REAPER <ITEM> chunk's <SOURCE MIDI> as dicts (beat, duration, pitch, velocity)."""
+    src, ppq = _midi_source(item)
+    if src is None:
+        return []
+    tick = 0
+    active = {}
+    notes = []
+    for ln in src.children:
+        if not isinstance(ln, rpp.Line) or ln.key not in ("E", "e"):
+            continue
+        if len(ln.tokens) < 5:
+            continue
+        delta = int(ln.tokens[1])
+        tick += delta
+        status = int(ln.tokens[2], 16)
+        d1 = int(ln.tokens[3], 16)
+        d2 = int(ln.tokens[4], 16)
+        kind = status & 0xF0
+        ch = status & 0x0F
+        if kind == 0x90 and d2 > 0:
+            active.setdefault((ch, d1), []).append((tick, d2, ln.key))
+        elif kind == 0x80 or (kind == 0x90 and d2 == 0):
+            queue = active.get((ch, d1))
+            if queue:
+                t0, vel, _ = queue.pop(0)
+                notes.append({
+                    "beat": t0 / ppq,
+                    "duration": max(1, tick - t0) / ppq,
+                    "pitch": d1,
+                    "velocity": vel,
+                    "channel": ch,
+                })
+    notes.sort(key=lambda n: (n["beat"], n["pitch"]))
+    return notes
+
+
+def write_midi_item(item, notes):
+    """Replace note events in a REAPER <ITEM> chunk's <SOURCE MIDI>, keeping non-note events intact."""
+    src, ppq = _midi_source(item)
+    if src is None:
+        raise ValueError("item has no <SOURCE MIDI> chunk")
+    tick = 0
+    other_events = []
+    keep_children = []
+    first_ev_idx = None
+    for ch in src.children:
+        if isinstance(ch, rpp.Line) and ch.key in ("E", "e") and len(ch.tokens) >= 5:
+            if first_ev_idx is None:
+                first_ev_idx = len(keep_children)
+            tick += int(ch.tokens[1])
+            status = int(ch.tokens[2], 16)
+            kind = status & 0xF0
+            if kind not in (0x80, 0x90):
+                other_events.append((tick, ch.key, ch.tokens[2], ch.tokens[3], ch.tokens[4]))
+        else:
+            keep_children.append(ch)
+
+    events = list(other_events)
+    for n in notes:
+        t0 = max(0, int(round(float(n["beat"]) * ppq)))
+        dur = max(1, int(round(float(n.get("duration", 0.25)) * ppq)))
+        pitch = max(0, min(127, int(n.get("pitch", 60))))
+        vel = max(1, min(127, int(round(float(n.get("velocity", 100))))))
+        ch = max(0, min(15, int(n.get("channel", 0))))
+        events.append((t0, "E", f"{0x90 | ch:02x}", f"{pitch:02x}", f"{vel:02x}"))
+        events.append((t0 + dur, "E", f"{0x80 | ch:02x}", f"{pitch:02x}", "00"))
+
+    events.sort(key=lambda e: (e[0], 0 if int(e[2], 16) & 0xF0 == 0x80 else 1))
+    ind = src._child_indent()
+    new_lines = []
+    prev = 0
+    for t, key, st, d1, d2 in events:
+        new_lines.append(rpp.Line([key, t - prev, st, d1, d2], indent=ind))
+        prev = t
+
+    idx = first_ev_idx if first_ev_idx is not None else len(keep_children)
+    src.children = keep_children[:idx] + new_lines + keep_children[idx:]
+    return len(notes)
+
