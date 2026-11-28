@@ -63,7 +63,7 @@ At `Q4_K_M` quantization plus an F16/Q8 audio projector (`mmproj`) in `llama.cpp
 ### Quality notes from published evaluations
 - **MMAU (Massive Multi-Task Audio Understanding and Reasoning Benchmark, [arXiv:2410.19168](https://arxiv.org/abs/2410.19168)):** Evaluates speech, environmental sound, and music reasoning (genre, instruments, structure, music QA).
   - **Qwen2.5-Omni-7B** reports 65.60 average and 69.16 on the MMAU Music subset ([model card](https://huggingface.co/Qwen/Qwen2.5-Omni-7B)); whether it led open-weights models at release is *(to verify)*.
-- **Gap between benchmarks and HypnoMix:** MMAU clips are short (typically ≤30 s) and test recognition/QA rather than full-song mix engineering (energy arc, vocal intelligibility in a chorus, low-end mud, harshness). Before shipping a default model, run it on the same internal listening check noted in `hypnomix/ears/critique.py:44-46` (tempo, when a line is first sung, when an instrument fades, plus mix-balance notes) and compare against the cloud picks *(to verify)*.
+- **Gap between benchmarks and HypnoMix:** MMAU clips are short (typically ≤30 s *(to verify)*) and test recognition/QA rather than full-song mix engineering (energy arc, vocal intelligibility in a chorus, low-end mud, harshness). Before shipping a default model, run it on the same internal listening check noted in `hypnomix/ears/critique.py:44-46` (tempo, when a line is first sung, when an instrument fades, plus mix-balance notes) and compare against the cloud picks *(to verify)*.
 
 ---
 
@@ -78,7 +78,7 @@ A local listener needs both a native inference runtime (`llama-server` from [lla
 - **Shipped manifest:** `hypnomix/app/listener_addon.json` inside the app package (never overridden by environment variables or web requests, mirroring `engine_addon.py:20-21, :81-102`).
   - `runtime`: per-platform `llama-server` archive (`mac-arm64`, `windows-x64-cpu`, `windows-x64-vulkan`, `windows-x64-cuda`), each with `url`, `sha256`, `size`, and licence (`MIT`).
   - `models`: named model kits (e.g. `voxtral-mini-3b-q4_k_m`, `qwen2.5-omni-7b-q4_k_m`), each with `files` (`model.gguf`, `mmproj.gguf`), per-file `url`, `sha256`, `size`, `licence` (`Apache-2.0`), `min_ram_gb`, and `max_audio_seconds`.
-- **Storage location:** `$HYPNOMIX_HOME/listener/` (`runtime/<version>/` and `models/<model-id>/`), following `paths.HOME` (`engine_addon.py:148-153`).
+- **Storage location:** `$HYPNOMIX_HOME/listener/` (`runtime/<version>/` and `models/<model-id>/`), following the add-on's `home()` (`HYPNOMIX_HOME` or `~/.hypnomix`, `engine_addon.py:148-153`).
 - **Download and verification:** reuse `hypnomix/store/install.py` (`check_space`, `download`, `unpack`) just as `engine_addon.py:443-522` does:
   1. Check free disk space (the engine asks for `size * 3 + 256 MB`, `engine_addon.py:482`; raw GGUFs need no unpacking, so `size * 2 + 512 MB` may be enough *(to verify)*).
   2. Download over HTTPS into a private staging folder (`.incoming-<hex>`) with a size cap (`size + SLACK`) and deadline.
@@ -119,7 +119,7 @@ Because `llama-server` exposes an OpenAI-compatible `/v1/chat/completions` endpo
 5. **App UI (`hypnomix/app/chat.py:227-239, :281-291, :1221-1298` and `hypnomix/app/chat.js:107-131`):**
    - `"Local (on this computer)"` appears in the Listener **Service** dropdown alongside Google Gemini and OpenRouter.
    - When `"local"` is selected, `chat.js` hides the API key input and instead shows installed status (or a link to Setup -> Local Listener if not yet downloaded).
-   - The cloud-only wording has to change with it: the `critique` refusal in the chat (`chat.py:42-44`), the settings error "listening works with Google Gemini or OpenRouter" (`chat.py:284-285`), the "Listening is off" reply (`chat.py:1228-1229`), the `listen` tool description ("a cloud listening model (Gemini)", `chat.py:350`) and the context-file refusals that say text "is sent to a cloud model" (`critique.py:261-273`). Whether `critique` stays forbidden in the chat for the local provider is a decision for Phase 3 *(to verify)*.
+   - The cloud-only wording has to change with it: the `critique` refusal in the chat (`chat.py:42-44`), the settings error "listening works with Google Gemini or OpenRouter" (`chat.py:284-285`), the "Listening is off" reply (`chat.py:1228-1229`), the `listen` tool description ("a cloud listening model (Gemini)", `chat.py:350`) the context-file refusals that say text "is sent to a cloud model" (`critique.py:261-273`), and the Listener panel's own heading and comment, which say the listener is "a Google model" (`chat.js:107-108, :117`). Whether `critique` stays forbidden in the chat for the local provider is a decision for Phase 3 *(to verify)*.
    - `listen_tool()` still shows a lightweight confirmation card (showing file, length, local model, and *"runs on this computer; nothing leaves your machine"*) so the person knows before a heavy local inference pass starts.
 
 ---
