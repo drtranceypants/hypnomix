@@ -1,0 +1,324 @@
+{
+ "pack": "Starter Hip Hop Drums",
+ "licence": "CC0-1.0",
+ "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+ "source_repository": "https://github.com/sonic-pi-net/sonic-pi",
+ "source_commit": "25baaed3c28003bf141f591081217136194b0d69",
+ "source_folder": "etc/samples",
+ "note": "Files are byte-for-byte as published at that commit; only the file names were changed (source = the published name).",
+ "files": [
+  {
+   "file": "drums/Kick fat.flac",
+   "source": "bd_fat.flac",
+   "bytes": 4945,
+   "sha256": "3c53f83cd05d8bf3f58542f1a510c31e755097cd0d727902f6199e725b42120c"
+  },
+  {
+   "file": "drums/Kick tek.flac",
+   "source": "bd_tek.flac",
+   "bytes": 21858,
+   "sha256": "031cd7d4b3b8ccd94fb3cb5b19eaaaa3ca285f46972b6ff24bdc1dea982ef035"
+  },
+  {
+   "file": "drums/Kick klub.flac",
+   "source": "bd_klub.flac",
+   "bytes": 21246,
+   "sha256": "40beea807c90d0c31bc1f6e9a12fdb70f729912f6f0a3ddda0b2d29a1526fca3"
+  },
+  {
+   "file": "drums/Kick heavy.flac",
+   "source": "drum_heavy_kick.flac",
+   "bytes": 19715,
+   "sha256": "9c141c8de85e695baf6d490c9904b057d97c2c49fa3985f0396fea320ce35a57"
+  },
+  {
+   "file": "drums/Snare dub.flac",
+   "source": "sn_dub.flac",
+   "bytes": 43927,
+   "sha256": "165ddba961a14430ae6bbc0fad465d975c9b0b28a454c89076ab4d21b0f4613b"
+  },
+  {
+   "file": "drums/Snare dolf.flac",
+   "source": "sn_dolf.flac",
+   "bytes": 50242,
+   "sha256": "88d04c0cf427f1af163479edb9d6477b95d0db0a790633cb87bbd3f3430207c7"
+  },
+  {
+   "file": "drums/Snare zome.flac",
+   "source": "sn_zome.flac",
+   "bytes": 56666,
+   "sha256": "9621c28afb20fd135656ed02038df0704d0ad7b8d2d51835adbfebfd560bc7e9"
+  },
+  {
+   "file": "drums/Snare plain.flac",
+   "source": "sn_generic.flac",
+   "bytes": 53335,
+   "sha256": "c7682e3916a5eee1cdafac18d2a4a9e03e96f6ed5ccabed4a4ff4816c103860f"
+  },
+  {
+   "file": "drums/Snare hard.flac",
+   "source": "drum_snare_hard.flac",
+   "bytes": 29657,
+   "sha256": "1b2325523ed2a93da49df338ef861b4c35bfcbdc2e5e726ce1e873201883ffe4"
+  },
+  {
+   "file": "drums/Snare soft.flac",
+   "source": "drum_snare_soft.flac",
+   "bytes": 23031,
+   "sha256": "3da004f932da94c4a4ccf1066f973c08ebe314875304333c1b257dbd6725ad9e"
+  },
+  {
+   "file": "drums/Snap 1.flac",
+   "source": "perc_snap.flac",
+   "bytes": 22089,
+   "sha256": "09d5cc75cd9ef183e9464801c7e7b2e441ca8e12f99b2610cbc2d5168297a19d"
+  },
+  {
+   "file": "drums/Snap 2.flac",
+   "source": "perc_snap2.flac",
+   "bytes": 23781,
+   "sha256": "03242155cc005d9ffa6236b7841d389bb6d03280c5cc9c0e2ebc05e8c916c425"
+  },
+  {
+   "file": "drums/Hat bdu.flac",
+   "source": "hat_bdu.flac",
+   "bytes": 6271,
+   "sha256": "b6335e7f423c222310cdabccc0ff25f8c7d29744688ad7cac6e37b3f2abbd64f"
+  },
+  {
+   "file": "drums/Hat hier.flac",
+   "source": "hat_hier.flac",
+   "bytes": 7140,
+   "sha256": "8f8aef112917c8b77dbc6d2bc3ecd9544d2290ce478f2c5ef12212a4e19eee62"
+  },
+  {
+   "file": "drums/Hat star.flac",
+   "source": "hat_star.flac",
+   "bytes": 7314,
+   "sha256": "e02b72878188621b8181772be7195078c32ee416ed3e0bbbd91cc744dd3ed10a"
+  },
+  {
+   "file": "drums/Hat tap.flac",
+   "source": "hat_tap.flac",
+   "bytes": 10047,
+   "sha256": "7007e5b02d8f86e161c78e7e72c96af99a9c6a5d99c1cf35703d419e6f867d8c"
+  },
+  {
+   "file": "drums/Hat yosh.flac",
+   "source": "hat_yosh.flac",
+   "bytes": 9467,
+   "sha256": "63d73c35ee98d439287702bd9561e7d391108ffe9f03252a338d9184959d278e"
+  },
+  {
+   "file": "drums/Hat cab.flac",
+   "source": "hat_cab.flac",
+   "bytes": 10294,
+   "sha256": "049d90dfaddb945911cf49418bbd001fdfd07d5d43f9db469e39841728737a05"
+  },
+  {
+   "file": "drums/Hat zild.flac",
+   "source": "hat_zild.flac",
+   "bytes": 14099,
+   "sha256": "e916af838e56e413f8793292e499908930073215558ae6be92353c88a6beec60"
+  },
+  {
+   "file": "drums/Hat zan.flac",
+   "source": "hat_zan.flac",
+   "bytes": 15818,
+   "sha256": "f24a1ba11ca83a71d2df5a2dc03febdb13494424c11a2d96f39d97e9d2010c82"
+  },
+  {
+   "file": "drums/Hat psych.flac",
+   "source": "hat_psych.flac",
+   "bytes": 14779,
+   "sha256": "ee3269e2c134b29c76737c08bf729e2e7dc17d6a14d13c6a0e114fcd5b5fc626"
+  },
+  {
+   "file": "drums/Hat sci.flac",
+   "source": "hat_sci.flac",
+   "bytes": 16580,
+   "sha256": "a25479c5d8bee7c858234ed0e645e4f1522c17cfcf2d39618aa3612ad457ce83"
+  },
+  {
+   "file": "drums/Hat closed.flac",
+   "source": "drum_cymbal_closed.flac",
+   "bytes": 20943,
+   "sha256": "f3b9d6bb14f75ba06ef633baf58b1f75f0e2ea5e07edd491f0a22aedb2480d62"
+  },
+  {
+   "file": "drums/Hat pedal.flac",
+   "source": "drum_cymbal_pedal.flac",
+   "bytes": 22633,
+   "sha256": "af2cf5e259f3671d9b363418b9d222b742cf6e41dd3e6871b23f2b4ce8b36635"
+  },
+  {
+   "file": "drums/Hat open.flac",
+   "source": "drum_cymbal_open.flac",
+   "bytes": 119223,
+   "sha256": "3a9cf6aacab05003fe3edaa9a9150841e080ecd3b7e6383571bc3570c23c7118"
+  },
+  {
+   "file": "drums/Cowbell.flac",
+   "source": "drum_cowbell.flac",
+   "bytes": 18281,
+   "sha256": "e2ee5f732b675858491e95a06ea419b98af512ebdc154afb2c27066303f0dd7f"
+  },
+  {
+   "file": "drums/Tom low.flac",
+   "source": "drum_tom_lo_hard.flac",
+   "bytes": 43852,
+   "sha256": "e8caf199618dfee0d9941446f5e80ef8722ee239def78f5b31bd6ec7c27d597e"
+  },
+  {
+   "file": "drums/Tom mid.flac",
+   "source": "drum_tom_mid_hard.flac",
+   "bytes": 35726,
+   "sha256": "712e960a8107edaf168e6c737eb5729e7c35cad8b0510c48aecf7e24357a2d06"
+  },
+  {
+   "file": "drums/Tom high.flac",
+   "source": "drum_tom_hi_hard.flac",
+   "bytes": 34839,
+   "sha256": "18d53d2dac65d1cd2b0b1f23eaa68e6233beb6e84d4352191cc6e6ea5200295c"
+  },
+  {
+   "file": "drums/Perc blip.flac",
+   "source": "tbd_perc_blip.flac",
+   "bytes": 7567,
+   "sha256": "1b65df7d870d4bee2ad5092d1905e4b21a4c049898afeaab409de523e0e763dd"
+  },
+  {
+   "file": "drums/Perc hat.flac",
+   "source": "tbd_perc_hat.flac",
+   "bytes": 7465,
+   "sha256": "e7b5fc4aaa22bfeba6dbcf066eb96499499eecb236288f82d191ae6b9d2fbee7"
+  },
+  {
+   "file": "drums/Perc tap 1.flac",
+   "source": "tbd_perc_tap_1.flac",
+   "bytes": 7365,
+   "sha256": "1d9b1a5616772e0cb4bb4de6403fbbeb7dd52d466c23f53c6be461f3505a6123"
+  },
+  {
+   "file": "drums/Perc tap 2.flac",
+   "source": "tbd_perc_tap_2.flac",
+   "bytes": 7794,
+   "sha256": "d2aed8f7a9248fef6266e66594f8cd5dade9a29830230bb96064cb73a0e83332"
+  },
+  {
+   "file": "drums/Bass hit C.flac",
+   "source": "bass_voxy_hit_c.flac",
+   "bytes": 37274,
+   "sha256": "958adf1e0a5b1fdba3edcd05b5dcfc8269f1bcde11f617ab979e7ba23e0f01d8"
+  },
+  {
+   "file": "drums/Loop break 2.flac",
+   "source": "loop_breakbeat.flac",
+   "bytes": 193076,
+   "sha256": "2fe274ef02a4c052f3051ee79a60f2cedd8b03cbcabbe4903f7684a8a5a8aca3"
+  },
+  {
+   "file": "drums/Loop perc 1.flac",
+   "source": "loop_perc1.flac",
+   "bytes": 160196,
+   "sha256": "def05c2bfbc8b08b021031aeef16098281517103431fccef7da38e1ceffc866a"
+  },
+  {
+   "file": "drums/Loop perc 2.flac",
+   "source": "loop_perc2.flac",
+   "bytes": 143362,
+   "sha256": "cf2d295cebf19655cdb5f90b38e9b4940e355c41c14e10132794a0fe21b7a2f7"
+  },
+  {
+   "file": "drums/Kick sub.flac",
+   "source": "bd_808.flac",
+   "bytes": 19122,
+   "sha256": "f8cae3f73c93622a2ebc37fd66752ad69fcad5cdf61d82fa46ef38c104476ca8"
+  },
+  {
+   "file": "drums/Kick boom.flac",
+   "source": "bd_boom.flac",
+   "bytes": 45634,
+   "sha256": "1ece3f3fc0c5d7d2f154e1850077c5f57fa577c4aea1902e6d2a04cb51ce43ff"
+  },
+  {
+   "file": "drums/Kick pure.flac",
+   "source": "bd_pure.flac",
+   "bytes": 18056,
+   "sha256": "cd70fc3260302262f65c8f66f012faf7531853598a6d2a01a8af73bd3816c6b3"
+  },
+  {
+   "file": "drums/Kick ada.flac",
+   "source": "bd_ada.flac",
+   "bytes": 12313,
+   "sha256": "5395964737279c3190ea3a7c1dfd7c43c5e9a5da53a06fef94fd01fcc8e1c4b3"
+  },
+  {
+   "file": "drums/Kick zum.flac",
+   "source": "bd_zum.flac",
+   "bytes": 14354,
+   "sha256": "1a364730e092da95a4723ed4567cfc33e1cefb3d7c0350ce87f0a08fe324442d"
+  },
+  {
+   "file": "drums/Kick haus.flac",
+   "source": "bd_haus.flac",
+   "bytes": 19237,
+   "sha256": "b9aa2aa81a8ccabc1a93763e689587447860497a661ed03ba3f9bd6c06e99346"
+  },
+  {
+   "file": "drums/Kick soft.flac",
+   "source": "elec_soft_kick.flac",
+   "bytes": 14059,
+   "sha256": "07121a5d607c9998e0153751680a32e928c3fbf41d734a8c8fef4ce257bf3ed6"
+  },
+  {
+   "file": "drums/Kick hollow.flac",
+   "source": "elec_hollow_kick.flac",
+   "bytes": 13767,
+   "sha256": "bcccfba9f68bf248c6dac11311f62fd42a18c05dcf67ab8eaec912214fb481bb"
+  },
+  {
+   "file": "drums/Snare crisp.flac",
+   "source": "elec_snare.flac",
+   "bytes": 17894,
+   "sha256": "a5548c4e418864f985b7efc92776ffa5d81a5273c26360f28c1ea4f12c2a9865"
+  },
+  {
+   "file": "drums/Snare high.flac",
+   "source": "elec_hi_snare.flac",
+   "bytes": 20908,
+   "sha256": "73dca64f3c994ebde945572933f73d431f2813bacec8267065c76f176d5656e3"
+  },
+  {
+   "file": "drums/Snare low.flac",
+   "source": "elec_lo_snare.flac",
+   "bytes": 26946,
+   "sha256": "720dc00b02969e5951417ae3e20096d594d1b23aff6758bff61c57ddfcba1acd"
+  },
+  {
+   "file": "drums/Snare mid.flac",
+   "source": "elec_mid_snare.flac",
+   "bytes": 30714,
+   "sha256": "37cc37fcefef613f3a1e8d4e16e212345930f80ff2132de22c2ca2b88ec59a1c"
+  },
+  {
+   "file": "drums/Wood block.flac",
+   "source": "elec_wood.flac",
+   "bytes": 24617,
+   "sha256": "f046ea904a91f742d3436250a2bdf2d1c21ff91a227606ddbadc4d4bee1e69fa"
+  },
+  {
+   "file": "drums/Cymbal.flac",
+   "source": "elec_cymbal.flac",
+   "bytes": 31183,
+   "sha256": "00d18c8b6a8114948b316c86bf960dfcc355d3aeb712a78c5fbbccb2093b8752"
+  },
+  {
+   "file": "drums/Loop break 1.flac",
+   "source": "loop_amen.flac",
+   "bytes": 210769,
+   "sha256": "96d3c6ea1fdadce5db26290275d4b34add11e8503a18fb6f405b8897d06ba50d"
+  }
+ ],
+ "total_bytes": 1861470
+}

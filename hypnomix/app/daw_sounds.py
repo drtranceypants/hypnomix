@@ -63,6 +63,11 @@ def home():
     return (Path(env).expanduser() if env else Path("~/.hypnomix").expanduser()) / "sounds"
 
 
+def included_dir():
+    """The packs that come with the app (hypnomix/app/sounds/<pack>/: pack.json, NOTES.txt, MANIFEST.json)."""
+    return Path(__file__).with_name("sounds")
+
+
 def packs_dir():
     return home() / "packs"
 
@@ -106,7 +111,7 @@ def other_app_folders():
         h = Path.home()
         cands = []
         if sys.platform == "darwin":
-            cands += [("Apple Loops", Path("/Library/Audio/Apple Loops")), ("Apple Loops (yours)", h / "Library/Audio/Apple Loops")]
+            cands += [("System loops library", Path("/Library/Audio/Apple Loops")), ("Your loops library", h / "Library/Audio/Apple Loops")]
             try:
                 for app in sorted(Path("/Applications").glob("Ableton Live*.app"))[:4]:
                     cands.append((app.stem + " · Core Library", app / "Contents/App-Resources/Core Library/Samples"))
@@ -164,12 +169,13 @@ def added_places():
 def roots(session=None):
     """{key: (label, folder)} of every folder files may be listed from and read in."""
     out = {"user": ("User Library", user_dir())}
-    try:
-        for d in sorted(packs_dir().iterdir())[:64]:
-            if d.is_dir() and not d.is_symlink() and re.fullmatch(r"[\w .()-]{1,80}", d.name):
-                out["pack:" + d.name] = (pack_info(d)["name"], d)
-    except OSError:
-        pass
+    for prefix, folder in (("inc:", included_dir()), ("pack:", packs_dir())):     # packs that come with the app, then added ones
+        try:
+            for d in sorted(folder.iterdir())[:64]:
+                if d.is_dir() and not d.is_symlink() and re.fullmatch(r"[\w .()-]{1,80}", d.name):
+                    out[prefix + d.name] = (pack_info(d)["name"], d)
+        except OSError:
+            pass
     sd = session_dir(session)
     if sd:
         out["proj"] = ("This Project", sd)
@@ -704,7 +710,7 @@ def catalogue(session=None):
     for key, (label, folder) in roots(session).items():
         files, cut = walk(folder, fresh=key == "proj")       # the session's own folder changes with every import
         cut_any = cut_any or cut
-        info = pack_info(folder) if key.startswith("pack:") else None
+        info = pack_info(folder) if key.startswith(("pack:", "inc:")) else None
         if info:
             packs.append(dict(info, files=len(files)))
         note = (" · ".join(x for x in (info["licence"], info["credit"]) if x) or label) if info else label

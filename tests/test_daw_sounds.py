@@ -43,18 +43,20 @@ class BuiltIn(Base):
     def test_a_new_computer_lists_sounds_drums_clips_and_samples(self):
         c = DS.catalogue()["cats"]
         self.assertEqual(len(c["sounds"]), len(DS.SYNTHS))
-        self.assertEqual(len(c["drums"]), len(DS.KITS) * (1 + len(DS.PATTERNS)))
+        self.assertEqual(len([i for i in c["drums"] if i["id"].startswith("gen:")]), len(DS.KITS) * (1 + len(DS.PATTERNS)))
         self.assertEqual(len(c["clips"]), len(DS.CLIPS))
         self.assertEqual(len(c["samples"]), len(DS.KITS) * len(DS.VOICES))
         self.assertEqual((c["proj"], c["user"], c["other"]), ([], [], []))
         ids = [it["id"] for k in ("sounds", "drums", "clips", "samples") for it in c[k]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertTrue(all(it["src"] == "built-in" and it["note"] == DS.BUILT_IN for k in ("sounds", "drums") for it in c[k]))
+        self.assertTrue(all(it["src"] == "built-in" and it["note"] == DS.BUILT_IN for k in ("sounds", "drums") for it in c[k] if it["id"].startswith("gen:")))
 
     def test_every_built_in_sound_renders_finite_audible_and_under_the_peak(self):
         c = DS.catalogue()["cats"]
         for k in ("sounds", "drums", "clips", "samples"):
             for it in c[k]:
+                if not it["id"].startswith("gen:"):
+                    continue                                  # the pack that comes with the app has its own tests
                 y, name, _ = DS.render(it["id"], 97)
                 self.assertEqual(y.shape[1], 2, it["id"])
                 self.assertTrue(np.isfinite(y).all(), it["id"])
@@ -112,7 +114,7 @@ class Folders(Base):
         groove = next(it for it in c["drums"] if it["name"] == "Loose groove 100bpm")
         self.assertEqual(groove["note"], "CC0 1.0 · by its makers")
         self.assertIn("pluck", [it["name"] for it in c["samples"]])
-        self.assertEqual(d["packs"], [dict(name="Starter pack", licence="CC0 1.0", credit="by its makers", url="", files=2)])
+        self.assertEqual([p for p in d["packs"] if p["name"] != "Starter Hip Hop Drums"], [dict(name="Starter pack", licence="CC0 1.0", credit="by its makers", url="", files=2)])
         self.assertEqual(d["folders"]["user"], str(DS.user_dir()))
 
     def test_classify(self):
@@ -338,6 +340,47 @@ class AKitAsAnInstrument(Base):
             subprocess.run(["fluidsynth", "-ni", "-g", "1", "-F", str(out), "-r", "44100", kit, str(mid)], check=True, capture_output=True, timeout=60)
             y, _ = sf.read(str(out))
             self.assertGreater(float(np.abs(y).max()), 0.1, channel)
+
+
+class TheStarterPack(unittest.TestCase):
+    """The drum pack that comes with the app: listed under Drums, files as the manifest says, neutral names."""
+
+    def setUp(self):
+        from hypnomix.app import daw_sounds
+        self.S = daw_sounds
+        self.pack = daw_sounds.included_dir() / "starter-hip-hop-drums"
+
+    def test_files_match_the_manifest(self):
+        import hashlib, json
+        man = json.loads((self.pack / "MANIFEST.json").read_text())
+        self.assertRegex(man["source_commit"], r"^[0-9a-f]{40}$")
+        files = sorted(p.name for p in (self.pack / "drums").iterdir())
+        self.assertEqual(files, sorted(f["file"].split("/")[-1] for f in man["files"]))
+        self.assertEqual(len(files), 52)
+        total = 0
+        for f in man["files"]:
+            data = (self.pack / f["file"]).read_bytes()
+            self.assertEqual(len(data), f["bytes"], f["file"])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), f["sha256"], f["file"])
+            total += len(data)
+        self.assertEqual(total, man["total_bytes"])
+        self.assertLess(total, 2_000_000)
+        self.assertIn("Creative Commons 0", (self.pack / "NOTES.txt").read_text())
+
+    def test_names_are_neutral(self):
+        import re
+        for p in (self.pack / "drums").iterdir():
+            self.assertRegex(p.name, r"^[A-Z][a-z]+( [A-Za-z0-9]+)*\.flac$")
+            self.assertIsNone(re.search(r"808|909|707|606|amen|linn|mpc|sp12", p.name, re.I), p.name)
+
+    def test_listed_under_drums_with_its_licence(self):
+        cat = self.S.catalogue(None)
+        rows = [i for i in cat["cats"]["drums"] if i["id"].startswith("file:inc:starter-hip-hop-drums|")]
+        self.assertEqual(len(rows), 52)
+        self.assertTrue(all("CC0" in (i.get("note") or "") for i in rows))
+        self.assertTrue(any(p.get("name") == "Starter Hip Hop Drums" for p in cat["packs"]))
+        wav = self.S.preview(rows[0]["id"])
+        self.assertEqual(wav[:4], b"RIFF")
 
 
 if __name__ == "__main__":

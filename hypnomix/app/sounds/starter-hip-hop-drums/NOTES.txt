@@ -1,0 +1,18 @@
+Starter Hip Hop Drums
+=====================
+
+52 drum hits and loops that come with HypnoMix Studio's Browser (Drums).
+
+Licence: Creative Commons 0 1.0 (public domain dedication): https://creativecommons.org/publicdomain/zero/1.0/
+You may use them in anything, with no credit needed.
+
+Source: the samples bundled with Sonic Pi, https://github.com/sonic-pi-net/sonic-pi, folder etc/samples, at commit
+25baaed3c28003bf141f591081217136194b0d69. That folder's README says of these files:
+
+  "All other samples in this directory are from http://freesound.org and have also been placed in the public domain
+  via the Creative Commons 0 License: http://creativecommons.org/publicdomain/zero/1.0/"
+  "Many of the samples have been slightly modified and trimmed for use with Sonic Pi."
+
+The files here are unchanged from that commit; only their names were changed to say what each one is. MANIFEST.json
+lists each file's published name, size and SHA-256. The README there links each sample to the page of the person who
+made it.
