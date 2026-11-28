@@ -4,7 +4,7 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h, TV = HX.tv;
   const GAP = 6, TOP_OVW = 14, TOP_SEC = 18, TOP_BAR = 20, TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
-  const A = (HX.arrange = { follow: true, dirty: true });
+  const A = (HX.arrange = { follow: HX.prefs.get('follow', true) !== false, dirty: true });
   let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, body, hdrRefs = {}, colors = {};
 
   HX.on('theme', readColors);
@@ -77,7 +77,7 @@
     b.hidden = !(HX.auto && HX.auto.tempoAvailable());
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = on ? 'var(--acc)' : '';
   }
-  function syncFollow() { const b = HX.$('#followBtn'); if (!b) return; b.classList.toggle('on', A.follow); b.setAttribute('aria-pressed', String(!!A.follow)); b.style.color = A.follow ? 'var(--acc)' : ''; }
+  function syncFollow() { HX.prefs.set('follow', !!A.follow); const b = HX.$('#followBtn'); if (!b) return; b.classList.toggle('on', A.follow); b.setAttribute('aria-pressed', String(!!A.follow)); b.style.color = A.follow ? 'var(--acc)' : ''; }
   A.syncFollow = syncFollow;
 
   /* zoom in time by a factor, around anchorX (px from the left of the lanes): the pointer for a wheel or a pinch, else

@@ -37,6 +37,7 @@
   function render() {
     const t = HX.track(S.ui.trackId); if (!t || !root) return;
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
+    HX.prefs.set('bottom', S.ui.bottom);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     chain.innerHTML = ''; knobRefs = [];
     if (S.ui.bottom === 'clip') return renderClip(t);

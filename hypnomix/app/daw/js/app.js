@@ -640,8 +640,10 @@
   /* ── boot ── */
   /* the theme was set before first paint in index.html */
   HX.loadMock();
+  { const b = HX.prefs.get('bottom', 'devices'); if (b === 'devices' || b === 'clip') HX.S.ui.bottom = b; }
   HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountAssistant();
   HX.emit('session');
+  if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */
   HX.emit('theme');
   let v = 'arrange'; try { v = localStorage.getItem('hx.view') || 'arrange'; } catch (e) {}
   HX.setView(v);

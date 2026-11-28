@@ -127,6 +127,7 @@ button { cursor: default; }
 .app.dock-short { grid-template-areas: "appbar appbar appbar" "top top top" "browser main main" "browser dev dock" "status status status"; }
 .app.dock-min { --dock-w: 0px; }
 .app.dock-min .assistant { display: none; }
+.app:not(.dock-min) #btnShowDock { display: none; }
 .app.browser-min { --browser-w: 0px; }
 .app.browser-min .browser { display: none; }
 .topbar { grid-area: top; }

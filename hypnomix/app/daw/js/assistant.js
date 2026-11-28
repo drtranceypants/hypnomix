@@ -41,22 +41,25 @@
     root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
     bindInput();
     setTag();
+    const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌘J does the same) */
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
     if (HX.api.inApp) HX.api.post('/api/chat/preview', { end: true, why: 'the page was opened' }).catch(() => {});
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
     sys('Demo assistant: replies are scripted (js/assistant.js)' + (HX.api.inApp ? '; the real Assistant takes over when a model key is set (Assistant tab) and the engine is connected' : '') + '. What it proposes is shown as a change card and only happens when you press Approve; every approved change is one undo step in this view (⌘Z).');
     ai('Hi. I can see <b>' + HX.esc(S.session.name) + '</b>: ' + S.session.tracks.length + ' tracks, a ' + HX.esc(S.session.returns.map((r) => r.name).join(', ')) + ' return, ' + S.session.tempo + ' BPM. Try one:', ['Make the lead vocal sit forward', 'More space on the harmonies', 'Check the vocal levels line to line', 'Turn the keys down 2 dB', 'Scan the mix'], [{ tool: 'session_get_info', label: 'session_get_info' }, { tool: 'tracks_list', label: 'tracks_list' }, { tool: 'markers_list', label: 'markers_list' }]);
+    greeting = msgs[msgs.length - 1];
     renderBody();
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
   function setTab(t) { tab = t; HX.$$('.as-head .seg button', root).forEach((b) => b.classList.toggle('on', b.dataset.t === t)); renderBody(); }
   HX.showHistory = () => { HX.$('#app').classList.remove('dock-min'); setTab('history'); };
   HX.on('history', () => { if (tab === 'history') renderBody(); });
-  HX.toggleDock = () => { HX.$('#app').classList.toggle('dock-min'); HX.arrange.dirty = true; };
+  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; };
 
   /* ── messages ── */
   function sys(text) { msgs.push({ role: 'sys', html: HX.esc(text) }); }
   function me(text) { msgs.push({ role: 'me', html: HX.esc(text) }); }
+  let greeting = null, announced = '';   /* the demo greeting (dropped once the engine is connected) and the session name last announced */
   function ai(html, chips, reads) { msgs.push({ role: 'ai', html, chips, reads }); }
   function renderBody() {
     if (!body) return;
@@ -131,13 +134,16 @@
     return el;
   }
   function propose(card) {
+    card.ops = card.ops.filter(Boolean);
     card.id = 'k' + (cards.length + 1); card.state = 'pending'; card._seen = Date.now();
     card.ops.forEach((o) => (o.before = HX.getVal(o)));
     card.ops = card.ops.filter((o) => o.before !== o.after);
+    if (!card.ops.length && !card.action) return false;   /* nothing to change: no Approve card (the caller says so) */
     cards.push(card);
     msgs.push({ card });
     HX.emit('preview');
     HX.emit('assistant', { what: 'card' });
+    return true;
   }
   /* Hear it. With an engine it is a real change to the open session, so the APP holds it: before the values are sent, the
      page tells the app (POST /api/chat/preview) what puts each one back; the app puts them back when the card is
@@ -202,7 +208,13 @@
       } catch (e) { HX.toast('Snapshot failed, nothing applied: ' + e.message, 3600); c.state = 'pending'; renderBody(); return; }
     }
     if (c.action) { c.result = (await c.action()) || 'Done'; }
-    else { await HX.commit('Assistant: ' + c.title, c.ops.map((o) => Object.assign({}, o)), 'assistant'); c.hist = S.history[S.history.length - 1]; }
+    else {
+      const top = S.history[S.history.length - 1];
+      await HX.commit('Assistant: ' + c.title, c.ops.map((o) => Object.assign({}, o)), 'assistant');
+      const now = S.history[S.history.length - 1];
+      c.hist = now !== top ? now : null;                 /* a commit that pushed nothing leaves nothing to undo (never the user's earlier edit) */
+      if (!c.hist) c.result = 'Nothing changed';
+    }
     HX.emit('preview'); renderBody();
     HX.emit('assistant', { what: 'answered', how: 'approved' });
     if (c.after) setTimeout(() => { ai(c.after); renderBody(); }, 350);
@@ -250,11 +262,12 @@
     if (/^(stop|pause)\b/.test(q)) { HX.stop(); return { say: 'Stopped.' }; }
 
     if (/scan|review|what.*(wrong|fix)|check the mix|mix check/.test(q)) {
-      return { say: 'A scan saves the session first, then checks vocal level line to line, harmony balance, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC. It changes nothing by itself.', card: { title: 'Save the session and scan', ops: [], note: 'Calls session_save, then the HypnoMix scan (mock in the demo). Opens Review.', action: async () => { HX.runScan(true); return 'Scanning · see Review'; } }, after: 'Findings are in <b>Review</b> (⌘4). Each one has A/B, Approve, Skip and Change; approved fixes go into one new snapshot.' };
+      return { say: 'A scan saves the session first, then checks vocal level line to line, harmony balance, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC. It changes nothing by itself.', card: { title: 'Save the session and scan', ops: [], note: HX.mcp.connected ? 'Saves the session, then runs the HypnoMix scan. Opens Review.' : 'Saves the session, then runs the HypnoMix scan (a demo here: nothing is really saved). Opens Review.', action: async () => { HX.runScan(true); return 'Scanning · see Review'; } }, after: 'Findings are in <b>Review</b> (⌘4). Each one has A/B, Approve, Skip and Change; approved fixes go into one new snapshot.' };
     }
     if (/line to line|vocal level|levels? (of|on) the (lead|vocal)|vocallevel/.test(q)) {
       const o = clipOp(lead, 'Verse 2 B', 2.5);
-      return { say: 'Line to line, the lead is even except <b>Verse 2 B</b> (bars 49–56), which sits about 2.8 dB under the song median. I would lift only that clip, on your comp, and leave the rest alone.', card: { title: 'Even out the lead in verse 2', ops: [o], note: 'Clip gain only; no compression, no re-render.' }, reads: [lead && { tool: 'track_get_regions', args: { id: lead.id }, label: 'track_get_regions ' + lead.name }].filter(Boolean) };
+      if (!o) return { say: 'I looked for a quiet clip on the lead and found none to lift in this session, so there is nothing to change. The scan in Review checks the vocal level line to line.' };
+      return { say: 'Line to line, the lead is even except <b>Verse 2 B</b>, which sits about 2.8 dB under the song median. I would lift only that clip, on your comp, and leave the rest alone.', card: { title: 'Even out the lead in verse 2', ops: [o], note: 'Clip gain only; no compression, no re-render.' }, reads: [lead && { tool: 'track_get_regions', args: { id: lead.id }, label: 'track_get_regions ' + lead.name }].filter(Boolean) };
     }
     if (/(lead|vocal|vox).*(forward|louder|up|buried|sit|front|quiet|lost)|(louder|forward|up).*(lead|vocal|vox)/.test(q)) {
       const ops = [fader(lead, lead.faderDb + 1.5)];
@@ -271,7 +284,7 @@
       const g = T('Guitar');
       return { say: 'Spreading the harmonies further apart and nudging the guitar out of the lead’s way:', card: { title: 'Widen the harmonies', ops: [{ trackId: h1.id, param: 'pan', after: -0.5 }, { trackId: h2.id, param: 'pan', after: 0.5 }, { trackId: g.id, param: 'pan', after: 0.56 }] }, reads: [readTrack(h1), readTrack(h2), readTrack(g)].filter(Boolean) };
     }
-    if (/drum|kick|snare|punch|tight/.test(q) && !/mute|solo/.test(q)) {
+    if (/drum|kick|snare|punch|tight/.test(q) && !/mute|solo/.test(q) && !/\b(down|up|louder|quieter|lower|raise|boost|cut)\b|\d\s*db/.test(q)) {
       const d = T('Drums');
       return { say: 'For punch: a slower attack lets the transients through, a little more threshold holds the body, and a bit more saturation adds weight.', card: { title: 'Tighten the drums', ops: [devOp(d, 'ACE Compressor', 'Attack', 30), devOp(d, 'ACE Compressor', 'Threshold', -17), devOp(d, 'Saturator', 'Mix', 45)].filter(Boolean) }, reads: [readTrack(d)].filter(Boolean) };
     }
@@ -457,10 +470,11 @@
       try { r = brain(text); } catch (e) { r = { say: 'That scripted reply was written for the mock session’s tracks (Lead Vocal, Harmony 1/2, …), which this session does not have. Track-named requests work anywhere: try “turn the ' + HX.esc((S.session.tracks[0] || S.session.master).name.toLowerCase()) + ' down 2 dB”.' }; }
       readFirst(r.reads).then(() => {
         ai(r.say, r.chips, r.reads);
-        if (r.card) propose(r.card);
+        const shown = r.card ? propose(r.card) : false;
+        if (r.card && !shown) ai('Already there: nothing to change.');
         renderBody();
         if (r.after && !r.card) setTimeout(() => { ai(r.after); renderBody(); }, 400);
-        else if (r.after) r.card.after = r.after;
+        else if (r.after && shown) r.card.after = r.after;
       });
     }, 420 + Math.random() * 380);
   };
@@ -487,6 +501,7 @@
       { k: 'View', n: 'Show Review', kb: '⌘4', run: () => HX.setView('review') },
       { k: 'View', n: 'Zoom to fit', kb: 'Z', run: () => { HX.setView('arrange'); HX.zoomFit(); } },
       { k: 'View', n: 'Toggle theme (light / dark)', kb: '⇧T', run: HX.toggleTheme },
+      { k: 'View', n: 'Toggle Assistant', kb: '⌘J', run: HX.toggleDock },
       { k: 'View', n: 'Toggle browser', kb: '⌘⌥B', run: () => { HX.$('#app').classList.toggle('browser-min'); HX.arrange.dirty = true; } },
       { k: 'View', n: 'Show keyboard shortcuts', kb: '?', run: HX.showHelp },
       { k: 'Edit', n: 'Undo', kb: '⌘Z', run: HX.undo },
@@ -562,9 +577,13 @@
   HX.on('history', () => { if (tab === 'chat') renderBody(); });
   HX.on('log', () => { if (tab === 'log') { clearTimeout(renderBody._t); renderBody._t = setTimeout(renderBody, 60); } });
   HX.on('session', () => { cards.forEach((c) => { if (c.audition) stopAudition(c, 'the session was read again', false).catch(() => {}); if (c.state === 'pending') c.state = 'cancelled'; }); if (root && HX.mcp.connected) {
-    sys('Connected to the engine. Cards from the mock session were closed.');
-    const n = S.session.tracks.length, r = S.session.returns.length;
-    ai('Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM. Ask by track name, for example:', (S.session.tracks[0] ? ['Turn the ' + S.session.tracks[0].name.toLowerCase() + ' down 2 dB', 'Mute the ' + S.session.tracks[0].name.toLowerCase()] : []), [{ tool: 'session_get_info', label: 'session_get_info' }, { tool: 'tracks_list', label: 'tracks_list' }, { tool: 'markers_list', label: 'markers_list' }]);
+    if (greeting) { const gi = msgs.indexOf(greeting); if (gi >= 0) msgs.splice(gi, 1); greeting = null; }   /* the mock session's greeting is not true any more */
+    if (announced !== S.session.name) {                  /* said once per session, again only when its name changes (a re-read says nothing) */
+      announced = S.session.name;
+      sys('Connected to the engine. Cards from the mock session were closed.');
+      const n = S.session.tracks.length, r = S.session.returns.length;
+      ai('Now I can see <b>' + HX.esc(S.session.name) + '</b>: ' + n + ' track' + (n === 1 ? '' : 's') + (r ? ', ' + r + ' bus' + (r === 1 ? '' : 'es') : '') + ', ' + S.session.tempo + ' BPM.' + (n ? ' Ask by track name, for example:' : ' Add a track, then ask about it by name.'), (S.session.tracks[0] ? ['Turn the ' + S.session.tracks[0].name.toLowerCase() + ' down 2 dB', 'Mute the ' + S.session.tracks[0].name.toLowerCase()] : []), [{ tool: 'session_get_info', label: 'session_get_info' }, { tool: 'tracks_list', label: 'tracks_list' }, { tool: 'markers_list', label: 'markers_list' }]);
+    }
     renderBody();
   } });
 })();
