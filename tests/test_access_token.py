@@ -195,7 +195,14 @@ class AccessTokenTests(unittest.TestCase):
         # Meter WebSocket refuses ?t=TOKEN in the URL
         c = DM.Client("127.0.0.1", self.port, f"/api/daw/meters?t={S.TOKEN}", origin=self.base)
         self.assertEqual(c.status, 403)
-        self.assertIn(b"URL", c.buf)
+        body = c.buf                       # the body may come in a later packet than the head: read to the close
+        c.sock.settimeout(5)
+        while b"URL" not in body:
+            chunk = c.sock.recv(4096)
+            if not chunk:
+                break
+            body += chunk
+        self.assertIn(b"URL", body)
         c.close()
 
         # live.js does not put ?t= in the WebSocket URL
