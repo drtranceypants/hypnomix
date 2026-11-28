@@ -55,6 +55,61 @@
 
   HX.REMOVE_ARM_MS = 4000;
   const removeArm = { key: null, until: 0, timer: null };      // the one armed Remove? button (track|device)
+
+  function hasEditorTools() {
+    if (HX.mcp && HX.mcp.connected) {
+      return HX.mcp.has('plugin_editor_state') && HX.mcp.has('plugin_editor_open') && HX.mcp.has('plugin_editor_close');
+    }
+    return !!HX.mockDeviceTools;
+  }
+  function callDeviceTool(name, args) {
+    if (HX.mcp && HX.mcp.connected) return HX.mcp.call(name, args || {});
+    if (HX.mockDeviceTools) return HX.mockDeviceTools.call(name, args || {});
+    return Promise.reject(new Error('Tool unavailable: ' + name));
+  }
+  function isHxDevice(d) {
+    if (!d) return false;
+    if (d.kind === 'hx') return true;
+    const n = (d.name || '').trim();
+    return /^(hx|hypnomix)\b/i.test(n) || !!(d.maker && /hypnomix/i.test(d.maker));   // the engine's own: 'Hypnomix Probe' (live.js isHx)
+  }
+  function loadEditorState(t, d, di) {
+    if (!hasEditorTools() || d._editorLoading || (d._editor && d._editor.loaded)) return Promise.resolve(d._editor || null);
+    d._editorLoading = true;
+    const pluginIndex = d.real ? d.index : di;
+    return callDeviceTool('plugin_editor_state', { track: t.id, plugin: pluginIndex }).then((st) => {
+      const hasEd = (st && typeof st.hasEditor === 'boolean') ? st.hasEditor : !isHxDevice(d);
+      d._editor = { hasEditor: hasEd, open: !!(st && st.open), loaded: true };
+      d._editorLoading = false;
+      render();
+      return d._editor;
+    }).catch(() => {
+      d._editor = { hasEditor: false, open: false, loaded: true };
+      d._editorLoading = false;
+      return d._editor;
+    });
+  }
+  async function toggleEditor(t, d, di) {
+    if (!hasEditorTools() || !d._editor || !d._editor.hasEditor) return;
+    const pluginIndex = d.real ? d.index : di;
+    const nextOpen = !d._editor.open;
+    try {
+      const r = await callDeviceTool(nextOpen ? 'plugin_editor_open' : 'plugin_editor_close', { track: t.id, plugin: pluginIndex });
+      d._editor.open = r && typeof r.open === 'boolean' ? r.open : nextOpen;
+      render();
+    } catch (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      if (nextOpen && /no (editor|window)/i.test(msg)) {
+        d._editor.hasEditor = false;
+        d._editor.open = false;
+        render();
+      }
+      HX.toast && HX.toast(msg, 3200);
+    }
+  }
+  HX.loadPluginEditorState = loadEditorState;
+  HX.togglePluginEditor = toggleEditor;
+
   function device(t, d, di) {
     const touched = HX.preview && HX.preview.touchesDevice(t.id, di);
     const el = h('div.dev' + (d.on ? '' : '.off') + (touched ? '.ai-touch' : ''), { 'data-di': di });
@@ -80,13 +135,25 @@
       HX.liveEngine.removePlugin(t, d);
     });
     del.addEventListener('pointerleave', () => { if (del.isConnected) disarm(); });   // not when a refresh took the button away
+    let edBtn = null;
+    if (hasEditorTools()) {
+      if (!d._editor || !d._editor.loaded) loadEditorState(t, d, di);
+      if (d._editor && d._editor.hasEditor) {
+        edBtn = h('button.dev-ed' + (d._editor.open ? '.open' : ''), {
+          'data-editor-di': di,
+          'aria-pressed': String(!!d._editor.open),
+          'data-info': (d._editor.open ? 'Close ' : 'Open ') + d.name + ' editor window',
+          onclick: (e) => { e.stopPropagation(); toggleEditor(t, d, di); },
+        }, d._editor.open ? 'Close window' : 'Open window');
+      }
+    }
     const what = d.real ? (HX.liveEngine.plugins && HX.liveEngine.whatFor(d.name)) || '' : '';
     const mpe = d.real ? (HX.liveEngine.plugins && HX.liveEngine.mpeFor && HX.liveEngine.mpeFor(d.name)) || '' : '';
     const hasDef = d.params.some((p) => p.def !== undefined);
     const pre = d.real && d.loaded && ((d.presets && d.presets.length) || hasDef)
       ? h('button.dev-pre', { 'aria-label': 'Presets of ' + d.name, 'data-info': d.name + ' · its own presets' + (hasDef ? ' and default settings' : ''), onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); } }, 'Presets')
       : null;
-    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, del);
+    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, edBtn, del);
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
@@ -496,5 +563,5 @@
       const f = HX.findClip(op.key); if (f) drawClipDetail(chain.querySelector('canvas'), f.track, f.clip);   /* an undo or redo of the gain envelope */
     }
   });
-  window.addEventListener('resize', () => { clearTimeout(render._t); render._t = setTimeout(render, 120); });
+  window.addEventListener && window.addEventListener('resize', () => { clearTimeout(render._t); render._t = setTimeout(render, 120); });
 })();

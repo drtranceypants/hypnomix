@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (160 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (163 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3260,6 +3260,60 @@
     "track_id"
    ],
    "title_len": 18
+  },
+  {
+   "name": "plugin_editor_open",
+   "desc_len": 128,
+   "title_len": 26,
+   "properties": {
+    "track": {
+     "type": "string"
+    },
+    "plugin": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "track",
+    "plugin"
+   ]
+  },
+  {
+   "name": "plugin_editor_close",
+   "desc_len": 68,
+   "title_len": 27,
+   "properties": {
+    "track": {
+     "type": "string"
+    },
+    "plugin": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "track",
+    "plugin"
+   ]
+  },
+  {
+   "name": "plugin_editor_state",
+   "desc_len": 101,
+   "title_len": 27,
+   "properties": {
+    "track": {
+     "type": "string"
+    },
+    "plugin": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "track",
+    "plugin"
+   ]
   },
   {
    "name": "midi_ports_list",

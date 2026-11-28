@@ -335,7 +335,7 @@ real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in de
 `plugin_set_parameter_by_index_value`, the light `plugin_set_enabled` (the plug-in index sent is the engine's own
 index from `track_get_info`, not the device's place in the chain shown, because the engine hides some processors),
 dragging a title `plugin_reorder`, × twice
-`plugin_remove`, and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
+`plugin_remove`, **Open window** / **Close window** on a plug-in's title `plugin_editor_open` / `plugin_editor_close` (the button is shown only when `plugin_editor_state` says the plug-in has an editor, and hidden on an engine whose tool list lacks the three editor tools), and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
 are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. Output parameters (the Hypnomix Probe's
 loudness and peaks, a compressor's gain reduction) are shown as readings, refreshed every second while playing (the
 Hypnomix devices' readings also arrive with the meter stream, as they change).

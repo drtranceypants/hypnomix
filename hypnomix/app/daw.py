@@ -317,6 +317,7 @@ READ_ONLY_TOOLS = frozenset("""
     midi_ports_list track_get_mpe midi_monitor_get midi_monitor_stop
     automation_list automation_get tempo_get_map
     warp_status warp_set_options
+    plugin_editor_state plugin_editor_open plugin_editor_close
 """.split())
 # Tools the page may not call through POST /mcp: the meter stream's address and token are the app's (daw_meters.py
 # relays the stream on the app's own origin), so neither reaches a page or the Assistant.

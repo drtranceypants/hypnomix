@@ -962,6 +962,7 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         midi_ports_list track_get_mpe midi_monitor_get midi_monitor_stop
         automation_list automation_get tempo_get_map
         warp_status warp_set_options
+        plugin_editor_state plugin_editor_open plugin_editor_close
     """.split())
 
     def test_the_read_list_is_exactly_this(self):
