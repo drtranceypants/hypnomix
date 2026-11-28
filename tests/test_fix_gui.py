@@ -429,7 +429,7 @@ class PageRules(unittest.TestCase):
     def test_a_notice_belongs_to_its_screen_and_polling_stops_in_a_hidden_tab(self):
         ui = src("ui.py")
         go = ui[ui.index("function go(view, extra)"):]
-        self.assertIn("showMsg('')", go[:go.index("\n")])
+        self.assertIn("showMsg('')", go[:go.index("render();")])                              # before the screen is drawn (go() now spans several lines)
         self.assertIn("if (!document.hidden) tick();", ui)
         self.assertIn("visibilitychange", ui)
         pj = ui[ui.index("async function pollJob()"):ui.index("function startJob")]
@@ -441,7 +441,7 @@ class PageRules(unittest.TestCase):
         self.assertIn("data-num=\"1\"", seg)
         self.assertIn("<datalist", seg)
         self.assertIn("const own =", seg)                                                      # a saved answer that is not in the list is still shown
-        self.assertIn("el.dataset.num", ui)                                                    # an empty number box is not sent
+        self.assertIn("body[el.dataset.pref] = el.value", ui)                                  # every box is sent as typed; the server checks it and answers per key (an empty box is a cleared answer)
 
     def test_the_tools_pickers_use_the_flag_the_commands_usage_names(self):
         ui = src("ui.py")
