@@ -1,0 +1,22 @@
+<!--
+title: Groove pool
+sub: hypnomix groove · extract a 1- or 2-bar groove from MIDI or audio and apply it gently in Live, REAPER or HypnoMix Studio
+group: How-to
+teaser: Extract per-16th timing offsets and velocity accents from any MIDI clip or audio file, save them in your HypnoMix folder, and apply them gently to MIDI in Ableton Live, REAPER or HypnoMix Studio without hard-quantising.
+-->
+<div class="prose paper">
+      <p><b>What a groove is.</b> A groove is a 1- or 2-bar template on a 16th-note grid: how far each 16th slot sits ahead of or behind the straight grid (in beats) and how loudly it is accented relative to the clip's mean velocity. Saved grooves live as small JSON files in your HypnoMix folder (<code>~/.hypnomix/grooves/</code>, or <code>$HYPNOMIX_HOME/grooves/</code>). A groove saved under a name that is taken gets a number (<code>swing-16-2</code>), so an earlier groove is never replaced.</p>
+      <p><b>Extract a groove.</b> Read from a MIDI clip in a Live set (<code>.als</code>), a REAPER project (<code>.rpp</code>), a HypnoMix Studio region (<code>--region ID</code>), or an audio file (onsets measured with librosa, pass <code>--bpm</code>):</p>
+      <pre>hypnomix groove extract "Drums.als" --track Drums --name swing-16
+hypnomix groove extract "Drums.rpp" --track Drums --bars 2 --name pocket-2bar
+hypnomix groove extract "Loop.wav" --bpm 120 --name audio-pocket
+hypnomix groove extract --region 42 --name studio-groove</pre>
+      <p><b>Apply a groove.</b> Defaults are gentle (<code>--timing 0.5</code>, <code>--velocity 0.5</code>, <code>--random 0.0</code>) so the player's own feel stays and notes are never hard-quantised unless you ask for <code>--timing 1.0</code>. Project files are only read and written to a NEW file; originals and earlier outputs are never overwritten (an <code>--out</code> name that exists is refused). In a REAPER item, muted notes, CCs and text events stay where they are; only the playing notes move.</p>
+      <pre>hypnomix groove apply "Keys.als" --groove swing-16 --timing 0.5 --out "Keys (grooved).als"
+hypnomix groove apply "Keys.rpp" --groove swing-16 --timing 0.5 --out "Keys (grooved).rpp"
+hypnomix groove apply --region 45 --groove swing-16 --timing 0.5</pre>
+      <p><b>Inspect saved grooves.</b> List or print the per-16th offsets and velocity multipliers:</p>
+      <pre>hypnomix groove list
+hypnomix groove show swing-16</pre>
+      <p><b>HypnoMix Studio undo.</b> All note moves for a region go to the open HypnoMix Studio engine in one <code>midi_note_edit</code> call, so one undo step puts them all back.</p>
+    </div>

@@ -150,3 +150,39 @@ def run(name, *args, watch=None):
     if not isinstance(data, dict):
         raise SystemExit(f"{name} printed something other than a project description for {what}")
     return data
+
+
+# ---------------------------------------------------------------- MIDI region helpers (groove / timing)
+def midi_region_notes(engine, region_id):
+    """Read MIDI notes from a HypnoMix Studio region over MCP (`midi_note_list`, arg `regionId`).
+
+    Beats are region beats (`startRegionBeats`), the same unit `midi_note_edit` takes as `startBeats`."""
+    res = engine.call("midi_note_list", {"regionId": str(region_id)})
+    raw = res.get("notes", []) if isinstance(res, dict) else []
+    out = []
+    for n in raw:
+        if not isinstance(n, dict) or n.get("noteId") is None:
+            continue
+        out.append({
+            "id": n["noteId"],
+            "beat": float(n.get("startRegionBeats", 0.0)),
+            "duration": float(n.get("lengthBeats", 0.25)),
+            "pitch": int(n.get("note", 60)),
+            "velocity": int(n.get("velocity", 100)),
+        })
+    return out
+
+
+def apply_midi_notes(engine, region_id, original, updated):
+    """Write moved MIDI notes back to a HypnoMix Studio region with ONE `midi_note_edit` call (one undo step).
+
+    Returns the number of notes changed."""
+    edits = []
+    for orig, upd in zip(original, updated):
+        start = max(0.0, float(upd["beat"]))
+        vel = max(0, min(127, int(upd["velocity"])))
+        if abs(start - float(orig["beat"])) > 1e-6 or vel != int(orig["velocity"]):
+            edits.append({"noteId": orig["id"], "startBeats": round(start, 6), "velocity": vel})
+    if edits:
+        engine.call("midi_note_edit", {"regionId": str(region_id), "edits": edits})
+    return len(edits)
