@@ -462,6 +462,8 @@ the folder holds. Then the page calls `session_import_audio` on that path: onto 
 gives `session_import_audio` up to 10 minutes (the engine copies the files before it answers). An import's undo
 removes its regions; new tracks stay (the DAW does not undo track creation).
 
+**Record mode in the DAW.** The **Record** view (⌘5, `daw/js/record.js`, `daw/css/record.css`) is for tracking a band or live show: **Set up from inputs** lists the hardware inputs (`io_list_hardware`) and makes one armed track per ticked input (`tracks_from_inputs`); each track has arm, monitoring (`track_set_monitoring`: Auto / In / Disk) and **Check level**, which applies the `hypnomix soundcheck` thresholds to the track's meter. A big clock (Bars:Beats or Min:Sec, S / M / L and corner resize) shows a record timer and the free disk time from `/api/diskcare/state` (24-bit WAV across the armed tracks). The meter bridge shows every armed track with peak hold and a CLIP light that stays on until clicked. **Play the recording through the inputs' strips** saves the armed tracks' monitoring modes, sets them to Disk, plays from the start, and restores the modes when switched off. Stopping after a recording offers **Scan this take?** (`POST /api/dawreview/scan`). Until the engine ships the three tools, `daw/js/mock.js` (`HX.mockTools`) answers them; once the engine lists them the page calls the engine.
+
 **Review in the DAW.** Connected to the engine, the **Review** view (⌘4) runs the real HypnoMix first-pass loop on the session
 the engine has open (`hypnomix/app/dawreview.py`; the demo song keeps its scripted findings):
 
