@@ -142,6 +142,9 @@ class AccessTokenTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertNotIn(S.TOKEN.encode(), page)
             self.assertIsNone(hdrs.get("Set-Cookie"))
+            # macOS-only release: the unlock screen names no Windows paths
+            self.assertNotIn(b"Windows", page)
+            self.assertNotIn(b"LOCALAPPDATA", page)
 
             # Wrong code is refused
             code, _, hdrs = _call(self.base, "/api/access/unlock", body={"code": "WRONG-CODE"})

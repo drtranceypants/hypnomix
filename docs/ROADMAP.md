@@ -200,7 +200,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   draft; not yet checked with a real published release key or on GitHub's runners; the signed list names no version, so
   a re-uploaded older signed release is refused on a Mac only), automatic disk care, and a private access token for shared computers
   (`hypnomix/app/access.py`: owner-only token file, `HttpOnly; SameSite=Strict` session cookie, no token in URLs or
-  command lines, and the `access.ask_code` Preferences switch; checked by unit tests on macOS, not yet tried on Windows
+  command lines, and the `access.ask_code` Preferences switch; checked by unit tests on macOS
   or in a multi-user browser session).
 - **Windows loopback capture:** `loop` and `chain --verify` capture the default Windows WASAPI output in loopback mode
   behind the same `record()` helper Mac uses with BlackHole (device selection and one-sentence refusal tested with
