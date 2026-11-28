@@ -125,7 +125,61 @@
     return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb }], height: 52, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
   }
 
-  HX.makeMockSession = function () {
+  function makeBigSession() {
+    clipSeq = 0;
+    const ROLES = ['vocal', 'drums', 'bass', 'keys', 'guitar'];
+    const COLORS = ['#d9967a', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4'];
+    const len = 16; // 4 bars = 16 beats
+    const peakPool = {
+      vocal: genVocal(len, HX.rng(101), 1),
+      drums: genDrums(len, HX.rng(102), false),
+      bass: genBass(len, HX.rng(103)),
+      guitar: genGuitar(len, HX.rng(104), false),
+    };
+    const midiPool = genNotes(len, HX.rng(105), 0);
+    const tracks = [];
+    for (let i = 0; i < 100; i++) {
+      const role = ROLES[i % ROLES.length];
+      const kind = role === 'keys' ? 'midi' : 'audio';
+      const devices = i < 40 ? [i % 2 === 0 ? EQ([-1.5, -1, 1, 1.5, 80]) : COMP(-18, 3, 10, 120, 2)] : [];
+      const tr = makeTrack('t' + (i + 1), 'Track ' + (i + 1), role, kind, COLORS[i % COLORS.length], -3, 0, devices, i < 20 ? -14 : null);
+      if (i < 20) tr.autoShown = ['gain'];
+      for (let c = 0; c < 20; c++) {
+        const startBar = 1 + c * 4;
+        const cl = {
+          id: 'c' + ++clipSeq, name: 'Clip ' + (c + 1), start: B(startBar), len,
+          gainDb: 0, kind, seed: i * 31 + c, fadeIn: 0.02, fadeOut: 0.12,
+        };
+        if (kind === 'midi') cl.notes = midiPool;
+        else cl.peaks = peakPool[role];
+        tr.clips.push(cl);
+      }
+      tracks.push(tr);
+    }
+    const ret = makeTrack('r1', 'Reverb', 'return', 'bus', '#9aa3ad', -2.0, 0, [dev('ACE Reverb', 'reverb', [P('Size', 64, 0, 100, '%'), P('Decay', 2.4, 0.2, 10, 's', { log: true }), P('Mix', 100, 0, 100, '%')])], null);
+    ret.isReturn = true;
+    const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [dev('Limiter', 'limiter', [P('Gain', 3, 0, 24, 'dB'), P('Ceiling', -0.3, -6, 0, 'dBTP')])], null);
+    master.isMaster = true;
+    const cues = [];
+    for (let i = 0; i < 64; i++) {
+      const tr = tracks[i % 8];
+      const slot = Math.floor(i / 8);
+      cues.push({ id: 'cue' + (i + 1), trackId: tr.id, slot, name: 'Cue ' + (i + 1), clipId: tr.clips[slot % tr.clips.length].id });
+    }
+    return {
+      name: 'Big Practice Song',
+      tempo: 120, sig: [4, 4], sampleRate: 48000,
+      lengthBeats: B(81),
+      sections: SECTIONS.slice(0, 8).map((s, idx) => ({ name: s.name, start: B(1 + idx * 10), len: 40 })),
+      loop: { on: false, start: B(17), end: B(33) },
+      tracks, returns: [ret], master, cues,
+      snapshots: [{ name: 'Big Practice Song', when: 'current', current: true }],
+    };
+  }
+  HX.makeBigMockSession = makeBigSession;
+
+  HX.makeMockSession = function (opts) {
+    if (opts && opts.big) return makeBigSession();
     clipSeq = 0;
     const t = [
       makeTrack('t1', 'Lead Vocal', 'vocal', 'audio', '#d9967a', -3.2, 0, [
