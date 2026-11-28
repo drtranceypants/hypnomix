@@ -131,7 +131,6 @@ button { cursor: default; }
 .app.browser-min .browser { display: none; }
 .app[data-layout="simple"] { --browser-w: 0px; }
 .app[data-layout="simple"] .browser { display: none; }
-.app[data-layout="simple"] .brand { width: auto; }   /* no browser column: the session name keeps its room */
 .app[data-layout="simple"] .sc-row { display: none; }
 .app[data-layout="simple"] .tog.tk, .app[data-layout="simple"] #tempoBtn, .app[data-layout="simple"] #groupBtn { display: none; }
 .layout-seg button { padding: 0 var(--s4); }
@@ -219,6 +218,7 @@ button { cursor: default; }
 /* the page never scrolls sideways: what does not fit in the top bar scrolls inside it (no scrollbar drawn) */
 .topbar::-webkit-scrollbar { display: none; }
 .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 0 1 auto; width: calc(var(--browser-w) - var(--s5)); overflow: hidden; }
+.app[data-layout="simple"] .brand { width: auto; }   /* no browser column: the session name keeps its room */
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
 .brand-name { font-weight: 650; color: var(--tx0); letter-spacing: .01em; font-size: var(--fs-m); }
 .session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); }
