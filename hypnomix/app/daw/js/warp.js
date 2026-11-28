@@ -13,6 +13,7 @@
 
   const cache = new Map(); /* regionId -> { warped, anchors: [{ source_time, timeline_time }] } */
   const loading = new Set();
+  const srcOff = new Map(); /* regionId -> seconds where the region starts inside its audio file (take_list startSamples) */
   let selAnchor = -1; /* index of selected anchor in current clip */
   let selClipId = null;
 
@@ -95,15 +96,39 @@
     return { ok: true, anchors: next, timeline_time: t, deltaMs };
   }
 
+  /* where an unwarped region starts inside its audio file, in seconds: on the engine take_list's startSamples for the
+     region (read fresh before the first anchor is added: a trim moves it), null while it is not known; the mock's
+     clips start at their file's beginning */
+  function sourceOffset(c) {
+    if (!c || !c.real || !HX.mcp || !HX.mcp.connected) return 0;
+    return srcOff.has(c.id) ? srcOff.get(c.id) : null;
+  }
+
+  async function readSourceOffset(c) {
+    const f = HX.findClip(c.id);
+    if (!f || !HX.mcp.has || !HX.mcp.has('take_list')) return;
+    try {
+      const r = await HX.mcp.call('take_list', { track_id: f.track.id, include_regions: true }, { quiet: true });
+      const pools = [(r && r.comp && r.comp.regions) || []].concat(((r && r.takes) || []).map((p) => p.regions || []));
+      const sr = (r && r.sampleRate) || (S.session && S.session.sampleRate) || 48000;
+      for (const regs of pools) {
+        const g = regs.find((x) => (x.id || x.regionId) === c.id);
+        if (g && typeof g.startSamples === 'number') { srcOff.set(c.id, g.startSamples / sr); return; }
+      }
+    } catch (e) {
+      HX.log && HX.log('err', 'take_list ' + f.track.id + ' · ' + e.message);
+    }
+  }
+
   /* interpolate source_time (seconds in the ORIGINAL audio) for a new anchor at session timeline_time `sec`.
      Before the first and after the last anchor the engine plays at normal speed with that anchor's offset, so the
-     new anchor keeps that offset and adding it changes nothing heard. With no anchor yet the page does not know
-     where the region starts inside its source (no tool reports it today): it assumes the region starts at the
-     source's beginning (true for an untrimmed region). */
+     new anchor keeps that offset and adding it changes nothing heard. With no anchor yet it is the region's own
+     offset in its file (a trimmed or split region does not start at the file's beginning); NaN while that is not
+     known, and the add is refused. */
   function interpolateSourceTime(c, anchors, sec) {
     const list = normAnchors(anchors);
     const { startSec } = clipBounds(c);
-    if (!list.length) return sec - startSec;
+    if (!list.length) { const off = sourceOffset(c); return off == null ? NaN : sec - startSec + off; }
     if (sec <= list[0].timeline_time) return list[0].source_time - (list[0].timeline_time - sec);
     const last = list[list.length - 1];
     if (sec >= last.timeline_time) return last.source_time + (sec - last.timeline_time);
@@ -131,6 +156,7 @@
       }
     }
     const src = interpolateSourceTime(c, list, sec);
+    if (!Number.isFinite(src)) return { ok: false, reason: 'where this clip starts in its audio file is not known' };
     const next = normAnchors(list.concat([{ source_time: src, timeline_time: sec }]));
     const v = validateAnchors(c, next);
     if (!v.ok) return v;
@@ -355,9 +381,13 @@
       });
     }
 
-    overlay.addEventListener('dblclick', (e) => {
+    overlay.addEventListener('dblclick', async (e) => {
       if (e.target && e.target.classList && e.target.classList.contains('warp-handle')) return;
       const sec = secForClientX(e.clientX);
+      if (c.real && HX.mcp && HX.mcp.connected && !getCached(c.id).anchors.length) {
+        srcOff.delete(c.id);
+        await readSourceOffset(c);
+      }
       const prop = proposeAdd(c, getCached(c.id).anchors, sec);
       if (!prop.ok) {
         if (HX.toast) HX.toast('Cannot add warp marker: ' + prop.reason);
@@ -400,7 +430,7 @@
     ctx.restore();
   }
 
-  HX.on('session', () => { cache.clear(); loading.clear(); selAnchor = -1; selClipId = null; });
+  HX.on('session', () => { cache.clear(); loading.clear(); srcOff.clear(); selAnchor = -1; selClipId = null; });
 
   HX.warp = {
     EPS,
@@ -414,6 +444,8 @@
     proposeAdd,
     proposeDelete,
     interpolateSourceTime,
+    sourceOffset,
+    readSourceOffset,
     fmtDeltaMs,
     commitSet,
     commitClear,

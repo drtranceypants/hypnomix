@@ -270,5 +270,151 @@ console.log(JSON.stringify({ lines: lines }));
         self.assertAlmostEqual(r["lines"][1][0], 400.5)
 
 
+ENGINE = r"""
+var window = globalThis;
+globalThis.localStorage = { getItem: function () { return null; }, setItem: function () {} };
+globalThis.requestAnimationFrame = function (f) { setTimeout(f, 0); };
+var subs = {}, toasts = [], calls = [];
+function mkEl(tag, attrs) {
+  var el = { tag: tag, attrs: attrs || {}, children: [], style: {}, dataset: {}, hidden: false,
+    classList: { _s: new Set(), add: function (c) { this._s.add(c); }, remove: function (c) { this._s.delete(c); }, contains: function (c) { return this._s.has(c); }, toggle: function () {} },
+    _l: {}, addEventListener: function (ev, fn) { (this._l[ev] = this._l[ev] || []).push(fn); }, removeEventListener: function () {},
+    setAttribute: function (k, v) { this.attrs[k] = v; },
+    append: function () { for (var i = 0; i < arguments.length; i++) if (arguments[i] != null) this.children.push(arguments[i]); },
+    replaceChild: function () {}, querySelector: function () { return null; }, focus: function () {},
+    getBoundingClientRect: function () { return { left: 0, width: 400 }; }, clientWidth: 400, isConnected: true };
+  if (tag.indexOf('warp-handle') >= 0) el.classList.add('warp-handle');
+  Object.defineProperty(el, 'innerHTML', { set: function () { this.children = []; }, get: function () { return ''; } });
+  return el;
+}
+/* simulated engine: one track, regions replaced on every warp (new id), undo/redo by snapshots */
+var eng = { regions: [{ regionId: 'r1', name: 'Lead', startSample: 48000 * 2, lengthSamples: 48000 * 4, type: 'audio' }], warp: {}, n: 0, undo: [], redo: [] };
+function snapE() { return JSON.stringify({ regions: eng.regions, warp: eng.warp }); }
+function restoreE(s) { var o = JSON.parse(s); eng.regions = o.regions; eng.warp = o.warp; }
+function replaceRegion(rid, anchors, name) {
+  var i = eng.regions.findIndex(function (g) { return g.regionId === rid; });
+  if (i < 0) throw new Error('no region ' + rid);
+  eng.undo.push({ name: name, s: snapE() }); eng.redo = [];
+  var nid = 'r1w' + (++eng.n);
+  eng.regions[i] = Object.assign({}, eng.regions[i], { regionId: nid });
+  eng.warp[nid] = anchors;
+  return { regionId: nid, previousRegionId: rid, warped: anchors.length > 0, anchors: anchors };
+}
+var HX = window.HX = {
+  on: function (ev, fn) { (subs[ev] = subs[ev] || []).push(fn); },
+  emit: function (ev, d) { (subs[ev] || []).forEach(function (f) { f(d); }); },
+  h: mkEl, toast: function (m) { toasts.push(m); }, arrange: { dirty: false }, PEAK_RES: 16,
+  dbToGain: function () { return 1; }, hash: function () { return 1; },
+  clamp: function (v, a, b) { return v < a ? a : v > b ? b : v; }, modalOpen: function () { return false; },
+  mcp: { connected: true, has: function (t) { return t !== 'take_list' || !globalThis.noTakeList; },
+    trackRegions: function () { return Promise.resolve({ regions: JSON.parse(JSON.stringify(eng.regions)) }); },
+    call: function (tool, args) {
+      calls.push([tool, JSON.parse(JSON.stringify(args))]);
+      try {
+        if (tool === 'region_get_warp') return Promise.resolve({ regionId: args.region_id, warped: !!(eng.warp[args.region_id] || []).length, anchors: eng.warp[args.region_id] || [] });
+        if (tool === 'region_set_warp') return Promise.resolve(replaceRegion(args.region_id, args.anchors, 'warp region'));
+        if (tool === 'region_clear_warp') return Promise.resolve(replaceRegion(args.region_id, [], 'clear region warp'));
+        if (tool === 'region_get_info') return Promise.resolve({});
+        if (tool === 'take_list') return Promise.resolve({ sampleRate: 48000, takes: [], comp: { id: 'p1', regions: eng.regions.map(function (g) {
+          return { id: g.regionId, positionSamples: g.startSample, lengthSamples: g.lengthSamples, startSamples: 48000 }; }) } });
+        if (tool === 'session_undo' || tool === 'session_redo') {
+          var from = tool === 'session_undo' ? eng.undo : eng.redo, to = tool === 'session_undo' ? eng.redo : eng.undo;
+          var ub = eng.undo.length, rb = eng.redo.length; var e = from.pop();
+          if (e) { to.push({ name: e.name, s: snapE() }); restoreE(e.s); }
+          return Promise.resolve({ undoDepthBefore: ub, undoDepthAfter: eng.undo.length, redoDepthBefore: rb, redoDepthAfter: eng.redo.length,
+            nextRedo: (eng.redo[eng.redo.length - 1] || {}).name, nextUndo: (eng.undo[eng.undo.length - 1] || {}).name });
+        }
+        return Promise.reject(new Error('-32601 ' + tool));
+      } catch (e) { return Promise.reject(e); }
+    } },
+};
+"""
+
+
+def run_engine_js(case, body):
+    """warp.js on the page's own store.js and regions.js, against a simulated engine that replaces the region with a
+    new id on every warp (as the engine README says) and undoes by snapshots"""
+    from tests import _jscheck
+    cmd = _jscheck.need_runner(case)
+    src = ENGINE + "".join((DAW / "js" / f).read_text(encoding="utf-8") + "\n" for f in ("store.js", "regions.js", "warp.js")) + body
+    with tempfile.TemporaryDirectory() as td:
+        f = Path(td) / "t.js"
+        f.write_text(src, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    case.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+E2E_SETUP = r"""
+var S = HX.S;
+S.session = { name: 'Demo', tempo: 120, sampleRate: 48000, lengthBeats: 64, tracks: [{ id: 't1', name: 'Lead', kind: 'audio', real: true, clips: [] }], returns: [], master: null };
+S.session.tracks[0].clips = eng.regions.map(function (g) { return HX.regionToClip(g, 48000, 120); });
+S.ui.clipId = 'r1'; S.ui.trackId = 't1';
+var view = null;
+function render() { var f = HX.findClip(S.ui.clipId); if (!f) { view = null; return; } view = HX.warp.mountClip(mkEl('div.clipd'), mkEl('canvas'), f.track, f.clip); }
+HX.on('select', render);
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms || 30); }); }
+function handles() { return view ? view.overlay.children.filter(function (e) { return e.tag.indexOf('warp-handle') >= 0; }) : []; }
+function sets() { return calls.filter(function (c) { return c[0] === 'region_set_warp' || c[0] === 'region_clear_warp'; }).map(function (c) { return c[1]; }); }
+function times() { return HX.warp.getCached(S.ui.clipId).anchors.map(function (a) { return a.timeline_time; }); }
+"""
+
+
+class WarpOnTheEngine(unittest.TestCase):
+    def test_view_follows_the_new_region_id_and_undo_redo_bring_markers_back(self):
+        r = run_engine_js(self, E2E_SETUP + r"""
+(async function () {
+  var o = {};
+  render(); await wait();
+  /* the clip is [2 s, 6 s] and starts 1 s into its file (take_list startSamples): a first anchor at 4 s plays 3 s of it */
+  await view.overlay._l.dblclick[0]({ clientX: 200, target: view.overlay }); await wait(80);
+  o.add = { id: S.ui.clipId, handles: handles().length, sent: sets()[0] };
+  handles()[0]._l.keydown[0]({ key: 'ArrowRight', altKey: false, preventDefault: function () {}, stopPropagation: function () {} });
+  await wait(80);
+  o.move = { id: S.ui.clipId, handles: handles().length, sentTo: sets()[1].region_id, times: times(), hist: S.history.length, toasts: toasts.slice() };
+  await HX.undo(); await wait(80); o.undo1 = { id: S.ui.clipId, times: times(), handles: handles().length };
+  await HX.undo(); await wait(80); o.undo2 = { id: S.ui.clipId, times: times(), handles: handles().length };
+  await HX.redo(); await wait(80); o.redo1 = { id: S.ui.clipId, times: times() };
+  await HX.redo(); await wait(80); o.redo2 = { id: S.ui.clipId, times: times(), handles: handles().length, toasts: toasts.slice(-1) };
+  view.clearBtn._l.click[0]({}); await wait(80);
+  o.clear = { id: S.ui.clipId, handles: handles().length, last: calls.filter(function (c) { return c[0] === 'region_clear_warp'; }).map(function (c) { return c[1].region_id; }) };
+  console.log(JSON.stringify(o));
+})().catch(function (e) { console.log(JSON.stringify({ err: String(e && e.stack) })); });
+""")
+        self.assertNotIn("err", r)
+        self.assertEqual(r["add"]["id"], "r1w1")
+        self.assertEqual(r["add"]["handles"], 1)
+        self.assertEqual(r["add"]["sent"]["region_id"], "r1")
+        self.assertAlmostEqual(r["add"]["sent"]["anchors"][0]["timeline_time"], 4.0)
+        self.assertAlmostEqual(r["add"]["sent"]["anchors"][0]["source_time"], 3.0)
+        self.assertEqual(r["move"]["sentTo"], "r1w1")
+        self.assertEqual(r["move"]["id"], "r1w2")
+        self.assertEqual(r["move"]["handles"], 1)
+        self.assertAlmostEqual(r["move"]["times"][0], 4.01)
+        self.assertEqual(r["move"]["hist"], 2)
+        self.assertEqual(r["move"]["toasts"], [])
+        self.assertEqual(r["undo1"]["id"], "r1w1")
+        self.assertAlmostEqual(r["undo1"]["times"][0], 4.0)
+        self.assertEqual((r["undo2"]["id"], r["undo2"]["times"], r["undo2"]["handles"]), ("r1", [], 0))
+        self.assertEqual(r["redo1"]["id"], "r1w1")
+        self.assertEqual(r["redo2"]["id"], "r1w2")
+        self.assertAlmostEqual(r["redo2"]["times"][0], 4.01)
+        self.assertEqual(r["redo2"]["toasts"], ["Redo: Warp Lead (+10 ms)"])
+        self.assertEqual(r["clear"]["last"], ["r1w2"])
+        self.assertEqual(r["clear"]["handles"], 0)
+
+    def test_first_anchor_is_refused_when_the_file_offset_is_unknown(self):
+        r = run_engine_js(self, "globalThis.noTakeList = true;" + E2E_SETUP + r"""
+(async function () {
+  render(); await wait();
+  await view.overlay._l.dblclick[0]({ clientX: 200, target: view.overlay }); await wait(40);
+  console.log(JSON.stringify({ sent: sets().length, toasts: toasts, hist: S.history.length }));
+})().catch(function (e) { console.log(JSON.stringify({ err: String(e && e.stack) })); });
+""")
+        self.assertEqual(r["sent"], 0)
+        self.assertEqual(r["hist"], 0)
+        self.assertTrue(any("not known" in t for t in r["toasts"]), r["toasts"])
+
+
 if __name__ == "__main__":
     unittest.main()
