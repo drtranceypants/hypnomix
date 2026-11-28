@@ -41,7 +41,7 @@
     L.on = true; gen++; fails = 0; ensureRms = true; T.speed = 1; clk.s = null;
     setTimeout(readAllAuto, 0);
     L.metersLive = HX.mcp.has('meters_get');
-    loadMeta(); loadPlugins(); readLoop(); L.readExport();
+    loadMeta(); L.plugsReady = L.plugsReady || loadPlugins(); readLoop(); L.readExport();
     ST.tries = 0; L.openStream();
     tick(gen);
     refreshTimer = setTimeout(refreshLoop, REFRESH_MS);
@@ -51,7 +51,7 @@
   L.stop = function () {
     L.on = false; gen++; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
     closeStream(); L.master = null; showLoudness(null);
-    L.metersLive = false; L.plugins = null; restoreMockBrowser();
+    L.metersLive = false; L.plugins = null; L.plugsReady = null; restoreMockBrowser();
     clearTimeout(expTimer); if (L.exporting) { L.exporting = null; HX.emit('exporting', null); }
     HX.allTracks().forEach((t) => { t._mt = null; });
     HX.emit('live');
@@ -667,17 +667,43 @@
 
   /* ── 6. devices: real plug-ins ── */
   const F_ENUM = 1, F_INT = 2, F_LOG = 4, F_TOGGLE = 64;
-  function paramFrom(p) {
+  /* a control of the engine's description, with what the plug-in's own files declare about it (js: L.plugInfo, from
+     POST /api/daw/plugins): unit, default, group, doc. Without that, a unit is only read from the engine's print
+     format, or guessed from the label for a plug-in that declares nothing. */
+  function metaOf(m, p) {
+    if (!m || !m.params) return null;
+    if (m.by === 'port') return m.params[String(p.controlId)] || null;
+    const q = m.params[String(p.index)];
+    return q && q.name === p.label ? q : null;         // by position: only when the script's name at that place matches
+  }
+  function paramFrom(p, m) {
     const q = { n: p.label, v: p.currentValue, min: p.lower, max: p.upper, unit: '', realIndex: p.index };
     if (p.flags & F_TOGGLE) q.toggle = true;
     if ((p.flags & F_LOG) && p.lower > 0 && p.upper > p.lower) q.log = true;
     if (p.flags & F_INT) q.step = 1;
-    if (p.scalePoints && p.scalePoints.length && (p.flags & F_ENUM || p.scalePoints.length <= 12)) q.points = p.scalePoints.slice().sort((a, b) => a.value - b.value);
-    const lbl = p.label.toLowerCase();
-    if (/\b(gain|threshold|makeup|level|ceiling|output|input)\b/.test(lbl) && p.lower < 0) q.unit = 'dB';
-    else if (/\bfreq|hz\b|cutoff/.test(lbl)) q.unit = 'Hz';
-    else if (/attack|release|\bms\b|delay|time/.test(lbl)) q.unit = /\bs\)|\(s\b/.test(lbl) ? 's' : 'ms';
-    else if (/ratio/.test(lbl)) q.unit = ':1';
+    /* named values. A choice (the enumeration flag, or a whole-number control with a name for every value) is a
+       menu; a range with a few named values ("Off" at 0) stays a knob over its whole range and shows the name there */
+    const sp = (p.scalePoints || []).slice().sort((a, b) => a.value - b.value);
+    const every = (p.flags & F_INT) && sp.length > 1 && sp.length === Math.round(p.upper - p.lower) + 1;
+    if (sp.length > 1 && ((p.flags & F_ENUM) || every)) { q.points = sp; q.menu = true; }
+    else if (sp.length) q.marks = sp;
+    const mm = metaOf(m, p);
+    const pf = /%[-+ 0#]*\d*(?:\.\d+)?[a-zA-Z]\s*(\S.*)$/.exec(p.printFmt || '');
+    if (mm) {
+      if (mm.unit) q.unit = mm.unit;
+      if (typeof mm.def === 'number' && mm.def >= p.lower && mm.def <= p.upper) q.def = mm.def;
+      if (mm.doc) q.doc = mm.doc;
+      if (mm.group) q.group = mm.group;
+    }
+    if (!q.unit && pf) q.unit = pf[1].trim();
+    if (!q.unit && !m) {
+      const lbl = p.label.toLowerCase();
+      if (/\b(gain|threshold|makeup|level|ceiling|output|input)\b/.test(lbl) && p.lower < 0) q.unit = 'dB';
+      else if (/\bfreq|hz\b|cutoff/.test(lbl)) q.unit = 'Hz';
+      else if (/attack|release|\bms\b|delay|time/.test(lbl)) q.unit = /\bs\)|\(s\b/.test(lbl) ? 's' : 'ms';
+    }
+    if (!q.unit && /\bratio\b/i.test(p.label) && p.lower >= 1) q.unit = ':1';
+    if (q.unit === 'coef') q.unit = '';
     return q;
   }
   function outFrom(p) { return { n: p.label, v: p.currentValue, min: p.lower, max: p.upper, fmt: p.printFmt, realIndex: p.index }; }
@@ -685,12 +711,24 @@
     if (!dev.real || dev.loaded || dev.loading) return;
     dev.loading = true;
     try {
+      await (L.plugsReady || (L.plugsReady = loadPlugins()));               // units, defaults and presets come with the plug-in list
       const d = await quiet('plugin_get_description', { id: track.id, pluginIndex: dev.index });
       const ps = (d.parameters || []).filter((p) => p.isControl && !p.isHidden);
-      dev.params = ps.filter((p) => p.isInput).map(paramFrom);
+      const uid = d.plugin && d.plugin.uniqueId, m = (L.plugInfo && L.plugInfo.meta || {})[uid] || null;
+      dev.uid = uid;
+      dev.params = ps.filter((p) => p.isInput).map((p) => paramFrom(p, m));
+      /* the plug-in's own presets, as [place in dev.params, value] pairs: a value for a control this panel does not
+         have, or (by position) for a control whose name is not the script's, is left out */
+      const at = new Map();
+      ps.filter((p) => p.isInput).forEach((p, pi) => {
+        if (m && m.by === 'port') at.set(String(p.controlId), pi);
+        else if (m && m.names && m.names[p.index] === p.label) at.set(String(p.index), pi);
+      });
+      dev.presets = ((m && m.presets) || []).map((pr) => ({ name: pr.name, values: pr.values.filter((kv) => at.has(String(kv[0]))).map((kv) => [at.get(String(kv[0])), kv[1]]) })).filter((pr) => pr.values.length);
+      dev.inline = !!(m && m.inline);
       /* readings: levels and loudness first; the Probe's raw sums are for the scan, not for people */
       const score = (p) => (/lufs|peak|rms|db/i.test(p.label) ? 0 : 1);
-      dev.outs = ps.filter((p) => p.isOutput && !/^raw\b/i.test(p.label)).sort((a, b) => score(a) - score(b) || a.index - b.index).map(outFrom);
+      dev.outs = ps.filter((p) => p.isOutput && !/^raw\b/i.test(p.label)).sort((a, b) => score(a) - score(b) || a.index - b.index).map((p) => Object.assign(outFrom(p), { unit: (metaOf(m, p) || {}).unit || '' }));
       dev.maker = d.plugin && d.plugin.maker;
       dev.loaded = true;
       HX.emit('devices');
@@ -848,6 +886,10 @@
     try {
       const r = await quiet('plugin_list_available', {});
       const all = ((r && r.plugins) || []).filter((p) => !p.hidden && p.status !== 'hidden' && p.status !== 'concealed');
+      /* what each one is, in 1 to 3 words, and what its own files declare (units, defaults, groups, presets) */
+      try { L.plugInfo = HX.api.inApp ? await HX.api.post('/api/daw/plugins', {}) : null; } catch (e) { L.plugInfo = null; HX.log('err', 'plug-in descriptions · ' + e.message); }
+      const what = (L.plugInfo && L.plugInfo.what) || {};
+      all.forEach((p) => { p.what = (what[p.pluginId] || {}).what || ''; });
       L.plugins = all;
       const B = HX.BROWSER;
       if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...B.cats, ...B.places].map((c) => c.n); }
@@ -877,6 +919,25 @@
     if (!L.plugins) return null;
     const bare = String(n).replace(/ \((LV2|Lua|VST3?|AU|LADSPA|CLAP|[^()]*)\)$/, '');
     return L.plugins.find((p) => p.name === n) || L.plugins.find((p) => p.name + ' (' + (p.typeLabel || p.type) + ')' === n) || L.plugins.find((p) => p.name === bare);
+  };
+  /* what a plug-in is, in 1 to 3 words ("room reverb"), by the name the browser or a device shows; '' when unknown */
+  L.whatFor = function (n) { const p = L.pluginByName(n); return (p && p.what) || ''; };
+  /* a preset of the plug-in (or its declared defaults) as ONE undo step: every value goes to the engine */
+  L.applyValues = function (t, d, values, label) {
+    const di = t.devices.indexOf(d); if (di < 0) return;
+    if (HX.editBlocked && HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    const ops = [];
+    values.forEach(([pi, v]) => {
+      const p = d.params[pi]; if (!p) return;
+      const val = HX.clamp(v, p.min, p.max);
+      const op = { trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex };
+      const before = HX.getVal(op);
+      if (Math.abs(before - val) < 1e-9) return;
+      HX.live(op, val);
+      ops.push(Object.assign({}, op, { before, after: val }));
+    });
+    if (ops.length) HX.commit(label, ops);
+    return ops.length;
   };
   /* the browser's double-click: true when it was a real plug-in (added to the selected track) */
   L.browserActivate = function (cat, it) {

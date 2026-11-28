@@ -27,6 +27,7 @@
     if (p.labels) return p.labels[Math.round(v)] || v;
     if (p.points) { let b = p.points[0]; p.points.forEach((q) => { if (Math.abs(q.value - v) < Math.abs(b.value - v)) b = q; }); return b.label; }
     if (p.toggle) return v > (p.min + p.max) / 2 ? 'On' : 'Off';
+    if (p.marks) { const m = p.marks.find((q) => Math.abs(q.value - v) <= (p.max - p.min) * 1e-4); if (m) return m.label; }
     const a = Math.abs(v);
     let s = a >= 1000 ? (v / 1000).toFixed(a >= 10000 ? 1 : 2) + 'k' : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
     if (p.unit === 'dB' && v > 0) s = '+' + s;
@@ -77,50 +78,47 @@
       HX.liveEngine.removePlugin(t, d);
     });
     del.addEventListener('pointerleave', () => { if (del.isConnected) disarm(); });   // not when a refresh took the button away
-    const title = h('div.dev-t', { 'data-info': d.name + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), del);
+    const what = d.real ? (HX.liveEngine.plugins && HX.liveEngine.whatFor(d.name)) || '' : '';
+    const hasDef = d.params.some((p) => p.def !== undefined);
+    const pre = d.real && d.loaded && ((d.presets && d.presets.length) || hasDef)
+      ? h('button.dev-pre', { 'aria-label': 'Presets of ' + d.name, 'data-info': d.name + ' · its own presets' + (hasDef ? ' and default settings' : ''), onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); } }, 'Presets')
+      : null;
+    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, del);
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
-    if (['eq', 'comp', 'reverb', 'limiter'].includes(d.kind)) {
-      const cv = h('canvas.viz');
+    const vk = vizKind(d);
+    if (vk) {
+      const cv = h('canvas.viz' + (d.real ? '.real' : ''), d.real ? { 'data-info': d.name + ' · drawn from its settings' + (vk === 'realdyn' ? '; the bar is the gain reduction it reports' : '') } : null);
       body.append(cv);
       requestAnimationFrame(() => drawViz(cv, d));
       el._viz = { cv, d };
     }
-    const MAX = 8, many = d.params.length > MAX;
-    const ps = h('div.params', { style: { '--cols': d.params.length > 4 ? (d.expanded && d.params.length > 12 ? 4 : 3) : 2 } });
-    if (d.real && !d.params.length) ps.append(h('span.label', { style: { gridColumn: '1/-1' } }, d.loaded ? 'No input controls' : 'Loading parameters…'));
-    d.params.forEach((p, pi) => {
-      if (many && !d.expanded && pi >= MAX) return;
-      if (p.toggle) {
-        const b = h('button.ptog' + (p.v > (p.min + p.max) / 2 ? '.on' : ''), { 'data-info': d.name + ' · ' + p.n + ' · click to switch' }, p.n);
-        b.addEventListener('click', () => HX.edit({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, p.v > (p.min + p.max) / 2 ? p.min : p.max, t.name + ' · ' + d.name + ' ' + p.n));
-        knobRefs.push({ t, di, pi, sync: () => b.classList.toggle('on', p.v > (p.min + p.max) / 2), el });
-        ps.append(h('div.param', null, b));
-        return;
+    /* every input control the plug-in declares, in its own groups (or by band / first word when it names none):
+       knobs for ranges, a menu for a choice, a switch for a toggle. Columns of ROWS, so a big plug-in grows sideways
+       and nothing is behind a button; past FOLD controls the groups after the first fold to their names. */
+    if (d.real && !d.params.length) body.append(h('span.label', null, d.loaded ? 'No input controls' : 'Loading parameters…'));
+    const groups = groupParams(d);
+    const fold = d.params.length > FOLD && groups.length > 1;
+    groups.forEach((g, gi) => {
+      const open = !fold || gi === 0 || (d.openGroups && d.openGroups[g.name]) || d.expanded;
+      const box = h('div.pgroup' + (open ? '' : '.shut'));
+      if (g.name || groups.length > 1) {
+        const hd = h(fold && gi > 0 ? 'button.pg-h' : 'div.pg-h', fold && gi > 0 ? { 'data-info': (open ? 'Hide ' : 'Show ') + (g.name || 'Other') + ' · ' + g.items.length + ' controls', onclick: () => { d.openGroups = d.openGroups || {}; d.openGroups[g.name] = !open; render(); } } : null,
+          g.name || 'Main', fold && gi > 0 ? h('i', null, open ? '−' : String(g.items.length)) : null);
+        box.append(hd);
       }
-      const ai = HX.preview && HX.preview.touchesParam(t.id, di, pi);
-      const k = h('div.knob' + (p.min < 0 && p.max > 0 ? '.bi' : ''), { 'data-info': d.name + ' · ' + p.n + ' · drag, shift = fine' + (p.def !== undefined ? '' : '') });
-      const pv = h('span.pv');
-      const wrap = h('div.param' + (ai ? '.ai' : ''), null, h('span.label', null, p.n), k, pv);
-      const sync = () => { k.style.setProperty('--v', HX.clamp(toN(p, p.v), 0, 1)); pv.textContent = fmt(p, p.v); };
-      sync();
-      knobRefs.push({ t, di, pi, sync, el: el });
-      const pts = p.points;
-      const ix = (v) => { let b = 0; pts.forEach((q, i) => { if (Math.abs(q.value - v) < Math.abs(pts[b].value - v)) b = i; }); return b; };
-      HX.bindDrag(k, () => ({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }), {
-        toPos: pts ? (v) => (pts.length > 1 ? ix(v) / (pts.length - 1) : 0) : (v) => HX.clamp(toN(p, v), 0, 1),
-        fromPos: pts ? (n) => pts[Math.round(n * (pts.length - 1))].value : (n) => { const v = fromN(p, n); return p.labels || p.step ? Math.round(v) : Math.round(v * 1000) / 1000; },
-        sens: pts ? 0.02 : 0.006,
-        label: (o, v) => t.name + ' · ' + d.name + ' ' + p.n + ' ' + fmt(p, v),
-      });
-      ps.append(wrap);
+      if (open) {
+        const ps = h('div.params', { style: { '--rows': Math.min(ROWS, g.items.length) } });
+        g.items.forEach((x) => ps.append(control(t, d, di, x.p, x.pi, el, x.short || x.p.n)));
+        box.append(ps);
+      }
+      body.append(box);
     });
-    if (many) ps.append(h('button.pmore', { style: { gridColumn: '1/-1' }, onclick: () => { d.expanded = !d.expanded; render(); }, 'data-info': 'Show ' + (d.expanded ? 'the first ' + MAX : 'all ' + d.params.length) + ' controls' }, d.expanded ? 'Fewer' : 'All ' + d.params.length));
-    body.append(ps);
+    if (fold) body.append(h('button.pmore', { onclick: () => { d.expanded = !d.expanded; d.openGroups = {}; render(); }, 'data-info': (d.expanded ? 'Fold the groups of ' : 'Open every group of ') + d.name + ' · ' + d.params.length + ' controls' }, d.expanded ? 'Fold' : 'All ' + d.params.length));
     if (d.outs && d.outs.length) {
       const outs = h('div.outs', { 'data-info': d.name + ' · readings from the plug-in (refreshed while shown)' });
-      d.outs.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n), v); });
+      d.outs.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n + (o.unit ? ' (' + o.unit + ')' : '')), v); });
       el._outs = d;
       body.append(outs);
       syncOuts(d);
@@ -129,6 +127,137 @@
     el.append(body);
     return el;
   }
+  const ROWS = 3, FOLD = 36;
+  /* the groups of a device's controls: the plug-in's own (LV2 port groups), else found in its labels: controls
+     that end in the same band name ("Gain 1", "Frequency 1") or start with the same word (three or more) */
+  function groupParams(d) {
+    const items = d.params.map((p, pi) => ({ p, pi }));
+    if (!items.length) return [];
+    let key = (p) => p.group || '';
+    const named = items.some((x) => x.p.group);
+    if (!named && items.length > 8) {
+      const tail = (n) => { const m = /^(.+?)[ _-]+([0-9]{1,2}|[A-Z])$/.exec(n); return m ? m[2] : ''; };
+      const head = (n) => { const m = /^([A-Za-z][A-Za-z/-]{2,})[ _:-]+\S/.exec(n); return m ? m[1] : ''; };
+      const count = (fn, of) => { const c = {}; of.forEach((x) => { const k = fn(x.p.n); if (k) c[k] = (c[k] || 0) + 1; }); return c; };
+      const tc = count(tail, items), tails = Object.keys(tc).filter((k) => tc[k] >= 2);
+      const banded = items.filter((x) => tails.includes(tail(x.p.n)));
+      const useTail = banded.length >= items.length / 2;                 // bands first ("Gain 1", "Frequency 1" ...)
+      const rest = useTail ? items.filter((x) => !banded.includes(x)) : items;
+      const hc = count(head, rest), heads = Object.keys(hc).filter((k) => hc[k] >= 3);
+      key = (p) => (useTail && tails.includes(tail(p.n)) ? 'Band ' + tail(p.n) : heads.includes(head(p.n)) ? '\u0001' + head(p.n) : '');
+    }
+    const out = [], by = new Map();
+    items.forEach((x) => { const k = key(x.p); if (!by.has(k)) { by.set(k, { name: k, items: [] }); out.push(by.get(k)); } by.get(k).items.push(x); });
+    /* in a group found in the labels, a control is called by what is left of its label: "Gain 1" in Band 1 is "Gain",
+       "High Pass Slope" in High Pass is "Slope" (the whole label stays in the hint) */
+    if (!named) out.forEach((g) => {
+      if (/^Band /.test(g.name)) g.items.forEach((x) => { x.short = x.p.n.replace(/[ _-]+([0-9]{1,2}|[A-Z])$/, ''); });
+      else if (g.name[0] === '\u0001') {
+        const ws = g.items.map((x) => x.p.n.split(/[ _:-]+/)); let n = 0;
+        while (ws.every((w) => w[n] !== undefined && w[n] === ws[0][n])) n++;
+        g.name = ws[0].slice(0, Math.max(1, n)).join(' ');
+        g.items.forEach((x, i) => { x.short = ws[i].slice(n).join(' ') || x.p.n; });
+      }
+    });
+    const main = out.findIndex((g) => g.name === '');               // the controls of no group ("Main") come first
+    if (main > 0) out.unshift(out.splice(main, 1)[0]);
+    return out;
+  }
+  HX.devGroups = groupParams;
+  const tip = (d, p, how) => d.name + ' · ' + p.n + (p.doc ? ' · ' + p.doc : '') + ' · ' + how;
+  /* one control */
+  function control(t, d, di, p, pi, el, name) {
+    const op = () => ({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex });
+    const ai = HX.preview && HX.preview.touchesParam(t.id, di, pi);
+    if (p.toggle) {
+      const on = () => p.v > (p.min + p.max) / 2;
+      const b = h('button.ptog' + (on() ? '.on' : ''), { 'aria-pressed': String(on()), 'data-info': tip(d, p, 'click to switch') }, name);
+      b.addEventListener('click', () => HX.edit(op(), on() ? p.min : p.max, t.name + ' · ' + d.name + ' ' + p.n));
+      knobRefs.push({ t, di, pi, sync: () => { b.classList.toggle('on', on()); b.setAttribute('aria-pressed', String(on())); }, el });
+      return h('div.param' + (ai ? '.ai' : ''), null, b);
+    }
+    if (p.menu) {
+      const pts = p.points;
+      const near = (v) => { let b = 0; pts.forEach((q, i) => { if (Math.abs(q.value - v) < Math.abs(pts[b].value - v)) b = i; }); return b; };
+      const sel = h('select.psel', { 'aria-label': d.name + ' ' + p.n, 'data-info': tip(d, p, 'choose one' + (p.def !== undefined ? ', double-click the name for the default' : '')) });
+      pts.forEach((q, i) => sel.append(h('option', { value: String(i) }, q.label)));
+      sel.value = String(near(p.v));
+      sel.addEventListener('change', () => HX.edit(op(), pts[+sel.value].value, t.name + ' · ' + d.name + ' ' + p.n + ' ' + pts[+sel.value].label));
+      sel.addEventListener('pointerdown', (e) => e.stopPropagation());
+      knobRefs.push({ t, di, pi, sync: () => { sel.value = String(near(p.v)); }, el });
+      const lab = h('span.label', null, name);
+      if (p.def !== undefined) lab.addEventListener('dblclick', () => HX.edit(op(), p.def, t.name + ' · ' + d.name + ' ' + p.n + ' default'));
+      return h('div.param.wide' + (ai ? '.ai' : ''), null, lab, sel);
+    }
+    const k = h('div.knob' + (p.min < 0 && p.max > 0 ? '.bi' : ''), { 'data-info': tip(d, p, 'drag, shift = fine' + (p.def !== undefined ? ', double-click = ' + fmt(p, p.def) : '')) });
+    const pv = h('span.pv');
+    const wrap = h('div.param' + (ai ? '.ai' : ''), null, h('span.label', null, name), k, pv);
+    const sync = () => { k.style.setProperty('--v', HX.clamp(toN(p, p.v), 0, 1)); pv.textContent = fmt(p, p.v); };
+    sync();
+    knobRefs.push({ t, di, pi, sync, el });
+    const pts = p.points;
+    const ix = (v) => { let b = 0; pts.forEach((q, i) => { if (Math.abs(q.value - v) < Math.abs(pts[b].value - v)) b = i; }); return b; };
+    HX.bindDrag(k, op, {
+      toPos: pts ? (v) => (pts.length > 1 ? ix(v) / (pts.length - 1) : 0) : (v) => HX.clamp(toN(p, v), 0, 1),
+      fromPos: pts ? (n) => pts[Math.round(n * (pts.length - 1))].value : (n) => { const v = fromN(p, n); return p.labels || p.step ? Math.round(v) : Math.round(v * 1000) / 1000; },
+      sens: pts ? 0.02 : 0.006,
+      reset: p.def,
+      label: (o, v) => t.name + ' · ' + d.name + ' ' + p.n + ' ' + fmt(p, v),
+    });
+    return wrap;
+  }
+  /* Presets: the plug-in's own (its LV2 preset files, its script's presets) and its declared defaults */
+  function presetMenu(t, d, anchor) {
+    closePick();
+    const r = anchor.getBoundingClientRect();
+    const ul = h('div.pick-list');
+    const defs = d.params.map((p, pi) => [pi, p.def]).filter((x) => x[1] !== undefined);
+    const row = (name, sub, values, label) => ul.append(h('div.pick-item', { onclick: () => { closePick(); const n = HX.liveEngine.applyValues(t, d, values, label); HX.toast(n ? label : d.name + ' is already at these settings', 2200); } }, h('span', null, name), h('small', null, sub)));
+    if (defs.length) row('Default settings', defs.length + ' of ' + d.params.length + ' controls have a declared default', defs, t.name + ' · ' + d.name + ' default settings');
+    (d.presets || []).forEach((pr) => row(pr.name, pr.values.length + ' control' + (pr.values.length === 1 ? '' : 's'), pr.values, t.name + ' · ' + d.name + ' preset ' + pr.name));
+    if (!(d.presets || []).length) ul.append(h('div.pick-item.none', null, h('small', null, d.name + ' comes with no presets of its own')));
+    pick = h('div.hx-pick', { style: { left: Math.min(r.left, innerWidth - 300) + 'px', bottom: (innerHeight - r.top + 6) + 'px' } }, h('div.label', null, 'Presets · ' + d.name), ul);
+    document.body.append(pick);
+  }
+  /* which picture a device gets: the mock's by kind; a real plug-in's when its settings are enough to draw it */
+  const REAL_VIZ = { 'urn:ardour:a-eq': 'realeq', 'urn:ardour:a-comp': 'realdyn', 'urn:ardour:a-comp#stereo': 'realdyn', 'urn:ardour:a-exp': 'realdyn', 'urn:ardour:a-exp#stereo': 'realdyn' };
+  function vizKind(d) {
+    if (d.real) return (d.loaded && REAL_VIZ[d.uid]) || null;
+    return ['eq', 'comp', 'reverb', 'limiter'].includes(d.kind) ? d.kind : null;
+  }
+  const pval = (d, name, dflt) => { const p = d.params.find((q) => q.n === name); return p ? p.v : dflt; };
+  /* the stock EQ's curve from its settings: a low shelf and a high shelf (Q 0.707), four bells (bandwidth in
+     octaves) and its high-pass / low-pass (Butterworth, 12 / 24 / 48 dB per octave), the standard filter shapes */
+  HX.eqResponseDb = function (d, f) {
+    if (pval(d, 'Enable', 1) <= 0) return 0;
+    const mag = (num, den) => 10 * Math.log10((num[0] * num[0] + num[1] * num[1]) / (den[0] * den[0] + den[1] * den[1]));
+    let db = pval(d, 'Master Gain', 0);
+    const shelf = (f0, g, hi) => {
+      const A = Math.pow(10, g / 40), w = hi ? f0 / f : f / f0, w2 = w * w, k = Math.sqrt(A) / 0.7071068 * w;
+      return mag([A - w2, k], [1 - A * w2, k]) + g / 2;   // |A(s²+..+A)/(As²+..+1)| in dB, mirrored for the high shelf
+    };
+    if (pval(d, 'Filter L', 0) > 0) db += shelf(pval(d, 'Frequency L', 160), pval(d, 'Gain L', 0), false);
+    if (pval(d, 'Filter H', 0) > 0) db += shelf(pval(d, 'Frequency H', 9000), pval(d, 'Gain H', 0), true);
+    for (let b = 1; b <= 4; b++) {
+      if (pval(d, 'Filter ' + b, 0) <= 0) continue;
+      const g = pval(d, 'Gain ' + b, 0), bw = pval(d, 'Bandwidth ' + b, 1), A = Math.pow(10, g / 40);
+      const Q = Math.sqrt(Math.pow(2, bw)) / (Math.pow(2, bw) - 1), w = f / pval(d, 'Frequency ' + b, 1000);
+      db += mag([1 - w * w, w * A / Q], [1 - w * w, w / (A * Q)]);
+    }
+    const cut = (on, fc, slope, hp) => { if (on <= 0) return 0; const n = slope < 18 ? 2 : slope < 36 ? 4 : 8, x = hp ? fc / f : f / fc; return -10 * Math.log10(1 + Math.pow(x, 2 * n)); };
+    db += cut(pval(d, 'High Pass', 0), pval(d, 'High Pass Frequency', 20), pval(d, 'High Pass Slope', 12), true);
+    db += cut(pval(d, 'Low Pass', 0), pval(d, 'Low Pass Frequency', 20000), pval(d, 'Low Pass Slope', 12), false);
+    return db;
+  };
+  /* the stock compressor's or expander's output level for an input level (dB), from threshold, ratio, knee, makeup */
+  HX.dynOutDb = function (d, inDb) {
+    const thr = pval(d, 'Threshold', 0), ratio = Math.max(1, pval(d, 'Ratio', 1)), knee = pval(d, 'Knee', 0), mk = pval(d, 'Makeup', 0);
+    const exp = /a-exp/.test(d.uid || ''), x = inDb - thr;
+    let y;
+    if (exp) y = x >= knee / 2 ? x : x <= -knee / 2 || !knee ? x * ratio : x + (ratio - 1) * -Math.pow(x - knee / 2, 2) / (2 * knee);
+    else y = x <= -knee / 2 ? x : x >= knee / 2 || !knee ? x / ratio : x + (1 / ratio - 1) * Math.pow(x + knee / 2, 2) / (2 * knee);
+    return thr + y + mk;
+  };
   function syncOuts(d) {
     (d.outs || []).forEach((o) => {
       if (!o._el) return;
@@ -137,7 +266,11 @@
       if (o._el.textContent !== txt) o._el.textContent = txt;
     });
   }
-  HX.on('device-outs', (e) => { const t = HX.track(e.trackId); if (t && e.trackId === S.ui.trackId) syncOuts(t.devices[e.di]); });
+  HX.on('device-outs', (e) => {
+    const t = HX.track(e.trackId); if (!t || e.trackId !== S.ui.trackId) return;
+    syncOuts(t.devices[e.di]);
+    const el = chain.children[e.di]; if (el && el._viz && vizKind(el._viz.d) === 'realdyn') drawViz(el._viz.cv, el._viz.d);   // the gain-reduction bar
+  });
 
   /* drag a device's title sideways to move it in the chain */
   function bindMove(handle, el, t, di) {
@@ -176,16 +309,16 @@
     const rank = (p) => (/^hypnomix/i.test(p.name) ? 0 : p.isEffect ? 1 : p.isInstrument ? (midi ? 1 : 3) : 2);
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
     const r = anchor.getBoundingClientRect();
-    const q = h('input', { placeholder: 'Search the engine\'s plug-ins', spellcheck: 'false' });
+    const q = h('input', { placeholder: 'Search by name or kind (reverb, synth…)', spellcheck: 'false' });
     const ul = h('div.pick-list');
     let sel = 0, shown = [];
     const draw = () => {
       const s = q.value.toLowerCase();
-      shown = list.filter((p) => !s || (p.name + ' ' + (p.creator || '') + ' ' + p.typeLabel).toLowerCase().includes(s)).slice(0, 60);
+      shown = list.filter((p) => !s || (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + p.typeLabel).toLowerCase().includes(s)).slice(0, 60);
       sel = Math.min(sel, Math.max(0, shown.length - 1));
       ul.innerHTML = '';
       shown.forEach((p, i) => ul.append(h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); HX.liveEngine.addPlugin(t, p); } },
-        h('span', null, p.name), h('small', null, (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : '')))));
+        h('span', null, p.name), h('small', null, (p.what ? p.what + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : '')))));
       if (!shown.length) ul.append(h('div.pick-item', { style: { color: 'var(--tx3)' } }, 'No matches'));
     };
     q.addEventListener('input', () => { sel = 0; draw(); });
@@ -208,6 +341,33 @@
     const grid = HX.css('--grid2'), tx3 = HX.css('--tx3'), acc = d.on ? HX.css('--acc') : HX.css('--tx3');
     ctx.clearRect(0, 0, w, hh);
     ctx.strokeStyle = grid; ctx.lineWidth = 1;
+    const vk = vizKind(d);
+    if (vk === 'realeq') {
+      const X = (f) => (Math.log10(f) - Math.log10(20)) / 3 * w, R = 24;
+      [100, 1000, 10000].forEach((f) => { const x = Math.round(X(f)) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); });
+      [-12, 0, 12].forEach((g) => { const y = Math.round(hh / 2 - g / R * (hh / 2)) + 0.5; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); });
+      ctx.beginPath();
+      for (let x = 0; x <= w; x++) { const y = HX.clamp(hh / 2 - (HX.eqResponseDb(d, 20 * Math.pow(1000, x / w)) / R) * (hh / 2), -2, hh + 2); x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.lineTo(w, hh / 2); ctx.lineTo(0, hh / 2); ctx.closePath(); ctx.globalAlpha = 0.12; ctx.fillStyle = acc; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono'); ctx.fillText('100', X(100) + 2, hh - 3); ctx.fillText('1k', X(1000) + 2, hh - 3); ctx.fillText('10k', X(10000) + 2, hh - 3); ctx.fillText('+12', 2, hh / 2 - 12 / R * (hh / 2) - 2);
+      return;
+    }
+    if (vk === 'realdyn') {
+      const LO = -60, bar = 8, pw = w - bar - 3, X = (db) => (db - LO) / -LO * pw, Y = (db) => hh - (db - LO) / -LO * hh;
+      for (let k = 1; k < 4; k++) { ctx.beginPath(); ctx.moveTo(Math.round(k * pw / 4) + 0.5, 0); ctx.lineTo(Math.round(k * pw / 4) + 0.5, hh); ctx.moveTo(0, Math.round(k * hh / 4) + 0.5); ctx.lineTo(pw, Math.round(k * hh / 4) + 0.5); ctx.stroke(); }
+      ctx.beginPath(); ctx.strokeStyle = tx3; ctx.setLineDash([2, 3]); ctx.moveTo(0, hh); ctx.lineTo(pw, 0); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath();
+      for (let x = 0; x <= pw; x++) { const y = HX.clamp(Y(HX.dynOutDb(d, LO + (x / pw) * -LO)), -2, hh + 2); x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
+      const thr = pval(d, 'Threshold', 0);
+      ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono'); ctx.fillText('thr ' + thr.toFixed(1) + ' dB', 4, 11);
+      /* the gain reduction the plug-in reports (its own output port), top down, 0 to 24 dB */
+      const gr = (d.outs || []).find((o) => /gain reduction/i.test(o.n));
+      ctx.strokeStyle = grid; ctx.strokeRect(pw + 3.5, 0.5, bar - 1, hh - 1);
+      if (gr) { const a = HX.clamp(Math.abs(gr.v) / 24, 0, 1); ctx.fillStyle = HX.css('--warn') || acc; ctx.fillRect(pw + 4, 1, bar - 2, a * (hh - 2)); ctx.fillStyle = tx3; ctx.fillText('GR ' + Math.abs(gr.v).toFixed(1), 4, 22); }
+      return;
+    }
     if (d.kind === 'eq') {
       [100, 1000, 10000].forEach((f) => { const x = Math.round((Math.log10(f) - Math.log10(20)) / 3 * w) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); });
       ctx.beginPath(); ctx.moveTo(0, hh / 2 + 0.5); ctx.lineTo(w, hh / 2 + 0.5); ctx.stroke();

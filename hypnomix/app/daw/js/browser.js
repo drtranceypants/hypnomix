@@ -253,7 +253,7 @@
     let arr = items();
     if (query) {
       arr = [];
-      Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => { if (n.toLowerCase().includes(query)) arr.push({ name: n, cat: k }); }));
+      Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => { if ((n + ' ' + what(n)).toLowerCase().includes(query)) arr.push({ name: n, cat: k }); }));
       Object.keys(placeFiles).forEach((pid) => {
         const st = placeFiles[pid];
         if (!st || !st.files) return;
@@ -279,6 +279,7 @@
       const isSel = isAudio ? (selItem && typeof selItem === 'object' && selItem.place === it.place && selItem.rel === it.rel) : (selItem === it.name);
       const ico = h('i.ico' + (k === 'afx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : '') + (isAudio ? '.audio' : ''));
       const sub = isAudio ? fmtMeta(it) : it.sub;
+      const w = isAudio || it.snap ? '' : what(it.name);   /* a plug-in's 1 to 3 words; never for a file or a snapshot that shares a name */
       const playBtn = isAudio ? h('button.br-play', {
         type: 'button', 'aria-label': 'Preview ' + it.name,
         onclick: (e) => { e.stopPropagation(); selItem = it; playPreview(it); },
@@ -298,7 +299,7 @@
           if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); selItem = it; HX.browserImport(it); }
           else if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); selItem = it; playPreview(it); }
         } : undefined,
-      }, playBtn || ico, h('span.br-name', null, it.name), sub ? h('small', null, sub) : null, switchBtn);
+      }, playBtn || ico, h('span.br-name', null, it.name), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, switchBtn);
       if (isAudio) {
         row.addEventListener('dragstart', (e) => {
           if (!e.dataTransfer) return;
@@ -318,8 +319,12 @@
     const st = !query && cat.startsWith('place:') ? placeFiles[cat.slice(6)] : null;
     if (st && st.truncated) list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, 'Showing the first ' + st.files.length + ' files: this folder is large'));
   }
+  /* what a plug-in of the engine's list is, in 1 to 3 words ("room reverb"): shown next to its name, and searched */
+  const what = (n) => (HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.whatFor(n)) || '';
   function hint(k, it) {
     if (it.audio) return it.name + (fmtMeta(it) ? ' · ' + fmtMeta(it) : '') + ' · drag onto a track to import (Enter: onto the selected track at the playhead), ▶ or Space to preview';
+    const w = it.snap ? '' : what(it.name);
+    if (w) return it.name + ' · ' + w + ' · double-click to add to the selected track';
     if (k === 'afx' || k === 'plug' && HX.mcp.connected || k === 'hx' && /^(hx|hypnomix) /i.test(it.name)) return it.name + ' · double-click to add to the selected track';
     if (it.name === 'Scan session…') return 'Run a HypnoMix scan and open Review';
     if (it.name === 'Vocal level check') return 'Ask the Assistant to check vocal levels';

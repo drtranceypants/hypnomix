@@ -1337,6 +1337,14 @@ def handle_post(path, body):
     if path == "/api/daw/import":                     # another DAW's project -> a new session (a job; the page polls)
         return 200, import_start(_text(body, "path"), _text(body, "out", required=False),
                                  allow_outside=body.get("allow_outside") is True)
+    if path == "/api/daw/plugins":                    # what each plug-in is, and what its own files declare (daw_plugins.py)
+        if not ENGINE.connected():
+            return 200, {"what": {}, "meta": {}}
+        from hypnomix.app import daw_plugins
+        try:
+            return 200, daw_plugins.for_engine(ENGINE.call, ENGINE.binary())
+        except Exception as e:
+            return 200, {"what": {}, "meta": {}, "error": str(e)}
     if path == "/api/daw/carries":                    # what a route carries that is not a vocal: the page's lanes refuse early
         return carries(_text(body, "track_id"))
     if path == "/api/daw/original":                   # a level lane's original line: the page's drags stop at 3 dB from it

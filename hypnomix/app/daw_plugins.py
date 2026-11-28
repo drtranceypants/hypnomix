@@ -1,0 +1,684 @@
+"""What HypnoMix Studio knows about a plug-in beyond what the engine's MCP surface says.
+
+The engine's `plugin_get_description` gives each control's label, range, flags and menu entries, but not its unit,
+its default, its group or the plug-in's presets, and `plugin_list_available` gives every LV2 plug-in the category
+"Plugin". The plug-ins declare all of that themselves, in files next to them:
+
+  LV2   the bundle's Turtle files: lv2:default, unit:unit, pg:group, rdfs:comment, pset:Preset, the plug-in's class
+        (lv2:ReverbPlugin ...) and whether it draws an inline display
+  Lua   the script's dsp_params () table (default, unit, doc) and its presets () table
+
+This module reads those files (it never loads or runs a plug-in) and answers POST /api/daw/plugins with, for the
+engine's list of plug-ins:
+
+  what   pluginId -> a 1 to 3 word description ("room reverb", "bus compressor"), for the browser and the device strip
+  meta   uniqueId -> {klass, inline, by, params: {key: {unit, def, doc, group, render}}, presets: [{name, values}]}
+         `by` says what a params key is: "port" (the LV2 port index = the engine's controlId) or "index" (the
+         position in the script's list = the engine's index); a preset's values are [key, value] pairs
+
+A description comes from, in order: the table below for the engine's own plug-ins; the table for the free plug-ins
+of the Store's catalogue (matched by the name the plug-in reports); the plug-in's own category (its LV2 class, or
+the category its format reports); a word in its own name; its kind (instrument, effect, utility, analyser). Nothing
+else is claimed about a plug-in, and a plug-in the user installed is only ever named at run time, never in this file.
+"""
+import os, re, sys, threading
+from pathlib import Path
+
+MAX_TTL = 4 * 1024 * 1024          # a bundle's Turtle file larger than this is not read
+MAX_LUA = 1024 * 1024
+
+# ---------------------------------------------------------------- descriptions
+# The engine's own plug-ins, by the name the engine lists.
+STOCK = {
+    "ACE Compressor": "compressor", "ACE Compressor (stereo)": "stereo compressor", "ACE Delay": "echo delay",
+    "ACE EQ": "parametric EQ", "ACE Expander": "expander", "ACE Expander (stereo)": "stereo expander",
+    "ACE Fluid Synth": "SoundFont player", "ACE Reasonable Synth": "simple synth", "ACE Reverb": "room reverb",
+    "ACE 5.1 to Stereo": "surround downmix", "ACE A/B Switch": "A/B switch", "ACE Amplifier": "gain",
+    "ACE Cross Fade": "crossfade", "ACE DTMF Phone": "phone tones", "ACE High/Low Pass Filter": "high/low-pass filter",
+    "ACE Inline Scope": "oscilloscope", "ACE Inline Spectrogram": "spectrogram", "ACE MIDI Monitor": "MIDI monitor",
+    "ACE Mono to Stereo Pan": "mono panner", "ACE Mute": "mute", "ACE Noise": "noise generator",
+    "ACE Notch Bank": "notch filters", "ACE Slow-Mute": "soft mute", "ACE Stereo Routing": "channel routing",
+    "Arpeggiator": "arpeggiator", "Arpeggiator (Barlow)": "rhythmic arpeggiator", "Arpeggiator (Raptor)": "pattern arpeggiator",
+    "AVL Drumkit MIDI Map": "drum note map", "DM10-mkII-Studio HiHat": "hi-hat note map",
+    "Hypnomix Bass Mono": "bass mono-maker", "Hypnomix Main": "mastering meter", "Hypnomix Probe": "track meter",
+    "Hypnomix Limiter": "peak limiter", "Hypnomix Saturator": "saturation", "Hypnomix Utility": "gain and width",
+    "LTC Reader": "timecode reader", "Lua IR Capture": "impulse capture", "MIDI Note Mapper": "note remapper",
+    "SinGen": "sine tone", "Voice/Level Activate": "level-triggered record",
+}
+
+# The Store catalogue's plug-ins (hypnomix/store/catalogue.json) and a few other open-source ones, by catalogue id: [(start of the plug-in's own name,
+# description)], the longest match wins. Sample content (sfz instruments, drum kits, packs) is not a plug-in and has
+# no entry. tests/test_daw_plugins.py checks every plug-in of the catalogue is here.
+KNOWN = {
+    "surge-xt": [("surge xt effects", "multi-effect"), ("surge xt", "hybrid synth")],
+    "dexed": [("dexed", "FM synth")],
+    "odin2": [("odin2", "analog-style synth"), ("odin 2", "analog-style synth")],
+    "six-sines": [("six sines", "FM synth")],
+    "cardinal": [("cardinal fx", "modular effect"), ("cardinal synth", "modular synth"), ("cardinal", "modular synth")],
+    "vaporizer2": [("vaporizer2", "wavetable synth")],
+    "ob-xf": [("ob-xf", "analog-style synth")],
+    "zynaddsubfx": [("zynaddsubfx", "additive synth")],
+    "yoshimi": [("yoshimi", "additive synth")],
+    "sfizz": [("sfizz", "SFZ sampler")],
+    "drumgizmo": [("drumgizmo", "acoustic drum sampler")],
+    "avldrums": [("avl drumkits", "acoustic drum kits"), ("black pearl", "acoustic drum kit"), ("red zeppelin", "acoustic drum kit"),
+                 ("blonde bop", "acoustic drum kit"), ("buskman", "percussion kit")],
+    "mpe-emulator": [("mpe emulator", "MPE MIDI effect")],
+    "airwindows-consolidated": [("airwindows consolidated", "effect collection"), ("airwindows", "effect collection")],
+    "dragonfly-reverb": [("dragonfly hall", "hall reverb"), ("dragonfly room", "room reverb"), ("dragonfly plate", "plate reverb"),
+                         ("dragonfly early", "early reflections"), ("dragonfly", "reverb")],
+    "chowtapemodel": [("chowtapemodel", "tape saturation"), ("chow tape", "tape saturation")],
+    "chowmatrix": [("chowmatrix", "delay matrix"), ("chow matrix", "delay matrix")],
+    "byod": [("byod", "guitar distortion"), ("byod (build your own distortion)", "guitar distortion")],
+    "valentine": [("valentine", "compressor and saturator")],
+    "gate12": [("gate-12", "trance gate"), ("gate12", "trance gate")],
+    "reevr": [("reev-r", "convolution reverb"), ("reevr", "convolution reverb")],
+    "time12": [("time-12", "envelope delay"), ("time12", "envelope delay")],
+    "filtr": [("filt-r", "envelope filter"), ("filtr", "envelope filter")],
+    "wolf-shaper": [("wolf shaper", "waveshaper")],
+    "zl-equalizer-2": [("zl equalizer", "parametric EQ"), ("zlequalizer", "parametric EQ")],
+    "zl-compressor": [("zl compressor", "compressor"), ("zlcompressor", "compressor")],
+    "master-me": [("master_me", "mastering chain"), ("master me", "mastering chain")],
+    "chowmultitool": [("chowmultitool", "EQ and tools"), ("chow multitool", "EQ and tools")],
+    "noise-repellent": [("noise repellent", "noise reduction")],
+    "rnnoise-voice": [("rnnoise", "voice noise suppressor"), ("noise suppressor", "voice noise suppressor"),
+                      ("real-time noise suppression", "voice noise suppressor")],
+    "aida-x": [("aida-x", "amp modeller")],
+    "qpitch": [("qpitch", "pitch correction")],
+    "stftpitchshift": [("stftpitchshift", "pitch shifter"), ("stft pitch", "pitch shifter")],
+    "fire": [("fire", "multiband distortion")],
+    "js80p": [("js80p", "hybrid synth")],
+    "overtonium": [("overtonium", "additive synth")],
+    "ca-72": [("ca-72", "mono analog-style synth")],
+    "resonarium": [("resonarium", "physical-modelling synth")],
+    "sfizioso-player": [("sfizioso", "SFZ sampler")],
+    "plugdata": [("plugdata", "patching environment")],
+    "ob-xd": [("ob-xd", "analog-style synth")],
+    "shortcircuit-xt": [("shortcircuit xt", "sampler")],
+    "chowkick": [("chowkick", "kick drum synth")],
+    "membrum": [("membrum", "drum synth")],
+    "zam-plugins": [("zam plugins", "dynamics and EQ"), ("zamcomp", "compressor"), ("zamulticomp", "multiband compressor"), ("zameq2", "parametric EQ"),
+                    ("zamgeq31", "graphic EQ"), ("zamgate", "gate"), ("zamtube", "tube saturation"), ("zamdelay", "delay"),
+                    ("zamdynamiceq", "dynamic EQ"), ("zamautosat", "saturation"), ("zamaximx2", "maximiser"),
+                    ("zamheadx2", "stereo widener"), ("zamverb", "reverb"), ("zamphono", "phono EQ"), ("zamgrains", "granular delay"),
+                    ("zalimx2", "limiter")],
+    "ildaeil": [("ildaeil", "plug-in host")],
+}
+
+# A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU
+# types, the engine's own category names), to plain words. Looked up lower-case, most specific first.
+CATEGORY = [
+    ("reverb", "reverb"), ("delay", "delay"), ("multibandcompressor", "multiband compressor"), ("compressor", "compressor"),
+    ("limiter", "limiter"), ("expander", "expander"), ("gate", "gate"), ("de-esser", "de-esser"), ("deesser", "de-esser"),
+    ("dynamics", "dynamics"), ("multieq", "multiband EQ"), ("parametriceq", "parametric EQ"), ("paraeq", "parametric EQ"),
+    ("equaliser", "EQ"), ("equalizer", "EQ"), ("eq", "EQ"),
+    ("highpass", "high-pass filter"), ("lowpass", "low-pass filter"), ("bandpass", "band-pass filter"), ("comb", "comb filter"),
+    ("allpass", "all-pass filter"), ("filter", "filter"),
+    ("waveshaper", "waveshaper"), ("distortion", "distortion"), ("saturation", "saturation"),
+    ("chorus", "chorus"), ("flanger", "flanger"), ("phaser", "phaser"), ("tremolo", "tremolo"), ("vibrato", "vibrato"),
+    ("modulation", "modulation"), ("modulator", "modulation"),
+    ("pitch shift", "pitch shifter"), ("pitchshift", "pitch shifter"), ("pitch", "pitch effect"),
+    ("spatial", "stereo effect"), ("stereo", "stereo effect"), ("spectral", "spectral effect"),
+    ("simulator", "amp or room simulator"), ("amplifier", "gain"), ("mixer", "mixer"), ("converter", "converter"),
+    ("function", "utility"), ("constant", "utility"), ("restoration", "restoration"), ("mastering", "mastering"),
+    ("analyser", "analyser"), ("analyzer", "analyser"), ("visualization", "analyser"), ("meter", "meter"),
+    ("drum", "drum instrument"), ("sampler", "sampler"), ("piano", "piano"), ("synth", "synth"),
+    ("oscillator", "tone generator"), ("generator", "generator"), ("instrument", "instrument"),
+    ("midi", "MIDI effect"), ("utility", "utility"), ("tools", "utility"),
+]
+# Words in a plug-in's own name that say what it is (whole words, lower-case).
+NAME_WORDS = [
+    ("reverb", "reverb"), ("verb", "reverb"), ("delay", "delay"), ("echo", "delay"), ("compressor", "compressor"), ("comp", "compressor"),
+    ("limiter", "limiter"), ("maximizer", "maximiser"), ("maximiser", "maximiser"), ("expander", "expander"), ("gate", "gate"),
+    ("deesser", "de-esser"), ("de-esser", "de-esser"), ("equalizer", "EQ"), ("equaliser", "EQ"), ("eq", "EQ"), ("filter", "filter"),
+    ("saturator", "saturation"), ("saturation", "saturation"), ("distortion", "distortion"), ("overdrive", "distortion"),
+    ("fuzz", "distortion"), ("chorus", "chorus"), ("flanger", "flanger"), ("phaser", "phaser"), ("tremolo", "tremolo"),
+    ("vibrato", "vibrato"), ("sampler", "sampler"), ("synth", "synth"), ("synthesizer", "synth"), ("organ", "organ"),
+    ("piano", "piano"), ("drums", "drum instrument"), ("drum", "drum instrument"), ("arpeggiator", "arpeggiator"),
+    ("meter", "meter"), ("analyzer", "analyser"), ("analyser", "analyser"), ("tuner", "tuner"), ("vocoder", "vocoder"),
+    ("amp", "amp simulator"), ("exciter", "exciter"), ("widener", "stereo widener"), ("panner", "panner"),
+]
+EMPTY_CATEGORIES = {"", "plugin", "unknown", "effect", "fx", "other", "none"}
+
+
+def _norm(s):
+    return re.sub(r"\s+", " ", str(s or "").strip().lower())
+
+
+def _known(name):
+    n, best = _norm(name), None
+    for rows in KNOWN.values():
+        for start, what in rows:
+            hit = n == start or (len(start) >= 6 and n.startswith(start))      # a short name ("fire") must be the whole name
+            if hit and (best is None or len(start) > len(best[0])):
+                best = (start, what)
+    return best[1] if best else None
+
+
+def _from_category(cat):
+    """A category in the format's words -> plain words, or None when it says nothing ("Plugin", "Fx")."""
+    for part in reversed([p for p in re.split(r"[|/:,]", str(cat or "")) if p.strip()]):   # "Fx|Reverb": the last part is the most specific
+        c = _norm(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", part.strip()).replace("Plugin", "")).strip()   # "ReverbPlugin" -> "reverb"
+        if c in EMPTY_CATEGORIES:
+            continue
+        flat = c.replace(" ", "")
+        for key, what in CATEGORY:
+            if key == c or key == flat or (len(key) > 3 and key in flat):
+                return what
+    return None
+
+
+def _from_name(name):
+    words = re.findall(r"[a-z][a-z-]*", _norm(name))
+    for key, what in NAME_WORDS:
+        if key in words:
+            return what
+    return None
+
+
+def describe(info, klass=None):
+    """One plug-in of plugin_list_available -> (description, where it came from)."""
+    name = str(info.get("name") or "")
+    if name in STOCK and (info.get("type") in ("lv2", "lua", "LV2", "Lua") or str(info.get("typeLabel")) in ("LV2", "Lua")):
+        return STOCK[name], "stock"
+    k = _known(name)
+    if k:
+        return k, "store"
+    for cat in (klass, info.get("category")):
+        c = _from_category(cat)
+        if c:
+            if c == "gain" and info.get("isInstrument"):
+                continue
+            return c, "category"
+    n = _from_name(name)
+    if n:
+        return n, "name"
+    if info.get("isInstrument"):
+        return "instrument", "kind"
+    if info.get("isAnalyzer"):
+        return "analyser", "kind"
+    io = info.get("nInputs") or {}
+    if info.get("needsMidiInput") and not io.get("audio"):
+        return "MIDI effect", "kind"
+    if info.get("isUtility"):
+        return "utility", "kind"
+    return "effect", "kind"
+
+
+# ---------------------------------------------------------------- Turtle (the subset LV2 bundles use)
+_TOKEN = re.compile(r'''
+    (?P<ws>\s+|\#[^\n]*)
+  | (?P<long>"""(?:[^"\\]|\\.|"(?!""))*"""|\'\'\'(?:[^'\\]|\\.|'(?!''))*\'\'\')
+  | (?P<str>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')
+  | (?P<iri><[^<>"{}|^`\\\s]*>)
+  | (?P<dir>@prefix|@base|PREFIX|BASE)
+  | (?P<lang>@[A-Za-z][A-Za-z0-9-]*)
+  | (?P<dt>\^\^)
+  | (?P<num>[+-]?(?:\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\d+(?:[eE][+-]?\d+)?))
+  | (?P<punct>[;,\[\]()]|\.(?![A-Za-z0-9_]))
+  | (?P<name>[A-Za-z_][\w.-]*:[\w.:%#/+-]*|_:[\w.-]+|:[\w.:%#/+-]*|[A-Za-z_][\w-]*)
+''', re.X)
+RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+
+
+class Graph(dict):
+    """subject -> {predicate: [objects]}; an object is ("iri", s), ("lit", value) or ("bnode", id)."""
+    def one(self, s, p, default=None):
+        v = self.get(s, {}).get(p)
+        return v[0] if v else default
+
+    def lit(self, s, p, default=None):
+        v = self.one(s, p)
+        return v[1] if v and v[0] == "lit" else default
+
+    def all(self, s, p):
+        return self.get(s, {}).get(p, [])
+
+
+def parse_turtle(text, graph=None, base=""):
+    """The triples of one Turtle file, added to `graph`. Tolerant: a statement it cannot read is skipped."""
+    g = graph if graph is not None else Graph()
+    toks, pos = [], 0
+    while pos < len(text):
+        m = _TOKEN.match(text, pos)
+        if not m:
+            pos += 1
+            continue
+        pos = m.end()
+        if m.lastgroup != "ws":
+            toks.append((m.lastgroup, m.group()))
+    prefixes, n, i = {}, len(toks), 0
+    bn = [len(g)]
+
+    def unescape(s):
+        return re.sub(r'\\(.)', lambda m: {"n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)), s)
+
+    def term(k):
+        kind, v = toks[k]
+        if kind == "iri":
+            u = v[1:-1]
+            return ("iri", u if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", u) else base + u), k + 1
+        if kind == "name":
+            if v == "a":
+                return ("iri", RDF_TYPE), k + 1
+            if v in ("true", "false"):
+                return ("lit", v == "true"), k + 1
+            if v.startswith("_:"):
+                return ("bnode", v), k + 1
+            if ":" not in v:
+                raise ValueError(v)
+            pre, _, local = v.partition(":")
+            return ("iri", prefixes.get(pre, pre + ":") + local), k + 1
+        if kind in ("str", "long"):
+            s = unescape(v[3:-3] if kind == "long" else v[1:-1])
+            k += 1
+            if k < n and toks[k][0] == "lang":
+                k += 1
+            elif k < n and toks[k][0] == "dt":
+                k += 2
+            return ("lit", s), k
+        if kind == "num":
+            return ("lit", float(v) if re.search(r"[.eE]", v) else int(v)), k + 1
+        if kind == "punct" and v == "[":
+            bn[0] += 1
+            b = ("bnode", f"_:b{bn[0]}")
+            k = pol(b[1], k + 1)
+            if toks[k] != ("punct", "]"):
+                raise ValueError("]")
+            return b, k + 1
+        if kind == "punct" and v == "(":
+            k += 1
+            while toks[k] != ("punct", ")"):
+                _, k = term(k)
+            return ("lit", None), k + 1
+        raise ValueError(v)
+
+    def pol(subj, k):
+        while k < n and not (toks[k][0] == "punct" and toks[k][1] in ".]"):
+            pred, k = term(k)
+            while True:
+                obj, k = term(k)
+                g.setdefault(subj, {}).setdefault(pred[1], []).append(obj)
+                if k < n and toks[k] == ("punct", ","):
+                    k += 1
+                    continue
+                break
+            if not (k < n and toks[k] == ("punct", ";")):
+                break
+            while k < n and toks[k] == ("punct", ";"):
+                k += 1
+        return k
+
+    while i < n:
+        try:
+            kind, v = toks[i]
+            if kind == "dir":
+                if v.lower().endswith("prefix"):
+                    prefixes[toks[i + 1][1].rstrip(":")] = toks[i + 2][1][1:-1]
+                    i += 3
+                else:
+                    i += 2
+                if i < n and toks[i] == ("punct", "."):
+                    i += 1
+                continue
+            subj, i = term(i)
+            i = pol(subj[1], i)
+            if i < n and toks[i] == ("punct", "."):
+                i += 1
+            else:
+                raise ValueError("no end of statement")
+        except (ValueError, IndexError):
+            while i < n and toks[i] != ("punct", "."):       # skip to the end of the statement that could not be read
+                i += 1
+            i += 1
+    return g
+
+
+LV2 = "http://lv2plug.in/ns/lv2core#"
+UNITS = "http://lv2plug.in/ns/extensions/units#"
+PG = "http://lv2plug.in/ns/ext/port-groups#"
+PSET = "http://lv2plug.in/ns/ext/presets#"
+RDFS = "http://www.w3.org/2000/01/rdf-schema#"
+PPROP = "http://lv2plug.in/ns/ext/port-props#"
+INLINE = "http://harrisonconsoles.com/lv2/inlinedisplay#interface"
+UNIT_SYMBOL = {"db": "dB", "hz": "Hz", "khz": "kHz", "mhz": "MHz", "ms": "ms", "s": "s", "min": "min", "pc": "%", "coef": "",
+               "bpm": "BPM", "cent": "ct", "semitone12TET": "st", "oct": "oct", "degree": "°", "midiNote": "note", "bar": "bars",
+               "beat": "beats", "frame": "frames", "m": "m", "cm": "cm", "mm": "mm", "km": "km", "inch": "in", "mile": "mi"}
+
+
+def _unit(g, obj):
+    """A unit:unit object -> (symbol, printf-style render or None)."""
+    if not obj:
+        return None, None
+    kind, v = obj
+    if kind == "iri" and v.startswith(UNITS) and v[len(UNITS):] in UNIT_SYMBOL:
+        return UNIT_SYMBOL[v[len(UNITS):]], None
+    sym, render = g.lit(v, UNITS + "symbol"), g.lit(v, UNITS + "render")
+    if sym is None and isinstance(render, str):                       # "%.2f dB": the unit is what follows the number
+        m = re.match(r"\s*%[-+ 0#]*\d*(?:\.\d+)?[a-zA-Z]\s*(.*)$", render)
+        sym = m.group(1).strip() if m else None
+    sym = sym.strip() if isinstance(sym, str) else None
+    return (sym or None), (render if isinstance(render, str) else None)
+
+
+def lv2_bundle(folder):
+    """One .lv2 bundle -> {plug-in URI: meta}. Reads the bundle's .ttl files only."""
+    g = Graph()
+    folder = Path(folder)
+    try:
+        files = sorted(p for p in folder.iterdir() if p.suffix == ".ttl" and p.is_file())
+    except OSError:
+        return {}
+    for f in files:
+        try:
+            if f.stat().st_size <= MAX_TTL:
+                parse_turtle(f.read_text(encoding="utf-8", errors="replace"), g, folder.as_uri() + "/")
+        except OSError:
+            continue
+    out = {}
+    for s, po in list(g.items()):
+        if LV2 + "port" not in po or s.startswith("_:"):
+            continue
+        klass = [o[1][len(LV2):] for o in po.get(RDF_TYPE, []) if o[0] == "iri" and o[1].startswith(LV2) and o[1] != LV2 + "Plugin"]
+        params, symbols = {}, {}
+        for kind, b in po[LV2 + "port"]:
+            types = {o[1] for o in g.all(b, RDF_TYPE)}
+            ix = g.lit(b, LV2 + "index")
+            if LV2 + "ControlPort" not in types or not isinstance(ix, int):
+                continue
+            sym = g.lit(b, LV2 + "symbol")
+            if isinstance(sym, str):
+                symbols[sym] = ix
+            m = {}
+            d = g.lit(b, LV2 + "default")
+            if isinstance(d, (int, float)) and not isinstance(d, bool):
+                m["def"] = d
+            unit, render = _unit(g, g.one(b, UNITS + "unit"))
+            if unit:
+                m["unit"] = unit
+            if render:
+                m["render"] = render
+            doc = g.lit(b, RDFS + "comment")
+            if isinstance(doc, str) and doc.strip():
+                m["doc"] = " ".join(doc.split())[:300]
+            grp = g.one(b, PG + "group")
+            if grp:
+                label = g.lit(grp[1], LV2 + "name") or g.lit(grp[1], RDFS + "label")
+                if isinstance(label, str) and label.strip():
+                    m["group"] = label.strip()
+            props = {o[1] for o in g.all(b, LV2 + "portProperty")}
+            if PPROP + "notOnGUI" in props:
+                m["notOnGui"] = True
+            if m:
+                params[str(ix)] = m
+        presets = []
+        for ps, ppo in g.items():
+            if ("iri", PSET + "Preset") not in ppo.get(RDF_TYPE, []) or ("iri", s) not in ppo.get(LV2 + "appliesTo", []):
+                continue
+            label = g.lit(ps, RDFS + "label")
+            values = []
+            for _, b in ppo.get(LV2 + "port", []):
+                sym, v = g.lit(b, LV2 + "symbol"), g.lit(b, PSET + "value")
+                if sym in symbols and isinstance(v, (int, float)) and not isinstance(v, bool):
+                    values.append([str(symbols[sym]), v])
+            if isinstance(label, str) and label.strip() and values:
+                presets.append({"name": label.strip(), "values": sorted(values, key=lambda x: int(x[0]))})
+        out[s] = {"by": "port", "klass": klass[0] if klass else "", "params": params,
+                  "inline": ("iri", INLINE) in po.get(LV2 + "extensionData", []),
+                  "presets": sorted(presets, key=lambda p: p["name"].lower())}
+    return out
+
+
+def lv2_dirs(engine=None):
+    """Where LV2 bundles are: the engine's own, then the standard folders of this system (LV2_PATH first)."""
+    out = []
+    if engine:
+        out.append(Path(engine).parent.parent / "lib" / "LV2")
+    for p in (os.environ.get("LV2_PATH") or "").split(os.pathsep):
+        if p:
+            out.append(Path(p))
+    home = Path.home()
+    if sys.platform == "darwin":
+        out += [home / "Library/Audio/Plug-Ins/LV2", Path("/Library/Audio/Plug-Ins/LV2")]
+    elif os.name == "nt":
+        out += [Path(os.environ.get("APPDATA") or home) / "LV2", Path(os.environ.get("COMMONPROGRAMFILES") or "C:/Program Files/Common Files") / "LV2"]
+    else:
+        out += [home / ".lv2", Path("/usr/local/lib/lv2"), Path("/usr/lib/lv2")]
+    seen, uniq = set(), []
+    for p in out:
+        if str(p) not in seen:
+            seen.add(str(p))
+            uniq.append(p)
+    return uniq
+
+
+# ---------------------------------------------------------------- Lua (a script's literal tables)
+class _Lua:
+    """Reads a Lua table constructor of literals. A value that is not a literal (a call, a variable, an expression)
+    reads as None: nothing is run."""
+    def __init__(self, text, pos):
+        self.s, self.i = text, pos
+
+    def ws(self):
+        s = self.s
+        while self.i < len(s):
+            if s[self.i].isspace():
+                self.i += 1
+            elif s.startswith("--[[", self.i):
+                e = s.find("]]", self.i)
+                self.i = len(s) if e < 0 else e + 2
+            elif s.startswith("--", self.i):
+                e = s.find("\n", self.i)
+                self.i = len(s) if e < 0 else e
+            else:
+                break
+
+    def string(self):
+        s, q = self.s, self.s[self.i]
+        if q == "[":
+            e = s.find("]]", self.i)
+            v, self.i = s[self.i + 2:e], e + 2
+            return v
+        j, out = self.i + 1, []
+        while j < len(s) and s[j] != q:
+            if s[j] == "\\" and j + 1 < len(s):
+                out.append({"n": "\n", "t": "\t"}.get(s[j + 1], s[j + 1]))
+                j += 2
+            else:
+                out.append(s[j])
+                j += 1
+        self.i = j + 1
+        return "".join(out)
+
+    def skip(self):
+        """Past an expression that is not a literal, up to the , ; or } that ends it."""
+        s, depth = self.s, 0
+        while self.i < len(s):
+            c = s[self.i]
+            if c in "\"'" or s.startswith("[[", self.i):
+                self.string()
+                continue
+            if s.startswith("--", self.i):
+                self.ws()
+                continue
+            if c in "({[":
+                depth += 1
+            elif c in ")]":
+                depth -= 1
+            elif c == "}":
+                if depth == 0:
+                    return
+                depth -= 1
+            elif c in ",;" and depth == 0:
+                return
+            self.i += 1
+
+    def value(self):
+        self.ws()
+        s, start = self.s, self.i
+        c = s[self.i] if self.i < len(s) else ""
+        v, ok = None, False
+        if c == "{":
+            v, ok = self.table(), True
+        elif c in "\"'" or s.startswith("[[", self.i):
+            v, ok = self.string(), True
+        else:
+            m = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)").match(s, self.i)
+            w = re.compile(r"(true|false|nil)\b").match(s, self.i)
+            if m:
+                t = m.group()
+                v, ok = (int(t, 16) if t.lower().lstrip("+-").startswith("0x") else float(t) if re.search(r"[.eE]", t) else int(t)), True
+                self.i = m.end()
+            elif w:
+                v, ok = {"true": True, "false": False, "nil": None}[w.group(1)], True
+                self.i = w.end()
+        self.ws()
+        if not ok or (self.i < len(s) and s[self.i] not in ",;}]"):    # 2 * x, f (y), "a" .. b: not a literal
+            self.i = start if not ok else self.i
+            self.skip()
+            return None
+        return v
+
+    def table(self):
+        s = self.s
+        self.i += 1
+        arr, rec = [], {}
+        while True:
+            self.ws()
+            if self.i >= len(s):
+                raise ValueError("unfinished table")
+            if s[self.i] == "}":
+                self.i += 1
+                break
+            key = None
+            m = re.compile(r"([A-Za-z_]\w*)\s*=(?!=)").match(s, self.i)
+            if m:
+                key, self.i = m.group(1), m.end()
+            elif s[self.i] == "[" and not s.startswith("[[", self.i):
+                self.i += 1
+                key = self.value()
+                self.ws()
+                if s[self.i] != "]":
+                    raise ValueError("]")
+                self.i += 1
+                self.ws()
+                if s[self.i] != "=":
+                    raise ValueError("=")
+                self.i += 1
+            v = self.value()
+            if key is None:
+                arr.append(v)
+            else:
+                rec[key] = v
+            self.ws()
+            if self.i < len(s) and s[self.i] in ",;":
+                self.i += 1
+        if arr and not rec:
+            return arr
+        if arr:
+            rec["__array"] = arr
+        return rec
+
+
+def _lua_table(text, func):
+    """The first table constructor in `function <func> ()`, or None."""
+    m = re.search(r"\bfunction\s+" + func + r"\s*\(", text)
+    if not m:
+        return None
+    b = text.find("{", m.end())
+    if b < 0:
+        return None
+    try:
+        return _Lua(text, b).table()
+    except (ValueError, IndexError):
+        return None
+
+
+def lua_script(path):
+    """One Lua plug-in script -> meta (params by position in its dsp_params list), or None."""
+    p = Path(path)
+    try:
+        if p.suffix != ".lua" or p.stat().st_size > MAX_LUA:
+            return None
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    rows = _lua_table(text, "dsp_params")
+    if not isinstance(rows, list):
+        return None
+    params, names = {}, []
+    for ix, r in enumerate(rows):
+        if not isinstance(r, dict):
+            names.append(None)
+            continue
+        names.append(r.get("name") if isinstance(r.get("name"), str) else None)
+        m = {}
+        d = r.get("default")
+        if isinstance(d, (int, float)) and not isinstance(d, bool):
+            m["def"] = d
+        if isinstance(r.get("unit"), str) and r["unit"].strip():
+            m["unit"] = r["unit"].strip()
+        if isinstance(r.get("doc"), str) and r["doc"].strip():
+            m["doc"] = " ".join(r["doc"].split())[:300]
+        if m:
+            m["name"] = names[-1]
+            params[str(ix)] = m
+    presets = []
+    for r in (_lua_table(text, "presets") or []) if isinstance(_lua_table(text, "presets"), list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not isinstance(r.get("params"), dict):
+            continue
+        values = []
+        for k, v in r["params"].items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            ix = k if isinstance(k, int) else (names.index(k) if k in names else None)
+            if isinstance(ix, int) and 0 <= ix < len(names):
+                values.append([str(ix), v])
+        if values:
+            presets.append({"name": r["name"], "values": sorted(values, key=lambda x: int(x[0]))})
+    return {"by": "index", "klass": "", "inline": bool(re.search(r"\bfunction\s+render_inline\s*\(", text)),
+            "params": params, "names": names, "presets": presets}
+
+
+# ---------------------------------------------------------------- the answer
+_cache = {"key": None, "value": None}
+_lock = threading.Lock()
+
+
+def catalogue(plugins, engine=None, dirs=None):
+    """plugin_list_available's plug-ins -> {"what": {pluginId: {what, from}}, "meta": {uniqueId: meta}}."""
+    lv2 = {}
+    if any(str(p.get("typeLabel") or p.get("type") or "").lower() == "lv2" for p in plugins):
+        for d in (dirs if dirs is not None else lv2_dirs(engine)):
+            try:
+                bundles = sorted(b for b in Path(d).iterdir() if b.suffix == ".lv2" and b.is_dir())
+            except OSError:
+                continue
+            for b in bundles:
+                for uri, m in lv2_bundle(b).items():
+                    lv2.setdefault(uri, m)                       # the first folder wins, as in the engine
+    what, meta = {}, {}
+    for p in plugins:
+        kind = str(p.get("typeLabel") or p.get("type") or "").lower()
+        uid = str(p.get("uniqueId") or "")
+        m = None
+        if kind == "lv2":
+            m = lv2.get(uid)
+        elif kind == "lua" and str(p.get("path") or "").endswith(".lua"):
+            m = lua_script(p["path"])
+        if m and uid:
+            meta[uid] = m
+        w, src = describe(p, (m or {}).get("klass"))
+        what[str(p.get("pluginId") or uid or p.get("name"))] = {"what": w, "from": src}
+    return {"what": what, "meta": meta}
+
+
+def for_engine(engine_call, engine=None):
+    """Ask the engine for its plug-ins and describe them (kept until the list changes)."""
+    r = engine_call("tools/call", {"name": "plugin_list_available", "arguments": {}}) or {}
+    plugins = (r.get("structuredContent") or {}).get("plugins") or []
+    key = (str(engine), tuple(sorted(str(p.get("pluginId")) for p in plugins)))
+    with _lock:
+        if _cache["key"] != key:
+            _cache.update(key=key, value=catalogue(plugins, engine))
+        return _cache["value"]

@@ -75,3 +75,27 @@
 .noeng-box pre.eng { margin: 0; white-space: pre-wrap; color: var(--tx3); font: 500 var(--fs-xs)/1.5 var(--mono); }
 .noeng-box pre.eng:empty { display: none; }
 .hx-confirm .confirm-body { display: flex; flex-direction: column; gap: var(--s3); }
+
+/* the device strip: what a plug-in is, its presets, every control in its groups (js/devices.js) */
+.dev-what { color: var(--tx3); font-size: var(--fs-xs); white-space: nowrap; }
+.dev-t .dev-pre { height: 14px; padding: 0 5px; border: 1px solid var(--line2); border-radius: var(--r1); background: transparent; color: var(--tx2); font-size: 8.5px; cursor: pointer; flex: none; }
+.dev-t .dev-pre:hover { color: var(--tx0); border-color: var(--acc); }
+.dev-b > .params, .pgroup > .params { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 60px; grid-template-rows: repeat(var(--rows, 3), auto); }
+.pgroup .param .label, .dev-b > .params .param .label { max-width: 60px; letter-spacing: .02em; }
+.pgroup { display: flex; flex-direction: column; gap: var(--s2); flex: none; }
+.pgroup + .pgroup { border-left: 1px solid var(--line); padding-left: var(--s4); }
+.pg-h { display: flex; gap: var(--s2); align-items: center; height: 12px; padding: 0; border: 0; background: transparent; color: var(--tx3); font-size: 8.5px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-align: left; }
+button.pg-h { cursor: pointer; }
+button.pg-h:hover { color: var(--tx0); }
+.pg-h i { font-style: normal; color: var(--tx2); border: 1px solid var(--line2); border-radius: var(--r1); padding: 0 3px; }
+.pgroup.shut .pg-h { writing-mode: vertical-rl; height: auto; }
+.param.wide .label { cursor: default; }
+.psel { width: 60px; height: 18px; margin-top: 4px; padding: 0 1px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: 8.5px; }
+.psel:focus { outline: 1px solid var(--acc); }
+.dev-b .viz.real { width: 190px; flex: none; }
+.hx-pick .pick-item.none { cursor: default; }
+.hx-pick > .label { color: var(--tx3); font-size: var(--fs-xs); }
+.dev-b > .pmore { align-self: flex-start; white-space: nowrap; }
+/* the browser and the + list: what a plug-in is, next to its name */
+.br-item .what { margin-left: var(--s3); color: var(--tx3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
+.br-item .what + small { margin-left: auto; }
