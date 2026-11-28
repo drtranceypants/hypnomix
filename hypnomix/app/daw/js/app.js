@@ -35,8 +35,8 @@
     }
     if (HX.cues && HX.cues.tracks) {
       for (const id in HX.cues.tracks) {
-        const slots = HX.cues.tracks[id];
-        if (Array.isArray(slots) && slots.some((s) => s && (s.name || s.clip))) { used.push('cues'); break; }
+        const ct = HX.cues.tracks[id];   /* cues.js: { playingSlot, slots: { n: slot }, name, dataType } */
+        if (ct && ct.slots && Object.keys(ct.slots).length) { used.push('cues'); break; }
       }
     }
     if (HX.auto && HX.auto.data) {
@@ -657,6 +657,7 @@
   HX.on('live', () => { if (HX.mcp.connected) setConn('on', 'Engine'); HX.syncSimpleNotice(); });
   HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); HX.syncSimpleNotice(); });
   HX.on('select', () => { if (HX.isSimple() && HX.mountMixer) HX.mountMixer(); });
+  HX.on('cues-structure', () => HX.syncSimpleNotice());   /* cues, takes and sidechains are read after the session: name them once they arrive */
 
   /* ── boot ── */
   /* the theme was set before first paint in index.html */

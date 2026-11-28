@@ -227,7 +227,7 @@
       takes.forEach((k) => k.clips.forEach((c) => c.loading && HX.loadClipPeaks && HX.loadClipPeaks(c)));
       changed = true;
     }
-    if (changed) { HX.renderArrangeHeaders && HX.renderArrangeHeaders(); HX.arrange.dirty = true; }
+    if (changed) { HX.renderArrangeHeaders && HX.renderArrangeHeaders(); HX.arrange.dirty = true; if (HX.syncSimpleNotice) HX.syncSimpleNotice(); }
   };
 
   /* HX.findClip falls back to this (store.js), so a take's peaks load and draw like any region's */

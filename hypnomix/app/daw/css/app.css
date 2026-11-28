@@ -131,19 +131,21 @@ button { cursor: default; }
 .app.browser-min .browser { display: none; }
 .app[data-layout="simple"] { --browser-w: 0px; }
 .app[data-layout="simple"] .browser { display: none; }
+.app[data-layout="simple"] .brand { width: auto; }   /* no browser column: the session name keeps its room */
 .app[data-layout="simple"] .sc-row { display: none; }
 .app[data-layout="simple"] .tog.tk, .app[data-layout="simple"] #tempoBtn, .app[data-layout="simple"] #groupBtn { display: none; }
 .layout-seg button { padding: 0 var(--s4); }
+/* the views fill .main (absolute, inset 0): in Simple the one-line notice sits above them, not under them */
 .simple-notice {
-  display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s5);
-  background: var(--bg2); border-bottom: 1px solid var(--line); color: var(--tx2); font-size: var(--fs-s); flex: none;
+  position: absolute; top: 0; left: 0; right: 0; height: 30px; box-sizing: border-box; z-index: 2;
+  display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s5); white-space: nowrap; overflow: hidden;
+  background: var(--bg2); border-bottom: 1px solid var(--line); color: var(--tx2); font-size: var(--fs-s);
 }
+.app[data-layout="simple"] .main > .view { top: 30px; }
 .simple-notice .link-btn {
   background: none; border: 0; padding: 0; color: var(--acc); font-weight: 500; text-decoration: underline; cursor: pointer;
 }
 .simple-notice .link-btn:hover { color: var(--tx0); }
-.main { grid-area: main; display: flex; flex-direction: column; }
-.main > .view { flex: 1 1 auto; min-height: 0; }
 .topbar { grid-area: top; }
 .browser { grid-area: browser; }
 .main { grid-area: main; }

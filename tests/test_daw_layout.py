@@ -235,10 +235,23 @@ const S = HX.S, h = HX.h, app = appEl;
 HX.setView = (v) => { S.ui.view = v; };
 HX.takes = { data: { t1: { takes: [{ id: 'k1' }] } } };
 HX.auto = { data: { t1: { lanes: { gain: { points: [{ t: 0, v: 0 }] }, pan_azimuth: { points: [{ t: 0, v: 0 }] } } } } };
+HX.cues = { tracks: { t1: { playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop' } }, name: 'Keys' } } };
 """ + m.group(1) + """
 console.log(JSON.stringify({ used: HX.simpleHiddenFeatures() }));
 """)
-        self.assertEqual(out["used"], ["takes", "automation"])
+        self.assertEqual(out["used"], ["takes", "cues", "automation"])
+
+    def test_notice_sits_above_the_views_not_under_them(self):
+        css = read("css/app.css")
+        # the views are absolute with inset 0: the notice must be lifted over them and the views moved down in Simple
+        self.assertRegex(css, r"\.simple-notice \{[^}]*position: absolute;[^}]*z-index: 2;")
+        self.assertIn('.app[data-layout="simple"] .main > .view { top: 30px; }', css)
+        app_js = read("js/app.js")
+        self.assertIn("HX.on('cues-structure', () => HX.syncSimpleNotice());", app_js)
+        auto_js = read("js/automation.js")
+        # a tempo track left shown in Full is not drawn in Simple (its button is hidden there)
+        self.assertIn("A.tempo.shown && !HX.isSimple()", auto_js)
+        self.assertIn("if (!A.tempo.shown || HX.isSimple()) return [];", auto_js)
 
 
 if __name__ == "__main__":
