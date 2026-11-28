@@ -60,6 +60,11 @@
 
   /* ── the rules, as the drag uses them (engineer/automation_rules.py is the one the app enforces) ── */
   const PLAYING = ['play', 'touch', 'latch'];
+  /* the modes of a lane, as the engine names them and as the person reads them: Off keeps the control where it is, Read plays the points,
+     Touch and Latch play them until the control is moved while rolling (Latch then keeps writing), Write records every move while rolling */
+  const MODES = [['manual', 'Off'], ['play', 'Read'], ['touch', 'Touch'], ['latch', 'Latch'], ['write', 'Write']];
+  const modeWord = (s) => (MODES.find((m) => m[0] === (s || 'manual')) || MODES[0])[1];
+  A.modeWord = modeWord;
   const plays = (lane) => !!(lane && PLAYING.includes(lane.state) && lane.points.length);
   const rate = (t0, t1, d) => (Math.abs(d) < 1e-9 ? 0 : t1 - t0 <= 1e-9 ? Infinity : (S_PEAK * Math.abs(d)) / (t1 - t0));
   /* the most a level point may move from a neighbour `dt` seconds away: under 7 dB/s at the S-curve's peak (how far it
@@ -273,7 +278,7 @@
     const boxes = d.controls.map((c) => {
       const box = h('input', { type: 'checkbox', value: c.control });
       box.checked = now.has(c.control);
-      return h('label.auto-pick', null, box, ' ' + c.name + (c.points ? ' · ' + c.points + ' point' + (c.points === 1 ? '' : 's') : ''));
+      return h('label.auto-pick', null, box, ' ' + c.name + (c.points ? ' · ' + c.points + ' point' + (c.points === 1 ? '' : 's') : '') + (c.state && c.state !== 'manual' ? ' · ' + modeWord(c.state) : ''));
     });
     const mixed = d.carries && d.carries.others && d.carries.others.length ? ' ' + t.name + ' carries ' + d.carries.others.slice(0, 6).join(', ') + '.' : '';
     const note = d.facts && (d.facts.isBus || d.facts.isMaster || d.facts.busOfGroup) ? h('small', null, 'A bus: its level and its plug-in parameters are never automated while it carries any track that is not a vocal (automate the vocal tracks instead).' + mixed) : null;
@@ -291,15 +296,18 @@
       const info = infoOf(t, r.control), lane = laneOf(t, r.control);
       const sel = A.sel && A.sel.trackId === t.id && A.sel.control === r.control ? lane.points[A.sel.i] : null;
       const on = lane.state && lane.state !== 'manual';
-      const st = h('button.auto-state', { type: 'button', 'aria-pressed': String(!!on), 'aria-label': 'Play the ' + info.name + ' automation of ' + t.name,
-        'data-info': on ? 'Playing this automation · click to switch it off (manual: the control stays where it is)' : 'Not playing (manual) · click to play the points',
-        onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); A.setState(t, r.control, on ? 'manual' : 'play'); } }, on ? 'Play' : 'Off');
+      const st = h('select.auto-state', { 'aria-pressed': String(!!on), 'aria-label': 'Mode of the ' + info.name + ' automation of ' + t.name + ': ' + modeWord(lane.state),
+        'data-info': 'Mode · Off: the control stays where it is · Read: plays the points · Touch: plays them until you move the control while rolling · Latch: like Touch, and keeps writing · Write: records every move while rolling',
+        onpointerdown: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(), onclick: (e) => e.stopPropagation(),
+        onchange: (e) => { e.stopPropagation(); Promise.resolve(A.setState(t, r.control, e.target.value)).then((p) => { if (!p) A.refreshHeaders(); }); } },
+        ...MODES.map((m) => h('option', { value: m[0] }, m[1])));
+      st.value = MODES.some((m) => m[0] === lane.state) ? lane.state : 'manual';
       const hide = h('button.auto-hide', { type: 'button', 'aria-label': 'Hide the ' + info.name + ' lane of ' + t.name, 'data-info': 'Hide this lane (the automation stays)',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); setShown(t, shownOf(t).filter((c) => c !== r.control)); } }, '×');
       const n = lane.points.length;
-      const sub = (sel ? 'point ' + (A.sel.i + 1) + ': ' + fmt(info, sel.v) + ' at ' + sel.t.toFixed(2) + ' s' : n + ' point' + (n === 1 ? '' : 's')) + (isLevel(r.control) ? ' · S-curves' : '');
+      const sub = (sel ? 'point ' + (A.sel.i + 1) + ': ' + fmt(info, sel.v) + ' at ' + sel.t.toFixed(2) + ' s' : n + ' point' + (n === 1 ? '' : 's')) + (isLevel(r.control) ? ' · S-curves' : '') + (lane.recorded ? ' · ' + lane.recorded + ' recorded' : '');
       const el = h('div.th.auto', { style: { height: LANE_H + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'auto:' + t.id + ':' + r.control,
-        'aria-label': info.name + ' automation of ' + t.name + ', ' + n + ' point' + (n === 1 ? '' : 's') + (on ? ', playing' : ', off') + '. Left and right arrows pick a point, up and down move it, A adds one at the playhead, Delete removes it, P plays or stops',
+        'aria-label': info.name + ' automation of ' + t.name + ', ' + n + ' point' + (n === 1 ? '' : 's') + (on ? ', ' + modeWord(lane.state) : ', off') + '. Left and right arrows pick a point, up and down move it, A adds one at the playhead, Delete removes it, P plays or stops',
         'data-info': info.name + ' automation of ' + t.name + ' · ← → pick a point, ↑ ↓ move it, A add at the playhead, Delete remove, P play/off · one undo step each',
         onpointerdown: () => HX.select(t.id), onkeydown: (e) => keys(e, t, r.control) },
         h('i.chip', { style: { background: t.color, opacity: 0.6 } }),
@@ -554,12 +562,12 @@
   A.setState = function (t, control, state) {
     const lane = laneOf(t, control); if (!lane) return null;
     const info = infoOf(t, control);
-    if (state === 'play' && !PLAYING.includes(lane.state)) {
+    if (PLAYING.includes(state) && !PLAYING.includes(lane.state)) {
       /* its points become heard instead of the control's value: the same rules as a write (the app checks it again) */
       const why = (lane.points.length ? busRefusal(t.id, control) : '') || playProblem(control, lane.points, info && info.current, A.originalOf(t, control));
-      if (why) { HX.toast(why.indexOf('not written') === 0 ? why : 'Not switched to play: ' + why + ' (smooth-automation rules)', 5200); A.refreshHeaders(); return null; }
+      if (why) { HX.toast(why.indexOf('not written') === 0 ? why : 'Not switched to ' + modeWord(state) + ': ' + why + ' (smooth-automation rules)', 5200); A.refreshHeaders(); return null; }
     }
-    return HX.commit((state === 'manual' ? 'Stop playing ' : 'Play ') + 'the ' + info.name + ' automation of ' + t.name,
+    return HX.commit('Set the ' + info.name + ' automation of ' + t.name + ' to ' + modeWord(state),
       [{ trackId: t.id, param: 'autoState', key: control, before: lane.state || 'manual', after: state }]);
   };
 
@@ -605,6 +613,30 @@
     }
   }
   A.keys = keys;
+
+  /* the transport stopped: lanes that were recording (Touch, Latch, Write) are read again, so the points the engine kept show,
+     and the lane says how many are new */
+  let rolling = false;
+  HX.on('transport', () => {
+    const now = !!(HX.T && HX.T.playing);
+    const stopped = rolling && !now;
+    rolling = now;
+    if (!stopped || !HX.mcp.connected) return;
+    setTimeout(async () => {
+      for (const id in A.data) {
+        const d = A.data[id];
+        for (const c in d.lanes) {
+          const lane = d.lanes[c];
+          if (!['touch', 'latch', 'write'].includes(lane.state)) continue;
+          const had = lane.points.length;
+          try { await A.loadLane(id, c); } catch (e) { continue; }
+          const l2 = d.lanes[c];
+          if (l2 && l2.points.length > had) l2.recorded = l2.points.length - had;
+        }
+      }
+      A.refreshHeaders();
+    }, 400);   // the engine thins what it recorded as it stops
+  });
 
   /* the headers again, keeping the focus where it was (arrange.js puts it back by data-hk) */
   A.refreshHeaders = () => { HX.renderArrangeHeaders && HX.renderArrangeHeaders(); HX.arrange.dirty = true; };

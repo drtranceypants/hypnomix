@@ -222,7 +222,7 @@ A.setState(tr, 'gain', 'play');
 var ok = commits.length > n ? commits[commits.length - 1].op.after : toasts[toasts.length - 1];
 print(JSON.stringify({ play: play, add: add, line: line, ok: ok }));
 """)
-        self.assertIn("Not switched to play", r["play"])                    # the old -6 dB would jump in
+        self.assertIn("Not switched to Read", r["play"])                    # the old -6 dB would jump in
         self.assertIn("Not written", r["add"])                              # a point added switches it to play
         self.assertEqual(r["line"], 0)                                       # heard: the fader's own value
         self.assertEqual(r["ok"], "play")                                    # points on its value: allowed
@@ -462,6 +462,99 @@ class ProxyRoundThree(unittest.TestCase):
             code, r = D.handle_post("/api/daw/original", {"track_id": "2", "control": "gain"})
             self.assertEqual((code, r), (200, {"value": -1.0, "kept": True}))
             self.assertEqual(D.handle_post("/api/daw/original", {"track_id": "2", "control": "pan_azimuth"})[0], 400)
+
+
+class ModeMenu(unittest.TestCase):
+    """Off, Read, Touch, Latch, Write on a lane (r16 fix-auto-write-ui): the page sends the chosen state, frees the controls
+    while a Touch or Latch lane rolls, and reads a lane again when the transport stops."""
+
+    RICH_H = r"""
+  h: function (sel, attrs) { var el = { tag: sel, attrs: attrs || {}, kids: [], classList: { toggle: function () {}, add: function () {} }, setAttribute: function () {}, append: function () {} };
+    for (var i = 2; i < arguments.length; i++) [].concat(arguments[i]).forEach(function (k) { if (k != null && k !== false) el.kids.push(k); }); return el; },"""
+
+    def rich(self, body):
+        import re as _re
+        saved = STANDINS
+        src = _re.sub(r"  h: function \(\) \{ return \{[^\n]*\n", self.RICH_H.lstrip("\n") + "\n", saved, count=1)
+        self.assertNotEqual(src, saved)
+        globals()["STANDINS"] = src
+        try:
+            return run_js(self, body)
+        finally:
+            globals()["STANDINS"] = saved
+
+    def test_the_menu_lists_the_five_modes_and_says_read_not_play(self):
+        r = self.rich(SETUP + r"""
+var rows = A.headers(tr);
+function walk(n, out) { (n.kids || []).forEach(function (k) { if (k && typeof k === 'object') { out.push(k); walk(k, out); } }); return out; }
+var all = walk(rows[0], []);
+var sel = all.filter(function (k) { return /^select/.test(k.tag); })[0];
+var opts = all.filter(function (k) { return k.tag === 'option'; });
+print(JSON.stringify({ menu: !!sel, opts: opts.map(function (o) { return o.attrs.value + '=' + o.kids[0]; }), value: sel && sel.value, label: sel && sel.attrs['aria-label'] }));
+""")
+        self.assertTrue(r["menu"])
+        self.assertEqual(r["opts"], ["manual=Off", "play=Read", "touch=Touch", "latch=Latch", "write=Write"])
+        self.assertEqual(r["value"], "play")                                  # the lane is playing: it reads "Read"
+        self.assertIn(": Read", r["label"])
+        src = (DAW / "js" / "automation.js").read_text(encoding="utf-8")
+        self.assertNotIn("'Play' : 'Off'", src)
+
+    def test_each_mode_sends_its_state_as_one_undo_step(self):
+        r = run_js(self, SETUP + r"""
+d.lanes.pan_azimuth = { points: [], state: 'manual' };
+var sent = [];
+['play', 'touch', 'latch', 'write', 'manual'].forEach(function (m) { A.setState(tr, 'pan_azimuth', m); var c = commits[commits.length - 1]; sent.push([c.op.param, c.op.key, c.op.after, c.label]); d.lanes.pan_azimuth.state = m; });
+print(JSON.stringify(sent));
+""")
+        self.assertEqual([x[2] for x in r], ["play", "touch", "latch", "write", "manual"])
+        self.assertTrue(all(x[0] == "autoState" and x[1] == "pan_azimuth" for x in r))
+        self.assertIn("to Touch", r[1][3])
+
+    def test_touch_and_latch_free_the_controls_while_rolling_and_write_never_holds(self):
+        from tests.test_daw_keys import TRACKS, run_js as keys_js
+        r = keys_js(self, TRACKS + r"""
+HX.T = { playing: false };
+var op = { trackId: 'a', param: 'fader' }, out = {};
+['play', 'touch', 'latch', 'write', 'manual'].forEach(function (m) {
+  HX.setAuto('a', { gain: m });
+  HX.T.playing = false; var stopped = HX.autoHeld(op);
+  HX.T.playing = true; var rolling = HX.autoHeld(op);
+  out[m] = [stopped, rolling];
+});
+print(JSON.stringify(out));
+""", ["store.js"])
+        self.assertEqual(r["play"], ["play", "play"])
+        self.assertEqual(r["touch"], ["touch", ""])
+        self.assertEqual(r["latch"], ["latch", ""])
+        self.assertEqual(r["write"], ["", ""])
+        self.assertEqual(r["manual"], ["", ""])
+
+    def test_after_stop_a_recording_lane_is_read_again_and_says_how_many_points(self):
+        r = run_js(self, SETUP + r"""
+d.lanes.gain = { points: [{ t: 10, v: 0 }], state: 'touch' };
+HX.mcp.connected = true; HX.setAuto = function () {}; HX.T = { playing: true };
+HX.mcp.call = function (tool) { return Promise.resolve({ state: 'touch', pointList: [{ time: 10, value: 0 }, { time: 11, value: -1 }, { time: 12, value: -2 }, { time: 13, value: -1 }] }); };
+var timers = []; setTimeout = function (f, ms) { timers.push([f, ms]); return 1; };
+handlers.transport.forEach(function (f) { f(); });              /* rolling */
+HX.T.playing = false; handlers.transport.forEach(function (f) { f(); });   /* stopped */
+var n = timers.length;
+new Promise(function (ok) { var go = timers[0][0](); (go && go.then ? go : Promise.resolve()).then(ok); }).then(function () {
+  return new Promise(function (ok) { var k = 0; (function w() { if (A.data.t1.lanes.gain.points.length === 4 || ++k > 40) ok(); else Promise.resolve().then(w); })(); });
+}).then(function () { var l = A.data.t1.lanes.gain; print(JSON.stringify({ n: n, delay: timers[0][1], points: l.points.length, recorded: l.recorded })); });
+""")
+        self.assertEqual(r["n"], 1)
+        self.assertEqual(r["delay"], 400)
+        self.assertEqual((r["points"], r["recorded"]), (4, 3))
+
+    def test_an_empty_off_lane_takes_its_first_point_from_add(self):
+        r = run_js(self, SETUP + r"""
+d.lanes.gain = { points: [], state: 'manual' };
+A.add(tr, 'gain', 5);
+var c = commits[commits.length - 1];
+print(JSON.stringify({ label: c.label, points: c.op.after.call.args.points.length, tool: c.op.after.call.tool, at: c.op.after.call.args.points[0].time }));
+""")
+        self.assertEqual((r["points"], r["tool"], r["at"]), (1, "automation_write", 5))
+        self.assertIn("Add a", r["label"])
 
 
 if __name__ == "__main__":

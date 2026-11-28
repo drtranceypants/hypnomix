@@ -451,7 +451,7 @@ shared op path: dragging a point writes the stretch from the point before it to 
 outer points are written again as read: the engine reports values to 0.001 dB, and a guard point beside a point read
 that way would be a jump it refuses; level controls with `curve: s_curve`), a double-click adds one point on the line
 as it is (nothing heard changes), ⌥-click or Delete removes a point (a level point by writing its neighbours again as
-one S-curve, any other with `automation_clear`), and Play / Off is `automation_set_state` (not an engine undo step, as
+one S-curve, any other with `automation_clear`), and the lane's mode menu (Off, Read, Touch, Latch, Write; Read is the engine's `play`) is `automation_set_state` (not an engine undo step, as
 in the editor: its undo sets the old state again). Undo and redo go through `session_undo` / `session_redo`, checked
 against the engine's step names (*write automation*, *clear automation*), and the lane is read back after each. On a
 focused lane header the keys are ← → (pick a point), ↑ ↓ (move it 0.5 dB, ⇧ 0.1 dB), A or + (add at the playhead),

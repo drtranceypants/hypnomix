@@ -377,7 +377,7 @@
   };
 
   /* ── a control that follows its automation ──
-     While a control's automation plays (state play, touch or latch) the engine keeps the control on its automation
+     While a control's automation plays (state play; touch and latch while stopped) the engine keeps the control on its automation
      line and ignores a move made by hand, WITHOUT an error: the fader used to follow the mouse and jump back at the
      next read. The page keeps each track's automation states (t.auto: control → state, read by js/live.js) and
      refuses such a move before it is sent: the control is drawn held, says why, and a press on it asks whether to
@@ -388,8 +388,11 @@
   HX.autoControl = (op) => (AUTO_CONTROL[op.param] ? AUTO_CONTROL[op.param](op) : null);
   HX.autoHeld = function (op) {
     const t = HX.track(op.trackId), c = HX.autoControl(op), st = t && t.auto && c ? t.auto[c] : '';
-    return AUTO_HOLDS.includes(st) ? st : '';
+    if (st === 'touch' || st === 'latch') return HX.T && HX.T.playing ? '' : st;   // rolling: a move is a touch, the engine records it
+    return st === 'play' ? st : '';
   };
+  /* Touch and Latch hold or free their controls as the transport starts and stops: the controls are drawn again */
+  HX.on('transport', () => HX.allTracks().forEach((t) => { if (t.auto && Object.keys(t.auto).some((k) => t.auto[k] === 'touch' || t.auto[k] === 'latch')) HX.emit('param', { trackId: t.id, param: 'auto' }); }));
   HX.heldReason = function (op) {
     if (!HX.autoHeld(op)) return '';
     const t = HX.track(op.trackId);
