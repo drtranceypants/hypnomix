@@ -636,5 +636,65 @@ class Files(unittest.TestCase):
         self.assertIn("larger", wiki._LIVE["error"] or "")
 
 
+class WikiQA(unittest.TestCase):
+    def test_m5_mastering_lesson7_link_uses_data_wiki(self):
+        """m5: lesson 7 link in 13-l12.html uses data-wiki="l7", not href="#l7"."""
+        root = Path(__file__).resolve().parents[1]
+        html_text = (root / "hypnomix/app/wiki/articles/13-l12.html").read_text(encoding="utf-8")
+        self.assertNotIn('href="#l7"', html_text)
+        self.assertIn('data-wiki="l7"', html_text)
+        self.assertTrue((root / "hypnomix/app/wiki/articles/08-l7.html").is_file())
+
+    def test_m6_link_files_rewrites_article_html_paths(self):
+        """m6: ../hypnomix/app/wiki/articles/18-daw-tour.html becomes data-wiki="daw-tour"."""
+        arts = [
+            {"id": "daw-tour", "html": "<p>tour</p>"},
+            {"id": "app", "src": "docs/APP.md",
+             "html": '<p>Wiki: <a href="../hypnomix/app/wiki/articles/18-daw-tour.html">A guided tour</a>.</p>'},
+        ]
+        out = {a["id"]: a["html"] for a in wiki_md.link_files(arts)}
+        self.assertIn('data-wiki="daw-tour"', out["app"])
+        self.assertNotIn("18-daw-tour.html", out["app"])
+
+    def test_m7_wiki_js_pushes_history_and_handles_popstate(self):
+        """m7: wiki.js pushes #wiki/<id> and handles popstate/hashchange."""
+        js = (Path(__file__).resolve().parents[1] / "hypnomix/app/wiki.js").read_text(encoding="utf-8")
+        self.assertIn("pushState", js)
+        self.assertIn("popstate", js)
+        self.assertIn("#wiki/", js)
+
+    def test_c5_bold_with_asterisk_inside_renders_without_literal_stars(self):
+        """c5: bold wrapping Lead*,Harm* renders as <b>...</b> without literal **."""
+        line = '**`hypnomix versions --stems DIR --vocals "Lead*,Harm*" [--mix MIX.wav]`**'
+        rendered = wiki_md.inline(line)
+        self.assertNotIn("**", rendered)
+        self.assertIn("<b><code>hypnomix versions", rendered)
+
+    def test_c6_copy_strips_prompt_space_and_keeps_indentation(self):
+        """c6: wikiCopyText strips the single space after .p prompt without eating indentation."""
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        js = (Path(__file__).resolve().parents[1] / "hypnomix/app/wiki.js").read_text(encoding="utf-8")
+        # Extract wikiCopyText and run it on synthetic childNodes
+        script = f"""
+        const src = {json.dumps(js)};
+        const m = src.match(/function wikiCopyText\\(pre\\) \\{{[\\s\\S]*?\\n\\}}/);
+        if (!m) {{ console.error('missing wikiCopyText'); process.exit(2); }}
+        eval(m[0]);
+        const p = () => ({{ classList: {{ contains: c => c === 'p' }}, textContent: '$' }});
+        const t = s => ({{ textContent: s }});
+        const pre1 = {{ childNodes: [p(), t(' hypnomix tonal build\\n'), p(), t(' hypnomix master')] }};
+        const out1 = wikiCopyText(pre1);
+        if (out1 !== 'hypnomix tonal build\\nhypnomix master') {{ console.error('out1:', JSON.stringify(out1)); process.exit(1); }}
+        const pre2 = {{ childNodes: [t('line1\\n  indented\\n    more')] }};
+        const out2 = wikiCopyText(pre2);
+        if (out2 !== 'line1\\n  indented\\n    more') {{ console.error('out2:', JSON.stringify(out2)); process.exit(1); }}
+        """
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
