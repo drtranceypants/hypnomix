@@ -558,9 +558,30 @@
       return { t, row, x, beat: x > lanesWrap.clientWidth ? HX.pos() : Math.max(0, snap(B(x))) };   // on a track header: at the playhead
     };
     const files = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    const isPluginDrag = (e) => !!(HX._dragPlugin || (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-plugin')));
+    const readDraggedPlugin = (e) => {
+      if (HX._dragPlugin) return HX._dragPlugin;
+      try { const raw = e.dataTransfer && e.dataTransfer.getData('application/x-hypnomix-plugin'); return raw ? JSON.parse(raw) : null; } catch (err) { return null; }
+    };
+    const pluginRow = (e) => {
+      const rect = lanesWrap.getBoundingClientRect();
+      const y = e.clientY - rect.top;
+      const row = rows().find((r) => y >= r.y && y < r.y + r.hgt);
+      return row && !row.lane && !row.autoLane && !row.tempoLane && row.t ? row : null;
+    };
     const hide = () => { mark.style.display = line.style.display = 'none'; };
     /* the whole lane area takes drops, also the empty space under the tracks (new tracks) */
     body.addEventListener('dragover', (e) => {
+      if (isPluginDrag(e)) {
+        const row = pluginRow(e);
+        if (!row) return hide();
+        e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        line.style.display = 'none';
+        mark.style.display = ''; mark.style.top = row.y + 'px'; mark.style.height = row.hgt + 'px';
+        const p = HX._dragPlugin;
+        HX.info('Drop to add ' + (p ? p.name : 'plug-in') + ' to ' + row.t.name);
+        return;
+      }
       if (!files(e)) return;
       e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
       const tg = target(e);
@@ -571,6 +592,13 @@
     });
     body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) hide(); });
     body.addEventListener('drop', async (e) => {
+      if (isPluginDrag(e)) {
+        e.preventDefault(); hide();
+        const row = pluginRow(e), p = readDraggedPlugin(e);
+        HX._dragPlugin = null;
+        if (row && p && HX.insertPlugin) await HX.insertPlugin(row.t, p);
+        return;
+      }
       if (!files(e)) return;
       e.preventDefault(); hide();
       const tg = target(e), list = Array.from(e.dataTransfer.files);

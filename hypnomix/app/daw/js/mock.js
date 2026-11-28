@@ -223,4 +223,83 @@
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
     },
   };
+
+  /* ── mock scanned plug-in tools (plugin_list_available, plugin_scan_status, plugin_rescan, plugin_add, plugin_blocklist) ── */
+  const MOCK_PLUGINS = [
+    { pluginId: 'au:eq-1', uniqueId: 'au-eq-1', name: 'Channel EQ', format: 'AU', type: 'AU', category: 'EQ', maker: 'OpenDSP', isEffect: true, isInstrument: false, status: 'ok' },
+    { pluginId: 'au:comp-1', uniqueId: 'au-comp-1', name: 'Opto Compressor', format: 'AU', type: 'AU', category: 'Dynamics', maker: 'OpenDSP', isEffect: true, isInstrument: false, status: 'ok' },
+    { pluginId: 'au:rev-1', uniqueId: 'au-rev-1', name: 'Plate Reverb', format: 'AU', type: 'AU', category: 'Reverb', maker: 'OpenDSP', isEffect: true, isInstrument: false, status: 'ok' },
+    { pluginId: 'au:bad-1', uniqueId: 'au-bad-1', name: 'Broken Tape', format: 'AU', type: 'AU', category: 'Utility', maker: 'LegacyAudio', isEffect: true, isInstrument: false, status: 'failed', reason: 'Crashed during scan' },
+    { pluginId: 'vst3:eq-1', uniqueId: 'vst3-eq-1', name: 'Linear Phase EQ', format: 'VST3', type: 'VST3', category: 'EQ', maker: 'FreeFX', isEffect: true, isInstrument: false, status: 'ok' },
+    { pluginId: 'vst3:del-1', uniqueId: 'vst3-del-1', name: 'BBD Delay', format: 'VST3', type: 'VST3', category: 'Delay', maker: 'FreeFX', isEffect: true, isInstrument: false, status: 'ok' },
+    { pluginId: 'vst3:inst-1', uniqueId: 'vst3-inst-1', name: 'Poly Synth', format: 'VST3', type: 'VST3', category: 'Instrument', maker: 'FreeFX', isEffect: false, isInstrument: true, status: 'ok' },
+    { pluginId: 'vst3:blk-1', uniqueId: 'vst3-blk-1', name: 'Unstable Limiter', format: 'VST3', type: 'VST3', category: 'Dynamics', maker: 'OldWare', isEffect: true, isInstrument: false, status: 'blocklisted', reason: 'Blocklisted: validation failed' },
+    { pluginId: 'lv2:comp-1', uniqueId: 'lv2-comp-1', name: 'LSP Compressor Stereo', format: 'LV2', type: 'LV2', category: 'Dynamics', maker: 'LSP', isEffect: true, isInstrument: false, status: 'ok' },
+    { pluginId: 'lv2:eq-1', uniqueId: 'lv2-eq-1', name: 'x42 Dynamic EQ', format: 'LV2', type: 'LV2', category: 'EQ', maker: 'x42', isEffect: true, isInstrument: false, status: 'ok' },
+  ];
+  HX.MOCK_PLUGINS = MOCK_PLUGINS;
+
+  const mockScan = { scanning: false, scanned: MOCK_PLUGINS.length, total: MOCK_PLUGINS.length, current: '', timer: null };
+  HX.mockPluginTools = {
+    call(name, args) {
+      args = args || {};
+      if (name === 'plugin_list_available') {
+        const q = (args.search || '').toLowerCase();
+        const type = args.type ? String(args.type).toLowerCase() : '';
+        const list = MOCK_PLUGINS.filter((p) => {
+          if (type && (p.format || p.type || '').toLowerCase() !== type) return false;
+          if (q && !(p.name.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q) || (p.format || '').toLowerCase().includes(q))) return false;
+          return true;
+        }).map((p) => Object.assign({}, p));
+        return Promise.resolve({ plugins: list });
+      }
+      if (name === 'plugin_blocklist') {
+        const entries = MOCK_PLUGINS.filter((p) => p.status === 'failed' || p.status === 'blocklisted').map((p) => ({
+          pluginId: p.pluginId, name: p.name, format: p.format, category: p.category, status: p.status, reason: p.reason || 'Blocklisted',
+        }));
+        return Promise.resolve({ entries });
+      }
+      if (name === 'plugin_scan_status') {
+        return Promise.resolve({
+          scanning: mockScan.scanning,
+          scanned: mockScan.scanned,
+          total: mockScan.total,
+          current: mockScan.current,
+          failed: MOCK_PLUGINS.filter((p) => p.status === 'failed').length,
+          blocklisted: MOCK_PLUGINS.filter((p) => p.status === 'blocklisted').length,
+        });
+      }
+      if (name === 'plugin_rescan') {
+        clearInterval(mockScan.timer);
+        mockScan.scanning = true;
+        mockScan.scanned = 0;
+        mockScan.total = MOCK_PLUGINS.length;
+        mockScan.current = MOCK_PLUGINS[0] ? MOCK_PLUGINS[0].name : '';
+        mockScan.timer = setInterval(() => {
+          mockScan.scanned = Math.min(mockScan.total, mockScan.scanned + 2);
+          mockScan.current = MOCK_PLUGINS[Math.min(mockScan.scanned, MOCK_PLUGINS.length - 1)].name;
+          if (mockScan.scanned >= mockScan.total) {
+            mockScan.scanning = false;
+            mockScan.current = '';
+            clearInterval(mockScan.timer);
+            mockScan.timer = null;
+          }
+        }, 60);
+        return Promise.resolve({ started: true, scanning: true, total: mockScan.total });
+      }
+      if (name === 'plugin_add') {
+        const t = HX.track && HX.track(args.id);
+        const p = MOCK_PLUGINS.find((x) => x.pluginId === args.pluginId || x.uniqueId === args.uniqueId);
+        if (!t) return Promise.reject(new Error('Unknown track: ' + args.id));
+        if (p && (p.status === 'failed' || p.status === 'blocklisted')) return Promise.reject(new Error(p.reason || 'Plug-in cannot be loaded'));
+        const nm = p ? p.name : (args.name || args.pluginId || 'Plug-in');
+        const kind = /EQ/i.test(nm) ? 'eq' : /Comp/i.test(nm) ? 'comp' : /Reverb/i.test(nm) ? 'reverb' : /Delay/i.test(nm) ? 'delay' : 'hx';
+        const d = { id: 'd' + Date.now(), name: nm, kind, on: args.enabled !== false, params: [{ n: 'Amount', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }] };
+        if (typeof args.position === 'number' && args.position >= 0 && args.position <= t.devices.length) t.devices.splice(args.position, 0, d);
+        else t.devices.push(d);
+        return Promise.resolve({ ok: true, pluginIndex: t.devices.indexOf(d), name: d.name });
+      }
+      return Promise.reject(new Error('Unknown mock plugin tool: ' + name));
+    },
+  };
 })();
