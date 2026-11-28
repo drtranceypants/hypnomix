@@ -632,8 +632,9 @@ def write_smf(path, notes, length_beats):
                      TICKS.to_bytes(2, "big") + b"MTrk" + len(data).to_bytes(4, "big") + data)
 
 
-def midi_notes(c):
-    """Notes as the clip plays them from its start: [(beat from the clip start, duration, key, velocity)]."""
+def midi_notes(c, ids=False):
+    """Notes as the clip plays them from its start: [(beat from the clip start, duration, key, velocity)]; with
+    `ids`, each also carries its note id in the set (a looped clip repeats a note, and its id, once a pass)."""
     s, e = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
     ls, le = _v(c, "./Loop/LoopStart", float, 0.0), _v(c, "./Loop/LoopEnd", float, 0.0)
     rel = _v(c, "./Loop/StartRelative", float, 0.0)
@@ -649,7 +650,7 @@ def midi_notes(c):
             except (TypeError, ValueError):
                 continue                                         # a damaged note is left out
             if math.isfinite(t_ + d_ + v_):
-                raw.append((t_, d_, key, v_))
+                raw.append((t_, d_, key, v_, n.get("NoteId")))
     out, pos, need, done = [], ls + rel, e - s, 0.0
     guard = 0
     while need > 1e-9 and guard < 10000:
@@ -658,13 +659,13 @@ def midi_notes(c):
         take = min(need, stop - pos)
         if take <= 1e-12:
             break
-        for t, d, k, vel in raw:
+        for t, d, k, vel, nid in raw:
             if pos - 1e-9 <= t < pos + take - 1e-9:
-                out.append((done + t - pos, min(d, need - (t - pos)), k, vel))
+                out.append((done + t - pos, min(d, need - (t - pos)), k, vel) + ((nid,) if ids else ()))
         done += take
         need -= take
         pos = ls if loop_on else pos + take
-    return sorted(out)
+    return sorted(out, key=lambda n: n[:4])
 
 
 # ---------------------------------------------------------------- audio files
@@ -1074,7 +1075,7 @@ class Writer:
         self.at = ""                                  # what is being built now, for the message if it fails
         self.outside = {}                             # sample outside the project folder -> clips that use it
         self.report = dict(tracks=[], warped=[], bent=[], missing=[], notes=[], uncarried_env=[], clamped=[],
-                           pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], split_pan=[], groove=[], crossfade=[])
+                           pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], midi_mpe=[], split_pan=[], groove=[], crossfade=[])
 
     # ---- small parts
     def controllables(self, rt, tr, kind):
@@ -1403,6 +1404,26 @@ class Writer:
         if part:
             self.report["midi_extra"].append(f"{tr['name']} / MIDI clip {k + 1}: " + ", ".join(part))
 
+    def midi_mpe(self, tr, k, src, path, notes, expr, other, length):
+        """A clip whose notes carry their own pressure, slide or bend: written as MPE (one member channel per note),
+        the values set to hold, and the track's MPE mode switched on (lower zone, 15 members, bend 48 and 2)."""
+        from hypnomix.project import live_mpe as LM
+        from hypnomix.project import mpe as MP
+        ev, facts = LM.events(notes, expr)
+        path.write_bytes(LM.smf(ev, length))
+        for prm in [pat.format(c=c) for c in range(16) for _, pat in MP.INTERP]:
+            sub(src, "InterpolationStyle", parameter=prm, style="Discrete")
+        rt = tr.get("route_el")
+        if rt is not None and rt.find("MPE") is None:
+            sub(rt, "MPE", zone="lower", members=15, member_bend_range=LM.BEND_RANGE, global_bend_range=2)
+        line = (f"{tr['name']} / MIDI clip {k + 1}: {facts['with_expression']} of {facts['notes']} note(s) with their "
+                f"own pressure, slide or bend, each on its own channel (2 to 16)")
+        if facts["shared"]:
+            line += f"; {facts['shared']} note(s) had to share a channel (more than 15 sounding at once)"
+        if other:
+            line += f"; {other} per-note list(s) for another controller left out"
+        self.report["midi_mpe"].append(line)
+
     def midi_regions(self, tr, playlist, sources_el, midi_dir):
         made = 0
         for k, c in enumerate(tr["clips"]):
@@ -1414,7 +1435,9 @@ class Writer:
                 continue
             if e <= s:
                 continue
-            notes = midi_notes(c)
+            from hypnomix.project import live_mpe as LM
+            expr, other = LM.clip_expression(c)
+            notes = midi_notes(c, ids=bool(expr))
             self.midi_extras(tr, c, k)
             self.groove_note(c, f"{tr['name']} / MIDI clip {k + 1}")
             # not <track>-N.mid: Ardour's own capture files. Unique (case-insensitively), so two tracks whose
@@ -1424,9 +1447,14 @@ class Writer:
             while fn.lower() in self.midi_names:
                 fn, i = f"{stem} (Live clip {k + 1}) {i}.mid", i + 1
             self.midi_names.add(fn.lower())
-            write_smf(midi_dir / fn, notes, e - s)
             sid = self.ids()
-            sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid, origin="")
+            src = sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid,
+                      origin="")
+            if expr:
+                self.midi_mpe(tr, k, src, midi_dir / fn, notes, expr, other, e - s)
+                notes = [n[:4] for n in notes]
+            else:
+                write_smf(midi_dir / fn, notes, e - s)
             name = _v(c, "./Name", str, "") or tr["name"]
             rg = sub(playlist, "Region", name=name, muted=int(_v(c, "./Disabled", _true, False)), opaque=0, locked=0,
                      video_locked=0, automatic=0, whole_file=0, external=0, sync_marked=0, left_of_split=0,
@@ -1598,7 +1626,7 @@ class Writer:
             if kind in ("audio", "midi"):
                 tr["playlist_id"] = self.ids()
             rkind = {"audio": "audio", "midi": "midi", "group": "bus", "return": "bus"}[kind]
-            self.route(routes, tr, rkind, order, out_of.get(tr["ardour_name"]))
+            tr["route_el"] = self.route(routes, tr, rkind, order, out_of.get(tr["ardour_name"]))
             order += 1
             if kind in ("audio", "midi"):
                 pl = sub(playlists, "Playlist", id=tr["playlist_id"], name=f"{tr['ardour_name']}.1", type=kind,
@@ -1730,6 +1758,12 @@ def report_md(song, w, f, sr):
     if w.report["fadeshape"]:
         sc += [f"- **Fade curve shapes and crossfades are approximated ({len(w.report['fadeshape'])}):**",
                *[f"  - {x}" for x in w.report["fadeshape"]]]
+    if w.report["midi_mpe"]:
+        sc += [f"- **Per-note expression carried as MPE ({len(w.report['midi_mpe'])} clip(s)):** each note is on a "
+               f"channel of its own with its pressure, slide and bend, and the track's MPE mode is on (lower zone, "
+               f"bend range 48). Lines between points are carried; the curve shape of a curved segment is not (it "
+               f"plays as a straight line). Load an instrument that plays MPE.",
+               *[f"  - {x}" for x in w.report["midi_mpe"]]]
     if w.report["midi_extra"]:
         sc += [f"- **MIDI clip settings NOT carried ({len(w.report['midi_extra'])}):** these change how the notes "
                f"play once an instrument is loaded.", *[f"  - {x}" for x in w.report["midi_extra"]]]
