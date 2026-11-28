@@ -160,7 +160,7 @@
       const chosen = pair || pairs[1] || pairs[0];
       const master = HX.S && HX.S.session && HX.S.session.master;
       if (HX.mcp && HX.mcp.connected) {
-        const added = await HX.mcp.call('buses_add', { name: BUS_NAME, count: 1, channels: 2 });
+        const added = await HX.mcp.call('buses_add', { type: 'audio', name: BUS_NAME, count: 1, inputChannels: 2, outputChannels: 2 });
         let busId = added && (added.id || (added.ids && added.ids[0]) || (added.bus && added.bus.id));
         if (!busId) {
           const tl = await HX.mcp.call('tracks_list', { includeHidden: false }, { quiet: true });
