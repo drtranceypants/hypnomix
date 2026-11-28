@@ -334,6 +334,13 @@ real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in de
 are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. Output parameters (the Hypnomix Probe's
 loudness and peaks, a compressor's gain reduction) are shown as readings, refreshed every second while playing (the
 Hypnomix devices' readings also arrive with the meter stream, as they change).
+
+**Live device displays** (`daw/js/devices.js`). On a newer engine that lists `device_watch`, `device_unwatch` and
+`device_response`, the view watches up to 4 open device panels on the selected track (unwatching on switch or close)
+and draws real-time taps from the meter stream's `devices` key while playing: pre/post spectrum with peak hold behind
+the curve on ACE EQ and Saturator (using `device_response` for the EQ curve when available), and a 3-second scrolling
+trace (input, output, gain reduction) with a live transfer-curve dot on ACE Compressor, ACE Expander and Limiter.
+Drawing stops while the tab is hidden, and when stopped or on an engine without those tools the panels remain plain.
 Transport: play, stop, locate, loop (the range is set from the view first: `transport_loop_location_samples`) and
 record, with the loop range read from the session's markers. The time signature and track colours come from the
 saved session file (`POST /api/daw/meta`, `hypnomix/app/daw_meta.py`), since no MCP tool reports them; a colour set

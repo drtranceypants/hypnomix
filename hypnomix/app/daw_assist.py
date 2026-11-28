@@ -34,6 +34,9 @@ READ_ONLY = frozenset({
     # automation and the tempo map (only an engine that lists them has them): a route's automatable controls and the
     # facts about what it carries, one control's points, and the tempo map. None of them has an argument that writes.
     "automation_list", "automation_get", "tempo_get_map",
+    # live device displays (only an engine that lists them has them): tap a device on the meter stream, untap it, or
+    # read a plug-in's magnitude response. None changes the session.
+    "device_watch", "device_unwatch", "device_response",
 })
 
 
@@ -906,6 +909,7 @@ def group_of(tool):
     if t in TEMPO_TOOLS or t.startswith("tempo_"):
         return "tempo"
     for pre, g in (("region_", "regions"), ("markers_", "markers"), ("transport_", "transport"), ("plugin_", "plugins"),
+                   ("device_", "plugins"),
                    ("midi_", "midi"), ("track_", "tracks"), ("tracks_", "tracks"), ("buses_", "tracks"),
                    ("playlist_", "tracks"), ("take_", "tracks"), ("comp_", "tracks"), ("group_", "tracks"),
                    ("ab_", "tracks"), ("cue_", "cues"), ("scene_", "cues")):
@@ -940,8 +944,9 @@ SECOND_FORMS = """
 # those tools loses none of them.
 
 
-# Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py).
-NEVER_OFFERED = frozenset({"meters_stream_info"})
+# Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py),
+# and device_watch / device_unwatch are the UI's own live-display taps.
+NEVER_OFFERED = frozenset({"meters_stream_info", "device_watch", "device_unwatch"})
 
 
 def _order(enabled):

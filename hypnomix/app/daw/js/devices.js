@@ -8,6 +8,201 @@
   const HX = window.HX, S = HX.S, h = HX.h;
   let root, headT, chain, tabs, knobRefs = [];
 
+  /* ── live device displays (gated on engine tools device_watch, device_unwatch, device_response) ── */
+  const MAX_WATCH = 4;
+  const DYN_BLOCKS = 60;          // 60 * 50 ms = 3.0 s scrolling trace
+  const PEAK_HOLD_MS = 400;
+  const PEAK_FALL_DB_S = 24;
+  const RESP_DEBOUNCE_MS = 150;
+  const watched = new Map();      // "route/index" -> { route, device, kind }
+  const tapState = new Map();     // "route/index" -> { kind, pre, post, peak, peakAt, blocks, lastAt }
+  const respTimers = new Map();   // "route/index" -> timeout id
+  let liveRolling = false;
+  let rafId = null;
+
+  function tapsAvailable() {
+    return !!(HX.mcp && HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.length &&
+      HX.mcp.has('device_watch') && HX.mcp.has('device_unwatch') && HX.mcp.has('device_response'));
+  }
+
+  function tapKind(d) {
+    if (!d) return null;
+    if (d.kind === 'eq' || d.kind === 'sat') return 'spectrum';
+    if (d.kind === 'comp' || d.kind === 'limiter') return 'dynamics';
+    if (d.kind === 'plugin') {
+      const n = String(d.name || '');
+      if (/\b(delay|reverb|utility)\b/i.test(n)) return null;
+      if (/\b(ace\s+eq|eq|equaliz\w*|saturat\w*)\b/i.test(n)) return 'spectrum';
+      if (/\b(ace\s+compressor|ace\s+expander|compressor|expander|limiter)\b/i.test(n)) return 'dynamics';
+    }
+    return null;
+  }
+
+  function devKey(t, d) {
+    return t.id + '/' + (d.real ? d.index : d.id);
+  }
+
+  function unwatchAll(useBeacon) {
+    for (const [k, w] of watched.entries()) {
+      watched.delete(k);
+      if (useBeacon && HX.mcp && HX.mcp.beacon) {
+        HX.mcp.beacon('device_unwatch', { route: w.route, device: w.device });
+      } else if (HX.mcp && HX.mcp.call) {
+        HX.mcp.call('device_unwatch', { route: w.route, device: w.device }, { quiet: true }).catch(() => {});
+      }
+    }
+  }
+
+  function syncWatches(t) {
+    if (!tapsAvailable() || S.ui.bottom !== 'devices' || !t || !t.real || (typeof document !== 'undefined' && document.hidden)) {
+      unwatchAll(false);
+      return;
+    }
+    const want = new Map();
+    for (const d of (t.devices || [])) {
+      if (want.size >= MAX_WATCH) break;
+      const k = tapKind(d);
+      if (!k || !d.real) continue;
+      want.set(devKey(t, d), { route: t.id, device: d.index, kind: k });
+    }
+    for (const [key, w] of watched.entries()) {
+      if (!want.has(key)) {
+        watched.delete(key);
+        HX.mcp.call('device_unwatch', { route: w.route, device: w.device }, { quiet: true }).catch(() => {});
+      }
+    }
+    for (const [key, w] of want.entries()) {
+      if (!watched.has(key) && watched.size < MAX_WATCH) {
+        watched.set(key, w);
+        HX.mcp.call('device_watch', { route: w.route, device: w.device, kinds: [w.kind] }, { quiet: true }).catch(() => {});
+      }
+    }
+  }
+
+  function fetchResponse(t, d, cv) {
+    if (!tapsAvailable() || !t || !t.real || !d || !d.real || d._noResp) return;
+    if (tapKind(d) !== 'spectrum') return;
+    HX.mcp.call('device_response', { route: t.id, device: d.index }, { quiet: true }).then((r) => {
+      if (r && Array.isArray(r.freqs) && Array.isArray(r.db) && r.freqs.length && r.db.length) {
+        d._resp = { freqs: r.freqs, db: r.db };
+        if (cv && cv.isConnected) drawViz(cv, d, t);
+      }
+    }).catch((e) => {
+      if (e && /no response/i.test(String(e.message || e))) d._noResp = true;
+    });
+  }
+
+  function scheduleResponseFetch(t, d, cv) {
+    if (!tapsAvailable() || !t || !t.real || !d || !d.real || d._noResp) return;
+    if (tapKind(d) !== 'spectrum') return;
+    const key = devKey(t, d);
+    clearTimeout(respTimers.get(key));
+    respTimers.set(key, setTimeout(() => {
+      respTimers.delete(key);
+      fetchResponse(t, d, cv);
+    }, RESP_DEBOUNCE_MS));
+  }
+
+  function onMeterFrame(m) {
+    if (!tapsAvailable() || !m || m.type !== 'meters') return;
+    const wasRolling = liveRolling;
+    liveRolling = !!m.rolling;
+    if (!m.devices || typeof m.devices !== 'object') {
+      if (wasRolling && !liveRolling) scheduleDraw();
+      return;
+    }
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    let updated = false;
+    for (const key of Object.keys(m.devices)) {
+      if (!watched.has(key)) continue;
+      const p = m.devices[key];
+      if (!p || typeof p !== 'object') continue;
+      if (Array.isArray(p.pre) || Array.isArray(p.post)) {
+        const st = tapState.get(key) || { kind: 'spectrum', pre: null, post: null, peak: new Array(64).fill(-120), peakAt: new Array(64).fill(0), lastAt: now };
+        const dt = Math.max(0, (now - (st.lastAt || now)) / 1000);
+        st.pre = Array.isArray(p.pre) ? p.pre : st.pre;
+        st.post = Array.isArray(p.post) ? p.post : st.post;
+        if (st.post) {
+          for (let i = 0; i < Math.min(64, st.post.length); i++) {
+            const v = Number.isFinite(st.post[i]) ? st.post[i] : -120;
+            if (v >= st.peak[i]) {
+              st.peak[i] = v;
+              st.peakAt[i] = now;
+            } else if (now - st.peakAt[i] > PEAK_HOLD_MS) {
+              st.peak[i] = Math.max(v, st.peak[i] - PEAK_FALL_DB_S * dt);
+            }
+          }
+        }
+        st.lastAt = now;
+        tapState.set(key, st);
+        updated = true;
+      } else if (Array.isArray(p.blocks) || typeof p.in_rms === 'number') {
+        const st = tapState.get(key) || { kind: 'dynamics', blocks: [], lastAt: now };
+        const incoming = Array.isArray(p.blocks) ? p.blocks : [p];
+        for (const b of incoming) {
+          if (b && typeof b === 'object') st.blocks.push(b);
+        }
+        if (st.blocks.length > DYN_BLOCKS) st.blocks.splice(0, st.blocks.length - DYN_BLOCKS);
+        st.lastAt = now;
+        tapState.set(key, st);
+        updated = true;
+      }
+    }
+    if (updated || (wasRolling !== liveRolling)) scheduleDraw();
+  }
+
+  function scheduleDraw() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (rafId != null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      redrawLive();
+    });
+  }
+
+  function redrawLive() {
+    if (!chain || S.ui.bottom !== 'devices') return;
+    const t = HX.track(S.ui.trackId);
+    if (!t) return;
+    const kids = chain.children || chain.childNodes || [];
+    for (let i = 0; i < kids.length; i++) {
+      const el = kids[i];
+      if (el && el._viz && el._viz.cv && el._viz.cv.isConnected) {
+        drawViz(el._viz.cv, el._viz.d, t);
+      }
+    }
+  }
+
+  HX.on('meter-frame', onMeterFrame);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (rafId != null && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(rafId); rafId = null; }
+      } else {
+        const t = HX.track(S.ui.trackId);
+        syncWatches(t);
+        scheduleDraw();
+      }
+    });
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('pagehide', () => unwatchAll(true));
+  }
+
+  HX.liveDevices = {
+    MAX_WATCH,
+    tapsAvailable,
+    tapKind,
+    watched,
+    tapState,
+    onMeterFrame,
+    syncWatches,
+    fetchResponse,
+    scheduleResponseFetch,
+    unwatchAll,
+  };
+
   HX.mountDevices = function () {
     root = HX.$('#devices');
     root.innerHTML = '';
@@ -38,7 +233,8 @@
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     chain.innerHTML = ''; knobRefs = [];
-    if (S.ui.bottom === 'clip') return renderClip(t);
+    if (S.ui.bottom === 'clip') { syncWatches(null); return renderClip(t); }
+    syncWatches(t);
     HX.$('#devSub').textContent = t.devices.length + ' device' + (t.devices.length === 1 ? '' : 's') + ' · signal flows left → right' + (t.real && HX.mcp.connected ? ' · the engine\'s plug-ins' : '');
     t.devices.forEach((d, di) => {
       if (d.real && !d.loaded) HX.loadDeviceParams(t, d);
@@ -81,11 +277,13 @@
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
-    if (['eq', 'comp', 'reverb', 'limiter'].includes(d.kind)) {
+    const tk = tapsAvailable() ? tapKind(d) : null;
+    if (['eq', 'comp', 'reverb', 'limiter'].includes(d.kind) || tk) {
       const cv = h('canvas.viz');
       body.append(cv);
-      requestAnimationFrame(() => drawViz(cv, d));
-      el._viz = { cv, d };
+      requestAnimationFrame(() => drawViz(cv, d, t));
+      el._viz = { cv, d, t };
+      if (tk === 'spectrum' && d.real && !d._resp && !d._noResp) fetchResponse(t, d, cv);
     }
     const MAX = 8, many = d.params.length > MAX;
     const ps = h('div.params', { style: { '--cols': d.params.length > 4 ? (d.expanded && d.params.length > 12 ? 4 : 3) : 2 } });
@@ -201,37 +399,123 @@
   const kindLabel = (k) => ({ eq: 'EQ', comp: 'Dynamics', deess: 'Dynamics', sat: 'Drive', delay: 'Delay', reverb: 'Reverb', limiter: 'Dynamics', instrument: 'Instrument', hx: 'HypnoMix', plugin: 'Plug-in' }[k] || '');
 
   /* ── device visualisations ── */
-  function drawViz(cv, d) {
+  function drawSpectrumOverlay(ctx, w, hh, st, acc, tx3) {
+    const dbToY = (db) => hh - (HX.clamp((db + 96) / 96, 0, 1)) * hh;
+    const drawBins = (bins, stroke, fillAlpha, strokeAlpha) => {
+      if (!bins || !bins.length) return;
+      const n = Math.min(64, bins.length);
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = (i / Math.max(1, n - 1)) * w;
+        const y = dbToY(Number.isFinite(bins[i]) ? bins[i] : -120);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.globalAlpha = strokeAlpha; ctx.stroke();
+      if (fillAlpha > 0) {
+        ctx.lineTo(w, hh); ctx.lineTo(0, hh); ctx.closePath();
+        ctx.fillStyle = stroke; ctx.globalAlpha = fillAlpha; ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    };
+    drawBins(st.pre, tx3, 0.14, 0.45);
+    drawBins(st.post, acc, 0.25, 0.8);
+    if (st.peak) drawBins(st.peak, acc, 0, 0.55);
+  }
+
+  function drawDynamicsTrace(ctx, w, hh, st, acc, tx3) {
+    const blocks = st.blocks;
+    if (!blocks || !blocks.length) return;
+    const warn = HX.css('--warn') || '#e0a030';
+    const dbToY = (db) => hh - (HX.clamp((db + 48) / 48, 0, 1)) * hh;
+    const n = blocks.length;
+    const xOf = (i) => (DYN_BLOCKS > 1 ? ((DYN_BLOCKS - n + i) / (DYN_BLOCKS - 1)) * w : w);
+    /* gain reduction hanging from the top in warn colour */
+    ctx.beginPath();
+    ctx.moveTo(xOf(0), 0);
+    for (let i = 0; i < n; i++) {
+      const gr = Math.max(0, Math.abs(Number(blocks[i].gr) || 0));
+      const y = HX.clamp(gr / 24, 0, 1) * (hh * 0.5);
+      ctx.lineTo(xOf(i), y);
+    }
+    ctx.lineTo(xOf(n - 1), 0);
+    ctx.closePath();
+    ctx.fillStyle = warn; ctx.globalAlpha = 0.25; ctx.fill();
+    ctx.strokeStyle = warn; ctx.lineWidth = 1; ctx.globalAlpha = 0.85; ctx.stroke();
+    /* input trace (grey) */
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const y = dbToY(Number.isFinite(blocks[i].in_rms) ? blocks[i].in_rms : -48);
+      i ? ctx.lineTo(xOf(i), y) : ctx.moveTo(xOf(i), y);
+    }
+    ctx.strokeStyle = tx3; ctx.lineWidth = 1; ctx.globalAlpha = 0.65; ctx.stroke();
+    /* output trace (accent) */
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const y = dbToY(Number.isFinite(blocks[i].out_rms) ? blocks[i].out_rms : -48);
+      i ? ctx.lineTo(xOf(i), y) : ctx.moveTo(xOf(i), y);
+    }
+    ctx.strokeStyle = acc; ctx.lineWidth = 1.25; ctx.globalAlpha = 0.85; ctx.stroke();
+    /* live dot on the transfer curve */
+    const last = blocks[n - 1];
+    if (last && Number.isFinite(last.in_rms) && Number.isFinite(last.out_rms)) {
+      const dx = HX.clamp((last.in_rms + 48) / 48, 0, 1) * w;
+      const dy = dbToY(last.out_rms);
+      ctx.beginPath();
+      ctx.arc(dx, dy, 3, 0, Math.PI * 2);
+      ctx.fillStyle = acc; ctx.globalAlpha = 1; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawViz(cv, d, t) {
     if (!cv.isConnected) return;
     const w = cv.clientWidth || 200, hh = cv.clientHeight || 110;
     const ctx = HX.fitCanvas(cv, w, hh);
     const grid = HX.css('--grid2'), tx3 = HX.css('--tx3'), acc = d.on ? HX.css('--acc') : HX.css('--tx3');
     ctx.clearRect(0, 0, w, hh);
     ctx.strokeStyle = grid; ctx.lineWidth = 1;
-    if (d.kind === 'eq') {
+    const tk = tapsAvailable() ? tapKind(d) : null;
+    const st = (tk && liveRolling && t) ? tapState.get(devKey(t, d)) : null;
+    if (d.kind === 'eq' || tk === 'spectrum') {
       [100, 1000, 10000].forEach((f) => { const x = Math.round((Math.log10(f) - Math.log10(20)) / 3 * w) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); });
       ctx.beginPath(); ctx.moveTo(0, hh / 2 + 0.5); ctx.lineTo(w, hh / 2 + 0.5); ctx.stroke();
-      const [lo, lm, hm, hi, hpf, out] = d.params.map((p) => p.v);
-      const resp = (f) => {
-        const lf = Math.log2(f);
-        let g = lo / (1 + Math.pow(f / 120, 2)) + hi / (1 + Math.pow(9000 / f, 2));
-        g += lm * Math.exp(-Math.pow(lf - Math.log2(420), 2) / 1.2) + hm * Math.exp(-Math.pow(lf - Math.log2(3100), 2) / 0.9);
-        g += -24 * Math.max(0, 1 - Math.pow(f / hpf, 2)) - 3 / (1 + Math.pow(f / hpf, 4));
-        return g + out;
-      };
-      ctx.beginPath();
-      for (let x = 0; x <= w; x++) { const f = 20 * Math.pow(1000, x / w), y = hh / 2 - (resp(f) / 18) * (hh / 2); x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-      ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.lineTo(w, hh / 2); ctx.lineTo(0, hh / 2); ctx.closePath(); ctx.globalAlpha = 0.12; ctx.fillStyle = acc; ctx.fill(); ctx.globalAlpha = 1;
+      if (st && st.kind === 'spectrum') drawSpectrumOverlay(ctx, w, hh, st, acc, tx3);
+      if (d._resp && d._resp.freqs && d._resp.db && d._resp.freqs.length) {
+        ctx.beginPath();
+        for (let i = 0; i < d._resp.freqs.length; i++) {
+          const f = Math.max(20, Math.min(20000, d._resp.freqs[i]));
+          const x = (Math.log10(f) - Math.log10(20)) / 3 * w;
+          const y = hh / 2 - (d._resp.db[i] / 18) * (hh / 2);
+          i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        }
+        ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.lineTo(w, hh / 2); ctx.lineTo(0, hh / 2); ctx.closePath(); ctx.globalAlpha = 0.12; ctx.fillStyle = acc; ctx.fill(); ctx.globalAlpha = 1;
+      } else if (d.kind === 'eq' && d.params.length >= 6) {
+        const [lo, lm, hm, hi, hpf, out] = d.params.map((p) => p.v);
+        const resp = (f) => {
+          const lf = Math.log2(f);
+          let g = lo / (1 + Math.pow(f / 120, 2)) + hi / (1 + Math.pow(9000 / f, 2));
+          g += lm * Math.exp(-Math.pow(lf - Math.log2(420), 2) / 1.2) + hm * Math.exp(-Math.pow(lf - Math.log2(3100), 2) / 0.9);
+          g += -24 * Math.max(0, 1 - Math.pow(f / hpf, 2)) - 3 / (1 + Math.pow(f / hpf, 4));
+          return g + out;
+        };
+        ctx.beginPath();
+        for (let x = 0; x <= w; x++) { const f = 20 * Math.pow(1000, x / w), y = hh / 2 - (resp(f) / 18) * (hh / 2); x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+        ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.lineTo(w, hh / 2); ctx.lineTo(0, hh / 2); ctx.closePath(); ctx.globalAlpha = 0.12; ctx.fillStyle = acc; ctx.fill(); ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono'); ctx.fillText('100', (Math.log10(100) - Math.log10(20)) / 3 * w + 2, hh - 3); ctx.fillText('1k', (2 - Math.log10(20)) / 3 * w + 2, hh - 3); ctx.fillText('10k', (4 - Math.log10(20)) / 3 * w + 2, hh - 3);
-    } else if (d.kind === 'comp' || d.kind === 'limiter') {
-      const thr = d.kind === 'comp' ? d.params[0].v : d.params[1].v - d.params[0].v, ratio = d.kind === 'comp' ? d.params[1].v : 30;
+    } else if (d.kind === 'comp' || d.kind === 'limiter' || tk === 'dynamics') {
       for (let k = 1; k < 4; k++) { ctx.beginPath(); ctx.moveTo(k * w / 4 + 0.5, 0); ctx.lineTo(k * w / 4 + 0.5, hh); ctx.moveTo(0, k * hh / 4 + 0.5); ctx.lineTo(w, k * hh / 4 + 0.5); ctx.stroke(); }
       ctx.beginPath(); ctx.strokeStyle = tx3; ctx.setLineDash([2, 3]); ctx.moveTo(0, hh); ctx.lineTo(w, 0); ctx.stroke(); ctx.setLineDash([]);
-      ctx.beginPath();
-      for (let x = 0; x <= w; x++) { const inDb = -48 + (x / w) * 48; const outDb = inDb < thr ? inDb : thr + (inDb - thr) / ratio; const y = hh - ((outDb + 48) / 48) * hh; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-      ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono'); ctx.fillText((d.kind === 'comp' ? 'thr ' : 'ceil ') + thr.toFixed(1), 4, 11);
+      if (d.kind === 'comp' || d.kind === 'limiter') {
+        const thr = d.kind === 'comp' ? d.params[0].v : d.params[1].v - d.params[0].v, ratio = d.kind === 'comp' ? d.params[1].v : 30;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x++) { const inDb = -48 + (x / w) * 48; const outDb = inDb < thr ? inDb : thr + (inDb - thr) / ratio; const y = hh - ((outDb + 48) / 48) * hh; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+        ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono'); ctx.fillText((d.kind === 'comp' ? 'thr ' : 'ceil ') + thr.toFixed(1), 4, 11);
+      }
+      if (st && st.kind === 'dynamics') drawDynamicsTrace(ctx, w, hh, st, acc, tx3);
       cv._gr = true;
     } else if (d.kind === 'reverb') {
       const size = d.params[0].v / 100, decay = d.params[1].v, pre = d.params[2].v;
@@ -298,11 +582,17 @@
     if (op.trackId !== S.ui.trackId) return;
     if (op.param === 'devParam') {
       knobRefs.filter((k) => k.di === op.key[0] && k.pi === op.key[1]).forEach((k) => k.sync());
-      const el = chain.children[op.key[0]]; if (el && el._viz) drawViz(el._viz.cv, el._viz.d);
+      const el = chain.children[op.key[0]];
+      if (el && el._viz) {
+        drawViz(el._viz.cv, el._viz.d, el._viz.t);
+        scheduleResponseFetch(el._viz.t, el._viz.d, el._viz.cv);
+      }
     } else if (op.param === 'devOn') render();
     else if (op.param === 'clipGain' && S.ui.bottom === 'clip' && HX._clipGainEl) {
       const f = HX.findClip(op.key); if (f) { HX._clipGainEl.textContent = HX.fmtDb(f.clip.gainDb, true) + ' dB'; drawClipDetail(chain.querySelector('canvas'), f.track, f.clip); }
     }
   });
-  window.addEventListener('resize', () => { clearTimeout(render._t); render._t = setTimeout(render, 120); });
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('resize', () => { clearTimeout(render._t); render._t = setTimeout(render, 120); });
+  }
 })();
