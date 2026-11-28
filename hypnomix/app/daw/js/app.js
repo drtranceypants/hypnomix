@@ -472,6 +472,7 @@
     leaveEngine(true);
     HX.toast('Showing the demo song: Connect (top right) brings the engine’s session back');
   }
+  HX.showDemo = showDemoInstead;                       /* the tours offer it when a tour needs regions and the session has none */
   /* the engine panel: Stop, Restart, Open and New close the open session, so they ask about unsaved changes first */
   async function stopEngine() {
     try {
