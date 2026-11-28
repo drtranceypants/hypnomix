@@ -14,10 +14,10 @@ teaser: MPE gives every note its own MIDI channel, so each note can bend, be pre
         <li><b>A plain MIDI file comes in whole.</b> <code>hypnomix import "take.mid" "Take session"</code> makes a session with the file's notes on their own channels and its bend, pressure and controllers kept, set to hold. A Live set's per-note pressure, slide and pitch bend come across too: each note gets a channel of its own and the track's MPE mode is switched on (a made-up set converted this way played back exact in the engine; a real set with pressure and slide on 10,698 notes was read and written, not listened to). The other importers still bring notes only, all on channel 1: export a MIDI file there and import that.</li>
         <li><b>Stop, loop and starting mid-clip.</b> No stuck notes were seen. Stop sends sustain off and all notes off on every channel but does not set bend, pressure or slide back. Starting in the middle of a held note does not play that note or restore its values. Notes that start after that point are exact.</li>
         <li><b>The built-in instruments.</b> ACE Fluid Synth follows the bend range per channel, so with a track's MPE on it plays per-note bend; pressure and slide do nothing unless the SoundFont uses them. ACE Reasonable Synth bends 2 semitones whatever it is told and ignores pressure and slide: it is not an MPE instrument. An offline bounce through it carried each channel's own bend.</li>
-        <li><b>Nothing shows or edits expression yet.</b> The page draws no notes for MIDI clips and has no expression lanes. Moving a note with the Assistant moves the note only: its bend, pressure and slide stay where they were.</li>
+        <li><b>Nothing shows or edits expression yet.</b> The piano roll shows and edits a MIDI clip's notes, but there are no expression lanes. Moving a note, in the piano roll or with the Assistant, moves the note only: its bend, pressure and slide stay where they were.</li>
       </ul>
       <p><b>Try it.</b> The checks ride on the normal scan of a session; nothing new to learn.</p>
-      <pre>hypnomix import "take.mid"                       # a plain MIDI file, channels and expression kept
+      <pre>hypnomix import "take.mid" "Take session"        # a plain MIDI file, channels and expression kept
 hypnomix scan "Song/Song.ardour"                 # every check, MPE among them
 hypnomix scan "Song/Song.ardour" --only mpe      # just the MPE checks
 hypnomix fix SCAN_DIR --decide mpe-3=approve      # approve the glide fix, then:

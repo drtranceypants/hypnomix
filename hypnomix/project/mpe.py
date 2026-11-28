@@ -209,6 +209,7 @@ def looks_merged(src):
             if sounding and len(seen) == 2:
                 hits += 1
             sounding += 1
+            seen = set()                    # the next note needs values of its own: one pair does not serve a chord
         elif k == "off":
             sounding = max(0, sounding - 1)
     return hits >= 2

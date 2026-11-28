@@ -11,6 +11,7 @@ from pathlib import Path
 from hypnomix.project import mpe
 
 MAX_BYTES = mpe.MAX_BYTES
+MAX_DELTA = 0x0FFFFFFF           # the longest time between two events the format can hold (four bytes)
 
 
 def _varlen(b, i, end):
@@ -94,6 +95,9 @@ def _track(b, i, end, st):
             if any(x & 0x80 for x in d2):
                 raise ValueError("the MIDI file has a status byte where a data byte belongs")
             i += size
+            st["events"] = st.get("events", 0) + 1
+            if st["events"] > mpe.MAX_EVENTS:
+                raise ValueError(f"the MIDI file holds more than {mpe.MAX_EVENTS:,} events, so it is not read")
             msgs.append((tick, bytes((status,)) + d2))
     return dict(name=name, msgs=msgs, last=tick)
 
@@ -103,7 +107,7 @@ def parse(b):
     if len(b) > MAX_BYTES:
         raise ValueError(f"the MIDI file is larger than {MAX_BYTES // (1024 * 1024)} MB, so it is not read")
     ntrk, ppq, i = _header(b)
-    st = dict(tempo=[], sig=None, sig_later=0, sysex=0, smpte=0)
+    st = dict(tempo=[], sig=None, sig_later=0, sysex=0, smpte=0, events=0)
     tracks = []
     while i + 8 <= len(b) and len(tracks) < ntrk:
         size = int.from_bytes(b[i + 4:i + 8], "big")
@@ -126,13 +130,25 @@ def _vlq(n):
     return bytes(out)
 
 
+def _gap(d):
+    """A time of any length. The meta events left out (text, markers) can leave a gap longer than the format's four
+    bytes hold: such a gap is written in steps, with an empty text event at each."""
+    out = []
+    while d > MAX_DELTA:
+        out.append(_vlq(MAX_DELTA) + b"\xff\x01\x00")
+        d -= MAX_DELTA
+    out.append(_vlq(d))
+    return b"".join(out)
+
+
 def track_smf(msgs, ppq, end_tick):
     """A format-0 file of exactly these channel messages at their ticks, ending at `end_tick`."""
-    body, last = b"", 0
+    parts, last = [], 0
     for t, m in msgs:
-        body += _vlq(t - last) + m
+        parts.append(_gap(t - last) + m)
         last = t
-    body += _vlq(max(0, end_tick - last)) + b"\xff\x2f\x00"
+    parts.append(_gap(max(0, end_tick - last)) + b"\xff\x2f\x00")
+    body = b"".join(parts)
     return b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big") + (1).to_bytes(2, "big") + \
         ppq.to_bytes(2, "big") + b"MTrk" + len(body).to_bytes(4, "big") + body
 

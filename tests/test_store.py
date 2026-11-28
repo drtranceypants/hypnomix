@@ -1298,6 +1298,15 @@ class Additions(unittest.TestCase):
                            ("body-percussion", "fixed commit"), ("naked-drums", "fixed commit"), ("drskit", "fixed commit")):
             self.assertIn(words.lower(), by[iid]["note"].lower(), iid)
 
+    def test_the_mpe_filter_and_details_do_not_call_every_marked_item_documented(self):
+        from hypnomix.store import cli
+        page = (Path(C.__file__).resolve().parent.parent / "app" / "store.js").read_text(encoding="utf-8")
+        self.assertNotIn("Only items whose maker documents MPE", page)
+        self.assertIn("Only items marked MPE, MPE? or MPE tool", page)
+        self.assertIn("<dt>${it.mpe_level === 'tool' ? 'MPE tool' : it.mpe_level === 'partial' ? 'MPE?' : 'MPE'}</dt>", page)
+        self.assertNotIn("only the items whose maker documents MPE", cli.__doc__ or "")
+        self.assertNotIn("only items whose maker documents MPE", Path(cli.__file__).read_text(encoding="utf-8"))
+
     def test_search_and_the_command_filter_by_mpe(self):
         its = C.items()
         hits = C.search(its, mpe=True)

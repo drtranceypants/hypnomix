@@ -138,6 +138,35 @@ class Refused(Base):
         self.assertIn("SMPTE", self.refuse(mthd(0, 1, 0xE728) + mtrk([(0, b"\x90\x3c\x64")])))
 
 
+class Limits(Base):
+    def test_too_many_events_are_refused_before_anything_is_built(self):
+        from unittest import mock
+        data = mthd(0, 1) + mtrk([(0, b"\x90\x3c\x64")] + [(1, b"\xe0\x00\x40")] * 50 + [(1, b"\x80\x3c\x00")])
+        with mock.patch.object(mpe, "MAX_EVENTS", 20), mock.patch.object(import_midi, "track_smf") as built:
+            with self.assertRaises(ValueError) as cm:
+                import_midi.parse(data)
+        self.assertIn("more than 20 events", str(cm.exception))
+        built.assert_not_called()
+
+    def test_a_long_gap_left_by_meta_events_is_still_a_file_that_reads(self):
+        far = 0x0FFFFFFF
+        data = mthd(0, 1) + mtrk([(far, meta(0x01, b"a")), (far, meta(0x01, b"b")), (0, b"\x90\x3c\x64"),
+                                  (10, b"\x80\x3c\x00")])
+        ppq, tracks, _ = import_midi.parse(data)
+        smf = import_midi.track_smf(tracks[0]["msgs"], ppq, tracks[0]["last"])
+        ev = mpe.read_smf(smf).events
+        self.assertEqual([(e[0], e[1]) for e in ev if e[1] in ("on", "off")], [(2 * far, "on"), (2 * far + 10, "off")])
+        self.assertFalse(mpe.looks_like_mpe(smf))
+
+    def test_a_big_file_is_written_quickly(self):
+        import time
+        msgs = [(k, bytes((0xE1, k & 0x7F, 64))) for k in range(300000)]
+        t0 = time.time()
+        smf = import_midi.track_smf(msgs, 480, 300000)
+        self.assertLess(time.time() - t0, 20)
+        self.assertEqual(len(mpe.read_smf(smf).events), 300000)
+
+
 class Cli(Base):
     def test_main_writes_session_and_report(self):
         src = self.tmp / "clip.mid"

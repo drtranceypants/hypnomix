@@ -62,7 +62,7 @@ class Reader(unittest.TestCase):
     def test_each_note_has_its_own_channel_and_values(self):
         expr, _ = LM.clip_expression(self.c)
         ev, facts = LM.events(A.midi_notes(self.c, ids=True), expr)
-        self.assertEqual(facts, dict(shared=0, with_expression=3, notes=4))
+        self.assertEqual(facts, dict(shared=0, pooled=0, with_expression=3, notes=4))
         s = {d["key"]: d for d in state(ev, 1.75)}                   # all three sounding
         self.assertEqual(len({d["ch"] for d in s.values()}), 3)
         self.assertNotIn(0, {d["ch"] for d in s.values()})           # never the manager channel
@@ -95,9 +95,71 @@ class Reader(unittest.TestCase):
 
     def test_more_than_fifteen_at_once_share_and_say_so(self):
         notes = [(0.0, 1.0, 40 + k, 100, str(k)) for k in range(17)]
-        ev, facts = LM.events(notes, {"0": {"-1": [(0, 9)]}})
-        self.assertEqual(facts["shared"], 2)
+        ev, facts = LM.events(notes, {str(k): {"-1": [(0, 9)]} for k in range(17)})
+        self.assertEqual((facts["shared"], facts["pooled"]), (2, 0))
         self.assertEqual(len({m[0] & 15 for _, m in ev if m[0] & 0xF0 == 0x90}), 15)
+
+    def test_plain_notes_in_a_crowd_go_on_one_channel_and_the_expressive_note_keeps_its_own(self):
+        notes = [(0.0, 1.0, 40 + k, 100, str(k)) for k in range(17)]
+        ev, facts = LM.events(notes, {"0": {"-1": [(0, 9)]}})
+        self.assertEqual((facts["shared"], facts["pooled"]), (0, 16))
+        s = state(ev, 0.5)
+        mine = next(d for d in s if d["key"] == 40)
+        self.assertEqual(mine["pressure"], 9)
+        self.assertEqual({d["ch"] for d in s if d["key"] != 40}, {15})          # channel 16, and nobody else's values
+        self.assertNotEqual(mine["ch"], 15)
+        self.assertEqual({(d["bend"], d["pressure"], d["slide"]) for d in s if d["key"] != 40}, {(8192, 0, 64)})
+
+    def test_a_note_on_a_shared_channel_keeps_its_values_when_the_older_note_ends(self):
+        notes = [(0.0, 1.0, 40, 100, "0")] + [(0.0, 4.0, 41 + k, 100, str(k + 1)) for k in range(14)] \
+            + [(0.5, 3.5, 80, 100, "x")]
+        expr = {str(k): {"74": [(0, 64)]} for k in range(15)}
+        expr["x"] = {"-2": [(0, 1000)]}
+        ev, facts = LM.events(notes, expr)
+        self.assertEqual(facts["shared"], 1)
+        late = next(d for d in state(ev, 2.0) if d["key"] == 80)                 # the older note ended at beat 1
+        self.assertEqual(late["bend"], 8192 + 1000)
+        gone = [m for t, m in ev if t == 4 * LM.TICKS and m[0] == 0xE0 | late["ch"]]
+        self.assertEqual(gone, [bytes((0xE0 | late["ch"], 0, 64))])              # neutral once its last note ends
+
+    def test_a_step_at_the_note_on_starts_the_note_with_the_later_value(self):
+        self.assertEqual(LM._line(LM.PRESSURE, [(0, 0), (0, 100), (1, 100)], 0, 1920), [(0, 100)])
+        c = ET.fromstring(clip().replace(_list(1, 1, 74, [(0, 30)]), _list(1, 1, 74, [(0, 90), (0, 30), (1, 30)])))
+        expr, _ = LM.clip_expression(c)
+        self.assertEqual(expr["1"]["74"][:2], [(0.0, 90.0), (0.0, 30.0)])        # their order in the set is kept
+        mid = LM._line(LM.BEND, [(0, 0), (0.5, 0), (0.5, 400), (1, 400)], 0, 1920)
+        self.assertEqual(mid, [(0, 8192), (960, 8592)])                          # a step mid-note: one message
+
+    def test_damaged_points_are_left_out_or_held_in_range(self):
+        c = ET.fromstring(clip().replace(_list(1, 1, 74, [(0, 30)]),
+                                         _list(1, 1, 74, [(0, 30), ("1e305", 5), (1, "1e308"), (2, "-1e308")])))
+        expr, _ = LM.clip_expression(c)
+        self.assertEqual(expr["1"]["74"], [(0.0, 30.0), (1.0, 127.0), (2.0, 0.0)])
+        LM.events(A.midi_notes(c, ids=True), expr)                               # no OverflowError
+
+    def test_a_very_long_line_is_bounded(self):
+        import time
+        t0 = time.time()
+        line = LM._line(LM.BEND, [(0, 0), (1e6, 8000)], 0, int(1e6 * LM.TICKS))
+        self.assertLessEqual(len(line), LM.SEG_MAX + 1)
+        notes = [(float(k), 900000.0, 60, 100, str(k)) for k in range(600)]
+        expr = {str(k): {"-2": [(j * 1000.0, (j % 2) * 8000) for j in range(900)]} for k in range(600)}
+        with self.assertRaises(ValueError) as cm:
+            LM.events(notes, expr)
+        self.assertIn("more than", str(cm.exception))
+        self.assertLess(time.time() - t0, 60)
+
+    def test_a_gap_a_midi_file_cannot_hold_is_refused_and_a_big_file_is_quick(self):
+        with self.assertRaises(ValueError):
+            LM.smf([(0, b"\x90\x3c\x64"), (LM.MAX_DELTA + 1, b"\x80\x3c\x40")], 1)
+        with self.assertRaises(ValueError):
+            LM.smf([(0, b"\x90\x3c\x64"), (10, b"\x80\x3c\x40")], 200000)
+        import time
+        ev = [(k, bytes((0xE1, k & 0x7F, 64))) for k in range(300000)]
+        t0 = time.time()
+        data = LM.smf(ev, 1)
+        self.assertLess(time.time() - t0, 20)
+        self.assertEqual(len(MP.read_smf(data).events), 300000)
 
     def test_a_looped_clip_repeats_the_expression_each_pass(self):
         c = ET.fromstring(clip(loop=True, end=8))
@@ -118,7 +180,7 @@ class Whole(unittest.TestCase):
     def setUpClass(cls):
         cls._td = tempfile.TemporaryDirectory()
         d = Path(cls._td.name)
-        als = TA.make_set(d, extra=track())
+        cls.als = als = TA.make_set(d, extra=track())
         cls.out = d / "out"
         TA._convert(als, cls.out)
         cls.session = next(cls.out.glob("*.ardour"))
@@ -153,6 +215,19 @@ class Whole(unittest.TestCase):
         # nothing else: not merged, not on the manager channel, no glide, MPE on, values back to neutral
         found, _ = MP.checks(PJ.load(self.session))
         self.assertEqual([x["kind"] for x in found if x["track"] == "Pads"], ["clip-start"])
+
+    def test_a_clip_whose_expression_cannot_be_written_keeps_its_notes(self):
+        import unittest.mock as mock
+        out = self.out.parent / "second"
+        with mock.patch.object(LM, "MAX_SAMPLES", 3):
+            TA._convert(self.als, out)
+        rep = (out / "IMPORT-REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("pressure, slide and bend are not carried", rep)
+        self.assertNotIn("Per-note expression carried as MPE", rep)
+        mid = next(p for p in sorted(out.rglob("*.mid")) if "Pads" in p.name)
+        ev = MP.read_smf(mid.read_bytes()).events
+        self.assertEqual(sum(1 for e in ev if e[1] == "on"), 4)
+        self.assertFalse([e for e in ev if e[1] in ("bend", "pressure")])
 
     def test_the_report_says_what_was_carried(self):
         rep = (self.out / "IMPORT-REPORT.md").read_text(encoding="utf-8")

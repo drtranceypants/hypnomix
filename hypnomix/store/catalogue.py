@@ -227,7 +227,7 @@ def validate(data):
 
 def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None):
     """Filter items. q matches name, vendor, about, kind and formats; licence 'open' / 'freeware' or an exact id;
-    mpe=True keeps only the items whose maker documents MPE."""
+    mpe=True keeps only the items with an MPE mark (MPE, MPE? or MPE tool)."""
     words = [w for w in q.lower().split() if w]
     out = []
     for it in its:

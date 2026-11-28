@@ -275,6 +275,18 @@ class TestSet(Base):
         one = [e for n in T.NOTES[:2] for e in T._note_events(n, squash=0)]
         self.assertFalse(MP.looks_merged(T.smf(T._ordered(one))))
 
+    def test_a_chord_after_one_wheel_and_pressure_value_is_not_called_merged(self):
+        # ordinary one-channel material: starting controller values, then a chord at the same tick
+        once = [(0, bend(0, 8192)), (0, bytes((0xB0, 74, 64)))]
+        chord3 = [(0, bytes((0x90, k, 100))) for k in (60, 64, 67)]
+        offs = [(480, bytes((0x80, k, 0))) for k in (60, 64, 67)]
+        self.assertFalse(MP.looks_merged(smf(once + chord3 + offs)))
+        two = []                                                    # two two-note chords, one wheel + pressure each
+        for at in (0, 240):
+            two += [(at, bend(0, 9000)), (at, bytes((0xD0, 50))), (at, bytes((0x90, 60 + at // 60, 100))),
+                    (at, bytes((0x90, 72 + at // 60, 100)))]
+        self.assertFalse(MP.looks_merged(smf(two)))
+
     def test_set_up_sent_in_separate_moments_is_not_lost(self):
         import mpe_testset as T
         self.assertEqual(MP.setup_collisions(MP.read_smf(T.smf(T.clean()))), [0])

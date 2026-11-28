@@ -50,7 +50,7 @@ async function storeView() {
     <select id="stfmt" aria-label="Format">${opt('', ST.fmt, 'Any format')}${D.formats.map(f => opt(f, ST.fmt)).join('')}</select>
     <select id="stlic" aria-label="Licence">${opt('', ST.lic, 'Any licence')}${opt('open', ST.lic, 'Open source')}${opt('freeware', ST.lic, 'Freeware (not open source)')}${D.licences.map(l => opt(l, ST.lic)).join('')}</select>
     <label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="stmine" ${ST.mine ? 'checked' : ''}> Installed</label>
-    <label class="note" style="display:flex;gap:6px;align-items:center;margin:0" title="Only items whose maker documents MPE: per-note pitch bend, pressure and slide from controllers that send them"><input type="checkbox" id="stmpe" ${ST.mpe ? 'checked' : ''}> MPE</label>
+    <label class="note" style="display:flex;gap:6px;align-items:center;margin:0" title="Only items marked MPE, MPE? or MPE tool (per-note pitch bend, pressure and slide from controllers that send them); the mark says how far the maker's own pages go"><input type="checkbox" id="stmpe" ${ST.mpe ? 'checked' : ''}> MPE</label>
     <button id="stupd" ${ST.checking ? 'disabled' : ''}>${ST.checking ? 'Checking…' : 'Check for updates'}</button>
   </div>
   <p class="note">The Store works on macOS only for now. Plug-ins go into <code>${esc(D.targets.plugins)}</code>, sounds into <code>${esc(D.targets.library)}</code>. SFZ instruments and drum kits play in <b>sfizz</b> (in this store). <a href="#" data-wiki="store">How the store works</a></p>
@@ -115,7 +115,7 @@ function storeCard(it) {
   const more = ST.open[it.id] ? `<dl><dt>Maker</dt><dd>${esc(it.vendor)}</dd>
     <dt>Licence</dt><dd>${esc(it.licence)}${it.open_source ? ' (open source)' : ' (free to use, not open source)'}</dd>
     ${it.credit ? `<dt>Credit</dt><dd>${esc(it.credit)}</dd>` : ''}
-    ${it.mpe ? `<dt>MPE</dt><dd>${esc(it.mpe_note || 'The maker documents MPE.')}</dd>` : ''}
+    ${it.mpe ? `<dt>${it.mpe_level === 'tool' ? 'MPE tool' : it.mpe_level === 'partial' ? 'MPE?' : 'MPE'}</dt><dd>${esc(it.mpe_note || 'The maker documents MPE.')}</dd>` : ''}
     ${it.note ? `<dt>Note</dt><dd>${esc(it.note)}</dd>` : ''}
     <dt>Check</dt><dd>${esc(stVerify[it.verification] || '')}</dd>
     ${it.method === 'pkg' ? '<dt>Installer</dt><dd>A package from the publisher: you read and run it yourself in Apple\'s Installer. It installs outside your home folder and asks for your password.</dd>' : ''}

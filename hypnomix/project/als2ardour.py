@@ -1418,6 +1418,9 @@ class Writer:
             sub(rt, "MPE", zone="lower", members=15, member_bend_range=LM.BEND_RANGE, global_bend_range=2)
         line = (f"{tr['name']} / MIDI clip {k + 1}: {facts['with_expression']} of {facts['notes']} note(s) with their "
                 f"own pressure, slide or bend, each on its own channel (2 to 16)")
+        if facts["pooled"]:
+            line += (f"; the {facts['pooled']} note(s) with no expression of their own are together on channel 16 "
+                     f"(more than 15 sounding at once)")
         if facts["shared"]:
             line += f"; {facts['shared']} note(s) had to share a channel (more than 15 sounding at once)"
         if other:
@@ -1436,7 +1439,12 @@ class Writer:
             if e <= s:
                 continue
             from hypnomix.project import live_mpe as LM
-            expr, other = LM.clip_expression(c)
+            try:
+                expr, other = LM.clip_expression(c)
+            except ValueError as err:
+                expr, other = {}, 0
+                self.report["notes"].append(f"{tr['name']} / MIDI clip {k + 1}: its per-note pressure, slide and "
+                                               f"bend are not carried ({err}); the notes are")
             notes = midi_notes(c, ids=bool(expr))
             self.midi_extras(tr, c, k)
             self.groove_note(c, f"{tr['name']} / MIDI clip {k + 1}")
@@ -1451,9 +1459,14 @@ class Writer:
             src = sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid,
                       origin="")
             if expr:
-                self.midi_mpe(tr, k, src, midi_dir / fn, notes, expr, other, e - s)
-                notes = [n[:4] for n in notes]
-            else:
+                try:
+                    self.midi_mpe(tr, k, src, midi_dir / fn, notes, expr, other, e - s)
+                    notes = [n[:4] for n in notes]
+                except ValueError as err:               # too much to sample, or a gap a MIDI file cannot hold
+                    notes, expr = [n[:4] for n in notes], {}
+                    self.report["notes"].append(f"{tr['name']} / MIDI clip {k + 1}: its per-note pressure, slide "
+                                                   f"and bend are not carried ({err}); the notes are")
+            if not expr:
                 write_smf(midi_dir / fn, notes, e - s)
             name = _v(c, "./Name", str, "") or tr["name"]
             rg = sub(playlist, "Region", name=name, muted=int(_v(c, "./Disabled", _true, False)), opaque=0, locked=0,
