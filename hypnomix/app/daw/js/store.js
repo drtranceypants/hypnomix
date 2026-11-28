@@ -18,20 +18,20 @@
   });
 
   HX.allTracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
-  let trackIdxSess = null, trackIdxLen = -1, trackIdxRet = -1, trackIdxMap = new Map();
+  /* id → position in tracks / returns: the answer is always read from the arrays themselves, so a track that was
+     moved, removed or replaced is never handed out stale; when the position no longer holds that id, it is rebuilt */
+  let trackIdxMap = new Map();
+  const trackAt = (sess, id) => { const e = trackIdxMap.get(id); const t = e && sess[e[0]][e[1]]; return t && t.id === id ? t : undefined; };
   HX.track = (id) => {
     const sess = S.session;
     if (!sess) return undefined;
     if (sess.master && sess.master.id === id) return sess.master;
-    const tl = sess.tracks.length, rl = sess.returns.length;
-    if (sess !== trackIdxSess || tl !== trackIdxLen || rl !== trackIdxRet) {
-      trackIdxMap = new Map();
-      for (let i = 0; i < tl; i++) trackIdxMap.set(sess.tracks[i].id, sess.tracks[i]);
-      for (let i = 0; i < rl; i++) trackIdxMap.set(sess.returns[i].id, sess.returns[i]);
-      if (sess.master) trackIdxMap.set(sess.master.id, sess.master);
-      trackIdxSess = sess; trackIdxLen = tl; trackIdxRet = rl;
-    }
-    return trackIdxMap.get(id);
+    const hit = trackAt(sess, id);
+    if (hit) return hit;
+    trackIdxMap = new Map();
+    sess.tracks.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['tracks', i]));
+    sess.returns.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['returns', i]));
+    return trackAt(sess, id);
   };
   HX.findClip = (clipId) => {
     for (const t of HX.allTracks()) { const c = t.clips.find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }

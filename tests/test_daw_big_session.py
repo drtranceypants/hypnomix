@@ -5,7 +5,7 @@ Builds the session via HX.makeMockSession({ big: true }) in mock.js and
 exercises Arrangement mounting + canvas draw + scroll, Mixer mount, Session
 mount, Device chain (plug-in) rendering, Automation lanes, and fader edits.
 Limits are set near ~10x the measured baseline (with a 50 ms floor for fast
-operations) to catch 10x regressions without flakiness.
+operations) to catch 10x regressions without flakiness; each step counts its best of up to 3 runs.
 """
 import json
 import subprocess
@@ -180,6 +180,7 @@ class TestDawBigSession(unittest.TestCase):
         body = r"""
         var tBuild0 = performance.now();
         HX.S.session = HX.makeMockSession({ big: true });
+        var sess0 = HX.S.session;
         HX.S.scenes = HX.buildScenes(HX.S.session);
         HX.S.ui.trackId = 't1';
         HX.S.ui.view = 'arrange';
@@ -217,16 +218,34 @@ class TestDawBigSession(unittest.TestCase):
         }
         var tDev1 = performance.now();
 
+        var hist0 = HX.S.history.length;
         var tEdit0 = performance.now();
-        for (var k = 0; k < 20; k++) HX.edit({ trackId: 't1', param: 'faderDb' }, -6 + k * 0.1, 'fader');
+        for (var k = 0; k < 20; k++) HX.edit({ trackId: 't1', param: 'fader' }, -6 + k * 0.1, 'fader');
         var tEdit1 = performance.now();
+        var faderAfter = HX.track('t1').faderDb, editSteps = HX.S.history.length - hist0;
 
-        var sess = HX.S.session;
+        // the 64 cues reach the Session grid (one named slot each), not only the session's cue list
+        var sceneCues = HX.S.scenes.reduce(function (n, sc) {
+          return n + sc.slots.filter(function (s) { return s && /^Cue \d+$/.test(s.name); }).length;
+        }, 0);
+
+        var sess = sess0;
         var regions = sess.tracks.reduce(function (n, t) { return n + t.clips.length; }, 0);
         var plugins = sess.tracks.reduce(function (n, t) { return n + t.devices.length; }, 0);
         var autoLanes = Object.keys(HX.auto.data).length;
+        var nTracks = sess.tracks.length;
+        // the cached HX.track lookup never hands out a moved, removed or replaced track
+        var trs = sess0.tracks, t7 = trs[7], fresh = Object.assign({}, trs[8]);
+        trs[8] = fresh;
+        var lookupOk = HX.track(fresh.id) === fresh;
+        sess0.tracks = trs.filter(function (t) { return t !== t7; });
+        lookupOk = lookupOk && HX.track(t7.id) === undefined && HX.track('t9') === fresh;
+        sess0.tracks.reverse();
+        lookupOk = lookupOk && HX.track('t1') === sess0.tracks[sess0.tracks.length - 1] && HX.track('r1') === sess0.returns[0] && HX.track('m') === sess0.master;
+
         print(JSON.stringify({
-          tracks: sess.tracks.length,
+          tracks: nTracks,
+          sceneCues: sceneCues, lookupOk: lookupOk, faderAfter: faderAfter, editSteps: editSteps,
           regions: regions,
           plugins: plugins,
           autoLanes: autoLanes,
@@ -244,29 +263,36 @@ class TestDawBigSession(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
             f.write(HARNESS + "\n" + scripts + "\n" + body)
             path = Path(f.name)
-        try:
-            p = subprocess.run([*rt, str(path)], capture_output=True, text=True, timeout=30)
-        finally:
-            path.unlink(missing_ok=True)
-        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
-        out = json.loads(p.stdout.strip().splitlines()[-1])
-        self.assertEqual(out["tracks"], 100)
-        self.assertEqual(out["regions"], 2000)
-        self.assertEqual(out["plugins"], 40)
-        self.assertEqual(out["autoLanes"], 20)
-        self.assertEqual(out["cues"], 64)
-        self.assertGreater(out["drawCalls"], 100)
         # Limits near 10x the measured baseline (Node and JavaScriptCore on a Mac, 2026-11-28:
         # build 4-10, arrange 10-17, scroll 2-5, mixer 5-8, session 6-17, devices 1-2, edits <1 ms),
-        # with a 50 ms floor for the fast steps so noise does not fail it
-        self.assertLess(out["buildMs"], 100.0)
-        self.assertLess(out["arrangeMountDrawMs"], 200.0)
-        self.assertLess(out["arrangeScrollDrawMs"], 50.0)
-        self.assertLess(out["mountMixerMs"], 100.0)
-        self.assertLess(out["mountSessionMs"], 150.0)
-        self.assertLess(out["devicesRender10Ms"], 50.0)
-        self.assertLess(out["twentyEditsMs"], 50.0)
-
+        # with a 50 ms floor for the fast steps. Each step's time is the best of up to 3 fresh runs:
+        # a GC pause or a busy machine slows one run, a real 10x slowdown slows all of them.
+        limits = {"buildMs": 100.0, "arrangeMountDrawMs": 200.0, "arrangeScrollDrawMs": 50.0, "mountMixerMs": 100.0,
+                  "mountSessionMs": 150.0, "devicesRender10Ms": 50.0, "twentyEditsMs": 50.0}
+        best = {}
+        try:
+            for _ in range(3):
+                p = subprocess.run([*rt, str(path)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+                out = json.loads(p.stdout.strip().splitlines()[-1])
+                self.assertEqual(out["tracks"], 100)
+                self.assertEqual(out["regions"], 2000)
+                self.assertEqual(out["plugins"], 40)
+                self.assertEqual(out["autoLanes"], 20)
+                self.assertEqual(out["cues"], 64)
+                self.assertEqual(out["sceneCues"], 64)
+                self.assertTrue(out["lookupOk"])
+                self.assertAlmostEqual(out["faderAfter"], -4.1, places=6)
+                self.assertEqual(out["editSteps"], 20)  # one undo step per edit
+                self.assertGreater(out["drawCalls"], 100)
+                for k in limits:
+                    best[k] = min(best.get(k, out[k]), out[k])
+                if all(best[k] < v for k, v in limits.items()):
+                    break
+        finally:
+            path.unlink(missing_ok=True)
+        for k, v in limits.items():
+            self.assertLess(best[k], v, k)
 
 if __name__ == "__main__":
     unittest.main()
