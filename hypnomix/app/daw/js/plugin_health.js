@@ -51,7 +51,7 @@
       HX.toast && HX.toast('Retrying ' + (item.name || id) + '…', 3200);
     },
     async notifyOne(item) {
-      const key = (item.pluginId || item.name || '') + ':' + (item.status || 'failed');
+      const key = String(item.pluginId || item.name || '');
       if (seen.has(key)) return null;
       seen.add(key);
       const body = PH.describeIssue(item);
@@ -100,8 +100,7 @@
         } catch (e) {}
       }
       for (const item of byKey.values()) {
-        const key = item.pluginId + ':' + item.status;
-        if (!seen.has(key)) {
+        if (!seen.has(String(item.pluginId))) {
           items.push(item);
           await PH.notifyOne(item);
         }
