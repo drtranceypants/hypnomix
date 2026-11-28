@@ -12,25 +12,32 @@
   const TV = (HX.tv = { MIN: 24, DEF: 60, MAX: 240, STEP: 12, T_M: 44, T_L: 60, ZOOM_MIN: 0.25, ZOOM_MAX: 96, ZOOM_STEP: 1.4 });
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-  TV.clampH = (v) => clamp(Math.round(+v) || TV.DEF, TV.MIN, TV.MAX);
+  TV.clampH = (v) => clamp(v == null || v === '' || !isFinite(+v) ? TV.DEF : Math.round(+v), TV.MIN, TV.MAX);   // 0 is a height (the smallest), not a missing one
   TV.tier = (v) => (v >= TV.T_L ? 'l' : v >= TV.T_M ? 'm' : 's');
 
   /* ── remembered heights ── */
   const KEY = 'hx.track.heights';
-  const memo = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  /* session name -> { track id -> height }, in objects with no prototype: a session or track called "constructor" or "__proto__" is a name like any other */
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const dict = (src) => { const d = Object.create(null); if (src && typeof src === 'object') Object.keys(src).forEach((k) => { d[k] = src[k]; }); return d; };
+  const memo = (() => {
+    const m = Object.create(null);
+    try { const j = JSON.parse(localStorage.getItem(KEY) || '{}'); if (j && typeof j === 'object') Object.keys(j).forEach((k) => { m[k] = dict(j[k]); }); } catch (e) { /* unreadable: start empty */ }
+    return m;
+  })();
   const sessKey = () => (S.session && S.session.name) || '';
   const tracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
   TV.tracks = tracks;
   TV.save = function () {
-    const m = {};
+    const m = dict();
     tracks().forEach((t) => { if (t.height !== TV.DEF) m[t.id] = t.height; });
     if (Object.keys(m).length) memo[sessKey()] = m; else delete memo[sessKey()];
     try { localStorage.setItem(KEY, JSON.stringify(memo)); } catch (e) { /* private window or blocked storage: this visit still works */ }
   };
   /* a session arrived (or was read again): every track gets the height it was left at, or the default */
   TV.restore = function () {
-    const m = memo[sessKey()] || {};
-    tracks().forEach((t) => { t.height = TV.clampH(m[t.id] != null ? m[t.id] : TV.DEF); });
+    const m = memo[sessKey()] || dict();
+    tracks().forEach((t) => { t.height = TV.clampH(own(m, t.id) && m[t.id] != null ? m[t.id] : TV.DEF); });
   };
   HX.on('session', TV.restore);      /* this file loads before js/arrange.js, so the headers are drawn at these heights */
 
