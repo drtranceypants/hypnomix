@@ -69,7 +69,7 @@
     if (!d) return false;
     if (d.kind === 'hx') return true;
     const n = (d.name || '').trim();
-    return /^hx\b/i.test(n) || (d.maker && /hypnomix/i.test(d.maker));
+    return /^(hx|hypnomix)\b/i.test(n) || !!(d.maker && /hypnomix/i.test(d.maker));   // the engine's own: 'Hypnomix Probe' (live.js isHx)
   }
   function loadEditorState(t, d, di) {
     if (!hasEditorTools() || d._editorLoading || (d._editor && d._editor.loaded)) return Promise.resolve(d._editor || null);

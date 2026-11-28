@@ -163,7 +163,8 @@ HX.mockDeviceTools.call = function (name, args) {
 };
 HX.track('a').devices.push(
   { id: 'd1', name: 'ACE EQ', kind: 'eq', on: true, params: [{ n: 'Amount', v: 20, min: 0, max: 100, unit: '%' }] },
-  { id: 'd2', name: 'hx Smooth', kind: 'hx', on: true, params: [{ n: 'Amount', v: 20, min: 0, max: 100, unit: '%' }] }
+  { id: 'd2', name: 'hx Smooth', kind: 'hx', on: true, params: [{ n: 'Amount', v: 20, min: 0, max: 100, unit: '%' }] },
+  { id: 'p2:Hypnomix Probe', name: 'Hypnomix Probe', kind: 'plugin', on: true, params: [], outs: [], real: true, index: 2 }
 );
 HX.select('a');
 HX.mountDevices();
@@ -172,8 +173,10 @@ function n() { return devEl.all(function (el) { return el.cls.indexOf('dev-ed') 
 Promise.all([
   HX.loadPluginEditorState(HX.track('a'), HX.track('a').devices[0], 0),
   HX.loadPluginEditorState(HX.track('a'), HX.track('a').devices[1], 1),
+  HX.loadPluginEditorState(HX.track('a'), HX.track('a').devices[2], 2),
 ]).then(function () {
   out.before = n();
+  out.probe = HX.track('a').devices[2]._editor;
   return HX.togglePluginEditor(HX.track('a'), HX.track('a').devices[0], 0);
 }).then(function () {
   out.after = n();
@@ -185,6 +188,7 @@ Promise.all([
             ["store.js", "mock.js", "devices.js"],
         )
         self.assertEqual(r["before"], 1)          # the plug-in shows it, the HypnoMix device does not
+        self.assertFalse(r["probe"]["hasEditor"])  # an engine device by its real name, before its maker is read
         self.assertEqual(r["after"], 0)           # the refusal hides it
         self.assertIn("no window", r["toast"])
         self.assertIn("plugin_editor_open:a:0", r["calls"])
