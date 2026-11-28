@@ -71,6 +71,7 @@ GROUPS = [
         ("import", "hypnomix.project.import_project", "import a project from another DAW into a NEW HypnoMix Studio session: .als, .logicx, .dawproject, .rpp, .mid (MPE kept), or .ptx and .aaf (with the HypnoMix Studio add-on, Apple-silicon Macs only so far); audio copied in, the project only read, what was left out listed"),
         ("als2ardour", "hypnomix.project.als2ardour", "import a Live set into a NEW HypnoMix Studio session folder: tracks, colours, clips as regions (gain, fades, envelopes), faders, sends, groups, tempo; audio copied in; EQ Eight, Glue Compressor and Saturator as ACE EQ, ACE Compressor and Hypnomix Saturator, other devices listed, never guessed (the set is only read)"),
         ("studiodefaults", "hypnomix.project.studio_defaults", "write a NEW HypnoMix Studio session copy with the default HypnoMix plug-ins on every track and Main (the original is only read)"),
+        ("inventory", "hypnomix.project.als_inventory", "read-only inventory of every device, rack macro and plug-in parameter in a Live set (.als), as JSON and Markdown"),
     ]),
     ("Session files (.als, Live closed or open)", [
         ("render", "hypnomix.session.render", "render tracks from a .als to stems without opening Live (clip gain, fades, warps)"),

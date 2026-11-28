@@ -144,6 +144,16 @@ runs: the live findings, loudness and true peak of the recording against the son
 
 Live's own Export makes the final file: no device can start an export in Live.
 
+## 7. Device and plug-in inventory (read-only)
+
+To inspect every device and plug-in parameter in a saved `.als` without opening Live, run:
+
+```bash
+hypnomix inventory "Song.als" --json inventory.json --md inventory.md
+```
+
+It reads every track (audio, MIDI, group, return, Main) in chain order: stock device parameters with automation flags, rack chains and 16 macro controls with mappings, Max for Live patch paths, and third-party plug-ins (format, vendor, VST3 class id, AU four-char codes, plain XML parameters, and opaque state blobs reported only as byte count and SHA-256).
+
 ## Limits (to verify on your machine)
 
 - HypnoMix's list of tested versions is Live 11 and Live 12 (the checks on real sets so far were in Live 12). A set saved by a newer major version of Live is read with one warning line, and the tools that write a new set refuse it unless forced (`HYPNOMIX_FORCE_LIVE_VERSION=1`, or `--force-live-version` on a command that has it).

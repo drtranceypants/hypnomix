@@ -163,6 +163,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Release:** `translate`, `qc`, `release`, `versions`, `compare`, `album`.
 - **Free plug-ins and sounds (Mac only):** `store` (`search`, `info`, `install`, `uninstall`, `updates`, `check`).
 - **Live set into HypnoMix Studio, and chains there:** `als2ardour` (a new session folder and an import report),
+  `inventory` (read-only device and plug-in parameter inventory for `.als` as JSON and Markdown, checked by unit tests on synthetic sets),
   `chain master --ardour` (the mastering chain built in the open HypnoMix Studio session), and
   `chain strips --ardour` / `--session` (channel strips with ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals and drums, and HypnoMix Utility, plus tempo-synced ACE Delay and ACE Reverb with an ACE EQ low cut on return buses, into a new snapshot or over MCP; checked by unit tests on generated sessions and a stand-in MCP server, not yet opened in a released DAW or judged by ear).
 - **DAW mode, for Apple-silicon Macs first:** `app --daw` runs the HypnoMix engine (the DAW's audio engine, a separate program) and
