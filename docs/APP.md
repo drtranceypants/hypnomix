@@ -322,9 +322,11 @@ master. The meter type is kept in the session file, so on a session with nothing
 out of that call and sends it with the first change (from the view, the Assistant or a command): looking at a session
 never makes it unsaved, and until then a session whose meters were never switched shows peak only. The status line says **meters live**. The playhead is interpolated between polls by a gentle phase-locked
 clock: it learns the engine's real speed (a dummy or busy backend runs slower than the wall clock), never steps
-backwards, and snaps only on a jump (locate, loop). Every mixer change (fader, pan, mute, solo, arm, send level,
+backwards, and snaps only on a jump (locate, loop). Every mixer change (fader, pan, mute, solo, arm, send level, send pre/post position via `track_set_send_position`,
 colour, order) and every device change is read back from the engine (`track_get_info`, `plugin_get_description`)
-a moment later; a light refresh every 3 s (`tracks_list`, `track_get_info` per route, `session_get_info`) picks up
+a moment later; Alt/Option-clicking a Solo button solos only that track (unsoloing others in one batch via
+`HX.soloTrack`), and `#btnClearSolo` in the transport bar lights up when any track is soloed to clear all solos
+(`HX.clearAllSolos`); a light refresh every 3 s (`tracks_list`, `track_get_info` per route, `session_get_info`) picks up
 changes made by the Assistant or another client, and a track added or removed elsewhere makes the view read the
 session again. Track order is `track_reorder {order}` (one undo step in the view; the engine cannot undo it), delete
 is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color`. The device chain is the track's
@@ -371,7 +373,9 @@ the session again") instead of "Not grouped", and reads it again within a few se
 selected one: the up and down arrows skip it, M and S do nothing to one, and folding a group that holds the selected
 track (from this view or from the engine) selects the group's header instead. **Ungroup** on the header (`group_delete`, named
 "Ungroup <group>" for a screen reader)
-sends the tracks to the master again and removes the bus. Both ask first: the engine keeps routing, route groups and
+sends the tracks to the master again and removes the bus. The **⋯** menu on a group's header and mixer strip
+(`G.openMenu`) exposes checkboxes for shared `gain`, `relative`, `mute` and `solo` flags (`group_set`), plus adding
+an ungrouped track (`group_add`) and removing a member (`group_remove` with `confirm: true` only after confirmation). Both ask first: the engine keeps routing, route groups and
 plug-ins out of its undo history, so neither is a step of ⌘Z. A device that can take a key (`plugin_get_sidechain`:
 an ACE Compressor, Expander, any plug-in with sidechain pins) shows **Sidechain: none / <track>** (every other track and bus but the master and its own group's bus, which would feed back): choosing a track
 calls `plugin_set_sidechain` (a pre-fader send from that track into the plug-in's key input, and the plug-in's own

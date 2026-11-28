@@ -291,9 +291,12 @@
       if (!!ti.mute !== !!t.mute) { t.mute = !!ti.mute; emit('mute'); }
       if (!!ti.solo !== !!t.solo) { t.solo = !!ti.solo; emit('solo'); }
       if (ti.recEnabled != null && !!ti.recEnabled !== !!t.arm) { t.arm = !!ti.recEnabled; emit('arm'); }
-      const sends = (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: dbOf({ db: s.db }) }));
+      const sends = (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: dbOf({ db: s.db }), postFader: s.postFader !== false }));
       if (sends.length !== t.sends.length || sends.some((s, i) => s.index !== t.sends[i].index || s.name !== t.sends[i].name)) { t.sends = sends; structural = true; }
-      else sends.forEach((s, i) => { if (Math.abs(s.db - t.sends[i].db) > 0.05) { t.sends[i].db = s.db; emit('send', s.index); } });
+      else sends.forEach((s, i) => {
+        if (Math.abs(s.db - t.sends[i].db) > 0.05) { t.sends[i].db = s.db; emit('send', s.index); }
+        if (s.postFader !== (t.sends[i].postFader !== false)) { t.sends[i].postFader = s.postFader; emit('sendPos', s.index); }
+      });
     }
     const pl = ti.plugins || [];
     const same = pl.length === t.devices.length && pl.every((p, i) => t.devices[i].real && t.devices[i].index === p.index && t.devices[i].name === (p.displayName || p.name));

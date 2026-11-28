@@ -42,7 +42,7 @@
       if (b) { b.isGroup = true; b.isReturn = false; }
     }
   }
-  const signature = (groups) => JSON.stringify(groups.map((g) => [g.groupId, g.name, g.busId, g.folded, (g.members || []).map((m) => m.trackId)]));
+  const signature = (groups) => JSON.stringify(groups.map((g) => [g.groupId, g.name, g.busId, g.folded, !!g.gain, !!g.relative, !!g.mute, !!g.solo, (g.members || []).map((m) => m.trackId)]));
 
   G.read = async function () {
     if (!G.available() || !S.session || busy) return false;
@@ -76,6 +76,135 @@
     sig = ''; HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
   };
 
+  /* ── group shared flags (VCA-like linking) and member add / remove ── */
+  const SHARE_FLAGS = [
+    ['gain', 'Gain'],
+    ['relative', 'Relative'],
+    ['mute', 'Mute'],
+    ['solo', 'Solo'],
+  ];
+  let menuPop = null;
+  G.closeMenu = function () { if (menuPop) { menuPop.remove(); menuPop = null; } };
+  document.addEventListener('pointerdown', (e) => { if (menuPop && !menuPop.contains(e.target)) G.closeMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuPop) G.closeMenu(); });
+
+  G.setFlag = async function (g, flag, val) {
+    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    const was = !!g[flag];
+    g[flag] = !!val;
+    const args = { group_id: g.groupId };
+    args[flag] = !!val;
+    try {
+      const r = await HX.mcp.call('group_set', args);
+      if (r && r.group && r.group[flag] !== undefined) g[flag] = !!r.group[flag];
+    } catch (e) {
+      g[flag] = was;
+      HX.toast('Group ' + flag + ': ' + e.message, 3600);
+      return false;
+    }
+    sig = '';
+    HX.emit('session-light');
+    return true;
+  };
+
+  G.addMember = async function (g, trackId) {
+    if (!trackId) return false;
+    if (HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    try {
+      await HX.mcp.call('group_add', { group_id: g.groupId, track_ids: [trackId] });
+    } catch (e) {
+      HX.toast('Could not add track: ' + e.message, 4200);
+      return false;
+    }
+    const tr = HX.track(trackId);
+    HX.toast('Added ' + (tr ? tr.name : trackId) + ' to ' + g.name);
+    sig = '';
+    if (HX.loadFromEngine && HX.mcp.connected) {
+      try { await HX.loadFromEngine(); } catch (e) { await G.read(); }
+    } else {
+      g.members = (g.members || []).concat({ trackId });
+      apply(G.list);
+      HX.emit('session-light');
+    }
+    return true;
+  };
+
+  G.removeMember = async function (g, trackId) {
+    if (!trackId) return false;
+    if (HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    const tr = HX.track(trackId);
+    const label = tr ? tr.name : trackId;
+    const yes = await HX.confirm('Remove “' + label + '” from “' + g.name + '”?',
+      label + ' leaves the group and routes back to the master. The engine cannot undo this.', 'Remove');
+    if (!yes) return false;
+    try {
+      await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
+    } catch (e) {
+      HX.toast('Could not remove track: ' + e.message, 4200);
+      return false;
+    }
+    HX.toast('Removed ' + label + ' from ' + g.name);
+    sig = '';
+    if (HX.loadFromEngine && HX.mcp.connected) {
+      try { await HX.loadFromEngine(); } catch (e) { await G.read(); }
+    } else {
+      g.members = (g.members || []).filter((m) => m.trackId !== trackId);
+      apply(G.list);
+      HX.emit('session-light');
+    }
+    return true;
+  };
+
+  G.openMenu = function (g, anchor) {
+    G.closeMenu();
+    const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, bottom: 16 };
+    const pop = h('div.grp-pop', {
+      role: 'menu', 'aria-label': 'Group ' + g.name + ' options',
+      style: { left: Math.max(8, Math.min(r.left, (window.innerWidth || 800) - 224)) + 'px', top: (r.bottom + 4) + 'px' },
+    });
+    pop.append(h('div.grp-pop-hd', null, g.name + ' · Share'));
+    const flags = h('div.grp-pop-flags');
+    SHARE_FLAGS.forEach(([key, label]) => {
+      const cb = h('input', {
+        type: 'checkbox', 'data-flag': key, 'aria-label': 'Share ' + label.toLowerCase(),
+        onchange: async () => { const ok = await G.setFlag(g, key, cb.checked); if (!ok) cb.checked = !!g[key]; },
+      });
+      cb.checked = !!g[key];
+      flags.append(h('label.grp-pop-chk', null, cb, ' ', label));
+    });
+    pop.append(flags);
+
+    pop.append(h('div.grp-pop-hd', null, 'Tracks'));
+    const memList = h('div.grp-pop-mems');
+    const members = g.members || [];
+    if (!members.length) memList.append(h('small.grp-pop-empty', null, 'No tracks in group'));
+    members.forEach((m) => {
+      const tr = HX.track(m.trackId);
+      const name = tr ? tr.name : m.trackId;
+      memList.append(h('div.grp-pop-mem', null,
+        h('span', null, name),
+        h('button.grp-pop-rm', {
+          'aria-label': 'Remove ' + name + ' from ' + g.name,
+          onclick: async () => { G.closeMenu(); await G.removeMember(g, m.trackId); },
+        }, '×')));
+    });
+    pop.append(memList);
+
+    const cand = (S.session && S.session.tracks || []).filter((t) => !t.isGroup && !t.isMaster && !G.ofMember(t));
+    if (cand.length) {
+      const sel = h('select.grp-pop-sel', { 'aria-label': 'Add track to ' + g.name });
+      cand.forEach((t) => sel.append(h('option', { value: t.id }, t.name)));
+      const addBtn = h('button.grp-pop-add', {
+        onclick: async () => { const id = sel.value; G.closeMenu(); await G.addMember(g, id); },
+      }, 'Add');
+      pop.append(h('div.grp-pop-addrow', null, sel, addBtn));
+    }
+    pop.append(h('button.grp-pop-un', { onclick: () => { G.closeMenu(); G.ungroup(g); } }, 'Ungroup…'));
+    menuPop = pop;
+    document.body.append(pop);
+    return pop;
+  };
+
   /* ── the header of a group bus, and its members' indent (arrange.js calls this for every header) ── */
   G.decorateHeader = function (t, el, nameEl) {
     const g = G.ofBus(t);
@@ -87,8 +216,10 @@
       (nameEl.querySelector('b') || nameEl).prepend(tog);
       const small = nameEl.querySelector('small');
       if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's') + ' · the group fader';
+      const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'menu', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
+        onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
       const un = h('button.grp-x', { 'aria-label': 'Ungroup ' + g.name, 'data-info': 'Ungroup ' + g.name + ': its tracks go to the master again, the group bus goes', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.ungroup(g); } }, 'Ungroup');
-      el.append(un);
+      el.append(menuBtn, un);
       return;
     }
     if (G.ofMember(t)) el.classList.add('th-member');
@@ -98,7 +229,14 @@
     const g = G.ofBus(t);
     if (g) {
       el.classList.add('strip-group'); el.dataset.groupName = g.name;
-      const n = el.querySelector('.s-name'); if (n) n.dataset.info = 'Group ' + g.name + ' · its bus: this fader is the group fader (' + (g.members || []).length + ' tracks)';
+      const n = el.querySelector('.s-name');
+      if (n) {
+        n.dataset.info = 'Group ' + g.name + ' · its bus: this fader is the group fader (' + (g.members || []).length + ' tracks)';
+        const menuBtn = h('button.grp-menu.in-strip', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'menu', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
+          onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
+        const del = n.querySelector('.s-del');
+        n.insertBefore(menuBtn, del || null);
+      }
       return;
     }
     if (G.ofMember(t)) el.classList.add('strip-member');

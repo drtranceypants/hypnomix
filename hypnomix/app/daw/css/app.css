@@ -357,6 +357,12 @@ button { cursor: default; }
 .strip .ins.empty { border-style: dashed; color: var(--tx3); }
 .strip .sendrow { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
 .strip .sendrow .label { font-size: 8.5px; }
+.strip .send-pos { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx2); font-size: 8.5px; line-height: 1; padding: 1px 4px; cursor: pointer; }
+.strip .send-pos:hover, .strip .send-pos:focus-visible { color: var(--tx0); border-color: var(--acc); }
+.strip .send-pos.pre { background: var(--acc); border-color: var(--acc); color: #121212; }
+.tbtn.solo-clear { font-weight: 700; font-size: 11px; color: var(--tx2); }
+.tbtn.solo-clear.on { background: #5aa8ff; border-color: #5aa8ff; color: #04121f; }
+.tbtn.solo-clear:disabled { opacity: .45; cursor: default; }
 .strip .fader-wrap { flex: 1; min-height: 120px; display: grid; grid-template-columns: 1fr 22px 1fr; padding: var(--s4) var(--s3); gap: var(--s2); position: relative; }
 .strip .fader { position: relative; cursor: ns-resize; }
 .strip .fader .track { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 3px; transform: translateX(-50%); background: var(--bg0); border-radius: 2px; box-shadow: 0 0 0 1px var(--line) inset; }

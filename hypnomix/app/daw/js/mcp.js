@@ -116,6 +116,7 @@
     setSolo: (id, value) => mcp.call('track_set_solo', { id, value }),
     setRecEnable: (id, value) => mcp.call('track_set_rec_enable', { id, value }),
     setSendDb: (id, sendIndex, db) => mcp.call('track_set_send_level_db', { id, sendIndex, db: HX.clamp(db, -193, 6) }),
+    setSendPosition: (id, sendIndex, postFader) => mcp.call('track_set_send_position', { id, sendIndex, postFader: !!postFader }),
     setPluginEnabled: (id, pluginIndex, enabled) => mcp.call('plugin_set_enabled', { id, pluginIndex, enabled }),
     setRegionGainDb: (regionId, db) => mcp.call('region_set_gain_db', { regionId, db }),
     undo: (count) => mcp.call('session_undo', { count: count || 1 }),
@@ -146,6 +147,7 @@
       case 'mute': return { tool: 'track_set_mute', args: { id: op.trackId, value: op.after } };
       case 'solo': return { tool: 'track_set_solo', args: { id: op.trackId, value: op.after } };
       case 'send': return { tool: 'track_set_send_level_db', args: { id: op.trackId, sendIndex: op.key, db: +op.after.toFixed(2) } };
+      case 'sendPos': return { tool: 'track_set_send_position', args: { id: op.trackId, sendIndex: op.key, postFader: !!op.after } };
       case 'devOn': return { tool: 'plugin_set_enabled', args: { id: op.trackId, pluginIndex: op.key, enabled: op.after } };
       case 'devParam': return { tool: 'plugin_set_parameter_by_index_value', args: { id: op.trackId, pluginIndex: op.key[0], parameterIndex: op.realIndex != null ? op.realIndex : op.key[1], value: op.after } };
       case 'clipGain': return { tool: 'region_set_gain_db', args: { regionId: op.key, db: +op.after.toFixed(2) } };

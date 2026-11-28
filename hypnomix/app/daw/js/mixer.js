@@ -6,7 +6,43 @@
   const HX = window.HX, S = HX.S, h = HX.h;
   let root, refs = {};
 
-  HX.mountMixer = function () { root = HX.$('#viewMixer'); render(); };
+  HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
+
+  /* ── pre/post fader send toggle (separate helper for clean merges) ── */
+  function sendPosButton(t, s) {
+    const post = s.postFader !== false;
+    const btn = h('button.send-pos' + (post ? '' : '.pre'), {
+      'aria-pressed': String(!post),
+      'aria-label': 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'),
+      'data-info': 'Pre / post fader send to ' + s.name + ' · click to toggle',
+      onclick: (e) => {
+        e.stopPropagation();
+        const cur = t.sends.find((x) => x.index === s.index);
+        const nextPost = !(cur && cur.postFader !== false);
+        HX.edit({ trackId: t.id, param: 'sendPos', key: s.index }, nextPost, t.name + ' → ' + s.name + (nextPost ? ' post-fader' : ' pre-fader'));
+      },
+    }, post ? 'Post' : 'Pre');
+    return btn;
+  }
+
+  /* ── clear all solos button in the top bar ── */
+  let clearSoloBound = false;
+  function bindClearSolo() {
+    const btn = HX.$('#btnClearSolo');
+    if (btn && !clearSoloBound) {
+      clearSoloBound = true;
+      btn.addEventListener('click', () => HX.clearAllSolos());
+    }
+    syncClearSolo();
+  }
+  function syncClearSolo() {
+    const btn = HX.$('#btnClearSolo');
+    if (!btn || !S.session) return;
+    const any = HX.allTracks().some((t) => !t.isMaster && t.solo);
+    btn.classList.toggle('on', any);
+    btn.disabled = !any;
+    btn.setAttribute('aria-pressed', String(any));
+  }
 
   function render() {
     if (!root) return;
@@ -103,9 +139,10 @@
       t.sends.forEach((s, si) => {
         const k = knob('', 'Send to ' + s.name + ' · drag, double-click = off');
         const v = h('span.mono.sv');
+        const pos = sendPosButton(t, s);
         HX.bindDrag(k, () => ({ trackId: t.id, param: 'send', key: s.index }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + s.name + ' ' + HX.fmtDb(val) + ' dB' });
-        sp.append(h('div.sendrow', null, h('span.label', { title: s.name }, String.fromCharCode(65 + si) + ' · ' + s.name), k), h('div.sendrow', null, h('span'), v));
-        r.sends.push({ k, v, index: s.index });
+        sp.append(h('div.sendrow', null, h('span.label', { title: s.name }, String.fromCharCode(65 + si) + ' · ' + s.name), k), h('div.sendrow', null, pos, v));
+        r.sends.push({ k, v, pos, index: s.index });
       });
     } else sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', null, t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends')));
     if (!t.isMaster) {
@@ -132,7 +169,7 @@
     const row = h('div.row');
     if (!t.isMaster) {
       r.m = h('button.tog.m', { onclick: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name), 'data-info': 'Mute', 'aria-label': 'Mute ' + t.name }, 'M');
-      r.s = h('button.tog.s', { onclick: () => HX.edit({ trackId: t.id, param: 'solo' }, !t.solo, (t.solo ? 'Unsolo ' : 'Solo ') + t.name), 'data-info': 'Solo', 'aria-label': 'Solo ' + t.name }, 'S');
+      r.s = h('button.tog.s', { onclick: (e) => HX.soloTrack(t, !!e.altKey), 'data-info': 'Solo · Alt-click for exclusive solo', 'aria-label': 'Solo ' + t.name }, 'S');
       row.append(r.m, r.s);
       if (!t.isReturn) { r.r = h('button.tog.r', { onclick: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name), 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●'); row.append(r.r); }
     }
@@ -162,6 +199,13 @@
       HX.markHeld(x.k, { trackId: t.id, param: 'send', key: s.index });
       x.k._set(HX.dbToPos(s.db)); x.v.textContent = HX.fmtDb(s.db) + ' dB';
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
+      if (x.pos) {
+        const post = s.postFader !== false;
+        x.pos.textContent = post ? 'Post' : 'Pre';
+        x.pos.classList.toggle('pre', !post);
+        x.pos.setAttribute('aria-pressed', String(!post));
+        x.pos.setAttribute('aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));
+      }
     });
     if (r.pan) { r.pan._set((t.pan + 1) / 2); r.panV.textContent = HX.fmtPan(t.pan); }
     r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
@@ -169,10 +213,11 @@
     r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
   }
 
-  HX.on('param', (op) => { if (op.param === 'devOn') return render(); const t = HX.track(op.trackId); t && sync(t); });
+  HX.on('param', (op) => { if (op.param === 'solo') syncClearSolo(); if (op.param === 'devOn') return render(); const t = HX.track(op.trackId); t && sync(t); });
   HX.on('select', () => HX.allTracks().forEach(sync));
   HX.on('preview', () => HX.allTracks().forEach(sync));
-  HX.on('session', () => root && render());
+  HX.on('session', () => { syncClearSolo(); root && render(); });
+  HX.on('session-light', () => { syncClearSolo(); root && render(); });
 
   /* a WeakMap: a strip that is re-built (every structural change) takes its canvas context with it */
   const ctxs = new WeakMap();

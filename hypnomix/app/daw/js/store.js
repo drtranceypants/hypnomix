@@ -47,6 +47,7 @@
       case 'solo': return [t, 'solo'];
       case 'arm': return [t, 'arm'];
       case 'send': return [t.sends.find((s) => s.index === op.key), 'db'];
+      case 'sendPos': return [t.sends.find((s) => s.index === op.key), 'postFader'];
       case 'devOn': return [t.devices[op.key], 'on'];
       case 'devParam': return [t.devices[op.key[0]].params[op.key[1]], 'v'];
       case 'clipGain': { const f = HX.findClip(op.key); return [f && f.clip, 'gainDb']; }
@@ -171,6 +172,24 @@
   HX.edit = function (op, after, label) {
     const before = op.before !== undefined ? op.before : HX.getVal(op);
     return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after })]);
+  };
+  /* solo: plain click toggles one track; Alt/Option-click solos only that track (unsolos the others in one batch) */
+  HX.soloTrack = function (t, exclusive) {
+    if (!t || t.isMaster) return Promise.resolve();
+    if (!exclusive) return HX.edit({ trackId: t.id, param: 'solo' }, !t.solo, (t.solo ? 'Unsolo ' : 'Solo ') + t.name);
+    const ops = [];
+    HX.allTracks().forEach((x) => {
+      if (x.isMaster) return;
+      if (x.id !== t.id && x.solo) ops.push({ trackId: x.id, param: 'solo', before: true, after: false });
+    });
+    if (!t.solo) ops.push({ trackId: t.id, param: 'solo', before: false, after: true });
+    return ops.length ? HX.commit('Solo only ' + t.name, ops) : Promise.resolve();
+  };
+  /* clear every soloed track in one batch */
+  HX.clearAllSolos = function () {
+    const ops = HX.allTracks().filter((x) => !x.isMaster && x.solo)
+      .map((x) => ({ trackId: x.id, param: 'solo', before: true, after: false }));
+    return ops.length ? HX.commit('Clear all solos', ops) : Promise.resolve();
   };
   function describe(op, v) {
     const t = HX.track(op.trackId);
@@ -315,7 +334,7 @@
         id: r.id, name: r.name, role, kind, color: isMaster ? '#bdb6aa' : kind === 'bus' ? '#9aa3ad' : PALETTE[ci++ % PALETTE.length],
         faderDb: ti.fader && ti.fader.db != null && isFinite(ti.fader.db) ? Math.max(-193, ti.fader.db) : ti.fader ? -193 : 0, pan: ti.pan ? 1 - 2 * ti.pan.position : 0,
         mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, clips: [], height: 60,
-        sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: s.db })),
+        sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: s.db, postFader: s.postFader !== false })),
         devices: (ti.plugins || []).map((p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader })),
         meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, real: true,
       };
