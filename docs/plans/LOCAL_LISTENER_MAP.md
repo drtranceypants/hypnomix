@@ -41,21 +41,21 @@ HypnoMix is MIT-licensed and is used by independent artists releasing music comm
 |---|---|---|---|
 | **Qwen2.5-Omni-7B** | Apache-2.0 ([HF 7B](https://huggingface.co/Qwen/Qwen2.5-Omni-7B)) | **Yes (primary candidate)** | End-to-end audio+text understanding; GGUF builds exist for `llama.cpp` ([ggml-org GGUF](https://huggingface.co/ggml-org/Qwen2.5-Omni-7B-GGUF)), but that GGUF repo is tagged `qwen-research`, not Apache-2.0: which licence the converted files carry is *(to verify)*; HypnoMix may need to convert and host the GGUF itself. |
 | **Qwen2.5-Omni-3B** | Qwen Research License (`qwen-research`, [HF 3B](https://huggingface.co/Qwen/Qwen2.5-Omni-3B)) | **No — excluded** | Non-commercial research licence, unlike the 7B. |
-| **Qwen2-Audio-7B-Instruct** | Apache-2.0 ([HF](https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct)) | **Yes (fallback)** | Predecessor to Qwen2.5-Omni; weaker on music reasoning benchmarks *(to verify)*. |
-| **Voxtral-Mini-3B-2507** | Apache-2.0 ([Mistral](https://mistral.ai/news/voxtral), [HF](https://huggingface.co/mistralai/Voxtral-Mini-3B-2507)) | **Yes (small-computer candidate)** | Speech-focused; the model card says it handles up to 40 minutes of audio for understanding with a 32k context, so a whole song fits in one pass; music-mix critique quality and `llama.cpp` support *(to verify)*. |
-| **Phi-4-multimodal-instruct** (5.6B) | MIT ([HF](https://huggingface.co/microsoft/Phi-4-multimodal-instruct)) | **Yes (secondary)** | Speech-focused (OpenASR); music understanding and `llama.cpp` audio-projector support *(to verify)*. |
-| **Audio Flamingo 2 / 3 / Music Flamingo** | NVIDIA OneWay Noncommercial License ([GitHub](https://github.com/NVIDIA/audio-flamingo)) | **No — excluded** | Strong long-audio music benchmarks (up to 5–15 min, *(to verify)*), but weights are non-commercial research only. |
+| **Qwen2-Audio-7B-Instruct** | Apache-2.0 ([HF](https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct)) | **Yes (fallback, weak)** | Predecessor to Qwen2.5-Omni; weaker on music reasoning benchmarks *(to verify)*. The `llama.cpp` multimodal docs say no pre-quantized GGUF is published for it because of very poor results ([llama.cpp docs/multimodal.md](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md)), so it is a fallback in name only until Phase 0 shows otherwise. |
+| **Voxtral-Mini-3B-2507** | Apache-2.0 ([Mistral](https://mistral.ai/news/voxtral), [HF](https://huggingface.co/mistralai/Voxtral-Mini-3B-2507)) | **Yes (small-computer candidate)** | Speech-focused; the model card says it handles up to 40 minutes of audio for understanding with a 32k context, so a whole song fits in one pass. The card lists about 5B parameters (the name says 3B) and does not mention music. `llama.cpp` lists Voxtral among its supported audio models ([docs/multimodal.md](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md)); music-mix critique quality *(to verify)*. |
+| **Phi-4-multimodal-instruct** (5.6B) | MIT ([HF](https://huggingface.co/microsoft/Phi-4-multimodal-instruct)) | **Yes (secondary)** | Speech-focused (OpenASR); the card suggests at most 40 s of audio for general tasks (30 min only for summarising speech), and `llama.cpp`'s multimodal docs do not list it as an audio model, so it needs another runtime; music understanding *(to verify)*. |
+| **Audio Flamingo 2 / 3 / Music Flamingo** | NVIDIA OneWay Noncommercial License ([GitHub](https://github.com/NVIDIA/audio-flamingo)) | **No — excluded** | Long-audio music models (the repo states up to 5 min for Audio Flamingo 2 and 10 min for Audio Flamingo 3; Music Flamingo's limit is not stated), but the checkpoints are non-commercial only (the code is MIT). |
 | **Gemma 3n** (`e2b` / `e4b`) | Gemma Terms of Use ([Google](https://ai.google.dev/gemma/terms)) | **Excluded for now** | Custom licence with use restrictions rather than Apache-2.0/MIT; revisit only if legal review clears it *(to verify)*. |
 
 ### Sizes, memory, and speed estimates (3–4 minute song)
 
-At `Q4_K_M` quantization plus an F16/Q8 audio projector (`mmproj`) in `llama.cpp` (`mtmd`), a 3–4 minute song encoded at ~25 audio tokens/s produces ~4,500–6,000 audio tokens, plus ~1,500–2,000 text tokens (prompt + context + output), requiring an ~8,192-token context window.
+At `Q4_K_M` quantization plus an F16/Q8 audio projector (`mmproj`) in `llama.cpp` (`mtmd`), a 3–4 minute song encoded at ~25 audio tokens/s (the rate HypnoMix assumes for Gemini, `hypnomix/ears/critique.py:39`; each local model's own rate *(to verify)*, and Voxtral's 32k context holding 40 minutes suggests a lower rate for it) produces ~4,500–6,000 audio tokens, plus ~1,500–2,000 text tokens (prompt + context + output), requiring an ~8,192-token context window.
 
-> **Important constraint — native audio window:** Qwen2-Audio and Qwen2.5-Omni's audio encoder natively processes 3,000 mel frames (~30 seconds per chunk) ([HF model card](https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct)). How `llama.cpp`'s `mtmd` handles a 3–4 minute WAV/MP3 (automatic chunking vs truncation at 30 s) is **(to verify)**. If the encoder caps at 30 s per pass, HypnoMix can either feed overlapping 30–60 s section windows (using `hypnomix sections`) and summarise them in a final text pass, or adopt a long-context Apache-2.0 model once one is available.
+> **Important constraint — native audio window:** Qwen2-Audio and Qwen2.5-Omni use a Whisper-style audio encoder, which may take audio in ~30-second (3,000 mel frame) chunks *(to verify: the Qwen2-Audio model card does not state a limit)*. How `llama.cpp`'s `mtmd` handles a 3–4 minute WAV/MP3 (automatic chunking vs truncation at 30 s) is **(to verify)**. If the encoder caps at 30 s per pass, HypnoMix can either feed overlapping 30–60 s section windows (using `hypnomix sections`) and summarise them in a final text pass, or adopt a long-context Apache-2.0 model once one is available.
 
 | Model (`Q4_K_M` + `mmproj`) | Download size *(to verify)* | RAM / VRAM needed (8k ctx) *(to verify)* | Apple-silicon Mac (16 GB, Metal) *(to verify)* | Windows + GPU (8–12 GB VRAM, CUDA/Vulkan) *(to verify)* | Windows CPU-only (16 GB RAM, AVX2) *(to verify)* |
 |---|---|---|---|---|---|
-| **Qwen2.5-Omni-7B** | ~4.7 GB (Q4_K_M, [ggml-org](https://huggingface.co/ggml-org/Qwen2.5-Omni-7B-GGUF)) + `mmproj` *(to verify)* | ~7.5–9.0 GB | ~40–90 s total | ~25–60 s total (needs ≥8 GB VRAM; spills to RAM on 6 GB) | ~5–12 min total |
+| **Qwen2.5-Omni-7B** | ~4.7 GB (Q4_K_M, [ggml-org](https://huggingface.co/ggml-org/Qwen2.5-Omni-7B-GGUF)) + `mmproj` 1.55 GB (Q8_0) or 2.64 GB (f16) | ~7.5–9.0 GB | ~40–90 s total | ~25–60 s total (needs ≥8 GB VRAM; spills to RAM on 6 GB) | ~5–12 min total |
 | **Voxtral-Mini-3B-2507** | ~2.5–3.0 GB | ~5.0–6.0 GB | ~25–50 s total | ~20–40 s total | ~2–6 min total |
 
 *Practical default:* **Voxtral-Mini-3B-2507** for laptops with 8–16 GB RAM or CPU-only Windows (the Qwen2.5-Omni-3B is excluded by its licence); **Qwen2.5-Omni-7B** as an optional "higher quality" tier for 16 GB+ Apple-silicon Macs or Windows PCs with ≥8 GB VRAM. Both choices depend on the Phase 0 ear test *(to verify)*.
@@ -80,7 +80,7 @@ A local listener needs both a native inference runtime (`llama-server` from [lla
   - `models`: named model kits (e.g. `voxtral-mini-3b-q4_k_m`, `qwen2.5-omni-7b-q4_k_m`), each with `files` (`model.gguf`, `mmproj.gguf`), per-file `url`, `sha256`, `size`, `licence` (`Apache-2.0`), `min_ram_gb`, and `max_audio_seconds`.
 - **Storage location:** `$HYPNOMIX_HOME/listener/` (`runtime/<version>/` and `models/<model-id>/`), following `paths.HOME` (`engine_addon.py:148-153`).
 - **Download and verification:** reuse `hypnomix/store/install.py` (`check_space`, `download`, `unpack`) just as `engine_addon.py:443-522` does:
-  1. Check free disk space (`size * 2 + 512 MB` for raw GGUFs, or `size * 3` for `.tar.gz` runtimes).
+  1. Check free disk space (the engine asks for `size * 3 + 256 MB`, `engine_addon.py:482`; raw GGUFs need no unpacking, so `size * 2 + 512 MB` may be enough *(to verify)*).
   2. Download over HTTPS into a private staging folder (`.incoming-<hex>`) with a size cap (`size + SLACK`) and deadline.
   3. Verify SHA-256 **before** unpacking or moving into place; delete on mismatch.
   4. Verify kit contents (`bin/llama-server` executable, `LICENSE`, `NOTICE.txt`, no symlinks, no control characters).
@@ -119,6 +119,7 @@ Because `llama-server` exposes an OpenAI-compatible `/v1/chat/completions` endpo
 5. **App UI (`hypnomix/app/chat.py:227-239, :281-291, :1221-1298` and `hypnomix/app/chat.js:107-131`):**
    - `"Local (on this computer)"` appears in the Listener **Service** dropdown alongside Google Gemini and OpenRouter.
    - When `"local"` is selected, `chat.js` hides the API key input and instead shows installed status (or a link to Setup -> Local Listener if not yet downloaded).
+   - The cloud-only wording has to change with it: the `critique` refusal in the chat (`chat.py:42-44`), the settings error "listening works with Google Gemini or OpenRouter" (`chat.py:284-285`), the "Listening is off" reply (`chat.py:1228-1229`), the `listen` tool description ("a cloud listening model (Gemini)", `chat.py:350`) and the context-file refusals that say text "is sent to a cloud model" (`critique.py:261-273`). Whether `critique` stays forbidden in the chat for the local provider is a decision for Phase 3 *(to verify)*.
    - `listen_tool()` still shows a lightweight confirmation card (showing file, length, local model, and *"runs on this computer; nothing leaves your machine"*) so the person knows before a heavy local inference pass starts.
 
 ---
@@ -167,7 +168,7 @@ The local listener inherits every guardrail already enforced on the cloud Listen
 ### Phase 3 — App UI, Setup, and documentation
 1. Add the **Local Listener** card to Setup (`hypnomix/app/setup.py`, `hypnomix/app/setup.js`) and `"local"` option to the Assistant's Listener panel (`hypnomix/app/chat.py`, `hypnomix/app/chat.js`).
 2. Update wiki articles (`18-assistant.html`, `18-setup.html`, `26-features.html`, `28-faq.html`), `README.md`, and `docs/ROADMAP.md` in the same commit.
-3. **Tests (`tests/test_chat_local_listener.py`, `tests/test_wiki.py`, `tests/test_docs.py`, `tests/test_repo_rules.py`):**
+3. **Tests (`tests/test_chat_local_listener.py`, `tests/test_wiki.py`, `tests/test_repo_rules.py`; there is no `tests/test_docs.py` today):**
    - `chat.py` settings round-trip with `listen_provider="local"` (no key required).
    - `listen_tool()` wraps local notes in `<file-data>` with the advice-only header and saves `listen - <stem>.md`.
    - Wiki, docs, and repo-rules suites pass cleanly.
