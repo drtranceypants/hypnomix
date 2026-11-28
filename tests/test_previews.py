@@ -124,6 +124,79 @@ class Models(unittest.TestCase):
         self.assertLess(rms_db(y[int(1.3 * SR): int(1.9 * SR), 0]), rms_db(x[int(1.3 * SR): int(1.9 * SR)]) - 25)   # the quiet one is shut
         self.assertGreater(rms_db(y[int(2.3 * SR): int(2.9 * SR), 0]), rms_db(x[int(2.3 * SR): int(2.9 * SR)]) - 1)
 
+    def test_saturator_harmonics_grow_with_drive_and_curves_differ(self):
+        x = tone(440, 1.0, 0.25)
+        st = np.stack([x, x], 1)
+        mk = lambda drv, typ=0, out=0.0, wet=1.0: ET.fromstring(
+            f'<Saturator Id="0"><On><Manual Value="true"/></On><PreDrive><Manual Value="{drv}"/></PreDrive>'
+            f'<Type><Manual Value="{typ}"/></Type><PostDrive><Manual Value="{out}"/></PostDrive>'
+            f'<DryWet><Manual Value="{wet}"/></DryWet></Saturator>')
+        y_lo, note = devmodel.saturator(st, SR, mk(0.0, 0))
+        y_hi, _ = devmodel.saturator(st, SR, mk(18.0, 0))
+        self.assertIn("approximate", note)
+        h3 = lambda z: peak_db_at(z[SR // 4:SR // 4 + 8192, 0], SR, 1320)
+        self.assertGreater(h3(y_hi), h3(y_lo) + 20.0)                                   # 3rd harmonic rises with drive
+        y_sin, _ = devmodel.saturator(st, SR, mk(12.0, 1))
+        y_dig, _ = devmodel.saturator(st, SR, mk(12.0, 6))
+        self.assertGreater(float(np.max(np.abs(y_sin - y_dig))), 0.05)                  # Soft Sine vs Digital Clip differ
+        y_dry, _ = devmodel.saturator(st, SR, mk(18.0, 0, wet=0.0))
+        np.testing.assert_allclose(y_dry, st)
+        y_out, _ = devmodel.saturator(st, SR, mk(0.0, 0, out=-6.0))
+        self.assertAlmostEqual(rms_db(y_out[:, 0]) - rms_db(y_lo[:, 0]), -6.0, delta=0.2)
+
+    def test_delay_echo_times_feedback_and_filter(self):
+        n = int(SR * 2.5)
+        st = np.zeros((n, 2), dtype=float)
+        st[100, :] = 1.0                                                                # impulse at sample 100
+        # synced to 120 BPM (spb=0.5): index 3 = 4 sixteenths = 1/4 note = 0.5 s = 22050 samples
+        d_sync = ET.fromstring(
+            '<Delay Id="0"><On><Manual Value="true"/></On><DelayLine_Link><Manual Value="true"/></DelayLine_Link>'
+            '<DelayLine_SyncL><Manual Value="true"/></DelayLine_SyncL>'
+            '<DelayLine_SyncedSixteenthL><Manual Value="3"/></DelayLine_SyncedSixteenthL>'
+            '<Feedback><Manual Value="0.5"/></Feedback><DryWet><Manual Value="0.5"/></DryWet>'
+            '<Filter_On><Manual Value="false"/></Filter_On></Delay>')
+        y, note = devmodel.delay(st, SR, d_sync, spb=0.5)
+        self.assertIn("approximate", note)
+        ds = int(round(0.5 * SR))
+        self.assertAlmostEqual(y[100, 0], 0.5, delta=1e-4)                              # dry impulse
+        self.assertAlmostEqual(y[100 + ds, 0], 0.5, delta=1e-4)                         # 1st echo at 0.5 s
+        self.assertAlmostEqual(y[100 + 2 * ds, 0], 0.25, delta=1e-4)                    # 2nd echo attenuated by feedback 0.5
+        self.assertAlmostEqual(y[100 + 3 * ds, 0], 0.125, delta=1e-4)                   # 3rd echo
+        # free ms mode + bandpass filter attenuates out-of-band energy
+        d_free = ET.fromstring(
+            '<Delay Id="0"><On><Manual Value="true"/></On><DelayLine_Link><Manual Value="true"/></DelayLine_Link>'
+            '<DelayLine_SyncL><Manual Value="false"/></DelayLine_SyncL>'
+            '<DelayLine_TimeL><Manual Value="0.2"/></DelayLine_TimeL>'
+            '<Feedback><Manual Value="0.0"/></Feedback><DryWet><Manual Value="1.0"/></DryWet>'
+            '<Filter_On><Manual Value="true"/></Filter_On><Filter_Freq><Manual Value="1000"/></Filter_Freq>'
+            '<Filter_Bandwidth><Manual Value="1.0"/></Filter_Bandwidth></Delay>')
+        lo = tone(100, 1.0, 0.5)
+        y_lo, _ = devmodel.delay(np.stack([lo, lo], 1), SR, d_free, spb=0.5)
+        self.assertLess(rms_db(y_lo[int(0.3 * SR):, 0]), rms_db(lo[int(0.3 * SR):]) - 15.0)
+
+    def test_reverb_decay_time_predelay_and_cuts(self):
+        n = int(SR * 3.0)
+        st = np.zeros((n, 2), dtype=float)
+        st[0, :] = 1.0                                                                  # unit impulse
+        decay_ms = 1000.0
+        d = ET.fromstring(
+            f'<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="{decay_ms}"/></DecayTime>'
+            '<PreDelay><Manual Value="40"/></PreDelay><DryWet><Manual Value="1.0"/></DryWet>'
+            '<LowCutOn><Manual Value="false"/></LowCutOn><HighCutOn><Manual Value="false"/></HighCutOn></Reverb>')
+        y, note = devmodel.reverb(st, SR, d)
+        self.assertIn("approximate", note)
+        pre_n = int(round(0.040 * SR))
+        self.assertLess(float(np.max(np.abs(y[:pre_n - 2]))), 1e-9)                     # pre-delay is silent
+        # measure RT60 from the decay slope of the tail (energy in 50 ms blocks)
+        tail = y[pre_n:, 0]
+        blk = int(0.05 * SR)
+        m = len(tail) // blk
+        e_db = 10 * np.log10((tail[:m * blk] ** 2).reshape(m, blk).mean(1) + 1e-20)
+        # compare energy near t=0.05s and t=0.55s (0.5 s apart -> should drop ~30 dB for 1.0 s RT60)
+        slope_db_per_s = (e_db[11] - e_db[1]) / 0.5
+        rt60_s = -60.0 / slope_db_per_s
+        self.assertAlmostEqual(rt60_s, decay_ms / 1000.0, delta=0.20 * (decay_ms / 1000.0))
+
 
 # ---------------------------------------------------------------- previews of device changes
 LIMITER = lambda gain: (f'<Limiter Id="0"><On><Manual Value="true"/></On><Gain><Manual Value="{gain}"/></Gain>'
@@ -152,11 +225,44 @@ class DevicePairs(unittest.TestCase):
         self.assertGreater(rms_db(r["before"]), rms_db(r["after"]) + 3)         # 6 dB of gain, less the limiter's catch
 
     def test_an_unmodelled_device_is_refused_with_its_name(self):
-        sat = lambda d: f'<Saturator Id="0"><On><Manual Value="true"/></On><PreDrive><Manual Value="{d}"/></PreDrive></Saturator>'
-        r = self.preview(sat(18), sat(12))
+        od = lambda d: f'<Overdrive Id="0"><On><Manual Value="true"/></On><Drive><Manual Value="{d}"/></Drive></Overdrive>'
+        r = self.preview(od(0.8), od(0.3))
         self.assertNotIn("before", r)
-        self.assertIn("Saturator", r["note"])
+        self.assertIn("Overdrive", r["note"])
         self.assertIn("no model", r["note"])
+
+    def test_ab_previews_saturator_delay_and_reverb_as_approximate_models(self):
+        cases = [
+            ("Saturator",
+             '<Saturator Id="0"><On><Manual Value="true"/></On><PreDrive><Manual Value="18"/></PreDrive><Type><Manual Value="0"/></Type><PostDrive><Manual Value="0"/></PostDrive><DryWet><Manual Value="1"/></DryWet></Saturator>',
+             '<Saturator Id="0"><On><Manual Value="true"/></On><PreDrive><Manual Value="2"/></PreDrive><Type><Manual Value="0"/></Type><PostDrive><Manual Value="0"/></PostDrive><DryWet><Manual Value="1"/></DryWet></Saturator>'),
+            ("Delay",
+             '<Delay Id="0"><On><Manual Value="true"/></On><DelayLine_SyncL><Manual Value="true"/></DelayLine_SyncL><DelayLine_SyncedSixteenthL><Manual Value="3"/></DelayLine_SyncedSixteenthL><Feedback><Manual Value="0.6"/></Feedback><DryWet><Manual Value="0.5"/></DryWet></Delay>',
+             '<Delay Id="0"><On><Manual Value="true"/></On><DelayLine_SyncL><Manual Value="true"/></DelayLine_SyncL><DelayLine_SyncedSixteenthL><Manual Value="1"/></DelayLine_SyncedSixteenthL><Feedback><Manual Value="0.2"/></Feedback><DryWet><Manual Value="0.2"/></DryWet></Delay>'),
+            ("Reverb",
+             '<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="2400"/></DecayTime><PreDelay><Manual Value="10"/></PreDelay><DryWet><Manual Value="0.6"/></DryWet></Reverb>',
+             '<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="800"/></DecayTime><PreDelay><Manual Value="30"/></PreDelay><DryWet><Manual Value="0.25"/></DryWet></Reverb>'),
+        ]
+        for label, before_dev, after_dev in cases:
+            with self.subTest(device=label):
+                orig = self.mk(f"before_{label}", before_dev)
+                after = self.mk(f"after_{label}", after_dev)
+                sd = self.td / f"scan_{label}"
+                sd.mkdir()
+                fid = f"devices-{label.lower()}"
+                f = dict(id=fid, tool="devices", track="Keys", kind=label.lower(), applies="set")
+                (sd / "findings.json").write_text(json.dumps(dict(set=str(orig), findings=[f])), encoding="utf-8")
+                (sd / "scan.json").write_text(json.dumps(dict(mode="set", set_mtime=orig.stat().st_mtime)), encoding="utf-8")
+                with mock.patch.object(ab, "hx", fake_hx(after)), mock.patch.object(sys, "argv", ["ab", str(sd)]):
+                    ab.main()
+                m = json.loads((sd / "ab" / "ab.json").read_text(encoding="utf-8"))
+                row = m[fid]
+                self.assertIn("a", row, row)
+                self.assertTrue(row["model"])
+                self.assertIn("approximate", row["note"])
+                self.assertIn("not Live itself", row["note"])
+                self.assertIn(label, row["note"])
+                self.assertTrue((sd / "ab" / row["a"]).exists() and (sd / "ab" / row["b"]).exists())
 
     def test_eq_eight_in_ms_mode_is_refused(self):
         eq = lambda g: ET.tostring(eq8_el([("true", 3, 1000, g)], mode=2), encoding="unicode")

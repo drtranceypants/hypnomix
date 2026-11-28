@@ -22,11 +22,12 @@ that is switched on runs in order:
                            on Linux), found by name (AUs, Mac only, by their component codes), with the settings
                            Live saved in the set
   Live's own devices       only those HypnoMix models: Utility gain, Compressor and Glue Compressor (also
-                           with a sidechain from another track), Limiter (a hard ceiling), Gate and EQ Eight
-                           (HypnoMix's own models in session/devmodel.py: plain stereo EQ Eight only, and a
-                           Gate that is not in flip mode and has no sidechain; a device in a mode the model
-                           does not cover is left out and the report says so). Every other Live device
-                           (Saturator, reverbs, racks…) is skipped, and the report says so
+                           with a sidechain from another track), Limiter (a hard ceiling), Gate, EQ Eight,
+                           Saturator, Delay and Reverb (HypnoMix's own models in session/devmodel.py: plain stereo
+                           EQ Eight only, a Gate that is not in flip mode and has no sidechain, and simple
+                           approximations of Saturator, Delay and Reverb; a device in a mode the model does not
+                           cover is left out and the report says so). Every other Live device (racks, instruments,
+                           Overdrive…) is skipped, and the report says so
 Then the fader (or its volume automation) and pan. A group track is its playing tracks summed, then its own
 chain and fader.
 
@@ -73,7 +74,9 @@ def plugin_folders(platform=None, home=None):
 
 VST3_DIRS, AU_DIRS = plugin_folders()
 STOCK = {"StereoGain": "Utility (gain)", "Compressor2": "Compressor", "GlueCompressor": "Glue Compressor",
-         "Limiter": "Limiter", "Eq8": "EQ Eight", "Gate": "Gate"}          # the Live devices hypnomix has a model of
+         "Limiter": "Limiter", "Eq8": "EQ Eight", "Gate": "Gate",
+         "Saturator": "Saturator", "Delay": "Delay", "Reverb": "Reverb"}  # the Live devices hypnomix has a model of
+APPROX_STOCK = {"Saturator", "Delay", "Reverb"}
 RACKS = {"AudioEffectGroupDevice", "InstrumentGroupDevice", "MidiEffectGroupDevice", "DrumGroupDevice"}
 JUCE_XML_MAGIC = 0x21324356          # JUCE AudioProcessor::copyXmlToBinary ("VC2!" little-endian)
 UNSET = 0.1234567687                 # the value Live writes for plug-in parameters it has no value for
@@ -493,7 +496,7 @@ def _comp_gain(x, sr, c):
     return 10 ** (gr[: len(x)] / 20)
 
 
-def run_stock(info, y, sr, sidechain_audio):
+def run_stock(info, y, sr, sidechain_audio, spb=0.5):
     """Apply one of Live's devices that HypnoMix models. y is (n, 2). Returns (y, note or None)."""
     from hypnomix.engineer import devices as D, sidechain as SC
     d = info["el"]
@@ -526,6 +529,15 @@ def run_stock(info, y, sr, sidechain_audio):
     if d.tag == "Gate":
         from hypnomix.session import devmodel
         return devmodel.gate(y, sr, d)
+    if d.tag == "Saturator":
+        from hypnomix.session import devmodel
+        return devmodel.saturator(y, sr, d)
+    if d.tag == "Delay":
+        from hypnomix.session import devmodel
+        return devmodel.delay(y, sr, d, spb=spb)
+    if d.tag == "Reverb":
+        from hypnomix.session import devmodel
+        return devmodel.reverb(y, sr, d)
     return y, "no model: this device is not modelled"
 
 
@@ -652,7 +664,7 @@ class SetRenderer:
                     if c.get("sc_on") and "Track." in (c.get("source_target") or ""):
                         sc = self.tap(c["source_target"])
                         row["sidechain"] = c.get("source_name") or c["source_target"]
-                y, note = run_stock(info, y, self.sr, sc)
+                y, note = run_stock(info, y, self.sr, sc, spb=getattr(self, "spb", 0.5))
                 row["status"] = ("skipped: " + note if note and note.startswith("no model") else
                                  "rendered (HypnoMix model)" + (f": {note}" if note else ""))
                 continue
@@ -831,7 +843,10 @@ def device_preview(f, orig, scan, sd, sr, hx, before_cache, plugins=False):
     names = sorted({STOCK[i["tag"]] for i in infos if i["kind"] == "stock"})
     parts = []
     if names:
-        parts.append("a MODEL of Live's " + ", ".join(names) + ", not Live itself")
+        if any(i["tag"] in APPROX_STOCK for i in infos):
+            parts.append("an approximate MODEL of Live's " + ", ".join(names) + ", not Live itself")
+        else:
+            parts.append("a MODEL of Live's " + ", ".join(names) + ", not Live itself")
     if any(i["kind"] != "stock" for i in infos):
         parts.append("the real plug-in played through pedalboard")
     note = "the track through its chain (no sends): " + "; ".join(parts)

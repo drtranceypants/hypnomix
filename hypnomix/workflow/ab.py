@@ -20,15 +20,17 @@ What can be previewed without Live:
                           same way before and after, around the nudge. Needs Rubber Band (brew install rubberband).
                           Not Live's own warp engine: the timing is exact, the stretched stretch can sound a little
                           different. A nudge of a MIDI note is refused (the instrument is not rendered offline).
-  device changes          a change to a Compressor, Glue Compressor, Gate, EQ Eight, Utility or Limiter setting
-                          (devices, sidechain, distortion fixes): the track played through HypnoMix's MODEL of the
-                          device, in the set as it is and with only that fix applied. The pair is labelled "a model
+  device changes          a change to a Compressor, Glue Compressor, Gate, EQ Eight, Utility, Limiter, Saturator,
+                          Delay or Reverb setting (devices, sidechain, distortion fixes): the track played through
+                          HypnoMix's MODEL of the device, in the set as it is and with only that fix applied
+                          (Saturator, Delay and Reverb are simple approximations). The pair is labelled "a model
                           of the device, not Live itself" in ab.json and on the review page.
   masking cuts            the two parts that fight, summed, with and without the cut (a model of an EQ Eight band)
 What cannot (said in ab.json and on the review page, with the reason):
-  a device with no model  Saturator, Reverb, Delay, racks, Max for Live devices, real plug-ins (without --plugins),
-                          EQ Eight in L/R or M/S mode, a Gate listening to a sidechain: apply that one fix into a new
-                          set (`hypnomix fix ... --approve ID`) and listen in Live.
+  a device with no model  racks, Max for Live devices, real plug-ins (without --plugins), other Live devices
+                          (Overdrive, Chorus-Ensemble, Echo…), EQ Eight in L/R or M/S mode, a Gate listening to a
+                          sidechain: apply that one fix into a new set (`hypnomix fix ... --approve ID`) and
+                          listen in Live.
   return tracks, sends    fixes whose effect is on a return track or a send are not rendered.
   REAPER projects         `ab` plays Live sets; for a project apply the one fix into a new .rpp and listen there.
 

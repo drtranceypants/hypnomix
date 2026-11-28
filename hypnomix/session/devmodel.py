@@ -1,16 +1,21 @@
-"""HypnoMix's own models of two of Live's stock devices, for offline previews (`hypnomix ab`, `plugrender`): EQ Eight
-and Gate. They sit beside the models of Compressor, Glue Compressor, Utility and Limiter in `plugrender.run_stock`.
+"""HypnoMix's own models of Live's stock devices, for offline previews (`hypnomix ab`, `plugrender`): EQ Eight, Gate,
+Saturator, Delay and Reverb. They sit beside the models of Compressor, Glue Compressor, Utility and Limiter in
+`plugrender.run_stock`.
 
 They are MODELS, not Live: the filter shapes are the standard ones (RBJ bell and shelves, Butterworth cuts), so the
-curve lands where the settings say, but Live's own filters differ in small ways near the band edges and Gate's
-detector is a simple peak follower. Good for hearing what a settings change does, not for judging the final sound.
+curve lands where the settings say, but Live's own filters differ in small ways near the band edges; Gate's detector
+is a simple peak follower; Saturator, Delay and Reverb are simple approximations (shaped drive, filtered feedback
+delay, and a filtered noise tail). Good for hearing what a settings change does, not for judging the final sound.
 What is not modelled is said so, and the device is then left out of the render instead of guessed:
   EQ Eight   L/R and M/S modes (only plain stereo is modelled), a band with a changing gain curve (an envelope on it
              plays as the saved value)
   Gate       flipped mode, sidechain on, the look-ahead choice
+  Saturator  Color filter and output Soft Clip are not modelled
+  Delay      ping-pong, modulation and pitch-repitch transitions are not modelled
+  Reverb     approximated as a filtered exponential noise tail (decay, pre-delay, low/high cut, dry/wet)
 """
 import numpy as np
-from scipy.signal import butter, lfilter, sosfilt
+from scipy.signal import butter, fftconvolve, lfilter, sosfilt, sosfilt_zi
 
 
 NO_MODEL = "no model:"
@@ -132,3 +137,106 @@ def gate(y, sr, d):
         g[i] = cur
     gain = np.interp(np.arange(len(y)), np.arange(n) * hop + hop / 2, g)
     return y * gain[:, None], "its look-ahead is not modelled"
+
+
+# ---------------------------------------------------------------- Saturator
+def saturator(y, sr, d):
+    """Saturator on y (n, 2): drive, curve type (0 Analog Clip, 1 Soft Sine, 6 Digital Clip), output and dry/wet.
+    Returns (y, note)."""
+    drive_db = float(_man(d, "PreDrive", 0.0) or 0.0)
+    out_db = float(_man(d, "PostDrive", 0.0) or 0.0)
+    wet = float(np.clip(_man(d, "DryWet", 1.0), 0.0, 1.0))
+    typ = int(_man(d, "Type", 0) or 0)
+    x = np.asarray(y, dtype=float) * (10.0 ** (drive_db / 20.0))
+    if typ == 1:                                                # Soft Sine
+        shaped = np.sin(np.clip(x, -np.pi / 2, np.pi / 2))
+    elif typ == 6:                                              # Digital Clip (Hard Clip)
+        shaped = np.clip(x, -1.0, 1.0)
+    else:                                                       # Analog Clip (and fallback for other curves)
+        shaped = np.tanh(x)
+    shaped = shaped * (10.0 ** (out_db / 20.0))
+    out = (1.0 - wet) * np.asarray(y, dtype=float) + wet * shaped
+    return out, "approximate Saturator model"
+
+
+# ---------------------------------------------------------------- Delay
+_DELAY_SIXTEENTHS = (1, 2, 3, 4, 5, 6, 8, 16)
+
+
+def _delay_time_s(d, side, spb):
+    synced = bool(_man(d, f"DelayLine_Sync{side}", True))
+    if synced:
+        idx = int(_man(d, f"DelayLine_SyncedSixteenth{side}", 2) or 0)
+        idx = min(max(idx, 0), len(_DELAY_SIXTEENTHS) - 1)
+        return _DELAY_SIXTEENTHS[idx] * (spb / 4.0)
+    t = float(_man(d, f"DelayLine_Time{side}", 0.25) or 0.25)
+    return t / 1000.0 if t >= 10.0 else t
+
+
+def delay(y, sr, d, spb=0.5):
+    """Delay on y (n, 2): time in synced 16ths or ms/s, feedback, optional bandpass filter, and dry/wet.
+    Returns (y, note)."""
+    x = np.asarray(y, dtype=float)
+    n = len(x)
+    if n < 2:
+        return x, "approximate Delay model"
+    link = bool(_man(d, "DelayLine_Link", True))
+    t_l = _delay_time_s(d, "L", spb)
+    t_r = t_l if link else _delay_time_s(d, "R", spb)
+    fb = float(np.clip(_man(d, "Feedback", 0.5), 0.0, 0.95))
+    wet = float(np.clip(_man(d, "DryWet", 0.5), 0.0, 1.0))
+    filt_sos = None
+    if bool(_man(d, "Filter_On", False)):
+        fc = float(np.clip(_man(d, "Filter_Freq", 1000.0), 40.0, 0.45 * sr))
+        bw = max(float(_man(d, "Filter_Bandwidth", 4.0) or 4.0), 0.25)
+        lo = float(np.clip(fc / (2.0 ** (bw / 2.0)), 20.0, 0.44 * sr))
+        hi = float(np.clip(fc * (2.0 ** (bw / 2.0)), lo * 1.1, 0.48 * sr))
+        filt_sos = butter(2, [lo, hi], btype="bandpass", fs=sr, output="sos")
+    out = np.empty_like(x)
+    for ch, t_s in ((0, t_l), (1, t_r)):
+        ds = max(1, int(round(t_s * sr)))
+        wet_ch = np.zeros(n, dtype=float)
+        zi = sosfilt_zi(filt_sos) * 0.0 if filt_sos is not None else None
+        for start in range(ds, n, ds):
+            end = min(start + ds, n)
+            src = x[start - ds:end - ds, ch] + fb * wet_ch[start - ds:end - ds]
+            if filt_sos is not None:
+                src, zi = sosfilt(filt_sos, src, zi=zi)
+            wet_ch[start:end] = src
+        out[:, ch] = (1.0 - wet) * x[:, ch] + wet * wet_ch
+    return out, "approximate Delay model"
+
+
+# ---------------------------------------------------------------- Reverb
+def reverb(y, sr, d):
+    """Reverb on y (n, 2): simple approximation using a filtered exponential stereo noise tail (decay, pre-delay,
+    low/high cut, dry/wet). Returns (y, note)."""
+    x = np.asarray(y, dtype=float)
+    n = len(x)
+    if n < 2:
+        return x, "approximate Reverb model (filtered noise tail)"
+    decay_ms = float(_man(d, "DecayTime", 1200.0) or 1200.0)
+    decay_s = float(np.clip(decay_ms / 1000.0, 0.05, 10.0))
+    pre_ms = float(np.clip(_man(d, "PreDelay", 2.5) or 0.0, 0.0, 500.0))
+    wet = float(np.clip(_man(d, "DryWet", 0.5), 0.0, 1.0))
+    pre_n = int(round(pre_ms * sr / 1000.0))
+    tail_n = max(16, int(round(min(decay_s * 1.25, 10.0) * sr)))
+    t = np.arange(tail_n, dtype=float) / sr
+    env = np.exp(-6.907755278982137 * t / decay_s)              # -60 dB at t == decay_s
+    rng = np.random.default_rng(0)
+    ir = rng.standard_normal((tail_n, 2)) * env[:, None]
+    if bool(_man(d, "LowCutOn", False)):
+        fc = float(np.clip(_man(d, "LowCutFreq", 100.0), 20.0, 0.45 * sr))
+        ir = sosfilt(butter(2, fc, btype="highpass", fs=sr, output="sos"), ir, axis=0)
+    if bool(_man(d, "HighCutOn", False)):
+        fc = float(np.clip(_man(d, "HighCutFreq", 8000.0), 200.0, 0.48 * sr))
+        ir = sosfilt(butter(2, fc, btype="lowpass", fs=sr, output="sos"), ir, axis=0)
+    norm = np.sqrt(np.sum(ir ** 2, axis=0)) + 1e-12
+    ir = ir / norm[None, :]
+    if pre_n > 0:
+        ir = np.vstack([np.zeros((pre_n, 2), dtype=float), ir])
+    wet_sig = np.empty_like(x)
+    for ch in (0, 1):
+        wet_sig[:, ch] = fftconvolve(x[:, ch], ir[:, ch], mode="full")[:n]
+    out = (1.0 - wet) * x + wet * wet_sig
+    return out, "approximate Reverb model (filtered noise tail)"

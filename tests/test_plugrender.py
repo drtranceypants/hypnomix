@@ -57,7 +57,7 @@ TRACK = f"""
       </PluginDevice>
       <StereoGain Id="8"><On><Manual Value="true" /></On><Gain><Manual Value="0.5" /></Gain></StereoGain>
       <Eq8 Id="9"><On><Manual Value="true" /></On></Eq8>
-      <Saturator Id="12"><On><Manual Value="true" /></On></Saturator>
+      <Overdrive Id="12"><On><Manual Value="true" /></On></Overdrive>
       <MxDeviceAudioEffect Id="10"><On><Manual Value="true" /></On><UserName Value="Tool" /></MxDeviceAudioEffect>
       <AudioEffectGroupDevice Id="11"><On><Manual Value="true" /></On></AudioEffectGroupDevice>
     </Devices></DeviceChain>
@@ -138,7 +138,7 @@ class Chains(unittest.TestCase):
         self.assertEqual(lines["Old Clipper"], "VST2: not supported")
         self.assertEqual(lines["Utility (gain)"], "Live device: HypnoMix model")
         self.assertEqual(lines["EQ Eight"], "Live device: HypnoMix model")
-        self.assertIn("no model", lines["Saturator"])
+        self.assertIn("no model", lines["Overdrive"])
 
     def test_vst2_is_refused_with_a_reason(self):
         plan = P.prepare(self.chain[2], do_probe=False)
@@ -165,7 +165,7 @@ class WithoutPedalboard(unittest.TestCase):
         self.assertIn("pedalboard is not installed", st["Some EQ"])
         self.assertEqual(st["Some Reverb"], "skipped: switched off")
         self.assertTrue(st["EQ Eight"].startswith("rendered"))
-        self.assertIn("no HypnoMix model", st["Saturator"])
+        self.assertIn("no HypnoMix model", st["Overdrive"])
         self.assertIn("Max for Live", st["Tool"])
         self.assertTrue(st["Utility (gain)"].startswith("rendered"))
 
