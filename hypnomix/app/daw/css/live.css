@@ -56,6 +56,13 @@
 
 /* the time signature field: one line (the shared .num wraps "4 / 4" at the space) */
 #timeSig { white-space: nowrap; }
+.field.meter { cursor: pointer; }
+.field.tempo.locked, .field.meter.locked { cursor: default; opacity: .62; }
+.field.editing { padding: 0 var(--s2); }
+.field.editing input { width: 58px; height: 20px; border: 0; background: transparent; color: var(--tx0); font-family: var(--mono); font-size: var(--fs-m); text-align: right; outline: none; padding: 0; }
+.field.meter.editing input { width: 46px; text-align: center; }
+.tbtn.tap { width: auto; padding: 0 var(--s3); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .03em; }
+.tbtn.tap.tapping { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
 
 /* saving, the demo song, and the no-engine screen */
 .btn.save { height: 24px; padding: 0 var(--s5); position: relative; }

@@ -287,8 +287,9 @@ class Wiring(unittest.TestCase):
 
     def test_the_tempo_field_is_the_engines(self):
         app = read("js/app.js")
-        i = app.index("HX.dragY(tempoEl.parentElement")
-        self.assertIn("if (HX.mcp.connected) return;", app[i:i + 900])           # no local tempo change on a connected session
+        i = app.index("HX.dragY(tempoField")
+        self.assertIn("if (!HX.tempo.canEditTempo()", app[i:i + 900])            # locked when the engine lacks tempo_set_points
+        self.assertIn("HX.tempo.setBpm(", app[i:i + 900])                        # connected edits go through tempo_set_points
 
     def test_engine_death_stops_the_play_state(self):
         app = read("js/app.js")

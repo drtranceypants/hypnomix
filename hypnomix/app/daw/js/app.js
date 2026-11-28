@@ -55,19 +55,65 @@
       note.dataset.info = 'An export is running in the engine (' + x.jobId + '): it refuses play, stop, locate, loop and record until the bounce is done, so the bounce cannot be cut short';
     } else if (note) note.remove();
   });
-  const tempoEl = HX.$('#tempo');
-  let tempoBefore = 0;
-  HX.dragY(tempoEl.parentElement, () => {
-    tempoBefore = S.session.tempo;
-    /* the engine's tempo is read from the engine (session_get_info): its MCP tools have none that sets it, so the field only shows it there */
-    if (HX.mcp.connected) HX.toast('The engine has no tempo control for this page yet: change the tempo in the engine itself', 4200);
+  const tempoEl = HX.$('#tempo'), tempoField = tempoEl.parentElement;
+  const timeSigEl = HX.$('#timeSig'), meterField = timeSigEl.parentElement;
+  const btnTap = HX.$('#btnTap');
+  let tempoBefore = 0, tempoMoved = 0;
+
+  function startInlineEdit(field, numEl, initialVal, onCommit) {
+    if (field.classList.contains('editing')) return;
+    field.classList.add('editing');
+    const inp = h('input', { type: 'text', value: initialVal, spellcheck: 'false', autocomplete: 'off', 'aria-label': field.getAttribute('aria-label') || '' });
+    numEl.hidden = true;
+    field.insertBefore(inp, numEl);
+    inp.focus(); inp.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const val = inp.value;
+      inp.remove();
+      numEl.hidden = false;
+      field.classList.remove('editing');
+      if (commit && val.trim() !== initialVal.trim()) onCommit(val);
+    };
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', () => finish(true));
+  }
+
+  function openTempoEdit() {
+    if (!HX.tempo.canEditTempo()) { HX.toast('Tempo editing is not yet available in Studio.', 3600); return; }
+    startInlineEdit(tempoField, tempoEl, S.session.tempo.toFixed(2), (v) => HX.tempo.setBpm(v));
+  }
+  function openMeterEdit() {
+    if (!HX.tempo.canEditMeter()) { HX.toast('Time signature editing is not yet available in Studio.', 3600); return; }
+    const m = S.session.meter || S.session.sig || [4, 4];
+    startInlineEdit(meterField, timeSigEl, m[0] + '/' + m[1], (v) => HX.tempo.setMeter(v));
+  }
+
+  HX.dragY(tempoField, () => {
+    tempoBefore = S.session.tempo; tempoMoved = 0;
+    if (!HX.tempo.canEditTempo()) HX.toast('Tempo editing is not yet available in Studio.', 3600);
   }, (dy, fine) => {
-    if (HX.mcp.connected) return;
-    const beat = HX.pos();
-    S.session.tempo = HX.clamp(Math.round((S.session.tempo + dy * (fine ? 0.01 : 0.25)) * 100) / 100, 40, 240);
-    if (T.playing) { T.anchorBeat = beat; T.anchorT = performance.now(); }
-    tempoEl.textContent = S.session.tempo.toFixed(2);
-  }, () => { if (!HX.mcp.connected && S.session.tempo !== tempoBefore) HX.log('mock', 'tempo ' + S.session.tempo + ' (the demo song: nothing is sent)'); });
+    if (!HX.tempo.canEditTempo() || tempoField.classList.contains('editing')) return;
+    tempoMoved += Math.abs(dy);
+    if (tempoMoved < 2) return;
+    const next = HX.clamp(Math.round((S.session.tempo + dy * (fine ? 0.01 : 0.25)) * 100) / 100, HX.tempo.MIN_BPM, HX.tempo.MAX_BPM);
+    HX.tempo.previewBpm(next);
+  }, () => {
+    if (tempoField.classList.contains('editing') || !HX.tempo.canEditTempo()) return;   // a locked field said why on the press
+    if (tempoMoved < 2) { openTempoEdit(); return; }
+    if (S.session.tempo !== tempoBefore) HX.tempo.setBpm(S.session.tempo);
+    else HX.tempo.endPreview();                                                        // dragged back to where it was: nothing to send
+  });
+  tempoField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTempoEdit(); } });
+  meterField.addEventListener('click', () => openMeterEdit());
+  meterField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMeterEdit(); } });
+  if (btnTap) btnTap.addEventListener('click', () => HX.tempo.tap());
 
   const bbtEl = HX.$('#posBBT'), timeEl = HX.$('#posTime'), cpu = HX.$('#cpuBar');
   let cpuV = 4, lastCpu = 0;
@@ -276,8 +322,13 @@
       : HX.mode === 'noengine' ? (HX.api.inApp ? 'No engine connected' : 'Opened outside the HypnoMix app: only the demo song')
       : es.textContent;
     const tf = HX.$('#tempo').parentElement;
-    tf.classList.toggle('locked', !!HX.mcp.connected);
-    tf.dataset.info = HX.mcp.connected ? 'Tempo, read from the engine · the engine has no tempo control for this page yet' : 'Tempo · drag up/down, shift for fine';
+    const mf = HX.$('#timeSig').parentElement;
+    const canT = !HX.mcp.connected || HX.mcp.has('tempo_set_points');
+    const canM = !HX.mcp.connected || HX.mcp.has('tempo_set_meter');
+    tf.classList.toggle('locked', !canT);
+    tf.dataset.info = canT ? 'Tempo · drag up/down (shift for fine) or click to type' : 'Tempo, read from the engine · tempo editing is not yet available in this engine';
+    mf.classList.toggle('locked', !canM);
+    mf.dataset.info = canM ? 'Time signature · click to edit (e.g. 3/4, 6/8)' : 'Time signature · editing is not yet available in this engine';
     syncSave();
   }
   function closePop() { if (pop) { pop.remove(); pop = null; } }
@@ -635,6 +686,7 @@
       case k === 'ArrowUp' || k === 'ArrowDown': { e.preventDefault(); const i = list.indexOf(sel0) + (k === 'ArrowUp' ? -1 : 1); if (list[i]) HX.select(list[i].id); break; }
       case k === 'l' || k === 'L': HX.toggleLoop(); break;
       case k === 'k' || k === 'K': HX.toggleMetro(); break;
+      case k === 't' && !e.shiftKey: if (!e.repeat) HX.tempo.tap(); break;   // a held key is one tap, not a burst
       case k === 'F9': HX.toggleRec(); break;
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;

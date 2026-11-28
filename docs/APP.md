@@ -593,20 +593,23 @@ bar says **Exporting N %**, the keys and clicks that would move the playhead say
 freewheeling (it reports `rolling` while it bounces) is not shown as playback. When the export is done the buttons
 come back and the view says so.
 
-From the engine now: meters (peak over RMS), the playhead, every mixer and device setting, regions with their gain
+From the engine now: meters (peak over RMS), the playhead, tempo and time signature editing (drag or type BPM 20–999,
+**Tap** or `T` to average the last 4–8 taps with a 2 s reset (fewer than 4 send nothing), click the time signature
+to set the song's meter at bar 1; `tempo_set_points` and `tempo_set_meter`, one engine undo step each; when the map
+has more than one point only the point in effect at the playhead changes, where it starts; the engine refuses over
+400 BPM), every mixer and device setting, regions with their gain
 and fades, and real waveforms for every region. Not from the engine yet: the transport's loop and record state (no
 tool reads them without changing them, so the buttons show what was last set here; `transport_loop_toggle`'s
 `playLoop` is the state *before* the request, so it is not read back, and turning the loop on while stopped starts loop
-playback, as in HypnoMix Studio), track colours since the last save (as above), the DSP load (not shown) and the time signature
-changing (read at connect). Region gain envelopes are drawn and edited over the waveform in the Clip view
+playback, as in HypnoMix Studio), track colours since the last save (as above) and the DSP load (not shown).
+Region gain envelopes are drawn and edited over the waveform in the Clip view
 (`js/envelope.js`, committing once per gesture via `region_set_envelope` with S-curve default shape and
 smooth-automation rules: <= 3 dB from the original line, < 7 dB/s); because no read tool returns region envelope
 points yet (`region_get_info` only reports `envelopeActive`), the page keeps a per-session/region copy after each
 write. With an older engine whose
 `region_get_info` has no fade fields, the view falls back to remembering the fade lengths it set in this browser (per
 session and region; after a split each part keeps the fade on its outer edge and the engine's 64-sample fade at the
-cut). Demo-song only: tempo changes (no MCP tool for tempo yet). On the demo song,
-Review's findings are scripted.
+cut). On the demo song, Review's findings are scripted.
 
 **Environment variables** (the ones DAW mode, the Store and `chain --ardour` read, and the folders a test run moves):
 

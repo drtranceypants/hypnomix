@@ -19,6 +19,7 @@
     { group: 'Transport', label: 'Loop to selected clip', keys: '⌘L', binds: ['Mod+L'] },
     { group: 'Transport', label: 'Record arm', keys: 'F9', binds: ['F9'] },
     { group: 'Transport', label: 'Metronome', keys: 'K', binds: ['K'] },
+    { group: 'Transport', label: 'Tap tempo', keys: 'T', binds: ['T'] },
 
     /* Editing */
     { group: 'Editing', label: 'Undo / redo', keys: '⌘Z  ⇧⌘Z', binds: ['Mod+Z', 'Mod+Shift+Z'] },
