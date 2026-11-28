@@ -214,6 +214,20 @@ class TestTightenReaper(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("tempo map", (stdout + stderr).lower())
 
+    def test_bad_inputs_refused_in_one_sentence(self):
+        src = self.root / "Demo.rpp"
+        src.write_text(_make_rpp("drums.wav"), encoding="utf-8")
+        (self.root / "sub").mkdir()
+        for argv in ([str(self.root / "Missing.rpp"), "--track", "Drums"],
+                     [str(src), "--track", "Drums", "--apply", str(self.root / "sub" / "Demo (tighter).rpp")],
+                     [str(src), "--track", "Drums", "--apply", str(self.root / "Demo (tighter).als")],
+                     [str(src), "--track", "Drums", "--apply", str(src)],
+                     [str(src), "--track", "Drums", "--strength", "0.95"]):
+            code, stdout, stderr = _run_cli(argv)
+            self.assertEqual(code, 2, msg=f"{argv}: stdout={stdout}\nstderr={stderr}")
+            self.assertEqual(len(stderr.strip().splitlines()), 1, msg=stderr)
+        self.assertFalse((self.root / "sub" / "Demo (tighter).rpp").exists())
+
     def test_preview_renders_before_and_after(self):
         src = self.root / "Demo.rpp"
         prev = self.root / "preview"

@@ -7,7 +7,8 @@ the audio between neighbouring hits from stretching too hard.
 
 Projects with a tempo map (`tempo_changes > 0`) are refused. Items that already have stretch markers, loop past the
 end of their file, or are not audio are skipped and named. `--preview DIR` renders before/after of the track via
-the shared project model; `--apply NEW.rpp` writes a new project file and runs `rpp_edit.check` on it.
+the shared project model; `--apply NEW.rpp` writes a new project file in the same folder (media paths are relative)
+and runs `rpp_edit.check` on it.
 """
 import sys
 from pathlib import Path
@@ -89,6 +90,18 @@ def run(a):
     if not 0.1 <= a.strength <= 0.9:
         _die("--strength must be between 0.1 and 0.9: a full snap to the grid takes the life out of a take")
     src = Path(a.als)
+    if not src.is_file():
+        _die(f"{src.name}: no such project file; check the name and the folder, then try again")
+    out = Path(a.apply) if a.apply else None
+    if out is not None:
+        if out.suffix.lower() != ".rpp":
+            _die(f"{out.name}: give --apply a new .rpp name")
+        if out.resolve().parent != src.resolve().parent:
+            _die(f"write the new project in the same folder as the original ({src.resolve().parent}): its media paths are relative")
+        if out.resolve() == src.resolve():
+            _die("refusing to overwrite the original project: give a new .rpp name for --apply")
+        if out.exists():
+            _die(f"{out.name} already exists: give a new .rpp name so an earlier file is never replaced")
     try:
         p = project.load(src)
     except project.ProjectReadError as e:
@@ -164,11 +177,6 @@ def run(a):
         print("\nnothing written: add --apply \"NEW.rpp\".")
         return
 
-    out = Path(a.apply)
-    if out.resolve() == src.resolve():
-        _die("refusing to overwrite the original project: give a new .rpp name for --apply")
-    if out.exists():
-        _die(f"{out.name} already exists: give a new .rpp name so an earlier file is never replaced")
     rpp_edit.save(p, out)
     errs = rpp_edit.check(src, out)
     if errs:
