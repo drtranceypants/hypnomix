@@ -330,7 +330,7 @@ session again. Track order is `track_reorder {order}` (one undo step in the view
 is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color` (the colour popover works by
 keyboard: Enter on a strip's colour square focuses the current swatch, each swatch is named `Colour #rrggbb`, and
 Escape or a change of view closes it; Escape also puts the focus back on the square and goes no further, so it never
-cancels a pending Assistant card as well). The device chain is the track's
+cancels a pending Assistant card as well; the shortcuts list and the engine panel also take the focus on opening, keep Tab and Shift+Tab inside and give the focus back to their button on Escape or Close; a colour popover stops the page shortcuts behind it). The device chain is the track's
 real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in describes them) call
 `plugin_set_parameter_by_index_value`, the light `plugin_set_enabled`, dragging a title `plugin_reorder`, × twice
 `plugin_remove`, and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
