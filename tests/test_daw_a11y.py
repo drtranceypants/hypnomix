@@ -60,8 +60,9 @@ El.prototype.setAttribute = function (k, v) { if (k === 'class') String(v).split
 El.prototype.remove = function () { if (this.parent) { var k = this.parent.kids, i = k.indexOf(this); if (i >= 0) k.splice(i, 1); this.parent = null; } };
 Object.defineProperty(El.prototype, 'isConnected', { get: function () { for (var n = this; n; n = n.parent) if (n === document.body) return true; return false; } });
 El.prototype.getBoundingClientRect = function () { return { left: 10, top: 10, right: 30, bottom: 30, width: 20, height: 20 }; };
+document.querySelector = function (s) { return document.body.querySelector(s); };
 document.addEventListener = function (type, f) { (docL[type] = docL[type] || []).push(f); };
-function docKey(k) { var e = { key: k, target: document.activeElement, defaultPrevented: false }, imm = false;
+function docKey(k, opts) { var e = Object.assign({ key: k, shiftKey: false, target: document.activeElement, defaultPrevented: false }, opts || {}), imm = false;
   e.preventDefault = function () { e.defaultPrevented = true; }; e.stopPropagation = function () {}; e.stopImmediatePropagation = function () { imm = true; };
   (docL.keydown || []).slice().some(function (f) { f(e); return imm; }); return e; }
 var viewMixer = new El('div'); document.body.append(viewMixer);
@@ -84,6 +85,14 @@ function swatches() { var p = document.body.querySelector('.hx-swatches'); retur
 var chip = viewMixer.querySelector('.chip');
 chip.focus(); chip.click();
 var out = { n: swatches().length, focusLabel: document.activeElement.attrs['aria-label'], focusOn: document.activeElement.cls.indexOf('on') >= 0 };
+/* Verify Tab wraps forward from last swatch (#888, index 2) to first (#111111, index 0), and Shift+Tab wraps back to last */
+docKey('Tab');
+out.afterTabFromLast = document.activeElement.attrs['aria-label'];
+docKey('Tab', { shiftKey: true });
+out.afterShiftTabFromFirst = document.activeElement.attrs['aria-label'];
+/* Verify every dynamically built button in the mixer strip + colour popover has an accessible name */
+function btnName(b) { return (b.attrs && (b.attrs['aria-label'] || b.attrs.title)) || (b.textContent || '').trim(); }
+out.unnamedMixerBtns = viewMixer.querySelectorAll('button').concat(swatches()).filter(function (b) { return !btnName(b); }).length;
 var esc = docKey('Escape');
 out.afterEsc = { open: swatches().length, backOnChip: document.activeElement === chip, cardEscapes: cardEscapes, prevented: !!esc.defaultPrevented };
 docKey('Escape');
@@ -110,6 +119,11 @@ class MixerColourPopoverByKeyboard(unittest.TestCase):
         self.assertEqual(out["n"], 3)
         self.assertEqual(out["focusLabel"], "Colour #888")        # the track's own colour takes the focus
         self.assertTrue(out["focusOn"])
+        # Tab wraps inside the popover instead of escaping behind it
+        self.assertEqual(out["afterTabFromLast"], "Colour #111111")
+        self.assertEqual(out["afterShiftTabFromFirst"], "Colour #888")
+        # Every dynamically created button in the rendered mixer strip and popover has an accessible name
+        self.assertEqual(out["unnamedMixerBtns"], 0)
         # Escape closes the popover, puts the focus back on the chip, and is not also an Escape for the rest of the
         # page (app.js would cancel the newest pending Assistant card with it)
         self.assertEqual(out["afterEsc"], {"open": 0, "backOnChip": True, "cardEscapes": 0, "prevented": True})
@@ -123,6 +137,69 @@ class MixerColourPopoverByKeyboard(unittest.TestCase):
         self.assertLess(html.index('src="js/mixer.js"'), html.index('src="js/app.js"'))
         app_js = (DAW / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn("e.key === 'Escape' && !e.repeat && HX.cardKey(e.key)", app_js)
+
+
+DIALOG_PRELUDE = r"""
+matches = function (n, sel) { return sel.split(',').some(function (s) { var m = s.trim().match(/^([a-z]*)((?:\.[\w-]+)*)$/i); if (!m) return false;
+  return (!m[1] || n.tag === m[1]) && m[2].split('.').slice(1).every(function (c) { return n.cls.indexOf(c) >= 0; }); }); };
+var setAttr0 = El.prototype.setAttribute;
+El.prototype.setAttribute = function (k, v) { if (k === 'class') String(v).split(/\s+/).forEach(function (c) { if (c) this.classList.add(c); }, this); else setAttr0.call(this, k, v); };
+El.prototype.remove = function () { if (this.parent) { var k = this.parent.kids, i = k.indexOf(this); if (i >= 0) k.splice(i, 1); this.parent = null; } };
+El.prototype.closest = function (sel) { for (var n = this; n; n = n.parent) if (matches(n, sel)) return n; return null; };
+Object.defineProperty(El.prototype, 'tabIndex', { get: function () { return 0; } });
+document.querySelector = function (s) { return document.body.querySelector(s); };
+document.addEventListener = function (type, f) { (docL[type] = docL[type] || []).push(f); };
+document.removeEventListener = function (type, f) { var a = docL[type] || [], i = a.indexOf(f); if (i >= 0) a.splice(i, 1); };
+function docKey(k, opts) { var e = Object.assign({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, target: document.activeElement, defaultPrevented: false }, opts || {});
+  e.preventDefault = function () { e.defaultPrevented = true; }; e.stopPropagation = function () {};
+  (docL.keydown || []).slice().forEach(function (f) { f(e); }); return e; }
+"""
+
+DIALOG_BODY = r"""
+function txt(n) { return (n && (n.textContent || n.text || n.nodeValue)) || ((n && n.kids) || []).map(function (k) { return typeof k === 'string' ? k : txt(k); }).join(''); }
+var trigger = new El('button'); document.body.append(trigger); trigger.focus();
+var resolved = null;
+HX.dialog({
+  title: 'Delete track?',
+  body: 'This cannot be undone.',
+  buttons: [{ label: 'Cancel', value: 'cancel', focus: true }, { label: 'Delete', value: 'delete' }],
+  cancel: 'cancel',
+}).then(function (v) { resolved = v; });
+var out = {
+  initialFocus: txt(document.activeElement),
+  modalOpen: HX.modalOpen(),
+};
+docKey('Tab');
+out.afterTab1 = txt(document.activeElement);
+docKey('Tab');
+out.afterTab2Wrap = txt(document.activeElement);
+docKey('Tab', { shiftKey: true });
+out.afterShiftTabWrap = txt(document.activeElement);
+docKey('Escape');
+out.afterEscModalOpen = HX.modalOpen();
+out.returnedFocus = document.activeElement === trigger;
+Promise.resolve().then(function () { out.resolved = resolved; print(JSON.stringify(out)); });
+"""
+
+
+class DialogFocusTrapByKeyboard(unittest.TestCase):
+    def test_hx_dialog_traps_tab_and_restores_focus_on_escape(self):
+        cmd = _jscheck.need_runner(self)
+        src = FAKE_DOM + DIALOG_PRELUDE + (DAW / "js" / "util.js").read_text(encoding="utf-8") + DIALOG_BODY
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "d.js"
+            f.write_text(src, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["initialFocus"], "Cancel")
+        self.assertTrue(out["modalOpen"])
+        self.assertEqual(out["afterTab1"], "Delete")
+        self.assertEqual(out["afterTab2Wrap"], "Cancel")
+        self.assertEqual(out["afterShiftTabWrap"], "Delete")
+        self.assertFalse(out["afterEscModalOpen"])
+        self.assertTrue(out["returnedFocus"])
+        self.assertEqual(out["resolved"], "cancel")
 
 
 if __name__ == "__main__":

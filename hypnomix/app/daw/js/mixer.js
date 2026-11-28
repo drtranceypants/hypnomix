@@ -33,8 +33,24 @@
   let pop = null, popAnchor = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); });
-  /* Escape closes only the popover: app.js (loaded later) would also cancel the newest pending Assistant card with it */
-  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); const a = popAnchor; closePop(); if (a && a.isConnected) a.focus(); } });
+  /* Escape closes only the popover (app.js, loaded later, would also cancel the newest pending Assistant card);
+     Tab and Shift+Tab wrap inside the popover so focus cannot wander behind it */
+  document.addEventListener('keydown', (e) => {
+    if (!pop) return;
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const a = popAnchor; closePop();
+      if (a && a.isConnected) a.focus();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const btns = [...pop.querySelectorAll('button')].filter((b) => !b.disabled);
+      if (!btns.length) return;
+      const i = btns.indexOf(document.activeElement);
+      btns[i < 0 ? (e.shiftKey ? btns.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus();
+    }
+  });
   HX.on('view', closePop);
   function colourPicker(t, anchor) {
     closePop();
