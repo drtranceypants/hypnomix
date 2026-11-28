@@ -275,7 +275,7 @@ def ardour_device(p, t, d, k, x, kind, f0, base, items, notes, known, eqs, lo_cu
             return x * (10 ** (gr / 20)) * makeup, known, eqs, lo_cut
         gr, m, new, m2, problems, target = DV.judge_compressor(x, act, dict(c), kind, p.tempo, f0)
         items.append(dict(base, kind="compressor", cur=c, new=new, m=m, m2=m2, problems=problems, target=target,
-                          route_id=t.route_id))
+                          route_id=t.route_id, plugin_id=d.native.get("id") if d.native is not None else None))
         return x * (10 ** (gr / 20)) * makeup, known, eqs, lo_cut
     if is_saturator(d):
         if float(d.params.get("Enable", 1.0)) <= 0.5:
@@ -448,8 +448,13 @@ def findings(p, items):
             if ace:
                 vals = SCP.ace_values(w)
                 vals.pop("Sidechain", None)              # its own track: the key switch stays as it is (off)
-                f["ace"] = dict(track=it["track"], route_id=it.get("route_id"), plugin_index=it["fx"], values=vals)
+                f["ace"] = dict(track=it["track"], route_id=it.get("route_id"), plugin_index=it["fx"],
+                                plugin_id=it.get("plugin_id"), values=vals)
                 if not ok:
+                    f.update(applies="set",
+                             edit=dict(op="ace-comp", track=it["track"], route_id=it.get("route_id"),
+                                       plugin_id=it.get("plugin_id"), fx=it["fx"], cur=c,
+                                       settings=f["settings"], values=vals))
                     f["fix"] += (". Set these in the device in HypnoMix Studio ("
                                  + ", ".join(f"{k} {v:g}" for k, v in vals.items()) + ")")
             out.append(f)

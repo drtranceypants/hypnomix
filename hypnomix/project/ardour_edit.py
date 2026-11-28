@@ -8,6 +8,8 @@ as it was read (element order, attributes and text untouched; only the XML is re
   dip(p, track, t0, t1, db, ramp)            a dip in the region gain envelope over the burst
   ease(p, clip, db, ease_s)                  `db` taken off at the region start, back to normal over ease_s
   fader(track, db) / pan(track, value) / mute(track, on)   the route's fader, pan (-1..+1) and mute
+  set_plugin_control(track, plugin_id, name, value)        a plug-in's saved control (refuses automated ones)
+  add_ace_eq_cut(track, freq, gain_db, q)                  one bell cut on a free band of an ACE EQ on the route
   save(p, out)  check(src, out)  diff(src, out)
 
 Times follow the session: samples before Ardour 7, "a<superclock>" from Ardour 7 (see `ardour.py`).
@@ -300,6 +302,125 @@ def mute(track, on=True):
     track.muted = bool(on)
 
 
+# ---------------------------------------------------------------- plug-in controls and ACE EQ
+def _plugin_proc(track, plugin_id):
+    rt = track.native
+    pid = str(plugin_id)
+    for pr in rt.findall("Processor"):
+        if pr.get("id") == pid and pr.get("type") in AR.PLUGIN_TYPES:
+            return pr
+    return None
+
+
+def _plugin_automation_plays(proc, param_id):
+    if param_id is None:
+        return False
+    want = f"parameter-{param_id}"
+    for al in proc.iter("AutomationList"):
+        if al.get("automation-id") == want and al.get("state", "Off") != "Off":
+            return True
+    return False
+
+
+def plugin_control_automated(track, plugin_id, name):
+    """True when the named control on `plugin_id` plays automation."""
+    proc = _plugin_proc(track, plugin_id)
+    if proc is None:
+        return False
+    c = _controllable(proc, name)
+    return c is not None and _plugin_automation_plays(proc, c.get("parameter"))
+
+
+def _plugin_port(proc, c):
+    """(ok, port): an LV2 plug-in also keeps each control as <Port symbol=.. value=..> in its own state node, and
+    the DAW applies those AFTER the Controllables when it opens the session, so both must be written or the new
+    value is lost. ok is False when the state has ports but none is named by the control's symbol."""
+    ports = [pt for st in proc if st.tag != "Controllable" for pt in st.findall("Port")]
+    sym = c.get("symbol")
+    port = next((pt for pt in ports if sym is not None and pt.get("symbol") == sym), None)
+    return (port is not None or not ports), port
+
+
+def plugin_control_refusal(track, plugin_id, name):
+    """None when the named control can be written, else the reason (one line) it is left alone."""
+    proc = _plugin_proc(track, plugin_id)
+    if proc is None:
+        return f"{track.name}: plug-in {plugin_id} is no longer in the session"
+    c = _controllable(proc, name)
+    if c is None:
+        return f"{track.name}: {proc.get('name', '?')} has no '{name}' control"
+    if _plugin_automation_plays(proc, c.get("parameter")):
+        return f"{track.name}: {proc.get('name', '?')} '{name}' plays automation; change that by hand"
+    if not _plugin_port(proc, c)[0]:
+        return (f"{track.name}: {proc.get('name', '?')} '{name}': its saved plug-in state does not say which port it "
+                "is; change that by hand")
+    return None
+
+
+def set_plugin_control(track, plugin_id, name, value):
+    """Set one saved control on a route's plug-in (by Processor id and control name), in the Controllable and in the
+    plug-in's own saved port. Refuses (ValueError) a control that plays automation."""
+    why = plugin_control_refusal(track, plugin_id, name)
+    if why:
+        raise ValueError(why)
+    proc = _plugin_proc(track, plugin_id)
+    c = _controllable(proc, name)
+    port = _plugin_port(proc, c)[1]
+    val = float(value)
+    c.set("value", num(val))
+    if port is not None:
+        port.set("value", num(val))
+    for d in track.devices:
+        if d.native is proc:
+            d.params[name] = val
+            break
+
+
+def _is_ace_eq(d):
+    return (d.uid or "").startswith("urn:ardour:a-eq") or d.name.lower().startswith("ace eq")
+
+
+def add_ace_eq_cut(track, freq, gain_db, q):
+    """Write one bell cut on a free band (1-4) of an active ACE EQ already on the route. Never adds a plug-in:
+    returns (message, None) when written, else (None, reason)."""
+    freq = min(20000.0, max(20.0, float(freq)))
+    gain_db = min(20.0, max(-20.0, float(gain_db)))
+    q = max(0.1, float(q))
+    bw = min(4.0, max(0.1, 2.0 / math.log(2.0) * math.asinh(1.0 / (2.0 * q))))
+    eqs = [d for d in track.devices if _is_ace_eq(d) and d.on and float(d.params.get("Enable", 1.0)) > 0.5
+           and d.native is not None]
+    if not eqs:
+        return (None, f"no active ACE EQ on '{track.name}' (add one in HypnoMix Studio and set a bell cut of "
+                      f"{gain_db:+.1f} dB at {freq:.0f} Hz, Q {q:.2g} by hand)")
+    for d in eqs:
+        for n in (1, 2, 3, 4):
+            if float(d.params.get(f"Filter {n}", 0.0)) > 0.5:
+                g_cur = float(d.params.get(f"Gain {n}", 0.0))
+                f_cur = float(d.params.get(f"Frequency {n}", 0.0))
+                if g_cur < -0.5 and f_cur > 0 and abs(math.log2(f_cur / freq)) < 0.35:
+                    return (None, f"already there: {track.name} already has a {g_cur:.1f} dB cut at {f_cur:.0f} Hz on ACE EQ")
+    for d in eqs:
+        proc = d.native
+        pid = proc.get("id")
+        for n in (1, 2, 3, 4):
+            names = (f"Filter {n}", f"Frequency {n}", f"Gain {n}", f"Bandwidth {n}")
+            ctls = [_controllable(proc, nm) for nm in names]
+            if any(c is None for c in ctls):
+                continue
+            if any(plugin_control_refusal(track, pid, nm) for nm in names):
+                continue
+            on = float(d.params.get(f"Filter {n}", 0.0)) > 0.5
+            g_cur = float(d.params.get(f"Gain {n}", 0.0))
+            if not on or abs(g_cur) < 0.05:
+                set_plugin_control(track, pid, f"Filter {n}", 1)
+                set_plugin_control(track, pid, f"Frequency {n}", round(freq, 1))
+                set_plugin_control(track, pid, f"Gain {n}", round(gain_db, 2))
+                set_plugin_control(track, pid, f"Bandwidth {n}", round(bw, 3))
+                return (f"{track.name}: ACE EQ band {n}: {gain_db:+.1f} dB at {freq:.0f} Hz (Q {q:.2g}, {bw:.2f} oct)", None)
+    return (None, f"no free bell band on ACE EQ on '{track.name}' (set a bell cut of {gain_db:+.1f} dB at "
+                  f"{freq:.0f} Hz, Q {q:.2g} by hand)")
+
+
 # ---------------------------------------------------------------- locating, saving
 def locator(track, clip):
     return {"track": track.name, "start": round(clip.start, 6),
@@ -374,6 +495,17 @@ def _stripped(root, automation=False, tempo=False):
                 c = AR.controllable(amp, "gaincontrol")
                 if c is not None:
                     c.attrib.pop("value", None)
+            elif amp.get("type") in AR.PLUGIN_TYPES:
+                syms = set()
+                for c in amp.findall("Controllable"):
+                    if c.get("parameter") is not None:
+                        c.attrib.pop("value", None)
+                        if c.get("symbol") is not None:
+                            syms.add(c.get("symbol"))
+                for st in amp:                     # the plug-in's own saved ports (set_plugin_control writes both)
+                    for pt in st.findall("Port") if st.tag != "Controllable" else ():
+                        if pt.get("symbol") in syms:
+                            pt.attrib.pop("value", None)
         for owner in (rt, rt.find("Pannable")):
             if owner is None:
                 continue
@@ -464,6 +596,13 @@ def _model_diff(a, b, music_moves=False):
             changes.append(f"{x.name}: pan {x.pan:+.2f} to {y.pan:+.2f}")
         if x.muted != y.muted:
             changes.append(f"{x.name}: {'muted' if y.muted else 'unmuted'}")
+        for da, db_ in zip(x.devices, y.devices):
+            if da.name == db_.name:
+                for k in sorted(set(da.params) | set(db_.params)):
+                    va, vb = da.params.get(k), db_.params.get(k)
+                    if va is None or vb is None or abs(va - vb) > 1e-6:
+                        changes.append(f"{x.name}: {da.name} {k} {va:g} to {vb:g}" if va is not None and vb is not None
+                                       else f"{x.name}: {da.name} {k} changed")
         for c, d in zip(x.clips, y.clips):
             tag = f"{x.name} @ {c.start:.3f} s"
             at = c.native is not None and ((c.native.get("length") or "").partition("@")[2] or c.native.get("position") or "")

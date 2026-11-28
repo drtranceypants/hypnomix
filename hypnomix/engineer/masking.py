@@ -16,9 +16,11 @@ a time, from disk, as each step needs it, so memory does not grow with the numbe
 Writing a cut (what `scan --deep` + `fix` do for an approved frequency-fight finding; the person decides each one):
     hypnomix masking SET.als      --apply NEW.als --findings SCAN/findings.json --ids mask-1,mask-3 [--scale 0.6]
     hypnomix masking PROJECT.rpp  --apply NEW.rpp --findings SCAN/findings.json --ids mask-1,mask-3 [--scale 0.6]
+    hypnomix masking SONG.ardour  --apply NEW.ardour --findings SCAN/findings.json --ids mask-1,mask-3 [--scale 0.6]
 The cut goes on the part that should give way, as a bell band on the DAW's own EQ, in a NEW file: in Live an EQ Eight
 (an EQ Eight already on the track when it has a free band, else a new one at the end of the chain, named "Masking
-cut (hypnomix)"); in REAPER a ReaEQ (five bands at most, else a second ReaEQ at the end of the chain). The default is
+cut (hypnomix)"); in REAPER a ReaEQ (five bands at most, else a second ReaEQ at the end of the chain); in HypnoMix
+Studio a free bell band of an ACE EQ already on the track (refused with a by-hand line if none is free). The default is
 gentle (2 dB for a fight that happens less than half the time, 3 dB for more) and --scale (or the approval's amount,
 `fix --decide mask-1=approve@50`) makes it smaller. Nothing else on the track changes, a band that is automated is
 never taken, and a cut that is already there is left alone.
@@ -307,12 +309,41 @@ def write_project(src, out, items, scale=1.0):
     return lines, skipped, done
 
 
+def write_ardour(src, out, items, scale=1.0):
+    """Cuts into a new HypnoMix Studio snapshot (.ardour). Returns (lines, skipped, done ids)."""
+    from hypnomix import project as PJ
+    from hypnomix.project import ardour_edit as E
+    p = PJ.load(src)
+    lines, skipped, done = [], [], []
+    for f in items:
+        e = f["eq"]
+        tr = next((t for t in p.tracks if t.name == f["track"]), None) or \
+            next((t for t in p.tracks if t.safe_name == f["track"]), None)
+        if tr is None or tr.kind != "audio":
+            skipped.append((f, f"no audio track called '{f['track']}' in this session"))
+            continue
+        msg, why = E.add_ace_eq_cut(tr, e["freq"], e["gain_db"] * scale, e["q"])
+        if msg:
+            lines.append(f"- {f['id']}: {msg}")
+            done.append(f["id"])
+        else:
+            skipped.append((f, why))
+    if done:
+        E.save(p, out)
+        errs = E.check(src, out)
+        if errs:
+            bad = Path(out).with_name(Path(out).stem + " (BROKEN, do not open).ardour")
+            Path(out).rename(bad)
+            sys.exit("the written session failed its structure check (renamed " + bad.name + "): " + "; ".join(errs))
+    return lines, skipped, done
+
+
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix masking", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     from hypnomix.session import liveversion as LV; LV.add_force_flag(ap)
     ap.add_argument("folder", help="a folder of stems, or (with --apply) the set / project to write the cuts into")
     ap.add_argument("--top", type=A.whole(1), default=12); ap.add_argument("--out")
-    ap.add_argument("--apply", metavar="NEW", help="write the cuts into NEW (a new .als or .rpp next to the source)")
+    ap.add_argument("--apply", metavar="NEW", help="write the cuts into NEW (a new .als, .rpp or .ardour next to the source)")
     ap.add_argument("--findings", help="with --apply: the scan's findings.json")
     ap.add_argument("--ids", default="", help="with --apply: which masking findings to write, e.g. mask-1,mask-3")
     ap.add_argument("--scale", type=float, default=1.0, help="with --apply: the share of each cut to write (default 1)")
@@ -330,10 +361,14 @@ def main():
             sys.exit(f"{out.name} already exists: choose a new name (nothing is ever overwritten)")
         if out.suffix.lower() != src.suffix.lower():
             sys.exit(f"write a {src.suffix} file next to the source")
+        if src.suffix.lower() == ".ardour" and out.resolve().parent != src.resolve().parent:
+            sys.exit("a HypnoMix Studio snapshot goes next to the session, in the same session folder "
+                     "(that is where it finds the session's audio)")
         if not 0 < a.scale <= 1.0:
             sys.exit("--scale is a share of the cut from above 0 up to 1")
         items = chosen_cuts(a.findings, ids)
-        run = write_project if src.suffix.lower() == ".rpp" else write_set
+        suf = src.suffix.lower()
+        run = write_project if suf == ".rpp" else write_ardour if suf == ".ardour" else write_set
         lines, skipped, done = run(src, out, items, a.scale)
         print("\n".join(lines))
         for f, why in skipped:

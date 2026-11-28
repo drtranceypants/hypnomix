@@ -353,12 +353,16 @@ def findings(p, results, W):
         f = dict(id=f"sidechain-{n}", tool="sidechain", kind="sidechain", severity="medium" if problems else "low",
                  track=t.name, where="", host=t.name,
                  problem=f"{head}. Now: {desc(s['c'])}; it does {now}" + ("".join(f"; {x}" for x in problems)),
-                 fix=fix, applies="set" if p.daw == "reaper" else "manual")
+                 fix=fix, applies="set" if p.daw in ("reaper", "ardour") else "manual")
         if p.daw == "reaper":
             f["edit"] = dict(op="sidechain", track=t.name, index=t.index, fx=s["fx"],
                              vals=to_vals(s["state"].vals, r["sug"], r["new_eq"]))
         if ace:
-            f["ace"] = dict(track=t.name, route_id=t.route_id, plugin_index=s["fx"], values=ace_values(r["sug"]))
+            vals = ace_values(r["sug"])
+            pid = s["device"].native.get("id") if s["device"].native is not None else None
+            f["ace"] = dict(track=t.name, route_id=t.route_id, plugin_index=s["fx"], plugin_id=pid, values=vals)
+            f["edit"] = dict(op="ace-sidechain", track=t.name, route_id=t.route_id, plugin_id=pid, fx=s["fx"],
+                             values=vals)
             f["fix"] += (". Set these in the device in HypnoMix Studio (" + ", ".join(k for k in f["ace"]["values"]
                                                                                 if k != "Sidechain") + ")")
         out.append(f)
