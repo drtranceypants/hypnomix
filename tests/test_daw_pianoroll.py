@@ -390,6 +390,11 @@ class PianoRollTests(unittest.TestCase):
   cv.dispatchEvent({ type: 'pointercancel' });
   await tick();
   out.cancelDraw = { calls: others().length, count: clip.notes.length, before };
+  /* a plain click on an empty spot only clears the selection: no note, no call */
+  cv.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6 * st.zoom, clientY: 20, pointerId: 5 });
+  cv.dispatchEvent({ type: 'pointerup', clientX: 6 * st.zoom, clientY: 20 });
+  await tick();
+  out.plainClick = { calls: others().length, count: clip.notes.length, selected: st.selected.size };
   cv.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6 * st.zoom, clientY: 20, pointerId: 4 });
   cv.dispatchEvent({ type: 'pointermove', clientX: 6.5 * st.zoom, clientY: 20 });
   cv.dispatchEvent({ type: 'pointermove', clientX: 7 * st.zoom, clientY: 20 });
@@ -412,6 +417,7 @@ class PianoRollTests(unittest.TestCase):
         self.assertAlmostEqual(r["n1AfterCancel"], 1.13, places=4)
         self.assertEqual(r["cancelDraw"]["calls"], 0)
         self.assertEqual(r["cancelDraw"]["count"], r["cancelDraw"]["before"])
+        self.assertEqual(r["plainClick"], {"calls": 0, "count": r["cancelDraw"]["before"], "selected": 0})
         self.assertEqual(len(r["drawCalls"]), 1)
         self.assertEqual(r["drawCalls"][0]["tool"], "midi_note_import_json_into_region")
         ev = r["drawCalls"][0]["args"]["midi"]["midi_events"]
