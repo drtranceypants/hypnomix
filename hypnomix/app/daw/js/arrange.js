@@ -328,7 +328,7 @@
     if (c.real) drawRealWave(ctx, c, x, w, mid, half, g, xa, xb);
     else if (xa < xb) {
       const span = xb - xa;
-      const pks = new Float32Array(span), rmss = new Float32Array(span);
+      const pks = new Float32Array(span).fill(-1), rmss = new Float32Array(span).fill(-1);
       for (let px = xa; px < xb; px++) {
         const i0 = off + Math.floor((px - x) * perPx), i1 = Math.max(i0 + 1, off + Math.floor((px + 1 - x) * perPx));
         let m = 0, sum = 0, n = 0;
@@ -339,11 +339,11 @@
       }
       ctx.globalAlpha = 0.5;
       ctx.beginPath();
-      for (let k = 0; k < span; k++) { const pk = pks[k]; if (pk > 0) ctx.rect(xa + k, mid - pk, 1, pk * 2 || 1); }
+      for (let k = 0; k < span; k++) { const pk = pks[k]; if (pk >= 0) ctx.rect(xa + k, mid - pk, 1, pk * 2 || 1); }
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.beginPath();
-      for (let k = 0; k < span; k++) { const rms = rmss[k]; if (rms > 0) ctx.rect(xa + k, mid - rms, 1, rms * 2 || 1); }
+      for (let k = 0; k < span; k++) { const rms = rmss[k]; if (rms >= 0) ctx.rect(xa + k, mid - rms, 1, rms * 2 || 1); }
       ctx.fill();
     }
     ctx.globalAlpha = 1;
