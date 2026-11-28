@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSApp.activate(ignoringOtherApps: true)
         message("Starting HypnoMix…")
         isUp { up in
-            if up { self.web.load(URLRequest(url: home)) } else { self.startServer() }
+            if up { self.web.load(self.authorizedRequest(home)) } else { self.startServer() }
         }
     }
 
@@ -93,10 +93,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return env
     }
 
+    func tokenValue() -> String? {
+        let env = ProcessInfo.processInfo.environment
+        let root = env["HYPNOMIX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? (NSHomeDirectory() + "/.hypnomix")
+        let name = port == 8791 ? "app-token" : "app-token-\(port)"
+        guard let raw = try? String(contentsOfFile: "\(root)/\(name)", encoding: .utf8) else { return nil }
+        let tok = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tok.isEmpty ? nil : tok
+    }
+
+    func authorizedRequest(_ url: URL) -> URLRequest {
+        var req = URLRequest(url: url)
+        if let tok = tokenValue() { req.setValue(tok, forHTTPHeaderField: "X-Hypnomix") }
+        return req
+    }
+
     func waitForServer() {
         tries += 1
         isUp { up in
-            if up { self.web.load(URLRequest(url: home)); return }
+            if up { self.web.load(self.authorizedRequest(home)); return }
             if self.tries > 60 || self.server?.isRunning == false {
                 self.message(self.bundled != nil
                     ? "HypnoMix did not start. Quit and open it again; if it still fails, download the installer again from hypnomix.bradfieldenterprises.org."
@@ -108,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func isUp(_ done: @escaping (Bool) -> Void) {
-        var req = URLRequest(url: home.appendingPathComponent("api/state"))
+        var req = authorizedRequest(home.appendingPathComponent("api/state"))
         req.timeoutInterval = 1
         URLSession.shared.dataTask(with: req) { _, resp, _ in
             let ok = (resp as? HTTPURLResponse)?.statusCode == 200
@@ -190,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// true / false as the server says; nil when it could not be asked (timeout, connection error, not a 200 with a "dirty" answer).
     func serverIsDirty(_ done: @escaping (Bool?) -> Void) {
-        var req = URLRequest(url: home.appendingPathComponent("api/daw/state"))
+        var req = authorizedRequest(home.appendingPathComponent("api/daw/state"))
         req.timeoutInterval = 3
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             var dirty: Bool? = nil
@@ -347,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func sendSession(_ req: [String: String]) {
         if web.url?.host == "127.0.0.1", web.url?.path.hasPrefix("/daw") == true { callMenu(req); return }
         pendingSession = req                                   // another page (or still starting): the DAW view first
-        web.load(URLRequest(url: home.appendingPathComponent("daw/")))
+        web.load(authorizedRequest(home.appendingPathComponent("daw/")))
     }
 
     func callMenu(_ req: [String: String]) {

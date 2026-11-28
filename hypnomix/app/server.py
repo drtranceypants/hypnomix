@@ -2057,8 +2057,9 @@ def make_handler(port):
                     from hypnomix.app import daw as DW, setup as SU
                     nonce = secrets.token_urlsafe(16)               # the page's one inline script carries this; nothing else may run
                     if AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
-                        return self.send(200, AC.unlock_page("/", nonce).encode(), "text/html; charset=utf-8", nonce=nonce)
-                    extra = None if AC.is_authorized(self.headers, TOKEN) else {"Set-Cookie": AC.session_cookie_header(AC.new_session())}
+                        AC.issue_unlock_code(port=port)
+                        return self.send(200, AC.unlock_page("/", nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
+                    extra = None if AC.has_valid_cookie(self.headers) else {"Set-Cookie": AC.session_cookie_header(AC.new_session())}
                     # the DAW view comes first only once the guided setup is done: on a first launch it must not be skipped
                     html = PAGE.replace("__TOKEN__", TOKEN).replace("__DAWMODE__", "true" if DW.STATE["daw"] and SU.is_done() else "false")
                     html = html.replace("<script>", f'<script nonce="{nonce}">')
@@ -2067,15 +2068,16 @@ def make_handler(port):
                     from hypnomix.app import daw as DW, daw_meters as DM
                     return DM.relay(self, q, TOKEN, DW.ENGINE)
                 if u.path in ("/daw", "/daw/") and AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
+                    AC.issue_unlock_code(port=port)
                     nonce = secrets.token_urlsafe(16)
-                    return self.send(200, AC.unlock_page(u.path, nonce).encode(), "text/html; charset=utf-8", nonce=nonce)
+                    return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
                 if AC.ask_code_enabled() and AC.route_requires_token("GET", u.path) and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
                 if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
                     if r:
-                        if u.path in ("/daw", "/daw/") and not AC.is_authorized(self.headers, TOKEN):
+                        if u.path in ("/daw", "/daw/") and not AC.has_valid_cookie(self.headers):
                             r = list(r)
                             while len(r) < 4:
                                 r.append(None)
@@ -2312,8 +2314,12 @@ def make_handler(port):
                 # reach them. Any program on this computer can, and the app trusts every program on it (docs/APP.md says
                 # so). The two probe routes that the app's own page calls (/api/probe/start and /stop) DO need it.
                 if u.path == "/api/access/unlock":       # exchange a one-time code (or owner's token) for an HttpOnly SameSite=Strict cookie
-                    sid = AC.consume_unlock_code(body.get("code"), TOKEN)
+                    if AC.unlock_rate_limited():
+                        return self.send(429, {"error": "too many wrong access codes; wait a minute and try again"})
+                    sid = AC.consume_unlock_code(body.get("code"), TOKEN, port=port)
                     if not sid:
+                        if AC.unlock_rate_limited():
+                            return self.send(429, {"error": "too many wrong access codes; wait a minute and try again"})
                         return self.send(403, {"error": "that access code did not work"})
                     return self.send(200, {"unlocked": True}, extra={"Set-Cookie": AC.session_cookie_header(sid)})
                 if u.path in ("/api/probe/start", "/api/probe/stop") and not AC.is_authorized(self.headers, TOKEN):
@@ -2680,8 +2686,8 @@ def main():
     DC.start_in_background(lambda: JOB["status"] == "running")   # hourly look; cleans weekly or when the disk is nearly full
     import atexit, signal
     from hypnomix.app import access as AC, daw as DW
-    AC.write_token_file(TOKEN)                                   # owner-only (0600 / Windows ACL); never in a URL or command line
-    atexit.register(AC.remove_token_file, None, TOKEN)          # only while the file is still ours (another copy may have written its own)
+    AC.write_token_file(TOKEN, port=a.port)                      # owner-only (0600 / Windows ACL); never in a URL or command line
+    atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
     for sig in ("SIGTERM", "SIGHUP"):                            # (the Mac app quits its server with SIGTERM)
         if hasattr(signal, sig):
@@ -2691,7 +2697,7 @@ def main():
     url = f"http://127.0.0.1:{a.port}/" + ("daw/" if a.daw or a.session else "")
     print(f"HypnoMix app: {url}   (this computer only; Ctrl-C to stop)\nsongs are kept in {work()}", flush=True)
     if AC.ask_code_enabled():
-        print(f"One-time access code: {AC.new_unlock_code()}   (or use the token in {AC.token_path()})", flush=True)
+        AC.issue_unlock_code(port=a.port)
     if not a.no_open:
         threading.Timer(0.4, lambda: open_web(url)).start()
     try:

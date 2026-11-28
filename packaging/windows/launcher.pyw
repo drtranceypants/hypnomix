@@ -18,9 +18,21 @@ PID = STATE / "server.pid"
 LOG = STATE / "server.log"
 
 
+def _token():
+    home = Path(os.environ.get("HYPNOMIX_HOME", str(Path.home() / ".hypnomix"))).expanduser()
+    name = "app-token" if PORT == 8791 else f"app-token-{PORT}"
+    try:
+        return (home / name).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def up():
     try:
-        with urllib.request.urlopen(URL + "api/state", timeout=1) as r:
+        tok = _token()
+        headers = {"X-Hypnomix": tok} if tok else {}
+        req = urllib.request.Request(URL + "api/state", headers=headers)
+        with urllib.request.urlopen(req, timeout=1) as r:
             return r.status == 200
     except Exception:
         return False

@@ -45,6 +45,19 @@ def _call(base, path, body=None, token=None, headers=None):
         return e.code, data, e.headers
 
 
+_PREFIX_SAMPLES = {
+    "/audio/": "/audio/demo-scan/clip.wav",
+    "/api/dawreview/": "/api/dawreview/state",
+    "/api/store/": "/api/store/catalog",
+    "/api/wiki/": "/api/wiki/article",
+    "/api/teacher/": "/api/teacher/state",
+    "/api/master/chain": "/api/master/chain/list",
+    "/api/align/": "/api/align/status",
+    "/daw/": "/daw/js/live.js",
+    "/wiki/assets/": "/wiki/assets/songs.jpg",
+}
+
+
 def _discover_server_routes():
     """Enumerate every GET and POST route literal/prefix checked in hypnomix/app/server.py."""
     src = Path(S.__file__).read_text(encoding="utf-8")
@@ -69,7 +82,8 @@ def _discover_server_routes():
                 if isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "path":
                     if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                         prefix = node.args[0].value
-                        found[method].add(prefix + ("probe" if prefix.endswith("/") else "/probe"))
+                        sample = _PREFIX_SAMPLES.get(prefix, prefix + ("item" if prefix.endswith("/") else "/item"))
+                        found[method].add(sample)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "do_GET":
@@ -232,6 +246,101 @@ class AccessTokenTests(unittest.TestCase):
         self.assertEqual(keys["access.ask_code"]["ask"], "Ask for a code when another person on this computer opens HypnoMix")
         self.assertEqual(keys["access.ask_code"]["default"], "off")
         self.assertEqual(set(keys["access.ask_code"]["options"]), {"off", "on"})
+
+    def test_header_auth_on_page_load_issues_session_cookie_and_unlock_page_makes_fresh_code(self):
+        AC.reset_unlock_rate_limit()
+        with mock.patch.object(AC, "ask_code_enabled", return_value=True):
+            # Mac app case: sends X-Hypnomix on first GET / with no cookie -> gets page + Set-Cookie
+            code, page, hdrs = _call(self.base, "/", token=S.TOKEN)
+            self.assertEqual(code, 200)
+            self.assertIn(S.TOKEN.encode(), page)
+            cookie_hdr = hdrs.get("Set-Cookie", "")
+            self.assertIn(f"{AC.COOKIE_NAME}=", cookie_hdr)
+            self.assertIn("HttpOnly", cookie_hdr)
+            self.assertIn("SameSite=Strict", cookie_hdr)
+
+            # Subsequent request with that cookie succeeds without X-Hypnomix
+            cookie_val = cookie_hdr.split(";", 1)[0]
+            code, st, _ = _call(self.base, "/api/state", headers={"Cookie": cookie_val})
+            self.assertEqual(code, 200)
+            self.assertIn("scans", st)
+
+            # Unauthenticated GET / generates a fresh code and writes it to the owner-only app-code file
+            with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}):
+                code, upage, _ = _call(self.base, "/")
+                self.assertEqual(code, 200)
+                self.assertNotIn(S.TOKEN.encode(), upage)
+                cp = AC.unlock_code_path(port=self.port)
+                self.assertTrue(cp.exists())
+                if sys.platform != "win32":
+                    self.assertEqual(stat.S_IMODE(cp.stat().st_mode), 0o600)
+                fresh = cp.read_text(encoding="utf-8").strip()
+                self.assertRegex(fresh, r"^[A-Z0-9]{4}-[A-Z0-9]{4}$")
+                code, data, hdrs = _call(self.base, "/api/access/unlock", body={"code": fresh})
+                self.assertEqual(code, 200)
+                self.assertTrue(data.get("unlocked"))
+                self.assertIn(f"{AC.COOKIE_NAME}=", hdrs.get("Set-Cookie", ""))
+
+    def test_unlock_rate_limit_blocks_after_five_wrong_guesses(self):
+        AC.reset_unlock_rate_limit()
+        try:
+            for i in range(AC.UNLOCK_MAX_FAILURES - 1):
+                code, _, _ = _call(self.base, "/api/access/unlock", body={"code": f"BAD0-000{i}"})
+                self.assertEqual(code, 403)
+            code, data, _ = _call(self.base, "/api/access/unlock", body={"code": "BAD0-9999"})
+            self.assertEqual(code, 429)
+            self.assertIn("wait", data.get("error", "").lower())
+            # Even a valid code is refused while rate-limited
+            otc = AC.new_unlock_code()
+            code, _, _ = _call(self.base, "/api/access/unlock", body={"code": otc})
+            self.assertEqual(code, 429)
+        finally:
+            AC.reset_unlock_rate_limit()
+
+    def test_ask_code_enabled_caches_by_mtime_and_fails_closed_on_corrupt_prefs(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "preferences.json"
+            # Missing prefs file -> False (default off)
+            self.assertFalse(AC.ask_code_enabled(prefs_path=p))
+
+            # Valid prefs file with ask_code=on -> True, and cached on second call
+            p.write_text(json.dumps({"access": {"ask_code": "on"}}), encoding="utf-8")
+            self.assertTrue(AC.ask_code_enabled(prefs_path=p))
+            with mock.patch.object(Path, "read_text", side_effect=AssertionError("should use mtime cache")):
+                self.assertTrue(AC.ask_code_enabled(prefs_path=p))
+
+            # Corrupt JSON -> fails closed (True)
+            p.write_text("{not valid json", encoding="utf-8")
+            self.assertTrue(AC.ask_code_enabled(prefs_path=p))
+
+    def test_per_port_token_files_do_not_collide(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}):
+            p1 = AC.write_token_file("tok-default", port=8791)
+            p2 = AC.write_token_file("tok-second", port=8799)
+            self.assertNotEqual(p1, p2)
+            self.assertEqual(p1.name, "app-token")
+            self.assertEqual(p2.name, "app-token-8799")
+            self.assertEqual(AC.read_token_file(port=8791), "tok-default")
+            self.assertEqual(AC.read_token_file(port=8799), "tok-second")
+            AC.remove_token_file(token="tok-second", port=8799)
+            self.assertFalse(p2.exists())
+            self.assertEqual(AC.read_token_file(port=8791), "tok-default")
+
+    def test_switch_off_allows_get_data_routes_but_still_protects_post_data_routes(self):
+        with mock.patch.object(AC, "ask_code_enabled", return_value=False):
+            code, page, hdrs = _call(self.base, "/")
+            self.assertEqual(code, 200)
+            self.assertIn(S.TOKEN.encode(), page)
+            self.assertIn(f"{AC.COOKIE_NAME}=", hdrs.get("Set-Cookie", ""))
+
+            code, st, _ = _call(self.base, "/api/state")
+            self.assertEqual(code, 200)
+            self.assertIn("scans", st)
+
+            # POST data routes still require token/cookie even with switch off
+            for path in ("/api/decide", "/api/prefs", "/api/probe/start"):
+                code, _, _ = _call(self.base, path, body={})
+                self.assertEqual(code, 403, f"POST {path} returned {code} without token with switch off")
 
 
 if __name__ == "__main__":

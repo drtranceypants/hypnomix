@@ -68,22 +68,31 @@ Routes that do NOT require the token (and why they are safe):
 """
 import hmac
 import html
+import json
 import os
 import secrets
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from hypnomix.core import paths
 
 COOKIE_NAME = "hypnomix_session"
 TOKEN_FILENAME = "app-token"
+CODE_FILENAME = "app-code"
+DEFAULT_PORT = 8791
 
 _LOCK = threading.Lock()
 _SESSIONS = {}             # active HttpOnly session cookie values for this server run, oldest first
 MAX_SESSIONS = 256         # every page load without a cookie makes one: keep only the newest, so a loop of loads cannot grow it
-_ONE_TIME_CODES = set()    # single-use unlock codes for this server run
+_ONE_TIME_CODES = {}       # single-use unlock codes for this server run, oldest first
+MAX_ONE_TIME_CODES = 16
+_FAILED_UNLOCKS = []       # monotonic timestamps of failed /api/access/unlock attempts
+UNLOCK_MAX_FAILURES = 5
+UNLOCK_WINDOW_SECONDS = 60.0
+_ASK_CODE_CACHE = {"path": None, "mtime_ns": None, "size": None, "enabled": False}
 
 # Routes that are intentionally exempt from token/cookie checks (see docstring above).
 GET_PUBLIC_ROUTES = frozenset({
@@ -107,10 +116,20 @@ POST_DEVICE_ROUTES = frozenset({
 POST_DEVICE_PREFIXES = ("/api/master/chain", "/api/align/")
 
 
-def token_path():
-    """Path to the owner-only token file (~/.hypnomix/app-token, or HYPNOMIX_HOME/app-token)."""
-    home = Path(os.environ.get("HYPNOMIX_HOME", str(paths.HOME))).expanduser()
-    return home / TOKEN_FILENAME
+def _home_dir():
+    return Path(os.environ.get("HYPNOMIX_HOME", str(paths.HOME))).expanduser()
+
+
+def token_path(port=None):
+    """Path to the owner-only token file (~/.hypnomix/app-token, or app-token-<port> for non-default ports)."""
+    name = TOKEN_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{TOKEN_FILENAME}-{int(port)}"
+    return _home_dir() / name
+
+
+def unlock_code_path(port=None):
+    """Path to the owner-only one-time code file (~/.hypnomix/app-code, or app-code-<port> for non-default ports)."""
+    name = CODE_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{CODE_FILENAME}-{int(port)}"
+    return _home_dir() / name
 
 
 def _tighten_windows(p):
@@ -130,43 +149,73 @@ def _tighten_windows(p):
         pass
 
 
-def write_token_file(token, path=None):
-    """Write the running server's token to an owner-only file (0600 on POSIX, owner-only ACL on Windows)."""
-    p = Path(path) if path is not None else token_path()
-    paths.write_private(p, str(token) + "\n", mode=0o600, encoding="utf-8")
+def _write_owner_only(p, text):
+    paths.write_private(p, str(text), mode=0o600, encoding="utf-8")
     if sys.platform == "win32":
         _tighten_windows(p)
     return p
 
 
-def read_token_file(path=None):
+def write_token_file(token, path=None, port=None):
+    """Write the running server's token to an owner-only file (0600 on POSIX, owner-only ACL on Windows)."""
+    p = Path(path) if path is not None else token_path(port=port)
+    return _write_owner_only(p, str(token) + "\n")
+
+
+def read_token_file(path=None, port=None):
     """Read the running server's token from the owner-only file, or '' if missing/unreadable."""
-    p = Path(path) if path is not None else token_path()
+    p = Path(path) if path is not None else token_path(port=port)
     try:
         return p.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
 
-def remove_token_file(path=None, token=None):
-    """Remove the token file when the server shuts down. Given `token`, only while the file still holds it: a second
-    copy of the app (on another port) that started later wrote its own, and quitting this one must not remove that."""
-    p = Path(path) if path is not None else token_path()
+def remove_token_file(path=None, token=None, port=None):
+    """Remove the token file (and any one-time code file) when the server shuts down. Given `token`, only while the
+    file still holds it: a second copy of the app on the same port that started later wrote its own."""
+    p = Path(path) if path is not None else token_path(port=port)
     if token is not None and read_token_file(p) != str(token):
         return
     try:
         p.unlink()
     except OSError:
         pass
+    if path is None:
+        try:
+            unlock_code_path(port=port).unlink()
+        except OSError:
+            pass
 
 
-def ask_code_enabled():
-    """True when Preferences has `access.ask_code` switched on (shared-computer mode)."""
+def ask_code_enabled(prefs_path=None):
+    """True when Preferences has `access.ask_code` switched on (shared-computer mode).
+    Cached by the prefs file's mtime and size so per-request polls do not re-read it.
+    Fails closed (returns True) if an existing prefs file cannot be read or parsed."""
+    from hypnomix.workflow import prefs as P
+    p = Path(prefs_path) if prefs_path is not None else Path(P.PREFS)
     try:
-        from hypnomix.workflow import prefs as P
-        return str(P.get(P.load(), "access.ask_code") or "off").lower() == "on"
-    except Exception:
+        st = p.stat()
+    except FileNotFoundError:
+        with _LOCK:
+            _ASK_CODE_CACHE.update({"path": str(p), "mtime_ns": None, "size": None, "enabled": False})
         return False
+    except OSError:
+        return True
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    with _LOCK:
+        if (_ASK_CODE_CACHE["path"], _ASK_CODE_CACHE["mtime_ns"], _ASK_CODE_CACHE["size"]) == key:
+            return _ASK_CODE_CACHE["enabled"]
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return True
+    except (OSError, ValueError):
+        return True
+    enabled = str(P.get(data, "access.ask_code") or "off").lower() == "on"
+    with _LOCK:
+        _ASK_CODE_CACHE.update({"path": str(p), "mtime_ns": st.st_mtime_ns, "size": st.st_size, "enabled": enabled})
+    return enabled
 
 
 def new_session():
@@ -184,23 +233,58 @@ def session_cookie_header(sid):
     return f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Strict"
 
 
-def new_unlock_code():
-    """Create and register a single-use human-typeable unlock code (e.g. ABCD-EFGH)."""
+def new_unlock_code(port=None, announce=False):
+    """Create and register a single-use human-typeable unlock code (e.g. ABCD-EFGH).
+    When announce=True, also writes it to the owner-only app-code file and prints it to stdout."""
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     raw = "".join(secrets.choice(alphabet) for _ in range(8))
     code = f"{raw[:4]}-{raw[4:]}"
     with _LOCK:
-        _ONE_TIME_CODES.add(code)
+        _ONE_TIME_CODES[code] = True
+        while len(_ONE_TIME_CODES) > MAX_ONE_TIME_CODES:
+            del _ONE_TIME_CODES[next(iter(_ONE_TIME_CODES))]
+    if announce:
+        cp = unlock_code_path(port=port)
+        try:
+            _write_owner_only(cp, code + "\n")
+        except OSError:
+            pass
+        print(f"HypnoMix one-time access code: {code}   (also saved in {cp})", flush=True)
     return code
 
 
-def consume_unlock_code(candidate, token):
+def issue_unlock_code(port=None):
+    """Generate a fresh one-time unlock code, save it to the owner-only app-code file, and print it."""
+    return new_unlock_code(port=port, announce=True)
+
+
+def unlock_rate_limited(now=None):
+    """True when too many wrong unlock codes were tried in the last UNLOCK_WINDOW_SECONDS."""
+    t = time.monotonic() if now is None else now
+    cutoff = t - UNLOCK_WINDOW_SECONDS
+    with _LOCK:
+        _FAILED_UNLOCKS[:] = [ts for ts in _FAILED_UNLOCKS if ts >= cutoff]
+        return len(_FAILED_UNLOCKS) >= UNLOCK_MAX_FAILURES
+
+
+def reset_unlock_rate_limit():
+    """Clear failed unlock attempt history (used on success and in tests)."""
+    with _LOCK:
+        _FAILED_UNLOCKS.clear()
+
+
+def consume_unlock_code(candidate, token, port=None):
     """Validate and consume a one-time unlock code (or accept the owner's full token from the 0600 file).
-    Returns a fresh session id on success, or None on failure."""
+    Returns a fresh session id on success, or None on failure (or when rate-limited)."""
+    if unlock_rate_limited():
+        return None
     cand = str(candidate or "").strip()
     if not cand:
+        with _LOCK:
+            _FAILED_UNLOCKS.append(time.monotonic())
         return None
     if token and hmac.compare_digest(cand.encode("utf-8"), str(token).encode("utf-8")):
+        reset_unlock_rate_limit()
         return new_session()
     norm = cand.upper().replace(" ", "")
     if len(norm) == 8 and "-" not in norm:
@@ -212,8 +296,15 @@ def consume_unlock_code(candidate, token):
                 matched = code
                 break
         if matched is not None:
-            _ONE_TIME_CODES.discard(matched)
+            _ONE_TIME_CODES.pop(matched, None)
+            _FAILED_UNLOCKS.clear()
+        else:
+            _FAILED_UNLOCKS.append(time.monotonic())
     if matched is not None:
+        try:
+            unlock_code_path(port=port).unlink()
+        except OSError:
+            pass
         return new_session()
     return None
 
@@ -232,13 +323,10 @@ def _cookie_session(headers):
     return ""
 
 
-def is_authorized(headers, token):
-    """True if the request carries the X-Hypnomix header matching token, or a valid HttpOnly session cookie."""
+def has_valid_cookie(headers):
+    """True if the request carries a valid HttpOnly session cookie."""
     if not headers:
         return False
-    hdr = headers.get("X-Hypnomix")
-    if hdr and token and hmac.compare_digest(str(hdr).encode("utf-8"), str(token).encode("utf-8")):
-        return True
     sid = _cookie_session(headers)
     if not sid:
         return False
@@ -247,6 +335,16 @@ def is_authorized(headers, token):
             if hmac.compare_digest(sid.encode("utf-8"), active.encode("utf-8")):
                 return True
     return False
+
+
+def is_authorized(headers, token):
+    """True if the request carries the X-Hypnomix header matching token, or a valid HttpOnly session cookie."""
+    if not headers:
+        return False
+    hdr = headers.get("X-Hypnomix")
+    if hdr and token and hmac.compare_digest(str(hdr).encode("utf-8"), str(token).encode("utf-8")):
+        return True
+    return has_valid_cookie(headers)
 
 
 def route_requires_token(method, path):
@@ -267,11 +365,13 @@ def route_requires_token(method, path):
     return True
 
 
-def unlock_page(next_path="/", nonce=""):
+def unlock_page(next_path="/", nonce="", port=None):
     """Minimal HTML page asking for the one-time access code. Never embeds TOKEN."""
     target = next_path if next_path in ("/", "/daw", "/daw/") else "/"
     safe_target = html.escape(target, quote=True)
     nonce_attr = f' nonce="{html.escape(nonce, quote=True)}"' if nonce else ""
+    code_name = CODE_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{CODE_FILENAME}-{int(port)}"
+    tok_name = TOKEN_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{TOKEN_FILENAME}-{int(port)}"
     return (
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -285,8 +385,9 @@ def unlock_page(next_path="/", nonce=""):
         "button{margin-top:12px;padding:10px 16px;border:0;border-radius:8px;background:#1b1d20;"
         "color:#fff;font:600 .95rem/1 inherit;cursor:pointer}#err{color:#b42318;min-height:1.2em;margin-top:10px}"
         "</style></head><body><div class=\"card\"><h1>HypnoMix</h1>"
-        "<p>Enter the one-time code shown in your HypnoMix terminal (or the token in "
-        "<code>~/.hypnomix/app-token</code>) to open this window.</p>"
+        f"<p>Enter the one-time code shown in your HypnoMix terminal, in <code>~/.hypnomix/{code_name}</code> "
+        "(on Windows, also in <code>%LOCALAPPDATA%\\Hypnomix\\server.log</code>), or the token in "
+        f"<code>~/.hypnomix/{tok_name}</code>.</p>"
         "<form id=\"f\"><input id=\"code\" name=\"code\" autocomplete=\"off\" autofocus "
         "placeholder=\"XXXX-XXXX\" aria-label=\"Access code\">"
         "<button type=\"submit\">Unlock</button><div id=\"err\" role=\"alert\"></div></form></div>"

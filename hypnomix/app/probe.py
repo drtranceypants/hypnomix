@@ -1274,7 +1274,7 @@ def app_up():
 def app_token():
     """The running app's access token, read from the owner-only token file (0600) first, never from a URL."""
     from hypnomix.app import access as AC
-    tok = AC.read_token_file()
+    tok = AC.read_token_file(port=app_port())
     if tok:
         return tok
     import urllib.request
