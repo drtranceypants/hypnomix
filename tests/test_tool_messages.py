@@ -31,6 +31,8 @@ class DoctorMessages(unittest.TestCase):
         self.assertEqual(cm.exception.code, 0)
         text = out.getvalue()
         self.assertIn("Automatic first-pass diagnosis", text)
+        self.assertIn("hypnomix diagnose", text)        # `hypnomix doctor` is the install check, not this
+        self.assertNotIn("hypnomix doctor", text)
         self.assertIn("--bars", text)
         self.assertIn("loudest", text.lower())
 

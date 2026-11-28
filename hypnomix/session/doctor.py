@@ -7,7 +7,7 @@
    who owns the sub (20-60), bass (60-250), speech band (1-4 k), and who spreads the low end in stereo.
 Writes hypnomix-out/doctor/<song>.json and prints a summary.
 
-Usage: hypnomix doctor SET.als BOUNCE.wav [--bars 8]
+Usage: hypnomix diagnose SET.als BOUNCE.wav [--bars 8]
 """
 import argparse, gzip, json, math, os, subprocess, sys, time
 from hypnomix.core.gz import read_gz
@@ -35,7 +35,7 @@ def low_corr(y, sr):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="hypnomix doctor", description=__doc__,
+    ap = argparse.ArgumentParser(prog="hypnomix diagnose", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("set", help="Live set (.als) that is open in Live")
     ap.add_argument("bounce", help="bounced audio file (.wav) of the set")

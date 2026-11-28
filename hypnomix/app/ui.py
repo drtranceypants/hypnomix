@@ -377,6 +377,7 @@ async function pollProbe() {
   const prevErr = (S.probe && S.probe.error) || '';
   const prevRec = !!(S.probe && S.probe.recording);
   try { S.probe = await get('/api/probe/status'); } catch (e) { return; }
+  if (S.view !== 'live') return;   // the person moved to another tab while the poll was out: leave that tab alone
   if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec) {
     const m = $('#main'); if (m) m.innerHTML = liveView();
     return;
