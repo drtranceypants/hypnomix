@@ -558,7 +558,7 @@
     if (b) b.addEventListener('click', openList);
     HX.on('help', (o) => {                               // the shortcuts list carries a way in too
       const help = o && o.querySelector && o.querySelector('.help');
-      if (help) help.append(h('p.tour-helpline', null, h('button.btn', { type: 'button', onclick: () => { o.hidden = true; openList(); } }, D.ui.helpButton)));
+      if (help) help.append(h('p.tour-helpline', null, h('button.btn', { type: 'button', onclick: () => { HX.hideHelp(); openList(); } }, D.ui.helpButton)));
     });
     const asked = location.hash === '#tour';
     const settled = new Promise((res) => { const t = setTimeout(res, 1500); pullServer().then(() => { clearTimeout(t); res(); }); });

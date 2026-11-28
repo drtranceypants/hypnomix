@@ -586,10 +586,29 @@
     o.innerHTML = '';
     const cols = h('div.cols');
     KEYS.forEach((k) => cols.append(k.length === 1 ? h('div.grp.label', null, k[0]) : h('div.k', null, h('span', null, k[0]), h('kbd', null, k[1]))));
-    o.append(h('div.help', { role: 'dialog', 'aria-label': 'Keyboard shortcuts' }, h('h3', null, 'Keyboard', h('small', null, 'Esc to close')), cols));
+    const dlg = h('div.help', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Keyboard shortcuts', tabindex: '-1' }, h('h3', null, 'Keyboard', h('small', null, 'Esc to close')), cols);
+    o.append(dlg);
+    if (o.hidden && !o.contains(document.activeElement)) HX.hideHelp._ret = document.activeElement;      /* where the focus goes back to */
     o.hidden = false;
     HX.emit('help', o);                            // the guided tours add their button to this list
-    o.onclick = (e) => { if (e.target === o) o.hidden = true; };
+    dlg.focus();                                   /* the keys now go to the list: Esc and ? close it whatever was clicked before */
+    o.onclick = (e) => { if (e.target === o) HX.hideHelp(); };
+    o.onkeydown = (e) => {
+      if (e.key === 'Escape' || (e.key === '?' && !typing())) { e.preventDefault(); e.stopPropagation(); HX.hideHelp(); return; }
+      if (e.key !== 'Tab') return;
+      e.preventDefault(); e.stopPropagation();     /* Tab goes round the list's own controls, never to the page behind it */
+      const f = [...o.querySelectorAll('button, a[href], [tabindex]')].filter((x) => x !== dlg && !x.disabled && x.tabIndex >= 0);
+      if (!f.length) { dlg.focus(); return; }
+      const i = f.indexOf(document.activeElement);
+      f[i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+    };
+  };
+  /* every way of closing the shortcuts list gives the focus back to what had it (the ? button, say) */
+  HX.hideHelp = function () {
+    const o = HX.$('#helpOverlay'); if (!o || o.hidden) return;
+    o.hidden = true;
+    const r = HX.hideHelp._ret; HX.hideHelp._ret = null;
+    if (r && r.focus && r !== document.body) { try { r.focus({ preventScroll: true }); } catch (e) {} }
   };
   HX.$('#btnHelp').addEventListener('click', HX.showHelp);
 
@@ -601,6 +620,7 @@
      just clicked does not (Space still plays). */
   let byMouse = true;
   document.addEventListener('pointerdown', () => { byMouse = true; }, true);
+  document.addEventListener('mousedown', () => { byMouse = true; }, true);       /* a driver that sends only mouse events */
   document.addEventListener('keydown', (e) => { if (e.key === 'Tab') byMouse = false; }, true);
   HX.keyboardFocus = () => !byMouse;                 /* the Session grid's slots answer keys only when Tab put the focus there */
   const keyboardControl = () => {
@@ -619,8 +639,8 @@
     }
     if (HX.noEngineScreen()) return;
     if (HX.modalOpen()) {
-      if (e.key === 'Escape') { const o = HX.$('#helpOverlay'); if (!o.hidden) o.hidden = true; else if (pop) closePop(); }
-      else if (e.key === '?' && !HX.$('#helpOverlay').hidden && !typing()) HX.$('#helpOverlay').hidden = true;
+      if (e.key === 'Escape') { const o = HX.$('#helpOverlay'); if (!o.hidden) HX.hideHelp(); else if (pop) closePop(); }
+      else if (e.key === '?' && !HX.$('#helpOverlay').hidden && !typing()) HX.hideHelp();
       return;
     }
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
