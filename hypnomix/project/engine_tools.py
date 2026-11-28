@@ -154,60 +154,35 @@ def run(name, *args, watch=None):
 
 # ---------------------------------------------------------------- MIDI region helpers (groove / timing)
 def midi_region_notes(engine, region_id):
-    """Read MIDI notes from a HypnoMix Studio region over MCP (`midi_note_list`)."""
-    res = engine.call("midi_note_list", {"region_id": region_id})
+    """Read MIDI notes from a HypnoMix Studio region over MCP (`midi_note_list`, arg `regionId`).
+
+    Beats are region beats (`startRegionBeats`), the same unit `midi_note_edit` takes as `startBeats`."""
+    res = engine.call("midi_note_list", {"regionId": str(region_id)})
     raw = res.get("notes", []) if isinstance(res, dict) else []
     out = []
-    for i, n in enumerate(raw):
-        if not isinstance(n, dict):
+    for n in raw:
+        if not isinstance(n, dict) or n.get("noteId") is None:
             continue
-        beat = n.get("beat")
-        if beat is None:
-            beat = n.get("start_beats", n.get("time", 0.0))
         out.append({
-            "id": n.get("id", n.get("note_id", i)),
-            "beat": float(beat),
-            "duration": float(n.get("duration", n.get("length_beats", 0.25))),
-            "pitch": int(n.get("pitch", n.get("note", 60))),
+            "id": n["noteId"],
+            "beat": float(n.get("startRegionBeats", 0.0)),
+            "duration": float(n.get("lengthBeats", 0.25)),
+            "pitch": int(n.get("note", 60)),
             "velocity": int(n.get("velocity", 100)),
         })
     return out
 
 
 def apply_midi_notes(engine, region_id, original, updated):
-    """Write moved MIDI notes back to a HypnoMix Studio region.
+    """Write moved MIDI notes back to a HypnoMix Studio region with ONE `midi_note_edit` call (one undo step).
 
-    Uses `midi_note_nudge` when the engine exposes it (one undo step); otherwise falls back to
-    `midi_note_edit` per changed note. Returns the number of notes updated.
-    """
-    changes = []
+    Returns the number of notes changed."""
+    edits = []
     for orig, upd in zip(original, updated):
-        dt = float(upd["beat"]) - float(orig["beat"])
-        dv = int(upd["velocity"]) - int(orig["velocity"])
-        if abs(dt) > 1e-6 or dv != 0:
-            changes.append((orig, upd, dt))
-    if not changes:
-        return 0
-    if hasattr(engine, "has") and engine.has("midi_note_nudge"):
-        engine.call("midi_note_nudge", {
-            "region_id": region_id,
-            "notes": [
-                {
-                    "id": orig["id"],
-                    "beat": upd["beat"],
-                    "delta_beats": round(dt, 6),
-                    "velocity": int(upd["velocity"]),
-                }
-                for orig, upd, dt in changes
-            ],
-        })
-        return len(changes)
-    for orig, upd, _ in changes:
-        engine.call("midi_note_edit", {
-            "region_id": region_id,
-            "note_id": orig["id"],
-            "start_beats": upd["beat"],
-            "velocity": int(upd["velocity"]),
-        })
-    return len(changes)
-
+        start = max(0.0, float(upd["beat"]))
+        vel = max(0, min(127, int(upd["velocity"])))
+        if abs(start - float(orig["beat"])) > 1e-6 or vel != int(orig["velocity"]):
+            edits.append({"noteId": orig["id"], "startBeats": round(start, 6), "velocity": vel})
+    if edits:
+        engine.call("midi_note_edit", {"regionId": str(region_id), "edits": edits})
+    return len(edits)

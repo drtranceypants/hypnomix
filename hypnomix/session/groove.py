@@ -12,8 +12,8 @@ Sources for extraction:
 Targets for applying a groove:
   - A Live set (.als): writes a NEW .als with moved MIDI notes (original untouched)
   - A REAPER project (.rpp): writes a NEW .rpp with moved MIDI item notes (original untouched)
-  - HypnoMix Studio (--region ID): nudges notes in the open engine (uses midi_note_nudge when
-    available for one undo step, otherwise midi_note_edit)
+  - HypnoMix Studio (--region ID): moves notes in the open engine with one midi_note_edit call
+    (one undo step)
 
 Defaults are gentle (--timing 0.5, --velocity 0.5, --random 0.0) so the player's own feel stays
 and notes are never hard-quantised unless you pass --timing 1.0.
@@ -519,7 +519,7 @@ def main(argv=None):
             else:
                 raise ValueError("pass a target file (.als, .rpp) or --region ID")
             return
-    except (ValueError, FileNotFoundError, OSError) as e:
+    except (ValueError, FileNotFoundError, OSError, RuntimeError) as e:   # RuntimeError: EngineError
         print(f"error: {e}", file=sys.stderr)
         sys.exit(2)
 

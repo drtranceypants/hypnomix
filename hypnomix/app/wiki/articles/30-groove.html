@@ -18,5 +18,5 @@ hypnomix groove apply --region 45 --groove swing-16 --timing 0.5</pre>
       <p><b>Inspect saved grooves.</b> List or print the per-16th offsets and velocity multipliers:</p>
       <pre>hypnomix groove list
 hypnomix groove show swing-16</pre>
-      <p><b>HypnoMix Studio undo.</b> When the open HypnoMix Studio engine provides <code>midi_note_nudge</code>, all note moves are sent in one call (one undo step); otherwise HypnoMix falls back to <code>midi_note_edit</code> per changed note.</p>
+      <p><b>HypnoMix Studio undo.</b> All note moves for a region go to the open HypnoMix Studio engine in one <code>midi_note_edit</code> call, so one undo step puts them all back.</p>
     </div>

@@ -194,15 +194,9 @@ class GroovePureMathsTest(unittest.TestCase):
 
 
 class _MockEngine:
-    def __init__(self, notes, has_nudge=True):
+    def __init__(self, notes):
         self.notes = notes
-        self.has_nudge = has_nudge
         self.calls = []
-
-    def has(self, *tools):
-        if "midi_note_nudge" in tools:
-            return self.has_nudge
-        return True
 
     def call(self, name, args=None):
         self.calls.append((name, args or {}))
@@ -211,34 +205,30 @@ class _MockEngine:
         return {"ok": True}
 
 
-class GrooveStudioTest(unittest.TestCase):
-    def test_studio_uses_nudge_when_available(self):
-        swung = _swung_notes(swing=0.06)
-        g = groove.extract(swung)
-        engine = _MockEngine(
-            [{"id": i, "beat": i * 0.25, "duration": 0.2, "pitch": 60, "velocity": 100} for i in range(4)],
-            has_nudge=True,
-        )
-        n = groove.apply_to_studio(engine, "reg-1", g, timing=1.0, velocity=0.0)
-        self.assertGreater(n, 0)
-        names = [c[0] for c in engine.calls]
-        self.assertEqual(names, ["midi_note_list", "midi_note_nudge"])
-        payload = engine.calls[1][1]
-        self.assertEqual(payload["region_id"], "reg-1")
-        # Odd 16th (id=1, beat=0.25) should move by +0.06
-        moved_by_id = {row["id"]: row for row in payload["notes"]}
-        self.assertAlmostEqual(moved_by_id[1]["beat"], 0.31, places=5)
+def _studio_notes():
+    return [{"noteId": i, "note": 60, "velocity": 100, "startRegionBeats": i * 0.25, "lengthBeats": 0.2}
+            for i in range(4)]
 
-    def test_studio_falls_back_to_midi_note_edit(self):
+
+class GrooveStudioTest(unittest.TestCase):
+    def test_studio_one_edit_call_with_real_arg_names(self):
         g = groove.extract(_swung_notes(swing=0.06))
-        engine = _MockEngine(
-            [{"id": i, "beat": i * 0.25, "duration": 0.2, "pitch": 60, "velocity": 100} for i in range(4)],
-            has_nudge=False,
-        )
-        n = groove.apply_to_studio(engine, "reg-2", g, timing=1.0, velocity=0.0)
+        engine = _MockEngine(_studio_notes())
+        n = groove.apply_to_studio(engine, "reg-1", g, timing=1.0, velocity=0.0)
         self.assertEqual(n, 2)  # slots 1 and 3 moved
-        names = [c[0] for c in engine.calls]
-        self.assertEqual(names, ["midi_note_list", "midi_note_edit", "midi_note_edit"])
+        self.assertEqual([c[0] for c in engine.calls], ["midi_note_list", "midi_note_edit"])
+        self.assertEqual(engine.calls[0][1], {"regionId": "reg-1"})
+        payload = engine.calls[1][1]
+        self.assertEqual(payload["regionId"], "reg-1")
+        by_id = {e["noteId"]: e for e in payload["edits"]}
+        self.assertEqual(sorted(by_id), [1, 3])
+        self.assertAlmostEqual(by_id[1]["startBeats"], 0.31, places=5)
+
+    def test_studio_nothing_to_move_makes_no_edit_call(self):
+        g = groove.extract(_straight_notes(velocity=100))
+        engine = _MockEngine(_studio_notes())
+        self.assertEqual(groove.apply_to_studio(engine, "r", g, timing=1.0, velocity=0.0), 0)
+        self.assertEqual([c[0] for c in engine.calls], ["midi_note_list"])
 
 
 class GrooveReaperTest(unittest.TestCase):

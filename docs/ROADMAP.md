@@ -146,6 +146,9 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   pages through a long scan and `fix --show ID` prints one finding in full.
 - **Around the scan:** `preflight` (the files before any work), `demo` (a 40-second song with labelled problems, to
   learn the loop on nothing of your own), `handoff` (the by-hand list in your DAW's words, with markers).
+- **Grooves:** `groove` extracts a 1- or 2-bar groove (timing per 16th, velocity accents) from a MIDI clip or audio and
+  applies it gently (halfway by default) to a Live set or REAPER project (new file) or a HypnoMix Studio region (one undo
+  step). Checked with synthetic fixtures and a mock engine only; not opened in Live, REAPER or a running engine.
 - **Clean-up in a set:** `smooth`, `edges`, `clicks`, `name`, `order`, `tidy`, `unroll`, `devices`, `distortion`,
   `sidechain`, `duck`, `automation`, `check`, `diff`.
 - **Vocals and recordings:** `tune` (with the chord check), `key`, `vocalign`, `alignset` (and the Hypnomix Align
