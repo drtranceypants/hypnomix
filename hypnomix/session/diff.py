@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""What changed between two Live sets, in plain words. Reads both, changes neither.
+"""What changed between two projects, in plain words. Reads both, changes neither.
 
-  hypnomix diff OLD.als NEW.als [--json OUT.json] [--all]
+  hypnomix diff OLD NEW [--json OUT.json] [--all]
 
-Per track: fader, pan, sends, track on/off; devices added, removed, switched on or off, and every device
-parameter whose value changed (Saturator: Drive 18 → 4); clips added or removed, and per clip its gain,
-fades, start / end and warp markers; automation envelopes added, removed or with changed points.
-Also the tempo and tracks added, removed or renamed.
+Works on two Live sets (.als), two REAPER projects (.rpp), or two HypnoMix Studio sessions (.ardour or session
+folder); mixing two different kinds is refused in one sentence.
 
-Use it after any tool writes a new set, to see exactly what it did, and before opening the set in Live.
-`hypnomix fix` writes this list into its log. Plug-in internals that Live stores as opaque data are not
-compared; --all also lists changes to parameters that are not plain numbers or switches.
-Live sets (.als) only: a REAPER project or a HypnoMix Studio session is refused with one sentence (`fix` lists what it changed
-there in fix-log.md).
+Per track: fader, pan, sends (Live), mute / track on/off; devices and plug-ins added, removed, switched on or
+off, and readable parameter values (Live devices, ReaComp / ReaEQ in REAPER, ACE and HypnoMix plug-ins in
+HypnoMix Studio); clips added or removed, and per clip its start, length, gain, fades, takes, warp / stretch
+markers and clip envelope; automation envelopes added, removed or with changed points. Also the tempo, tempo
+map, and tracks added, removed, renamed or reordered.
+
+Use it after any tool writes a new project, to see exactly what it did, and before opening it in the DAW.
+`hypnomix fix` writes this list into its log. Plug-in internals stored as opaque data are not compared;
+--all also lists Live parameters that are not plain numbers or switches.
 """
 import argparse, json, math, sys
 from pathlib import Path
@@ -281,10 +283,24 @@ def main():
     ap.add_argument("--json", metavar="OUT.json")
     ap.add_argument("--all", action="store_true", help="also list parameters that are not plain numbers or switches")
     a = ap.parse_args()
-    from hypnomix.core import args as A
-    A.live_set_only(a.old, "diff")
-    A.live_set_only(a.new, "diff")
-    rows = diff(a.old, a.new, a.all)
+    from hypnomix import project as PJ
+    ka, kb = PJ.daw_of(a.old), PJ.daw_of(a.new)
+    refusal = None
+    if ka is None:
+        refusal = f"{Path(a.old).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)"
+    elif kb is None:
+        refusal = f"{Path(a.new).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)"
+    elif ka != kb:
+        kinds = {"live": "a Live set", "reaper": "a REAPER project", "ardour": "a HypnoMix Studio session"}
+        refusal = f"cannot compare {kinds[ka]} with {kinds[kb]}: give two of the same kind"
+    if refusal:                                     # one sentence, exit code 2, like any other refused input
+        print(refusal, file=sys.stderr)
+        sys.exit(2)
+    if ka == "live":
+        rows = diff(a.old, a.new, a.all)
+    else:
+        from hypnomix.session import diff_project as DP
+        rows = DP.diff(a.old, a.new, a.all)
     if a.json:
         Path(a.json).write_text(json.dumps(dict(old=str(a.old), new=str(a.new), changes=rows), indent=1), encoding="utf-8")
     print(f"{Path(a.old).name} → {Path(a.new).name}: {len(rows)} change(s)\n")

@@ -448,13 +448,19 @@ class NotLiveSets(Tmp):
 
     def test_check_and_diff_say_what_to_use_instead(self):
         for f in self.files():
-            for args in (("check", f), ("check", f, "--against", f), ("diff", f, f), ("check", self.d)):
+            for args in (("check", f), ("check", f, "--against", f), ("check", self.d)):
                 code, text = hx(self.d, *args)
                 self.assertEqual(code, 1, (args, text))
                 self.assertIn("reads Live sets", text)
                 self.assertIn("hypnomix scan", text)
                 for bad in ("Traceback", "BadGzipFile", "do NOT open this set in Live"):
                     self.assertNotIn(bad, text)
+
+    def test_diff_reads_two_projects_of_the_same_kind(self):
+        rpp, _ = self.files()                                      # diff compares REAPER projects and Studio sessions too
+        code, text = hx(self.d, "diff", rpp, rpp)
+        self.assertEqual(code, 0, text)
+        self.assertIn("0 change(s)", text)
 
     def test_a_live_only_command_given_a_project_ends_in_one_sentence(self):
         rpp, _ = self.files()

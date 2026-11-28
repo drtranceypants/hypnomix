@@ -150,7 +150,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Clean-up in a set:** `smooth`, `edges`, `clicks`, `name`, `order`, `tidy`, `unroll`, `devices` (including delay-time
   and reverb low-cut checks for Live, REAPER and HypnoMix Studio; in REAPER only a ReaEQ high pass counts and ReaDelay is
   not read; checked on synthetic fixtures, not yet on real songs),
-  `distortion`, `sidechain`, `duck`, `automation`, `check`, `diff`.
+  `distortion`, `sidechain`, `duck`, `automation`, `check`, `diff` (Live sets, REAPER projects, and HypnoMix Studio
+  sessions; unit-tested on synthetic projects).
 - **Vocals and recordings:** `tune` (with the chord check), `key`, `vocalign`, `alignset` (and the Hypnomix Align
   device and panel), `voices`, `cliplevel`, `vocallevel`, `deess`, `breaths`, `dehiss`, `cleanup`, `clipmatch`,
   `takes` (including `--comp-into SET.als` to write a comp track into a NEW Live set as clip edits on your own take
