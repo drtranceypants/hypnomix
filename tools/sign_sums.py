@@ -9,6 +9,8 @@ Private keys are never stored in this repository. Keep the 32-byte private key s
   python tools/sign_sums.py --check-release-key
   python tools/sign_sums.py --keygen /path/to/publisher.key
 """
+from __future__ import annotations
+
 import argparse
 import os
 import re

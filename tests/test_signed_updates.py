@@ -135,17 +135,23 @@ class SigningScriptAndPlaceholderGuard(unittest.TestCase):
             self.assertNotEqual(r_bad.returncode, 0)
 
     def test_placeholder_guard_fails_release_check_while_placeholder_is_in_place(self):
-        self.assertEqual(UP.PUBLISHER_PUBLIC_KEY, UP.PUBLISHER_KEY_PLACEHOLDER)
         with self.assertRaises(RuntimeError):
-            UP.check_release_key()
+            UP.check_release_key(UP.PUBLISHER_KEY_PLACEHOLDER)
+        self.assertFalse(UP.verify_sums_signature(b"x", b"\0" * 64, UP.PUBLISHER_KEY_PLACEHOLDER))
+        placeholder = UP.PUBLISHER_PUBLIC_KEY.lower() == UP.PUBLISHER_KEY_PLACEHOLDER
         r = subprocess.run([sys.executable, str(SIGN_SCRIPT), "--check-release-key"],
                            capture_output=True, text=True)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("placeholder", r.stderr.lower())
+        self.assertEqual(r.returncode != 0, placeholder, r.stderr)        # the tool's verdict follows the shipped key
+        if placeholder:
+            self.assertIn("placeholder", r.stderr.lower())
 
         # With a real 32-byte key, check_release_key() passes
         real_pub = _ed25519.public_key(os.urandom(32)).hex()
         self.assertEqual(UP.check_release_key(real_pub), bytes.fromhex(real_pub))
+
+    @unittest.skipUnless(os.environ.get("HYPNOMIX_RELEASE_CHECK"), "release builds set HYPNOMIX_RELEASE_CHECK=1")
+    def test_release_ships_a_real_publisher_key(self):
+        UP.check_release_key()                                             # fails a release build while the placeholder is in place
 
 
 if __name__ == "__main__":
