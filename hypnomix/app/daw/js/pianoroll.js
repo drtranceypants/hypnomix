@@ -415,11 +415,12 @@
       });
       return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next });
     }
+    if (res.deletes && res.deletes.length) {
+      /* the engine's import only adds notes, so replacing notes would leave the originals in place: refuse, as for any add+edit */
+      return refuseMixedGesture();
+    }
     if (res.added && res.added.length) {
-      const kept = useSel
-        ? cloneNotes(c.notes).filter((n) => !state.selected.has(n.noteId))
-        : (toolName === 'chords' ? cloneNotes(c.notes) : []);
-      const afterNotes = kept.concat(cloneNotes(res.added));
+      const afterNotes = cloneNotes(c.notes).concat(cloneNotes(res.added));
       return commitGesture(f.track, c, res.label, before, { added: res.added, afterNotes });
     }
     return null;
