@@ -562,7 +562,9 @@ class TestDawClickEverything(unittest.TestCase):
         document.fire('keydown', { key: 'g', metaKey: true });
         results.groupToasts = toasts.slice();
 
-        document.fire('keydown', { key: 't', metaKey: true, shiftKey: true });
+        document.fire('keydown', { key: 't', code: 'KeyT', metaKey: true, shiftKey: true });   /* the browser's reopen-tab key: no longer bound */
+        results.addTrackOpenedByOldKey = !!document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
+        document.fire('keydown', { key: '\u02dc', code: 'KeyN', metaKey: true, altKey: true });   /* Option+Cmd+N (Option turns the key into a dead key on a Mac) */
         var addPop = document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
         results.addTrackOpenedByKey = !!addPop;
         if (addPop) addPop.fire('keydown', { key: 'Escape' });
@@ -604,6 +606,7 @@ class TestDawClickEverything(unittest.TestCase):
         self.assertTrue(r["helpOpenedByKey"])
         self.assertTrue(r["helpClosedByKey"])
         self.assertTrue(any("Groups need the engine" in m for m in r["groupToasts"]), r["groupToasts"])
+        self.assertFalse(r["addTrackOpenedByOldKey"])
         self.assertTrue(r["addTrackOpenedByKey"])
         self.assertTrue(r["addTrackClosedByEsc"])
         self.assertEqual(out["errors"], [])

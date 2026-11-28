@@ -709,6 +709,55 @@ class WikiQA(unittest.TestCase):
         start_fn = ui.PAGE[ui.PAGE.index("function start("):ui.PAGE.index("document.addEventListener('DOMContentLoaded'")]
         self.assertIn("location.hash.slice(1).startsWith('wiki/')", start_fn)
 
+    def test_wiki_hash_round_trip_in_node(self):
+        """QA follow-up, run: read an article then leave the Wiki and the address has no #wiki/ (so the teacher-mode
+        auto-open on the next load is not blocked); a shared #wiki/<id> opens that article even when the last screen was a
+        review; Back between articles draws the article once (popstate, then hashchange)."""
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        from hypnomix.app import ui
+        root = Path(__file__).resolve().parents[1]
+        wjs = (root / "hypnomix/app/wiki.js").read_text(encoding="utf-8")
+        teach = (root / "hypnomix/app/teacher.js").read_text(encoding="utf-8")
+
+        def fn(src, name):
+            m = re.search(r"^function " + name + r"\(.*?^\}", src, re.S | re.M)
+            self.assertIsNotNone(m, name)
+            return m.group(0)
+        self.assertIn("const linked = !!location.hash;", teach)     # the auto-open rule this test leans on
+        code = "\n".join([fn(ui.PAGE, "go"), fn(ui.PAGE, "fromHash"), fn(ui.PAGE, "start"),
+                          fn(wjs, "wikiOpen"), fn(wjs, "wikiFromHash")])
+        script = """
+        var hash = '', renders = 0, reviewed = false, nav = {};
+        var location = { get hash() { return hash; }, pathname: '/', search: '' };
+        var setUrl = function (s, t, u) { hash = u.indexOf('#') >= 0 ? u.slice(u.indexOf('#')) : ''; };
+        var history = { replaceState: setUrl, pushState: setUrl };
+        var S = {view: 'home'}, W = {id: null};
+        var render = function () { renders++; return Promise.resolve(); };
+        var saveNav = function () {}, showMsg = function () {}, headerHeight = function () {}, openTool = function () {};
+        var openReview = function () { reviewed = true; return Promise.resolve(); };
+        var LS = { get: function () { return nav; } };
+        var localStorage = { setItem: function () {} };
+        var window = { scrollTo: function () {} };
+        var document = { querySelector: function () { return null; } };
+        """ + code + """
+        var fail = function (m) { console.error(m); process.exit(1); };
+        wikiOpen('l1');
+        if (S.view !== 'wiki' || hash !== '#wiki/l1') fail('open: ' + S.view + ' ' + hash);
+        go('home');
+        if (hash !== '') fail('the article address stayed after leaving the Wiki: ' + hash);
+        hash = '#wiki/l3'; S = {view: 'home'}; W.id = 'l3'; nav = {view: 'review', dir: '/songs/x'};
+        start();
+        if (reviewed || S.view !== 'wiki' || W.id !== 'l3' || hash !== '#wiki/l3') fail('shared link: ' + [reviewed, S.view, W.id, hash]);
+        W.id = 'l1'; hash = '#wiki/l2'; renders = 0;
+        wikiFromHash(); fromHash();
+        if (W.id !== 'l2' || renders !== 1) fail('Back drew ' + renders + ' times');
+        """
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

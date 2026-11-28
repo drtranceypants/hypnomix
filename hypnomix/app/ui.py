@@ -192,7 +192,7 @@ function fromHash() {
   }
   if (v.startsWith('wiki/')) {
     const id = decodeURIComponent(v.slice(5));
-    if (id && typeof wikiOpen === 'function') { wikiOpen(id, true); return; }
+    if (id && typeof wikiOpen === 'function') { if (S.view !== 'wiki' || W.id !== id) wikiOpen(id, true); return; }   // Back already drew it (popstate comes first)
     if (id) { go('wiki'); return; }
   }
   if (v === 'setup') { const b = document.querySelector('button.tab[data-setup]'); if (b) b.click(); }
