@@ -98,6 +98,43 @@ class StudioColourRecipes(unittest.TestCase):
                 self.assertIn("say", st)
 
 
+class StudioColourPlugins(unittest.TestCase):
+    def test_utility_and_reverb_ports_follow_the_plugin_descriptions(self):
+        import xml.etree.ElementTree as ET
+        tr = dict(bands=[-12, -10, -8, -12, -18, -24], centroid=900, density=1.5, level_db=-18.0, active=0.9)
+        n = [0]
+
+        def ids():
+            n[0] += 1
+            return n[0]
+        rt = ET.Element("Route")
+        for fam in ("width", "space"):
+            for st in CA.studio_recipe(fam, tr, "tonal", 0.5):
+                CA._write_plugin(rt, st, ids)
+        procs = {p.get("name"): p for p in rt.findall("Processor")}
+        util = {c.get("symbol"): (c.get("parameter"), c.get("value")) for c in procs["Hypnomix Utility"].findall("Controllable")}
+        self.assertEqual(util["bassmono"], ("3", "1"))
+        self.assertEqual(util["bassfreq"][0], "4")
+        self.assertEqual(util["mono"], ("2", "0"), "the copy must stay stereo")
+        self.assertEqual(util["enable"][0], "10")
+        rev = {c.get("symbol"): (c.get("parameter"), c.get("value")) for c in procs["ACE Reverb"].findall("Controllable")}
+        self.assertEqual(rev["blend"][0], "4")
+        self.assertEqual(rev["roomsz"][0], "5")
+        self.assertGreaterEqual(float(rev["roomsz"][1]), 0.5)
+        self.assertEqual(rev["enable"][0], "6")
+
+    def test_copied_route_ports_take_the_new_name(self):
+        import xml.etree.ElementTree as ET
+        rt = ET.fromstring('<Route name="Pad"><IO name="Pad" direction="Input"><Port name="Pad/audio_in 1"/></IO>'
+                           '<IO name="Pad" direction="Output"><Port name="Pad/audio_out 1"><Connection other="Master/audio_in 1"/>'
+                           '</Port></IO></Route>')
+        CA._rename_io(rt, "Pad", "Pad (colour: grit)")
+        self.assertEqual({io.get("name") for io in rt.findall("IO")}, {"Pad (colour: grit)"})
+        self.assertEqual(sorted(p.get("name") for p in rt.iter("Port")),
+                         ["Pad (colour: grit)/audio_in 1", "Pad (colour: grit)/audio_out 1"])
+        self.assertEqual(rt.find("IO/Port/Connection").get("other"), "Master/audio_in 1")
+
+
 class StudioColourSession(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()

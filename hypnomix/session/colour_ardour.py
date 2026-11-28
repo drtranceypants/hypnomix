@@ -27,18 +27,25 @@ from hypnomix.project import als_devices as AD
 from hypnomix.project import ardour as AR
 from hypnomix.project import ardour_edit as AE
 
-# Additional HypnoMix Studio LV2 plug-in port tables (beyond als_devices.PLUGINS)
+# Additional HypnoMix Studio LV2 plug-in port tables (beyond als_devices.PLUGINS), as the .ttl files in the
+# HypnoMix Studio source describe them (libs/plugins/hx-utility.lv2, a-reverb.lv2): index, symbol, name, default, range
 UTILITY_PORTS = [
-    (0, "gain", "Gain", 0.0, -36.0, 36.0, False),
+    (0, "gain", "Gain", 0.0, -70.0, 35.0, False),
     (1, "width", "Width", 100.0, 0.0, 200.0, False),
-    (2, "bass_mono", "Bass Mono", 0, 0, 1, True),
-    (3, "bass_mono_freq", "Bass Mono Frequency", 120.0, 40.0, 500.0, False),
-    (4, "enable", "Enable", 1, 0, 1, True),
+    (2, "mono", "Mono", 0, 0, 1, True),
+    (3, "bassmono", "Bass Mono", 0, 0, 1, True),
+    (4, "bassfreq", "Bass Mono Frequency", 120.0, 20.0, 500.0, False),
+    (5, "phase_l", "Phase Invert L", 0, 0, 1, True),
+    (6, "phase_r", "Phase Invert R", 0, 0, 1, True),
+    (7, "dc", "DC Filter", 0, 0, 1, True),
+    (8, "mute", "Mute", 0, 0, 1, True),
+    (9, "balance", "Balance", 0.0, -100.0, 100.0, False),
+    (10, "enable", "Enable", 1, 0, 1, True),
 ]
 ACE_REVERB_PORTS = [
-    (0, "blend", "Blend", 0.3, 0.0, 1.0, False),
-    (1, "roomsz", "Roomsize", 0.5, 0.0, 1.0, False),
-    (2, "enable", "Enable", 1, 0, 1, True),
+    (4, "blend", "Blend", 0.3, 0.0, 1.0, False),
+    (5, "roomsz", "Room Size", 0.5, 0.5, 1.0, False),
+    (6, "enable", "Enable", 1, 0, 1, True),
 ]
 EXTRA_PLUGINS = {
     "Hypnomix Utility": ("urn:hypnomix:utility", UTILITY_PORTS, 2),
@@ -68,10 +75,10 @@ def studio_recipe(family, tr, role, amount, octave="auto"):
     if family == "space":
         blend = round(0.15 + 0.45 * a, 2)
         hall = tr["density"] <= 3.0
-        roomsz = 0.72 if hall else 0.35
+        roomsz = 0.8 if hall else 0.55                     # ACE Reverb's Room Size runs from 0.5 to 1
         kind = "a medium hall" if hall else "a medium room"
         return [dict(plugin="ACE Reverb", label="ACE Reverb",
-                     values={"Blend": blend, "Roomsize": roomsz, "Enable": 1},
+                     values={"Blend": blend, "Room Size": roomsz, "Enable": 1},
                      say=f"{kind}, {int(round(blend * 100))}% wet")]
     if family == "movement":
         cut = round(2.0 + 3.0 * a, 1)
@@ -156,6 +163,17 @@ def _reassign_ids(el, ids):
     for node in el.iter():
         if (node.get("id") or "").isdigit():
             node.set("id", str(ids()))
+
+
+def _rename_io(rt, old, new):
+    """A copied route's inputs and outputs take its new name (port names are unique in the engine)."""
+    for io in rt.findall("IO"):
+        if io.get("name") == old:
+            io.set("name", new)
+        for port in io.findall("Port"):
+            nm = port.get("name") or ""
+            if nm.startswith(old + "/"):
+                port.set("name", new + nm[len(old):])
 
 
 def _set_muted(rt, on=True):
@@ -291,6 +309,7 @@ def apply_to_session(p, props, ids_want, tweaks=None):
         new_rt = copy.deepcopy(src_rt)
         _reassign_ids(new_rt, next_id)
         new_rt.set("name", name)
+        _rename_io(new_rt, pr["part"], name)
         if "audio-playlist" in new_rt.attrib:
             new_rt.set("audio-playlist", new_pl_id)
         elif "playlist" in new_rt.attrib:
