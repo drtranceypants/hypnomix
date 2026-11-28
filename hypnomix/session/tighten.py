@@ -3,6 +3,7 @@
 
   hypnomix tighten SET.als --track "Drums" [--strength 0.5] [--preview DIR]
   hypnomix tighten SET.als --track "Drums" --apply "SET (tighter).als"
+  hypnomix tighten PROJECT.rpp --track "Drums" --apply "PROJECT (tighter).rpp"
 
 `hypnomix timing` fixes only the hits that are clearly wrong against the band. This one treats the
 whole take, like a gentle quantise: every hit that is further than --keep-within from its grid slot
@@ -103,6 +104,14 @@ def main():
     ap.add_argument("--preview", metavar="DIR"); ap.add_argument("--apply", metavar="NEW.als")
     from hypnomix.session import liveversion as LV; LV.add_force_flag(ap)
     a = ap.parse_args()
+    from hypnomix import project as _project
+    daw = _project.daw_of(a.als)
+    if daw == "reaper":
+        from hypnomix.session import tighten_reaper
+        return tighten_reaper.run(a)
+    if daw == "ardour":
+        print("Tightening in HypnoMix Studio is by hand for now until warp handles land.")
+        return
     if not 0.1 <= a.strength <= 0.9:
         sys.exit("--strength must be between 0.1 and 0.9: a full snap to the grid takes the life out of a take")
     from hypnomix.session import automation as aa, smooth as sm

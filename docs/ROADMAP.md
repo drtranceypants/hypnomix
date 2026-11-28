@@ -156,7 +156,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   clips with 10 ms crossfades moved off word-initial consonants; unit-tested on synthetic `.als` sets, not yet opened
   in Live or judged by ear), `soundcheck`.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
-  `colour` (Live sets and REAPER projects; REAPER chains use stock JSFX, checked by unit tests and structure checks only; loading them in a running REAPER is still to do).
+  `colour` (Live sets and REAPER projects; REAPER chains use stock JSFX, checked by unit tests and structure checks only; loading them in a running REAPER is still to do). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: not yet opened in REAPER, not judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
   `masking` (an approved cut is written as an EQ Eight band in Live or a ReaEQ band in REAPER, in a new file),
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
