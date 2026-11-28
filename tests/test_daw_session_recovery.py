@@ -116,7 +116,7 @@ class SessionRenameTrackingTest(unittest.TestCase):
 
     def test_rename_with_the_engines_real_reply_shape(self):
         """The engine's session_get_info carries no path (only sessionName, sampleRate, tempo, transport): the path
-        comes from session_list_snapshots (folder: the renamed folder, with Ardour's trailing slash; current: the
+        comes from session_list_snapshots (folder: the renamed folder, with the engine's trailing slash; current: the
         snapshot), as the fork's mcp_http_server answers."""
         old_file = Path(self.td.name) / "Old" / "Old.ardour"
         old_file.parent.mkdir()
