@@ -409,5 +409,32 @@ class ReaperMain(unittest.TestCase):
         self.assertEqual(self._main(box(0, 1)), [(True, False), (False, True)])
 
 
+class StudioDefaultsCoverage(unittest.TestCase):
+    def test_ardour_with_defaults_covers_only_main_limiter_and_rewords_neutral_devices(self):
+        p = proj(daw="ardour", tracks=[("Lead Vox", "audio", []), ("Bass", "audio", [])])
+        f = [dict(id="f1", tool="clean", kind="hiss", track="Lead Vox", problem="Hiss under the noise floor", fix=""),
+             dict(id="f2", tool="x", kind="y", track="Lead Vox", problem="Rumble under 80 Hz", fix="")]
+        d_off = plan(p, found=[row("Youlean Loudness Meter 2", "lv2")], findings=f, with_defaults=False)
+        self.assertEqual(set(recs(d_off, "Lead Vox")), {"compressor", "eq", "denoise"})
+        self.assertEqual(set(recs(d_off, "Bass")), {"compressor"})
+        self.assertEqual(set(recs(d_off, "Main")), {"limiter", "meter"})
+        self.assertNotIn("neutral setting", recs(d_off, "Lead Vox")["compressor"]["why"])
+
+        d_on = plan(p, found=[row("Youlean Loudness Meter 2", "lv2")], findings=f, with_defaults=True)
+        self.assertEqual(set(recs(d_on, "Lead Vox")), {"compressor", "eq", "denoise"})
+        self.assertIn("ACE Compressor at its neutral setting", recs(d_on, "Lead Vox")["compressor"]["why"])
+        self.assertIn("ACE EQ at its neutral setting", recs(d_on, "Lead Vox")["eq"]["why"])
+        self.assertNotIn("neutral setting", recs(d_on, "Lead Vox")["denoise"]["why"])
+        self.assertEqual(set(recs(d_on, "Bass")), {"compressor"})
+        self.assertIn("ACE Compressor at its neutral setting", recs(d_on, "Bass")["compressor"]["why"])
+        self.assertEqual(set(recs(d_on, "Main")), {"meter"})
+
+    def test_ardour_with_defaults_leaves_midi_tracks_uncovered(self):
+        p = proj(daw="ardour", tracks=[("Bass Synth", "midi", [])])
+        d_on = plan(p, found=[], with_defaults=True)
+        self.assertIn("compressor", recs(d_on, "Bass Synth"))     # studiodefaults puts nothing on a MIDI track
+        self.assertNotIn("neutral setting", recs(d_on, "Bass Synth")["compressor"]["why"])
+
+
 if __name__ == "__main__":
     unittest.main()

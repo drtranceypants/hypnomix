@@ -16,9 +16,10 @@ already does it. For each job that is left, the list says what you have installe
 DAW hosts, the best first, three at most), what your DAW has built in, and, only when you have nothing installed
 for it, a free plug-in from the HypnoMix store.
 
-  --with-defaults   count HypnoMix Main as covering what it builds on Main (on Live: EQ, compressor, limiter and
-                    meter; on REAPER and HypnoMix Studio: the meter). It is on by itself when Main already
-                    carries HypnoMix Main; give the flag to force it
+  --with-defaults   count the HypnoMix default devices as covering what they provide (on Live: EQ, compressor,
+                    limiter and meter on Main; on REAPER: the meter on Main; on HypnoMix Studio: only the limiter
+                    on Main, since the inserted ACE EQ and ACE Compressor start at neutral settings and still get
+                    advice). It is on by itself when Main already carries HypnoMix Main; give the flag to force it
   --rescan-plugins  look for plug-ins again now, instead of using the list saved in your preferences
                     (`hypnomix plugins --save`)
 
@@ -509,15 +510,22 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
         for job in JOBS:
             if any(does_job(n, job) if known else _hit(n, JOB_KEYS[job]) for n, known in matches):
                 covered.add(job)
-        if with_defaults and is_main:
-            covered |= {"eq", "compressor", "limiter", "meter"} if daw == "live" else {"meter"}
+        if with_defaults:
+            if daw == "ardour":
+                if is_main:
+                    covered.add("limiter")
+            elif is_main:
+                covered |= {"eq", "compressor", "limiter", "meter"} if daw == "live" else {"meter"}
         if any(re.search(r"hypnomixprobe", PL.norm(n)) for n in names):
             covered.add("meter")
         recs = []
         for job in JOBS:
             if job not in needs or job in covered:
                 continue
-            why, because = needs[job]
+            why, because = list(needs[job][0]), needs[job][1]
+            if with_defaults and daw == "ardour" and t.kind != "midi" and job in ("eq", "compressor"):
+                where = "Main" if is_main else "this track"
+                why.insert(0, f"The copy has an {STOCK['ardour'][job]} at its neutral setting on {where}; set it or swap it.")
             cands = []
             for nm, p in products.items():
                 if job not in p["jobs"]:
