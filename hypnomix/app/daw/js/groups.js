@@ -310,7 +310,7 @@
       for (const id of ids) {
         try {
           if (!r) { r = await HX.mcp.call('group_create', { name: gName, track_ids: [id] }); ok.push(id); }
-          else if (HX.mcp.has('group_add_track') && r.group && r.group.groupId) { await HX.mcp.call('group_add_track', { group_id: r.group.groupId, track_id: id }); ok.push(id); }
+          else if (r.group && r.group.groupId) { await HX.mcp.call('group_add', { group_id: r.group.groupId, track_ids: [id] }); ok.push(id); }
           else skipped.push(id);
         } catch (_) { skipped.push(id); }
       }
