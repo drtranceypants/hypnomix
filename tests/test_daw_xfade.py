@@ -40,7 +40,12 @@ var midiTrack = {
 var all = [vocalTrack, drumTrack, midiTrack];
 var HX = window.HX = {
   S: { session: { name: 'Demo', tempo: 120, sampleRate: 48000, tracks: all, returns: [], master: null }, ui: { zoom: 20, clipId: 'c1' } },
-  h: function () { return { addEventListener: function () {}, focus: function () {}, remove: function () {}, value: 'constant_power' }; },
+  h: function () {
+    var el = { addEventListener: function () {}, focus: function () {}, value: 'constant_power', removed: false };
+    el.remove = function () { el.removed = true; };
+    el.contains = function (t) { return t === el; };
+    return el;
+  },
   arrange: { dirty: false },
   track: function (id) { return all.find(function (t) { return t.id === id; }) || null; },
   findClip: function (id) {
@@ -205,6 +210,58 @@ console.log(JSON.stringify(out));
         for item in r:
             self.assertEqual(item["out"], item["sh"])
             self.assertEqual(item["inn"], item["sh"])
+
+    def test_history_label_names_the_shape_in_words(self):
+        r = run_js(self, r"""
+HX.S.ui.clipId = 'c1';
+HX.xfade.shortcut();
+console.log(JSON.stringify({ label: commits[0].label }));
+""")
+        self.assertIn("Equal power", r["label"])
+        self.assertNotIn("constant_power", r["label"])
+
+
+class ShapePicker(unittest.TestCase):
+    """⇧⌥⌘F opens the picker by keyboard; a click elsewhere closes it; a cancelled pointer opens nothing."""
+    DOC = r"""
+var docL = {}, appended = [];
+var document = window.document = {
+  body: { append: function (el) { appended.push(el); } },
+  addEventListener: function (ev, fn) { docL[ev] = fn; },
+  removeEventListener: function (ev, fn) { if (docL[ev] === fn) delete docL[ev]; }
+};
+window.innerWidth = 1200; window.innerHeight = 800;
+"""
+
+    def test_keyboard_opens_and_outside_click_closes(self):
+        r = run_js(self, self.DOC + r"""
+HX.S.ui.clipId = 'c2';
+var pair = HX.xfade.pickShape(function (p) { return { x: 100, y: 50 }; });
+var opened = appended.length, listening = !!docL.pointerdown;
+docL.pointerdown({ target: {} });
+console.log(JSON.stringify({ l: pair && pair.left.id, r: pair && pair.right.id, opened: opened, listening: listening,
+  closed: appended[0].removed, still: !!docL.pointerdown }));
+""")
+        self.assertEqual((r["l"], r["r"]), ("c1", "c2"))
+        self.assertEqual(r["opened"], 1)
+        self.assertTrue(r["listening"])
+        self.assertTrue(r["closed"])
+        self.assertFalse(r["still"])
+        arr = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
+        self.assertIn("HX.xfade.pickShape(near)", arr)
+        self.assertIn("⇧⌥⌘F", (DAW / "js" / "app.js").read_text(encoding="utf-8"))
+
+    def test_pointercancel_opens_nothing(self):
+        r = run_js(self, self.DOC + r"""
+var listeners = {};
+var lanesWrap = { setPointerCapture: function () {}, addEventListener: function (ev, fn) { listeners[ev] = fn; }, removeEventListener: function (ev) { delete listeners[ev]; } };
+var pair = HX.xfade.pairs(vocalTrack)[0];
+var X = function (b) { return b * 20; }, B = function (x) { return x / 20; };
+HX.xfade.pointerDown({ pointerId: 1, clientX: X(pair.center), clientY: 44 }, { row: { t: vocalTrack, y: 0, hgt: 52 }, pair: pair }, { rect: { left: 0 }, B: B, X: X, lanesWrap: lanesWrap });
+listeners.pointercancel({ type: 'pointercancel' });
+console.log(JSON.stringify({ opened: appended.length, commits: commits.length }));
+""")
+        self.assertEqual(r, {"opened": 0, "commits": 0})
 
 
 if __name__ == "__main__":

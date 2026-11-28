@@ -38,6 +38,8 @@
   });
 
   const validShape = (s) => (SHAPE_IDS.includes(s) ? s : DEFAULT_SHAPE);
+  const shapeLabel = (s) => SHAPES.find((x) => x.id === validShape(s)).label;
+  XF.shapeLabel = shapeLabel;
   const msToBeats = (ms) => (HX.secToBeats ? HX.secToBeats(ms / 1000) : (ms / 1000) * ((S.session && S.session.tempo) || 120) / 60);
   const beatsToMs = (b) => (HX.beatsToSec ? HX.beatsToSec(b) * 1000 : (b * 60 / ((S.session && S.session.tempo) || 120)) * 1000);
 
@@ -101,7 +103,7 @@
   XF.apply = function (track, left, right, lenBeats, shape) {
     const res = XF.buildOps(track, left, right, lenBeats, shape);
     const ms = Math.round(beatsToMs(res.lenBeats));
-    const label = 'Crossfade ' + left.name + ' / ' + right.name + ' (' + ms + ' ms, ' + res.shape + ')';
+    const label = 'Crossfade ' + left.name + ' / ' + right.name + ' (' + ms + ' ms, ' + shapeLabel(res.shape) + ')';
     HX.commit(label, res.ops);
     const vocal = XF.isVocal(track);
     if (res.shortened) {
@@ -114,13 +116,25 @@
   };
 
   /* ⌥⌘F: crossfade the selected clip with its touching/overlapping neighbour at default 10 ms. */
-  XF.shortcut = function () {
+  function selectedPair(what) {
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
-    if (!f) { HX.toast && HX.toast('Select a clip to crossfade'); return null; }
+    if (!f) { HX.toast && HX.toast('Select a clip to ' + what); return null; }
     const pairs = XF.pairs(f.track);
     const pair = pairs.find((p) => p.left.id === f.clip.id) || pairs.find((p) => p.right.id === f.clip.id);
     if (!pair) { HX.toast && HX.toast('No touching or overlapping neighbour clip to crossfade'); return null; }
-    return XF.apply(pair.track, pair.left, pair.right, msToBeats(DEFAULT_MS), XF.shape);
+    return pair;
+  }
+  XF.shortcut = function () {
+    const pair = selectedPair('crossfade');
+    return pair && XF.apply(pair.track, pair.left, pair.right, msToBeats(DEFAULT_MS), XF.shape);
+  };
+  /* ⇧⌥⌘F: the shape picker for the selected clip's crossfade, by keyboard (at(pair) gives the screen point) */
+  XF.pickShape = function (at) {
+    const pair = selectedPair('choose its crossfade shape');
+    if (!pair) return null;
+    const pt = at ? at(pair) : { x: window.innerWidth / 2, y: window.innerHeight / 3 };
+    openPopover(pair, pt.x, pt.y);
+    return pair;
   };
 
   /* ── Arrangement canvas hooks ── */
@@ -182,7 +196,7 @@
   XF.info = function (hit) {
     const p = hit.pair;
     const curMs = Math.round(beatsToMs(Math.min(p.left.fadeOut || 0, p.right.fadeIn || 0)));
-    const base = 'Crossfade ' + p.left.name + ' / ' + p.right.name + ' (' + curMs + ' ms) · drag to set length · click for shape · ⌥⌘F = 10 ms';
+    const base = 'Crossfade ' + p.left.name + ' / ' + p.right.name + ' (' + curMs + ' ms) · drag to set length · click for shape (⇧⌥⌘F) · ⌥⌘F = 10 ms';
     return XF.isVocal(p.track) ? base + ' · ' + VOCAL_NOTE : base;
   };
 
@@ -209,17 +223,17 @@
       HX.setLocal(opR, { fin: lastClamped, fout: beforeR.fout, shapeIn: sh, shapeOut: beforeR.shapeOut });
       HX.arrange.dirty = true;
     };
-    const up = () => {
+    const up = (ev) => {
       lanesWrap.removeEventListener('pointermove', mv);
       lanesWrap.removeEventListener('pointerup', up);
       lanesWrap.removeEventListener('pointercancel', up);
-      if (!moved) { openPopover(p, e.clientX, e.clientY); return; }
+      if (!moved) { if (!ev || ev.type !== 'pointercancel') openPopover(p, e.clientX, e.clientY); return; }
       const ms = Math.round(beatsToMs(lastClamped));
       const ops = [
         Object.assign({}, opL, { before: beforeL, after: { fin: beforeL.fin, fout: lastClamped, shapeIn: beforeL.shapeIn, shapeOut: sh } }),
         Object.assign({}, opR, { before: beforeR, after: { fin: lastClamped, fout: beforeR.fout, shapeIn: sh, shapeOut: beforeR.shapeOut } }),
       ];
-      HX.commit('Crossfade ' + p.left.name + ' / ' + p.right.name + ' (' + ms + ' ms, ' + sh + ')', ops);
+      HX.commit('Crossfade ' + p.left.name + ' / ' + p.right.name + ' (' + ms + ' ms, ' + shapeLabel(sh) + ')', ops);
       const vocal = XF.isVocal(p.track);
       if (lastReq > maxB + 1e-9) {
         HX.toast && HX.toast('Crossfade shortened to ' + ms + ' ms to fit inside the clips' + (vocal ? ' · ' + VOCAL_NOTE : ''), 4200);
@@ -232,8 +246,10 @@
     lanesWrap.addEventListener('pointercancel', up);
   };
 
+  /* open, the picker counts as a modal (HX.modalOpen: the page's keys wait), so a click anywhere else closes it */
   let pop = null;
-  function closePopover() { if (pop) { pop.remove(); pop = null; } }
+  const outside = (ev) => { if (pop && !pop.contains(ev.target)) closePopover(); };
+  function closePopover() { document.removeEventListener('pointerdown', outside, true); if (pop) { pop.remove(); pop = null; } }
   function openPopover(pair, cx, cy) {
     closePopover();
     const curShape = validShape(pair.left.fadeOutShape || pair.right.fadeInShape || XF.shape);
@@ -250,6 +266,7 @@
       h('div.row', null, closeBtn, applyBtn));
     pop.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') closePopover(); });
     document.body.append(pop);
+    document.addEventListener('pointerdown', outside, true);
     sel.focus();
   }
 })();
