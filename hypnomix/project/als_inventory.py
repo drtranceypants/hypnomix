@@ -524,6 +524,11 @@ def main(argv=None):
         print(f"Cannot read {p}: file not found.", file=sys.stderr)
         sys.exit(2)
 
+    for out in (args.json_out, args.md_out):
+        if out and out != "-" and Path(out).resolve() == p.resolve():
+            print(f"{out}: that is the Live set itself; choose another output file.", file=sys.stderr)
+            sys.exit(2)
+
     try:
         inv = inventory_set(p)
     except SystemExit as e:
