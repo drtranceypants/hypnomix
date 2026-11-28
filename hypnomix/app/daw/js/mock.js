@@ -260,8 +260,14 @@
             const sb = args.start_bar, eb = typeof args.end_bar === 'number' ? args.end_bar : sb;
             tempos = tempos.filter((t) => { const b = t.bbt ? t.bbt.bar : 1; return b < sb || b > eb; }).concat(pts.map(norm));
             tempos.sort((a, b) => (a.bbt.bar - b.bbt.bar) || (a.bbt.beat - b.bbt.beat));
-          } else {
+          } else if (args.mode === 'replace-all') {
             tempos = pts.map(norm);
+          } else {
+            /* replace-range with no range (the engine's default mode): only the beats the points sit on change */
+            const same = (t, p) => t.bbt && t.bbt.bar === (p.bar || 1) && t.bbt.beat === (p.beat || 1);
+            const repl = pts.map((p) => { const old = tempos.find((t) => same(t, p)); const n = norm(p); if (old) n.time = old.time; return n; });
+            tempos = tempos.filter((t) => !pts.some((p) => same(t, p))).concat(repl);
+            tempos.sort((a, b) => (a.bbt.bar - b.bbt.bar) || (a.bbt.beat - b.bbt.beat));
           }
           return Promise.resolve({ ok: true, count: tempos.length });
         }

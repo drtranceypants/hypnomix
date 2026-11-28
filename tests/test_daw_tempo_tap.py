@@ -147,31 +147,68 @@ console.log(JSON.stringify({ ok, setCalls, bpm: HX.S.session.tempo, display: ele
         self.assertEqual(r["bpm"], 128.5)
         self.assertEqual(r["display"], "128.50")
 
-    def test_multi_tempo_song_edits_only_playhead_bar_and_says_so(self):
+    def test_multi_tempo_song_edits_only_the_point_at_the_playhead_and_says_so(self):
         r = run_js(self, """
 const eng = HX.makeMockTempoEngine({
   tempos: [
     { time: 0, bbt: { bar: 1, beat: 1 }, bpm: 100, bpmEnd: 100, ramped: false },
-    { time: 8, bbt: { bar: 5, beat: 1 }, bpm: 120, bpmEnd: 120, ramped: false },
+    { time: 9.6, bbt: { bar: 5, beat: 1 }, bpm: 120, bpmEnd: 110, ramped: true },
+    { time: 20, bbt: { bar: 9, beat: 1 }, bpm: 110, bpmEnd: 110, ramped: false },
   ],
 });
+HX.S.session.tempo = 100;
 HX.mcp.connected = true;
 HX.mcp.tools = ['tempo_get_map', 'tempo_set_points', 'tempo_set_meter'];
 HX.mcp.call = (name, args) => eng.call(name, args);
-HX.T.stopBeat = 16; // bar 5, beat 1 in 4/4
+HX.T.stopBeat = 18.37; // 11.02 s at 100 BPM: inside the point at bar 5, off the beat
+HX.tempo.previewBpm(140); // a drag's preview must not move where the playhead is taken to be
 const ok = await HX.tempo.setBpm(132);
 const setCalls = eng.calls.filter(c => c.name === 'tempo_set_points');
-console.log(JSON.stringify({ ok, setCalls, toasts }));
+console.log(JSON.stringify({ ok, setCalls, toasts, tempos: eng.tempos }));
 """)
         self.assertTrue(r["ok"])
         self.assertEqual(len(r["setCalls"]), 1)
+        # the point in effect, at its own whole bar and beat (the engine refuses a fractional beat), its ramp kept,
+        # and no range: the engine then replaces only that beat
         self.assertEqual(r["setCalls"][0]["args"], {
-            "points": [{"bar": 5, "beat": 1, "bpm": 132}],
+            "points": [{"bar": 5, "beat": 1, "bpm": 132, "bpm_end": 110}],
             "mode": "replace-range",
-            "start_bar": 5,
-            "end_bar": 5,
         })
-        self.assertTrue(any("bar 5" in t and "multiple tempo points" in t for t in r["toasts"]), r["toasts"])
+        self.assertEqual([(t["bbt"]["bar"], t["bpm"]) for t in r["tempos"]], [(1, 100), (5, 132), (9, 110)])
+        self.assertTrue(any("bar 5" in t and "more than one tempo" in t for t in r["toasts"]), r["toasts"])
+
+    def test_fewer_than_four_taps_send_nothing_and_put_the_tempo_back(self):
+        r = run_js(self, """
+const eng = HX.makeMockTempoEngine({ bpm: 92 });
+HX.mcp.connected = true;
+HX.mcp.tools = ['tempo_get_map', 'tempo_set_points', 'tempo_set_meter'];
+HX.mcp.call = (name, args) => eng.call(name, args);
+const before = HX.S.session.tempo;
+HX.tempo.tap(1000); HX.tempo.tap(1500); HX.tempo.tap(2000);
+const preview = HX.S.session.tempo;
+const sent = await HX.tempo.flushTap();
+console.log(JSON.stringify({ before, preview, sent, after: HX.S.session.tempo, calls: eng.calls.length, toasts }));
+""")
+        self.assertEqual(r["preview"], 120)
+        self.assertFalse(r["sent"])
+        self.assertEqual(r["calls"], 0)
+        self.assertEqual(r["after"], r["before"])
+        self.assertTrue(any("at least 4" in t for t in r["toasts"]), r["toasts"])
+
+    def test_a_refused_edit_after_a_preview_goes_back_to_the_tempo_before_it(self):
+        r = run_js(self, """
+HX.mcp.connected = true;
+HX.mcp.tools = ['tempo_get_map', 'tempo_set_points'];
+HX.mcp.call = (name) => name === 'tempo_get_map' ? Promise.resolve({ tempos: [{ time: 0, bbt: { bar: 1, beat: 1 }, bpm: 92 }] })
+  : Promise.reject(new Error('tempo must be 20 to 400 BPM (got 500.00)'));
+const before = HX.S.session.tempo;
+HX.tempo.previewBpm(500);
+const ok = await HX.tempo.setBpm(500);
+console.log(JSON.stringify({ ok, before, after: HX.S.session.tempo, display: elems['#tempo'].textContent }));
+""")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["after"], r["before"])
+        self.assertEqual(r["display"], "%.2f" % r["before"])
 
     def test_meter_edit_sends_tempo_set_meter(self):
         r = run_js(self, """
@@ -181,16 +218,19 @@ HX.mcp.tools = ['tempo_get_map', 'tempo_set_points', 'tempo_set_meter'];
 HX.mcp.call = (name, args) => eng.call(name, args);
 HX.T.stopBeat = 0; // bar 1
 const ok1 = await HX.tempo.setMeter('3/4');
-HX.T.stopBeat = 6; // in 3/4, bar length is 3 beats -> beat 6 is bar 3
+HX.T.stopBeat = 6; // the playhead in bar 3: the transport's field still sets the song's meter, at bar 1
 const ok2 = await HX.tempo.setMeter('6 / 8');
+const ok3 = await HX.tempo.setMeter('7/8', 3); // an explicit bar: sent there, the song's own meter stays
 const calls = eng.calls.filter(c => c.name === 'tempo_set_meter');
-console.log(JSON.stringify({ ok1, ok2, calls, meter: HX.S.session.meter, display: elems['#timeSig'].textContent }));
+console.log(JSON.stringify({ ok1, ok2, ok3, calls, meter: HX.S.session.meter, display: elems['#timeSig'].textContent }));
 """)
         self.assertTrue(r["ok1"])
         self.assertTrue(r["ok2"])
-        self.assertEqual(len(r["calls"]), 2)
+        self.assertTrue(r["ok3"])
+        self.assertEqual(len(r["calls"]), 3)
         self.assertEqual(r["calls"][0]["args"], {"bar": 1, "divisions_per_bar": 3, "note_value": 4})
-        self.assertEqual(r["calls"][1]["args"], {"bar": 3, "divisions_per_bar": 6, "note_value": 8})
+        self.assertEqual(r["calls"][1]["args"], {"bar": 1, "divisions_per_bar": 6, "note_value": 8})
+        self.assertEqual(r["calls"][2]["args"], {"bar": 3, "divisions_per_bar": 7, "note_value": 8})
         self.assertEqual(r["meter"], [6, 8])
         self.assertEqual(r["display"], "6 / 8")
 

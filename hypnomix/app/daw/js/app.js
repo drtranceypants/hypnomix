@@ -105,9 +105,10 @@
     const next = HX.clamp(Math.round((S.session.tempo + dy * (fine ? 0.01 : 0.25)) * 100) / 100, HX.tempo.MIN_BPM, HX.tempo.MAX_BPM);
     HX.tempo.previewBpm(next);
   }, () => {
-    if (tempoField.classList.contains('editing')) return;
+    if (tempoField.classList.contains('editing') || !HX.tempo.canEditTempo()) return;   // a locked field said why on the press
     if (tempoMoved < 2) { openTempoEdit(); return; }
     if (S.session.tempo !== tempoBefore) HX.tempo.setBpm(S.session.tempo);
+    else HX.tempo.endPreview();                                                        // dragged back to where it was: nothing to send
   });
   tempoField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTempoEdit(); } });
   meterField.addEventListener('click', () => openMeterEdit());
@@ -608,7 +609,7 @@
       case k === 'ArrowUp' || k === 'ArrowDown': { e.preventDefault(); const i = list.indexOf(sel0) + (k === 'ArrowUp' ? -1 : 1); if (list[i]) HX.select(list[i].id); break; }
       case k === 'l' || k === 'L': HX.toggleLoop(); break;
       case k === 'k' || k === 'K': HX.toggleMetro(); break;
-      case k === 't' && !e.shiftKey: HX.tempo.tap(); break;
+      case k === 't' && !e.shiftKey: if (!e.repeat) HX.tempo.tap(); break;   // a held key is one tap, not a burst
       case k === 'F9': HX.toggleRec(); break;
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;

@@ -527,9 +527,10 @@ freewheeling (it reports `rolling` while it bounces) is not shown as playback. W
 come back and the view says so.
 
 From the engine now: meters (peak over RMS), the playhead, tempo and time signature editing (drag or type BPM 20–999,
-**Tap** or `T` to average the last 4–8 taps with a 2 s reset, click the time signature to set the meter at bar 1 or
-the playhead's bar; `tempo_set_points` and `tempo_set_meter`, one engine undo step each, editing only the playhead's
-tempo when the map has more than one point), every mixer and device setting, regions with their gain
+**Tap** or `T` to average the last 4–8 taps with a 2 s reset (fewer than 4 send nothing), click the time signature
+to set the song's meter at bar 1; `tempo_set_points` and `tempo_set_meter`, one engine undo step each; when the map
+has more than one point only the point in effect at the playhead changes, where it starts; the engine refuses over
+400 BPM), every mixer and device setting, regions with their gain
 and fades, and real waveforms for every region. Not from the engine yet: the transport's loop and record state (no
 tool reads them without changing them, so the buttons show what was last set here; `transport_loop_toggle`'s
 `playLoop` is the state *before* the request, so it is not read back, and turning the loop on while stopped starts loop

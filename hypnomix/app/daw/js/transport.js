@@ -269,7 +269,7 @@
   }
 
   /* ── tempo, tap tempo and time signature editing (kept in its own block for clean merges) ── */
-  const MIN_BPM = 20, MAX_BPM = 999, TAP_RESET_MS = 2000, TAP_MAX = 8;
+  const MIN_BPM = 20, MAX_BPM = 999, TAP_RESET_MS = 2000, TAP_MIN = 4, TAP_MAX = 8;
   const VALID_NOTE_VALUES = [1, 2, 4, 8, 16, 32];
   let tapTimes = [], tapTimer = null, tapPendingBpm = null, tapFlashTimer = null;
 
@@ -327,6 +327,7 @@
     canEditMeter: () => !HX.mcp.connected || HX.mcp.has('tempo_set_meter'),
     applyLocalBpm,
     previewBpm,
+    endPreview: () => { previewBase = null; },
 
     async setBpm(raw) {
       const bpm = parseBpm(raw);
@@ -334,35 +335,38 @@
         HX.toast('Tempo must be between ' + MIN_BPM + ' and ' + MAX_BPM + ' BPM', 3000);
         return false;
       }
+      /* the tempo before any live preview: a refused or skipped edit goes back to it */
+      const before = previewBase !== null ? previewBase : S.session.tempo;
+      previewBase = null;
       if (!HX.mcp.connected) {
         applyLocalBpm(bpm);
         HX.log('mock', 'tempo ' + bpm + ' (the demo song: nothing is sent)');
         return true;
       }
       if (!HX.mcp.has('tempo_set_points')) {
+        applyLocalBpm(before);
         HX.toast('Tempo editing is not yet available in Studio.', 3600);
         return false;
       }
-      if (busy()) return false;
-      const before = previewBase !== null ? previewBase : S.session.tempo;
-      previewBase = null;
+      if (busy()) { applyLocalBpm(before); return false; }
       try {
-        let multi = false;
+        let pts = [];
         if (HX.mcp.has('tempo_get_map')) {
           const map = await HX.mcp.call('tempo_get_map', {}, { quiet: true });
-          const pts = (map && Array.isArray(map.tempos)) ? map.tempos : [];
-          multi = pts.length > 1;
+          pts = (map && Array.isArray(map.tempos)) ? map.tempos : [];
         }
-        if (multi) {
-          const pos = playheadBarBeat();
-          await HX.mcp.call('tempo_set_points', {
-            points: [{ bar: pos.bar, beat: pos.beat, bpm }],
-            mode: 'replace-range',
-            start_bar: pos.bar,
-            end_bar: pos.bar,
-          });
+        if (pts.length > 1) {
+          /* the tempo point in effect at the playhead (the playhead's seconds at the tempo before the preview), changed
+             where it is: a replace-range with no range touches only that beat, so every other point stays */
+          const secs = Math.max(0, HX.pos()) * 60 / before;
+          let at = pts[0];
+          for (const p of pts) if (typeof p.time === 'number' && p.time <= secs + 1e-6) at = p;
+          const b = at.bbt || { bar: 1, beat: 1 };
+          const point = { bar: b.bar || 1, beat: b.beat || 1, bpm };
+          if (at.ramped && typeof at.bpmEnd === 'number') point.bpm_end = at.bpmEnd;
+          await HX.mcp.call('tempo_set_points', { points: [point], mode: 'replace-range' });
           applyLocalBpm(bpm);
-          HX.toast('Tempo set to ' + bpm.toFixed(2) + ' BPM at bar ' + pos.bar + ' (song has multiple tempo points)', 3600);
+          HX.toast('Tempo set to ' + bpm.toFixed(2) + ' BPM from bar ' + point.bar + ' (this song has more than one tempo: only the one at the playhead changed)', 4200);
         } else {
           await HX.mcp.call('tempo_set_points', {
             points: [{ bar: 1, beat: 1, bpm }],
@@ -386,7 +390,8 @@
         return false;
       }
       const [num, den] = m;
-      const bar = barOverride != null ? barOverride : playheadBarBeat().bar;
+      /* the transport's field is the song's meter: it sets bar 1 (the page counts one meter for the whole song) */
+      const bar = barOverride != null ? barOverride : 1;
       if (!HX.mcp.connected) {
         applyLocalMeter(num, den);
         HX.log('mock', 'tempo_set_meter ' + JSON.stringify({ bar, divisions_per_bar: num, note_value: den }));
@@ -400,7 +405,7 @@
       const before = (S.session.meter || [4, 4]).slice();
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
-        applyLocalMeter(num, den);
+        if (bar === 1) applyLocalMeter(num, den);
         if (bar > 1) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {
@@ -447,6 +452,12 @@
       if (tapPendingBpm == null) return Promise.resolve(false);
       const bpm = tapPendingBpm;
       tapPendingBpm = null;
+      /* fewer than 4 taps (a stray press of T, say) changes nothing: the preview goes back */
+      if (tapTimes.length < TAP_MIN) {
+        if (previewBase !== null) { applyLocalBpm(previewBase); previewBase = null; }
+        HX.toast('Tap at least ' + TAP_MIN + ' times to set the tempo', 2600);
+        return Promise.resolve(false);
+      }
       return HX.tempo.setBpm(bpm);
     },
 
