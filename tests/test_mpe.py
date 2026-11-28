@@ -2,7 +2,10 @@
 the glide fix written into a new snapshot with the original left byte for byte as it was."""
 import io
 import tempfile
+import sys
 import unittest
+from pathlib import Path as _P
+sys.path.insert(0, str(_P(__file__).resolve().parent))
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -188,7 +191,8 @@ class Checks(Base):
         self.assertIn("track's MPE setting", f[0]["problem"])
         rpn = [(0, bytes((0xB2, 0x64, 0))), (0, bytes((0xB2, 0x65, 0))), (0, bytes((0xB2, 6, 24)))]
         _, f = self.kinds(chord(each={2: dict(top=0)}) + [(t + 1, m) for t, m in rpn])
-        self.assertEqual([x["kind"] for x in f], ["bend-range"])
+        self.assertEqual(sorted(x["kind"] for x in f), ["bend-range", "bend-range-mismatch"])   # and the track says 48
+        f = [x for x in f if x["kind"] == "bend-range"]
         self.assertIn("24-semitone", f[0]["problem"])
         self.assertIn("RPN 0", f[0]["problem"])
 
@@ -205,6 +209,77 @@ class Checks(Base):
         before = path.read_bytes(), (self.dir / "interchange" / "Song" / "midifiles" / "take.mid").read_bytes()
         MP.checks(PJ.load(path))
         self.assertEqual(before, (path.read_bytes(), (self.dir / "interchange" / "Song" / "midifiles" / "take.mid").read_bytes()))
+
+
+class TestSet(Base):
+    """The synthetic set in tests/mpe_testset.py: each file's own defect is found, and nothing else is."""
+
+    def test_the_set_gives_its_own_expected_numbers(self):
+        import mpe_testset as T
+        ev = T.events_of(T.smf(T.clean()))
+        for p in T.PROBES:
+            want = sorted(({k: v for k, v in d.items() if k != "semitones"} for d in T.expected(p)),
+                          key=lambda d: (d["ch"], d["key"]))
+            self.assertEqual(T.state_at(ev, p), want, p)
+        self.assertEqual(T.bend14(12), 10240)                       # an octave up at 48 semitones
+        self.assertEqual(T.bend14(12, 12), 16383)                   # and pinned at the top at 12
+        self.assertEqual(len(T.state_at(ev, 2500)), 4)              # four notes at once, each with its own values
+        self.assertEqual([d["bend"] for d in T.state_at(ev, 2900)], [7851, 9216, 8192])   # -2, +6 of the glide, 0
+
+    def test_what_each_file_is_flagged_for(self):
+        import mpe_testset as T
+        on, off, bare = {}, dict(mpe=""), dict(mpe="", styles="")
+        want = {
+            ("mpe-clean", "on"): [],
+            ("mpe-clean", "off"): ["mpe-off", "setup-lost"],
+            ("mpe-clean", "bare"): ["glide", "mpe-off", "setup-lost"],
+            ("mpe-wrong-bend", "on"): ["bend-range", "bend-range-mismatch"],
+            ("mpe-wrong-bend", "off"): ["bend-range", "mpe-off", "setup-lost"],
+            ("mpe-merged", "on"): ["merged"],
+            ("mpe-merged", "off"): ["merged"],
+            ("mpe-merged", "bare"): ["glide", "merged"],
+            ("mpe-no-manager", "on"): ["manager-notes"],
+            ("mpe-no-manager", "off"): ["manager-notes", "mpe-off"],
+            ("control-plain", "on"): [],
+            ("control-plain", "off"): [],
+            ("control-plain", "bare"): [],
+        }
+        for (name, how), kinds in want.items():
+            with self.subTest(name=name, how=how):
+                got, f = self.kinds(T.SETS[name](), **dict(on=on, off=off, bare=bare)[how])
+                self.assertEqual(got, kinds, [x["problem"] for x in f])
+                for x in f:
+                    self.assertTrue(x["problem"] and x["fix"])
+                    self.assertNotIn("Ard" + "our", x["problem"] + x["fix"])
+
+    def test_the_new_findings_say_the_numbers(self):
+        import mpe_testset as T
+        _, f = self.kinds(T.wrong_bend())
+        m = next(x for x in f if x["kind"] == "bend-range-mismatch")
+        self.assertIn("12-semitone", m["problem"])
+        self.assertIn("48", m["problem"])
+        self.assertIn("4 times", m["problem"])
+        _, f = self.kinds(T.merged(), mpe="")
+        self.assertIn("all 5 notes are on channel 1", f[0]["problem"])
+        self.assertEqual(f[0]["severity"], "high")
+        _, f = self.kinds(T.no_manager())
+        self.assertIn("channel 1", f[0]["problem"])
+        self.assertIn("no MPE configuration message", f[0]["problem"])
+
+    def test_one_channel_with_a_wheel_is_not_called_merged(self):
+        import mpe_testset as T
+        self.assertFalse(MP.looks_merged(T.smf(T.control())))
+        self.assertTrue(MP.looks_merged(T.smf(T.merged())))
+        self.assertFalse(MP.looks_merged(T.smf(T.clean())))
+        # one overlapping note that arrives with its own values is not enough: it takes two
+        one = [e for n in T.NOTES[:2] for e in T._note_events(n, squash=0)]
+        self.assertFalse(MP.looks_merged(T.smf(T._ordered(one))))
+
+    def test_set_up_sent_in_separate_moments_is_not_lost(self):
+        import mpe_testset as T
+        self.assertEqual(MP.setup_collisions(MP.read_smf(T.smf(T.clean()))), [0])
+        spread = [(i, m) for i, (_, m) in enumerate(T.setup())]
+        self.assertEqual(MP.setup_collisions(MP.read_smf(T.smf(spread))), [])
 
 
 class GlideFix(Base):

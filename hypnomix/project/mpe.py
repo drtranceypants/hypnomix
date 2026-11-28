@@ -184,6 +184,52 @@ def looks_like_mpe(src):
     return len(chans) >= 3 and sum(1 for c in chans if f.expressive(c)) >= 3
 
 
+def looks_merged(src):
+    """True when a clip reads like MPE squashed onto one channel: every note on one channel, that channel has bend
+    and slide or pressure, and at least two notes start while another still sounds with a bend and a slide or
+    pressure value sent at their own tick just before them (the initial values an MPE controller sends per note)."""
+    f = src if isinstance(src, Facts) else Facts(src if isinstance(src, Smf) else read_smf(src))
+    chans = f.note_channels()
+    if len(chans) != 1:
+        return False
+    c = chans[0]
+    if not f.count["bend"][c] or not (f.count["slide"][c] or f.count["pressure"][c]):
+        return False
+    sounding, hits, tick, seen = 0, 0, None, set()
+    for t, k, ch, a, v in f.smf.events:
+        if ch != c:
+            continue
+        if t != tick:
+            tick, seen = t, set()
+        if k == "bend":
+            seen.add("bend")
+        elif k == "pressure" or (k == "cc" and a == 74):
+            seen.add("other")
+        elif k == "on":
+            if sounding and len(seen) == 2:
+                hits += 1
+            sounding += 1
+        elif k == "off":
+            sounding = max(0, sounding - 1)
+    return hits >= 2
+
+
+SETUP_CCS = (6, 38, 100, 101)
+
+
+def setup_collisions(smf):
+    """Channels (0-based) on which one of the set-up controllers (data entry, RPN number) is set to two different
+    values at one tick: the session keeps one value per controller per moment, so the first message is lost."""
+    last, out = {}, set()
+    for t, k, ch, a, v in smf.events:
+        if k == "cc" and a in SETUP_CCS:
+            was = last.get((ch, a))
+            if was is not None and was[0] == t and was[1] != v:
+                out.add(ch)
+            last[(ch, a)] = (t, v)
+    return sorted(out)
+
+
 # ---------------------------------------------------------------- the session side
 def track_mpe(rt):
     """A route's MPE setting -> dict(zone, members, member_bend, global_bend) or None while MPE is off."""
@@ -444,7 +490,8 @@ def checks(p, words=None):
             looked += 1
             smf, facts = cache[sid]
             mpe_like = looks_like_mpe(facts)
-            if not (mpe_like or cfg):
+            merged = not mpe_like and looks_merged(facts)
+            if not (mpe_like or cfg or merged):
                 continue
             where = p.where(c.start) if hasattr(p, "where") else ""
             name = s.get("name", "")
@@ -467,14 +514,25 @@ def checks(p, words=None):
                                 f"{', '.join(map(str, dropped[:8]))}{'...' if len(dropped) > 8 else ''}, which this clip "
                                 "plays notes on: those notes are not heard",
                         fix=f"set the track's {which} channel mode back to all channels")
+            if merged:
+                add(kind="merged", severity="high", track=t.name, where=where, clip=name,
+                    problem=f"this clip reads like MPE squashed onto one channel: all {facts.count['notes'][used[0]]} "
+                            f"notes are on channel {used[0] + 1}, and notes that overlap each arrive with their own "
+                            "bend, pressure or slide value. On one channel those values move every sounding note, "
+                            "so each new note re-bends the ones still held",
+                    fix="bring the clip in again with its channels kept (export a MIDI file from the other program "
+                        "and use hypnomix import on the .mid, which keeps every channel), or record it again with "
+                        "the track's channel mode on all channels. The per-note channels cannot be worked out again "
+                        "from this clip")
             if mpe_like and not cfg:
                 add(kind="mpe-off", severity="low", track=t.name, where=where, clip=name,
                     problem=f"this clip looks like MPE (notes on {len(used)} channels, each with its own bend, "
                             "pressure or slide) but the track's MPE mode is off, so nothing tells the instrument to "
                             "treat each channel as one note",
                     fix="switch the instrument to MPE mode by hand (lower zone, 15 members and a member bend range "
-                        "of 48 unless the controller says otherwise). HypnoMix Studio's track MPE setting has passed "
-                        "its automated tests but has not yet been tried with real MPE controllers")
+                        "of 48 unless the controller says otherwise), and switch the track's MPE mode on (ask the "
+                        "Assistant: set MPE on this track) so the engine sends the set-up at every start. Measured "
+                        "on engine 0.2.0 without hardware; not yet tried with a real MPE controller")
             zone = cfg["zone"] if cfg else ("upper" if 15 in facts.rpn6 and 0 not in facts.rpn6 else "lower")
             glob = 0 if zone == "lower" else 15
             members = cfg["members"] if cfg else (facts.rpn6.get(glob) or 15)
@@ -486,6 +544,40 @@ def checks(p, words=None):
                 member_bend, bend_from = cfg["member_bend"], "from the track's MPE setting"
             else:
                 member_bend, bend_from = None, ""
+            if cfg and rpn0 and max(rpn0) != cfg["member_bend"]:
+                add(kind="bend-range-mismatch", severity="medium", track=t.name, where=where, clip=name,
+                    problem=f"the clip was played with a {max(rpn0)}-semitone bend range (the RPN 0 it sends on its "
+                            f"member channels) but the track's MPE setting says {cfg['member_bend']}: while MPE is on "
+                            "the clip's own set-up messages are kept out of playback and the track's are sent, so "
+                            f"every bend plays {cfg['member_bend'] / max(rpn0):g} times as far as it was played"
+                            if max(rpn0) else
+                            "the clip sets a bend range of 0 on its member channels but the track's MPE setting says "
+                            f"{cfg['member_bend']}: the bends in it were never meant to be heard",
+                    fix=f"set the track's member bend range to {max(rpn0)} (ask the Assistant: set MPE on this track "
+                        f"with a member bend range of {max(rpn0)}), or set the controller to "
+                        f"{cfg['member_bend']} and play it again")
+            if mpe_like and facts.count["notes"][glob] and facts.expressive(glob):
+                add(kind="manager-notes", severity="medium", track=t.name, where=where, clip=name,
+                    problem=f"{facts.count['notes'][glob]} note(s) play on channel {glob + 1}, the zone's manager "
+                            "channel, which also carries bend, pressure or slide: in MPE that channel's values belong "
+                            "to the whole zone, so an MPE instrument moves every sounding note with them"
+                            + ("" if facts.rpn6 else ". The clip holds no MPE configuration message either, so the "
+                               "controller was probably sending one note per channel from channel 1 up without "
+                               "MPE mode"),
+                    fix="switch the controller to MPE mode (lower zone), so channel 1 is kept for the whole zone and "
+                        "notes use channels 2 and up, and play it again; or leave the track's MPE mode off and use "
+                        "an instrument set to one note per channel on all 16 channels")
+            if not cfg:
+                lost = setup_collisions(smf)
+                if lost:
+                    add(kind="setup-lost", severity="low", track=t.name, where=where, clip=name,
+                        problem=f"the clip's set-up messages (MPE configuration, bend range) set the same controller "
+                                f"twice at one moment on channel {lost[0] + 1}: a session keeps one value per "
+                                "controller per moment, so the first message is not played and is gone once the "
+                                "clip is saved again (measured on engine 0.2.0: the MPE configuration message did "
+                                "not come out, the bend ranges did)",
+                        fix="switch the track's MPE mode on: the engine then sends the whole set-up itself, in "
+                            "order, at every start, and keeps the clip's own copy out of playback")
             for kind, sev, problem, fix, tick in _clip_checks(smf, facts, zone, members, member_bend, bend_from):
                 add(kind=kind, severity=sev, track=t.name, where=at(tick), clip=name, problem=problem, fix=fix)
             # (f) the very start of the clip
