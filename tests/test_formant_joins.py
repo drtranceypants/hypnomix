@@ -76,6 +76,10 @@ class FormantJoins(unittest.TestCase):
                         1.5,
                         f"transpose level dip/step for {f0} Hz ch={ch}: min={d[sl].min():.2f} dB, max={d[sl].max():.2f} dB",
                     )
+                # no click at the joins: no step much larger than the input's or the shifted audio's own
+                steps = np.abs(np.diff(out, axis=0))
+                ref = max(float(np.abs(np.diff(src, axis=0)).max()), float(steps[int(1.1 * SR):int(1.9 * SR)].max()))
+                self.assertLessEqual(float(steps.max()), 1.5 * ref, f"transpose click for {f0} Hz ch={ch}")
 
     def test_bit_identical_outside_ranges(self):
         for f0 in (150.0, 440.0):

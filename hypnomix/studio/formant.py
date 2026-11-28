@@ -143,13 +143,12 @@ def _splice_range(res, y, out, sa, sb, sr, formant_only, dtype):
             g = 1.0 / np.sqrt(ww ** 2 + (1.0 - ww) ** 2 + 2.0 * float(np.clip(rho, -0.5, 1.0)) * ww * (1.0 - ww))
             mix[lo:hi] = ((orig[lo:hi] * (1.0 - ww)[:, None] + seg[lo:hi] * ww[:, None]) * g[:, None]).astype(np.float32)
         else:
+            # seg already follows the original's loudness shape, so sin/cos weights keep the summed level; one
+            # gain for how alike the two are over the whole join keeps it there (1 at both ends: no step)
             ang = 0.5 * np.pi * (x if up else 1.0 - x)
-            m = orig[lo:hi] * np.cos(ang).astype(np.float32)[:, None] + seg[lo:hi] * np.sin(ang).astype(np.float32)[:, None]
-            sig_xf = 0.003 * sr
-            em = np.stack([gaussian_filter1d(m[:, c].astype(np.float64) ** 2, sig_xf, mode="nearest")
-                           for c in range(m.shape[1])], 1)
-            eo_xf = np.stack([gaussian_filter1d(orig[lo:hi, c].astype(np.float64) ** 2, sig_xf, mode="nearest")
-                              for c in range(orig.shape[1])], 1)
-            scale = np.clip(np.sqrt((eo_xf + 1e-11) / (em + 1e-11)), 0.5, 2.0).astype(np.float32)
-            mix[lo:hi] = m * scale
+            co, si = np.cos(ang), np.sin(ang)
+            o_w, s_w = orig[lo:hi].astype(np.float64), seg[lo:hi].astype(np.float64)
+            rho = float(np.sum(o_w * s_w) / np.sqrt(np.sum(o_w * o_w) * np.sum(s_w * s_w) + 1e-20))
+            g = 1.0 / np.sqrt(1.0 + 2.0 * float(np.clip(rho, -0.5, 1.0)) * co * si)
+            mix[lo:hi] = ((o_w * co[:, None] + s_w * si[:, None]) * g[:, None]).astype(np.float32)
     res[a0:b1] = mix.astype(dtype)
