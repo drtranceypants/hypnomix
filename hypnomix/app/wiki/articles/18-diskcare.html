@@ -12,7 +12,7 @@ teaser: Renders, A/B clips and caches add up to gigabytes. While the app is open
 <h3>What it clears</h3>
 <div class="tablewrap"><table>
 <tr><th>what</th><th>when</th></tr>
-<tr><td><b>Render cache</b> (<code>~/.hypnomix/cache/render</code>)</td><td>unused for 7 days (1 day when the disk is nearly full). The pitch cache only when the disk is nearly full.</td></tr>
+<tr><td><b>Render cache</b> (<code>~/.hypnomix/cache/render</code>)</td><td>unused for 7 days (1 day when the disk is nearly full). Each render also keeps the cache under 2 GB, removing the least recently used clips first (set <code>HYPNOMIX_RENDER_CACHE_MB</code> to change the cap, or <code>HYPNOMIX_NO_CACHE=1</code> to turn the cache off). The pitch cache only when the disk is nearly full.</td></tr>
 <tr><td><b>Audio in old scans</b>: A/B clips and renders</td><td>once the whole scan has been untouched for 14 days. The findings, your decisions and the reports stay, so the review still opens; <b>Make A/B clips</b> builds the clips again.</td></tr>
 <tr><td><b>Audio in hypnomix-out</b></td><td>unused for 14 days</td></tr>
 <tr><td><b>HypnoMix's own temporary folders</b> (<code>hypnomix-render-…</code>, <code>hypnomix-work-…</code>, in <code>~/.hypnomix/cache/tmp</code> and the system temp folder)</td><td>untouched for 1 day. A command that needs a scratch copy of your tracks (<code>devices</code>, <code>duck</code>, <code>cliplevel</code>, <code>tidy</code>, <code>alignset</code>) removes its folder when it ends, even after an error or Ctrl-C, so these are only what a crash, a power cut or a forced quit left. Only folders with these names are cleaned.</td></tr>
