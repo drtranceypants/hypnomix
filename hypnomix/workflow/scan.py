@@ -2006,7 +2006,12 @@ def incremental_plan_project(path, od, prev, groups, a):
             f"{g}: carried over from the scan in {prev.name}" + (" (its tracks changed since: run the full scan for this "
                                                                  "group)" if g in affected else "")]
         AT.write_text(od / f"{g}.json", json.dumps(d, indent=1, default=str), backup=False)
-    AT.write_json(od / "raw" / SP.SIG_FILE, new_sigs)
+    kept = dict(new_sigs)           # a group that did not re-run keeps its old signature, so a later full scan still sees its change
+    if isinstance(old_sigs, dict):
+        for g in old_groups:
+            if g not in rerun and g in old_sigs:
+                kept[g] = old_sigs[g]
+    AT.write_json(od / "raw" / SP.SIG_FILE, kept)
     return dict(dir=str(prev), rows=rows, rerun=rerun, why=why, old_groups=old_groups, old_findings=old_findings,
                 old_dec=old_dec)
 
