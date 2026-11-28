@@ -180,7 +180,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   one saved by a newer major version of Live than 12 unless forced (the environment variable `HYPNOMIX_FORCE_LIVE_VERSION=1`, or
   `--force-live-version` on a command that has it); reading and scanning still work, with one warning line.
 - **Safety and care:** a security pass (the Assistant runs only read-only commands without a click, wiki content is
-  cleaned, updates are checked harder) and automatic disk care.
+  cleaned, updates are checked harder), automatic disk care, and a private access token for shared computers
+  (`hypnomix/app/access.py`: owner-only token file, `HttpOnly; SameSite=Strict` session cookie, no token in URLs or
+  command lines, and the `access.ask_code` Preferences switch; checked by unit tests on macOS, not yet tried on Windows
+  or in a multi-user browser session).
 
 ### Why the review is the product
 
@@ -214,7 +217,6 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 7. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
    verify a chain.
 8. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.
-9. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
 
 ## (c) Later
 

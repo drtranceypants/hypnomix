@@ -110,6 +110,10 @@ QUESTIONS = [
          options=None, default=[], why="taste calls are always asked; this just makes the first proposal closer"),
     dict(key="tools.plugins", ask="Which free plug-ins do you have installed? (names, commas; empty = stock only; `hypnomix plugins --save` fills it in)",
          options=None, default=[], why="proposals only name devices you actually have"),
+    dict(key="access.ask_code", ask="Ask for a code when another person on this computer opens HypnoMix",
+         options=["off", "on"], default="off",
+         why="on a shared computer with multiple user accounts, off lets any local browser tab open the app; "
+         "on requires a one-time code (exchanged for an HttpOnly SameSite=Strict cookie) before the page or any data route answers"),
 ]
 LISTS = {"protect.tracks", "protect.notes", "taste.notes", "tools.plugins"}
 

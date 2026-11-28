@@ -101,8 +101,12 @@ def _read_head(sock, limit=8192, timeout=HEAD_TIMEOUT):
 
 
 def relay(handler, q, token, engine):
-    """GET /api/daw/meters?t=TOKEN with a WebSocket upgrade: the engine's meter stream, same origin."""
-    if not hmac.compare_digest(str(q.get("t", "")).encode("utf-8", "replace"), str(token).encode("utf-8")):
+    """GET /api/daw/meters with a WebSocket upgrade: the engine's meter stream, same origin.
+    Authenticated by the HttpOnly SameSite=Strict session cookie or X-Hypnomix header (never a token in the URL)."""
+    from hypnomix.app import access as AC
+    if "t" in q or "token" in q:
+        return _refuse(handler, 403, "do not send the access token in a URL")
+    if not AC.is_authorized(handler.headers, token):
         return _refuse(handler, 403, "open the app's own page to do this")
     hd = handler.headers
     key = hd.get("Sec-WebSocket-Key", "")
@@ -208,10 +212,12 @@ def pump(a, b, idle=IDLE, send_timeout=SEND_TIMEOUT):
 class Client:
     """A minimal WebSocket client: text frames in, small text commands out (no extensions, no fragments)."""
 
-    def __init__(self, host, port, path, origin=None, timeout=5.0):
+    def __init__(self, host, port, path, origin=None, timeout=5.0, headers=None):
         self.sock = socket.create_connection((host, port), timeout=timeout)
         key = base64.b64encode(bytes(range(16))).decode()
         extra = f"Origin: {origin}\r\n" if origin else ""
+        for k, v in (headers or {}).items():
+            extra += f"{k}: {v}\r\n"
         self.sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n").encode())
         head, self.buf = _read_head(self.sock, timeout=timeout)

@@ -1,0 +1,215 @@
+"""Private access token and shared-computer protection for the local HypnoMix app server."""
+import ast
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from hypnomix.app import access as AC
+from hypnomix.app import daw_meters as DM
+from hypnomix.app import server as S
+
+
+def _call(base, path, body=None, token=None, headers=None):
+    h = dict(headers or {})
+    if token:
+        h["X-Hypnomix"] = token
+    if body is not None:
+        h.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(
+        base + path,
+        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        headers=h,
+        method="POST" if body is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            raw = r.read()
+            ctype = r.headers.get("Content-Type", "")
+            return r.status, (json.loads(raw) if ctype.startswith("application/json") else raw), r.headers
+    except urllib.error.HTTPError as e:
+        raw = e.read() or b"{}"
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = raw
+        return e.code, data, e.headers
+
+
+def _discover_server_routes():
+    """Enumerate every GET and POST route literal/prefix checked in hypnomix/app/server.py."""
+    src = Path(S.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    found = {"GET": set(), "POST": set()}
+
+    def _collect(func_node, method):
+        for node in ast.walk(func_node):
+            # u.path == "/..." or u.path in ("/...", ...)
+            if isinstance(node, ast.Compare):
+                left = node.left
+                if isinstance(left, ast.Attribute) and left.attr == "path":
+                    for comp in node.comparators:
+                        if isinstance(comp, ast.Constant) and isinstance(comp.value, str):
+                            found[method].add(comp.value)
+                        elif isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
+                            for elt in comp.elts:
+                                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                    found[method].add(elt.value)
+            # u.path.startswith("/...")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "startswith":
+                if isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "path":
+                    if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                        prefix = node.args[0].value
+                        found[method].add(prefix + ("probe" if prefix.endswith("/") else "/probe"))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "do_GET":
+            _collect(node, "GET")
+        elif isinstance(node, ast.FunctionDef) and node.name == "do_POST":
+            _collect(node, "POST")
+    return found
+
+
+class AccessTokenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.TemporaryDirectory()
+        os.environ["HYPNOMIX_APP_HOME"] = cls.td.name
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), S.make_handler(0))
+        cls.port = cls.srv.server_address[1]
+        cls.srv.RequestHandlerClass = S.make_handler(cls.port)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.td.cleanup()
+        os.environ.pop("HYPNOMIX_APP_HOME", None)
+
+    def test_every_data_route_refuses_without_token_when_ask_code_is_on(self):
+        """Enumerate every GET and POST route from server.py; every data route must return 403 without a token."""
+        routes = _discover_server_routes()
+        self.assertGreater(len(routes["GET"]), 20)
+        self.assertGreater(len(routes["POST"]), 20)
+
+        with mock.patch.object(AC, "ask_code_enabled", return_value=True):
+            for path in sorted(routes["GET"]):
+                if not AC.route_requires_token("GET", path):
+                    continue
+                if path == "/api/daw/meters":
+                    # WebSocket route: also refuses without token (403)
+                    c = DM.Client("127.0.0.1", self.port, "/api/daw/meters", origin=self.base)
+                    self.assertEqual(c.status, 403, f"GET {path} did not refuse without token")
+                    c.close()
+                    continue
+                code, _, _ = _call(self.base, path)
+                self.assertEqual(code, 403, f"GET {path} returned {code} without token (expected 403)")
+
+            for path in sorted(routes["POST"]):
+                if not AC.route_requires_token("POST", path):
+                    continue
+                code, _, _ = _call(self.base, path, body={})
+                self.assertEqual(code, 403, f"POST {path} returned {code} without token (expected 403)")
+
+    def test_unlock_page_never_leaks_token_and_one_time_code_sets_httponly_samesite_strict_cookie(self):
+        with mock.patch.object(AC, "ask_code_enabled", return_value=True):
+            # Unauthenticated GET / returns the unlock page, never TOKEN, and sets no cookie
+            code, page, hdrs = _call(self.base, "/")
+            self.assertEqual(code, 200)
+            self.assertNotIn(S.TOKEN.encode(), page)
+            self.assertIsNone(hdrs.get("Set-Cookie"))
+
+            # Wrong code is refused
+            code, _, hdrs = _call(self.base, "/api/access/unlock", body={"code": "WRONG-CODE"})
+            self.assertEqual(code, 403)
+            self.assertIsNone(hdrs.get("Set-Cookie"))
+
+            # Valid one-time code succeeds once and sets HttpOnly; SameSite=Strict cookie
+            otc = AC.new_unlock_code()
+            code, data, hdrs = _call(self.base, "/api/access/unlock", body={"code": otc})
+            self.assertEqual(code, 200)
+            self.assertTrue(data.get("unlocked"))
+            cookie_hdr = hdrs.get("Set-Cookie", "")
+            self.assertIn(f"{AC.COOKIE_NAME}=", cookie_hdr)
+            self.assertIn("HttpOnly", cookie_hdr)
+            self.assertIn("SameSite=Strict", cookie_hdr)
+            self.assertIn("Path=/", cookie_hdr)
+
+            # Replaying the same one-time code is refused
+            code2, _, _ = _call(self.base, "/api/access/unlock", body={"code": otc})
+            self.assertEqual(code2, 403)
+
+            # The issued cookie unlocks GET / and data routes
+            cookie_val = cookie_hdr.split(";", 1)[0]
+            code, page2, _ = _call(self.base, "/", headers={"Cookie": cookie_val})
+            self.assertEqual(code, 200)
+            self.assertIn(S.TOKEN.encode(), page2)
+            code, st, _ = _call(self.base, "/api/state", headers={"Cookie": cookie_val})
+            self.assertEqual(code, 200)
+            self.assertIn("scans", st)
+
+    def test_default_mode_sets_httponly_samesite_strict_cookie_on_page_load(self):
+        with mock.patch.object(AC, "ask_code_enabled", return_value=False):
+            code, _, hdrs = _call(self.base, "/")
+            self.assertEqual(code, 200)
+            cookie_hdr = hdrs.get("Set-Cookie", "")
+            self.assertIn(f"{AC.COOKIE_NAME}=", cookie_hdr)
+            self.assertIn("HttpOnly", cookie_hdr)
+            self.assertIn("SameSite=Strict", cookie_hdr)
+
+    def test_token_file_permissions_posix_and_windows(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "sub" / "app-token"
+            AC.write_token_file("secret-token-123", path=p)
+            self.assertEqual(AC.read_token_file(path=p), "secret-token-123")
+            if sys.platform != "win32":
+                mode = stat.S_IMODE(p.stat().st_mode)
+                self.assertEqual(mode, 0o600)
+                dir_mode = stat.S_IMODE(p.parent.stat().st_mode)
+                self.assertEqual(dir_mode, 0o700)
+            AC.remove_token_file(path=p)
+            self.assertFalse(p.exists())
+
+            # Windows ACL tightening uses icacls with /inheritance:r and /grant:r
+            with mock.patch.object(sys, "platform", "win32"), \
+                 mock.patch.dict(os.environ, {"USERNAME": "testuser"}), \
+                 mock.patch("hypnomix.app.access.subprocess.run") as run_mock:
+                AC.write_token_file("win-token", path=p)
+                run_mock.assert_called_once()
+                cmd = run_mock.call_args[0][0]
+                self.assertEqual(cmd[0], "icacls")
+                self.assertIn("/inheritance:r", cmd)
+                self.assertIn("testuser:(R,W)", cmd)
+
+    def test_no_token_in_urls_or_meter_ws_query(self):
+        # Meter WebSocket refuses ?t=TOKEN in the URL
+        c = DM.Client("127.0.0.1", self.port, f"/api/daw/meters?t={S.TOKEN}", origin=self.base)
+        self.assertEqual(c.status, 403)
+        self.assertIn(b"URL", c.buf)
+        c.close()
+
+        # live.js does not put ?t= in the WebSocket URL
+        live_js = Path(S.__file__).with_name("daw") / "js" / "live.js"
+        self.assertNotIn("/api/daw/meters?t=", live_js.read_text(encoding="utf-8"))
+
+    def test_prefs_has_ask_code_switch(self):
+        from hypnomix.workflow import prefs as P
+        keys = {q["key"]: q for q in P.QUESTIONS}
+        self.assertIn("access.ask_code", keys)
+        self.assertEqual(keys["access.ask_code"]["ask"], "Ask for a code when another person on this computer opens HypnoMix")
+        self.assertEqual(keys["access.ask_code"]["default"], "off")
+        self.assertEqual(set(keys["access.ask_code"]["options"]), {"off", "on"})
+
+
+if __name__ == "__main__":
+    unittest.main()
