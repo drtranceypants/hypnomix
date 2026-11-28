@@ -114,10 +114,8 @@ class TopBarNarrowAndVersion(unittest.TestCase):
         self.assertEqual(len(blocks), 1)
         self.assertIn(".topbar { flex-wrap: wrap;", blocks[0])
         self.assertRegex(blocks[0], r"--top-h: \d+px")                  # a length, not auto: the no-engine screen sums it
-        small = [b for b in media_blocks(read("css/tour.css")) if "max-width: 700px" in b and "--top-h" in b]
-        self.assertEqual(len(small), 1)
-        top = int(re.search(r"--top-h: (\d+)px", small[0]).group(1))
-        self.assertGreater(top, int(re.search(r"--top-h: (\d+)px", blocks[0]).group(1)))
+        # three blocks, three rows: with two rows (72 px) the Save to ? block was cut off between 700 and 1000 px
+        self.assertGreaterEqual(int(re.search(r"--top-h: (\d+)px", blocks[0]).group(1)), 104)
 
     def test_the_tour_offer_stays_clear_of_the_assistant_at_640(self):
         css = read("css/tour.css")
