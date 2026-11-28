@@ -175,6 +175,7 @@
     const age = Math.max(0, Math.min(200, Date.now() - (m.timeMs || Date.now())));
     if (m.exporting && !L.exporting && now - expAskedAt > 1000) { expAskedAt = now; L.readExport(); }   /* at most once a second, not on every frame */
     applyTransport(m.rolling, m.sample, 2 * age);
+    HX.emit('meter-frame', m);
     if (now - loudT > 200) { loudT = now; showLoudness(L.master); }
   }
   /* the master's loudness (only with the stream): one number in the transport bar (short-term LUFS); momentary LUFS,

@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (169 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (172 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3928,6 +3928,70 @@
     "value"
    ],
    "title_len": 27
+  },
+  {
+   "name": "device_watch",
+   "desc_len": 96,
+   "properties": {
+    "route": {
+     "type": "string"
+    },
+    "device": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "kinds": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "spectrum",
+       "dynamics"
+      ]
+     }
+    }
+   },
+   "required": [
+    "route",
+    "device"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "device_unwatch",
+   "desc_len": 64,
+   "properties": {
+    "route": {
+     "type": "string"
+    },
+    "device": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "route",
+    "device"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "device_response",
+   "desc_len": 88,
+   "properties": {
+    "route": {
+     "type": "string"
+    },
+    "device": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "route",
+    "device"
+   ],
+   "title_len": 15
   }
  ]
 }

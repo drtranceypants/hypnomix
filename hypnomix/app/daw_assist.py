@@ -38,6 +38,9 @@ READ_ONLY = frozenset({
     # live warp (only an engine that lists it has it): the unit cache, its renders and the regions that stretch as
     # they play. Its `reset` clears those counters, which the person may be reading: taken out of the call (STRIP_ARGS).
     "warp_status",
+    # live device displays (only an engine that lists them has them): tap a device on the meter stream, untap it, or
+    # read a plug-in's magnitude response. None changes the session.
+    "device_watch", "device_unwatch", "device_response",
 })
 
 
@@ -996,6 +999,7 @@ def group_of(tool):
     if t in TEMPO_TOOLS or t.startswith("tempo_"):
         return "tempo"
     for pre, g in (("region_", "regions"), ("warp_", "regions"), ("markers_", "markers"), ("transport_", "transport"), ("plugin_", "plugins"),
+                   ("device_", "plugins"),
                    ("midi_", "midi"), ("track_", "tracks"), ("tracks_", "tracks"), ("buses_", "tracks"),
                    ("playlist_", "tracks"), ("take_", "tracks"), ("comp_", "tracks"), ("group_", "tracks"),
                    ("ab_", "tracks"), ("cue_", "cues"), ("scene_", "cues")):
@@ -1032,9 +1036,10 @@ SECOND_FORMS = """
 
 # Engine tools never offered to the model: the meter stream's address and token are the app's own (daw_meters.py), and
 # the plug-in health tools belong to the page's own notice (js/plugin_health.js): taking a crashed plug-in off the
-# blocklist or a rescan is the person's choice in that dialog, never the model's (and they cost no tool budget).
+# blocklist or a rescan is the person's choice in that dialog, never the model's (and they cost no tool budget). device_watch and
+# device_unwatch are the UI's own live-display taps.
 PLUGIN_HEALTH_TOOLS = frozenset({"plugin_scan_status", "plugin_blocklist", "plugin_rescan"})
-NEVER_OFFERED = frozenset({"meters_stream_info", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close"}) | PLUGIN_HEALTH_TOOLS
+NEVER_OFFERED = frozenset({"meters_stream_info", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close", "device_watch", "device_unwatch"}) | PLUGIN_HEALTH_TOOLS
 
 
 def _order(enabled):

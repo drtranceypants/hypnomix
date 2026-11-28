@@ -963,7 +963,7 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         automation_list automation_get tempo_get_map
         warp_status warp_set_options
         plugin_editor_state plugin_editor_open plugin_editor_close
-        plugin_scan_status plugin_blocklist plugin_rescan
+        plugin_scan_status plugin_blocklist plugin_rescan device_watch device_unwatch device_response
     """.split())
 
     def test_the_read_list_is_exactly_this(self):

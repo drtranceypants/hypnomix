@@ -314,6 +314,7 @@ READ_ONLY_TOOLS = frozenset("""
     region_get_info region_get_peaks region_get_warp track_get_fader track_get_info track_get_regions tracks_list
     transport_get_state transport_play transport_stop transport_goto_start transport_goto_end transport_locate_bbt
     transport_locate_sample transport_next_marker transport_prev_marker transport_set_speed
+    device_watch device_unwatch device_response
     playlist_list take_list plugin_get_sidechain group_list meters_stream_info session_get_card track_bounce
     cue_list ab_list cue_launch cue_stop scene_launch
     midi_ports_list track_get_mpe midi_monitor_get midi_monitor_stop
