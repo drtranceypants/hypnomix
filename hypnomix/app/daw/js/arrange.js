@@ -4,7 +4,58 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const GAP = 6, TOP_OVW = 14, TOP_SEC = 18, TOP_BAR = 20, TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
-  const A = (HX.arrange = { follow: true, dirty: true });
+  const A = (HX.arrange = { dirty: true });
+  Object.defineProperty(A, 'follow', {
+    get() { return !!S.ui.follow; },
+    set(v) { S.ui.follow = !!v; if (!S.ui.follow) S.ui.followPaused = false; },
+    enumerable: true,
+  });
+  Object.defineProperty(A, 'followPaused', {
+    get() { return !!S.ui.followPaused; },
+    set(v) { S.ui.followPaused = !!v; },
+    enumerable: true,
+  });
+  A.isFollowing = () => !!(S.ui.follow && !S.ui.followPaused);
+  /* Page-scroll maths: advance by whole pages only when the playhead leaves the visible span (no constant smooth scroll). */
+  A.pageScroll = function (beat, scrollX, zoom, width, lengthBeats) {
+    const z = zoom > 0 ? zoom : 1;
+    const w = width > 0 ? width : 800;
+    const pageBeats = w / z;
+    if (beat >= scrollX && beat <= scrollX + pageBeats) return scrollX;
+    let next;
+    if (beat > scrollX + pageBeats) {
+      next = scrollX + Math.floor((beat - scrollX) / pageBeats) * pageBeats;
+    } else {
+      next = Math.floor(Math.max(0, beat) / pageBeats) * pageBeats;
+    }
+    const maxScroll = Math.max(0, (lengthBeats || 0) - pageBeats + 8);
+    return HX.clamp(next, 0, maxScroll);
+  };
+  A.syncFollow = syncFollow;
+  A.toggleFollow = function () {
+    if (S.ui.follow && S.ui.followPaused) {
+      S.ui.followPaused = false;
+    } else {
+      S.ui.follow = !S.ui.follow;
+      S.ui.followPaused = false;
+    }
+    syncFollow();
+    if (A.isFollowing() && HX.T.playing && lanesWrap) {
+      const next = A.pageScroll(HX.pos(), S.ui.scrollX, S.ui.zoom, lanesWrap.clientWidth, S.session.lengthBeats);
+      if (next !== S.ui.scrollX) { S.ui.scrollX = next; A.dirty = true; }
+    }
+    return A.isFollowing();
+  };
+  A.pauseFollow = function () {
+    if (!S.ui.follow || S.ui.followPaused) return;
+    S.ui.followPaused = true;
+    syncFollow();
+  };
+  A.resumeFollow = function () {
+    if (!S.ui.follow || !S.ui.followPaused) return;
+    S.ui.followPaused = false;
+    syncFollow();
+  };
   let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, body, hdrRefs = {}, colors = {};
 
   HX.on('theme', readColors);
@@ -45,7 +96,7 @@
       h('button.btn.ghost', { 'aria-label': 'Zoom out', 'data-info': 'Zoom out · −', onclick: () => zoomBy(1 / 1.4) }, '−'),
       h('button.btn.ghost', { 'aria-label': 'Zoom in', 'data-info': 'Zoom in · +', onclick: () => zoomBy(1.4) }, '+'),
       h('button.btn.ghost', { 'data-info': 'Zoom to fit the song · Z', onclick: () => HX.zoomFit() }, 'Fit'),
-      h('button.btn.ghost#followBtn', { 'data-info': 'Follow playhead · F', onclick: () => { A.follow = !A.follow; syncFollow(); } }, 'Follow'),
+      h('button.btn.ghost#followBtn', { 'data-info': 'Follow playhead · F', 'aria-pressed': 'true', onclick: () => A.toggleFollow() }, 'Follow'),
       h('button.btn.ghost#tempoBtn', { 'aria-pressed': 'false', 'data-info': 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', onclick: () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); } }, 'Tempo'),
       h('button.btn.ghost#importBtn', { style: { marginLeft: 'auto' }, 'data-info': 'Import audio: type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', onclick: openImport }, 'Import…'));
     root.append(h('div.arr-top', null, topLeft, tools));
@@ -67,7 +118,13 @@
     b.hidden = !(HX.auto && HX.auto.tempoAvailable());
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = on ? 'var(--acc)' : '';
   }
-  function syncFollow() { const b = HX.$('#followBtn'); if (b) b.classList.toggle('on', A.follow); b && (b.style.color = A.follow ? 'var(--acc)' : ''); }
+  function syncFollow() {
+    const active = A.isFollowing();
+    const b = HX.$('#followBtn');
+    if (b) { b.classList.toggle('on', active); b.setAttribute('aria-pressed', String(active)); b.style.color = active ? 'var(--acc)' : ''; }
+    const tb = HX.$('#btnFollow');
+    if (tb) { tb.classList.toggle('on', active); tb.setAttribute('aria-pressed', String(active)); }
+  }
 
   function zoomBy(f, anchorX) {
     const w = lanesWrap.clientWidth;
@@ -411,7 +468,7 @@
     lanesWrap.addEventListener('wheel', (e) => {
       if (e.ctrlKey || e.metaKey) { e.preventDefault(); const r = lanesWrap.getBoundingClientRect(); zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX - r.left); return; }
       const dx = e.shiftKey ? e.deltaY : e.deltaX;
-      if (Math.abs(dx) > 0.5) { e.preventDefault(); S.ui.scrollX += dx / S.ui.zoom; clampScroll(); A.dirty = true; HX.peaks.hold(); }
+      if (Math.abs(dx) > 0.5) { e.preventDefault(); S.ui.scrollX += dx / S.ui.zoom; clampScroll(); A.pauseFollow(); A.dirty = true; HX.peaks.hold(); }
     }, { passive: false });
     lanesWrap.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -637,7 +694,7 @@
       topCv.setPointerCapture(e.pointerId);
       if (y < TOP_OVW) {
         const L = S.session.lengthBeats, w = rect.width;
-        const go = (cx) => { S.ui.scrollX = (cx / w) * L - (w / S.ui.zoom) / 2; clampScroll(); A.dirty = true; };
+        const go = (cx) => { S.ui.scrollX = (cx / w) * L - (w / S.ui.zoom) / 2; clampScroll(); A.pauseFollow(); A.dirty = true; };
         go(x);
         const mv = (ev) => go(ev.clientX - rect.left);
         topCv.addEventListener('pointermove', mv);
@@ -665,9 +722,9 @@
   HX.onFrame((beat) => {
     if (S.ui.view !== 'arrange' || !lanesWrap) return;
     const w = lanesWrap.clientWidth;
-    if (A.follow && HX.T.playing) {
-      const x = X(beat);
-      if (x > w * 0.88 || x < 0) { S.ui.scrollX = beat - (w * 0.12) / S.ui.zoom; clampScroll(); A.dirty = true; }
+    if (A.isFollowing() && HX.T.playing) {
+      const next = A.pageScroll(beat, S.ui.scrollX, S.ui.zoom, w, S.session.lengthBeats);
+      if (next !== S.ui.scrollX) { S.ui.scrollX = next; A.dirty = true; }
     }
     if (A.dirty) { A.dirty = false; draw(); }
     const x = X(beat);
@@ -686,8 +743,13 @@
     }
   });
 
-  HX.on('session', () => { if (root) { renderHeaders(); HX.zoomFit(); } });
+  let wasPlaying = false;
+  HX.on('session', () => { S.ui.followPaused = false; if (root) { renderHeaders(); HX.zoomFit(); syncFollow(); } });
   HX.on('history', () => (A.dirty = true));
-  HX.on('transport', () => (A.dirty = true));
+  HX.on('transport', () => {
+    if (HX.T.playing && !wasPlaying) A.resumeFollow();
+    wasPlaying = !!HX.T.playing;
+    A.dirty = true;
+  });
   HX.on('view', () => (A.dirty = true));
 })();

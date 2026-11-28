@@ -111,7 +111,9 @@ hypnomix app --daw --session "Song/Song.ardour" # ... and opens that session in 
 The **DAW** tab (first in the navigation; the page the app opens on in DAW mode) is HypnoMix Studio's window:
 Arrangement, Session clips, Mixer and Review, the browser on the left, one device chain along the bottom and the
 Assistant in its own column on the right. **Songs**, **Assistant** and **Wiki** at the top go back to the rest of the
-app. Press `?` in it for every shortcut.
+app. Press `?` in it for every shortcut, `⌥Tab` to switch between Arrangement and Session (`Tab` stays for keyboard
+focus), and `F` (or the **Follow** button in the transport bar) for page-by-page playhead following in Arrangement
+(manual scrolling pauses following until you press Follow again or restart playback).
 
 **When the Studio tab is there.** There is one app and one installer for everyone, and DAW mode's engine is not inside
 them: HypnoMix Studio, HypnoMix's own DAW, is an **add-on** that is added from

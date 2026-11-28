@@ -15,6 +15,9 @@
     try { localStorage.setItem('hx.view', v); } catch (e) {}
     HX.emit('view', v);
   };
+  HX.toggleSessionArrange = function () {
+    return HX.setView(S.ui.view === 'session' ? 'arrange' : 'session');
+  };
   HX.$$('#viewTabs button').forEach((b) => b.addEventListener('click', () => HX.setView(b.dataset.view)));
 
   /* ── theme ── */
@@ -32,6 +35,7 @@
   HX.$('#btnStart').addEventListener('click', () => HX.locate(0));
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
+  HX.$('#btnFollow').addEventListener('click', () => { if (HX.arrange) HX.arrange.toggleFollow(); });
   HX.toggleMetro = () => { T.metro = !T.metro; HX.emit('transport'); HX.toast('Metronome ' + (T.metro ? 'on' : 'off')); };
   HX.$('#btnMetro').addEventListener('click', HX.toggleMetro);
   const syncTransport = () => {
@@ -488,7 +492,7 @@
   /* ── help ── */
   const KEYS = [
     ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
-    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
+    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Switch Arrange / Session', '⌥Tab'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
     ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
     ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'],
     ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
@@ -515,7 +519,7 @@
      just clicked does not (Space still plays). */
   let byMouse = true;
   document.addEventListener('pointerdown', () => { byMouse = true; }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') byMouse = false; }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab' && !e.altKey) byMouse = false; }, true);
   HX.keyboardFocus = () => !byMouse;                 /* the Session grid's slots answer keys only when Tab put the focus there */
   const keyboardControl = () => {
     const a = document.activeElement;
@@ -538,6 +542,7 @@
     if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
     if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
+    if (e.altKey && !mod && !e.shiftKey && e.key === 'Tab') { e.preventDefault(); return HX.toggleSessionArrange(); }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           // the focused control answers
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
     if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
@@ -561,7 +566,7 @@
       case k === 'F9': HX.toggleRec(); break;
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;
-      case k === 'f' || k === 'F': HX.arrange.follow = !HX.arrange.follow; HX.toast('Follow ' + (HX.arrange.follow ? 'on' : 'off')); { const b = HX.$('#followBtn'); b && (b.style.color = HX.arrange.follow ? 'var(--acc)' : ''); } break;
+      case k === 'f' || k === 'F': { const on = HX.arrange.toggleFollow(); HX.toast('Follow ' + (on ? 'on' : 'off')); break; }
       case k === '+' || k === '=': HX.zoomBy(1.4); break;
       case k === '-' || k === '_': HX.zoomBy(1 / 1.4); break;
       case (k === 'm' || k === 'M') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); break;
