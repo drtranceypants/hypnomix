@@ -74,10 +74,27 @@
   }
 
   /* ── colour ── */
-  let pop = null;
+  let pop = null, popAnchor = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); });
-  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closePop(); } });   // this Escape is the swatches' own: it does not also cancel an Assistant card
+  /* Escape closes only the popover (app.js, loaded later, would also cancel the newest pending Assistant card);
+     Tab and Shift+Tab wrap inside the popover so focus cannot wander behind it */
+  document.addEventListener('keydown', (e) => {
+    if (!pop || (HX.modalOpen() && document.querySelector('.hx-confirm, .connect-pop, #helpOverlay:not([hidden])')) || (HX.noEngineScreen && HX.noEngineScreen())) return;   // a dialog over it keeps its own keys
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const a = popAnchor; closePop();
+      if (a && a.isConnected) a.focus();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const btns = [...pop.querySelectorAll('button')].filter((b) => !b.disabled);
+      if (!btns.length) return;
+      const i = btns.indexOf(document.activeElement);
+      btns[i < 0 ? (e.shiftKey ? btns.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus();
+    }
+  });
   HX.on('view', closePop);
   function colourPicker(t, anchor) {
     closePop();
@@ -88,6 +105,9 @@
       onclick: () => { closePop(); HX.edit({ trackId: t.id, param: 'color' }, c, t.name + ' colour'); },
     })));
     document.body.append(pop);
+    const first = pop.querySelector('button.on') || pop.querySelector('button');
+    if (first) first.focus();
+    popAnchor = anchor;
   }
 
   /* ── order: drag a strip's name sideways ── */

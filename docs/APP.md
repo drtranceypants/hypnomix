@@ -348,7 +348,10 @@ a moment later; Alt/Option-clicking a Solo button solos only that track (unsoloi
 (`HX.clearAllSolos`); a light refresh every 3 s (`tracks_list`, `track_get_info` per route, `session_get_info`) picks up
 changes made by the Assistant or another client, and a track added or removed elsewhere makes the view read the
 session again. Track order is `track_reorder {order}` (one undo step in the view; the engine cannot undo it), delete
-is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color` (the swatches close on Escape, which goes no further, or on a view switch). The device chain is the track's
+is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color` (the colour popover works by
+keyboard: Enter on a strip's colour square focuses the current swatch, each swatch is named `Colour #rrggbb`, and
+Escape or a change of view closes it; Escape also puts the focus back on the square and goes no further, so it never
+cancels a pending Assistant card as well; the shortcuts list and the engine panel also take the focus on opening, keep Tab and Shift+Tab inside and give the focus back to their button on Escape or Close; a colour popover stops the page shortcuts behind it). The device chain is the track's
 real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in describes them) call
 `plugin_set_parameter_by_index_value`, the light `plugin_set_enabled` (the plug-in index sent is the engine's own
 index from `track_get_info`, not the device's place in the chain shown, because the engine hides some processors),
