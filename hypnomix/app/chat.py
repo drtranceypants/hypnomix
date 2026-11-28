@@ -453,7 +453,7 @@ def more_tools(inp):
     dt = list((CHAT.get("daw_tools") or {}).values())
     cut, away = [], []
     keep = set(DA.offered([t["engine"] for t in dt if t.get("engine")], CHAT.get("view"), _group_order(), cut=cut,
-                          put_away=away))
+                          put_away=away, question=_last_question()))
     names = [t["name"] for t in dt if t.get("engine") in keep and DA.group_of(t["engine"]) == g]   # never an app-only one
     left = [t["name"] for t in dt if t.get("engine") in set(cut) and DA.group_of(t["engine"]) == g]
     return (f"The {g} tools are offered from your next step on: " + (", ".join(names) or "none")
@@ -2058,6 +2058,23 @@ def _load_daw_tools():
     return _offered(dt)
 
 
+_APP_NOTE_RE = re.compile(r"(?:\[app note:[^\]]*\]\s*)+")
+
+
+def _last_question():
+    """The latest user message text in CHAT['history'] (without prepended app notes), for relevance-based tool ranking."""
+    for h in reversed(CHAT.get("history") or ()):
+        if h.get("role") == "user":
+            c = h.get("content")
+            if isinstance(c, str):
+                return _APP_NOTE_RE.sub("", c).strip()
+            if isinstance(c, list):
+                parts = [x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text"]
+                if parts:
+                    return _APP_NOTE_RE.sub("", " ".join(parts)).strip()
+    return ""
+
+
 def _offered(dt):
     """The part of the engine's tools one request carries: the core, the groups the view needs, the ones asked for."""
     from hypnomix.app import daw_assist as DA
@@ -2066,7 +2083,7 @@ def _offered(dt):
     CHAT.setdefault("daw_groups", set()).update(DA.VIEW_GROUPS.get(str(CHAT.get("view") or ""), ()))
     cut, away = [], []
     keep = set(DA.offered([t["engine"] for t in dt if t.get("engine")], CHAT.get("view"), _group_order(), cut=cut,
-                          put_away=away))
+                          put_away=away, question=_last_question()))
     gone = {n for n in cut if DA.group_of(n) in away}
     left = sorted(set(cut) - set(DA.SECOND_FORMS) - gone)     # another form of a tool that is kept does the same job: not a loss
     mark = sorted(away) + left

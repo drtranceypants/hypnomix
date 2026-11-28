@@ -1105,19 +1105,72 @@ def _order(enabled):
     return [g for g in GROUPS if g in en] + sorted(en - set(GROUPS))
 
 
-def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=None):
+# Keywords in the user's question that point to a tool group, so offered() keeps those groups when the tool list
+# exceeds MAX_OFFERED. Matched as whole words (case-insensitive).
+GROUP_KEYWORDS = {
+    "tracks": ("track", "tracks", "bus", "buses", "vca", "vcas", "send", "sends", "fader", "faders", "pan", "mute",
+               "solo", "listen", "group", "groups", "take", "takes", "comp", "comping", "playlist", "playlists",
+               "freeze", "unfreeze", "routing", "route", "io", "input", "inputs", "output", "outputs", "monitor",
+               "monitoring", "bounce", "arm", "import"),
+    "plugins": ("plugin", "plugins", "plug-in", "plug-ins", "effect", "effects", "fx", "eq", "compressor", "reverb",
+                "delay", "synth", "instrument", "instruments", "sf2", "soundfont", "macro", "macros", "rack", "racks",
+                "sidechain", "parameter", "parameters", "device", "devices", "preset"),
+    "regions": ("region", "regions", "clip", "clips", "warp", "fade", "fades", "crossfade", "split", "trim", "resize",
+                "normalize", "envelope", "consolidate", "unconsolidate", "gain", "peaks", "follow"),
+    "markers": ("marker", "markers", "loop", "punch", "range", "ranges", "locator"),
+    "transport": ("transport", "play", "stop", "playhead", "locate", "speed", "record", "recording", "bar", "bars"),
+    "session": ("session", "snapshot", "snapshots", "export", "stems", "stem", "latency", "solo mode", "clear solos",
+                "cue record", "monitor section"),
+    "midi": ("midi", "note", "notes", "piano roll", "capture", "virtual", "midi map", "learn", "cc"),
+    "cues": ("cue", "cues", "scene", "scenes", "slot", "slots", "launch"),
+    "mpe": ("mpe", "port", "ports", "controller", "pitch bend", "pressure"),
+    "automation": ("automation", "automate", "lane", "lanes", "curve", "touch", "latch"),
+    "tempo": ("tempo", "bpm", "meter", "time signature", "ramp"),
+}
+_WORD_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def relevant_groups(question):
+    """Groups named or implied by `question`, most relevant first (by distinct keyword hits, then GROUPS order)."""
+    q = str(question or "").strip().lower()
+    if not q:
+        return []
+    words = set(_WORD_RE.findall(q))
+    scored = []
+    for idx, g in enumerate(GROUPS):
+        kws = GROUP_KEYWORDS.get(g) or ()
+        hits = 0
+        for kw in kws:
+            if " " in kw:
+                if kw in q:
+                    hits += 1
+            elif kw in words:
+                hits += 1
+        if hits:
+            scored.append((-hits, idx, g))
+    scored.sort()
+    return [g for _, _, g in scored]
+
+
+def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=None, question=""):
     """The engine tools (by engine name) one request carries: the core, the groups the view needs and the groups the
     conversation asked for (`enabled`: oldest first when it is a list or tuple, GROUPS order when it is a set). A tool
-    the core or a group does not cover (a new one from the engine) is in 'other'. Never more than `limit`; past it:
+    the core or a group does not cover (a new one from the engine) is in 'other'. Tools are ordered by relevance: the
+    current view's groups come first, then groups named by `question`, then the core and remaining groups. Never more
+    than `limit`; past it:
       1. the SECOND_FORMS go first (another form of a tool that stays does the same job);
-      2. then whole groups that were asked for are put away: 'other' first, then the one asked for longest ago. Never
-         the core, the view's groups or the last named group asked for (the one the conversation is working on). Each one
-         put away is added to `put_away` (a list), so the model can be told that daw_more_tools brings it back;
-      3. only if one group alone is still too big, tool by tool by priority (the core and the view's groups are
-         kept; the 'other' group goes before the groups asked for).
+      2. then whole groups are put away, least relevant first: 'other' first, then enabled groups not needed by the
+         view, `question` or the last named group asked for (oldest first), then least-relevant `question` groups.
+         Never the core, the view's groups or the last named group asked for (the one daw_more_tools just brought
+         back, so its answer never says it is offered while it is put away). Each one put away
+         is added to `put_away` (a list), so the model can be told that daw_more_tools brings it back;
+      3. only if the remaining groups are still too big, tool by tool by priority (the core, the view's groups and
+         `question`'s groups are kept ahead of the rest; 'other' goes first).
     Never silently: every tool left out is added to `cut` (a list) so the person and the model can be told."""
     view_groups = set(VIEW_GROUPS.get(str(view or ""), ()))
     order = _order(enabled)
+    rel = [g for g in relevant_groups(question) if g in order or g in view_groups]
+    rel_set = set(rel)
     want = view_groups | set(order)
     out = [n for n in names if n not in NEVER_OFFERED and (group_of(n) == "core" or group_of(n) in want)]
     dropped = []
@@ -1129,11 +1182,18 @@ def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=
             dropped.append(n)
     if len(out) > limit:
         newest = next((g for g in reversed(order) if g not in view_groups and g != "other"), None)
-        for g in (["other"] if "other" in order else []) + [g for g in order if g != "other"]:
+        evict = []
+        if "other" in order:
+            evict.append("other")
+        for g in order:
+            if g != "other" and g not in view_groups and g not in rel_set and g != newest:
+                evict.append(g)
+        for g in reversed(rel):
+            if g not in view_groups and g != newest:          # the group daw_more_tools just asked for always stays
+                evict.append(g)
+        for g in evict:
             if len(out) <= limit:
                 break
-            if g in view_groups or g == newest:
-                continue
             gone = [n for n in out if group_of(n) == g]
             if not gone:
                 continue
@@ -1144,10 +1204,29 @@ def offered(names, view=None, enabled=(), limit=MAX_OFFERED, cut=None, put_away=
     if len(out) > limit:
         def rank(n):
             g = group_of(n)
-            return 0 if g == "core" else 1 if g in view_groups else 3 if g == "other" else 2
+            if g == "core":
+                return 0
+            if g in view_groups:
+                return 1
+            if g in rel_set or g == newest:
+                return 2
+            return 4 if g == "other" else 3
         keep = set(sorted(out, key=lambda n: (rank(n), out.index(n)))[:limit])
         dropped += [n for n in out if n not in keep]
         out = [n for n in out if n in keep]
+    # Order by relevance: current view's tools first, then question's groups, then core, then other enabled groups.
+    rel_pos = {g: i for i, g in enumerate(rel)}
+    def out_order(item):
+        idx, n = item
+        g = group_of(n)
+        if g in view_groups:
+            return (0, 0, idx)
+        if g in rel_pos:
+            return (1, rel_pos[g], idx)
+        if g == "core":
+            return (2, 0, idx)
+        return (4 if g == "other" else 3, 0, idx)
+    out = [n for _, n in sorted(enumerate(out), key=out_order)]
     if isinstance(cut, list):
         cut.extend(dropped)
     return out
