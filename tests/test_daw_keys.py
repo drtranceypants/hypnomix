@@ -232,8 +232,8 @@ print(JSON.stringify(out));
         app_md = (ROOT / "docs" / "APP.md").read_text(encoding="utf-8")
         self.assertIn("By keyboard:", wiki)
         self.assertIn("**By keyboard** the slots are one Tab stop", app_md)
-        keys = (JS / "app.js").read_text(encoding="utf-8")
-        self.assertIn("['Clear the focused slot', '⌫']", keys)
+        keys = (JS / "shortcuts.js").read_text(encoding="utf-8")   # the '?' overlay's list lives in shortcuts.js
+        self.assertRegex(keys, r"label: 'Clear the focused slot', keys: '⌫'")
 
 
 class TrackSelection(unittest.TestCase):
