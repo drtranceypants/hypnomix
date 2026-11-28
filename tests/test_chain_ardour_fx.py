@@ -1,0 +1,291 @@
+"""`chain strips --ardour` and `--session`: ACE Expander (gentle on noisy vocals/drums), tempo-synced ACE Delay,
+and ACE Reverb with a low cut, both written into a new .ardour snapshot and driven over MCP."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from hypnomix import project as PJ
+from hypnomix.engineer import chain_ardour as CA
+from tests.test_chain_ardour import PARAMS, Server, UNIQUE
+
+FX_PARAMS = dict(PARAMS, **{
+    "ACE Expander (stereo)": [("Attack", 0.1, 100), ("Release", 1, 2000), ("Knee", 0, 8), ("Ratio", 1, 100),
+                              ("Threshold", -60, 0), ("Makeup", 0, 30), ("Sidechain", 0, 1), ("Enable", 0, 1)],
+    "ACE Delay": [("Invert", 0, 1), ("Sync BPM", 0, 1), ("Time", 1, 8000), ("Divisor", 1, 48),
+                  ("Dry/Wet", 0, 100), ("Feedback", 0, 100), ("LPF", 20, 20000), ("Output Gain", -60, 20),
+                  ("Enable", 0, 1), ("Dotted", 0, 1)],
+    "ACE Reverb": [("Blend", 0, 1), ("Room Size", 0.5, 1.0), ("Enable", 0, 1)],
+})
+FX_UNIQUE = dict(UNIQUE, **{
+    "urn:ardour:a-exp#stereo": "ACE Expander (stereo)",
+    "urn:ardour:a-delay": "ACE Delay",
+    "urn:ardour:a-reverb": "ACE Reverb",
+})
+
+
+class FakeStudioMulti:
+    """Multi-route stand-in MCP server for testing `chain strips --ardour` across tracks and return buses."""
+
+    def __init__(self, routes):
+        # routes: list of dict(id=..., name=..., type="audio"|"bus"|"master")
+        self.routes = list(routes)
+        self.plugins = {r["id"]: [] for r in self.routes}
+        self.values = {}
+        self.calls = []
+
+    def tool(self, name, a):
+        self.calls.append((name, a))
+        if name == "session_get_info":
+            return {"name": "Demo", "sampleRate": 48000}
+        if name == "tracks_list":
+            return {"tracks": self.routes}
+        if name == "track_get_info":
+            rid = a["id"]
+            return {"id": rid, "plugins": [dict(index=i, **p) for i, p in enumerate(self.plugins[rid])]}
+        if name == "plugin_add_by_unique_id":
+            uid = a["uniqueId"]
+            if uid not in FX_UNIQUE:
+                raise LookupError("Plugin not found")
+            shown = FX_UNIQUE[uid]
+            rid = a["id"]
+            pos = a.get("position", len(self.plugins[rid]))
+            self.plugins[rid].insert(pos, dict(name=shown, enabled=True))
+            return {"id": rid, "pluginIndex": pos, "plugins": []}
+        if name == "plugin_get_description":
+            rid, pi = a["id"], a["pluginIndex"]
+            p = self.plugins[rid][pi]
+            ps = [dict(index=i, controlId=100 + i, label=lab, lower=lo, upper=hi, isInput=True, isOutput=False)
+                  for i, (lab, lo, hi) in enumerate(FX_PARAMS[p["name"]])]
+            return {"plugin": {"index": pi, "name": p["name"]}, "parameters": ps}
+        if name == "plugin_set_parameter_by_control_value":
+            rid, pi = a["id"], a["pluginIndex"]
+            p = self.plugins[rid][pi]
+            lab = FX_PARAMS[p["name"]][a["controlId"] - 100][0]
+            self.values[(rid, pi, lab)] = a["value"]
+            return {"id": rid, "pluginIndex": pi, "controlId": a["controlId"], "value": a["value"]}
+        raise LookupError(f"unknown tool {name}")
+
+    def value(self, rid, shown, label):
+        idx = next(i for i, p in enumerate(self.plugins[rid]) if p["name"] == shown)
+        return self.values.get((rid, idx, label))
+
+
+def _make_session(path):
+    """Write a minimal valid HypnoMix Studio session XML with Lead, Drums, Bass, and Master routes."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<Session version="7003" name="Demo" sample-rate="48000">
+  <TempoMap>
+    <Tempos>
+      <Tempo sclock="0" beats="0" note-type="4" clamped="0" end-beats-per-minute="120" beats-per-minute="120" active="1" locked-to-meter="0"/>
+    </Tempos>
+    <Meters>
+      <Meter sclock="0" beats="0" bbt="1|1|0" beat="0" note-type="4" divisions-per-bar="4"/>
+    </Meters>
+  </TempoMap>
+  <Routes>
+    <Route id="10" name="Master" default-type="audio" flags="MasterOut" active="1">
+      <Processor id="11" name="Amp" active="1" type="amp">
+        <Controllable name="gaincontrol" id="12" flags="" value="1"/>
+      </Processor>
+    </Route>
+    <Route id="20" name="Lead" default-type="audio" active="1">
+      <PresentationInfo order="1" flags="AudioTrack"/>
+      <Pannable><Controllable name="pan-azimuth" id="21" flags="" value="0.5"/></Pannable>
+      <MuteMaster muted="no"/>
+      <Controllable name="mute" id="22" flags="" value="0"/>
+      <Processor id="23" name="Amp" active="1" type="amp">
+        <Controllable name="gaincontrol" id="24" flags="" value="1"/>
+      </Processor>
+    </Route>
+    <Route id="30" name="Drums" default-type="audio" active="1">
+      <PresentationInfo order="2" flags="AudioTrack"/>
+      <Pannable><Controllable name="pan-azimuth" id="31" flags="" value="0.5"/></Pannable>
+      <MuteMaster muted="no"/>
+      <Controllable name="mute" id="32" flags="" value="0"/>
+      <Processor id="33" name="Amp" active="1" type="amp">
+        <Controllable name="gaincontrol" id="34" flags="" value="1"/>
+      </Processor>
+    </Route>
+    <Route id="40" name="Bass" default-type="audio" active="1">
+      <PresentationInfo order="3" flags="AudioTrack"/>
+      <Pannable><Controllable name="pan-azimuth" id="41" flags="" value="0.5"/></Pannable>
+      <MuteMaster muted="no"/>
+      <Controllable name="mute" id="42" flags="" value="0"/>
+      <Processor id="43" name="Amp" active="1" type="amp">
+        <Controllable name="gaincontrol" id="44" flags="" value="1"/>
+      </Processor>
+    </Route>
+  </Routes>
+</Session>
+"""
+    Path(path).write_text(xml, encoding="utf-8")
+    return Path(path)
+
+
+RECIPE = {
+    "song": "Demo",
+    "sample_rate": 48000,
+    "tracks": [
+        {
+            "stem": "Lead",
+            "role": "vocal",
+            "noisy": True,
+            "noise_floor_db": -46.0,
+            "live_devices": [
+                {"device": "EQ Eight", "bands": [
+                    {"type": "Low Cut 12", "freq_hz": 90, "gain_db": 0, "q": 0.71},
+                    {"type": "Bell", "freq_hz": 300, "gain_db": -2.0, "q": 1.2},
+                ]},
+                {"device": "Compressor", "threshold_db": -18.0, "ratio": 3.0, "attack_ms": 15, "release_ms": 120, "knee_db": 6},
+                {"device": "Utility", "gain_db": -1.5},
+            ],
+            "pan": 0.0,
+            "send_a_db": -12.0,
+            "send_b_db": -16.0,
+        },
+        {
+            "stem": "Drums",
+            "role": "drums",
+            "noisy": True,
+            "live_devices": [
+                {"device": "Compressor", "threshold_db": -14.0, "ratio": 4.0, "attack_ms": 10, "release_ms": 80, "knee_db": 6},
+            ],
+            "pan": 0.0,
+            "send_a_db": -18.0,
+        },
+        {
+            "stem": "Bass",
+            "role": "bass",
+            "live_devices": [
+                {"device": "Utility", "gain_db": -2.0},
+            ],
+            "pan": 0.0,
+        },
+    ],
+    "returns": [
+        {"name": "A-Plate", "device": "Hybrid Reverb or Reverb", "decay_s": 1.8, "lowcut_hz": 250, "highcut_hz": 7000},
+        {"name": "B-Delay", "device": "Delay", "division": "1/8", "feedback_pct": 25.0, "lpf_hz": 5000.0},
+    ],
+}
+
+
+class ChainStudioFX(unittest.TestCase):
+    def test_snapshot_writes_strips_expander_delay_reverb_and_reads_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            sess = _make_session(td / "Demo.ardour")
+            orig_bytes = sess.read_bytes()
+            rec = td / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+
+            snap, lines = CA.write_strips_snapshot(sess, rec)
+            self.assertEqual(snap, td / "Demo-chain.ardour")
+            self.assertEqual(sess.read_bytes(), orig_bytes)          # original untouched
+
+            # second run makes a numbered new snapshot
+            snap2, _ = CA.write_strips_snapshot(sess, rec)
+            self.assertEqual(snap2, td / "Demo-chain-2.ardour")
+
+            # read back through hypnomix.project.load
+            p = PJ.load(snap)
+            lead = p.track("Lead")
+            drums = p.track("Drums")
+            bass = p.track("Bass")
+            reverb = p.track("A-Plate")
+            delay = p.track("B-Delay")
+            self.assertIsNotNone(reverb)
+            self.assertIsNotNone(delay)
+
+            # Lead: ACE EQ, ACE Compressor, gentle ACE Expander, Hypnomix Utility
+            lead_devs = {d.name: d for d in lead.devices}
+            self.assertIn("ACE EQ", lead_devs)
+            self.assertEqual(lead_devs["ACE EQ"].params["High Pass"], 1.0)
+            self.assertEqual(lead_devs["ACE EQ"].params["High Pass Frequency"], 90.0)
+            self.assertIn("ACE Compressor (stereo)", lead_devs)
+            self.assertEqual(lead_devs["ACE Compressor (stereo)"].params["Threshold"], -18.0)
+            self.assertIn("ACE Expander (stereo)", lead_devs)
+            exp = lead_devs["ACE Expander (stereo)"].params
+            self.assertLessEqual(exp["Ratio"], 2.0)                  # gentle: <= 2:1
+            self.assertEqual(exp["Threshold"], -40.0)                # noise_floor_db (-46) + 6
+            self.assertEqual(exp["Knee"], 2.0)
+            self.assertIn("Hypnomix Utility", lead_devs)
+            self.assertEqual(lead_devs["Hypnomix Utility"].params["Gain"], -1.5)
+
+            # Drums: gentle ACE Expander added; Bass (clean): no expander
+            self.assertIn("ACE Expander (stereo)", {d.name for d in drums.devices})
+            self.assertNotIn("ACE Expander (stereo)", {d.name for d in bass.devices})
+
+            # Reverb return: ACE EQ low cut >= 180 Hz + ACE Reverb 100% wet
+            rev_devs = {d.name: d for d in reverb.devices}
+            self.assertIn("ACE EQ", rev_devs)
+            self.assertEqual(rev_devs["ACE EQ"].params["High Pass"], 1.0)
+            self.assertGreaterEqual(rev_devs["ACE EQ"].params["High Pass Frequency"], 180.0)
+            self.assertEqual(rev_devs["ACE EQ"].params["High Pass Slope"], 12.0)
+            self.assertIn("ACE Reverb", rev_devs)
+            self.assertEqual(rev_devs["ACE Reverb"].params["Blend"], 1.0)
+            self.assertGreaterEqual(rev_devs["ACE Reverb"].params["Room Size"], 0.5)
+            self.assertLessEqual(rev_devs["ACE Reverb"].params["Room Size"], 1.0)
+
+            # Delay return: tempo-synced ACE Delay 100% wet
+            del_devs = {d.name: d for d in delay.devices}
+            self.assertIn("ACE Delay", del_devs)
+            dp = del_devs["ACE Delay"].params
+            self.assertEqual(dp["Sync BPM"], 1.0)
+            self.assertEqual(dp["Divisor"], 8.0)
+            self.assertEqual(dp["Dry/Wet"], 100.0)
+            self.assertEqual(dp["Feedback"], 25.0)
+            self.assertEqual(dp["LPF"], 5000.0)
+
+    def test_engine_mcp_path_builds_strips_and_returns(self):
+        with tempfile.TemporaryDirectory() as td:
+            rec = Path(td) / "recipe.json"
+            rec.write_text(json.dumps(RECIPE), encoding="utf-8")
+            fake = FakeStudioMulti([
+                {"id": "10", "name": "Master", "type": "master"},
+                {"id": "20", "name": "Lead", "type": "audio"},
+                {"id": "30", "name": "Drums", "type": "audio"},
+                {"id": "40", "name": "Bass", "type": "audio"},
+                {"id": "50", "name": "A-Plate", "type": "bus"},
+                {"id": "60", "name": "B-Delay", "type": "bus"},
+            ])
+            srv = Server(fake)
+            try:
+                m = CA.MCP(srv.url, timeout=5)
+                lines = CA.build_strips(m, rec)
+            finally:
+                srv.close()
+
+            self.assertEqual([p["name"] for p in fake.plugins["20"]],
+                             ["ACE EQ", "ACE Compressor (stereo)", "Hypnomix Utility", "ACE Expander (stereo)"])
+            self.assertLessEqual(fake.value("20", "ACE Expander (stereo)", "Ratio"), 2.0)
+            self.assertEqual(fake.value("20", "ACE Expander (stereo)", "Threshold"), -40.0)
+            self.assertEqual([p["name"] for p in fake.plugins["30"]],
+                             ["ACE Compressor (stereo)", "ACE Expander (stereo)"])
+            self.assertEqual([p["name"] for p in fake.plugins["40"]], ["Hypnomix Utility"])
+            self.assertEqual([p["name"] for p in fake.plugins["50"]], ["ACE EQ", "ACE Reverb"])
+            self.assertEqual(fake.value("50", "ACE EQ", "High Pass"), 1)
+            self.assertEqual(fake.value("50", "ACE EQ", "High Pass Frequency"), 250)
+            self.assertEqual(fake.value("50", "ACE Reverb", "Blend"), 1.0)
+            self.assertEqual([p["name"] for p in fake.plugins["60"]], ["ACE Delay"])
+            self.assertEqual(fake.value("60", "ACE Delay", "Sync BPM"), 1)
+            self.assertEqual(fake.value("60", "ACE Delay", "Divisor"), 8)
+            self.assertEqual(fake.value("60", "ACE Delay", "Dry/Wet"), 100.0)
+            self.assertTrue(any("ACE Expander" in ln for ln in lines))
+
+    def test_broken_inputs_exit_code_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            bad_rec = td / "bad.json"
+            bad_rec.write_text("{not json", encoding="utf-8")
+            sess = _make_session(td / "Demo.ardour")
+            with self.assertRaises(SystemExit) as cm:
+                CA.write_strips_snapshot(sess, bad_rec)
+            self.assertEqual(cm.exception.code, 2)
+            with self.assertRaises(SystemExit) as cm2:
+                CA.write_strips_snapshot(td / "missing.ardour", bad_rec)
+            self.assertEqual(cm2.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

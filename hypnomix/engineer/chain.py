@@ -20,6 +20,7 @@ Usage:
     hypnomix chain strips recipe.json [--dry-run]
     hypnomix chain master BOUNCE.wav --reaper [--verify]   (and `strips … --reaper`)
     hypnomix chain master BOUNCE.wav --ardour [--mcp-url http://127.0.0.1:4820/mcp]
+    hypnomix chain strips recipe.json --ardour [--session SESSION.ardour] [--out OUT.ardour] [--dry-run]
         (--ardour: the address must be on this computer; the chain is built on the master bus and, if a step fails,
         what this run added is taken back out and yours are switched on again; a stage that could not be built or
         set reads NOT BUILT / NOT SET in the table and the command exits with an error; yours are bypassed only once
@@ -296,6 +297,8 @@ def main():
     m.add_argument("--existing", choices=["bypass", "keep", "refuse"], default="refuse")
     m.add_argument("--verify", action="store_true"); m.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("strips"); s.add_argument("recipe"); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--session", help="HypnoMix Studio .ardour session file: write strips and return buses into a new snapshot")
+    s.add_argument("--out", help="path for the new .ardour snapshot (with --session)")
     for p_ in (m, s):
         p_.add_argument("--reaper", action="store_true", help="build it in the REAPER that is open (stock ReaEQ, "
                         "ReaComp, ReaLimit and JS plug-ins) instead of Live")
@@ -305,11 +308,11 @@ def main():
                         "http://127.0.0.1:4820/mcp)")
     a = ap.parse_args()
 
-    if a.reaper and a.ardour:
-        sys.exit("choose one of --reaper and --ardour")
+    if a.reaper and (a.ardour or getattr(a, "session", None)):
+        sys.exit("choose one of --reaper and --ardour/--session")
     if a.reaper:
         return main_reaper(a)
-    if a.ardour:
+    if a.ardour or getattr(a, "session", None):
         from hypnomix.engineer import chain_ardour as CA
         CA.main_ardour(a, plan_master)
         return

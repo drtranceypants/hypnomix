@@ -158,8 +158,9 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
 - **Release:** `translate`, `qc`, `release`, `versions`, `compare`, `album`.
 - **Free plug-ins and sounds (Mac only):** `store` (`search`, `info`, `install`, `uninstall`, `updates`, `check`).
-- **Live set into HypnoMix Studio, and mastering there:** `als2ardour` (a new session folder and an import report) and
-  `chain master --ardour` (the chain built in the open HypnoMix Studio session).
+- **Live set into HypnoMix Studio, and chains there:** `als2ardour` (a new session folder and an import report),
+  `chain master --ardour` (the mastering chain built in the open HypnoMix Studio session), and
+  `chain strips --ardour` / `--session` (channel strips with ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals and drums, and HypnoMix Utility, plus tempo-synced ACE Delay and ACE Reverb with an ACE EQ low cut on return buses, into a new snapshot or over MCP; checked by unit tests on generated sessions and a stand-in MCP server, not yet opened in a released DAW or judged by ear).
 - **DAW mode, for Apple-silicon Macs first:** `app --daw` runs the HypnoMix engine (the DAW's audio engine, a separate program) and
   drives its open session from the DAW view and the Assistant. It is an add-on added from Setup; the first engine (0.1.0) is
   for Apple-silicon Macs only, and there is none for Intel Macs or Windows yet.
@@ -209,8 +210,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    writes the comp into a project yet.
 6. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
    only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
-   `chain master --ardour` builds the mastering chain there; next is an engine for Intel Macs and Windows, opening it on more real songs, and the DAW's own
-   plug-ins (EQ, compressor, expander, delay, reverb) in the chain beyond the test sessions.
+   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb); next is an engine for Intel Macs and Windows and opening it on more real songs.
 7. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
    verify a chain.
 8. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.

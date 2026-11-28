@@ -62,6 +62,9 @@ URL = os.environ.get("HYPNOMIX_MCP_URL", "http://127.0.0.1:4820/mcp")
 HPF = ("lua", "ACE High/Low Pass Filter", "ACE High/Low Pass Filter")
 AEQ = ("lv2", "urn:ardour:a-eq", "ACE EQ")
 ACOMP = ("lv2", "urn:ardour:a-comp#stereo", "ACE Compressor (stereo)")
+AEXP = ("lv2", "urn:ardour:a-exp#stereo", "ACE Expander (stereo)")
+ADELAY = ("lv2", "urn:ardour:a-delay", "ACE Delay")
+AREVERB = ("lv2", "urn:ardour:a-reverb", "ACE Reverb")
 UTILITY = ("lv2", "urn:hypnomix:utility", "Hypnomix Utility")
 LIMITER = ("lv2", "urn:hypnomix:limiter", "Hypnomix Limiter")
 SATURATOR = ("lv2", "urn:hypnomix:saturator", "Hypnomix Saturator")
@@ -73,6 +76,44 @@ BUTTERWORTH_Q = 0.7071
 CURVES = {"soft sine": 0, "analog clip": 1, "hard clip": 2, "digital clip": 2}  # Hypnomix Saturator's Curve
 CURVE_NAMES = {0: "Soft Sine", 1: "Analog Clip", 2: "Hard Clip"}
 ACE_RANGE_OFF = 60.0                  # ACE Compressor's Range at its top is off (no cap on the gain reduction)
+EXPANDER_MAX_RANGE_DB = 10.0          # gentle gate/expander rule: at most 10 dB reduction (ACE Expander has no Range port, so ratio is capped <= 2:1)
+EXPANDER_MAX_RATIO = 2.0
+EXPANDER_ROLES = {"vocal", "vocals", "lead_vocal", "backing_vocal", "drums", "drum", "kick", "snare", "toms", "percussion"}
+DELAY_DIVISORS = {"1/1": 1, "whole": 1, "1/2": 2, "half": 2, "1/4": 4, "quarter": 4, "1/8": 8, "eighth": 8,
+                  "1/16": 16, "sixteenth": 16, "1/32": 32, "1/4t": 6, "1/8t": 12, "1/16t": 24, "1/32t": 48}
+LIVE_EQ_NAMES = {"Low Cut 12": "lowcut12", "Low Cut 48": "lowcut48", "High Cut 12": "highcut12",
+                 "High Cut 48": "highcut48", "Bell": "bell", "Low Shelf": "lowshelf", "High Shelf": "highshelf",
+                 "Notch": "notch"}
+
+# LV2 port indices for snapshot XML writing (from libs/plugins/a-*.lv2 and hx-*.lv2)
+LV2_PORTS = {
+    "urn:ardour:a-eq": {
+        "Frequency L": 0, "Gain L": 1, "Frequency 1": 2, "Gain 1": 3, "Bandwidth 1": 4,
+        "Frequency 2": 5, "Gain 2": 6, "Bandwidth 2": 7, "Frequency 3": 8, "Gain 3": 9, "Bandwidth 3": 10,
+        "Frequency 4": 11, "Gain 4": 12, "Bandwidth 4": 13, "Frequency H": 14, "Gain H": 15,
+        "Master Gain": 16, "Filter L": 17, "Filter 1": 18, "Filter 2": 19, "Filter 3": 20, "Filter 4": 21,
+        "Filter H": 22, "Enable": 23, "High Pass": 26, "High Pass Frequency": 27, "High Pass Slope": 28,
+        "Low Pass": 29, "Low Pass Frequency": 30, "Low Pass Slope": 31,
+    },
+    "urn:ardour:a-comp#stereo": {
+        "Attack": 0, "Release": 1, "Knee": 2, "Ratio": 3, "Threshold": 4, "Makeup": 5,
+        "Sidechain": 9, "Enable": 10, "Range": 16, "Auto Release": 17, "Mix": 18,
+    },
+    "urn:ardour:a-exp#stereo": {
+        "Attack": 0, "Release": 1, "Knee": 2, "Ratio": 3, "Threshold": 4, "Makeup": 5,
+        "Sidechain": 9, "Enable": 10,
+    },
+    "urn:ardour:a-delay": {
+        "Invert": 3, "Sync BPM": 4, "Time": 5, "Divisor": 6, "Dry/Wet": 7, "Feedback": 8,
+        "LPF": 9, "Output Gain": 10, "Enable": 12, "Dotted": 13,
+    },
+    "urn:ardour:a-reverb": {
+        "Blend": 4, "Room Size": 5, "Enable": 6,
+    },
+    "urn:hypnomix:utility": {
+        "Gain": 2, "Width": 3, "Mono": 4, "Bass Mono": 5, "Bass Mono Frequency": 6, "Enable": 11,
+    },
+}
 
 
 class MCPError(RuntimeError):
@@ -385,7 +426,7 @@ def _name(p):
     return str(p.get("name", ""))
 
 
-OURS = {HPF[2], AEQ[2], ACOMP[2], UTILITY[2], LIMITER[2], SATURATOR[2]}       # the plug-ins this command adds (never the person's own)
+OURS = {HPF[2], AEQ[2], ACOMP[2], AEXP[2], ADELAY[2], AREVERB[2], UTILITY[2], LIMITER[2], SATURATOR[2]}       # the plug-ins this command adds (never the person's own)
 
 
 def _unknown_adds(before, now, position):
@@ -656,12 +697,473 @@ def _build_stages(b, plan):
     return rows
 
 
-def main_ardour(a, plan_master):
-    """`hypnomix chain master BOUNCE --ardour`: plan offline, build over MCP (or print the plan with --dry-run)."""
+# ---------------------------------------------------------------- strips & returns (mix chain)
+def _load_recipe(recipe):
+    """Read and validate an automix recipe.json; exit code 2 on a missing or broken file."""
     import sys
     from pathlib import Path
-    if a.cmd != "master":
-        sys.exit("chain strips --ardour isn't built yet: in HypnoMix Studio, use chain master (strips are Live and REAPER for now)")
+    p = Path(recipe)
+    if not p.is_file():
+        print(f"recipe not found: {p}", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+    except ValueError as e:
+        print(f"recipe is not valid JSON ({e}): {p}", file=sys.stderr)
+        raise SystemExit(2)
+    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list):
+        print(f"recipe has no tracks list: {p}", file=sys.stderr)
+        raise SystemExit(2)
+    return data
+
+
+def _track_key(name):
+    return re.sub(r"^\d+\s*", "", str(name or "")).strip().lower()
+
+
+def _match_track(stem, names):
+    key = _track_key(stem)
+    if key in names:
+        return names[key]
+    hits = [v for k, v in names.items() if key and k and (key in k or k in key)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _is_noisy_vocal_or_drum(track):
+    """True when a vocal or drum track is marked noisy (or has a raised noise floor) and benefits from gentle expansion."""
+    role = str(track.get("role") or "").strip().lower()
+    stem = _track_key(track.get("stem", ""))
+    is_vd = role in EXPANDER_ROLES or any(w in stem for w in ("vocal", "vox", "lead", "drum", "kick", "snare", "tom", "hat", "perc"))
+    if not is_vd:
+        return False
+    if track.get("noisy") or track.get("expander"):
+        return True
+    nf = track.get("noise_floor_db")
+    return isinstance(nf, (int, float)) and float(nf) > -65.0
+
+
+def _expander_params(track, dev=None):
+    """Gentle ACE Expander (stereo) settings: ratio <= 2:1 (keeps reduction gentle, <= 10 dB), soft knee."""
+    dev = dev or {}
+    role = str(track.get("role") or "").strip().lower()
+    is_drum = role in ("drums", "drum", "kick", "snare", "toms", "percussion") or any(
+        w in _track_key(track.get("stem", "")) for w in ("drum", "kick", "snare", "tom", "hat", "perc"))
+    nf = track.get("noise_floor_db")
+    default_th = max(-50.0, min(-24.0, float(nf) + 6.0)) if isinstance(nf, (int, float)) else -38.0
+    th = max(-60.0, min(0.0, float(dev.get("threshold_db", default_th))))
+    ratio = max(1.1, min(EXPANDER_MAX_RATIO, float(dev.get("ratio", 1.8))))
+    attack = max(0.1, min(100.0, float(dev.get("attack_ms", 2.0 if is_drum else 5.0))))
+    release = max(1.0, min(2000.0, float(dev.get("release_ms", 80.0 if is_drum else 120.0))))
+    knee = max(0.0, min(8.0, float(dev.get("knee", 2.0))))
+    return {
+        "Attack": attack, "Release": release, "Knee": knee, "Ratio": ratio,
+        "Threshold": th, "Makeup": 0.0, "Sidechain": 0, "Enable": 1,
+    }
+
+
+def _delay_params(ret):
+    """Tempo-synced ACE Delay settings for a return bus (100% wet, warm LPF, bounded feedback)."""
+    ret = ret or {}
+    raw_div = ret.get("division", ret.get("divisor", "1/8"))
+    if isinstance(raw_div, (int, float)) and int(raw_div) in (1, 2, 4, 6, 8, 12, 16, 24, 32, 48):
+        div = int(raw_div)
+    else:
+        div = DELAY_DIVISORS.get(str(raw_div).strip().lower(), 8)
+    dotted = 1 if ret.get("dotted") else 0
+    fb = max(0.0, min(75.0, float(ret.get("feedback_pct", 25.0))))
+    lpf = max(20.0, min(20000.0, float(ret.get("highcut_hz", ret.get("lpf_hz", 5000.0)))))
+    return {
+        "Invert": 0, "Sync BPM": 1, "Divisor": div, "Dotted": dotted,
+        "Dry/Wet": 100.0, "Feedback": fb, "LPF": lpf, "Output Gain": 0.0, "Enable": 1,
+    }
+
+
+def _reverb_params(ret):
+    """Return (eq_bands, ace_reverb_params) for a reverb return bus: low cut >= 180 Hz + 100% wet ACE Reverb."""
+    ret = ret or {}
+    lowcut = max(180.0, float(ret.get("lowcut_hz", 250.0)))
+    bands = [dict(type="lowcut12", freq=lowcut, gain=0.0, q=BUTTERWORTH_Q)]
+    if ret.get("highcut_hz"):
+        bands.append(dict(type="highcut12", freq=float(ret["highcut_hz"]), gain=0.0, q=BUTTERWORTH_Q))
+    decay = float(ret.get("decay_s", 1.8))
+    room = round(max(0.5, min(0.95, 0.5 + (decay - 0.8) * 0.15)), 3)
+    return bands, {"Blend": 1.0, "Room Size": room, "Enable": 1}
+
+
+def _plan_returns(rec):
+    """Normalise the recipe's return buses into reverb and tempo-synced delay specs."""
+    rets = list(rec.get("returns") or [])
+    has_delay = any("delay" in str(r.get("device", "")).lower() or "delay" in str(r.get("name", "")).lower() for r in rets)
+    wants_delay = any(t.get("send_b_db") is not None or t.get("delay_send_db") is not None for t in rec.get("tracks", []))
+    if wants_delay and not has_delay:
+        rets.append(dict(name="B-Delay", device="Delay", division="1/8", feedback_pct=25.0, lpf_hz=5000.0))
+    out = []
+    for r in rets:
+        tag = f"{r.get('name', '')} {r.get('device', '')}".lower()
+        kind = "delay" if ("delay" in tag or "echo" in tag) else "reverb"
+        out.append((kind, r))
+    return out
+
+
+def _eq_params_list(bands):
+    """Convert plan EQ bands to [{label: value}] dicts for one or more ACE EQ instances (used for snapshot XML)."""
+    tone = [x for x in bands if x["type"] in ("lowshelf", "highshelf", "bell", "notch")]
+    cut = [x for x in bands if x["type"].startswith(("lowcut", "highcut"))]
+    if not tone and not cut:
+        return []
+    ls = next((x for x in tone if x["type"] == "lowshelf"), None)
+    hs = next((x for x in tone if x["type"] == "highshelf"), None)
+    bells = [x for x in tone if x["type"] in ("bell", "notch")]
+    lo = next((x for x in cut if x["type"].startswith("lowcut")), None)
+    hi = next((x for x in cut if x["type"].startswith("highcut")), None)
+    out = []
+    for k in range(0, max(1, len(bells)), 4):
+        part = bells[k:k + 4]
+        first = k == 0
+        ps = {"Enable": 1, "Master Gain": 0.0}
+        if first:
+            ps["High Pass"] = 1 if lo else 0
+            if lo:
+                ps["High Pass Frequency"] = float(lo["freq"])
+                ps["High Pass Slope"] = SLOPE[lo["type"]]
+            ps["Low Pass"] = 1 if hi else 0
+            if hi:
+                ps["Low Pass Frequency"] = float(hi["freq"])
+                ps["Low Pass Slope"] = SLOPE[hi["type"]]
+            ps["Filter L"] = 1 if ls else 0
+            if ls:
+                ps["Frequency L"] = float(ls["freq"]); ps["Gain L"] = float(ls["gain"])
+            ps["Filter H"] = 1 if hs else 0
+            if hs:
+                ps["Frequency H"] = float(hs["freq"]); ps["Gain H"] = float(hs["gain"])
+        else:
+            ps["High Pass"] = 0; ps["Low Pass"] = 0; ps["Filter L"] = 0; ps["Filter H"] = 0
+        for n in range(1, 5):
+            if n <= len(part):
+                x = part[n - 1]
+                notch = x["type"] == "notch"
+                ps[f"Filter {n}"] = 1
+                ps[f"Frequency {n}"] = float(x["freq"])
+                ps[f"Gain {n}"] = -18.0 if notch else float(x["gain"])
+                ps[f"Bandwidth {n}"] = 0.1 if notch else round(min(4.0, max(0.1, q_to_octaves(x.get("q", 0.9)))), 3)
+            else:
+                ps[f"Filter {n}"] = 0; ps[f"Gain {n}"] = 0.0
+        out.append(ps)
+    return out
+
+
+def build_strips(m, recipe, dry=False):
+    """Build channel strips (ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals/drums, HypnoMix Utility)
+    and return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb) in the open HypnoMix Studio session over MCP."""
+    rec = _load_recipe(recipe)
+    routes = [] if dry else [r for r in obj(m, "tracks_list", includeHidden=True).get("tracks", []) if isinstance(r, dict)]
+    tracks = {_track_key(r.get("name")): r["id"] for r in routes if r.get("type") == "audio"}
+    buses = {_track_key(r.get("name")): r["id"] for r in routes if r.get("type") == "bus" and r.get("name") != "Master"}
+    out = []
+    for t in rec["tracks"]:
+        rid = "0" if dry else _match_track(t["stem"], tracks)
+        if rid is None:
+            out.append(f"- {t['stem']}: no track with that name in the session (name the track after the stem)")
+            continue
+        b = Builder(m, rid, dry)
+        done = []
+        has_exp = False
+        for dev in t.get("live_devices", []):
+            if dev.get("device") == "EQ Eight" and dev.get("bands"):
+                bands = [dict(type=LIVE_EQ_NAMES[x["type"]], freq=x["freq_hz"], gain=x["gain_db"], q=x["q"])
+                         for x in dev["bands"] if x["type"] in LIVE_EQ_NAMES]
+                if bands:
+                    b.eq(bands)
+                    done.append(f"ACE EQ ({len(bands)} bands)")
+            elif dev.get("device") == "Compressor":
+                pi = b.add(ACOMP)
+                b.set(pi, "Threshold", dev["threshold_db"])
+                b.set(pi, "Ratio", dev["ratio"])
+                b.set(pi, "Attack", dev["attack_ms"])
+                b.set(pi, "Release", dev["release_ms"])
+                b.set(pi, "Knee", round(float(dev.get("knee_db", 6)) / 6.0, 3))
+                b.set(pi, "Makeup", dev.get("makeup_db", 0.0))
+                b.set(pi, "Sidechain", 0)
+                done.append(f"ACE Compressor {dev['ratio']}:1 @ {dev['threshold_db']} dB")
+            elif dev.get("device") in ("Expander", "Gate"):
+                ep = _expander_params(t, dev)
+                pi = b.add(AEXP)
+                for k, v in ep.items():
+                    b.set(pi, k, v)
+                has_exp = True
+                done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
+            elif dev.get("device") == "Utility":
+                pi = b.add(UTILITY)
+                b.set(pi, "Gain", dev["gain_db"])
+                done.append(f"Hypnomix Utility {dev['gain_db']:+.1f} dB")
+        if not has_exp and _is_noisy_vocal_or_drum(t):
+            ep = _expander_params(t)
+            pi = b.add(AEXP)
+            for k, v in ep.items():
+                b.set(pi, k, v)
+            done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
+        out.append(f"- {t['stem']}: " + (", ".join(done) or "nothing to add")
+                   + "".join(f"\n  ! {n}" for n in b.notes))
+    for kind, ret in _plan_returns(rec):
+        rname = ret.get("name") or ("Delay" if kind == "delay" else "Reverb")
+        rid = "0" if dry else (_match_track(rname, buses) or _match_track(kind, buses))
+        if rid is None:
+            out.append(f"- Return {rname}: no {kind} bus in the open session (create a bus named '{rname}' or use --session)")
+            continue
+        b = Builder(m, rid, dry)
+        if kind == "delay":
+            dp = _delay_params(ret)
+            pi = b.add(ADELAY)
+            for k, v in dp.items():
+                b.set(pi, k, v)
+            out.append(f"- Return {rname}: ACE Delay (tempo-synced, divisor {dp['Divisor']}, "
+                       f"feedback {dp['Feedback']:g}%, LPF {dp['LPF']:g} Hz, 100% wet)"
+                       + "".join(f"\n  ! {n}" for n in b.notes))
+        else:
+            eq_bands, rp = _reverb_params(ret)
+            b.eq(eq_bands)
+            pi = b.add(AREVERB)
+            for k, v in rp.items():
+                b.set(pi, k, v)
+            out.append(f"- Return {rname}: ACE EQ (high-pass {eq_bands[0]['freq']:g} Hz) + "
+                       f"ACE Reverb (room size {rp['Room Size']:g}, 100% wet)"
+                       + "".join(f"\n  ! {n}" for n in b.notes))
+    return out
+
+
+def _numbered_snapshot(session_path, out_path=None):
+    """A new .ardour snapshot path beside the original (never overwriting the original or earlier snapshots)."""
+    from pathlib import Path
+    src = Path(session_path)
+    base = Path(out_path) if out_path else src.with_name(f"{src.stem}-chain.ardour")
+    if base.resolve() != src.resolve() and not base.exists():
+        return base
+    stem = base.stem
+    for n in range(2, 1000):
+        cand = base.with_name(f"{stem}-{n}.ardour")
+        if cand.resolve() != src.resolve() and not cand.exists():
+            return cand
+    raise RuntimeError(f"could not find a free snapshot name beside {base}")
+
+
+def _append_lv2_processor(root, route_el, dev, params):
+    """Insert an LV2 <Processor> element on `route_el` before the fader (amp) or HypnoMix meter."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import ardour_edit as AE
+    _, uid, shown = dev
+    ports = LV2_PORTS[uid]
+    pr = ET.Element("Processor", {
+        "id": str(AE._next_id(root)),
+        "name": shown,
+        "active": "1",
+        "user-latency": "0",
+        "type": "lv2",
+        "unique-id": uid,
+        "count": "1",
+    })
+    for label, val in params.items():
+        if label not in ports:
+            continue
+        ET.SubElement(pr, "Controllable", {
+            "name": label,
+            "id": str(AE._next_id(root)),
+            "flags": "",
+            "value": AE.num(float(val)),
+            "parameter": str(ports[label]),
+        })
+    # insert before amp (fader) or HypnoMix meter
+    children = list(route_el)
+    idx = len(children)
+    for i, ch in enumerate(children):
+        if ch.tag == "Processor" and (ch.get("type") == "amp" or any(
+                str(ch.get("name", "")).lower().startswith(n.lower()) for n in METERS)):
+            idx = i
+            break
+    route_el.insert(idx, pr)
+    return pr
+
+
+def _ensure_return_bus(root, name):
+    """Find an existing bus matching `name` or create a new stereo audio bus in <Routes>."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import ardour_edit as AE
+    routes_el = root.find("Routes")
+    if routes_el is None:
+        routes_el = ET.SubElement(root, "Routes")
+    key = _track_key(name)
+    for rt in routes_el.findall("Route"):
+        if rt.get("name") == "Master":
+            continue
+        if _track_key(rt.get("name")) == key:
+            return rt
+    rid = str(AE._next_id(root))
+    rt = ET.SubElement(routes_el, "Route", {
+        "id": rid, "name": name, "default-type": "audio", "active": "1",
+    })
+    ET.SubElement(rt, "PresentationInfo", {"flags": "AudioBus"})
+    ET.SubElement(rt, "IO", {"name": name, "id": str(AE._next_id(root)), "direction": "Input"})
+    io_out = ET.SubElement(rt, "IO", {"name": name, "id": str(AE._next_id(root)), "direction": "Output"})
+    for ch in (1, 2):
+        p_el = ET.SubElement(io_out, "Port", {"type": "audio", "name": f"{name}/audio_out {ch}"})
+        ET.SubElement(p_el, "Connection", {"other": f"Master/audio_in {ch}"})
+    pn = ET.SubElement(rt, "Pannable")
+    ET.SubElement(pn, "Controllable", {"name": "pan-azimuth", "id": str(AE._next_id(root)), "flags": "", "value": "0.5"})
+    ET.SubElement(rt, "MuteMaster", {"muted": "no"})
+    ET.SubElement(rt, "Controllable", {"name": "mute", "id": str(AE._next_id(root)), "flags": "", "value": "0"})
+    amp = ET.SubElement(rt, "Processor", {"id": str(AE._next_id(root)), "name": "Amp", "active": "1", "type": "amp"})
+    ET.SubElement(amp, "Controllable", {"name": "gaincontrol", "id": str(AE._next_id(root)), "flags": "", "value": "1"})
+    return rt
+
+
+def _append_intsend(root, route_el, target_route_el, send_db):
+    """Add a post-fader internal aux send (<Processor type='intsend'>) to `target_route_el`."""
+    import xml.etree.ElementTree as ET
+    from hypnomix.project import ardour_edit as AE
+    pr = ET.SubElement(route_el, "Processor", {
+        "id": str(AE._next_id(root)),
+        "name": f"Send to {target_route_el.get('name', '')}",
+        "active": "1",
+        "type": "intsend",
+        "send-to": target_route_el.get("id", ""),
+    })
+    amp = ET.SubElement(pr, "Processor", {"id": str(AE._next_id(root)), "name": "Amp", "active": "1", "type": "amp"})
+    ET.SubElement(amp, "Controllable", {
+        "name": "gaincontrol",
+        "id": str(AE._next_id(root)),
+        "flags": "",
+        "value": AE.num(AE.lin(float(send_db))),
+    })
+    return pr
+
+
+def write_strips_snapshot(session_path, recipe, out_path=None, dry=False):
+    """Write channel strips (ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals/drums, HypnoMix Utility)
+    and return buses (tempo-synced ACE Delay, ACE EQ low cut + ACE Reverb) into a NEW .ardour snapshot."""
+    import sys
+    from pathlib import Path
+    from hypnomix import project as PJ
+    from hypnomix.project import ardour_edit as AE
+    src = Path(session_path)
+    if not src.is_file() or src.suffix.lower() != ".ardour":
+        print(f"not a HypnoMix Studio session file (.ardour): {src}", file=sys.stderr)
+        raise SystemExit(2)
+    rec = _load_recipe(recipe)
+    try:
+        p = PJ.load(src)
+    except (Exception, SystemExit) as e:
+        print(f"could not read session {src}: {e}", file=sys.stderr)
+        raise SystemExit(2)
+    root = p.native
+    tracks = {_track_key(t.name): t for t in p.tracks if t.kind == "audio"}
+    # create/locate return buses first so tracks can send to them
+    ret_buses = {}
+    out_lines = []
+    for kind, ret in _plan_returns(rec):
+        rname = ret.get("name") or ("Delay" if kind == "delay" else "Reverb")
+        if not dry:
+            rt_el = _ensure_return_bus(root, rname)
+            ret_buses[kind] = rt_el
+        if kind == "delay":
+            dp = _delay_params(ret)
+            if not dry:
+                _append_lv2_processor(root, rt_el, ADELAY, dp)
+            out_lines.append(f"- Return {rname}: ACE Delay (tempo-synced, divisor {dp['Divisor']}, "
+                             f"feedback {dp['Feedback']:g}%, LPF {dp['LPF']:g} Hz, 100% wet)")
+        else:
+            eq_bands, rp = _reverb_params(ret)
+            if not dry:
+                for eqp in _eq_params_list(eq_bands):
+                    _append_lv2_processor(root, rt_el, AEQ, eqp)
+                _append_lv2_processor(root, rt_el, AREVERB, rp)
+            out_lines.append(f"- Return {rname}: ACE EQ (high-pass {eq_bands[0]['freq']:g} Hz) + "
+                             f"ACE Reverb (room size {rp['Room Size']:g}, 100% wet)")
+    track_lines = []
+    for t in rec["tracks"]:
+        tr = _match_track(t["stem"], tracks)
+        if tr is None:
+            track_lines.append(f"- {t['stem']}: no track with that name in the session (name the track after the stem)")
+            continue
+        rt_el = tr.native
+        done = []
+        has_exp = False
+        for dev in t.get("live_devices", []):
+            if dev.get("device") == "EQ Eight" and dev.get("bands"):
+                bands = [dict(type=LIVE_EQ_NAMES[x["type"]], freq=x["freq_hz"], gain=x["gain_db"], q=x["q"])
+                         for x in dev["bands"] if x["type"] in LIVE_EQ_NAMES]
+                if bands:
+                    if not dry:
+                        for eqp in _eq_params_list(bands):
+                            _append_lv2_processor(root, rt_el, AEQ, eqp)
+                    done.append(f"ACE EQ ({len(bands)} bands)")
+            elif dev.get("device") == "Compressor":
+                cp = {
+                    "Threshold": float(dev["threshold_db"]), "Ratio": float(dev["ratio"]),
+                    "Attack": float(dev["attack_ms"]), "Release": float(dev["release_ms"]),
+                    "Knee": round(float(dev.get("knee_db", 6)) / 6.0, 3),
+                    "Makeup": float(dev.get("makeup_db", 0.0)), "Sidechain": 0, "Enable": 1,
+                }
+                if not dry:
+                    _append_lv2_processor(root, rt_el, ACOMP, cp)
+                done.append(f"ACE Compressor {dev['ratio']}:1 @ {dev['threshold_db']} dB")
+            elif dev.get("device") in ("Expander", "Gate"):
+                ep = _expander_params(t, dev)
+                if not dry:
+                    _append_lv2_processor(root, rt_el, AEXP, ep)
+                has_exp = True
+                done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
+            elif dev.get("device") == "Utility":
+                if not dry:
+                    _append_lv2_processor(root, rt_el, UTILITY, {"Gain": float(dev["gain_db"]), "Enable": 1})
+                done.append(f"Hypnomix Utility {dev['gain_db']:+.1f} dB")
+        if not has_exp and _is_noisy_vocal_or_drum(t):
+            ep = _expander_params(t)
+            if not dry:
+                _append_lv2_processor(root, rt_el, AEXP, ep)
+            done.append(f"ACE Expander {ep['Ratio']:g}:1 @ {ep['Threshold']:g} dB (gentle, <= {EXPANDER_MAX_RANGE_DB:g} dB)")
+        if not dry and isinstance(t.get("pan"), (int, float)):
+            try:
+                AE.pan(tr, t["pan"])
+            except ValueError:
+                pass
+        if not dry and t.get("send_a_db") is not None and "reverb" in ret_buses:
+            _append_intsend(root, rt_el, ret_buses["reverb"], t["send_a_db"])
+        delay_send = t.get("send_b_db", t.get("delay_send_db"))
+        if not dry and delay_send is not None and "delay" in ret_buses:
+            _append_intsend(root, rt_el, ret_buses["delay"], delay_send)
+        track_lines.append(f"- {t['stem']}: " + (", ".join(done) or "nothing to add")
+                           + (f"; pan {t['pan']}" if isinstance(t.get("pan"), (int, float)) else "")
+                           + (f"; reverb send {t['send_a_db']} dB" if t.get("send_a_db") is not None else "")
+                           + (f"; delay send {delay_send} dB" if delay_send is not None else ""))
+    written = None
+    if not dry:
+        written = AE.save(p, _numbered_snapshot(src, out_path))
+    return written, track_lines + out_lines
+
+
+def main_ardour(a, plan_master):
+    """`hypnomix chain master BOUNCE --ardour` or `hypnomix chain strips recipe.json --ardour [--session S.ardour]`."""
+    import sys
+    from pathlib import Path
+    if a.cmd == "strips":
+        if getattr(a, "session", None):
+            written, lines = write_strips_snapshot(a.session, a.recipe, getattr(a, "out", None), a.dry_run)
+            if written is not None:
+                print(f"New snapshot written: {written}", file=sys.stderr)
+            print("\n".join(lines))
+            return written, lines
+        m = None
+        if not a.dry_run:
+            try:
+                m = MCP(getattr(a, "mcp_url", None) or URL)
+                info = m.ping()
+            except MCPError as e:
+                sys.exit(f"HypnoMix Studio isn't answering at {getattr(a, 'mcp_url', None) or URL}: open the session in HypnoMix Studio "
+                         f"(its MCP server is switched on in Preferences → Control Surfaces → MCPHttp) or start hypnomix-engine. ({e})")
+            name = info.get("name") if isinstance(info, dict) else None
+            print(f"HypnoMix Studio session {name or '(open)'}: building channel strips and return buses over MCP.", file=sys.stderr)
+        lines = build_strips(m, a.recipe, a.dry_run)
+        print("\n".join(lines))
+        return lines
     m = None
     if not a.dry_run:
         try:
