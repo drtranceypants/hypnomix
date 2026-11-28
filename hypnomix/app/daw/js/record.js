@@ -98,8 +98,9 @@
   }
 
   R.openInputs = async function () {
-    const res = await callTool('io_list_hardware', {});
-    R.inputs = (res && res.inputs) || [];
+    /* the engine's shape: {ports: [{port, pretty_name, channel}]} (libs/surfaces/mcp_http, io_list_hardware) */
+    const res = await callTool('io_list_hardware', { direction: 'input' });
+    R.inputs = ((res && res.ports) || []).map((p, i) => ({ id: p.port, name: p.pretty_name || p.port || ('Input ' + (i + 1)) }));
     R.inputsOpen = true;
     R.inputs.forEach((inp) => { if (R.selectedInputs[inp.id] === undefined) R.selectedInputs[inp.id] = false; });
     render();
@@ -108,18 +109,23 @@
 
   R.createFromInputs = async function (inputs) {
     const chosen = inputs || R.inputs.filter((inp) => R.selectedInputs[inp.id]);
-    if (!chosen.length) { HX.toast && HX.toast('Select at least one input first'); return { created: [] }; }
-    const res = await callTool('tracks_from_inputs', { inputs: chosen });
-    if (HX.mcp && HX.mcp.connected && HX.loadFromEngine) await HX.loadFromEngine();   /* a real session: read the new tracks back from the engine */
+    if (!chosen.length) { HX.toast && HX.toast('Select at least one input first'); return { trackIds: [] }; }
+    const res = await callTool('tracks_from_inputs', { ports: chosen.map((inp) => inp.id) });
+    const ids = (res && res.trackIds) || [];
+    if (HX.mcp && HX.mcp.connected && HX.loadFromEngine) {   /* a real session: read the new tracks back from the engine, then arm them (one undo step) */
+      await HX.loadFromEngine();
+      const ops = ids.filter((id) => HX.track(id) && !HX.track(id).arm).map((id) => ({ trackId: id, param: 'arm', before: false, after: true }));
+      if (ops.length && HX.commit) await HX.commit('Arm ' + ops.length + ' new track(s)', ops);
+    }
     R.inputsOpen = false;
     R.selectedInputs = {};
     render();
-    HX.toast && HX.toast('Created ' + ((res && res.created && res.created.length) || chosen.length) + ' track(s)');
+    HX.toast && HX.toast('Created ' + (ids.length || chosen.length) + ' track(s)');
     return res;
   };
 
   R.setMonitoring = async function (trackId, mode) {
-    const res = await callTool('track_set_monitoring', { id: trackId, mode });
+    const res = await callTool('track_set_monitoring', { track_id: trackId, mode });
     const t = HX.track(trackId);
     if (t) t.monitor = mode;
     render();
@@ -164,13 +170,13 @@
       try {
         for (const t of armed) {
           const prev = t.monitor || 'auto';
-          await callTool('track_set_monitoring', { id: t.id, mode: 'disk' });
+          await callTool('track_set_monitoring', { track_id: t.id, mode: 'disk' });
           R.vscSaved[t.id] = prev;
           t.monitor = 'disk';
         }
       } catch (e) {   /* half switched: put back the ones that changed */
         for (const id of Object.keys(R.vscSaved)) {
-          try { await callTool('track_set_monitoring', { id, mode: R.vscSaved[id] }); const t = HX.track(id); if (t) t.monitor = R.vscSaved[id]; } catch (e2) {}
+          try { await callTool('track_set_monitoring', { track_id: id, mode: R.vscSaved[id] }); const t = HX.track(id); if (t) t.monitor = R.vscSaved[id]; } catch (e2) {}
         }
         R.vscSaved = {};
         HX.toast && HX.toast('Virtual soundcheck: ' + e.message, 4000);
@@ -184,7 +190,7 @@
       if (T.playing && HX.stop) await HX.stop();
       for (const id of Object.keys(R.vscSaved)) {
         const prev = R.vscSaved[id];
-        await callTool('track_set_monitoring', { id, mode: prev });
+        await callTool('track_set_monitoring', { track_id: id, mode: prev });
         const t = HX.track(id);
         if (t) t.monitor = prev;
       }
@@ -316,8 +322,8 @@
         'aria-label': 'Input monitoring for ' + t.name,
         onchange: () => said(R.setMonitoring(t.id, monSel.value)),
       },
-        ['auto', 'in', 'disk'].map((m) => h('option', { value: m, selected: (t.monitor || 'auto') === m },
-          m === 'auto' ? 'Auto' : m === 'in' ? 'In' : 'Disk')));
+        ['auto', 'input', 'disk'].map((m) => h('option', { value: m, selected: (t.monitor || 'auto') === m },
+          m === 'auto' ? 'Auto' : m === 'input' ? 'In' : 'Disk')));
       const chkBtn = h('button.btn.sm', { type: 'button', onclick: () => R.checkTrackLevel(t.id) }, 'Check level');
       const adv = R.advice[t.id] ? h('span.rec-advice', null, R.advice[t.id]) : null;
       list.append(h('div.rec-track-row', { style: { '--c': t.color } },

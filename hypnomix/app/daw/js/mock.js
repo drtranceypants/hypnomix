@@ -224,43 +224,43 @@
     },
   };
 
-  /* Mock engine tools for Record mode until neon/r20-eng-io-routing lands. */
+  /* Mock engine tools for Record mode until neon/r20-eng-io-routing lands: the engine's argument and answer shapes */
   const MOCK_COLORS = ['#d9967a', '#d6a98c', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4', '#c48f9f', '#8fb8a8'];
   let mockInputSeq = 0;
   HX.mockTools = {
-    io_list_hardware() {
-      const inputs = [];
-      for (let i = 1; i <= 8; i++) inputs.push({ id: 'in:' + i, name: 'Input ' + i, channels: 1 });
-      return { inputs };
+    io_list_hardware(args) {
+      if ((args && args.direction || 'input') !== 'input') return { direction: 'output', ports: [] };
+      const ports = [];
+      for (let i = 1; i <= 8; i++) ports.push({ port: 'system:capture_' + i, pretty_name: 'Input ' + i, channel: i - 1 });
+      return { backend: 'Demo', direction: 'input', ports };
     },
     tracks_from_inputs(args) {
       const S = HX.S;
-      const list = (args && args.inputs) || [];
-      const created = [];
-      list.forEach((inp, idx) => {
-        const name = typeof inp === 'string' ? inp : (inp.name || ('Input ' + (idx + 1)));
-        const port = typeof inp === 'string' ? inp : (inp.id || name);
+      const ports = (args && args.ports) || [];
+      if (!ports.length) throw new Error('ports must be a non-empty array of port names');
+      const tracks = [];
+      ports.forEach((port) => {
+        const name = 'Input ' + (+String(port).replace(/\D+/g, '') || tracks.length + 1);
         const n = S.session.tracks.length + 1;
         const id = 'rec_' + (++mockInputSeq);
         const t = makeTrack(id, n + ' · ' + name, 'audio', 'audio', MOCK_COLORS[(n - 1) % MOCK_COLORS.length], 0, 0, [], null);
         t.input = port;
         t.arm = true;
-        t.monitor = 'auto';
         S.session.tracks.push(t);
-        created.push({ id: t.id, name: t.name, input: port });
+        tracks.push({ id: t.id, name: t.name, ports: [port] });
       });
       HX.emit && HX.emit('session');
-      return { created };
+      return { trackIds: tracks.map((t) => t.id), tracks };
     },
     track_set_monitoring(args) {
-      const id = args && args.id;
-      const mode = (args && args.mode) || 'auto';
+      const id = args && (args.track_id || args.id);
+      const mode = (args && args.mode) || '';
       const t = HX.track && HX.track(id);
-      if (!t) throw new Error('Track not found: ' + id);
-      if (!['auto', 'in', 'disk'].includes(mode)) throw new Error('Invalid monitor mode: ' + mode);
+      if (!t) throw new Error('track_id is not a track or bus in this session');
+      if (!['auto', 'input', 'disk'].includes(mode)) throw new Error('mode must be auto, input or disk');
       t.monitor = mode;
       HX.emit && HX.emit('param', { trackId: id, param: 'monitor' });
-      return { id, mode };
+      return { trackId: id, name: t.name, monitoring: mode };
     },
   };
 })();

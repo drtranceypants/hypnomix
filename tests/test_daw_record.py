@@ -132,12 +132,13 @@ class TestRecordMode(unittest.TestCase):
             const before = HX.S.session.tracks.length;
             const res = await HX.record.createFromInputs([inputs[0], inputs[1]]);
             const after = HX.S.session.tracks.length;
-            const t = HX.track(res.created[0].id);
-            await HX.record.setMonitoring(t.id, 'in');
+            const t = HX.track(res.trackIds[0]);
+            await HX.record.setMonitoring(t.id, 'input');
             HX.edit({ trackId: t.id, param: 'arm' }, false);
             console.log(JSON.stringify({
                 inputCount: inputs.length,
-                createdCount: res.created.length,
+                createdCount: res.trackIds.length,
+                firstInput: inputs[0],
                 before, after,
                 monitor: t.monitor,
                 arm: t.arm,
@@ -146,7 +147,8 @@ class TestRecordMode(unittest.TestCase):
         self.assertGreaterEqual(out["inputCount"], 2)
         self.assertEqual(out["createdCount"], 2)
         self.assertEqual(out["after"], out["before"] + 2)
-        self.assertEqual(out["monitor"], "in")
+        self.assertEqual(out["monitor"], "input")
+        self.assertEqual(out["firstInput"], {"id": "system:capture_1", "name": "Input 1"})
         self.assertFalse(out["arm"])
 
     def test_clock_modes_and_disk_time(self):
@@ -212,7 +214,7 @@ class TestRecordMode(unittest.TestCase):
         out = run_node_record(r"""
             const t1 = HX.S.session.tracks[0];
             const t2 = HX.S.session.tracks[1];
-            t1.arm = true; t1.monitor = 'in';
+            t1.arm = true; t1.monitor = 'input';
             t2.arm = true; t2.monitor = 'auto';
             await HX.record.toggleVirtualSoundcheck();
             const during = { on: HX.record.vscOn, m1: t1.monitor, m2: t2.monitor, playing: HX.T.playing, located };
@@ -226,7 +228,7 @@ class TestRecordMode(unittest.TestCase):
         self.assertTrue(out["during"]["playing"])
         self.assertEqual(out["during"]["located"], [0])
         self.assertFalse(out["after"]["on"])
-        self.assertEqual(out["after"]["m1"], "in")
+        self.assertEqual(out["after"]["m1"], "input")
         self.assertEqual(out["after"]["m2"], "auto")
         self.assertFalse(out["after"]["playing"])
 
@@ -272,17 +274,54 @@ class TestRecordMode(unittest.TestCase):
         self.assertEqual(out["inputs"], 0)
         self.assertEqual(out["added"], 0)
 
+    def test_engine_calls_use_the_engine_argument_shapes(self):
+        """With an engine connected: the args are exactly the engine's (libs/surfaces/mcp_http io routing tools)."""
+        out = run_node_record(r"""
+            const calls = [];
+            HX.mcp = { connected: true, has: () => true, call: async (name, args) => {
+                calls.push({ name, args });
+                if (name === 'io_list_hardware') return { backend: 'Dummy', direction: 'input', ports: [
+                    { port: 'Dummy:in 1', pretty_name: 'Mic 1', channel: 0 }, { port: 'Dummy:in 2', pretty_name: '', channel: 1 }] };
+                if (name === 'tracks_from_inputs') return { trackIds: ['101', '102'], tracks: [] };
+                if (name === 'track_set_monitoring') return { trackId: args.track_id, monitoring: args.mode };
+                throw new Error('unexpected ' + name);
+            } };
+            let reloaded = 0;
+            const commits = [];
+            HX.loadFromEngine = async () => {
+                reloaded++;
+                const base = HX.S.session.tracks[0];
+                HX.S.session.tracks.push(Object.assign({}, base, { id: '101', name: 'Mic 1', arm: false, monitor: 'input', meter: Object.assign({}, base.meter) }));
+                HX.S.session.tracks.push(Object.assign({}, base, { id: '102', name: 'Input 2', arm: false, monitor: 'auto', meter: Object.assign({}, base.meter) }));
+            };
+            HX.commit = async (label, ops) => { commits.push({ label, n: ops.length }); ops.forEach((o) => { HX.track(o.trackId).arm = o.after; }); };
+            const inputs = await HX.record.openInputs();
+            await HX.record.createFromInputs(inputs);
+            await HX.record.toggleVirtualSoundcheck();
+            await HX.record.toggleVirtualSoundcheck();
+            console.log(JSON.stringify({ inputs, calls, reloaded, commits, m101: HX.track('101').monitor }));
+        """)
+        self.assertEqual(out["inputs"], [{"id": "Dummy:in 1", "name": "Mic 1"}, {"id": "Dummy:in 2", "name": "Dummy:in 2"}])
+        self.assertEqual(out["calls"][0], {"name": "io_list_hardware", "args": {"direction": "input"}})
+        self.assertEqual(out["calls"][1], {"name": "tracks_from_inputs", "args": {"ports": ["Dummy:in 1", "Dummy:in 2"]}})
+        self.assertEqual(out["reloaded"], 1)
+        self.assertEqual(out["commits"], [{"label": "Arm 2 new track(s)", "n": 2}])   # one undo step for the arming
+        mon = [c["args"] for c in out["calls"][2:]]
+        self.assertEqual(mon, [{"track_id": "101", "mode": "disk"}, {"track_id": "102", "mode": "disk"},
+                               {"track_id": "101", "mode": "input"}, {"track_id": "102", "mode": "auto"}])
+        self.assertEqual(out["m101"], "input")
+
     def test_virtual_soundcheck_refuses_while_record_is_on(self):
         out = run_node_record(r"""
             const t1 = HX.S.session.tracks[0];
-            t1.arm = true; t1.monitor = 'in';
+            t1.arm = true; t1.monitor = 'input';
             HX.T.rec = true;
             const r = await HX.record.toggleVirtualSoundcheck();
             console.log(JSON.stringify({ r, on: HX.record.vscOn, m1: t1.monitor, playing: HX.T.playing }));
         """)
         self.assertFalse(out["r"])
         self.assertFalse(out["on"])
-        self.assertEqual(out["m1"], "in")
+        self.assertEqual(out["m1"], "input")
         self.assertFalse(out["playing"])
 
     def test_html_css_and_wiki_wired(self):
