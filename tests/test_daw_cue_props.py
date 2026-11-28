@@ -185,6 +185,7 @@ const HX = {
   isTrackSelected: (id) => HX.S.ui.trackId === id,
   select(tid, cid) { HX.S.ui.trackId = tid; HX.S.ui.clipId = cid || null; HX.emit('select'); },
   bindDrag() {},
+  markHeld() {},
   fmtDb: (v) => String(v),
   fmtPan: (v) => String(v),
   toast() {},
