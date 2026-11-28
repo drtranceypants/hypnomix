@@ -103,7 +103,7 @@ HX.edit({ trackId: 'b', param: 'fader' }, -20, 'Bass volume').then(function () {
         live = read("live.js")
         self.assertIn("quiet('automation_list', { track_id: t.id })", live)
         self.assertIn("setTimeout(readAllAuto, 0);", live)                        # every track once the engine is connected
-        self.assertIn("slice('auto', routes, S.ui.trackId)", live)                # and again in the light refresh
+        self.assertIn("autoSlice(routes, S.ui.trackId)", live)                   # and again in the light refresh
         nt = live[live.index("L.notTaken = async function"):live.index("/* one track, right after a change made here")]
         self.assertIn("Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06", nt)
         self.assertIn("await L.readAuto(t)", nt)

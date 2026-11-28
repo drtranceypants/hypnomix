@@ -320,9 +320,13 @@
     if (HX.track(t.id) === t) HX.setAuto(t.id, st);
   };
   /* every track once, after a session is read (in the background: the view does not wait for it) */
+  let autoPass = false, autoAgain = false;   // one pass at a time; a request while one runs queues one follow-up
   async function readAllAuto() {
+    if (autoPass) { autoAgain = true; return; }
+    autoPass = true;
     const g = gen;
-    for (const t of HX.allTracks()) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} }
+    try { for (const t of HX.allTracks()) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} } }
+    finally { autoPass = false; if (autoAgain && g === gen && L.on) { autoAgain = false; setTimeout(readAllAuto, 0); } else autoAgain = false; }
   }
   HX.on('session', () => { if (L.on && HX.mcp.connected) setTimeout(readAllAuto, 0); });
   /* the engine answered a fader write without an error: did it take the value? If not (its automation plays, or
@@ -401,6 +405,17 @@
     if (a && !out.includes(a)) out.push(a);
     return out;
   }
+  /* AUTO_PER_TICK routes per round, going round every route over the rounds, and the selected track in each round */
+  let autoAt = 0;
+  function autoSlice(list, always) {
+    if (!list.length) return list;
+    const n = Math.min(AUTO_PER_TICK, list.length), out = [];
+    for (let i = 0; i < n; i++) out.push(list[(autoAt + i) % list.length]);
+    autoAt = (autoAt + n) % list.length;
+    const a = list.find((x) => x.id === always);
+    if (a && !out.includes(a)) out.push(a);
+    return out;
+  }
   L.refresh = async function () {
     if (refreshing || !HX.mcp.connected || HX.dragging) return;
     refreshing = true;
@@ -424,7 +439,7 @@
         const t = HX.track(r.id); if (!t) continue;
         if (applyInfo(t, await quiet('track_get_info', { id: r.id }))) structural = true;
       }
-      for (const r of slice('auto', routes, S.ui.trackId).slice(-AUTO_PER_TICK)) {   // a state changed elsewhere (the Assistant, a command)
+      for (const r of autoSlice(routes, S.ui.trackId)) {   // a state changed elsewhere (the Assistant, a command)
         if (g !== gen) return;
         try { await L.readAuto(HX.track(r.id)); } catch (e) {}
       }
