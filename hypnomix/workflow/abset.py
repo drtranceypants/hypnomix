@@ -445,6 +445,9 @@ def build(sd, ids=None, out=None, extra=()):
             if res and res[0]:
                 res[0].unlink(missing_ok=True)
     finalize(ab_tree.getroot(), items)
+    if out.resolve().parent != orig.resolve().parent:
+        from hypnomix.session import sources as SRC
+        SRC.repoint_moved_als(ab_tree, orig.parent, out.parent)
     save(ab_tree, out)
     spec = dict(set=str(out), original=str(orig), built=time.strftime("%Y-%m-%d %H:%M"), items=items)
     if redirected:

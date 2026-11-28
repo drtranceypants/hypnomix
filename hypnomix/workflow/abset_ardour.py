@@ -184,6 +184,10 @@ def build(sd, ids=None, out=None, session=None):
     cands = AB.candidates(data["findings"], ids)
     if not cands:
         raise RuntimeError("no findings that change the session (pass --ids to choose)")
+    from hypnomix.workflow.scan import safe_output_dir
+    _, redirected = safe_output_dir(sd, orig.parent, "ab")
+    if redirected:
+        raise RuntimeError(f"Cannot build a HypnoMix Studio A/B snapshot ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
     out = Path(out) if out else orig.with_name(f"{orig.stem} (A-B).ardour")
     if not out.is_absolute():
         out = orig.parent / out
@@ -201,8 +205,11 @@ def build(sd, ids=None, out=None, session=None):
     next_id = _ids(ab) + 1
     mix = None
     items = {}
-    for f in cands:
+    total = len(cands)
+    print(f"  building B 0 of {total} …", flush=True)
+    for idx, f in enumerate(cands, 1):
         fid = f["id"]
+        print(f"  building B {idx} of {total}: {fid}", flush=True)
         ed = f.get("edit") if isinstance(f.get("edit"), dict) else {}
         op = ed.get("op")
         if op not in CLIP_OPS + MIXER_OPS:

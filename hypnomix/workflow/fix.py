@@ -465,7 +465,8 @@ def planned_files(chosen, sd, src, out, orig, reaper_, verify=True):
         rows.append((sd / "fixed", "repaired copies of the recordings (the sources are never changed; a name that is "
                                    "taken gets a number)"))
     if any(f.get("tool") == "tune" for f in audio) and src:
-        tdir = Path(src).parent / "Tuned" if reaper_ else Path(src).parent / "Samples" / "Tuned"
+        base_dir = Path(out).parent if out is not None else Path(src).parent
+        tdir = base_dir / "Tuned" if reaper_ else base_dir / "Samples" / "Tuned"
         rows.append((tdir, "one new tuned file per take (never over an existing one), with its notes (.notes.txt), "
                            "a picture (.png) and the chords it was checked against (.npz) beside it"))
     suffix = Path(src).suffix.lower() if src else ""
@@ -734,8 +735,8 @@ def main():
     if orig and (set_items or audio_items or name_items):
         if not orig.exists():
             sys.exit(f"the scanned set is gone: {orig}")
-        if src.resolve().parent != orig.resolve().parent:
-            sys.exit(f"--from must be in the same folder as the scanned set ({orig.parent})")
+        if src.resolve().parent not in (orig.resolve().parent, (sd / "fixed").resolve()):
+            sys.exit(f"--from must be in the same folder as the scanned set ({orig.parent}) or this scan's fixed folder ({sd / 'fixed'})")
         was = scan.get("set_mtime")
         if was and not a.from_set and abs(orig.stat().st_mtime - was) > 1 and not a.stale_ok:
             sys.exit("the set was saved again after the scan, so the findings may not match it any more.\n"
@@ -752,6 +753,7 @@ def main():
     tune_rpp = reaper_ and any(f.get("tool") == "tune" for f in audio_items)
     # tuning in a Live set also writes a new set (the comp clips play the tuned takes), so it needs --out too
     tune_als = orig is not None and not reaper_ and any(f.get("tool") == "tune" for f in audio_items)
+    target_dir, redirected = None, None
     if set_items or name_items or voices_in_set or tune_rpp or tune_als:
         if not orig:
             sys.exit("this scan has no Live set: set changes cannot be applied")
@@ -760,6 +762,8 @@ def main():
         from hypnomix.workflow.scan import safe_output_dir
         target_dir, redirected = safe_output_dir(sd, src.parent, "fixed")
         if redirected:
+            if ardour_:
+                sys.exit(f"Cannot apply to a HypnoMix Studio session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
             target_dir.mkdir(parents=True, exist_ok=True)
             print(f"note: writing output into {target_dir} ({redirected})")
         out = Path(a.out)
@@ -1256,7 +1260,7 @@ def main():
         if not takes:
             failed.append(f"{f['id']}: {f['track']} has no enabled clips to tune")
             continue
-        tdir = src.parent / "Samples" / "Tuned"
+        tdir = Path(target).parent / "Samples" / "Tuned"
         tdir.mkdir(parents=True, exist_ok=True)
         done_files = 0
         # the chord check: the chord under every note, read in song time from the instrumental (else the mix) and
@@ -1308,7 +1312,7 @@ def main():
             log += [f"### tune {f['track']}, take {take.name}: {'written ' + dest.name if ok else 'FAILED'}", "",
                     "```", txt.strip()[-1200:], "```", ""]
             if ok:
-                SRC.repoint(clips, dest, src.parent)
+                SRC.repoint(clips, dest, Path(target).parent)
                 done_files += 1
                 print(f"tune       ok  {f['track']}: take {take.name} → {dest.name} ({len(clips)} comp clip(s))")
             else:
@@ -1346,6 +1350,11 @@ def main():
         for x in failed:
             print(f"- {x}")
     final = name_out if name_out and Path(name_out).exists() else None
+    if final and redirected and not reaper_ and not ardour_ and Path(final).resolve().parent != src.resolve().parent:
+        from hypnomix.session import automation as _aa, sources as _SRC
+        _tr = _aa.load(final)
+        if _SRC.repoint_moved_als(_tr, src.parent, Path(final).parent):
+            _aa.save(_tr, src, final)
     if not (final or wrote_any):
         log.append("history: nothing was written, so this run is not a version")
         print("\nnothing was written: no new set and no repaired file.")

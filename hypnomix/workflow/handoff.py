@@ -397,6 +397,9 @@ def write_als(src, rows, names, tempo, out_dir=None):
         ET.SubElement(loc, "Annotation", Value="")
         ET.SubElement(loc, "IsSongStart", Value="false")
     out = new_name(src, ".als", out_dir=out_dir)
+    if out.resolve().parent != Path(src).resolve().parent:
+        from hypnomix.session import sources as SRC
+        SRC.repoint_moved_als(tree, Path(src).parent, out.parent)
     aa.save(tree, src, out)
     errs, _, _ = C.check(out, src)
     if errs:
@@ -428,6 +431,8 @@ def write_rpp(src, rows, names, out_dir=None):
         root.children.insert(at + k, ln)
         k += 1
     out = new_name(Path(src), ".rpp", out_dir=out_dir)
+    if out.resolve().parent != Path(src).resolve().parent:
+        E.repoint_moved_rpp(root, Path(src).parent, out.parent)
     rpp.save(root, out)
     errs = E.check(src, out)
     if errs:

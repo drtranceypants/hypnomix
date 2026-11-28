@@ -54,6 +54,43 @@ def repoint(clips, new_file, project_dir):
     return len(clips)
 
 
+def repoint_moved_als(tree, orig_dir, new_dir):
+    """Rewrite relative FileRef paths in a Live set XML tree when the .als is saved to a different folder."""
+    orig_dir = Path(orig_dir).resolve()
+    new_dir = Path(new_dir).resolve()
+    if orig_dir == new_dir:
+        return 0
+    changed = 0
+    for fr in tree.getroot().iter("FileRef"):
+        rel_el = fr.find("./RelativePath")
+        path_el = fr.find("./Path")
+        rel_val = (rel_el.get("Value") or "").strip() if rel_el is not None else ""
+        abs_val = (path_el.get("Value") or "").strip() if path_el is not None else ""
+        target = None
+        if rel_val:
+            cand = (orig_dir / rel_val).resolve()
+            if cand.exists():
+                target = cand
+        if target is None and abs_val:
+            cand = Path(abs_val)
+            if cand.exists():
+                target = cand.resolve()
+        if target is None and rel_val:
+            target = (orig_dir / rel_val).resolve()
+        if target is None:
+            continue
+        try:
+            new_rel = os.path.relpath(target, new_dir).replace(os.sep, "/")
+        except ValueError:
+            new_rel = str(target)
+        if rel_el is not None and new_rel != rel_val:
+            rel_el.set("Value", new_rel)
+            changed += 1
+        if path_el is not None and target.exists() and not abs_val:
+            path_el.set("Value", str(target))
+    return changed
+
+
 def song_spans(clip, tempo, step_s=0.25):
     """[(song_t0, song_t1, src_t0, src_t1)] in seconds: where this arrangement clip plays which part of its take.
     Warped clips follow their warp markers (cut into `step_s` pieces); unwarped clips map one to one."""
