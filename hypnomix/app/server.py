@@ -2057,6 +2057,16 @@ def make_handler(port):
                 if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import", "/api/daw/places", "/api/daw/places/files", "/api/daw/places/audio"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
+                    if r and u.path == "/api/daw/places/audio" and r[0] == 200:
+                        data, ctype = r[1], r[2]              # a Browser preview: WebKit plays audio only from a server that answers byte ranges
+                        rng = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
+                        if rng and (rng[1] or rng[2]):
+                            n = len(data)
+                            a, b = (int(rng[1]), min(int(rng[2]) if rng[2] else n - 1, n - 1)) if rng[1] else (max(0, n - int(rng[2])), n - 1)
+                            if a >= n or a > b:
+                                return self.send(416, {"error": "range not satisfiable"}, extra={"Content-Range": f"bytes */{n}"})
+                            return self.send(206, data[a:b + 1], ctype, {"Content-Range": f"bytes {a}-{b}/{n}", "Accept-Ranges": "bytes"})
+                        return self.send(200, data, ctype, {"Accept-Ranges": "bytes"})
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/dawreview/"):  # the DAW view's Review on the engine's session

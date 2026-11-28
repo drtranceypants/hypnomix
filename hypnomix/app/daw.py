@@ -1600,7 +1600,7 @@ def _place_audio_route(place_id, rel):
         size = real.stat().st_size
         if size > MAX_PREVIEW_BYTES:
             return 413, {"error": "audio file too large to preview"}
-        return 200, real.read_bytes(), ctype, {"Accept-Ranges": "none"}
+        return 200, real.read_bytes(), ctype, {"Accept-Ranges": "bytes"}
     except LookupError as e:
         return 404, {"error": str(e)}
     except FileNotFoundError as e:

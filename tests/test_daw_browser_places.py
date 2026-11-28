@@ -159,6 +159,42 @@ class TestPlacesServerSecurity(unittest.TestCase):
         self.assertEqual(res[0], 404)
 
 
+    def test_preview_over_http_answers_byte_ranges_and_refuses_escapes(self):
+        import threading
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        from hypnomix.app import server as SV
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SV.make_handler(0))
+        port = srv.server_address[1]
+        srv.RequestHandlerClass = SV.make_handler(port)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{port}/api/daw/places/audio?place={self.user_id}&file="
+
+        def get(fname, headers=None):
+            req = urllib.request.Request(base + urllib.parse.quote(fname), headers=headers or {})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, r.read(), r.headers
+            except urllib.error.HTTPError as e:
+                return e.code, e.read(), e.headers
+
+        whole = (self.place_dir / "kick.wav").read_bytes()
+        code, data, h = get("kick.wav")
+        self.assertEqual((code, data, h.get("Accept-Ranges")), (200, whole, "bytes"))
+        code, data, h = get("kick.wav", {"Range": "bytes=0-99"})
+        self.assertEqual((code, data), (206, whole[:100]))
+        self.assertEqual(h.get("Content-Range"), f"bytes 0-99/{len(whole)}")
+        code, data, _ = get("kick.wav", {"Range": "bytes=-10"})
+        self.assertEqual((code, data), (206, whole[-10:]))
+        self.assertEqual(get("kick.wav", {"Range": f"bytes={len(whole)}-"})[0], 416)
+        self.assertEqual(get("../outside/secret.wav")[0], 403)
+        self.assertEqual(get("escape_audio.wav", {"Range": "bytes=0-9"})[0], 403)
+
+
 class TestBrowserPage(unittest.TestCase):
     def test_drop_import_calls_session_import_audio_with_one_undo_step(self):
         r = run_js(self, TRACKS + r"""
