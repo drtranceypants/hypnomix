@@ -109,8 +109,9 @@ def make_song(td, names=("Pad", "Bass", "Lead", "Drums")):
 
 
 def make_library(td, skip=()):
-    """A stand-in for 'Core Library/Devices/Audio Effects' holding the presets the recipes ask for."""
+    """A stand-in for 'Core Library/Devices/Audio Effects' and 'Instruments' holding the presets the recipes ask for."""
     lib = Path(td) / "Core Library/Devices/Audio Effects"
+    inst = Path(td) / "Core Library/Devices/Instruments"
     seen = set()
     for fam in C.FAMILIES:
         for role, tr in (("tonal", dict(centroid=900, density=1.0)), ("busy", dict(centroid=3000, density=6.0))):
@@ -122,7 +123,8 @@ def make_library(td, skip=()):
                 xml = (f'<Ableton><{st["tag"]}><LomId Value="0"/><On><LomId Value="0"/><Manual Value="false"/>'
                        f'<AutomationTarget Id="0"/></On><Pointee Id="0"/><LastPresetRef><Value><FilePresetRef Id="0"/></Value></LastPresetRef>'
                        f'<UserName Value="preset"/>{body}</{st["tag"]}></Ableton>')
-                f = lib / (st["preset"] + ".adv")
+                base = inst if st.get("kind") == "instrument" else lib
+                f = base / (st["preset"] + ".adv")
                 f.parent.mkdir(parents=True, exist_ok=True)
                 with gzip.open(f, "wb") as fh:
                     fh.write(xml.encode())
@@ -356,6 +358,163 @@ class Song(unittest.TestCase):
         code, out = self.run_colour("--no-clips", "--json", self.dir / "r8.json")
         self.assertEqual(code, 0, out)
         self.assertGreaterEqual(len(json.loads((self.dir / "r8.json").read_text(encoding="utf-8"))["sections"]), 2)
+
+
+def _detect_melody_stub(y, sr, bpm=120, **kw):
+    """Lightweight monophonic pitch/onset stub used when basic_pitch is absent: detects notes by FFT peak per active burst."""
+    win = int(0.05 * sr)
+    hop = int(0.01 * sr)
+    rms = np.array([float(np.sqrt(np.mean(y[i:i + win] ** 2))) for i in range(0, max(1, len(y) - win), hop)])
+    if not len(rms) or rms.max() < 1e-4:
+        return []
+    active = rms > 0.2 * rms.max()
+    notes = []
+    i = 0
+    while i < len(active):
+        if not active[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(active) and active[j]:
+            j += 1
+        s_sec = i * hop / sr
+        e_sec = (j * hop + win) / sr
+        seg = y[int(s_sec * sr):int(e_sec * sr)]
+        if len(seg) >= 256:
+            spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+            freqs = np.fft.rfftfreq(len(seg), 1.0 / sr)
+            f0 = float(freqs[int(np.argmax(spec))])
+            if f0 > 40:
+                midi_p = 69.0 + 12.0 * np.log2(f0 / 440.0)
+                notes.append((s_sec, e_sec, midi_p, 0.75, None))
+        i = j
+    return notes
+
+
+class Double(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.dir = Path(self.td.name)
+        self.lib = make_library(self.dir)
+        # Generate a repeating melodic part with known pitches and off-grid (unquantised) start times
+        self.pitches = [60, 64, 67, 72]   # C4, E4, G4, C5
+        self.offsets_s = [0.037, 0.413, 0.789, 1.163]  # intentionally not on a 16th-note grid
+        n_samp = int(BARS * BAR * SR)
+        y = np.zeros(n_samp, dtype=np.float32)
+        for bar in range(BARS):
+            t_bar = bar * BAR
+            for p, off in zip(self.pitches, self.offsets_s):
+                s0 = int((t_bar + off) * SR)
+                s1 = min(n_samp, s0 + int(0.22 * SR))
+                tt = np.arange(s1 - s0) / SR
+                freq = 440.0 * (2.0 ** ((p - 69) / 12.0))
+                env = np.sin(np.pi * np.linspace(0, 1, len(tt)))
+                y[s0:s1] += (np.sin(2 * np.pi * freq * tt) * env * 0.35).astype(np.float32)
+        sf.write(str(self.dir / "Melody.wav"), y, SR)
+        end = BARS * 4
+        slots = "".join(f'<ClipSlot Id="{k}"><ClipSlot><Value/></ClipSlot></ClipSlot>' for k in range(2))
+        track = (f'<AudioTrack Id="1"><Name><EffectiveName Value="Melody"/><UserName Value="Melody"/></Name>'
+                 f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+                 f'<DeviceChain><Mixer><Volume><Manual Value="0.8"/><AutomationTarget Id="100"/></Volume>'
+                 f'<Pan><Manual Value="0"/><AutomationTarget Id="101"/></Pan>'
+                 f'<Speaker><Manual Value="true"/><AutomationTarget Id="102"/></Speaker><Sends/></Mixer>'
+                 f'<MainSequencer><ClipSlotList>{slots}</ClipSlotList>'
+                 f'<Sample><ArrangerAutomation><Events>{clip_xml("Melody.wav", end)}</Events></ArrangerAutomation></Sample></MainSequencer>'
+                 f'<DeviceChain><Devices/></DeviceChain></DeviceChain></AudioTrack>')
+        xml = (f'<?xml version="1.0" encoding="UTF-8"?>'
+               f'<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Ableton Live 12.0"><LiveSet>'
+               f'<NextPointeeId Value="1000"/><Tracks>{track}</Tracks>'
+               f'<MainTrack><Name><EffectiveName Value="Main"/></Name><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+               f'<DeviceChain><Mixer><Volume><Manual Value="1"/><AutomationTarget Id="30"/></Volume>'
+               f'<Pan><Manual Value="0"/><AutomationTarget Id="31"/></Pan><Sends/>'
+               f'<Tempo><Manual Value="{TEMPO}"/><AutomationTarget Id="8"/></Tempo></Mixer>'
+               f'<DeviceChain><Devices/></DeviceChain></DeviceChain></MainTrack></LiveSet></Ableton>')
+        self.set = self.dir / "MelodySong.als"
+        with gzip.open(self.set, "wb") as f:
+            f.write(xml.encode())
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def test_double_proposal_and_report_mentions_machine_transcription(self):
+        code, out = hx("colour", self.set, "--library", self.lib, "--out", self.dir / "rep",
+                       "--block", "8", "--no-clips", "--family", "double", "--max", "1",
+                       "--json", self.dir / "d.json")
+        self.assertEqual(code, 0, out)
+        doc = json.loads((self.dir / "d.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(doc["findings"]), 1)
+        f = doc["findings"][0]
+        self.assertEqual(f["kind"], "colour-double")
+        self.assertIn("transcribed by machine", f["fix"].lower())
+        self.assertIn("ear", f["fix"].lower())
+        md = (self.dir / "rep" / "COLOUR.md").read_text(encoding="utf-8").lower()
+        self.assertIn("transcribed by machine", md)
+        self.assertIn("ear", md)
+
+    def test_double_never_proposed_for_drums_or_bass(self):
+        self.assertIsNone(C.pick_family("Drums", dict(centroid=2000, density=6), ["double"], set())[0])
+        self.assertIsNone(C.pick_family("Bass", dict(centroid=120, density=2), ["double"], set())[0])
+
+    def test_double_apply_writes_midi_track_with_unquantised_notes_and_device(self):
+        from unittest.mock import patch
+        from hypnomix.session import automation as aa, beats as B
+        before = self.set.read_bytes()
+        tree = aa.load(self.set)
+        root = tree.getroot()
+        tempo = B.set_tempo(root)
+        parts, _, spb, N = C.render_parts(root, self.set, tempo)
+        mix = np.sum([y[:N] for y in parts.values()], axis=0)
+        args = type("A", (), dict(block=8, static=2.0, family=["double"], max=1, per_part=1, part=[], amount=0.5, octave="auto"))()
+        props, *_ = C.propose(parts, mix, spb, N, args)
+        fs = [C.finding(p, {}, True) for p in props]
+        lib = C.find_library(str(self.lib))
+        with patch("hypnomix.ears.midi.transcribe_array", side_effect=_detect_melody_stub):
+            added, notes = C.apply_to_set(root, self.set, props, fs, {"colour-1"}, tempo, lib, parts=parts, spb=spb)
+        self.assertEqual(len(added), 1, notes)
+        out = self.dir / "MelodySong (double).als"
+        self.assertTrue(B.finish(tree, self.set, out, added=added))
+        self.assertEqual(self.set.read_bytes(), before)                 # original byte-identical
+        r = root_of(out)
+        tracks = list(r.find(".//Tracks"))
+        self.assertEqual(len(tracks), 2)
+        mt = tracks[1]
+        self.assertEqual(mt.tag, "MidiTrack")
+        self.assertEqual(mt.find("./DeviceChain/Mixer/Speaker/Manual").get("Value"), "false")
+        vol = float(mt.find("./DeviceChain/Mixer/Volume/Manual").get("Value"))
+        db_diff = 20.0 * np.log10(vol / 0.8)
+        self.assertLessEqual(db_diff, -6.0)
+        self.assertGreaterEqual(db_diff, -10.0)
+        dev = mt.find("./DeviceChain/DeviceChain/Devices/Drift")
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.find("./On/Manual").get("Value"), "true")
+        clips = mt.findall("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip")
+        self.assertEqual(len(clips), 1)
+        found_pitches = set()
+        times = []
+        for kt in clips[0].findall(".//KeyTracks/KeyTrack"):
+            p = int(kt.find("./MidiKey").get("Value"))
+            found_pitches.add(p)
+            for ev in kt.findall("./Notes/MidiNoteEvent"):
+                times.append(float(ev.get("Time")))
+        self.assertGreater(len(times), 0)
+        for target_p in self.pitches:
+            self.assertTrue(any(abs(fp - target_p) <= 1 for fp in found_pitches), (target_p, found_pitches))
+        # Timing must NOT be snapped to a 16th-note (0.25 beat) grid
+        self.assertTrue(any(abs(t - round(t * 4) / 4) > 1e-3 for t in times), times[:10])
+        code, txt = hx("check", out)
+        self.assertEqual(code, 0, txt)
+
+    def test_double_apply_with_real_basic_pitch(self):
+        try:
+            import basic_pitch  # noqa: F401
+        except ImportError:
+            self.skipTest("basic_pitch (optional ml extra) is not installed")
+        out = self.dir / "MelodySong (double-real).als"
+        code, txt = hx("colour", self.set, "--library", self.lib, "--out", self.dir / "rep-real",
+                       "--block", "8", "--no-clips", "--family", "double", "--max", "1",
+                       "--apply", out, "--ids", "colour-1")
+        self.assertEqual(code, 0, txt)
+        self.assertTrue(out.exists())
 
 
 if __name__ == "__main__":

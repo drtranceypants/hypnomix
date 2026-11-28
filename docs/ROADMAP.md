@@ -152,7 +152,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   device and panel), `voices`, `cliplevel`, `vocallevel`, `deess`, `breaths`, `dehiss`, `cleanup`, `clipmatch`,
   `takes`, `soundcheck`.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
-  `colour` (Live sets).
+  `colour` (Live sets, including `double`: a new switched-off MIDI track with Live's Drift doubling a melodic line from `midi`, tested on synthetic data and `hypnomix check`, not yet opened in Live or judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
   `masking` (an approved cut is written as an EQ Eight band in Live or a ReaEQ band in REAPER, in a new file),
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
@@ -201,8 +201,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    Live and judged by ear; a session made by `import` from each file type, opened in a released DAW; the REAPER windows clicked through by
    hand, and on Windows; an MPE clip played on a controller after the glide fix; and take lanes, cue slots, the A/B
    session and the meters on real audio hardware, judged by ear.
-2. **Colour beyond Live sets:** REAPER projects and HypnoMix Studio sessions, and an instrument doubling a line (from `midi`: it needs
-   an instrument device chain and the MIDI clip written, both new).
+2. **Colour beyond Live sets:** REAPER projects and HypnoMix Studio sessions. (Instrument doubling a line from `midi` is built for Live sets as `colour --family double`; REAPER and Studio come later.)
 3. **`ab` for REAPER projects** (it plays Live sets today), and models for Saturator, Reverb and Delay.
 4. **Space checks in `devices`:** delay times against the tempo, reverb low cuts.
 5. **A `comp` writer from ranked takes:** `takes` ranks them and lists the best take per section today; nothing

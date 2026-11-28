@@ -28,6 +28,8 @@ values by name. Families of colour (--family, repeatable; default: whichever the
   space     Reverb: a room for tight parts, a hall for sustained ones
   movement  Auto Filter: a slow filter drift
   octave    Shifter: a quiet copy an octave up (or --octave down), mixed in under the part
+  double    Drift: a new MIDI track doubling a melodic line (transcribed by machine with `hypnomix midi`,
+            unquantised, 6-10 dB under the part, switched off; check the notes by ear)
 
 Options:
   --part NAME        only these parts (repeatable; start of the track name)
@@ -49,7 +51,7 @@ direction, and only Live plays the real thing.
 What is not here yet: it writes Live sets only (REAPER and HypnoMix Studio projects are not written yet: the report works
 on any set Live can save). Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
 HypnoMix does not write a third-party plug-in into a set (their settings are not something it touches), so the chain
-itself is Live's. A new instrument doubling a line (from `midi`) is not built yet.
+itself is Live's.
 
 Close the set in Live before --apply. `hypnomix check` runs on the result, and the set is not opened in Live here.
 """
@@ -65,7 +67,7 @@ warnings.filterwarnings("ignore")
 SR = 22050
 BANDS = [0, 120, 400, 1200, 3000, 6000, 11025]
 BAND_NAMES = ["low (under 120 Hz)", "low-mid (120-400)", "mid (400-1.2k)", "upper-mid (1.2-3k)", "presence (3-6k)", "air (over 6k)"]
-FAMILIES = ("width", "grit", "space", "movement", "octave")
+FAMILIES = ("width", "grit", "space", "movement", "octave", "double")
 DRUM_WORDS = ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "clap", "tom", "cymbal")
 BASS_WORDS = ("bass", "sub", "808")
 LIB_SUB = "Core Library/Devices/Audio Effects"
@@ -185,10 +187,10 @@ def role_of(name, tr):
 
 
 FIT = {   # how well each family suits each kind of part (0 = never)
-    "bass":  dict(width=0.0, grit=1.0, space=0.1, movement=0.5, octave=0.7),
-    "drums": dict(width=0.4, grit=1.0, space=0.8, movement=0.3, octave=0.0),
-    "tonal": dict(width=0.9, grit=0.5, space=0.8, movement=1.0, octave=0.7),
-    "busy":  dict(width=0.8, grit=0.7, space=0.7, movement=0.5, octave=0.4),
+    "bass":  dict(width=0.0, grit=1.0, space=0.1, movement=0.5, octave=0.7, double=0.0),
+    "drums": dict(width=0.4, grit=1.0, space=0.8, movement=0.3, octave=0.0, double=0.0),
+    "tonal": dict(width=0.9, grit=0.5, space=0.8, movement=1.0, octave=0.7, double=0.8),
+    "busy":  dict(width=0.8, grit=0.7, space=0.7, movement=0.5, octave=0.4, double=0.6),
 }
 WHY = {
     "width": "it plays {d:g} notes a bar and sits narrow in the middle of the mix, so a chorus and some width give it room beside the others",
@@ -196,6 +198,7 @@ WHY = {
     "space": "it is {kind}: a reverb gives the repeat a different distance from the listener",
     "movement": "it sustains ({d:g} notes a bar), so a slow filter drift keeps it from sounding frozen across the repeat",
     "octave": "it is tonal ({d:g} notes a bar): a quiet copy an octave away changes its weight without changing the notes",
+    "double": "it is melodic ({d:g} notes a bar): a quiet stock instrument doubling the line adds a new colour (transcribed by machine; check the notes by ear)",
 }
 
 
@@ -246,6 +249,11 @@ def recipe(family, tr, role, amount, octave="auto"):
         return [dict(tag="AutoFilter2", preset="Auto Filter/Move & Color", label="Auto Filter",
                      set=dict(DryWet=round(0.35 + 0.4 * a, 2), Lfo_Amount=round(0.2 + 0.4 * a, 2)),
                      say=f"a slow filter drift, {int((0.35 + 0.4 * a) * 100)}% wet")]
+    if family == "double":
+        db_under = round(10.0 - 4.0 * a, 1)
+        return [dict(tag="Drift", preset="Drift/Synth Keys/Gentle Sixty", label="Drift", kind="instrument",
+                     set={}, db_under=db_under,
+                     say=f"gentle synth keys preset, {db_under:g} dB under the part (transcribed by machine; check by ear)")]
     up = octave == "up" or (octave == "auto" and tr["centroid"] < 2500)
     return [dict(tag="Shifter", preset="Shifter/Stereo Vibrato", label="Shifter",
                  set=dict(Global_ShifterMode=0, Pitch_Coarse=12.0 if up else -12.0, Pitch_Fine=0.0, Lfo_Amount=0.0,
@@ -317,6 +325,13 @@ def preview_model(y, family, steps, tr, sr=SR):
                 zi = np.zeros(max(len(a_), len(b)) - 1)
             out[i:i + blk], zi = lfilter(b, a_, y[i:i + blk], zi=zi)
         return _stereo((1 - w) * y + w * out * 1.2)
+    if family == "double":
+        b, a_ = butter(2, min(0.45, 1600.0 / (sr / 2)))
+        soft = lfilter(b, a_, y)
+        dbl = _mod_delay(soft, 9.0, 2.0, 0.4, 0.0, sr)
+        db_under = float(steps[0].get("db_under", 8.0)) if steps else 8.0
+        g = 10 ** (-db_under / 20.0)
+        return np.stack([y + g * dbl, y + g * _mod_delay(soft, 11.0, 2.0, 0.4, np.pi, sr)], axis=1).astype(np.float32)
     import librosa
     sh = librosa.effects.pitch_shift(y.astype(np.float32), sr=sr, n_steps=s["Pitch_Coarse"])
     return _stereo(y + s["Global_DryWet"] * 2.0 * sh)
@@ -338,16 +353,19 @@ def find_library(arg=None):
     return Path(sorted(hits)[-1]) if hits else None
 
 
-def load_preset(lib, rel):
-    f = Path(lib) / (rel + ".adv") if lib else None
-    if not f or not f.exists():
+def load_preset(lib, rel, kind="effect"):
+    if not lib:
+        return None
+    base = Path(lib).parent / "Instruments" if kind == "instrument" else Path(lib)
+    f = base / (rel + ".adv")
+    if not f.exists():
         return None
     return ET.fromstring(read_gz(f))[0]
 
 
 def template_for(step, lib, root):
     """(device element, where it came from) or (None, why not)."""
-    d = load_preset(lib, step["preset"])
+    d = load_preset(lib, step["preset"], kind=step.get("kind", "effect"))
     if d is not None and d.tag == step["tag"]:
         return d, f"Live's library preset '{step['preset']}'"
     for e in root.iter(step["tag"]):                 # the set already holds one: copy it as the starting point
@@ -426,6 +444,86 @@ def bar_window_clips(plays, tempo, a_beat, b_beat):
     return out
 
 
+def new_midi_track(root, parent, name, db_under):
+    """A new switched-off MidiTrack right after parent, in the same group, db_under dB quieter than parent."""
+    tracks = root.find(".//Tracks")
+    tid = str(max(int(t.get("Id")) for t in tracks) + 1)
+    npi = root.find(".//NextPointeeId")
+    nxt = int(npi.get("Value"))
+    vol_id, pan_id, spk_id = str(nxt), str(nxt + 1), str(nxt + 2)
+    npi.set("Value", str(nxt + 3))
+    p_vol_el = parent.find("./DeviceChain/Mixer/Volume/Manual")
+    p_vol = float(p_vol_el.get("Value")) if p_vol_el is not None else 1.0
+    vol = max(1e-4, p_vol * (10.0 ** (-float(db_under) / 20.0)))
+    grp_el = parent.find("./TrackGroupId")
+    grp = grp_el.get("Value") if grp_el is not None else "-1"
+    mt = ET.fromstring(
+        f'<MidiTrack Id="{tid}">'
+        f'<Name><EffectiveName Value=""/><UserName Value=""/></Name>'
+        f'<TrackGroupId Value="{grp}"/>'
+        f'<AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+        f'<DeviceChain>'
+        f'<Mixer>'
+        f'<Volume><Manual Value="{repr(float(vol))}"/><AutomationTarget Id="{vol_id}"/></Volume>'
+        f'<Pan><Manual Value="0"/><AutomationTarget Id="{pan_id}"/></Pan>'
+        f'<Speaker><Manual Value="false"/><AutomationTarget Id="{spk_id}"/></Speaker>'
+        f'<Sends/>'
+        f'</Mixer>'
+        f'<MainSequencer><ClipSlotList/>'
+        f'<ClipTimeable><ArrangerAutomation><Events/></ArrangerAutomation></ClipTimeable>'
+        f'</MainSequencer>'
+        f'<DeviceChain><Devices/></DeviceChain>'
+        f'</DeviceChain></MidiTrack>'
+    )
+    for tag in ("EffectiveName", "UserName"):
+        mt.find(f"./Name/{tag}").set("Value", name)
+    tracks.insert(list(tracks).index(parent) + 1, mt)
+    ev = mt.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
+    return mt, ev
+
+
+def midi_clip_xml(notes, tempo, a_beat, b_beat, name):
+    """Build an Arrangement MidiClip for [a_beat, b_beat) from transcribed notes (seconds from section start).
+    Note start times are converted to beats on the song's grid without quantisation."""
+    clip_len = float(b_beat - a_beat)
+    by_pitch = {}
+    for s_sec, e_sec, pitch, amp, *_ in notes:
+        t_beat = float(s_sec) * float(tempo) / 60.0
+        if t_beat < 0.0 or t_beat >= clip_len:
+            continue
+        dur_beat = max((float(e_sec) - float(s_sec)) * float(tempo) / 60.0, 1.0 / 32.0)
+        if t_beat + dur_beat > clip_len:
+            dur_beat = max(1.0 / 32.0, clip_len - t_beat)
+        vel = int(np.clip(round(float(amp) * 127.0), 1, 127))
+        by_pitch.setdefault(int(round(pitch)), []).append((t_beat, dur_beat, vel))
+    clip = ET.Element("MidiClip", Id="0", Time=repr(float(a_beat)))
+    ET.SubElement(clip, "CurrentStart", Value=repr(float(a_beat)))
+    ET.SubElement(clip, "CurrentEnd", Value=repr(float(b_beat)))
+    loop = ET.SubElement(clip, "Loop")
+    ET.SubElement(loop, "LoopStart", Value="0")
+    ET.SubElement(loop, "LoopEnd", Value=repr(clip_len))
+    ET.SubElement(loop, "StartRelative", Value="0")
+    ET.SubElement(loop, "LoopOn", Value="false")
+    ET.SubElement(loop, "OutMarker", Value=repr(clip_len))
+    ET.SubElement(loop, "HiddenLoopStart", Value="0")
+    ET.SubElement(loop, "HiddenLoopEnd", Value=repr(clip_len))
+    ET.SubElement(clip, "Name", Value=name)
+    ET.SubElement(clip, "Disabled", Value="false")
+    notes_el = ET.SubElement(clip, "Notes")
+    kts = ET.SubElement(notes_el, "KeyTracks")
+    nid = 1
+    for kt_idx, pitch in enumerate(sorted(by_pitch)):
+        kt = ET.SubElement(kts, "KeyTrack", Id=str(kt_idx))
+        ns = ET.SubElement(kt, "Notes")
+        for t_beat, dur_beat, vel in sorted(by_pitch[pitch]):
+            ET.SubElement(ns, "MidiNoteEvent", Time=repr(t_beat), Duration=repr(dur_beat),
+                          Velocity=str(vel), VelocityDeviation="0", OffVelocity="64",
+                          Probability="1", IsEnabled="true", NoteId=str(nid))
+            nid += 1
+        ET.SubElement(kt, "MidiKey", Value=str(pitch))
+    return clip, nid - 1
+
+
 # ---------------------------------------------------------------- proposals
 def render_parts(root, src, tempo, only=()):
     from hypnomix.session import render as R, beats as B
@@ -495,13 +593,17 @@ def finding(p, prefs, lib_ok):
     alt = alternatives(p["family"], prefs)
     mixtxt = (f"; the whole mix there is also within {mn['total']:.1f} dB of bars {p['like_bars'][0]}-{p['like_bars'][1]}"
               if mn and mn["like"] is not None else "")
+    track_desc = (f"on a new switched-off MIDI track '{p['part']} (colour: {p['family']})' holding the transcribed notes for those bars "
+                  f"(transcribed by machine: check by ear)"
+                  if p["family"] == "double" else
+                  f"on a new switched-off track '{p['part']} (colour: {p['family']})' holding only those bars")
     return dict(
         id=p["id"], tool="colour", kind=f"colour-{p['family']}", severity="info", track=p["part"],
         where=f"bars {p['bar0']}-{p['bar1']}", applies="set",
         problem=(f"{p['part']} in bars {p['bar0']}-{p['bar1']} sounds like it did in bars {p['like_bars'][0]}-{p['like_bars'][1]}: "
                  f"tone {nr['tone']:.1f} dB apart, texture {nr['texture']:.2f} octaves apart (measured){mixtxt}"),
         fix=(f"{p['family']}: " + "; ".join(f"{c['label']} ({c['say']})" for c in chain) +
-             f", on a new switched-off track '{p['part']} (colour: {p['family']})' holding only those bars. "
+             f", {track_desc}. "
              f"Why this family: {why(p['family'], p['part'], p['traits'], p['role'])}. An option, not a fix: turn it on and "
              f"listen" + (f". Free plug-ins you have that suit this: {', '.join(alt)} (add by hand; HypnoMix does not write a "
                           "plug-in into a set)" if alt else "")),
@@ -565,10 +667,11 @@ def track_name(c):
     return f"{c['part']} (colour: {c['family']} {c['bar0']}-{c['bar1']})"
 
 
-def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None):
+def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None, parts=None, spb=None):
     from hypnomix.session import variations as V, beats as B
     from hypnomix.session import automation as aa
     bpb = aa.BPB
+    spb = spb or (60.0 / tempo)
     added, notes = [], []
     for p, f in zip(props, fs):
         if p["id"] not in ids:
@@ -577,6 +680,42 @@ def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None):
         amount = (tweaks or {}).get(p["id"], {}).get("amount", p["amount"])
         steps = recipe(p["family"], p["traits"], p["role"], amount, p["octave"])
         name = track_name(p)
+        if p["family"] == "double":
+            y = (parts or {}).get(p["part"])
+            if y is None:
+                notes.append(f"{p['id']}: no audio for {p['part']} to transcribe: skipped")
+                continue
+            a_beat, b_beat = (p["bar0"] - 1) * bpb, p["bar1"] * bpb
+            seg = y[int(a_beat * spb * SR):int(b_beat * spb * SR)]
+            if len(seg) < int(0.1 * SR):
+                notes.append(f"{p['id']}: too little audio in bars {p['bar0']}-{p['bar1']} to transcribe: skipped")
+                continue
+            from hypnomix.ears import midi as M
+            try:
+                midi_notes = M.transcribe_array(seg, SR, bpm=tempo)
+            except ImportError as e:
+                notes.append(f"{p['id']}: not written: {e}")
+                continue
+            if not midi_notes:
+                notes.append(f"{p['id']}: no notes transcribed in bars {p['bar0']}-{p['bar1']}: skipped")
+                continue
+            db_under = steps[0].get("db_under", 8.0)
+            new, ev = new_midi_track(root, t, name, db_under)
+            ok, n = add_chain(root, new, steps, lib, f"colour: {p['family']}")
+            if not ok:
+                root.find(".//Tracks").remove(new)
+                notes.append(f"{p['id']}: not written: " + "; ".join(n))
+                continue
+            clip, n_notes = midi_clip_xml(midi_notes, tempo, a_beat, b_beat, f"{p['part']} double")
+            if n_notes == 0:
+                root.find(".//Tracks").remove(new)
+                notes.append(f"{p['id']}: no notes fell inside bars {p['bar0']}-{p['bar1']}: skipped")
+                continue
+            ev.append(clip)
+            added.append(name)
+            notes.append(f"{p['id']}: {name!r}: MIDI clip ({n_notes} notes, transcribed by machine: check by ear), "
+                         + "; ".join(n) + f", {db_under:g} dB under {p['part']}; switched off")
+            continue
         clips = bar_window_clips(V.plays(t, Path(src).parent, tempo, bpb), tempo, (p["bar0"] - 1) * bpb, p["bar1"] * bpb)
         if not clips:
             notes.append(f"{p['id']}: no clip of {p['part']} plays in bars {p['bar0']}-{p['bar1']}: skipped")
@@ -733,7 +872,7 @@ def main():
             sys.exit(f"no such proposal: {', '.join(sorted(unknown))} (this run's are {', '.join(p['id'] for p in props) or 'none'})")
         if lib is None and not any(True for _ in root.iter("Saturator")):
             print("note: Live's library was not found; only devices already in the set can be copied", file=sys.stderr)
-        added, notes = apply_to_set(root, src, props, fs, want, tempo, lib, tw)
+        added, notes = apply_to_set(root, src, props, fs, want, tempo, lib, tw, parts=parts, spb=spb)
         for n in notes:
             print("  " + n)
         if not added:
