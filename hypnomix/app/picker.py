@@ -213,8 +213,12 @@ def _tk_filetypes(filetypes):
 
 
 def _powershell_exe():
-    """Path to Windows PowerShell, or None when not found."""
-    return shutil.which("powershell.exe") or shutil.which("powershell")
+    """Path to Windows PowerShell, or None when not found: PATH first, then its fixed place under the Windows folder."""
+    found = shutil.which("powershell.exe") or shutil.which("powershell")
+    if found:
+        return found
+    fixed = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return fixed if os.path.isfile(fixed) else None
 
 
 def available():

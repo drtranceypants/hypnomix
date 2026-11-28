@@ -199,7 +199,7 @@ function songCard(s) {
     <span class="btns">${s.incomplete ? '' : `<button data-open="${esc(s.dir)}">Open review</button>`}${s.can_rescan && !s.running ? ` <button data-rescan="${esc(s.dir)}" data-kind="${esc(s.kind)}" title="Run the scan again on the song as it is now">Re-scan</button>` : ''}</span></div>`;
 }
 function homeView() {
-  const st = S.state, f = S.form, ch = st.chooser !== false;        // no file chooser in this app (an installed Windows app has none): the Path boxes do the job
+  const st = S.state, f = S.form, ch = st.chooser !== false;        // false when no system chooser can open here (no PowerShell on Windows, no tkinter elsewhere): the Path boxes do the job
   const songs =st.scans.map(songCard).join('') || `<p class="note">No songs yet.</p>${st.demo ? '<p><button data-demo="1">Try it on a demo song</button> <span class="note">makes a short song with problems planted in it, then scans it: nothing of yours is touched</span></p>' : ''}`;
   return `<h1>First pass on a song</h1>
   <p class="sub">Every check runs at once. Nothing is changed. You then hear each proposed fix and decide.</p>
