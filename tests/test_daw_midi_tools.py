@@ -477,8 +477,10 @@ const seedText = toolPanel.textContent;
 const seedHasCheckbox = toolPanel.children.some((c) => c.children && c.children.some((x) => x.attrs && x.attrs.type === 'checkbox'));
 
 const strumRes = HX.pianoRoll.applyMidiTool('strum', {{ direction: 'up', ms: 25 }});
+clip.notes[1].t = 0;
+const strumZero = HX.pianoRoll.applyMidiTool('strum', {{ direction: 'up', ms: 0 }});
 console.log(JSON.stringify({{
-  toolValues, rhyHasCheckbox, seedHasCheckbox, rhyText, seedText, strumRes, toasts,
+  toolValues, rhyHasCheckbox, seedHasCheckbox, rhyText, seedText, strumRes, strumZero, toasts,
 }}));
 """)
         self.assertNotIn("chop", out["toolValues"])
@@ -493,8 +495,10 @@ console.log(JSON.stringify({{
         self.assertIn("Notes (0 = use density)", out["seedText"])
         self.assertIn("Density %", out["seedText"])
         self.assertTrue(out["strumRes"]["noop"])
-        self.assertEqual(len(out["toasts"]), 1)
+        self.assertEqual(len(out["toasts"]), 2)
         self.assertIn("No chords to strum", out["toasts"][0])
+        self.assertTrue(out["strumZero"]["noop"])
+        self.assertIn("0 ms", out["toasts"][1])
 
 
 if __name__ == "__main__":

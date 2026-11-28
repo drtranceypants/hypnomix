@@ -455,7 +455,9 @@
       return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next });
     }
     if (toolName === 'strum') {
-      const msg = 'No chords to strum (notes must start at the same time).';
+      const msg = o.ms != null && !(Number(o.ms) > 0)
+        ? 'Strum time is 0 ms, so no notes moved.'
+        : 'No chords to strum (notes must start at the same time).';
       if (HX.toast) HX.toast(msg, 3200);
       return { noop: true, message: msg };
     }
