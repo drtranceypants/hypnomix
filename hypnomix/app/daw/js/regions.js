@@ -417,6 +417,77 @@
   };
   /* clip gain keeps store.js's own get/set and region_set_gain_db; here it only gains engine undo */
   H.clipGain = { undo: 'set region gain', storeOwned: true };
+  H.regionNormalize = {
+    undo: null,
+    get: (op) => { const c = findC(op.key); return c ? (c.gainDb || 0) : 0; },
+    apply(op, v) {
+      const c = findC(op.key); if (!c) return;
+      if (typeof v === 'number') {
+        c.gainDb = v;
+      } else if (v && typeof v === 'object' && typeof v.targetDb === 'number') {
+        if (!c.real && c.peaks && c.peaks.length) {
+          let pk = 0;
+          for (let i = 0; i < c.peaks.length; i++) if (c.peaks[i] > pk) pk = c.peaks[i];
+          if (pk > 1e-6) c.gainDb = Math.round(HX.clamp(v.targetDb - 20 * Math.log10(pk), -24, 24) * 10) / 10;
+        }
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('param', { trackId: op.trackId, param: 'clipGain', key: op.key });
+    },
+    call: (op, v) => (v && typeof v === 'object' ? { tool: 'region_normalize', args: { regionId: op.key, targetDb: v.targetDb } } : null),
+  };
+  HX.normalizeRangeOk = (v) => typeof v === 'number' && Number.isFinite(v) && v >= -20 && v <= 0;
+  HX.isVocalTrack = (t) => !!(t && t.role === 'vocal');
+  HX.normalizeClip = async function (clipId) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select an audio clip to normalize'); return false; }
+    const c = f.clip, t = f.track;
+    if (c.kind !== 'audio') { HX.toast('Only audio clips can be normalized'); return false; }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    const h = HX.h;
+    const id = 'hxNormDb';
+    const inp = h('input#' + id + '.norm-input', { type: 'number', min: '-20', max: '0', step: '0.1', value: '-1.0', 'aria-describedby': id + 'Note' });
+    const err = h('p.norm-err', { role: 'alert', hidden: true }, 'Enter a target peak between -20 and 0 dBFS.');
+    const body = [
+      h('div.norm-field', null, h('label', { for: id }, 'Target peak (dBFS)'), inp),
+      err,
+      h('p#' + id + 'Note.norm-note', null, 'Changes clip gain only, not the audio file.'),
+    ];
+    if (HX.isVocalTrack(t)) {
+      body.push(h('p.norm-vocal', null, 'Note: vocallevel evens vocal lines better than normalizing. You can still normalize this clip if you want.'));
+    }
+    const p = HX.dialog({
+      title: 'Normalize ' + c.name,
+      body,
+      cancel: false,
+      buttons: [
+        { label: 'Cancel', value: false, focus: true },
+        { label: 'Normalize', value: true, kind: 'primary' },
+      ],
+    });
+    const ov = typeof document !== 'undefined' && document.querySelector ? document.querySelector('.hx-confirm') : null;
+    const okBtn = ov && ov.querySelector ? ov.querySelector('button.btn.primary') : null;
+    const syncValid = () => {
+      const v = inp.value === '' ? NaN : Number(inp.value);
+      const ok = HX.normalizeRangeOk(v);
+      err.hidden = ok;
+      if (okBtn) okBtn.disabled = !ok;
+    };
+    if (inp.addEventListener) inp.addEventListener('input', syncValid);
+    syncValid();
+    const yes = await p;
+    if (!yes) return false;
+    const targetDb = inp.value === '' ? NaN : Number(inp.value);
+    if (!HX.normalizeRangeOk(targetDb)) {
+      HX.toast('Target peak must be between -20 and 0 dBFS');
+      return false;
+    }
+    const rounded = Math.round(targetDb * 10) / 10;
+    await HX.commit('Normalize ' + c.name + ' to ' + rounded.toFixed(1) + ' dBFS', [
+      { trackId: t.id, param: 'regionNormalize', key: c.id, before: c.gainDb || 0, after: { targetDb: rounded } },
+    ]);
+    return true;
+  };
   /* an import: the engine already did it (the files were copied); the op only carries its undo step */
   H.regionImport = {
     undo: 'insert file', imported: true,

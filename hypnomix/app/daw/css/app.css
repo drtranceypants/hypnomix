@@ -411,6 +411,7 @@ button { cursor: default; }
 .clipd .props { width: 180px; display: grid; grid-template-columns: auto 1fr; gap: var(--s3) var(--s4); align-content: start; }
 .clipd .props span:nth-child(odd) { color: var(--tx3); }
 .clipd .props span:nth-child(even) { color: var(--tx0); font-family: var(--mono); }
+.clipd .clip-actions { grid-column: 1 / -1; display: flex; gap: var(--s2); padding-top: var(--s2); }
 .clipd canvas { flex: 1; min-width: 0; height: 100%; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r1); display: block; }
 .clipd-env-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .clipd-env-wrap canvas { flex: 1; min-height: 0; cursor: crosshair; }
@@ -441,6 +442,16 @@ button { cursor: default; }
 .pr-grid-wrap { flex: 1; min-width: 0; height: 100%; position: relative; overflow: hidden; }
 .pr-grid { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .pr-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; }
+.norm-field { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
+.norm-field label { color: var(--tx1); }
+.norm-input { width: 92px; padding: var(--s2) var(--s3); border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg0); color: var(--tx0); font-family: var(--mono); text-align: right; }
+.norm-input:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.norm-note { font-size: var(--fs-s); color: var(--tx2); }
+.norm-vocal { font-size: var(--fs-s); color: var(--acc); }
+.norm-err { font-size: var(--fs-s); color: var(--bad); }
+.clip-menu { position: fixed; z-index: 60; min-width: 150px; background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--shadow); padding: var(--s1); display: flex; flex-direction: column; gap: 2px; }
+.clip-menu-item { display: block; width: 100%; text-align: left; padding: var(--s2) var(--s4); border: 0; border-radius: var(--r1); background: transparent; color: var(--tx0); font: inherit; cursor: pointer; }
+.clip-menu-item:hover, .clip-menu-item:focus-visible { background: var(--bg2); outline: 2px solid var(--acc); outline-offset: -2px; }
 
 /* ───────────── browser ───────────── */
 .browser { display: flex; flex-direction: column; }

@@ -674,8 +674,53 @@
     });
     lanesWrap.addEventListener('dblclick', (e) => {
       const rect = lanesWrap.getBoundingClientRect();
-      if (HX.auto && HX.auto.dblclick(hitAt(e.clientX - rect.left, e.clientY - rect.top))) return;   // a point on the line of an automation lane
+      if (HX.auto && HX.auto.dblclick(hitAt(e.clientX - rect.left, e.clientY - rect.top))) return;   /* a point on the line of an automation lane */
       if (S.ui.clipId) { S.ui.bottom = 'clip'; HX.emit('bottom'); }
+    });
+    let clipMenu = null;
+    function closeClipMenu() {
+      if (!clipMenu) return;
+      const prev = clipMenu._prev;
+      clipMenu.remove();
+      document.removeEventListener('pointerdown', clipMenu._down, true);
+      document.removeEventListener('keydown', clipMenu._key, true);
+      clipMenu = null;
+      try { prev && prev.focus && prev.focus(); } catch (e) {}
+    }
+    function openClipMenu(x, y, row, c) {
+      closeClipMenu();
+      const prev = document.activeElement;
+      const items = [];
+      if (c.kind === 'audio') {
+        items.push({ label: 'Normalize…', run: () => HX.normalizeClip && HX.normalizeClip(c.id) });
+      }
+      items.push({ label: c.muted ? 'Unmute' : 'Mute', run: () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: row.t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]) });
+      items.push({ label: 'Delete', run: () => HX.commit('Delete ' + c.name, [{ trackId: row.t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: row.t.clips.indexOf(c) }, after: null }]) });
+      const btns = items.map((it) => h('button.clip-menu-item', { type: 'button', role: 'menuitem', onclick: () => { closeClipMenu(); it.run(); } }, it.label));
+      const menu = h('div.clip-menu', { role: 'menu', 'aria-label': c.name + ' actions', style: { left: Math.min(x, Math.max(8, innerWidth - 180)) + 'px', top: Math.min(y, Math.max(8, innerHeight - 140)) + 'px' } }, btns);
+      menu._prev = prev;
+      menu._down = (ev) => { if (!menu.contains(ev.target)) closeClipMenu(); };
+      menu._key = (ev) => {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeClipMenu(); return; }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault(); ev.stopPropagation();
+          const i = btns.indexOf(document.activeElement);
+          btns[(i + (ev.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length].focus();
+        }
+      };
+      clipMenu = menu;
+      document.body.append(menu);
+      document.addEventListener('pointerdown', menu._down, true);
+      document.addEventListener('keydown', menu._key, true);
+      if (btns[0]) btns[0].focus();
+    }
+    lanesWrap.addEventListener('contextmenu', (e) => {
+      const rect = lanesWrap.getBoundingClientRect();
+      const hit = hitAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (!hit || !hit.c) return;
+      e.preventDefault();
+      HX.select(hit.row.t.id, hit.c.id);
+      openClipMenu(e.clientX, e.clientY, hit.row, hit.c);
     });
     const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize' };
     const INFO = {

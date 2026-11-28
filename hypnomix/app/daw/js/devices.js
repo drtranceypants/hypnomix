@@ -424,7 +424,8 @@
         h('span', null, 'Gain'), h('span', null, gain),
         h('span', null, 'Fade in'), h('span', null, Math.round(HX.beatsToSec(c.fadeIn) * 1000) + ' ms'),
         h('span', null, 'Fade out'), h('span', null, Math.round(HX.beatsToSec(c.fadeOut) * 1000) + ' ms'),
-        h('span', null, 'Source'), h('span', null, c.real ? 'HypnoMix Studio region' : 'mock peaks')),
+        h('span', null, 'Source'), h('span', null, c.real ? 'HypnoMix Studio region' : 'mock peaks'),
+        c.kind === 'audio' ? h('div.clip-actions', null, h('button.btn.sm#clipNormBtn', { type: 'button', 'data-info': 'Normalize clip peak (changes clip gain only)', onclick: () => HX.normalizeClip && HX.normalizeClip(c.id) }, 'Normalize…')) : null),
       cv);
     chain.append(wrap);
     /* the envelope first (it puts the canvas in its own column), then the warp strip on top of the canvas */
@@ -461,6 +462,7 @@
   HX.on('devices', render);
   HX.on('browser', render); // the engine's plug-in list arrived: the + tile can add
   HX.on('session', render);
+  HX.on('regions', () => { if (S.ui.bottom === 'clip') render(); });
   HX.on('theme', render);
   HX.on('preview', render);
   HX.on('param', (op) => {
