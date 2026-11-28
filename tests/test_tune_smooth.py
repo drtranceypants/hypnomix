@@ -83,6 +83,16 @@ class Curve(unittest.TestCase):
         for a, b, v in ((55, 85, -0.3), (118, 150, 0.2), (195, 222, -0.45), (325, 345, 0.5)):
             self.assertTrue(np.allclose(c[a:b], v, atol=0.01), "each note's middle gets its own full move")
 
+    def test_short_note_between_notes_left_alone_still_gets_its_whole_move(self):
+        raw = np.full(200, np.nan)
+        still = np.zeros(200, bool)
+        still[40:80] = still[106:140] = True
+        raw[80:106] = 0.24                                # 260 ms, boxed in on both sides
+        c = tune.soften_curve(raw, still)
+        self.assertGreaterEqual(int((np.abs(c - 0.24) < 0.02).sum()), 14, "over half the note at the full move")
+        self.assertLess(np.abs(np.diff(c)).max(), 0.08)
+        self.assertTrue(np.all(c[still] == 0))
+
 
 class Measure(unittest.TestCase):
     """Where a note sits, and how sure that is."""
@@ -149,6 +159,21 @@ class Splice(unittest.TestCase):
             d = level_db(out[:, 0]) - level_db(src[:, 0])
             worst = min(worst, d[2000:-2000].min())
         self.assertLess(worst, -2.0)
+
+    def test_small_nudge_lines_up_by_going_a_little_further_toward_the_target(self):
+        """8 cents over this note leaves the two waves half a period apart at the far join: lining up means
+        8 cents less (no correction left) or 8 more. With room left before the target, more is taken."""
+        down = 2 ** (-8 / 1200)
+        src, y, sa, sb = self._case(180.0, down)
+        out = src.copy()
+        _, _, bias, missed = tune.splice(out, y, 0, sa, sb, SR, move_c=-8.0)
+        self.assertEqual((bias, missed), (0.0, 1), "no room: the timing is kept and the join is a plain crossfade")
+        out = src.copy()
+        _, _, bias, missed = tune.splice(out, y, 0, sa, sb, SR, move_c=-8.0, room_c=15.0)
+        self.assertEqual(missed, 0)
+        self.assertTrue(-15.0 <= bias < 0, f"{bias:.1f} cents: further down, never past the room")
+        d = level_db(out[:, 0]) - level_db(src[:, 0])
+        self.assertLess(np.abs(d[2000:-2000]).max(), 0.5)
 
     def test_quiet_join_needs_no_lining_up(self):
         src, y, sa, sb = self._case()
