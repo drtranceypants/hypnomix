@@ -62,6 +62,7 @@
       mx.append(h('div.mx-gap'));
       mx.append(strip(S.session.master, 'M', 'master'));
     }
+    if (HX.streamOut && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
     root.append(mx);
     root.scrollLeft = sx;
   }
@@ -181,6 +182,7 @@
       if (!t.isReturn) { r.r = h('button.tog.r', { onclick: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name), 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●'); row.append(r.r); }
     }
     el.append(h('div.s-foot', null, r.peak, r.vol, row, h('div.num-id', null, String(num))));
+    if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
     return el;
@@ -225,6 +227,7 @@
   HX.on('preview', () => HX.allTracks().forEach(sync));
   HX.on('session', () => { syncClearSolo(); root && render(); });
   HX.on('session-light', syncClearSolo);
+  HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
 
   /* a WeakMap: a strip that is re-built (every structural change) takes its canvas context with it */
   const ctxs = new WeakMap();
@@ -241,6 +244,7 @@
       const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
       if (r.peak.textContent !== txt) r.peak.textContent = txt;
       r.peak.classList.toggle('clip', pk > -0.1 || !!t.meter.clip);
+      if (r.streamUpdate) r.streamUpdate(t);
     }
   });
 })();

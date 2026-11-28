@@ -408,6 +408,15 @@ button { cursor: default; }
 .strip .peak.clip { background: var(--m-hi); color: #fff; }
 .strip .num-id { font: 600 var(--fs-xs)/16px var(--mono); text-align: center; color: var(--tx3); }
 .strip.master { width: 108px; }
+.strip.stream { width: 144px; }
+.strip .stream-panel { gap: var(--s2); }
+.strip .stream-sel { width: 100%; font-size: var(--fs-xs); background: var(--bg0); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r1); padding: 2px 4px; }
+.strip .stream-readout, .strip .stream-delta { font-size: 9px; line-height: 1.3; color: var(--tx1); white-space: normal; }
+.strip .stream-delta.over { color: var(--m-hi); }
+.strip .stream-delta.under { color: var(--tx2); }
+.strip .stream-delta.on { color: var(--ok); }
+.strip .stream-rem { width: 100%; margin-top: 2px; }
+.mx-stream-add { display: flex; align-items: flex-start; padding: var(--s3); flex: none; }
 .strip.return .s-name { font-style: normal; }
 .mx-gap { width: 8px; flex: none; background: var(--bg0); }
 
