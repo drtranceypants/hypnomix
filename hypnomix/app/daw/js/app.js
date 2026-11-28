@@ -489,7 +489,7 @@
   const KEYS = [
     ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
     ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
-    ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
+    ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Crossfade adjacent clips', '⌥⌘F'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
     ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'],
     ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
     ['Assistant'], ['Palette + chat', '⌘K'], ['Approve / cancel newest card', '⏎  Esc'], ['Hide / show the Assistant', '⌘J'], ['Assistant full height / beside devices', '⌘⇧J'],

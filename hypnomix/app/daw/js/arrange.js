@@ -218,11 +218,18 @@
     const L = S.session.loop;
     if (L.on) { ctx.fillStyle = colors['--acc-2']; ctx.globalAlpha = 0.35; ctx.fillRect(X(L.start), 0, (L.end - L.start) * z, R.total); ctx.globalAlpha = 1; }
     // clips
-    R.forEach((r) => inView(r) && (r.autoLane ? HX.auto.drawLane(ctx, r, { X, w, colors }) : r.tempoLane ? HX.auto.drawTempo(ctx, r, { X, w, colors }) : r.lane ? HX.takes.drawLane(ctx, r, { X, w, colors, drawClip }) : r.t.clips.forEach((c) => {
-      const x0 = X(c.start), x1 = X(c.start + c.len);
-      if (x1 < 0 || x0 > w) return;
-      drawClip(ctx, r.t, c, x0, r.y + 1, x1 - x0, r.hgt - 2);
-    })));
+    R.forEach((r) => {
+      if (!inView(r)) return;
+      if (r.autoLane) return HX.auto.drawLane(ctx, r, { X, w, colors });
+      if (r.tempoLane) return HX.auto.drawTempo(ctx, r, { X, w, colors });
+      if (r.lane) return HX.takes.drawLane(ctx, r, { X, w, colors, drawClip });
+      r.t.clips.forEach((c) => {
+        const x0 = X(c.start), x1 = X(c.start + c.len);
+        if (x1 < 0 || x0 > w) return;
+        drawClip(ctx, r.t, c, x0, r.y + 1, x1 - x0, r.hgt - 2);
+      });
+      if (HX.xfade) HX.xfade.drawTrack(ctx, r, { X, w, colors });
+    });
     // review findings: thin violet ticks on their lanes
     if (S.findings.length && S.ui.view === 'arrange') S.findings.forEach((f) => {
       if (f.status === 'skipped') return;
@@ -421,6 +428,7 @@
       if (!hit) return;
       if (hit.row.lane) return HX.takes.pointerDown(e, hit, { rect, B, snap, lanesWrap });   // drag across a take: comp it
       if (hit.row.autoLane || hit.row.tempoLane) return HX.auto.pointerDown(e, hit, { rect, B, X, snap, lanesWrap });   // an automation point, or the tempo track
+      if (hit.zone === 'xfade') return HX.xfade.pointerDown(e, hit, { rect, B, X, lanesWrap });
       const { row, c, zone } = hit;
       HX.select(row.t.id, c && c.id);
       if (!c) { HX.locate(snap(hit.beat)); return; }
@@ -485,9 +493,9 @@
       if (HX.auto && HX.auto.dblclick(hitAt(e.clientX - rect.left, e.clientY - rect.top))) return;   // a point on the line of an automation lane
       if (S.ui.clipId) { S.ui.bottom = 'clip'; HX.emit('bottom'); }
     });
-    const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize' };
+    const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize', xfade: 'ew-resize' };
     const INFO = {
-      move: 'drag to move (to another track too) · click = playhead · ⌘E split at the playhead · 0 mute · ⌫ delete · ⌘-drag = no snap',
+      move: 'drag to move (to another track too) · click = playhead · ⌘E split at the playhead · ⌥⌘F crossfade · 0 mute · ⌫ delete · ⌘-drag = no snap',
       trimL: 'drag to trim the start', trimR: 'drag to trim the end', fadeIn: 'drag the fade-in handle', fadeOut: 'drag the fade-out handle', gain: 'drag the clip gain line up or down (shift = fine)',
     };
     lanesWrap.addEventListener('mousemove', (e) => {
@@ -498,7 +506,7 @@
       const hv = c ? c.id : null;
       if (A.hover !== hv) { A.hover = hv; A.dirty = true; }
       lanesWrap.style.cursor = c ? CURSOR[hit.zone] : '';
-      HX.info(hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · ⌘-scroll to zoom · shift-scroll to move in time · drop audio files here to import');
+      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · ⌘-scroll to zoom · shift-scroll to move in time · drop audio files here to import');
     });
     lanesWrap.addEventListener('mouseleave', () => { if (A.hover) { A.hover = null; A.dirty = true; } });
     bindDrop();
@@ -509,6 +517,7 @@
     if (!row) return null;
     const beat = B(x);
     if (row.lane || row.autoLane || row.tempoLane) return { row, beat };
+    if (HX.xfade) { const xf = HX.xfade.hitAt(row, x, y, { X, B }); if (xf) return xf; }
     const c = [...row.t.clips].reverse().find((c) => beat >= c.start && beat < c.start + c.len);
     if (!c) return { row, beat };
     const z = S.ui.zoom, x0 = X(c.start), x1 = X(c.start + c.len), y0 = row.y + 1, hh = row.hgt - 2;
@@ -530,12 +539,15 @@
     if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.shiftKey && e.key.toLowerCase() === 'e') {
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') {
       e.preventDefault();
       if (!f) return HX.toast('Select a clip to split');
       const at = HX.pos(), c = f.clip;
       if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) return HX.toast('Put the playhead inside ' + c.name + ' to split it (click the clip where you want the cut)');
       HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }]);
+    } else if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      HX.xfade && HX.xfade.shortcut();
     } else if (!mod && f && (e.key === 'Delete' || e.key === 'Backspace')) {
       e.preventDefault();
       HX.commit('Delete ' + f.clip.name, [{ trackId: f.track.id, param: 'regionRemove', key: f.clip.id, before: { clip: Object.assign({}, f.clip), index: f.track.clips.indexOf(f.clip) }, after: null }]);

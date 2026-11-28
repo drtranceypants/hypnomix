@@ -329,9 +329,20 @@
   };
   H.regionFades = {
     undo: 'set region fades',
-    get: (op) => { const c = findC(op.key); return c && { fin: c.fadeIn, fout: c.fadeOut }; },
-    apply(op, v) { const c = findC(op.key); if (!c || !v) return; c.fadeIn = v.fin; c.fadeOut = v.fout; c.fadesKnown = true; rememberFades(c); },
-    call: (op, v) => ({ tool: 'region_set_fades', args: { region_id: op.key, fade_in_samples: b2s(v.fin), fade_out_samples: b2s(v.fout) } }),
+    get: (op) => { const c = findC(op.key); return c && { fin: c.fadeIn, fout: c.fadeOut, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape }; },
+    apply(op, v) {
+      const c = findC(op.key); if (!c || !v) return;
+      c.fadeIn = v.fin; c.fadeOut = v.fout;
+      if (v.shapeIn !== undefined) c.fadeInShape = v.shapeIn;
+      if (v.shapeOut !== undefined) c.fadeOutShape = v.shapeOut;
+      c.fadesKnown = true; rememberFades(c);
+    },
+    call: (op, v) => {
+      const args = { region_id: op.key, fade_in_samples: b2s(v.fin), fade_out_samples: b2s(v.fout) };
+      if (v.shapeIn) args.shape_in = v.shapeIn;
+      if (v.shapeOut) args.shape_out = v.shapeOut;
+      return { tool: 'region_set_fades', args };
+    },
   };
   H.regionMute = {
     undo: (op, v) => (v ? 'mute region' : 'unmute region'),

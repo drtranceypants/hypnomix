@@ -385,6 +385,7 @@ one engine undo step:
 | drag a clip's left / right edge | `regionTrim` | `region_resize_samples` | resize region |
 | click (sets the playhead), ⌘E | `regionSplit` | `region_split` | split region |
 | drag a top-corner handle | `regionFades` | `region_set_fades` | set region fades |
+| drag a seam handle, or ⌥⌘F (crossfade, `daw/js/xfade.js`) | `regionFades` (×2, one undo entry) | `region_set_fades` (`shape_out` / `shape_in`) | set region fades (×2) |
 | drag the gain line (4 px a dB, shift = fine) | `clipGain` | `region_set_gain_db` (sent once, on release) | set region gain |
 | 0 | `regionMute` | `region_mute` | mute / unmute region |
 | Delete / Backspace | `regionRemove` | `region_remove` | remove region |
