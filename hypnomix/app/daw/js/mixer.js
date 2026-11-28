@@ -36,7 +36,7 @@
   /* Escape closes only the popover (app.js, loaded later, would also cancel the newest pending Assistant card);
      Tab and Shift+Tab wrap inside the popover so focus cannot wander behind it */
   document.addEventListener('keydown', (e) => {
-    if (!pop || HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen())) return;   // a dialog over it keeps its own keys
+    if (!pop || (HX.modalOpen() && document.querySelector('.hx-confirm, .connect-pop, #helpOverlay:not([hidden])')) || (HX.noEngineScreen && HX.noEngineScreen())) return;   // a dialog over it keeps its own keys
     if (e.key === 'Escape') {
       e.preventDefault(); e.stopImmediatePropagation();
       const a = popAnchor; closePop();

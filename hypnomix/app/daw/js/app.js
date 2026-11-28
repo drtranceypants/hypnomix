@@ -221,7 +221,23 @@
     tf.dataset.info = HX.mcp.connected ? 'Tempo, read from the engine · the engine has no tempo control for this page yet' : 'Tempo · drag up/down, shift for fine';
     syncSave();
   }
-  function closePop() { if (pop) { pop.remove(); pop = null; } }
+  let popReturn = null;
+  function focusables(root) {
+    return [...root.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && !el.hidden);
+  }
+  function trapTab(root, e) {
+    e.preventDefault();
+    const list = focusables(root);
+    if (!list.length) return;
+    const i = list.indexOf(document.activeElement);
+    list[i < 0 ? (e.shiftKey ? list.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + list.length) % list.length].focus();
+  }
+  function closePop(restoreFocus) {
+    if (!pop) return;
+    pop.remove(); pop = null;
+    const r = popReturn; popReturn = null;
+    if (restoreFocus && r && r.isConnected) r.focus();
+  }
   const mkBtn = (label, cls, fn) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: fn }, label);
   /* the no-engine screen: what is missing, and the ways on (look again, start the engine, the demo song by choice) */
   let noEngSig = '';
@@ -427,21 +443,24 @@
       btn('Open', () => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.'), 'Open this session in the engine'),
       btn('New', () => { const f = HX.splitNewPath(sess.value); return HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.'); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
       btn('Import', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
+    popReturn = document.activeElement || btnC;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', right: (innerWidth - r.right) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
       stEl, HX.api.inApp ? sess : null, ctl, outsideRow, err,
-      h('div.row', null, h('button.btn', { type: 'button', onclick: closePop }, 'Close'),
+      h('div.row', null, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
         connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Leave the engine’s session and show the made-up demo song (asks first)' }, 'Show the demo song') : null,
         connected ? null : go));
     document.body.append(pop);
+    const first = focusables(pop)[0];
+    if (first) first.focus();
     const attempt = async () => {
       err.textContent = '';
-      try { await connectNow(); closePop(); }
+      try { await connectNow(); closePop(true); }
       catch (e) { HX.mcp.disconnect(); setConn('err', idleLabel()); err.textContent = e.message; HX.log('err', 'connect · ' + e.message); }
     };
     go.addEventListener('click', attempt);
-    sess.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') closePop(); });
+    sess.addEventListener('keydown', (e) => { if (e.key === 'Tab') { trapTab(pop, e); return; } e.stopPropagation(); if (e.key === 'Escape') closePop(true); });
     if (HX.api.inApp) HX.api.get('/api/daw/state').then((st) => { stEl.textContent = engLine(st); }).catch((e) => { stEl.textContent = e.message; });
   });
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
@@ -495,15 +514,27 @@
     ['Assistant'], ['Palette + chat', '⌘K'], ['Approve / cancel newest card', '⏎  Esc'], ['Hide / show the Assistant', '⌘J'], ['Assistant full height / beside devices', '⌘⇧J'],
     ['Review'], ['Next / previous finding', 'J K'], ['Approve · skip · change', 'Y N C'], ['A/B', 'B'], ['Play from finding', 'P'],
   ];
+  let helpReturn = null;
+  function closeHelp(restoreFocus) {
+    const o = HX.$('#helpOverlay');
+    if (!o || o.hidden) return;
+    o.hidden = true;
+    const r = helpReturn; helpReturn = null;
+    if (restoreFocus && r && r.isConnected) r.focus();
+  }
   HX.showHelp = function () {
     const o = HX.$('#helpOverlay');
+    helpReturn = document.activeElement || HX.$('#btnHelp');
     o.innerHTML = '';
     const cols = h('div.cols');
     KEYS.forEach((k) => cols.append(k.length === 1 ? h('div.grp.label', null, k[0]) : h('div.k', null, h('span', null, k[0]), h('kbd', null, k[1]))));
-    o.append(h('div.help', { role: 'dialog', 'aria-label': 'Keyboard shortcuts' }, h('h3', null, 'Keyboard', h('small', null, 'Esc to close')), cols));
+    const dlg = h('div.help', { role: 'dialog', 'aria-label': 'Keyboard shortcuts', tabindex: '-1' }, h('h3', null, 'Keyboard', h('small', null, 'Esc to close')), cols);
+    o.append(dlg);
     o.hidden = false;
     HX.emit('help', o);                            // the guided tours add their button to this list
-    o.onclick = (e) => { if (e.target === o) o.hidden = true; };
+    const first = focusables(o)[0] || dlg;
+    first.focus();
+    o.onclick = (e) => { if (e.target === o) closeHelp(true); };
   };
   HX.$('#btnHelp').addEventListener('click', HX.showHelp);
 
@@ -530,8 +561,14 @@
     }
     if (HX.noEngineScreen()) return;
     if (HX.modalOpen()) {
-      if (e.key === 'Escape') { const o = HX.$('#helpOverlay'); if (!o.hidden) o.hidden = true; else if (pop) closePop(); }
-      else if (e.key === '?' && !HX.$('#helpOverlay').hidden && !typing()) HX.$('#helpOverlay').hidden = true;
+      const o = HX.$('#helpOverlay');
+      if (e.key === 'Tab') {
+        if (o && !o.hidden) trapTab(o, e);
+        else if (pop) trapTab(pop, e);
+      } else if (e.key === 'Escape') {
+        if (o && !o.hidden) closeHelp(true);
+        else if (pop) closePop(true);
+      } else if (e.key === '?' && o && !o.hidden && !typing()) closeHelp(true);
       return;
     }
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
