@@ -430,6 +430,17 @@ button { cursor: default; }
 .warp-delta { position: absolute; top: 4px; right: 6px; padding: 2px 6px; border-radius: var(--r1); background: var(--bg0); border: 1px solid var(--line2); font: 500 var(--fs-xs)/1.2 var(--mono); color: var(--tx0); pointer-events: none; }
 .warp-delta.err { border-color: var(--err, #d66); color: var(--err, #d66); }
 .warp-clear { font-size: var(--fs-xs); padding: 2px 8px; }
+.pr-wrap { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg0); outline: none; }
+.pr-wrap:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.pr-bar { display: flex; align-items: center; gap: var(--s3); padding: 4px var(--s4); border-bottom: 1px solid var(--line); background: var(--bg1); font-size: 11px; color: var(--tx2); }
+.pr-grid-sel { background: var(--bg0); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r1); padding: 2px 6px; font-size: 11px; }
+.pr-vel { font-family: var(--mono); color: var(--tx0); min-width: 72px; }
+.pr-info { margin-left: auto; color: var(--tx3); }
+.pr-body { display: flex; flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.pr-keys { width: 44px; flex: 0 0 44px; height: 100%; display: block; border-right: 1px solid var(--line); }
+.pr-grid-wrap { flex: 1; min-width: 0; height: 100%; position: relative; overflow: hidden; }
+.pr-grid { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.pr-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; }
 
 /* ───────────── browser ───────────── */
 .browser { display: flex; flex-direction: column; }

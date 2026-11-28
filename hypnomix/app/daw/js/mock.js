@@ -90,15 +90,98 @@
   }
   /* MIDI keys: Am – F – C – G, one chord per bar, voiced around middle C */
   const CHORDS = [[57, 60, 64, 69], [53, 57, 60, 65], [55, 60, 64, 67], [55, 59, 62, 67]];
+  let mockNoteSeq = 0;
   function genNotes(len, rnd, offsetBar) {
     const notes = [];
     for (let bar = 0; bar < len / 4; bar++) {
       const ch = CHORDS[(bar + offsetBar) % 4];
-      ch.forEach((pitch, k) => notes.push({ t: bar * 4 + (k === 0 ? 0 : 0.02 * k), len: k === 0 ? 4 : 3.5, pitch, vel: 70 + Math.floor(rnd() * 30) }));
-      if (rnd() < 0.6) notes.push({ t: bar * 4 + 2.5, len: 1, pitch: ch[3] + 12, vel: 64 });
+      ch.forEach((pitch, k) => notes.push({ noteId: 'mn' + ++mockNoteSeq, channel: 1, t: bar * 4 + (k === 0 ? 0 : 0.02 * k), len: k === 0 ? 4 : 3.5, pitch, vel: 70 + Math.floor(rnd() * 30) }));
+      if (rnd() < 0.6) notes.push({ noteId: 'mn' + ++mockNoteSeq, channel: 1, t: bar * 4 + 2.5, len: 1, pitch: ch[3] + 12, vel: 64 });
     }
     return notes;
   }
+
+  /* mock engine for MIDI note tools (midi_note_list, midi_note_edit, midi_note_import_json_into_region) */
+  HX.createMockMidiEngine = function (initialByRegion) {
+    const store = new Map();
+    let seq = 1000;
+    if (initialByRegion) {
+      Object.keys(initialByRegion).forEach((rid) => {
+        store.set(rid, (initialByRegion[rid] || []).map((n) => ({
+          noteId: n.noteId != null ? String(n.noteId) : 'n' + ++seq,
+          note: n.note != null ? n.note : (n.pitch != null ? n.pitch : 60),
+          velocity: n.velocity != null ? n.velocity : (n.vel != null ? n.vel : 100),
+          channel: n.channel != null ? n.channel : 1,
+          startRegionBeats: n.startRegionBeats != null ? n.startRegionBeats : (n.t != null ? n.t : 0),
+          lengthBeats: n.lengthBeats != null ? n.lengthBeats : (n.len != null ? n.len : 0.5),
+        })));
+      });
+    }
+    const calls = [];
+    function call(tool, args) {
+      calls.push({ tool, args: JSON.parse(JSON.stringify(args || {})) });
+      const rid = args && args.regionId;
+      if (tool === 'midi_note_list') {
+        const list = store.get(rid) || [];
+        return {
+          regionId: rid,
+          notes: list.map((n) => Object.assign({}, n, { endRegionBeats: n.startRegionBeats + n.lengthBeats })),
+        };
+      }
+      if (tool === 'midi_note_edit') {
+        const list = store.get(rid) || [];
+        const edits = (args && args.edits) || [];
+        let changed = 0, deleted = 0, unchanged = 0, notFound = 0;
+        const toDelete = new Set();
+        edits.forEach((ed) => {
+          const item = list.find((n) => n.noteId === String(ed.noteId));
+          if (!item) { notFound++; return; }
+          if (ed.delete) { toDelete.add(item.noteId); deleted++; return; }
+          let dirty = false;
+          if (typeof ed.note === 'number' && ed.note !== item.note) { item.note = Math.max(0, Math.min(127, Math.round(ed.note))); dirty = true; }
+          if (typeof ed.deltaSemitones === 'number' && ed.deltaSemitones !== 0) { item.note = Math.max(0, Math.min(127, Math.round(item.note + ed.deltaSemitones))); dirty = true; }
+          if (typeof ed.velocity === 'number' && ed.velocity !== item.velocity) { item.velocity = Math.max(1, Math.min(127, Math.round(ed.velocity))); dirty = true; }
+          if (typeof ed.deltaVelocity === 'number' && ed.deltaVelocity !== 0) { item.velocity = Math.max(1, Math.min(127, Math.round(item.velocity + ed.deltaVelocity))); dirty = true; }
+          if (typeof ed.channel === 'number' && ed.channel !== item.channel) { item.channel = Math.max(1, Math.min(16, Math.round(ed.channel))); dirty = true; }
+          if (typeof ed.startBeats === 'number' && ed.startBeats !== item.startRegionBeats) { item.startRegionBeats = Math.max(0, ed.startBeats); dirty = true; }
+          if (typeof ed.deltaBeats === 'number' && ed.deltaBeats !== 0) { item.startRegionBeats = Math.max(0, item.startRegionBeats + ed.deltaBeats); dirty = true; }
+          if (typeof ed.lengthBeats === 'number' && ed.lengthBeats !== item.lengthBeats) { item.lengthBeats = Math.max(1 / 64, ed.lengthBeats); dirty = true; }
+          if (dirty) changed++; else unchanged++;
+        });
+        store.set(rid, list.filter((n) => !toDelete.has(n.noteId)));
+        return { regionId: rid, summary: { changed, deleted, unchanged, notFound } };
+      }
+      if (tool === 'midi_note_import_json_into_region') {
+        const list = store.get(rid) || [];
+        const midi = (args && args.midi) || {};
+        const tpq = midi.ticks_per_quarter || 480;
+        const bpb = 4;
+        let added = 0;
+        (midi.bars || []).forEach((barObj) => {
+          const barIdx = (barObj.bar || 1) - 1;
+          (barObj.notes || []).forEach((n) => {
+            const beatInBar = (n.b || 1) - 1;
+            const tickBeat = (n.t || 0) / tpq;
+            const startRegionBeats = Math.max(0, barIdx * bpb + beatInBar + tickBeat);
+            const lengthBeats = Math.max(1 / 64, (n.l || tpq) / tpq);
+            list.push({
+              noteId: 'n' + ++seq,
+              note: Math.max(0, Math.min(127, Math.round(n.n != null ? n.n : 60))),
+              velocity: Math.max(1, Math.min(127, Math.round(n.v != null ? n.v : 100))),
+              channel: Math.max(1, Math.min(16, Math.round(n.c != null ? n.c : 1))),
+              startRegionBeats,
+              lengthBeats,
+            });
+            added++;
+          });
+        });
+        store.set(rid, list);
+        return { regionId: rid, importedNotes: added };
+      }
+      throw new Error('mock midi engine: unknown tool ' + tool);
+    }
+    return { call, calls, store };
+  };
 
   let clipSeq = 0;
   function clip(track, startBar, lenBars, name, opts) {

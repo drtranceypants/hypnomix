@@ -38,7 +38,7 @@
       real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
       fadeIn: (memo ? memo[0] : 64) / sb, fadeOut: (memo ? memo[1] : 64) / sb, fadesKnown: !!memo,
     };
-    if (c.kind === 'midi') c.notes = [];
+    if (c.kind === 'midi') { c.notes = []; c.notesLoaded = false; }
     else {
       /* the coarse pass is a fallback while finer tiles load, and what the clip detail reads: a long region gets fewer points a
          beat so the arrays stay small (a two-hour region would take 2 MB at the full rate; at most COARSE_MAX points here) */
@@ -154,6 +154,17 @@
     }
   }
 
+  /* ── MIDI notes: one engine note as the page's, keeping noteId and channel (the piano roll edits by noteId) ── */
+  HX.mapMidiNote = function (n) {
+    return {
+      noteId: n.noteId != null ? String(n.noteId) : '',
+      t: typeof n.startRegionBeats === 'number' ? n.startRegionBeats : (typeof n.t === 'number' ? n.t : 0),
+      len: typeof n.lengthBeats === 'number' ? n.lengthBeats : (typeof n.len === 'number' ? n.len : 0.25),
+      pitch: typeof n.note === 'number' ? n.note : (typeof n.pitch === 'number' ? n.pitch : 60),
+      vel: typeof n.velocity === 'number' ? n.velocity : (typeof n.vel === 'number' ? n.vel : 100),
+      channel: typeof n.channel === 'number' ? n.channel : 1,
+    };
+  };
   /* region info (its gain: track_get_regions does not carry it), then one coarse pass into clip.peaks */
   const coarse = [];
   let coarseBusy = 0;
@@ -166,32 +177,42 @@
      reads as "the notes did not come across". Times are quarter-note beats from the region's start, as the page's own. */
   HX.notesFromEngine = function (r, lenBeats) {
     const out = [];
-    for (const n of (r && r.notes) || []) {
+    for (const n of (r && Array.isArray(r.notes) ? r.notes : Array.isArray(r) ? r : [])) {
       const t0 = +n.startRegionBeats, d = +n.lengthBeats, pitch = +n.note;
       if (!isFinite(t0) || !isFinite(pitch) || t0 >= lenBeats) continue;             // starts after the region ends: not heard
       const len = Math.max(0, isFinite(d) ? d : 0), t = Math.max(0, t0);
       if (t0 + len < 0) continue;                                                    // wholly before a trimmed start
-      out.push({ t, len: Math.max(1 / 64, Math.min(t0 + len, lenBeats) - t), pitch, vel: isFinite(+n.velocity) ? +n.velocity : 100 });
+      const o = { t, len: Math.max(1 / 64, Math.min(t0 + len, lenBeats) - t), pitch, vel: isFinite(+n.velocity) ? +n.velocity : 100 };
+      if (n.noteId != null) o.noteId = String(n.noteId);                             // the piano roll edits a note by its id
+      if (typeof n.channel === 'number') o.channel = n.channel;                      // and keeps its channel (MPE member channels)
+      out.push(o);
     }
     return out.sort((a, b) => a.t - b.t || a.pitch - b.pitch);
   };
   const noteQ = [];
   let noteBusy = 0;
+  /* Answers a promise of the clip's notes once this read is done: the piano roll (js/pianoroll.js) waits for it after an
+     edit, to show what the engine now holds. A clip whose notes were read before keeps showing them while it is read again. */
   function loadNotes(c) {
-    if (!c.real || c.temp || c.kind !== 'midi' || !HX.mcp.connected || !HX.mcp.tools.includes('midi_note_list')) return;
-    c.loading = true; c.noteErr = null;
-    if (!noteQ.includes(c)) noteQ.push(c);
-    pumpNotes();
+    if (!c || !c.real || c.temp || c.kind !== 'midi' || !HX.mcp.connected || !HX.mcp.tools.includes('midi_note_list')) return Promise.resolve(c && c.notes);
+    if (!c.notesLoaded) c.loading = true;
+    c.noteErr = null;
+    return new Promise((done) => {
+      let q = noteQ.find((x) => x.c === c);
+      if (!q) { q = { c, waiters: [] }; noteQ.push(q); }
+      q.waiters.push(done);
+      pumpNotes();
+    });
   }
   HX.loadClipNotes = loadNotes;
   function pumpNotes() {
     while (noteBusy < 2 && noteQ.length) {
-      const c = noteQ.shift();
+      const q = noteQ.shift(), c = q.c;
       noteBusy++;
       HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })
-        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.noteErr = null; })
+        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.notesLoaded = true; c.noteErr = null; })
         .catch((e) => { c.noteErr = e.message; HX.log('err', 'notes of ' + c.name + ' · ' + e.message); })
-        .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); pumpNotes(); });
+        .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); HX.emit('midiNotes', c.id); q.waiters.forEach((w) => w(c.notes)); pumpNotes(); });
     }
   }
   function pumpCoarse() {
@@ -285,6 +306,7 @@
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS });
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
+          else if (o.kind === 'midi') loadNotes(o);                                       // another client's note edits show up too
           return o;
         }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
