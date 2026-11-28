@@ -96,13 +96,13 @@ All engine fork paths below are relative to the public engine repository (https:
   - MIDI on Windows uses WinMME (`libs/backends/portaudio/winmmemidi_io.cc`), also built-in with no extra licence.
 - **ASIO (licensing blocker — defer or omit)**:
   - `libs/backends/portaudio/wscript:14` enables ASIO only when `pa_asio.h` is present (`WITH_ASIO`), and `tools/x-win/compile.sh:27-28` checks for `${PREFIX}/include/pa_asio.h`.
-  - **Licensing conflict**: The Steinberg ASIO SDK is proprietary and **GPL-incompatible** (its licence forbids redistribution of the SDK headers/source and conflicts with GPLv2+ Section 3's complete-corresponding-source requirement). Upstream's own GPL builds either omit ASIO or rely on a separate distributor-specific arrangement.
+  - **Licensing (to check before shipping ASIO)**: the ASIO SDK was long offered only under its own proprietary licence, which does not allow the headers to be redistributed with GPL source. Its publisher has since also offered it under GPLv3 (https://www.steinberg.net/developers/); the engine is GPLv2-or-later, so a GPLv3 build may be possible, but that has not been checked here. Note that upstream's cross-compile builds the PortAudio backend only when `pa_asio.h` is in the dependency stack (`tools/x-win/compile.sh:27-30`), so upstream's own Windows builds do use ASIO.
   - **Decision**: Ship Windows V1 with **PortAudio (WASAPI + DirectSound + MME + WDM-KS) and Dummy only**, with `WITH_ASIO` disabled. Document this clearly so Windows users know WASAPI is used (and can use WASAPI exclusive mode for low latency).
 
 ### 3.4 Required changes in the engine fork (`hypnomix-daw`)
 
 1. **Default backend on Windows** (`hypnomix/engine/hypnomix_engine.cc:420-421,508-509`):
-   - Currently `#ifdef __APPLE__` sets `o.backend = "CoreAudio"`, and non-Apple builds have no default (or fall through).
+   - Currently `#ifdef __APPLE__` sets `o.backend = "CoreAudio"`, and every other build defaults to `"JACK/Pipewire"` (`hypnomix/engine/hypnomix_engine.cc:510-511`), which a Windows kit does not ship.
    - **Fix**: Add `#elif defined(PLATFORM_WINDOWS)` → `o.backend = "PortAudio"`.
 2. **POSIX signals & `--parent-pid` on Windows** (`hypnomix/engine/hypnomix_engine.cc:865-868,907-917`):
    - `SIGHUP` and `SIGPIPE` (lines 867-868) do not exist on Windows; guard with `#ifndef PLATFORM_WINDOWS`.
@@ -123,7 +123,7 @@ All engine fork paths below are relative to the public engine repository (https:
 | `hypnomix/app/engine_addon.py:487` | `arc = stage / "engine.tar.gz"` | Keep `.tar.gz` for Windows too! Python's `tarfile` + `gzip` (`hypnomix/store/install.py:514`) unpacks `.tar.gz` natively on Windows with no external tools, and `engine_addon.pack()` already produces deterministic `.tar.gz` archives. |
 | `hypnomix/app/daw.py:65,103,183` | `NAME = "hypnomix-engine"`, `os.access(c, os.X_OK)` | Use `hypnomix-engine.exe` on Windows (`os.name == "nt"`). |
 | `hypnomix/app/daw.py:164-176` | `audio_args()` only handles `sys.platform == "darwin"` | On Windows, either let `hypnomix-engine.exe` default to PortAudio/WASAPI default output, or pass `-b PortAudio` and handle Dummy fallback when `NO_AUDIO` matches (`daw.py:120-121`). Update the Dummy fallback notice (`daw.py:646`) so it says Windows Sound settings on Windows instead of "System Settings → Sound". |
-| `hypnomix/app/daw.py:599-601` | `subprocess.Popen(..., start_new_session=True, ...)` | **`start_new_session=True` raises `ValueError` on Windows.** On `os.name == "nt"`, omit `start_new_session` and pass `creationflags=subprocess.CREATE_NEW_PROCESS_GROUP \| subprocess.CREATE_NO_WINDOW`. |
+| `hypnomix/app/daw.py:599-601` | `subprocess.Popen(..., start_new_session=True, ...)` | Python ignores `start_new_session` on Windows (it is an unused argument of the Windows `_execute_child`), so the engine gets no process group of its own there and a console window may open. On `os.name == "nt"`, pass `creationflags=subprocess.CREATE_NEW_PROCESS_GROUP \| subprocess.CREATE_NO_WINDOW`. |
 | `hypnomix/app/daw.py:705,729-736` | `_signal()` calls `p.terminate()` on Windows (`TerminateProcess`) | Send `signal.CTRL_BREAK_EVENT` first (with `CREATE_NEW_PROCESS_GROUP`) so the engine can shut down cleanly, falling back to `p.kill()` after `timeout`. |
 | `hypnomix/app/engine_addon.json` | Only `mac-arm64` | Add `"mac-intel"` and `"windows-x64"` entries with `url`, `sha256`, `size`. |
 | `packaging/windows/build_engine_archive.ps1` (or cross-platform `packaging/build_engine_archive.py`) | `packaging/mac/build_engine_archive.sh` is macOS-only (`lipo`, `check_kit.sh`) | Add a Python packager calling `engine_addon.pack()` directly so both macOS and Windows archives are built and checked with identical rules. |
@@ -131,7 +131,7 @@ All engine fork paths below are relative to the public engine repository (https:
 ### 3.6 Signing (Windows)
 
 - **Unsigned**: Works when downloaded by the app (no Mark-of-the-Web `Zone.Identifier` ADS is written by Python's downloader, unlike a browser download), though antivirus scanners (Microsoft Defender, VirusTotal) may still flag unsigned `.exe`/`.dll` files (as seen in `packaging/README.md:136`).
-- **Authenticode signing** (`packaging/README.md:156-157`): Sign `bin/hypnomix-engine.exe` and all bundled `.dll` files in the kit before packing with `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256` (using `HYPNOMIX_SIGNTOOL`, matching `packaging/README.md:156`). An OV certificate builds SmartScreen reputation over time; an EV certificate avoids SmartScreen immediately.
+- **Authenticode signing** (`packaging/README.md:156-157`): Sign `bin/hypnomix-engine.exe` and all bundled `.dll` files in the kit before packing with `signtool sign /fd SHA256 /tr <timestamp server> /td SHA256` (using `HYPNOMIX_SIGNTOOL`, matching `packaging/README.md:156`). An OV certificate builds SmartScreen reputation over time; an EV certificate avoids SmartScreen immediately.
 - **Release scan**: Add the engine archives to `.github/workflows/scan-release.yml` (Defender, ClamAV, VirusTotal) before publishing, matching the existing installer scan policy (`packaging/README.md:131-138`).
 
 ---
@@ -154,9 +154,9 @@ All engine fork paths below are relative to the public engine repository (https:
 1. **Intel macOS CI runner deprecation**: GitHub has deprecated `macos-13` and is sunsetting Intel macOS runners. *Mitigation*: Test `macos-15-intel` first; keep a documented fallback of building `x86_64` under Rosetta 2 (`arch -x86_64 /usr/local/bin/brew`) on an Apple-silicon Mac.
 2. **Homebrew `x86_64` `@rpath` and deployment target**: Homebrew bottles are built for the runner's macOS version; a binary linked against a macOS 15 bottle may fail on macOS 12/13 Intel Macs. *Mitigation*: Check `otool -l` (`LC_BUILD_VERSION` / `minos`) on every dylib in the kit, and document the minimum supported macOS version.
 3. **MSYS2 `glibmm` / `libsigc++` ABI mismatch**: Upstream requires `glibmm-2.4` + `sigc++-2.0` (`hypnomix/env.sh:4`), not `glibmm-2.68` / `sigc++-3.0`. *Mitigation*: Verify `pkg-config --modversion glibmm-2.4 sigc++-2.0` in Step 2.1 before committing to MSYS2; if MSYS2 has dropped 2.4/2.0, use upstream's `tools/x-win/compile.sh` cross-compile stack.
-4. **Windows `start_new_session=True` crash in `daw.py`**: `hypnomix/app/daw.py:601` will immediately raise `ValueError` on Windows when spawning the engine. *Mitigation*: Fix `daw.py` and add a Windows-compatible unit test in `tests/test_daw.py` before any Windows engine is published.
+4. **No process group for the engine on Windows**: `hypnomix/app/daw.py:601` relies on `start_new_session=True`, which Python silently ignores on Windows, so `CTRL_BREAK_EVENT` cannot reach the engine alone and `_signal()` falls back to `TerminateProcess` (no `--save-on-exit`). *Mitigation*: Fix `daw.py` and add a Windows-compatible unit test in `tests/test_daw.py` before any Windows engine is published.
 5. **Windows antivirus false positives**: Unsigned MinGW `.exe`/`.dll` binaries frequently trigger Defender/ML heuristics (`packaging/README.md:136`). *Mitigation*: Run `scan-release.yml` (Defender + ClamAV + VirusTotal) on every engine archive before adding its SHA-256 to `engine_addon.json`, and sign with Authenticode once a publisher certificate is available.
-6. **ASIO licensing**: Bundling Steinberg ASIO headers in a GPLv2+ binary creates a licence violation. *Mitigation*: Build PortAudio without `pa_asio.h` (`WITH_ASIO` off) and use WASAPI.
+6. **ASIO licensing**: the SDK's licence terms have to be checked before an ASIO build is published. *Mitigation*: Build PortAudio without `pa_asio.h` (`WITH_ASIO` off) and use WASAPI for V1; note that `tools/x-win/compile.sh:27-30` then leaves PortAudio out unless `ARDOURCFG` is set by hand.
 7. **Builder path leakage**: Windows/MSYS2 builds can embed `C:\Users\<runner>\...` or `/c/Users/...` into debug info or `config_text`. *Mitigation*: Build in a neutral path (`C:\b\h` or `/b/h`), pass `-ffile-prefix-map`, and extend `engine_addon.py:339` `HOME_PATH` to catch Windows and Linux home paths.
 
 ---
@@ -179,7 +179,7 @@ All engine fork paths below are relative to the public engine repository (https:
 ### Phase 2: Windows (`windows-x64`) — app & engine portability
 
 4. **Make `hypnomix/app/daw.py` and `hypnomix/app/engine_addon.py` Windows-ready** (in this repo):
-   - `daw.py`: Handle `hypnomix-engine.exe`, replace `start_new_session=True` with `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` on `os.name == "nt"`, send `CTRL_BREAK_EVENT` before `p.kill()`, update Dummy fallback notice for Windows.
+   - `daw.py`: Handle `hypnomix-engine.exe`, pass `creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` on `os.name == "nt"` (`start_new_session=True` is ignored there), send `CTRL_BREAK_EVENT` before `p.kill()`, update Dummy fallback notice for Windows.
    - `engine_addon.py`: Handle `bin/hypnomix-engine.exe`, Windows kit layout in `kit_problems()`, and Windows/Linux home-path regex in `HOME_PATH`.
    - *Test*: Run `tests.test_daw`, `tests.test_engine_addon`, `tests.test_repo_rules` on both `macos-latest` and `windows-latest` in `.github/workflows/tests.yml` (using a synthetic stand-in `hypnomix-engine.exe` or `.cmd` stub on Windows).
 5. **Port `hypnomix_engine.cc` to Windows** (in `hypnomix-daw`):
@@ -194,3 +194,9 @@ All engine fork paths below are relative to the public engine repository (https:
    - Test on a physical Windows machine with a real audio output device (WASAPI default output, playback, bounce, sample-rate change, unplugging device → Dummy fallback).
    - Scan with `scan-release.yml`, add `"windows-x64"` to `hypnomix/app/engine_addon.json`, and update `README.md`, `docs/ROADMAP.md`, `packaging/README.md`, and the wiki articles (`18-daw.html`, `28-ardour.html`).
    - *Test*: Full `tests.test_repo_rules`, `tests.test_wiki`, `tests.test_engine_addon`, and `tests.test_daw` on macOS and Windows.
+
+---
+
+## 7. Outside sources
+
+The claims not tied to a file in either repository come from: GitHub-hosted runner images and their retirement notices (https://github.com/actions/runner-images), MSYS2 package lists (https://packages.msys2.org), PortAudio host APIs (https://www.portaudio.com), Python's `subprocess` on Windows (https://docs.python.org/3/library/subprocess.html#windows-popen-helpers) and the ASIO SDK licence (https://www.steinberg.net/developers/). The CI times and sizes in section 4 are estimates, not measurements.
