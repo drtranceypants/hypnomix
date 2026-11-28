@@ -488,6 +488,12 @@ button { cursor: default; }
 .clip-menu { position: fixed; z-index: 60; min-width: 150px; background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--shadow); padding: var(--s1); display: flex; flex-direction: column; gap: 2px; }
 .clip-menu-item { display: block; width: 100%; text-align: left; padding: var(--s2) var(--s4); border: 0; border-radius: var(--r1); background: transparent; color: var(--tx0); font: inherit; cursor: pointer; }
 .clip-menu-item:hover, .clip-menu-item:focus-visible { background: var(--bg2); outline: 2px solid var(--acc); outline-offset: -2px; }
+.clip-fx { flex: 1 1 320px; min-width: 260px; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); overflow-y: auto; }
+.clip-fx-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2) var(--s3); }
+.clip-fx-head b { color: var(--tx0); font-size: var(--fs-s); }
+.clip-fx-head small { color: var(--tx2); font-size: var(--fs-xs); }
+.clip-fx-list { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: flex-start; }
+.clip-fx-add { width: auto; padding: var(--s2) var(--s4); align-self: flex-start; cursor: pointer; }
 
 /* ───────────── browser ───────────── */
 .browser { display: flex; flex-direction: column; }

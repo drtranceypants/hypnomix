@@ -1660,11 +1660,12 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         self.assertTrue(set(gone) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in names if DA.group_of(n) == "regions"}, gone)
         self.assertFalse([n for n in full if DA.group_of(n) == "regions"])       # a group is put away whole, never in part
         # asked for regions last: it stays, and the groups asked for longest ago (markers, then transport: the live
-        # warp tools made regions five bigger) are the ones put away, whole
+        # warp tools made regions five bigger, the six region_fx tools six more,
+        # and the plug-in scan and editor tools tipped plugins over too) are the ones put away, whole
         order = [g for g in DA.GROUPS if g != "regions"] + ["regions"]
         away = []
         again = DA.offered(names, enabled=order, put_away=away)
-        self.assertEqual(away, ["markers", "transport"])
+        self.assertEqual(away, ["markers", "transport", "plugins"])
         self.assertIn("region_move_to_sample", again)
         self.assertLessEqual(len(again), DA.MAX_OFFERED)
         few = DA.offered(names, enabled=("regions",))
@@ -1737,10 +1738,10 @@ class MidiInputsAndMpe(unittest.TestCase):
     def test_the_shape_has_the_eight_and_its_note_says_how_many(self):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
-        self.assertEqual(N_TOOLS, 163)
-        self.assertEqual(self.names[-19:-11], list(self.MPE))             # the engine's own order (automation, tempo, then the 3 plug-in scan tools; the 3 editor tools sit before them)
+        self.assertEqual(N_TOOLS, 169)
+        self.assertEqual(self.names[-25:-17], list(self.MPE))             # the engine's own order (automation, tempo, the 3 plug-in scan tools, then region_fx; the 3 editor tools sit before them)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
-        self.assertEqual(len(self.without()), 155)
+        self.assertEqual(len(self.without()), 161)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
         self.assertEqual(mpe["required"], ["track_id", "zone"])
         self.assertEqual(mpe["properties"]["zone"]["enum"], ["off", "lower", "upper"])
@@ -1825,7 +1826,7 @@ class MidiInputsAndMpe(unittest.TestCase):
         self.assertTrue(DA.CORE <= set(full))
         self.assertIn("session_save", full)
         self.assertTrue(set(cut) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in self.names if DA.group_of(n) in away}, cut)
-        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS]     # 144: no group put away
+        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS and not n.startswith("region_fx_")]     # no group put away
         cut_mpe, away_mpe = [], []
         self.assertLessEqual(len(DA.offered(mpe_engine, enabled=DA.GROUPS, cut=cut_mpe, put_away=away_mpe)), DA.MAX_OFFERED)
         self.assertEqual(away_mpe, [])
@@ -1913,7 +1914,7 @@ class AutomationAndTempo(unittest.TestCase):
         return sent, CH.CHAT["daw_tools"]["daw_more_tools"]
 
     def test_the_shape_has_them_at_the_end_in_the_engines_order(self):
-        self.assertEqual(self.names[-11:-3], list(self.AUTO + self.TEMPO))   # the engine lists plugin_rescan, _scan_status, _blocklist after them
+        self.assertEqual(self.names[-17:-9], list(self.AUTO + self.TEMPO))   # the engine lists plugin_rescan, _scan_status, _blocklist, then the 6 region_fx tools after them
         self.assertEqual(set(self.AUTO), DA.AUTOMATION_TOOLS)
         self.assertEqual(set(self.TEMPO), DA.TEMPO_TOOLS)
         w = next(t for t in self.tools if t["name"] == "automation_write")["inputSchema"]

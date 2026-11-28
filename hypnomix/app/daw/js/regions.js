@@ -245,6 +245,10 @@
         if (f) HX.emit('param', { trackId: f.track.id, param: 'regionFades', key: c.id });
       }
     }
+    if (typeof info.fx_count === 'number' && info.fx_count !== c.fxCount) {
+      c.fxCount = info.fx_count;
+      HX.arrange.dirty = true;
+    }
   }
   HX.readRegionInfo = readGain;
   async function fillCoarse(c) {
@@ -283,7 +287,7 @@
     HX.allTracks().forEach((t) => t.clips.forEach((c) => {
       const o = keep && keep.get(c.id);
       if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) { c.notes = o.notes; c.notesAt = o.notesAt; rereadNotes(c); }
-      else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr });
+      else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr, fx: o.fx, fxCount: o.fxCount, _fxAsked: o._fxAsked });
       else loadClip(c);
     }));
     keep = null;
@@ -507,6 +511,85 @@
     undo: 'insert file', imported: true,
     get: () => null, apply() {}, call: () => null,
     tracks: (op) => [op.trackId].concat((op.after && op.after.trackIds) || []),
+  };
+  /* per-region effects (region_fx_*): add, remove and bypass are engine undo steps; parameter edits undo by re-sending before */
+  async function relistClipFx(op) {
+    const c = findC(op.key);
+    if (c && c.real && HX.regionFx && HX.regionFx.isLive()) {
+      await HX.regionFx.list(c).catch(() => {});
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('select');
+    }
+  }
+  H.regionFxAdd = {
+    undo: 'add region effect',
+    get: () => null,
+    apply(op, v) {
+      const c = findC(op.key); if (!c || (c.real && HX.regionFx && HX.regionFx.isLive())) return;
+      if (v) {
+        const added = HX.mockRegionFx && HX.mockRegionFx.add(op.key, v.plugin || v);
+        if (added) op._addedId = added.id;
+      } else if (HX.mockRegionFx) {
+        const id = op._addedId || (c.fx && c.fx.length ? c.fx[c.fx.length - 1].id : null);
+        if (id) HX.mockRegionFx.remove(op.key, id);
+      }
+      c.fxCount = (c.fx && c.fx.length) || 0;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('select');
+    },
+    call: (op, v) => (v ? { tool: 'region_fx_add', args: { region_id: op.key, plugin_id: v.pluginId } } : null),
+    done: relistClipFx,
+  };
+  H.regionFxRemove = {
+    undo: 'remove region effect',
+    get: (op) => op.before,
+    apply(op, v) {
+      const c = findC(op.key); if (!c || (c.real && HX.regionFx && HX.regionFx.isLive())) return;
+      c.fx = c.fx || [];
+      if (v && v.fx) {
+        const copy = Object.assign({}, v.fx, { params: (v.fx.params || []).map((p) => Object.assign({}, p)) });
+        if (!c.fx.some((e) => e.id === copy.id)) c.fx.splice(Math.min(v.index || 0, c.fx.length), 0, copy);
+      } else if (HX.mockRegionFx && op.before && op.before.fx) {
+        HX.mockRegionFx.remove(op.key, op.before.fx.id);
+      }
+      c.fxCount = (c.fx && c.fx.length) || 0;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('select');
+    },
+    call: (op, v) => (!v ? { tool: 'region_fx_remove', args: { region_id: op.key, index: op.before.index } } : null),
+    done: relistClipFx,
+  };
+  H.regionFxEnabled = {
+    undo: 'toggle region effect',
+    get: (op) => {
+      const c = findC(op.key);
+      const fx = c && c.fx && (c.fx.find((e) => e.id === op.fxId) || c.fx[op.fxIndex]);
+      return fx ? !!fx.on : undefined;
+    },
+    apply(op, v) {
+      const c = findC(op.key); if (!c || (c.real && HX.regionFx && HX.regionFx.isLive())) return;
+      const fx = c.fx && (c.fx.find((e) => e.id === op.fxId) || c.fx[op.fxIndex]);
+      if (fx) fx.on = !!v;
+      HX.emit('select');
+    },
+    call: (op, v) => ({ tool: 'region_fx_set_enabled', args: { region_id: op.key, index: op.fxIndex, enabled: !!v } }),
+    done: relistClipFx,
+  };
+  H.regionFxParam = {
+    get: (op) => {
+      const c = findC(op.key);
+      const fx = c && c.fx && (c.fx.find((e) => e.id === op.fxId) || c.fx[op.fxIndex]);
+      const p = fx && fx.params && fx.params[op.pIdx];
+      return p ? p.v : undefined;
+    },
+    apply(op, v) {
+      const c = findC(op.key); if (!c) return;
+      const fx = c.fx && (c.fx.find((e) => e.id === op.fxId) || c.fx[op.fxIndex]);
+      const p = fx && fx.params && fx.params[op.pIdx];
+      if (p) p.v = Math.max(p.min, Math.min(p.max, Number(v)));
+      HX.emit('select');
+    },
+    call: (op, v) => ({ tool: 'region_fx_set_parameter', args: { region_id: op.key, index: op.fxIndex, control: op.control, value: v } }),
   };
 
   HX.isRegionOp = (op) => !!H[op.param] && !H[op.param].storeOwned;

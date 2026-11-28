@@ -374,12 +374,13 @@
   let pick = null;
   function closePick() { if (pick) { pick.remove(); pick = null; } }
   document.addEventListener('pointerdown', (e) => { if (pick && !pick.contains(e.target)) closePick(); });
-  function picker(t, anchor) {
+  function picker(t, anchor, onPick) {
     closePick();
-    const all = HX.liveEngine.plugins || [];
+    const all = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_FX_PLUGINS || []); // mock plug-ins only offline, never offered to a real engine
     const midi = t.kind === 'midi';
     const rank = (p) => (/^hypnomix/i.test(p.name) ? 0 : p.isEffect ? 1 : p.isInstrument ? (midi ? 1 : 3) : 2);
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    const choose = onPick || ((p) => HX.liveEngine.addPlugin(t, p));
     const r = anchor.getBoundingClientRect();
     const q = h('input', { placeholder: 'Search by name or kind (reverb, synth…)', spellcheck: 'false' });
     const ul = h('div.pick-list');
@@ -389,16 +390,16 @@
       shown = list.filter((p) => !s || (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + p.typeLabel).toLowerCase().includes(s)).slice(0, 60);
       sel = Math.min(sel, Math.max(0, shown.length - 1));
       ul.innerHTML = '';
-      shown.forEach((p, i) => ul.append(h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); HX.liveEngine.addPlugin(t, p); } },
+      shown.forEach((p, i) => ul.append(h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); choose(p); } },
         h('span', null, p.name), h('small', null, (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : '')))));
       if (!shown.length) ul.append(h('div.pick-item', { style: { color: 'var(--tx3)' } }, 'No matches'));
     };
     q.addEventListener('input', () => { sel = 0; draw(); });
     q.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Escape') closePick();
+      if (e.key === 'Escape') { closePick(); if (anchor && anchor.focus) anchor.focus(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = HX.clamp(sel + (e.key === 'ArrowDown' ? 1 : -1), 0, shown.length - 1); draw(); }
-      else if (e.key === 'Enter' && shown[sel]) { const p = shown[sel]; closePick(); HX.liveEngine.addPlugin(t, p); }
+      else if (e.key === 'Enter' && shown[sel]) { const p = shown[sel]; closePick(); choose(p); }
     });
     pick = h('div.hx-pick', { style: { left: Math.min(r.left, innerWidth - 300) + 'px', bottom: (innerHeight - r.top + 6) + 'px' } }, q, ul);
     document.body.append(pick); draw(); q.focus();
@@ -506,6 +507,58 @@
     if (HX.warp) HX.warp.mountClip(wrap, cv, t, c);
     requestAnimationFrame(() => drawClipDetail(cv, t, c));
     HX._clipGainEl = gain;
+
+    /* Clip effects section (order shown = processing order); hidden when the engine has no region_fx_* tools */
+    if (HX.regionFx.hidden() || c.kind === 'midi') return;   // the engine's region effects are audio-only
+    if (HX.regionFx.isLive() && c.real && !c._fxAsked) { c._fxAsked = true; HX.regionFx.list(c).then(() => HX.emit('select')).catch(() => {}); }
+    const fxList = c.fx || [];
+    const fxSec = h('div.clip-fx', { 'aria-label': 'Clip effects' },
+      h('div.clip-fx-head', null,
+        h('b', null, 'Effects on this clip only'),
+        h('small', { style: { color: 'var(--tx2)', marginLeft: '6px' } }, 'Use for one phrase or one take; the rest of the track is untouched.')),
+      h('div.clip-fx-list', null,
+        ...fxList.map((fx) => {
+          const card = h('div.dev' + (fx.on ? '' : '.off'), { 'data-rfx-id': fx.id },
+            h('div.dev-h', null,
+              h('button.dev-on' + (fx.on ? '.on' : ''), {
+                'aria-label': (fx.on ? 'Bypass ' : 'Enable ') + fx.name,
+                onclick: () => HX.regionFx.setEnabled(t, c, fx, !fx.on),
+              }),
+              h('span.dev-n', null, fx.name),
+              h('button.dev-x', {
+                'aria-label': 'Remove ' + fx.name,
+                onclick: () => HX.regionFx.remove(t, c, fx),
+              }, '×')),
+            h('div.dev-b', null,
+              ...(fx.params || []).map((p, pi) => {
+                const pv = h('span.pv', null, p.v.toFixed(1) + (p.unit ? ' ' + p.unit : ''));
+                const inp = h('input', {
+                  type: 'range', min: p.min, max: p.max, step: (p.max - p.min) / 100 || 0.1, value: p.v,
+                  'aria-label': fx.name + ' ' + p.n,
+                  oninput: (e) => { pv.textContent = parseFloat(e.target.value).toFixed(1) + (p.unit ? ' ' + p.unit : ''); },
+                  onchange: (e) => HX.regionFx.setParam(t, c, fx, pi, parseFloat(e.target.value)), /* one engine undo step per gesture */
+                });
+                return h('div.param', null, h('span.pn', null, p.n), inp, pv);
+              })));
+          return card;
+        })),
+      (() => {
+        const btn = h('button.dev-add.live.clip-fx-add', {
+          onclick: () => picker(t, btn, (p) => {
+            HX._focusClipFxAfterAdd = true;
+            HX.regionFx.add(t, c, p);
+          }),
+          'data-info': 'Add an effect to this clip only',
+        }, '+ Add effect');
+        return btn;
+      })());
+    chain.append(fxSec);
+    if (HX._focusClipFxAfterAdd) {
+      HX._focusClipFxAfterAdd = false;
+      const cards = fxSec.querySelectorAll('.clip-fx-list .dev .dev-on');
+      const target = (cards && cards.length ? cards[cards.length - 1] : fxSec.querySelector('.clip-fx-add'));
+      if (target && target.focus) target.focus();
+    }
   }
   function drawClipDetail(cv, t, c) {
     const w = cv.clientWidth, hh = cv.clientHeight;

@@ -24,6 +24,7 @@ import json, math, os, re, unicodedata
 READ_ONLY = frozenset({
     "hello_world", "session_get_info", "session_list_snapshots", "transport_get_state", "markers_list",
     "tracks_list", "track_get_info", "track_get_regions", "track_get_fader", "region_get_info", "region_get_peaks",
+    "region_fx_list", "region_fx_get_description",
     "plugin_get_description", "plugin_list_available", "plugin_scan_status", "plugin_editor_state", "plugin_editor_open", "plugin_editor_close", "midi_note_list", "midi_note_get_json", "meters_get",
     "export_status", "region_get_warp", "playlist_list", "take_list", "plugin_get_sidechain", "group_list",
     "session_get_card", "cue_list", "ab_list",
@@ -609,6 +610,8 @@ TITLES = {
     "region_set_warp_mode": "Change a region's warp mode", "region_set_follow_tempo": "Make a region follow the tempo",
     "region_bake_warp": "Render a region's warp into files", "warp_set_options": "Change the warp cache settings",
     "region_mute": "Mute or unmute a region", "region_remove": "Remove a region from the timeline",
+    "region_fx_add": "Add a clip effect", "region_fx_remove": "Remove a clip effect",
+    "region_fx_set_enabled": "Switch a clip effect on or off", "region_fx_set_parameter": "Change a clip effect setting",
     "plugin_set_parameter_by_index_value": "Change a plug-in setting", "plugin_set_parameter_by_index_interface": "Change a plug-in setting",
     "plugin_set_parameter_by_control_value": "Change a plug-in setting", "plugin_set_parameter_by_control_interface": "Change a plug-in setting",
     "plugin_set_enabled": "Switch a plug-in on or off", "plugin_remove": "Remove a plug-in", "plugin_reorder": "Reorder plug-ins",
@@ -657,7 +660,7 @@ UNDO_STEP = frozenset("""
     region_set_gain_linear region_set_gain_db region_normalize region_split region_resize_samples region_resize_bbt
     region_copy_to_sample region_copy_to_bbt region_copy_by_samples region_copy_by_beats region_move_to_sample
     region_move_to_bbt region_move_by_samples region_move_by_beats region_set_fades region_set_envelope region_mute
-    region_remove region_set_warp region_clear_warp transport_loop_location_samples transport_loop_location_bbt markers_add markers_add_range_samples markers_add_range_bbt markers_set_auto_loop_samples
+    region_remove region_fx_add region_fx_remove region_fx_set_enabled region_set_warp region_clear_warp transport_loop_location_samples transport_loop_location_bbt markers_add markers_add_range_samples markers_add_range_bbt markers_set_auto_loop_samples
     markers_set_auto_loop_bbt markers_hide_auto_loop markers_set_auto_punch_samples markers_set_auto_punch_bbt
     markers_hide_auto_punch markers_delete_by_location_id markers_delete_by_name markers_rename_by_location_id
     markers_rename_by_name midi_region_add_samples midi_region_add_bbt midi_note_add_region_beat midi_note_add_sample
@@ -935,7 +938,7 @@ CORE = frozenset("""
 GROUPS = ("regions", "markers", "transport", "plugins", "tracks", "session", "midi", "cues", "mpe", "automation", "tempo",
           "other")
 GROUP_ABOUT = {
-    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), peaks, remove",
+    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), peaks, remove, effects on one audio region",
     "markers": "markers and the loop / punch ranges",
     "transport": "play, stop, move the playhead, loop and speed",
     "plugins": "the rest of the plug-in tools: other ways to set a parameter, reorder, place, add by unique id",
