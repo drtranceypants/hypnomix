@@ -156,7 +156,7 @@ until the new one has run once); inside the app, `Hypnomix.app/Contents/Resource
 build's kit: still found for one more version, and nothing depends on it); the folder next to the Python the app runs on
 (not looked in when the app runs inside `Hypnomix.app`); and, for developers only, a source build of the engine in the
 folder that `HYPNOMIX_ENGINE_SRC` names (nothing is guessed). It runs it on a free port (`--port N`, so it never collides with a
-HypnoMix Studio window on 4820) with the session, and waits for its `HYPNOMIX-ENGINE READY port=N` line. Extra arguments
+HypnoMix Studio window on 4820) with `--no-websockets` and the session, and waits for its `HYPNOMIX-ENGINE READY port=N` line. The app starts the engine with its network surface turned off; only this computer can reach it. Extra arguments
 (for example `-b "None (Dummy)"` with no audio interface) go in `HYPNOMIX_ENGINE_ARGS` or `"args"` in `daw.json`.
 Without a backend there, on a Mac the app is written to add the default output device (`--output-device`, read from
 System Settings → Sound; not yet tried with a real sound card) and `--input-device None`: the engine's CoreAudio backend otherwise takes the first device in its list (a
