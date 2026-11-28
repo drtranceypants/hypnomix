@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (152 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (158 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3575,6 +3575,125 @@
     "bar"
    ],
    "title_len": 9
+  },
+  {
+   "name": "region_fx_list",
+   "desc_len": 46,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "region_fx_add",
+   "desc_len": 122,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    },
+    "plugin_id": {
+     "type": "string"
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "region_id",
+    "plugin_id"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "region_fx_remove",
+   "desc_len": 82,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "region_id",
+    "index"
+   ],
+   "title_len": 20
+  },
+  {
+   "name": "region_fx_set_enabled",
+   "desc_len": 89,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "region_id",
+    "index",
+    "enabled"
+   ],
+   "title_len": 25
+  },
+  {
+   "name": "region_fx_get_description",
+   "desc_len": 65,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "region_id",
+    "index"
+   ],
+   "title_len": 29
+  },
+  {
+   "name": "region_fx_set_parameter",
+   "desc_len": 64,
+   "properties": {
+    "region_id": {
+     "type": "string"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "control": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "value": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "region_id",
+    "index",
+    "control",
+    "value"
+   ],
+   "title_len": 27
   }
  ]
 }

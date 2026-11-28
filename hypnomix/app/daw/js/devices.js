@@ -177,7 +177,7 @@
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
     const choose = onPick || ((p) => HX.liveEngine.addPlugin(t, p));
     const r = anchor.getBoundingClientRect();
-    const q = h('input', { placeholder: 'Search plug-ins', spellcheck: 'false' });
+    const q = h('input', { placeholder: HX.mcp.connected ? "Search the engine's plug-ins" : 'Search plug-ins', spellcheck: 'false' });
     const ul = h('div.pick-list');
     let sel = 0, shown = [];
     const draw = () => {
@@ -192,7 +192,7 @@
     q.addEventListener('input', () => { sel = 0; draw(); });
     q.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Escape') closePick();
+      if (e.key === 'Escape') { closePick(); if (anchor && anchor.focus) anchor.focus(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = HX.clamp(sel + (e.key === 'ArrowDown' ? 1 : -1), 0, shown.length - 1); draw(); }
       else if (e.key === 'Enter' && shown[sel]) { const p = shown[sel]; closePick(); choose(p); }
     });
@@ -302,12 +302,21 @@
         })),
       (() => {
         const btn = h('button.dev-add.live.clip-fx-add', {
-          onclick: () => picker(t, btn, (p) => HX.regionFx.add(t, c, p)),
+          onclick: () => picker(t, btn, (p) => {
+            HX._focusClipFxAfterAdd = true;
+            HX.regionFx.add(t, c, p);
+          }),
           'data-info': 'Add an effect to this clip only',
         }, '+ Add effect');
         return btn;
       })());
     chain.append(fxSec);
+    if (HX._focusClipFxAfterAdd) {
+      HX._focusClipFxAfterAdd = false;
+      const cards = fxSec.querySelectorAll('.clip-fx-list .dev .dev-on');
+      const target = (cards && cards.length ? cards[cards.length - 1] : fxSec.querySelector('.clip-fx-add'));
+      if (target && target.focus) target.focus();
+    }
   }
   function drawClipDetail(cv, t, c) {
     const w = cv.clientWidth, hh = cv.clientHeight;

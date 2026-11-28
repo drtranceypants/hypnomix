@@ -305,7 +305,8 @@
             params = ((d && d.parameters) || [])
               .filter((p) => p.isControl && p.isInput && !p.isHidden)
               .map((p) => ({
-                n: p.label, v: p.currentValue, min: p.lower, max: p.upper, unit: '', control: p.index,
+                n: p.label, v: p.currentValue, min: p.lower, max: p.upper, unit: '',
+                control: p.controlId != null ? p.controlId : p.index,
               }));
           } catch (e) {}
           return {
@@ -326,6 +327,13 @@
       return list;
     },
     async add(t, c, plugin) {
+      if (HX.commit && HX.opHandlers && HX.opHandlers.regionFxAdd) {
+        const pid = plugin.pluginId || plugin.uniqueId || plugin.name;
+        return HX.commit('Add ' + plugin.name + ' to ' + c.name, [{
+          trackId: t ? t.id : '', param: 'regionFxAdd', key: c.id,
+          before: null, after: { pluginId: pid, name: plugin.name, plugin },
+        }]);
+      }
       if (this.isLive() && c.real) {
         await HX.mcp.call('region_fx_add', { region_id: c.id, plugin_id: plugin.pluginId || plugin.uniqueId });
         await this.list(c);
@@ -338,6 +346,14 @@
       HX.emit('session');
     },
     async remove(t, c, fx) {
+      if (HX.commit && HX.opHandlers && HX.opHandlers.regionFxRemove) {
+        const idx = typeof fx.index === 'number' ? fx.index : ((c.fx || []).findIndex((e) => e.id === fx.id));
+        const snapFx = Object.assign({}, fx, { params: (fx.params || []).map((p) => Object.assign({}, p)) });
+        return HX.commit('Remove ' + fx.name + ' from ' + c.name, [{
+          trackId: t ? t.id : '', param: 'regionFxRemove', key: c.id,
+          before: { index: Math.max(0, idx), fx: snapFx }, after: null,
+        }]);
+      }
       if (this.isLive() && c.real) {
         await HX.mcp.call('region_fx_remove', { region_id: c.id, index: fx.index });
         await this.list(c);
@@ -350,6 +366,14 @@
       HX.emit('session');
     },
     async setEnabled(t, c, fx, on) {
+      if (HX.commit && HX.opHandlers && HX.opHandlers.regionFxEnabled) {
+        const idx = typeof fx.index === 'number' ? fx.index : ((c.fx || []).findIndex((e) => e.id === fx.id));
+        return HX.commit((on ? 'Enable ' : 'Bypass ') + fx.name + ' on ' + c.name, [{
+          trackId: t ? t.id : '', param: 'regionFxEnabled', key: c.id,
+          fxIndex: Math.max(0, idx), fxId: fx.id,
+          before: !!fx.on, after: !!on,
+        }]);
+      }
       if (this.isLive() && c.real) {
         await HX.mcp.call('region_fx_set_enabled', { region_id: c.id, index: fx.index, enabled: !!on });
         await this.list(c);
@@ -360,9 +384,18 @@
       HX.emit('select');
     },
     async setParam(t, c, fx, pIdx, val) {
+      const p = fx.params && fx.params[pIdx];
+      const control = p && p.control != null ? p.control : pIdx;
+      if (HX.commit && HX.opHandlers && HX.opHandlers.regionFxParam) {
+        const idx = typeof fx.index === 'number' ? fx.index : ((c.fx || []).findIndex((e) => e.id === fx.id));
+        const before = p ? p.v : val;
+        return HX.commit(c.name + ' · ' + fx.name + ' ' + (p ? p.n : pIdx), [{
+          trackId: t ? t.id : '', param: 'regionFxParam', key: c.id,
+          fxIndex: Math.max(0, idx), fxId: fx.id, pIdx, control,
+          before, after: val,
+        }]);
+      }
       if (this.isLive() && c.real) {
-        const p = fx.params && fx.params[pIdx];
-        const control = p && p.control != null ? p.control : pIdx;
         await HX.mcp.call('region_fx_set_parameter', { region_id: c.id, index: fx.index, control, value: val });
         if (p) p.v = val;
       } else {
