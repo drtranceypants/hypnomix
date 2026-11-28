@@ -134,5 +134,61 @@ Promise.all([
         self.assertEqual(r["btnCountWhenMissing"], 0)
 
 
+class RealEngineStateWithoutHasEditor(unittest.TestCase):
+    """The real engine answers plugin_editor_state with {ok, open, title, width, height} and no hasEditor."""
+    def test_missing_hasEditor_is_unknown_and_a_refusal_hides_the_button(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+var devEl = document.createElement('div');
+devEl.id = 'devices';
+var devSub = document.createElement('span');
+devSub.id = 'devSub';
+document.body.append(devEl);
+HX.$ = function (s) { return s === '#devices' ? devEl : s === '#devSub' ? devSub : null; };
+HX.$$ = function (s, root) { return (root || devEl).querySelectorAll(s); };
+HX.clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+HX.fitCanvas = function () { return { clearRect: function () {}, beginPath: function () {}, moveTo: function () {}, lineTo: function () {}, stroke: function () {}, fill: function () {}, closePath: function () {}, fillText: function () {}, setLineDash: function () {} }; };
+HX.css = function () { return '#aaa'; };
+var requestAnimationFrame = function () {};
+HX.liveEngine = {};
+HX.mcp = { connected: false, tools: [], has: function () { return true; } };
+HX.toast = function (m) { HX._toast = m; };
+var calls = [];
+HX.mockDeviceTools.call = function (name, args) {
+  calls.push(name + ':' + args.track + ':' + args.plugin);
+  if (name === 'plugin_editor_state') return Promise.resolve({ ok: true, open: false, title: 'x', width: 0, height: 0 });
+  return Promise.reject(new Error('this plug-in has no window; use its controls'));
+};
+HX.track('a').devices.push(
+  { id: 'd1', name: 'ACE EQ', kind: 'eq', on: true, params: [{ n: 'Amount', v: 20, min: 0, max: 100, unit: '%' }] },
+  { id: 'd2', name: 'hx Smooth', kind: 'hx', on: true, params: [{ n: 'Amount', v: 20, min: 0, max: 100, unit: '%' }] }
+);
+HX.select('a');
+HX.mountDevices();
+var out = {};
+function n() { return devEl.all(function (el) { return el.cls.indexOf('dev-ed') >= 0; }).length; }
+Promise.all([
+  HX.loadPluginEditorState(HX.track('a'), HX.track('a').devices[0], 0),
+  HX.loadPluginEditorState(HX.track('a'), HX.track('a').devices[1], 1),
+]).then(function () {
+  out.before = n();
+  return HX.togglePluginEditor(HX.track('a'), HX.track('a').devices[0], 0);
+}).then(function () {
+  out.after = n();
+  out.toast = HX._toast;
+  out.calls = calls;
+  print(JSON.stringify(out));
+});
+""",
+            ["store.js", "mock.js", "devices.js"],
+        )
+        self.assertEqual(r["before"], 1)          # the plug-in shows it, the HypnoMix device does not
+        self.assertEqual(r["after"], 0)           # the refusal hides it
+        self.assertIn("no window", r["toast"])
+        self.assertIn("plugin_editor_open:a:0", r["calls"])
+
+
 if __name__ == "__main__":
     unittest.main()
