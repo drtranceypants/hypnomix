@@ -278,4 +278,49 @@
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
     },
   };
+
+  /* mock engine warp store: mirrors region_get_warp / region_set_warp / region_clear_warp */
+  const warpStore = new Map();
+  function cloneAnchors(list) {
+    return (list || []).map((a) => ({
+      source_time: Number(a.source_time),
+      timeline_time: Number(a.timeline_time),
+    })).sort((a, b) => a.timeline_time - b.timeline_time);
+  }
+  HX.mockWarp = {
+    reset() { warpStore.clear(); },
+    region_get_warp(args) {
+      const rid = args && (args.region_id || args.regionId);
+      const anchors = cloneAnchors(warpStore.get(rid) || []);
+      return {
+        regionId: rid,
+        warped: anchors.length > 0,
+        anchors,
+        playingSources: [],
+        originalSources: [],
+      };
+    },
+    region_set_warp(args) {
+      const rid = args && (args.region_id || args.regionId);
+      const anchors = cloneAnchors(args && args.anchors);
+      if (anchors.length) warpStore.set(rid, anchors);
+      else warpStore.delete(rid);
+      return {
+        regionId: rid,
+        previousRegionId: rid,
+        warped: anchors.length > 0,
+        anchors,
+      };
+    },
+    region_clear_warp(args) {
+      const rid = args && (args.region_id || args.regionId);
+      warpStore.delete(rid);
+      return {
+        regionId: rid,
+        previousRegionId: rid,
+        warped: false,
+        anchors: [],
+      };
+    },
+  };
 })();

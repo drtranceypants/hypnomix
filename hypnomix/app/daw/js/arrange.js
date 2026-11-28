@@ -255,6 +255,7 @@
     const ink = colors.light ? shade(col, 0.42) : col; // waveforms need more contrast on the pale body
     if (c.kind === 'midi') drawNotes(ctx, c, x, by, w, bh, ink);
     else drawWave(ctx, c, x, by, w, bh, ink, prev);
+    if (HX.warp && c.kind === 'audio') HX.warp.drawArrange(ctx, c, x, by, w, bh, colors);
     // fades: the faded corner is shaded, and the selected or hovered clip shows its handles (drag them)
     ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
     const fi = c.fadeIn * S.ui.zoom, fo = c.fadeOut * S.ui.zoom;

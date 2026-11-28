@@ -263,6 +263,7 @@
       cv);
     chain.append(wrap);
     if (HX.envelope && c.kind !== 'midi') HX.envelope.mount(wrap, cv, t, c, () => drawClipDetail(cv, t, c));
+    if (HX.warp) HX.warp.mountClip(wrap, cv, t, c);
     requestAnimationFrame(() => drawClipDetail(cv, t, c));
     HX._clipGainEl = gain;
   }

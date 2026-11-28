@@ -390,6 +390,10 @@ one engine undo step:
 | 0 | `regionMute` | `region_mute` | mute / unmute region |
 | Delete / Backspace | `regionRemove` | `region_remove` | remove region |
 | drop files, or **Import…** | `regionImport` | `session_import_audio` | insert file |
+| Clip view: drag / add / delete warp handle | `regionWarp` | `region_set_warp` (sent once, on release) | warp region |
+| Clip view: **Clear warp** | `regionClearWarp` | `region_clear_warp` | clear region warp |
+
+**Warp marker handles** (`daw/js/warp.js`, with minimal hooks in `devices.js` and `arrange.js`). For the selected audio clip, the Clip view reads `region_get_warp` and draws each anchor as a draggable handle on the waveform (plus thin marker lines on the clip in the Arrangement). Snapping is off by default and only snaps to the grid when holding `Shift` (never quantise-all); dragging displays the ms delta and refuses crossing neighbours or leaving the clip. Double-click adds an anchor, `Delete`/`Backspace` removes the selected anchor, and **Clear warp** calls `region_clear_warp`. Every gesture commits once on release as one engine undo step.
 
 Undo and redo of these run `session_undo` / `session_redo` one step at a time and check each step's name; when the
 engine's last step is not this edit (the Assistant or another client changed the session), it is put back and

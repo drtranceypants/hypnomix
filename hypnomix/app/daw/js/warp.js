@@ -1,0 +1,414 @@
+/* HypnoMix · warp marker handles on the Clip view waveform and thin marker lines on Arrangement clips.
+   Engine tools (tests/data/engine_tools_shape.json):
+     - region_get_warp { region_id }
+     - region_set_warp { region_id, anchors: [{ source_time, timeline_time }] }
+     - region_clear_warp { region_id }
+   Human feel rule: never quantise-all; snapping is off by default and only snaps to the grid when holding Shift.
+   Dragging shows the delta in ms and refuses crossing neighbours or leaving the clip. Every gesture commits once
+   on release (one engine undo step). */
+(function () {
+  'use strict';
+  const HX = window.HX, S = HX.S, h = HX.h;
+  const EPS = 0.005; /* 5 ms minimum separation between anchors and from clip edges */
+
+  const cache = new Map(); /* regionId -> { warped, anchors: [{ source_time, timeline_time }] } */
+  const loading = new Set();
+  let selAnchor = -1; /* index of selected anchor in current clip */
+  let selClipId = null;
+
+  function clipBounds(c) {
+    const startSec = HX.beatsToSec(c.start || 0);
+    const endSec = HX.beatsToSec((c.start || 0) + (c.len || 0));
+    return { startSec, endSec, durSec: Math.max(0.001, endSec - startSec) };
+  }
+
+  function normAnchors(list) {
+    return (list || []).map((a) => ({
+      source_time: Number(a.source_time),
+      timeline_time: Number(a.timeline_time),
+    })).filter((a) => Number.isFinite(a.source_time) && Number.isFinite(a.timeline_time))
+      .sort((a, b) => a.timeline_time - b.timeline_time);
+  }
+
+  function getCached(rid) {
+    return cache.get(rid) || { warped: false, anchors: [] };
+  }
+
+  function setCached(rid, anchors) {
+    const norm = normAnchors(anchors);
+    cache.set(rid, { warped: norm.length > 0, anchors: norm });
+    if (HX.arrange) HX.arrange.dirty = true;
+    return norm;
+  }
+
+  /* validate a candidate anchor list against clip bounds and non-crossing rules */
+  function validateAnchors(c, anchors) {
+    const { startSec, endSec } = clipBounds(c);
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      if (a.timeline_time < startSec - 1e-6 || a.timeline_time > endSec + 1e-6) {
+        return { ok: false, reason: 'outside clip' };
+      }
+      if (i > 0) {
+        const prev = anchors[i - 1];
+        if (a.timeline_time <= prev.timeline_time + EPS) {
+          return { ok: false, reason: 'anchors cannot cross' };
+        }
+        if (a.source_time <= prev.source_time + EPS) {
+          return { ok: false, reason: 'anchors cannot cross' };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  /* snap a timeline_time (seconds) to the nearest quarter-beat grid line */
+  function snapTimelineSec(c, sec) {
+    const beat = HX.secToBeats(sec);
+    const step = 0.25; /* sixteenth note */
+    const snapped = Math.round(beat / step) * step;
+    const { startSec, endSec } = clipBounds(c);
+    return HX.clamp(HX.beatsToSec(snapped), startSec, endSec);
+  }
+
+  /* propose moving anchor at index `idx` to `targetSec`, with optional modifier snap */
+  function proposeMove(c, anchors, idx, targetSec, opts) {
+    const list = normAnchors(anchors);
+    if (idx < 0 || idx >= list.length) return { ok: false, reason: 'invalid anchor' };
+    const { startSec, endSec } = clipBounds(c);
+    const snap = !!(opts && opts.snap);
+    let t = snap ? snapTimelineSec(c, targetSec) : targetSec;
+    if (t < startSec || t > endSec) {
+      return { ok: false, reason: 'outside clip' };
+    }
+    if (idx > 0 && t <= list[idx - 1].timeline_time + EPS) {
+      return { ok: false, reason: 'anchors cannot cross' };
+    }
+    if (idx < list.length - 1 && t >= list[idx + 1].timeline_time - EPS) {
+      return { ok: false, reason: 'anchors cannot cross' };
+    }
+    const orig = list[idx].timeline_time;
+    const deltaMs = Math.round((t - orig) * 1000);
+    const next = list.map((a, i) => (i === idx ? { source_time: a.source_time, timeline_time: t } : a));
+    const v = validateAnchors(c, next);
+    if (!v.ok) return v;
+    return { ok: true, anchors: next, timeline_time: t, deltaMs };
+  }
+
+  /* interpolate source_time for a new anchor at timeline_time `sec` */
+  function interpolateSourceTime(c, anchors, sec) {
+    const list = normAnchors(anchors);
+    const { startSec, endSec } = clipBounds(c);
+    if (!list.length) return sec;
+    if (sec <= list[0].timeline_time) {
+      const ratio = list[0].timeline_time > startSec ? (sec - startSec) / (list[0].timeline_time - startSec) : 0;
+      return startSec + ratio * (list[0].source_time - startSec);
+    }
+    const last = list[list.length - 1];
+    if (sec >= last.timeline_time) {
+      const ratio = endSec > last.timeline_time ? (sec - last.timeline_time) / (endSec - last.timeline_time) : 0;
+      return last.source_time + ratio * (endSec - last.source_time);
+    }
+    for (let i = 0; i < list.length - 1; i++) {
+      const a = list[i], b = list[i + 1];
+      if (sec >= a.timeline_time && sec <= b.timeline_time) {
+        const span = b.timeline_time - a.timeline_time;
+        const f = span > 1e-9 ? (sec - a.timeline_time) / span : 0;
+        return a.source_time + f * (b.source_time - a.source_time);
+      }
+    }
+    return sec;
+  }
+
+  /* propose adding an anchor at `sec` */
+  function proposeAdd(c, anchors, sec) {
+    const { startSec, endSec } = clipBounds(c);
+    if (sec < startSec + EPS || sec > endSec - EPS) {
+      return { ok: false, reason: 'outside clip' };
+    }
+    const list = normAnchors(anchors);
+    for (let i = 0; i < list.length; i++) {
+      if (Math.abs(list[i].timeline_time - sec) <= EPS) {
+        return { ok: false, reason: 'anchors cannot cross' };
+      }
+    }
+    const src = interpolateSourceTime(c, list, sec);
+    const next = normAnchors(list.concat([{ source_time: src, timeline_time: sec }]));
+    const v = validateAnchors(c, next);
+    if (!v.ok) return v;
+    const idx = next.findIndex((a) => Math.abs(a.timeline_time - sec) < 1e-6);
+    return { ok: true, anchors: next, index: idx };
+  }
+
+  /* propose deleting anchor at `idx` */
+  function proposeDelete(c, anchors, idx) {
+    const list = normAnchors(anchors);
+    if (idx < 0 || idx >= list.length) return { ok: false, reason: 'no anchor selected' };
+    const next = list.filter((_, i) => i !== idx);
+    return { ok: true, anchors: next };
+  }
+
+  function fmtDeltaMs(ms) {
+    if (!ms) return '0 ms';
+    return (ms > 0 ? '+' : '\u2212') + Math.abs(ms) + ' ms';
+  }
+
+  /* register op handlers for one-undo-step commits */
+  const H = (HX.opHandlers = HX.opHandlers || {});
+  H.regionWarp = {
+    undo: 'warp region',
+    get: (op) => normAnchors(getCached(op.key).anchors),
+    apply(op, v) {
+      setCached(op.key, v);
+      if (HX.mockWarp && (!HX.mcp || !HX.mcp.connected)) {
+        HX.mockWarp.region_set_warp({ region_id: op.key, anchors: normAnchors(v) });
+      }
+    },
+    call: (op, v) => ({
+      tool: 'region_set_warp',
+      args: { region_id: op.key, anchors: normAnchors(v) },
+    }),
+    done(op, v, r) {
+      const nextId = (r && (r.regionId || r.region_id)) || op.key;
+      setCached(nextId, (r && r.anchors) || v);
+      if (nextId !== op.key) cache.delete(op.key);
+    },
+  };
+  H.regionClearWarp = {
+    undo: 'clear region warp',
+    get: (op) => normAnchors(getCached(op.key).anchors),
+    apply(op, v) {
+      setCached(op.key, v || []);
+      if (HX.mockWarp && (!HX.mcp || !HX.mcp.connected)) {
+        if (v && v.length) HX.mockWarp.region_set_warp({ region_id: op.key, anchors: normAnchors(v) });
+        else HX.mockWarp.region_clear_warp({ region_id: op.key });
+      }
+    },
+    call: (op) => ({
+      tool: 'region_clear_warp',
+      args: { region_id: op.key },
+    }),
+    done(op, v, r) {
+      const nextId = (r && (r.regionId || r.region_id)) || op.key;
+      setCached(nextId, []);
+      if (nextId !== op.key) cache.delete(op.key);
+    },
+  };
+
+  async function load(c) {
+    if (!c || c.kind !== 'audio') return getCached(c && c.id);
+    if (HX.mcp && HX.mcp.connected && c.real) {
+      if (loading.has(c.id)) return getCached(c.id);
+      loading.add(c.id);
+      try {
+        const r = await HX.mcp.call('region_get_warp', { region_id: c.id }, { quiet: true });
+        setCached(c.id, (r && r.anchors) || []);
+      } catch (e) {
+        HX.log && HX.log('err', 'region_get_warp ' + c.id + ' · ' + e.message);
+      } finally {
+        loading.delete(c.id);
+      }
+      return getCached(c.id);
+    }
+    if (HX.mockWarp) {
+      const r = HX.mockWarp.region_get_warp({ region_id: c.id });
+      setCached(c.id, (r && r.anchors) || []);
+    }
+    return getCached(c.id);
+  }
+
+  function commitSet(t, c, nextAnchors, label) {
+    const before = normAnchors(getCached(c.id).anchors);
+    const after = normAnchors(nextAnchors);
+    return HX.commit(label, [{ trackId: t.id, param: 'regionWarp', key: c.id, before, after }]);
+  }
+
+  function commitClear(t, c) {
+    const before = normAnchors(getCached(c.id).anchors);
+    return HX.commit('Clear warp on ' + c.name, [{ trackId: t.id, param: 'regionClearWarp', key: c.id, before, after: [] }]);
+  }
+
+  /* mount warp overlay and Clear warp button in the Clip detail panel */
+  function mountClip(wrap, cv, t, c) {
+    if (!c || c.kind !== 'audio') return null;
+    if (selClipId !== c.id) { selClipId = c.id; selAnchor = -1; }
+
+    const stage = h('div.warp-stage');
+    const overlay = h('div.warp-overlay', { 'aria-label': 'Warp markers on ' + c.name });
+    const badge = h('span.warp-delta', { hidden: true });
+    const clearBtn = h('button.btn.warp-clear', {
+      type: 'button',
+      disabled: true,
+      'data-info': 'Clear all warp markers on ' + c.name + ' (returns to original timing)',
+    }, 'Clear warp');
+
+    /* move canvas into stage so overlay sits directly on top of the waveform */
+    if (cv.parentNode === wrap) {
+      wrap.replaceChild(stage, cv);
+    }
+    stage.append(cv, overlay, badge);
+
+    const props = wrap.querySelector('.props');
+    if (props) {
+      props.append(h('span', null, 'Warp'), h('span', null, clearBtn));
+    }
+
+    let dragState = null;
+
+    function xForSec(sec) {
+      const { startSec, durSec } = clipBounds(c);
+      const w = cv.clientWidth || 1;
+      return HX.clamp((sec - startSec) / durSec, 0, 1) * w;
+    }
+
+    function secForClientX(clientX) {
+      const rect = overlay.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const frac = (clientX - rect.left) / w;
+      const { startSec, durSec } = clipBounds(c);
+      return startSec + frac * durSec;
+    }
+
+    function renderHandles() {
+      const data = getCached(c.id);
+      const list = dragState ? dragState.preview : data.anchors;
+      clearBtn.disabled = !data.anchors.length;
+      if (selAnchor >= list.length) selAnchor = list.length - 1;
+      overlay.innerHTML = '';
+      list.forEach((a, idx) => {
+        const left = xForSec(a.timeline_time);
+        const line = h('div.warp-line', { style: { left: left + 'px' } });
+        const handle = h('button.warp-handle' + (idx === selAnchor ? '.sel' : ''), {
+          type: 'button',
+          style: { left: left + 'px' },
+          'data-idx': String(idx),
+          'aria-label': 'Warp marker ' + (idx + 1) + ' at ' + a.timeline_time.toFixed(3) + ' s (drag to move, Shift snaps to grid, Delete removes)',
+          'data-info': 'Drag sideways to move (hold Shift to snap to grid) · Delete removes',
+        });
+        handle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          selAnchor = idx;
+          handle.focus();
+          const base = normAnchors(getCached(c.id).anchors);
+          dragState = { idx, base, preview: base, moved: false, lastValid: null, deltaMs: 0 };
+          badge.hidden = false;
+          badge.textContent = '0 ms';
+          const onMove = (ev) => {
+            const targetSec = secForClientX(ev.clientX);
+            const prop = proposeMove(c, dragState.base, idx, targetSec, { snap: ev.shiftKey });
+            if (prop.ok) {
+              dragState.preview = prop.anchors;
+              dragState.moved = true;
+              dragState.lastValid = prop.anchors;
+              dragState.deltaMs = prop.deltaMs;
+              badge.textContent = fmtDeltaMs(prop.deltaMs) + (ev.shiftKey ? ' (snap)' : '');
+              badge.classList.remove('err');
+              renderHandles();
+            } else {
+              badge.textContent = prop.reason;
+              badge.classList.add('err');
+            }
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            const st = dragState;
+            dragState = null;
+            badge.hidden = true;
+            badge.classList.remove('err');
+            if (st && st.moved && st.lastValid) {
+              commitSet(t, c, st.lastValid, 'Warp ' + c.name + ' (' + fmtDeltaMs(st.deltaMs) + ')').then(renderHandles);
+            } else {
+              renderHandles();
+            }
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
+          renderHandles();
+        });
+        handle.addEventListener('keydown', (e) => {
+          if (HX.modalOpen && HX.modalOpen()) return;
+          if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault();
+            e.stopPropagation();
+            const prop = proposeDelete(c, getCached(c.id).anchors, idx);
+            if (prop.ok) {
+              selAnchor = Math.min(idx, prop.anchors.length - 1);
+              commitSet(t, c, prop.anchors, 'Remove warp marker on ' + c.name).then(renderHandles);
+            }
+          }
+        });
+        overlay.append(line, handle);
+      });
+    }
+
+    overlay.addEventListener('dblclick', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('warp-handle')) return;
+      const sec = secForClientX(e.clientX);
+      const prop = proposeAdd(c, getCached(c.id).anchors, sec);
+      if (!prop.ok) {
+        if (HX.toast) HX.toast('Cannot add warp marker: ' + prop.reason);
+        return;
+      }
+      selAnchor = prop.index;
+      commitSet(t, c, prop.anchors, 'Add warp marker on ' + c.name).then(renderHandles);
+    });
+
+    clearBtn.addEventListener('click', () => {
+      if (!getCached(c.id).anchors.length) return;
+      selAnchor = -1;
+      commitClear(t, c).then(renderHandles);
+    });
+
+    renderHandles();
+    load(c).then(() => { if (overlay.isConnected) renderHandles(); });
+    return { renderHandles, overlay, clearBtn, badge };
+  }
+
+  /* draw thin warp marker lines on an Arrangement clip */
+  function drawArrange(ctx, c, x, y, w, hgt, colors) {
+    if (!c || c.kind !== 'audio') return;
+    const data = cache.get(c.id);
+    if (!data || !data.anchors.length) return;
+    const { startSec, durSec } = clipBounds(c);
+    ctx.save();
+    ctx.strokeStyle = (colors && colors['--acc']) || '#e0a96d';
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1;
+    data.anchors.forEach((a) => {
+      const frac = (a.timeline_time - startSec) / durSec;
+      if (frac < 0 || frac > 1) return;
+      const mx = Math.round(x + frac * w) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(mx, y);
+      ctx.lineTo(mx, y + hgt);
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  HX.on('session', () => { cache.clear(); loading.clear(); selAnchor = -1; selClipId = null; });
+
+  HX.warp = {
+    EPS,
+    cache,
+    load,
+    getCached,
+    setCached,
+    validateAnchors,
+    snapTimelineSec,
+    proposeMove,
+    proposeAdd,
+    proposeDelete,
+    interpolateSourceTime,
+    fmtDeltaMs,
+    commitSet,
+    commitClear,
+    mountClip,
+    drawArrange,
+  };
+})();
