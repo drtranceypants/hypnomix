@@ -76,7 +76,9 @@ BUTTERWORTH_Q = 0.7071
 CURVES = {"soft sine": 0, "analog clip": 1, "hard clip": 2, "digital clip": 2}  # Hypnomix Saturator's Curve
 CURVE_NAMES = {0: "Soft Sine", 1: "Analog Clip", 2: "Hard Clip"}
 ACE_RANGE_OFF = 60.0                  # ACE Compressor's Range at its top is off (no cap on the gain reduction)
-EXPANDER_MAX_RANGE_DB = 10.0          # gentle gate/expander rule: at most 10 dB reduction (ACE Expander has no Range port, so ratio is capped <= 2:1)
+EXPANDER_MAX_RANGE_DB = 10.0          # gentle gate/expander rule: at most 10 dB down at the noise floor. ACE Expander has
+EXPANDER_FLOOR_DB = -60.0             # no Range port: its reduction is (ratio - 1) x (dB under the threshold), so the ratio
+                                      # is set from the span threshold -> noise floor (-60 dBFS when the recipe gives none)
 EXPANDER_MAX_RATIO = 2.0
 EXPANDER_ROLES = {"vocal", "vocals", "lead_vocal", "backing_vocal", "drums", "drum", "kick", "snare", "toms", "percussion"}
 DELAY_DIVISORS = {"1/1": 1, "whole": 1, "1/2": 2, "half": 2, "1/4": 4, "quarter": 4, "1/8": 8, "eighth": 8,
@@ -743,7 +745,8 @@ def _is_noisy_vocal_or_drum(track):
 
 
 def _expander_params(track, dev=None):
-    """Gentle ACE Expander (stereo) settings: ratio <= 2:1 (keeps reduction gentle, <= 10 dB), soft knee."""
+    """Gentle ACE Expander (stereo) settings: ratio <= 2:1 and low enough that the noise floor comes down at most
+    10 dB (the floor from noise_floor_db, else -60 dBFS), soft knee."""
     dev = dev or {}
     role = str(track.get("role") or "").strip().lower()
     is_drum = role in ("drums", "drum", "kick", "snare", "toms", "percussion") or any(
@@ -751,7 +754,10 @@ def _expander_params(track, dev=None):
     nf = track.get("noise_floor_db")
     default_th = max(-50.0, min(-24.0, float(nf) + 6.0)) if isinstance(nf, (int, float)) else -38.0
     th = max(-60.0, min(0.0, float(dev.get("threshold_db", default_th))))
-    ratio = max(1.1, min(EXPANDER_MAX_RATIO, float(dev.get("ratio", 1.8))))
+    floor = float(nf) if isinstance(nf, (int, float)) else EXPANDER_FLOOR_DB
+    span = th - floor                                 # dB between the threshold and the quietest the track gets
+    cap = EXPANDER_MAX_RATIO if span <= 0 else min(EXPANDER_MAX_RATIO, 1.0 + EXPANDER_MAX_RANGE_DB / span)
+    ratio = math.floor(max(1.0, min(cap, float(dev.get("ratio", 1.8)))) * 1000) / 1000     # down, never past the cap
     attack = max(0.1, min(100.0, float(dev.get("attack_ms", 2.0 if is_drum else 5.0))))
     release = max(1.0, min(2000.0, float(dev.get("release_ms", 80.0 if is_drum else 120.0))))
     knee = max(0.0, min(8.0, float(dev.get("knee", 2.0))))

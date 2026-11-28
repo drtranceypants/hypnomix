@@ -286,6 +286,17 @@ class ChainStudioFX(unittest.TestCase):
                 CA.write_strips_snapshot(td / "missing.ardour", bad_rec)
             self.assertEqual(cm2.exception.code, 2)
 
+    def test_expander_never_takes_the_noise_floor_down_more_than_10_db(self):
+        cases = [dict(role="vocal", noise_floor_db=-46.0), dict(role="drums", noise_floor_db=-64.0),
+                 dict(role="vocal", noisy=True), dict(role="vocal", noise_floor_db=-90.0)]
+        for t in cases:
+            for dev in (None, {"ratio": 4.0}, {"ratio": 2.0, "threshold_db": -20.0}):
+                ep = CA._expander_params(t, dev)
+                floor = t.get("noise_floor_db", CA.EXPANDER_FLOOR_DB)
+                self.assertLessEqual(ep["Ratio"], 2.0)
+                self.assertGreaterEqual(ep["Ratio"], 1.0)
+                self.assertLessEqual((ep["Ratio"] - 1.0) * max(0.0, ep["Threshold"] - floor), 10.0 + 1e-6, (t, dev, ep))
+
 
 if __name__ == "__main__":
     unittest.main()
