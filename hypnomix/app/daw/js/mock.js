@@ -223,4 +223,58 @@
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
     },
   };
+
+  /* ── mock device & editor tools (plugin_get_description, plugin_set_parameter_by_index_value, plugin_editor_state/open/close) ── */
+  const editorState = new Map();
+  function devKey(id, ix) { return id + ':' + ix; }
+  function findDev(id, ix) {
+    const t = HX.track && HX.track(id);
+    if (!t || !t.devices || !t.devices[ix]) return null;
+    return t.devices[ix];
+  }
+  HX.mockDeviceTools = {
+    call(name, args) {
+      args = args || {};
+      const d = findDev(args.id, args.pluginIndex);
+      if (!d) return Promise.reject(new Error('Unknown device: ' + args.id + '[' + args.pluginIndex + ']'));
+      if (name === 'plugin_get_description') {
+        return Promise.resolve({
+          plugin: { name: d.name, maker: d.maker || 'HypnoMix' },
+          parameters: (d.params || []).map((p, i) => ({
+            index: p.realIndex != null ? p.realIndex : i,
+            label: p.n,
+            currentValue: p.v,
+            lower: p.min,
+            upper: p.max,
+            isControl: true,
+            isInput: true,
+            isOutput: false,
+            isHidden: false,
+            flags: (p.log ? 4 : 0) | (p.toggle ? 64 : 0),
+          })),
+        });
+      }
+      if (name === 'plugin_set_parameter_by_index_value') {
+        const p = (d.params || []).find((q, i) => (q.realIndex != null ? q.realIndex : i) === args.parameterIndex);
+        if (!p) return Promise.reject(new Error('Unknown parameter: ' + args.parameterIndex));
+        p.v = args.value;
+        return Promise.resolve({ ok: true, value: p.v });
+      }
+      const k = devKey(args.id, args.pluginIndex);
+      const hasEditor = d.hasEditor !== undefined ? !!d.hasEditor : d.kind !== 'hx';
+      if (name === 'plugin_editor_state') {
+        return Promise.resolve({ hasEditor, open: !!(hasEditor && editorState.get(k)) });
+      }
+      if (name === 'plugin_editor_open') {
+        if (!hasEditor) return Promise.reject(new Error(d.name + ' has no editor window'));
+        editorState.set(k, true);
+        return Promise.resolve({ hasEditor: true, open: true });
+      }
+      if (name === 'plugin_editor_close') {
+        editorState.set(k, false);
+        return Promise.resolve({ hasEditor, open: false });
+      }
+      return Promise.reject(new Error('Unknown mock device tool: ' + name));
+    },
+  };
 })();
