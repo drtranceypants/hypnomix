@@ -357,6 +357,16 @@ vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
   HX.emit('cues-structure');
   assert.strictEqual(panel.querySelector('[data-prop="follow_length_bars"]').value, '8');
 
+  /* a blocked edit (an export running) sends nothing, is said, and the panel goes back to the slot's setting */
+  const toasts = [];
+  HX.toast = (m) => toasts.push(m);
+  HX.editBlocked = () => 'An export is running';
+  sent = await setField('launch_style', 'gate');
+  assert.deepStrictEqual(sent, [], 'a blocked edit sends nothing');
+  assert.deepStrictEqual(toasts, ['An export is running']);
+  assert.strictEqual(panel.querySelector('[data-prop="launch_style"]').value, 'oneshot', 'the select goes back');
+  HX.editBlocked = () => '';
+
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
