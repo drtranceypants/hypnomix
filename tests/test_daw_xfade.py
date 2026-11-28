@@ -125,6 +125,19 @@ console.log(JSON.stringify({ vPairs: vPairs, mLen: mPairs.length }));
         ])
         self.assertEqual(r["mLen"], 0)
 
+    def test_handle_at_the_foot_leaves_the_top_fade_handles_free(self):
+        # a split leaves touching clips with short fades: their own fade handles sit at the seam's top corners
+        r = run_js(self, r"""
+var pair = HX.xfade.pairs(vocalTrack)[0];
+var g = { X: function (b) { return b * 20; }, B: function (x) { return x / 20; } };
+var row = { t: vocalTrack, y: 0, hgt: 52 };
+var top = HX.xfade.hitAt(row, g.X(pair.center), 15, g);
+var foot = HX.xfade.hitAt(row, g.X(pair.center), 44, g);
+console.log(JSON.stringify({ top: top, foot: foot && foot.zone }));
+""")
+        self.assertIsNone(r["top"])
+        self.assertEqual(r["foot"], "xfade")
+
     def test_drag_sends_lengths_to_both_clips(self):
         r = run_js(self, r"""
 var listeners = {};
@@ -149,7 +162,7 @@ console.log(JSON.stringify({ commits: commits, c3: vocalTrack.clips[2], c4: voca
         self.assertEqual(ops[0]["after"]["shapeOut"], "constant_power")
         self.assertAlmostEqual(ops[1]["after"]["fin"], 0.5, places=6)
         self.assertEqual(ops[1]["after"]["shapeIn"], "constant_power")
-        self.assertTrue(any("edgecheck" in t for t in r["toasts"]))
+        self.assertTrue(any("comp-edges check" in t for t in r["toasts"]))
 
     def test_shortcut_default_10ms_and_vocal_note(self):
         r = run_js(self, r"""
@@ -163,8 +176,8 @@ console.log(JSON.stringify({ res: res, commits: commits, toasts: toasts, info: i
         self.assertAlmostEqual(r["res"]["lenBeats"], 0.02, places=6)
         self.assertEqual(r["res"]["shape"], "constant_power")
         self.assertTrue(r["res"]["vocal"])
-        self.assertIn("edgecheck", r["info"])
-        self.assertTrue(any("edgecheck" in t for t in r["toasts"]))
+        self.assertIn("comp-edges check", r["info"])
+        self.assertTrue(any("comp-edges check" in t for t in r["toasts"]))
 
     def test_only_touch_shortening_does_not_extend_clips(self):
         r = run_js(self, r"""

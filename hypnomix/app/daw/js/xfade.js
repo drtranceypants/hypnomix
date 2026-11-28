@@ -6,7 +6,7 @@
    small shape picker; ⌥⌘F applies the default 10 ms crossfade (matching take comping's takes.js).
    Where clips only touch, neither clip is extended: the crossfade sits inside both clips' edges,
    shortening the request to what fits and saying so. On vocal tracks, a one-line note reminds
-   that edgecheck can confirm the seam does not cover a word's first consonant.
+   that the Review scan's comp-edges check can confirm the seam does not cover a word's first consonant.
 
    Engine undo: the engine has no batch crossfade tool, so setting a crossfade sends two
    region_set_fades calls (2 engine undo steps), grouped into one page history entry so ⌘Z
@@ -26,7 +26,7 @@
     { id: 'symmetric',      label: 'Symmetric' },
   ];
   const SHAPE_IDS = SHAPES.map((s) => s.id);
-  const VOCAL_NOTE = 'Vocal track: run edgecheck to confirm the seam does not cover a word’s first consonant.';
+  const VOCAL_NOTE = 'Vocal track: the Review scan’s comp-edges check can confirm the seam does not cover a word’s first consonant.';
 
   const XF = (HX.xfade = {
     DEFAULT_MS,
@@ -124,10 +124,11 @@
   };
 
   /* ── Arrangement canvas hooks ── */
+  /* at the foot of the seam: the top corners keep each clip's own fade handles (a split or a comp edit leaves
+     touching clips with short fades, whose handles sit right at the seam) */
   function handleXY(pair, row, X) {
     const hh = row.hgt - 2;
-    const head = hh > 34 ? 12 : 0;
-    return { x: X(pair.center), y: row.y + 1 + head + 5 };
+    return { x: X(pair.center), y: row.y + 1 + hh - 7 };
   }
 
   XF.drawTrack = function (ctx, row, g) {
