@@ -157,7 +157,10 @@
 
   function renderProps() {
     if (!propsPanel) return;
-    if (propsPanel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox') return;
+    const act = document.activeElement, had = !!(act && propsPanel.contains(act));
+    if (had && act.tagName === 'INPUT' && act.type !== 'checkbox') return;
+    /* a rebuild keeps the keyboard where it was: the control with the same id, or the same jump button */
+    const keep = had ? (act.id || (act.parentNode && act.parentNode.dataset && act.parentNode.dataset.prop ? act.parentNode.dataset.prop + ':' + act.textContent : '')) : '';
     const sel = selectedCue();
     if (!sel) { propsPanel.hidden = true; propsPanel.innerHTML = ''; return; }
     const { tid, n, slot: s, track: t } = sel;
@@ -175,7 +178,15 @@
         if (v === cur) o.selected = true;
         return o;
       }));
-      selEl.addEventListener('change', () => send(field, selEl.value));
+      selEl.addEventListener('change', () => {
+        /* the engine takes a jump only with its target slots, so picking jump sends both (the slot below by default) */
+        if (selEl.value === 'jump') {
+          const tk = field === 'follow_action' ? 'jump_targets' : 'jump_targets2';
+          const had0 = prop(s, field === 'follow_action' ? 'jumpTargets' : 'jumpTargets2', tk, []);
+          const tg = Array.isArray(had0) && had0.length ? had0 : [(n + 1) % 16];
+          HX.cueSetProps(tid, n, { [field]: 'jump', [tk]: tg });
+        } else send(field, selEl.value);
+      });
       return selEl;
     };
     const mkNum = (id, field, val, min, max, step, opts) => {
@@ -202,7 +213,9 @@
         btn.addEventListener('click', () => {
           const next = new Set(set);
           if (next.has(i)) next.delete(i); else next.add(i);
-          send(field, Array.from(next).sort((a, b) => a - b));
+          if (!next.size) { HX.toast('A jump needs at least one slot to jump to', 2600); return; }
+          /* the engine reads jump targets only with their jump follow action, so both go in the one call */
+          HX.cueSetProps(tid, n, { [field === 'jump_targets' ? 'follow_action' : 'follow_action2']: 'jump', [field]: Array.from(next).sort((a, b) => a - b) });
         });
         row.append(btn);
       }
@@ -244,12 +257,13 @@
         gridEl.append(h('div.cue-prop', { 'data-info': 'Slots the second follow action can jump to (1–16)' }, h('label', null, 'Second jump targets'), mkJumps('jump_targets2', prop(s, 'jumpTargets2', 'jump_targets2', []))));
       }
       if (followAction2 !== 'none') {
-        const prob = prop(s, 'followProbability', 'follow_probability', 100);
-        gridEl.append(wrap('cuePropProb', 'First action %', mkNum('cuePropProb', 'follow_probability', prob, 0, 100, 1), 'Chance (0–100%) of the first follow action vs the second'));
+        const prob = prop(s, 'followProbability', 'follow_probability', 0);
+        gridEl.append(wrap('cuePropProb', 'Second action chance %', mkNum('cuePropProb', 'follow_probability', prob, 0, 100, 1), 'Chance (0–100%) that the second follow action is taken instead of the first'));
       }
       const count = prop(s, 'followCount', 'follow_count', 1);
       gridEl.append(wrap('cuePropCount', 'Follow after (plays)', mkNum('cuePropCount', 'follow_count', count, 1, 128, 1, { integer: true }), 'Number of plays (1–128) before the follow action runs'));
-      const lenBars = prop(s, 'followLengthBars', 'follow_length_bars', 0);
+      /* the engine reports useFollowLength and followLength {bars}; 0 bars means the clip's own length */
+      const lenBars = prop(s, 'followLengthBars', 'follow_length_bars', s.useFollowLength && s.followLength ? s.followLength.bars : 0);
       gridEl.append(wrap('cuePropLenBars', 'Follow length (bars)', mkNum('cuePropLenBars', 'follow_length_bars', lenBars, 0, 1024, 1, { integer: true }), 'Length in bars before following (0 = clip length)'));
     }
 
@@ -267,7 +281,8 @@
     if (stretchable) {
       const tempo = prop(s, 'tempo', 'tempo', S.session.tempo || 120);
       gridEl.append(wrap('cuePropTempo', 'Clip tempo (BPM)', mkNum('cuePropTempo', 'tempo', tempo, 20, 400, 0.5), 'Original tempo of the clip (20–400 BPM)'));
-      const beats = prop(s, 'beats', 'beats', 4);
+      /* the engine does not report a clip's length in beats, so the box starts empty until one is set here */
+      const beats = prop(s, 'beats', 'beats', null);
       gridEl.append(wrap('cuePropBeats', 'Length (beats)', mkNum('cuePropBeats', 'beats', beats, 0, 4096, 0.25, { exclusiveMin: true }), 'Clip length in beats (must be greater than 0, up to 4096)'));
     }
 
@@ -279,6 +294,15 @@
     gridEl.append(wrap('cuePropIso', 'Isolate from scenes', isoCb, 'Keep this slot from being triggered or stopped by scenes'));
 
     propsPanel.append(head, gridEl);
+    if (keep) {
+      const ci = keep.indexOf(':');
+      let to = ci < 0 ? propsPanel.querySelector('#' + keep) : null;
+      if (ci >= 0) {
+        const row = propsPanel.querySelector('[data-prop="' + keep.slice(0, ci) + '"]');
+        to = row ? Array.from(row.children).find((b) => b.textContent === keep.slice(ci + 1)) : null;
+      }
+      if (to && to.focus) to.focus();
+    }
   }
 
   /* the stop buttons under the grid: one per track, and Stop all under the scenes */

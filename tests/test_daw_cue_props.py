@@ -288,23 +288,33 @@ vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
 
   /* follow_action = jump reveals jump_targets */
   sent = await setField('follow_action', 'jump');
-  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action: 'jump' } }]);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action: 'jump', jump_targets: [1] } }]);
   const jumps = panel.querySelector('[data-prop="jump_targets"]');
   assert(jumps, 'jump_targets shown when follow_action === jump');
   calls.length = 0;
   jumps.children[2].click(); /* slot 3 -> index 2 */
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props'))), [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, jump_targets: [2] } }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props'))), [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action: 'jump', jump_targets: [1, 2] } }]);
 
   /* follow_action2 = jump reveals jump_targets2 and follow_probability */
   sent = await setField('follow_action2', 'jump');
-  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action2: 'jump' } }]);
+  assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action2: 'jump', jump_targets2: [1] } }]);
   const jumps2 = panel.querySelector('[data-prop="jump_targets2"]');
   assert(jumps2, 'jump_targets2 shown when follow_action2 === jump');
   calls.length = 0;
   jumps2.children[4].click(); /* slot 5 -> index 4 */
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props'))), [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, jump_targets2: [4] } }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.name === 'cue_set_props'))), [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_action2: 'jump', jump_targets2: [1, 4] } }]);
+
+  /* the last jump target cannot be taken away (the engine refuses a jump with none) */
+  panel.querySelector('[data-prop="jump_targets2"]').children[1].click();
+  await new Promise((r) => setImmediate(r));
+  const j2 = panel.querySelector('[data-prop="jump_targets2"]');
+  assert.strictEqual(j2.children[4].getAttribute('aria-pressed'), 'true');
+  calls.length = 0;
+  j2.children[4].click();
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(calls.filter((c) => c.name === 'cue_set_props').length, 0, 'no call empties the jump targets');
 
   sent = await setField('follow_probability', 60);
   assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, follow_probability: 60 } }]);
@@ -341,6 +351,11 @@ vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
 
   sent = await setField('cue_isolated', true);
   assert.deepStrictEqual(sent, [{ name: 'cue_set_props', args: { track_id: 't1', slot: 0, cue_isolated: true } }]);
+
+  /* follow length as the engine reports it (useFollowLength + followLength.bars) */
+  HX.cues.tracks.t1.slots[0] = { slot: 0, empty: false, name: 'Demo Loop', regionId: 'r1', state: 'stopped', launchStyle: 'oneshot', quantize: 'bar', followAction: 'again', followAction2: 'none', followProbability: 0, followCount: 1, useFollowLength: true, followLength: { bars: 8, beats: 0, ticks: 0 }, jumpTargets: [], gainDb: 0, stretchable: false, cueIsolated: false, tempo: 120 };
+  HX.emit('cues-structure');
+  assert.strictEqual(panel.querySelector('[data-prop="follow_length_bars"]').value, '8');
 
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });
