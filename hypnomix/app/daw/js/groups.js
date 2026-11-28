@@ -49,7 +49,7 @@
     busy = true;
     try {
       const r = await HX.liveEngine.quiet('group_list');
-      const groups = (r && r.groups) || [];
+      const groups = ((r && r.groups) || []).map(G.norm);
       const s2 = signature(groups);
       if (s2 === sig && groups.every((g) => !g.busId || (HX.track(g.busId) || {}).isGroup)) return false;
       sig = s2;
@@ -83,10 +83,20 @@
     ['mute', 'Mute'],
     ['solo', 'Solo'],
   ];
-  let menuPop = null;
-  G.closeMenu = function () { if (menuPop) { menuPop.remove(); menuPop = null; } };
+  /* the engine reports what a group shares under "shares": copy it onto the group so the view reads g.gain etc. */
+  G.norm = function (g) {
+    const sh = (g && g.shares) || {};
+    SHARE_FLAGS.forEach(([k]) => { if (g && g[k] === undefined && sh[k] !== undefined) g[k] = !!sh[k]; });
+    return g;
+  };
+  let menuPop = null, menuAnchor = null;
+  G.closeMenu = function (refocus) {
+    if (menuPop) { menuPop.remove(); menuPop = null; }
+    if (refocus && menuAnchor && menuAnchor.focus) menuAnchor.focus();
+    menuAnchor = null;
+  };
   document.addEventListener('pointerdown', (e) => { if (menuPop && !menuPop.contains(e.target)) G.closeMenu(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuPop) G.closeMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuPop) G.closeMenu(true); });
 
   G.setFlag = async function (g, flag, val) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
@@ -96,7 +106,8 @@
     args[flag] = !!val;
     try {
       const r = await HX.mcp.call('group_set', args);
-      if (r && r.group && r.group[flag] !== undefined) g[flag] = !!r.group[flag];
+      const rg = r && r.group && G.norm(r.group);
+      if (rg && rg[flag] !== undefined) g[flag] = !!rg[flag];
     } catch (e) {
       g[flag] = was;
       HX.toast('Group ' + flag + ': ' + e.message, 3600);
@@ -159,7 +170,7 @@
     G.closeMenu();
     const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, bottom: 16 };
     const pop = h('div.grp-pop', {
-      role: 'menu', 'aria-label': 'Group ' + g.name + ' options',
+      role: 'dialog', 'aria-label': 'Group ' + g.name + ' options',
       style: { left: Math.max(8, Math.min(r.left, (window.innerWidth || 800) - 224)) + 'px', top: (r.bottom + 4) + 'px' },
     });
     pop.append(h('div.grp-pop-hd', null, g.name + ' · Share'));
@@ -200,8 +211,10 @@
       pop.append(h('div.grp-pop-addrow', null, sel, addBtn));
     }
     pop.append(h('button.grp-pop-un', { onclick: () => { G.closeMenu(); G.ungroup(g); } }, 'Ungroup…'));
-    menuPop = pop;
+    menuPop = pop; menuAnchor = anchor || null;
     document.body.append(pop);
+    const first = pop.querySelector('input');
+    if (first && first.focus) first.focus();
     return pop;
   };
 
@@ -216,7 +229,7 @@
       (nameEl.querySelector('b') || nameEl).prepend(tog);
       const small = nameEl.querySelector('small');
       if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's') + ' · the group fader';
-      const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'menu', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
+      const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
       const un = h('button.grp-x', { 'aria-label': 'Ungroup ' + g.name, 'data-info': 'Ungroup ' + g.name + ': its tracks go to the master again, the group bus goes', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.ungroup(g); } }, 'Ungroup');
       el.append(menuBtn, un);
@@ -232,7 +245,7 @@
       const n = el.querySelector('.s-name');
       if (n) {
         n.dataset.info = 'Group ' + g.name + ' · its bus: this fader is the group fader (' + (g.members || []).length + ' tracks)';
-        const menuBtn = h('button.grp-menu.in-strip', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'menu', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
+        const menuBtn = h('button.grp-menu.in-strip', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
           onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
         const del = n.querySelector('.s-del');
         n.insertBefore(menuBtn, del || null);

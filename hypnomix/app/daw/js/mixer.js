@@ -217,7 +217,7 @@
   HX.on('select', () => HX.allTracks().forEach(sync));
   HX.on('preview', () => HX.allTracks().forEach(sync));
   HX.on('session', () => { syncClearSolo(); root && render(); });
-  HX.on('session-light', () => { syncClearSolo(); root && render(); });
+  HX.on('session-light', syncClearSolo);
 
   /* a WeakMap: a strip that is re-built (every structural change) takes its canvas context with it */
   const ctxs = new WeakMap();

@@ -216,11 +216,16 @@ for (const name of ['mixer.js', 'groups.js']) {
 }
 
 const calls = [];
+let shares = { gain: false, relative: false, mute: false, solo: false };
 HX.mcp.connected = true;
 HX.mcp.tools = ['track_set_send_position', 'track_set_solo', 'group_list', 'group_create', 'group_add', 'group_remove', 'group_set', 'group_delete'];
 HX.mcp.call = async (tool, args) => {
   calls.push({ tool, args });
-  if (tool === 'group_set') return { group: Object.assign({ groupId: args.group_id }, args) };
+  if (tool === 'group_set') {
+    /* engine shape: the shared flags come back under "shares" */
+    shares = Object.assign({}, shares, args); delete shares.group_id;
+    return { group: { groupId: args.group_id, shares: Object.assign({}, shares) } };
+  }
   return { ok: true };
 };
 
@@ -288,6 +293,8 @@ async function run() {
     await new Promise((r) => setImmediate(r));
   }
   results.flagCalls = calls.slice();
+  results.flagsAfter = [g.gain, g.relative, g.mute, g.solo];
+  results.normFromShares = HX.groups.norm({ groupId: 'g2', shares: { gain: true, relative: false, mute: true, solo: false } });
 
   // Add member t2
   calls.length = 0;
@@ -366,6 +373,9 @@ class MixerExtrasTests(unittest.TestCase):
                 {"tool": "group_set", "args": {"group_id": "g1", "solo": True}},
             ],
         )
+        self.assertEqual(self.res["flagsAfter"], [True, True, True, True])
+        n = self.res["normFromShares"]
+        self.assertEqual([n["gain"], n["relative"], n["mute"], n["solo"]], [True, False, True, False])
         self.assertEqual(
             self.res["addMemberCalls"],
             [{"tool": "group_add", "args": {"group_id": "g1", "track_ids": ["t2"]}}],
