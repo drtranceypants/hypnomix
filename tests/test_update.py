@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from hypnomix.app import update as UP
+from hypnomix.app import _ed25519, update as UP
 from tests import _isolate
 
 REAL_ASSET_NAME = UP.asset_name           # Base replaces it; the edition tests put the real one back
@@ -12,11 +12,14 @@ REAL_ASSET_NAME = UP.asset_name           # Base replaces it; the edition tests 
 NAME = "Hypnomix-mac-arm64.dmg"
 BLOB = b"pretend this is a disk image" * 100
 SUMS_OK = f"{hashlib.sha256(BLOB).hexdigest()}  {NAME}\n"
+TEST_SEED = os.urandom(32)
+TEST_PUBKEY = _ed25519.public_key(TEST_SEED).hex()
 
 
 class Feed(BaseHTTPRequestHandler):
     release = {}
     sums = SUMS_OK
+    sig = None
     blob = BLOB
 
     def log_message(self, *a):
@@ -27,6 +30,8 @@ class Feed(BaseHTTPRequestHandler):
             body = json.dumps(Feed.release).encode()
         elif self.path == "/sums":
             body = Feed.sums.encode()
+        elif self.path == "/sums.sig":
+            body = (_ed25519.sign(TEST_SEED, Feed.sums.encode()).hex() + "\n").encode() if Feed.sig is None else Feed.sig
         elif self.path == "/asset":
             body = Feed.blob
         elif self.path == "/full":
@@ -65,14 +70,16 @@ class Base(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.srv.server_port}"
         self.env = os.environ.get("HYPNOMIX_UPDATE_URL")
         os.environ["HYPNOMIX_UPDATE_URL"] = self.base + "/feed"
-        Feed.sums, Feed.blob = SUMS_OK, BLOB
+        Feed.sums, Feed.sig, Feed.blob = SUMS_OK, None, BLOB
         Feed.release = dict(tag_name="v9.9.9", html_url="https://github.com/drtranceypants/hypnomix/releases/tag/v9.9.9",
                             body="notes", published_at="2026-11-26T00:00:00Z", assets=[
                                 dict(name=NAME, browser_download_url=self.base + "/asset", size=len(BLOB)),
-                                dict(name="SHA256SUMS.txt", browser_download_url=self.base + "/sums", size=10)])
+                                dict(name="SHA256SUMS.txt", browser_download_url=self.base + "/sums", size=10),
+                                dict(name="SHA256SUMS.txt.sig", browser_download_url=self.base + "/sums.sig", size=129)])
         self.patches = [mock.patch.object(UP, "STATE", self.r / ".hypnomix" / "update.json"),
                         mock.patch.object(UP, "DIR", self.r / ".hypnomix" / "updates"),
                         mock.patch.object(UP, "API", self.base + "/feed"),
+                        mock.patch.object(UP, "PUBLISHER_PUBLIC_KEY", TEST_PUBKEY),
                         mock.patch.object(UP, "current", lambda: "0.1.0"),
                         mock.patch.object(UP, "kind", lambda: "mac"),
                         mock.patch.object(UP, "asset_name", lambda: NAME),
@@ -157,7 +164,8 @@ class OneInstaller(unittest.TestCase):
                 self.assertEqual(UP.asset_name(), "Hypnomix-mac-arm64.dmg")                    # it updates to the ordinary app
                 with mock.patch.object(UP.platform, "machine", lambda: "x86_64"):
                     self.assertEqual(UP.asset_name(), "Hypnomix-mac-intel.dmg")
-        self.assertEqual(sorted(UP.ASSETS), ["Hypnomix-mac-arm64.dmg", "Hypnomix-mac-intel.dmg", "Hypnomix-windows-setup.exe", "SHA256SUMS.txt"])
+        self.assertEqual(sorted(UP.ASSETS), ["Hypnomix-mac-arm64.dmg", "Hypnomix-mac-intel.dmg", "Hypnomix-windows-setup.exe",
+                                             "SHA256SUMS.txt", "SHA256SUMS.txt.sig"])
 
     def test_the_edition_idea_is_gone(self):
         self.assertFalse(hasattr(UP, "edition"))
@@ -530,7 +538,8 @@ class OneNamePerPlatform(Base):
         super().tearDown()
 
     def release(self, *names):
-        assets = [dict(name="SHA256SUMS.txt", browser_download_url=self.base + "/sums", size=10)]
+        assets = [dict(name="SHA256SUMS.txt", browser_download_url=self.base + "/sums", size=10),
+                  dict(name="SHA256SUMS.txt.sig", browser_download_url=self.base + "/sums.sig", size=129)]
         for n in names:
             assets.append(dict(name=n, browser_download_url=self.base + ("/asset" if n == NAME else "/full"), size=len(BLOB)))
         Feed.release["assets"] = assets

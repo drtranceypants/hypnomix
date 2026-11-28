@@ -146,6 +146,23 @@ token, only the release job can write, and every action is pinned to an exact co
 beside it). To update an action, look up the new release's commit and change both together. The optional Ableton
 connector in `.mcp.json` is likewise pinned to one version of `ableton-mcp`.
 
+### Signing `SHA256SUMS.txt` (publisher update key)
+
+The app's updater verifies an Ed25519 signature (`SHA256SUMS.txt.sig`) over `SHA256SUMS.txt` using the public key
+shipped in `hypnomix/app/update.py` (`PUBLISHER_PUBLIC_KEY`). Never store the private key in this repository.
+
+1. One-time key setup (keep the private key file offline, outside the repo):
+   `python tools/sign_sums.py --keygen /path/to/publisher.key` — writes the 32-byte hex seed with mode `0600` and
+   prints the 64-character hex public key to paste into `PUBLISHER_PUBLIC_KEY` in `hypnomix/app/update.py`.
+2. Before cutting a release, confirm the placeholder key has been replaced:
+   `python tools/sign_sums.py --check-release-key` (exits 1 while the placeholder is still in place).
+3. After the draft release has `SHA256SUMS.txt`, download it, sign it offline, and upload `SHA256SUMS.txt.sig` to the
+   same release:
+   ```bash
+   python tools/sign_sums.py SHA256SUMS.txt --key /path/to/publisher.key
+   python tools/sign_sums.py --verify SHA256SUMS.txt --sig SHA256SUMS.txt.sig
+   ```
+
 ## Signing
 
 Unsigned installers work, but macOS Gatekeeper and Windows SmartScreen ask people to allow them once.
@@ -179,14 +196,16 @@ session has unsaved changes (see "HypnoMix Studio, the add-on"). The Windows CI 
 test beside a running copy, `HYPNOMIX_PORT` and `HYPNOMIX_UPDATE_URL` (a releases JSON) point the app elsewhere; while
 `HYPNOMIX_UPDATE_URL` is set, `http://127.0.0.1` and `http://localhost` addresses are also accepted, nothing else.
 
-What the check protects against: a damaged download, and a file swapped on GitHub's download servers (the SHA-256 in
-`SHA256SUMS.txt` must match; the app hashes the file again right before it runs the helper, and the helper once more
-before it opens the image). Release names must be a plain version (ASCII digits and dots), and asset and checksum
-addresses must be https on github.com in that same release's download folder,
-`/drtranceypants/hypnomix/releases/download/<tag>/<file>`, with no encoded dots, slashes or `;` (redirects must stay on
-https and end on github.com or `*.githubusercontent.com`; the system proxy settings are used). On a Mac the helper
-runs `codesign --verify --deep --strict` on the new app and compares its `CFBundleShortVersionString` with the release
-version, and keeps the old app if either fails: that shows the bundle is whole and is the version claimed, not who made it. What it does **not** protect against: anyone who
-controls the GitHub release (they publish the installer and its checksum together), until installers are signed with
-a publisher key the app checks. Nothing in the updater touches quarantine attributes.
+What the check protects against: a damaged download, a file swapped on GitHub's download servers, and a hijacked GitHub
+release or token (`SHA256SUMS.txt` must carry a valid Ed25519 signature in `SHA256SUMS.txt.sig` verified against
+`PUBLISHER_PUBLIC_KEY` in the app; the installer's SHA-256 must match that signed list; the app hashes the file again
+right before it runs the helper, and the helper once more before it opens the image). Release names must be a plain
+version (ASCII digits and dots), and asset, checksum and signature addresses must be https on github.com in that same
+release's download folder, `/drtranceypants/hypnomix/releases/download/<tag>/<file>`, with no encoded dots, slashes or
+`;` (redirects must stay on https and end on github.com or `*.githubusercontent.com`; the system proxy settings are
+used). On a Mac the helper runs `codesign --verify --deep --strict` on the new app and compares its
+`CFBundleShortVersionString` with the release version, and keeps the old app if either fails: that shows the bundle is
+whole and is the version claimed, not who made it. What it does **not** protect against: someone who holds the
+publisher's offline signing key itself, or a build compromised before `SHA256SUMS.txt` is signed. Nothing in the updater
+touches quarantine attributes.
 

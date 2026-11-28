@@ -194,7 +194,9 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   one saved by a newer major version of Live than 12 unless forced (the environment variable `HYPNOMIX_FORCE_LIVE_VERSION=1`, or
   `--force-live-version` on a command that has it); reading and scanning still work, with one warning line.
 - **Safety and care:** a security pass (the Assistant runs only read-only commands without a click, wiki content is
-  cleaned, updates are checked harder) and automatic disk care.
+  cleaned, updates are checked harder, and updates verify an Ed25519 publisher signature `SHA256SUMS.txt.sig` over
+  `SHA256SUMS.txt` with `tools/sign_sums.py` for offline signing — checked with RFC 8032 vectors, simulated update
+  feeds, and a placeholder-key release guard; not yet checked with a real published release key) and automatic disk care.
 
 ### Why the review is the product
 
@@ -223,8 +225,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    plug-ins (EQ, compressor, expander, delay, reverb) in the chain beyond the test sessions.
 4. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
    verify a chain.
-5. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.
-6. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
+5. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
 
 ## (c) Later
 

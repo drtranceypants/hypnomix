@@ -1,26 +1,28 @@
 """Updates: tell people when a new HypnoMix is out, and install it with one click.
 
 Check   at most once a day (and on demand), ask GitHub for the latest release; cached in ~/.hypnomix/update.json
-Get     download this computer's installer from the release into ~/.hypnomix/updates/, then check its SHA-256
-        against the release's SHA256SUMS.txt; a mismatch is deleted and never installed
+Get     download this computer's installer from the release into ~/.hypnomix/updates/, after checking the publisher's
+        Ed25519 signature (SHA256SUMS.txt.sig) over SHA256SUMS.txt and then the installer's SHA-256 against that list;
+        an unsigned, bad-signature or mismatched update is refused and any download is deleted
 Install Mac: a helper quits the app, swaps the new Hypnomix.app in place of this one and reopens it.
         Windows: a helper runs the new setup silently over this install (settings and songs are untouched) and
         starts HypnoMix again. The page reloads itself when the new version answers.
 
 What the check protects against, and what it does not
-  It protects against a damaged or half-finished download, and against a file on GitHub's download servers (the CDN)
-  being swapped for a different one: the installer's SHA-256 must match the release's SHA256SUMS.txt, it is checked
+  It protects against a damaged or half-finished download, against a file on GitHub's download servers (the CDN)
+  being swapped for a different one, and against a hijacked GitHub release or token: the release's SHA256SUMS.txt
+  must carry a valid Ed25519 signature (SHA256SUMS.txt.sig) from the publisher's private key, checked against the
+  public key shipped in this app. The installer's SHA-256 must match that signed SHA256SUMS.txt, it is checked
   again just before the installer runs, and the helper checks it a third time before the Mac image is opened. It also
   refuses release names, file names and download addresses that are not what the real project publishes (a plain
   version number as the release name; https, on github.com, in that same release's own download folder under
   /drtranceypants/hypnomix/releases/download/; redirects staying on GitHub's own hosts). On a Mac the helper also
   checks that the new app says it is the version the release claimed, so an older app can't be installed under a
   newer release name.
-  It does NOT protect against someone who controls the GitHub release itself (the repository, a maintainer account or
-  a token): they publish the installer and the checksum file together, so the two agree. Installers are not yet
-  signed with a publisher key that this app could check. On a Mac the helper also runs "codesign --verify" on the new
+  It does NOT protect against someone who holds the publisher's offline signing key itself, or against a build
+  compromised before SHA256SUMS.txt is signed. On a Mac the helper also runs "codesign --verify" on the new
   app, which only shows the bundle is whole and unmodified since it was signed (ad hoc or not): it does not show who
-  made it. If that matters to you, download from the website and check the release's published fingerprints yourself.
+  made it. If you want to inspect changes before updating, update from source with git pull.
 
 One installer per platform, the same for everyone (asset_name()): there are no editions. HypnoMix Studio is not inside the
 app; it is an add-on fetched from Setup (hypnomix/app/engine_addon.py), so an update swaps the app and leaves the engine
@@ -40,6 +42,7 @@ import hashlib, json, os, platform, re, shlex, subprocess, sys, tempfile, thread
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from hypnomix.app import _ed25519
 from hypnomix.core import paths
 
 REPO = "drtranceypants/hypnomix"
@@ -47,7 +50,13 @@ API = os.environ.get("HYPNOMIX_UPDATE_URL") or f"https://api.github.com/repos/{R
 STATE = paths.HOME / "update.json"       # the same home as the rest of HypnoMix: HYPNOMIX_HOME moves these (default ~/.hypnomix)
 DIR = paths.HOME / "updates"
 TAG = re.compile(r"v?[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}", re.ASCII)  # a release name must be a plain version: ASCII digits and dots only
-ASSETS = {"Hypnomix-windows-setup.exe", "Hypnomix-mac-arm64.dmg", "Hypnomix-mac-intel.dmg", "SHA256SUMS.txt"}
+ASSETS = {"Hypnomix-windows-setup.exe", "Hypnomix-mac-arm64.dmg", "Hypnomix-mac-intel.dmg",
+          "SHA256SUMS.txt", "SHA256SUMS.txt.sig"}
+# Placeholder Ed25519 publisher public key (32 bytes, hex). Replace with the real publisher public key
+# before cutting a release; check_release_key() and `tools/sign_sums.py --check-release-key` fail while
+# this placeholder is in place.
+PUBLISHER_KEY_PLACEHOLDER = "00" * 32
+PUBLISHER_PUBLIC_KEY = PUBLISHER_KEY_PLACEHOLDER
 RELEASES = f"/{REPO}/releases/"
 DAY = 24 * 3600
 LOCK = threading.Lock()
@@ -303,6 +312,40 @@ def check_in_background():
 
 
 # ---------------------------------------------------------------- download and verify
+def check_release_key(pubkey_hex=None):
+    """Refuse to ship a release while PUBLISHER_PUBLIC_KEY is still the placeholder or not a 32-byte hex key."""
+    key = PUBLISHER_PUBLIC_KEY if pubkey_hex is None else pubkey_hex
+    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        raise RuntimeError("PUBLISHER_PUBLIC_KEY must be a 64-character hex Ed25519 public key")
+    if key.lower() == PUBLISHER_KEY_PLACEHOLDER:
+        raise RuntimeError("PUBLISHER_PUBLIC_KEY is still the placeholder; replace it with the real publisher key before releasing")
+    return bytes.fromhex(key)
+
+
+def _decode_signature(sig_bytes):
+    """Accept a 64-byte raw Ed25519 signature or a 128-character hex text file (optional trailing whitespace)."""
+    if len(sig_bytes) == 64:
+        return sig_bytes
+    try:
+        text = sig_bytes.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return b""
+    return bytes.fromhex(text) if re.fullmatch(r"[0-9a-fA-F]{128}", text) else b""
+
+
+def verify_sums_signature(sums_bytes, sig_bytes, pubkey_hex=None):
+    """Return True iff sig_bytes is a valid Ed25519 signature over sums_bytes under the publisher public key."""
+    key = PUBLISHER_PUBLIC_KEY if pubkey_hex is None else pubkey_hex
+    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        return False
+    if key.lower() == PUBLISHER_KEY_PLACEHOLDER:
+        return False
+    sig = _decode_signature(sig_bytes)
+    if len(sig) != 64:
+        return False
+    return _ed25519.verify(bytes.fromhex(key), sums_bytes, sig)
+
+
 def _sha(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -321,16 +364,26 @@ def _download():
             raise RuntimeError("that isn't a newer version than the one you have, so nothing was downloaded")
         have = _assets(s)                                       # checked again here: the state file is only a cache
         ok = _clean_assets({"tag_name": latest, "assets": [dict(name=n, browser_download_url=v.get("url"), size=v.get("size", 0))
-                                                           for n, v in have.items() if n in (name, "SHA256SUMS.txt")]})
+                                                           for n, v in have.items() if n in (name, "SHA256SUMS.txt", "SHA256SUMS.txt.sig")]})
+        dest, part = DIR / f"{latest}-{name}", DIR / f"{latest}-{name}.part"
         if name not in ok or "SHA256SUMS.txt" not in ok:
             raise RuntimeError("the release has no installer or checksum list at a trusted address")
+        if "SHA256SUMS.txt.sig" not in ok:
+            dest.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
+            raise RuntimeError("the release's checksum list is unsigned, so the update was refused and any download was deleted")
         a = ok[name]
-        sums = _get(ok["SHA256SUMS.txt"]["url"], 60, "asset").decode()
+        sums_bytes = _get(ok["SHA256SUMS.txt"]["url"], 60, "asset")
+        sig_bytes = _get(ok["SHA256SUMS.txt.sig"]["url"], 60, "asset")
+        if not verify_sums_signature(sums_bytes, sig_bytes):
+            dest.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
+            raise RuntimeError("the release's checksum list failed the publisher signature check, so the update was refused and any download was deleted")
+        sums = sums_bytes.decode()
         want = next((ln.split()[0] for ln in sums.splitlines() if ln.split()[-1:] == [name]), "")
         if not re.fullmatch(r"[0-9a-f]{64}", want):
             raise RuntimeError("the release has no checksum for this file")
         paths.private_dir(DIR)
-        dest, part = DIR / f"{latest}-{name}", DIR / f"{latest}-{name}.part"
         if dest.exists() and _sha(dest) == want:
             JOB.update(status="ready", file=str(dest), sha=want, got=dest.stat().st_size, size=dest.stat().st_size)
             return
