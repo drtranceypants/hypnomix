@@ -189,6 +189,29 @@ return {
         self.assertEqual(len(out["restored"]), 3)
         self.assertAlmostEqual(out["restored"][1]["db"], -1.5, places=2)
 
+    def test_original_line_survives_a_reload(self):
+        env_path = json.dumps(str(ROOT / "js" / "envelope.js"))
+        out = _run_node(self._harness("""
+const track = { id: 't1', name: 'Lead' };
+const clip = { id: 'r5', name: 'Lead 5', kind: 'audio', len: 8, lenS: 192000 };
+const first = HX.envelope.addPoint(track, clip, { t: 2.0, db: 2.5 });
+/* a fresh page: the script runs again and reads its copy back */
+vm.runInContext(fs.readFileSync(""" + env_path + """, 'utf8'), ctx);
+const again = { id: 'r5', name: 'Lead 5', kind: 'audio', len: 8, lenS: 192000 };
+const drift = HX.envelope.movePoint(track, again, 1, { t: 2.0, db: 3.5 });
+return { firstOk: first.ok, drift, calls: engineCalls.length };
+"""))
+        self.assertTrue(out["firstOk"])
+        self.assertFalse(out["drift"]["ok"])
+        self.assertIn("3 dB", out["drift"]["error"])
+        self.assertEqual(out["calls"], 1)
+
+    def test_handled_keys_do_not_reach_the_page_keys(self):
+        env_js = (ROOT / "js" / "envelope.js").read_text(encoding="utf-8")
+        i = env_js.index("cv.addEventListener('keydown'")
+        block = env_js[i:env_js.index("return { bar,", i)]
+        self.assertEqual(block.count("e.stopPropagation()"), 4)
+
     def test_static_wiring_and_no_line_comments(self):
         env_js = (ROOT / "js" / "envelope.js").read_text(encoding="utf-8")
         index_html = (ROOT / "index.html").read_text(encoding="utf-8")

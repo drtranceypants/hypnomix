@@ -169,14 +169,19 @@
   function getOriginal(c) {
     const k = memoKey(c.id);
     if (!originals[k]) {
-      originals[k] = clonePts(getPoints(c));
+      /* the line the clip had before its first edit here, kept with the page-side copy so a reload
+         does not let the 3 dB limit drift from the line last saved */
+      const kept = memo[k] && Array.isArray(memo[k].orig) && memo[k].orig.length >= 2 ? memo[k].orig : null;
+      originals[k] = clonePts(kept || getPoints(c));
     }
     return originals[k];
   }
   function remember(c) {
     if (!c || !c.id) return;
     const k = memoKey(c.id);
+    const orig = originals[k] || (memo[k] && memo[k].orig) || null;
     memo[k] = { points: clonePts(c.envelope || []), shape: c.envelopeShape || 's_curve' };
+    if (orig) memo[k].orig = clonePts(orig);
     try { localStorage.setItem(MEMO_KEY, JSON.stringify(memo)); } catch (e) {}
   }
 
@@ -474,18 +479,21 @@
         deleteSelected(t, c, redraw, syncBar, showRefusal);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        e.stopPropagation();
         selectedClipId = c.id;
         selectedIdx = selectedIdx <= 0 ? pts.length - 1 : selectedIdx - 1;
         syncBar();
         redraw();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        e.stopPropagation();
         selectedClipId = c.id;
         selectedIdx = selectedIdx < 0 || selectedIdx >= pts.length - 1 ? 0 : selectedIdx + 1;
         syncBar();
         redraw();
       } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && selectedIdx >= 0 && selectedIdx < pts.length) {
         e.preventDefault();
+        e.stopPropagation();
         const step = e.shiftKey ? 0.1 : 0.5;
         const delta = e.key === 'ArrowUp' ? step : -step;
         const before = clonePts(pts);
