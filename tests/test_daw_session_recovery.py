@@ -114,6 +114,57 @@ class SessionRenameTrackingTest(unittest.TestCase):
         self.assertEqual(eng.session, str(new_file))
 
 
+    def test_rename_with_the_engines_real_reply_shape(self):
+        """The engine's session_get_info carries no path (only sessionName, sampleRate, tempo, transport): the path
+        comes from session_list_snapshots (folder: the renamed folder, with Ardour's trailing slash; current: the
+        snapshot), as the fork's mcp_http_server answers."""
+        old_file = Path(self.td.name) / "Old" / "Old.ardour"
+        old_file.parent.mkdir()
+        old_file.write_text("<Session/>", encoding="utf-8")
+        new_dir = Path(self.td.name) / "New"
+        new_dir.mkdir()
+        (new_dir / "New.ardour").write_text("<Session/>", encoding="utf-8")
+        eng = self._make_engine(old_file)
+        seen = []
+
+        def fake_post(url, payload, timeout=8.0):
+            msg = json.loads(payload) if isinstance(payload, (bytes, str)) else payload
+            name = (msg.get("params") or {}).get("name")
+            seen.append(name)
+            sc = {"session_rename": {"oldName": "Old", "newName": "New", "session": {"sessionName": "New", "sampleRate": 48000}},
+                  "session_get_info": {"sessionName": "New", "sampleRate": 48000, "tempoBpm": 120},
+                  "session_list_snapshots": {"sessionName": "New", "current": "New", "folder": str(new_dir) + "/",
+                                             "dirty": False, "snapshots": [{"name": "New", "current": True}]}}.get(name, {})
+            return 200, json.dumps({"jsonrpc": "2.0", "id": msg.get("id"), "result": {"structuredContent": sc}}).encode()
+
+        with mock.patch.object(daw, "post_json", side_effect=fake_post):
+            eng.rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_rename", "arguments": {"newName": "New"}}})
+        self.assertIn("session_list_snapshots", seen)
+        self.assertEqual(eng.session, str(new_dir / "New.ardour"))
+        self.assertEqual(json.loads((self.home / "daw.json").read_text(encoding="utf-8")).get("last"), str(new_dir / "New.ardour"))
+
+    def test_a_refused_rename_leaves_the_session_alone(self):
+        old_file = Path(self.td.name) / "Keep" / "Keep.ardour"
+        old_file.parent.mkdir()
+        old_file.write_text("<Session/>", encoding="utf-8")
+        eng = self._make_engine(old_file)
+        seen = []
+
+        def fake_post(url, payload, timeout=8.0):
+            msg = json.loads(payload) if isinstance(payload, (bytes, str)) else payload
+            seen.append((msg.get("params") or {}).get("name"))
+            return 200, json.dumps({"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32000, "message": "Session name already exists"}}).encode()
+
+        with mock.patch.object(daw, "post_json", side_effect=fake_post):
+            eng.rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_rename", "arguments": {"newName": "Other"}}})
+        self.assertEqual(seen, ["session_rename"])          # no read-back after a refused rename
+        self.assertEqual(eng.session, str(old_file))
+
+    def test_enter_in_the_path_box_keeps_new_on_the_no_session_screen(self):
+        app_js = (JS / "app.js").read_text(encoding="utf-8")
+        self.assertIn("makePathControls('~/Music/HypnoMix/My Song', true)", app_js)
+        self.assertIn("go(!!enterNew)", app_js)
+
 class McpErrorsAndStartingGuardTest(unittest.TestCase):
     """c12 and m16 (mcp.js + live.js)."""
 

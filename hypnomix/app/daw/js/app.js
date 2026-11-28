@@ -452,7 +452,7 @@
     if (!st) { title.textContent = 'Looking for the engine…'; body.textContent = ''; err.textContent = ''; btns.replaceChildren(); return; }
     const demo = mkBtn('Practice with the demo song', '', () => HX.enterDemo());
     const again = mkBtn('Look again', '', async () => { noEngSig = ''; await watchEngine(); HX.toast('Looked again'); });
-    const makePathControls = (initialPath) => {
+    const makePathControls = (initialPath, enterNew) => {
       const where = h('input', { type: 'text', id: 'noEngWhere', value: initialPath || '~/Music/HypnoMix/My Song', spellcheck: 'false', autocomplete: 'off',
         'aria-label': 'Folder and name of the new session, or the path of a session to open' });
       const go = async (isNew) => {
@@ -471,7 +471,7 @@
         } catch (e) { setConn(null, idleLabel()); HX.toast((isNew ? 'Could not make the session: ' : 'Could not open it: ') + e.message, 8000); }
         finally { watchEngine.busy = false; HX.mcp._starting = false; setTimeout(() => watchEngine(), 300); }
       };
-      where.addEventListener('keydown', e => { if (e.key === 'Enter') go(false); });
+      where.addEventListener('keydown', e => { if (e.key === 'Enter') go(!!enterNew); });   /* Enter: New on the no-session screen, Open on the failed one */
       return { where, go };
     };
     if (st.state === 'starting') {
@@ -489,13 +489,13 @@
       /* the engine starts with a session, so with none known "Start" can only fail: offer the two ways to get one */
       title.textContent = 'No session is open yet';
       body.textContent = 'HypnoMix Studio starts its engine when a session is open. Make a new one, or open one you already have: type where it goes (or where it is) below. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-      const { where, go } = makePathControls('~/Music/HypnoMix/My Song');
+      const { where, go } = makePathControls('~/Music/HypnoMix/My Song', true);
       btns.replaceChildren(where, mkBtn('New session', 'primary', () => go(true)), mkBtn('Open session', '', () => go(false)), again, demo);
     } else if (st.binary && st.state === 'failed') {
       /* failed to start (e.g. session path moved or renamed): let the person open another session right here */
       title.textContent = 'The engine could not start';
       body.textContent = 'The session could not be opened. Type the path of a session to open (or a folder and name for a new one) below, or try starting again.';
-      const { where, go } = makePathControls(st.session || '~/Music/HypnoMix/My Song');
+      const { where, go } = makePathControls(st.session || '~/Music/HypnoMix/My Song', false);
       btns.replaceChildren(where, mkBtn('Open session', 'primary', () => go(false)), mkBtn('New session', '', () => go(true)), mkBtn('Start the engine', '', () => startAgain()), again, demo);
     } else if (st.binary) {
       title.textContent = 'The engine is not running';
