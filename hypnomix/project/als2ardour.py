@@ -30,8 +30,9 @@ What is carried
               group has devices, a fader, pan, sends or automation of its own; otherwise its tracks feed the
               master (or the group above) directly
   returns     buses, with an aux send from every track that sends to them at the same level (pre/post as Live)
-  devices     EQ Eight, Glue Compressor and Saturator, on tracks, groups, returns and the Main track, as ACE EQ, ACE
-              Compressor (stereo) and Hypnomix Saturator with their settings, in their place in the chain; what a
+  devices     EQ Eight, Glue Compressor, Saturator, Utility and Limiter, on tracks, groups, returns and the Main
+              track, as ACE EQ, ACE Compressor (stereo), Hypnomix Saturator, Utility and Limiter with their
+              settings, in their place in the chain; what a
               plug-in cannot do is listed with it, and a device it cannot be (EQ Eight in M/S, a keyed Glue, another
               Saturator curve) is not carried (`als_devices.py`)
   tempo       the set's tempo and time signature; tempo automation as tempo points: steps exactly, and a ramp as a
@@ -149,6 +150,18 @@ def device_cells(tr):
     return [f"{lab} -> {e['to']}" if e["carried"] else lab for lab, e in zip(tr["devices"], ents)]
 
 
+def _join_names(names):
+    names = list(names)
+    if len(names) <= 1:
+        return names[0] if names else ""
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _carried_device_names():
+    from hypnomix.project import als_devices as AD
+    return [name for name, _ in AD.CARRIERS.values()]
+
+
 def device_section(song):
     """IMPORT-REPORT.md's "Devices carried" section: per route, each carried device with its settings and what was
     left out, and the stock devices that could not be carried and why."""
@@ -164,10 +177,13 @@ def device_section(song):
                 out.append(f"- **{name}**: {e['label']} NOT carried: " + "; ".join(e["notes"]))
     if not out:
         return []
+    from hypnomix.project import als_devices as AD
+    live = _join_names(_carried_device_names())
+    studio = _join_names(AD.PLUGINS.keys())
     return ["## Devices carried", "",
-            "EQ Eight, Glue Compressor and Saturator come across as HypnoMix Studio's ACE EQ, ACE Compressor (stereo) "
-            "and Hypnomix Saturator, in the same place in the chain, with their settings. Close to Live, not the same "
-            "sound: compare by ear. What a plug-in could not take is listed under it.", "", *out, ""]
+            f"{live} come across as HypnoMix Studio's {studio}, in the same place in the chain, with their settings. "
+            "Close to Live, not the same sound: compare by ear. What a plug-in could not take is listed under it.",
+            "", *out, ""]
 
 
 def devices(t):
@@ -1731,7 +1747,7 @@ def report_md(song, w, f, sr):
         L += [""]
     L += device_section(song)
     L += ["## Not carried: rebuild by hand", "",
-          "- **Devices and plug-ins are not carried**, except EQ Eight, Glue Compressor and Saturator (above). "
+          f"- **Devices and plug-ins are not carried**, except {_join_names(_carried_device_names())} (above). "
           "Each track's Live devices are listed below; no equivalent was guessed. Until the rest is rebuilt the "
           "session will not sound like the Live mix.",
           "- **Pan law:** Live's pan and HypnoMix Studio's stereo panner differ off-centre; positions are carried as they "
@@ -1976,7 +1992,7 @@ def main(argv=None):
             print(f"  ! {n} {label} (listed in the report)")
     carried = sum(1 for tr in w.song["tracks"] for e in tr.get("device_entries", []) if e["carried"]) + \
         sum(1 for e in w.song.get("main_entries", []) if e["carried"])
-    print(f"  {carried} device(s) carried as HypnoMix Studio plug-ins (EQ Eight, Glue Compressor, Saturator); every "
+    print(f"  {carried} device(s) carried as HypnoMix Studio plug-ins ({', '.join(_carried_device_names())}); every "
           "other device is listed in the report, not carried")
 
 

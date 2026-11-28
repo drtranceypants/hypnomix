@@ -322,6 +322,22 @@ AUTOMATABLE = {"Eq8": ("GlobalGain", "Scale"), "GlueCompressor": ("Threshold", "
                "Saturator": ("PreDrive", "PostDrive", "DryWet", "Type")}
 
 
+def _register_extra():
+    from hypnomix.project.als_devices_util import LIMITER_PORTS, UTILITY_PORTS, limiter, utility
+    PLUGINS["Hypnomix Utility"] = ("urn:hypnomix:utility", UTILITY_PORTS, 2)
+    PLUGINS["Hypnomix Limiter"] = ("urn:hypnomix:limiter", LIMITER_PORTS, 2)
+    CARRIERS["StereoGain"] = ("Utility", utility)
+    CARRIERS["Limiter"] = ("Limiter", limiter)
+    AUTOMATABLE["StereoGain"] = ("Gain", "StereoWidth", "MidSideBalance", "Mono", "BassMono",
+                                 "BassMonoFrequency", "PhaseInvertL", "PhaseInvertR", "DcFilter", "Mute", "Balance",
+                                 "ChannelMode")
+    AUTOMATABLE["Limiter"] = ("Gain", "Ceiling", "Release", "AutoRelease", "Lookahead", "Mode", "Routing",
+                              "LinkAmount")
+
+
+_register_extra()
+
+
 def chain(track_el, live_major=None, automated=()):
     """A Live track's device chain -> (plans in chain order, report entries). Each entry is a dict: label (the
     device's name in the set), carried (bool), to (the plug-in(s)), summary, notes."""
