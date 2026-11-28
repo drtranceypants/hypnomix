@@ -136,12 +136,13 @@ sounds like an earlier section. There it proposes a colour (`--family width|grit
 the measurements suggest) as a chain of Live's own devices on a switched-off copy of the part, holding only those bars,
 with a four-bar before / after clip. `--max`, `--per-part`, `--amount` and `--static` (how close counts as "the same",
 2 dB) are yours to set. Nothing is added unless you pick a number: `--apply "Song (colour).als" --ids colour-1` (close the
-set in Live first). Live sets only for now. The clip "after" is a model of the chain, so listen in Live: the written set
+set in Live first). A REAPER project works the same way (`--apply "Song (colour).rpp"`), with a chain of REAPER's stock
+JSFX effects; HypnoMix Studio sessions are not written yet. The clip "after" is a model of the chain, so listen in Live: the written set
 passes HypnoMix's structural check and has not yet been opened in Live, and `colour` has not yet been run on a real song.
 
 If you saved the list of plug-ins you have (`hypnomix plugins --save`, see `docs/PLUGINS.md`), a proposal also names the
 installed free plug-ins that suit its kind of colour, as things to try by hand. HypnoMix never writes a third-party
-plug-in into a set: the chain it writes is always Live's own devices.
+plug-in into a project: the chain it writes is always Live's or REAPER's own effects.
 
 ### borrow: from the song's original project
 

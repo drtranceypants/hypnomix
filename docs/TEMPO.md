@@ -85,7 +85,7 @@ set they write, and can be previewed without opening Live. Nothing here snaps a 
 - `borrow` offers clips from the song's original project; `motion` offers effect moves for the same
   repetitive stretches; `colour` offers a new timbre (width, grit, space, movement, an octave copy) where a part and the
   mix repeat themselves. Like `variations`, all three arrive switched off or as review items. `colour` has not yet been
-  opened in Live (see guide 5).
+  opened in Live or REAPER (see guide 5).
 
 ## In HypnoMix Studio
 

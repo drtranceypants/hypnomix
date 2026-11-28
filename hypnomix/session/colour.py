@@ -684,10 +684,10 @@ def rpp_window_items(orig_chunk, t0, t1):
                         rate = float(c.tokens[1]) or 1.0
                     except ValueError:
                         rate = 1.0
-            soffs = it2.line("SOFFS")
-            if soffs is not None and len(soffs.tokens) > 1:
-                soffs.set(float(soffs.tokens[1]) + shift * rate)
-            else:
+            offs = [ln for ln in it2.lines("SOFFS") if len(ln.tokens) > 1]
+            for ln in offs:
+                ln.set(float(ln.tokens[1]) + shift * rate, *ln.tokens[2:])
+            if not offs:
                 it2.set("SOFFS", shift * rate, after="LENGTH")
         out.append(it2)
     return out
