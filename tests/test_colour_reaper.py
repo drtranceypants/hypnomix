@@ -1,0 +1,156 @@
+"""colour for REAPER projects (.rpp): report, --plan, --apply into a new .rpp with stock JSFX, numbered outputs,
+and polite refusal of unsupported project types."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from hypnomix.project import reaper as RP
+from tests.test_colour import BAR, BARS, SR, TEMPO, bass, drums, lead, pad
+
+
+def hx(*args):
+    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)],
+                       capture_output=True, text=True, encoding="utf-8")
+    return r.returncode, r.stdout + r.stderr
+
+
+def make_rpp_song(td, names=("Pad", "Bass", "Lead", "Drums")):
+    td = Path(td)
+    rng = np.random.default_rng(3)
+    audio = dict(Pad=pad(rng), Bass=bass(), Lead=lead(rng), Drums=drums(rng))
+    length = BARS * BAR
+    tracks = []
+    for i, n in enumerate(names):
+        sf.write(str(td / f"{n}.wav"), audio[n].astype(np.float32), SR)
+        tracks.append(f'''  <TRACK {{00000000-0000-0000-0000-00000000000{i + 1}}}
+    NAME "{n}"
+    VOLPAN 1 0 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+    FX 1
+    <ITEM
+      POSITION 0
+      LENGTH {length:.6f}
+      LOOP 0
+      VOLPAN 1 0 1 -1
+      SOFFS 0
+      PLAYRATE 1 1 0 -1 0 0.0025
+      NAME "{n}"
+      IGUID {{10000000-0000-0000-0000-00000000000{i + 1}}}
+      GUID {{20000000-0000-0000-0000-00000000000{i + 1}}}
+      <SOURCE WAVE
+        FILE "{n}.wav"
+      >
+    >
+  >''')
+    text = f'''<REAPER_PROJECT 0.1 "7.86" 1700000000
+  TEMPO {TEMPO:g} 4 4
+  SAMPLERATE {SR} 0 0
+{chr(10).join(tracks)}
+>
+'''
+    p = td / "Song.rpp"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+class ColourReaper(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls.td.name)
+        cls.rpp = make_rpp_song(cls.dir)
+        cls.orig_bytes = cls.rpp.read_bytes()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.td.cleanup()
+
+    def run_colour(self, *args):
+        return hx("colour", self.rpp, "--out", self.dir / "report", *args)
+
+    def test_report_finds_static_part_and_leaves_original_untouched(self):
+        code, out = self.run_colour("--block", "8", "--no-clips", "--json", self.dir / "r.json")
+        self.assertEqual(code, 0, out)
+        doc = json.loads((self.dir / "r.json").read_text(encoding="utf-8"))
+        self.assertTrue(doc["parts"]["Pad"]["static"], doc["parts"])
+        self.assertLess(doc["parts"]["Pad"]["mean_change"], doc["parts"]["Lead"]["mean_change"])
+        self.assertTrue(doc["findings"])
+        self.assertTrue(all(f["writable"] for f in doc["findings"]))
+        self.assertIn("REAPER", out)
+        self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
+
+    def test_apply_writes_new_rpp_with_muted_track_stock_fx_and_numbered_outputs(self):
+        out1 = self.dir / "Song (colour).rpp"
+        code, txt = self.run_colour("--block", "8", "--no-clips", "--part", "Pad", "--family", "grit", "--max", "1",
+                                    "--apply", out1, "--ids", "colour-1")
+        self.assertEqual(code, 0, txt)
+        self.assertIn("structure OK", txt)
+        self.assertTrue(out1.exists())
+        self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
+
+        proj = RP.read(out1)
+        names = [t.name for t in proj.tracks]
+        i = names.index("Pad")
+        self.assertTrue(names[i + 1].startswith("Pad (colour: grit"), names)
+        new_tr = proj.tracks[i + 1]
+        self.assertTrue(new_tr.muted)
+        self.assertEqual(len(new_tr.clips), 1)
+        self.assertAlmostEqual(new_tr.clips[0].length, 8 * BAR, places=3)
+        self.assertEqual(len(new_tr.devices), 1)
+        self.assertEqual(new_tr.devices[0].kind, "JS")
+        self.assertIn("Saturation", new_tr.devices[0].name)
+
+        # Second --apply with the same output path writes a numbered file, never overwriting out1
+        out1_bytes = out1.read_bytes()
+        code2, txt2 = self.run_colour("--block", "8", "--no-clips", "--part", "Pad", "--family", "width", "--max", "1",
+                                      "--apply", out1, "--ids", "colour-1")
+        self.assertEqual(code2, 0, txt2)
+        out2 = self.dir / "Song (colour) 2.rpp"
+        self.assertTrue(out2.exists(), txt2)
+        self.assertEqual(out1.read_bytes(), out1_bytes)
+        proj2 = RP.read(out2)
+        new_tr2 = proj2.tracks[names.index("Pad") + 1]
+        self.assertEqual(len(new_tr2.devices), 2)
+        self.assertEqual([d.kind for d in new_tr2.devices], ["JS", "JS"])
+
+    def test_plan_and_fix_apply_approved_proposal(self):
+        sd = self.dir / "scan-rpp-colour"
+        code, txt = self.run_colour("--block", "8", "--no-clips", "--part", "Pad", "--family", "grit", "--max", "2",
+                                    "--per-part", "2", "--plan", sd)
+        self.assertEqual(code, 0, txt)
+        data = json.loads((sd / "findings.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(data["findings"]), 2)
+        self.assertEqual({f["tool"] for f in data["findings"]}, {"colour"})
+        self.assertEqual(data["findings"][0]["edit"]["op"], "colour")
+
+        hx("fix", sd, "--decide", "colour-1=skip")
+        code, txt = hx("fix", sd, "--decide", "colour-2=approve", "--note", "amount=0.8")
+        self.assertEqual(code, 0, txt)
+        out = self.dir / "Song (fixed colour).rpp"
+        code, txt = hx("fix", sd, "--approved", "--out", out)
+        self.assertEqual(code, 0, txt)
+        self.assertTrue(out.exists())
+        proj = RP.read(out)
+        colour_tracks = [t for t in proj.tracks if "colour" in t.name]
+        self.assertEqual(len(colour_tracks), 1)
+        self.assertTrue(colour_tracks[0].muted)
+        self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
+
+    def test_unsupported_project_refused_in_one_sentence(self):
+        p = self.dir / "Song.ardour"
+        p.write_text("<Session/>", encoding="utf-8")
+        code, txt = hx("colour", p)
+        self.assertEqual(code, 2, txt)
+        lines = [l for l in txt.strip().splitlines() if l.strip()]
+        self.assertEqual(len(lines), 1, txt)
+
+
+if __name__ == "__main__":
+    unittest.main()

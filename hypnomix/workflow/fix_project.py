@@ -85,6 +85,23 @@ def apply_edits(p, items, dec, log, failed, skipped):
             else:
                 skipped.append((f, why))
             continue
+        if ed["op"] == "colour":
+            from hypnomix.session import colour as CO
+            prop = dict(ed, id=f["id"])
+            tw = {}
+            if "amount" in kv:
+                try:
+                    tw[f["id"]] = {"amount": float(kv["amount"])}
+                except ValueError:
+                    pass
+            added, notes = CO.apply_to_rpp(p, [prop], {f["id"]}, tw)
+            if added:
+                p.added_tracks = list(getattr(p, "added_tracks", ())) + added
+                log += [f"- {n}" for n in notes]
+                done.append(f["id"])
+            else:
+                skipped.append((f, "; ".join(notes) or "colour track not added"))
+            continue
         if ed["op"] == "stack":
             n_ok = 0
             for m in ed["moves"]:
@@ -242,7 +259,7 @@ def run(sd, scan, src, out, set_items, tune_items, dec, key, verify=True):
         return None, log, failed, skipped
     E.save(p, out)
     errs = E.check(src, out, trims=any(f.get("tool") == "edges" and f["id"] in done for f in set_items),
-                   moved=getattr(p, "moved", set()))
+                   moved=getattr(p, "moved", set()), added=getattr(p, "added_tracks", ()))
     if errs:
         from hypnomix.project import rpp
         bad = rpp.free_name(out.with_name(out.stem + " (BROKEN, do not open).rpp"))     # never over an earlier one

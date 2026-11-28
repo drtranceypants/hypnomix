@@ -403,9 +403,10 @@ def save(project, out):
     return rpp.save(project.native, out)
 
 
-def check(src, out, trims=False, moved=()):
+def check(src, out, trims=False, moved=(), added=()):
     """Structure check of a written project against the original: [errors]. `moved`: IGUIDs of items an approved
-    vocal-stack fix moved to another track (each must exist once, unshifted). With trims=True (approved edge fixes),
+    vocal-stack fix moved to another track (each must exist once, unshifted). `added`: names of tracks added on
+    purpose (such as colour tracks). With trims=True (approved edge fixes),
     an item may start or end up to 0.5 s differently as long as its audio stays exactly where it was. It must parse, keep every track (found
     by its REAPER GUID, so renamed and reordered tracks are still matched), its folder, every item (position,
     length), and only add takes; and the chunks must balance."""
@@ -415,7 +416,7 @@ def check(src, out, trims=False, moved=()):
         a, b = reaper.read(src), reaper.read(out)
     except Exception as e:
         return [f"the new project does not read back ({e})"]
-    if len(a.tracks) != len(b.tracks):
+    if len(a.tracks) + len(added) != len(b.tracks):
         errs.append(f"track count changed: {len(a.tracks)} → {len(b.tracks)}")
     gid = lambda t: (t.native.tokens[1] if len(t.native.tokens) > 1 else None)
     by_b = {gid(t): t for t in b.tracks if gid(t)}
@@ -461,7 +462,7 @@ def check(src, out, trims=False, moved=()):
         sx = sorted(gid(a.tracks[int(l.tokens[1])]) for l in x.native.lines("AUXRECV") if l.tokens[1].isdigit()
                     and int(l.tokens[1]) < len(a.tracks))
         sy = sorted(gid(b.tracks[int(l.tokens[1])]) for l in y.native.lines("AUXRECV") if l.tokens[1].isdigit()
-                    and int(l.tokens[1]) < len(b.tracks))
+                    and int(l.tokens[1]) < len(b.tracks) and b.tracks[int(l.tokens[1])].name not in added)
         if sx != sy:
             errs.append(f"{y.name}: its sends now come from different tracks")
     text = rpp.dumps(b.native)
@@ -647,3 +648,27 @@ def add_reaeq_cut(track, freq, gain_db, q):
         for part in rpp.parse("<X\n" + "\n".join(text) + "\n>").children:
             chain.add(part)
     return f"{track.name}: new ReaEQ at the end of the chain: {gain_db:+.1f} dB at {freq:.0f} Hz (Q {q:g})", None
+
+
+def add_jsfx(tr, effect, sliders, label=""):
+    """Append a stock JSFX plug-in to a TRACK chunk's FXCHAIN (creating the FXCHAIN if needed)."""
+    chain = tr.chunk("FXCHAIN")
+    ind = (chain.indent + "  ") if chain is not None else (tr.indent + "    ")
+    vals = " ".join(rpp.fmt(v) for v in sliders)
+    text = [f"{ind}BYPASS 0 0 0",
+            f'{ind}<JS {rpp.quote(effect)} {rpp.quote(label)}',
+            f"{ind}  {vals}",
+            f"{ind}>",
+            f"{ind}FLOATPOS 0 0 0 0",
+            f"{ind}FXID {guid()}",
+            f"{ind}WAK 0 0"]
+    if chain is None:
+        body = "\n".join([f"{tr.indent}  <FXCHAIN", f"{ind}SHOW 0", f"{ind}LASTSEL 0", f"{ind}DOCKED 0"]
+                         + text + [f"{tr.indent}  >"])
+        new = rpp.parse(f"<X\n{body}\n>").children[0]
+        first_item = next((k for k, c in enumerate(tr.children) if isinstance(c, rpp.Chunk) and c.name == "ITEM"), None)
+        tr.add(new, at=first_item)
+        new.parent = tr
+    else:
+        for part in rpp.parse("<X\n" + "\n".join(text) + "\n>").children:
+            chain.add(part)

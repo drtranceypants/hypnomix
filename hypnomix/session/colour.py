@@ -2,11 +2,11 @@
 """Propose new colour (timbre) for a song that sounds the same throughout. Proposals only: nothing is added to your
 song unless you ask for it by number.
 
-  hypnomix colour SET.als [--mix MIX.wav] [options]          report + before/after clips, nothing written
-  hypnomix colour SET.als --plan [DIR]                       the proposals as findings in a scan folder (review them,
+  hypnomix colour PROJECT [--mix MIX.wav] [options]          report + before/after clips, nothing written
+  hypnomix colour PROJECT --plan [DIR]                       the proposals as findings in a scan folder (review them,
                                                              then `hypnomix fix DIR --approved`)
-  hypnomix colour SET.als --apply "SET (colour).als" --ids colour-1,colour-3
-                                                             a NEW set: each chosen proposal on a new track
+  hypnomix colour PROJECT --apply "PROJECT (colour).als|.rpp" --ids colour-1,colour-3
+                                                             a NEW project: each chosen proposal on a new track
 
 How it decides where colour would help (measured, not heard):
   1. The song is cut into sections on its own bar lines (the same method as `hypnomix sections`; or --block N bars).
@@ -18,10 +18,10 @@ How it decides where colour would help (measured, not heard):
   4. A proposal goes where a part repeats itself AND the whole mix repeats too (the section also sounds like an
      earlier one): the first time through is left alone.
 
-Each proposal is a chain of Live's own devices on a COPY of that part, on a new track right after it, in the same
-group, with the same devices and sends, SWITCHED OFF, holding only the clips for those bars. Turn it on and (if you
-like) turn the original off for those bars. The chain starts from a preset in Live's own library, then sets a few
-values by name. Families of colour (--family, repeatable; default: whichever the part's measurements suggest):
+Each proposal is a chain of stock effects on a COPY of that part, on a new track right after it, in the same
+group or folder, with the same devices and sends, SWITCHED OFF, holding only the clips for those bars. Turn it on and (if you
+like) turn the original off for those bars. For Live sets (.als), the chain starts from a preset in Live's own library, then sets a few
+values by name. For REAPER projects (.rpp), the chain uses REAPER's own stock JSFX effects. Families of colour (--family, repeatable; default: whichever the part's measurements suggest):
 
   width     chorus and a Utility width: the part opens out (never proposed for bass)
   grit      Saturator: harmonics, more bite
@@ -46,10 +46,10 @@ Before / after: for each proposal, four bars of the part as it is, and the same 
 (A and B, level matched). The model is an approximation written for HypnoMix, not Live's device: it shows the
 direction, and only Live plays the real thing.
 
-What is not here yet: it writes Live sets only (REAPER and HypnoMix Studio projects are not written yet: the report works
-on any set Live can save). Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
-HypnoMix does not write a third-party plug-in into a set (their settings are not something it touches), so the chain
-itself is Live's. A new instrument doubling a line (from `midi`) is not built yet.
+What is not here yet: HypnoMix Studio projects (.ardour) are not written yet (Live .als and REAPER .rpp are supported).
+Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
+HypnoMix does not write a third-party plug-in into a project (their settings are not something it touches), so the chain
+itself uses stock effects only. A new instrument doubling a line (from `midi`) is not built yet.
 
 Close the set in Live before --apply. `hypnomix check` runs on the result, and the set is not opened in Live here.
 """
@@ -255,6 +255,43 @@ def recipe(family, tr, role, amount, octave="auto"):
                  say=f"a copy an octave {'up' if up else 'down'}, {int((0.15 + 0.3 * a) * 100)}% wet")]
 
 
+def reaper_recipe(family, tr, role, amount, octave="auto"):
+    """[dict(effect, label, sliders, say)] using REAPER's stock JSFX effects only."""
+    a = float(np.clip(amount, 0.0, 1.0))
+    if family == "grit":
+        pct = round(15 + 45 * a, 1)
+        return [dict(effect="loser/Saturation", label="JS: Saturation", sliders=[pct],
+                     say=f"amount {pct:.0f}%")]
+    if family == "width":
+        wet_db = round(-14 + 8 * a, 1)
+        wd = round(100 + 80 * a)
+        return [dict(effect="guitar/chorus", label="JS: Chorus",
+                     sliders=[15, 2, 0.5, 0.7, wet_db, 0],
+                     say=f"2 voices, wet {wet_db:+.1f} dB"),
+                dict(effect="loser/StereoField", label="JS: Stereo Field Manipulator",
+                     sliders=[0, wd, 0, 0],
+                     say=f"width {wd}%")]
+    if family == "space":
+        hall = tr["density"] <= 3.0
+        ms, fb = (260, -6) if hall else (80, -12)
+        wet_db = round(-18 + 12 * a, 1)
+        kind = "a sustained hall-like delay" if hall else "a tight room-like delay"
+        return [dict(effect="delay/delay_chorus", label="JS: Delay w/Chorus",
+                     sliders=[ms, fb, wet_db, wet_db - 3, 0, 500, 3],
+                     say=f"{kind} ({ms} ms), wet {wet_db:+.1f} dB")]
+    if family == "movement":
+        hi = round(2400 + 3600 * a)
+        res = round(0.25 + 0.3 * a, 2)
+        return [dict(effect="filters/sweepinglowpass", label="JS: Sweeping Resonant Lowpass Filter",
+                     sliders=[600, hi, 4.0, res],
+                     say=f"slow 4 s sweep 600-{hi} Hz, resonance {res:g}")]
+    up = octave == "up" or (octave == "auto" and tr["centroid"] < 2500)
+    wet_db = round(-16 + 10 * a, 1)
+    return [dict(effect="pitch/superpitch", label="JS: Pitch Shifter 2",
+                 sliders=[0, 0, 1 if up else -1, 50, 20, wet_db, 0, 1],
+                 say=f"a copy an octave {'up' if up else 'down'}, wet {wet_db:+.1f} dB")]
+
+
 def alternatives(family, prefs):
     """Names of installed free plug-ins (from `hypnomix plugins --save`) that suit this family of colour."""
     from hypnomix.session import plugins as P
@@ -445,6 +482,22 @@ def render_parts(root, src, tempo, only=()):
     return parts, warn, spb, N
 
 
+def render_parts_rpp(proj):
+    """Render each heard audio track of a REAPER project into mono audio at SR."""
+    spb = 60.0 / proj.tempo
+    end = proj.end()
+    length = end + 4 * spb
+    N = int(length * SR)
+    parts, warn = {}, []
+    for t in proj.audio_tracks():
+        y = proj.render(t, sr=SR, length=length, warn=warn)
+        if y is not None and len(y):
+            y = np.pad(y, (0, max(0, N - len(y))))[:N]
+            if np.any(np.abs(y) > 1e-5):
+                parts[t.name] = y.astype(np.float32)
+    return parts, warn, spb, N
+
+
 def propose(parts, mix, spb, N, a):
     nbars = int(N / SR / (4 * spb))
     secs, how = sections_of(mix, nbars, spb, a.block)
@@ -489,25 +542,35 @@ def propose(parts, mix, spb, N, a):
     return props, secs, rows, same, mixrow, how
 
 
-def finding(p, prefs, lib_ok):
+def finding(p, prefs, lib_ok, daw="live"):
     nr, mn = p["near"], p["mixnear"]
     chain = recipe(p["family"], p["traits"], p["role"], p["amount"], p["octave"])
+    rchain = reaper_recipe(p["family"], p["traits"], p["role"], p["amount"], p["octave"]) if daw == "reaper" else None
+    shown = rchain if daw == "reaper" else chain
     alt = alternatives(p["family"], prefs)
     mixtxt = (f"; the whole mix there is also within {mn['total']:.1f} dB of bars {p['like_bars'][0]}-{p['like_bars'][1]}"
               if mn and mn["like"] is not None else "")
-    return dict(
+    col = dict(part=p["part"], family=p["family"], bar0=p["bar0"], bar1=p["bar1"], amount=p["amount"],
+               role=p["role"], traits=p["traits"], octave=p["octave"], daw=daw,
+               chain=[{k: c[k] for k in ("tag", "preset", "label", "set", "say")} for c in chain])
+    if rchain is not None:
+        col["reaper_chain"] = [{k: c[k] for k in ("effect", "label", "sliders", "say")} for c in rchain]
+    out = dict(
         id=p["id"], tool="colour", kind=f"colour-{p['family']}", severity="info", track=p["part"],
         where=f"bars {p['bar0']}-{p['bar1']}", applies="set",
         problem=(f"{p['part']} in bars {p['bar0']}-{p['bar1']} sounds like it did in bars {p['like_bars'][0]}-{p['like_bars'][1]}: "
                  f"tone {nr['tone']:.1f} dB apart, texture {nr['texture']:.2f} octaves apart (measured){mixtxt}"),
-        fix=(f"{p['family']}: " + "; ".join(f"{c['label']} ({c['say']})" for c in chain) +
+        fix=(f"{p['family']}: " + "; ".join(f"{c['label']} ({c['say']})" for c in shown) +
              f", on a new switched-off track '{p['part']} (colour: {p['family']})' holding only those bars. "
              f"Why this family: {why(p['family'], p['part'], p['traits'], p['role'])}. An option, not a fix: turn it on and "
              f"listen" + (f". Free plug-ins you have that suit this: {', '.join(alt)} (add by hand; HypnoMix does not write a "
-                          "plug-in into a set)" if alt else "")),
-        colour=dict(part=p["part"], family=p["family"], bar0=p["bar0"], bar1=p["bar1"], amount=p["amount"],
-                    role=p["role"], traits=p["traits"], chain=[{k: c[k] for k in ("tag", "preset", "label", "set", "say")} for c in chain]),
-        writable=lib_ok)
+                          "plug-in into a project)" if alt else "")),
+        colour=col,
+        writable=True if daw == "reaper" else lib_ok)
+    if daw == "reaper":
+        out["edit"] = dict(op="colour", part=p["part"], family=p["family"], bar0=p["bar0"], bar1=p["bar1"],
+                           amount=p["amount"], role=p["role"], traits=p["traits"], octave=p["octave"])
+    return out
 
 
 # ---------------------------------------------------------------- output
@@ -595,6 +658,77 @@ def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None):
     return added, notes
 
 
+def rpp_window_items(orig_chunk, t0, t1):
+    """Deep-copied, trimmed ITEM chunks from orig_chunk that overlap [t0, t1) seconds."""
+    from hypnomix.project import rpp_edit as E
+    out = []
+    for it in orig_chunk.chunks("ITEM"):
+        pos = float(it.get("POSITION", default=0) or 0)
+        length = float(it.get("LENGTH", default=0) or 0)
+        s, e = max(pos, t0), min(pos + length, t1)
+        if e - s < 1e-6:
+            continue
+        it2 = copy.deepcopy(it)
+        E.fresh_ids(it2)
+        it2.set("POSITION", s)
+        it2.set("LENGTH", e - s)
+        shift = s - pos
+        if shift > 1e-9:
+            # advance each take's SOFFS by shift * playrate so the audio stays locked to the timeline
+            rate = 1.0
+            for c in it2.children:
+                if hasattr(c, "key") and c.key == "PLAYRATE" and len(c.tokens) > 1:
+                    try:
+                        rate = float(c.tokens[1]) or 1.0
+                    except ValueError:
+                        rate = 1.0
+            soffs = it2.line("SOFFS")
+            if soffs is not None and len(soffs.tokens) > 1:
+                soffs.set(float(soffs.tokens[1]) + shift * rate)
+            else:
+                it2.set("SOFFS", shift * rate, after="LENGTH")
+        out.append(it2)
+    return out
+
+
+def apply_to_rpp(proj, props, ids, tweaks=None):
+    """Add each chosen colour proposal as a new muted track with REAPER stock JSFX right after its parent."""
+    from hypnomix.project import rpp, rpp_edit as E
+    spb = 60.0 / proj.tempo
+    bpb = proj.beats_per_bar
+    added, notes, copies = [], [], []
+    for p in props:
+        if p["id"] not in ids:
+            continue
+        orig = next((t for t in proj.tracks if t.name == p["part"]), None)
+        if orig is None:
+            notes.append(f"{p['id']}: no track called {p['part']!r}: skipped")
+            continue
+        t0, t1 = (p["bar0"] - 1) * bpb * spb, p["bar1"] * bpb * spb
+        items = rpp_window_items(orig.native, t0, t1)
+        if not items:
+            notes.append(f"{p['id']}: no item of {p['part']} plays in bars {p['bar0']}-{p['bar1']}: skipped")
+            continue
+        amount = (tweaks or {}).get(p["id"], {}).get("amount", p["amount"])
+        steps = reaper_recipe(p["family"], p["traits"], p["role"], amount, p.get("octave", "auto"))
+        name = track_name(p)
+        chunk = copy.deepcopy(orig.native)
+        E.fresh_ids(chunk)
+        chunk.set("MUTESOLO", 1, 0, 0)                      # switched off by default
+        chunk.children = [c for c in chunk.children if not (isinstance(c, rpp.Chunk) and c.name == "ITEM")]
+        for st in steps:
+            E.add_jsfx(chunk, st["effect"], st["sliders"], f"colour: {p['family']}")
+        for it in items:
+            chunk.add(it)
+        copies.append((orig, chunk, name))
+        added.append(name)
+        notes.append(f"{p['id']}: {name!r}: {len(items)} item(s), " +
+                     "; ".join(f"{st['label']} ({st['say']})" for st in steps) + "; switched off")
+    if copies:
+        E.insert_copies(proj, copies)
+    return added, notes
+
+
 def parse_tweaks(items, ids):
     """--tweak "colour-2:amount=0.3" -> {"colour-2": {"amount": 0.3}}. A tweak that names no proposal of this run, or
     gives an amount that is not a number from 0 to 1, ends the run with one sentence (it used to be ignored, or clamped,
@@ -648,17 +782,34 @@ def main():
     from hypnomix.core.paths import out_at
     from hypnomix.workflow import prefs as PF
     src = Path(a.als)
-    if src.suffix.lower() != ".als":
-        sys.exit("colour writes Live sets (.als) for now. REAPER and HypnoMix Studio projects are not written yet; "
-                 "the proposals themselves could be, ask for them to be added.")
-    tree = aa.load(src)
-    root = tree.getroot()
-    tempo = B.set_tempo(root)
-    if B.tempo_points(root):
-        sys.exit("this set has tempo automation: colour needs a constant tempo (bars are measured on the grid)")
-    parts, warn, spb, N = render_parts(root, src, tempo)
+    ext = src.suffix.lower()
+    if ext not in (".als", ".rpp"):
+        print("colour supports Live sets (.als) and REAPER projects (.rpp) only; other project types are not supported yet.",
+              file=sys.stderr)
+        sys.exit(2)
+    daw = "reaper" if ext == ".rpp" else "live"
+    if daw == "reaper":
+        from hypnomix.project import reaper as RP, rpp as RPP, rpp_edit as RE
+        try:
+            proj = RP.read(src)
+        except Exception as e:
+            print(f"could not read REAPER project {src.name}: {e}", file=sys.stderr)
+            sys.exit(2)
+        tempo = proj.tempo
+        if proj.tempo_changes:
+            print("this project has tempo automation: colour needs a constant tempo (bars are measured on the grid)",
+                  file=sys.stderr)
+            sys.exit(2)
+        parts, warn, spb, N = render_parts_rpp(proj)
+    else:
+        tree = aa.load(src)
+        root = tree.getroot()
+        tempo = B.set_tempo(root)
+        if B.tempo_points(root):
+            sys.exit("this set has tempo automation: colour needs a constant tempo (bars are measured on the grid)")
+        parts, warn, spb, N = render_parts(root, src, tempo)
     if len(parts) < 1:
-        sys.exit("no audio track plays in this set")
+        sys.exit("no audio track plays in this project" if daw == "reaper" else "no audio track plays in this set")
     if a.mix:
         import soundfile as sf
         import librosa
@@ -669,11 +820,11 @@ def main():
         mix = np.sum([y[:N] for y in parts.values()], axis=0)
     props, secs, rows, same, mixrow, how = propose(parts, mix, spb, N, a)
     prefs = PF.load(a.prefs_file)
-    lib = find_library(a.library)
+    lib = None if daw == "reaper" else find_library(a.library)
     tw = parse_tweaks(a.tweak, [p["id"] for p in props])
     for p in props:
         p["amount"] = tw.get(p["id"], {}).get("amount", p["amount"])
-    fs = [finding(p, prefs, lib is not None) for p in props]
+    fs = [finding(p, prefs, lib is not None, daw=daw) for p in props]
 
     print(f"{src.name}: {tempo:g} BPM, {len(parts)} parts, {len(secs)} sections ({how})\n")
     print(f"{'part':<24} {'plays':>9} {'changes by':>11}  verdict")
@@ -686,10 +837,13 @@ def main():
         print(f"no proposals: no part repeats an earlier section within {a.static:g} dB (try --static {a.static + 1.5:g} or --block 8)")
     for f in fs:
         print(f"  {f['id']:<9} {f['track'][:22]:<22} {f['where']:<14} {f['kind'].split('-', 1)[1]:<9} {f['fix'].split(', on a new')[0].split(': ', 1)[1]}")
-    if fs and lib is None:
-        print("\nLive's library was not found: the proposals cannot be written into a set (pass --library DIR).")
-    if lib is not None and fs:
-        print(f"\nchains start from Live's own library presets ({lib})")
+    if daw == "live":
+        if fs and lib is None:
+            print("\nLive's library was not found: the proposals cannot be written into a set (pass --library DIR).")
+        if lib is not None and fs:
+            print(f"\nchains start from Live's own library presets ({lib})")
+    elif fs:
+        print("\nchains use REAPER's stock JSFX effects")
 
     od = out_at(a.out, "colour", src.stem)
     manifest = {}
@@ -723,25 +877,42 @@ def main():
 
     if a.apply:
         out = Path(a.apply)
-        if out.resolve() == src.resolve():
-            sys.exit("refusing to overwrite the set; give a new file name")
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
         if not want:
             sys.exit("say which proposals: --ids colour-1,colour-3 (none is added by default)")
         unknown = want - {p["id"] for p in props}
         if unknown:
             sys.exit(f"no such proposal: {', '.join(sorted(unknown))} (this run's are {', '.join(p['id'] for p in props) or 'none'})")
-        if lib is None and not any(True for _ in root.iter("Saturator")):
-            print("note: Live's library was not found; only devices already in the set can be copied", file=sys.stderr)
-        added, notes = apply_to_set(root, src, props, fs, want, tempo, lib, tw)
-        for n in notes:
-            print("  " + n)
-        if not added:
-            sys.exit("nothing was added")
-        ok = B.finish(tree, src, out, added=added)
-        print(f"wrote {out.name}: {len(added)} new switched-off track(s)" if ok else "")
-        if not ok:
-            sys.exit(1)
+        if daw == "reaper":
+            if RPP.same_file(out, src):
+                sys.exit("refusing to overwrite the original project; give a new file name")
+            out = RPP.free_name(out)
+            added, notes = apply_to_rpp(proj, props, want, tw)
+            for n in notes:
+                print("  " + n)
+            if not added:
+                sys.exit("nothing was added")
+            RPP.save(proj.native, out)
+            errs = RE.check(src, out, added=added)
+            if errs:
+                bad = RPP.free_name(out.with_name(out.stem + " (BROKEN, do not open).rpp"))
+                out.rename(bad)
+                sys.exit("structure check failed: " + "; ".join(errs))
+            print(f"structure OK; wrote {out.name}: {len(added)} new switched-off track(s)")
+        else:
+            if out.resolve() == src.resolve():
+                sys.exit("refusing to overwrite the set; give a new file name")
+            if lib is None and not any(True for _ in root.iter("Saturator")):
+                print("note: Live's library was not found; only devices already in the set can be copied", file=sys.stderr)
+            added, notes = apply_to_set(root, src, props, fs, want, tempo, lib, tw)
+            for n in notes:
+                print("  " + n)
+            if not added:
+                sys.exit("nothing was added")
+            ok = B.finish(tree, src, out, added=added)
+            print(f"wrote {out.name}: {len(added)} new switched-off track(s)" if ok else "")
+            if not ok:
+                sys.exit(1)
 
 
 def colour_args(a):
