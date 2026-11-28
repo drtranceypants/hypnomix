@@ -77,6 +77,7 @@ class BrowserPluginsSection(unittest.TestCase):
             TRACKS
             + r"""
 document.createElementNS = function (ns, tag) { return document.createElement(tag); };
+(function () { var P = Object.getPrototypeOf(document.createElement('div')); if (!P.appendChild) P.appendChild = function (k) { this.append(k); return k; }; })();   /* browser.js builds its icons with appendChild */
 var browserEl = document.createElement('div');
 browserEl.id = 'browser';
 document.body.append(browserEl);
@@ -155,6 +156,7 @@ class RealEngineShapes(unittest.TestCase):
             TRACKS
             + r"""
 document.createElementNS = function (ns, tag) { return document.createElement(tag); };
+(function () { var P = Object.getPrototypeOf(document.createElement('div')); if (!P.appendChild) P.appendChild = function (k) { this.append(k); return k; }; })();   /* browser.js builds its icons with appendChild */
 var browserEl = document.createElement('div');
 browserEl.id = 'browser';
 document.body.append(browserEl);
@@ -196,6 +198,7 @@ class ConnectedInsertIsOneUndoStep(unittest.TestCase):
             TRACKS
             + r"""
 document.createElementNS = function (ns, tag) { return document.createElement(tag); };
+(function () { var P = Object.getPrototypeOf(document.createElement('div')); if (!P.appendChild) P.appendChild = function (k) { this.append(k); return k; }; })();   /* browser.js builds its icons with appendChild */
 var calls = [];
 HX.mcp = { connected: true, tools: ['plugin_list_available', 'plugin_add'], has: function (n) { return this.tools.includes(n); } };
 HX.liveEngine = { addPlugin: function (t, p, opts) { calls.push({ t: t.id, p: p.pluginId, viaAdd: !!(opts && opts.viaAdd) }); return Promise.resolve(); } };

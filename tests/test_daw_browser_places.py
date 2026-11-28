@@ -294,8 +294,9 @@ tick(10).then(function () {
         self.assertEqual(r["rowTabIndex"], "0")
         self.assertTrue(r["enterPrevented"])
         self.assertEqual(r["placed"], ["file:place:u1|kits/kick.wav@120/48000"] * 3)
-        self.assertEqual([c["name"] for c in r["calls"]], ["session_import_audio"] * 3)
-        drop, enter, dbl = (c["args"] for c in r["calls"])
+        calls = [c for c in r["calls"] if c["name"] != "plugin_list_available"]   # the Plug-ins section reads the engine list when mounted
+        self.assertEqual([c["name"] for c in calls], ["session_import_audio"] * 3)
+        drop, enter, dbl = (c["args"] for c in calls)
         self.assertEqual((dbl["mode"], dbl["position_samples"]), ("new_tracks", 48000))
         self.assertNotIn("track_id", dbl)
         self.assertEqual((drop["mode"], drop["paths"], drop["position_samples"]), ("new_tracks", ["/listed/kits/kick.wav"], 96000))
