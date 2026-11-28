@@ -887,8 +887,7 @@ class Engine:
         with self.lock:
             if self.notice == LOST_NOTICE:
                 self.notice = ""
-        self._sync_session()
-        return self.status()
+        return self.status()                           # (the session's path was read back in _rpc_send, after the session_save)
 
     def _sync_session(self, url=None):
         """Read the open session's path back from the engine and update self.session and daw.json ("last").

@@ -675,7 +675,7 @@
         }
       } catch (e) { err.textContent = e.message; }
     };
-    const panelGuarded = (url, body, what, busyLabel) => async () => {
+    const panelGuarded = (post, busyLabel) => async () => {   /* post(before): the guarded call, given the hook that shows the state at once */
       let pollId = null;
       const startPoll = () => {
         watchEngine.busy = true;
@@ -691,7 +691,7 @@
         }, 1000);
       };
       try {
-        const st = await HX.guardedPost(url, body, what, { before: startPoll });
+        const st = await post(startPoll);
         if (st && st.pid) watchEngine.pid = st.pid;
         return st;
       } finally {
@@ -719,10 +719,10 @@
       outside, ' Import: also copy audio from outside the project') : null;
     const ctl = HX.api.inApp ? h('div.row.left', null,
       btn('Start', () => HX.api.post('/api/daw/start', {}).then((st) => { if (st.connected) HX.engineLost = false; else if (st.state === 'stopped' && st.error) throw new Error(st.error); return st; }), 'Start the HypnoMix Studio engine (or use a HypnoMix Studio window that is already running)'),
-      btn('Restart', panelGuarded('/api/daw/restart', {}, 'Restarting the engine closes the open session; it opens again from its saved file.', 'Restarting…'), 'Stop the engine and start it again on the same session'),
+      btn('Restart', panelGuarded((before) => HX.guardedPost('/api/daw/restart', {}, 'Restarting the engine closes the open session; it opens again from its saved file.', { before }), 'Restarting…'), 'Stop the engine and start it again on the same session'),
       btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
-      btn('Open', () => panelGuarded('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.', 'Opening…')(), 'Open this session in the engine'),
-      btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded('/api/daw/new', f, 'Making a new session closes this one.', 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
+      btn('Open', () => panelGuarded((before) => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.', { before }), 'Opening…')(), 'Open this session in the engine'),
+      btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded((before) => HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.', { before }), 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
       btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     popReturn = document.activeElement || btnC;
