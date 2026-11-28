@@ -110,6 +110,13 @@ class Wiring(unittest.TestCase):
             self.assertIn(sel, css)
 
 
+    def test_undo_of_a_warp_edit_redraws_the_clip_view_and_a_refused_one_keeps_the_cache(self):
+        dev = (DAW / "js" / "devices.js").read_text(encoding="utf-8")
+        self.assertIn("(op.param === 'regionWarp' || op.param === 'regionClearWarp') && S.ui.bottom === 'clip' && op.key === S.ui.clipId", dev)
+        reg = (DAW / "js" / "regions.js").read_text(encoding="utf-8")
+        self.assertIn("if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(", reg)
+
+
 class WarpLogic(unittest.TestCase):
     def test_mock_engine_warp_tools_roundtrip(self):
         r = run_js(self, r"""

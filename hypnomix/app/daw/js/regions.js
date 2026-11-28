@@ -472,7 +472,7 @@
     if (!bad && !engineFades) for (const o of seq) if (o.param === 'regionFades') H.regionFades.apply(o, dir === 'undo' ? o.before : o.after);
     /* no engine tool reads envelope points back: the view puts the undone (or redone) line back itself */
     if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
-    for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);
+    if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);   // a refused step changed nothing: the caches keep what they had
     if (eops.some((o) => o.param === 'regionImport')) await reloadKeepingHistory();
     else await HX.refreshRegions(opTracks(eops));
     if (bad) { HX.toast('Not ' + (dir === 'undo' ? 'undone' : 'redone') + ': ' + bad, 4200); HX.log('err', tool + ' · ' + bad); return false; }
