@@ -718,7 +718,7 @@
       if (mm.doc) q.doc = mm.doc;
       if (mm.group) q.group = mm.group;
     }
-    if (!q.unit && pf) q.unit = pf[1].trim();
+    if (!q.unit && pf) q.unit = pf[1].trim().replace(/%%/g, '%');
     if (!q.unit && !m) {
       const lbl = p.label.toLowerCase();
       if (/\b(gain|threshold|makeup|level|ceiling|output|input)\b/.test(lbl) && p.lower < 0) q.unit = 'dB';

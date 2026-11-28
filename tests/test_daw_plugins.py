@@ -252,6 +252,7 @@ out.defOutside = paramFrom({ label: 'Thing', index: 1, controlId: 8, lower: 0, u
 out.guess = paramFrom({ label: 'Threshold', index: 0, controlId: 0, lower: -60, upper: 0, flags: 0, currentValue: 0 }, null).unit;
 out.noGuess = paramFrom({ label: 'Threshold', index: 0, controlId: 0, lower: -60, upper: 0, flags: 0, currentValue: 0 }, { by: 'port', params: {} }).unit;
 out.fmtUnit = paramFrom({ label: 'X', index: 0, controlId: 0, lower: 0, upper: 1, flags: 0, currentValue: 0, printFmt: '%.1f Hz' }, null).unit;
+out.pcUnit = paramFrom({ label: 'X', index: 0, controlId: 0, lower: 0, upper: 100, flags: 0, currentValue: 0, printFmt: '%.1f%%' }, null).unit;
 out.ratio = paramFrom({ label: 'Ratio', index: 0, controlId: 0, lower: 1, upper: 20, flags: 0, currentValue: 4 }, { by: 'port', params: {} }).unit;
 var en = paramFrom({ label: 'Slope', index: 0, controlId: 0, lower: 0, upper: 2, flags: 3, currentValue: 0, scalePoints: [{ label: '24', value: 1 }, { label: '12', value: 0 }, { label: '48', value: 2 }] }, null);
 out.menu = [!!en.menu, en.points.map(function (p) { return p.label; }).join()];
@@ -305,6 +306,14 @@ class Page(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
             Page.out = json.loads(r.stdout.strip().splitlines()[-1])
         return Page.out
+
+    def test_a_percent_unit_from_a_printf_format_reads_percent_not_two(self):
+        self.assertEqual(self.run_js()["pcUnit"], "%")
+
+    def test_a_group_header_still_works_after_all_and_the_open_rule_says_so(self):
+        dev = (JS / "devices.js").read_text(encoding="utf-8")
+        self.assertIn("const open = !fold || gi === 0 || (og === undefined ? !!d.expanded : !!og);", dev)
+        self.assertNotIn("(d.openGroups && d.openGroups[g.name]) || d.expanded", dev)
 
     def test_a_control_takes_its_unit_default_group_and_words_from_the_plug_in(self):
         o = self.run_js()

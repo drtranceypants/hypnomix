@@ -102,7 +102,8 @@
     const groups = groupParams(d);
     const fold = d.params.length > FOLD && groups.length > 1;
     groups.forEach((g, gi) => {
-      const open = !fold || gi === 0 || (d.openGroups && d.openGroups[g.name]) || d.expanded;
+      const og = d.openGroups && d.openGroups[g.name];   // a group the person shut stays shut after "All"
+      const open = !fold || gi === 0 || (og === undefined ? !!d.expanded : !!og);
       const box = h('div.pgroup' + (open ? '' : '.shut'));
       if (g.name || groups.length > 1) {
         const hd = h(fold && gi > 0 ? 'button.pg-h' : 'div.pg-h', fold && gi > 0 ? { 'data-info': (open ? 'Hide ' : 'Show ') + (g.name || 'Other') + ' · ' + g.items.length + ' controls', onclick: () => { d.openGroups = d.openGroups || {}; d.openGroups[g.name] = !open; render(); } } : null,
@@ -467,6 +468,8 @@
     } else if (op.param === 'devOn') render();
     else if (op.param === 'clipGain' && S.ui.bottom === 'clip' && HX._clipGainEl) {
       const f = HX.findClip(op.key); if (f) { HX._clipGainEl.textContent = HX.fmtDb(f.clip.gainDb, true) + ' dB'; drawClipDetail(chain.querySelector('canvas'), f.track, f.clip); }
+    } else if ((op.param === 'regionWarp' || op.param === 'regionClearWarp') && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
+      render();   /* an undo or redo of a warp edit (with no engine nothing else redraws the handles) */
     } else if (op.param === 'regionEnvelope' && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
       const f = HX.findClip(op.key); if (f) drawClipDetail(chain.querySelector('canvas'), f.track, f.clip);   /* an undo or redo of the gain envelope */
     }
