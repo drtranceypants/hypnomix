@@ -208,7 +208,18 @@
     { kind: 'bus', label: 'Bus', name: 'Bus', color: '#38bdf8' },
   ];
   HX.opHandlers = HX.opHandlers || {};
+  /* our own add / remove changed the engine's track list: read it again, keeping the undo history, zoom and scroll
+     (HX.loadFromEngine alone starts the history afresh and fits the zoom), then select the new track */
+  async function rereadTracks(selectId) {
+    try {
+      if (HX.reloadKeepingHistory) await HX.reloadKeepingHistory();
+      else if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh();
+    } catch (e) { HX.log && HX.log('err', 'refresh · ' + e.message); }
+    if (selectId && HX.track(selectId) && HX.select) HX.select(selectId);
+  }
+  const plainErr = (m) => { const e = new Error(m); e.plain = true; return e; };
   HX.opHandlers.trackAdd = {
+    storeOwned: true,   /* sent by its own send below, not as a region op (js/regions.js) */
     get: (op) => op.before,
     apply(op, v) {
       if (HX.mcp && HX.mcp.connected) return;
@@ -234,10 +245,14 @@
         const made = res && res.created && res.created.routes && res.created.routes[0];
         const id = res && (res.id || (res.ids && res.ids[0]) || (made && made.id));
         if (id) v.id = id;
-        if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh().catch(() => {});
-      } else if (op.after && op.after.id && HX.mcp.has && HX.mcp.has('track_remove')) {
+        await rereadTracks(id);
+      } else if (op.after && op.after.id) {
+        /* the undo removes only the empty track it made: one with clips on it now is kept, and the undo stays */
+        const t = HX.track(op.after.id);
+        if (t && t.clips && t.clips.length) throw plainErr(t.name + ' has clips on it now, so it was kept');
+        if (!(HX.mcp.has && HX.mcp.has('track_remove'))) throw plainErr('This engine cannot remove tracks, so the track was kept');
         await HX.mcp.call('track_remove', { track_id: op.after.id, confirm: true });
-        if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh().catch(() => {});
+        await rereadTracks();
       }
     },
   };

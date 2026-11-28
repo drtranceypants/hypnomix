@@ -147,5 +147,77 @@ print(JSON.stringify({ found: found }));
         self.assertEqual(len(out["found"]), 1, "Mod+Shift+T must be listed in HX.SHORTCUTS")
 
 
+# the page's own script order: regions.js shares HX.opHandlers and takes every op that is not storeOwned
+PAGE_SCRIPTS = ("util.js", "timemap.js", "store.js", "tempogrid.js", "regions.js", "trackview.js", "arrange.js", "shortcuts.js")
+PICK = r"""
+var toasts = []; HX.toast = function (m) { toasts.push(m); };
+function pick(i) {
+  HX.$('#addTrackBtn').click();
+  var menu = document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
+  menu.querySelectorAll('button')[i].click();
+}
+"""
+
+
+class AddTrackWithPageScripts(unittest.TestCase):
+    def test_demo_add_and_undo_with_regions_loaded(self):
+        out = run_add_track_js(self, SETUP_ARRANGE + PICK + r"""
+HX.mcp = { connected: false, has: function () { return false; } };
+HX.mountArrange();
+pick(0);
+HX.serial(function () {
+  var after = HX.S.session.tracks.length, hist = HX.S.history.length;
+  HX.undo().then(function () {
+    print(JSON.stringify({ after: after, hist: hist, undone: HX.S.session.tracks.length, toasts: toasts }));
+  });
+});
+""", scripts=PAGE_SCRIPTS)
+        self.assertEqual(out["after"], 1, out)
+        self.assertEqual(out["hist"], 1, out)
+        self.assertEqual(out["undone"], 0, out)
+        self.assertFalse([m for m in out["toasts"] if "refused" in m.lower()], out["toasts"])
+
+    def test_live_add_keeps_history_and_zoom_and_undo_keeps_a_track_with_clips(self):
+        out = run_add_track_js(self, SETUP_ARRANGE + PICK + r"""
+var calls = [], engine = [];
+HX.mcp = {
+  connected: true,
+  has: function () { return true; },
+  call: function (tool, args) {
+    calls.push(tool);
+    if (tool === 'tracks_add') { var id = 'r' + (engine.length + 1); engine.push(id); return Promise.resolve({ created: { routes: [{ id: id }] } }); }
+    return Promise.resolve({});
+  }
+};
+HX.liveEngine = { touch: function () {}, afterChange: function () {}, send: function () { return undefined; } };
+/* the real one starts the history afresh and fits the zoom */
+HX.loadFromEngine = function () {
+  HX.S.session.tracks = engine.map(function (id) { return { id: id, name: 'Audio ' + id, real: true, height: 60, clips: [], devices: [], sends: [], faderDb: 0, pan: 0 }; });
+  HX.S.history = []; HX.S.future = []; HX.S.ui.zoom = 3;
+  HX.emit('session');
+  return Promise.resolve(HX.S.session);
+};
+HX.mountArrange();
+HX.S.ui.zoom = 24;
+HX.S.history.push({ label: 'an earlier edit', ops: [] });
+pick(0);
+HX.serial(function () {
+  var out = { hist: HX.S.history.map(function (h) { return h.label; }), zoom: HX.S.ui.zoom, sel: HX.S.ui.trackId, tracks: HX.S.session.tracks.length };
+  HX.track('r1').clips.push({ id: 'c1', start: 0, len: 4 });
+  HX.undo().then(function () {
+    out.calls = calls; out.histAfterUndo = HX.S.history.length; out.toasts = toasts;
+    print(JSON.stringify(out));
+  });
+});
+""", scripts=PAGE_SCRIPTS)
+        self.assertEqual(out["hist"], ["an earlier edit", "Add audio track"], out)
+        self.assertEqual(out["zoom"], 24, out)
+        self.assertEqual(out["sel"], "r1", out)
+        self.assertEqual(out["tracks"], 1, out)
+        self.assertNotIn("track_remove", out["calls"], out)
+        self.assertEqual(out["histAfterUndo"], 2, out)
+        self.assertTrue(any("kept" in m for m in out["toasts"]), out["toasts"])
+
+
 if __name__ == "__main__":
     unittest.main()
