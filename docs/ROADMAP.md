@@ -158,7 +158,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
 - **Release:** `translate`, `qc`, `release`, `versions`, `compare`, `album`.
 - **Free plug-ins and sounds (Mac only):** `store` (`search`, `info`, `install`, `uninstall`, `updates`, `check`).
-- **Live set into HypnoMix Studio, and mastering there:** `als2ardour` (a new session folder and an import report) and
+- **Live set into HypnoMix Studio, and mastering there:** `als2ardour` (a new session folder and an import report),
+  `inventory` (read-only device and plug-in parameter inventory for `.als` as JSON and Markdown, checked by unit tests on synthetic sets), and
   `chain master --ardour` (the chain built in the open HypnoMix Studio session).
 - **DAW mode, for Apple-silicon Macs first:** `app --daw` runs the HypnoMix engine (the DAW's audio engine, a separate program) and
   drives its open session from the DAW view and the Assistant. It is an add-on added from Setup; the first engine (0.1.0) is
