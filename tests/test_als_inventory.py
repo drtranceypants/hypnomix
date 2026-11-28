@@ -364,6 +364,25 @@ class TestAlsInventory(unittest.TestCase):
             self.assertEqual(cm2.exception.code, 2)
             self.assertTrue(err2.getvalue().strip())
 
+    def test_damaged_values_and_bad_outputs_are_refused_not_crashed(self):
+        with tempfile.TemporaryDirectory() as td:
+            als = Path(td) / "odd.als"
+            als.write_text('<?xml version="1.0"?><Ableton><LiveSet><Tracks><AudioTrack><DeviceChain><DeviceChain>'
+                           '<Devices><PluginDevice><PluginDesc><Vst3PluginInfo><Name Value="Demo Comp"/>'
+                           '<Uid><Fields.0 Value="abc"/></Uid></Vst3PluginInfo></PluginDesc></PluginDevice>'
+                           '</Devices></DeviceChain></DeviceChain></AudioTrack></Tracks></LiveSet></Ableton>',
+                           encoding="utf-8")
+            inv = INV.inventory_set(als)
+            plug = inv["tracks"][0]["devices"][0]["plugin"]
+            self.assertIsNone(plug["vst3_class_id"])         # a damaged Uid: no class id, never a guessed one
+            for out in (str(als), td):                        # the set itself, or a folder: one sentence, exit 2
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                    INV.main([str(als), "--json", out])
+                self.assertEqual(cm.exception.code, 2)
+                self.assertTrue(err.getvalue().strip())
+            self.assertIn("Demo Comp", als.read_text(encoding="utf-8"))   # the set was not written over
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,14 @@ def _fourcc(val):
         return ""
 
 
+def _u32(raw):
+    """A saved 32-bit field as an unsigned int, or None when the set holds something else (a damaged value)."""
+    try:
+        return int(raw) & 0xFFFFFFFF
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_value(raw):
     if raw is None:
         return None
@@ -156,8 +164,9 @@ def _read_plugin(d, automated_ids):
                 u = pre.find("./Uid")
             vst3_id = None
             if u is not None:
-                fields = [int(AD._v(u, f"./Fields.{i}", 0)) & 0xFFFFFFFF for i in range(4)]
-                vst3_id = "".join(f"{x:08X}" for x in fields)
+                fields = [_u32(AD._v(u, f"./Fields.{i}", 0)) for i in range(4)]
+                if None not in fields:                       # a damaged field: no class id, never a guessed one
+                    vst3_id = "".join(f"{x:08X}" for x in fields)
             proc = _hexbuf(pre.find("./ProcessorState")) if pre is not None else b""
             return {
                 "format": "VST3",
@@ -510,10 +519,8 @@ def format_markdown(inv, title=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        prog="hypnomix inventory",
-        description="Read-only inventory of every device and plug-in parameter in a Live set (.als).",
-    )
+    ap = argparse.ArgumentParser(prog="hypnomix inventory", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("set_path", metavar="SET.als", help="Live set (.als) to inspect (read-only)")
     ap.add_argument("--json", dest="json_out", metavar="OUT", help="Write JSON inventory to OUT (or - for stdout)")
     ap.add_argument("--md", dest="md_out", metavar="OUT", help="Write Markdown report to OUT (or - for stdout)")
@@ -535,6 +542,9 @@ def main(argv=None):
         msg = str(e).strip() or f"Cannot read {p}: not a readable Live set."
         print(msg, file=sys.stderr)
         sys.exit(2)
+    except RecursionError:
+        print(f"Cannot read {p}: its racks are nested deeper than any real Live set.", file=sys.stderr)
+        sys.exit(2)
 
     md_text = format_markdown(inv, title=p.name)
     json_text = json.dumps(inv, indent=2) + "\n"
@@ -543,16 +553,17 @@ def main(argv=None):
         sys.stdout.write(md_text)
         return
 
-    if args.json_out:
-        if args.json_out == "-":
-            sys.stdout.write(json_text)
-        else:
-            atomic.write_text(Path(args.json_out), json_text)
-    if args.md_out:
-        if args.md_out == "-":
-            sys.stdout.write(md_text)
-        else:
-            atomic.write_text(Path(args.md_out), md_text)
+    for out, text in ((args.json_out, json_text), (args.md_out, md_text)):
+        if not out:
+            continue
+        if out == "-":
+            sys.stdout.write(text)
+            continue
+        try:
+            atomic.write_text(Path(out), text)
+        except OSError as e:
+            print(f"Cannot write {out}: {e.strerror or e}.", file=sys.stderr)
+            sys.exit(2)
 
 
 if __name__ == "__main__":
