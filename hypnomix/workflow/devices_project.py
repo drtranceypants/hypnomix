@@ -42,7 +42,8 @@ HypnoMix Studio sessions (.ardour), the plug-ins' saved controls (`project/ardou
                   high pass on; a part with rumble, an EQ and no low cut gets the low-cut suggestion (by hand).
   ACE Delay,      space checks (by hand): an unsynced delay more than ~5 % off the nearest musical value at the
   ACE Reverb      song's tempo gets a suggestion; a reverb with no low cut (or under ~150 Hz on a send/return)
-                  gets a low-cut suggestion, and a reverb on a bass or kick track gets a note.
+                  gets a low-cut suggestion, and a reverb on a bass or kick track gets a note. ACE Reverb has no
+                  low cut of its own: an ACE EQ high pass or ACE High/Low Pass Filter on the track counts.
   Hypnomix Saturator
                   Drive, Curve, Output, Mix: the peak going into the curve (the level reaching it plus Drive) against
                   where the curves saturate (-1.5 dBFS): over it by more than 9 dB into Soft Sine or Analog Clip, or 4
@@ -91,7 +92,7 @@ def ace_eq_low_cut_hz(d):
     """High-pass frequency in Hz when an ACE EQ or ACE High/Low Pass Filter cuts the lows, else None."""
     if not ace_eq_low_cut(d):
         return None
-    for k in ("High Pass Frequency", "High Pass Freq", "Low Cut", "Low Cut Frequency"):
+    for k in ("High Pass Frequency", "High Pass Cut off frequency", "High Pass Freq", "Low Cut", "Low Cut Frequency"):
         if k in d.params:
             return float(d.params[k])
     return 90.0
@@ -119,7 +120,7 @@ def _param_delay_item(d, label, tempo):
     """Judge a delay whose controls are in `d.params` (ACE Delay, or ReaDelay when controls are present)."""
     pm = {k.lower(): float(v) for k, v in (d.params or {}).items() if isinstance(v, (int, float))}
     synced = False
-    for k in ("sync", "bpm sync", "tempo sync"):
+    for k in ("sync bpm", "sync", "bpm sync", "tempo sync"):     # ACE Delay's toggle is "Sync BPM"
         if k in pm:
             synced = pm[k] > 0.5
             break
@@ -134,8 +135,7 @@ def _param_delay_item(d, label, tempo):
             break
     if val is None or val <= 0:
         return None
-    ms = val * 1000.0 if 0 < val < 10 else val
-    return DV.judge_delay(label, False, ms, tempo)
+    return DV.judge_delay(label, False, val, tempo)        # ACE Delay's Time and ReaDelay's length are in ms
 
 
 def _param_reverb_low_cut(d):

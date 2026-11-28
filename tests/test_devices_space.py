@@ -151,14 +151,17 @@ class ReaperSpaceChecks(unittest.TestCase):
 
 class StudioSpaceChecks(unittest.TestCase):
     def _ace_delay(self, pid, sync, time_ms):
-        body = ctl("Sync", sync, 0) + ctl("Delay Time", time_ms, 1)
+        body = ctl("Sync BPM", sync, 4) + ctl("Time", time_ms, 5)       # ACE Delay's own control names
         return (f'<Processor id="{pid}" name="ACE Delay" active="1" type="lv2" '
                 f'unique-id="urn:ardour:a-delay"><lv2/>{body}</Processor>')
 
     def _ace_reverb(self, pid, hp=0, hp_freq=90):
-        body = ctl("High Pass", hp, 0) + ctl("High Pass Frequency", hp_freq, 1)
-        return (f'<Processor id="{pid}" name="ACE Reverb" active="1" type="lv2" '
-                f'unique-id="urn:ardour:a-reverb"><lv2/>{body}</Processor>')
+        # ACE Reverb has only Blend and Room Size: its low cut is an ACE High/Low Pass Filter after it on the bus
+        rev = (f'<Processor id="{pid}" name="ACE Reverb" active="1" type="lv2" unique-id="urn:ardour:a-reverb"><lv2/>'
+               + ctl("Blend", 1.0, 0) + ctl("Room Size", 0.5, 1) + '</Processor>')
+        hplp = (f'<Processor id="{pid}0" name="ACE High/Low Pass Filter" active="1" type="luaproc">'
+                + ctl("High Pass Steepness", 1, 0) + ctl("High Pass Cut off frequency", hp_freq, 1) + '</Processor>')
+        return rev + (hplp if hp else "")
 
     def _session(self, routes_xml):
         return (f'<?xml version="1.0" encoding="UTF-8"?><Session version="7004" name="Demo" sample-rate="{SR}">'
@@ -175,7 +178,8 @@ class StudioSpaceChecks(unittest.TestCase):
                   + route(103, "Reverb Bus", 4, "AudioTrack", procs=self._ace_reverb(204, hp=0))
                   + route(104, "Hall Return", 5, "AudioTrack", procs=self._ace_reverb(205, hp=1, hp_freq=80))
                   + route(105, "Room OK", 6, "AudioTrack", procs=self._ace_reverb(206, hp=1, hp_freq=250))
-                  + route(106, "Bass", 7, "AudioTrack", procs=self._ace_reverb(207, hp=1, hp_freq=250) + ardour_eq(208, hp=1)))
+                  + route(106, "Bass", 7, "AudioTrack", procs=self._ace_reverb(207, hp=1, hp_freq=250) + ardour_eq(208, hp=1))
+                  + route(107, "Delay Slap", 8, "AudioTrack", procs=self._ace_delay(209, 0, 8)))    # 8 ms, not 8 s
         with tempfile.TemporaryDirectory() as td:
             sp = Path(td) / "Demo.ardour"
             sp.write_text(self._session(routes), encoding="utf-8")
@@ -186,6 +190,7 @@ class StudioSpaceChecks(unittest.TestCase):
             self.assertIn(("Delay Off", "delay-time"), by_track)
             self.assertNotIn(("Delay Sync", "delay-time"), by_track)
             self.assertNotIn(("Delay Close", "delay-time"), by_track)
+            self.assertNotIn(("Delay Slap", "delay-time"), by_track)
             self.assertIn(("Reverb Bus", "reverb-lowcut"), by_track)
             self.assertIn(("Hall Return", "reverb-lowcut"), by_track)
             self.assertNotIn(("Room OK", "reverb-lowcut"), by_track)
