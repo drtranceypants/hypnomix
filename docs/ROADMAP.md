@@ -7,6 +7,62 @@ every change.
 **What comes next, in one sentence:** open everything the newest release added in real DAWs and on real songs,
 before building anything else on top of it.
 
+## New in 0.4.3
+
+Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoMix Studio (the
+engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Windows say "Studio coming later").
+
+1. **HypnoMix Studio: files, clips and notes.** The browser's Places lists the session's audio and folders you add,
+   plays a file before you use it, and a file dragged onto a track is imported there. The Clip view draws a clip's
+   gain envelope and its warp markers over one waveform: add and drag points, under the same gentle rules as
+   automation, and drag a warp handle to move one moment of the audio. Normalize sets a clip's gain to a peak you
+   choose. MIDI clips show their real notes, and the piano roll moves, draws, resizes, transposes and deletes them
+   without quantising.
+2. **HypnoMix Studio: around the song.** Save As, a list of snapshots and an undo history you can click through. Grid
+   and snap choices, a loop brace you can drag, labelled zoom, and track heights you can change for one track or all.
+   In the Session view each clip has launch settings. In the Mixer, sends switch between pre and post fader, a solo can
+   be exclusive, and a group's menu links gain, mute and solo and adds or removes tracks. ⌘R renames a track, ⌘L loops
+   the selected clip, and ? lists every shortcut in one table.
+3. **HypnoMix Studio: plug-ins you can read.** Every plug-in says in a few plain words what it is, and a device shows
+   every control it has, with its unit, its default (double-click a knob) and the presets it ships. The round on/off
+   button turns an effect on as well as off. A fader held by its automation says so and offers to switch that
+   automation off.
+4. **MPE comes across.** `import` takes a plain `.mid` file with every channel and its bend, pressure and slide kept,
+   and a Live set's per-note expression is carried into HypnoMix Studio as MPE. The scan has four more MPE checks, and
+   the Store marks MPE items three ways (documented, hinted, a tool). Measured on engine 0.2.0 with a made-up file
+   looped back into the engine: no controller was attached and nothing was judged by ear.
+5. **REAPER catches up.** `colour` proposes and writes its chains for REAPER projects with REAPER's own effects, `ab`
+   builds before and after pairs for a REAPER project with HypnoMix's own renderer, and `ab` models three more of
+   Live's devices (Saturator, Delay and Reverb, as simple approximations).
+6. **Plug-in recommendations.** `plugrecs`, and the app's first pass, suggest a plug-in for each job a track or Main
+   still has open: one you have first, then your DAW's own device, then a free Store item. Advice only: nothing is
+   written into your project.
+7. **A comp from ranked takes, and space checks.** `takes --comp-into` writes the best take of each section into a new
+   Live set as clip edits with short crossfades. `devices` also checks delay times against the tempo and reverb low
+   cuts, as options to set by hand.
+8. **Other DAWs and Windows.** `project` and `scan` read a DAW's plain-text session-info export. On Windows the app
+   opens the system's file and folder choosers, and `loop` and `chain --verify` record the output through WASAPI
+   loopback, with no extra driver.
+9. **Signed updates.** The app checks a publisher signature on the list of checksums before it updates itself, and a
+   release cannot be published without one.
+10. **Engine 0.3.0 for HypnoMix Studio** (Apple-silicon Macs):
+    - your own plug-ins found by a scan and loaded, with generic controls;
+    - instrument tracks, made from the page;
+    - a drag-and-drop sampler and an SFZ player (sfizz LV2);
+    - writing automation while playing, fixed;
+    - a control that cannot be set says so, instead of jumping back;
+    - plug-in presets from the engine;
+    - live warp (Smooth, Mixed, Crisp), loop-record takes, Dragonfly reverbs, and MIDI clock / Ableton Link sync.
+11. **Known limits.** HypnoMix Studio runs on Apple-silicon Macs only (Intel Mac and Windows show "Studio coming
+    later"). A clip's gain envelope cannot be read back from the engine, so the page keeps its own copy for each
+    session in this browser. Moving a note does not move its bend, pressure or slide, and the piano roll has no
+    expression lanes. `colour` does not write HypnoMix Studio sessions yet. A re-uploaded older signed release is
+    refused on a Mac only.
+12. **Not yet tried:** the new Studio pages on a real song through a real interface; the REAPER colour chains and the
+    comp set opened in REAPER and Live; `ab` for REAPER, the new device models, `plugrecs` and the space checks on real
+    songs; a real session-info export; the Windows choosers and loopback capture on a real Windows computer; a signed
+    update from a published release; MPE with a real controller. Nothing new has been judged by ear.
+
 ## New in 0.4.2
 
 1. **The app's bar stays on top in HypnoMix Studio.** Songs, Preferences, Assistant, Wiki, Teacher, Live, Tools and
