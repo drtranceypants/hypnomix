@@ -352,7 +352,7 @@ class TheStarterPack(unittest.TestCase):
 
     def test_files_match_the_manifest(self):
         import hashlib, json
-        man = json.loads((self.pack / "MANIFEST.json").read_text())
+        man = json.loads((self.pack / "MANIFEST.json").read_text(encoding="utf-8"))
         self.assertRegex(man["source_commit"], r"^[0-9a-f]{40}$")
         files = sorted(p.name for p in (self.pack / "drums").iterdir())
         self.assertEqual(files, sorted(f["file"].split("/")[-1] for f in man["files"]))
@@ -365,7 +365,7 @@ class TheStarterPack(unittest.TestCase):
             total += len(data)
         self.assertEqual(total, man["total_bytes"])
         self.assertLess(total, 2_000_000)
-        self.assertIn("Creative Commons 0", (self.pack / "NOTES.txt").read_text())
+        self.assertIn("Creative Commons 0", (self.pack / "NOTES.txt").read_text(encoding="utf-8"))
 
     def test_names_are_neutral(self):
         import re

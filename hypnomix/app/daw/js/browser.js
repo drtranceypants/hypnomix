@@ -276,7 +276,9 @@
       const seen = new Set();                 // a file is listed in its category and in its place: once is enough
       Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => {
         const it = asItem(n);
-        if (!(it.name + ' ' + (it.id ? it.group || '' : what(it.name))).toLowerCase().includes(query) || (it.id && seen.has(it.id))) return;
+        const hit = it.id ? (it.name + ' ' + (it.group || '')).toLowerCase().includes(query)
+          : (n + ' ' + what(n)).toLowerCase().includes(query);      // a plug-in is found by its description too
+        if (!hit || (it.id && seen.has(it.id))) return;
         if (it.id) seen.add(it.id);
         arr.push(Object.assign({}, it, { cat: k }));
       }));
