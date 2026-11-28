@@ -62,8 +62,10 @@
       R.st = await api.get('/api/dawreview/state');
       /* clear only an error a refresh set: a failed scan / apply stays up (Dismiss) across the engine's reconnect */
       if (!R.st.connected) { R.err = R.st.error; R.errSt = true; } else if (R.errSt) { R.err = ''; R.errSt = false; }
+      /* a reload mid-scan: resume only a Review scan of this session (a Songs scan is also kind 'scan') */
       const j = R.st.connected ? await api.get('/api/job?since=0').catch(() => null) : null;
-      if (j && j.status === 'running' && j.kind === 'scan') {
+      const mine = !!(j && R.st.session && j.title === 'Review: ' + R.st.session.split('/').pop());
+      if (j && j.status === 'running' && j.kind === 'scan' && mine) {
         R.busy = 'scan'; R.job = j; R.loading = false;
         draw();
         follow(j.id, finishScan(j.dir));

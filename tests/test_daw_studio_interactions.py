@@ -59,10 +59,11 @@ def run_js(scripts, body):
 
 
 class TestStudioInteractions(unittest.TestCase):
-    def test_m9_review_resumes_running_scan_on_reload(self):
+    def m9_reload(self, job):
         out = run_js(
             ["review.js"],
             r"""
+            var JOB = """ + json.dumps(job) + r""";
             var viewReview = document.createElement('div'); viewReview.id = 'viewReview';
             HX.$ = function (s) { return s === '#viewReview' ? viewReview : null; };
             HX.S.view = 'review';
@@ -78,7 +79,7 @@ class TestStudioInteractions(unittest.TestCase):
                 return Promise.resolve({ connected: true, scanned: false, session: '/tmp/Song.ardour', dir: '/tmp/scan' });
               }
               if (url.indexOf('/api/job') === 0) {
-                return Promise.resolve({ id: 'job-42', status: 'running', kind: 'scan', step: 'Bouncing the mix · 40%', total: 1, log: ['bouncing'], dir: '/tmp/scan' });
+                return Promise.resolve(JOB);
               }
               return Promise.resolve({});
             };
@@ -100,11 +101,22 @@ class TestStudioInteractions(unittest.TestCase):
             });
             """,
         )
-        res = json.loads(out.strip().splitlines()[-1])
+        return json.loads(out.strip().splitlines()[-1])
+
+    def test_m9_review_resumes_running_scan_on_reload(self):
+        res = self.m9_reload({"id": 42, "status": "running", "kind": "scan", "title": "Review: Song.ardour",
+                              "step": "Bouncing the mix · 40%", "total": 1, "log": ["bouncing"], "dir": "/tmp/scan"})
         self.assertTrue(res["checkedJob"], "refresh() must check /api/job for a running scan")
         self.assertFalse(res["hasNotScanned"], "Review must not say 'Not scanned yet' while a scan is running")
         self.assertTrue(res["hasScanning"], "Review must show scanning progress after reload")
         self.assertEqual(res["scanSessionBtns"], 0, "No second 'Scan session' button while scanning")
+
+    def test_m9_a_songs_scan_is_not_taken_for_this_sessions_scan(self):
+        """A First pass in Songs is also kind 'scan': Review must not show it as this session's scan or load its findings."""
+        res = self.m9_reload({"id": 43, "status": "running", "kind": "scan", "title": "First pass: Other.als",
+                              "step": "Scanning", "total": 1, "log": [], "dir": "/tmp/other"})
+        self.assertTrue(res["checkedJob"])
+        self.assertTrue(res["hasNotScanned"], "another song's scan must leave Review at 'Not scanned yet'")
 
     def test_m15_comp_empty_range_warns_and_skips_undo(self):
         out = run_js(
