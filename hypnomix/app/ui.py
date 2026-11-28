@@ -147,7 +147,7 @@ function restoreFocus(root, key) {
 }
 // Where the person was, so a refresh reopens the same tab and the same review (a job or a result is not reopened).
 function saveNav() { LS.set('hx.nav', {view: ['job', 'result'].includes(S.view) ? 'home' : S.view, dir: S.view === 'review' && S.review ? S.review.dir : ''}); }
-document.addEventListener('click', e => { const t = e.target.closest('button[data-view]'); if (t) go(t.dataset.view); });
+document.addEventListener('click', e => { const t = e.target.closest('button[data-view]'); if (t) go(t.dataset.view, t.dataset.view === 'tools' && t.classList.contains('tab') ? {tool: null} : undefined); });   // the Tools tab opens the list of tools, not the last one
 document.addEventListener('click', e => { if (e.target.closest('button.tab[data-daw]')) location.href = '/daw/'; });   // the nav tab only: Setup's DAW choices are buttons with data-daw too
 // The Studio tab is shown only when there is an engine to drive: `hypnomix app --daw`, an engine program found, or a window attached.
 async function dawTab() {
@@ -208,10 +208,8 @@ function homeView() {
     <div class="row"><label>Song</label><span class="path">${esc(f.source) || 'a Live set (.als), REAPER project (.rpp), HypnoMix Studio session (.ardour), or a folder of recordings or stems from any DAW'}</span>
       ${ch ? '<button data-pick="source:song">Choose project…</button><button data-pick="source:folder">Choose folder…</button>' : ''}</div>
     <div class="row"><label for="src">Path</label><input type="text" id="src" placeholder="or paste the path here" value="${esc(f.source)}"></div>
-    <div class="row"><label${ch ? '' : ' for="mixp"'}>Bounce of the mix <span class="note">(optional)</span></label>${ch ? `<span class="path">${esc(f.mix) || 'adds loudness, release checks and the key'}</span>
-      <button data-pick="mix:audio">Choose…</button>` : `<input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">`}${f.mix && ch ? '<button data-clear="mix">Clear</button>' : ''}</div>
-    <div class="row"><label${ch ? '' : ' for="likep"'}>A song you love <span class="note">(optional)</span></label>${ch ? `<span class="path">${esc(f.like) || 'compare tone, dynamics and width with it'}</span>
-      <button data-pick="like:audio">Choose…</button>` : `<input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">`}${f.like && ch ? '<button data-clear="like">Clear</button>' : ''}</div>
+    <div class="row"><label for="mixp">Bounce of the mix <span class="note">(optional)</span></label><input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">${ch ? '<button data-pick="mix:audio">Choose…</button>' : ''}${f.mix ? '<button data-clear="mix">Clear</button>' : ''}</div>
+    <div class="row"><label for="likep">A song you love <span class="note">(optional)</span></label><input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">${ch ? '<button data-pick="like:audio">Choose…</button>' : ''}${f.like ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
     <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">also render every track: frequency fights and mic phase (slower)</span></div>
     ${/\.als$/i.test(f.source || '') ? `<div class="row"><label for="devices">Live devices</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main), next to yours</span></div>` : ''}
@@ -249,7 +247,7 @@ function jobView() {
   const why = !running && j.status === 'failed' && info.reason && !info.stopped ? `<div class="banner bad"><b>Why it stopped:</b> ${esc(info.reason)}<br><span class="note">The last lines of the log are below.</span> <button type="button" data-report="job">Report this</button></div>` : '';
   const files = !running && info.files && info.files.length ? `<h2>Files made</h2>${fileLines(info.files)}` : '';
   const text = !running && info.text ? `<h2>The handoff list</h2><pre>${esc(info.text)}</pre>` : '';
-  const back = !running && j.dir ? `<button class="primary" data-open="${esc(j.dir)}">${['fix', 'undo', 'handoff'].includes(j.kind) ? 'Back to the review' : 'Open the review'}</button>` : '';
+  const back = !running && j.dir && j.has_review ? `<button class="primary" data-open="${esc(j.dir)}">${['fix', 'undo', 'handoff'].includes(j.kind) ? 'Back to the review' : 'Open the review'}</button>` : '';
   return `<h1>${esc(j.title || 'Activity')}</h1>
   <p class="sub" id="jobsub" role="status" aria-live="polite">${sub}</p><div class="jprog" id="jobprog" role="status" aria-live="polite">${running ? progressHTML(S.progress) : ''}</div>${why}
   <div class="row">${running ? '<button id="stop">Stop</button>' : ''}${back}</div>${files}${text}
@@ -388,19 +386,21 @@ function toolsView() {
 
 // ---------------------------------------------------------------- render + events
 async function render() {
+  const gen = S.rgen = (S.rgen || 0) + 1;      // a view that is slow to build is dropped if the person has moved on (or drawn again) meanwhile
   if (!S.state) await refresh();
+  if (gen !== S.rgen) return;
   const m = $('#main'), fk = focusKey(m), v0 = S.view;
   if (S.view === 'home') m.innerHTML = homeView();
   else if (S.view === 'job') m.innerHTML = jobView();
   else if (S.view === 'review') { m.innerHTML = reviewView(); rvMounted(); }
   else if (S.view === 'result') m.innerHTML = resultView();
-  else if (S.view === 'prefs') m.innerHTML = await prefsView();
+  else if (S.view === 'prefs') { const h = await prefsView(); if (gen !== S.rgen) return; m.innerHTML = h; }
   else if (S.view === 'tools') m.innerHTML = toolsView();
   else if (S.view === 'chat') { m.innerHTML = chatView(); chatPoll(true).catch(() => {}); }
-  else if (S.view === 'wiki') { m.innerHTML = await wikiView(); wikiAfter(); }
-  else if (S.view === 'teach') m.innerHTML = await teachView();
-  else if (S.view === 'store') { m.innerHTML = await storeView(); storeAfter(); }
-  else if (S.view === 'live') { await pollProbe(); m.innerHTML = liveView(); }
+  else if (S.view === 'wiki') { const h = await wikiView(); if (gen !== S.rgen) return; m.innerHTML = h; wikiAfter(); }
+  else if (S.view === 'teach') { const h = await teachView(); if (gen !== S.rgen) return; m.innerHTML = h; }
+  else if (S.view === 'store') { const h = await storeView(); if (gen !== S.rgen) return; m.innerHTML = h; storeAfter(); }
+  else if (S.view === 'live') { await pollProbe(); if (gen !== S.rgen) return; m.innerHTML = liveView(); }
   if (S.view === v0) restoreFocus(m, fk);
   refresh();
 }
@@ -469,9 +469,12 @@ document.addEventListener('input', e => {
   else if (t.dataset && t.dataset.form) { S.form[t.dataset.form] = barePath(t.value); saveForm(); }
   else if (t.id === 'out' && S.review) { S.outName[S.review.dir] = t.value; const sh = $('#outshow'); if (sh) sh.textContent = t.value; }
 });
+let ptrDown = false;
+document.addEventListener('pointerdown', () => { ptrDown = true; }, true);
+document.addEventListener('pointerup', () => { setTimeout(() => { ptrDown = false; }); }, true);
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); render(); return; }
+  if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); if (ptrDown) setTimeout(render, 0); else render(); return; }   // a click on Start that blurred the box must not lose its button to a redraw
   if (t.id === 'deep' || t.id === 'devices') { S.form[t.id] = t.checked; saveForm(); return; }
   if (t.id === 'out' && S.review) {
     const v = withSuffix(t.value, S.review.suffix) || S.review.suggested_out;

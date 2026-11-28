@@ -158,6 +158,7 @@ function chatView() {
 }
 
 function chatDraw() {
+  if (S.view !== 'chat') return;      // a late reply must not draw over another tab
   const t = $('#ctext'); if (t) C.draft = t.value;
   const focus = document.activeElement && document.activeElement.id;
   const m = $('#main'); if (!m) return;
@@ -195,7 +196,7 @@ document.addEventListener('click', async e => {
     else if (b.id === 'csave') { await chatSaveSettings(); C.open = !!C.notice; chatDraw(); }
     else if (b.id === 'copen') { C.open = true; chatDraw(); }
     else if (b.id === 'cforget') { C.settings = await post('/api/chat/settings', {provider: $('#cprov').value, forget: true}); chatDraw(); }
-    else if (b.id === 'clist') { await chatSaveSettings(); const r = await post('/api/chat/models', {}); C.models = r.models || []; chatDraw();
+    else if (b.id === 'clist') { await chatSaveSettings(); const r = await post('/api/chat/models', {provider: $('#cprov').value}); C.models = r.models || []; chatDraw();
       const s = $('#csaved'); if (s) s.textContent = C.models.length + ' models: pick one in the Model box'; }
     else if (b.id === 'creset') { await post('/api/chat/reset', {}); C.draft = ''; await chatPoll(true); }
     else if (b.id === 'csend') { const t = $('#ctext').value.trim(); if (!t) return; C.draft = ''; $('#ctext').value = '';

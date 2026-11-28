@@ -256,7 +256,8 @@ document.addEventListener('input', e => {
 
 window.teachChanged = () => { T.st = null; T.daw = ''; T.level = ''; T.at = ''; if (S.view === 'teach') render(); };
 // teacher mode on: the app opens on this tab
-get('/api/teach/state').then(st => { if (st.teach && st.daw && S.view === 'home') go('teach'); }).catch(() => {});
+const linked = !!location.hash;      // an address that names a tab (the Songs link of the DAW page) wins over this
+get('/api/teach/state').then(st => { if (!linked && st.teach && st.daw && S.view === 'home') go('teach'); }).catch(() => {});
 
 // "Take the tour inside the HypnoMix Studio": the DAW view opens with its list of tours (hypnomix/app/daw/js/tour.js reads the #tour in the address)
 document.addEventListener('click', e => { if (e.target.closest('[data-tdawtour]')) location.href = '/daw/#tour'; });

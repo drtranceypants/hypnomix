@@ -546,6 +546,15 @@ def commands_rev():
     return hashlib.sha1(json.dumps(command_list(), sort_keys=True).encode()).hexdigest()[:10]
 
 
+def _has_review(d):
+    """True when this job's folder is one of the app's scans with a review to open (a stopped demo or scan has none)."""
+    try:
+        scan_dir(d)
+        return True
+    except (ValueError, OSError, TypeError):
+        return False
+
+
 def scan_dir(raw):
     """Only folders inside the app's own scan folder are ever read or written. The folder may be given with the home
     folder as "~" (that is how the Assistant is shown it, so a login name never reaches a model)."""
@@ -2079,7 +2088,7 @@ def make_handler(port):
                     pr = P.load()
                     return self.send(200, state_reply(dict(
                         scans=scans(), prefs=P.summary(pr), unanswered=len(P.unanswered(pr)), home=str(work()), daw=P.daw(pr),
-                        job={k: JOB[k] for k in ("id", "status", "title", "kind", "dir", "step", "stopped")},
+                        job=dict({k: JOB[k] for k in ("id", "status", "title", "kind", "dir", "step", "stopped")}, has_review=_has_review(JOB["dir"])),
                         live=time.time() - LIVE["seen"] < 3.0, mac=sys.platform == "darwin", platform=sys.platform,
                         demo=demo_available(), chooser=chooser_available(), commands_rev=commands_rev()), q.get("rev")))
                 if u.path == "/api/commands":            # sent once: /api/state says (commands_rev) when it changes
