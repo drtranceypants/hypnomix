@@ -349,6 +349,26 @@ class LiveSets(unittest.TestCase):
         p = self._set("MainTrack", self.RACK.format(rack="true", inner="true", chain="true").replace("MultibandDynamics", "Limiter"))
         self.assertNotIn("limiter", recs(plan(p), "Main"))                       # a rack on Main is looked into as well
 
+    def test_a_live_device_is_what_it_is_not_what_you_named_it(self):
+        # found on a real set in Live 12: an EQ on Main named after the mastering suite that follows it hid the
+        # limiter and the meter Main still needed
+        named = '<Eq8><On><Manual Value="true"/></On><UserName Value="Pre-Zmaster 10 dip"/></Eq8>'
+        d = plan(self._set("MainTrack", named))
+        self.assertEqual([x.name for x in R._live_main_devices(self._set("MainTrack", named))], ["Pre-Zmaster 10 dip"])
+        self.assertIn("limiter", recs(d, "Main"))
+        named = '<Compressor2><On><Manual Value="true"/></On><UserName Value="Glue the bus"/></Compressor2>'
+        self.assertNotIn("compressor", recs(plan(self._set("MainTrack", named)), "Main"))   # renamed: still a compressor
+        named = '<Eq8><On><Manual Value="true"/></On><UserName Value="Before the limiter"/></Eq8>'
+        self.assertIn("limiter", recs(plan(self._set("MainTrack", named)), "Main"))
+        plug = ('<AuPluginDevice><On><Manual Value="true"/></On><UserName Value="Final"/><PluginDesc><AuPluginInfo>'
+                '<Name Value="Zmaster 10"/></AuPluginInfo></PluginDesc></AuPluginDevice>')
+        self.assertEqual(recs(plan(self._set("MainTrack", plug)), "Main"), {})   # the real plug-in covers Main
+        rack = self.RACK.format(rack="true", inner="true", chain="true").replace(
+            "<Branches>", '<UserName Value="Zmaster chain"/><Branches>', 1)
+        self.assertIn("limiter", recs(plan(self._set("MainTrack", rack)), "Main"))   # your name for a rack is not the product
+        rack = rack.replace("Zmaster chain", "My limiter")
+        self.assertNotIn("limiter", recs(plan(self._set("MainTrack", rack)), "Main"))   # but your word for its job counts
+
     def test_plugin_real_name(self):
         import xml.etree.ElementTree as ET
         el = ET.fromstring('<AuPluginDevice><PluginDesc><AuPluginInfo><Name Value="Zmaster 10"/></AuPluginInfo></PluginDesc></AuPluginDevice>')
