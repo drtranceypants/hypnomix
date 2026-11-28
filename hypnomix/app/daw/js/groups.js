@@ -304,18 +304,35 @@
     let r, groupedIds = ids, skipped = [];
     try { r = await HX.mcp.call('group_create', { name: gName, track_ids: ids }); }
     catch (e) {
-      if (ids.length === 1) return HX.toast(plainGroupErr(e), 4200);
-      /* one refused track must not fail the others: retry with the tracks the engine accepts */
-      const ok = [];
-      for (const id of ids) {
-        try {
-          if (!r) { r = await HX.mcp.call('group_create', { name: gName, track_ids: [id] }); ok.push(id); }
-          else if (r.group && r.group.groupId) { await HX.mcp.call('group_add', { group_id: r.group.groupId, track_ids: [id] }); ok.push(id); }
-          else skipped.push(id);
-        } catch (_) { skipped.push(id); }
+      let existing = null, sameName = false;
+      try {
+        const gl = await HX.mcp.call('group_list', {}, { quiet: true });
+        const want = new Set(ids);
+        for (const g of (gl && gl.groups) || []) {
+          if (!g || g.name !== gName) continue;
+          const mIds = (g.members || []).map((m) => (typeof m === 'string' ? m : m.trackId)).filter(Boolean);
+          if (mIds.length === want.size && mIds.every((id) => want.has(id))) { existing = g; break; }
+          sameName = true;
+        }
+      } catch (_) {}
+      if (existing) {
+        r = { group: existing };
+      } else if (sameName) {
+        return HX.toast('A group named “' + gName + '” already exists with other tracks — choose another name.', 4800);
+      } else {
+        if (ids.length === 1) return HX.toast(plainGroupErr(e), 4200);
+        /* one refused track must not fail the others: retry with the tracks the engine accepts */
+        const ok = [];
+        for (const id of ids) {
+          try {
+            if (!r) { r = await HX.mcp.call('group_create', { name: gName, track_ids: [id] }); ok.push(id); }
+            else if (r.group && r.group.groupId) { await HX.mcp.call('group_add', { group_id: r.group.groupId, track_ids: [id] }); ok.push(id); }
+            else skipped.push(id);
+          } catch (_) { skipped.push(id); }
+        }
+        if (!ok.length) return HX.toast(plainGroupErr(e), 4200);
+        groupedIds = ok;
       }
-      if (!ok.length) return HX.toast(plainGroupErr(e), 4200);
-      groupedIds = ok;
     }
     const made = (r && r.group && r.group.name) || gName;
     HX.log('mcp', 'group_create ' + made + ' · ' + groupedIds.length + ' track(s)');
