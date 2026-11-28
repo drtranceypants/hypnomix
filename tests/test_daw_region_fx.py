@@ -149,6 +149,7 @@ class El {{
   append(...kids) {{
     for (const k of kids) {{
       if (k == null || k === false) continue;
+      if (Array.isArray(k)) {{ this.append(...k); continue; }}   /* h() takes lists of children too, as the real one does */
       if (typeof k === 'string' || typeof k === 'number') this.textContent += String(k);
       else {{ k.parentNode = this; this.children.push(k); }}
     }}
@@ -237,6 +238,7 @@ ctx.HX = {{
   on(ev, fn) {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
   emit(ev, d) {{ (listeners[ev] || []).forEach((fn) => fn(d)); }},
   clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  prefs: {{ get: (k, d) => d, set() {{}} }},
   hash: (s) => {{ let h = 0; for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0; return Math.abs(h); }},
   rng: () => () => 0.5,
   fmtDb: (v) => v.toFixed(1),
@@ -248,7 +250,7 @@ ctx.HX = {{
   toast() {{}},
   arrange: {{ dirty: false }},
   mcp: {{ connected: false, tools: [] }},
-  liveEngine: {{ plugins: [], ref() {{}}, send() {{}}, afterChange() {{}} }},
+  liveEngine: {{ plugins: [], ref() {{}}, send() {{}}, afterChange() {{}}, touch() {{}} }},
 }};
 
 for (const f of ['store.js', 'mock.js', 'regions.js', 'devices.js']) {{
