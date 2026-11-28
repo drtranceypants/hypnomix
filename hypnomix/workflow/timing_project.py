@@ -22,7 +22,7 @@ import numpy as np
 
 from hypnomix.session import timing as TM
 
-DAW_NAMES = {"reaper": "REAPER", "ardour": "HypnoMix Studio", "live": "Live"}
+DAW_NAMES = {"reaper": "REAPER", "ardour": "HypnoMix Studio", "live": "Live", "session_info": "your DAW"}
 
 
 def daw_name(p):

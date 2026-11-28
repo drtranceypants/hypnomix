@@ -196,6 +196,31 @@ class TestSessionInfoReader(unittest.TestCase):
             self.assertAlmostEqual(c.length, 3.25, places=4)
             self.assertAlmostEqual(p.markers[0].time, 4.0, places=4)
 
+    def test_drop_frame_and_stereo_rows(self):
+        txt = (
+            "SESSION NAME:\tDemo DF\n"
+            "SAMPLE RATE:\t48000.000000\n"
+            "BIT DEPTH:\t24-bit\n"
+            "SESSION START TIMECODE:\t00:00:58;00\n"
+            "TIMECODE FORMAT:\t29.97 Drop Frame\n"
+            "\n"
+            "T R A C K  L I S T I N G\n"
+            "TRACK NAME:\tPad\n"
+            "STATE: Active\n"
+            "CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+            "1\t1\tPad_01\t00:01:00;02\t00:11:00;02\t00:10:00;00\tUnmuted\n"
+            "2\t1\tPad_01\t00:01:00;02\t00:11:00;02\t00:10:00;00\tUnmuted\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "df.txt"
+            f.write_text(txt, encoding="utf-8")
+            p = SI.read(f)
+            clips = p.tracks[0].clips
+            self.assertEqual(len(clips), 1)
+            # 60 frames of labels from 00:00:58;00 (labels 00:01:00;00 and ;01 do not exist), then 10 min of drop-frame labels
+            self.assertAlmostEqual(clips[0].start, 2.002, places=2)
+            self.assertAlmostEqual(clips[0].length, 600.0, places=2)
+
     def test_broken_file_refused_in_one_sentence(self):
         with tempfile.TemporaryDirectory() as td:
             bad = Path(td) / "broken.txt"
@@ -220,6 +245,7 @@ class TestSessionInfoReader(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertNotIn("Traceback", r.stderr)
             self.assertIn("not a readable session-info text export", r.stderr)
+            self.assertIn("open it in your DAW", r.stderr)
 
     def test_scan_folder_uses_session_info_reader(self):
         with tempfile.TemporaryDirectory() as td:

@@ -226,8 +226,8 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 
 ## (c) Later
 
-- **A DAW with a session-info text export** (a widely used commercial one). Read: that export (tracks, clips, markers), parsed into the project model: no
-  app control, works on every edition. An open-source reader for session files exists and can be an optional extra
+- **A DAW with a session-info text export** (a widely used commercial one). Read: built (see (a) Built: session-info
+  text exports), with no app control, so it works on every edition. An open-source reader for session files exists and can be an optional extra
   *(to verify: what it covers)*. Then drive: the official scripting SDK (a local service, in every edition since late
   2022 *(to verify)*): read the track list, add markers at each finding, import repaired audio as new tracks, bounce
   for a re-scan, and "save session as" before any write. Read-only by default; every write approved. It does not

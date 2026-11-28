@@ -18,6 +18,8 @@ TICKS_PER_BEAT = 960.0
 _HEADER_KEYS = ("SESSION NAME:", "SAMPLE RATE:", "BIT DEPTH:", "SESSION START TIMECODE:")
 _KNOWN_SECTIONS = {
     "FILES IN SESSION": "files",
+    "ONLINE FILES IN SESSION": "files",
+    "OFFLINE FILES IN SESSION": "files",
     "ONLINE CLIPS IN SESSION": "online_clips",
     "ONLINE REGIONS IN SESSION": "online_clips",
     "TRACK LISTING": "tracks",
@@ -95,13 +97,23 @@ def find_session_info(folder):
 
 
 def _parse_fps(text):
-    if not text:
-        return 30.0
-    m = re.search(r"(\d+(?:\.\d+)?)", text)
-    if not m:
-        return 30.0
-    v = float(m.group(1))
-    return v if v > 0 else 30.0
+    """'29.97 Drop Frame' -> (29.97, True); '24 Frame' -> (24.0, False). Unknown: 30 fps, non-drop."""
+    drop = bool(text) and "drop" in text.lower() and "non" not in text.lower()
+    m = re.search(r"(\d+(?:\.\d+)?)", text or "")
+    v = float(m.group(1)) if m else 30.0
+    return (v if v > 0 else 30.0), drop
+
+
+def _tc_seconds(hh, mm, ss, ff, fps, drop):
+    """A timecode label -> seconds. 29.97 and 23.976 count whole frames at the rounded rate and play slower;
+    drop-frame skips frame labels 0 and 1 each minute except every tenth."""
+    nominal = int(round(fps))
+    frames = ((hh * 60 + mm) * 60 + ss) * nominal + ff
+    if drop and nominal in (30, 60):
+        per = nominal // 15
+        minutes = hh * 60 + mm
+        frames -= per * (minutes - minutes // 10)
+    return frames / fps
 
 
 def _parse_time(text, sr, fps, tempo, beats_per_bar, origin=0.0, is_duration=False):
@@ -121,7 +133,8 @@ def _parse_time(text, sr, fps, tempo, beats_per_bar, origin=0.0, is_duration=Fal
     if m:
         hh, mm, ss, ff = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
         sub = int(m.group(5)) / 100.0 if m.group(5) else 0.0
-        secs = hh * 3600.0 + mm * 60.0 + ss + (ff + sub) / fps
+        fps_, drop = fps if isinstance(fps, tuple) else (fps, False)
+        secs = _tc_seconds(hh, mm, ss, ff, fps_, drop or ";" in s) + sub / fps_
         return secs if is_duration else max(0.0, secs - origin)
     m = _MINSEC_RE.match(s)
     if m:
@@ -196,7 +209,7 @@ def read(path, audio_dir=None):
     sr = 44100
     tempo = 120.0
     meter = (4, 4)
-    fps = 30.0
+    fps = (30.0, False)
     start_tc_raw = ""
     warnings = []
 
@@ -362,6 +375,8 @@ def read(path, audio_dir=None):
                     length = t_dur
                 else:
                     continue
+                if any(abs(c.start - t_start) < 1e-6 and c.name == cname for c in cur_track.clips):
+                    continue                # a stereo track lists each clip once per channel
                 muted = (state_idx is not None and state_idx < len(cols) and "muted" in cols[state_idx].lower()
                          and "unmuted" not in cols[state_idx].lower())
                 src_file = clip_to_file.get(cname, "")

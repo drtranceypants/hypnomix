@@ -5,7 +5,7 @@
     for t in p.audio_tracks():
         y = p.render(t)               # mono float, from 0 s
 
-Supported: REAPER (.rpp), Ardour (.ardour) and Ableton Live (.als).
+Supported: REAPER (.rpp), Ardour (.ardour), Ableton Live (.als) and a session-info text export (.txt, read-only).
 """
 from pathlib import Path
 
@@ -63,7 +63,7 @@ class ProjectReadError(ValueError):
     def __init__(self, name, kind):
         what = {"reaper": "a REAPER project", "ardour": "a HypnoMix Studio session", "live": "a Live set",
                 "session_info": "a session-info text export"}.get(kind, "a project")
-        app = NAMES.get(kind, "its program")
+        app = "your DAW" if kind == "session_info" else NAMES.get(kind, "its program")
         super().__init__(f"not a readable {what[2:]}: the file is empty, damaged or another kind of file; open it in "
                          f"{app} to check it, or give another")
         self.name = name
