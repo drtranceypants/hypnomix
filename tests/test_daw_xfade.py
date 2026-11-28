@@ -92,6 +92,7 @@ class Wiring(unittest.TestCase):
         arr = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
         for needle in ("HX.xfade.drawTrack", "HX.xfade.hitAt", "HX.xfade.pointerDown", "HX.xfade.info", "HX.xfade.shortcut"):
             self.assertIn(needle, arr)
+        self.assertIn("e.code === 'KeyF'", arr)   # Option+F types a different character on a Mac: go by the key's code
         reg = (DAW / "js" / "regions.js").read_text(encoding="utf-8")
         self.assertIn("shape_in", reg)
         self.assertIn("shape_out", reg)

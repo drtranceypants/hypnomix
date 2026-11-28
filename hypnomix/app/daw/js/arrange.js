@@ -545,7 +545,7 @@
       const at = HX.pos(), c = f.clip;
       if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) return HX.toast('Put the playhead inside ' + c.name + ' to split it (click the clip where you want the cut)');
       HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }]);
-    } else if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+    } else if (mod && e.altKey && !e.shiftKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       HX.xfade && HX.xfade.shortcut();
     } else if (!mod && f && (e.key === 'Delete' || e.key === 'Backspace')) {
