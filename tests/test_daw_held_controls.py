@@ -97,6 +97,21 @@ L.notTaken(op, { db: 6 }).then(function (m) {
         self.assertEqual((r["clamped"], r["after"], r["local"], r["reads"]), ("", 6, 6, 0))
         self.assertIn("did not take the change", r["same"])                      # the old value back: still refused
 
+    def test_notes_changed_in_the_engine_are_read_again_at_a_modest_rate(self):
+        s = read("regions.js")
+        self.assertIn("else rereadNotes(o);", s)                                  # refreshRegions: same length, notes may differ
+        self.assertIn("c.notesAt = o.notesAt; rereadNotes(c);", s)                # the full session re-read
+        fn = s[s.index("  const NOTES_AGAIN_MS"):s.index("  HX.rereadNotes = rereadNotes;")]
+        r = run_js(self, "var HX = { mcp: { connected: true, tools: ['midi_note_list'] } }, noteQ = [], pumped = 0;\nfunction pumpNotes() { pumped++; }\n" + fn + r"""
+var c = { real: true, kind: 'midi', notesAt: Date.now() }, out = {};
+rereadNotes(c); out.fresh = noteQ.length;                  /* read a moment ago: not asked */
+c.notesAt = Date.now() - 5000; rereadNotes(c); rereadNotes(c); out.stale = noteQ.length;   /* old: asked once, not twice */
+noteQ.length = 0; c.notesAt = 0; c.loading = true; rereadNotes(c); out.loading = noteQ.length;
+c.loading = false; c.kind = 'audio'; rereadNotes(c); out.audio = noteQ.length;
+print(JSON.stringify(out));
+""", [])
+        self.assertEqual((r["fresh"], r["stale"], r["loading"], r["audio"]), (0, 1, 0, 0))
+
     def test_switching_the_automation_off_frees_the_fader(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.setAuto('r', { gain: 'play' });

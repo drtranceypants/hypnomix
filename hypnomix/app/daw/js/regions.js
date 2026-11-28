@@ -184,12 +184,21 @@
     pumpNotes();
   }
   HX.loadClipNotes = loadNotes;
+  /* notes changed in the engine with the region's length the same (the Assistant, a command, an engine undo): read them again,
+     quietly (the old notes stay drawn), and at most once per NOTES_AGAIN_MS per clip so a busy session is not asked all the time */
+  const NOTES_AGAIN_MS = 4000;
+  function rereadNotes(c) {
+    if (!c.real || c.temp || c.kind !== 'midi' || c.loading || !HX.mcp.connected || !HX.mcp.tools.includes('midi_note_list')) return;
+    if (Date.now() - (c.notesAt || 0) < NOTES_AGAIN_MS || noteQ.includes(c)) return;
+    noteQ.push(c); pumpNotes();
+  }
+  HX.rereadNotes = rereadNotes;
   function pumpNotes() {
     while (noteBusy < 2 && noteQ.length) {
       const c = noteQ.shift();
       noteBusy++;
       HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })
-        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.noteErr = null; })
+        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.noteErr = null; c.notesAt = Date.now(); })
         .catch((e) => { c.noteErr = e.message; HX.log('err', 'notes of ' + c.name + ' · ' + e.message); })
         .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); pumpNotes(); });
     }
@@ -258,7 +267,7 @@
     if (!HX.mcp.connected) { keep = null; return; }
     HX.allTracks().forEach((t) => t.clips.forEach((c) => {
       const o = keep && keep.get(c.id);
-      if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) c.notes = o.notes;
+      if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) { c.notes = o.notes; c.notesAt = o.notesAt; rereadNotes(c); }
       else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr });
       else loadClip(c);
     }));
@@ -285,6 +294,7 @@
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS });
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
+          else rereadNotes(o);
           return o;
         }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
