@@ -1,0 +1,172 @@
+"""HypnoMix Studio's transport on the engine: the loop button, the end of the song, and plug-in undo after a reorder.
+
+Found with the real engine on its silent backend: turning the loop on while stopped started the engine playing (the
+page still said stopped), a new session's loop sat past the end of a short song, playing to the end left the engine
+rolling, and after a plug-in was dragged to another place the undo of "Add ..." was refused. transport.js runs here on
+the stand-in page of test_daw_keys; the plug-in sums are the lines of live.js themselves."""
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests import _jscheck
+from tests.test_daw_keys import FAKE_DOM, TRACKS
+
+ROOT = Path(__file__).resolve().parent.parent
+JS = ROOT / "hypnomix" / "app" / "daw" / "js"
+
+
+
+def run_js(case, body, files):
+    """test_daw_keys' stand-in page, with the frame clock transport.js starts when it loads (never run here)"""
+    cmd = _jscheck.need_runner(case)
+    src = FAKE_DOM + "function requestAnimationFrame() { return 1; }\n" + "".join((JS / f).read_text(encoding="utf-8") + "\n" for f in files) + body
+    with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
+        f = Path(td) / "t.js"
+        f.write_text(src, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    case.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+ENGINE = r"""
+var calls = [], now = 0;
+performance.now = function () { return now; };
+HX.S.session.tempo = 120; HX.S.session.lengthBeats = 64; HX.S.session.loop = { on: false, start: 8, end: 16 };
+var ok = function (name) { return function () { calls.push(name + ':' + Array.prototype.slice.call(arguments).join(',')); return Promise.resolve({}); }; };
+HX.mcp.play = ok('play'); HX.mcp.stop = ok('stop'); HX.mcp.locate = ok('locate'); HX.mcp.loopToggle = ok('loopToggle'); HX.mcp.loopRange = ok('loopRange');
+HX.liveEngine = { kick: function () {}, loop: ok('L.loop') };
+HX.toast = function () {}; HX.exportBusy = function () { return false; };
+function later(f) { Promise.resolve().then(function () { return Promise.resolve(); }).then(function () { return Promise.resolve(); }).then(f); }
+"""
+
+
+class LoopButton(unittest.TestCase):
+    FILES = ["store.js", "transport.js"]
+
+    def test_turning_the_loop_on_while_stopped_only_sets_its_range(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.toggleLoop();
+later(function () { print(JSON.stringify({ calls: calls, on: HX.S.session.loop.on, playing: HX.T.playing })); });
+""", self.FILES)
+        self.assertEqual(r["calls"], ["L.loop:true,true"])     # rangeOnly: the engine is not told to play the loop
+        self.assertTrue(r["on"])
+        self.assertFalse(r["playing"])
+
+    def test_play_with_the_loop_on_starts_inside_the_loop(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.loop.on = true; HX.T.stopBeat = 40;
+HX.play();
+later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing, from: HX.T.anchorBeat })); });
+""", self.FILES)
+        self.assertTrue(r["playing"])
+        self.assertEqual(r["from"], 8)                           # outside the loop: it starts at the loop's start
+        self.assertIn("L.loop:true", r["calls"])                 # the engine plays the loop (range, then loop play)
+        self.assertFalse([c for c in r["calls"] if c.startswith("play:")])
+
+    def test_turning_the_loop_off_while_playing_plays_on(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.loop.on = true; HX.T.playing = true; HX.T.anchorBeat = 9;
+HX.toggleLoop();
+later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing })); });
+""", self.FILES)
+        self.assertEqual(r["calls"], ["L.loop:false,false"])
+        self.assertTrue(r["playing"])
+
+    def test_live_loop_takes_a_range_only_call_and_a_loop_inside_a_new_song(self):
+        live = (JS / "live.js").read_text(encoding="utf-8")
+        self.assertIn("L.loop = async function (on, rangeOnly)", live)
+        self.assertIn("if (rangeOnly) return", live)
+        self.assertIn("S.session.loop.start = 0; S.session.loop.end = 4 * (", live)   # the first four bars, not the demo song's 25 to 41
+
+
+class EndOfTheSong(unittest.TestCase):
+    def test_the_engine_is_stopped_when_the_playhead_reaches_the_end(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.T.playing = true; HX.T.anchorBeat = 60; HX.T.anchorT = 0;
+now = 1000; var mid = HX.pos();                                  /* 2 beats a second: beat 62 */
+var before = calls.slice();
+now = 3000; var end = HX.pos();                                  /* past beat 64 */
+later(function () { print(JSON.stringify({ mid: mid, before: before, end: end, calls: calls, playing: HX.T.playing })); });
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["mid"], 62)
+        self.assertEqual(r["before"], [])
+        self.assertEqual(r["end"], 64)
+        self.assertFalse(r["playing"])
+        self.assertEqual(r["calls"], ["stop:"])                  # without it the engine rolled on while the view said stopped
+
+    def test_the_mock_session_sends_nothing(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.mcp.connected = false;
+HX.T.playing = true; HX.T.anchorBeat = 60; HX.T.anchorT = 0; now = 3000; HX.pos();
+later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing })); });
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["calls"], [])
+        self.assertFalse(r["playing"])
+
+
+HARNESS = r"""
+var print = (typeof print === 'function') ? print : function (s) { console.log(s); };
+var S = { history: [], future: [] }, L = {};
+function step(label, tid, before, after) { return { label: label, ops: [{ trackId: tid, param: 'plugChain', key: label, before: before, after: after }] }; }
+function sp(name, index) { return { name: name, index: index, uniqueId: name, params: [] }; }
+"""
+
+
+class PlugInUndoFollowsTheChain(unittest.TestCase):
+    def run_live(self, body):
+        run = _jscheck.need_runner(self)
+        live = (JS / "live.js").read_text(encoding="utf-8")
+        a, b = live.index("  L.movedIndex = "), live.index("  /* ── 7. the browser")
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
+            f = Path(tmp) / "check.js"
+            f.write_text(HARNESS + live[a:b] + body, encoding="utf-8")
+            r = subprocess.run(run + [str(f)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_where_each_place_goes_when_one_plug_in_moves(self):
+        r = self.run_live(r"""
+print(JSON.stringify({ up: [0, 1, 2, 3].map(function (i) { return L.movedIndex(i, 2, 0); }),
+                       down: [0, 1, 2, 3].map(function (i) { return L.movedIndex(i, 0, 2); }) }));
+""")
+        self.assertEqual(r["up"], [1, 2, 0, 3])                  # the third went first: the two before it move along
+        self.assertEqual(r["down"], [2, 0, 1, 3])
+
+    def test_add_and_remove_steps_follow_a_move_on_their_own_track_only(self):
+        r = self.run_live(r"""
+var t = { id: 'a' };
+S.history = [step('Add Comp', 'a', null, sp('Comp', 0)), step('Add Delay', 'a', null, sp('Delay', 1)), step('Add EQ', 'a', null, sp('EQ', 2)),
+             step('Add EQ', 'b', null, sp('EQ', 2))];
+S.future = [step('Remove Gate', 'a', sp('Gate', 1), null)];
+L.plugMoved(t, 2, 0);
+print(JSON.stringify({ h: S.history.map(function (e) { return e.ops[0].after.index; }), f: S.future[0].ops[0].before.index }));
+""")
+        self.assertEqual(r["h"], [1, 2, 0, 2])
+        self.assertEqual(r["f"], 2)
+
+    def test_a_plug_in_going_in_or_out_moves_the_places_after_it(self):
+        r = self.run_live(r"""
+var t = { id: 'a' }, own = sp('EQ', 0);
+S.history = [step('Add Comp', 'a', null, sp('Comp', 1)), step('Add Delay', 'a', null, sp('Delay', 2)), step('Add EQ', 'a', null, own)];
+L.plugShift(t, 0, -1, own);                                    /* the EQ at place 1 was taken out (its Add undone) */
+var out = S.history.map(function (e) { return e.ops[0].after.index; });
+L.plugShift(t, 0, 1, own);                                     /* and put back (redo) */
+var back = S.history.map(function (e) { return e.ops[0].after.index; });
+var twin = sp('EQ', 0); S.history.push(step('Remove EQ', 'a', twin, null));
+L.plugShift(t, 0, 1, own);                                     /* the step's own plug-in keeps its place, under either step */
+print(JSON.stringify({ out: out, back: back, own: own.index, twin: twin.index }));
+""")
+        self.assertEqual(r["out"], [0, 1, 0])
+        self.assertEqual(r["back"], [1, 2, 0])
+        self.assertEqual((r["own"], r["twin"]), (0, 0))
+
+    def test_every_change_of_the_chain_made_here_tells_the_undo_steps(self):
+        live = (JS / "live.js").read_text(encoding="utf-8")
+        self.assertIn("L.plugMoved(t, fromIx, toIx);", live)
+        self.assertEqual(live.count("L.plugShift(t, "), 4)       # undo / redo put and take, a new plug-in, a removed one
+
+
+if __name__ == "__main__":
+    unittest.main()

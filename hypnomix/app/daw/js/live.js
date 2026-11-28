@@ -565,7 +565,12 @@
         const sr = S.session.sampleRate;
         S.session.loop.start = HX.secToBeats(lp.startSample / sr); S.session.loop.end = HX.secToBeats(lp.endSample / sr);
         L.loopSet = true; HX.emit('transport');
-      } else L.loopSet = false;
+      } else {
+        L.loopSet = false;
+        /* no loop range in the session yet: the first four bars, not the demo song's bars 25 to 41 (which can lie
+           past the end of a short song) */
+        if (!S.session.loop.on) { S.session.loop.start = 0; S.session.loop.end = 4 * ((S.session.meter || [4, 4])[0] * 4 / (S.session.meter || [4, 4])[1]); HX.emit('transport'); }
+      }
     } catch (e) {}
   }
 
@@ -615,10 +620,11 @@
   HX.exportBusy = () => !!(L.on && L.exporting);
 
   /* ── 4. transport commands with read-back ── */
-  L.loop = async function (on) {
+  L.loop = async function (on, rangeOnly) {
     const sr = S.session.sampleRate, lp = S.session.loop;
     try {
       if (on) await HX.mcp.loopRange(HX.beatsToSec(lp.start) * sr, HX.beatsToSec(lp.end) * sr);
+      if (rangeOnly) return;                 // stopped: the engine's loop switch would start playback (HX.toggleLoop)
       /* the reply's playLoop is the state *before* the request (the engine applies it on its process thread),
          so it is not read back here: the button shows what was asked */
       await HX.mcp.loopToggle(on);
@@ -825,8 +831,8 @@
     if (!HX.mcp.connected) return HX.log('mock', (value ? 'plugin_add_by_unique_id ' : 'plugin_remove ') + op.key);
     const other = value ? null : (op.before || op.after);
     try {
-      if (value) value.index = await plugPut(t, value);
-      else await plugTake(t, other);
+      if (value) { value.index = await plugPut(t, value); L.plugShift(t, value.index, 1, value); }
+      else { await plugTake(t, other); L.plugShift(t, other.index, -1, other); }
     } catch (e) { HX.toast('Plug-in chain: ' + e.message, 4200); HX.log('err', 'plug-in chain · ' + e.message); throw e; }
     finally { await plugReread(t).catch(() => {}); }
   };
@@ -842,6 +848,7 @@
       const ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
       const nd = devs.find((d) => d.index === ix);
       if (nd) {
+        L.plugShift(t, ix, 1, null);
         let spec = { uniqueId: p.uniqueId, type: p.type, name: nd.name, index: ix, params: [] };
         try { spec = await plugSpec(t, nd); if (p.type) spec.type = p.type; if (!spec.uniqueId) spec.uniqueId = p.uniqueId; } catch (e) {}
         S.history.push({ label: 'Add ' + nd.name + ' to ' + t.name, ops: [{ trackId: t.id, param: 'plugChain', key: nd.name, before: null, after: spec }], source: 'you', t: Date.now() });
@@ -859,6 +866,7 @@
       let spec = null;
       try { spec = await plugSpec(t, d); } catch (e) { HX.log('err', 'plug-in ' + d.name + ' · ' + e.message); }
       await HX.mcp.call('plugin_remove', { id: t.id, pluginIndex: d.index });
+      L.plugShift(t, d.index, -1, spec);
       await rereadDevices(t);
       if (spec && spec.uniqueId) {
         S.history.push({ label: 'Remove ' + d.name + ' from ' + t.name, ops: [{ trackId: t.id, param: 'plugChain', key: d.name, before: spec, after: null }], source: 'you', t: Date.now() });
@@ -872,10 +880,29 @@
     if (from === to) return;
     const d = t.devices[from];
     if (!d || !d.real) { const [x] = t.devices.splice(from, 1); t.devices.splice(to, 0, x); HX.emit('devices'); HX.emit('session-light'); return; }
+    const fromIx = d.index, toIx = t.devices[to].index;
     try {
-      await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: d.index, toIndex: t.devices[to].index });
+      await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: fromIx, toIndex: toIx });
+      L.plugMoved(t, fromIx, toIx);
       await rereadDevices(t);
     } catch (e) { HX.toast('Not moved: ' + e.message, 3600); }
+  };
+  /* where the plug-in at place i is after the one at `from` went to `to` (the ones between move up or down by one) */
+  L.movedIndex = (i, from, to) => (i === from ? to : from < i && i <= to ? i - 1 : to <= i && i < from ? i + 1 : i);
+  /* a move is not an undo step, but the Add / Remove steps of this chain remember a place: they follow the move, so
+     ⌘Z after a reorder still takes out the plug-in that was added (it would be refused as "not at place n any more") */
+  const plugSpecs = (t, fn) => [...S.history, ...S.future].forEach((e) => e.ops.forEach((o) => {
+    if (o.trackId !== t.id || o.param !== 'plugChain') return;
+    [o.before, o.after].forEach((sp) => { if (sp && typeof sp.index === 'number') fn(sp); });
+  }));
+  L.plugMoved = (t, from, to) => plugSpecs(t, (sp) => { sp.index = L.movedIndex(sp.index, from, to); });
+  /* the same when a plug-in went into the chain at place `at` (delta 1: the ones from there on are one further along)
+     or came out of it (delta -1: the ones after it are one nearer). `keep` is the step's own plug-in: its place stays */
+  L.plugShift = function (t, at, delta, keep) {
+    plugSpecs(t, (sp) => {
+      if (sp === keep || (keep && sp.name === keep.name && sp.index === at)) return;
+      if (delta > 0 ? sp.index >= at : sp.index > at) sp.index += delta;
+    });
   };
 
   /* ── 7. the browser's plug-in lists from the engine ── */

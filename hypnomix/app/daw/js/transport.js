@@ -17,7 +17,13 @@
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
     }
-    if (b >= S.session.lengthBeats) { T.playing = false; T.stopBeat = S.session.lengthBeats; setTimeout(() => HX.emit('transport')); return T.stopBeat; }
+    if (b >= S.session.lengthBeats) {
+      T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
+      setTimeout(() => HX.emit('transport'));
+      /* the engine does not stop at the end by itself: without this it rolls on, silently, while the view says stopped */
+      if (HX.mcp.connected) { T.graceUntil = performance.now() + 2000; HX.mcp.stop().then(sent, refused); }
+      return T.stopBeat;
+    }
     return b;
   };
 
@@ -35,7 +41,16 @@
     if (fromBeat != null) T.stopBeat = fromBeat;
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
-    if (HX.mcp.connected) { HX.mcp.play().then(sent, refused); T.graceUntil = performance.now() + 2000; }
+    if (HX.mcp.connected) {
+      /* Loop is on: the engine's loop playback is asked for now (it was not while stopped, see HX.toggleLoop).
+         The engine starts a loop at the loop's start; the next poll puts the playhead where it really is. */
+      const lp = S.session.loop;
+      if (lp.on && HX.liveEngine && HX.liveEngine.loop) {
+        if (T.stopBeat < lp.start || T.stopBeat >= lp.end) { T.stopBeat = lp.start; T.anchorBeat = lp.start; HX.emit('transport'); }
+        HX.liveEngine.loop(true).then(sent);
+      } else HX.mcp.play().then(sent, refused);
+      T.graceUntil = performance.now() + 2000;
+    }
     else HX.log('mock', 'transport_play {}');
   };
   HX.stop = async function () {
@@ -73,14 +88,16 @@
     if (busy()) return;
     S.session.loop.on = !S.session.loop.on;
     HX.emit('transport');
-    if (HX.mcp.connected) HX.liveEngine.loop(S.session.loop.on);
+    /* The engine's loop switch also starts playback. While stopped, Loop on is only remembered here (and the range
+       is sent); HX.play asks the engine for the loop. Turning it off, or on while playing, goes to the engine at once. */
+    if (HX.mcp.connected) HX.liveEngine.loop(S.session.loop.on, !T.playing && S.session.loop.on);
     else HX.log('mock', 'transport_loop_toggle ' + JSON.stringify({ enabled: S.session.loop.on }));
   };
   HX.setLoopRange = function (start, end) {
     if (busy()) return;
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
-      HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr).then(() => HX.mcp.loopToggle(true)).catch((e) => HX.exportRefused(e));
+      HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr).then(() => (T.playing ? HX.mcp.loopToggle(true) : null)).catch((e) => HX.exportRefused(e));   // stopped: the range only (the engine's loop switch starts playback)
     } else HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
   };
   HX.toggleRec = function () {
