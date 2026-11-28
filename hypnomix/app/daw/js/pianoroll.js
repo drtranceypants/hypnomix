@@ -371,9 +371,23 @@
     return null;
   }
 
+  /* engine tools each MIDI tool needs (gated on the engine's tools/list; the menu hides a tool whose engine tool is missing) */
+  const EDIT_TOOL = 'midi_note_edit', IMPORT_TOOL = 'midi_note_import_json_into_region';
+  const MIDI_TOOL_NEEDS = {
+    strum: [EDIT_TOOL], velocityRamp: [EDIT_TOOL], velocityRandomize: [EDIT_TOOL], humanizeTiming: [EDIT_TOOL],
+    transposeScale: [EDIT_TOOL], chords: [IMPORT_TOOL], generateRhythm: [IMPORT_TOOL], generateSeed: [IMPORT_TOOL],
+    arpeggiate: [EDIT_TOOL, IMPORT_TOOL], chop: [EDIT_TOOL, IMPORT_TOOL],
+  };
+  function midiToolAvailable(toolName) {
+    const needs = MIDI_TOOL_NEEDS[toolName];
+    if (!needs) return false;
+    const has = HX.mcp && typeof HX.mcp.has === 'function' ? (n) => HX.mcp.has(n) : () => true;
+    return needs.every(has);
+  }
+
   function applyMidiTool(toolName, opts) {
     const f = currentPair();
-    if (!f || !HX.midiTools) return null;
+    if (!f || !HX.midiTools || !midiToolAvailable(toolName)) return null;
     const c = f.clip;
     const MT = HX.midiTools;
     const sel = selectedNotes(c);
@@ -420,8 +434,11 @@
       return refuseMixedGesture();
     }
     if (res.added && res.added.length) {
-      const afterNotes = cloneNotes(c.notes).concat(cloneNotes(res.added));
-      return commitGesture(f.track, c, res.label, before, { added: res.added, afterNotes });
+      /* the tools leave new notes without an id: give each its own, as drawing does, so the page can select them apart */
+      const stamp = Date.now();
+      const added = cloneNotes(res.added).map((n, i) => (n.noteId ? n : Object.assign(n, { noteId: 'new_' + stamp + '_' + i })));
+      const afterNotes = cloneNotes(c.notes).concat(cloneNotes(added));
+      return commitGesture(f.track, c, res.label, before, { added, afterNotes });
     }
     return null;
   }
@@ -806,47 +823,34 @@
       },
     }, 'Fold');
 
+    const TOOL_MENU = [
+      ['strum_up', 'Strum Up (25 ms)', 'strum', { direction: 'up', ms: 25 }],
+      ['strum_down', 'Strum Down (25 ms)', 'strum', { direction: 'down', ms: 25 }],
+      ['arp_up', 'Arpeggiate Up (1/16)', 'arpeggiate', { order: 'up', rate: 0.25, gate: 0.8 }],
+      ['arp_down', 'Arpeggiate Down (1/16)', 'arpeggiate', { order: 'down', rate: 0.25, gate: 0.8 }],
+      ['arp_ud', 'Arpeggiate Up-Down (1/16)', 'arpeggiate', { order: 'up_down', rate: 0.25, gate: 0.8 }],
+      ['chop2', 'Chop ×2', 'chop', { parts: 2 }],
+      ['chop4', 'Chop ×4', 'chop', { parts: 4 }],
+      ['vel_ramp', 'Velocity Ramp (50→115)', 'velocityRamp', { from: 50, to: 115 }],
+      ['vel_rand', 'Randomise Velocity', 'velocityRandomize', { min: 65, max: 110 }],
+      ['humanize', 'Humanize Timing (5 ms)', 'humanizeTiming', { ms: 5 }],
+      ['chord_triad', 'Add Scale Triad', 'chords', { mode: 'triad' }],
+      ['chord_7th', 'Add Scale 7th', 'chords', { mode: 'seventh' }],
+      ['tr_up', 'Transpose +1 Scale Step', 'transposeScale', { steps: 1 }],
+      ['tr_down', 'Transpose −1 Scale Step', 'transposeScale', { steps: -1 }],
+      ['gen_rhythm', 'Generate Euclidean Rhythm', 'generateRhythm', { steps: 16, pulses: 4, pitch: 36 }],
+      ['gen_seed', 'Generate Scale Seed', 'generateSeed', { count: 8 }],
+    ].filter((row) => midiToolAvailable(row[2]));
     const toolsSel = h('select.pr-tools-sel', {
       'aria-label': 'MIDI tools',
       onchange: (e) => {
         const v = e.target.value;
         e.target.value = '';
-        if (!v) return;
-        if (v === 'strum_up') applyMidiTool('strum', { direction: 'up', ms: 25 });
-        else if (v === 'strum_down') applyMidiTool('strum', { direction: 'down', ms: 25 });
-        else if (v === 'arp_up') applyMidiTool('arpeggiate', { order: 'up', rate: 0.25, gate: 0.8 });
-        else if (v === 'arp_down') applyMidiTool('arpeggiate', { order: 'down', rate: 0.25, gate: 0.8 });
-        else if (v === 'arp_ud') applyMidiTool('arpeggiate', { order: 'up_down', rate: 0.25, gate: 0.8 });
-        else if (v === 'chop2') applyMidiTool('chop', { parts: 2 });
-        else if (v === 'chop4') applyMidiTool('chop', { parts: 4 });
-        else if (v === 'vel_ramp') applyMidiTool('velocityRamp', { from: 50, to: 115 });
-        else if (v === 'vel_rand') applyMidiTool('velocityRandomize', { min: 65, max: 110 });
-        else if (v === 'humanize') applyMidiTool('humanizeTiming', { ms: 5 });
-        else if (v === 'chord_triad') applyMidiTool('chords', { mode: 'triad' });
-        else if (v === 'chord_7th') applyMidiTool('chords', { mode: 'seventh' });
-        else if (v === 'tr_up') applyMidiTool('transposeScale', { steps: 1 });
-        else if (v === 'tr_down') applyMidiTool('transposeScale', { steps: -1 });
-        else if (v === 'gen_rhythm') applyMidiTool('generateRhythm', { steps: 16, pulses: 4, pitch: 36 });
-        else if (v === 'gen_seed') applyMidiTool('generateSeed', { count: 8 });
+        const row = TOOL_MENU.find((r) => r[0] === v);
+        if (row) applyMidiTool(row[2], row[3]);
       },
-    },
-      h('option', { value: '' }, 'Tools…'),
-      h('option', { value: 'strum_up' }, 'Strum Up (25 ms)'),
-      h('option', { value: 'strum_down' }, 'Strum Down (25 ms)'),
-      h('option', { value: 'arp_up' }, 'Arpeggiate Up (1/16)'),
-      h('option', { value: 'arp_down' }, 'Arpeggiate Down (1/16)'),
-      h('option', { value: 'arp_ud' }, 'Arpeggiate Up-Down (1/16)'),
-      h('option', { value: 'chop2' }, 'Chop ×2'),
-      h('option', { value: 'chop4' }, 'Chop ×4'),
-      h('option', { value: 'vel_ramp' }, 'Velocity Ramp (50→115)'),
-      h('option', { value: 'vel_rand' }, 'Randomise Velocity'),
-      h('option', { value: 'humanize' }, 'Humanize Timing (5 ms)'),
-      h('option', { value: 'chord_triad' }, 'Add Scale Triad'),
-      h('option', { value: 'chord_7th' }, 'Add Scale 7th'),
-      h('option', { value: 'tr_up' }, 'Transpose +1 Scale Step'),
-      h('option', { value: 'tr_down' }, 'Transpose −1 Scale Step'),
-      h('option', { value: 'gen_rhythm' }, 'Generate Euclidean Rhythm'),
-      h('option', { value: 'gen_seed' }, 'Generate Scale Seed'));
+    }, h('option', { value: '' }, 'Tools…'), ...TOOL_MENU.map((r) => h('option', { value: r[0] }, r[1])));
+    if (!TOOL_MENU.length) toolsSel.hidden = true;
 
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
@@ -906,6 +910,7 @@
     snapPitch,
     visiblePitches,
     applyMidiTool,
+    midiToolAvailable,
     commitGesture,
     MIXED_REFUSAL,
   };

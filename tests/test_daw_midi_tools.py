@@ -152,6 +152,69 @@ console.log(JSON.stringify(commits));
         self.assertEqual(out[0], {"label": "Velocity ramp", "count": 1, "param": "midiNotes", "editsLen": 2})
         self.assertEqual(out[1], {"label": "Transpose in scale", "count": 1, "param": "midiNotes", "editsLen": 2})
 
+    def test_pianoroll_add_only_refusal_gating_and_fold(self):
+        out = _run_node(f"""
+const fs = require('fs');
+const commits = [], toasts = [];
+global.window = global;
+global.performance = {{ now: () => 0 }};
+global.requestAnimationFrame = () => {{}};
+global.localStorage = {{ getItem: () => null, setItem() {{}} }};
+global.document = {{ addEventListener() {{}} }};
+const clip = {{
+  id: 'r1', kind: 'midi', start: 0, len: 4,
+  notes: [
+    {{ noteId: 'a', t: 0, len: 1, pitch: 60, vel: 80, channel: 1 }},
+    {{ noteId: 'b', t: 1, len: 1, pitch: 64, vel: 80, channel: 1 }},
+  ],
+}};
+let tools = [];
+global.HX = {{
+  S: {{ session: {{ tempo: 120, sig: [4, 4] }}, ui: {{ clipId: 'r1', trackId: 't1', zoom: 16 }} }},
+  on() {{}}, emit() {{}}, onFrame() {{}}, toast(m) {{ toasts.push(m); }}, css: () => '#888',
+  mcp: {{ has: (n) => !tools.length || tools.includes(n) }},
+  findClip: () => ({{ track: {{ id: 't1' }}, clip }}),
+  commit(label, ops) {{ commits.push({{ label, param: ops[0].param, after: ops[0].after }}); return Promise.resolve(); }},
+}};
+eval(fs.readFileSync({json.dumps(str(ROOT / 'js/midi_tools.js'))}, 'utf8'));
+eval(fs.readFileSync({json.dumps(str(ROOT / 'js/pianoroll.js'))}, 'utf8'));
+const PR = HX.pianoRoll;
+PR.state.scaleRoot = 0;
+PR.state.scaleId = 'major';
+PR.applyMidiTool('chords', {{ mode: 'triad' }});
+const chop = PR.applyMidiTool('chop', {{ parts: 2 }});
+const arp = PR.applyMidiTool('arpeggiate', {{ order: 'up', rate: 0.25, gate: 0.8 }});
+tools = ['midi_note_list', 'midi_note_edit'];
+const gated = {{ chords: PR.midiToolAvailable('chords'), ramp: PR.midiToolAvailable('velocityRamp'), chop: PR.midiToolAvailable('chop') }};
+const nBefore = commits.length;
+const blocked = PR.applyMidiTool('generateSeed', {{ count: 4 }});
+PR.state.foldToScale = true;
+const vp = PR.visiblePitches();
+console.log(JSON.stringify({{
+  commits: commits.map((c) => ({{ label: c.label, param: c.param,
+    keep: c.after.notes.map((n) => n.noteId).filter((id) => id === 'a' || id === 'b'),
+    addedIds: (c.after.added || []).map((n) => n.noteId), addedPitches: (c.after.added || []).map((n) => n.pitch) }})),
+  chop, arp, toasts, gated, blockedCommits: commits.length - nBefore, blocked,
+  vpLen: vp.length, vpAllInScale: vp.every((p) => HX.midiTools.inScale(p, 0, 'major')),
+}}));
+""")
+        self.assertEqual(len(out["commits"]), 1)
+        ch = out["commits"][0]
+        self.assertEqual(ch["label"], "Add chords")
+        self.assertEqual(ch["param"], "midiNotesImport")
+        self.assertEqual(ch["keep"], ["a", "b"])                 # add-only keeps every existing note
+        self.assertEqual(ch["addedPitches"], [64, 67, 67, 71])
+        self.assertEqual(len(set(ch["addedIds"])), 4)          # each new note gets its own id
+        self.assertTrue(all(ch["addedIds"]))
+        self.assertTrue(out["chop"]["refused"])                 # replace tools refuse (import only adds)
+        self.assertTrue(out["arp"]["refused"])
+        self.assertEqual(len(out["toasts"]), 2)
+        self.assertEqual(out["gated"], {"chords": False, "ramp": True, "chop": False})
+        self.assertIsNone(out["blocked"])
+        self.assertEqual(out["blockedCommits"], 0)
+        self.assertEqual(out["vpLen"], 75)                      # C major rows in 0..127
+        self.assertTrue(out["vpAllInScale"])
+
 
 if __name__ == "__main__":
     unittest.main()
