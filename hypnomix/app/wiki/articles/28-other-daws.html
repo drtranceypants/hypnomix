@@ -15,5 +15,8 @@ teaser: Use HypnoMix with any DAW: export each track full-length from the same s
       <li><b>Hand it back.</b> <code>hypnomix handoff &lt;scan folder&gt;</code> turns that list into a checklist in your DAW's own words, in song order, with what to listen for, plus <code>markers.mid</code> and <code>markers.csv</code>: import one as markers so each spot is marked on your timeline.</li>
     </ol>
     <div class="prose paper">
+      <h3>Exporting from HypnoMix Studio</h3>
+      <p>To move a HypnoMix Studio session out to another DAW, run <code>hypnomix export-project SESSION.ardour OUT.dawproject</code> or <code>hypnomix export-project SESSION.ardour OUT.rpp</code>. The session is only read and nothing is written into the session folder; the output file must not exist yet, and audio is copied with relative paths (inside the <code>.dawproject</code> zip under <code>audio/</code>, or in a folder beside the <code>.rpp</code>).</p>
+      <p>Tracks, buses and folders, fader, pan, mute, solo, colour, audio regions (position, start, length, gain, fades, mute), MIDI regions with notes, aux sends, markers and ranges, tempo map and time signature, and volume/pan automation are carried. Plug-ins are named, never translated, and <code>EXPORT-REPORT.md</code> next to the output lists every plug-in and anything else that was not carried.</p>
       <p>Reading the sessions of other commercial DAWs (a session-info text export where there is one, read-only and fragile where the project is a closed bundle) is on the <a data-wiki="next" href="#">roadmap</a>, for later. Any way of driving HypnoMix works here too: <a data-wiki="setup" href="#">choose your setup</a>.</p>
     </div>
