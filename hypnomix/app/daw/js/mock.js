@@ -288,7 +288,11 @@
 
   HX.regionFx = {
     isLive() {
-      return !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.tools && HX.liveEngine.tools.has('region_fx_list'));
+      return !!(HX.mcp && HX.mcp.connected && HX.mcp.tools.includes('region_fx_list'));
+    },
+    /* connected to an engine without the tools: the section is hidden (no pretend effects on real clips) */
+    hidden() {
+      return !!(HX.mcp && HX.mcp.connected) && !this.isLive();
     },
     async list(c) {
       if (this.isLive() && c.real) {

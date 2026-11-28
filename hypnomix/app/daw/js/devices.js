@@ -266,7 +266,9 @@
     requestAnimationFrame(() => drawClipDetail(cv, t, c));
     HX._clipGainEl = gain;
 
-    /* Clip effects section (order shown = processing order) */
+    /* Clip effects section (order shown = processing order); hidden when the engine has no region_fx_* tools */
+    if (HX.regionFx.hidden()) return;
+    if (HX.regionFx.isLive() && c.real && !c._fxAsked) { c._fxAsked = true; HX.regionFx.list(c).then(() => HX.emit('select')).catch(() => {}); }
     const fxList = c.fx || [];
     const fxSec = h('div.clip-fx', { 'aria-label': 'Clip effects' },
       h('div.clip-fx-head', null,
@@ -287,12 +289,14 @@
               }, '×')),
             h('div.dev-b', null,
               ...(fx.params || []).map((p, pi) => {
+                const pv = h('span.pv', null, p.v.toFixed(1) + (p.unit ? ' ' + p.unit : ''));
                 const inp = h('input', {
                   type: 'range', min: p.min, max: p.max, step: (p.max - p.min) / 100 || 0.1, value: p.v,
                   'aria-label': fx.name + ' ' + p.n,
-                  oninput: (e) => HX.regionFx.setParam(t, c, fx, pi, parseFloat(e.target.value)),
+                  oninput: (e) => { pv.textContent = parseFloat(e.target.value).toFixed(1) + (p.unit ? ' ' + p.unit : ''); },
+                  onchange: (e) => HX.regionFx.setParam(t, c, fx, pi, parseFloat(e.target.value)), /* one engine undo step per gesture */
                 });
-                return h('div.param', null, h('span.pn', null, p.n), inp, h('span.pv', null, p.v.toFixed(1) + (p.unit ? ' ' + p.unit : '')));
+                return h('div.param', null, h('span.pn', null, p.n), inp, pv);
               })));
           return card;
         })),
