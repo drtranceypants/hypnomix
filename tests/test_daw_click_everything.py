@@ -248,6 +248,10 @@ class TestDawClickEverything(unittest.TestCase):
         app_md = (ROOT / "docs" / "APP.md").read_text(encoding="utf-8")
         self.assertIn("Escape or switching view closes the swatches", wiki)
         self.assertIn("the swatches close on Escape", app_md)
+        self.assertIn("On the demo song a removed device cannot be put back, and a message says so.", wiki)
+        self.assertIn("On the demo song <b>Rescan</b> asks first as well, also while findings are on screen.", wiki)
+        self.assertIn("On the demo song a removed device leaves the page only", app_md)
+        self.assertIn("**Rescan** with findings on screen asks **Save and scan** first", app_md)
 
     def test_click_every_button_in_mixer_and_session(self):
         out = _run_js(r"""
