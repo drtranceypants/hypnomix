@@ -62,7 +62,7 @@ def make_studio_session(td, names=("Pad", "Bass", "Lead", "Drums")):
             f'    </Route>'
         )
         playlists.append(
-            f'    <Playlist id="{pid}" name="{n}" type="audio">\n'
+            f'    <Playlist id="{pid}" name="{n}" type="audio" frozen="0" combine-ops="0">\n'
             f'      <Region id="{600 + i}" name="{n}.1" muted="0" opaque="1" start="{a(0)}" length="{a(dur)}@{a(0)}" '
             f'layering-index="0" scale-amplitude="1" envelope-active="0" fade-in-active="0" fade-out-active="0" '
             f'type="audio" source-0="{sid}"/>\n'
@@ -89,6 +89,7 @@ def make_studio_session(td, names=("Pad", "Bass", "Lead", "Drums")):
 class StudioColourRecipes(unittest.TestCase):
     def test_every_family_has_studio_plugins(self):
         tr = dict(bands=[-12, -10, -8, -12, -18, -24], centroid=900, density=1.5, level_db=-18.0, active=0.9)
+        y = np.sin(2 * np.pi * 220 * np.arange(SR) / SR).astype(np.float32) * 0.3
         for fam in ("width", "grit", "space", "movement", "octave"):
             steps = CA.studio_recipe(fam, tr, "tonal", 0.5)
             self.assertTrue(steps, fam)
@@ -96,6 +97,10 @@ class StudioColourRecipes(unittest.TestCase):
                 self.assertIn("plugin", st)
                 self.assertIn("values", st)
                 self.assertIn("say", st)
+            out = CA.studio_preview_model(y, fam, steps, tr, sr=SR)
+            self.assertEqual(out.shape, (len(y), 2), fam)
+            self.assertTrue(np.all(np.isfinite(out)), fam)
+            self.assertGreater(float(np.max(np.abs(out))), 1e-4, fam)
 
 
 class StudioColourPlugins(unittest.TestCase):
@@ -127,12 +132,13 @@ class StudioColourPlugins(unittest.TestCase):
         import xml.etree.ElementTree as ET
         rt = ET.fromstring('<Route name="Pad"><IO name="Pad" direction="Input"><Port name="Pad/audio_in 1"/></IO>'
                            '<IO name="Pad" direction="Output"><Port name="Pad/audio_out 1"><Connection other="Master/audio_in 1"/>'
-                           '</Port></IO></Route>')
+                           '</Port></IO><Processor id="9" name="Pad" type="main-outs"/></Route>')
         CA._rename_io(rt, "Pad", "Pad (colour: grit)")
         self.assertEqual({io.get("name") for io in rt.findall("IO")}, {"Pad (colour: grit)"})
         self.assertEqual(sorted(p.get("name") for p in rt.iter("Port")),
                          ["Pad (colour: grit)/audio_in 1", "Pad (colour: grit)/audio_out 1"])
         self.assertEqual(rt.find("IO/Port/Connection").get("other"), "Master/audio_in 1")
+        self.assertEqual(rt.find("Processor").get("name"), "Pad (colour: grit)")
 
 
 class StudioColourSession(unittest.TestCase):
@@ -181,6 +187,39 @@ class StudioColourSession(unittest.TestCase):
         self.assertEqual(len(set(orders.values())), len(orders), "track orders stay unique")
         part = tr.name.split(" (colour:")[0]
         self.assertEqual(orders[tr.name], orders[part] + 1, "the copy sits right after its part")
+        new_pl = next(pl for pl in ET.parse(new_snap).getroot().find("Playlists").findall("Playlist")
+                      if pl.get("name") == tr.name)
+        self.assertEqual(new_pl.get("frozen"), "0")
+        self.assertEqual(new_pl.get("combine-ops"), "0")
+
+    def test_plan_approve_and_fix_writes_snapshot(self):
+        orig_bytes = self.snap.read_bytes()
+        out_dir = Path(self.td.name) / "out"
+        plan_dir = Path(self.td.name) / "plan"
+        rc, out = hx("colour", self.session_dir, "--block", "8", "--no-clips", "--out", out_dir, "--plan", plan_dir)
+        self.assertEqual(rc, 0, out)
+        findings = json.loads((plan_dir / "findings.json").read_text(encoding="utf-8"))["findings"]
+        self.assertGreaterEqual(len(findings), 1)
+        self.assertEqual(findings[0]["applies"], "set")
+        self.assertIn("id", findings[0]["colour"])
+        self.assertIn("octave", findings[0]["colour"])
+        fid = findings[0]["id"]
+
+        rc2, out2 = hx("fix", plan_dir, "--decide", f"{fid}=approve", "--note", "amount=0.3")
+        self.assertEqual(rc2, 0, out2)
+
+        new_snap = self.session_dir / "Demo (fixed).ardour"
+        rc3, out3 = hx("fix", plan_dir, "--approved", "--out", new_snap)
+        self.assertEqual(rc3, 0, out3)
+        self.assertEqual(self.snap.read_bytes(), orig_bytes, "original snapshot must remain byte-identical")
+        self.assertTrue(new_snap.exists(), out3)
+        orig_p = PJ.load(self.snap)
+        new_p = PJ.load(new_snap)
+        self.assertEqual(len(new_p.tracks), len(orig_p.tracks) + 1)
+        added = [t for t in new_p.tracks if "(colour:" in t.name]
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].muted)
+        self.assertGreaterEqual(len(added[0].devices), 1)
 
     def test_apply_refuses_overwrite_and_other_folder(self):
         out_dir = Path(self.td.name) / "out"

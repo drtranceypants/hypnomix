@@ -166,8 +166,11 @@ def _reassign_ids(el, ids):
 
 
 def _rename_io(rt, old, new):
-    """A copied route's inputs and outputs take its new name (port names are unique in the engine)."""
-    for io in rt.findall("IO"):
+    """A copied route's inputs, outputs, and main-outs processor take its new name (port names are unique in the engine)."""
+    for proc in rt.findall("Processor"):
+        if proc.get("type") == "main-outs" and proc.get("name") == old:
+            proc.set("name", new)
+    for io in rt.iter("IO"):
         if io.get("name") == old:
             io.set("name", new)
         for port in io.findall("Port"):
@@ -251,17 +254,132 @@ def render_parts(p, sr):
     return parts, warn, tempo, spb, N
 
 
+def studio_preview_model(y, family, steps, tr, sr=22050):
+    """An approximation of the HypnoMix Studio plug-in chain, mono in, stereo out."""
+    from scipy.signal import butter, fftconvolve, sosfilt
+    from hypnomix.session import colour as C
+
+    y = np.asarray(y, dtype=np.float32)
+    vals = {k: v for st in steps for k, v in st["values"].items()}
+    nyq = sr / 2.0
+
+    def _band_boost(sig, fc, gain_db, bw_oct=1.0):
+        lo = max(20.0, fc / (2.0 ** (bw_oct / 2.0))) / nyq
+        hi = min(0.95, (fc * (2.0 ** (bw_oct / 2.0))) / nyq)
+        if lo >= hi:
+            return sig
+        sos = butter(2, [lo, hi], btype="bandpass", output="sos")
+        return sig + sosfilt(sos, sig) * (10.0 ** (gain_db / 20.0) - 1.0)
+
+    if family == "grit":
+        drive = float(vals.get("Drive", 9.0))
+        out_db = float(vals.get("Output", -5.0))
+        w = float(vals.get("Mix", 50.0)) / 100.0
+        g = 10.0 ** (drive / 20.0)
+        wet = np.tanh(g * y) / np.tanh(g) * (10.0 ** (out_db / 20.0 + (drive / 20.0) * 0.35))
+        return C._stereo((1.0 - w) * y + w * wet)
+
+    if family == "width":
+        wd = float(vals.get("Width", 140.0)) / 100.0
+        bf = min(0.45, float(vals.get("Bass Mono Frequency", 150.0)) / nyq)
+        air = float(vals.get("Gain H", 2.0))
+        lo = sosfilt(butter(2, bf, btype="lowpass", output="sos"), y)
+        hi = y - lo
+        L = C._mod_delay(hi, 9.0, 2.5, 0.7, 0.0, sr)
+        R = C._mod_delay(hi, 9.0, 2.5, 0.7, np.pi, sr)
+        m, side = (L + R) * 0.5, (L - R) * 0.5 * wd
+        l_ch, r_ch = lo + m + side, lo + m - side
+        hf = min(0.9, float(vals.get("Frequency H", 6000.0)) / nyq)
+        sos_h = butter(2, hf, btype="highpass", output="sos")
+        gain = 10.0 ** (air / 20.0) - 1.0
+        l_ch = l_ch + sosfilt(sos_h, l_ch) * gain
+        r_ch = r_ch + sosfilt(sos_h, r_ch) * gain
+        return np.stack([l_ch, r_ch], axis=1).astype(np.float32)
+
+    if family == "space":
+        blend = float(vals.get("Blend", 0.35))
+        roomsz = float(vals.get("Room Size", 0.6))
+        rt = max(0.4, 0.5 + (roomsz - 0.5) * 3.0)
+        n = int(rt * sr)
+        t = np.arange(n) / sr
+        out = []
+        for seed in (1, 2):
+            rng = np.random.default_rng(seed)
+            ir = rng.standard_normal(n) * np.exp(-6.9 * t / rt)
+            ir[: int(0.012 * sr)] *= 0.1
+            wet = fftconvolve(y, ir / np.sqrt(np.sum(ir ** 2) + 1e-9))[: len(y)]
+            out.append(y + wet * blend * 2.2)
+        return np.stack(out, axis=1).astype(np.float32)
+
+    if family == "movement":
+        fc = float(vals.get("Frequency 2", 1200.0))
+        cut = float(vals.get("Gain 2", 3.5))
+        bw = float(vals.get("Bandwidth 2", 1.2))
+        shaped = _band_boost(y, fc, cut, bw)
+        thr = 10.0 ** (float(vals.get("Threshold", -18.0)) / 20.0)
+        ratio = max(1.0, float(vals.get("Ratio", 4.5)))
+        w = float(vals.get("Mix", 55.0)) / 100.0
+        # Fast block-level envelope compressor approximating ACE Compressor (stereo)
+        blk = 128
+        env = np.abs(shaped)
+        pad = (-len(env)) % blk
+        if pad:
+            env = np.pad(env, (0, pad))
+        rms = np.sqrt(np.mean(env.reshape(-1, blk) ** 2, axis=1) + 1e-12)
+        over = np.maximum(1.0, rms / max(thr, 1e-6))
+        gr = over ** (1.0 / ratio - 1.0)
+        gr_s = np.repeat(gr, blk)[: len(shaped)]
+        comp = shaped * gr_s * (1.0 + 0.35 * (1.0 - np.mean(gr_s)))
+        return C._stereo((1.0 - w) * shaped + w * comp)
+
+    # octave: Hypnomix Saturator (Soft Sine harmonic lift) + ACE EQ (250 Hz high-pass + 3 kHz upper-mid lift)
+    drive = float(vals.get("Drive", 11.0))
+    out_db = float(vals.get("Output", -5.5))
+    w = float(vals.get("Mix", 35.0)) / 100.0
+    g = 10.0 ** (drive / 20.0)
+    sat = np.sin(np.clip(g * y, -np.pi / 2.0, np.pi / 2.0)) * (10.0 ** (out_db / 20.0 + (drive / 20.0) * 0.35))
+    sig = (1.0 - w) * y + w * sat
+    hp = min(0.45, float(vals.get("High Pass Frequency", 250.0)) / nyq)
+    sig = sosfilt(butter(2, hp, btype="highpass", output="sos"), sig)
+    sig = _band_boost(sig, float(vals.get("Frequency 3", 3000.0)), float(vals.get("Gain 3", 3.5)),
+                      float(vals.get("Bandwidth 3", 1.0)))
+    return C._stereo(sig)
+
+
+def write_pairs(od, props, fs, parts, spb, a, manifest):
+    from hypnomix.session import colour as C
+    from hypnomix.workflow import ab as AB
+    od = Path(od)
+    od.mkdir(parents=True, exist_ok=True)
+    for p, f in zip(props, fs):
+        y = parts[p["part"]]
+        t0, t1 = (p["bar0"] - 1) * 4 * spb, p["bar1"] * 4 * spb
+        seg = y[int(t0 * C.SR):int(t1 * C.SR)]
+        if len(seg) < C.SR:
+            manifest[p["id"]] = dict(note="no preview: too little audio in these bars")
+            continue
+        win = int(min(len(seg), 4 * 4 * spb * C.SR))
+        hop = max(1, int(4 * spb * C.SR))
+        starts = range(0, max(1, len(seg) - win + 1), hop)
+        s0 = max(starts, key=lambda s: float(np.sum(seg[s:s + win] ** 2)))
+        a_ = seg[s0:s0 + win]
+        b_ = studio_preview_model(a_, p["family"], f["colour"]["chain"], p["traits"], sr=C.SR)
+        manifest[p["id"]] = AB.write_pair(
+            od, p["id"], C._stereo(a_), b_, C.SR,
+            "the part alone through a model of the HypnoMix Studio chain (an approximation: only HypnoMix Studio plays the real plug-ins)",
+        )
+
+
 def finding(p, prefs):
     from hypnomix.session import colour as C
     nr, mn = p["near"], p["mixnear"]
     chain = studio_recipe(p["family"], p["traits"], p["role"], p["amount"], p["octave"])
-    preview_chain = C.recipe(p["family"], p["traits"], p["role"], p["amount"], p["octave"])
     alt = C.alternatives(p["family"], prefs)
     mixtxt = (f"; the whole mix there is also within {mn['total']:.1f} dB of bars {p['like_bars'][0]}-{p['like_bars'][1]}"
               if mn and mn["like"] is not None else "")
     return dict(
         id=p["id"], tool="colour", kind=f"colour-{p['family']}", severity="info", track=p["part"],
-        where=f"bars {p['bar0']}-{p['bar1']}", applies="session",
+        where=f"bars {p['bar0']}-{p['bar1']}", applies="set",
         problem=(f"{p['part']} in bars {p['bar0']}-{p['bar1']} sounds like it did in bars {p['like_bars'][0]}-{p['like_bars'][1]}: "
                  f"tone {nr['tone']:.1f} dB apart, texture {nr['texture']:.2f} octaves apart (measured){mixtxt}"),
         fix=(f"{p['family']}: " + "; ".join(f"{c['label']} ({c['say']})" for c in chain) +
@@ -269,10 +387,9 @@ def finding(p, prefs):
              f"Why this family: {C.why(p['family'], p['part'], p['traits'], p['role'])}. An option, not a fix: turn it on and "
              f"listen" + (f". Free plug-ins you have that suit this: {', '.join(alt)} (add by hand; HypnoMix does not write a "
                           "third-party plug-in into a session)" if alt else "")),
-        colour=dict(part=p["part"], family=p["family"], bar0=p["bar0"], bar1=p["bar1"], amount=p["amount"],
-                    role=p["role"], traits=p["traits"],
-                    chain=[{k: c[k] for k in ("plugin", "label", "values", "say")} for c in chain],
-                    preview_chain=[{k: c[k] for k in ("tag", "preset", "label", "set", "say")} for c in preview_chain]),
+        colour=dict(id=p["id"], part=p["part"], family=p["family"], bar0=p["bar0"], bar1=p["bar1"],
+                    amount=p["amount"], octave=p["octave"], role=p["role"], traits=p["traits"],
+                    chain=[{k: c[k] for k in ("plugin", "label", "values", "say")} for c in chain]),
         writable=True,
     )
 
@@ -318,7 +435,9 @@ def apply_to_session(p, props, ids_want, tweaks=None):
         name = C.track_name(pr)
 
         new_pl_id = str(next_id())
-        new_pl = ET.Element("Playlist", {"id": new_pl_id, "name": name, "type": "audio"})
+        pl_attrib = dict(src_pl.attrib)
+        pl_attrib.update({"id": new_pl_id, "name": name, "type": pl_attrib.get("type", "audio")})
+        new_pl = ET.Element("Playlist", pl_attrib)
         for rg in rgs:
             new_pl.append(rg)
         pls.append(new_pl)
@@ -397,9 +516,7 @@ def run(src, a):
     od = out_at(a.out, "colour", orig.stem)
     manifest = {}
     if not a.no_clips and fs:
-        # Use preview_chain for the offline A/B preview model
-        preview_fs = [dict(f, colour=dict(f["colour"], chain=f["colour"]["preview_chain"])) for f in fs]
-        C.write_pairs(od / "clips", props, preview_fs, parts, spb, a, manifest)
+        write_pairs(od / "clips", props, fs, parts, spb, a, manifest)
         print(f"\nbefore / after clips: {od / 'clips'}")
     (od / "COLOUR.md").write_text(
         C.md_report(orig, how, secs, rows, same, props, fs, a,
@@ -451,14 +568,9 @@ def run(src, a):
         if not added:
             sys.exit("nothing was added")
         AE.save(p, out)
-        try:
-            check_p = PJ.load(out)
-            names_back = {t.name for t in check_p.tracks}
-            missing = [n for n in added if n not in names_back]
-            if missing:
-                raise ValueError(f"added track(s) missing on read-back: {', '.join(missing)}")
-        except Exception as e:
+        errs = AE.check(orig, out, added_tracks=added)
+        if errs:
             broken = out.with_name(f"{out.stem} (BROKEN, do not open).ardour")
             out.replace(broken)
-            sys.exit(f"the new snapshot failed read-back ({e}); renamed to {broken.name}")
+            sys.exit(f"the new snapshot failed structure check ({'; '.join(errs)}); renamed to {broken.name}")
         print(f"wrote {out.name}: {len(added)} new switched-off track(s)")
