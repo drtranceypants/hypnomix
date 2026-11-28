@@ -39,7 +39,7 @@
 
     /* sentences the tour itself says */
     ui: {
-      listTitle: 'Tours inside the HypnoMix Studio',
+      listTitle: 'Tours inside HypnoMix Studio',
       listIntro: 'Each tour points at the real controls, one step at a time. Nothing changes unless you do it yourself, and Escape ends a tour whenever you like.',
       offerTitle: 'New here?',
       offerText: 'A short, optional tour points at the real controls of HypnoMix Studio, a step at a time. You can start it later: press ? and choose Take a tour, or use the Tour button in the top bar.',

@@ -115,7 +115,7 @@ app. Press `?` in it for every shortcut.
 
 **When the Studio tab is there.** There is one app and one installer for everyone, and DAW mode's engine is not inside
 them: HypnoMix Studio, HypnoMix's own DAW, is an **add-on** that is added from
-**Setup** on a click (below). The first engine, **0.1.0**, is published for **Apple-silicon Macs only**. On an Intel Mac,
+**Setup** on a click (below). The engine is published for **Apple-silicon Macs only**. On an Intel Mac,
 on Windows and on Linux it is **not available yet**: the manifest shipped in the app names no archive for them, so there is
 nothing to add, the app downloads nothing, and with no engine found the app shows no Studio tab. The tab appears when an
 engine program is found (the add-on once it is added, or one of the lookups below), when the app is attached to a
@@ -145,7 +145,7 @@ available. A step lights one real control and waits, if it asks you to do someth
 `undone`, `saved`, `review`, `assistant`, `mode`); it never changes the session, sends an engine command or clicks for you.
 The tours are data (`daw/js/tours.js`), the engine is `daw/js/tour.js`, the look is `daw/css/tour.css`; progress is in
 `localStorage` (`hx.tour`) and in `~/.hypnomix/teacher.json` under `dawtour` (`GET`/`POST /api/teach/tour`). Tests:
-`tests/test_daw_tour.py`. Wiki: [A guided tour inside the HypnoMix Studio](../hypnomix/app/wiki/articles/18-daw-tour.html).
+`tests/test_daw_tour.py`. Wiki: [A guided tour inside HypnoMix Studio](../hypnomix/app/wiki/articles/18-daw-tour.html).
 
 **The engine.** Underneath is the HypnoMix engine: the DAW's audio engine (with no window), which the app
 starts, watches and stops (`hypnomix/app/daw.py`). It is a separate program under its own licence (next paragraph).

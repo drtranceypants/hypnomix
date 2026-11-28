@@ -747,7 +747,7 @@ class TheServer(unittest.TestCase):
 
     def test_the_teacher_tab_card_and_the_route_are_there(self):
         js = Path(TE.__file__).with_name("teacher.js").read_text(encoding="utf-8")
-        self.assertIn("Take the tour inside the HypnoMix Studio", js)
+        self.assertIn("Take the tour inside HypnoMix Studio", js)
         self.assertIn("/daw/#tour", js)
         self.assertIn("dawTourCard", js)
         self.assertIn("/api/daw/state", js, "the card is shown only where the DAW view is available")

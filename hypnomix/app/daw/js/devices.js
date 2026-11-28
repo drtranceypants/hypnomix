@@ -41,7 +41,7 @@
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     chain.innerHTML = ''; knobRefs = [];
     if (S.ui.bottom === 'clip') return renderClip(t);
-    HX.$('#devSub').textContent = t.devices.length + ' device' + (t.devices.length === 1 ? '' : 's') + ' · signal flows left → right' + (t.real && HX.mcp.connected ? ' · the engine\'s plug-ins' : '');
+    HX.$('#devSub').textContent = t.devices.length + ' device' + (t.devices.length === 1 ? '' : 's') + ' · Devices (left → right)';
     t.devices.forEach((d, di) => {
       if (d.real && !d.loaded) HX.loadDeviceParams(t, d);
       chain.append(device(t, d, di));

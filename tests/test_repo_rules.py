@@ -315,7 +315,7 @@ def old_spelling_counts():
     return left, used
 
 
-HONESTY_LINE = "HypnoMix Studio is new: its first engine (0.1.0) is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet."
+HONESTY_LINE = "HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet."
 DISCLOSURE_SENTENCE = "It is built on Ardour, a free open-source DAW under the GNU General Public License."
 WIKI = "hypnomix/app/wiki/articles"
 ENGINE_SOURCE = "https://github.com/drtranceypants/hypnomix-daw"
@@ -393,7 +393,7 @@ class Disclosure(unittest.TestCase):
         arts = [rel for rel, _ in FILES if rel.startswith(WIKI + "/") and rel.endswith(".html")]
         self.assertEqual([rel for rel in arts if "Ardour" in read(rel)], [WIKI + "/28-ardour.html"], "no other article names the program")
         head = read(WIKI + "/28-ardour.html").split("-->")[0]
-        self.assertRegex(head, r"(?m)^title: HypnoMix Studio \(beta\)$")
+        self.assertRegex(head, r"(?m)^title: HypnoMix Studio$")
         t = squash(read(WIKI + "/28-ardour.html"))
         self.assertEqual(t.count(HONESTY_LINE), 1, "the honesty line, once, in the article")
         self.assertIn("Ardour-format session folder", t)
@@ -487,7 +487,7 @@ class Claims(unittest.TestCase):
             self.assertRegex(t, r"signing|signed|notaris", f"{rel} must say that signing was not tried")
 
     def test_hypnomix_daw_is_not_said_to_be_available_where_it_is_not(self):
-        """HypnoMix Studio is an add-on fetched from Setup, and its first engine is for Apple-silicon Macs only: a page that says
+        """HypnoMix Studio is an add-on fetched from Setup, and its engine is for Apple-silicon Macs only: a page that says
         it can be added from Setup must say, in the same page, where it is (or is not) available; and none says it is out
         without saying for what."""
         for rel, text in FILES:

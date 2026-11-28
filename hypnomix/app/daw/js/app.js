@@ -6,7 +6,7 @@
 
   /* ── info line (Live's Info View): whatever is under the pointer explains itself ── */
   HX.info = (txt) => { const el = HX.$('#infoLine'); if (el.textContent !== txt) el.textContent = txt; };
-  document.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-info]'); if (el) HX.info(el.dataset.info); });
+  document.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-info]'); if (el) { HX.info(el.dataset.info); if (!el.title) el.title = el.dataset.info; } });
 
   /* ── views ── */
   HX.setView = function (v) {
@@ -334,7 +334,7 @@
       title.textContent = 'There is no engine on this computer';
       const ad = st.addon || {};
       body.textContent = 'The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
-        + (ad.available ? 'It is ready to add: press Add HypnoMix Studio (about 100 MB, fetched once and checked against a fingerprint), or use Setup → Extras. ' : 'HypnoMix Studio is not available for this computer yet (its first engine is for Apple-silicon Macs only), so there is nothing here to play, edit or save. ')
+        + (ad.available ? 'It is ready to add: press Add HypnoMix Studio (about 100 MB, fetched once and checked against a fingerprint), or use Setup → Extras. ' : 'HypnoMix Studio is not available for this computer yet (its engine is for Apple-silicon Macs only), so there is nothing here to play, edit or save. ')
         + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
       const add = ad.available ? mkBtn('Add HypnoMix Studio', 'primary', async () => {
         try { await HX.api.post('/api/setup/engine/install', {}); HX.toast('Adding HypnoMix Studio: the progress is in Setup → Extras', 6000); }

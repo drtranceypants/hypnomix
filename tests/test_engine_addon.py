@@ -587,7 +587,7 @@ class FindingIt(Base):
 
 
 class Shipped(unittest.TestCase):
-    """The manifest that ships in the app, today: the first engine, for Apple-silicon Macs only."""
+    """The manifest that ships in the app, today: the engine, for Apple-silicon Macs only."""
 
     def test_the_shipped_manifest_names_one_archive_for_apple_silicon(self):
         d = json.loads(EA.MANIFEST.read_text(encoding="utf-8"))

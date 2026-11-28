@@ -77,7 +77,7 @@ async function dawTourCard() {
   if (!T.dawOk) return '';
   let n = '';
   try { const t = await get('/api/teach/tour'); if (t.done && t.done.length) n = ` ${t.done.length} tour${t.done.length === 1 ? '' : 's'} done.`; } catch (e) { /* the count is a nicety */ }
-  return `<div class="card" id="tdawtour"><b>Take the tour inside the HypnoMix Studio</b><p class="note" style="margin:4px 0 8px">Short, optional tours point at the real controls of the DAW view, one step at a time. Nothing changes unless you do it yourself.${esc(n)}</p><button data-tdawtour="1">Open the tours</button></div>`;
+  return `<div class="card" id="tdawtour"><b>Take the tour inside HypnoMix Studio</b><p class="note" style="margin:4px 0 8px">Short, optional tours point at the real controls of the DAW view, one step at a time. Nothing changes unless you do it yourself.${esc(n)}</p><button data-tdawtour="1">Open the tours</button></div>`;
 }
 
 function lessonHTML(s, i, n) {
@@ -259,5 +259,5 @@ window.teachChanged = () => { T.st = null; T.daw = ''; T.level = ''; T.at = ''; 
 const linked = !!location.hash;      // an address that names a tab (the Songs link of the DAW page) wins over this
 get('/api/teach/state').then(st => { if (!linked && st.teach && st.daw && S.view === 'home') go('teach'); }).catch(() => {});
 
-// "Take the tour inside the HypnoMix Studio": the DAW view opens with its list of tours (hypnomix/app/daw/js/tour.js reads the #tour in the address)
+// "Take the tour inside HypnoMix Studio": the DAW view opens with its list of tours (hypnomix/app/daw/js/tour.js reads the #tour in the address)
 document.addEventListener('click', e => { if (e.target.closest('[data-tdawtour]')) location.href = '/daw/#tour'; });

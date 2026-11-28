@@ -263,7 +263,7 @@
     if (!available() || (HX.mcp.connected && !t.real)) return null;
     const n = shownOf(t).length;
     const b = h('button.tog.au', { type: 'button', 'data-info': 'Automation lanes of ' + t.name + (n ? ' (' + n + ' shown)' : '') + ': choose which controls show a lane',
-      onclick: (e) => { e.stopPropagation(); A.choose(t); } }, 'A');
+      title: 'Automation lanes', 'aria-label': 'Automation lanes', onclick: (e) => { e.stopPropagation(); A.choose(t); } }, 'A');
     b.classList.toggle('on', n > 0);
     b.setAttribute('aria-label', 'Automation lanes of ' + t.name);
     b.setAttribute('aria-haspopup', 'dialog');

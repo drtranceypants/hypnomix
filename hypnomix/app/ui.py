@@ -92,7 +92,7 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 </style></head><body>
 <a class="skiplink" href="#main">Skip to the page</a>
 <header><span class="brand">HypnoMix</span>
-<nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: the HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
+<nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
 <button class="tab" data-view="chat">Assistant</button><button class="tab" data-view="wiki">Wiki</button><button class="tab" data-view="teach" title="Teacher: make a song from scratch, step by step, in your DAW">Teacher</button><button class="tab" data-view="live">Live</button><button class="tab" data-view="tools">Tools</button><button class="tab" data-view="job" id="jobtab" hidden>Activity</button><button class="tab" data-setup title="How you work with HypnoMix: AI provider, keys, your DAW, teacher mode">Setup</button></nav>
 <span class="live" id="live" role="status"></span></header>
 <div id="msg" role="alert"></div><div id="sr" class="sr" role="status" aria-live="polite"></div>
@@ -216,7 +216,7 @@ function homeView() {
     <div class="row"><label for="mixp">Bounce of the mix <span class="note">(optional)</span></label><input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">${ch ? '<button data-pick="mix:audio">Choose…</button>' : ''}${f.mix ? '<button data-clear="mix">Clear</button>' : ''}</div>
     <div class="row"><label for="likep">A song you love <span class="note">(optional)</span></label><input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">${ch ? '<button data-pick="like:audio">Choose…</button>' : ''}${f.like ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
-    <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">also render every track: frequency fights and mic phase (slower)</span></div>
+    <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">Also render every track to check frequency clashes and mic phase (slower)</span></div>
     ${/\.als$/i.test(f.source || '') ? `<div class="row"><label for="devices">Live devices</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main), next to yours</span></div>` : ''}
     <div class="row"><button class="primary" id="scan">Start the first pass</button>
       <span class="note">Read-only. Close nothing: your project is not touched${/\.als$/i.test(f.source || '') && f.devices ? ' (the devices go into a new copy)' : ''}. A song you scanned before is scanned again in its own folder.</span></div>
@@ -320,6 +320,9 @@ async function openReview(dir) {
 // ---------------------------------------------------------------- preferences
 function themePref() { try { const t = localStorage.getItem('hx.theme'); return t === 'light' || t === 'dark' ? t : ''; } catch (e) { return ''; } }
 function setTheme(t) { try { if (t) localStorage.setItem('hx.theme', t); else localStorage.removeItem('hx.theme'); } catch (e) {} if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
+const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoMix Studio', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
+const optWord = (key, o) => key === 'tools.daw' && OPTION_WORDS[o] ? OPTION_WORDS[o] : String(o);
+const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
 async function prefsView() {
   const qs = await get('/api/prefs');
   return `<h1>Preferences</h1><p class="sub">Asked once. They shape what is proposed; taste calls are still always asked.</p>
@@ -327,11 +330,11 @@ async function prefsView() {
     const v = Array.isArray(q.value) ? q.value.join(', ') : (q.value == null ? '' : q.value);
     const id = 'pf-' + q.key.replace(/[^\w-]/g, '-'), nums = !!q.options && q.options.length > 0 && q.options.every(o => typeof o === 'number');
     // A number question takes any number its help says (the usual ones are suggestions); a saved answer that is not in a list still shows as the answer.
-    const own = q.options && v !== '' && !q.options.some(o => String(o) === String(v)) ? `<option selected>${esc(v)}</option>` : '';
+    const own = q.options && v !== '' && !q.options.some(o => String(o) === String(v)) ? `<option value="${esc(v)}" selected>${esc(optWord(q.key, v))}</option>` : '';
     const field = nums ? `<input type="text" inputmode="decimal" autocomplete="off" id="${id}" data-pref="${esc(q.key)}" data-num="1" list="${id}-l" value="${esc(v)}" placeholder="not answered: ${esc(q.default)}" aria-describedby="${id}-why"><datalist id="${id}-l">${q.options.map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>`
-      : q.options ? `<select id="${id}" data-pref="${esc(q.key)}" aria-describedby="${id}-why"><option value="">(not answered: ${esc(q.default)})</option>${q.options.map(o => `<option ${String(o) === String(v) ? 'selected' : ''}>${esc(o)}</option>`).join('')}${own}</select>`
+      : q.options ? `<select id="${id}" data-pref="${esc(q.key)}" aria-describedby="${id}-why"><option value="">(not answered: ${esc(optWord(q.key, q.default))})</option>${q.options.map(o => `<option value="${esc(o)}" ${String(o) === String(v) ? 'selected' : ''}>${esc(optWord(q.key, o))}</option>`).join('')}${own}</select>`
       : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}" placeholder="names, separated by commas" aria-describedby="${id}-why">`;
-    return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(q.ask)}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(q.why)}</p></div>`;
+    return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(plainText(q.ask))}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(plainText(q.why))}</p></div>`;
   }).join('')}
   <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Light or dark look</label><select id="pf-theme"><option value="">Follow this computer</option><option value="light" ${themePref() === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${themePref() === 'dark' ? 'selected' : ''}>Dark</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
@@ -375,15 +378,16 @@ function pickFlag(kind) {
   });
   return flag ? flag + ' ' : '';
 }
+const READONLY_TOOLS = new Set(['measure', 'qc', 'translate', 'report', 'project', 'spectrogram', 'key', 'pitchcheck', 'clicks', 'punch', 'stems', 'reference', 'match', 'compare', 'tonal', 'harsh', 'sections', 'critique', 'doctor', 'plugins', 'refs', 'diff', 'check', 'preflight', 'mine', 'diagnose', 'soundcheck', 'watch']);   // tools that only read: no "writes a NEW set" note
 function toolsView() {
   const st = S.state;
   if (S.tool) {
     const c = S.commands.find(x => x.name === S.tool) || {name: S.tool, about: ''};
     return `<p><button id="backtools">← All tools</button></p><h1>hypnomix ${esc(c.name)}</h1><p class="sub">${esc(c.about)}</p>
-    <div class="card"><div class="row"><label for="args">Options</label><input type="text" id="args" placeholder='what you would type after "hypnomix ${esc(c.name)}"' value="${esc(S.toolArgs || '')}"></div>
+    <div class="card">${c.name === 'qc' ? '<div class="row"><label for="qc-target">Loudness target (LUFS)</label><input type="text" inputmode="decimal" id="qc-target" placeholder="-14" style="max-width:120px;min-width:90px"><label for="qc-for" style="min-width:0">Release for</label><select id="qc-for" style="max-width:160px;min-width:120px"><option value="">Streaming (default)</option><option value="cd">CD</option><option value="vinyl">Vinyl</option></select></div>' : ''}<div class="row"><label for="args">${c.name === 'qc' ? 'Advanced options' : 'Options'}</label><input type="text" id="args" placeholder='what you would type after "hypnomix ${esc(c.name)}"' value="${esc(S.toolArgs || '')}"></div>
     <div class="row">${st.chooser === false ? '' : '<button data-toolpick="set">Add a set…</button><button data-toolpick="audio">Add an audio file…</button><button data-toolpick="folder">Add a folder…</button>'}
     <button class="primary" id="runtool">Run</button></div>
-    <p class="note">Tools that write a set always write a NEW one. Read the options below first.</p></div>
+    ${READONLY_TOOLS.has(c.name) ? '' : '<p class="note">Tools that write a set always write a NEW one. Read the options below first.</p>'}</div>
     <pre>${esc(S.toolHelp || 'loading…')}</pre>`;
   }
   let last = '';
@@ -465,7 +469,7 @@ document.addEventListener('click', async e => {
     else if (ds.tool) { S.tool = ds.tool; S.toolArgs = ''; S.toolHelp = ''; render(); const h = await get('/api/help?cmd=' + encodeURIComponent(ds.tool)); S.toolHelp = h.help; if (S.view === 'tools') render(); }
     else if (b.id === 'backtools') { S.tool = null; render(); }
     else if (ds.toolpick) { const r = await post('/api/pick', {kind: ds.toolpick}); if (r.path) { S.toolArgs = (($('#args').value || '') + ' ' + pickFlag(ds.toolpick) + '"' + r.path + '"').trim(); render(); } }
-    else if (b.id === 'runtool') { S.toolArgs = $('#args').value; await post('/api/tool', {cmd: S.tool, args: S.toolArgs}); S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
+    else if (b.id === 'runtool') { S.toolArgs = $('#args').value; if (S.tool === 'qc') { const tg = ($('#qc-target') || {}).value, fr = ($('#qc-for') || {}).value; if (tg && tg.trim() && !/--target\b/.test(S.toolArgs)) S.toolArgs += ' --target ' + tg.trim(); if (fr && !/--for\b/.test(S.toolArgs)) S.toolArgs += ' --for ' + fr; S.toolArgs = S.toolArgs.trim(); } await post('/api/tool', {cmd: S.tool, args: S.toolArgs}); S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
   } catch (err) { showMsg(err.message); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.cmd')) e.target.click(); });

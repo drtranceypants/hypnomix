@@ -155,7 +155,7 @@
     r.el = el;
     r.meter = h('canvas.meter-v');
     HX.watchVisible(r.meter);
-    const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + ' devices' : t.kind === 'midi' && t.real && !t.devices.length ? 'MIDI · no instrument: silent' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + ' devices';
+    const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + (t.devices.length === 1 ? ' device' : ' devices') : t.kind === 'midi' && t.real && !t.devices.length ? 'MIDI · no instrument: silent' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + (t.devices.length === 1 ? ' device' : ' devices');
     const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height' }, h('b', null, t.name), h('small', null, sub));
     const ctl = h('div.th-ctl');
     if (!t.isMaster) {

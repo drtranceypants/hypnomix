@@ -11,7 +11,7 @@ There is one app and one installer for everyone. It carries every HypnoMix tool,
 exported tracks. **HypnoMix Studio** is HypnoMix's own DAW. It is an **add-on**, not a second download: you choose it in Setup (Your DAW) and press **Add
 HypnoMix Studio**, and only then is anything fetched (a download of about 30 MB (about 105 MB once unpacked), once, from the project's release page, checked against a
 SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open, and **Setup → Extras** removes it). The
-first engine, 0.1.0, is for **Apple-silicon Macs only**. On an Intel Mac or on Windows it is **not available yet**: no
+engine is for **Apple-silicon Macs only**. On an Intel Mac or on Windows it is **not available yet**: no
 archive is published for them, so there Setup says so and remembers your choice, and nothing is downloaded. Its engine is a separate program under the GNU General Public License (version 2 or later), a rebranded fork
 of the free open-source DAW it is built on (the wiki article "HypnoMix Studio" says what that is); HypnoMix itself stays MIT and contains none of its code. The engine's source is public at
 https://github.com/drtranceypants/hypnomix-daw. Not tried yet: playback and recording through a real sound card, the native

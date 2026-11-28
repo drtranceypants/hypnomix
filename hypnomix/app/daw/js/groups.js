@@ -93,7 +93,7 @@
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.fold(g, !g.folded); } }, g.folded ? '▸' : '▾');
       (nameEl.querySelector('b') || nameEl).prepend(tog);
       const small = nameEl.querySelector('small');
-      if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's') + ' · the group fader';
+      if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's');
       const un = h('button.grp-x', { 'aria-label': 'Ungroup ' + g.name, 'data-info': 'Ungroup ' + g.name + ': its tracks go to the master again, the group bus goes', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.ungroup(g); } }, 'Ungroup');
       el.append(un);
       return;
