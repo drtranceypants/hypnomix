@@ -130,6 +130,11 @@ button { cursor: default; }
 .app:not(.dock-min) #btnShowDock { display: none; }
 .app.browser-min { --browser-w: 0px; }
 .app.browser-min .browser { display: none; }
+.app.bottom-min { --bottom-h: 0px; }                       /* the Devices / Clip panel folded away (the button at the top right, ⌘⌥P) */
+.app.bottom-min .devices { display: none; }
+.app[data-view="review"] { --bottom-h: 0px; }               /* the Review view has no use for the panel: its row goes to the findings */
+.app[data-view="review"] .devices { display: none; }
+.app:not(.bottom-min) #btnShowBottom { display: none; }
 .topbar { grid-area: top; }
 .browser { grid-area: browser; }
 .main { grid-area: main; }

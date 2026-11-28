@@ -574,12 +574,12 @@
   /* ── help ── */
   const KEYS = [
     ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
-    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out in time', '+ −  (pinch, ⌘-scroll)'], ['Zoom to fit the song', 'Z'], ['Move in time', '⇧-scroll'], ['All tracks taller / shorter', '⌥+ ⌥−  (⌥-scroll)'], ['One track taller / shorter', 'drag its header’s lower edge'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
+    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out in time', '+ −  (pinch, ⌘-scroll)'], ['Zoom to fit the song', 'Z'], ['Move in time', '⇧-scroll'], ['All tracks taller / shorter', '⌥+ ⌥−  (⌥-scroll)'], ['One track taller / shorter', 'drag its header’s lower edge'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'], ['Hide / show the Devices / Clip panel', '⌘⌥P'],
     ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
     ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'], ['Save As (new snapshot)', '⇧⌘S'],
     ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
     ['Assistant'], ['Palette + chat', '⌘K'], ['Approve / cancel newest card', '⏎  Esc'], ['Hide / show the Assistant', '⌘J'], ['Assistant full height / beside devices', '⌘⇧J'],
-    ['Review'], ['Next / previous finding', 'J K'], ['Approve · skip · change', 'Y N C'], ['A/B', 'B'], ['Play from finding', 'P'],
+    ['Review'], ['Next / previous finding', 'J K'], ['Approve · skip · change', 'Y N C  (or A S C)'], ['A/B', 'B'], ['Play from finding', 'P'],
   ];
   HX.showHelp = function () {
     const o = HX.$('#helpOverlay');
@@ -629,6 +629,7 @@
     if (typing()) return;
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           // the focused control answers
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
+    if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
     if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
     if (mod && /^[1-4]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review'][+e.key - 1]); }
     if (mod) return;
@@ -681,6 +682,7 @@
   { const b = HX.prefs.get('bottom', 'devices'); if (b === 'devices' || b === 'clip') HX.S.ui.bottom = b; }
   HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountAssistant();
   HX.emit('session');
+  if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */
   if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */
   HX.emit('theme');
   let v = 'arrange'; try { v = localStorage.getItem('hx.view') || 'arrange'; } catch (e) {}

@@ -41,6 +41,7 @@
     root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
     bindInput();
     setTag();
+    const sb = HX.$('#btnShowBottom'); if (sb) sb.onclick = () => HX.toggleBottom();
     const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌘J does the same) */
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
     if (HX.api.inApp) HX.api.post('/api/chat/preview', { end: true, why: 'the page was opened' }).catch(() => {});
@@ -54,6 +55,7 @@
   function setTab(t) { tab = t; HX.$$('.as-head .seg button', root).forEach((b) => b.classList.toggle('on', b.dataset.t === t)); renderBody(); }
   HX.showHistory = () => { HX.$('#app').classList.remove('dock-min'); setTab('history'); };
   HX.on('history', () => { if (tab === 'history') renderBody(); });
+  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; };   /* the Devices / Clip panel at the bottom */
   HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; };
 
   /* ── messages ── */
@@ -502,6 +504,7 @@
       { k: 'View', n: 'Zoom to fit', kb: 'Z', run: () => { HX.setView('arrange'); HX.zoomFit(); } },
       { k: 'View', n: 'Toggle theme (light / dark)', kb: '⇧T', run: HX.toggleTheme },
       { k: 'View', n: 'Toggle Assistant', kb: '⌘J', run: HX.toggleDock },
+      { k: 'View', n: 'Toggle Devices / Clip panel', kb: '⌘⌥P', run: () => HX.toggleBottom() },
       { k: 'View', n: 'Toggle browser', kb: '⌘⌥B', run: () => { HX.$('#app').classList.toggle('browser-min'); HX.arrange.dirty = true; } },
       { k: 'View', n: 'Show keyboard shortcuts', kb: '?', run: HX.showHelp },
       { k: 'Edit', n: 'Undo', kb: '⌘Z', run: HX.undo },

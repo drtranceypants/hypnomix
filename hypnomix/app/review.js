@@ -377,7 +377,7 @@ function barHTML() {
 }
 function helpHTML() {
   const k = (a, b) => `<tr><td><kbd>${a}</kbd></td><td>${b}</td></tr>`;
-  return `<table class="keys"><tbody>${k('j', 'next finding (also the down arrow)') + k('k', 'previous finding (also the up arrow)') + k('a', 'approve') + k('s', 'skip') + k('c', 'change: opens the note box (Esc leaves it)')
+  return `<table class="keys"><tbody>${k('j', 'next finding (also the down arrow)') + k('k', 'previous finding (also the up arrow)') + k('a', 'approve (or y)') + k('s', 'skip (or n)') + k('c', 'change: opens the note box (Esc leaves it)')
     + k('space', 'play or pause the clip') + k('b', 'switch between A and B at the same moment') + k('[', 'previous undecided finding') + k(']', 'next undecided finding') + k('?', 'show or hide this list')}</tbody></table>
     <p class="note">The keys work when no text box has the cursor. Nothing is applied by them: they only record your answers.</p>
     <label><input type="checkbox" id="rvadvance"${S.rv.advance ? ' checked' : ''}> after approve or skip, go on to the next undecided finding</label>
@@ -687,8 +687,8 @@ document.addEventListener('keydown', e => {
   else if (k === 'k' || k === 'ArrowUp') { e.preventDefault(); move(-1); }
   else if (k === ']') { e.preventDefault(); jumpOpen(1); }
   else if (k === '[') { e.preventDefault(); jumpOpen(-1); }
-  else if (k === 'a') { e.preventDefault(); decideCur('approve'); }
-  else if (k === 's') { e.preventDefault(); decideCur('skip'); }
+  else if (k === 'a' || k === 'y') { e.preventDefault(); decideCur('approve'); }
+  else if (k === 's' || k === 'n') { e.preventDefault(); decideCur('skip'); }
   else if (k === 'c') { e.preventDefault(); decideCur('change'); }
   else if (k === 'b') { e.preventDefault(); abSwitch(curEl(), (curEl() && curEl().querySelector('audio') || {dataset: {}}).dataset.side === 'a' ? 'b' : 'a'); }
   else if (k === '?') { e.preventDefault(); toggleHelp(); }

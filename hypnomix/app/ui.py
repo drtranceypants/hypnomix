@@ -444,7 +444,7 @@ document.addEventListener('click', async e => {
       if (!confirm(`Apply now? ${made ? 'This writes ' + made + ' next to your original.' : 'This writes repaired copies in this scan\'s fixed folder.'} Your original is not changed.${S.review.kind === 'als' ? ' Is the set closed in Live?' : ''}`)) return;
       await post('/api/fix', body); await startJob();
     }
-    else if (ds.reveal) { const r = await post('/api/reveal', {path: ds.reveal}); if (!r.shown) showMsg(r.message || 'Could not open the folder.'); }
+    else if (ds.reveal) { const r = await post('/api/reveal', {path: ds.reveal}); showMsg(r.shown ? 'Showing it in your file manager: ' + ds.reveal : (r.message || 'Could not open the folder.')); }
     else if (b.id === 'probestart') { await post('/api/probe/start', {label: ''}); await pollProbe(); render(); }
     else if (b.id === 'probestop') { const r = await post('/api/probe/stop', {song: ''}); const j = await post('/api/probe/report', {capture: r.capture});
       S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }

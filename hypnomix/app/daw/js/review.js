@@ -409,6 +409,13 @@
     const t = trackOf(f);
     det.append(h('h2', null, f.problem),
       h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f)))));
+    const canApprove = !['blocked', 'question', 'info'].includes(f.handling);
+    det.append(h('div.rv-actions.rv-main', null,
+      h('button.btn', { disabled: f.at_s == null, onclick: () => { const b = HX.secToBeats(Math.max(0, f.at_s - 2)); HX.locate(b); HX.play(); }, 'data-info': f.at_s == null ? 'Whole-song finding: no single spot to play' : 'Play from two seconds before · P' }, '▶  Play here ', h('kbd', null, 'P')),
+      h('span', { style: { flex: 1 } }),
+      h('button.btn.primary', { disabled: !canApprove || !!R.busy, onclick: () => decide('approve'), 'data-info': canApprove ? 'Approve this fix (click again to undo)' : f.handling_text }, 'Approve ', h('kbd', null, 'Y')),
+      h('button.btn', { disabled: !!R.busy, onclick: () => decide('skip') }, 'Skip ', h('kbd', null, 'N')),
+      h('button.btn' + (R.note ? '.ai' : ''), { disabled: !!R.busy, onclick: () => { R.note = !R.note; draw(); } }, 'Change ', h('kbd', null, 'C'))));
     const cv = h('canvas'); det.append(cv);
     const fx = h('div.rv-fix', null,
       h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix || '—')),
@@ -428,18 +435,13 @@
     }
     det.append(fx);
     det.append(abBox(f));
-    const canApprove = !['blocked', 'question', 'info'].includes(f.handling);
-    det.append(h('div.rv-actions', null,
-      h('button.btn', { disabled: f.at_s == null, onclick: () => { const b = HX.secToBeats(Math.max(0, f.at_s - 2)); HX.locate(b); HX.play(); }, 'data-info': 'Play from two seconds before · P' }, '▶  Play here ', h('kbd', null, 'P')),
-      h('span', { style: { flex: 1 } }),
-      h('button.btn.primary', { disabled: !canApprove || !!R.busy, onclick: () => decide('approve'), 'data-info': canApprove ? 'Approve this fix (click again to undo)' : f.handling_text }, 'Approve ', h('kbd', null, 'Y')),
-      h('button.btn', { disabled: !!R.busy, onclick: () => decide('skip') }, 'Skip ', h('kbd', null, 'N')),
-      h('button.btn' + (R.note ? '.ai' : ''), { disabled: !!R.busy, onclick: () => { R.note = !R.note; draw(); } }, 'Change ', h('kbd', null, 'C'))));
     if (R.data.fix_log && count('applied')) det.append(h('details', null, h('summary.label', null, 'What Apply wrote (fix log)'), h('pre.mono', { style: { whiteSpace: 'pre-wrap', fontSize: '10.5px', color: 'var(--tx2)' } }, R.data.fix_log.split('\n## fix run').pop().slice(-2400))));
-    det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change with a note · B A/B · P play here'));
+    det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change with a note' + (hasAB(f) ? ' · B A/B' : '') + (f.at_s != null ? ' · P play here' : '')));
     el.append(h('div.rv-split', null, lst, det));
     evidence(cv, f);
   }
+  /* B has something to flip or play: an A/B item in the engine's session, or a before / after pair */
+  const hasAB = (f) => { const it = abItem(f), row = abRow(f); return !!((it && it.kind) || (row && row.a)); };
   function abBox(f) {
     const row = abRow(f), box = h('div.rv-actions');
     if (f.handling === 'written') return engineAB(f);
@@ -494,12 +496,14 @@
     if (e.key === 'Enter' && R.confirm === 'scan') { e.preventDefault(); return scan(true); }
     if (e.key === 'Enter' && R.confirm === 'apply') { e.preventDefault(); return apply(); }
     if (e.key === 'Escape' && R.confirm) { R.confirm = null; return draw(); }
-    if (!list().length) return;
+    if (!list().length) { if (k === 'j' || k === 'k') { e.preventDefault(); e.stopImmediatePropagation(); } return; }   // J / K are the findings' keys here: never the metronome
     const f = list()[R.cur];
     const map = { j: () => select(R.cur + 1), arrowdown: () => select(R.cur + 1), k: () => select(R.cur - 1), arrowup: () => select(R.cur - 1), y: () => decide('approve'), n: () => decide('skip'), c: () => { R.note = !R.note; draw(); },
       b: () => { const it = abItem(f); if (it && it.kind && R.ab.open && !R.blind) return flip(f, R.want && R.want.id === f.id && R.want.side === 'B' ? 'A' : 'B');
-        const row = abRow(f); if (row && row.a) playAB(f, R.abPlay && R.abPlay.side === 'A' ? 'B' : 'A'); },
-      p: () => { if (f.at_s != null) { HX.locate(HX.secToBeats(Math.max(0, f.at_s - 2))); HX.play(); } } };
+        const row = abRow(f); if (row && row.a) return playAB(f, R.abPlay && R.abPlay.side === 'A' ? 'B' : 'A');
+        HX.toast('No A/B for this finding' + (f.handling === 'written' ? ': build and open the A/B session first' : '')); },
+      p: () => { if (f.at_s != null) { HX.locate(HX.secToBeats(Math.max(0, f.at_s - 2))); HX.play(); } else HX.toast('Whole-song finding: nothing to play here'); },
+      a: () => decide('approve'), s: () => decide('skip') };
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }
 
@@ -824,8 +828,8 @@
     if (e.key === 'Enter' && confirm === 'scan') { e.preventDefault(); return HX.runScan(true); }
     if (e.key === 'Enter' && confirm === 'apply') { e.preventDefault(); return apply(); }
     if (e.key === 'Escape' && confirm) { confirm = null; return render(); }
-    if (!S.findings.length) return;
-    const map = { j: () => select(cur + 1), arrowdown: () => select(cur + 1), k: () => select(cur - 1), arrowup: () => select(cur - 1), y: () => decide('approved'), n: () => decide('skipped'), c: () => { editing = !editing; render(); }, b: () => setAB(S.findings[cur], S.findings[cur].ab === 'A' ? 'B' : 'A'), p: () => { const f = S.findings[cur]; HX.locate(Math.max(0, f.at - 8)); HX.play(); } };
+    if (!S.findings.length) { if (k === 'j' || k === 'k') { e.preventDefault(); e.stopImmediatePropagation(); } return; }
+    const map = { a: () => decide('approved'), s: () => decide('skipped'), j: () => select(cur + 1), arrowdown: () => select(cur + 1), k: () => select(cur - 1), arrowup: () => select(cur - 1), y: () => decide('approved'), n: () => decide('skipped'), c: () => { editing = !editing; render(); }, b: () => setAB(S.findings[cur], S.findings[cur].ab === 'A' ? 'B' : 'A'), p: () => { const f = S.findings[cur]; HX.locate(Math.max(0, f.at - 8)); HX.play(); } };
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }, true);
 
