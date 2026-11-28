@@ -26,7 +26,8 @@
   const ctxs = new WeakMap();
 
   async function callTool(name, args) {
-    if (HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has(name)) {
+    if (HX.mcp && HX.mcp.connected) {   /* a real session: the engine or nothing, never the demo's made-up inputs or tracks */
+      if (HX.mcp.has && !HX.mcp.has(name)) throw new Error('This engine has no ' + name + ' yet');
       return HX.mcp.call(name, args || {});
     }
     if (HX.mockTools && typeof HX.mockTools[name] === 'function') {
@@ -36,6 +37,8 @@
     throw new Error('Tool not available: ' + name);
   }
   R.callTool = callTool;
+  /* a refused click says why (and redraws, so a select shows what the track really has) instead of failing silently */
+  const said = (p) => Promise.resolve(p).catch((e) => { HX.toast && HX.toast(e.message, 4000); render(); });
 
   /* Same thresholds as hypnomix/studio/soundcheck.py (24-bit recording: peaks around -12 to -6 dBFS). */
   R.soundcheckAdvice = function (stats) {
@@ -154,11 +157,24 @@
     const armed = (S.session ? S.session.tracks : []).filter((t) => t.arm);
     if (!R.vscOn) {
       if (!armed.length) { HX.toast && HX.toast('Arm at least one track for virtual soundcheck'); return false; }
+      /* playing from the start with Record on would record over the take: the person turns Record off first */
+      if (T.rec) { HX.toast && HX.toast('Turn Record off first: the virtual soundcheck only plays the recording back'); return false; }
       R.vscSaved = {};
-      for (const t of armed) {
-        R.vscSaved[t.id] = t.monitor || 'auto';
-        await callTool('track_set_monitoring', { id: t.id, mode: 'disk' });
-        t.monitor = 'disk';
+      try {
+        for (const t of armed) {
+          const prev = t.monitor || 'auto';
+          await callTool('track_set_monitoring', { id: t.id, mode: 'disk' });
+          R.vscSaved[t.id] = prev;
+          t.monitor = 'disk';
+        }
+      } catch (e) {   /* half switched: put back the ones that changed */
+        for (const id of Object.keys(R.vscSaved)) {
+          try { await callTool('track_set_monitoring', { id, mode: R.vscSaved[id] }); const t = HX.track(id); if (t) t.monitor = R.vscSaved[id]; } catch (e2) {}
+        }
+        R.vscSaved = {};
+        HX.toast && HX.toast('Virtual soundcheck: ' + e.message, 4000);
+        render();
+        return false;
       }
       R.vscOn = true;
       HX.locate && HX.locate(0);
@@ -178,24 +194,13 @@
     return R.vscOn;
   };
 
+  /* the Review view's own scan: it asks "Save and scan?" first (the scan saves the session), then follows the job */
   R.startScan = async function () {
     R.scanOffer = false;
     render();
-    if (HX.api && HX.api.inApp) {
-      try {
-        await HX.api.post('/api/dawreview/scan', { save: true });
-        HX.setView && HX.setView('review');
-        HX.toast && HX.toast('Scan started');
-        return true;
-      } catch (e) {
-        HX.toast && HX.toast('Scan failed: ' + e.message, 4000);
-        return false;
-      }
-    }
+    if (typeof HX.runScan === 'function') { HX.runScan(); return true; }
     HX.setView && HX.setView('review');
-    HX.log && HX.log('mock', 'POST /api/dawreview/scan {"save":true}');
-    HX.toast && HX.toast('Scan started (demo)');
-    return true;
+    return false;
   };
 
   function updateClock(beat, now) {
@@ -250,10 +255,10 @@
     clockBox.append(clockEl, clockControls);
 
     const actions = h('div.rec-actions', null,
-      h('button.btn.primary', { type: 'button', onclick: () => R.openInputs() }, 'Set up from inputs'),
+      h('button.btn.primary', { type: 'button', onclick: () => said(R.openInputs()) }, 'Set up from inputs'),
       h('button.btn' + (R.vscOn ? '.on' : ''), {
         type: 'button', 'aria-pressed': String(R.vscOn),
-        onclick: () => R.toggleVirtualSoundcheck(),
+        onclick: () => said(R.toggleVirtualSoundcheck()),
       }, 'Play the recording through the inputs\u2019 strips'),
       h('button.btn', { type: 'button', onclick: () => R.clearAllClips() }, 'Clear clips'));
     const defaultsNote = h('div.rec-defaults', null,
@@ -270,7 +275,7 @@
         grid.append(h('label.rec-inp-item', null, cb, h('span', null, inp.name)));
       });
       panel.append(grid, h('div.rec-inputs-foot', null,
-        h('button.btn.primary', { type: 'button', onclick: () => R.createFromInputs() }, 'Create tracks'),
+        h('button.btn.primary', { type: 'button', onclick: () => said(R.createFromInputs()) }, 'Create tracks'),
         h('button.btn', { type: 'button', onclick: () => { R.inputsOpen = false; render(); } }, 'Cancel')));
       wrap.append(panel);
     }
@@ -308,7 +313,7 @@
       }, '●');
       const monSel = h('select.rec-mon', {
         'aria-label': 'Input monitoring for ' + t.name,
-        onchange: () => R.setMonitoring(t.id, monSel.value),
+        onchange: () => said(R.setMonitoring(t.id, monSel.value)),
       },
         ['auto', 'in', 'disk'].map((m) => h('option', { value: m, selected: (t.monitor || 'auto') === m },
           m === 'auto' ? 'Auto' : m === 'in' ? 'In' : 'Disk')));

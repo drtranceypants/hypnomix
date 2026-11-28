@@ -232,6 +232,8 @@ class TestRecordMode(unittest.TestCase):
 
     def test_scan_offer_on_stop_after_recording(self):
         out = run_node_record(r"""
+            const asked = [];
+            HX.runScan = (skipAsk) => { asked.push(skipAsk === undefined ? 'ask' : skipAsk); HX.setView('review'); };
             HX.T.rec = true;
             HX.play(0);
             const duringOffer = HX.record.scanOffer;
@@ -243,15 +245,45 @@ class TestRecordMode(unittest.TestCase):
                 afterStopOffer,
                 afterScanOffer: HX.record.scanOffer,
                 posts,
+                asked,
                 view: HX.S.ui.view,
             }));
         """)
         self.assertFalse(out["duringOffer"])
         self.assertTrue(out["afterStopOffer"])
         self.assertFalse(out["afterScanOffer"])
-        self.assertEqual(len(out["posts"]), 1)
-        self.assertEqual(out["posts"][0]["u"], "/api/dawreview/scan")
+        # the Review view's own scan, which asks "Save and scan?" first: nothing is posted (or saved) from here
+        self.assertEqual(out["asked"], ["ask"])
+        self.assertEqual(out["posts"], [])
         self.assertEqual(out["view"], "review")
+
+    def test_a_real_session_never_gets_the_demo_inputs_or_tracks(self):
+        out = run_node_record(r"""
+            const n = HX.S.session.tracks.length;
+            HX.mcp = { connected: true, has: () => false, call: async () => { throw new Error('not reached'); } };
+            let err = '';
+            try { await HX.record.openInputs(); } catch (e) { err = e.message; }
+            let err2 = '';
+            try { await HX.record.createFromInputs([{ id: 'in:1', name: 'Input 1' }]); } catch (e) { err2 = e.message; }
+            console.log(JSON.stringify({ err, err2, inputs: HX.record.inputs.length, added: HX.S.session.tracks.length - n }));
+        """)
+        self.assertIn("io_list_hardware", out["err"])
+        self.assertIn("tracks_from_inputs", out["err2"])
+        self.assertEqual(out["inputs"], 0)
+        self.assertEqual(out["added"], 0)
+
+    def test_virtual_soundcheck_refuses_while_record_is_on(self):
+        out = run_node_record(r"""
+            const t1 = HX.S.session.tracks[0];
+            t1.arm = true; t1.monitor = 'in';
+            HX.T.rec = true;
+            const r = await HX.record.toggleVirtualSoundcheck();
+            console.log(JSON.stringify({ r, on: HX.record.vscOn, m1: t1.monitor, playing: HX.T.playing }));
+        """)
+        self.assertFalse(out["r"])
+        self.assertFalse(out["on"])
+        self.assertEqual(out["m1"], "in")
+        self.assertFalse(out["playing"])
 
     def test_html_css_and_wiki_wired(self):
         html = (ROOT / "index.html").read_text(encoding="utf-8")
