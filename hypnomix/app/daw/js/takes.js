@@ -141,6 +141,8 @@
   };
 
   T.comp = function (t, k, a, b) {
+    const clips = (k && k.clips) || [];
+    if (!clips.some((c) => c.start < b && c.start + c.len > a)) { HX.toast('Nothing to comp there'); return null; }
     const before = t.clips.map((c) => Object.assign({}, c));
     return HX.commit('Comp ' + HX.bbtStr(a) + '–' + HX.bbtStr(b) + ' from take ' + k.n + ' of ' + t.name,
       [{ trackId: t.id, param: 'takeComp', key: k.id, before, after: { take: k.n, takeId: k.id, start: a, end: b } }]);

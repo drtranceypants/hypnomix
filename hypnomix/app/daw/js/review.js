@@ -24,6 +24,34 @@
   const fmtAt = (s) => (s == null ? 'whole' : HX.bbtStr(HX.secToBeats(s)).replace(/\. /g, '.').replace(/\.\d+$/, ''));
   const count = (st) => list().filter((f) => statusOf(f) === st).length;
   const qs = (o) => Object.keys(o).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
+  const cleanText = (s) => String(s || '').replace(/`([^`]*)`/g, '$1');
+  function fmtEdit(ed) {
+    if (!ed || typeof ed !== 'object') return ed ? String(ed) : '';
+    const op = String(ed.op || ed.type || ed.action || '').replace(/_/g, ' ');
+    const parts = [];
+    if (op) parts.push(op);
+    if (ed.ms != null) parts.push(ed.ms + ' ms');
+    if (ed.db != null) parts.push((ed.db > 0 ? '+' : '') + ed.db + ' dB');
+    if (ed.gain_db != null) parts.push((ed.gain_db > 0 ? '+' : '') + ed.gain_db + ' dB');
+    if (ed.cents != null) parts.push((ed.cents > 0 ? '+' : '') + ed.cents + ' cents');
+    if (ed.bar != null) parts.push('at bar ' + ed.bar);
+    else if (ed.at != null) parts.push('at ' + ed.at);
+    if (parts.length) return parts.join(' ');
+    return Object.keys(ed).map((k) => k.replace(/_/g, ' ') + ' ' + ed[k]).join(', ');
+  }
+
+  function finishScan(dir) {
+    return async (ok) => {
+      if (!ok) { R.err = 'The scan did not finish: ' + (R.log.slice(-3).join(' · ') || 'see the log'); return draw(); }
+      if (HX.markSaved) HX.markSaved();   // the scan saved the session first
+      R.st = await api.get('/api/dawreview/state').catch(() => R.st);
+      const d = dir || (R.st && R.st.dir);
+      if (d) await loadFindings(d).catch((e) => (R.err = e.message));
+      HX.toast(list().length + ' findings');
+      HX.emit('review', { what: 'scanned' });
+      draw(); select(R.cur);
+    };
+  }
 
   /* ── state from the app ── */
   async function refresh(force) {
@@ -34,6 +62,13 @@
       R.st = await api.get('/api/dawreview/state');
       /* clear only an error a refresh set: a failed scan / apply stays up (Dismiss) across the engine's reconnect */
       if (!R.st.connected) { R.err = R.st.error; R.errSt = true; } else if (R.errSt) { R.err = ''; R.errSt = false; }
+      const j = R.st.connected ? await api.get('/api/job?since=0').catch(() => null) : null;
+      if (j && j.status === 'running' && j.kind === 'scan') {
+        R.busy = 'scan'; R.job = j; R.loading = false;
+        draw();
+        follow(j.id, finishScan(j.dir));
+        return;
+      }
       if (R.st.scanned) await loadFindings(R.st.dir); else { R.data = null; markers(); }
     } catch (e) { R.err = e.message; R.errSt = true; }
     R.loading = false;
@@ -102,15 +137,7 @@
     Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => api.post('/api/dawreview/scan', { save: true })).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
       R.busy = 'scan'; R.job = null; draw();
       HX.log('mcp', 'HypnoMix review · session_save, session_export_mix, hypnomix scan ' + r.session.split('/').pop() + ' --mix');
-      follow(r.job, async (ok) => {
-        if (!ok) { R.err = 'The scan did not finish: ' + (R.log.slice(-3).join(' · ') || 'see the log'); return draw(); }
-        if (HX.markSaved) HX.markSaved();   // the scan saved the session first
-        R.st = await api.get('/api/dawreview/state').catch(() => R.st);
-        await loadFindings(r.dir).catch((e) => (R.err = e.message));
-        HX.toast(list().length + ' findings');
-        HX.emit('review', { what: 'scanned' });
-        draw(); select(R.cur);
-      });
+      follow(r.job, finishScan(r.dir));
     }).catch((e) => { R.busy = ''; R.err = e.status === 409 && e.body && e.body.error === 'unsaved' ? 'The session has changes that are not saved. Press Scan again and choose Save and scan.' : e.message; draw(); });
   }
 
@@ -351,7 +378,7 @@
     const busyWord = { scan: 'Scanning…', apply: 'Writing the snapshot…', open: 'Opening the snapshot…', ab: 'Building A/B…', abset: 'Building the A/B session…' }[R.busy];
     el.append(h('div.rv-bar', null, h('span.t', null, 'Review'),
       L.length ? h('div.stat', null, h('span', null, h('b', null, String(count('open'))), 'open'), h('span.a', null, h('b', null, String(count('approved'))), 'approved'), h('span.c', null, h('b', null, String(count('changed'))), 'changed'), h('span.s', null, h('b', null, String(count('skipped'))), 'skipped'), count('applied') ? h('span', null, h('b', null, String(count('applied'))), 'applied') : null)
-        : h('span.stat', null, R.data ? 'No findings' : 'Not scanned yet'),
+        : h('span.stat', null, R.busy === 'scan' ? 'Scanning…' : R.data ? 'No findings' : 'Not scanned yet'),
       h('span.stat.mono', { 'data-info': 'The session the engine has open, and the scan folder' }, R.st && R.st.session ? R.st.session.split('/').pop() : ''),
       h('div.right', null,
         busyWord ? h('span.stat', null, busyWord) : null,
@@ -381,7 +408,7 @@
       const t = trackOf(f), st = statusOf(f);
       lst.append(h('div.rv-row' + (i === R.cur ? '.on' : ''), { onclick: () => select(i) },
         h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + sevOf(f)),
-        h('div.ti', null, h('b', null, f.problem), h('small', null, f.fix || '')),
+        h('div.ti', null, h('b', null, cleanText(f.problem)), h('small', null, cleanText(f.fix || ''))),
         h('span.tk', null, h('i', { style: { background: t ? t.color : 'var(--line2)' } }), f.engine_track || f.track || ''),
         h('span.at', null, fmtAt(f.at_s)),
         h('span.pill.' + st, null, st)));
@@ -407,7 +434,7 @@
         h('button.btn.primary', { onclick: openABSession }, 'Open A/B session'), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Stay here')));
     }
     const t = trackOf(f);
-    det.append(h('h2', null, f.problem),
+    det.append(h('h2', null, cleanText(f.problem)),
       h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f)))));
     const canApprove = !['blocked', 'question', 'info'].includes(f.handling);
     det.append(h('div.rv-actions.rv-main', null,
@@ -419,8 +446,8 @@
     const cv = h('canvas'), sp = h('canvas.rv-spec', { role: 'img', tabindex: '0', 'aria-label': 'Track spectrum' });
     det.append(cv, sp);
     const fx = h('div.rv-fix', null,
-      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix || '—')),
-      h('div.fx', null, h('span.tool', null, f.handling_text + (f.edit ? ' · ' + JSON.stringify(f.edit) : ''))));
+      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, cleanText(f.fix || '—'))),
+      h('div.fx', null, h('span.tool', null, f.handling_text + (f.edit ? ' · ' + fmtEdit(f.edit) : ''))));
     const notes = (f.flagged_notes || []).slice(0, 8);
     if (notes.length) fx.append(h('div.fx', null, h('span.tool', null, 'flagged: ' + notes.map((n) => n.time + ' ' + n.sung + ' ' + (n.cents > 0 ? '+' : '') + n.cents + ' c').join(' · ') + ((f.flagged_notes || []).length > 8 ? ' …' : ''))));
     const e = R.data.decisions[f.id];
@@ -701,7 +728,7 @@
       det.append(h('div.rv-confirm', null, h('span', null, 'Snapshot “' + S._lastSnap + '” written. Open it now?'),
         h('button.btn.primary', { onclick: openSnap }, 'Open snapshot'), h('button.btn', { onclick: () => { confirm = null; render(); } }, 'Stay here')));
     }
-    det.append(h('h2', null, f.title),
+    det.append(h('h2', null, String(f.title || '').replace(/`([^`]*)`/g, '$1')),
       h('div.meta', null, h('span', null, 'Track ', h('b', null, t.name)), h('span', null, 'At ', h('b', null, barStr(f.at))), h('span', null, 'Check ', h('b', null, f.kind)), h('span', null, 'Severity ', h('b', null, f.sev)), h('span', null, 'Status ', h('b', null, f.status))),
       h('p', null, f.detail));
     const cv = h('canvas');
@@ -714,7 +741,7 @@
       const rng = h('input', { type: 'range', min: f.fix.min, max: f.fix.max, step: f.fix.step, value: f.fix.amount, oninput: (e) => { const wasB = f.ab === 'B'; if (wasB) setABsilent(f, 'A'); f.fix.amount = +e.target.value; if (wasB) setABsilent(f, 'B'); num.textContent = fmtAmt(f); drawEvidence(cv, f); } });
       fx.append(h('div.fx', null, h('span.label', null, 'Amount'), rng, num, h('button.btn.ghost', { onclick: () => { f.fix.amount = f.orig; render(); } }, 'Reset'), h('span.tool', null, 'was ' + f.orig + ' ' + f.fix.unit)));
     }
-    if (ops.length) fx.append(h('div.fx', null, h('span.tool', null, ops.map((o) => { const d = HX.describeOp(o); return d.tool + ' ' + JSON.stringify(d.args); }).join('   '))));
+    if (ops.length) fx.append(h('div.fx', null, h('span.tool', null, ops.map((o) => { const d = HX.describeOp(o); return d.text || (d.tool.replace(/_/g, ' ') + (d.args ? ' ' + Object.keys(d.args).map((k) => k + ' ' + d.args[k]).join(', ') : '')); }).join(' · '))));
     det.append(fx);
     det.append(h('div.rv-actions', null,
       h('div.seg', { 'data-info': 'A = as it is, B = with the fix · B' }, h('button.a' + (f.ab === 'A' ? '.on' : ''), { onclick: () => setAB(f, 'A') }, 'A  original'), h('button.b' + (f.ab === 'B' ? '.on' : ''), { onclick: () => setAB(f, 'B') }, 'B  fixed')),

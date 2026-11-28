@@ -267,11 +267,19 @@
       return { say: 'A scan saves the session first, then checks vocal level line to line, harmony balance, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC. It changes nothing by itself.', card: { title: 'Save the session and scan', ops: [], note: HX.mcp.connected ? 'Saves the session, then runs the HypnoMix scan. Opens Review.' : 'Saves the session, then runs the HypnoMix scan (a demo here: nothing is really saved). Opens Review.', action: async () => { HX.runScan(true); return 'Scanning · see Review'; } }, after: 'Findings are in <b>Review</b> (⌘4). Each one has A/B, Approve, Skip and Change; approved fixes go into one new snapshot.' };
     }
     if (/line to line|vocal level|levels? (of|on) the (lead|vocal)|vocallevel/.test(q)) {
+      if (HX.mcp.connected) {
+        const n = (S.findings || []).length;
+        return { say: S.scanned ? 'This session has ' + n + ' scan finding' + (n === 1 ? '' : 's') + ' in <b>Review</b> (⌘4). Open Review to inspect measured vocal levels.' : 'I have not measured the vocal level on this session yet. Run a scan in <b>Review</b> (⌘4) to check the vocal level line to line.' };
+      }
       const o = clipOp(lead, 'Verse 2 B', 2.5);
       if (!o) return { say: 'I looked for a quiet clip on the lead and found none to lift in this session, so there is nothing to change. The scan in Review checks the vocal level line to line.' };
       return { say: 'Line to line, the lead is even except <b>Verse 2 B</b>, which sits about 2.8 dB under the song median. I would lift only that clip, on your comp, and leave the rest alone.', card: { title: 'Even out the lead in verse 2', ops: [o], note: 'Clip gain only; no compression, no re-render.' }, reads: [lead && { tool: 'track_get_regions', args: { id: lead.id }, label: 'track_get_regions ' + lead.name }].filter(Boolean) };
     }
     if (/(lead|vocal|vox).*(forward|louder|up|buried|sit|front|quiet|lost)|(louder|forward|up).*(lead|vocal|vox)/.test(q)) {
+      if (HX.mcp.connected) {
+        if (!lead) return { say: 'I have not measured the vocal balance on this session yet. Run a scan in <b>Review</b> (⌘4) to check it.' };
+        return { say: 'I have not measured the vocal balance on this session yet — run a scan in <b>Review</b> (⌘4) for measured levels, or I can lift <b>' + HX.esc(lead.name) + '</b> by 1.5 dB now.', card: { title: 'Bring ' + lead.name + ' forward', ops: [fader(lead, lead.faderDb + 1.5)] }, reads: [readTrack(lead)].filter(Boolean) };
+      }
       const ops = [fader(lead, lead.faderDb + 1.5)];
       const hc = clipOp(h1, 'Chorus 1 hi', -2.4); if (hc) ops.push(hc);
       return { say: 'The lead is about 1.5 dB shy of the band in the choruses. I would lift its fader 1.5 dB. Harmony 1 already overshadows the lead in Chorus 1, so I would pull just that clip down to sit 1.5 dB under the melody; the other harmonies are fine and stay put.', card: { title: 'Bring the lead forward', ops }, reads: [readTrack(lead), readTrack(h1), readTrack(h2)].filter(Boolean) };
@@ -291,6 +299,9 @@
       return { say: 'For punch: a slower attack lets the transients through, a little more threshold holds the body, and a bit more saturation adds weight.', card: { title: 'Tighten the drums', ops: [devOp(d, 'ACE Compressor', 'Attack', 30), devOp(d, 'ACE Compressor', 'Threshold', -17), devOp(d, 'Saturator', 'Mix', 45)].filter(Boolean) }, reads: [readTrack(d)].filter(Boolean) };
     }
     if (/low end|mud|mask|bass.*kick|kick.*bass|sidechain/.test(q)) {
+      if (HX.mcp.connected) {
+        return { say: 'I have not measured low-end masking on this session yet. Run a scan in <b>Review</b> (⌘4) to check the low end.' };
+      }
       const b = T('Bass');
       return { say: 'Kick and bass share energy around 72 Hz on the chorus downbeats. A 2 dB keyed dip on the bass clears it; the bass keeps its level between hits.', card: { title: 'Clean up the low end', ops: [devOp(b, 'hx Sidechain', 'Depth', 2), devOp(b, 'ACE EQ', 'Low', 0.5)].filter(Boolean) }, reads: [readTrack(b), readTrack(T('Drums'))].filter(Boolean) };
     }
@@ -555,14 +566,15 @@
     else { it.c.run(); HX.info('Ran: ' + it.c.n); input.blur(); }
   }
   function bindInput() {
-    input.addEventListener('focus', () => { palOpen = true; palIdx = 0; renderPal(); });
-    input.addEventListener('blur', () => { palOpen = false; pal.hidden = true; });
-    input.addEventListener('input', () => { palOpen = true; palIdx = 0; renderPal(); });
+    let palMoved = false;
+    input.addEventListener('focus', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
+    input.addEventListener('blur', () => { palOpen = false; pal.hidden = true; palMoved = false; });
+    input.addEventListener('input', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); palIdx = Math.min(palItems.length - 1, palIdx + 1); renderPal(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); palIdx = Math.max(0, palIdx - 1); renderPal(); }
-      else if (e.key === 'Enter') { e.preventDefault(); run(); }
-      else if (e.key === 'Escape') { e.preventDefault(); if (input.value) { input.value = ''; renderPal(); } else input.blur(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); palMoved = true; palIdx = Math.min(palItems.length - 1, palIdx + 1); renderPal(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); palMoved = true; palIdx = Math.max(0, palIdx - 1); renderPal(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (!input.value.trim() && !palMoved) return; run(); }
+      else if (e.key === 'Escape') { e.preventDefault(); if (input.value) { input.value = ''; palMoved = false; renderPal(); } else input.blur(); }
       e.stopPropagation();
     });
   }

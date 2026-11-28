@@ -394,7 +394,7 @@ outputs go to the bus, the bus goes to the master and sits right above its track
 with the session and every 3 s: the bus is the group's header in the Arrangement and the Mixer (its fader is the
 group fader), its tracks are indented under it, and **▸ / ▾** on the header folds them away (`group_set folded`,
 the route group's hidden flag, so it is saved with the session). **Group…** in the Arrangement's tools (⌘G) asks for
-a name and the tracks (every selected track ticked: shift-click a track header, mixer strip or Session column
+a name and the audio tracks (MIDI-only tracks are excluded; if the engine still refuses a track, a plain sentence is shown and the other tracks are still grouped; every selected track ticked: shift-click a track header, mixer strip or Session column
 header for the range from the last plain click, ⌘-click (Ctrl-click on Windows) to add or take away one; `HX.selectClick`
 in `daw/js/store.js`; a press on a button, a value, or the Mixer's fader or knobs inside a header or strip keeps the
 selection, so shift-dragging a fader stays the fine drag) and makes the group. The dialog works by keyboard: Tab and

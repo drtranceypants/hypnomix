@@ -274,11 +274,18 @@
   }
   HX.on('live', () => { const b = HX.$('#groupBtn'); if (b) b.disabled = !G.available(); });
 
+  function plainGroupErr(e) {
+    const msg = String((e && e.message) || e || '');
+    if (/json-rpc|-\d{5}|invalid params|\{.*\}/i.test(msg)) return 'Could not group those tracks — one or more tracks cannot be grouped.';
+    return msg || 'Could not group those tracks.';
+  }
+
   G.create = async function (preselect) {
     if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    const cand = S.session.tracks.filter((t) => t.real && !t.isGroup && !G.ofMember(t));
-    if (cand.length < 1) return HX.toast('Every track is in a group already');
+    const ungrouped = S.session.tracks.filter((t) => t.real && !t.isGroup && !G.ofMember(t));
+    const cand = ungrouped.filter((t) => t.kind !== 'midi');
+    if (cand.length < 1) return HX.toast(ungrouped.length ? 'MIDI tracks cannot be grouped yet' : 'Every track is in a group already');
     const sel = new Set(preselect || HX.selectedTrackIds());   /* every selected track is ticked (shift-click, ⌘-click) */
     const name = h('input.grp-name', { type: 'text', value: 'Group', 'aria-label': 'Group name' });
     const list = h('div.grp-list');
@@ -293,12 +300,27 @@
     if (!yes) return;
     const ids = [...list.querySelectorAll('input:checked')].map((x) => x.value);
     if (!ids.length) return HX.toast('Tick at least one track');
-    let r;
-    try { r = await HX.mcp.call('group_create', { name: name.value.trim() || 'Group', track_ids: ids }); }
-    catch (e) { return HX.toast('Not grouped: ' + e.message, 4200); }
-    const made = (r && r.group && r.group.name) || name.value.trim() || 'Group';
-    HX.log('mcp', 'group_create ' + made + ' · ' + ids.length + ' track(s)');
-    HX.toast('Grouped ' + ids.length + ' track' + (ids.length > 1 ? 's' : '') + ' as ' + made);
+    const gName = name.value.trim() || 'Group';
+    let r, groupedIds = ids, skipped = [];
+    try { r = await HX.mcp.call('group_create', { name: gName, track_ids: ids }); }
+    catch (e) {
+      if (ids.length === 1) return HX.toast(plainGroupErr(e), 4200);
+      /* one refused track must not fail the others: retry with the tracks the engine accepts */
+      const ok = [];
+      for (const id of ids) {
+        try {
+          if (!r) { r = await HX.mcp.call('group_create', { name: gName, track_ids: [id] }); ok.push(id); }
+          else if (HX.mcp.has('group_add_track') && r.group && r.group.groupId) { await HX.mcp.call('group_add_track', { group_id: r.group.groupId, track_id: id }); ok.push(id); }
+          else skipped.push(id);
+        } catch (_) { skipped.push(id); }
+      }
+      if (!ok.length) return HX.toast(plainGroupErr(e), 4200);
+      groupedIds = ok;
+    }
+    const made = (r && r.group && r.group.name) || gName;
+    HX.log('mcp', 'group_create ' + made + ' · ' + groupedIds.length + ' track(s)');
+    const skipNote = skipped.length ? ' (' + skipped.length + ' track' + (skipped.length > 1 ? 's' : '') + ' could not be grouped)' : '';
+    HX.toast('Grouped ' + groupedIds.length + ' track' + (groupedIds.length > 1 ? 's' : '') + ' as ' + made + skipNote);
     /* the group is made (and the engine cannot undo it): a failed read of the session is said as that, not as "Not grouped" */
     try { await HX.loadFromEngine(); }
     catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
