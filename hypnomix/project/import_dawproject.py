@@ -8,11 +8,16 @@ a zip: project.xml plus the audio. Read here:
               buses their tracks feed; effect (return) channels become buses fed by sends at their level (pre/post)
   clips       audio clips (position, length, start in the file, fades, switched off -> muted, loops unrolled) and MIDI
               clips with their notes, note channels and per-note expression (loops unrolled); clips inside clips are flattened
-  expression  note-level <Points> timelines nested in a <Note> (units from the public DAWproject XML schema,
-              Project.xsd, MIT licence: pressure and timbre 0..1, pitchBend in semitones): pressure -> channel
-              pressure, timbre -> CC 74 (slide), pitchBend -> pitch bend at a 48-semitone range (out-of-range points
-              clamped and counted); clips with expression are written as MPE through live_mpe and switch the track's
-              MPE mode on; clips whose notes only differ by channel keep their channels without MPE
+  expression  note-level <Points> timelines nested in a <Note>. The public schema (Project.xsd, MIT licence) names
+              the expression kinds and gives <Points> a unit attribute, but states no range for any kind and does not
+              say where a note's own timeline starts. So: point times are read as time after the note starts (as in
+              a Live set); pressure and timbre are read as 0..1 when the unit is "normalized" or not given;
+              pitchBend as semitones when the unit is "semitones" or not given (a choice, not from the schema);
+              a list in any other unit, and every other kind (transpose too), is left out and counted. pressure ->
+              channel pressure, timbre -> CC 74 (slide), pitchBend -> pitch bend at a 48-semitone range
+              (out-of-range points clamped and counted); clips with expression are written as MPE through live_mpe
+              and switch the track's MPE mode on; clips whose notes only differ by channel keep their channels
+              without MPE
   warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; other
               warped audio is placed from its first warp marker unstretched, and the report lists it
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
@@ -506,8 +511,9 @@ class Reader:
                 yield from self._note_points(kid, kid.get("timeUnit") or unit)
 
     def _note_expr(self, n, at_beat, nu):
-        """Read note-level <Points> timelines on a <Note> -> (dict for live_mpe, clamped_bend_count, other_lists)."""
-        mine, clamped, other = {}, 0, 0
+        """Read note-level <Points> timelines on a <Note> -> (dict for live_mpe, clamped_bend_count, other_lists,
+        lists in a unit not read)."""
+        mine, clamped, other, odd_unit = {}, 0, 0, 0
         for pts_el, pu in self._note_points(n, nu):
             tgt = pts_el.find("Target")
             expr_name = tgt.get("expression") if tgt is not None else None
@@ -516,6 +522,9 @@ class Reader:
             kind = {"pressure": LM.PRESSURE, "timbre": LM.SLIDE, "pitchBend": LM.BEND}.get(expr_name)
             if kind is None:
                 other += 1
+                continue
+            if pts_el.get("unit") not in (None, "semitones" if kind == LM.BEND else "normalized"):
+                odd_unit += 1
                 continue
             pts = []
             for pt in pts_el.findall("RealPoint"):
@@ -533,7 +542,7 @@ class Reader:
                 pts.append((dt, val))
             if pts:
                 mine[kind] = sorted(pts)
-        return mine, clamped, other
+        return mine, clamped, other, odd_unit
 
     def notes(self, el, track, start, end, unit, cu, ps, loop, name, muted):
         """MIDI notes, all in beats: the clip's place on its timeline, and the loop and the notes on its content
@@ -541,15 +550,16 @@ class Reader:
         sb, eb = self.beats(self.secs(start, unit), "seconds"), self.beats(self.secs(end, unit), "seconds")
         nu = el.get("timeUnit") or cu
         cb = lambda x, u: self.beats_after(x, u, sb)               # noqa: E731  content -> beats from the clip
-        notes, expr, clamped, other = [], {}, 0, 0
+        notes, expr, clamped, other, odd_unit = [], {}, 0, 0, 0
         for idx, n in enumerate(el.findall("Note")):
             t, d = _f(n.get("time")), _f(n.get("duration"))
             tb = cb(t, nu)
             ch = max(0, min(15, int(_f(n.get("channel"), 0))))
             nid = str(idx)
-            mine, cl, oth = self._note_expr(n, sb + tb, nu)
+            mine, cl, oth, odd = self._note_expr(n, sb + tb, nu)
             clamped += cl
             other += oth
+            odd_unit += odd
             if mine:
                 expr[nid] = mine
             notes.append((tb, cb(t + d, nu) - tb, int(_f(n.get("key"))), _f(n.get("vel"), 0.8), ch, nid))
@@ -579,12 +589,22 @@ class Reader:
                 line += f"; {facts['shared']} note(s) had to share a channel (more than 15 sounding at once)"
             if clamped:
                 line += f"; {clamped} pitch bend point(s) past +/-{LM.BEND_RANGE} semitones clamped"
+        else:
+            line = None
+            if any(ch != 0 for _, _, _, _, ch, _ in emitted):
+                reg["smf"] = _channels_smf([(a, d, k, v, ch) for a, d, k, v, ch, _ in emitted], eb - sb)
+                reg["expressive"] = False
+        if other or odd_unit:                               # said even when nothing else in the clip was carried
+            line = (line + "; " if line else f"{name or track['name']}: ")
+            parts = []
             if other:
-                line += f"; {other} other per-note expression list(s) left out"
+                parts.append(f"{other} other per-note expression list(s) left out")
+            if odd_unit:
+                parts.append(f"{odd_unit} per-note list(s) in a unit this reader does not convert left out (pitch "
+                             f"bend is read in semitones, pressure and timbre as 0 to 1)")
+            line += "; ".join(parts)
+        if line:
             track["notes"].append(line)
-        elif any(ch != 0 for _, _, _, _, ch, _ in emitted):
-            reg["smf"] = _channels_smf([(a, d, k, v, ch) for a, d, k, v, ch, _ in emitted], eb - sb)
-            reg["expressive"] = False
         track["midi"].append(reg)
 
     def audio(self, el, track, start, end, unit, cu, ps, loop, name, muted, fade_in, fade_out):

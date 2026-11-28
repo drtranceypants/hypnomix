@@ -189,6 +189,61 @@ class DAWprojectExpression(unittest.TestCase):
         self.assertIn("1 other per-note expression list(s) left out", self.report)
 
 
+UNIT_XML = '''<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0"><Application name="Test Host" version="1.0"/>
+<Transport><Tempo unit="bpm" value="120" min="20" max="999"/><TimeSignature numerator="4" denominator="4"/></Transport>
+<Structure>
+ <Track contentType="notes" name="Odd" id="t1"><Channel role="regular" id="c1" destination="c_m"/></Track>
+ <Track contentType="notes" name="Semis" id="t2"><Channel role="regular" id="c2" destination="c_m"/></Track>
+ <Channel role="master" id="c_m"><Volume unit="linear" value="1.0" min="0" max="2"/></Channel>
+</Structure>
+<Arrangement id="a1">
+ <Lanes timeUnit="beats">
+  <Lanes track="t1"><Clips>
+   <Clip time="0" duration="4" playStart="0">
+    <Notes>
+     <Note time="0.5" duration="2.0" channel="0" key="62" vel="0.8">
+      <Points unit="normalized"><Target expression="pitchBend"/><RealPoint time="0" value="0.75"/></Points>
+      <Points unit="semitones"><Target expression="transpose"/><RealPoint time="0" value="2.0"/></Points>
+     </Note>
+    </Notes>
+   </Clip>
+  </Clips></Lanes>
+  <Lanes track="t2"><Clips>
+   <Clip time="0" duration="4" playStart="0">
+    <Notes>
+     <Note time="0.5" duration="2.0" channel="0" key="62" vel="0.8">
+      <Points unit="semitones"><Target expression="pitchBend"/><RealPoint time="0" value="12.0"/></Points>
+      <Points unit="percent"><Target expression="pressure"/><RealPoint time="0" value="50"/></Points>
+     </Note>
+    </Notes>
+   </Clip>
+  </Clips></Lanes>
+ </Lanes>
+</Arrangement></Project>'''
+
+
+class DAWprojectUnits(unittest.TestCase):
+    """A list is read only in the unit it is known in; the rest is left out and the report says so, even when
+    nothing in the clip was carried."""
+
+    def test_units(self):
+        with tempfile.TemporaryDirectory(prefix="hx-imp-units-") as td:
+            d = Path(td)
+            src = _dp_zip(d / "units.dawproject", UNIT_XML)
+            f, rep, _ = import_project.convert(src, d / "out", log=lambda *a: None)
+            report = rep.read_text(encoding="utf-8")
+            routes = {r.get("name"): r for r in ET.parse(f).getroot().iter("Route")}
+            self.assertIsNone(routes["Odd"].find("MPE"))
+            self.assertIn("Odd: 1 other per-note expression list(s) left out; 1 per-note list(s) in a unit this "
+                          "reader does not convert left out", report)
+            self.assertIsNotNone(routes["Semis"].find("MPE"))
+            self.assertIn("1 per-note list(s) in a unit this reader does not convert left out", report.split("Semis")[-1])
+            mid = next((f.parent / "interchange" / "out" / "midifiles").glob("Semis*.mid"))
+            s = T.state_at(T.events_of(mid), int(1.0 * LM.TICKS))
+            self.assertEqual((s[0]["bend"], s[0]["pressure"]), (8192 + 2048, 0))
+
+
 class ImporterMPEFlag(unittest.TestCase):
     def test_writer_writes_mpe_element_only_when_flag_is_set(self):
         with tempfile.TemporaryDirectory(prefix="hx-imp-mpe-") as td:
