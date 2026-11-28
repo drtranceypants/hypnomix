@@ -215,6 +215,39 @@ console.log(JSON.stringify({ afterAdd: afterAdd, afterDel: afterDel, afterClear:
         for c in r["calls"]:
             self.assertEqual(c["count"], 1)
 
+    def test_added_anchor_keeps_the_source_offset_it_plays_at(self):
+        # clip1 is [2.0s, 6.0s] on the timeline; source_time is seconds in the original audio, not session time
+        r = run_js(self, r"""
+var none = HX.warp.interpolateSourceTime(clip1, [], 3.0);
+var one = [{ source_time: 1.2, timeline_time: 3.0 }];
+var before = HX.warp.interpolateSourceTime(clip1, one, 2.5);
+var after = HX.warp.interpolateSourceTime(clip1, one, 5.0);
+console.log(JSON.stringify({ none: none, before: before, after: after }));
+""")
+        self.assertAlmostEqual(r["none"], 1.0)
+        self.assertAlmostEqual(r["before"], 0.7)
+        self.assertAlmostEqual(r["after"], 3.2)
+
+    def test_arrow_keys_move_a_handle_one_commit_per_press(self):
+        r = run_js(self, r"""
+HX.mockWarp.reset();
+HX.mockWarp.region_set_warp({ region_id: 'r1', anchors: [
+  { source_time: 1.0, timeline_time: 3.0 },
+  { source_time: 3.0, timeline_time: 5.0 }
+] });
+var wrap = HX.h('div.clipd'), cv = HX.h('canvas');
+var ui = HX.warp.mountClip(wrap, cv, tr, clip1);
+setTimeout(function () {
+  var hs = ui.overlay.children.filter(function (el) { return el.attrs['data-idx'] === '0'; });
+  var k = hs[hs.length - 1]._listeners.keydown[0];
+  k({ key: 'ArrowRight', altKey: false, preventDefault: function () {}, stopPropagation: function () {} });
+  console.log(JSON.stringify({ n: commits.length, after: commits[0].ops[0].after }));
+}, 0);
+""")
+        self.assertEqual(r["n"], 1)
+        self.assertAlmostEqual(r["after"][0]["timeline_time"], 3.01)
+        self.assertAlmostEqual(r["after"][0]["source_time"], 1.0)
+
     def test_draw_arrange_draws_marker_lines(self):
         r = run_js(self, r"""
 HX.warp.setCached('r1', [

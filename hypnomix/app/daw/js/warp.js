@@ -95,20 +95,18 @@
     return { ok: true, anchors: next, timeline_time: t, deltaMs };
   }
 
-  /* interpolate source_time for a new anchor at timeline_time `sec` */
+  /* interpolate source_time (seconds in the ORIGINAL audio) for a new anchor at session timeline_time `sec`.
+     Before the first and after the last anchor the engine plays at normal speed with that anchor's offset, so the
+     new anchor keeps that offset and adding it changes nothing heard. With no anchor yet the page does not know
+     where the region starts inside its source (no tool reports it today): it assumes the region starts at the
+     source's beginning (true for an untrimmed region). */
   function interpolateSourceTime(c, anchors, sec) {
     const list = normAnchors(anchors);
-    const { startSec, endSec } = clipBounds(c);
-    if (!list.length) return sec;
-    if (sec <= list[0].timeline_time) {
-      const ratio = list[0].timeline_time > startSec ? (sec - startSec) / (list[0].timeline_time - startSec) : 0;
-      return startSec + ratio * (list[0].source_time - startSec);
-    }
+    const { startSec } = clipBounds(c);
+    if (!list.length) return sec - startSec;
+    if (sec <= list[0].timeline_time) return list[0].source_time - (list[0].timeline_time - sec);
     const last = list[list.length - 1];
-    if (sec >= last.timeline_time) {
-      const ratio = endSec > last.timeline_time ? (sec - last.timeline_time) / (endSec - last.timeline_time) : 0;
-      return last.source_time + ratio * (endSec - last.source_time);
-    }
+    if (sec >= last.timeline_time) return last.source_time + (sec - last.timeline_time);
     for (let i = 0; i < list.length - 1; i++) {
       const a = list[i], b = list[i + 1];
       if (sec >= a.timeline_time && sec <= b.timeline_time) {
@@ -282,8 +280,8 @@
           type: 'button',
           style: { left: left + 'px' },
           'data-idx': String(idx),
-          'aria-label': 'Warp marker ' + (idx + 1) + ' at ' + a.timeline_time.toFixed(3) + ' s (drag to move, Shift snaps to grid, Delete removes)',
-          'data-info': 'Drag sideways to move (hold Shift to snap to grid) · Delete removes',
+          'aria-label': 'Warp marker ' + (idx + 1) + ' at ' + a.timeline_time.toFixed(3) + ' s (drag or arrow keys to move, Shift snaps a drag to the grid, Delete removes)',
+          'data-info': 'Drag sideways to move (hold Shift to snap to grid) · ← → move 10 ms (Alt 1 ms) · Delete removes',
         });
         handle.addEventListener('pointerdown', (e) => {
           if (e.button !== 0) return;
@@ -340,6 +338,17 @@
               selAnchor = Math.min(idx, prop.anchors.length - 1);
               commitSet(t, c, prop.anchors, 'Remove warp marker on ' + c.name).then(renderHandles);
             }
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            /* keyboard move: 10 ms a press (Alt: 1 ms), one undo step per press; never snaps */
+            e.preventDefault();
+            e.stopPropagation();
+            const list = getCached(c.id).anchors;
+            if (!list[idx]) return;
+            const step = (e.altKey ? 0.001 : 0.01) * (e.key === 'ArrowLeft' ? -1 : 1);
+            const prop = proposeMove(c, list, idx, list[idx].timeline_time + step, { snap: false });
+            if (!prop.ok) { if (HX.toast) HX.toast('Cannot move warp marker: ' + prop.reason); return; }
+            selAnchor = idx;
+            commitSet(t, c, prop.anchors, 'Warp ' + c.name + ' (' + fmtDeltaMs(prop.deltaMs) + ')').then(renderHandles);
           }
         });
         overlay.append(line, handle);
