@@ -176,6 +176,39 @@ class TurnaroundFx(unittest.TestCase):
         # lows + highs are an exact split: with the effect at mix 0 nothing changes
         assert np.array_equal(run_single("drop", x, p=0.9, keep_lows=True, mix=0.0), x)
 
+    def test_new_effects_off_by_default_and_old_fills_unchanged(self):
+        for e in ("tape", "pingpong", "dub", "spiral", "backspin", "scratch", "jet"):
+            assert T.DEFAULT_WEIGHTS[T.IDS[e]] == 0
+        assert T.pattern(1, 3, 16, 2) == T.pattern(1, 3, 16, 2, weights={k: v for k, v in T.DEFAULT_WEIGHTS.items() if v})
+
+    def test_delays_ring_on_and_stay_bounded(self):
+        x = np.zeros((SR * 12, 2)); x[:SR * 12] = tone(SR * 12)
+        a, L = int(round(40 * STEP)), int(round(8 * STEP))
+        for e in ("tape", "pingpong", "dub", "spiral"):
+            for p in (0.1, 0.9):
+                y = run_single(e, x, p=p)
+                assert np.isfinite(y).all() and np.abs(y).max() < 3.0, e
+                assert np.array_equal(y[:a], x[:a]), e                        # nothing before the window
+                assert np.abs(y[a + L + 200:a + L + SR] - x[a + L + 200:a + L + SR]).max() > 1e-3, e   # the tail
+
+    def test_pingpong_bounces_left_right(self):
+        x = np.zeros((SR * 12, 2)); x[:, 0] = tone(SR * 12, 0)                # input on the left only
+        y = run_single("pingpong", x)
+        b = int(round(48 * STEP))
+        assert np.abs(y[b:b + SR, 1]).max() > 1e-2                              # the right channel gets echoes
+
+    def test_dj_moves_end_on_the_window(self):
+        x = np.zeros((SR * 12, 2)); x[:] = tone(SR * 12)
+        a, L = int(round(40 * STEP)), int(round(8 * STEP))
+        for e in ("backspin", "scratch", "jet"):
+            for p in (0.1, 0.9):
+                y = run_single(e, x, p=p)
+                assert np.isfinite(y).all(), e
+                assert np.array_equal(y[:a], x[:a]) and np.array_equal(y[a + L:], x[a + L:]), e
+                assert np.abs(y[a:a + L] - x[a:a + L]).max() > 1e-3, e
+        y = run_single("backspin", x)                                           # fades to nothing before the downbeat
+        assert np.abs(y[a + L - 300:a + L - 140]).max() < 0.05
+
 
 if __name__ == "__main__":
     unittest.main()

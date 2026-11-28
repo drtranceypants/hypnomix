@@ -3,7 +3,8 @@
 
 The reference for the Hypnomix Turnaround device (gen~ does the same live). One fill is planned for the
 last few steps of every cycle (4 / 8 / 16 bars), from a seeded random pattern: repeats, rolls, reverse,
-tape stop, half time, drop-outs, filter sweeps, gates, bit crush, echo, rearranged steps. Everything
+tape stop, half time, drop-outs, filter sweeps, gates, bit crush, echo, rearranged steps, and (off until
+you give them a weight) tape echo, ping-pong, dub throw, spiral delay, backspin, scratch and jet flanger. Everything
 ends exactly at the next downbeat, which is never touched. Constant tempo only.
 
 Usage:
@@ -21,9 +22,12 @@ import numpy as np
 
 # ---------------------------------------------------------------- constants (spec: Effects table)
 EFFECTS = {1: "repeat", 2: "roll", 3: "reverse", 4: "tapestop", 5: "halftime", 6: "drop",
-           7: "filter", 8: "gate", 9: "crush", 10: "echo", 11: "rearrange"}
+           7: "filter", 8: "gate", 9: "crush", 10: "echo", 11: "rearrange",
+           12: "tape", 13: "pingpong", 14: "dub", 15: "spiral", 16: "backspin", 17: "scratch", 18: "jet"}
 IDS = {v: k for k, v in EFFECTS.items()}
-DEFAULT_WEIGHTS = {1: 3, 2: 2, 3: 2, 4: 1, 5: 1, 6: 2, 7: 2, 8: 1, 9: 0, 10: 1, 11: 2}
+DEFAULT_WEIGHTS = {1: 3, 2: 2, 3: 2, 4: 1, 5: 1, 6: 2, 7: 2, 8: 1, 9: 0, 10: 1, 11: 2,
+                   12: 0, 13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0}   # the newer ones start off: old seeds keep their fills
+DELAYS = (10, 12, 13, 14, 15)    # effects whose tail rings on after the window
 LENGTHS = (1, 2, 4, 8)          # spec: pattern step 3, candidate segment lengths (steps)
 LENGTH_W = (1, 3, 3, 1)
 FADE_MS = 3.0                   # spec: click safety, segment fade in/out
@@ -274,6 +278,79 @@ def _echo(hi, a, L, cx):
     return y, M
 
 
+def _delay_loop(ein, L, kind, p, st, sr, pp):
+    """spec rows 12-15: one sample at a time, the same recursion as the gen~ delay line.
+    ein (M, ch): the segment's input (faded), zeros after it. Returns the wet tail (M, ch)."""
+    M, ch = ein.shape
+    u = np.zeros((M, ch))
+    out = np.zeros((M, ch))
+    lp = np.zeros(ch)
+    hl = np.zeros(ch)
+    fbs = np.zeros(ch)
+    for n in range(M):
+        x = n / L if n < L else (L - 1) / L
+        insg = n < L
+        if kind == 12:                                     # tape: 3/16 (1/4), wow, warm, saturating
+            edt = (3.0 if p < 0.5 else 4.0) * st * (1 + 0.004 * math.sin(2 * math.pi * 0.7 * n / sr))
+            efb, elc, ehc, sat = 0.6, 3000.0, 0.0, True
+        elif kind == 13:                                   # ping-pong: 1/8 (3/16), left / right
+            edt = (2.0 if p < 0.5 else 3.0) * st
+            efb, elc, ehc, sat = 0.55, 5000.0, 0.0, False
+        elif kind == 14:                                   # dub throw: 3/16 (3/8), feedback builds, band-passed
+            edt = (3.0 if p < 0.5 else 6.0) * st
+            efb = 0.5 + 0.4 * x if insg else 0.7
+            elc, ehc, sat = 2500.0, 300.0, True
+        else:                                              # spiral: delay time sweeps (pitch dives / rises)
+            d0, d1 = (0.5 * st, 3.0 * st) if p < 0.5 else (3.0 * st, 0.5 * st)
+            edt = d0 * (d1 / d0) ** x
+            efb, elc, ehc, sat = 0.7, 6000.0, 0.0, True
+        edl = min(max(edt, 1.0), M)
+        lpa = 1 - math.exp(-2 * math.pi * elc / sr)
+        hpa = 1 - math.exp(-2 * math.pi * max(ehc, 1.0) / sr)
+        rp = n - edl
+        i0 = int(math.floor(rp)); f = rp - i0
+        for c in range(ch):
+            v0 = u[i0, c] if i0 >= 0 else 0.0
+            v1 = u[i0 + 1, c] if i0 + 1 >= 0 and i0 + 1 < n else 0.0
+            r = v0 * (1 - f) + v1 * f
+            lp[c] += (r - lp[c]) * lpa
+            hl[c] += (lp[c] - hl[c]) * hpa
+            eo = lp[c] - hl[c] if ehc > 0 else lp[c]
+            out[n, c] = eo
+            fb = efb * eo
+            fbs[c] = math.tanh(fb) if sat else fb
+        if pp:
+            u[n, 0] = 0.5 * (ein[n, 0] + ein[n, 1]) + fbs[1]
+            u[n, 1] = fbs[0]
+        else:
+            for c in range(ch):
+                u[n, c] = ein[n, c] + fbs[c]
+    return out
+
+
+try:                                                       # fast when numba is there; same maths either way
+    import numba as _nb
+    _delay_loop = _nb.njit(cache=True)(_delay_loop)
+except Exception:                                          # pragma: no cover
+    pass
+
+
+def _delay(hi, a, L, p, kind, cx):
+    """Rows 12-15. Returns (wet, M): dry stays, the delay's tail rings on past the window (at most 6 s)."""
+    n, sr, st = len(hi), cx.sr, cx.step
+    fbt = {12: 0.6, 13: 0.55, 14: 0.7, 15: 0.7}[kind]
+    dmax = {12: 4.0, 13: 3.0, 14: 6.0, 15: 3.0}[kind] * st
+    tail = int(math.ceil(math.log(1e-3) / math.log(fbt) * dmax))
+    M = min(L + min(tail, int(6 * sr)), n - a)
+    ein = np.zeros((M, hi.shape[1]))
+    ein[:L] = hi[a:a + L] * _fade_env(L, sr)
+    y = _delay_loop(ein, L, kind, float(p), float(st), float(sr), hi.shape[1] == 2 and kind == 13)
+    f = min(int(0.05 * sr), M - L)                         # never cut a tail off: fade its last 50 ms
+    if f > 0:
+        y[M - f:] *= np.linspace(1, 0, f)[:, None]
+    return y, M
+
+
 def _effect(eff, hi, a, L, p, cx, rng2):
     sr, st, bar = cx.sr, cx.step, cx.bar
     n = len(hi)
@@ -315,6 +392,17 @@ def _effect(eff, hi, a, L, p, cx, rng2):
     if eff == 11:                                                           # 11 rearrange: a - bar + off*step + t
         off = (-4, -8, 4)[_thirds(p)]
         return hi[np.clip(a - bar + int(round(off * st)) + t, 0, n - 1)]
+    if eff == 16:                                                           # 16 backspin: spun back, fading out
+        x = t / L
+        amt = L * (1.0 if p < 0.5 else 2.0)
+        return _read(hi, a - amt * (1 - (1 - x) ** 3)) * (1 - x * x)[:, None]
+    if eff == 17:                                                           # 17 scratch: back and forth on the start
+        P = 2 * st if p < 0.5 else st
+        return _read(hi, a - 0.7 * P * (1 - np.cos(2 * math.pi * t / P)) / 2)
+    if eff == 18:                                                           # 18 jet: flanger, 0.5 -> 8 ms (or back)
+        x = t / L
+        d = 0.0005 * sr * 16.0 ** (x if p < 0.5 else 1 - x)
+        return 0.5 * (hi[a:a + L] + _read(hi, a + t - d))
     raise ValueError(eff)
 
 
@@ -356,8 +444,8 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
             L = int(round(db + (first + s["start"] + s["length"]) * cx.step)) - a
             if L < 2:
                 continue
-            if s["effect"] == 10:
-                wet, M = _echo(hi, a, L, cx)
+            if s["effect"] in DELAYS:
+                wet, M = _echo(hi, a, L, cx) if s["effect"] == 10 else _delay(hi, a, L, s["p"], s["effect"], cx)
                 out[a:a + M] += mix * wet                                  # tail rings on after the window
                 continue
             wet = _effect(s["effect"], hi, a, L, s["p"], cx, rng2)
