@@ -262,10 +262,10 @@ def _isnum(t):
         return False
 
 
-def read(path):
+def read(path, media_dir=None):
     path = Path(path).expanduser().resolve()
     root = rpp.load(path)
-    proj_dir = path.parent
+    proj_dir = Path(media_dir).expanduser().resolve() if media_dir is not None else path.parent
     _INDEX.pop(str(proj_dir), None)               # the folder may have changed since the last read
     rec = root.get("RECORD_PATH", default="") or ""
     tempo_ln = root.line("TEMPO")

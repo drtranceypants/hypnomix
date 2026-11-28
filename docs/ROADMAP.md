@@ -167,7 +167,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   for Apple-silicon Macs only, and there is none for Intel Macs or Windows yet.
 - **Previews:** `ab` builds before and after pairs for clips, tuning, timing nudges, masking cuts and changes to nine
   of Live's stock devices (labelled as a model of the device; Saturator, Delay and Reverb are simple approximations,
-  checked by unit tests on synthetic signals and fixtures, not yet judged by ear); `abset` puts every fix next to yours inside Live (or in a new REAPER project);
+  checked by unit tests on synthetic signals and fixtures, not yet judged by ear), and for REAPER `.rpp` projects (clip fixes, repaired
+  recordings, timing nudges, ReaComp device/sidechain changes and ReaEQ masking cuts, using HypnoMix's own renderer;
+  checked by unit tests on synthetic `.rpp` projects with generated audio, not yet judged by ear on a real song);
+  `abset` puts every fix next to yours inside Live (or in a new REAPER project);
   `plugrender` and `plugins` bring your own VST3 and Audio Unit plug-ins in.
 - **Inside Live:** `live`, `loop`, `diagnose`, `probe` and the Max for Live devices (HypnomixProbe, HypnomixMain,
   the review device, Hypnomix Align).
@@ -206,17 +209,16 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    session and the meters on real audio hardware, judged by ear.
 2. **Colour beyond Live and REAPER:** HypnoMix Studio sessions, and an instrument doubling a line (from `midi`: it needs
    an instrument device chain and the MIDI clip written, both new).
-3. **`ab` for REAPER projects** (it plays Live sets today).
-4. **A `comp` writer from ranked takes:** `takes` ranks them and lists the best take per section today; nothing
+3. **A `comp` writer from ranked takes:** `takes` ranks them and lists the best take per section today; nothing
    writes the comp into a project yet.
-5. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
+4. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
    only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
    `chain master --ardour` builds the mastering chain there; next is an engine for Intel Macs and Windows, opening it on more real songs, and the DAW's own
    plug-ins (EQ, compressor, expander, delay, reverb) in the chain beyond the test sessions.
-6. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
+5. **Windows parity:** file pickers, and loopback capture without a macOS-only device for the loops that
    verify a chain.
-7. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.
-8. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
+6. **Signed installers:** signed with a publisher key, with the app checking that signature before it updates.
+7. **A private access token for shared computers:** so the app on a shared machine is not open to everyone using it.
 
 ## (c) Later
 

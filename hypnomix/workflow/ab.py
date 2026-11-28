@@ -8,31 +8,35 @@ Writes SCAN_DIR/ab/<id> A (now).wav and <id> B (fixed).wav, plus ab.json (which 
 others don't). Nothing in the project or the source audio is changed: the "fixed" version is built in a
 temporary copy of the set inside the scan folder that is deleted afterwards. `hypnomix review` puts play buttons on each pair.
 
-What can be previewed without Live:
-  clip fixes (smooth)     clicks, cuts, spikes, steps: the track is rendered from the set with and without the
-                          fix (clip gain, fades and the track's volume automation; no devices)
+What can be previewed without Live or REAPER:
+  clip fixes (smooth)     clicks, cuts, spikes, steps: the track is rendered from the set or REAPER project with and
+                          without the fix (clip gain, fades and the track's volume automation; no devices)
   vocal tuning (tune)     the rendered vocal against the tuned one, around the first flagged note. Tuning checks the
                           chord under every note first, as `fix` does: it needs the scan's instrumental (scan
                           --backing INSTRUMENTAL.wav) or mix (--ref); without one the pair says to scan again
   repaired recordings     de-hiss, clean-up, de-ess, breaths, prep steps: the file against the repaired copy
-  timing nudges           the clip rendered along its warp markers (the markers the nudge writes, one on every onset
-                          it holds and one on the hit it moves), stretched with Rubber Band so the pitch stays, the
-                          same way before and after, around the nudge. Needs Rubber Band (brew install rubberband).
+  timing nudges           Live: the clip rendered along its warp markers (the markers the nudge writes, one on every
+                          onset it holds and one on the hit it moves), stretched with Rubber Band so the pitch stays,
+                          the same way before and after, around the nudge (needs Rubber Band: brew install rubberband).
                           Not Live's own warp engine: the timing is exact, the stretched stretch can sound a little
-                          different. A nudge of a MIDI note is refused (the instrument is not rendered offline).
-  device changes          a change to a Compressor, Glue Compressor, Gate, EQ Eight, Utility, Limiter, Saturator,
+                          different. REAPER: the item rendered along its stretch markers by HypnoMix's own renderer
+                          (varispeed per segment: timing is exact, pitch may shift slightly where stretched). A nudge
+                          of a MIDI note is refused (the instrument is not rendered offline).
+  device changes          Live: a change to a Compressor, Glue Compressor, Gate, EQ Eight, Utility, Limiter, Saturator,
                           Delay or Reverb setting (devices, sidechain, distortion fixes): the track played through
                           HypnoMix's MODEL of the device, in the set as it is and with only that fix applied
-                          (Saturator, Delay and Reverb are simple approximations). The pair is labelled "a model
-                          of the device, not Live itself" in ab.json and on the review page.
-  masking cuts            the two parts that fight, summed, with and without the cut (a model of an EQ Eight band)
+                          (Saturator, Delay and Reverb are simple approximations). REAPER: a change to a ReaComp
+                          setting (devices or sidechain), played through HypnoMix's model of ReaComp. The pair is
+                          labelled as a model of the device, not the DAW itself, in ab.json and on the review page.
+  masking cuts            the two parts that fight, summed, with and without the cut (a model of an EQ Eight band in
+                          Live, or a ReaEQ band in REAPER)
 What cannot (said in ab.json and on the review page, with the reason):
   a device with no model  racks, Max for Live devices, real plug-ins (without --plugins), other Live devices
                           (Overdrive, Chorus-Ensemble, Echo…), EQ Eight in L/R or M/S mode, a Gate listening to a
-                          sidechain: apply that one fix into a new set (`hypnomix fix ... --approve ID`) and
-                          listen in Live.
+                          sidechain, or REAPER plug-ins other than ReaComp / ReaEQ masking cuts: apply that one fix
+                          into a new file (`hypnomix fix ... --approve ID`) and listen in your DAW.
   return tracks, sends    fixes whose effect is on a return track or a send are not rendered.
-  REAPER projects         `ab` plays Live sets; for a project apply the one fix into a new .rpp and listen there.
+  organisation fixes      renaming, reordering or stacking tracks: apply into a new file or use `hypnomix abset`.
 
   --plugins   also play the REAL plug-ins in the chain (VST3 / Audio Units), when pedalboard is installed (see
               `hypnomix plugrender`; no sends, so return tracks can't be previewed). Without it, plug-ins are left
@@ -305,6 +309,271 @@ def preview_masking(mk, orig, scan, pre, post, manifest, sd, sr):
                                        f"'{f['track']}', not Live itself; centred where both play", model=True)
 
 
+def render_reaper_tracks(rpp_path, names, sr=44100, media_dir=None):
+    """{track name: mono float array} from a REAPER .rpp: clip/take gain, fades, stretch markers and the track's
+    VOLUME AUTOMATION, no devices. Returns (audio, project)."""
+    from hypnomix.project import reaper as RP
+    from hypnomix.project.model import envelope_at
+    p = RP.read(rpp_path, media_dir=media_dir)
+    want = set(names)
+    out, warn = {}, []
+    length = p.end()
+    for tr in p.tracks:
+        if tr.name not in want or tr.kind != "audio":
+            continue
+        y = p.render(tr, sr=sr, length=length, warn=warn)
+        env = tr.envelopes.get("Volume")
+        if env:
+            y = y * envelope_at(env, np.arange(len(y)) / sr, "Volume" in getattr(tr, "fader_envelopes", ()))
+        out[tr.name] = y
+    return out, p
+
+
+def reaper_time_s(f, p):
+    """Timestamp in seconds for a REAPER finding, from its edit payload or 'where' text."""
+    ed = f.get("edit") or {}
+    if "t" in ed:
+        return float(ed["t"])
+    if "t0" in ed:
+        return float(ed["t0"])
+    if "item" in ed and isinstance(ed["item"], dict) and "start" in ed["item"]:
+        return float(ed["item"]["start"])
+    if ed.get("targets") and isinstance(ed["targets"][0], dict) and "start" in ed["targets"][0]:
+        return float(ed["targets"][0]["start"])
+    where = str(f.get("where") or "")
+    m = re.search(r"\((\d+(?:\.\d+)?)\s*s\)", where)
+    if m:
+        return float(m.group(1))
+    b = beats_of(where.split()[0] if where else "", p.beats_per_bar)
+    if b is not None and p.tempo:
+        return b * 60.0 / float(p.tempo)
+    return None
+
+
+def preview_reaper(findings, orig, scan, sd, pre, post, manifest, sr):
+    """Build level-matched before/after pairs for supported findings from a REAPER .rpp scan, using HypnoMix's
+    own renderer in temporary copies inside the scan folder. Returns the set of finding ids handled."""
+    from scipy.signal import lfilter
+    from hypnomix.project import reaper as RP, rpp_edit as RE
+    from hypnomix.session import devmodel, plugrender as PR
+    from hypnomix.workflow import fix_project as FP, sidechain_project as SCP, timing_project as TP
+
+    od = od_of(sd)
+    od.mkdir(parents=True, exist_ok=True)
+    dec = atomic.load_json(Path(sd) / "decisions.json", {}) or {}
+    done = set()
+
+    # ---- clip fixes (fade, cut, dip, edges): one temporary .rpp with all clip fixes applied
+    clips = [f for f in findings if f.get("applies") == "set"
+             and (f.get("edit") or {}).get("op") in ("fade", "cut", "dip", "edges")]
+    if clips:
+        if stale(scan, orig):
+            for f in clips:
+                manifest[f["id"]] = dict(note="no preview: the project was saved again after the scan, so its ids may "
+                                              "point at something else: re-scan")
+                done.add(f["id"])
+        else:
+            with tempfile.TemporaryDirectory(dir=od, prefix="hypnomix-ab-tmp-") as td:
+                tmp = Path(td) / f"{orig.stem} (ab preview).rpp"
+                p = RP.read(orig)
+                log, failed, skipped = [], [], []
+                applied = set(FP.apply_edits(p, clips, dec, log, failed, skipped))
+                skip_why = {f["id"]: why for f, why in skipped}
+                fail_why = {x.split(":", 1)[0].strip(): x.split(":", 1)[1].strip() for x in failed if ":" in x}
+                if applied:
+                    RE.save(p, tmp)
+                    names = sorted({f["track"] for f in clips if f["id"] in applied and f.get("track")})
+                    print(f"rendering {len(names)} track(s) with and without {len(applied)} clip fix(es) …")
+                    before, pb = render_reaper_tracks(orig, names, sr)
+                    after, _ = render_reaper_tracks(tmp, names, sr, media_dir=orig.parent)
+                else:
+                    before, after, pb = {}, {}, p
+                for f in clips:
+                    fid = f["id"]
+                    done.add(fid)
+                    if fid in skip_why:
+                        manifest[fid] = dict(note="no preview: " + skip_why[fid])
+                        continue
+                    if fid in fail_why:
+                        manifest[fid] = dict(note="preview failed: " + fail_why[fid])
+                        continue
+                    if fid not in applied:
+                        manifest[fid] = dict(note="preview failed: the fix could not be built")
+                        continue
+                    t = reaper_time_s(f, pb)
+                    y0, y1 = before.get(f.get("track")), after.get(f.get("track"))
+                    if t is None or y0 is None or y1 is None:
+                        manifest[fid] = dict(note="no preview: the spot or the track could not be rendered")
+                        continue
+                    manifest[fid] = write_pair(od, fid, cut(y0, sr, t, pre, post), cut(y1, sr, t, pre, post), sr,
+                                               "the track alone, no effects")
+
+    # ---- timing nudges: stretch markers rendered by HypnoMix's own renderer
+    tm = [f for f in findings if f.get("applies") == "set" and (f.get("edit") or {}).get("op") == "timing"]
+    if tm:
+        if stale(scan, orig):
+            for f in tm:
+                manifest[f["id"]] = dict(note="no preview: the project was saved again after the scan, so its ids may "
+                                              "point at something else: re-scan")
+                done.add(f["id"])
+        else:
+            groups = {}
+            for f in tm:
+                groups.setdefault(amount_for(sd, f), []).append(f)
+            for amt, part in sorted(groups.items()):
+                with tempfile.TemporaryDirectory(dir=od, prefix="hypnomix-ab-tmp-") as td:
+                    tmp = Path(td) / f"{orig.stem} (ab preview timing).rpp"
+                    p = RP.read(orig)
+                    scaled = [(f, {**f["edit"], "move": float(f["edit"]["move"]) * amt / 100.0}) for f in part]
+                    ok_ids, skip = TP.apply(p, scaled)
+                    applied = set(ok_ids)
+                    skip_why = {f["id"]: why for f, why in skip}
+                    if applied:
+                        RE.save(p, tmp)
+                        names = sorted({f["track"] for f in part if f["id"] in applied and f.get("track")})
+                        print(f"rendering {len(names)} track(s) along their stretch markers with and without "
+                              f"{len(applied)} nudge(s) …")
+                        before, pb = render_reaper_tracks(orig, names, sr)
+                        after, _ = render_reaper_tracks(tmp, names, sr, media_dir=orig.parent)
+                    else:
+                        before, after, pb = {}, {}, p
+                    for f in part:
+                        fid = f["id"]
+                        done.add(fid)
+                        if fid in skip_why:
+                            manifest[fid] = dict(note="no preview: " + skip_why[fid])
+                            continue
+                        if fid not in applied:
+                            manifest[fid] = dict(note="preview failed: the nudge could not be built")
+                            continue
+                        t = reaper_time_s(f, pb)
+                        y0, y1 = before.get(f.get("track")), after.get(f.get("track"))
+                        if t is None or y0 is None or y1 is None:
+                            manifest[fid] = dict(note="no preview: the spot or the track could not be rendered")
+                            continue
+                        if not np.any(y0):
+                            manifest[fid] = dict(note="no preview: the track's audio file could not be read (moved or missing?)")
+                            continue
+                        near = [g["id"] for g in part if g is not f and g["id"] in applied
+                                and g.get("track") == f.get("track")
+                                and abs((reaper_time_s(g, pb) or -1e9) - t) < pre + post]
+                        note = ("the track alone, no effects; stretched along its stretch markers (varispeed per "
+                                "segment: timing is exact, pitch may shift slightly where stretched)")
+                        if amt < 100:
+                            note += f"; made at your amount, {amt}% of the proposed nudge"
+                        if near:
+                            note += f"; the nudge(s) {', '.join(near)} on this track also fall in this window and are in B too"
+                        manifest[fid] = write_pair(od, fid, cut(y0, sr, t, pre, post), cut(y1, sr, t, pre, post), sr, note)
+
+    # ---- device changes with a model: ReaComp (devices and sidechain)
+    devs = [f for f in findings if f.get("applies") == "set"
+            and (f.get("edit") or {}).get("op") in ("reacomp", "sidechain")]
+    if devs:
+        if stale(scan, orig):
+            for f in devs:
+                manifest[f["id"]] = dict(note="no preview: the project was saved again after the scan, so its ids may "
+                                              "point at something else: re-scan")
+                done.add(f["id"])
+        else:
+            for f in devs:
+                fid = f["id"]
+                done.add(fid)
+                ed = f["edit"]
+                with tempfile.TemporaryDirectory(dir=od, prefix="hypnomix-ab-tmp-") as td:
+                    tmp = Path(td) / f"{orig.stem} (ab preview {safe(fid)}).rpp"
+                    p_before = RP.read(orig)
+                    p_after = RP.read(orig)
+                    log, failed, skipped = [], [], []
+                    applied = FP.apply_edits(p_after, [f], dec, log, failed, skipped)
+                    if skipped:
+                        manifest[fid] = dict(note="no preview: " + skipped[0][1])
+                        continue
+                    if failed or fid not in applied:
+                        manifest[fid] = dict(note="preview failed: " + (failed[0] if failed else "the fix could not be built"))
+                        continue
+                    RE.save(p_after, tmp)
+                    p_after = RP.read(tmp, media_dir=orig.parent)
+                    tname = ed.get("track") or f.get("track")
+                    tr0 = next((t for t in p_before.tracks if t.name == tname), None)
+                    tr1 = next((t for t in p_after.tracks if t.name == tname), None)
+                    fx_idx = ed.get("fx")
+                    if tr0 is None or tr1 is None or fx_idx is None or fx_idx >= len(tr0.devices) or fx_idx >= len(tr1.devices):
+                        manifest[fid] = dict(note="no preview: the track or ReaComp could not be found in the project")
+                        continue
+                    try:
+                        c0 = SCP.settings(SCP.State(tr0.devices[fx_idx].native).vals)
+                        c1 = SCP.settings(SCP.State(tr1.devices[fx_idx].native).vals)
+                    except Exception as e:
+                        manifest[fid] = dict(note=f"no preview: could not read ReaComp settings ({e})")
+                        continue
+                    tracks_audio, _ = render_reaper_tracks(orig, [tname], sr)
+                    x = tracks_audio.get(tname)
+                    if x is None or not np.any(x):
+                        manifest[fid] = dict(note="no preview: the track's audio could not be rendered")
+                        continue
+                    if ed["op"] == "sidechain":
+                        sc_hit = next((s for s in SCP.find(p_before)
+                                       if s["track"].name == tname and s["fx"] == fx_idx), None)
+                        if sc_hit is None or not sc_hit.get("sources"):
+                            manifest[fid] = dict(note="no preview: the sidechain key track could not be found")
+                            continue
+                        det = np.zeros(len(x), dtype=float)
+                        length = p_before.end()
+                        for src_tr, vol, post_fader in sc_hit["sources"]:
+                            sy = SCP.source_audio(p_before, src_tr, length)
+                            if sy is None:
+                                continue
+                            g = vol * (src_tr.volume if post_fader else 1.0)
+                            n = min(len(det), len(sy))
+                            det[:n] += sy[:n] * g
+                        if not np.any(det):
+                            manifest[fid] = dict(note="no preview: the sidechain key track is silent")
+                            continue
+                    else:
+                        det = x
+                    print(f"rendering {tname} through HypnoMix's model of ReaComp for {fid} …")
+                    before = x * PR._comp_gain(det, sr, c0)
+                    after = x * PR._comp_gain(det, sr, c1)
+                    t = PR.loudest_at(before, sr, pre + post)
+                    note = (f"'{tname}' through HypnoMix's model of ReaComp, not REAPER itself; "
+                            f"other plug-ins and sends are left out")
+                    manifest[fid] = write_pair(od, fid, cut(before, sr, t, pre, post), cut(after, sr, t, pre, post),
+                                               sr, note, model=True)
+
+    # ---- masking cuts: the two parts summed, with and without a model of the ReaEQ band
+    mk = [f for f in findings if f["tool"] == "masking" and f.get("eq") and f.get("applies") == "set"]
+    if mk:
+        if stale(scan, orig):
+            for f in mk:
+                manifest[f["id"]] = dict(note="no preview: the project was saved again after the scan: re-scan")
+                done.add(f["id"])
+        else:
+            names = sorted({n for f in mk for n in (f["track"], f["eq"].get("keep")) if n})
+            print(f"rendering {len(names)} track(s) with and without {len(mk)} cut(s) …")
+            y, _ = render_reaper_tracks(orig, names, sr)
+            for f in mk:
+                fid = f["id"]
+                done.add(fid)
+                e = f["eq"]
+                g, k = y.get(f["track"]), y.get(e.get("keep"))
+                if g is None or k is None:
+                    manifest[fid] = dict(note="no preview: one of the two parts could not be rendered")
+                    continue
+                share = max(O.amount_of(dec.get(fid)), 1) / 100.0
+                n = min(len(g), len(k))
+                b_, a_ = devmodel._biquad(3, sr, e["freq"], e["gain_db"] * share, e["q"])
+                before = g[:n] + k[:n]
+                after = lfilter(b_, a_, g[:n]) + k[:n]
+                t = PR.loudest_at(np.minimum(np.abs(g[:n]), np.abs(k[:n])), sr, pre + post)
+                manifest[fid] = write_pair(od, fid, cut(before, sr, t, pre, post), cut(after, sr, t, pre, post), sr,
+                                           f"'{f['track']}' and '{e.get('keep')}' together, without effects: a model of "
+                                           f"a ReaEQ band ({e['gain_db'] * share:+.1f} dB at {e['freq']:.0f} Hz, "
+                                           f"Q {e['q']:g}) on '{f['track']}', not REAPER itself; centred where both play",
+                                           model=True)
+
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix ab", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -337,8 +606,10 @@ def main():
     sr = 44100
 
     # ---- clip fixes: one temporary set with every smooth fix, rendered once
+    live_set = bool(orig and orig.exists() and orig.suffix.lower() == ".als")
+    reaper_proj = bool(orig and orig.exists() and orig.suffix.lower() == ".rpp")
     sm = [f for f in findings if f["tool"] == "smooth" and f.get("applies") == "set"]
-    if sm and orig and orig.exists():
+    if sm and live_set:
         with tempfile.TemporaryDirectory(dir=od, prefix="hypnomix-ab-tmp-") as td:
             tmp = Path(td) / f"{orig.stem} (ab preview).als"
             ids = sorted({i for f in sm for i in (f.get("ids") or [f["id"]])})
@@ -361,9 +632,12 @@ def main():
                                                    cut(after[f["track"]], sr, t, a.pre, a.post), sr,
                                                    "the track alone, no effects")
 
-    # ---- device changes: the track through hypnomix's MODELS of Live's devices (and, with --plugins, real plug-ins)
+    # ---- REAPER projects: clip fixes, timing nudges, ReaComp device/sidechain changes, masking cuts
     done = set()
-    live_set = bool(orig and orig.exists() and orig.suffix.lower() == ".als")
+    if reaper_proj:
+        done |= preview_reaper(findings, orig, scan, sd, a.pre, a.post, manifest, sr)
+
+    # ---- device changes: the track through hypnomix's MODELS of Live's devices (and, with --plugins, real plug-ins)
     dev = [f for f in findings if f["tool"] in PR.DEVICE_TOOLS and f.get("applies") == "set"]
     if dev and live_set and a.plugins and not PR.have_pedalboard():
         print(f"--plugins: pedalboard is not installed ({extra_hint('plugins')}): real plug-ins are left out of the chain")
@@ -456,8 +730,9 @@ def main():
                 manifest[fid] = write_pair(od, fid, cut(ya.mean(1), sra, t, 3, 7), cut(yb.mean(1), srb, t, 3, 7), sra, note)
             continue
         if orig is not None and orig.suffix.lower() == ".rpp":
-            manifest[fid] = dict(note="no offline preview: `ab` plays Live sets. Apply this one fix into a new project "
-                                      "(fix --approve) and listen there, or build the A/B project with `hypnomix abset`.")
+            manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
+                                      "a new project (fix --approve) and listen in REAPER, or build the A/B project "
+                                      "with `hypnomix abset`.")
         elif fid not in manifest:
             manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
                                       "a new set (fix --approve) and listen there.")
