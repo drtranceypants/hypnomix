@@ -137,8 +137,12 @@ class Models(unittest.TestCase):
         h3 = lambda z: peak_db_at(z[SR // 4:SR // 4 + 8192, 0], SR, 1320)
         self.assertGreater(h3(y_hi), h3(y_lo) + 20.0)                                   # 3rd harmonic rises with drive
         y_sin, _ = devmodel.saturator(st, SR, mk(12.0, 1))
-        y_dig, _ = devmodel.saturator(st, SR, mk(12.0, 6))
+        y_dig, note = devmodel.saturator(st, SR, mk(12.0, 6), live_major=12)
+        self.assertNotIn("no model", note)
         self.assertGreater(float(np.max(np.abs(y_sin - y_dig))), 0.05)                  # Soft Sine vs Digital Clip differ
+        for typ, major in ((5, 12), (2, 12), (6, None)):                               # Sinoid Fold, Bass Shaper, old set
+            _, note = devmodel.saturator(st, SR, mk(12.0, typ), live_major=major)
+            self.assertTrue(note.startswith("no model"), (typ, major, note))
         y_dry, _ = devmodel.saturator(st, SR, mk(18.0, 0, wet=0.0))
         np.testing.assert_allclose(y_dry, st)
         y_out, _ = devmodel.saturator(st, SR, mk(0.0, 0, out=-6.0))
@@ -168,7 +172,7 @@ class Models(unittest.TestCase):
             '<DelayLine_SyncL><Manual Value="false"/></DelayLine_SyncL>'
             '<DelayLine_TimeL><Manual Value="0.2"/></DelayLine_TimeL>'
             '<Feedback><Manual Value="0.0"/></Feedback><DryWet><Manual Value="1.0"/></DryWet>'
-            '<Filter_On><Manual Value="true"/></Filter_On><Filter_Freq><Manual Value="1000"/></Filter_Freq>'
+            '<Filter_On><Manual Value="true"/></Filter_On><Filter_Frequency><Manual Value="1000"/></Filter_Frequency>'
             '<Filter_Bandwidth><Manual Value="1.0"/></Filter_Bandwidth></Delay>')
         lo = tone(100, 1.0, 0.5)
         y_lo, _ = devmodel.delay(np.stack([lo, lo], 1), SR, d_free, spb=0.5)
@@ -181,8 +185,8 @@ class Models(unittest.TestCase):
         decay_ms = 1000.0
         d = ET.fromstring(
             f'<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="{decay_ms}"/></DecayTime>'
-            '<PreDelay><Manual Value="40"/></PreDelay><DryWet><Manual Value="1.0"/></DryWet>'
-            '<LowCutOn><Manual Value="false"/></LowCutOn><HighCutOn><Manual Value="false"/></HighCutOn></Reverb>')
+            '<PreDelay><Manual Value="40"/></PreDelay><MixDirect><Manual Value="1.0"/></MixDirect>'
+            '<BandLowOn><Manual Value="false"/></BandLowOn><BandHighOn><Manual Value="false"/></BandHighOn></Reverb>')
         y, note = devmodel.reverb(st, SR, d)
         self.assertIn("approximate", note)
         pre_n = int(round(0.040 * SR))
@@ -196,6 +200,15 @@ class Models(unittest.TestCase):
         slope_db_per_s = (e_db[11] - e_db[1]) / 0.5
         rt60_s = -60.0 / slope_db_per_s
         self.assertAlmostEqual(rt60_s, decay_ms / 1000.0, delta=0.20 * (decay_ms / 1000.0))
+        cut = ET.fromstring(ET.tostring(d, encoding="unicode").replace("</Reverb>",
+                            '<BandHighOn><Manual Value="true"/></BandHighOn><BandFreq><Manual Value="500"/></BandFreq>'
+                            '<BandWidth><Manual Value="2"/></BandWidth></Reverb>'))
+        cut.remove(cut.find("BandHighOn"))                                              # drop the "false" one
+        y_cut, _ = devmodel.reverb(st, SR, cut)                                         # high cut at 1 kHz
+        def hi(z):                                                                      # share of energy above 4 kHz, dB
+            X = np.abs(np.fft.rfft(z[pre_n:pre_n + SR // 2, 0])) ** 2
+            return 10 * np.log10(X[int(4000 * (SR // 2) / SR):].sum() / X.sum())
+        self.assertLess(hi(y_cut), hi(y) - 12.0)
 
 
 # ---------------------------------------------------------------- previews of device changes
@@ -240,8 +253,8 @@ class DevicePairs(unittest.TestCase):
              '<Delay Id="0"><On><Manual Value="true"/></On><DelayLine_SyncL><Manual Value="true"/></DelayLine_SyncL><DelayLine_SyncedSixteenthL><Manual Value="3"/></DelayLine_SyncedSixteenthL><Feedback><Manual Value="0.6"/></Feedback><DryWet><Manual Value="0.5"/></DryWet></Delay>',
              '<Delay Id="0"><On><Manual Value="true"/></On><DelayLine_SyncL><Manual Value="true"/></DelayLine_SyncL><DelayLine_SyncedSixteenthL><Manual Value="1"/></DelayLine_SyncedSixteenthL><Feedback><Manual Value="0.2"/></Feedback><DryWet><Manual Value="0.2"/></DryWet></Delay>'),
             ("Reverb",
-             '<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="2400"/></DecayTime><PreDelay><Manual Value="10"/></PreDelay><DryWet><Manual Value="0.6"/></DryWet></Reverb>',
-             '<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="800"/></DecayTime><PreDelay><Manual Value="30"/></PreDelay><DryWet><Manual Value="0.25"/></DryWet></Reverb>'),
+             '<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="2400"/></DecayTime><PreDelay><Manual Value="10"/></PreDelay><MixDirect><Manual Value="0.6"/></MixDirect></Reverb>',
+             '<Reverb Id="0"><On><Manual Value="true"/></On><DecayTime><Manual Value="800"/></DecayTime><PreDelay><Manual Value="30"/></PreDelay><MixDirect><Manual Value="0.25"/></MixDirect></Reverb>'),
         ]
         for label, before_dev, after_dev in cases:
             with self.subTest(device=label):

@@ -10,9 +10,10 @@ What is not modelled is said so, and the device is then left out of the render i
   EQ Eight   L/R and M/S modes (only plain stereo is modelled), a band with a changing gain curve (an envelope on it
              plays as the saved value)
   Gate       flipped mode, sidechain on, the look-ahead choice
-  Saturator  Color filter and output Soft Clip are not modelled
+  Saturator  curves other than Analog Clip, Soft Sine and Digital Clip; the Color filter and output Soft Clip
   Delay      ping-pong, modulation and pitch-repitch transitions are not modelled
-  Reverb     approximated as a filtered exponential noise tail (decay, pre-delay, low/high cut, dry/wet)
+  Reverb     approximated as a filtered exponential noise tail (decay, pre-delay, input band low/high cut, dry/wet);
+             early reflections, diffusion, size, chorus and freeze are not modelled
 """
 import numpy as np
 from scipy.signal import butter, fftconvolve, lfilter, sosfilt, sosfilt_zi
@@ -140,23 +141,30 @@ def gate(y, sr, d):
 
 
 # ---------------------------------------------------------------- Saturator
-def saturator(y, sr, d):
-    """Saturator on y (n, 2): drive, curve type (0 Analog Clip, 1 Soft Sine, 6 Digital Clip), output and dry/wet.
-    Returns (y, note)."""
+def saturator(y, sr, d, live_major=None):
+    """Saturator on y (n, 2): drive, the three curves HypnoMix Saturator has (Analog Clip, Soft Sine, Digital Clip as
+    Hard Clip), output and dry/wet. Type numbers follow the set's Live version (Live 12 added Bass Shaper at 2); any
+    other curve is not modelled. Returns (y, note)."""
+    from hypnomix.project.als_devices import SAT_TYPES_12, SAT_TYPES_OLD
+    typ = int(_man(d, "Type", 0) or 0)
+    name = (SAT_TYPES_12 if (live_major or 0) >= 12 else SAT_TYPES_OLD).get(typ)
+    if name not in ("Analog Clip", "Soft Sine", "Digital Clip"):
+        return y, f"{NO_MODEL} Saturator's curve ({name or f'number {typ}'}) is not modelled"
     drive_db = float(_man(d, "PreDrive", 0.0) or 0.0)
     out_db = float(_man(d, "PostDrive", 0.0) or 0.0)
     wet = float(np.clip(_man(d, "DryWet", 1.0), 0.0, 1.0))
-    typ = int(_man(d, "Type", 0) or 0)
     x = np.asarray(y, dtype=float) * (10.0 ** (drive_db / 20.0))
-    if typ == 1:                                                # Soft Sine
+    if name == "Soft Sine":
         shaped = np.sin(np.clip(x, -np.pi / 2, np.pi / 2))
-    elif typ == 6:                                              # Digital Clip (Hard Clip)
+    elif name == "Digital Clip":
         shaped = np.clip(x, -1.0, 1.0)
-    else:                                                       # Analog Clip (and fallback for other curves)
+    else:
         shaped = np.tanh(x)
     shaped = shaped * (10.0 ** (out_db / 20.0))
     out = (1.0 - wet) * np.asarray(y, dtype=float) + wet * shaped
-    return out, "approximate Saturator model"
+    left = [w for w, on in (("Color filter", bool(_man(d, "ColorOn", False))),
+                            ("output Soft Clip", float(_man(d, "PostClip", 0.0) or 0.0) > 0.5)) if on]
+    return out, "approximate Saturator model" + (f" ({' and '.join(left)} not modelled)" if left else "")
 
 
 # ---------------------------------------------------------------- Delay
@@ -187,7 +195,7 @@ def delay(y, sr, d, spb=0.5):
     wet = float(np.clip(_man(d, "DryWet", 0.5), 0.0, 1.0))
     filt_sos = None
     if bool(_man(d, "Filter_On", False)):
-        fc = float(np.clip(_man(d, "Filter_Freq", 1000.0), 40.0, 0.45 * sr))
+        fc = float(np.clip(_man(d, "Filter_Frequency", 1000.0), 40.0, 0.45 * sr))
         bw = max(float(_man(d, "Filter_Bandwidth", 4.0) or 4.0), 0.25)
         lo = float(np.clip(fc / (2.0 ** (bw / 2.0)), 20.0, 0.44 * sr))
         hi = float(np.clip(fc * (2.0 ** (bw / 2.0)), lo * 1.1, 0.48 * sr))
@@ -218,19 +226,21 @@ def reverb(y, sr, d):
     decay_ms = float(_man(d, "DecayTime", 1200.0) or 1200.0)
     decay_s = float(np.clip(decay_ms / 1000.0, 0.05, 10.0))
     pre_ms = float(np.clip(_man(d, "PreDelay", 2.5) or 0.0, 0.0, 500.0))
-    wet = float(np.clip(_man(d, "DryWet", 0.5), 0.0, 1.0))
+    wet = float(np.clip(_man(d, "MixDirect", 1.0), 0.0, 1.0))         # Live's Reverb saves Dry/Wet as MixDirect
     pre_n = int(round(pre_ms * sr / 1000.0))
     tail_n = max(16, int(round(min(decay_s * 1.25, 10.0) * sr)))
     t = np.arange(tail_n, dtype=float) / sr
     env = np.exp(-6.907755278982137 * t / decay_s)              # -60 dB at t == decay_s
     rng = np.random.default_rng(0)
     ir = rng.standard_normal((tail_n, 2)) * env[:, None]
-    if bool(_man(d, "LowCutOn", False)):
-        fc = float(np.clip(_man(d, "LowCutFreq", 100.0), 20.0, 0.45 * sr))
-        ir = sosfilt(butter(2, fc, btype="highpass", fs=sr, output="sos"), ir, axis=0)
-    if bool(_man(d, "HighCutOn", False)):
-        fc = float(np.clip(_man(d, "HighCutFreq", 8000.0), 200.0, 0.48 * sr))
-        ir = sosfilt(butter(2, fc, btype="lowpass", fs=sr, output="sos"), ir, axis=0)
+    fc = float(np.clip(_man(d, "BandFreq", 1000.0), 40.0, 0.45 * sr))  # the input band: Low Cut and High Cut
+    half = 2.0 ** (max(float(_man(d, "BandWidth", 6.0) or 6.0), 0.25) / 2.0)
+    if bool(_man(d, "BandLowOn", False)):
+        ir = sosfilt(butter(2, float(np.clip(fc / half, 20.0, 0.45 * sr)), btype="highpass", fs=sr, output="sos"),
+                     ir, axis=0)
+    if bool(_man(d, "BandHighOn", False)):
+        ir = sosfilt(butter(2, float(np.clip(fc * half, 200.0, 0.48 * sr)), btype="lowpass", fs=sr, output="sos"),
+                     ir, axis=0)
     norm = np.sqrt(np.sum(ir ** 2, axis=0)) + 1e-12
     ir = ir / norm[None, :]
     if pre_n > 0:

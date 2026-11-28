@@ -496,7 +496,7 @@ def _comp_gain(x, sr, c):
     return 10 ** (gr[: len(x)] / 20)
 
 
-def run_stock(info, y, sr, sidechain_audio, spb=0.5):
+def run_stock(info, y, sr, sidechain_audio, spb=0.5, live_major=None):
     """Apply one of Live's devices that HypnoMix models. y is (n, 2). Returns (y, note or None)."""
     from hypnomix.engineer import devices as D, sidechain as SC
     d = info["el"]
@@ -531,7 +531,7 @@ def run_stock(info, y, sr, sidechain_audio, spb=0.5):
         return devmodel.gate(y, sr, d)
     if d.tag == "Saturator":
         from hypnomix.session import devmodel
-        return devmodel.saturator(y, sr, d)
+        return devmodel.saturator(y, sr, d, live_major=live_major)
     if d.tag == "Delay":
         from hypnomix.session import devmodel
         return devmodel.delay(y, sr, d, spb=spb)
@@ -557,6 +557,9 @@ class SetRenderer:
         self.plugins = plugins                         # False: real plug-ins are left out, only hypnomix's models play
         self.root = aa.load(als).getroot()
         self.spb = 60.0 / float(R.v(self.root, ".//Tempo/Manual"))
+        from hypnomix.session import liveversion as LV
+        ver = LV.version_of(self.root)
+        self.live_major = ver[0] if ver else None      # Saturator's curve numbers moved in Live 12
         self.tracks = [t for t in self.root.find(".//Tracks")]
         self.by_id = {t.get("Id"): t for t in self.tracks}
         end, _ = R.song_end(self.root)
@@ -664,7 +667,8 @@ class SetRenderer:
                     if c.get("sc_on") and "Track." in (c.get("source_target") or ""):
                         sc = self.tap(c["source_target"])
                         row["sidechain"] = c.get("source_name") or c["source_target"]
-                y, note = run_stock(info, y, self.sr, sc, spb=getattr(self, "spb", 0.5))
+                y, note = run_stock(info, y, self.sr, sc, spb=getattr(self, "spb", 0.5),
+                                 live_major=getattr(self, "live_major", None))
                 row["status"] = ("skipped: " + note if note and note.startswith("no model") else
                                  "rendered (HypnoMix model)" + (f": {note}" if note else ""))
                 continue
