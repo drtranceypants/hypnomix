@@ -61,7 +61,8 @@
 
   HX.on('theme', readColors);
   function readColors() {
-    ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--bad', '--warn'].forEach((k) => (colors[k] = HX.css(k)));
+    ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
+    colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
     colors.light = document.documentElement.dataset.theme === 'light';
     A.dirty = true;
   }
@@ -479,8 +480,9 @@
     /* the canvas is as tall as every track; only the rows in view (and a little around them) are drawn, which keeps a
        redraw of a 200-track session about as cheap as one of ten */
     const vTop = body ? body.scrollTop - 120 : 0, vBot = body ? body.scrollTop + body.clientHeight + 120 : R.total;
+    const visTop = Math.max(0, vTop), visH = Math.max(0, Math.min(R.total, vBot) - visTop);
     const inView = (r) => r.y + r.hgt >= vTop && r.y <= vBot;
-    ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, 0, w, R.total);
+    ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, visTop, w, visH);
     // selected lane tint + lane separators
     R.forEach((r) => {
       if (!inView(r)) return;
@@ -489,7 +491,7 @@
     });
     // returns gap
     const gy = R.find((r) => r.t.isReturn || r.t.isMaster).y - GAP;
-    ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, gy, w, GAP);
+    if (gy + GAP >= visTop && gy <= visTop + visH) { ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, gy, w, GAP); }
     // grid
     /* bars from the tempo map (js/tempogrid.js): a tempo change or a ramp moves them; zoomed far out every 2nd,
        4th… bar, never a solid wash. Between them, lines for the active grid setting (its step in music beats, so
@@ -499,7 +501,7 @@
       if (gl.kind !== 'bar') continue;
       const x = Math.round(X(gl.at)) + 0.5;
       ctx.fillStyle = (gl.bar - 1) % (4 * GL.step) === 0 ? colors['--grid2'] : colors['--grid1'];
-      ctx.fillRect(x, 0, 1, R.total);
+      ctx.fillRect(x, visTop, 1, visH);
     }
     const step = snapBeats();
     if (step < 4 && step * z >= 6) {
@@ -511,13 +513,13 @@
         if (Math.abs(bar - Math.round(bar)) < 1e-6) continue;          // a bar line is drawn above
         const x = Math.round(X(HX.grid.view(mb))) + 0.5;
         ctx.globalAlpha = Math.abs(mb - Math.round(mb)) < 1e-6 ? 0.5 : 0.3;
-        ctx.fillRect(x, 0, 1, R.total);
+        ctx.fillRect(x, visTop, 1, visH);
       }
       ctx.globalAlpha = 1;
     }
     // loop
     const L = S.session.loop;
-    if (L.on) { ctx.fillStyle = colors['--acc-2']; ctx.globalAlpha = 0.35; ctx.fillRect(X(L.start), 0, (L.end - L.start) * z, R.total); ctx.globalAlpha = 1; }
+    if (L.on) { ctx.fillStyle = colors['--acc-2']; ctx.globalAlpha = 0.35; ctx.fillRect(X(L.start), visTop, (L.end - L.start) * z, visH); ctx.globalAlpha = 1; }
     // clips
     R.forEach((r) => {
       if (!inView(r)) return;
@@ -554,7 +556,7 @@
     ctx.globalAlpha = colors.light ? 0.30 : 0.2; ctx.fillStyle = col; ctx.fillRect(x, y, w, hgt); ctx.globalAlpha = 1;
     if (head) {
       ctx.fillStyle = col; ctx.fillRect(x, y, w, head);
-      ctx.fillStyle = 'rgba(0,0,0,.78)'; ctx.font = '600 9.5px ' + HX.css('--ui');
+      ctx.fillStyle = 'rgba(0,0,0,.78)'; ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
       ctx.textBaseline = 'middle';
       const label = c.name + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? (c.kind === 'midi' ? '  · reading notes…' : '  · reading peaks…') : c.noteErr ? '  · notes not read: ' + c.noteErr : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
       ctx.fillText(label, Math.max(x, 0) + 4, y + head / 2 + 0.5);
@@ -649,14 +651,25 @@
     const perPx = res / z, off = Math.round((c.offs || 0) * res);  // a trimmed mock clip starts later in its audio
     ctx.fillStyle = col;
     if (c.real) drawRealWave(ctx, c, x, w, mid, half, g, xa, xb);
-    else for (let px = xa; px < xb; px++) {
-      const i0 = off + Math.floor((px - x) * perPx), i1 = Math.max(i0 + 1, off + Math.floor((px + 1 - x) * perPx));
-      let m = 0, sum = 0, n = 0;
-      for (let i = i0; i < i1 && i < P.length; i++) { const v = P[i]; if (v > m) m = v; sum += v * v; n++; }
-      if (!n) continue;
-      const pk = Math.min(1, m * g) * half, rms = Math.min(1, Math.sqrt(sum / n) * 0.72 * g) * half;
-      ctx.globalAlpha = 0.5; ctx.fillRect(px, mid - pk, 1, pk * 2 || 1);
-      ctx.globalAlpha = 1; ctx.fillRect(px, mid - rms, 1, rms * 2 || 1);
+    else if (xa < xb) {
+      const span = xb - xa;
+      const pks = new Float32Array(span).fill(-1), rmss = new Float32Array(span).fill(-1);
+      for (let px = xa; px < xb; px++) {
+        const i0 = off + Math.floor((px - x) * perPx), i1 = Math.max(i0 + 1, off + Math.floor((px + 1 - x) * perPx));
+        let m = 0, sum = 0, n = 0;
+        for (let i = i0; i < i1 && i < P.length; i++) { const v = P[i]; if (v > m) m = v; sum += v * v; n++; }
+        if (!n) continue;
+        pks[px - xa] = Math.min(1, m * g) * half;
+        rmss[px - xa] = Math.min(1, Math.sqrt(sum / n) * 0.72 * g) * half;
+      }
+      ctx.globalAlpha = 0.5;
+      ctx.beginPath();
+      for (let k = 0; k < span; k++) { const pk = pks[k]; if (pk >= 0) ctx.rect(xa + k, mid - pk, 1, pk * 2 || 1); }
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      for (let k = 0; k < span; k++) { const rms = rmss[k]; if (rms >= 0) ctx.rect(xa + k, mid - rms, 1, rms * 2 || 1); }
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
     const showLine = g > 1.0001 || g < 0.9999, hover = A.hover === c.id || S.ui.clipId === c.id;
@@ -1208,9 +1221,9 @@
     ph.style.transform = phTop.style.transform = 'translateX(' + x.toFixed(2) + 'px)';
     // header meters
     for (const id in hdrRefs) {
-      const r = hdrRefs[id], t = HX.track(id); if (!t) continue;
-      const cv = r.meter;
+      const r = hdrRefs[id], cv = r.meter;
       if (!HX.isVisible(cv)) continue;                 // scrolled out of view: nothing to draw
+      const t = HX.track(id); if (!t) continue;
       const mh = cv.clientHeight;
       let ctx = meterCtx.get(cv);
       if (!ctx || cv._h !== mh) { ctx = HX.fitCanvas(cv, 6, mh); meterCtx.set(cv, ctx); cv._h = mh; cv._ep = -1; }

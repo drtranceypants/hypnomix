@@ -27,7 +27,21 @@
   HX.saveLayout = function (mode) {
     try { localStorage.setItem('hx.layout', mode); } catch (e) {}
   };
-  HX.track = (id) => HX.allTracks().find((t) => t.id === id);
+  /* id → position in tracks / returns: the answer is always read from the arrays themselves, so a track that was
+     moved, removed or replaced is never handed out stale; when the position no longer holds that id, it is rebuilt */
+  let trackIdxMap = new Map();
+  const trackAt = (sess, id) => { const e = trackIdxMap.get(id); const t = e && sess[e[0]][e[1]]; return t && t.id === id ? t : undefined; };
+  HX.track = (id) => {
+    const sess = S.session;
+    if (!sess) return undefined;
+    if (sess.master && sess.master.id === id) return sess.master;
+    const hit = trackAt(sess, id);
+    if (hit) return hit;
+    trackIdxMap = new Map();
+    sess.tracks.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['tracks', i]));
+    sess.returns.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['returns', i]));
+    return trackAt(sess, id);
+  };
   HX.findClip = (clipId) => {
     for (const t of HX.allTracks()) { const c = t.clips.find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }
     return (HX.takes && HX.takes.findClip(clipId)) || null;   // a region on a take lane (js/takes.js)
@@ -314,8 +328,18 @@
     HX.selectClick(e, trackId);
   };
 
-  HX.loadMock = function () {
-    S.session = HX.makeMockSession();
+  function wantBigMock(opts) {
+    if (opts && typeof opts.big === 'boolean') return opts.big;
+    try {
+      const q = typeof location !== 'undefined' && location.search;
+      if (!q) return false;
+      const v = new URLSearchParams(q).get('big');
+      return v === '1' || v === 'true';
+    } catch (_) { return false; }
+  }
+
+  HX.loadMock = function (opts) {
+    S.session = HX.makeMockSession({ big: wantBigMock(opts) });
     S.scenes = HX.buildScenes(S.session);
     S.history = []; S.future = [];
     S.ui.trackId = 't1'; S.ui.clipId = null; S.ui.trackSel = []; S.ui.selAnchor = null;
