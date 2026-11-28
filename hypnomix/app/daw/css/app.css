@@ -289,6 +289,8 @@ button { cursor: default; }
    height it was last drawn at, and must never be what makes a short row's content too tall */
 .th .meter-v { position: absolute; right: 10px; top: 3px; height: calc(100% - 6px) !important; border-radius: 1px; width: 6px; }
 .th.take { background: var(--bg0); grid-template-columns: 4px 1fr; }
+.th .th-name small.th-kit { color: var(--acc); cursor: pointer; }
+.th .th-name small.th-kit:hover, .th .th-name small.th-kit:focus-visible { text-decoration: underline; outline: none; }
 .th.take .th-name b { font-weight: 500; color: var(--tx1); }
 .th.return { background: color-mix(in srgb, var(--bg1) 85%, var(--bg3)); }
 .th.master .th-name b { letter-spacing: .04em; }
@@ -481,7 +483,15 @@ button { cursor: default; }
 .br-prev-btn:disabled { opacity: .4; cursor: default; }
 .br-prev-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--tx1); }
 .br-prev-meta { flex: none; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); }
-.br-preview audio { display: none; }
+.br-item.folder { overflow: hidden; text-overflow: ellipsis; display: block; line-height: 22px; }
+.br-item.off { color: var(--tx3); }
+.br-item.kit .br-name { font-weight: 600; }
+.br-item[draggable="true"] { cursor: grab; }
+.br-item[role="button"]:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
+.br-cat:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
+.br-note { padding: var(--s3) var(--s5); color: var(--tx3); font-size: var(--fs-xs); line-height: 1.45; white-space: normal; }
+.br-note code { display: block; margin-top: var(--s2); font-family: var(--mono); color: var(--tx2); word-break: break-all; user-select: all; }
+.br-note .btn { display: block; margin-top: var(--s3); }
 
 /* ───────────── assistant dock ───────────── */
 .assistant { display: flex; flex-direction: column; position: relative; }

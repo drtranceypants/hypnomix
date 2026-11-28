@@ -1,4 +1,5 @@
-"""Browser Places: server security (path escapes, symlinks out, non-audio, missing folders) and page drag/preview tests."""
+"""Browser Places: the folders a person adds, listed, heard and imported through the one sounds list (daw_sounds.py):
+server security (path escapes, symlinks out, non-audio, missing folders, the page's token) and the page's gestures."""
 import os
 import struct
 import tempfile
@@ -7,6 +8,7 @@ import wave
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from hypnomix.app import daw_sounds as DS
 from tests.test_daw_keys import TRACKS, run_js
 
 
@@ -47,6 +49,9 @@ class TestPlacesServerSecurity(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self._old_home = os.environ.get("HYPNOMIX_HOME")
         os.environ["HYPNOMIX_HOME"] = str(self.root / "hm")
+        self._old_other = os.environ.get("HYPNOMIX_SOUNDS_OTHER")
+        os.environ["HYPNOMIX_SOUNDS_OTHER"] = ""
+        DS._WALKS.clear()
         self._old_session = DW.ENGINE.session
         self._old_new = DW.ENGINE.new
 
@@ -82,87 +87,80 @@ class TestPlacesServerSecurity(unittest.TestCase):
     def tearDown(self):
         DW.ENGINE.session = self._old_session
         DW.ENGINE.new = self._old_new
+        DS._WALKS.clear()
+        if self._old_other is None:
+            os.environ.pop("HYPNOMIX_SOUNDS_OTHER", None)
+        else:
+            os.environ["HYPNOMIX_SOUNDS_OTHER"] = self._old_other
         if self._old_home is None:
             os.environ.pop("HYPNOMIX_HOME", None)
         else:
             os.environ["HYPNOMIX_HOME"] = self._old_home
         self._tmp.cleanup()
 
-    def test_places_list_and_persistence(self):
-        code, body = DW.handle_get("/api/daw/places", {}, "tok")
+    def listing(self):
+        code, body = DW.handle_post("/api/daw/sounds/list", {})
         self.assertEqual(code, 200)
-        ids = [p["id"] for p in body["places"]]
-        self.assertIn("session", ids)
-        self.assertIn(self.user_id, ids)
-        # Persisted in daw.json
+        return body
+
+    def test_places_list_and_persistence(self):
+        body = self.listing()
+        key = "place:" + self.user_id
+        self.assertEqual([p["id"] for p in body["places"]], ["proj", "user", key, "other"])   # one This Project, no second one
+        mine = body["places"][2]
+        self.assertEqual((mine["name"], mine["kind"], mine["removable"], mine["missing"]), ("Drums", "user", True, False))
+        self.assertEqual([it["name"] for it in body["cats"]["proj"]], ["lead"])              # the session's own audio folder
         conf = DW._conf()
         self.assertEqual(len(conf.get("places", [])), 1)
         self.assertEqual(conf["places"][0]["name"], "Drums")
-
-        # Cannot remove session
-        with self.assertRaises(ValueError):
-            DW.place_remove("session")
-        # Remove user place
         code, res = DW.handle_post("/api/daw/places", {"action": "remove", "id": self.user_id})
-        self.assertEqual(code, 200)
-        self.assertEqual([p["id"] for p in res["places"]], ["session"])
+        self.assertEqual((code, res["places"]), (200, []))
+        self.assertNotIn(key, self.listing()["cats"])
 
     def test_list_audio_files_with_metadata_and_no_escapes(self):
-        code, body = DW.handle_get("/api/daw/places/files", {"place": self.user_id}, "tok")
-        self.assertEqual(code, 200)
-        by_name = {f["name"]: f for f in body["files"]}
-        self.assertEqual(set(by_name.keys()), {"kick.wav", "snare.flac", "hat.aif", "loop.mp3"})
-        self.assertNotIn("notes.txt", by_name)
-        self.assertNotIn("escape_audio.wav", by_name)
-        self.assertNotIn("escape_txt.wav", by_name)
-        self.assertEqual(by_name["kick.wav"]["sample_rate"], 48000)
-        self.assertAlmostEqual(by_name["kick.wav"]["duration"], 0.2, places=2)
-        self.assertEqual(by_name["snare.flac"]["sample_rate"], 44100)
-        self.assertAlmostEqual(by_name["snare.flac"]["duration"], 1.0, places=2)
-        self.assertEqual(by_name["hat.aif"]["sample_rate"], 48000)
-        self.assertAlmostEqual(by_name["hat.aif"]["duration"], 0.5, places=2)
+        files = {it["name"]: it for it in self.listing()["cats"]["place:" + self.user_id]}
+        self.assertEqual(sorted(files), ["hat", "kick", "loop", "snare"])                    # no text file, no link out
+        self.assertEqual((files["kick"]["seconds"], files["kick"]["rate"]), (0.2, 48000))
+        self.assertEqual((files["snare"]["seconds"], files["snare"]["rate"]), (1.0, 44100))
+        self.assertEqual((files["hat"]["seconds"], files["hat"]["rate"]), (0.5, 48000))
+        self.assertNotIn("seconds", files["loop"])
+        self.assertEqual(files["kick"]["id"], "file:place:%s|kick.wav" % self.user_id)
+        self.assertNotIn("path", files["kick"])                                              # a row carries an id, never a path
 
-    def test_stream_valid_audio_files(self):
-        for fname, ctype in [("kick.wav", "audio/wav"), ("snare.flac", "audio/flac"), ("hat.aif", "audio/aiff"), ("loop.mp3", "audio/mpeg")]:
-            res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": fname}, "tok")
-            self.assertEqual(res[0], 200, fname)
-            self.assertEqual(res[2], ctype, fname)
-            self.assertGreater(len(res[1]), 0, fname)
+    def test_a_preview_is_short_quiet_and_only_of_a_listed_file(self):
+        import io
+        import numpy as np
+        import soundfile as sf
+        t = np.arange(48000 * 20) / 48000.0
+        sf.write(str(self.place_dir / "long.wav"), (np.sin(2 * np.pi * 220 * t) * 0.99).astype("float32"), 48000)
+        code, raw, ctype = DW.handle_post("/api/daw/sounds/preview", {"id": "file:place:%s|long.wav" % self.user_id})
+        self.assertEqual((code, ctype), (200, "audio/wav"))
+        y, rate = sf.read(io.BytesIO(raw))
+        self.assertLessEqual(len(y) / rate, DS.PREVIEW_S + 0.01)
+        self.assertLessEqual(float(np.abs(y).max()), DS.PREVIEW_PEAK + 0.001)
 
     def test_security_refuses_dotdot_escapes_symlinks_non_audio_and_missing(self):
-        # ../ escape
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": "../outside/secret.wav"}, "tok")
-        self.assertEqual(res[0], 403)
-        # absolute path
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": str(self.outside / "secret.wav")}, "tok")
-        self.assertEqual(res[0], 403)
-        # symlink pointing outside Place
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": "escape_audio.wav"}, "tok")
-        self.assertEqual(res[0], 403)
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": "escape_txt.wav"}, "tok")
-        self.assertEqual(res[0], 403)
-        # non-audio file inside Place
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": "notes.txt"}, "tok")
-        self.assertEqual(res[0], 403)
-        # missing file
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": "does_not_exist.wav"}, "tok")
-        self.assertEqual(res[0], 404)
-        # unknown place
-        res = DW.handle_get("/api/daw/places/files", {"place": "nope"}, "tok")
-        self.assertEqual(res[0], 404)
-        # missing folder on disk
+        pre = "file:place:%s|" % self.user_id
+        for bad in (pre + "../outside/secret.wav", pre + str(self.outside / "secret.wav"), pre + "escape_audio.wav",
+                    pre + "escape_txt.wav", pre + "notes.txt", pre + "does_not_exist.wav", "file:place:nope|kick.wav",
+                    "file:proj|../../samples/kick.wav", pre + "kick.wav\x00.txt"):
+            for route in ("/api/daw/sounds/preview", "/api/daw/sounds/place"):
+                r = DW.handle_post(route, {"id": bad, "bpm": 120})
+                self.assertEqual(r[0], 400, (route, bad))
+                self.assertNotIn(str(self.outside), r[1]["error"])
+        self.assertEqual(DW.handle_post("/api/daw/sounds/place", {"id": pre + "kick.wav", "bpm": 120})[1]["path"], str(self.place_dir.resolve() / "kick.wav"))
         import shutil
-        shutil.rmtree(self.place_dir)
-        res = DW.handle_get("/api/daw/places/files", {"place": self.user_id}, "tok")
-        self.assertEqual(res[0], 404)
-        res = DW.handle_get("/api/daw/places/audio", {"place": self.user_id, "file": "kick.wav"}, "tok")
-        self.assertEqual(res[0], 404)
+        shutil.rmtree(self.place_dir)                         # the folder went away: said, not an error
+        DS._WALKS.clear()
+        body = self.listing()
+        self.assertTrue(body["places"][2]["missing"])
+        self.assertEqual(body["cats"]["place:" + self.user_id], [])
+        self.assertEqual(DW.handle_post("/api/daw/sounds/preview", {"id": pre + "kick.wav"})[0], 400)
 
-
-    def test_preview_over_http_answers_byte_ranges_and_refuses_escapes(self):
+    def test_every_route_that_reads_files_wants_the_pages_token(self):
+        import json
         import threading
         import urllib.error
-        import urllib.parse
         import urllib.request
         from http.server import ThreadingHTTPServer
         from hypnomix.app import server as SV
@@ -172,49 +170,52 @@ class TestPlacesServerSecurity(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        base = f"http://127.0.0.1:{port}/api/daw/places/audio?place={self.user_id}&file="
+        base = f"http://127.0.0.1:{port}"
 
-        def get(fname, headers=None):
-            req = urllib.request.Request(base + urllib.parse.quote(fname), headers=headers or {})
+        def ask(path, body=None, token=None):
+            headers = {"Content-Type": "application/json"}
+            if token:
+                headers["X-Hypnomix"] = token
+            req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=5) as r:
-                    return r.status, r.read(), r.headers
+                    return r.status, r.read()
             except urllib.error.HTTPError as e:
-                return e.code, e.read(), e.headers
+                return e.code, e.read()
 
-        whole = (self.place_dir / "kick.wav").read_bytes()
-        code, data, h = get("kick.wav")
-        self.assertEqual((code, data, h.get("Accept-Ranges")), (200, whole, "bytes"))
-        code, data, h = get("kick.wav", {"Range": "bytes=0-99"})
-        self.assertEqual((code, data), (206, whole[:100]))
-        self.assertEqual(h.get("Content-Range"), f"bytes 0-99/{len(whole)}")
-        code, data, _ = get("kick.wav", {"Range": "bytes=-10"})
-        self.assertEqual((code, data), (206, whole[-10:]))
-        self.assertEqual(get("kick.wav", {"Range": f"bytes={len(whole)}-"})[0], 416)
-        self.assertEqual(get("../outside/secret.wav")[0], 403)
-        self.assertEqual(get("escape_audio.wav", {"Range": "bytes=0-9"})[0], 403)
+        kick = {"id": "file:place:%s|kick.wav" % self.user_id}
+        for path in ("/api/daw/places", "/api/daw/places/files?place=" + self.user_id, "/api/daw/places/audio?place=%s&file=kick.wav" % self.user_id):
+            self.assertNotEqual(ask(path)[0], 200, path)                                     # no file is read by a plain GET any more
+        for path, body in (("/api/daw/sounds/list", {}), ("/api/daw/sounds/preview", kick), ("/api/daw/sounds/place", kick),
+                           ("/api/daw/sounds/kit", {}), ("/api/daw/places", {"action": "add", "path": str(self.outside)})):
+            self.assertEqual(ask(path, body)[0], 403, path)
+            self.assertEqual(ask(path, body, "wrong")[0], 403, path)
+        code, raw = ask("/api/daw/sounds/preview", kick, SV.TOKEN)
+        self.assertEqual((code, raw[:4]), (200, b"RIFF"))
+        self.assertEqual(len(DW._conf().get("places", [])), 1)                                # the refused add added nothing
 
-    def test_listing_a_big_folder_is_bounded_and_says_truncated(self):
+    def test_listing_a_big_folder_is_bounded_and_says_so(self):
         from unittest import mock
         deep = self.place_dir
         for i in range(4):
             deep = deep / f"d{i}"
             deep.mkdir()
             _write_wav(deep / f"deep{i}.wav")
-        with mock.patch.object(DW, "MAX_PLACE_DEPTH", 2):
-            body = DW.place_files(self.user_id)
-        names = {f["name"] for f in body["files"]}
-        self.assertTrue(body["truncated"])
-        self.assertIn("deep1.wav", names)               # two folders down is still walked
-        self.assertNotIn("deep2.wav", names)
-        self.assertIn("kick.wav", names)                # the siblings of a cut-off folder are still listed
-        with mock.patch.object(DW, "MAX_PLACE_SCAN", 3):
-            body = DW.place_files(self.user_id)
-        self.assertTrue(body["truncated"])
-        self.assertNotIn("deep0.wav", {f["name"] for f in body["files"]})
-        body = DW.place_files(self.user_id)
-        self.assertFalse(body["truncated"])
-        self.assertIn("deep3.wav", {f["name"] for f in body["files"]})
+        names = lambda: {Path(f).name for f in DS.walk(self.place_dir, fresh=True)[0]}
+        with mock.patch.object(DS, "MAX_DEPTH", 2):
+            self.assertIn("deep1.wav", names())               # two folders down is still walked
+            self.assertNotIn("deep2.wav", names())
+            self.assertIn("kick.wav", names())
+        with mock.patch.object(DS, "MAX_SCAN", 3):            # entries looked at, not only files found
+            found, cut = DS.walk(self.place_dir, fresh=True)
+            self.assertTrue(cut)
+            self.assertLessEqual(len(found), 3)
+        with mock.patch.object(DS, "MAX_FILES", 2):
+            found, cut = DS.walk(self.place_dir, fresh=True)
+            self.assertEqual((len(found), cut), (2, True))
+        found, cut = DS.walk(self.place_dir, fresh=True)
+        self.assertFalse(cut)
+        self.assertIn("deep3.wav", {Path(f).name for f in found})
 
 
 class TestBrowserPage(unittest.TestCase):
@@ -237,10 +238,15 @@ El.prototype.play = function () { return Promise.resolve(); };
 var brRoot = new El('div');
 HX.$ = function (s) { return s === '#browser' ? brRoot : null; };
 HX.$$ = function () { return []; };
-var listed = [{ name: 'kick.wav', rel: 'kits/kick.wav', path: '/listed/kits/kick.wav', ext: 'wav', size: 10, duration: 0.2, sample_rate: 48000 }];
-HX.api = { inApp: true, get: function (u) {
-  if (u === '/api/daw/places') return Promise.resolve({ places: [{ id: 'u1', name: 'Drums', kind: 'user', path: '/listed', exists: true }] });
-  if (u === '/api/daw/places/files?place=u1') return Promise.resolve({ place: 'u1', files: listed, truncated: false });
+var KICK = 'file:place:u1|kits/kick.wav', posts = [];
+var listing = { cats: { sounds: [], drums: [{ id: 'gen:loop:clean:four', name: 'Four on the floor', kind: 'loop', src: 'built-in' }], clips: [], samples: [], proj: [], user: [], other: [],
+    'place:u1': [{ id: KICK, name: 'kick', kind: 'oneshot', sub: 'wav', seconds: 0.2, rate: 48000 }] },
+  places: [{ id: 'proj', name: 'This Project', kind: 'session' }, { id: 'place:u1', name: 'Drums', kind: 'user', path: '/listed', removable: true, missing: false }],
+  packs: [], plugins: [], other_apps: { on: false, found: [] }, folders: { user: '/u' } };
+HX.api = { inApp: true, get: function (u) { return Promise.reject(new Error('unexpected GET ' + u)); }, post: function (u, body) {
+  posts.push({ u: u, body: body });
+  if (u === '/api/daw/sounds/list') return Promise.resolve(listing);
+  if (u === '/api/daw/sounds/place') return Promise.resolve({ path: body.id === KICK ? '/listed/kits/kick.wav' : '/made/four.wav', name: 'x', note: '' });
   return Promise.reject(new Error('unexpected ' + u)); } };
 var calls = [];
 HX.mcp.call = function (name, args) { calls.push({ name: name, args: args }); return Promise.resolve({ imported: args.paths.slice() }); };
@@ -254,12 +260,13 @@ tick(10).then(function () {
   cat.click();
   return tick(10);
 }).then(function () {
-  out.unlisted = HX.browserDropFile(dt({ path: '/elsewhere/secret.wav', place: 'u1', rel: '../secret.wav' }));
+  out.unlisted = HX.browserDropFile(dt({ path: '/elsewhere/secret.wav', id: 'file:place:u1|../secret.wav' }));
   out.badJson = HX.browserDropFile({ getData: function () { return '{nope'; } });
-  var f = HX.browserDropFile(dt({ path: '/elsewhere/forged.wav', place: 'u1', rel: 'kits/kick.wav' }));
-  out.dropPath = f && f.path;
+  var f = HX.browserDropFile(dt({ path: '/elsewhere/forged.wav', id: KICK }));
+  out.dropId = f && f.id; out.dropHasPath = !!(f && f.path);
+  out.builtIn = HX.browserDropFile(dt({ id: 'gen:loop:clean:four' })).name;          /* a built-in sound is the same kind of row */
   /* what arrange.js does with a drop below the tracks: no target track -> new tracks at the drop beat */
-  return HX.importAudio([f.path], { trackId: null, beat: 4 });
+  return HX.browserPlace(f, { trackId: null, beat: 4 });
 }).then(function () {
   out.histAfterDrop = HX.S.history.length;
   var row = brRoot.all(function (k) { return k.attrs.role === 'button' && k.attrs.draggable === 'true'; })[0];
@@ -268,7 +275,12 @@ tick(10).then(function () {
   out.enterPrevented = !!ev.defaultPrevented;
   return tick(20);
 }).then(function () {
+  var row = brRoot.all(function (k) { return k.attrs.role === 'button' && k.attrs.draggable === 'true'; })[0];
+  row.fire('dblclick', {});                                  /* double-click: a new track at the playhead */
+  return tick(20);
+}).then(function () {
   out.calls = calls;
+  out.placed = posts.filter(function (p) { return p.u === '/api/daw/sounds/place'; }).map(function (p) { return p.body.id + '@' + p.body.bpm + '/' + p.body.rate; });
   out.histAfterEnter = HX.S.history.length;
   out.params = HX.S.history.map(function (x) { return x.ops.length + ':' + x.ops[0].param; });
   print(JSON.stringify(out));
@@ -277,24 +289,28 @@ tick(10).then(function () {
         self.assertTrue(r["placeShown"])
         self.assertIsNone(r["unlisted"])
         self.assertIsNone(r["badJson"])
-        self.assertEqual(r["dropPath"], "/listed/kits/kick.wav")     # the listed path, never the one the drag data names
+        self.assertEqual((r["dropId"], r["dropHasPath"]), ("file:place:u1|kits/kick.wav", False))   # the listed row; the app works out its path
+        self.assertEqual(r["builtIn"], "Four on the floor")
         self.assertEqual(r["rowTabIndex"], "0")
         self.assertTrue(r["enterPrevented"])
-        self.assertEqual([c["name"] for c in r["calls"]], ["session_import_audio", "session_import_audio"])
-        drop, enter = r["calls"][0]["args"], r["calls"][1]["args"]
+        self.assertEqual(r["placed"], ["file:place:u1|kits/kick.wav@120/48000"] * 3)
+        self.assertEqual([c["name"] for c in r["calls"]], ["session_import_audio"] * 3)
+        drop, enter, dbl = (c["args"] for c in r["calls"])
+        self.assertEqual((dbl["mode"], dbl["position_samples"]), ("new_tracks", 48000))
+        self.assertNotIn("track_id", dbl)
         self.assertEqual((drop["mode"], drop["paths"], drop["position_samples"]), ("new_tracks", ["/listed/kits/kick.wav"], 96000))
         self.assertNotIn("track_id", drop)
         self.assertEqual((enter["mode"], enter["track_id"], enter["position_samples"]), ("to_track", "a", 48000))
-        self.assertEqual((r["histAfterDrop"], r["histAfterEnter"]), (1, 2))
-        self.assertEqual(r["params"], ["1:regionImport", "1:regionImport"])
+        self.assertEqual((r["histAfterDrop"], r["histAfterEnter"]), (1, 3))        # drop, Enter, double-click: one undo step each
+        self.assertEqual(r["params"], ["1:regionImport"] * 3)
 
     def test_arrange_drop_imports_the_browser_listed_file(self):
         arr = (Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js" / "arrange.js").read_text(encoding="utf-8")
         i = arr.index("if (isBrowser) {")
         branch = arr[i:arr.index("return;\n      }", i)]
         self.assertIn("HX.browserDropFile(e.dataTransfer)", branch)
-        self.assertIn("HX.importAudio([f.path], { trackId: tg.t && tg.t.id, beat: tg.beat })", branch)
-        self.assertNotIn("data.path", branch)
+        self.assertIn("HX.browserPlace(f, { trackId: tg.t && tg.t.id, beat: tg.beat })", branch)
+        self.assertNotIn(".path", branch)
 
     def test_drop_import_calls_session_import_audio_with_one_undo_step(self):
         r = run_js(self, TRACKS + r"""
@@ -344,7 +360,11 @@ HX.importAudio(['/samples/kick.wav'], { trackId: 'a', beat: 4 }).then(function (
         app = (root / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("drawPreview", br)
         self.assertNotIn("prevCv", br)
-        self.assertIn("/api/daw/places/audio?place=", br)
+        self.assertNotIn("/api/daw/places/", br)                      # no plain GET reads a file: the one list, the one preview
+        self.assertNotIn("<audio", br)
+        self.assertNotIn("h('audio'", br)
+        self.assertEqual(br.count("/api/daw/sounds/preview"), 1)
+        self.assertEqual(br.count("createBufferSource"), 1)
         self.assertIn("application/x-hypnomix-audio", br)
         self.assertIn("application/x-hypnomix-audio", arr)
         self.assertIn("stopBrowserPreview", app)
