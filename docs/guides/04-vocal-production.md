@@ -231,6 +231,7 @@ Both take `--report` to analyse without writing anything, and neither ever overw
 ```bash
 hypnomix clipmatch --als "Song.als" --track "Lead Vox"            # report only
 hypnomix clipmatch --als "Song.als" --track "Lead Vox" --apply    # sets Clip Gain in the open set
+hypnomix clipmatch --project "Song.rpp" --track "Lead Vox" --apply "Song (matched).rpp"  # REAPER or HypnoMix Studio (.ardour)
 ```
 
 Matches loudness while the part is sounding (not over the silence between phrases) and reports tone

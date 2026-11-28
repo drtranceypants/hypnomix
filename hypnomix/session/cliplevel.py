@@ -13,6 +13,8 @@ clips. A clip more than --under dB (4) under their median is proposed for a clip
 Usage:
   hypnomix cliplevel SET.als [--names names.json] [--renders DIR] [--json OUT.json]
   hypnomix cliplevel SET.als --apply NEW.als --ids cliplevel-1,cliplevel-3
+  hypnomix cliplevel PROJECT.rpp --apply NEW.rpp --ids cliplevel-1
+  hypnomix cliplevel SESSION.ardour --apply NEW.ardour --ids cliplevel-1
 Renders come from DIR if given (the scan's vocal renders), otherwise the vocal tracks are rendered (no Live) into a
 scratch folder (hypnomix-render-… under ~/.hypnomix/cache/tmp, announced when it is over about 1 GB) that is removed
 when the command ends, an error or Ctrl-C included.
@@ -158,6 +160,21 @@ def main():
     ap.add_argument("--apply", metavar="NEW.als"); ap.add_argument("--ids")
     a = ap.parse_args()
     src = Path(a.als)
+    from hypnomix import project as PJ
+    if PJ.daw_of(src) in ("reaper", "ardour"):
+        from hypnomix.session import cliplevel_project as CP
+        props, meta = CP.propose(src, a.names, a.under, a.max_raise, a.lead_margin)
+        fs = CP.findings(props)
+        print(f"{src.name}: lower harmonies {', '.join(meta.get('lower', [])) or '-'}; {len(fs)} clip(s) sitting too low")
+        for f in fs:
+            print(f"  {f['id']:<13} {f['track']:<22} {f['where']:<8} {f['fix'].split('. An option')[0]}")
+        if a.json:
+            Path(a.json).write_text(json.dumps({"tool": "cliplevel", "project": str(src), "findings": fs}, indent=1), encoding="utf-8")
+        if a.apply:
+            want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
+            done = CP.apply(src, a.apply, props, fs, want)
+            print(f"wrote {a.apply}: {done} clip(s) raised")
+        return
     props, meta = propose(src, a.names, a.renders, a.under, a.max_raise, a.lead_margin)
     fs = findings(props)
     print(f"{src.name}: lower harmonies {', '.join(meta.get('lower', [])) or '-'}; {len(fs)} clip(s) sitting too low")
