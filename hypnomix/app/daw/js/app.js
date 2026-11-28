@@ -770,7 +770,7 @@
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
-    if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
+    if (mod && e.altKey && e.code === 'KeyN' && !e.shiftKey) { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
     if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }

@@ -141,10 +141,38 @@ print(JSON.stringify(out));
 
     def test_m8_shortcut_in_shortcuts_overlay(self):
         out = run_add_track_js(self, r"""
-var found = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Shift+T') >= 0; });
-print(JSON.stringify({ found: found }));
+var found = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Alt+N') >= 0; });
+var old = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Shift+T') >= 0; });
+var seen = {}, dupes = [];
+(HX.SHORTCUTS || []).forEach(function (s) {
+  if (['Transport', 'Editing', 'Views', 'Browser', 'Assistant'].indexOf(s.group) < 0) return;
+  (s.binds || []).forEach(function (b) {
+    if (b.indexOf('Mod+') === 0 || b.indexOf('Alt+') === 0) {
+      if (seen[b]) dupes.push([b, seen[b], s.label]);
+      else seen[b] = s.label;
+    }
+  });
+});
+print(JSON.stringify({ found: found, old: old, dupes: dupes }));
 """, scripts=("shortcuts.js",))
-        self.assertEqual(len(out["found"]), 1, "Mod+Shift+T must be listed in HX.SHORTCUTS")
+        self.assertEqual(len(out["found"]), 1, "Mod+Alt+N must be listed in HX.SHORTCUTS")
+        self.assertEqual(len(out["old"]), 0, "Mod+Shift+T clashes with browser reopen-tab and must not be bound")
+        self.assertEqual(out["dupes"], [], f"Colliding modifier shortcuts in HX.SHORTCUTS: {out['dupes']}")
+
+    def test_add_track_shortcut_opens_menu_and_adds_track(self):
+        app_js = (JS / "app.js").read_text(encoding="utf-8")
+        self.assertIn("mod && e.altKey && e.code === 'KeyN'", app_js)
+        self.assertNotIn("e.shiftKey && e.key.toLowerCase() === 't'", app_js)
+        out = run_add_track_js(self, SETUP_ARRANGE + r"""
+HX.mcp = { connected: false, has: function () { return false; } };
+HX.mountArrange();
+HX.openAddTrackMenu();
+var menu = document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
+if (menu) menu.querySelectorAll('button')[0].click();
+print(JSON.stringify({ hasMenu: !!menu, tracksAfter: HX.S.session.tracks.length }));
+""")
+        self.assertTrue(out["hasMenu"])
+        self.assertEqual(out["tracksAfter"], 1)
 
 
 # the page's own script order: regions.js shares HX.opHandlers and takes every op that is not storeOwned

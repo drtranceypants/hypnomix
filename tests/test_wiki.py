@@ -697,6 +697,18 @@ class WikiQA(unittest.TestCase):
         r = subprocess.run([node, "-e", script], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_wiki_hash_cleared_on_tab_leave_and_shared_link_opens_article(self):
+        """Leaving Wiki clears #wiki/<id> so reload still auto-opens teacher mode; a shared #wiki/<id> opens that article."""
+        from hypnomix.app import ui
+        go_fn = ui.PAGE[ui.PAGE.index("function go("):ui.PAGE.index("// Keep the keyboard")]
+        self.assertIn("location.hash.startsWith('#wiki/')", go_fn)
+        self.assertIn("view !== 'wiki'", go_fn)
+        from_hash = ui.PAGE[ui.PAGE.index("function fromHash("):ui.PAGE.index("window.addEventListener('hashchange'")]
+        self.assertIn("v.startsWith('wiki/')", from_hash)
+        self.assertIn("wikiOpen(", from_hash)
+        start_fn = ui.PAGE[ui.PAGE.index("function start("):ui.PAGE.index("document.addEventListener('DOMContentLoaded'")]
+        self.assertIn("location.hash.slice(1).startsWith('wiki/')", start_fn)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -67,8 +67,8 @@
   .tour-acts { justify-content: flex-start; }
   .tour-title { font-size: var(--fs-l); }
 }
-/* 1001–1100 px: wrap the top bar onto two rows and hide the version label (already in the status bar) so Tour, Theme and ? stay on screen */
-@media (max-width: 1100px) {
+/* 1001–1400 px: wrap the top bar onto two rows and hide the version label (already in the status bar) so Tour, Theme and ? stay on screen */
+@media (max-width: 1400px) {
   .app { --top-h: 72px; }
   .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
   .topbar .top-right { flex-wrap: wrap; }

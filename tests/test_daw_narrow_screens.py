@@ -63,15 +63,16 @@ class NarrowScreenLayoutM13(unittest.TestCase):
         self.assertRegex(tour, r"--top-h:\s*auto")
 
 
-class TopBar1024To1100m24(unittest.TestCase):
-    """m24: at 1024-1100 px the top bar wraps so Tour, Theme and ? stay on screen."""
+class TopBar1024To1400m24(unittest.TestCase):
+    """m24 / QA follow-up: from 1001 to 1400 px (covering 1100, 1200, 1280 and 1366 px) the top bar wraps so Tour, Theme and ? stay on screen."""
 
-    def test_topbar_wraps_at_1100px(self):
+    def test_topbar_wraps_up_to_1400px(self):
         tour_css = read("css/tour.css")
-        blocks = [b for b in media_blocks(tour_css) if "max-width: 1100px" in b]
-        self.assertGreaterEqual(len(blocks), 1, "missing @media (max-width: 1100px) rule in tour.css")
+        blocks = [b for b in media_blocks(tour_css) if "max-width: 1400px" in b]
+        self.assertGreaterEqual(len(blocks), 1, "missing @media (max-width: 1400px) rule in tour.css")
         block = "\n".join(blocks)
         self.assertIn("flex-wrap: wrap", block)
+        self.assertIn(".topbar .ver { display: none; }", block)
         self.assertRegex(block, r"--top-h:\s*\d+px")
 
 
