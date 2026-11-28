@@ -252,6 +252,52 @@ def ease(track, t, size_db, amount=0.5, ease_s=0.3, pre_s=0.01):
     shape_range(env, _Factor([t0, t1, t2], fn), t0, t2)
 
 
+def find_envelope(track, target):
+    """Find an active envelope chunk on `track` by model label ('Volume', 'Pan', '<Device>/param N', ...).
+    Returns (chunk, is_volume_like) or (None, False)."""
+    from hypnomix.project import reaper as RP
+    low = str(target or "").strip().lower()
+    tr = track.native
+    def _active(ch):
+        act = ch.line("ACT")
+        return act is None or len(act.tokens) <= 1 or act.tokens[1] != "0"
+    for ch in tr.chunks():
+        if ch.name in RP.ENV_NAMES or ch.name.startswith("AUXVOLENV"):
+            lab = RP.ENV_NAMES.get(ch.name, "Send volume")
+            if lab.lower() == low and _active(ch):
+                vol_like = ch.name in ("VOLENV2", "VOLENV", "VOLENV3") or ch.name.startswith("AUXVOLENV")
+                return ch, vol_like
+    chain = tr.chunk("FXCHAIN")
+    if chain is not None:
+        last_name = None
+        for c in chain.children:
+            if not isinstance(c, rpp.Chunk):
+                continue
+            if c.name in RP.FX_TAGS:
+                label = c.tokens[1] if len(c.tokens) > 1 else c.name
+                last_name = label.split(":", 1)[1].strip() if ":" in label else Path(label).stem
+            elif c.name == "PARMENV" and last_name is not None:
+                idx = c.tokens[1].split(":")[0] if len(c.tokens) > 1 else "?"
+                if f"{last_name}/param {idx}".lower() == low and _active(c):
+                    return c, False
+    return None, False
+
+
+def write_envelope_points(env, pts, clamp=None):
+    """Replace the PT lines of any envelope chunk (VOLENV2, PANENV2, PARMENV, AUXVOLENV, ...) with `pts` [(t, v)]."""
+    old = env.lines("PT")
+    ind = old[0].indent if old else env._child_indent()
+    at = env.children.index(old[0]) if old else len(env.children)
+    for ln in old:
+        env.children.remove(ln)
+    for k, (t, v) in enumerate(sorted(pts, key=lambda q: q[0])):
+        val = float(v)
+        if clamp is not None:
+            val = max(clamp[0], min(clamp[1], val))
+        env.add(rpp.Line(["PT", float(t), val, 0], indent=ind), at=at + k)
+    return len(pts)
+
+
 def _layout(project, new, extra_sends=()):
     """Write the tracks in the order `new` (Track objects, each with .parent and .index = its CURRENT position, or
     None for a track that is new): folder lines (ISBUS) rebuilt from the nesting, every send (AUXRECV, which names

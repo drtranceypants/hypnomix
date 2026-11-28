@@ -1,0 +1,284 @@
+"""Tests for hypnomix automation list/show/offset/dip on REAPER (.rpp) and HypnoMix Studio (.ardour) projects."""
+import contextlib
+import io
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import soundfile as sf
+
+from hypnomix import project as PJ
+from hypnomix.project import ardour_edit as AE
+from hypnomix.project import rpp_edit as RE
+from hypnomix.session import automation as AUTO
+
+SR = 48000
+SC = 282240000
+
+
+def _a(sec):
+    return f"a{int(round(sec * SC))}"
+
+
+def _run_cli(argv):
+    buf, err = io.StringIO(), io.StringIO()
+    code = 0
+    with mock.patch.object(sys, "argv", ["automation", *argv]), \
+            contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+        try:
+            AUTO.main()
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 1
+            if isinstance(e.code, str):
+                err.write(e.code)
+    return code, buf.getvalue(), err.getvalue()
+
+
+def _make_rpp(folder):
+    text = """<REAPER_PROJECT 0.1 "7.86/macOS-arm64" 1700000000
+  TEMPO 120 4 4
+  SAMPLERATE 48000 1 0
+  <TRACK {11111111-1111-1111-1111-111111111111}
+    NAME "Lead Vocal"
+    VOLPAN 1 0 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+    <VOLENV2
+      EGUID {22222222-2222-2222-2222-222222222222}
+      ACT 1 -1
+      VIS 1 1 1
+      LANEHEIGHT 0 0
+      ARM 0
+      DEFSHAPE 0 -1 -1
+      VOLTYPE 1
+      PT 0 1 0
+      PT 8 0.5 0
+    >
+    <FXCHAIN
+      SHOW 0
+      LASTSEL 0
+      DOCKED 0
+      BYPASS 0 0 0
+      <JS "JS: Demo Filter" ""
+        0.5 - - -
+      >
+      <PARMENV 0:0 0 1 0.5
+        EGUID {33333333-3333-3333-3333-333333333333}
+        ACT 1 -1
+        VIS 1 1 1
+        LANEHEIGHT 0 0
+        ARM 0
+        DEFSHAPE 0 -1 -1
+        PT 0 0.25 0
+        PT 4 0.75 0
+      >
+    >
+  >
+  <TRACK {44444444-4444-4444-4444-444444444444}
+    NAME "Music Bus"
+    VOLPAN 1 0 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 1 1
+  >
+  <TRACK {55555555-5555-5555-5555-555555555555}
+    NAME "Drums"
+    VOLPAN 1 0 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 2 -1
+  >
+>
+"""
+    p = folder / "Demo.rpp"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def _make_ardour(folder, with_gain_env=False):
+    d = folder / "Demo"
+    af = d / "interchange" / "Demo" / "audiofiles"
+    af.mkdir(parents=True)
+    for f in ("lead.wav", "drums.wav"):
+        sf.write(af / f, np.zeros(20 * SR, dtype=np.float32), SR, subtype="FLOAT")
+    ev_block = (
+        f'<AutomationList automation-id="gain" id="206" state="Play"><events>\n'
+        f'{_a(0.0)} 0.5\n{_a(10.0)} 0.5\n</events></AutomationList>'
+    ) if with_gain_env else '<AutomationList automation-id="gain" id="206" state="Off"/>'
+    text = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Session version="7003" name="Demo" sample-rate="{SR}">
+  <Sources>
+    <Source name="lead.wav" type="audio" flags="" id="10" channel="0" origin=""/>
+    <Source name="drums.wav" type="audio" flags="" id="11" channel="0" origin=""/>
+  </Sources>
+  <Routes>
+    <Route version="7003" id="100" name="Master" default-type="audio">
+      <PresentationInfo order="0" flags="MasterOut,OrderSet"/>
+      <Processor id="101" name="Amp" active="1" type="amp"><Controllable name="gaincontrol" value="1"/></Processor>
+    </Route>
+    <Route version="7003" id="200" name="Lead Vocal" default-type="audio" audio-playlist="500">
+      <PresentationInfo order="1" flags="AudioTrack,OrderSet"/>
+      <Controllable name="mute" value="0"/>
+      <Processor id="201" name="Trim" active="1" type="trim"><Automation><AutomationList automation-id="trim" id="205" state="Off"/></Automation><Controllable name="trimcontrol" value="1"/></Processor>
+      <Processor id="202" name="Amp" active="1" type="amp"><Automation>{ev_block}</Automation><Controllable name="gaincontrol" value="0.5"/></Processor>
+    </Route>
+    <Route version="7003" id="220" name="Drums" default-type="audio" audio-playlist="501">
+      <PresentationInfo order="2" flags="AudioTrack,OrderSet"/>
+      <IO name="Drums" direction="Output"><Port name="Drums/audio_out 1"><Connection other="Music Bus/audio_in 1"/></Port></IO>
+      <Controllable name="mute" value="0"/>
+      <Processor id="222" name="Amp" active="1" type="amp"><Automation><AutomationList automation-id="gain" id="226" state="Off"/></Automation><Controllable name="gaincontrol" value="1"/></Processor>
+    </Route>
+    <Route version="7003" id="300" name="Music Bus" default-type="audio">
+      <PresentationInfo order="3" flags="AudioBus,OrderSet"/>
+      <Controllable name="mute" value="0"/>
+      <Processor id="302" name="Amp" active="1" type="amp"><Automation><AutomationList automation-id="gain" id="306" state="Off"/></Automation><Controllable name="gaincontrol" value="1"/></Processor>
+    </Route>
+  </Routes>
+  <Playlists>
+    <Playlist id="500" name="Lead Vocal" type="audio">
+      <Region name="Lead.1" muted="0" opaque="1" start="{_a(0)}" length="{_a(20)}@{_a(0)}" layering-index="0" scale-amplitude="1"
+              fade-in-active="0" fade-out-active="0" type="audio" source-0="10"/>
+    </Playlist>
+    <Playlist id="501" name="Drums" type="audio">
+      <Region name="Drums.1" muted="0" opaque="1" start="{_a(0)}" length="{_a(20)}@{_a(0)}" layering-index="0" scale-amplitude="1"
+              fade-in-active="0" fade-out-active="0" type="audio" source-0="11"/>
+    </Playlist>
+  </Playlists>
+  <TempoMap superclocks-per-second="{SC}">
+    <Tempos><Tempo npm="120" enpm="120" note-type="4" type="Constant" sclock="0" quarters="0:0" bbt="1|1|0" omega="0"/></Tempos>
+    <Meters><Meter note-value="4" divisions-per-bar="4" sclock="0" quarters="0:0" bbt="1|1|0"/></Meters>
+    <MusicTimes/>
+  </TempoMap>
+</Session>
+"""
+    p = d / "Demo.ardour"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+class TestReaperAutomation(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.folder = Path(self._td.name)
+        self.rpp = _make_rpp(self.folder)
+        self.orig_bytes = self.rpp.read_bytes()
+
+    def test_list_and_show(self):
+        code, out, err = _run_cli(["list", str(self.rpp)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Lead Vocal", out)
+        self.assertIn("Volume", out)
+        self.assertIn("Demo Filter/param 0", out)
+
+        code, out, err = _run_cli(["show", str(self.rpp), "Lead Vocal", "Volume"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.00 dB", out)
+        self.assertIn("-6.02 dB", out)
+
+        code, out, err = _run_cli(["show", str(self.rpp), "Lead Vocal", "Demo Filter/param 0"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.25", out)
+        self.assertIn("0.75", out)
+
+    def test_offset_volenv_and_parmenv(self):
+        out_vol = self.folder / "Demo-vol.rpp"
+        code, out, err = _run_cli(["offset", str(self.rpp), str(out_vol), "Lead Vocal", "Volume", "-2"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
+        self.assertEqual(RE.check(self.rpp, out_vol), [])
+        proj = PJ.load(out_vol)
+        pts = proj.track("Lead Vocal").envelopes["Volume"]
+        self.assertAlmostEqual(20 * math.log10(pts[0][1]), -2.0, places=2)
+        self.assertAlmostEqual(20 * math.log10(pts[1][1]), -8.02, places=1)
+
+        out_prm = self.folder / "Demo-prm.rpp"
+        code, out, err = _run_cli(["offset", str(self.rpp), str(out_prm), "Lead Vocal", "Demo Filter/param 0", "0.1"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(RE.check(self.rpp, out_prm), [])
+        proj2 = PJ.load(out_prm)
+        ppts = proj2.track("Lead Vocal").envelopes["Demo Filter/param 0"]
+        self.assertAlmostEqual(ppts[0][1], 0.35, places=4)
+        self.assertAlmostEqual(ppts[1][1], 0.85, places=4)
+
+    def test_dip_and_guardrails(self):
+        out_dip = self.folder / "Demo-dip.rpp"
+        code, out, err = _run_cli(["dip", str(self.rpp), str(out_dip), "Lead Vocal", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
+        self.assertEqual(RE.check(self.rpp, out_dip), [])
+        proj = PJ.load(out_dip)
+        pts = proj.track("Lead Vocal").envelopes["Volume"]
+        self.assertTrue(any(abs(t - 4.0) < 1e-3 for t, _ in pts))
+
+        # Refuse overwriting source
+        code, _, err = _run_cli(["dip", str(self.rpp), str(self.rpp), "Lead Vocal", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("overwrite", err.lower())
+
+        # Refuse output in another folder
+        other = self.folder / "sub"
+        other.mkdir()
+        code, _, err = _run_cli(["dip", str(self.rpp), str(other / "Demo-2.rpp"), "Lead Vocal", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("same folder", err.lower())
+
+        # Refuse > 3 dB move
+        code, _, err = _run_cli(["dip", str(self.rpp), str(self.folder / "Demo-big.rpp"), "Lead Vocal", "Volume", "-5", "3", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("3 dB", err)
+
+        # Refuse bus carrying non-vocals
+        code, _, err = _run_cli(["dip", str(self.rpp), str(self.folder / "Demo-bus.rpp"), "Music Bus", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("Drums", err)
+
+
+class TestArdourAutomation(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.folder = Path(self._td.name)
+
+    def test_list_show_offset_and_dip(self):
+        src = _make_ardour(self.folder, with_gain_env=True)
+        orig_bytes = src.read_bytes()
+
+        code, out, err = _run_cli(["list", str(src)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Lead Vocal", out)
+        self.assertIn("Volume", out)
+
+        code, out, err = _run_cli(["show", str(src), "Lead Vocal", "Volume"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("-6.02 dB", out)
+
+        out_off = src.parent / "Demo-offset.ardour"
+        code, out, err = _run_cli(["offset", str(src), str(out_off), "Lead Vocal", "Volume", "-2"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(src.read_bytes(), orig_bytes)
+        self.assertEqual(AE.check(src, out_off, automation=True), [])
+        proj = PJ.load(out_off)
+        pts = proj.track("Lead Vocal").envelopes["Volume"]
+        self.assertTrue(any(abs(20 * math.log10(v) - (-8.02)) < 0.15 for _, v in pts))
+
+        out_dip = src.parent / "Demo-dip.ardour"
+        code, out, err = _run_cli(["dip", str(src), str(out_dip), "Lead Vocal", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(src.read_bytes(), orig_bytes)
+        self.assertEqual(AE.check(src, out_dip, automation=True), [])
+
+        # Refuse overwriting source
+        code, _, err = _run_cli(["dip", str(src), str(src), "Lead Vocal", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 2)
+
+        # Refuse bus carrying non-vocals
+        code, _, err = _run_cli(["dip", str(src), str(src.parent / "Demo-bus.ardour"), "Music Bus", "Volume", "-2", "3", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("Drums", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

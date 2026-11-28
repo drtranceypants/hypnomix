@@ -222,7 +222,7 @@ def _list_of(rt, control):
     return None, None
 
 
-def write_file(p, track, control, pts, step=0.05):
+def write_file(p, track, control, pts, step=0.05, allow_existing=False):
     """The points into the route's AutomationList in the loaded session (save it with ardour_edit.save). Level moves
     are written as S-curves point by point (the file has no curve to ask for), gains as the session stores them (linear)."""
     import xml.etree.ElementTree as ET
@@ -234,7 +234,8 @@ def write_file(p, track, control, pts, step=0.05):
     if al is None:
         raise ValueError(f"{track.name}: no {control} automation list in the session")
     ev = al.find("events")
-    if (ev is not None and (ev.text or "").strip()) or al.get("state", "Off") != "Off":
+    has_existing = (ev is not None and bool((ev.text or "").strip())) or al.get("state", "Off") != "Off"
+    if has_existing and not allow_existing:
         raise ValueError(f"{track.name}: its {control} already has automation; make these moves by hand")
     from pathlib import Path
     from hypnomix.engineer import automation_original as AO
@@ -247,7 +248,14 @@ def write_file(p, track, control, pts, step=0.05):
         cur = 20 * math.log10(base) if isinstance(base, (int, float)) and base > 0 else None
     else:
         cur = base
-    lane = {"pointList": [], "state": "manual"}
+    ctx = AE.Ctx(p)
+    if has_existing and allow_existing:
+        raw_pts = AR.events(al, ctx.clock)
+        lane_pts = [[t, (20 * math.log10(v) if v > 0 else None) if level else v] for t, v in raw_pts]
+        lane = {"pointList": lane_pts, "state": "play" if lane_pts and al.get("state", "Off") != "Off" else "manual"}
+        args["mode"] = "replace-all"
+    else:
+        lane = {"pointList": [], "state": "manual"}
     line = entry = None
     why = ""
     if level:
@@ -264,7 +272,6 @@ def write_file(p, track, control, pts, step=0.05):
             raise ValueError(f"the lane's original line could not be kept in the session's folder ({AO.FILE}): "
                              f"{getattr(e, 'strerror', None) or e}")
     dense = RULES.s_points(pts, step) if level else list(pts)
-    ctx = AE.Ctx(p)
     if ev is None:
         ev = ET.SubElement(al, "events")
     ev.text = "\n" + "".join(f"{ctx.fmt(t)} {AE.num(10 ** (v / 20) if level else v)}\n" for t, v in dense)
