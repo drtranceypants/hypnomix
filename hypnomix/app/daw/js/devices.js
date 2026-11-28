@@ -262,6 +262,7 @@
         h('span', null, 'Source'), h('span', null, c.real ? 'HypnoMix Studio region' : 'mock peaks')),
       cv);
     chain.append(wrap);
+    /* the envelope first (it puts the canvas in its own column), then the warp strip on top of the canvas */
     if (HX.envelope && c.kind !== 'midi') HX.envelope.mount(wrap, cv, t, c, () => drawClipDetail(cv, t, c));
     if (HX.warp) HX.warp.mountClip(wrap, cv, t, c);
     requestAnimationFrame(() => drawClipDetail(cv, t, c));

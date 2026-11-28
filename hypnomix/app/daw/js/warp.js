@@ -271,10 +271,11 @@
       'data-info': 'Clear all warp markers on ' + c.name + ' (returns to original timing)',
     }, 'Clear warp');
 
-    /* move canvas into stage so overlay sits directly on top of the waveform */
-    if (cv.parentNode === wrap) {
-      wrap.replaceChild(stage, cv);
-    }
+    /* The stage takes the canvas's place wherever it sits: straight in the Clip panel, or inside the
+       gain envelope's column when that editor is mounted too. The overlay is a strip along the top of
+       the waveform (css), so the envelope keeps the pointer on the waveform below it. */
+    const holder = cv.parentNode;
+    if (holder && holder.replaceChild) holder.replaceChild(stage, cv);
     stage.append(cv, overlay, badge);
 
     const props = wrap.querySelector('.props');
