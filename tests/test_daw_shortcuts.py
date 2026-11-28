@@ -71,6 +71,8 @@ function makeEl(tag) {
       }
     },
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    toggleAttribute(k, f) { const on = f === undefined ? !(k in this.attrs) : !!f; if (on) this.attrs[k] = ''; else delete this.attrs[k]; return on; },
     append(...nodes) {
       for (const n of nodes) {
         if (n == null || n === false) continue;
