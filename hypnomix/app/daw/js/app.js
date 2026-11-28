@@ -103,7 +103,7 @@
     tempoMoved += Math.abs(dy);
     if (tempoMoved < 2) return;
     const next = HX.clamp(Math.round((S.session.tempo + dy * (fine ? 0.01 : 0.25)) * 100) / 100, HX.tempo.MIN_BPM, HX.tempo.MAX_BPM);
-    HX.tempo.applyLocalBpm(next);
+    HX.tempo.previewBpm(next);
   }, () => {
     if (tempoField.classList.contains('editing')) return;
     if (tempoMoved < 2) { openTempoEdit(); return; }

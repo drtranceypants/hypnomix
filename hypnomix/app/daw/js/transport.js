@@ -304,6 +304,13 @@
     if (el) el.textContent = bpm.toFixed(2);
   }
 
+  /* a live preview (drag or tap) remembers the tempo it started from, so a refused edit goes back to it */
+  let previewBase = null;
+  function previewBpm(bpm) {
+    if (previewBase === null) previewBase = S.session.tempo;
+    applyLocalBpm(bpm);
+  }
+
   function applyLocalMeter(num, den) {
     S.session.meter = [num, den];
     S.session.sig = [num, den];
@@ -319,6 +326,7 @@
     canEditTempo: () => !HX.mcp.connected || HX.mcp.has('tempo_set_points'),
     canEditMeter: () => !HX.mcp.connected || HX.mcp.has('tempo_set_meter'),
     applyLocalBpm,
+    previewBpm,
 
     async setBpm(raw) {
       const bpm = parseBpm(raw);
@@ -336,7 +344,8 @@
         return false;
       }
       if (busy()) return false;
-      const before = S.session.tempo;
+      const before = previewBase !== null ? previewBase : S.session.tempo;
+      previewBase = null;
       try {
         let multi = false;
         if (HX.mcp.has('tempo_get_map')) {
@@ -403,6 +412,7 @@
 
     tap(nowMs) {
       const now = typeof nowMs === 'number' ? nowMs : performance.now();
+      if (!HX.tempo.canEditTempo()) { HX.toast('Tempo editing is not yet available in Studio.', 3600); return { count: 0, bpm: null }; }
       if (tapTimes.length && now - tapTimes[tapTimes.length - 1] > TAP_RESET_MS) {
         tapTimes = [];
         tapPendingBpm = null;
@@ -424,7 +434,7 @@
       const bpm = parseBpm(60000 / avgMs);
       if (bpm === null) return { count: tapTimes.length, bpm: null };
 
-      applyLocalBpm(bpm);
+      previewBpm(bpm);
       tapPendingBpm = bpm;
       clearTimeout(tapTimer);
       const delay = Math.min(1800, Math.max(800, Math.round(avgMs * 1.5)));
