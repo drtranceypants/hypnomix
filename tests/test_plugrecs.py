@@ -409,5 +409,21 @@ class ReaperMain(unittest.TestCase):
         self.assertEqual(self._main(box(0, 1)), [(True, False), (False, True)])
 
 
+class StudioDefaultsCoverage(unittest.TestCase):
+    def test_ardour_with_defaults_covers_inserted_jobs(self):
+        p = proj(daw="ardour", tracks=[("Lead Vox", "audio", []), ("Bass", "audio", [])])
+        f = [dict(id="f1", tool="clean", kind="hiss", track="Lead Vox", problem="Hiss under the noise floor", fix=""),
+             dict(id="f2", tool="x", kind="y", track="Lead Vox", problem="Rumble under 80 Hz", fix="")]
+        d_off = plan(p, found=[row("Youlean Loudness Meter 2", "lv2")], findings=f, with_defaults=False)
+        self.assertEqual(set(recs(d_off, "Lead Vox")), {"compressor", "eq", "denoise"})
+        self.assertEqual(set(recs(d_off, "Bass")), {"compressor"})
+        self.assertEqual(set(recs(d_off, "Main")), {"limiter", "meter"})
+
+        d_on = plan(p, found=[row("Youlean Loudness Meter 2", "lv2")], findings=f, with_defaults=True)
+        self.assertEqual(set(recs(d_on, "Lead Vox")), {"denoise"})
+        self.assertNotIn("Bass", [t["track"] for t in d_on["tracks"]])
+        self.assertNotIn("Main", [t["track"] for t in d_on["tracks"]])
+
+
 if __name__ == "__main__":
     unittest.main()

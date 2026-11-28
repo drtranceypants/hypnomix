@@ -217,9 +217,19 @@ function homeView() {
     <div class="row"><label for="likep">A song you love <span class="note">(optional)</span></label><input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">${ch ? '<button data-pick="like:audio">Choose…</button>' : ''}${f.like ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
     <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">Also render every track to check frequency clashes and mic phase (slower)</span></div>
-    ${/\.(als|rpp)$/i.test(f.source || '') ? `<div class="row"><label for="devices">${/\.rpp$/i.test(f.source) ? 'REAPER plug-ins' : 'Live devices'}</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the ${/\.rpp$/i.test(f.source) ? 'project with the HypnoMix plug-ins (a probe on every track, HypnoMix Main on the master)' : 'set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main)'}, next to yours</span></div>` : ''}
+    ${(() => {
+      const src = (f.source || '').trim();
+      const isLive = /\.als$/i.test(src), isReaper = /\.rpp$/i.test(src);
+      const isStudio = /\.ardour$/i.test(src) || (Boolean(src) && !/\.[a-z0-9]{2,5}$/i.test(src));
+      if (!isLive && !isReaper && !isStudio) return '';
+      const lbl = isReaper ? 'REAPER plug-ins' : isLive ? 'Live devices' : 'HypnoMix Studio plug-ins';
+      const note = isReaper ? 'project with the HypnoMix plug-ins (a probe on every track, HypnoMix Main on the master)'
+        : isLive ? 'set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main)'
+        : 'session with the HypnoMix default plug-ins on every track and Main (ACE EQ, ACE Compressor, HypnoMix Limiter)';
+      return `<div class="row"><label for="devices">${lbl}</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the ${note}, next to yours</span></div>`;
+    })()}
     <div class="row"><button class="primary" id="scan">Start the first pass</button>
-      <span class="note">Read-only. Close nothing: your project is not touched (only your saved list of installed plug-ins is refreshed)${/\.(als|rpp)$/i.test(f.source || '') && f.devices ? ' (the devices go into a new copy)' : ''}. A song you scanned before is scanned again in its own folder.</span></div>
+      <span class="note">Read-only. Close nothing: your project is not touched (only your saved list of installed plug-ins is refreshed)${(/\.(als|rpp|ardour)$/i.test(f.source || '') || (Boolean((f.source || '').trim()) && !/\.[a-z0-9]{2,5}$/i.test((f.source || '').trim()))) && f.devices ? ' (the devices go into a new copy)' : ''}. A song you scanned before is scanned again in its own folder.</span></div>
   </div>
   <h2>Your songs</h2>${songs}
   <p class="note">Kept in ${esc(st.home)}</p>`;

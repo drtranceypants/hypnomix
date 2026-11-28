@@ -1729,14 +1729,18 @@ def scan_steps(src, d, opts, reused):
     steps.append(("Keeping the times", lambda: save_times(d), False))
     steps.append(("Building before / after clips", ["ab", str(d)], False))
     steps.append(("Keeping the times of the clips", lambda: save_times(d), False))
-    devices = bool(opts.get("devices")) and src.suffix.lower() in (".als", ".rpp")       # HypnoMix Studio has no insert command yet
+    studio = (src.is_file() and src.suffix.lower() == ".ardour") or (src.is_dir() and any(src.glob("*.ardour")))
+    devices = bool(opts.get("devices")) and (src.suffix.lower() in (".als", ".rpp") or studio)
     copy = ""
     if devices and src.suffix.lower() == ".als":
         copy = "A copy of the set with the HypnoMix devices on every track"
         steps.append((copy, ["probe", "insert", str(src)], False))
-    elif devices:
+    elif devices and src.suffix.lower() == ".rpp":
         copy = "A copy of the project with the HypnoMix plug-ins on every track"
         steps.append((copy, ["reaper", "probes", "insert", str(src)], False))
+    elif devices and studio:
+        copy = "A copy of the session with the HypnoMix plug-ins on every track"
+        steps.append((copy, ["studiodefaults", str(src)], False))
     if project:
         label, recs = "Recommending plug-ins for each track and Main", ["plugrecs", str(src), "--scan", str(d)]
         if devices:
