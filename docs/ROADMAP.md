@@ -182,8 +182,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   fader, pan and mute moves into a new `.ardour` snapshot.
 - **Session-info text exports:** `project` and `scan FOLDER` read a commercial DAW's plain-text session-info export
   (tracks, clips with source file names and times in min:sec, timecode, samples or bars|beats, markers, tempo if
-  present), read-only and fail-soft (unknown sections skipped with a note). Tested on hand-made exports and generated
-  audio only; not yet tried on a real export from that DAW.
+  present), read-only and fail-soft (unknown sections skipped with a note). With full-length track exports named like
+  the tracks next to the `.txt`, each clip plays its own span of the export. Not checked: the export has no offset into
+  a clip's source file, so an edited clip read from the session's audio files plays from the file's start (noted in the
+  project's warnings). Tested on hand-made exports and generated audio only; not yet tried on a real export from that DAW.
 - **The app and teacher mode:** `app` (the first pass by clicking), the Assistant and the optional Listener, and the
   Teacher tab: three courses per DAW, including the complete course A to Z.
 - **Your own profile in the scan:** `scan --mix` compares the mix with your own profile ranges (built by

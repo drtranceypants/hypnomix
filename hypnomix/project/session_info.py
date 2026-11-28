@@ -195,6 +195,20 @@ def _resolve_audio(clip_name, source_file, file_locs, search_dirs):
     return primary / fallback
 
 
+def _track_export(track_name, search_dirs):
+    """A full-length export of a whole track ("Lead.wav" for the track "Lead"), or None. Exports made from the
+    session start hold every clip of the track at its timeline position."""
+    names = [track_name + ext for ext in AUDIO_EXTS]
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        by_low = {f.name.lower(): f for f in d.iterdir() if f.is_file()}
+        for n in names:
+            if n.lower() in by_low:
+                return by_low[n.lower()]
+    return None
+
+
 def read(path, audio_dir=None):
     """Parse a session-info text export into a `Project`."""
     p = Path(path).resolve()
@@ -272,6 +286,7 @@ def read(path, audio_dir=None):
     tracks = []
     markers = []
     tempo_changes = 0
+    from_exports = edited = 0
 
     base_dir = Path(audio_dir).resolve() if audio_dir else p.parent
     search_dirs = [base_dir, base_dir / "Audio Files"]
@@ -387,6 +402,14 @@ def read(path, audio_dir=None):
                 src_file = clip_to_file.get(cname, "")
                 audio_path = _resolve_audio(cname, src_file, file_locs, search_dirs)
                 take = Take(name=src_file or cname, path=audio_path, kind="audio")
+                is_edit = bool(src_file) and Path(src_file).stem.lower() != cname.lower()
+                if not audio_path.is_file() or is_edit:
+                    export = _track_export(cur_track.name, search_dirs)
+                    if export is not None:      # a full-length track export: play this clip's span of it
+                        take = Take(name=export.name, path=export, offset=t_start, kind="audio")
+                        from_exports += 1
+                    elif audio_path.is_file():
+                        edited += 1             # an edit of a longer file: the export gives no offset into it
                 cur_track.clips.append(Clip(name=cname, start=t_start, length=length, takes=[take], muted=muted))
 
         elif kind == "markers":
@@ -417,6 +440,14 @@ def read(path, audio_dir=None):
                 m_name = cols[name_idx] or f"Marker {len(markers) + 1}"
                 m_comment = cols[comm_idx] if comm_idx is not None and comm_idx < len(cols) else ""
                 markers.append(Marker(name=m_name, time=m_time, comment=m_comment))
+
+    if from_exports:
+        warnings.append(f"{from_exports} clip(s) played from the full-length track exports in the folder (named "
+                        "like the tracks), which must start at the session start")
+    if edited:
+        warnings.append(f"{edited} clip(s) are edits of a longer source file: the export gives no offset into the "
+                        "file, so they are played from the file's start (positions are right, the audio inside may "
+                        "not be; full-length track exports avoid this)")
 
     return Project(
         path=p,

@@ -288,6 +288,39 @@ class TestSessionInfoReader(unittest.TestCase):
             scan_json = (out / "scan.json").read_text(encoding="utf-8")
             self.assertIn('"mode": "session_info"', scan_json)
 
+    def test_full_length_track_exports_next_to_the_export(self):
+        """The wiki's way: full-length track exports (named like the tracks) with the .txt beside them. The clip
+        sources are not there, so each clip plays its own span of the track's export instead of being missing."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "song"
+            d.mkdir()
+            _wav(d / "Lead.wav", secs=6.0, sr=48000, freq=261.63)
+            _wav(d / "Drums.wav", secs=6.0, sr=48000, freq=110.0)
+            (d / "Demo Song.txt").write_text(_minsec_export(), encoding="utf-8")
+            p = PJ.load(d)
+            self.assertEqual(p.missing(), [])
+            lead = p.track("Lead").clips[0]
+            self.assertEqual(Path(lead.takes[0].path).name, "Lead.wav")
+            self.assertAlmostEqual(lead.takes[0].offset, lead.start, places=6)   # its span of the export
+            self.assertTrue(any("full-length track exports" in w for w in p.warnings))
+            out = Path(td) / "scan_out"
+            env = dict(os.environ, HOME=td, HYPNOMIX_HOME=f"{td}/hm", HYPNOMIX_APP_HOME=f"{td}/app",
+                       HYPNOMIX_USER_HOME=f"{td}/u", HYPNOMIX_DISKCARE="off")
+            r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "scan", str(d), "--out", str(out),
+                                "--only", "files"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, msg=r.stderr + "\n" + r.stdout)
+            self.assertNotIn("missing-audio", (out / "findings.json").read_text(encoding="utf-8"))
+
+    def test_edited_clip_without_offset_is_noted(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            _wav(d / "Lead_01.wav")
+            _wav(d / "Drums_01.wav")
+            (d / "Demo Song.txt").write_text(_minsec_export(), encoding="utf-8")
+            p = SI.read(d / "Demo Song.txt")
+            self.assertEqual(Path(p.track("Lead").clips[0].takes[0].path).name, "Lead_01.wav")
+            self.assertTrue(any("no offset" in w for w in p.warnings))
+
 
 if __name__ == "__main__":
     unittest.main()
