@@ -98,12 +98,13 @@ def main():
     from hypnomix.core import dsp, paths      # a broken, empty or 6-channel file ends in one sentence (exit 2), not a bad WAV
     if a.out:
         paths.check_out(a.out)
-    dest = Path(a.out) if a.out else paths.out("dehiss") / f"{Path(a.inp).stem} (dehiss).wav"
+    dest = Path(a.out) if a.out else paths.OUT / "dehiss" / f"{Path(a.inp).stem} (dehiss).wav"
     if dest.resolve() == Path(a.inp).resolve():       # decided before any work is done, like deess and breaths
         sys.exit("dehiss: refusing to overwrite the input file")
     if dest.exists():
         sys.exit(f"dehiss: {dest} already exists - refusing to overwrite")
     x, sr = dsp.load(a.inp)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     noise = None
     if a.profile:
         p, _ = dsp.load(a.profile)

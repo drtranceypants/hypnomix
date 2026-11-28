@@ -140,7 +140,7 @@ def main():
     ap.add_argument("files", nargs="+")
     ap.add_argument("--out")
     a = ap.parse_args()
-    outdir = out_at(a.out, "measure"); outdir.mkdir(parents=True, exist_ok=True)
+    outdir = None
     unreadable = silent = 0
     for f in a.files:
         try:
@@ -152,6 +152,8 @@ def main():
                 print(f"FAIL {f}: {type(e).__name__}: {e}", file=sys.stderr)
             unreadable += 1
             continue
+        if outdir is None:
+            outdir = out_at(a.out, "measure"); outdir.mkdir(parents=True, exist_ok=True)
         (outdir / (Path(f).stem + ".json")).write_text(json.dumps(m, indent=2), encoding="utf-8")
         if m.get("silent"):
             silent += 1

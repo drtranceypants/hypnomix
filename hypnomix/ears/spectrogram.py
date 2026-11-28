@@ -45,6 +45,7 @@ def render(path, outdir):
     ax[2].semilogx(f[1:], 20 * np.log10(spec[1:] + 1e-9)); ax[2].set_xlim(20, 20000)
     ax[2].set_xlabel("Hz"); ax[2].set_ylabel("avg dB"); ax[2].grid(alpha=.3, which="both")
     fig.tight_layout()
+    outdir.mkdir(parents=True, exist_ok=True)
     out = outdir / (Path(path).stem + ".png"); fig.savefig(out, dpi=110); plt.close(fig)
     return out
 
@@ -53,8 +54,8 @@ def main():
     ap = argparse.ArgumentParser(prog="hypnomix spectrogram", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("files", nargs="+")
     ap.add_argument("--out"); a = ap.parse_args()
-    from hypnomix.core.paths import out
-    outdir = out_at(a.out, "spectrograms"); outdir.mkdir(parents=True, exist_ok=True)
+    from hypnomix.core import paths
+    outdir = Path(a.out).expanduser() if a.out else paths.OUT / "spectrograms"
     for f in a.files:
         print(render(f, outdir))
 

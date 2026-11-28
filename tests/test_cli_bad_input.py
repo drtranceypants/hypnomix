@@ -4,6 +4,7 @@ with no Python traceback, and nothing is written outside the isolated temp folde
 Never runs install, device, aligndevice, live, reaper, app, watch, soundcheck, engine, store,
 doctor, report, or plugins for real (only --help and bad-flag argument errors).
 """
+import concurrent.futures
 import os
 import subprocess
 import sys
@@ -20,13 +21,20 @@ SAFE_HELP_AND_FLAG_ONLY = {
     "demo", "taste", "profile",
 }
 
-# Commands known to accept a file/path as first positional argument
+# Commands known to accept a file/path argument (with any required flags in EXTRA_ARGS)
 SAMPLE_FILE_COMMANDS = [
     "measure", "qc", "key", "clicks", "spectrogram", "master", "cleanup",
     "dehiss", "deess", "breaths", "tune", "scan", "check", "refs", "handoff",
     "edges", "distortion", "sidechain", "duck", "tidy", "order", "timing",
     "tempomap", "loops", "tighten", "breathe", "variations", "colour",
 ]
+
+EXTRA_ARGS = {
+    "key": ("--audio",),
+    "tighten": ("--track", "Drums"),
+}
+
+_WORKERS = min(8, os.cpu_count() or 4)
 
 
 def _has_traceback(out, err):
@@ -37,24 +45,41 @@ def _has_traceback(out, err):
     return None
 
 
+def _outside_state(base):
+    skip = {"home", "hx", "app"}
+    out = set()
+    for p in base.rglob("*"):
+        rel = p.relative_to(base)
+        if rel.parts and rel.parts[0] in skip:
+            continue
+        out.add(str(rel))
+    return out
+
+
 class TestCliBadInput(unittest.TestCase):
     def test_every_command_help_and_unknown_flag(self):
         with tempfile.TemporaryDirectory() as td:
-            failures = []
-            for name in sorted(CLI.COMMANDS):
+            def _check(name):
+                errs = []
                 rc, out, err = run_cli(td, name, "--help")
                 if rc != 0:
-                    failures.append(f"{name} --help exited {rc}: {err[:120]}")
+                    errs.append(f"{name} --help exited {rc}: {err[:120]}")
                 tok = _has_traceback(out, err)
                 if tok:
-                    failures.append(f"{name} --help leaked {tok}")
+                    errs.append(f"{name} --help leaked {tok}")
 
                 rc2, out2, err2 = run_cli(td, name, "--hx-no-such-flag-999")
                 if rc2 == 0:
-                    failures.append(f"{name} --hx-no-such-flag-999 exited 0")
+                    errs.append(f"{name} --hx-no-such-flag-999 exited 0")
                 tok2 = _has_traceback(out2, err2)
                 if tok2:
-                    failures.append(f"{name} --hx-no-such-flag-999 leaked {tok2}")
+                    errs.append(f"{name} --hx-no-such-flag-999 leaked {tok2}")
+                return errs
+
+            failures = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+                for errs in pool.map(_check, sorted(CLI.COMMANDS)):
+                    failures.extend(errs)
             self.assertEqual(failures, [], "\n".join(failures))
 
     def test_bad_file_inputs_no_tracebacks(self):
@@ -89,21 +114,33 @@ class TestCliBadInput(unittest.TestCase):
                 ("unicode_missing", str(missing_uni)),
             ]
 
-            before_files = set(fixtures.rglob("*"))
+            before_files = _outside_state(base)
+            cases = [
+                (cmd, label, arg)
+                for cmd in SAMPLE_FILE_COMMANDS
+                if cmd in CLI.COMMANDS
+                for label, arg in bad_inputs
+            ]
+
+            def _run_case(case):
+                cmd, label, arg = case
+                extra = EXTRA_ARGS.get(cmd, ())
+                rc, out, err = run_cli(td, cmd, *extra, arg)
+                errs = []
+                if rc == 0:
+                    errs.append(f"{cmd} ({label}): exited 0 unexpectedly")
+                tok = _has_traceback(out, err)
+                if tok:
+                    errs.append(f"{cmd} ({label}): leaked {tok} -> {(err or out).strip()[:160]}")
+                return errs
+
             failures = []
-            for cmd in SAMPLE_FILE_COMMANDS:
-                if cmd not in CLI.COMMANDS:
-                    continue
-                for label, arg in bad_inputs:
-                    rc, out, err = run_cli(td, cmd, arg)
-                    if rc == 0 and not (cmd == "distortion" and label == "folder"):
-                        failures.append(f"{cmd} ({label}): exited 0 unexpectedly")
-                    tok = _has_traceback(out, err)
-                    if tok:
-                        failures.append(f"{cmd} ({label}): leaked {tok} -> {(err or out).strip()[:160]}")
-            after_files = set(fixtures.rglob("*"))
-            extra = sorted(str(p.relative_to(fixtures)) for p in (after_files - before_files))
-            self.assertEqual(extra, [], f"unexpected files written in fixtures: {extra}")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+                for errs in pool.map(_run_case, cases):
+                    failures.extend(errs)
+            after_files = _outside_state(base)
+            extra = sorted(after_files - before_files)
+            self.assertEqual(extra, [], f"unexpected files written outside home/hx/app: {extra}")
             self.assertEqual(failures, [], "\n".join(failures))
 
 

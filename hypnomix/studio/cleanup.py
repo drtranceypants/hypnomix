@@ -76,10 +76,12 @@ def main():
     ap.add_argument("--no-hum", action="store_true"); ap.add_argument("--no-noise", action="store_true")
     ap.add_argument("--keep-ends", action="store_true"); ap.add_argument("--out")
     a = ap.parse_args()
-    od = out_at(a.out, "cleanup")
+    od = None
     for f in a.files:
         y, sr = dsp.load(f)
         z, log = clean(y, sr, a.strength, not a.no_hum, not a.no_noise, not a.keep_ends)
+        if od is None:
+            od = out_at(a.out, "cleanup")
         p = dsp.save(od / f"{Path(f).stem} (clean).wav", z, sr, 24)
         print(f"{Path(f).name} → {p}")
         for x in log:
