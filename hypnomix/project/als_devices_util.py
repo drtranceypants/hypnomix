@@ -65,7 +65,7 @@ def utility(d, live_major=None):
     bass_freq = _clamp(_man(d, "BassMonoFrequency", 120.0), 20.0, 500.0, "Bass Mono Frequency", notes, "{:.0f} Hz")
     phase_l = _on(d, "PhaseInvertL", False)
     phase_r = _on(d, "PhaseInvertR", False)
-    dc = _on(d, "DCFilter", False)
+    dc = _on(d, "DcFilter", False)
     mute = _on(d, "Mute", False)
     balance = _clamp(_man(d, "Balance", 0.0) * 100.0, -100.0, 100.0, "Balance", notes, "{:+.0f}%")
 
@@ -122,16 +122,10 @@ def limiter(d, live_major=None):
 
     true_peak = _on(d, "TruePeak", False)
 
-    link_el = d.find("./LinkMode")
-    if link_el is None:
-        link_el = d.find("./StereoMode")
-    if link_el is not None:
-        lm = int(_man(d, link_el.tag, 0))
-        if lm != 0:
-            lm_name = LIMITER_LINK_MODES.get(lm, f"mode {lm}")
-            notes.append(f"its {lm_name} link mode is not carried: Hypnomix Limiter is stereo-linked")
-    elif d.find("./LinkTrackChannels") is not None and not _on(d, "LinkTrackChannels", True):
-        notes.append("its L/R link mode is not carried: Hypnomix Limiter is stereo-linked")
+    lm = int(_man(d, "Routing", 0))                  # Live's link routing: 0 Stereo, 1 L/R, 2 M/S
+    if lm != 0:
+        lm_name = LIMITER_LINK_MODES.get(lm, f"mode {lm}")
+        notes.append(f"its {lm_name} link mode is not carried: Hypnomix Limiter is stereo-linked")
 
     v = {
         "Gain": round(gain, 4),

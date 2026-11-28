@@ -30,8 +30,9 @@ What is carried
               group has devices, a fader, pan, sends or automation of its own; otherwise its tracks feed the
               master (or the group above) directly
   returns     buses, with an aux send from every track that sends to them at the same level (pre/post as Live)
-  devices     EQ Eight, Glue Compressor and Saturator, on tracks, groups, returns and the Main track, as ACE EQ, ACE
-              Compressor (stereo) and Hypnomix Saturator with their settings, in their place in the chain; what a
+  devices     EQ Eight, Glue Compressor, Saturator, Utility and Limiter, on tracks, groups, returns and the Main
+              track, as ACE EQ, ACE Compressor (stereo), Hypnomix Saturator, Utility and Limiter with their
+              settings, in their place in the chain; what a
               plug-in cannot do is listed with it, and a device it cannot be (EQ Eight in M/S, a keyed Glue, another
               Saturator curve) is not carried (`als_devices.py`)
   tempo       the set's tempo and time signature; tempo automation as tempo points: steps exactly, and a ramp as a

@@ -17,7 +17,7 @@ def util_xml(gain=1.0, width=1.0, mono="false", bass_mono="false", bass_freq=120
              channel_mode=1, ms_mode="false", ms_bal=0.0, on="true"):
     return (f'<StereoGain Id="10">{m("On", on)}{m("Gain", gain)}{m("StereoWidth", width)}'
             f'{m("Mono", mono)}{m("BassMono", bass_mono)}{m("BassMonoFrequency", bass_freq)}'
-            f'{m("PhaseInvertL", phase_l)}{m("PhaseInvertR", phase_r)}{m("DCFilter", dc)}'
+            f'{m("PhaseInvertL", phase_l)}{m("PhaseInvertR", phase_r)}{m("DcFilter", dc)}'
             f'{m("Mute", mute)}{m("Balance", balance)}{m("ChannelMode", channel_mode)}'
             f'{m("UseMidSideBalance", ms_mode)}{m("MidSideBalance", ms_bal)}</StereoGain>')
 
@@ -26,7 +26,7 @@ def lim_xml(gain=0.0, ceiling=-1.0, release=100.0, auto_rel="false", lookahead=0
             true_peak="true", link_mode=0, on="true"):
     return (f'<Limiter Id="11">{m("On", on)}{m("Gain", gain)}{m("Ceiling", ceiling)}'
             f'{m("Release", release)}{m("AutoRelease", auto_rel)}{m("Lookahead", lookahead)}'
-            f'{m("TruePeak", true_peak)}{m("LinkMode", link_mode)}</Limiter>')
+            f'{m("TruePeak", true_peak)}{m("Routing", link_mode)}</Limiter>')
 
 
 class UtilityTests(unittest.TestCase):
