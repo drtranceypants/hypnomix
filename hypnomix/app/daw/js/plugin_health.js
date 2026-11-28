@@ -36,8 +36,8 @@
   }
 
   const seen = loadKeptOff();
-  const showing = new Set();   // kind:id whose dialog is open now
-  let running = null;          // the check under way, if any
+  const showing = new Set();   /* kind:id whose dialog is open now */
+  let running = null;          /* the check under way, if any */
   const PH = (HX.pluginHealth = {
     hungPlugin: false,
     seen,
@@ -100,7 +100,7 @@
     },
     async notifyOne(item) {
       const key = seenKey(item);
-      if (seen.has(key) || showing.has(key)) return null;   // remembered, or its dialog is already open
+      if (seen.has(key) || showing.has(key)) return null;   /* remembered, or its dialog is already open */
       showing.add(key);
       try { return await PH._notify(item, key); } finally { showing.delete(key); }
     },
@@ -189,9 +189,12 @@
 
   HX.on && HX.on('live', () => { if (HX.mcp && HX.mcp.connected) PH.check(); });
   HX.on && HX.on('engine-app', (st) => {
-    if (st && st.hung_plugin) {
+    /* the app's flag stays up until the engine is started by hand: act on it once, when it first rises */
+    const up = !!(st && st.hung_plugin);
+    if (up && !PH._hungUp) {
       PH.hungPlugin = true;
       if (HX.mcp && HX.mcp.connected) PH.check();
     }
+    PH._hungUp = up;
   });
 })();

@@ -72,6 +72,17 @@ class DawExit75HungPlugin(unittest.TestCase):
         self.assertEqual(len(restarted), 1)
         self.assertEqual(restarted[0]["_restart_gen"], 1)
 
+    def test_a_start_the_person_asked_for_clears_the_flag(self):
+        from hypnomix.app.daw import Engine
+
+        eng = Engine(binary="/nonexistent/engine")
+        eng.hung_plugin = True
+        try:
+            eng.start(wait=False)
+        except Exception:
+            pass
+        self.assertFalse(eng.status()["hung_plugin"])
+
 
 class PluginCrashMessageFlow(unittest.TestCase):
     def test_once_per_plugin_retry_clear_bypassed_and_stopped_message(self):

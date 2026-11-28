@@ -543,6 +543,8 @@ class Engine:
         """Start our engine (on a session, a new one, or none). Without an engine program, attach instead."""
         if session:
             session = snapshot(session)                # a folder works too (`--session DIR`, /api/daw/start)
+        if _restart_gen is None:
+            self.hung_plugin = False                   # a start the person asked for: the last hang is old news
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
