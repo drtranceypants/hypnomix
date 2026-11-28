@@ -151,6 +151,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Vocals and recordings:** `tune` (with the chord check), `key`, `vocalign`, `alignset` (and the Hypnomix Align
   device and panel), `voices`, `cliplevel`, `vocallevel`, `deess`, `breaths`, `dehiss`, `cleanup`, `clipmatch`,
   `takes`, `soundcheck`.
+  `cliplevel` and `clipmatch --project` also work on REAPER projects and HypnoMix Studio sessions (same limits, a new
+  project file or snapshot, structure-checked; checked on synthetic projects only, not opened in the DAWs).
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
   `colour` (Live sets).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
