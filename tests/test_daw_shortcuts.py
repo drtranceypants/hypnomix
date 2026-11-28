@@ -298,6 +298,7 @@ load('mock.js');
 load('mcp.js');
 load('store.js');
 load('transport.js');
+load('trackview.js');
 load('arrange.js');
 const HX = window.HX;
 HX.loadMock();
