@@ -330,7 +330,7 @@ session again. Track order is `track_reorder {order}` (one undo step in the view
 is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color`. The device chain is the track's
 real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in describes them) call
 `plugin_set_parameter_by_index_value`, the light `plugin_set_enabled`, dragging a title `plugin_reorder`, × twice
-`plugin_remove`, and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
+`plugin_remove`, **Open window** / **Close window** on a plug-in's title `plugin_editor_open` / `plugin_editor_close` (the button is shown only when `plugin_editor_state` says the plug-in has an editor, and hidden on an engine whose tool list lacks the three editor tools), and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
 are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. Output parameters (the Hypnomix Probe's
 loudness and peaks, a compressor's gain reduction) are shown as readings, refreshed every second while playing (the
 Hypnomix devices' readings also arrive with the meter stream, as they change).
