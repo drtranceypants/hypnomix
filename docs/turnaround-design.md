@@ -64,6 +64,17 @@ Order of rnd() calls is part of the spec:
 | 9 | crush | 0 | hold every 8th sample (p ≥ 0.5: 16th) and quantise to 8 bits; 50 % wet |
 | 10 | echo | 1 | dry stays; the segment's input feeds a delay (3/16 note, feedback 0.45, LP 4 kHz on the wet) whose tail keeps ringing after the window (fades naturally) |
 | 11 | rearrange | 2 | plays a different step of the previous bar: offset `[-4, -8, +4]` steps by p (thirds): reads `seg_start - bar + offset*step + t` |
+| 12 | tape | 0 | dry stays; a tape echo: 3/16 (p ≥ 0.5: 1/4), wow ±0.4 % at 0.7 Hz, feedback 0.6 through tanh, LP 3 kHz; tail rings on |
+| 13 | pingpong | 0 | dry stays; the input (mono sum) goes left, each repeat swaps side: 1/8 (p ≥ 0.5: 3/16), feedback 0.55, LP 5 kHz; tail rings on |
+| 14 | dub | 0 | dry stays; a dub throw: 3/16 (p ≥ 0.5: 3/8), feedback builds 0.5 → 0.9 over the segment (0.7 in the tail), band-passed 300 Hz–2.5 kHz, tanh |
+| 15 | spiral | 0 | dry stays; the delay time sweeps exponentially 1/32 → 3/16 (pitch dives; p ≥ 0.5: 3/16 → 1/32, pitch rises), feedback 0.7, LP 6 kHz, tanh; the tail keeps the last time |
+| 16 | backspin | 0 | the read pointer spins back `amt·(1-(1-x)³)` (amt = L, p ≥ 0.5: 2L; x = t/L), gain 1-x²: a DJ backspin fading out before the downbeat |
+| 17 | scratch | 0 | a baby scratch on the segment start: reads `seg_start - 0.7·P·(1-cos(2πt/P))/2`, P = 1/8 (p ≥ 0.5: 1/16) |
+| 18 | jet | 0 | flanger: `0.5·(x + x(t-d))`, d sweeps 0.5 → 8 ms exponentially (p ≥ 0.5: back down) |
+
+Rows 10, 12-15 share one delay line in gen~ (its settings stay with the last delay effect, for its tail); Python renders
+each delay segment on its own (tails capped at 6 s, with a 50 ms fade). Rows 12-18 start at weight 0, so old seeds
+give the same fills.
 
 ### Click safety and mix
 - Every segment fades in from dry over 3 ms and out to dry over 3 ms at its end (inside the segment).

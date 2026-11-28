@@ -21,6 +21,9 @@ that plays a loop. While Live plays, the end of every phrase gets a short fill m
   weights    one dial per effect: how often it is picked (0: never). Repeat, Roll (a snare-roll build), Reverse,
              Tape stop, Half-time, Drop (a drop-out before the downbeat), Filter sweep, Gate, Crush, Echo (a delay
              throw that rings on), Rearrange (another step of the bar before plays instead)
+  delays/DJ  a panel on the right, all off until you turn them up: Tape echo (wobbly, saturating), Ping-pong
+             (left / right), Dub (a throw whose feedback builds), Spiral (the delay time sweeps: pitch dives or
+             rises), Backspin, Scratch (a baby scratch on the beat), Jet (a flanger sweep)
 
 The first downbeat of each new phrase is never touched. Every fill is made of the last bar or two of the
 track's own audio, so it is always in key and in time. The strip at the bottom shows where the phrase is and
@@ -34,13 +37,19 @@ from pathlib import Path
 
 from hypnomix.app import device as D
 
-W, H = 640, 169
+W, H = 876, 169
 STRIP_Y, STRIP_H = 128, 38
 
 EFFECTS = [  # id, parameter name, short label, default weight (docs/turnaround-design.md §1)
     (1, "w_repeat", "Repeat", 3), (2, "w_roll", "Roll", 2), (3, "w_reverse", "Reverse", 2), (4, "w_tapestop", "Tape", 1),
     (5, "w_halftime", "Half", 1), (6, "w_drop", "Drop", 2), (7, "w_filter", "Filter", 2), (8, "w_gate", "Gate", 1),
-    (9, "w_crush", "Crush", 0), (10, "w_echo", "Echo", 1), (11, "w_rearrange", "Rearr", 2)]
+    (9, "w_crush", "Crush", 0), (10, "w_echo", "Echo", 1), (11, "w_rearrange", "Rearr", 2),
+    # delays and DJ moves: off until given a weight, so existing seeds keep their fills
+    (12, "w_tape", "Tape echo", 0), (13, "w_pingpong", "Ping-pong", 0), (14, "w_dub", "Dub", 0), (15, "w_spiral", "Spiral", 0),
+    (16, "w_backspin", "Backspin", 0), (17, "w_scratch", "Scratch", 0), (18, "w_jet", "Jet", 0)]
+NE = len(EFFECTS) + 1
+NAMES_LONG = {"w_tapestop": "Tape stop", "w_halftime": "Half-time", "w_rearrange": "Rearrange"}
+MAIN = 11                     # the first row of dials; the rest sit in a panel on the right
 
 # ------------------------------------------------------------------------------------------------ gen~ engine
 # A line-by-line twin of hypnomix/session/turnaround_fx.py (the pattern generator must give the same fills).
@@ -62,11 +71,12 @@ __WPARAMS__
 Data buf(1048576, 2);
 Data ebuf(262144, 2);
 Data segs(8, 4);
-Data wts(12, 1);
+Data wts(__NE__, 1);
 History widx(0), eidx(0), ph_prev(0), beat(0), spb(22050), lastsong(-1), lastfill(0), armed(0);
 History mstart(-1), mlen(0), inwin_prev(0), nseg(0), curfx(0), seglast(-1);
 History lx1(0), lx2(0), ly1(0), ly2(0), rx1(0), rx2(0), ry1(0), ry2(0);
 History fl1(0), fl2(0), fr1(0), fr2(0), hl(0), hr(0), hcount(0), elp_l(0), elp_r(0);
+History ek(10), ekp(0), ekx(1), ewc(0), ehl_l(0), ehl_r(0);
 
 BUFN = 1048576;
 EBN = 262144;
@@ -152,17 +162,17 @@ __WPOKES__
                 if (j == 0 && wwin >= 8) sgl = max(sgl, 2);
                 sgl = min(sgl, pos);
                 tot = 0;
-                for (ei = 1; ei < 12; ei += 1) { if (ei != prev) tot = tot + peek(wts, ei, 0); }
+                for (ei = 1; ei < __NE__; ei += 1) { if (ei != prev) tot = tot + peek(wts, ei, 0); }
                 ex = prev;
-                if (tot <= 0) { tot = 0; for (ei = 1; ei < 12; ei += 1) tot = tot + peek(wts, ei, 0); ex = -1; }
+                if (tot <= 0) { tot = 0; for (ei = 1; ei < __NE__; ei += 1) tot = tot + peek(wts, ei, 0); ex = -1; }
                 s = (s * 16807) % 2147483647; r = s / 2147483647;
                 pick = 0; acc = 0; tgt = r * tot;
-                for (ei = 1; ei < 12; ei += 1) {
+                for (ei = 1; ei < __NE__; ei += 1) {
                     we = peek(wts, ei, 0);
                     if (ei == ex) we = 0;
                     if (pick == 0 && we > 0) { acc = acc + we; if (tgt < acc) pick = ei; }
                 }
-                if (pick == 0) { for (ei = 1; ei < 12; ei += 1) { if (peek(wts, ei, 0) > 0 && ei != ex) pick = ei; } }
+                if (pick == 0) { for (ei = 1; ei < __NE__; ei += 1) { if (peek(wts, ei, 0) > 0 && ei != ex) pick = ei; } }
                 s = (s * 16807) % 2147483647; p = s / 2147483647;
                 if (pick > 0) {
                     poke(segs, pos - sgl, n, 0); poke(segs, sgl, n, 1); poke(segs, pick, n, 2); poke(segs, p, n, 3);
@@ -214,6 +224,14 @@ if (fx == 1 || fx == 2) {
 else if (fx == 3) { dl = bar - L + 2 * t; usebuf = 1; }
 else if (fx == 4) { x = t / max(1, L); dl = t - L * (1 - pow(1 - x, 2.5)) / 2.5; usebuf = 1; }
 else if (fx == 5) { dl = 0.5 * t; usebuf = 1; }
+else if (fx == 16) {
+    x = t / max(1, L); amt = L; if (sp >= 0.5) amt = 2 * L;
+    dl = t + amt * (1 - pow(1 - x, 3)); gain = 1 - x * x; usebuf = 1;
+}
+else if (fx == 17) {
+    pr = 2 * stp; if (sp >= 0.5) pr = stp;
+    dl = t + 0.7 * pr * (1 - cos(2 * pi * t / pr)) / 2; usebuf = 1;
+}
 else if (fx == 11) {
     off = -4; if (sp >= 0.3333333 && sp < 0.6666667) off = -8; else if (sp >= 0.6666667) off = 4;
     dl = bar - off * stp; usebuf = 1;
@@ -223,6 +241,12 @@ if (usebuf) {
     ri = widx - max(0, dl);
     wl = peek(buf, ri, 0, interp="linear", boundmode="wrap") * gain * jenv;
     wr = peek(buf, ri, 1, interp="linear", boundmode="wrap") * gain * jenv;
+}
+if (fx == 18) {
+    x = t / max(1, L); xx = x; if (sp >= 0.5) xx = 1 - x;
+    jd = 0.0005 * samplerate * pow(16, xx);
+    wl = 0.5 * (hil + peek(buf, widx - jd, 0, interp="linear", boundmode="wrap"));
+    wr = 0.5 * (hir + peek(buf, widx - jd, 1, interp="linear", boundmode="wrap"));
 }
 if (fx == 6) { dg = 0; if (sp < 0.5) dg = clamp(1 - (t - 0.5 * L) / (0.003 * samplerate), 0, 1); wl = hil * dg; wr = hir * dg; }
 if (fx == 7) {
@@ -253,22 +277,38 @@ if (fx == 9) {
     hcount = hcount - 1;
     wl = 0.5 * hil + 0.5 * hl; wr = 0.5 * hir + 0.5 * hr;
 }
-// echo: the segment's input feeds a 3/16 delay whose tail keeps ringing after the window
+// delays (echo, tape, ping-pong, dub, spiral): the segment's input feeds one delay line. Its settings stay with
+// the last delay effect, so the tail rings on after the window (twin of turnaround_fx._delay_loop)
 ein_l = 0; ein_r = 0;
-if (fx == 10) { ein_l = hil * env; ein_r = hir * env; wl = hil; wr = hir; }
-edl = min(EBN - 1, 3 * stp);
+isd = (fx == 10 || fx == 12 || fx == 13 || fx == 14 || fx == 15);
+if (isd) { ein_l = hil * env; ein_r = hir * env; wl = hil; wr = hir; ek = fx; ekp = sp; ekx = t / max(1, L); ewc = t; }
+else ewc = ewc + 1;
+edt = 3 * stp; efb = 0.45; elc = 4000; ehc = 0; esat = 0; epp = 0;
+if (ek == 12) { edt = 3 * stp; if (ekp >= 0.5) edt = 4 * stp; edt = edt * (1 + 0.004 * sin(2 * pi * 0.7 * ewc / samplerate)); efb = 0.6; elc = 3000; esat = 1; }
+else if (ek == 13) { edt = 2 * stp; if (ekp >= 0.5) edt = 3 * stp; efb = 0.55; elc = 5000; epp = 1; }
+else if (ek == 14) { edt = 3 * stp; if (ekp >= 0.5) edt = 6 * stp; efb = 0.7; if (isd) efb = 0.5 + 0.4 * ekx; elc = 2500; ehc = 300; esat = 1; }
+else if (ek == 15) { d0 = 0.5 * stp; d1 = 3 * stp; if (ekp >= 0.5) { d0 = 3 * stp; d1 = 0.5 * stp; } edt = d0 * pow(d1 / d0, ekx); efb = 0.7; elc = 6000; esat = 1; }
+edl = clamp(edt, 1, EBN - 2);
 el = peek(ebuf, eidx - edl, 0, interp="linear", boundmode="wrap");
 er = peek(ebuf, eidx - edl, 1, interp="linear", boundmode="wrap");
-elp_l = elp_l + (el - elp_l) * (1 - exp(-2 * pi * 4000 / samplerate));
-elp_r = elp_r + (er - elp_r) * (1 - exp(-2 * pi * 4000 / samplerate));
-poke(ebuf, ein_l + 0.45 * elp_l, eidx, 0);
-poke(ebuf, ein_r + 0.45 * elp_r, eidx, 1);
+lpa = 1 - exp(-2 * pi * elc / samplerate);
+hpa = 1 - exp(-2 * pi * max(ehc, 1) / samplerate);
+elp_l = elp_l + (el - elp_l) * lpa;
+elp_r = elp_r + (er - elp_r) * lpa;
+ehl_l = ehl_l + (elp_l - ehl_l) * hpa;
+ehl_r = ehl_r + (elp_r - ehl_r) * hpa;
+eo_l = elp_l; eo_r = elp_r;
+if (ehc > 0) { eo_l = elp_l - ehl_l; eo_r = elp_r - ehl_r; }
+fb_l = efb * eo_l; fb_r = efb * eo_r;
+if (esat) { fb_l = tanh(fb_l); fb_r = tanh(fb_r); }
+if (epp) { poke(ebuf, 0.5 * (ein_l + ein_r) + fb_r, eidx, 0); poke(ebuf, fb_l, eidx, 1); }
+else { poke(ebuf, ein_l + fb_l, eidx, 0); poke(ebuf, ein_r + fb_r, eidx, 1); }
 eidx = (eidx + 1) % EBN;
 widx = (widx + 1) % BUFN;
 
 amt = env * wet;
-ol = lol + hil * (1 - amt) + wl * amt + elp_l * wet;
-orr = lor + hir * (1 - amt) + wr * amt + elp_r * wet;
+ol = lol + hil * (1 - amt) + wl * amt + eo_l * wet;
+orr = lor + hir * (1 - amt) + wr * amt + eo_r * wet;
 curfx = fx;
 out1 = ol;
 out2 = orr;
@@ -281,7 +321,7 @@ out5 = cidx;
 def gen_code():
     params = "\n".join(f"Param {n}({w}, min=0, max=10);" for _, n, _, w in EFFECTS)
     pokes = "\n".join(f"    poke(wts, {n}, {i}, 0);" for i, n, _, _ in EFFECTS)
-    return GEN.replace("__WPARAMS__", params).replace("__WPOKES__", pokes)
+    return GEN.replace("__WPARAMS__", params).replace("__WPOKES__", pokes).replace("__NE__", str(NE))
 
 
 # ------------------------------------------------------------------------------------------------ the strip (jsui)
@@ -294,9 +334,10 @@ mgraphics.init();
 mgraphics.relative_coords = 0;
 mgraphics.autofill = 0;
 var W = __W__, H = __H__;
-var NAMES = ["", "Repeat", "Roll", "Reverse", "Tape stop", "Half-time", "Drop", "Filter", "Gate", "Crush", "Echo", "Rearrange"];
+var NAMES = __NAMES__;
 var P = {phrase: 4, where: 16, grow: 1, chance: 0.75, level: 2, seed: 1, evolve: 1, offset: 0};
-var Wt = [0, 3, 2, 2, 1, 1, 2, 2, 1, 0, 1, 2];
+var Wt = __WT__;
+var WN = __WN__;
 var pos = 0, fx = 0, cidx = 0;
 
 function nxt(s) { return (s * 16807) % 2147483647; }
@@ -318,15 +359,15 @@ function pattern(seed, fidx, win, lvl, wts, chance, evolve, force) {
         if (j == 0 && win >= 8) ln = Math.max(ln, 2);
         ln = Math.min(ln, pos);
         var tot = 0, e, ex = prev;
-        for (e = 1; e < 12; e++) if (e != prev) tot += wts[e];
-        if (tot <= 0) { tot = 0; for (e = 1; e < 12; e++) tot += wts[e]; ex = -1; }
+        for (e = 1; e < __NE__; e++) if (e != prev) tot += wts[e];
+        if (tot <= 0) { tot = 0; for (e = 1; e < __NE__; e++) tot += wts[e]; ex = -1; }
         s = nxt(s); r = s / 2147483647;
         var pick = 0, acc = 0, tgt = r * tot;
-        for (e = 1; e < 12; e++) {
+        for (e = 1; e < __NE__; e++) {
             var we = (e == ex) ? 0 : wts[e];
             if (pick == 0 && we > 0) { acc += we; if (tgt < acc) pick = e; }
         }
-        if (pick == 0) for (e = 1; e < 12; e++) if (wts[e] > 0 && e != ex) pick = e;
+        if (pick == 0) for (e = 1; e < __NE__; e++) if (wts[e] > 0 && e != ex) pick = e;
         s = nxt(s); var p = s / 2147483647;
         if (pick > 0) out.push({start: pos - ln, length: ln, effect: pick, p: p});
         prev = pick;
@@ -351,7 +392,7 @@ function anything() {
     if (m == "pos") pos = a[0];
     else if (m == "fx") fx = a[0];
     else if (m == "cidx") cidx = a[0];
-    else if (m.indexOf("w_") == 0) { var i = ["", "w_repeat", "w_roll", "w_reverse", "w_tapestop", "w_halftime", "w_drop", "w_filter", "w_gate", "w_crush", "w_echo", "w_rearrange"].indexOf(m); if (i > 0) Wt[i] = a[0]; }
+    else if (m.indexOf("w_") == 0) { var i = WN.indexOf(m); if (i > 0) Wt[i] = a[0]; }
     else if (P.hasOwnProperty(m)) P[m] = a[0];
     mgraphics.redraw();
 }
@@ -409,7 +450,12 @@ def controls():
     add("keeplows", "live.text", "Keep lows", [534, y1 + 14, 52, 15], _p("Keep lows", "Lows", 2, 0, 1, 1, ["off", "on"]), None, mode=1, text="Lows", texton="Keep lows")
     add("fillnow", "live.text", "Fill now", [590, y1 + 14, 46, 15], _p("Fill now", "Fill", 2, 0, 1, 0, ["off", "on"]), "count", mode=0, text="Fill now", texton="Fill now")
     for i, (eid, name, label, w) in enumerate(EFFECTS):
-        add(name, "live.dial", label, [4 + i * 57.5, y2, 44, 48], _p(label + " weight", label, 1, 0, 10, w, unit=0), None)
+        if i < MAIN:
+            rect = [4 + i * 57.5, y2, 44, 48]
+        else:                                            # delays and DJ moves: a 4 x 2 panel right of the main controls
+            j = i - MAIN
+            rect = [644 + (j % 4) * 57.5, y1 if j < 4 else y2, 44, 48]
+        add(name, "live.dial", label, rect, _p(label + " weight", label, 1, 0, 10, w, unit=0), None)
     return c
 
 
@@ -516,7 +562,10 @@ def build(out, tpl=None):
     head, patch = D.read_amxd(tpl)
     out = Path(out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    js = JS.replace("__W__", str(W)).replace("__H__", str(STRIP_H))
+    js = (JS.replace("__W__", str(W)).replace("__H__", str(STRIP_H)).replace("__NE__", str(NE))
+          .replace("__NAMES__", json.dumps([""] + [NAMES_LONG.get(n, l) for _, n, l, _ in EFFECTS]))
+          .replace("__WT__", json.dumps([0] + [w for _, _, _, w in EFFECTS]))
+          .replace("__WN__", json.dumps([""] + [n for _, n, _, _ in EFFECTS])))
     (out / "hypnomix_turnaround.js").write_text(js, encoding="utf-8")
     D.write_amxd(out / "Hypnomix Turnaround.amxd", head, build_patch(patch))
     return out
