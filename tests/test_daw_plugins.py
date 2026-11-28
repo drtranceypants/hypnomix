@@ -110,6 +110,23 @@ class Describe(unittest.TestCase):
         text = Path(P.__file__).read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"/Users/\w|/home/\w|C:\\\\Users", text))
 
+    def test_mpe_notes_are_only_for_stock_built_in_instruments(self):
+        for name, note in P.MPE_NOTES.items():
+            self.assertIn(name, P.STOCK, name)
+            self.assertLessEqual(len(note), 80, (name, note))
+        plugins = [
+            {"pluginId": "lv2:fluid", "uniqueId": "urn:ardour:a-fluidsynth", "typeLabel": "LV2", "name": "ACE Fluid Synth", "category": "Plugin"},
+            {"pluginId": "lv2:rsynth", "uniqueId": "urn:ardour:reasonablesynth", "typeLabel": "LV2", "name": "ACE Reasonable Synth", "category": "Plugin"},
+            {"pluginId": "vst3:fluid", "uniqueId": "vst3:fluid", "typeLabel": "VST3", "name": "ACE Fluid Synth", "category": "Instrument"},
+            {"pluginId": "vst3:surge", "uniqueId": "vst3:surge", "typeLabel": "VST3", "name": "Surge XT", "category": "Instrument"},
+        ]
+        w = P.catalogue(plugins, dirs=[])["what"]
+        self.assertEqual(w["lv2:fluid"]["mpe"], P.MPE_NOTES["ACE Fluid Synth"])
+        self.assertEqual(w["lv2:rsynth"]["mpe"], P.MPE_NOTES["ACE Reasonable Synth"])
+        self.assertNotIn("mpe", w["vst3:fluid"])
+        self.assertEqual(w["vst3:surge"]["from"], "store")
+        self.assertNotIn("mpe", w["vst3:surge"])
+
 
 class Lv2(unittest.TestCase):
     def setUp(self):
@@ -361,6 +378,10 @@ class Page(unittest.TestCase):
             self.assertIn(word, dv, word)
         live = (JS / "live.js").read_text(encoding="utf-8")
         self.assertNotIn(".slice(0, 8)", live[live.index("const F_ENUM"):])      # no panel stops at eight controls
+        self.assertIn("p.mpe = w.mpe || ''", live)
+        self.assertIn("L.mpeFor =", live)
+        self.assertIn("p.mpe ? p.mpe + ' · ' : ''", dv)
+        self.assertIn("mpe ? ' · ' + mpe : ''", dv)
 
 
 if __name__ == "__main__":
