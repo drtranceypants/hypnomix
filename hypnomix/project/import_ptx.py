@@ -104,7 +104,8 @@ def read(path):
                 left_first = not re.search(r"[._ -]R(\.\w+)?$", r["file"].name if r["file"] else "")
                 r["files"] = [r["file"], pair["file"]] if left_first else [pair["file"], r["file"]]
         out.append(tr)
-    not_carried = ["fader, pan, mute and solo, sends and buses, plug-ins and instruments: a .ptx session file keeps "
+    not_carried = ["MIDI controllers and per-note expression are not read from .ptx sessions",
+                   "fader, pan, mute and solo, sends and buses, plug-ins and instruments: a .ptx session file keeps "
                    "these where this reader cannot read them; set them in the new session",
                    "clip gain, fades, markers, tempo and meter (the session is at 120 BPM 4/4; audio is placed at its "
                    "exact time either way, MIDI in the session's own ticks at 120 BPM)",

@@ -22,6 +22,7 @@ The model is plain data:
                           envelope=[(seconds in the region, gain), ...] or None)],
             midi=[dict(name=, position=beats, length=beats, muted=False,
                        notes=[(beat in the region, length in beats, key, velocity), ...])],
+            mpe=False,                                       # True: write <MPE> on the route (lower zone, 48 st)
             sends=[dict(bus="the bus track's key", gain=1.0 (linear), pre=False)],
             plugins=["names of the track's plug-ins, as the reader found them"],
             notes=["anything about this track the report should say"])],
@@ -242,10 +243,11 @@ def split_mixed(p):
         elif regions and midi:
             tr["kind"] = "audio"
             out.append(dict(name=f"{tr.get('name') or 'Track'} (MIDI)", kind="midi", midi=midi, regions=[],
-                            volume=tr.get("volume", 1.0), pan=tr.get("pan", 0.0), muted=tr.get("muted"),
-                            solo=tr.get("solo"), output=tr.get("output"), group=tr.get("group"),
+                            mpe=bool(tr.get("mpe")), volume=tr.get("volume", 1.0), pan=tr.get("pan", 0.0),
+                            muted=tr.get("muted"), solo=tr.get("solo"), output=tr.get("output"), group=tr.get("group"),
                             notes=[f"the MIDI regions of {tr.get('name')!r}, which also holds audio"]))
             tr["midi"] = []
+            tr.pop("mpe", None)
     p["tracks"] = out
 
 
@@ -528,6 +530,8 @@ class Writer(A.Writer):
                 tr["playlist_id"] = self.ids()
             rt = self.route(routes, tr, kind, order, out_of.get(tr["ardour_name"]))
             self._route_colour(rt, tr)
+            if kind == "midi" and tr.get("mpe"):
+                A.sub(rt, "MPE", zone="lower", members=15, member_bend_range=48, global_bend_range=2)
             if kind in ("audio", "midi"):
                 pl = A.sub(playlists, "Playlist", id=tr["playlist_id"], name=f"{tr['ardour_name']}.1", type=kind,
                            orig_track_id=tr["rid"], pgroup_id="", shared_with_ids="", frozen=0, combine_ops=0)

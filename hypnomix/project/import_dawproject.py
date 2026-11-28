@@ -7,18 +7,25 @@ a zip: project.xml plus the audio. Read here:
   tracks      name, order, colour, fader, pan, mute, solo; folder and group tracks with a channel of their own become
               buses their tracks feed; effect (return) channels become buses fed by sends at their level (pre/post)
   clips       audio clips (position, length, start in the file, fades, switched off -> muted, loops unrolled) and MIDI
-              clips with their notes (loops unrolled); clips inside clips are flattened
+              clips with their notes, note channels and per-note expression (loops unrolled); clips inside clips are flattened
+  expression  note-level <Points> timelines nested in a <Note> (units from the public DAWproject XML schema,
+              Project.xsd, MIT licence: pressure and timbre 0..1, pitchBend in semitones): pressure -> channel
+              pressure, timbre -> CC 74 (slide), pitchBend -> pitch bend at a 48-semitone range (out-of-range points
+              clamped and counted); clips with expression are written as MPE through live_mpe and switch the track's
+              MPE mode on; clips whose notes only differ by channel keep their channels without MPE
   warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; other
               warped audio is placed from its first warp marker unstretched, and the report lists it
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
   devices     listed per track by name (their settings are not carried); the master's are listed too
 """
+import math
 import zipfile
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
 from hypnomix.project import als2ardour as A
+from hypnomix.project import live_mpe as LM
 
 MAX_XML = 32 * 1024 * 1024      # project.xml unpacked
 MAX_ELEMENTS = 2_000_000        # elements in project.xml
@@ -490,27 +497,95 @@ class Reader:
                                     f"placed")
         return out
 
+    def _note_points(self, el, unit):
+        """Yield (Points element, timeUnit) nested inside a <Note> (directly or inside <Lanes>)."""
+        for kid in el:
+            if kid.tag == "Points":
+                yield kid, kid.get("timeUnit") or unit
+            elif kid.tag == "Lanes":
+                yield from self._note_points(kid, kid.get("timeUnit") or unit)
+
+    def _note_expr(self, n, at_beat, nu):
+        """Read note-level <Points> timelines on a <Note> -> (dict for live_mpe, clamped_bend_count, other_lists)."""
+        mine, clamped, other = {}, 0, 0
+        for pts_el, pu in self._note_points(n, nu):
+            tgt = pts_el.find("Target")
+            expr_name = tgt.get("expression") if tgt is not None else None
+            if not expr_name:
+                continue
+            kind = {"pressure": LM.PRESSURE, "timbre": LM.SLIDE, "pitchBend": LM.BEND}.get(expr_name)
+            if kind is None:
+                other += 1
+                continue
+            pts = []
+            for pt in pts_el.findall("RealPoint"):
+                t, v = _f(pt.get("time"), None), _f(pt.get("value"), None)
+                if t is None or v is None or not (math.isfinite(t) and math.isfinite(v)) or t < 0:
+                    continue
+                dt = self.beats_after(t, pu, at_beat)
+                if kind == LM.BEND:
+                    if v < -LM.BEND_RANGE or v > LM.BEND_RANGE:
+                        clamped += 1
+                        v = max(-float(LM.BEND_RANGE), min(float(LM.BEND_RANGE), v))
+                    val = v / LM.BEND_RANGE * 8192.0
+                else:
+                    val = max(0.0, min(1.0, v)) * 127.0
+                pts.append((dt, val))
+            if pts:
+                mine[kind] = sorted(pts)
+        return mine, clamped, other
+
     def notes(self, el, track, start, end, unit, cu, ps, loop, name, muted):
         """MIDI notes, all in beats: the clip's place on its timeline, and the loop and the notes on its content
         timeline (in the content's own unit, converted at the clip's place)."""
         sb, eb = self.beats(self.secs(start, unit), "seconds"), self.beats(self.secs(end, unit), "seconds")
         nu = el.get("timeUnit") or cu
         cb = lambda x, u: self.beats_after(x, u, sb)               # noqa: E731  content -> beats from the clip
-        notes = []
-        for n in el.findall("Note"):
+        notes, expr, clamped, other = [], {}, 0, 0
+        for idx, n in enumerate(el.findall("Note")):
             t, d = _f(n.get("time")), _f(n.get("duration"))
             tb = cb(t, nu)
-            notes.append((tb, cb(t + d, nu) - tb, int(_f(n.get("key"))), _f(n.get("vel"), 0.8)))
+            ch = max(0, min(15, int(_f(n.get("channel"), 0))))
+            nid = str(idx)
+            mine, cl, oth = self._note_expr(n, sb + tb, nu)
+            clamped += cl
+            other += oth
+            if mine:
+                expr[nid] = mine
+            notes.append((tb, cb(t + d, nu) - tb, int(_f(n.get("key"))), _f(n.get("vel"), 0.8), ch, nid))
         loop_b = (cb(loop[0], cu), cb(loop[1], cu)) if loop else None
-        out = []
+        out, emitted = [], []
         self.budget.add(regions=1)
         for a, b, c in self.passes(sb, eb, cb(ps, cu), loop_b, short=1e-3):
             before = len(out)
-            for t, d, k, v in notes:
+            for t, d, k, v, ch, nid in notes:
                 if c <= t < c + (b - a):
-                    out.append((a - sb + t - c, min(d, (b - a) - (t - c)), k, v * 127 if v <= 1.0 else v))
+                    pos = a - sb + t - c
+                    dur = min(d, (b - a) - (t - c))
+                    vel = v * 127 if v <= 1.0 else v
+                    out.append((pos, dur, k, vel))
+                    emitted.append((pos, dur, k, vel, ch, nid))
             self.budget.add(notes=len(out) - before)            # counted pass by pass: stops before it grows
-        track["midi"].append(dict(name=name or track["name"], position=sb, length=eb - sb, notes=out, muted=muted))
+        reg = dict(name=name or track["name"], position=sb, length=eb - sb, notes=out, muted=muted)
+        has_expr = any(nid in expr for _, _, _, _, _, nid in emitted)
+        if has_expr:
+            ev, facts = LM.events([(a, d, k, v, nid) for a, d, k, v, _, nid in emitted], expr)
+            reg["smf"] = LM.smf(ev, eb - sb)
+            reg["expressive"] = True
+            track["mpe"] = True
+            line = (f"{name or track['name']}: {facts['with_expression']} of {facts['notes']} note(s) with per-note "
+                    f"expression carried as MPE (channels 2 to 16)")
+            if facts["shared"]:
+                line += f"; {facts['shared']} note(s) had to share a channel (more than 15 sounding at once)"
+            if clamped:
+                line += f"; {clamped} pitch bend point(s) past +/-{LM.BEND_RANGE} semitones clamped"
+            if other:
+                line += f"; {other} other per-note expression list(s) left out"
+            track["notes"].append(line)
+        elif any(ch != 0 for _, _, _, _, ch, _ in emitted):
+            reg["smf"] = _channels_smf([(a, d, k, v, ch) for a, d, k, v, ch, _ in emitted], eb - sb)
+            reg["expressive"] = False
+        track["midi"].append(reg)
 
     def audio(self, el, track, start, end, unit, cu, ps, loop, name, muted, fade_in, fade_out):
         """Audio, all in seconds: the clip's place, its content (playStart, loop, warps) converted at the clip's
@@ -545,6 +620,18 @@ class Reader:
             track["regions"].append(dict(name=name or (f.stem if f else "clip"), file=f, position=a,
                                          start=max(0.0, to_file(c)), length=b - a, muted=muted,
                                          fade_in=fade_in if a == sa else 0.0, fade_out=fade_out if b == se else 0.0))
+
+
+def _channels_smf(notes, length_beats):
+    """notes [(beat, length, key, velocity, ch)] -> a format-0 SMF keeping each note's MIDI channel."""
+    ev = []
+    for b, d, k, vel, ch in notes:
+        on = int(round(b * LM.TICKS))
+        off = max(on + 1, int(round((b + max(d, 1e-3)) * LM.TICKS)))
+        ev.append((on, 1, bytes((0x90 | (ch & 0x0F), k & 0x7F, max(1, min(127, int(round(vel))))))))
+        ev.append((off, 0, bytes((0x80 | (ch & 0x0F), k & 0x7F, 64))))
+    ev.sort(key=lambda x: (x[0], x[1]))
+    return LM.smf([(t, m) for t, _, m in ev], length_beats)
 
 
 def zip_name(p):
