@@ -145,7 +145,7 @@ class DevicesCheck(unittest.TestCase):
         self.assertEqual(len(c), 1, fs)
         self.assertIn("ACE Compressor 'ACE Compressor (stereo)'", c[0]["problem"])
         self.assertIn("barely works", c[0]["problem"])                           # its threshold is over the part
-        self.assertEqual(c[0]["applies"], "manual")
+        self.assertEqual(c[0]["applies"], "set")
         self.assertNotIn("Sidechain", c[0]["ace"]["values"])
         self.assertLess(c[0]["ace"]["values"]["Threshold"], -2)
         self.assertIn("Set these in the device in HypnoMix Studio", c[0]["fix"])

@@ -30,16 +30,111 @@ from hypnomix.project import mpe as MP
 from hypnomix.workflow.fix_project import _kv, verify_clips
 
 
+def _find_route(p, name, route_id=None):
+    if route_id is not None:
+        tr = next((t for t in p.tracks if t.route_id == route_id), None)
+        if tr is not None:
+            return tr
+    return next((t for t in p.tracks if t.name == name), None)
+
+
+def _find_ace_comp(tr, ed):
+    pid = ed.get("plugin_id")
+    if pid is not None:
+        dev = next((d for d in tr.devices if d.native is not None and d.native.get("id") == str(pid)), None)
+        if dev is not None:
+            return dev, str(pid)
+    fx = ed.get("fx")
+    if fx is not None and fx < len(tr.devices):
+        dev = tr.devices[fx]
+        if dev.native is not None:
+            return dev, dev.native.get("id")
+    return None, None
+
+
+def _apply_ace_controls(tr, pid, dev, values, optional=()):
+    """Write `values` onto the ACE Compressor's controls. Refuses (raises ValueError) if any control plays
+    automation, before changing anything. Controls in `optional` are skipped when an older session lacks them."""
+    to_write = []
+    for k, v in values.items():
+        if k in optional and k not in dev.params:
+            continue
+        if E.plugin_control_automated(tr, pid, k):
+            raise ValueError(f"{tr.name}: {dev.name} '{k}' plays automation; change that by hand")
+        to_write.append((k, v))
+    for k, v in to_write:
+        E.set_plugin_control(tr, pid, k, v)
+    return to_write
+
+
 def apply_edits(p, items, dec, log, failed, skipped):
     done = []
-    rank = {"fade": 0, "cut": 1, "dip": 1, "mixer": 2, "mpe-discrete": 3}
+    rank = {"ace-comp": 0, "ace-sidechain": 0, "masking": 0, "fade": 0, "cut": 1, "dip": 1, "mixer": 2, "mpe-discrete": 3}
     for f in sorted(items, key=lambda f: (rank.get((f.get("edit") or {}).get("op"), 9), f["id"])):
         ed = f.get("edit")
         if not ed or ed.get("op") not in rank:
-            skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, mixer moves and the MPE glide fix only: do this one by hand"))
+            skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, mixer moves, ACE Compressor, "
+                               "sidechain, masking cuts and the MPE glide fix only: do this one by hand"))
             continue
         kv = _kv(dec, f)
         try:
+            if ed["op"] == "ace-comp":
+                from hypnomix.workflow import devices_project as DP
+                from hypnomix.workflow import oversight as O
+                from hypnomix.workflow import sidechain_project as SCP
+                tr = _find_route(p, ed["track"], ed.get("route_id"))
+                dev, pid = _find_ace_comp(tr, ed) if tr is not None else (None, None)
+                if tr is None or dev is None or pid is None:
+                    skipped.append((f, f"the ACE Compressor on '{ed['track']}' is no longer where the scan found it"))
+                    continue
+                share = O.amount_of(dec.get(f["id"])) / 100.0
+                cur = SCP.ace_settings(dev)
+                want = DP.blend(cur, ed["settings"], share)
+                want["knee"] = cur["knee"] + (ed.get("values", {}).get("Knee", cur["knee"] / 6.0) * 6.0 - cur["knee"]) * share
+                vals = SCP.ace_values(want)
+                vals.pop("Sidechain", None)
+                if "Makeup" in (ed.get("values") or {}):
+                    vals["Makeup"] = round(cur.get("makeup_db", 0.0) + (ed["values"]["Makeup"] - cur.get("makeup_db", 0.0)) * share, 2)
+                try:
+                    written = _apply_ace_controls(tr, pid, dev, vals, optional=("Range", "Auto Release", "Mix", "Makeup"))
+                except ValueError as e:
+                    skipped.append((f, str(e)))
+                    continue
+                log.append(f"- {f['id']}: ACE Compressor on {tr.name}: "
+                           + ", ".join(f"{k} {v:g}" for k, v in written)
+                           + (f" ({share * 100:.0f}% of the way)" if share < 1 else ""))
+                done.append(f["id"])
+                continue
+            if ed["op"] == "ace-sidechain":
+                tr = _find_route(p, ed["track"], ed.get("route_id"))
+                dev, pid = _find_ace_comp(tr, ed) if tr is not None else (None, None)
+                if tr is None or dev is None or pid is None:
+                    skipped.append((f, f"the ACE Compressor on '{ed['track']}' is no longer where the scan found it"))
+                    continue
+                try:
+                    written = _apply_ace_controls(tr, pid, dev, ed["values"], optional=("Range", "Auto Release", "Mix"))
+                except ValueError as e:
+                    skipped.append((f, str(e)))
+                    continue
+                log.append(f"- {f['id']}: ACE Compressor sidechain on {tr.name}: "
+                           + ", ".join(f"{k} {v:g}" for k, v in written))
+                done.append(f["id"])
+                continue
+            if ed["op"] == "masking":
+                from hypnomix.workflow import oversight as O
+                share = max(O.amount_of(dec.get(f["id"])), 1) / 100.0
+                tr = next((t for t in p.tracks if t.name == f["track"]), None)
+                if tr is None or tr.kind != "audio":
+                    skipped.append((f, f"no audio track called '{f['track']}' in this session (renamed since the scan?)"))
+                    continue
+                eq = f["eq"]
+                msg, why = E.add_ace_eq_cut(tr, eq["freq"], eq["gain_db"] * share, eq["q"])
+                if msg:
+                    log.append(f"- {f['id']}: {msg}" + (f" ({share * 100:.0f}% of the proposed cut)" if share < 1 else ""))
+                    done.append(f["id"])
+                else:
+                    skipped.append((f, why))
+                continue
             if ed["op"] == "mpe-discrete":
                 if not any(s.get("id") == ed.get("source") and s.get("type") == "midi" for s in p.native.iter("Source")):
                     skipped.append((f, "its MIDI source is no longer in the session (changed since the scan?)"))
