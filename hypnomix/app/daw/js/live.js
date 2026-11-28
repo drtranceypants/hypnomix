@@ -64,6 +64,10 @@
   };
   async function tick(g) {
     if (g !== gen || !HX.mcp.connected) return;
+    if (HX.mcp._starting) {
+      timer = setTimeout(() => tick(g), 500);
+      return;
+    }
     const t0 = performance.now();
     if (streamFresh()) {          // the stream carries meters and the playhead: only look now and then that it still does
       timer = setTimeout(() => tick(g), 500);
@@ -86,7 +90,7 @@
       fails = 0;
     } catch (e) {
       if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; HX.emit('live'); }
-      if (HX.mcp._importing) { /* an import holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
+      if (HX.mcp._importing || HX.mcp._starting) { /* an import or restart holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
     } finally { inFlight = false; }
     if (g !== gen) return;
     const now = performance.now();
@@ -392,7 +396,7 @@
   let refreshTimer = null, refreshing = false;
   async function refreshLoop() {
     if (!L.on) return;
-    if (!document.hidden) {                         // nobody is looking: no round of requests
+    if (!document.hidden && !HX.mcp._starting) {                         // nobody is looking or engine is starting: no round of requests
       await L.refresh().catch(() => {});
       if (!L.exporting) await L.readExport();
     }
@@ -795,7 +799,7 @@
   async function devLoop() {
     if (!L.on) return;
     const t = HX.track(S.ui.trackId);
-    if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden) {
+    if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden && !HX.mcp._starting) {
       for (const d of t.devices) {
         if (!d.loaded || !L.on) continue;
         try { applyDescription(t, d, await quiet('plugin_get_description', { id: t.id, pluginIndex: d.index })); } catch (e) {}

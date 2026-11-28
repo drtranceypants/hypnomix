@@ -151,6 +151,16 @@ button { cursor: default; }
   background: none; border: 0; padding: 0; color: var(--acc); font-weight: 500; text-decoration: underline; cursor: pointer;
 }
 .simple-notice .link-btn:hover { color: var(--tx0); }
+.engine-notice {
+  position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
+  padding: var(--s3) var(--s5); background: color-mix(in srgb, var(--warn, #d97706) 14%, var(--bg2));
+  border-bottom: 1px solid color-mix(in srgb, var(--warn, #d97706) 40%, var(--line)); color: var(--tx0); font-size: var(--fs-s);
+}
+.engine-notice[hidden] { display: none; }
+.engine-notice .link-btn {
+  background: none; border: 0; padding: 0; color: var(--acc); font-weight: 500; text-decoration: underline; cursor: pointer; flex-shrink: 0;
+}
+.connect-pop .eng-log { max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-xs); }
 .topbar { grid-area: top; }
 .browser { grid-area: browser; }
 .main { grid-area: main; }
