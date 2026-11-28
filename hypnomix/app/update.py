@@ -59,7 +59,7 @@ ASSETS = {"Hypnomix-windows-setup.exe", "Hypnomix-mac-arm64.dmg", "Hypnomix-mac-
 # before cutting a release; check_release_key() and `tools/sign_sums.py --check-release-key` fail while
 # this placeholder is in place.
 PUBLISHER_KEY_PLACEHOLDER = "00" * 32
-PUBLISHER_PUBLIC_KEY = PUBLISHER_KEY_PLACEHOLDER
+PUBLISHER_PUBLIC_KEY = "e37d3e01a0eb966b91c631f5d7c5812b6060290cdcda13248eeddfc5ed823256"
 RELEASES = f"/{REPO}/releases/"
 DAY = 24 * 3600
 LOCK = threading.Lock()
