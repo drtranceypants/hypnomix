@@ -1736,10 +1736,10 @@ class MidiInputsAndMpe(unittest.TestCase):
     def test_the_shape_has_the_eight_and_its_note_says_how_many(self):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
-        self.assertEqual(N_TOOLS, 156)
+        self.assertEqual(N_TOOLS, 155)
         self.assertEqual(self.names[-16:-8], list(self.MPE))              # the engine's own order (automation and tempo after them)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
-        self.assertEqual(len(self.without()), 148)
+        self.assertEqual(len(self.without()), 147)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
         self.assertEqual(mpe["required"], ["track_id", "zone"])
         self.assertEqual(mpe["properties"]["zone"]["enum"], ["off", "lower", "upper"])

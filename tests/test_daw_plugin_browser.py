@@ -20,7 +20,6 @@ class EngineToolsShapeHasPluginTools(unittest.TestCase):
             "plugin_list_available",
             "plugin_rescan",
             "plugin_scan_status",
-            "plugin_add",
             "plugin_blocklist",
         ):
             self.assertIn(tool, names, f"{tool} missing from engine_tools_shape.json")
@@ -174,8 +173,8 @@ HX.insertPlugin(HX.track('a'), { pluginId: 'x:1', uniqueId: 'u1', name: 'Good', 
         self.assertIn("param: 'plugChain'", add)
         self.assertLess(add.index("HX.editBlocked()"), add.index("'plugin_add'"))
         shape = {t["name"]: t for t in json.loads(SHAPE.read_text(encoding="utf-8"))["tools"]}
-        for k in ("id", "pluginId", "uniqueId", "type"):
-            self.assertIn(k, shape["plugin_add"]["properties"])
+        self.assertNotIn("plugin_add", shape)             # the engine adds through plugin_add_by_plugin_id / _by_unique_id
+        self.assertEqual(set(shape["plugin_blocklist"]["properties"]), {"action", "id"})
 
 
 if __name__ == "__main__":

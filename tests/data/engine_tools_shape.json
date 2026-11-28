@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (156 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (155 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3131,14 +3131,18 @@
    "name": "plugin_rescan",
    "desc_len": 64,
    "properties": {
-    "force": {
-     "type": "boolean"
-    },
     "formats": {
      "type": "array",
      "items": {
       "type": "string"
      }
+    },
+    "force": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "integer",
+     "minimum": 1
     }
    },
    "required": [],
@@ -3152,42 +3156,17 @@
    "title_len": 18
   },
   {
-   "name": "plugin_add",
-   "desc_len": 78,
-   "properties": {
-    "id": {
-     "type": "string"
-    },
-    "pluginId": {
-     "type": "string"
-    },
-    "uniqueId": {
-     "type": "string"
-    },
-    "type": {
-     "type": "string"
-    },
-    "position": {
-     "type": "integer",
-     "minimum": 0
-    },
-    "enabled": {
-     "type": "boolean"
-    }
-   },
-   "required": [
-    "id"
-   ],
-   "title_len": 10
-  },
-  {
    "name": "plugin_blocklist",
    "desc_len": 76,
    "properties": {
     "action": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "list",
+      "remove"
+     ]
     },
-    "pluginId": {
+    "id": {
      "type": "string"
     }
    },

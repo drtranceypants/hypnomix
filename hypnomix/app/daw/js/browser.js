@@ -5,7 +5,7 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   let root, list, cats, query = '', cat = 'afx', selItem = null, prevCv;
-  let scannedPlugins = [], scanStatus = { scanning: false, scanned: 0, total: 0, current: '' }, scanTimer = null;
+  let scannedPlugins = [], scanStatus = { scanning: false, scanned: 0, total: 0, current: '' }, scanTimer = null, rescanBusy = false;
 
   const ICON = {
     sounds: 'M2 9c2-6 4 6 6 0s4 6 6 0', drums: 'M3 6h10v5H3zM3 6l2-3h6l2 3', inst: 'M2 4h12v8H2zM5 4v5M8 4v5M11 4v5', afx: 'M3 12V4M8 12V4M13 12V4M1.5 9h3M6.5 6h3M11.5 10h3',
@@ -56,8 +56,9 @@
           reason: p.reason || '',
         }, p));
       });
-      ((blk && (blk.entries || blk.plugins)) || []).forEach((b) => {
-        const id = b.pluginId || b.uniqueId || b.name;
+      const bypassed = ((status && status.bypassed) || []).map((b) => Object.assign({ status: 'failed' }, b));   /* scan_status: plug-ins the scanner gave up on */
+      ((blk && (blk.entries || blk.plugins)) || []).concat(bypassed).forEach((b) => {
+        const id = b.pluginId || b.uniqueId || b.id || b.name;
         const prev = byId.get(id);
         if (prev) {
           prev.status = b.status || 'blocklisted';
@@ -77,13 +78,23 @@
         }
       });
       scannedPlugins = Array.from(byId.values());
-      if (status) scanStatus = Object.assign({ scanning: false, scanned: scannedPlugins.length, total: scannedPlugins.length, current: '' }, status);
+      if (status) scanStatus = Object.assign({ scanning: false, scanned: scannedPlugins.length, total: scannedPlugins.length, current: '' }, normScan(status));
       if (root) { renderCats(); renderItems(); }
       if (scanStatus.scanning) scheduleScanPoll();
     } catch (e) {
       if (HX.log) HX.log('err', 'plugin_list_available · ' + e.message);
-      if (root) { renderCats(); renderItems(); }   // the other lists (live.js filled them) are still shown
+      if (root) { renderCats(); renderItems(); }   /* the other lists (live.js filled them) are still shown */
     }
+  }
+
+  /* the engine's plugin_scan_status: { scanning, currentPlugin, counts: {au, vst3, ...} } (no total); older shapes carry scanned/total/current */
+  function normScan(st) {
+    const o = Object.assign({}, st);
+    if (st.currentPlugin != null && o.current == null) o.current = st.currentPlugin;
+    if (st.counts && typeof st.counts === 'object' && o.scanned == null) {
+      o.scanned = Object.keys(st.counts).reduce((a, k) => a + (Number(st.counts[k]) || 0), 0);
+    }
+    return o;
   }
 
   function scheduleScanPoll() {
@@ -92,7 +103,7 @@
     scanTimer = setTimeout(async () => {
       try {
         const st = await callPluginTool('plugin_scan_status', {});
-        if (st) scanStatus = Object.assign({}, scanStatus, st);
+        if (st) scanStatus = Object.assign({}, scanStatus, normScan(st), rescanBusy ? { scanning: true } : {});
         if (root && cat === 'plug') renderItems();
         if (scanStatus.scanning) scheduleScanPoll();
         else await refreshPlugins();
@@ -103,11 +114,17 @@
   async function rescanPlugins() {
     if (!hasTool('plugin_rescan') || scanStatus.scanning) return;
     try {
-      const r = await callPluginTool('plugin_rescan', {});
-      scanStatus = Object.assign({}, scanStatus, { scanning: true, scanned: 0, total: (r && r.total) || scannedPlugins.length || 0, current: '' });
+      /* the engine's plugin_rescan returns when the scan is done, so show progress (polling scan_status) while it runs */
+      scanStatus = Object.assign({}, scanStatus, { scanning: true, scanned: 0, total: 0, current: '' });
       if (root) renderItems();
+      rescanBusy = true;
       scheduleScanPoll();
+      const r = await callPluginTool('plugin_rescan', {});
+      rescanBusy = false;
+      if (r && r.total) scanStatus.total = r.total;
+      if (!(r && r.scanning)) { scanStatus.scanning = false; clearTimeout(scanTimer); await refreshPlugins(); }
     } catch (e) {
+      rescanBusy = false; scanStatus.scanning = false; clearTimeout(scanTimer); if (root) renderItems();
       if (HX.toast) HX.toast('Rescan failed: ' + e.message, 3200);
     }
   }
