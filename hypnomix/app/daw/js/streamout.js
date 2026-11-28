@@ -78,18 +78,22 @@
   function readLoudness(t) {
     const out = { shortTerm: null, integrated: null, peakDb: null, corr: null, lufsAvailable: false, source: 'meter' };
     if (!t) return out;
-    const probe = (t.devices || []).find((d) => /probe/i.test(d.name || '') && d.outs && d.outs.length);
-    if (probe) {
-      const s = probe.outs.find((o) => /short/i.test(o.name || o.label || '') && /lufs/i.test((o.name || o.label || '') + ' ' + (o.unit || '')));
-      const ig = probe.outs.find((o) => /integ/i.test(o.name || o.label || '') && /lufs/i.test((o.name || o.label || '') + ' ' + (o.unit || '')));
-      if (s && isFinite(s.v)) out.shortTerm = s.v;
-      if (ig && isFinite(ig.v)) out.integrated = ig.v;
-      if (out.shortTerm != null || out.integrated != null) { out.lufsAvailable = true; out.source = 'probe'; }
-    }
-    if (!out.lufsAvailable && t._loud) {
+    /* the meter stream first: it measures the bus after its limiter and fader, what actually goes out; the Probe
+       sits before both, so it is only the fallback */
+    if (t._loud) {
       if (isFinite(t._loud.s)) out.shortTerm = t._loud.s;
       if (isFinite(t._loud.i)) out.integrated = t._loud.i;
       if (out.shortTerm != null || out.integrated != null) { out.lufsAvailable = true; out.source = 'stream'; }
+    }
+    const probe = (t.devices || []).find((d) => /probe/i.test(d.name || '') && d.outs && d.outs.length);
+    if (!out.lufsAvailable && probe) {
+      /* live.js names a device reading n (its label) */
+      const lbl = (o) => o.n || o.name || o.label || '';
+      const s = probe.outs.find((o) => /short/i.test(lbl(o)) && /lufs/i.test(lbl(o) + ' ' + (o.unit || '')));
+      const ig = probe.outs.find((o) => /integ/i.test(lbl(o)) && /lufs/i.test(lbl(o) + ' ' + (o.unit || '')));
+      if (s && isFinite(s.v)) out.shortTerm = s.v;
+      if (ig && isFinite(ig.v)) out.integrated = ig.v;
+      if (out.shortTerm != null || out.integrated != null) { out.lufsAvailable = true; out.source = 'probe'; }
     }
     if (t._loud && isFinite(t._loud.corr)) out.corr = t._loud.corr;
     const pk = (t._mt && isFinite(t._mt.max)) ? t._mt.max : (t.meter && isFinite(t.meter.pk) ? t.meter.pk : -120);
@@ -138,6 +142,13 @@
     }
     hwPairs = DEFAULT_PAIRS.slice();
     return hwPairs;
+  }
+
+  /* the hardware ports Master plays to now, so the Stream pair is a different one (never Master's own, doubled) */
+  async function masterHardware(master) {
+    if (!master || !/^[0-9]+$/.test(String(master.id)) || !HX.mcp.has('track_get_io')) return [];
+    const io = await HX.mcp.call('track_get_io', { track_id: String(master.id) }, { quiet: true }).catch(() => null);
+    return [].concat(...((io && io.outputs) || []).map((c) => (Array.isArray(c) ? c : [])));
   }
 
   /* one call per channel: route_id, channel, port; exclusive so the bus no longer also feeds Master */
@@ -201,9 +212,14 @@
     busy = true;
     try {
       const pairs = await listHardwareOutputs();
-      const chosen = pair || pairs[1] || pairs[0];
+      let chosen = pair || pairs[1] || pairs[0];
       const master = HX.S && HX.S.session && HX.S.session.master;
       if (HX.mcp && HX.mcp.connected) {
+        const used = pair ? [] : await masterHardware(master);
+        if (used.length) {
+          chosen = pairs.find((p) => !p.ports.some((x) => used.includes(x)));
+          if (!chosen) throw new Error('every hardware output pair already plays Master: a streaming output needs a pair of its own');
+        }
         const added = await HX.mcp.call('buses_add', { type: 'audio', name: BUS_NAME, count: 1, inputChannels: 2, outputChannels: 2 });
         const made = added && added.created && added.created.routes && added.created.routes[0];
         let busId = added && (added.id || (added.ids && added.ids[0]) || (added.bus && added.bus.id) || (made && made.id));

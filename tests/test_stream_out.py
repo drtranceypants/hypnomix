@@ -56,7 +56,7 @@ HX.mcp = {
     calls.push([name, args]);
     if (name === 'io_list_hardware') return { outputs: ['system:playback_1', 'system:playback_2', 'system:playback_3', 'system:playback_4'] };
     if (name === 'buses_add') return { id: 'bus-stream' };
-    if (name === 'track_get_io') return { trackId: 'bus-stream', name: 'Stream', inputs: [[], []], outputs: [['system:playback_3'], ['system:playback_4']] };
+    if (name === 'track_get_io') return { trackId: args.track_id, inputs: [[], []], outputs: [['system:playback_1'], ['system:playback_2']] };
     if (name === 'plugin_add_by_plugin_id') return { pluginIndex: args.pluginId === 'hx-lim-1' ? 1 : 0 };
     if (name === 'plugin_get_description') return { parameters: [{ index: 2, label: 'Ceiling', isControl: true, isInput: true, isHidden: false }] };
     return {};
@@ -83,6 +83,8 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         add_route_calls = [c[1] for c in out["addedCalls"] if c[0] == "route_connect_output"]
         self.assertEqual(len(add_route_calls), 4)
         self.assertTrue(all(c["route_id"] == "bus-stream" and c["exclusive"] is True for c in add_route_calls[:2]))
+        # Master plays to outputs 1-2, so the Stream bus goes to 3-4
+        self.assertEqual([c["port"] for c in add_route_calls[:2]], ["system:playback_3", "system:playback_4"])
         self.assertTrue(all(c["route_id"] == "m" and c["exclusive"] is False for c in add_route_calls[2:]))
         self.assertEqual([c["port"] for c in add_route_calls[2:]], ["hypnomix:Stream/audio_in 1", "hypnomix:Stream/audio_in 2"])
         self.assertEqual(sorted({c["channel"] for c in add_route_calls[:2]}), [0, 1])
@@ -129,6 +131,30 @@ console.log(JSON.stringify({ calls, busFound }));
         m = [c[1]["port"] for c in out["calls"] if c[0] == "route_connect_output" and c[1]["route_id"] == "m"]
         self.assertEqual(m, ["eng:Stream 2/audio_in 1", "eng:Stream 2/audio_in 2"])
         self.assertTrue(any(c[0] == "track_remove" and c[1]["track_id"] == "9" for c in out["calls"]))
+
+    def test_no_free_output_pair_adds_nothing(self):
+        out = run_node("""
+const calls = [];
+const HX = window.HX;
+HX.S = { session: { tracks: [], returns: [], master: { id: '5', name: 'Master', isMaster: true, faderDb: 0, sends: [] } } };
+HX.liveEngine = { plugins: [], async refresh() {} };
+HX.mcp = {
+  connected: true,
+  has: () => true,
+  async call(name, args) {
+    calls.push([name, args]);
+    if (name === 'io_list_hardware') return { ports: [{ port: 'system:playback_1', channel: 0 }, { port: 'system:playback_2', channel: 1 }] };
+    if (name === 'track_get_io') return { trackId: '5', inputs: [[], []], outputs: [['system:playback_1'], ['system:playback_2']] };
+    return {};
+  },
+};
+let err = null;
+try { await S.add(); } catch (e) { err = e.message; }
+console.log(JSON.stringify({ err, names: calls.map((c) => c[0]), io: calls.filter((c) => c[0] === 'track_get_io').map((c) => c[1]) }));
+""")
+        self.assertIn("pair of its own", out["err"])
+        self.assertNotIn("buses_add", out["names"])
+        self.assertEqual(out["io"], [{"track_id": "5"}])
 
     def test_remove_asks_first_and_failed_add_leaves_no_bus(self):
         out = run_node("""
@@ -193,10 +219,13 @@ const tProbe = {
 };
 const tStream = { devices: [], _loud: { s: -16.0, i: -16.4, corr: 0.85 }, meter: { pk: -3.0 } };
 const tFallback = { devices: [], meter: { pk: -6.4 } };
+const tLiveProbe = { devices: [{ name: 'Hypnomix Probe', outs: [{ n: 'Short-term LUFS', v: -13.0 }, { n: 'Integrated LUFS', v: -13.5 }] }], meter: { pk: -1.5 } };
 console.log(JSON.stringify({
   probe: S.formatMeterText(S.readLoudness(tProbe)),
   stream: S.formatMeterText(S.readLoudness(tStream)),
   fallback: S.formatMeterText(S.readLoudness(tFallback)),
+  liveProbe: S.formatMeterText(S.readLoudness(tLiveProbe)),
+  both: S.formatMeterText(S.readLoudness(Object.assign({}, tLiveProbe, { _loud: tStream._loud }))),
 }));
 """)
         self.assertIn("S -14.2 · I -15.1 LUFS", out["probe"])
@@ -204,6 +233,8 @@ console.log(JSON.stringify({
         self.assertIn("S -16.0 · I -16.4 LUFS", out["stream"])
         self.assertIn("Level -6.4 dBFS", out["fallback"])
         self.assertIn("LUFS not available", out["fallback"])
+        self.assertIn("S -13.0 · I -13.5 LUFS", out["liveProbe"])   # live.js readings carry the label as n
+        self.assertIn("S -16.0 · I -16.4 LUFS", out["both"])        # the stream (after the fader) wins over the Probe
 
     def test_target_maths_and_no_gain_riding(self):
         out = run_node("""

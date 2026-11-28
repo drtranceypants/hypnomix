@@ -1,3776 +1,3580 @@
 {
-  "note": "The SHAPE of the HypnoMix engine's tools/list (161 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
-  "tools": [
-    {
-      "name": "hello_world",
-      "desc_len": 30,
-      "properties": {
-        "name": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "title_len": 11
-    },
-    {
-      "name": "session_get_info",
-      "desc_len": 40,
-      "properties": {},
-      "required": [],
-      "title_len": 12
-    },
-    {
-      "name": "session_save",
-      "desc_len": 58,
-      "properties": {
-        "snapshotName": {
-          "type": "string"
-        },
-        "switchToSnapshot": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 12
-    },
-    {
-      "name": "session_undo",
-      "desc_len": 49,
-      "properties": {
-        "count": {
-          "type": "integer",
-          "minimum": 1
-        }
-      },
-      "required": [],
-      "title_len": 4
-    },
-    {
-      "name": "session_redo",
-      "desc_len": 49,
-      "properties": {
-        "count": {
-          "type": "integer",
-          "minimum": 1
-        }
-      },
-      "required": [],
-      "title_len": 4
-    },
-    {
-      "name": "session_rename",
-      "desc_len": 23,
-      "properties": {
-        "newName": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "newName"
-      ],
-      "title_len": 14
-    },
-    {
-      "name": "session_quick_snapshot",
-      "desc_len": 69,
-      "properties": {
-        "switchToSnapshot": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "session_store_mixer_scene",
-      "desc_len": 27,
-      "properties": {
-        "index": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "index"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "session_recall_mixer_scene",
-      "desc_len": 28,
-      "properties": {
-        "index": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "index"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "transport_get_state",
-      "desc_len": 55,
-      "properties": {},
-      "required": [],
-      "title_len": 15
-    },
-    {
-      "name": "transport_locate_sample",
-      "desc_len": 114,
-      "properties": {
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "sample"
-      ],
-      "title_len": 26
-    },
-    {
-      "name": "transport_locate_bbt",
-      "desc_len": 157,
-      "properties": {
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "beat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "bar",
-        "beat"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "transport_goto_start",
-      "desc_len": 78,
-      "properties": {
-        "andRoll": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 21
-    },
-    {
-      "name": "transport_goto_end",
-      "desc_len": 29,
-      "properties": {},
-      "required": [],
-      "title_len": 19
-    },
-    {
-      "name": "transport_prev_marker",
-      "desc_len": 60,
-      "properties": {},
-      "required": [],
-      "title_len": 25
-    },
-    {
-      "name": "transport_next_marker",
-      "desc_len": 56,
-      "properties": {},
-      "required": [],
-      "title_len": 21
-    },
-    {
-      "name": "transport_loop_toggle",
-      "desc_len": 80,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 21
-    },
-    {
-      "name": "transport_loop_location_samples",
-      "desc_len": 47,
-      "properties": {
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "startSample",
-        "endSample"
-      ],
-      "title_len": 34
-    },
-    {
-      "name": "transport_loop_location_bbt",
-      "desc_len": 39,
-      "properties": {
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "startBar",
-        "startBeat",
-        "endBar",
-        "endBeat"
-      ],
-      "title_len": 35
-    },
-    {
-      "name": "transport_set_record_enable",
-      "desc_len": 49,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "enabled"
-      ],
-      "title_len": 24
-    },
-    {
-      "name": "transport_set_speed",
-      "desc_len": 52,
-      "properties": {
-        "speed": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "speed"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "transport_play",
-      "desc_len": 25,
-      "properties": {},
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "transport_stop",
-      "desc_len": 197,
-      "properties": {},
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "markers_list",
-      "desc_len": 54,
-      "properties": {},
-      "required": [],
-      "title_len": 12
-    },
-    {
-      "name": "markers_add",
-      "desc_len": 186,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "type": {
-          "type": "string",
-          "enum": [
-            "mark",
-            "section",
-            "scene",
-            "arrangement"
-          ]
-        },
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "beat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [],
-      "title_len": 10
-    },
-    {
-      "name": "markers_add_range_samples",
-      "desc_len": 53,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "startSample",
-        "endSample"
-      ],
-      "title_len": 27
-    },
-    {
-      "name": "markers_add_range_bbt",
-      "desc_len": 45,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "startBar",
-        "startBeat",
-        "endBar",
-        "endBeat"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "markers_set_auto_loop_samples",
-      "desc_len": 52,
-      "properties": {
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "startSample",
-        "endSample"
-      ],
-      "title_len": 30
-    },
-    {
-      "name": "markers_set_auto_loop_bbt",
-      "desc_len": 44,
-      "properties": {
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "startBar",
-        "startBeat",
-        "endBar",
-        "endBeat"
-      ],
-      "title_len": 31
-    },
-    {
-      "name": "markers_hide_auto_loop",
-      "desc_len": 72,
-      "properties": {
-        "hidden": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 20
-    },
-    {
-      "name": "markers_set_auto_punch_samples",
-      "desc_len": 53,
-      "properties": {
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "startSample",
-        "endSample"
-      ],
-      "title_len": 31
-    },
-    {
-      "name": "markers_set_auto_punch_bbt",
-      "desc_len": 45,
-      "properties": {
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "startBar",
-        "startBeat",
-        "endBar",
-        "endBeat"
-      ],
-      "title_len": 32
-    },
-    {
-      "name": "markers_hide_auto_punch",
-      "desc_len": 73,
-      "properties": {
-        "hidden": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 21
-    },
-    {
-      "name": "markers_delete_by_location_id",
-      "desc_len": 41,
-      "properties": {
-        "locationId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "locationId"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "markers_delete_by_name",
-      "desc_len": 77,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "markers_rename_by_location_id",
-      "desc_len": 41,
-      "properties": {
-        "locationId": {
-          "type": "string"
-        },
-        "newName": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "locationId",
-        "newName"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "markers_rename_by_name",
-      "desc_len": 77,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "newName": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "newName"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "tracks_list",
-      "desc_len": 73,
-      "properties": {
-        "includeHidden": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 11
-    },
-    {
-      "name": "tracks_add",
-      "desc_len": 155,
-      "properties": {
-        "type": {
-          "type": "string",
-          "enum": [
-            "audio",
-            "midi"
-          ]
-        },
-        "count": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "name": {
-          "type": "string"
-        },
-        "inputChannels": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "outputChannels": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "strictIo": {
-          "type": "boolean"
-        },
-        "insert": {
-          "type": "string",
-          "enum": [
-            "end",
-            "before",
-            "after"
-          ]
-        },
-        "relativeToId": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "title_len": 9
-    },
-    {
-      "name": "buses_add",
-      "desc_len": 154,
-      "properties": {
-        "type": {
-          "type": "string",
-          "enum": [
-            "audio",
-            "midi"
-          ]
-        },
-        "count": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "name": {
-          "type": "string"
-        },
-        "inputChannels": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "outputChannels": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "strictIo": {
-          "type": "boolean"
-        },
-        "insert": {
-          "type": "string",
-          "enum": [
-            "end",
-            "before",
-            "after"
-          ]
-        },
-        "relativeToId": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "title_len": 7
-    },
-    {
-      "name": "track_get_info",
-      "desc_len": 126,
-      "properties": {
-        "id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "title_len": 14
-    },
-    {
-      "name": "track_get_regions",
-      "desc_len": 79,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "includeHidden": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "region_get_info",
-      "desc_len": 148,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "includeAnalysis": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 15
-    },
-    {
-      "name": "region_set_gain_linear",
-      "desc_len": 86,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "linear": {
-          "type": "number",
-          "minimum": 0
-        },
-        "invertPolarity": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "linear"
-      ],
-      "title_len": 22
-    },
-    {
-      "name": "region_set_gain_db",
-      "desc_len": 77,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "db": {
-          "type": "number"
-        },
-        "invertPolarity": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "db"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "region_normalize",
-      "desc_len": 58,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "targetDb": {
-          "type": "number"
-        }
-      },
-      "required": [],
-      "title_len": 16
-    },
-    {
-      "name": "region_split",
-      "desc_len": 174,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "beat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [],
-      "title_len": 12
-    },
-    {
-      "name": "region_resize_samples",
-      "desc_len": 145,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [],
-      "title_len": 24
-    },
-    {
-      "name": "region_resize_bbt",
-      "desc_len": 157,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [],
-      "title_len": 25
-    },
-    {
-      "name": "region_copy_to_sample",
-      "desc_len": 175,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "sample"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "region_copy_to_bbt",
-      "desc_len": 176,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "beat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "bar",
-        "beat"
-      ],
-      "title_len": 23
-    },
-    {
-      "name": "region_copy_by_samples",
-      "desc_len": 162,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "deltaSamples": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "deltaSamples"
-      ],
-      "title_len": 27
-    },
-    {
-      "name": "region_copy_by_beats",
-      "desc_len": 190,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "deltaBeats": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "deltaBeats"
-      ],
-      "title_len": 25
-    },
-    {
-      "name": "region_move_to_sample",
-      "desc_len": 174,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "sample"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "region_move_to_bbt",
-      "desc_len": 175,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "beat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "bar",
-        "beat"
-      ],
-      "title_len": 23
-    },
-    {
-      "name": "region_move_by_samples",
-      "desc_len": 161,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "deltaSamples": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "deltaSamples"
-      ],
-      "title_len": 27
-    },
-    {
-      "name": "region_move_by_beats",
-      "desc_len": 189,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "deltaBeats": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "deltaBeats"
-      ],
-      "title_len": 25
-    },
-    {
-      "name": "plugin_get_description",
-      "desc_len": 64,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "plugin_set_parameter_by_index_value",
-      "desc_len": 92,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "parameterIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "value": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex",
-        "parameterIndex",
-        "value"
-      ],
-      "title_len": 35
-    },
-    {
-      "name": "plugin_set_parameter_by_index_interface",
-      "desc_len": 102,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "parameterIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "interface": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex",
-        "parameterIndex",
-        "interface"
-      ],
-      "title_len": 39
-    },
-    {
-      "name": "plugin_set_parameter_by_control_value",
-      "desc_len": 87,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "controlId": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "value": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex",
-        "controlId",
-        "value"
-      ],
-      "title_len": 37
-    },
-    {
-      "name": "plugin_set_parameter_by_control_interface",
-      "desc_len": 97,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "controlId": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "interface": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex",
-        "controlId",
-        "interface"
-      ],
-      "title_len": 41
-    },
-    {
-      "name": "plugin_set_enabled",
-      "desc_len": 44,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex",
-        "enabled"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "plugin_remove",
-      "desc_len": 33,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex"
-      ],
-      "title_len": 13
-    },
-    {
-      "name": "plugin_reorder",
-      "desc_len": 48,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "fromIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "toIndex": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "id",
-        "fromIndex",
-        "toIndex"
-      ],
-      "title_len": 14
-    },
-    {
-      "name": "plugin_set_position",
-      "desc_len": 64,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "postFader": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "pluginIndex",
-        "postFader"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "plugin_list_available",
-      "desc_len": 122,
-      "properties": {
-        "search": {
-          "type": "string"
-        },
-        "type": {
-          "type": "string"
-        },
-        "includeHidden": {
-          "type": "boolean"
-        },
-        "includeInternal": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 22
-    },
-    {
-      "name": "plugin_add_by_plugin_id",
-      "desc_len": 83,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "pluginId": {
-          "type": "string"
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "pluginId"
-      ],
-      "title_len": 23
-    },
-    {
-      "name": "plugin_add_by_unique_id",
-      "desc_len": 92,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "uniqueId": {
-          "type": "string"
-        },
-        "type": {
-          "type": "string"
-        },
-        "position": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "uniqueId",
-        "type"
-      ],
-      "title_len": 23
-    },
-    {
-      "name": "track_get_fader",
-      "desc_len": 54,
-      "properties": {
-        "id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "track_select",
-      "desc_len": 25,
-      "properties": {
-        "id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "title_len": 12
-    },
-    {
-      "name": "track_rename",
-      "desc_len": 23,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "newName": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "newName"
-      ],
-      "title_len": 12
-    },
-    {
-      "name": "track_set_mute",
-      "desc_len": 21,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "value": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "value"
-      ],
-      "title_len": 14
-    },
-    {
-      "name": "track_set_solo",
-      "desc_len": 21,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "value": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "value"
-      ],
-      "title_len": 14
-    },
-    {
-      "name": "track_set_rec_enable",
-      "desc_len": 30,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "value": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "value"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "track_set_rec_safe",
-      "desc_len": 28,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "value": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "value"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "track_set_pan",
-      "desc_len": 76,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "position": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
-      },
-      "required": [
-        "id",
-        "position"
-      ],
-      "title_len": 7
-    },
-    {
-      "name": "track_set_send_level_position",
-      "desc_len": 74,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "sendIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "position": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
-      },
-      "required": [
-        "id",
-        "sendIndex",
-        "position"
-      ],
-      "title_len": 23
-    },
-    {
-      "name": "track_set_send_level_db",
-      "desc_len": 104,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "sendIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "db": {
-          "type": "number",
-          "minimum": -193.0,
-          "maximum": 6.0
-        }
-      },
-      "required": [
-        "id",
-        "sendIndex",
-        "db"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "track_add_send",
-      "desc_len": 204,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "targetId": {
-          "type": "string"
-        },
-        "position": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "db": {
-          "type": "number",
-          "minimum": -193.0,
-          "maximum": 6.0
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "postFader": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "targetId"
-      ],
-      "title_len": 8
-    },
-    {
-      "name": "track_set_send_position",
-      "desc_len": 67,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "sendIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "postFader": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "sendIndex",
-        "postFader"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "track_remove_send",
-      "desc_len": 104,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "sendIndex": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "targetId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "sendIndex"
-      ],
-      "title_len": 11
-    },
-    {
-      "name": "track_set_fader_position",
-      "desc_len": 55,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "position": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
-      },
-      "required": [
-        "id",
-        "position"
-      ],
-      "title_len": 24
-    },
-    {
-      "name": "track_set_fader_db",
-      "desc_len": 85,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "db": {
-          "type": "number",
-          "minimum": -193.0,
-          "maximum": 6.0
-        }
-      },
-      "required": [
-        "id",
-        "db"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "midi_region_add_samples",
-      "desc_len": 76,
-      "properties": {
-        "trackId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "trackId",
-        "startSample",
-        "endSample"
-      ],
-      "title_len": 26
-    },
-    {
-      "name": "midi_region_add_bbt",
-      "desc_len": 68,
-      "properties": {
-        "trackId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "trackId",
-        "startBar",
-        "startBeat",
-        "endBar",
-        "endBeat"
-      ],
-      "title_len": 27
-    },
-    {
-      "name": "midi_note_add_region_beat",
-      "desc_len": 91,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "note": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127
-        },
-        "velocity": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16
-        },
-        "lengthBeats": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "regionBeat": {
-          "type": "number",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "regionId",
-        "note",
-        "lengthBeats",
-        "regionBeat"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "midi_note_add_sample",
-      "desc_len": 79,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "note": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127
-        },
-        "velocity": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16
-        },
-        "lengthBeats": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "sample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "regionId",
-        "note",
-        "lengthBeats",
-        "sample"
-      ],
-      "title_len": 23
-    },
-    {
-      "name": "midi_note_add_bbt",
-      "desc_len": 80,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "note": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127
-        },
-        "velocity": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16
-        },
-        "lengthBeats": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "beat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "regionId",
-        "note",
-        "lengthBeats",
-        "bar",
-        "beat"
-      ],
-      "title_len": 25
-    },
-    {
-      "name": "midi_note_list",
-      "desc_len": 37,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "regionId"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "midi_note_edit",
-      "desc_len": 53,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "edits": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object"
-          }
-        }
-      },
-      "required": [
-        "regionId",
-        "edits"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "midi_note_import_json_into_region",
-      "desc_len": 856,
-      "properties": {
-        "midi": {
-          "type": "object"
-        },
-        "regionId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "midi",
-        "regionId"
-      ],
-      "title_len": 37
-    },
-    {
-      "name": "midi_note_import_json_to_new_region_samples",
-      "desc_len": 897,
-      "properties": {
-        "midi": {
-          "type": "object"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "startSample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "endSample": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "midi",
-        "trackId",
-        "startSample",
-        "endSample"
-      ],
-      "title_len": 41
-    },
-    {
-      "name": "midi_note_import_json_to_new_region_bbt",
-      "desc_len": 889,
-      "properties": {
-        "midi": {
-          "type": "object"
-        },
-        "trackId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "startBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "startBeat": {
-          "type": "number",
-          "minimum": 1
-        },
-        "endBar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "endBeat": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "midi",
-        "trackId",
-        "startBar",
-        "startBeat",
-        "endBar",
-        "endBeat"
-      ],
-      "title_len": 42
-    },
-    {
-      "name": "midi_note_get_json",
-      "desc_len": 190,
-      "properties": {
-        "regionId": {
-          "type": "string"
-        },
-        "ticksPerQuarter": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "timeSignature": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "regionId"
-      ],
-      "title_len": 16
-    },
-    {
-      "name": "session_import_audio",
-      "desc_len": 386,
-      "properties": {
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "desc_len": 65
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "new_tracks",
-            "to_track"
-          ]
-        },
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "position_samples": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 50
-        },
-        "names": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "desc_len": 49
-        }
-      },
-      "required": [
-        "paths"
-      ],
-      "title_len": 12
-    },
-    {
-      "name": "region_get_peaks",
-      "desc_len": 458,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        },
-        "width_px": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 40000
-        },
-        "samples_per_pixel": {
-          "type": "number",
-          "minimum": 1
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 35
-        },
-        "start_samples": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 40
-        },
-        "length_samples": {
-          "type": "integer",
-          "minimum": 1,
-          "desc_len": 26
-        }
-      },
-      "required": [
-        "region_id"
-      ],
-      "title_len": 12
-    },
-    {
-      "name": "meters_get",
-      "desc_len": 496,
-      "properties": {
-        "route_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "desc_len": 29
-        },
-        "ensure_rms": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 6
-    },
-    {
-      "name": "region_set_fades",
-      "desc_len": 105,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        },
-        "fade_in_samples": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "fade_out_samples": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "shape": {
-          "type": "string",
-          "enum": [
-            "linear",
-            "fast",
-            "slow",
-            "constant_power",
-            "symmetric"
-          ],
-          "desc_len": 10
-        },
-        "shape_in": {
-          "type": "string",
-          "enum": [
-            "linear",
-            "fast",
-            "slow",
-            "constant_power",
-            "symmetric"
-          ]
-        },
-        "shape_out": {
-          "type": "string",
-          "enum": [
-            "linear",
-            "fast",
-            "slow",
-            "constant_power",
-            "symmetric"
-          ]
-        }
-      },
-      "required": [
-        "region_id"
-      ],
-      "title_len": 16
-    },
-    {
-      "name": "region_set_envelope",
-      "desc_len": 217,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        },
-        "points": {
-          "type": "array",
-          "items": {
-            "type": "array"
-          }
-        }
-      },
-      "required": [
-        "region_id",
-        "points"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "region_get_warp",
-      "desc_len": 201,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        }
-      },
-      "required": [
-        "region_id"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "region_set_warp",
-      "desc_len": 775,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        },
-        "anchors": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
-      },
-      "required": [
-        "region_id",
-        "anchors"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "region_clear_warp",
-      "desc_len": 137,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        }
-      },
-      "required": [
-        "region_id"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "region_mute",
-      "desc_len": 59,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        },
-        "muted": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "region_id"
-      ],
-      "title_len": 11
-    },
-    {
-      "name": "region_remove",
-      "desc_len": 98,
-      "properties": {
-        "region_id": {
-          "type": "string",
-          "desc_len": 49
-        }
-      },
-      "required": [
-        "region_id"
-      ],
-      "title_len": 13
-    },
-    {
-      "name": "track_set_color",
-      "desc_len": 87,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "color": {
-          "type": "string",
-          "pattern": "^#?[0-9a-fA-F]{6}$",
-          "desc_len": 7
-        }
-      },
-      "required": [
-        "track_id",
-        "color"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "track_reorder",
-      "desc_len": 203,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "index": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "order": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "track_remove",
-      "desc_len": 147,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "confirm": {
-          "type": "boolean",
-          "desc_len": 12
-        }
-      },
-      "required": [
-        "track_id",
-        "confirm"
-      ],
-      "title_len": 12
-    },
-    {
-      "name": "session_export_mix",
-      "desc_len": 386,
-      "properties": {
-        "path": {
-          "type": "string",
-          "desc_len": 89
-        },
-        "format": {
-          "type": "string",
-          "enum": [
-            "wav"
-          ]
-        },
-        "start_samples": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "end_samples": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "bit_depth": {
-          "type": "integer",
-          "enum": [
-            16,
-            24,
-            32
-          ],
-          "desc_len": 10
-        },
-        "normalize": {
-          "type": "boolean"
-        },
-        "normalize_dbfs": {
-          "type": "number",
-          "maximum": 0,
-          "minimum": -60
-        },
-        "wait_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 600000,
-          "desc_len": 46
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "title_len": 10
-    },
-    {
-      "name": "export_status",
-      "desc_len": 153,
-      "properties": {
-        "job_id": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "title_len": 13
-    },
-    {
-      "name": "session_list_snapshots",
-      "desc_len": 189,
-      "properties": {},
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "playlist_list",
-      "desc_len": 208,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 48
-        },
-        "include_regions": {
-          "type": "boolean",
-          "desc_len": 13
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 20
-    },
-    {
-      "name": "playlist_new",
-      "desc_len": 349,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 48
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "copy_active": {
-          "type": "boolean",
-          "desc_len": 13
-        },
-        "select": {
-          "type": "boolean",
-          "desc_len": 51
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "playlist_select",
-      "desc_len": 219,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 48
-        },
-        "playlist_id": {
-          "type": "string",
-          "desc_len": 18
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "take_list",
-      "desc_len": 284,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 48
-        },
-        "include_regions": {
-          "type": "boolean",
-          "desc_len": 12
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 10
-    },
-    {
-      "name": "comp_range",
-      "desc_len": 639,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 48
-        },
-        "take": {
-          "type": "integer",
-          "minimum": 1,
-          "desc_len": 28
-        },
-        "take_playlist_id": {
-          "type": "string",
-          "desc_len": 25
-        },
-        "start_sample": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "end_sample": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "start": {
-          "type": "number",
-          "minimum": 0,
-          "desc_len": 7
-        },
-        "end": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "desc_len": 7
-        },
-        "xfade_ms": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 500,
-          "desc_len": 59
-        },
-        "shape": {
-          "type": "string",
-          "enum": [
-            "linear",
-            "fast",
-            "slow",
-            "constant_power",
-            "symmetric"
-          ],
-          "desc_len": 32
-        },
-        "comp_playlist_id": {
-          "type": "string",
-          "desc_len": 58
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 24
-    },
-    {
-      "name": "plugin_set_sidechain",
-      "desc_len": 704,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 52
-        },
-        "plugin_index": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 60
-        },
-        "source_track_id": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "desc_len": 66
-        },
-        "tap": {
-          "type": "string",
-          "enum": [
-            "pre_fader",
-            "post_fader"
-          ],
-          "desc_len": 46
-        },
-        "set_switch": {
-          "type": "boolean",
-          "desc_len": 68
-        }
-      },
-      "required": [
-        "track_id",
-        "plugin_index",
-        "source_track_id"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "plugin_get_sidechain",
-      "desc_len": 330,
-      "properties": {
-        "track_id": {
-          "type": "string"
-        },
-        "plugin_index": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [],
-      "title_len": 22
-    },
-    {
-      "name": "group_create",
-      "desc_len": 562,
-      "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1
-        },
-        "track_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1
-        },
-        "gain": {
-          "type": "boolean",
-          "desc_len": 45
-        },
-        "relative": {
-          "type": "boolean",
-          "desc_len": 43
-        },
-        "mute": {
-          "type": "boolean",
-          "desc_len": 36
-        },
-        "solo": {
-          "type": "boolean",
-          "desc_len": 37
-        },
-        "color": {
-          "type": "string",
-          "pattern": "^#?[0-9a-fA-F]{6}$"
-        }
-      },
-      "required": [
-        "name",
-        "track_ids"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "group_add",
-      "desc_len": 258,
-      "properties": {
-        "group_id": {
-          "type": "string"
-        },
-        "track_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1
-        }
-      },
-      "required": [
-        "group_id",
-        "track_ids"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "group_remove",
-      "desc_len": 412,
-      "properties": {
-        "group_id": {
-          "type": "string"
-        },
-        "track_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1
-        },
-        "confirm": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "group_id",
-        "track_ids"
-      ],
-      "title_len": 24
-    },
-    {
-      "name": "group_delete",
-      "desc_len": 277,
-      "properties": {
-        "group_id": {
-          "type": "string"
-        },
-        "confirm": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "group_id"
-      ],
-      "title_len": 7
-    },
-    {
-      "name": "group_set",
-      "desc_len": 287,
-      "properties": {
-        "group_id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1
-        },
-        "gain": {
-          "type": "boolean"
-        },
-        "relative": {
-          "type": "boolean"
-        },
-        "mute": {
-          "type": "boolean"
-        },
-        "solo": {
-          "type": "boolean"
-        },
-        "active": {
-          "type": "boolean"
-        },
-        "folded": {
-          "type": "boolean"
-        },
-        "color": {
-          "type": "string",
-          "pattern": "^#?[0-9a-fA-F]{6}$"
-        }
-      },
-      "required": [
-        "group_id"
-      ],
-      "title_len": 20
-    },
-    {
-      "name": "group_list",
-      "desc_len": 181,
-      "properties": {},
-      "required": [],
-      "title_len": 11
-    },
-    {
-      "name": "meters_stream_info",
-      "desc_len": 495,
-      "properties": {},
-      "required": [],
-      "title_len": 12
-    },
-    {
-      "name": "track_bounce",
-      "desc_len": 440,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 22
-        },
-        "path": {
-          "type": "string",
-          "desc_len": 51
-        },
-        "start_samples": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "end_samples": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "bit_depth": {
-          "type": "integer",
-          "enum": [
-            16,
-            24,
-            32
-          ]
-        },
-        "wait_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 600000,
-          "desc_len": 48
-        }
-      },
-      "required": [
-        "track_id",
-        "path"
-      ],
-      "title_len": 16
-    },
-    {
-      "name": "session_get_card",
-      "desc_len": 184,
-      "properties": {},
-      "required": [],
-      "title_len": 13
-    },
-    {
-      "name": "session_set_card",
-      "desc_len": 265,
-      "properties": {
-        "key": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 40,
-          "desc_len": 14
-        },
-        "tempo": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 20,
-          "maximum": 999
-        },
-        "notes": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 20000
-        },
-        "genre": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 80
-        },
-        "target_lufs": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": -40,
-          "maximum": 0
-        },
-        "ceiling_dbtp": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": -12,
-          "maximum": 0
-        },
-        "clear": {
-          "type": "boolean"
-        }
-      },
-      "required": [],
-      "title_len": 13
-    },
-    {
-      "name": "cue_list",
-      "desc_len": 404,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 34
-        },
-        "all_slots": {
-          "type": "boolean",
-          "desc_len": 20
-        }
-      },
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "cue_set_clip",
-      "desc_len": 682,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "slot": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 15,
-          "desc_len": 37
-        },
-        "region_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "file": {
-          "type": "string",
-          "desc_len": 59
-        },
-        "clear": {
-          "type": "boolean",
-          "desc_len": 20
-        },
-        "show": {
-          "type": "boolean",
-          "desc_len": 45
-        },
-        "launch_style": {
-          "type": "string",
-          "enum": [
-            "oneshot",
-            "retrigger",
-            "gate",
-            "toggle",
-            "repeat"
-          ],
-          "desc_len": 240
-        },
-        "quantize": {
-          "type": "string",
-          "enum": [
-            "none",
-            "8bars",
-            "4bars",
-            "2bars",
-            "bar",
-            "half",
-            "beat",
-            "eighth",
-            "sixteenth"
-          ],
-          "desc_len": 85
-        },
-        "follow_action": {
-          "type": "string",
-          "enum": [
-            "none",
-            "stop",
-            "again",
-            "next",
-            "prev",
-            "first",
-            "last",
-            "jump"
-          ],
-          "desc_len": 176
-        },
-        "jump_targets": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          },
-          "desc_len": 39
-        },
-        "follow_action2": {
-          "type": "string",
-          "enum": [
-            "none",
-            "stop",
-            "again",
-            "next",
-            "prev",
-            "first",
-            "last",
-            "jump"
-          ],
-          "desc_len": 69
-        },
-        "jump_targets2": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        },
-        "follow_probability": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100,
-          "desc_len": 57
-        },
-        "follow_count": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 128,
-          "desc_len": 30
-        },
-        "follow_length_bars": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1024,
-          "desc_len": 99
-        },
-        "gain_db": {
-          "type": "number",
-          "minimum": -60,
-          "maximum": 12,
-          "desc_len": 19
-        },
-        "stretchable": {
-          "type": "boolean",
-          "desc_len": 58
-        },
-        "tempo": {
-          "type": "number",
-          "minimum": 20,
-          "maximum": 400,
-          "desc_len": 90
-        },
-        "beats": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 4096,
-          "desc_len": 85
-        },
-        "cue_isolated": {
-          "type": "boolean",
-          "desc_len": 21
-        },
-        "name": {
-          "type": "string",
-          "desc_len": 15
-        }
-      },
-      "required": [
-        "track_id",
-        "slot"
-      ],
-      "title_len": 17
-    },
-    {
-      "name": "cue_set_props",
-      "desc_len": 259,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "slot": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 15,
-          "desc_len": 37
-        },
-        "launch_style": {
-          "type": "string",
-          "enum": [
-            "oneshot",
-            "retrigger",
-            "gate",
-            "toggle",
-            "repeat"
-          ],
-          "desc_len": 240
-        },
-        "quantize": {
-          "type": "string",
-          "enum": [
-            "none",
-            "8bars",
-            "4bars",
-            "2bars",
-            "bar",
-            "half",
-            "beat",
-            "eighth",
-            "sixteenth"
-          ],
-          "desc_len": 85
-        },
-        "follow_action": {
-          "type": "string",
-          "enum": [
-            "none",
-            "stop",
-            "again",
-            "next",
-            "prev",
-            "first",
-            "last",
-            "jump"
-          ],
-          "desc_len": 176
-        },
-        "jump_targets": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          },
-          "desc_len": 39
-        },
-        "follow_action2": {
-          "type": "string",
-          "enum": [
-            "none",
-            "stop",
-            "again",
-            "next",
-            "prev",
-            "first",
-            "last",
-            "jump"
-          ],
-          "desc_len": 69
-        },
-        "jump_targets2": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        },
-        "follow_probability": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100,
-          "desc_len": 57
-        },
-        "follow_count": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 128,
-          "desc_len": 30
-        },
-        "follow_length_bars": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1024,
-          "desc_len": 99
-        },
-        "gain_db": {
-          "type": "number",
-          "minimum": -60,
-          "maximum": 12,
-          "desc_len": 19
-        },
-        "stretchable": {
-          "type": "boolean",
-          "desc_len": 58
-        },
-        "tempo": {
-          "type": "number",
-          "minimum": 20,
-          "maximum": 400,
-          "desc_len": 90
-        },
-        "beats": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 4096,
-          "desc_len": 85
-        },
-        "cue_isolated": {
-          "type": "boolean",
-          "desc_len": 21
-        },
-        "name": {
-          "type": "string",
-          "desc_len": 15
-        }
-      },
-      "required": [
-        "track_id",
-        "slot"
-      ],
-      "title_len": 21
-    },
-    {
-      "name": "cue_launch",
-      "desc_len": 259,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "slot": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 15,
-          "desc_len": 37
-        },
-        "velocity": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
-      },
-      "required": [
-        "track_id",
-        "slot"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "cue_stop",
-      "desc_len": 190,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "now": {
-          "type": "boolean",
-          "desc_len": 43
-        }
-      },
-      "required": [],
-      "title_len": 14
-    },
-    {
-      "name": "scene_launch",
-      "desc_len": 248,
-      "properties": {
-        "scene": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 15,
-          "desc_len": 23
-        }
-      },
-      "required": [
-        "scene"
-      ],
-      "title_len": 12
-    },
-    {
-      "name": "ab_list",
-      "desc_len": 189,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 15
-        }
-      },
-      "required": [],
-      "title_len": 20
-    },
-    {
-      "name": "ab_use_playlist",
-      "desc_len": 230,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 42
-        },
-        "playlist_id": {
-          "type": "string",
-          "desc_len": 41
-        },
-        "playlist_name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "midi_ports_list",
-      "desc_len": 579,
-      "properties": {
-        "direction": {
-          "type": "string",
-          "enum": [
-            "input",
-            "output",
-            "all"
-          ],
-          "desc_len": 30
-        }
-      },
-      "required": [],
-      "title_len": 15
-    },
-    {
-      "name": "midi_port_set_flags",
-      "desc_len": 683,
-      "properties": {
-        "port": {
-          "type": "string",
-          "minLength": 1,
-          "desc_len": 61
-        },
-        "music": {
-          "type": "boolean"
-        },
-        "control": {
-          "type": "boolean"
-        },
-        "selection": {
-          "type": "boolean"
-        },
-        "mpe": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "port"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "midi_track_connect_input",
-      "desc_len": 447,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$",
-          "desc_len": 42
-        },
-        "port": {
-          "type": "string",
-          "minLength": 1,
-          "desc_len": 61
-        },
-        "exclusive": {
-          "type": "boolean",
-          "desc_len": 62
-        }
-      },
-      "required": [
-        "track_id",
-        "port"
-      ],
-      "title_len": 24
-    },
-    {
-      "name": "midi_track_disconnect_input",
-      "desc_len": 213,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$",
-          "desc_len": 42
-        },
-        "port": {
-          "type": "string",
-          "minLength": 1,
-          "desc_len": 38
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 27
-    },
-    {
-      "name": "midi_monitor_get",
-      "desc_len": 1419,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$",
-          "desc_len": 42
-        },
-        "since": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 135
-        },
-        "max_events": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4096,
-          "desc_len": 66
-        },
-        "all_channels": {
-          "type": "boolean",
-          "desc_len": 42
-        },
-        "reset": {
-          "type": "boolean",
-          "desc_len": 36
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "midi_monitor_stop",
-      "desc_len": 101,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$",
-          "desc_len": 42
-        }
-      },
-      "required": [],
-      "title_len": 23
-    },
-    {
-      "name": "track_get_mpe",
-      "desc_len": 457,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 53
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "track_set_mpe",
-      "desc_len": 857,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 53
-        },
-        "zone": {
-          "type": "string",
-          "enum": [
-            "off",
-            "lower",
-            "upper"
-          ]
-        },
-        "members": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 15,
-          "desc_len": 28
-        },
-        "member_bend_range": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 96,
-          "desc_len": 49
-        },
-        "global_bend_range": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 96,
-          "desc_len": 56
-        },
-        "clear_channel_filter": {
-          "type": "boolean",
-          "desc_len": 141
-        },
-        "resend": {
-          "type": "boolean",
-          "desc_len": 60
-        }
-      },
-      "required": [
-        "track_id",
-        "zone"
-      ],
-      "title_len": 18
-    },
-    {
-      "name": "automation_list",
-      "desc_len": 649,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 70
-        },
-        "only_automated": {
-          "type": "boolean",
-          "desc_len": 54
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 15
-    },
-    {
-      "name": "automation_get",
-      "desc_len": 338,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 70
-        },
-        "control": {
-          "type": "string",
-          "desc_len": 193
-        },
-        "start": {
-          "type": "number",
-          "minimum": 0
-        },
-        "end": {
-          "type": "number",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "track_id",
-        "control"
-      ],
-      "title_len": 14
-    },
-    {
-      "name": "automation_write",
-      "desc_len": 948,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 70
-        },
-        "control": {
-          "type": "string",
-          "desc_len": 193
-        },
-        "points": {
-          "type": "array",
-          "items": {},
-          "maxItems": 20000,
-          "desc_len": 72
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "replace-range",
-            "replace-all"
-          ]
-        },
-        "curve": {
-          "type": "string",
-          "enum": [
-            "linear",
-            "s_curve"
-          ]
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "manual",
-            "play",
-            "write",
-            "touch",
-            "latch",
-            "keep"
-          ]
-        },
-        "start": {
-          "type": "number",
-          "minimum": 0,
-          "desc_len": 22
-        },
-        "end": {
-          "type": "number",
-          "minimum": 0,
-          "desc_len": 22
-        },
-        "guard": {
-          "type": "boolean"
-        },
-        "force": {
-          "type": "boolean",
-          "desc_len": 49
-        }
-      },
-      "required": [
-        "track_id",
-        "control",
-        "points"
-      ],
-      "title_len": 16
-    },
-    {
-      "name": "automation_clear",
-      "desc_len": 167,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 70
-        },
-        "control": {
-          "type": "string",
-          "desc_len": 193
-        },
-        "start": {
-          "type": "number",
-          "minimum": 0
-        },
-        "end": {
-          "type": "number",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "track_id",
-        "control"
-      ],
-      "title_len": 16
-    },
-    {
-      "name": "automation_set_state",
-      "desc_len": 258,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "desc_len": 70
-        },
-        "control": {
-          "type": "string",
-          "desc_len": 193
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "manual",
-            "play",
-            "write",
-            "touch",
-            "latch"
-          ]
-        }
-      },
-      "required": [
-        "track_id",
-        "control",
-        "state"
-      ],
-      "title_len": 20
-    },
-    {
-      "name": "tempo_get_map",
-      "desc_len": 275,
-      "properties": {},
-      "required": [],
-      "title_len": 13
-    },
-    {
-      "name": "tempo_set_points",
-      "desc_len": 756,
-      "properties": {
-        "points": {
-          "type": "array",
-          "maxItems": 4096,
-          "items": {
-            "type": "object"
-          }
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "replace-range",
-            "replace-all"
-          ]
-        },
-        "start": {
-          "type": "number",
-          "minimum": 0
-        },
-        "end": {
-          "type": "number",
-          "minimum": 0
-        },
-        "start_bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "end_bar": {
-          "type": "integer",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "points"
-      ],
-      "title_len": 16
-    },
-    {
-      "name": "tempo_set_meter",
-      "desc_len": 140,
-      "properties": {
-        "bar": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "divisions_per_bar": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 32
-        },
-        "note_value": {
-          "type": "integer",
-          "enum": [
-            1,
-            2,
-            4,
-            8,
-            16,
-            32
-          ]
-        },
-        "remove": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "bar"
-      ],
-      "title_len": 9
-    },
-    {
-      "name": "io_list_hardware",
-      "desc_len": 65,
-      "properties": {
-        "direction": {
-          "type": "string",
-          "enum": [
-            "input",
-            "output"
-          ],
-          "desc_len": 30
-        }
-      },
-      "required": [],
-      "title_len": 25
-    },
-    {
-      "name": "track_get_io",
-      "desc_len": 91,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$",
-          "desc_len": 42
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 19
-    },
-    {
-      "name": "track_connect_input",
-      "desc_len": 126,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 39
-        },
-        "port": {
-          "type": "string",
-          "minLength": 1
-        },
-        "exclusive": {
-          "type": "boolean",
-          "desc_len": 66
-        }
-      },
-      "required": [
-        "track_id",
-        "port"
-      ],
-      "title_len": 25
-    },
-    {
-      "name": "track_disconnect_input",
-      "desc_len": 100,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 39
-        },
-        "port": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "track_id"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "route_connect_output",
-      "desc_len": 88,
-      "properties": {
-        "route_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 40
-        },
-        "port": {
-          "type": "string",
-          "minLength": 1
-        },
-        "exclusive": {
-          "type": "boolean",
-          "desc_len": 66
-        }
-      },
-      "required": [
-        "route_id",
-        "port"
-      ],
-      "title_len": 26
-    },
-    {
-      "name": "route_disconnect_output",
-      "desc_len": 123,
-      "properties": {
-        "route_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        },
-        "channel": {
-          "type": "integer",
-          "minimum": 0,
-          "desc_len": 40
-        },
-        "port": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "route_id"
-      ],
-      "title_len": 29
-    },
-    {
-      "name": "route_set_output_auto",
-      "desc_len": 139,
-      "properties": {
-        "route_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        }
-      },
-      "required": [
-        "route_id"
-      ],
-      "title_len": 28
-    },
-    {
-      "name": "tracks_from_inputs",
-      "desc_len": 95,
-      "properties": {
-        "ports": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "mono": {
-          "type": "boolean",
-          "desc_len": 79
-        },
-        "name_prefix": {
-          "type": "string",
-          "desc_len": 40
-        }
-      },
-      "required": [
-        "ports"
-      ],
-      "title_len": 34
-    },
-    {
-      "name": "track_set_monitoring",
-      "desc_len": 60,
-      "properties": {
-        "track_id": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "input",
-            "disk"
-          ]
-        }
-      },
-      "required": [
-        "track_id",
-        "mode"
-      ],
-      "title_len": 25
+ "note": "The SHAPE of the HypnoMix engine's tools/list (152 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "tools": [
+  {
+   "name": "hello_world",
+   "desc_len": 30,
+   "properties": {
+    "name": {
+     "type": "string"
     }
-  ]
+   },
+   "required": [],
+   "title_len": 11
+  },
+  {
+   "name": "session_get_info",
+   "desc_len": 40,
+   "properties": {},
+   "required": [],
+   "title_len": 12
+  },
+  {
+   "name": "session_save",
+   "desc_len": 58,
+   "properties": {
+    "snapshotName": {
+     "type": "string"
+    },
+    "switchToSnapshot": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 12
+  },
+  {
+   "name": "session_undo",
+   "desc_len": 49,
+   "properties": {
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 4
+  },
+  {
+   "name": "session_redo",
+   "desc_len": 49,
+   "properties": {
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 4
+  },
+  {
+   "name": "session_rename",
+   "desc_len": 23,
+   "properties": {
+    "newName": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "newName"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "session_quick_snapshot",
+   "desc_len": 69,
+   "properties": {
+    "switchToSnapshot": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "session_store_mixer_scene",
+   "desc_len": 27,
+   "properties": {
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "index"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "session_recall_mixer_scene",
+   "desc_len": 28,
+   "properties": {
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "index"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "transport_get_state",
+   "desc_len": 55,
+   "properties": {},
+   "required": [],
+   "title_len": 15
+  },
+  {
+   "name": "transport_locate_sample",
+   "desc_len": 114,
+   "properties": {
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "sample"
+   ],
+   "title_len": 26
+  },
+  {
+   "name": "transport_locate_bbt",
+   "desc_len": 157,
+   "properties": {
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "beat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "bar",
+    "beat"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "transport_goto_start",
+   "desc_len": 78,
+   "properties": {
+    "andRoll": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 21
+  },
+  {
+   "name": "transport_goto_end",
+   "desc_len": 29,
+   "properties": {},
+   "required": [],
+   "title_len": 19
+  },
+  {
+   "name": "transport_prev_marker",
+   "desc_len": 60,
+   "properties": {},
+   "required": [],
+   "title_len": 25
+  },
+  {
+   "name": "transport_next_marker",
+   "desc_len": 56,
+   "properties": {},
+   "required": [],
+   "title_len": 21
+  },
+  {
+   "name": "transport_loop_toggle",
+   "desc_len": 80,
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 21
+  },
+  {
+   "name": "transport_loop_location_samples",
+   "desc_len": 47,
+   "properties": {
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "startSample",
+    "endSample"
+   ],
+   "title_len": 34
+  },
+  {
+   "name": "transport_loop_location_bbt",
+   "desc_len": 39,
+   "properties": {
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "startBar",
+    "startBeat",
+    "endBar",
+    "endBeat"
+   ],
+   "title_len": 35
+  },
+  {
+   "name": "transport_set_record_enable",
+   "desc_len": 49,
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "transport_set_speed",
+   "desc_len": 52,
+   "properties": {
+    "speed": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "speed"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "transport_play",
+   "desc_len": 25,
+   "properties": {},
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "transport_stop",
+   "desc_len": 197,
+   "properties": {},
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "markers_list",
+   "desc_len": 54,
+   "properties": {},
+   "required": [],
+   "title_len": 12
+  },
+  {
+   "name": "markers_add",
+   "desc_len": 186,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "mark",
+      "section",
+      "scene",
+      "arrangement"
+     ]
+    },
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "beat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 10
+  },
+  {
+   "name": "markers_add_range_samples",
+   "desc_len": 53,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "startSample",
+    "endSample"
+   ],
+   "title_len": 27
+  },
+  {
+   "name": "markers_add_range_bbt",
+   "desc_len": 45,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "startBar",
+    "startBeat",
+    "endBar",
+    "endBeat"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "markers_set_auto_loop_samples",
+   "desc_len": 52,
+   "properties": {
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "startSample",
+    "endSample"
+   ],
+   "title_len": 30
+  },
+  {
+   "name": "markers_set_auto_loop_bbt",
+   "desc_len": 44,
+   "properties": {
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "startBar",
+    "startBeat",
+    "endBar",
+    "endBeat"
+   ],
+   "title_len": 31
+  },
+  {
+   "name": "markers_hide_auto_loop",
+   "desc_len": 72,
+   "properties": {
+    "hidden": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 20
+  },
+  {
+   "name": "markers_set_auto_punch_samples",
+   "desc_len": 53,
+   "properties": {
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "startSample",
+    "endSample"
+   ],
+   "title_len": 31
+  },
+  {
+   "name": "markers_set_auto_punch_bbt",
+   "desc_len": 45,
+   "properties": {
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "startBar",
+    "startBeat",
+    "endBar",
+    "endBeat"
+   ],
+   "title_len": 32
+  },
+  {
+   "name": "markers_hide_auto_punch",
+   "desc_len": 73,
+   "properties": {
+    "hidden": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 21
+  },
+  {
+   "name": "markers_delete_by_location_id",
+   "desc_len": 41,
+   "properties": {
+    "locationId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "locationId"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "markers_delete_by_name",
+   "desc_len": 77,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "markers_rename_by_location_id",
+   "desc_len": 41,
+   "properties": {
+    "locationId": {
+     "type": "string"
+    },
+    "newName": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "locationId",
+    "newName"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "markers_rename_by_name",
+   "desc_len": 77,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "newName": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "newName"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "tracks_list",
+   "desc_len": 73,
+   "properties": {
+    "includeHidden": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 11
+  },
+  {
+   "name": "tracks_add",
+   "desc_len": 155,
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "audio",
+      "midi"
+     ]
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "name": {
+     "type": "string"
+    },
+    "inputChannels": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "outputChannels": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "strictIo": {
+     "type": "boolean"
+    },
+    "insert": {
+     "type": "string",
+     "enum": [
+      "end",
+      "before",
+      "after"
+     ]
+    },
+    "relativeToId": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 9
+  },
+  {
+   "name": "buses_add",
+   "desc_len": 154,
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "audio",
+      "midi"
+     ]
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "name": {
+     "type": "string"
+    },
+    "inputChannels": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "outputChannels": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "strictIo": {
+     "type": "boolean"
+    },
+    "insert": {
+     "type": "string",
+     "enum": [
+      "end",
+      "before",
+      "after"
+     ]
+    },
+    "relativeToId": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 7
+  },
+  {
+   "name": "track_get_info",
+   "desc_len": 126,
+   "properties": {
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "track_get_regions",
+   "desc_len": 79,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "includeHidden": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "region_get_info",
+   "desc_len": 148,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "includeAnalysis": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 15
+  },
+  {
+   "name": "region_set_gain_linear",
+   "desc_len": 86,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "linear": {
+     "type": "number",
+     "minimum": 0
+    },
+    "invertPolarity": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "linear"
+   ],
+   "title_len": 22
+  },
+  {
+   "name": "region_set_gain_db",
+   "desc_len": 77,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "db": {
+     "type": "number"
+    },
+    "invertPolarity": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "db"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "region_normalize",
+   "desc_len": 58,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "targetDb": {
+     "type": "number"
+    }
+   },
+   "required": [],
+   "title_len": 16
+  },
+  {
+   "name": "region_split",
+   "desc_len": 174,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "beat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 12
+  },
+  {
+   "name": "region_resize_samples",
+   "desc_len": 145,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [],
+   "title_len": 24
+  },
+  {
+   "name": "region_resize_bbt",
+   "desc_len": 157,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [],
+   "title_len": 25
+  },
+  {
+   "name": "region_copy_to_sample",
+   "desc_len": 175,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "sample"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "region_copy_to_bbt",
+   "desc_len": 176,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "beat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "bar",
+    "beat"
+   ],
+   "title_len": 23
+  },
+  {
+   "name": "region_copy_by_samples",
+   "desc_len": 162,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "deltaSamples": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "deltaSamples"
+   ],
+   "title_len": 27
+  },
+  {
+   "name": "region_copy_by_beats",
+   "desc_len": 190,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "deltaBeats": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "deltaBeats"
+   ],
+   "title_len": 25
+  },
+  {
+   "name": "region_move_to_sample",
+   "desc_len": 174,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "sample"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "region_move_to_bbt",
+   "desc_len": 175,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "beat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "bar",
+    "beat"
+   ],
+   "title_len": 23
+  },
+  {
+   "name": "region_move_by_samples",
+   "desc_len": 161,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "deltaSamples": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "deltaSamples"
+   ],
+   "title_len": 27
+  },
+  {
+   "name": "region_move_by_beats",
+   "desc_len": 189,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "deltaBeats": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "deltaBeats"
+   ],
+   "title_len": 25
+  },
+  {
+   "name": "plugin_get_description",
+   "desc_len": 64,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "plugin_set_parameter_by_index_value",
+   "desc_len": 92,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "parameterIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "value": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "parameterIndex",
+    "value"
+   ],
+   "title_len": 35
+  },
+  {
+   "name": "plugin_set_parameter_by_index_interface",
+   "desc_len": 102,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "parameterIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "interface": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "parameterIndex",
+    "interface"
+   ],
+   "title_len": 39
+  },
+  {
+   "name": "plugin_set_parameter_by_control_value",
+   "desc_len": 87,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "controlId": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "value": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "controlId",
+    "value"
+   ],
+   "title_len": 37
+  },
+  {
+   "name": "plugin_set_parameter_by_control_interface",
+   "desc_len": 97,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "controlId": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "interface": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "controlId",
+    "interface"
+   ],
+   "title_len": 41
+  },
+  {
+   "name": "plugin_set_enabled",
+   "desc_len": 44,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "enabled"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "plugin_remove",
+   "desc_len": 33,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex"
+   ],
+   "title_len": 13
+  },
+  {
+   "name": "plugin_reorder",
+   "desc_len": 48,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "fromIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "toIndex": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "id",
+    "fromIndex",
+    "toIndex"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "plugin_set_position",
+   "desc_len": 64,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "postFader": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "pluginIndex",
+    "postFader"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "plugin_list_available",
+   "desc_len": 122,
+   "properties": {
+    "search": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    },
+    "includeHidden": {
+     "type": "boolean"
+    },
+    "includeInternal": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 22
+  },
+  {
+   "name": "plugin_add_by_plugin_id",
+   "desc_len": 83,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "pluginId": {
+     "type": "string"
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "pluginId"
+   ],
+   "title_len": 23
+  },
+  {
+   "name": "plugin_add_by_unique_id",
+   "desc_len": 92,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "uniqueId": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "uniqueId",
+    "type"
+   ],
+   "title_len": 23
+  },
+  {
+   "name": "track_get_fader",
+   "desc_len": 54,
+   "properties": {
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "track_select",
+   "desc_len": 25,
+   "properties": {
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "track_rename",
+   "desc_len": 23,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "newName": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "newName"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "track_set_mute",
+   "desc_len": 21,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "value": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "value"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "track_set_solo",
+   "desc_len": 21,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "value": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "value"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "track_set_rec_enable",
+   "desc_len": 30,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "value": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "value"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "track_set_rec_safe",
+   "desc_len": 28,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "value": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "value"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "track_set_pan",
+   "desc_len": 76,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "position": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    }
+   },
+   "required": [
+    "id",
+    "position"
+   ],
+   "title_len": 7
+  },
+  {
+   "name": "track_set_send_level_position",
+   "desc_len": 74,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "sendIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "position": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    }
+   },
+   "required": [
+    "id",
+    "sendIndex",
+    "position"
+   ],
+   "title_len": 23
+  },
+  {
+   "name": "track_set_send_level_db",
+   "desc_len": 104,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "sendIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "db": {
+     "type": "number",
+     "minimum": -193.0,
+     "maximum": 6.0
+    }
+   },
+   "required": [
+    "id",
+    "sendIndex",
+    "db"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "track_add_send",
+   "desc_len": 204,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "targetId": {
+     "type": "string"
+    },
+    "position": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "db": {
+     "type": "number",
+     "minimum": -193.0,
+     "maximum": 6.0
+    },
+    "enabled": {
+     "type": "boolean"
+    },
+    "postFader": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "targetId"
+   ],
+   "title_len": 8
+  },
+  {
+   "name": "track_set_send_position",
+   "desc_len": 67,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "sendIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "postFader": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "sendIndex",
+    "postFader"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "track_remove_send",
+   "desc_len": 104,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "sendIndex": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "targetId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "sendIndex"
+   ],
+   "title_len": 11
+  },
+  {
+   "name": "track_set_fader_position",
+   "desc_len": 55,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "position": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    }
+   },
+   "required": [
+    "id",
+    "position"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "track_set_fader_db",
+   "desc_len": 85,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "db": {
+     "type": "number",
+     "minimum": -193.0,
+     "maximum": 6.0
+    }
+   },
+   "required": [
+    "id",
+    "db"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "midi_region_add_samples",
+   "desc_len": 76,
+   "properties": {
+    "trackId": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "trackId",
+    "startSample",
+    "endSample"
+   ],
+   "title_len": 26
+  },
+  {
+   "name": "midi_region_add_bbt",
+   "desc_len": 68,
+   "properties": {
+    "trackId": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "trackId",
+    "startBar",
+    "startBeat",
+    "endBar",
+    "endBeat"
+   ],
+   "title_len": 27
+  },
+  {
+   "name": "midi_note_add_region_beat",
+   "desc_len": 91,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "note": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "velocity": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "lengthBeats": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "regionBeat": {
+     "type": "number",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "regionId",
+    "note",
+    "lengthBeats",
+    "regionBeat"
+   ],
+   "title_len": 28
+  },
+  {
+   "name": "midi_note_add_sample",
+   "desc_len": 79,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "note": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "velocity": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "lengthBeats": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "regionId",
+    "note",
+    "lengthBeats",
+    "sample"
+   ],
+   "title_len": 23
+  },
+  {
+   "name": "midi_note_add_bbt",
+   "desc_len": 80,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "note": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "velocity": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "lengthBeats": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "beat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "regionId",
+    "note",
+    "lengthBeats",
+    "bar",
+    "beat"
+   ],
+   "title_len": 25
+  },
+  {
+   "name": "midi_note_list",
+   "desc_len": 37,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "regionId"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "midi_note_edit",
+   "desc_len": 53,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "edits": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "regionId",
+    "edits"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "midi_note_import_json_into_region",
+   "desc_len": 856,
+   "properties": {
+    "midi": {
+     "type": "object"
+    },
+    "regionId": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "midi",
+    "regionId"
+   ],
+   "title_len": 37
+  },
+  {
+   "name": "midi_note_import_json_to_new_region_samples",
+   "desc_len": 897,
+   "properties": {
+    "midi": {
+     "type": "object"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "startSample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endSample": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "midi",
+    "trackId",
+    "startSample",
+    "endSample"
+   ],
+   "title_len": 41
+  },
+  {
+   "name": "midi_note_import_json_to_new_region_bbt",
+   "desc_len": 889,
+   "properties": {
+    "midi": {
+     "type": "object"
+    },
+    "trackId": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "startBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "startBeat": {
+     "type": "number",
+     "minimum": 1
+    },
+    "endBar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "endBeat": {
+     "type": "number",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "midi",
+    "trackId",
+    "startBar",
+    "startBeat",
+    "endBar",
+    "endBeat"
+   ],
+   "title_len": 42
+  },
+  {
+   "name": "midi_note_get_json",
+   "desc_len": 190,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "ticksPerQuarter": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "timeSignature": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "regionId"
+   ],
+   "title_len": 16
+  },
+  {
+   "name": "session_import_audio",
+   "desc_len": 386,
+   "properties": {
+    "paths": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "desc_len": 65
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "new_tracks",
+      "to_track"
+     ]
+    },
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "position_samples": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 50
+    },
+    "names": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "desc_len": 49
+    }
+   },
+   "required": [
+    "paths"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "region_get_peaks",
+   "desc_len": 458,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "width_px": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 40000
+    },
+    "samples_per_pixel": {
+     "type": "number",
+     "minimum": 1
+    },
+    "channel": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 35
+    },
+    "start_samples": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 40
+    },
+    "length_samples": {
+     "type": "integer",
+     "minimum": 1,
+     "desc_len": 26
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "meters_get",
+   "desc_len": 496,
+   "properties": {
+    "route_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "desc_len": 29
+    },
+    "ensure_rms": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 6
+  },
+  {
+   "name": "region_set_fades",
+   "desc_len": 105,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "fade_in_samples": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "fade_out_samples": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "shape": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "fast",
+      "slow",
+      "constant_power",
+      "symmetric"
+     ],
+     "desc_len": 10
+    },
+    "shape_in": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "fast",
+      "slow",
+      "constant_power",
+      "symmetric"
+     ]
+    },
+    "shape_out": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "fast",
+      "slow",
+      "constant_power",
+      "symmetric"
+     ]
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 16
+  },
+  {
+   "name": "region_set_envelope",
+   "desc_len": 217,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "points": {
+     "type": "array",
+     "items": {
+      "type": "array"
+     }
+    }
+   },
+   "required": [
+    "region_id",
+    "points"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "region_get_warp",
+   "desc_len": 201,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "region_set_warp",
+   "desc_len": 775,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "anchors": {
+     "type": "array",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "region_id",
+    "anchors"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "region_clear_warp",
+   "desc_len": 137,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "region_mute",
+   "desc_len": 59,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    },
+    "muted": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 11
+  },
+  {
+   "name": "region_remove",
+   "desc_len": 98,
+   "properties": {
+    "region_id": {
+     "type": "string",
+     "desc_len": 49
+    }
+   },
+   "required": [
+    "region_id"
+   ],
+   "title_len": 13
+  },
+  {
+   "name": "track_set_color",
+   "desc_len": 87,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "color": {
+     "type": "string",
+     "pattern": "^#?[0-9a-fA-F]{6}$",
+     "desc_len": 7
+    }
+   },
+   "required": [
+    "track_id",
+    "color"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "track_reorder",
+   "desc_len": 203,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "order": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "track_remove",
+   "desc_len": 147,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "confirm": {
+     "type": "boolean",
+     "desc_len": 12
+    }
+   },
+   "required": [
+    "track_id",
+    "confirm"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "session_export_mix",
+   "desc_len": 386,
+   "properties": {
+    "path": {
+     "type": "string",
+     "desc_len": 89
+    },
+    "format": {
+     "type": "string",
+     "enum": [
+      "wav"
+     ]
+    },
+    "start_samples": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "end_samples": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "bit_depth": {
+     "type": "integer",
+     "enum": [
+      16,
+      24,
+      32
+     ],
+     "desc_len": 10
+    },
+    "normalize": {
+     "type": "boolean"
+    },
+    "normalize_dbfs": {
+     "type": "number",
+     "maximum": 0,
+     "minimum": -60
+    },
+    "wait_ms": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 600000,
+     "desc_len": 46
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "title_len": 10
+  },
+  {
+   "name": "export_status",
+   "desc_len": 153,
+   "properties": {
+    "job_id": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 13
+  },
+  {
+   "name": "session_list_snapshots",
+   "desc_len": 189,
+   "properties": {},
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "playlist_list",
+   "desc_len": 208,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 48
+    },
+    "include_regions": {
+     "type": "boolean",
+     "desc_len": 13
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 20
+  },
+  {
+   "name": "playlist_new",
+   "desc_len": 349,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 48
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "copy_active": {
+     "type": "boolean",
+     "desc_len": 13
+    },
+    "select": {
+     "type": "boolean",
+     "desc_len": 51
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "playlist_select",
+   "desc_len": 219,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 48
+    },
+    "playlist_id": {
+     "type": "string",
+     "desc_len": 18
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "take_list",
+   "desc_len": 284,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 48
+    },
+    "include_regions": {
+     "type": "boolean",
+     "desc_len": 12
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 10
+  },
+  {
+   "name": "comp_range",
+   "desc_len": 639,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 48
+    },
+    "take": {
+     "type": "integer",
+     "minimum": 1,
+     "desc_len": 28
+    },
+    "take_playlist_id": {
+     "type": "string",
+     "desc_len": 25
+    },
+    "start_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "end_sample": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "start": {
+     "type": "number",
+     "minimum": 0,
+     "desc_len": 7
+    },
+    "end": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "desc_len": 7
+    },
+    "xfade_ms": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 500,
+     "desc_len": 59
+    },
+    "shape": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "fast",
+      "slow",
+      "constant_power",
+      "symmetric"
+     ],
+     "desc_len": 32
+    },
+    "comp_playlist_id": {
+     "type": "string",
+     "desc_len": 58
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "plugin_set_sidechain",
+   "desc_len": 704,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 52
+    },
+    "plugin_index": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 60
+    },
+    "source_track_id": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "desc_len": 66
+    },
+    "tap": {
+     "type": "string",
+     "enum": [
+      "pre_fader",
+      "post_fader"
+     ],
+     "desc_len": 46
+    },
+    "set_switch": {
+     "type": "boolean",
+     "desc_len": 68
+    }
+   },
+   "required": [
+    "track_id",
+    "plugin_index",
+    "source_track_id"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "plugin_get_sidechain",
+   "desc_len": 330,
+   "properties": {
+    "track_id": {
+     "type": "string"
+    },
+    "plugin_index": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [],
+   "title_len": 22
+  },
+  {
+   "name": "group_create",
+   "desc_len": 562,
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "track_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1
+    },
+    "gain": {
+     "type": "boolean",
+     "desc_len": 45
+    },
+    "relative": {
+     "type": "boolean",
+     "desc_len": 43
+    },
+    "mute": {
+     "type": "boolean",
+     "desc_len": 36
+    },
+    "solo": {
+     "type": "boolean",
+     "desc_len": 37
+    },
+    "color": {
+     "type": "string",
+     "pattern": "^#?[0-9a-fA-F]{6}$"
+    }
+   },
+   "required": [
+    "name",
+    "track_ids"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "group_add",
+   "desc_len": 258,
+   "properties": {
+    "group_id": {
+     "type": "string"
+    },
+    "track_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1
+    }
+   },
+   "required": [
+    "group_id",
+    "track_ids"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "group_remove",
+   "desc_len": 412,
+   "properties": {
+    "group_id": {
+     "type": "string"
+    },
+    "track_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1
+    },
+    "confirm": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "group_id",
+    "track_ids"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "group_delete",
+   "desc_len": 277,
+   "properties": {
+    "group_id": {
+     "type": "string"
+    },
+    "confirm": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "group_id"
+   ],
+   "title_len": 7
+  },
+  {
+   "name": "group_set",
+   "desc_len": 287,
+   "properties": {
+    "group_id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "gain": {
+     "type": "boolean"
+    },
+    "relative": {
+     "type": "boolean"
+    },
+    "mute": {
+     "type": "boolean"
+    },
+    "solo": {
+     "type": "boolean"
+    },
+    "active": {
+     "type": "boolean"
+    },
+    "folded": {
+     "type": "boolean"
+    },
+    "color": {
+     "type": "string",
+     "pattern": "^#?[0-9a-fA-F]{6}$"
+    }
+   },
+   "required": [
+    "group_id"
+   ],
+   "title_len": 20
+  },
+  {
+   "name": "group_list",
+   "desc_len": 181,
+   "properties": {},
+   "required": [],
+   "title_len": 11
+  },
+  {
+   "name": "meters_stream_info",
+   "desc_len": 495,
+   "properties": {},
+   "required": [],
+   "title_len": 12
+  },
+  {
+   "name": "track_bounce",
+   "desc_len": 440,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 22
+    },
+    "path": {
+     "type": "string",
+     "desc_len": 51
+    },
+    "start_samples": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "end_samples": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "bit_depth": {
+     "type": "integer",
+     "enum": [
+      16,
+      24,
+      32
+     ]
+    },
+    "wait_ms": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 600000,
+     "desc_len": 48
+    }
+   },
+   "required": [
+    "track_id",
+    "path"
+   ],
+   "title_len": 16
+  },
+  {
+   "name": "session_get_card",
+   "desc_len": 184,
+   "properties": {},
+   "required": [],
+   "title_len": 13
+  },
+  {
+   "name": "session_set_card",
+   "desc_len": 265,
+   "properties": {
+    "key": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 40,
+     "desc_len": 14
+    },
+    "tempo": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": 20,
+     "maximum": 999
+    },
+    "notes": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 20000
+    },
+    "genre": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 80
+    },
+    "target_lufs": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": -40,
+     "maximum": 0
+    },
+    "ceiling_dbtp": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": -12,
+     "maximum": 0
+    },
+    "clear": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 13
+  },
+  {
+   "name": "cue_list",
+   "desc_len": 404,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 34
+    },
+    "all_slots": {
+     "type": "boolean",
+     "desc_len": 20
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "cue_set_clip",
+   "desc_len": 682,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 15,
+     "desc_len": 37
+    },
+    "region_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "file": {
+     "type": "string",
+     "desc_len": 59
+    },
+    "clear": {
+     "type": "boolean",
+     "desc_len": 20
+    },
+    "show": {
+     "type": "boolean",
+     "desc_len": 45
+    },
+    "launch_style": {
+     "type": "string",
+     "enum": [
+      "oneshot",
+      "retrigger",
+      "gate",
+      "toggle",
+      "repeat"
+     ],
+     "desc_len": 240
+    },
+    "quantize": {
+     "type": "string",
+     "enum": [
+      "none",
+      "8bars",
+      "4bars",
+      "2bars",
+      "bar",
+      "half",
+      "beat",
+      "eighth",
+      "sixteenth"
+     ],
+     "desc_len": 85
+    },
+    "follow_action": {
+     "type": "string",
+     "enum": [
+      "none",
+      "stop",
+      "again",
+      "next",
+      "prev",
+      "first",
+      "last",
+      "jump"
+     ],
+     "desc_len": 176
+    },
+    "jump_targets": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "desc_len": 39
+    },
+    "follow_action2": {
+     "type": "string",
+     "enum": [
+      "none",
+      "stop",
+      "again",
+      "next",
+      "prev",
+      "first",
+      "last",
+      "jump"
+     ],
+     "desc_len": 69
+    },
+    "jump_targets2": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "follow_probability": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 100,
+     "desc_len": 57
+    },
+    "follow_count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 128,
+     "desc_len": 30
+    },
+    "follow_length_bars": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1024,
+     "desc_len": 99
+    },
+    "gain_db": {
+     "type": "number",
+     "minimum": -60,
+     "maximum": 12,
+     "desc_len": 19
+    },
+    "stretchable": {
+     "type": "boolean",
+     "desc_len": 58
+    },
+    "tempo": {
+     "type": "number",
+     "minimum": 20,
+     "maximum": 400,
+     "desc_len": 90
+    },
+    "beats": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "maximum": 4096,
+     "desc_len": 85
+    },
+    "cue_isolated": {
+     "type": "boolean",
+     "desc_len": 21
+    },
+    "name": {
+     "type": "string",
+     "desc_len": 15
+    }
+   },
+   "required": [
+    "track_id",
+    "slot"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "cue_set_props",
+   "desc_len": 259,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 15,
+     "desc_len": 37
+    },
+    "launch_style": {
+     "type": "string",
+     "enum": [
+      "oneshot",
+      "retrigger",
+      "gate",
+      "toggle",
+      "repeat"
+     ],
+     "desc_len": 240
+    },
+    "quantize": {
+     "type": "string",
+     "enum": [
+      "none",
+      "8bars",
+      "4bars",
+      "2bars",
+      "bar",
+      "half",
+      "beat",
+      "eighth",
+      "sixteenth"
+     ],
+     "desc_len": 85
+    },
+    "follow_action": {
+     "type": "string",
+     "enum": [
+      "none",
+      "stop",
+      "again",
+      "next",
+      "prev",
+      "first",
+      "last",
+      "jump"
+     ],
+     "desc_len": 176
+    },
+    "jump_targets": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "desc_len": 39
+    },
+    "follow_action2": {
+     "type": "string",
+     "enum": [
+      "none",
+      "stop",
+      "again",
+      "next",
+      "prev",
+      "first",
+      "last",
+      "jump"
+     ],
+     "desc_len": 69
+    },
+    "jump_targets2": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "follow_probability": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 100,
+     "desc_len": 57
+    },
+    "follow_count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 128,
+     "desc_len": 30
+    },
+    "follow_length_bars": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1024,
+     "desc_len": 99
+    },
+    "gain_db": {
+     "type": "number",
+     "minimum": -60,
+     "maximum": 12,
+     "desc_len": 19
+    },
+    "stretchable": {
+     "type": "boolean",
+     "desc_len": 58
+    },
+    "tempo": {
+     "type": "number",
+     "minimum": 20,
+     "maximum": 400,
+     "desc_len": 90
+    },
+    "beats": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "maximum": 4096,
+     "desc_len": 85
+    },
+    "cue_isolated": {
+     "type": "boolean",
+     "desc_len": 21
+    },
+    "name": {
+     "type": "string",
+     "desc_len": 15
+    }
+   },
+   "required": [
+    "track_id",
+    "slot"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "cue_launch",
+   "desc_len": 259,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 15,
+     "desc_len": 37
+    },
+    "velocity": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    }
+   },
+   "required": [
+    "track_id",
+    "slot"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "cue_stop",
+   "desc_len": 190,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "now": {
+     "type": "boolean",
+     "desc_len": 43
+    }
+   },
+   "required": [],
+   "title_len": 14
+  },
+  {
+   "name": "scene_launch",
+   "desc_len": 248,
+   "properties": {
+    "scene": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 15,
+     "desc_len": 23
+    }
+   },
+   "required": [
+    "scene"
+   ],
+   "title_len": 12
+  },
+  {
+   "name": "ab_list",
+   "desc_len": 189,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 15
+    }
+   },
+   "required": [],
+   "title_len": 20
+  },
+  {
+   "name": "ab_use_playlist",
+   "desc_len": 230,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 42
+    },
+    "playlist_id": {
+     "type": "string",
+     "desc_len": 41
+    },
+    "playlist_name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "midi_ports_list",
+   "desc_len": 579,
+   "properties": {
+    "direction": {
+     "type": "string",
+     "enum": [
+      "input",
+      "output",
+      "all"
+     ],
+     "desc_len": 30
+    }
+   },
+   "required": [],
+   "title_len": 15
+  },
+  {
+   "name": "midi_port_set_flags",
+   "desc_len": 683,
+   "properties": {
+    "port": {
+     "type": "string",
+     "minLength": 1,
+     "desc_len": 61
+    },
+    "music": {
+     "type": "boolean"
+    },
+    "control": {
+     "type": "boolean"
+    },
+    "selection": {
+     "type": "boolean"
+    },
+    "mpe": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "port"
+   ],
+   "title_len": 19
+  },
+  {
+   "name": "midi_track_connect_input",
+   "desc_len": 447,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$",
+     "desc_len": 42
+    },
+    "port": {
+     "type": "string",
+     "minLength": 1,
+     "desc_len": 61
+    },
+    "exclusive": {
+     "type": "boolean",
+     "desc_len": 62
+    }
+   },
+   "required": [
+    "track_id",
+    "port"
+   ],
+   "title_len": 24
+  },
+  {
+   "name": "midi_track_disconnect_input",
+   "desc_len": 213,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$",
+     "desc_len": 42
+    },
+    "port": {
+     "type": "string",
+     "minLength": 1,
+     "desc_len": 38
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 27
+  },
+  {
+   "name": "midi_monitor_get",
+   "desc_len": 1419,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$",
+     "desc_len": 42
+    },
+    "since": {
+     "type": "integer",
+     "minimum": 0,
+     "desc_len": 135
+    },
+    "max_events": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4096,
+     "desc_len": 66
+    },
+    "all_channels": {
+     "type": "boolean",
+     "desc_len": 42
+    },
+    "reset": {
+     "type": "boolean",
+     "desc_len": 36
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "midi_monitor_stop",
+   "desc_len": 101,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "pattern": "^[0-9]+$",
+     "desc_len": 42
+    }
+   },
+   "required": [],
+   "title_len": 23
+  },
+  {
+   "name": "track_get_mpe",
+   "desc_len": 457,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 53
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "track_set_mpe",
+   "desc_len": 857,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 53
+    },
+    "zone": {
+     "type": "string",
+     "enum": [
+      "off",
+      "lower",
+      "upper"
+     ]
+    },
+    "members": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 15,
+     "desc_len": 28
+    },
+    "member_bend_range": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 96,
+     "desc_len": 49
+    },
+    "global_bend_range": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 96,
+     "desc_len": 56
+    },
+    "clear_channel_filter": {
+     "type": "boolean",
+     "desc_len": 141
+    },
+    "resend": {
+     "type": "boolean",
+     "desc_len": 60
+    }
+   },
+   "required": [
+    "track_id",
+    "zone"
+   ],
+   "title_len": 18
+  },
+  {
+   "name": "automation_list",
+   "desc_len": 649,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 70
+    },
+    "only_automated": {
+     "type": "boolean",
+     "desc_len": 54
+    }
+   },
+   "required": [
+    "track_id"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "automation_get",
+   "desc_len": 338,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 70
+    },
+    "control": {
+     "type": "string",
+     "desc_len": 193
+    },
+    "start": {
+     "type": "number",
+     "minimum": 0
+    },
+    "end": {
+     "type": "number",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "track_id",
+    "control"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "automation_write",
+   "desc_len": 948,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 70
+    },
+    "control": {
+     "type": "string",
+     "desc_len": 193
+    },
+    "points": {
+     "type": "array",
+     "items": {},
+     "maxItems": 20000,
+     "desc_len": 72
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "replace-range",
+      "replace-all"
+     ]
+    },
+    "curve": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "s_curve"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "manual",
+      "play",
+      "write",
+      "touch",
+      "latch",
+      "keep"
+     ]
+    },
+    "start": {
+     "type": "number",
+     "minimum": 0,
+     "desc_len": 22
+    },
+    "end": {
+     "type": "number",
+     "minimum": 0,
+     "desc_len": 22
+    },
+    "guard": {
+     "type": "boolean"
+    },
+    "force": {
+     "type": "boolean",
+     "desc_len": 49
+    }
+   },
+   "required": [
+    "track_id",
+    "control",
+    "points"
+   ],
+   "title_len": 16
+  },
+  {
+   "name": "automation_clear",
+   "desc_len": 167,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 70
+    },
+    "control": {
+     "type": "string",
+     "desc_len": 193
+    },
+    "start": {
+     "type": "number",
+     "minimum": 0
+    },
+    "end": {
+     "type": "number",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "track_id",
+    "control"
+   ],
+   "title_len": 16
+  },
+  {
+   "name": "automation_set_state",
+   "desc_len": 258,
+   "properties": {
+    "track_id": {
+     "type": "string",
+     "desc_len": 70
+    },
+    "control": {
+     "type": "string",
+     "desc_len": 193
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "manual",
+      "play",
+      "write",
+      "touch",
+      "latch"
+     ]
+    }
+   },
+   "required": [
+    "track_id",
+    "control",
+    "state"
+   ],
+   "title_len": 20
+  },
+  {
+   "name": "tempo_get_map",
+   "desc_len": 275,
+   "properties": {},
+   "required": [],
+   "title_len": 13
+  },
+  {
+   "name": "tempo_set_points",
+   "desc_len": 756,
+   "properties": {
+    "points": {
+     "type": "array",
+     "maxItems": 4096,
+     "items": {
+      "type": "object"
+     }
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "replace-range",
+      "replace-all"
+     ]
+    },
+    "start": {
+     "type": "number",
+     "minimum": 0
+    },
+    "end": {
+     "type": "number",
+     "minimum": 0
+    },
+    "start_bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "end_bar": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "points"
+   ],
+   "title_len": 16
+  },
+  {
+   "name": "tempo_set_meter",
+   "desc_len": 140,
+   "properties": {
+    "bar": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "divisions_per_bar": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 32
+    },
+    "note_value": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+     ]
+    },
+    "remove": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "bar"
+   ],
+   "title_len": 9
+  }
+ ]
 }
