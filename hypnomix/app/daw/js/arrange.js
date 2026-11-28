@@ -89,7 +89,7 @@
   /* the headers are drawn again on every structural change (a T or fold button, a poll, an edit): a control that had the
      focus gets it back afterwards, found by its header (data-hk: the track, or the take lane) and its kind (its class),
      never by its name, which changes with its state. A track folded away hands it to its group's header. */
-  const CTL_KINDS = ['tk', 'au', 'auto-state', 'auto-hide', 'grp-fold', 'grp-x', 'take-comp', 'm', 's', 'r'];
+  const CTL_KINDS = ['tk', 'au', 'mpe', 'auto-state', 'auto-hide', 'grp-fold', 'grp-x', 'take-comp', 'm', 's', 'r'];
   function focusedHeaderKey() {
     const a = document.activeElement;
     if (!a || !headers || !headers.contains(a)) return null;
@@ -148,6 +148,7 @@
       if (!t.isReturn) { r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); } }, '●'); ctl.append(r.r); }
       const tk = !t.isReturn && HX.takes && HX.takes.toggle(t); if (tk) ctl.append(tk);   // show / hide take lanes
       const au = HX.auto && HX.auto.toggle(t); if (au) ctl.append(au);                    // choose automation lanes
+      const mp = !t.isReturn && HX.mpe && HX.mpe.toggle(t); if (mp) ctl.append(mp);       // MIDI track MPE setting
     }
     const ctl2 = h('div.th-ctl2');
     r.vol = h('span.val', { 'data-info': 'Volume (dB) · drag, shift = fine, double-click = 0 dB' });

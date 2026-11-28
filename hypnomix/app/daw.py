@@ -1240,6 +1240,8 @@ def handle_get(path, q, token):
         return 200, dict(st, daw_mode=STATE["daw"], available=available(), addon=addon)
     if path == "/api/daw/import":
         return 200, import_status(str(q.get("job") or ""))
+    if path == "/api/daw/mpe":
+        return mpe_get(q.get("track_id"))
     return None
 
 
@@ -1309,6 +1311,122 @@ def original_line(track_id, control):
     return 200, body
 
 
+def _int_in(body, key, lo, hi):
+    v = body.get(key)
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int) or not (lo <= v <= hi):
+        raise ValueError(f"{key} must be a whole number from {lo} to {hi}")
+    return v
+
+
+def _bool_opt(body, key):
+    v = body.get(key)
+    if v is None:
+        return None
+    if not isinstance(v, bool):
+        raise ValueError(f"{key} must be true or false")
+    return v
+
+
+def _mpe_presets_list():
+    from hypnomix.project import mpe_presets as MP
+    return [
+        {
+            "name": name,
+            "zone": p["zone"],
+            "members": p["members"],
+            "member_bend_range": p["member_bend"],
+            "global_bend_range": p["global_bend"],
+            "about": p["about"],
+        }
+        for name, p in MP.PRESETS.items()
+    ]
+
+
+def _tool_result_data(r):
+    if not isinstance(r, dict):
+        return None
+    if r.get("structuredContent") is not None:
+        return r["structuredContent"]
+    txt = ((r.get("content") or [{}])[0]).get("text")
+    if isinstance(txt, str):
+        try:
+            return json.loads(txt)
+        except ValueError:
+            return txt
+    return None
+
+
+def _is_channel_filter_refusal(msg):
+    low = (msg or "").lower()
+    return ("clear_channel_filter" in low) or ("channel" in low and ("filter" in low or "force" in low))
+
+
+def mpe_get(track_id=None):
+    """GET /api/daw/mpe[?track_id=ID]: the MPE presets from mpe_presets.py, and when track_id is given and the engine
+    is connected, the track's current MPE setting read from track_get_mpe."""
+    out = {"presets": _mpe_presets_list()}
+    if track_id not in (None, ""):
+        tid = str(track_id).strip()
+        if not tid or len(tid) > 4096 or "\x00" in tid:
+            return 400, {"error": 'this request needs "track_id" (text)'}
+        url = ENGINE.url()
+        if not url:
+            return 503, {"error": "the engine is not running"}
+        out["mpe"] = ENGINE._read_tool(url, "track_get_mpe", {"track_id": tid})
+    return 200, out
+
+
+def mpe_set(body):
+    """POST /api/daw/mpe: validate inputs server-side, call track_set_mpe, then read track_get_mpe back and return
+    what the engine now says (never what was asked for)."""
+    if not isinstance(body, dict):
+        return 400, {"error": "request body must be a JSON object"}
+    try:
+        track_id = _text(body, "track_id")
+        zone = body.get("zone")
+        if not isinstance(zone, str) or zone not in ("off", "lower", "upper"):
+            raise ValueError("zone must be off, lower or upper")
+        members = _int_in(body, "members", 1, 15)
+        member_bend = _int_in(body, "member_bend_range", 0, 96)
+        global_bend = _int_in(body, "global_bend_range", 0, 96)
+        clear_filter = _bool_opt(body, "clear_channel_filter")
+        resend = _bool_opt(body, "resend")
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    if not ENGINE.connected():
+        return 503, {"error": "the engine is not running"}
+    args = {"track_id": track_id, "zone": zone}
+    if zone != "off":
+        if members is not None:
+            args["members"] = members
+        if member_bend is not None:
+            args["member_bend_range"] = member_bend
+        if global_bend is not None:
+            args["global_bend_range"] = global_bend
+        if clear_filter is True:
+            args["clear_channel_filter"] = True
+        if resend is not None:
+            args["resend"] = resend
+    try:
+        r = ENGINE.call("tools/call", {"name": "track_set_mpe", "arguments": args}, timeout=15) or {}
+    except RuntimeError as e:
+        return 502, {"error": str(e)}
+    if r.get("isError"):
+        msg = ((r.get("content") or [{}])[0].get("text")) or "the engine refused the MPE setting"
+        is_filter = _is_channel_filter_refusal(msg)
+        return (409 if is_filter else 400), {"error": msg, "channel_filter": is_filter}
+    try:
+        rb = ENGINE.call("tools/call", {"name": "track_get_mpe", "arguments": {"track_id": track_id}}, timeout=15) or {}
+    except RuntimeError as e:
+        return 502, {"error": f"MPE was set, but reading it back failed: {e}"}
+    if rb.get("isError"):
+        msg = ((rb.get("content") or [{}])[0].get("text")) or "could not read MPE back from the engine"
+        return 502, {"error": msg}
+    return 200, {"ok": True, "mpe": _tool_result_data(rb)}
+
+
 def handle_post(path, body):
     """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
     if path == "/api/daw/start":
@@ -1335,6 +1453,8 @@ def handle_post(path, body):
         return carries(_text(body, "track_id"))
     if path == "/api/daw/original":                   # a level lane's original line: the page's drags stop at 3 dB from it
         return original_line(_text(body, "track_id"), _text(body, "control"))
+    if path == "/api/daw/mpe":                        # a MIDI track's MPE setting: validated here, set, then read back
+        return mpe_set(body)
     if path == "/api/daw/meta":                       # time signature + track colours from the saved session file
         from hypnomix.app import daw_meta
         s = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
