@@ -335,8 +335,8 @@ class Page(unittest.TestCase):
 
     def test_controls_are_grouped_and_none_is_left_out(self):
         o = self.run_js()
-        self.assertEqual(o["small"], [":Blend|Room Size|Enable"])
-        self.assertEqual(o["bands"], [":Master Gain|Enable", "Band L:Frequency|Gain", "Band 1:Frequency|Gain|Bandwidth",
+        self.assertEqual(o["small"], [":Blend|Room Size"])             # its own Enable is the header's Active button
+        self.assertEqual(o["bands"], [":Master Gain", "Band L:Frequency|Gain", "Band 1:Frequency|Gain|Bandwidth",
                                       "Band 2:Frequency|Gain|Bandwidth", "High Pass:High Pass|Frequency|Slope"])
         self.assertEqual(o["named"], [":c", "Gate:a|b", "Limiter:d"])
         self.assertEqual(o["every"], 61)

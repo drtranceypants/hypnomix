@@ -128,6 +128,7 @@
     const run = () => Promise.resolve().then(fn).finally(() => { inflight--; });
     return (chain = chain.then(run, run));
   };
+  HX.serial = serial;                                  // js/live.js runs a plug-in add / remove in this queue, so an undo waits for it
   HX.editBusy = () => inflight > 0;                    // an edit, undo or redo is still on its way to the engine
   HX.commit = function (label, ops, source) {
     ops = ops.filter((o) => o.before !== o.after);

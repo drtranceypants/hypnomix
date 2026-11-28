@@ -58,7 +58,8 @@
   function device(t, d, di) {
     const touched = HX.preview && HX.preview.touchesDevice(t.id, di);
     const el = h('div.dev' + (d.on ? '' : '.off') + (touched ? '.ai-touch' : ''), { 'data-di': di });
-    const led = h('button.led', { 'aria-label': (d.on ? 'Bypass ' : 'Turn on ') + d.name + ' on ' + t.name, 'aria-pressed': String(!!d.on), 'data-info': (d.on ? 'Bypass ' : 'Turn on ') + d.name, onclick: () => HX.edit({ trackId: t.id, param: 'devOn', key: di }, !d.on, (d.on ? 'Bypass ' : 'Enable ') + d.name + ' on ' + t.name) });
+    const flip = () => HX.edit({ trackId: t.id, param: 'devOn', key: di }, !d.on, (d.on ? 'Bypass ' : 'Enable ') + d.name + ' on ' + t.name);
+    const led = h('button.led', { 'aria-label': (d.on ? 'Bypass ' : 'Turn on ') + d.name + ' on ' + t.name, 'aria-pressed': String(!!d.on), 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name, onclick: flip });
     const del = h('button.dev-x', { 'aria-label': 'Remove ' + d.name + ' from ' + t.name + ' (press twice)', 'data-info': 'Remove ' + d.name + ' (click twice)' }, '×');
     /* the confirm stays armed for REMOVE_ARM_MS or until the pointer leaves the button; it is kept by track and
        device, so a refresh of the panel (the 3-second read) does not disarm it */
@@ -84,7 +85,7 @@
     const pre = d.real && d.loaded && ((d.presets && d.presets.length) || hasDef)
       ? h('button.dev-pre', { 'aria-label': 'Presets of ' + d.name, 'data-info': d.name + ' · its own presets' + (hasDef ? ' and default settings' : ''), onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); } }, 'Presets')
       : null;
-    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, del);
+    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, del);
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
@@ -132,8 +133,9 @@
   const ROWS = 3, FOLD = 36;
   /* the groups of a device's controls: the plug-in's own (LV2 port groups), else found in its labels: controls
      that end in the same band name ("Gain 1", "Frequency 1") or start with the same word (three or more) */
+  const ownEnable = (p) => /^enabled?$/i.test(String(p.n || '').trim()) && p.min === 0 && p.max === 1;
   function groupParams(d) {
-    const items = d.params.map((p, pi) => ({ p, pi }));
+    const items = d.params.map((p, pi) => ({ p, pi })).filter((x) => !ownEnable(x.p));   // its own Enable is the header's Active button
     if (!items.length) return [];
     let key = (p) => p.group || '';
     const named = items.some((x) => x.p.group);
@@ -187,13 +189,13 @@
       sel.addEventListener('change', () => HX.edit(op(), pts[+sel.value].value, t.name + ' · ' + d.name + ' ' + p.n + ' ' + pts[+sel.value].label));
       sel.addEventListener('pointerdown', (e) => e.stopPropagation());
       knobRefs.push({ t, di, pi, sync: () => { sel.value = String(near(p.v)); }, el });
-      const lab = h('span.label', null, name);
+      const lab = h('span.label', { title: p.n }, name);
       if (p.def !== undefined) lab.addEventListener('dblclick', () => HX.edit(op(), p.def, t.name + ' · ' + d.name + ' ' + p.n + ' default'));
       return h('div.param.wide' + (ai ? '.ai' : ''), null, lab, sel);
     }
     const k = h('div.knob' + (p.min < 0 && p.max > 0 ? '.bi' : ''), { 'data-info': tip(d, p, 'drag, shift = fine' + (p.def !== undefined ? ', double-click = ' + fmt(p, p.def) : '')) });
     const pv = h('span.pv');
-    const wrap = h('div.param' + (ai ? '.ai' : ''), null, h('span.label', null, name), k, pv);
+    const wrap = h('div.param' + (ai ? '.ai' : ''), null, h('span.label', { title: p.n }, name), k, pv);
     const sync = () => { k.style.setProperty('--v', HX.clamp(toN(p, p.v), 0, 1)); pv.textContent = fmt(p, p.v); };
     sync();
     knobRefs.push({ t, di, pi, sync, el });
@@ -421,7 +423,7 @@
         h('span', null, 'Gain'), h('span', null, gain),
         h('span', null, 'Fade in'), h('span', null, Math.round(HX.beatsToSec(c.fadeIn) * 1000) + ' ms'),
         h('span', null, 'Fade out'), h('span', null, Math.round(HX.beatsToSec(c.fadeOut) * 1000) + ' ms'),
-        h('span', null, 'Source'), h('span', null, c.real ? 'HypnoMix Studio region' : 'mock peaks')),
+        h('span', null, 'Source'), h('span', { title: c.source || '' }, c.real ? (c.source || 'HypnoMix Studio region') : 'mock peaks')),
       cv);
     chain.append(wrap);
     /* the envelope first (it puts the canvas in its own column), then the warp strip on top of the canvas */
@@ -454,6 +456,9 @@
   }
 
   HX.on('select', render);
+  /* the clip inspector follows its clip: waveform when its peaks arrive, start / length / fades after a move, trim or fade, and after a re-read */
+  HX.on('peaks', (id) => { if (S.ui.bottom === 'clip' && id === S.ui.clipId) render(); });
+  HX.on('regions', () => { if (S.ui.bottom === 'clip' && !HX.dragging) render(); });
   HX.on('bottom', render);
   HX.on('devices', render);
   HX.on('browser', render); // the engine's plug-in list arrived: the + tile can add
@@ -461,6 +466,7 @@
   HX.on('theme', render);
   HX.on('preview', render);
   HX.on('param', (op) => {
+    if (S.ui.bottom === 'clip' && /^(regionMove|regionTrim|regionFades|regionMute|clipStart)$/.test(op.param) && op.key === S.ui.clipId && !HX.dragging) return render();
     if (op.trackId !== S.ui.trackId) return;
     if (op.param === 'devParam') {
       knobRefs.filter((k) => k.di === op.key[0] && k.pi === op.key[1]).forEach((k) => k.sync());

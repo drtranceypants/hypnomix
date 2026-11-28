@@ -30,12 +30,13 @@
   HX.COARSE_MAX = COARSE_MAX;
 
   /* a region from track_get_regions → a clip of the view's model */
+  const baseName = (s) => (typeof s === 'string' ? s.split(/[\\/]/).pop() : '');   // the file's name, not where it lives
   HX.regionToClip = function (g, sr, bpm, sessionName) {
     const sb = (sr * 60) / bpm, start = g.startSample / sb, len = Math.max(1 / 64, g.lengthSamples / sb);
     const memo = fadeMemo[(sessionName != null ? sessionName : S.session ? S.session.name : '') + '|' + g.regionId];
     const c = {
       id: g.regionId, name: g.name, start, len, gainDb: 0, kind: g.type === 'midi' ? 'midi' : 'audio', seed: HX.hash(g.regionId),
-      real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
+      source: baseName(g.sourceName), real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
       fadeIn: (memo ? memo[0] : 64) / sb, fadeOut: (memo ? memo[1] : 64) / sb, fadesKnown: !!memo,
     };
     if (c.kind === 'midi') c.notes = [];
@@ -215,6 +216,8 @@
     const info = await HX.mcp.call('region_get_info', { regionId: c.id }, { quiet: true });
     if (!info) return;
     const f = HX.findClip(c.id);
+    const src = baseName(info.sourceName || (info.audio && (info.audio.sourceName || info.audio.fileName)));   // the audio file the region plays, when the engine says
+    if (src) c.source = src;
     if (info.audio && typeof info.audio.gainDb === 'number') {
       const db = Math.round(info.audio.gainDb * 100) / 100;
       c.gainKnown = true;
@@ -292,7 +295,7 @@
         if (o && o.kind === n.kind) {
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
-          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS });
+          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS }, n.source ? { source: n.source } : {});
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
           else rereadNotes(o);
           return o;
