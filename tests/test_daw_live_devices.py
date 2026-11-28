@@ -274,6 +274,29 @@ console.log(JSON.stringify({
         self.assertEqual(r["specPost0"], -24)
         self.assertEqual(r["dynBlocks"], 2)
 
+    def test_stopping_clears_the_trace_and_unwatching_drops_its_state(self):
+        r = run_devices_js(self, r"""
+HX.mountDevices();
+var bins = [];
+for (var i = 0; i < 64; i++) bins.push(-30);
+HX.emit('meter-frame', { type: 'meters', rolling: true, devices: {
+  '101/0': { pre: bins, post: bins },
+  '101/1': { blocks: [{ in_rms: -18, in_peak: -12, out_rms: -20, out_peak: -14, gr: -2 }] } } });
+var whilePlaying = HX.liveDevices.tapState.size;
+HX.emit('meter-frame', { type: 'meters', rolling: false, routes: [] });
+var afterStop = HX.liveDevices.tapState.size;
+HX.emit('meter-frame', { type: 'meters', rolling: true, devices: { '101/1': { blocks: [{ in_rms: -18, out_rms: -20, gr: -2 }] } } });
+var blocksAfterRestart = HX.liveDevices.tapState.get('101/1').blocks.length;
+HX.S.ui.trackId = '202';
+HX.renderDevices();
+console.log(JSON.stringify({ whilePlaying: whilePlaying, afterStop: afterStop, blocksAfterRestart: blocksAfterRestart,
+  afterSwitch: HX.liveDevices.tapState.has('101/1') }));
+""")
+        self.assertEqual(r["whilePlaying"], 2)
+        self.assertEqual(r["afterStop"], 0)
+        self.assertEqual(r["blocksAfterRestart"], 1)      # the old run's blocks are not shown as part of the new one
+        self.assertFalse(r["afterSwitch"])
+
     def test_no_change_when_tools_missing(self):
         r = run_devices_js(self, r"""
 HX.mcp.tools = ['meters_get', 'tracks_list'];

@@ -44,7 +44,7 @@
 
   function unwatchAll(useBeacon) {
     for (const [k, w] of watched.entries()) {
-      watched.delete(k);
+      watched.delete(k); tapState.delete(k);
       if (useBeacon && HX.mcp && HX.mcp.beacon) {
         HX.mcp.beacon('device_unwatch', { route: w.route, device: w.device });
       } else if (HX.mcp && HX.mcp.call) {
@@ -67,7 +67,7 @@
     }
     for (const [key, w] of watched.entries()) {
       if (!want.has(key)) {
-        watched.delete(key);
+        watched.delete(key); tapState.delete(key);
         HX.mcp.call('device_unwatch', { route: w.route, device: w.device }, { quiet: true }).catch(() => {});
       }
     }
@@ -107,6 +107,7 @@
     if (!tapsAvailable() || !m || m.type !== 'meters') return;
     const wasRolling = liveRolling;
     liveRolling = !!m.rolling;
+    if (wasRolling && !liveRolling) tapState.clear();   /* a new play starts a fresh trace: nothing from the last one looks live */
     if (!m.devices || typeof m.devices !== 'object') {
       if (wasRolling && !liveRolling) scheduleDraw();
       return;
@@ -179,6 +180,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (rafId != null && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(rafId); rafId = null; }
+        unwatchAll(false);   /* no taps cost the engine while nobody can see them; showing the tab again watches again */
       } else {
         const t = HX.track(S.ui.trackId);
         syncWatches(t);
@@ -229,7 +231,7 @@
   }
 
   function render() {
-    const t = HX.track(S.ui.trackId); if (!t || !root) return;
+    const t = HX.track(S.ui.trackId); if (!t || !root) { syncWatches(null); return; }
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     chain.innerHTML = ''; knobRefs = [];
