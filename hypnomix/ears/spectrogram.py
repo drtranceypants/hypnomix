@@ -3,7 +3,7 @@
 
 Usage: hypnomix spectrogram song.wav [...] [--out DIR]
 """
-from hypnomix.core.paths import out_at
+from hypnomix.core.paths import check_out, make_dir
 import argparse, warnings
 from pathlib import Path
 
@@ -45,6 +45,7 @@ def render(path, outdir):
     ax[2].semilogx(f[1:], 20 * np.log10(spec[1:] + 1e-9)); ax[2].set_xlim(20, 20000)
     ax[2].set_xlabel("Hz"); ax[2].set_ylabel("avg dB"); ax[2].grid(alpha=.3, which="both")
     fig.tight_layout()
+    make_dir(outdir)                          # made only once the input has loaded: a refused file leaves no empty folder
     out = outdir / (Path(path).stem + ".png"); fig.savefig(out, dpi=110); plt.close(fig)
     return out
 
@@ -53,8 +54,9 @@ def main():
     ap = argparse.ArgumentParser(prog="hypnomix spectrogram", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("files", nargs="+")
     ap.add_argument("--out"); a = ap.parse_args()
-    from hypnomix.core.paths import out
-    outdir = out_at(a.out, "spectrograms"); outdir.mkdir(parents=True, exist_ok=True)
+    from hypnomix.core import paths
+    check_out(a.out)                          # an --out that cannot be written ends in one sentence before any work
+    outdir = Path(a.out).expanduser() if a.out else paths.OUT / "spectrograms"
     for f in a.files:
         print(render(f, outdir))
 

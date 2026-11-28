@@ -1231,6 +1231,8 @@ def main():
         sys.exit("give one .als at a time")
     if a.apply and not als:
         sys.exit("--apply needs a .als")
+    if not als and not a.mix and not stem_map(audio):
+        sys.exit("distortion: no audio files found in the given folder")
     rep = scan(als[0] if als else None, audio, post=a.post, mix=a.mix, tracks=a.track, include_off=a.include_off,
                harmonics=not a.no_harmonics, min_severity=a.min_severity, log=lambda *x: print(*x, file=sys.stderr))
     for n, f in enumerate(rep.findings, 1):

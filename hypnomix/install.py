@@ -221,6 +221,8 @@ def doctor(argv):
         print("usage: hypnomix doctor\n\nChecks Python packages, ffmpeg, the Live remote script, the Live connection, "
               "BlackHole, plug-in parameter access, your profile and optional extras. Changes nothing. The Live parts "
               "are marked optional (·) on a computer without Ableton Live and only count as needed (✗) when Live is there."); return
+    if argv:   # it takes no options: refuse a typo instead of running every check (and asking Live) anyway
+        sys.exit(f"Unknown option: {argv[0]} (`hypnomix doctor` takes no options; run `hypnomix doctor --help`).")
     rows = doctor_rows()
     w = max(len(r[1]) for r in rows)
     for mark, name, d in rows:
