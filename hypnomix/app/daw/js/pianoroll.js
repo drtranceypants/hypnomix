@@ -107,13 +107,14 @@
     for (let i = 0; i < members.length; i++) {
       if (channelFreeOver(notes, members[i], t, len)) return members[i];
     }
+    /* every member is busy: the one whose sounding notes (over [t, t+len)) end earliest frees first */
     let bestCh = members[0];
     let bestEnd = Infinity;
     for (let i = 0; i < members.length; i++) {
       const ch = members[i];
       let lastEnd = -Infinity;
       (notes || []).forEach((n) => {
-        if ((typeof n.channel === 'number' ? n.channel : 1) === ch) {
+        if ((typeof n.channel === 'number' ? n.channel : 1) === ch && spanOverlaps(n.t, n.t + n.len, t, t + len)) {
           const e = n.t + n.len;
           if (e > lastEnd) lastEnd = e;
         }
@@ -367,13 +368,15 @@
     const span = Math.max(MIN_LEN, maxEnd - minT);
     const mpe = c.real ? mpeForTrack(f.track.id) : null;
     const pool = cloneNotes(c.notes);
+    let busyCh = null;   // one toast for the whole duplicate, not one per note
     const added = sel.map((n, idx) => {
       const nt = n.t + span;
       let ch = typeof n.channel === 'number' ? n.channel : 1;
       if (mpe) {
         const isMember = mpe.memberChannels.indexOf(ch) !== -1 && ch !== mpe.globalChannel;
         if (!isMember || !channelFreeOver(pool, ch, nt, n.len)) {
-          ch = pickMemberChannel(pool, nt, n.len, mpe);
+          ch = pickMemberChannel(pool, nt, n.len, mpe, { quiet: true });
+          if (busyCh === null && !channelFreeOver(pool, ch, nt, n.len)) busyCh = ch;
         }
       }
       const item = {
@@ -387,6 +390,7 @@
       pool.push(item);
       return item;
     });
+    if (busyCh !== null && HX.toast) HX.toast('All MPE member channels are busy here; using channel ' + busyCh + '.', 3200);
     const next = cloneNotes(c.notes).concat(added);
     state.selected = new Set(added.map((n) => n.noteId));
     return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next });

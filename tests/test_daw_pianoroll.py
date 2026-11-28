@@ -614,6 +614,48 @@ class PianoRollTests(unittest.TestCase):
         self.assertEqual(r["moveTransposeConfirms"], 0)
         self.assertEqual(r["moveTransposeCh"], 3)
 
+    def test_mpe_busy_fallback_and_one_duplicate_toast(self):
+        """All members busy: only notes sounding over the span count; a duplicate shows one toast, not one per note."""
+        script = HARNESS + """
+(async () => {
+  const out = {};
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const mpe = { on: true, zone: 'lower', members: 2, globalChannel: 1, memberChannels: [2, 3] };
+  /* ch 2 frees at beat 1 but has a later note at beat 8; ch 3 frees at beat 3: ch 2 frees first over the span */
+  const notes = [
+    { noteId: 'a', t: 0, len: 1, pitch: 60, vel: 100, channel: 2 },
+    { noteId: 'a2', t: 8, len: 1, pitch: 60, vel: 100, channel: 2 },
+    { noteId: 'b', t: 0, len: 3, pitch: 64, vel: 100, channel: 3 },
+  ];
+  out.picked = HX.pianoRoll.pickMemberChannel(notes, 0.5, 1, mpe, { quiet: true });
+
+  const eng = HX.createMockMidiEngine({
+    r1: [
+      { noteId: 'h1', note: 60, velocity: 90, channel: 2, startRegionBeats: 0, lengthBeats: 4 },
+      { noteId: 'h2', note: 64, velocity: 90, channel: 3, startRegionBeats: 0, lengthBeats: 4 },
+      { noteId: 's1', note: 67, velocity: 90, channel: 2, startRegionBeats: 0, lengthBeats: 1 },
+      { noteId: 's2', note: 71, velocity: 90, channel: 3, startRegionBeats: 0, lengthBeats: 1 },
+    ],
+  }, { t1: mpe });
+  HX.mcp.call = async (tool, args) => eng.call(tool, args);
+  await HX.loadClipNotes(clip);
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  await tick();
+  toasts.length = 0;
+  HX.pianoRoll.state.selected = new Set(['s1', 's2']);
+  await HX.pianoRoll.duplicateSelected();
+  out.dupToasts = toasts.slice();
+  out.dupChannels = clip.notes.filter((n) => !/^(h1|h2|s1|s2)$/.test(String(n.noteId))).map((n) => n.channel);
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["picked"], 2)
+        self.assertEqual(len(r["dupToasts"]), 1)
+        self.assertEqual(len(r["dupChannels"]), 2)
+        for ch in r["dupChannels"]:
+            self.assertIn(ch, (2, 3))
+
     def test_no_bare_confirm_in_pianoroll(self):
         """pianoroll.js must never call browser confirm(), only HX.confirm."""
         import re
