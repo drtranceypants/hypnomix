@@ -84,6 +84,7 @@
       sessionName: markup('#sessionName', 'id="sessionName"'),
       brand: markup('.topbar .brand', 'class="brand"'),
       engine: markup('#btnConnect', 'id="btnConnect"'),
+      layoutSwitch: markup('#layoutSwitch', 'id="layoutSwitch"'),
       appNav: markup('#appNav', 'id="appNav"'),
       browser: markup('#browser', 'id="browser"'),
       devices: markup('#devices', 'id="devices"'),
@@ -125,7 +126,7 @@
       /* ───────────────────────────── First look ───────────────────────────── */
       {
         id: 'first-look', title: 'First look', minutes: 4,
-        blurb: 'Every part of the window in ten steps: the transport, tracks, timeline, mixer, effects, browser, Review, Assistant, Save and the engine.',
+        blurb: 'Every part of the window in eleven steps: the transport, tracks, timeline, mixer, effects, browser, Simple and Full layouts, Review, Assistant, Save and the engine.',
         steps: [
           { id: 'transport', title: 'The transport', target: 'transport', wait: 'play',
             say: ['Welcome to HypnoMix Studio. A **DAW** (digital audio workstation) is the program where you play, edit and mix a song.',
@@ -152,8 +153,8 @@
             missing: 'The device chain is the panel under the main view. Make the window taller to see it.' },
           { id: 'browser', title: 'The browser', target: 'browser',
             say: ['The **browser** lists effects, sounds and the pieces of your project. Double-click an effect to add it to the selected track.',
-              'Its Store entry opens the app’s Store, for free plug-ins and sounds.'],
-            missing: 'The browser is hidden because this window is narrow. Make the window wider (about 1100 pixels) to see it, or press {mod}Alt+B if you hid it.' },
+              'In Simple layout the browser stays out of the way; switch to Full whenever you want it.'],
+            missing: 'The browser is hidden because this window is narrow or in Simple layout. Switch to Full, make the window wider (about 1100 pixels), or press {mod}Alt+B if you hid it.' },
           { id: 'review', title: 'Review', target: 'reviewPane', view: 'review',
             say: ['**Review** is where HypnoMix listens for you. **Scan** looks for things that may need fixing and lists each one.',
               'You hear a fix before you approve it, and nothing is written until you press Apply. The Scan and review tour walks through it.'],
@@ -170,8 +171,12 @@
             missing: 'Save is at the top right of the window. Make the window wider to see it.' },
           { id: 'engine', title: 'The engine panel', target: 'engine',
             say: ['The **engine** is the separate program that plays, records and saves. This button shows its state: a green dot means it is connected.',
-              'Press it to start, restart or stop the engine, and to open or make a session. That is the first look. The Tour button, or the ? key, lists the short tours.'],
+              'Press it to start, restart or stop the engine, and to open or make a session.'],
             missing: 'The engine button is at the top right of the window. Make the window wider to see it.' },
+          { id: 'layout', title: 'Simple and Full layouts', target: 'layoutSwitch',
+            say: ['The **Simple** layout keeps the screen calm: transport, tracks, the selected track’s strip and devices, and the Assistant.',
+              'Switch to **Full** whenever you want the browser, groups, cues, takes, sidechains and every automation lane. That is the first look. The Tour button, or the ? key, lists the short tours.'],
+            missing: 'The Simple / Full switch is at the top right of the window. Make the window wider to see it.' },
         ],
       },
 

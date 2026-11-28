@@ -63,6 +63,7 @@
   HX.on('session', () => SC.info.clear());
 
   SC.decorate = function (t, d, body) {
+    if (HX.isSimple && HX.isSimple()) return;
     if (!d.real || !t.real || !SC.available()) return;
     const e = SC.info.get(key(t.id, d.index));
     if (!e) { read(t, d); return; }

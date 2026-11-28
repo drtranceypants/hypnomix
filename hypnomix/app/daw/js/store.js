@@ -10,7 +10,7 @@
     scenes: [],
     findings: [],
     scanned: false,
-    ui: { view: 'arrange', trackId: 't1', clipId: null, zoom: 7, scrollX: 0, theme: 'dark', bottom: 'devices', trackSel: [], selAnchor: null },
+    ui: { view: 'arrange', trackId: 't1', clipId: null, zoom: 7, scrollX: 0, theme: 'dark', bottom: 'devices', layout: 'full', trackSel: [], selAnchor: null },
     history: [],
     future: [],
     log: [],
@@ -18,6 +18,15 @@
   });
 
   HX.allTracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
+  HX.isSimple = () => S.ui.layout === 'simple';
+  HX.defaultLayout = () => (window.HX_TEACHER === true ? 'simple' : 'full');
+  HX.readLayout = function () {
+    try { const v = localStorage.getItem('hx.layout'); if (v === 'simple' || v === 'full') return v; } catch (e) {}
+    return HX.defaultLayout();
+  };
+  HX.saveLayout = function (mode) {
+    try { localStorage.setItem('hx.layout', mode); } catch (e) {}
+  };
   HX.track = (id) => HX.allTracks().find((t) => t.id === id);
   HX.findClip = (clipId) => {
     for (const t of HX.allTracks()) { const c = t.clips.find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }

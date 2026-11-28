@@ -64,7 +64,9 @@
   function syncTempo() {
     const b = HX.$('#tempoBtn'); if (!b) return;
     const on = !!(HX.auto && HX.auto.tempo.shown);
-    b.hidden = !(HX.auto && HX.auto.tempoAvailable());
+    const hide = (HX.isSimple && HX.isSimple()) || !(HX.auto && HX.auto.tempoAvailable());
+    b.hidden = hide;
+    b.toggleAttribute('inert', hide);
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = on ? 'var(--acc)' : '';
   }
   function syncFollow() { const b = HX.$('#followBtn'); if (b) b.classList.toggle('on', A.follow); b && (b.style.color = A.follow ? 'var(--acc)' : ''); }
