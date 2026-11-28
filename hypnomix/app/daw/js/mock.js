@@ -152,28 +152,26 @@
         return { regionId: rid, summary: { changed, deleted, unchanged, notFound } };
       }
       if (tool === 'midi_note_import_json_into_region') {
+        /* the engine's format: midi.midi_events, each note { bar, b, n, v?, l?, t?, channel? }, bar 1 beat 1 = region start,
+           b in the time signature's beat unit, l in beats (quarter notes), t extra ticks */
         const list = store.get(rid) || [];
         const midi = (args && args.midi) || {};
+        if (!Array.isArray(midi.midi_events)) throw new Error('Missing midi.midi_events (expected an array of event objects)');
         const tpq = midi.ticks_per_quarter || 480;
-        const bpb = 4;
+        const sig = String(midi.time_signature || '4/4').split('/').map(Number);
+        const qPerUnit = 4 / (sig[1] || 4), qPerBar = (sig[0] || 4) * qPerUnit;
         let added = 0;
-        (midi.bars || []).forEach((barObj) => {
-          const barIdx = (barObj.bar || 1) - 1;
-          (barObj.notes || []).forEach((n) => {
-            const beatInBar = (n.b || 1) - 1;
-            const tickBeat = (n.t || 0) / tpq;
-            const startRegionBeats = Math.max(0, barIdx * bpb + beatInBar + tickBeat);
-            const lengthBeats = Math.max(1 / 64, (n.l || tpq) / tpq);
-            list.push({
-              noteId: 'n' + ++seq,
-              note: Math.max(0, Math.min(127, Math.round(n.n != null ? n.n : 60))),
-              velocity: Math.max(1, Math.min(127, Math.round(n.v != null ? n.v : 100))),
-              channel: Math.max(1, Math.min(16, Math.round(n.c != null ? n.c : 1))),
-              startRegionBeats,
-              lengthBeats,
-            });
-            added++;
+        midi.midi_events.forEach((n) => {
+          const startRegionBeats = Math.max(0, ((n.bar || 1) - 1) * qPerBar + ((n.b || 1) - 1) * qPerUnit + (n.t || 0) / tpq);
+          list.push({
+            noteId: 'n' + ++seq,
+            note: Math.max(0, Math.min(127, Math.round(n.n != null ? n.n : 60))),
+            velocity: Math.max(1, Math.min(127, Math.round(n.v != null ? n.v : 64))),
+            channel: Math.max(1, Math.min(16, Math.round(n.channel != null ? n.channel : (midi.channel || 1)))),
+            startRegionBeats,
+            lengthBeats: Math.max(1 / 64, n.l != null ? n.l : 1),
           });
+          added++;
         });
         store.set(rid, list);
         return { regionId: rid, importedNotes: added };

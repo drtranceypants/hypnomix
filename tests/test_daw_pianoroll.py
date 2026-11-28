@@ -36,6 +36,7 @@ const path = require('path');
 /* Minimal browser/DOM stubs for regions.js, mock.js, pianoroll.js */
 const listeners = {{}};
 const docListeners = {{}};
+const docCapture = {{}};
 const activeElRef = {{ current: null }};
 
 function makeEl(tag) {{
@@ -76,7 +77,7 @@ global.requestAnimationFrame = (fn) => fn();
 global.localStorage = {{ getItem: () => null, setItem() {{}} }};
 global.document = {{
   get activeElement() {{ return activeElRef.current; }},
-  addEventListener(ev, fn) {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+  addEventListener(ev, fn, capture) {{ (docListeners[ev] = docListeners[ev] || []).push(fn); if (capture === true) docCapture[ev] = (docCapture[ev] || 0) + 1; }},
   dispatchEvent(ev) {{ (docListeners[ev.type] || []).forEach((fn) => fn(ev)); }},
 }};
 
@@ -185,6 +186,16 @@ class PianoRollTests(unittest.TestCase):
   out.moveCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list');
   out.afterMoveN1 = clip.notes.find((n) => n.noteId === 'n1');
 
+  /* 2b. Snapped move of two off-grid notes keeps their spacing (one snapped delta, no per-note quantise) */
+  HX.pianoRoll.state.selected = new Set(['n1', 'n2']);
+  const gapBefore = clip.notes.find((n) => n.noteId === 'n2').t - clip.notes.find((n) => n.noteId === 'n1').t;
+  mockEngine.calls.length = 0;
+  await HX.pianoRoll.moveSelected(0.5, 0, {});
+  const n1s = clip.notes.find((n) => n.noteId === 'n1'), n2s = clip.notes.find((n) => n.noteId === 'n2');
+  out.snapMove = { calls: mockEngine.calls.filter((c) => c.tool !== 'midi_note_list').length, n1: n1s.t, gap: n2s.t - n1s.t, gapBefore };
+  await HX.pianoRoll.moveSelected(-0.62, 0, { metaKey: true });
+  HX.pianoRoll.state.selected = new Set(['n1']);
+
   /* 3. Resize right edge -> 1 midi_note_edit call, MPE channel preserved */
   mockEngine.calls.length = 0;
   await HX.pianoRoll.resizeSelected(0.5, { altKey: true });
@@ -193,10 +204,12 @@ class PianoRollTests(unittest.TestCase):
 
   /* 4. Transpose via ArrowUp (keyboard focus) -> 1 midi_note_edit call */
   mockEngine.calls.length = 0;
-  let prevented = false;
-  document.dispatchEvent({ type: 'keydown', key: 'ArrowUp', shiftKey: false, metaKey: false, ctrlKey: false, preventDefault() { prevented = true; } });
+  let prevented = false, stopped = false;
+  document.dispatchEvent({ type: 'keydown', key: 'ArrowUp', shiftKey: false, metaKey: false, ctrlKey: false, preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
   await new Promise((r) => setTimeout(r, 10));
   out.arrowPrevented = prevented;
+  out.arrowStopped = stopped;
+  out.captureOnly = docCapture.keydown === docListeners.keydown.length;
   out.transposeCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list');
   out.afterTransposeN1 = clip.notes.find((n) => n.noteId === 'n1');
 
@@ -212,6 +225,7 @@ class PianoRollTests(unittest.TestCase):
   await new Promise((r) => setTimeout(r, 10));
   out.dupCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list');
   out.countAfterDup = clip.notes.length;
+  out.dupReadBack = clip.notes.find((n) => n.noteId !== 'n1' && n.noteId !== 'n2');
 
   /* 7. Draw on empty grid -> 1 midi_note_import_json_into_region call */
   mockEngine.calls.length = 0;
@@ -268,6 +282,11 @@ class PianoRollTests(unittest.TestCase):
         self.assertEqual(r["afterMoveN1"]["pitch"], 62)
         self.assertEqual(r["afterMoveN1"]["channel"], 3)
 
+        # 2b. a snapped move of a chord keeps its spacing
+        self.assertEqual(r["snapMove"]["calls"], 1)
+        self.assertAlmostEqual(r["snapMove"]["n1"], 1.0, places=4)
+        self.assertAlmostEqual(r["snapMove"]["gap"], r["snapMove"]["gapBefore"], places=4)
+
         # 3. Resize right edge
         self.assertEqual(len(r["resizeCalls"]), 1)
         self.assertEqual(r["resizeCalls"][0]["tool"], "midi_note_edit")
@@ -276,6 +295,8 @@ class PianoRollTests(unittest.TestCase):
 
         # 4. Transpose via ArrowUp
         self.assertTrue(r["arrowPrevented"])
+        self.assertTrue(r["arrowStopped"])
+        self.assertTrue(r["captureOnly"])
         self.assertEqual(len(r["transposeCalls"]), 1)
         self.assertEqual(r["transposeCalls"][0]["tool"], "midi_note_edit")
         self.assertEqual(r["afterTransposeN1"]["pitch"], 63)
@@ -290,14 +311,25 @@ class PianoRollTests(unittest.TestCase):
         # 6. Duplicate (Cmd+D)
         self.assertEqual(len(r["dupCalls"]), 1)
         self.assertEqual(r["dupCalls"][0]["tool"], "midi_note_import_json_into_region")
-        dup_note = r["dupCalls"][0]["args"]["midi"]["bars"][0]["notes"][0]
-        self.assertEqual(dup_note["c"], 3)
+        dup_midi = r["dupCalls"][0]["args"]["midi"]
+        dup_note = dup_midi["midi_events"][0]
+        self.assertEqual(dup_note["channel"], 3)
+        # n1 after the edits starts at 0.38 and lasts 1.5 beats: the copy starts right after it, l in beats
+        self.assertEqual(dup_note["bar"], 1)
+        self.assertAlmostEqual(dup_note["b"], 1 + 0.38 + 1.5, places=4)
+        self.assertAlmostEqual(dup_note["l"], 1.5, places=4)
         self.assertEqual(r["countAfterDup"], 3)
+        self.assertEqual(r["dupReadBack"]["channel"], 3)
+        self.assertAlmostEqual(r["dupReadBack"]["t"], 1.88, places=4)
 
         # 7. Draw on empty grid
         self.assertEqual(len(r["drawCalls"]), 1)
         self.assertEqual(r["drawCalls"][0]["tool"], "midi_note_import_json_into_region")
         self.assertEqual(r["countAfterDraw"], 4)
+        draw_ev = r["drawCalls"][0]["args"]["midi"]["midi_events"][0]
+        self.assertEqual(draw_ev["bar"], 2)
+        self.assertAlmostEqual(draw_ev["b"], 1.1, places=4)
+        self.assertEqual(draw_ev["n"], 72)
 
         # 8. Delete
         self.assertEqual(len(r["delCalls"]), 1)
@@ -313,6 +345,79 @@ class PianoRollTests(unittest.TestCase):
         # 10. Keyboard guards
         self.assertEqual(r["modalCalls"], 0)
         self.assertFalse(r["tabPrevented"])
+
+
+    def test_pointer_gestures_send_one_call_each(self):
+        """A real drag (many pointermoves) sends ONE call on release; a cancelled drag sends none."""
+        script = HARNESS + """
+(async () => {
+  const out = {};
+  await HX.loadClipNotes(clip);
+  const container = makeEl('div');
+  HX.pianoRoll.mount(container, track, clip);
+  const cv = HX.pianoRoll.state.gridCv;
+  const st = HX.pianoRoll.state;
+  const y60 = (127 - 60) * 12 - st.scrollY + 4;          /* inside the row of n1 (pitch 60, t 0.13, 1 beat) */
+  const xn1 = 0.13 * st.zoom + 10;
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const others = () => mockEngine.calls.filter((c) => c.tool !== 'midi_note_list');
+
+  /* drag n1 one beat right in several moves, no snapping (cmd held) */
+  mockEngine.calls.length = 0;
+  cv.dispatchEvent({ type: 'pointerdown', button: 0, clientX: xn1, clientY: y60, pointerId: 1 });
+  for (let i = 1; i <= 6; i++) cv.dispatchEvent({ type: 'pointermove', clientX: xn1 + i * st.zoom / 6, clientY: y60, metaKey: true });
+  out.callsMidDrag = others().length;
+  cv.dispatchEvent({ type: 'pointerup', clientX: xn1 + st.zoom, clientY: y60 });
+  await tick();
+  out.dragCalls = others();
+  out.n1 = clip.notes.find((n) => n.noteId === 'n1');
+
+  /* a cancelled drag: nothing sent, the note stays where it was */
+  mockEngine.calls.length = 0;
+  const xn1b = out.n1.t * st.zoom + 10;
+  cv.dispatchEvent({ type: 'pointerdown', button: 0, clientX: xn1b, clientY: y60, pointerId: 2 });
+  cv.dispatchEvent({ type: 'pointermove', clientX: xn1b + 2 * st.zoom, clientY: y60, metaKey: true });
+  cv.dispatchEvent({ type: 'pointercancel' });
+  cv.dispatchEvent({ type: 'pointerup', clientX: xn1b + 2 * st.zoom, clientY: y60 });
+  await tick();
+  out.cancelCalls = others().length;
+  out.n1AfterCancel = clip.notes.find((n) => n.noteId === 'n1').t;
+
+  /* draw on an empty spot: one import call; a cancelled draw leaves no draft note */
+  mockEngine.calls.length = 0;
+  const before = clip.notes.length;
+  cv.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6 * st.zoom, clientY: 20, pointerId: 3 });
+  cv.dispatchEvent({ type: 'pointercancel' });
+  await tick();
+  out.cancelDraw = { calls: others().length, count: clip.notes.length, before };
+  cv.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6 * st.zoom, clientY: 20, pointerId: 4 });
+  cv.dispatchEvent({ type: 'pointermove', clientX: 6.5 * st.zoom, clientY: 20 });
+  cv.dispatchEvent({ type: 'pointermove', clientX: 7 * st.zoom, clientY: 20 });
+  cv.dispatchEvent({ type: 'pointerup', clientX: 7 * st.zoom, clientY: 20 });
+  await tick();
+  out.drawCalls = others();
+  out.countAfterDraw = clip.notes.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["callsMidDrag"], 0)
+        self.assertEqual(len(r["dragCalls"]), 1)
+        self.assertEqual(r["dragCalls"][0]["tool"], "midi_note_edit")
+        self.assertEqual(len(r["dragCalls"][0]["args"]["edits"]), 1)
+        self.assertNotIn("channel", r["dragCalls"][0]["args"]["edits"][0])
+        self.assertAlmostEqual(r["n1"]["t"], 1.13, places=4)
+        self.assertEqual(r["n1"]["channel"], 3)
+        self.assertEqual(r["cancelCalls"], 0)
+        self.assertAlmostEqual(r["n1AfterCancel"], 1.13, places=4)
+        self.assertEqual(r["cancelDraw"]["calls"], 0)
+        self.assertEqual(r["cancelDraw"]["count"], r["cancelDraw"]["before"])
+        self.assertEqual(len(r["drawCalls"]), 1)
+        self.assertEqual(r["drawCalls"][0]["tool"], "midi_note_import_json_into_region")
+        ev = r["drawCalls"][0]["args"]["midi"]["midi_events"]
+        self.assertEqual(len(ev), 1)
+        self.assertAlmostEqual(ev[0]["l"], 1.0, places=4)
+        self.assertEqual(r["countAfterDraw"], r["cancelDraw"]["before"] + 1)
 
 
 if __name__ == "__main__":
