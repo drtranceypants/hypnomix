@@ -18,6 +18,9 @@ class EngineStartScreen(unittest.TestCase):
         i = APP.index("function renderNoEngine")
         body = APP[i:APP.index("HX.enterDemo = ")]
         self.assertLess(body.index("st.state === 'starting'"), body.index("The engine is not running"))
+        # a reload with the engine up: the middle says it is connecting, as the top bar does, never "not running"
+        self.assertLess(body.index("st.connected && st.state === 'running'"), body.index("The engine is not running"))
+        self.assertIn("Connecting to the engine…", body)
         starting = body[body.index("st.state === 'starting'"):body.index("} else if (st.binary && !(st.session")]
         self.assertIn("Starting the engine", starting)
         self.assertIn("btns.replaceChildren(again, demo)", starting)

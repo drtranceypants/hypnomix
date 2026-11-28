@@ -287,6 +287,11 @@
       title.textContent = 'Starting the engine' + (nm ? ' and ' + (st.new ? 'creating ' : 'opening ') + nm : '') + '…';
       body.textContent = 'This can take a little while the first time. The page connects by itself when the engine is ready. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
       btns.replaceChildren(again, demo);
+    } else if (st.connected && st.state === 'running') {
+      /* the engine is up and the page is on its way in (after a reload): not "not running", which the top bar would contradict */
+      title.textContent = 'Connecting to the engine…';
+      body.textContent = 'The engine is running. The page connects by itself in a moment.';
+      btns.replaceChildren(again, demo);
     } else if (st.binary && !(st.session || st.new)) {
       /* the engine starts with a session, so with none known "Start" can only fail: offer the two ways to get one */
       title.textContent = 'No session is open yet';
