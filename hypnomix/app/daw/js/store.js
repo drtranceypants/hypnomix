@@ -10,7 +10,7 @@
     scenes: [],
     findings: [],
     scanned: false,
-    ui: { view: 'arrange', trackId: 't1', clipId: null, zoom: 7, scrollX: 0, theme: 'dark', bottom: 'devices', layout: 'full', trackSel: [], selAnchor: null, grid: 'adaptive', triplet: false, snap: true },
+    ui: { view: 'arrange', trackId: 't1', clipId: null, zoom: 7, scrollX: 0, follow: true, followPaused: false, theme: 'dark', bottom: 'devices', layout: 'full', trackSel: [], selAnchor: null, grid: 'adaptive', triplet: false, snap: true },
     history: [],
     future: [],
     log: [],

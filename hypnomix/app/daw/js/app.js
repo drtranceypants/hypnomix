@@ -16,6 +16,9 @@
     try { localStorage.setItem('hx.view', v); } catch (e) {}
     HX.emit('view', v);
   };
+  HX.toggleSessionArrange = function () {
+    return HX.setView(S.ui.view === 'session' ? 'arrange' : 'session');
+  };
   HX.$$('#viewTabs button').forEach((b) => b.addEventListener('click', () => HX.setView(b.dataset.view)));
 
   /* ── layout (Simple / Full) ── */
@@ -107,6 +110,7 @@
   HX.$('#btnStart').addEventListener('click', () => HX.locate(0));
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
+  HX.$('#btnFollow').addEventListener('click', () => { if (HX.arrange) HX.arrange.toggleFollow(); });
   HX.toggleMetro = () => { T.metro = !T.metro; HX.emit('transport'); HX.toast('Metronome ' + (T.metro ? 'on' : 'off')); };
   HX.$('#btnMetro').addEventListener('click', HX.toggleMetro);
   const syncTransport = () => {
@@ -711,7 +715,7 @@
   let byMouse = true;
   document.addEventListener('pointerdown', () => { byMouse = true; }, true);
   document.addEventListener('mousedown', () => { byMouse = true; }, true);       /* a driver that sends only mouse events */
-  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') byMouse = false; }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab' && !e.altKey) byMouse = false; }, true);
   HX.keyboardFocus = () => !byMouse;                 /* the Session grid's slots answer keys only when Tab put the focus there */
   const keyboardControl = () => {
     const a = document.activeElement;
@@ -737,6 +741,7 @@
     if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
     if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
+    if (e.altKey && !mod && !e.shiftKey && e.key === 'Tab') { e.preventDefault(); return HX.toggleSessionArrange(); }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
@@ -765,7 +770,7 @@
       case k === 'F9': HX.toggleRec(); break;
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;
-      case k === 'f' || k === 'F': HX.arrange.follow = !HX.arrange.follow; HX.toast('Follow ' + (HX.arrange.follow ? 'on' : 'off')); HX.arrange.syncFollow(); break;
+      case k === 'f' || k === 'F': { const on = HX.arrange.toggleFollow(); HX.toast('Follow ' + (on ? 'on' : 'off')); break; }
       /* ⌥ with + or − : every track taller or shorter (by the key's place: ⌥ changes the character it types) */
       case e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(1); break;
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;

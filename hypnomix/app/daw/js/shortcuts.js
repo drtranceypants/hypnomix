@@ -41,6 +41,7 @@
 
     /* Views */
     { group: 'Views', label: 'Arrange · Session · Mixer · Review', keys: '⌘1 ⌘2 ⌘3 ⌘4', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4'] },
+    { group: 'Views', label: 'Switch Arrange / Session', keys: '⌥Tab', binds: ['Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },
     { group: 'Views', label: 'Move in time', keys: '⇧-scroll', binds: [] },
