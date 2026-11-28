@@ -11,8 +11,11 @@ a zip: project.xml plus the audio. Read here:
   warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; other
               warped audio is placed from its first warp marker unstretched, and the report lists it
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
-  devices     listed per track by name (their settings are not carried); the master's are listed too
+  devices     built-in Equalizer, Compressor, Limiter and NoiseGate are carried into HypnoMix Studio's own plug-ins
+              (ACE EQ, ACE Compressor, Hypnomix Limiter, ACE Expander); values out of range are clamped and listed,
+              switched-off devices stay deactivated, and opaque plug-ins are listed by name, format and vendor
 """
+import math
 import zipfile
 import tempfile
 import xml.etree.ElementTree as ET
@@ -79,13 +82,244 @@ def _pan(el):
     return max(-1.0, min(1.0, (v - lo) / (hi - lo) * 2 - 1)) if hi > lo else 0.0
 
 
+_PLUGIN_KINDS = {"Vst3Plugin": "VST3", "Vst2Plugin": "VST2", "ClapPlugin": "CLAP", "AuPlugin": "AU"}
+
+
+def _opaque_label(dev):
+    name = dev.get("deviceName") or dev.get("name") or dev.tag
+    kind = _PLUGIN_KINDS.get(dev.tag)
+    vendor = (dev.get("deviceVendor") or "").strip()
+    meta = ", ".join(x for x in (kind, vendor) if x)
+    return f"{name} ({meta})" if meta else name
+
+
+def _fin(x, d):
+    """A device value as a finite number (a broken one, such as NaN or inf, keeps the default)."""
+    v = _f(x, d)
+    return v if v is not None and math.isfinite(v) else d
+
+
+def _dev_enabled(dev):
+    en = dev.find("Enabled")
+    return _b(en.get("value"), True) if en is not None else True
+
+
+def _param_db(dev, tag, default=0.0):
+    el = dev.find(tag)
+    if el is None:
+        return None
+    v = _fin(el.get("value"), default)
+    if v is None:
+        return None
+    unit = (el.get("unit") or "decibel").lower()
+    if unit == "linear":
+        return -120.0 if v <= 0 else 20.0 * math.log10(v)
+    return v
+
+
+def _param_ms(dev, tag, default=None):
+    el = dev.find(tag)
+    if el is None:
+        return default
+    v = _fin(el.get("value"), None)
+    if v is None:
+        return default                                   # the default is in ms already
+    unit = (el.get("unit") or "seconds").lower()
+    return v if unit in ("milliseconds", "ms") else v * 1000.0
+
+
+def _param_ratio(dev, tag, default=4.0):
+    el = dev.find(tag)
+    if el is None:
+        return default
+    v = _fin(el.get("value"), default)
+    unit = (el.get("unit") or "linear").lower()
+    if unit == "percent":
+        return (100.0 / v) if v > 0 else 20.0
+    return v
+
+
+def _clamp_val(v, lo, hi, what, notes, fmt="{:g}"):
+    if v < lo or v > hi:
+        c = min(hi, max(lo, v))
+        notes.append(f"{what} {fmt.format(v)} is outside the plug-in's range: set to {fmt.format(c)}")
+        return c
+    return v
+
+
+def _map_equalizer(dev):
+    from hypnomix.project import als_devices as AD
+    notes = []
+    active = _dev_enabled(dev)
+    bands = []
+    off = 0
+    for i, b in enumerate(dev.findall("Band"), 1):
+        if not _dev_enabled(b):
+            off += 1
+            continue
+        btype = (b.get("type") or "bell").strip()
+        freq = _fin(b.find("Freq").get("value"), 1000.0) if b.find("Freq") is not None else 1000.0
+        gain = _param_db(b, "Gain", 0.0)
+        gain = 0.0 if gain is None else gain
+        q = _fin(b.find("Q").get("value"), AD.BUTTERWORTH_Q) if b.find("Q") is not None else AD.BUTTERWORTH_Q
+        order = int(max(1.0, min(16.0, _fin(b.get("order"), 2))))
+        bands.append(dict(n=i, type=btype, freq=freq, gain=gain, q=q, order=order))
+    if off:
+        notes.append(f"Equalizer: {off} switched-off band(s) left out")
+    hp = [b for b in bands if b["type"] == "highPass"]
+    lp = [b for b in bands if b["type"] == "lowPass"]
+    ls = [b for b in bands if b["type"] == "lowShelf"]
+    hs = [b for b in bands if b["type"] == "highShelf"]
+    bells = [b for b in bands if b["type"] == "bell"]
+    for b in [b for b in bands if b["type"] not in ("highPass", "lowPass", "lowShelf", "highShelf", "bell")]:
+        notes.append(f"Equalizer: band {b['n']} ({b['type']} at {b['freq']:.0f} Hz) is not carried: ACE EQ has no {b['type']}")
+    for kind, lst in (("low cut", hp), ("high cut", lp), ("low shelf", ls), ("high shelf", hs)):
+        for b in lst[1:]:
+            notes.append(f"Equalizer: band {b['n']}, a second {kind} at {b['freq']:.0f} Hz, is not carried: ACE EQ has one")
+    out_gain = _param_db(dev, "OutputGain", 0.0)
+    in_gain = _param_db(dev, "InputGain", 0.0)
+    master_gain = (out_gain or 0.0) + (in_gain or 0.0)
+    base = {"Master Gain": _clamp_val(master_gain, -20.0, 20.0, "Equalizer gain", notes, "{:+.1f} dB"), "Enable": 1}
+    for word, lst in (("High Pass", hp), ("Low Pass", lp)):
+        if lst:
+            b = lst[0]
+            base[word] = 1
+            base[f"{word} Frequency"] = _clamp_val(b["freq"], 10.0, 20000.0, f"Equalizer band {b['n']} frequency", notes, "{:.0f} Hz")
+            slope = 48 if b["order"] >= 6 else 12
+            base[f"{word} Slope"] = slope
+            if slope != 6 * b["order"]:
+                notes.append(f"Equalizer: band {b['n']}'s {6 * b['order']} dB/oct slope is carried as {slope} dB/oct "
+                             "(ACE EQ's cuts are 12 or 48 dB/oct)")
+    for k, lst in (("L", ls), ("H", hs)):
+        if lst:
+            b = lst[0]
+            base[f"Filter {k}"] = 1
+            base[f"Frequency {k}"] = _clamp_val(b["freq"], 20.0, 20000.0, f"Equalizer band {b['n']} frequency", notes, "{:.0f} Hz")
+            base[f"Gain {k}"] = _clamp_val(b["gain"], -20.0, 20.0, f"Equalizer band {b['n']} gain", notes, "{:+.1f} dB")
+        else:
+            base[f"Filter {k}"] = 0
+    specs = []
+    for k in range(0, max(1, len(bells)), 4):
+        part = bells[k:k + 4]
+        pv = dict(base) if k == 0 else {"Filter L": 0, "Filter H": 0, "Master Gain": 0.0, "Enable": 1}
+        for n in range(1, 5):
+            if n <= len(part):
+                b = part[n - 1]
+                pv[f"Filter {n}"] = 1
+                pv[f"Frequency {n}"] = _clamp_val(b["freq"], 20.0, 20000.0, f"Equalizer band {b['n']} frequency", notes, "{:.0f} Hz")
+                pv[f"Gain {n}"] = _clamp_val(b["gain"], -20.0, 20.0, f"Equalizer band {b['n']} gain", notes, "{:+.1f} dB")
+                pv[f"Bandwidth {n}"] = round(_clamp_val(AD.q_to_octaves(b["q"]), 0.1, 4.0,
+                                                        f"Equalizer band {b['n']} width (Q {b['q']:.2f})",
+                                                        notes, "{:.2f} octaves"), 4)
+            else:
+                pv[f"Filter {n}"] = 0
+        specs.append(dict(uri="urn:ardour:a-eq", name="ACE EQ", ports=pv, active=active))
+    if not active:
+        notes.insert(0, "Equalizer: switched off in the project, carried deactivated")
+    return specs, notes
+
+
+def _map_compressor(dev):
+    notes = []
+    active = _dev_enabled(dev)
+    thr = _param_db(dev, "Threshold", -10.0)
+    thr = -10.0 if thr is None else thr
+    ratio = _param_ratio(dev, "Ratio", 4.0)
+    att = _param_ms(dev, "Attack", 10.0)
+    rel = _param_ms(dev, "Release", 80.0)
+    makeup = _param_db(dev, "OutputGain", 0.0)
+    makeup = 0.0 if makeup is None else makeup
+    ports = {
+        "Threshold": _clamp_val(thr, -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB"),
+        "Ratio": _clamp_val(ratio, 1.0, 20.0, "Compressor ratio", notes, "{:g}:1"),
+        "Attack": _clamp_val(att, 0.1, 100.0, "Compressor attack", notes, "{:g} ms"),
+        "Release": _clamp_val(rel, 1.0, 2000.0, "Compressor release", notes, "{:g} ms"),
+        "Makeup": _clamp_val(makeup, 0.0, 30.0, "Compressor makeup", notes, "{:+.1f} dB"),
+        "Sidechain": 0,
+        "Enable": 1,
+    }
+    if not active:
+        notes.insert(0, "Compressor: switched off in the project, carried deactivated")
+    return [dict(uri="urn:ardour:a-comp#stereo", name="ACE Compressor (stereo)", ports=ports, active=active)], notes
+
+
+def _map_limiter(dev):
+    notes = []
+    active = _dev_enabled(dev)
+    gain = _param_db(dev, "InputGain", 0.0)
+    gain = 0.0 if gain is None else gain
+    ceil = _param_db(dev, "Threshold", None)
+    if ceil is None:
+        ceil = _param_db(dev, "Ceiling", -1.0)
+    ceil = -1.0 if ceil is None else ceil
+    rel = _param_ms(dev, "Release", 100.0)
+    att = _param_ms(dev, "Attack", None)
+    ports = {
+        "Gain": _clamp_val(gain, -12.0, 24.0, "Limiter gain", notes, "{:+.1f} dB"),
+        "Ceiling": _clamp_val(ceil, -12.0, 0.0, "Limiter ceiling", notes, "{:.1f} dB"),
+        "Release": _clamp_val(rel, 5.0, 1000.0, "Limiter release", notes, "{:g} ms"),
+        "True Peak": 1,
+        "Enable": 1,
+    }
+    if att is not None:
+        ports["Lookahead"] = _clamp_val(att, 0.5, 10.0, "Limiter lookahead", notes, "{:g} ms")
+    if not active:
+        notes.insert(0, "Limiter: switched off in the project, carried deactivated")
+    return [dict(uri="urn:hypnomix:limiter", name="Hypnomix Limiter", ports=ports, active=active)], notes
+
+
+def _map_noisegate(dev):
+    notes = []
+    active = _dev_enabled(dev)
+    thr = _param_db(dev, "Threshold", -40.0)
+    thr = -40.0 if thr is None else thr
+    ratio = _param_ratio(dev, "Ratio", 10.0)
+    att = _param_ms(dev, "Attack", 10.0)
+    rel = _param_ms(dev, "Release", 80.0)
+    ports = {
+        "Threshold": _clamp_val(thr, -60.0, 0.0, "NoiseGate threshold", notes, "{:.1f} dB"),
+        "Ratio": _clamp_val(ratio, 1.0, 100.0, "NoiseGate ratio", notes, "{:g}:1"),
+        "Attack": _clamp_val(att, 0.1, 100.0, "NoiseGate attack", notes, "{:g} ms"),
+        "Release": _clamp_val(rel, 1.0, 2000.0, "NoiseGate release", notes, "{:g} ms"),
+        "Sidechain": 0,
+        "Enable": 1,
+    }
+    if dev.find("Range") is not None:
+        notes.append("NoiseGate: Range/floor is not carried (ACE Expander uses its ratio instead)")
+    if not active:
+        notes.insert(0, "NoiseGate: switched off in the project, carried deactivated")
+    return [dict(uri="urn:ardour:a-exp#stereo", name="ACE Expander (stereo)", ports=ports, active=active)], notes
+
+
+_BUILTIN_DEVICES = {
+    "Equalizer": _map_equalizer,
+    "Compressor": _map_compressor,
+    "Limiter": _map_limiter,
+    "NoiseGate": _map_noisegate,
+}
+
+
+def channel_devices(ch):
+    """Channel's <Devices> -> (plugins, notes). Built-in devices become {uri, name, ports, active} dicts; opaque
+    plug-ins stay strings with name, format and vendor."""
+    plugins, notes = [], []
+    d = ch.find("Devices") if ch is not None else None
+    for dev in (list(d) if d is not None else []):
+        mapper = _BUILTIN_DEVICES.get(dev.tag)
+        if mapper is not None:
+            specs, dnotes = mapper(dev)
+            plugins.extend(specs)
+            notes.extend(dnotes)
+        else:
+            plugins.append(_opaque_label(dev))
+    return plugins, notes
+
+
 def devices(ch):
     out = []
     d = ch.find("Devices") if ch is not None else None
     for dev in (list(d) if d is not None else []):
-        name = dev.get("deviceName") or dev.get("name") or dev.tag
-        kind = {"Vst3Plugin": "VST3", "Vst2Plugin": "VST2", "ClapPlugin": "CLAP", "AuPlugin": "AU"}.get(dev.tag)
-        out.append(f"{name} ({kind})" if kind else name)
+        out.append(_opaque_label(dev))
     return out
 
 
@@ -287,9 +521,17 @@ class Reader:
             self.not_carried.append(w)
         for what, n in self.skipped.items():
             self.not_carried.append(f"{n} {what}: not carried")
-        if master is not None and devices(master):
-            self.not_carried.append("the master's devices: " + ", ".join(devices(master)))
-        self.not_carried += ["plug-in and instrument settings (each track's devices are listed)",
+        master_plugins = []
+        if master is not None:
+            mplugs, mnotes = channel_devices(master)
+            master_plugins = [x for x in mplugs if isinstance(x, dict)]
+            mopaque = [x for x in mplugs if isinstance(x, str)]
+            if mopaque:
+                self.not_carried.append("the master's devices: " + ", ".join(mopaque))
+            for mn in mnotes:
+                self.not_carried.append(f"Master: {mn}")
+        self.not_carried += ["opaque plug-in and instrument settings (built-in Equalizer, Compressor, Limiter and "
+                             "NoiseGate are carried; other devices are listed)",
                              "automation other than tempo (fader, pan, plug-in parameters, MIDI controllers)"]
         out = []
         for t in self.tracks:
@@ -301,7 +543,7 @@ class Reader:
         mv = _gain(master.find("Volume")) if master is not None else 1.0
         return dict(name=self.path.stem, source=self.path, daw=f"{daw} (DAWproject)", rate=None, bpm=bpm, tempo=[],
                     tempo_points=pts, num=num, den=den, markers=markers, tracks=out, not_carried=self.not_carried,
-                    warnings=[], master_volume=mv, media_dir=self.media)
+                    warnings=[], master_volume=mv, master_plugins=master_plugins, media_dir=self.media)
 
     def tempo_points(self, arr, bpm):
         ta = arr.find("TempoAutomation") if arr is not None else None
@@ -336,9 +578,10 @@ class Reader:
 
     def channel_bus(self, ch, name):
         self.budget.add(tracks=1)
+        plugs, dnotes = channel_devices(ch)
         t = dict(name=name, kind="bus", volume=_gain(ch.find("Volume")), pan=_pan(ch.find("Pan")),
                  muted=_b(ch.find("Mute").get("value")) if ch.find("Mute") is not None else False,
-                 solo=_b(ch.get("solo")), regions=[], midi=[], notes=[], plugins=devices(ch), el=ch, channel_el=ch,
+                 solo=_b(ch.get("solo")), regions=[], midi=[], notes=dnotes, plugins=plugs, el=ch, channel_el=ch,
                  key=f"k{len(self.tracks)}")
         self.tracks.append(t)
         if ch.get("id"):
@@ -359,8 +602,9 @@ class Reader:
         else:
             kind = "audio"
         self.budget.add(tracks=1)
-        t = dict(name=name, kind=kind, rgba=_colour(el.get("color")), regions=[], midi=[], notes=[],
-                 plugins=devices(ch), el=el, channel_el=ch, parent=parent, key=f"k{len(self.tracks)}-{id(el)}")
+        plugs, dnotes = channel_devices(ch)
+        t = dict(name=name, kind=kind, rgba=_colour(el.get("color")), regions=[], midi=[], notes=dnotes,
+                 plugins=plugs, el=el, channel_el=ch, parent=parent, key=f"k{len(self.tracks)}-{id(el)}")
         if ch is not None:
             t.update(volume=_gain(ch.find("Volume")), pan=_pan(ch.find("Pan")), solo=_b(ch.get("solo")),
                      muted=_b(ch.find("Mute").get("value")) if ch.find("Mute") is not None else False)
