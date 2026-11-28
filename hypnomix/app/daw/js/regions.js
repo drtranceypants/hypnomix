@@ -182,7 +182,8 @@
       if (!isFinite(t0) || !isFinite(pitch) || t0 >= lenBeats) continue;             // starts after the region ends: not heard
       const len = Math.max(0, isFinite(d) ? d : 0), t = Math.max(0, t0);
       if (t0 + len < 0) continue;                                                    // wholly before a trimmed start
-      const o = { t, len: Math.max(1 / 64, Math.min(t0 + len, lenBeats) - t), pitch, vel: isFinite(+n.velocity) ? +n.velocity : 100 };
+      const whole = t0 >= 0 && t0 + len <= lenBeats;                                   // not cut by the region's edges: its own length, exactly
+      const o = { t, len: Math.max(1 / 64, whole ? len : Math.min(t0 + len, lenBeats) - t), pitch, vel: isFinite(+n.velocity) ? +n.velocity : 100 };
       if (n.noteId != null) o.noteId = String(n.noteId);                             // the piano roll edits a note by its id
       if (typeof n.channel === 'number') o.channel = n.channel;                      // and keeps its channel (MPE member channels)
       out.push(o);

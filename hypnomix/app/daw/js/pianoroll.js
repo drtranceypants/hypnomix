@@ -58,6 +58,8 @@
   function pageGridBeats() {
     if (state.grid === 'off') return 0;
     if (state.grid !== 'auto') return parseFloat(state.grid) || 0.25;
+    /* Grid: Auto follows the Arrangement's grid (its grid button: adaptive, a fixed size, triplet) */
+    if (HX.arrange && HX.arrange.snapBeats) return HX.arrange.snapBeats() || 0.25;
     const z = (S && S.ui && S.ui.zoom) || 16;
     return z < 5 ? 4 : z < 16 ? 1 : 0.25;
   }
@@ -719,6 +721,7 @@
     state,
     notesToImportJson,
     snapBeat,
+    pageGridBeats,
     transposeSelected,
     deleteSelected,
     duplicateSelected,

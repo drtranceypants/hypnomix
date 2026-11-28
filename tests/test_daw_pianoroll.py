@@ -130,6 +130,7 @@ global.HX = {{
   }},
   mcp: {{
     connected: true,
+    tools: ['midi_note_list', 'midi_note_edit', 'midi_note_import_json_into_region'],
     call: async (tool, args) => mockEngine.call(tool, args),
   }},
   async commit(label, ops) {{
@@ -424,6 +425,37 @@ class PianoRollTests(unittest.TestCase):
         self.assertEqual(len(ev), 1)
         self.assertAlmostEqual(ev[0]["l"], 1.0, places=4)
         self.assertEqual(r["countAfterDraw"], r["cancelDraw"]["before"] + 1)
+
+
+class GridAutoFollowsTheArrangement(unittest.TestCase):
+    def test_grid_auto_asks_the_arrangement_for_its_grid(self):
+        script = HARNESS + """
+const out = {};
+HX.pianoRoll.state.grid = 'auto';
+out.alone = HX.pianoRoll.pageGridBeats();                 /* no Arrangement grid: the zoom's own step (zoom 16) */
+HX.arrange.snapBeats = () => 0.5;                         /* the Arrangement's grid button says 1/8 */
+out.follows = HX.pianoRoll.pageGridBeats();
+out.snapped = HX.pianoRoll.snapBeat(1.3);
+HX.arrange.snapBeats = () => 1 / 3;                       /* 1/8 triplet */
+out.triplet = HX.pianoRoll.pageGridBeats();
+HX.pianoRoll.state.grid = '0.25';                         /* a size chosen in the piano roll wins */
+out.own = HX.pianoRoll.pageGridBeats();
+HX.pianoRoll.state.grid = 'off';
+out.off = HX.pianoRoll.pageGridBeats();
+console.log(JSON.stringify(out));
+"""
+        r = _run_node(script)
+        self.assertEqual(r["alone"], 0.25)
+        self.assertEqual(r["follows"], 0.5)
+        self.assertEqual(r["snapped"], 1.5)
+        self.assertAlmostEqual(r["triplet"], 1 / 3, places=6)
+        self.assertEqual(r["own"], 0.25)
+        self.assertEqual(r["off"], 0)
+
+    def test_one_note_loader_serves_the_arrangement_and_the_piano_roll(self):
+        s = (ROOT / "js" / "regions.js").read_text(encoding="utf-8")
+        self.assertEqual(s.count("HX.loadClipNotes ="), 1)
+        self.assertEqual(s.count("'midi_note_list'"), 2)        # the tool check and the one call
 
 
 if __name__ == "__main__":
