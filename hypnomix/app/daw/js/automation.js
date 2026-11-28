@@ -257,11 +257,11 @@
   A.rows = function (t, y) {
     const d = A.data[t.id];
     if (!d) return [];
-    return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c) && !(HX.isSimple() && c !== 'gain')).map((c, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, autoLane: true, control: c }));
+    return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c) && !(HX.isSimple && HX.isSimple() && c !== 'gain')).map((c, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, autoLane: true, control: c }));
   };
 
   A.toggle = function (t) {
-    if (HX.isSimple() || !available() || (HX.mcp.connected && !t.real)) return null;
+    if ((HX.isSimple && HX.isSimple()) || !available() || (HX.mcp.connected && !t.real)) return null;
     const n = shownOf(t).length;
     const b = h('button.tog.au', { type: 'button', 'data-info': 'Automation lanes of ' + t.name + (n ? ' (' + n + ' shown)' : '') + ': choose which controls show a lane',
       title: 'Automation lanes', 'aria-label': 'Automation lanes', onclick: (e) => { e.stopPropagation(); A.choose(t); } }, 'A');

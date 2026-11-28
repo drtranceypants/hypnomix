@@ -154,7 +154,7 @@ class TheData(unittest.TestCase):
         self.assertEqual(ids[:6], ["first-look", "edit-region", "mix", "scan-review", "ask-assistant", "save-export"])
         self.assertTrue(all(re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", i) for i in ids), "the server keeps only ids of this shape")
         first = self.d["tours"][0]
-        self.assertIn(len(first["steps"]), (9, 10, 11), "the first look is about ten steps")
+        self.assertIn(len(first["steps"]), (9, 10, 11, 12), "the first look is about ten steps")
         for tour in self.d["tours"]:
             self.assertTrue(3 <= len(tour["title"]) <= 30)
             self.assertTrue(20 <= len(tour["blurb"]) <= 200, tour["id"])
@@ -247,7 +247,7 @@ out.lastLabel = last().m.nextLabel; TR.next();
 out.finished = { open: TR.isOpen(), done: TR.state().done, at: TR.state().at['edit-region'], toast: toasts[toasts.length - 1] };
 print(JSON.stringify(out));
 """)
-        self.assertEqual(r["first"], {"i": 0, "n": 11, "back": False, "label": "I’ll do it later"})
+        self.assertEqual(r["first"], {"i": 0, "n": 12, "back": False, "label": "I’ll do it later"})
         self.assertEqual((r["third"]["i"], r["third"]["title"]), (2, "The timeline and its regions"))
         self.assertEqual(r["backTo"], 1)
         self.assertEqual(r["at"], 1)
@@ -596,8 +596,8 @@ print(JSON.stringify(out));
         self.assertIn("This session has none yet", r["texts"][i])
         self.assertNotIn("Click a region", r["texts"][i])
         self.assertEqual(r["waits"][i], "ready")                       # nothing to wait for
-        self.assertIn("engine", r["targets"][r["ids"].index("engine")])  # the last step still points at the engine button
-        self.assertEqual(r["ids"][-1], "engine")
+        self.assertIn("engine", r["targets"][r["ids"].index("engine")])  # the engine step still points at the engine button
+        self.assertEqual(r["ids"][-2:], ["engine", "layout"])          # the Simple / Full layouts step closes the first look
 
     def test_the_demo_song_keeps_its_own_words(self):
         r = run_js(r"""
