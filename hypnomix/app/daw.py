@@ -1411,8 +1411,11 @@ def mpe_set(body):
             args["resend"] = resend
     try:
         r = ENGINE.call("tools/call", {"name": "track_set_mpe", "arguments": args}, timeout=15) or {}
-    except RuntimeError as e:
-        return 502, {"error": str(e)}
+    except RuntimeError as e:                         # the engine refuses as a JSON-RPC error ("MPE not changed: ...")
+        msg = str(e)
+        if _is_channel_filter_refusal(msg):
+            return 409, {"error": msg, "channel_filter": True}
+        return 502, {"error": msg, "channel_filter": False}
     if r.get("isError"):
         msg = ((r.get("content") or [{}])[0].get("text")) or "the engine refused the MPE setting"
         is_filter = _is_channel_filter_refusal(msg)

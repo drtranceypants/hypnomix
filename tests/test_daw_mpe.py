@@ -128,6 +128,24 @@ class ServerMpeRouteTests(unittest.TestCase):
         self.assertTrue(body["channel_filter"])
         self.assertEqual(len(DW.ENGINE.calls), 1)
 
+    def test_post_channel_filter_refusal_as_jsonrpc_error_returns_409(self):
+        # the real engine refuses with a JSON-RPC error, which ENGINE.call raises as RuntimeError
+        sentence = ("MPE not changed: the track uses a channel filter or force mode, which MPE cannot work with: "
+                    "set clear_channel_filter to put both back to all channels")
+
+        def handler(name, args):
+            if name == "track_set_mpe" and not args.get("clear_channel_filter"):
+                raise RuntimeError(sentence)
+            raise AssertionError(name)
+
+        DW.ENGINE = FakeEngine(handler=handler)
+        code, body = DW.handle_post("/api/daw/mpe", {"track_id": "42", "zone": "lower"})
+        self.assertEqual(code, 409)
+        self.assertEqual(body["error"], sentence)
+        self.assertTrue(body["channel_filter"])
+        self.assertEqual([c[0] for c in DW.ENGINE.calls], ["track_set_mpe"])
+        self.assertNotIn("clear_channel_filter", DW.ENGINE.calls[0][1])
+
 
 MPE_SETUP = r"""
 HX.S.session = {
@@ -263,6 +281,52 @@ HX.mpe.apply('m1', { zone: 'lower', members: 15, member_bend_range: 48, global_b
         self.assertTrue(r["r2Ok"])
         self.assertTrue(r["hadClearOnSecond"])
         self.assertEqual(r["finalText"], "MPE lower")
+
+    def test_dialog_apply_shows_sentence_and_clear_button_sends_the_flag(self):
+        r = run_js(self, MPE_SETUP + r"""
+El.prototype.remove = function () { if (this.parent) { var i = this.parent.kids.indexOf(this); if (i >= 0) this.parent.kids.splice(i, 1); this.parent = null; } };
+document.removeEventListener = function () {};
+HX.mcp.connected = true;
+HX.mcp.tools = ['track_get_mpe', 'track_set_mpe'];
+var sentence = 'MPE not changed: the track uses a channel filter or force mode, which MPE cannot work with: set clear_channel_filter to put both back to all channels';
+var calls = [];
+HX.mcp.call = function (name, args) {
+  calls.push({ name: name, args: JSON.parse(JSON.stringify(args)) });
+  if (name === 'track_set_mpe' && !args.clear_channel_filter) return Promise.reject(new Error(sentence));
+  if (name === 'track_get_mpe') return Promise.resolve({ trackId: 'm1', zone: 'lower', members: 15, memberBendRange: 48, globalBendRange: 2 });
+  return Promise.resolve({});
+};
+function deep(el) { return el.nodeType === 3 ? el.text : el.kids.map(deep).join(''); }
+function byText(root, t) { return root.all(function (k) { return k.tag === 'button' && deep(k).indexOf(t) === 0; })[0]; }
+var ov = HX.mpe.open(HX.S.session.tracks[0]);
+byText(ov, 'lower-15').click();
+byText(ov, 'Apply').click();
+setTimeoutReal(function () {
+  var clear = byText(ov, 'Clear the channel filter');
+  var box = ov.querySelector('.mpe-refusal');
+  var out = { callsAfterApply: calls.length, firstClear: 'clear_channel_filter' in calls[0].args,
+              shown: String(box.kids[0].textContent), clearHidden: clear.hidden, open: !!ov.parent };
+  clear.onclick();
+  setTimeoutReal(function () {
+    out.second = calls[1] && calls[1].args;
+    out.readback = calls[2] && calls[2].name;
+    out.closed = !ov.parent;
+    out.text = txt(HX.mpe.toggle(HX.S.session.tracks[0]));
+    print(JSON.stringify(out));
+  });
+});
+function setTimeoutReal(f) { Promise.resolve().then(function () {}).then(function () {}).then(function () {}).then(function () {}).then(f); }
+""", ["store.js", "mpe.js"])
+        self.assertEqual(r["callsAfterApply"], 1)
+        self.assertFalse(r["firstClear"])
+        self.assertTrue(r["shown"].startswith("MPE not changed: the track uses a channel filter"))
+        self.assertFalse(r["clearHidden"])
+        self.assertTrue(r["open"])
+        self.assertEqual(r["second"], {"track_id": "m1", "zone": "lower", "members": 15, "member_bend_range": 48,
+                                       "global_bend_range": 2, "clear_channel_filter": True})
+        self.assertEqual(r["readback"], "track_get_mpe")
+        self.assertTrue(r["closed"])
+        self.assertEqual(r["text"], "MPE lower")
 
 
 if __name__ == "__main__":
