@@ -2,6 +2,7 @@
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238e3f3f'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-size='16' font-weight='700' fill='%23fff'%3EH%3C/text%3E%3C/svg%3E">
 <title>HypnoMix</title>
 <style>
 :root{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
@@ -12,10 +13,13 @@ PAGE = r"""<!doctype html>
 :root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:4px;
-align-items:center;padding:8px 16px;flex-wrap:wrap}
-header .brand{font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-right:12px}
-header nav{display:flex;gap:4px;flex-wrap:wrap}header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap}
-@media(max-width:1100px){header nav{flex:1 1 auto;min-width:0}}
+align-items:center;padding:8px 16px;flex-wrap:nowrap}
+header .brand{font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-right:12px;flex-shrink:0}
+header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:none}
+header nav::-webkit-scrollbar{display:none}
+header nav button.tab{flex-shrink:0;white-space:nowrap}
+header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap;flex-shrink:0}
+[aria-invalid="true"]{border-color:var(--hi)}
 a{color:var(--accent)}
 header .live b{color:var(--ok)}
 main{max-width:900px;margin:0 auto;padding:20px 16px 140px}
@@ -104,7 +108,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const get = (u) => fetch(u).then(r => r.json());
 const post = (u, body) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json','X-Hypnomix':TOKEN},
-  body: JSON.stringify(body || {})}).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.statusText); e.fromServer = true; throw e; } return j; });
+  body: JSON.stringify(body || {})}).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.statusText); e.fromServer = true; e.data = j; e.errors = j.errors; throw e; } return j; });
 // What the browser remembers for this person (it can come back empty, or refuse: nothing depends on it).
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -135,7 +139,13 @@ window.alert = t => showMsg(t);
 document.addEventListener('click', e => { if (e.target.closest('#msgx')) showMsg(''); });
 
 __OVJS__
-function go(view, extra) { Object.assign(S, extra || {}); S.view = view; saveNav(); showMsg(''); render(); window.scrollTo(0, 0); }      // a notice belongs to the screen that raised it
+function go(view, extra) {
+  Object.assign(S, extra || {}); S.view = view; saveNav(); showMsg('');
+  if (location.hash.startsWith('#tools/') && !(view === 'tools' && S.tool)) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  }
+  render(); window.scrollTo(0, 0);
+}      // a notice belongs to the screen that raised it
 // Keep the keyboard where it was when a screen is drawn again: the control that had focus gets it back (same id, else same data- attribute).
 function focusKey(root) {
   const a = document.activeElement;
@@ -159,12 +169,28 @@ async function dawTab() {
   try { const st = await get('/api/daw/state'); const b = $('button.tab[data-daw]'); if (b) b.hidden = !(DAW_MODE || st.daw_mode || st.binary || st.mode || st.connected); } catch (e) { /* no answer: the tab stays as it was */ }
 }
 dawTab(); setInterval(dawTab, 15000);
-// A link to a tab (/#prefs, /#teach, /#setup …), from the Studio screen's bar or a bookmark, opens that tab.
+async function openTool(cmd, push) {
+  S.view = 'tools'; S.tool = cmd; S.toolArgs = ''; S.toolHelp = ''; saveNav(); showMsg('');
+  if (push) { try { history.pushState(null, '', '#tools/' + encodeURIComponent(cmd)); } catch (e) {} }
+  render(); window.scrollTo(0, 0);
+  try {
+    const h = await get('/api/help?cmd=' + encodeURIComponent(cmd));
+    if (S.view === 'tools' && S.tool === cmd) { S.toolHelp = h.help; render(); }
+  } catch (e) { /* help stays as is */ }
+}
+// A link to a tab (/#prefs, /#teach, /#setup, /#tools/<cmd> …), from the Studio screen's bar or a bookmark, opens that tab.
 function fromHash() {
   const v = location.hash.slice(1);
-  if (!v) return;
+  if (!v) {
+    if (S.view === 'tools' && S.tool) { S.tool = null; render(); }
+    return;
+  }
+  if (v.startsWith('tools/')) {
+    const cmd = decodeURIComponent(v.slice(6));
+    if (cmd) { openTool(cmd, false); return; }
+  }
   if (v === 'setup') { const b = document.querySelector('button.tab[data-setup]'); if (b) b.click(); }
-  else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(v)) go(v);
+  else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(v)) go(v, v === 'tools' ? {tool: null} : undefined);
   else return;
   try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the address stays */ }
 }
@@ -343,7 +369,7 @@ async function prefsView() {
     const own = q.options && v !== '' && !q.options.some(o => String(o) === String(v)) ? `<option value="${esc(v)}" selected>${esc(optWord(q.key, v))}</option>` : '';
     const field = nums ? `<input type="text" inputmode="decimal" autocomplete="off" id="${id}" data-pref="${esc(q.key)}" data-num="1" list="${id}-l" value="${esc(v)}" placeholder="not answered: ${esc(q.default)}" aria-describedby="${id}-why"><datalist id="${id}-l">${q.options.map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>`
       : q.options ? `<select id="${id}" data-pref="${esc(q.key)}" aria-describedby="${id}-why"><option value="">(not answered: ${esc(optWord(q.key, q.default))})</option>${q.options.map(o => `<option value="${esc(o)}" ${String(o) === String(v) ? 'selected' : ''}>${esc(optWord(q.key, o))}</option>`).join('')}${own}</select>`
-      : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}" placeholder="names, separated by commas" aria-describedby="${id}-why">`;
+      : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}"${q.hint ? ` placeholder="${esc(q.hint)}"` : ''} aria-describedby="${id}-why">`;
     return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(plainText(q.ask))}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(plainText(q.why))}</p></div>`;
   }).join('')}
   <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Light or dark look</label><select id="pf-theme"><option value="">Follow this computer</option><option value="light" ${themePref() === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${themePref() === 'dark' ? 'selected' : ''}>Dark</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
@@ -473,11 +499,35 @@ document.addEventListener('click', async e => {
     else if (b.id === 'abbuild') { await post('/api/ab/build', {dir: S.review.dir, key: S.form.key}); await startJob(); }
     else if (b.id === 'stop') await post('/api/stop');
     else if (b.id === 'saveprefs') {
-      const body = {}; document.querySelectorAll('[data-pref]').forEach(el => { if (el.value !== '' || (el.tagName === 'INPUT' && !el.dataset.num)) body[el.dataset.pref] = el.value; });
-      await post('/api/prefs', body); $('#saved').textContent = 'Saved.'; showMsg('Preferences saved.', 'ok'); refresh();
+      document.querySelectorAll('.pref-err').forEach(n => n.remove());
+      document.querySelectorAll('[data-pref][aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+      const sv = $('#saved'); if (sv) sv.textContent = '';
+      const body = {}; document.querySelectorAll('[data-pref]').forEach(el => { body[el.dataset.pref] = el.value; });
+      try {
+        const res = await post('/api/prefs', body);
+        if (res && res.saved) { if (sv) sv.textContent = 'Saved.'; showMsg('Preferences saved.', 'ok'); refresh(); }
+      } catch (err) {
+        if (err.errors && err.errors.length) {
+          let first = null;
+          err.errors.forEach(item => {
+            const el = document.querySelector('[data-pref="' + CSS.escape(item.key) + '"]');
+            if (!el) return;
+            el.setAttribute('aria-invalid', 'true');
+            if (!first) first = el;
+            const p = document.createElement('p');
+            p.className = 'note bad pref-err'; p.setAttribute('role', 'alert'); p.style.minWidth = '100%'; p.style.margin = '0';
+            p.textContent = item.message;
+            const row = el.closest('.row');
+            if (row) row.appendChild(p);
+          });
+          if (first) first.focus();
+          showMsg(err.data && err.data.saved ? 'Other preferences were saved, but some answers need fixing.' : 'Some answers need fixing.');
+          refresh();
+        } else { showMsg(err.message); }
+      }
     }
-    else if (ds.tool) { S.tool = ds.tool; S.toolArgs = ''; S.toolHelp = ''; render(); const h = await get('/api/help?cmd=' + encodeURIComponent(ds.tool)); S.toolHelp = h.help; if (S.view === 'tools') render(); }
-    else if (b.id === 'backtools') { S.tool = null; render(); }
+    else if (ds.tool) { openTool(ds.tool, true); }
+    else if (b.id === 'backtools') { S.tool = null; if (location.hash.startsWith('#tools/')) { try { history.pushState(null, '', location.pathname + location.search); } catch (e) {} } render(); }
     else if (ds.toolpick) { const r = await post('/api/pick', {kind: ds.toolpick}); if (r.path) { S.toolArgs = (($('#args').value || '') + ' ' + pickFlag(ds.toolpick) + '"' + r.path + '"').trim(); render(); } }
     else if (b.id === 'runtool') { S.toolArgs = $('#args').value; if (S.tool === 'qc') { const tg = ($('#qc-target') || {}).value, fr = ($('#qc-for') || {}).value; if (tg && tg.trim() && !/--target\b/.test(S.toolArgs)) S.toolArgs += ' --target ' + tg.trim(); if (fr && !/--for\b/.test(S.toolArgs)) S.toolArgs += ' --for ' + fr; S.toolArgs = S.toolArgs.trim(); } await post('/api/tool', {cmd: S.tool, args: S.toolArgs}); S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
   } catch (err) { showMsg(err.message); }
@@ -512,7 +562,7 @@ window.addEventListener('resize', headerHeight);
 if (window.ResizeObserver) new ResizeObserver(headerHeight).observe(document.querySelector('header'));      // the disk and update notices make it taller later
 function start() {
   headerHeight();
-  if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(location.hash.slice(1))) { fromHash(); return; }   // a link to a tab wins over where the person last was
+  if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools'].includes(location.hash.slice(1)) || location.hash.slice(1).startsWith('tools/')) { fromHash(); return; }   // a link to a tab or tool wins over where the person last was
   const nav = LS.get('hx.nav', {});
   if (nav.view === 'review' && typeof nav.dir === 'string' && nav.dir) { openReview(nav.dir).catch(() => go('home')); return; }
   if (['home', 'prefs', 'tools', 'chat', 'wiki', 'live', 'teach', 'store'].includes(nav.view)) S.view = nav.view;

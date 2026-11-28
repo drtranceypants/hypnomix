@@ -104,14 +104,17 @@ QUESTIONS = [
          "when nothing overlaps?", options=["on", "off"], default="on",
          why="fewer tracks to mix; clips keep their timing and the sound is unchanged"),
     dict(key="protect.tracks", ask="Any tracks that must never be changed without asking again? (names, commas)",
-         options=None, default=[], why="findings on them are marked PROTECTED and `fix` refuses them by default"),
+         options=None, default=[], hint="e.g. Lead Vox, Strings",
+         why="findings on them are marked PROTECTED and `fix` refuses them by default"),
     dict(key="protect.notes", ask="Anything deliberate that might look like a mistake? (long reverb tails, a fade, "
-         "a detuned part, loud delays…)", options=None, default=[],
+         "a detuned part, loud delays…)", options=None, default=[], hint="e.g. long reverb tail on chorus, lo-fi intro",
          why="existing automation and effects are treated as your intent; this list is shown on every review"),
     dict(key="taste.notes", ask="Anything about your sound an engineer should know? (references, 'vocals up front', …)",
-         options=None, default=[], why="taste calls are always asked; this just makes the first proposal closer"),
+         options=None, default=[], hint="e.g. vocals up front, warm low end",
+         why="taste calls are always asked; this just makes the first proposal closer"),
     dict(key="tools.plugins", ask="Which free plug-ins do you have installed? (names, commas; empty = stock only; `hypnomix plugins --save` fills it in)",
-         options=None, default=[], why="proposals only name devices you actually have"),
+         options=None, default=[], hint="e.g. free EQ, free reverb (separated by commas)",
+         why="proposals only name devices you actually have"),
     dict(key="access.ask_code", ask="Ask for a code when another person on this computer opens HypnoMix",
          options=["off", "on"], default="off",
          why="on a shared computer with multiple user accounts, off lets any local browser tab open the app; "
@@ -143,6 +146,23 @@ def put(prefs, key, value):
     for part in parts[:-1]:
         cur = cur.setdefault(part, {})
     cur[parts[-1]] = value
+
+
+def delete(prefs, key):
+    """Remove a saved answer so the question is back to unanswered."""
+    parts = key.split(".")
+    cur = prefs
+    stack = []
+    for part in parts[:-1]:
+        if not isinstance(cur, dict) or part not in cur:
+            return
+        stack.append((cur, part))
+        cur = cur[part]
+    if isinstance(cur, dict):
+        cur.pop(parts[-1], None)
+    for parent, part in reversed(stack):
+        if isinstance(parent.get(part), dict) and not parent[part]:
+            parent.pop(part, None)
 
 
 # ---------------------------------------------------------------- the DAW: one choice, shared with Setup
