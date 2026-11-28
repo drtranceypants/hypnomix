@@ -90,7 +90,7 @@ class Routes(unittest.TestCase):
         self.home = Path(self.td.name).resolve()
         self.sess = self.home / "Song" / "Song.ardour"
         self.sess.parent.mkdir()
-        self.sess.write_text("<Session/>", encoding="utf-8")
+        self.sess.write_text('<Session version="7003"/>', encoding="utf-8")
         self.env = mock.patch.dict("os.environ", {"HYPNOMIX_APP_HOME": str(self.home / "app")})
         self.env.start()
         self.eng = FakeEngine(self.sess)
@@ -339,6 +339,128 @@ class SpectrumEvidence(unittest.TestCase):
             code2, ev2 = DR.handle_get(SV, "/api/dawreview/evidence", {"dir": str(d), "id": "mask-1"})
         self.assertEqual(code2, 200)
         self.assertEqual(ev2["spectrum"]["curves"], ev["spectrum"]["curves"])
+
+
+class BounceHeadroomAndLog(unittest.TestCase):
+    """M10 (32-bit bounce + clipping warning) and c16 (mix length vs render time in the bounce log)."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.home = Path(self.td.name).resolve()
+        self.sess = self.home / "Song" / "Song.ardour"
+        self.sess.parent.mkdir()
+        self.sess.write_text('<Session version="7003"/>', encoding="utf-8")
+        self.env = mock.patch.dict("os.environ", {"HYPNOMIX_APP_HOME": str(self.home / "app")})
+        self.env.start()
+        self.runs = []
+        self.rj = mock.patch.object(SV, "run_job", lambda kind, title, steps, d="", watch=(): self.runs.append((kind, steps, d)))
+        self.rj.start()
+
+    def tearDown(self):
+        self.rj.stop()
+        self.env.stop()
+        self.td.cleanup()
+
+    def _make_engine(self, tools=None, analysis=None, elapsed=41, wav_samples=None):
+        sess = str(self.sess)
+        eng = types.SimpleNamespace(
+            session=sess,
+            _edits=0,
+            export_args=[],
+            connected=lambda: True,
+            tools=lambda ttl=30.0: list(tools or []),
+        )
+
+        def call(method, params=None, timeout=8.0):
+            name, args = params["name"], params.get("arguments", {})
+            if name == "session_list_snapshots":
+                return {"structuredContent": dict(dirty=False, snapshots=[dict(name="Song", file=sess, current=True)])}
+            if name == "session_export_mix":
+                eng.export_args.append(dict(args))
+                p = Path(args["path"])
+                if wav_samples is not None:
+                    import soundfile as sf
+                    sf.write(str(p), wav_samples, 48000, subtype="PCM_24")
+                else:
+                    p.write_bytes(b"RIFF")
+                return {"structuredContent": dict(jobId="exp-1", state="done", progress=1,
+                                                  elapsedSeconds=elapsed, analysis=dict(analysis or {}))}
+            raise AssertionError(name)
+
+        eng.call = call
+        return eng
+
+    def test_bounce_requests_32bit_when_schema_offers_bit_depth(self):
+        schema_tool = {
+            "name": "session_export_mix",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "format": {"type": "string", "enum": ["wav"]},
+                    "bit_depth": {"type": "integer", "enum": [16, 24, 32]},
+                },
+            },
+        }
+        eng = self._make_engine(tools=[schema_tool], analysis={"truePeakDb": -1.0, "integratedLufs": -14.0})
+        with mock.patch.object(DR, "_engine", lambda: eng):
+            DR.handle_post(SV, "/api/dawreview/scan", {})
+            SV.JOB["log"] = []
+            self.runs[-1][1][0][1]()
+        self.assertEqual(len(eng.export_args), 1)
+        self.assertEqual(eng.export_args[0].get("bit_depth"), 32)
+
+    def test_clipped_bounce_warns_in_log_and_marks_true_peak_findings(self):
+        eng = self._make_engine(analysis={"truePeakDb": 4.44, "integratedLufs": -6.0}, elapsed=12)
+        with mock.patch.object(DR, "_engine", lambda: eng), \
+             mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value=dict(integrated_lufs=-6.0, lra_lu=2.0, true_peak_dbtp=0.0)):
+            r = DR.handle_post(SV, "/api/dawreview/scan", {})[1]
+            SV.JOB["log"] = log = []
+            self.runs[-1][1][0][1]()
+        warn_lines = [l for l in log if "the mix clips by about 4.4 dB" in l]
+        self.assertTrue(warn_lines, f"expected clip warning in log, got: {log}")
+        self.assertIn("levels and true-peak findings were measured on a clipped copy", warn_lines[0])
+        self.assertIn("lower the master or a bus and scan again", warn_lines[0])
+
+        d = Path(r["dir"])
+        fs = [
+            dict(id="measure-tp", tool="measure", kind="true_peak", severity="high", track="mix",
+                 where="whole mix", applies="manual", problem="true peak +0.0 dBTP is over target of -1.0 dBTP", fix="lower ceiling"),
+            dict(id="clips-1", tool="clips", kind="spike", severity="low", track="Other",
+                 where="2.1.01 (2.00 s)", applies="set", edit=dict(op="dip", t0=2.0, t1=2.3, db=6.0), problem="a burst", fix="a dip"),
+        ]
+        (d / "findings.json").write_text(json.dumps(dict(set=str(self.sess), notes=[], findings=fs)), encoding="utf-8")
+        payload = DR.findings(SV, d)
+        self.assertIn("the mix clips by about 4.4 dB", payload.get("clip_warning", ""))
+        by_id = {f["id"]: f for f in payload["findings"]}
+        self.assertTrue(by_id["measure-tp"].get("clipped_bounce"))
+        self.assertIn("measured on a clipped file", by_id["measure-tp"]["handling_text"])
+        self.assertFalse(by_id["clips-1"].get("clipped_bounce"))
+
+    def test_full_scale_sample_run_triggers_clip_warning(self):
+        import numpy as np
+        y = np.zeros((4800, 2), dtype=np.float32)
+        y[100:112, 0] = 1.0
+        eng = self._make_engine(analysis={"truePeakDb": -0.1, "integratedLufs": -10.0}, elapsed=5, wav_samples=y)
+        with mock.patch.object(DR, "_engine", lambda: eng), \
+             mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value=dict(integrated_lufs=-10.0, lra_lu=2.0, true_peak_dbtp=-0.1)):
+            DR.handle_post(SV, "/api/dawreview/scan", {})
+            SV.JOB["log"] = log = []
+            self.runs[-1][1][0][1]()
+        self.assertTrue(any("levels and true-peak findings were measured on a clipped copy" in l for l in log), log)
+
+    def test_bounce_log_shows_mix_length_and_render_time(self):
+        eng = self._make_engine(analysis={"truePeakDb": -1.2, "integratedLufs": -14.0}, elapsed=41)
+        fake_info = types.SimpleNamespace(duration=238.0, frames=238 * 48000, samplerate=48000)
+        with mock.patch.object(DR, "_engine", lambda: eng), \
+             mock.patch("soundfile.info", return_value=fake_info), \
+             mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value=dict(integrated_lufs=-14.0, lra_lu=4.0, true_peak_dbtp=-1.2)):
+            DR.handle_post(SV, "/api/dawreview/scan", {})
+            SV.JOB["log"] = log = []
+            self.runs[-1][1][0][1]()
+        bounce_lines = [l for l in log if l.startswith("bounced the mix")]
+        self.assertEqual(len(bounce_lines), 1)
+        self.assertIn("mix 3:58, rendered in 41 s", bounce_lines[0])
 
 
 if __name__ == "__main__":
