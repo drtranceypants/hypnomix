@@ -331,7 +331,8 @@ is `track_remove {confirm:true}` after a confirmation, colours are `track_set_co
 real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in describes them) call
 `plugin_set_parameter_by_index_value`, the light `plugin_set_enabled`, dragging a title `plugin_reorder`, × twice
 `plugin_remove`, and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists
-are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. Output parameters (the Hypnomix Probe's
+are the engine's `plugin_list_available`) `plugin_add_by_plugin_id`. On the demo song a removed device leaves the page only (⌘Z cannot bring it back; a toast says so), and
+**Rescan** with findings on screen asks **Save and scan** first, as Scan does. Output parameters (the Hypnomix Probe's
 loudness and peaks, a compressor's gain reduction) are shown as readings, refreshed every second while playing (the
 Hypnomix devices' readings also arrive with the meter stream, as they change).
 Transport: play, stop, locate, loop (the range is set from the view first: `transport_loop_location_samples`) and
