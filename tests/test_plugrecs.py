@@ -422,7 +422,7 @@ class StudioDefaultsCoverage(unittest.TestCase):
         d_on = plan(p, found=[row("Youlean Loudness Meter 2", "lv2")], findings=f, with_defaults=True)
         self.assertEqual(set(recs(d_on, "Lead Vox")), {"denoise"})
         self.assertNotIn("Bass", [t["track"] for t in d_on["tracks"]])
-        self.assertNotIn("Main", [t["track"] for t in d_on["tracks"]])
+        self.assertEqual(set(recs(d_on, "Main")), {"meter"})
 
 
 if __name__ == "__main__":
