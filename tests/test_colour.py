@@ -108,8 +108,80 @@ def make_song(td, names=("Pad", "Bass", "Lead", "Drums")):
     return p
 
 
+def _template_midi_track_xml(tid="10", n_slots=8, n_sends=2, base_id=500):
+    slots = "".join(
+        f'<ClipSlot Id="{k}"><LomId Value="0"/><ClipSlot><Value/></ClipSlot><HasStop Value="true"/><NeedRefreeze Value="true"/></ClipSlot>'
+        for k in range(n_slots)
+    )
+    sends = "".join(
+        f'<TrackSendHolder Id="{k}"><Send><LomId Value="0"/><Manual Value="0.0003162277571"/>'
+        f'<AutomationTarget Id="{base_id + 20 + k * 2}"/><ModulationTarget Id="{base_id + 21 + k * 2}"/></Send></TrackSendHolder>'
+        for k in range(n_sends)
+    )
+    return (
+        f'<MidiTrack Id="{tid}">'
+        f'<LomId Value="0"/><LomIdView Value="0"/><IsContentSelectedInDocument Value="false"/>'
+        f'<PreferredContentViewMode Value="0"/><TrackDelay><Value Value="0"/><IsValueSampleBased Value="false"/></TrackDelay>'
+        f'<Name><EffectiveName Value="1-MIDI"/><UserName Value=""/></Name>'
+        f'<Color Value="0"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+        f'<TrackGroupId Value="-1"/><TrackUnfolded Value="true"/>'
+        f'<DevicesListWrapper LomId="0"/><ClipSlotsListWrapper LomId="0"/><ViewData Value="{{}}"/>'
+        f'<TakeLanes><TakeLanes/></TakeLanes><LinkedTrackGroupId Value="-1"/>'
+        f'<SavedPlayingSlot Value="-1"/><SavedPlayingOffset Value="0"/>'
+        f'<Freeze Value="false"/><NeedArrangerRefreeze Value="true"/><PostProcessFreezeClips Value="0"/>'
+        f'<DeviceChain>'
+        f'<AutomationLanes><AutomationLanes/></AutomationLanes>'
+        f'<ClipEnvelopeChooserViewState/>'
+        f'<AudioInputRouting/><MidiInputRouting/><AudioOutputRouting/><MidiOutputRouting/>'
+        f'<Mixer>'
+        f'<LomId Value="0"/><LomIdView Value="0"/><IsExpanded Value="true"/><BreakoutIsExpanded Value="false"/>'
+        f'<On><LomId Value="0"/><Manual Value="true"/><AutomationTarget Id="{base_id}"/></On>'
+        f'<Pointee Id="{base_id + 1}"/><Sends>{sends}</Sends>'
+        f'<Speaker><LomId Value="0"/><Manual Value="true"/><AutomationTarget Id="{base_id + 2}"/></Speaker>'
+        f'<SoloSink Value="false"/><PanMode Value="0"/>'
+        f'<Pan><LomId Value="0"/><Manual Value="0"/><AutomationTarget Id="{base_id + 3}"/></Pan>'
+        f'<Volume><LomId Value="0"/><Manual Value="1"/><AutomationTarget Id="{base_id + 4}"/></Volume>'
+        f'<CrossFadeState><LomId Value="0"/><Manual Value="1"/><AutomationTarget Id="{base_id + 5}"/></CrossFadeState>'
+        f'<SendsListWrapper LomId="0"/>'
+        f'</Mixer>'
+        f'<MainSequencer>'
+        f'<LomId Value="0"/><Pointee Id="{base_id + 6}"/>'
+        f'<ClipSlotList>{slots}</ClipSlotList>'
+        f'<MonitoringEnum Value="1"/><KeepRecordMonitoringLatency Value="true"/>'
+        f'<ClipTimeable><ArrangerAutomation><Events/></ArrangerAutomation></ClipTimeable>'
+        f'<Recorder/><MidiControllers/>'
+        f'</MainSequencer>'
+        f'<FreezeSequencer><ClipTimeable><ArrangerAutomation><Events/></ArrangerAutomation></ClipTimeable></FreezeSequencer>'
+        f'<DeviceChain><Devices/></DeviceChain>'
+        f'</DeviceChain>'
+        f'<ReWireDeviceMidiTargetId Value="0"/><PitchbendRange Value="96"/>'
+        f'<IsTuned Value="true"/><ControllerLayoutRemoteable/><ControllerLayoutCustomization/>'
+        f'</MidiTrack>'
+    )
+
+
+def _template_midi_clip_xml():
+    return (
+        '<MidiClip Id="0" Time="0">'
+        '<LomId Value="0"/><LomIdView Value="0"/>'
+        '<CurrentStart Value="0"/><CurrentEnd Value="4"/>'
+        '<Loop><LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="true"/>'
+        '<OutMarker Value="4"/><HiddenLoopStart Value="0"/><HiddenLoopEnd Value="4"/></Loop>'
+        '<Name Value="Template"/><Annotation Value=""/><Color Value="0"/>'
+        '<TimeSignature><TimeSignatures><RemoteableTimeSignature Id="0">'
+        '<Numerator Value="4"/><Denominator Value="4"/><Time Value="0"/></RemoteableTimeSignature></TimeSignatures></TimeSignature>'
+        '<Envelopes><Envelopes/></Envelopes>'
+        '<GrooveSettings><GrooveId Value="-1"/></GrooveSettings>'
+        '<Disabled Value="false"/><IsWarped Value="true"/>'
+        '<Notes><KeyTracks/><PerNoteEventStore><EventLists/></PerNoteEventStore>'
+        '<NoteProbabilityGroups/><NoteIdGenerator><NextId Value="1"/></NoteIdGenerator></Notes>'
+        '</MidiClip>'
+    )
+
+
 def make_library(td, skip=()):
-    """A stand-in for 'Core Library/Devices/Audio Effects' and 'Instruments' holding the presets the recipes ask for."""
+    """A stand-in for 'Core Library/Devices/Audio Effects' and 'Instruments' holding the presets the recipes ask for,
+    plus Builtin/Templates/DefaultLiveSet.als and a Core Library MIDI Clip template."""
     lib = Path(td) / "Core Library/Devices/Audio Effects"
     inst = Path(td) / "Core Library/Devices/Instruments"
     seen = set()
@@ -128,6 +200,19 @@ def make_library(td, skip=()):
                 f.parent.mkdir(parents=True, exist_ok=True)
                 with gzip.open(f, "wb") as fh:
                     fh.write(xml.encode())
+    dls = Path(td) / "Builtin/Templates/DefaultLiveSet.als"
+    dls.parent.mkdir(parents=True, exist_ok=True)
+    scenes = "".join(f'<Scene Id="{k}"><Name Value=""/></Scene>' for k in range(8))
+    dls_xml = (f'<?xml version="1.0" encoding="UTF-8"?>'
+               f'<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Ableton Live 12.0"><LiveSet>'
+               f'<NextPointeeId Value="1000"/><Tracks>{_template_midi_track_xml()}</Tracks>'
+               f'<Scenes>{scenes}</Scenes></LiveSet></Ableton>')
+    with gzip.open(dls, "wb") as fh:
+        fh.write(dls_xml.encode())
+    alc = Path(td) / "Core Library/MIDI Clips/Template.alc"
+    alc.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(alc, "wb") as fh:
+        fh.write(f'<?xml version="1.0" encoding="UTF-8"?><Ableton><LiveSet>{_template_midi_clip_xml()}</LiveSet></Ableton>'.encode())
     return Path(td) / "Core Library"
 
 
@@ -503,6 +588,139 @@ class Double(unittest.TestCase):
         self.assertTrue(any(abs(t - round(t * 4) / 4) > 1e-3 for t in times), times[:10])
         code, txt = hx("check", out)
         self.assertEqual(code, 0, txt)
+
+    def test_double_apply_matches_live_template_scenes_and_returns(self):
+        from unittest.mock import patch
+        from hypnomix.session import automation as aa, beats as B
+        end = BARS * 4
+        slots = "".join(f'<ClipSlot Id="{k}"><ClipSlot><Value/></ClipSlot></ClipSlot>' for k in range(8))
+        sends = "".join(
+            f'<TrackSendHolder Id="{k}"><Send><LomId Value="0"/><Manual Value="0.5"/>'
+            f'<AutomationTarget Id="{200 + k * 2}"/><ModulationTarget Id="{201 + k * 2}"/></Send></TrackSendHolder>'
+            for k in range(2)
+        )
+        returns = "".join(
+            f'<ReturnTrack Id="{10 + k}"><Name><EffectiveName Value="Ret {k}"/></Name>'
+            f'<AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+            f'<DeviceChain><Mixer><Volume><Manual Value="1"/><AutomationTarget Id="{300 + k * 2}"/></Volume>'
+            f'<Pan><Manual Value="0"/><AutomationTarget Id="{301 + k * 2}"/></Pan><Sends/></Mixer>'
+            f'<DeviceChain><Devices/></DeviceChain></DeviceChain></ReturnTrack>'
+            for k in range(2)
+        )
+        scenes = "".join(f'<Scene Id="{k}"><Name Value=""/></Scene>' for k in range(8))
+        track = (f'<AudioTrack Id="1"><Name><EffectiveName Value="Melody"/><UserName Value="Melody"/></Name>'
+                 f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+                 f'<DeviceChain><Mixer><Volume><Manual Value="0.8"/><AutomationTarget Id="100"/></Volume>'
+                 f'<Pan><Manual Value="0"/><AutomationTarget Id="101"/></Pan>'
+                 f'<Speaker><Manual Value="true"/><AutomationTarget Id="102"/></Speaker><Sends>{sends}</Sends></Mixer>'
+                 f'<MainSequencer><ClipSlotList>{slots}</ClipSlotList>'
+                 f'<Sample><ArrangerAutomation><Events>{clip_xml("Melody.wav", end)}</Events></ArrangerAutomation></Sample></MainSequencer>'
+                 f'<DeviceChain><Devices/></DeviceChain></DeviceChain></AudioTrack>')
+        xml = (f'<?xml version="1.0" encoding="UTF-8"?>'
+               f'<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Ableton Live 12.0"><LiveSet>'
+               f'<NextPointeeId Value="1000"/><Tracks>{track}{returns}</Tracks><Scenes>{scenes}</Scenes>'
+               f'<MainTrack><Name><EffectiveName Value="Main"/></Name><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+               f'<DeviceChain><Mixer><Volume><Manual Value="1"/><AutomationTarget Id="30"/></Volume>'
+               f'<Pan><Manual Value="0"/><AutomationTarget Id="31"/></Pan><Sends/>'
+               f'<Tempo><Manual Value="{TEMPO}"/><AutomationTarget Id="8"/></Tempo></Mixer>'
+               f'<DeviceChain><Devices/></DeviceChain></DeviceChain></MainTrack></LiveSet></Ableton>')
+        rich_set = self.dir / "RichSong.als"
+        with gzip.open(rich_set, "wb") as f:
+            f.write(xml.encode())
+
+        tree = aa.load(rich_set)
+        root = tree.getroot()
+        tempo = B.set_tempo(root)
+        parts, _, spb, N = C.render_parts(root, rich_set, tempo)
+        mix = np.sum([y[:N] for y in parts.values()], axis=0)
+        args = type("A", (), dict(block=8, static=2.0, family=["double"], max=1, per_part=1, part=[], amount=0.5, octave="auto"))()
+        props, *_ = C.propose(parts, mix, spb, N, args)
+        fs = [C.finding(p, {}, True) for p in props]
+        lib = C.find_library(str(self.lib))
+        with patch("hypnomix.ears.midi.transcribe_array", side_effect=_detect_melody_stub):
+            added, notes = C.apply_to_set(root, rich_set, props, fs, {"colour-1"}, tempo, lib, parts=parts, spb=spb)
+        self.assertEqual(len(added), 1, notes)
+        out = self.dir / "RichSong (double).als"
+        self.assertTrue(B.finish(tree, rich_set, out, added=added))
+
+        r = root_of(out)
+        mt = next(t for t in r.find(".//Tracks") if t.tag == "MidiTrack")
+        tpl = ET.fromstring(_template_midi_track_xml())
+        # Same top-level, DeviceChain, Mixer, and MainSequencer child tags as Live's template
+        self.assertEqual([c.tag for c in mt], [c.tag for c in tpl])
+        self.assertEqual([c.tag for c in mt.find("./DeviceChain")], [c.tag for c in tpl.find("./DeviceChain")])
+        self.assertEqual([c.tag for c in mt.find("./DeviceChain/Mixer")], [c.tag for c in tpl.find("./DeviceChain/Mixer")])
+        self.assertEqual([c.tag for c in mt.find("./DeviceChain/MainSequencer")], [c.tag for c in tpl.find("./DeviceChain/MainSequencer")])
+        # ClipSlot count == scene count (8)
+        mt_slots = mt.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot")
+        self.assertEqual(len(mt_slots), 8)
+        self.assertEqual([s.get("Id") for s in mt_slots], [str(i) for i in range(8)])
+        # Send count == return count (2), all at -inf, with fresh AutomationTarget IDs
+        mt_sends = mt.findall("./DeviceChain/Mixer/Sends/TrackSendHolder")
+        self.assertEqual(len(mt_sends), 2)
+        for sh in mt_sends:
+            self.assertAlmostEqual(float(sh.find("./Send/Manual").get("Value")), 0.0003162277571, places=6)
+            self.assertGreaterEqual(int(sh.find("./Send/AutomationTarget").get("Id")), 1000)
+        # MidiClip has Live 12 template children
+        clip = mt.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip")
+        self.assertIsNotNone(clip)
+        for tag in ("LomId", "Color", "TimeSignature", "Envelopes", "IsWarped", "GrooveSettings"):
+            self.assertIsNotNone(clip.find(f"./{tag}"), tag)
+        for tag in ("PerNoteEventStore", "NoteProbabilityGroups", "NoteIdGenerator/NextId"):
+            self.assertIsNotNone(clip.find(f"./Notes/{tag}"), tag)
+        self.assertGreater(int(clip.find("./Notes/NoteIdGenerator/NextId").get("Value")), 1)
+        code, txt = hx("check", out)
+        self.assertEqual(code, 0, txt)
+
+    def test_double_apply_clones_existing_midi_track_in_set(self):
+        from unittest.mock import patch
+        from hypnomix.session import automation as aa, beats as B
+        tree = aa.load(self.set)
+        root = tree.getroot()
+        # Add an existing MidiTrack with an existing clip and device, and remove DefaultLiveSet.als
+        existing_mt = ET.fromstring(_template_midi_track_xml(tid="2", n_slots=2, n_sends=0, base_id=400))
+        existing_mt.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events").append(ET.fromstring(_template_midi_clip_xml()))
+        existing_mt.find("./DeviceChain/DeviceChain/Devices").append(ET.Element("OldDevice", Id="0"))
+        root.find(".//Tracks").append(existing_mt)
+        dls = self.dir / "Builtin/Templates/DefaultLiveSet.als"
+        if dls.exists():
+            dls.unlink()
+
+        tempo = B.set_tempo(root)
+        parts, _, spb, N = C.render_parts(root, self.set, tempo)
+        mix = np.sum([y[:N] for y in parts.values()], axis=0)
+        args = type("A", (), dict(block=8, static=2.0, family=["double"], max=1, per_part=1, part=[], amount=0.5, octave="auto"))()
+        props, *_ = C.propose(parts, mix, spb, N, args)
+        fs = [C.finding(p, {}, True) for p in props]
+        lib = C.find_library(str(self.lib))
+        with patch("hypnomix.ears.midi.transcribe_array", side_effect=_detect_melody_stub):
+            added, notes = C.apply_to_set(root, self.set, props, fs, {"colour-1"}, tempo, lib, parts=parts, spb=spb)
+        self.assertEqual(len(added), 1, notes)
+        mts = [t for t in root.find(".//Tracks") if t.tag == "MidiTrack"]
+        self.assertEqual(len(mts), 2)
+        new_mt = mts[0]   # inserted right after Melody (index 1), before existing_mt
+        self.assertIsNone(new_mt.find("./DeviceChain/DeviceChain/Devices/OldDevice"))
+        self.assertIsNotNone(new_mt.find("./DeviceChain/DeviceChain/Devices/Drift"))
+        self.assertEqual(len(new_mt.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot")), 2)
+
+    def test_double_refused_for_live_older_than_11_3(self):
+        from unittest.mock import patch
+        from hypnomix.session import automation as aa, beats as B
+        tree = aa.load(self.set)
+        root = tree.getroot()
+        root.set("Creator", "Ableton Live 11.2.11")
+        root.set("MinorVersion", "11.0_433")
+        tempo = B.set_tempo(root)
+        parts, _, spb, N = C.render_parts(root, self.set, tempo)
+        mix = np.sum([y[:N] for y in parts.values()], axis=0)
+        args = type("A", (), dict(block=8, static=2.0, family=["double"], max=1, per_part=1, part=[], amount=0.5, octave="auto"))()
+        props, *_ = C.propose(parts, mix, spb, N, args)
+        fs = [C.finding(p, {}, True) for p in props]
+        lib = C.find_library(str(self.lib))
+        with patch("hypnomix.ears.midi.transcribe_array", side_effect=_detect_melody_stub):
+            added, notes = C.apply_to_set(root, self.set, props, fs, {"colour-1"}, tempo, lib, parts=parts, spb=spb)
+        self.assertEqual(added, [])
+        self.assertTrue(any("11.3" in n for n in notes), notes)
 
     def test_double_apply_with_real_basic_pitch(self):
         try:

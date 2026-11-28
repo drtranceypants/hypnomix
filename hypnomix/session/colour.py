@@ -444,47 +444,179 @@ def bar_window_clips(plays, tempo, a_beat, b_beat):
     return out
 
 
-def new_midi_track(root, parent, name, db_under):
-    """A new switched-off MidiTrack right after parent, in the same group, db_under dB quieter than parent."""
-    tracks = root.find(".//Tracks")
-    tid = str(max(int(t.get("Id")) for t in tracks) + 1)
+def _find_default_live_set(lib=None):
+    """Find Live's Builtin/Templates/DefaultLiveSet.als next to lib, or in standard Live installs."""
+    import glob
+    if lib:
+        p = Path(lib)
+        for base in (p, p.parent, p.parents[1] if len(p.parents) > 1 else p, p.parents[2] if len(p.parents) > 2 else p):
+            for rel in ("Builtin/Templates/DefaultLiveSet.als", "Templates/DefaultLiveSet.als", "DefaultLiveSet.als"):
+                f = base / rel
+                if f.exists():
+                    return f
+        return None
+    hits = glob.glob("/Applications/Ableton Live*/Contents/App-Resources/Builtin/Templates/DefaultLiveSet.als") + \
+        glob.glob("C:/ProgramData/Ableton/Live*/Resources/Builtin/Templates/DefaultLiveSet.als")
+    return Path(sorted(hits)[-1]) if hits else None
+
+
+def _midi_track_template(root, lib=None):
+    """Return a deep-copied Live-saved MidiTrack from the set itself or from DefaultLiveSet.als, or None."""
+    mt = root.find(".//Tracks/MidiTrack")
+    if mt is not None:
+        return copy.deepcopy(mt)
+    dls = _find_default_live_set(lib)
+    if dls is None:
+        return None
+    tpl_root = ET.fromstring(read_gz(dls))
+    mt = tpl_root.find(".//Tracks/MidiTrack")
+    return copy.deepcopy(mt) if mt is not None else None
+
+
+def _midi_clip_template(root, lib=None):
+    """Return a deep-copied Live-saved MidiClip from the set itself or from Core Library MIDI Clips, or None."""
+    import glob
+    mc = root.find(".//MidiClip")
+    if mc is not None:
+        return copy.deepcopy(mc)
+    roots = []
+    if lib:
+        p = Path(lib)
+        for base in (p, p.parent, p.parents[1] if len(p.parents) > 1 else p):
+            d = base / "MIDI Clips"
+            if d.is_dir():
+                roots.append(d)
+                break
+    else:
+        for h in sorted(glob.glob("/Applications/Ableton Live*/Contents/App-Resources/Core Library/MIDI Clips") +
+                        glob.glob("C:/ProgramData/Ableton/Live*/Resources/Core Library/MIDI Clips"), reverse=True):
+            roots.append(Path(h))
+    for d in roots:
+        for alc in sorted(d.rglob("*.alc")):
+            try:
+                r = ET.fromstring(read_gz(alc))
+                c = r.find(".//MidiClip")
+                if c is not None:
+                    return copy.deepcopy(c)
+            except Exception:
+                continue
+    return None
+
+
+def _reid_subtree(elem, root):
+    """Assign fresh Target/Pointee IDs from root's NextPointeeId and remap internal PointeeId references."""
     npi = root.find(".//NextPointeeId")
     nxt = int(npi.get("Value"))
-    vol_id, pan_id, spk_id = str(nxt), str(nxt + 1), str(nxt + 2)
-    npi.set("Value", str(nxt + 3))
+    remap = {}
+    for e in elem.iter():
+        if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+            remap[e.get("Id")] = str(nxt)
+            e.set("Id", str(nxt))
+            nxt += 1
+    for e in elem.iter("PointeeId"):
+        if e.get("Value") in remap:
+            e.set("Value", remap[e.get("Value")])
+    npi.set("Value", str(nxt))
+
+
+def new_midi_track(root, parent, name, db_under, lib=None):
+    """A new switched-off MidiTrack cloned from a Live-saved MidiTrack (in the set or DefaultLiveSet.als),
+    placed right after parent in the same group, db_under dB quieter than parent, with matching ClipSlots and Sends."""
+    mt = _midi_track_template(root, lib)
+    if mt is None:
+        return None, None
+    tracks = root.find(".//Tracks")
+    mt.set("Id", str(max(int(t.get("Id")) for t in tracks) + 1))
+
+    # Strip existing clips, take lanes, automation envelopes, and devices from the template track
+    for path in (
+        "./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events",
+        "./DeviceChain/FreezeSequencer/ClipTimeable/ArrangerAutomation/Events",
+        "./AutomationEnvelopes/Envelopes",
+        "./DeviceChain/DeviceChain/Devices",
+        "./TakeLanes/TakeLanes",
+    ):
+        el = mt.find(path)
+        if el is not None:
+            for c in list(el):
+                el.remove(c)
+
+    # Match ClipSlotList length to the set's scene count (or parent's ClipSlot count if Scenes is absent)
+    csl = mt.find("./DeviceChain/MainSequencer/ClipSlotList")
+    if csl is not None:
+        for val in csl.findall("./ClipSlot/ClipSlot/Value"):
+            for c in list(val):
+                val.remove(c)
+        scenes = root.findall(".//Scenes/Scene")
+        n_scenes = len(scenes) if scenes else len(parent.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot"))
+        proto = copy.deepcopy(csl[0]) if len(csl) else None
+        if proto is None:
+            p_slot = parent.find("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot")
+            if p_slot is not None:
+                proto = copy.deepcopy(p_slot)
+                for val in proto.findall("./ClipSlot/Value"):
+                    for c in list(val):
+                        val.remove(c)
+        while len(csl) > n_scenes:
+            csl.remove(csl[-1])
+        while len(csl) < n_scenes and proto is not None:
+            csl.append(copy.deepcopy(proto))
+        for idx, slot in enumerate(csl):
+            slot.set("Id", str(idx))
+
+    # Match Mixer/Sends to the set's return tracks (copy parent's send layout, all at -inf)
+    mixer = mt.find("./DeviceChain/Mixer")
+    if mixer is not None:
+        sends = mixer.find("./Sends")
+        p_sends = parent.find("./DeviceChain/Mixer/Sends")
+        n_returns = len(root.findall(".//Tracks/ReturnTrack"))
+        if sends is not None and p_sends is not None and len(p_sends) >= n_returns:
+            new_sends = copy.deepcopy(p_sends)
+            idx = list(mixer).index(sends)
+            mixer.remove(sends)
+            mixer.insert(idx, new_sends)
+            sends = new_sends
+        if sends is not None:
+            while len(sends) > n_returns and n_returns > 0:
+                sends.remove(sends[-1])
+            if n_returns == 0 and (p_sends is None or len(p_sends) == 0):
+                for c in list(sends):
+                    sends.remove(c)
+            for idx, holder in enumerate(sends):
+                holder.set("Id", str(idx))
+                man = holder.find("./Send/Manual")
+                if man is not None:
+                    man.set("Value", "0.0003162277571")
+
+    _reid_subtree(mt, root)
+
+    # Set name, group, speaker (off), and volume (db_under below parent)
+    for tag in ("EffectiveName", "UserName"):
+        el = mt.find(f"./Name/{tag}")
+        if el is not None:
+            el.set("Value", name)
+    grp_el = parent.find("./TrackGroupId")
+    mt_grp = mt.find("./TrackGroupId")
+    if mt_grp is not None:
+        mt_grp.set("Value", grp_el.get("Value") if grp_el is not None else "-1")
+    sp = mt.find("./DeviceChain/Mixer/Speaker/Manual")
+    if sp is not None:
+        sp.set("Value", "false")
     p_vol_el = parent.find("./DeviceChain/Mixer/Volume/Manual")
     p_vol = float(p_vol_el.get("Value")) if p_vol_el is not None else 1.0
     vol = max(1e-4, p_vol * (10.0 ** (-float(db_under) / 20.0)))
-    grp_el = parent.find("./TrackGroupId")
-    grp = grp_el.get("Value") if grp_el is not None else "-1"
-    mt = ET.fromstring(
-        f'<MidiTrack Id="{tid}">'
-        f'<Name><EffectiveName Value=""/><UserName Value=""/></Name>'
-        f'<TrackGroupId Value="{grp}"/>'
-        f'<AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
-        f'<DeviceChain>'
-        f'<Mixer>'
-        f'<Volume><Manual Value="{repr(float(vol))}"/><AutomationTarget Id="{vol_id}"/></Volume>'
-        f'<Pan><Manual Value="0"/><AutomationTarget Id="{pan_id}"/></Pan>'
-        f'<Speaker><Manual Value="false"/><AutomationTarget Id="{spk_id}"/></Speaker>'
-        f'<Sends/>'
-        f'</Mixer>'
-        f'<MainSequencer><ClipSlotList/>'
-        f'<ClipTimeable><ArrangerAutomation><Events/></ArrangerAutomation></ClipTimeable>'
-        f'</MainSequencer>'
-        f'<DeviceChain><Devices/></DeviceChain>'
-        f'</DeviceChain></MidiTrack>'
-    )
-    for tag in ("EffectiveName", "UserName"):
-        mt.find(f"./Name/{tag}").set("Value", name)
+    vol_el = mt.find("./DeviceChain/Mixer/Volume/Manual")
+    if vol_el is not None:
+        vol_el.set("Value", repr(float(vol)))
+
     tracks.insert(list(tracks).index(parent) + 1, mt)
     ev = mt.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
     return mt, ev
 
 
-def midi_clip_xml(notes, tempo, a_beat, b_beat, name):
-    """Build an Arrangement MidiClip for [a_beat, b_beat) from transcribed notes (seconds from section start).
-    Note start times are converted to beats on the song's grid without quantisation."""
+def midi_clip_xml(notes, tempo, a_beat, b_beat, name, template):
+    """Build an Arrangement MidiClip for [a_beat, b_beat) from a Live-saved MidiClip template and transcribed notes
+    (seconds from section start). Note start times are converted to beats on the song's grid without quantisation."""
     clip_len = float(b_beat - a_beat)
     by_pitch = {}
     for s_sec, e_sec, pitch, amp, *_ in notes:
@@ -496,21 +628,35 @@ def midi_clip_xml(notes, tempo, a_beat, b_beat, name):
             dur_beat = max(1.0 / 32.0, clip_len - t_beat)
         vel = int(np.clip(round(float(amp) * 127.0), 1, 127))
         by_pitch.setdefault(int(round(pitch)), []).append((t_beat, dur_beat, vel))
-    clip = ET.Element("MidiClip", Id="0", Time=repr(float(a_beat)))
-    ET.SubElement(clip, "CurrentStart", Value=repr(float(a_beat)))
-    ET.SubElement(clip, "CurrentEnd", Value=repr(float(b_beat)))
-    loop = ET.SubElement(clip, "Loop")
-    ET.SubElement(loop, "LoopStart", Value="0")
-    ET.SubElement(loop, "LoopEnd", Value=repr(clip_len))
-    ET.SubElement(loop, "StartRelative", Value="0")
-    ET.SubElement(loop, "LoopOn", Value="false")
-    ET.SubElement(loop, "OutMarker", Value=repr(clip_len))
-    ET.SubElement(loop, "HiddenLoopStart", Value="0")
-    ET.SubElement(loop, "HiddenLoopEnd", Value=repr(clip_len))
-    ET.SubElement(clip, "Name", Value=name)
-    ET.SubElement(clip, "Disabled", Value="false")
-    notes_el = ET.SubElement(clip, "Notes")
-    kts = ET.SubElement(notes_el, "KeyTracks")
+
+    clip = copy.deepcopy(template)
+    clip.set("Id", "0")
+    clip.set("Time", repr(float(a_beat)))
+    for tag, val in (("CurrentStart", repr(float(a_beat))), ("CurrentEnd", repr(float(b_beat))),
+                     ("Name", name), ("Disabled", "false")):
+        el = clip.find(f"./{tag}")
+        if el is not None:
+            el.set("Value", val)
+    loop = clip.find("./Loop")
+    if loop is not None:
+        for tag, val in (("LoopStart", "0"), ("LoopEnd", repr(clip_len)), ("StartRelative", "0"),
+                         ("LoopOn", "false"), ("OutMarker", repr(clip_len)),
+                         ("HiddenLoopStart", "0"), ("HiddenLoopEnd", repr(clip_len))):
+            el = loop.find(f"./{tag}")
+            if el is not None:
+                el.set("Value", val)
+    envs = clip.find("./Envelopes/Envelopes")
+    if envs is not None:
+        for c in list(envs):
+            envs.remove(c)
+    notes_el = clip.find("./Notes")
+    if notes_el is None:
+        notes_el = ET.SubElement(clip, "Notes")
+    kts = notes_el.find("./KeyTracks")
+    if kts is None:
+        kts = ET.SubElement(notes_el, "KeyTracks")
+    for c in list(kts):
+        kts.remove(c)
     nid = 1
     for kt_idx, pitch in enumerate(sorted(by_pitch)):
         kt = ET.SubElement(kts, "KeyTrack", Id=str(kt_idx))
@@ -521,6 +667,17 @@ def midi_clip_xml(notes, tempo, a_beat, b_beat, name):
                           Probability="1", IsEnabled="true", NoteId=str(nid))
             nid += 1
         ET.SubElement(kt, "MidiKey", Value=str(pitch))
+    pnes = notes_el.find("./PerNoteEventStore/EventLists")
+    if pnes is not None:
+        for c in list(pnes):
+            pnes.remove(c)
+    npg = notes_el.find("./NoteProbabilityGroups")
+    if npg is not None:
+        for c in list(npg):
+            npg.remove(c)
+    nxt_id = notes_el.find("./NoteIdGenerator/NextId")
+    if nxt_id is not None:
+        nxt_id.set("Value", str(nid))
     return clip, nid - 1
 
 
@@ -681,6 +838,11 @@ def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None, parts=None,
         steps = recipe(p["family"], p["traits"], p["role"], amount, p["octave"])
         name = track_name(p)
         if p["family"] == "double":
+            from hypnomix.session import liveversion as LV
+            ver = LV.version_of(root)
+            if ver is not None and (ver[0], ver[1]) < (11, 3):
+                notes.append(f"{p['id']}: not written: Drift requires Live 11.3 or later (this set was saved by Live {ver[3]})")
+                continue
             y = (parts or {}).get(p["part"])
             if y is None:
                 notes.append(f"{p['id']}: no audio for {p['part']} to transcribe: skipped")
@@ -699,14 +861,21 @@ def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None, parts=None,
             if not midi_notes:
                 notes.append(f"{p['id']}: no notes transcribed in bars {p['bar0']}-{p['bar1']}: skipped")
                 continue
+            clip_tpl = _midi_clip_template(root, lib)
+            if clip_tpl is None:
+                notes.append(f"{p['id']}: not written: no Live MidiClip template found (neither in this set nor in Live's library)")
+                continue
             db_under = steps[0].get("db_under", 8.0)
-            new, ev = new_midi_track(root, t, name, db_under)
+            new, ev = new_midi_track(root, t, name, db_under, lib=lib)
+            if new is None:
+                notes.append(f"{p['id']}: not written: no Live MidiTrack template found (neither in this set nor in Live's DefaultLiveSet.als)")
+                continue
             ok, n = add_chain(root, new, steps, lib, f"colour: {p['family']}")
             if not ok:
                 root.find(".//Tracks").remove(new)
                 notes.append(f"{p['id']}: not written: " + "; ".join(n))
                 continue
-            clip, n_notes = midi_clip_xml(midi_notes, tempo, a_beat, b_beat, f"{p['part']} double")
+            clip, n_notes = midi_clip_xml(midi_notes, tempo, a_beat, b_beat, f"{p['part']} double", template=clip_tpl)
             if n_notes == 0:
                 root.find(".//Tracks").remove(new)
                 notes.append(f"{p['id']}: no notes fell inside bars {p['bar0']}-{p['bar1']}: skipped")
