@@ -699,6 +699,10 @@ def _write_report(data, out, fmt, not_carried):
     proj = data["proj"]
     master = data["master"]
     rep = out.parent / "EXPORT-REPORT.md"
+    k = 2
+    while rep.exists():
+        rep = out.parent / f"EXPORT-REPORT-{k}.md"
+        k += 1
     lines = [
         f"# Export report: {out.name}",
         "",

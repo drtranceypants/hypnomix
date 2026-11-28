@@ -188,6 +188,8 @@ The loop (scan, hear, approve, apply, measure again) is the same for every DAW: 
 decisions, the same "new files only". What HypnoMix cannot change in a DAW becomes a to-do in that DAW's own words
 (`handoff`). That is why a folder of exported tracks from any DAW already gets most of the value.
 
+- **`export-project`** (HypnoMix Studio session to a new .dawproject or .rpp). Built. Checked: round trips through HypnoMix's own .dawproject and .rpp readers on synthetic sessions (tracks, region times to 1 sample, gains, sends, markers, tempo points, MIDI notes). Not checked: opening the output in another DAW. Region gain is carried in .rpp only; plug-ins are named, not translated.
+
 ## (b) Next, in order
 
 1. **Open everything the newest release added, in real DAWs and on real songs.** The REAPER files were opened in
