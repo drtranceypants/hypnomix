@@ -138,8 +138,8 @@
     r.el = el;
     r.meter = h('canvas.meter-v');
     HX.watchVisible(r.meter);
-    const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + ' devices' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + ' devices';
-    const name = h('div.th-name', { ondblclick: () => { t.height = t.height > 36 ? 30 : 52; renderHeaders(); }, 'data-info': t.name + ' · double-click to resize the lane' }, h('b', null, t.name), h('small', null, sub));
+    const sub = t.isMaster ? 'Out 1/2 · ' + S.session.sampleRate / 1000 + ' kHz' : t.isReturn ? 'Return A · ' + t.devices.length + ' devices' : t.kind === 'midi' && t.real && !t.devices.length ? 'MIDI · no instrument: silent' : (t.kind === 'midi' ? 'MIDI · ' : 'Audio · ') + t.devices.length + ' devices';
+    const name = h('div.th-name', { ondblclick: () => { t.height = t.height > 36 ? 30 : 52; renderHeaders(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' : '') + ' · double-click to resize the lane' }, h('b', null, t.name), h('small', null, sub));
     const ctl = h('div.th-ctl');
     if (!t.isMaster) {
       r.m = h('button.tog.m', { 'data-info': 'Mute ' + t.name + ' · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
@@ -174,6 +174,8 @@
     const r = hdrRefs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
     r.vol.textContent = HX.fmtDb(t.faderDb);
+    HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
+    if (r.send) HX.markHeld(r.send, { trackId: t.id, param: 'send', key: t.sends[0].index });
     if (r.pan) r.pan.textContent = HX.fmtPan(t.pan);
     if (r.send) r.send.textContent = HX.fmtDb(t.sends[0].db);
     r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
@@ -248,7 +250,7 @@
       ctx.fillStyle = col; ctx.fillRect(x, y, w, head);
       ctx.fillStyle = 'rgba(0,0,0,.78)'; ctx.font = '600 9.5px ' + HX.css('--ui');
       ctx.textBaseline = 'middle';
-      const label = c.name + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? '  · reading peaks…' : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
+      const label = c.name + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? (c.kind === 'midi' ? '  · reading notes…' : '  · reading peaks…') : c.noteErr ? '  · notes not read: ' + c.noteErr : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
       ctx.fillText(label, Math.max(x, 0) + 4, y + head / 2 + 0.5);
     }
     const by = y + head, bh = hgt - head;

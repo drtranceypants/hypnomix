@@ -1,0 +1,147 @@
+"""Two things a person saw in HypnoMix Studio and read as broken:
+
+1. Some faders "bounce back". While a control's automation plays, the engine keeps the control on its automation line
+   and answers a hand move with no error and the old value; the page showed the move and the next read put it back.
+   Now the page knows each track's automation states (t.auto), refuses the move before it is sent, draws the control
+   held with the reason, and offers to switch that automation off. A write the engine answers with another value is
+   put back at once and said, whatever the cause.
+2. Imported MIDI clips were empty boxes ("the drum MIDI did not import"): the page never read a region's notes. Now it
+   does (midi_note_list), and a MIDI track with no instrument says it is silent.
+
+The store's part RUNS on the stand-in page of test_daw_keys; the rest is held to the source here and was checked in a
+running copy with the real engine when it was made."""
+import unittest
+from pathlib import Path
+
+from tests.test_daw_keys import TRACKS, run_js
+
+JS = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js"
+
+
+def read(name):
+    return (JS / name).read_text(encoding="utf-8")
+
+
+ENGINE = r"""
+var sent = [], toasts = [], asked = [];
+HX.toast = function (m) { toasts.push(m); };
+HX.mcp.connected = true; HX.mcp.tools = ['automation_list'];
+HX.mcp.call = function (tool, args) { sent.push([tool, args]); return Promise.resolve({ db: args.db }); };
+HX.dialog = function (o) { asked.push(o.title); return Promise.resolve(answer); };
+var answer = false;
+HX.describeOp = function (op) { return { tool: 'track_set_fader_db', args: { id: op.trackId, db: op.after } }; };   /* js/mcp.js */
+"""
+
+
+class AFaderThatFollowsItsAutomation(unittest.TestCase):
+    def test_a_held_fader_is_not_sent_and_stays_where_it_is(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.setAuto('m', { gain: 'play', pan_azimuth: 'manual' });
+var out = { held: HX.autoHeld({ trackId: 'm', param: 'fader' }), panHeld: HX.autoHeld({ trackId: 'm', param: 'pan' }),
+  otherHeld: HX.autoHeld({ trackId: 'a', param: 'fader' }), why: HX.heldReason({ trackId: 'm', param: 'fader' }) };
+HX.edit({ trackId: 'm', param: 'fader' }, -12, 'Master volume').then(function () {
+  out.local = HX.track('m').faderDb; out.sent = sent.length; out.history = HX.S.history.length; out.asked = asked.slice();
+  return HX.edit({ trackId: 'a', param: 'fader' }, -6, 'Drums volume');
+}).then(function () {
+  out.freeLocal = HX.track('a').faderDb; out.freeSent = sent.map(function (s) { return s[0]; }); out.freeHistory = HX.S.history.length;
+  print(JSON.stringify(out));
+});
+""", ["store.js"])
+        self.assertEqual(r["held"], "play")
+        self.assertEqual(r["panHeld"], "")
+        self.assertEqual(r["otherHeld"], "")
+        self.assertIn("Master volume follows its automation", r["why"])
+        self.assertEqual((r["local"], r["sent"], r["history"]), (0, 0, 0))       # never shown moved, never sent
+        self.assertEqual(len(r["asked"]), 1)                                      # the reason and the way on are offered
+        self.assertEqual(r["freeLocal"], -6)                                      # a fader with no automation still moves
+        self.assertEqual(r["freeSent"], ["track_set_fader_db"])
+        self.assertEqual(r["freeHistory"], 1)
+
+    def test_switching_the_automation_off_frees_the_fader(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.setAuto('r', { gain: 'play' });
+answer = true;
+var out = {};
+HX.askHeld({ trackId: 'r', param: 'fader' }).then(function () {
+  out.call = sent[0]; out.state = HX.track('r').auto.gain; out.held = HX.autoHeld({ trackId: 'r', param: 'fader' });
+  return HX.edit({ trackId: 'r', param: 'fader' }, -9, 'Verb volume');
+}).then(function () {
+  out.local = HX.track('r').faderDb; out.tools = sent.map(function (s) { return s[0]; });
+  print(JSON.stringify(out));
+});
+""", ["store.js"])
+        self.assertEqual(r["call"], ["automation_set_state", {"track_id": "r", "control": "gain", "state": "manual"}])
+        self.assertEqual((r["state"], r["held"]), ("manual", ""))
+        self.assertEqual(r["local"], -9)
+        self.assertEqual(r["tools"], ["automation_set_state", "track_set_fader_db"])
+
+    def test_a_value_the_engine_did_not_take_is_put_back_and_said(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.liveEngine = { ref: function () {}, send: function () {}, touch: function () {}, afterChange: function () {},
+  notTaken: function (op, res) { return Promise.resolve(op.trackId === 'b' ? 'Bass volume stayed at 0.0 dB' : ''); } };
+var out = {};
+HX.edit({ trackId: 'b', param: 'fader' }, -20, 'Bass volume').then(function () {
+  out.local = HX.track('b').faderDb; out.history = HX.S.history.length; out.toast = toasts[toasts.length - 1];
+  print(JSON.stringify(out));
+});
+""", ["store.js"])
+        self.assertEqual((r["local"], r["history"]), (0, 0))
+        self.assertEqual(r["toast"], "Bass volume stayed at 0.0 dB")
+
+    def test_a_drag_on_a_held_control_never_starts(self):
+        s = read("store.js")
+        drag = s[s.index("HX.bindDrag = function"):]
+        self.assertIn("held = !!HX.autoHeld(op);", drag)
+        self.assertIn("if (held) { HX.askHeld(op); return; }", drag)
+        self.assertEqual(drag.count("if (held) return;"), 2)                      # neither the move nor the release does anything
+        self.assertIn("if (HX.autoHeld(o)) return; HX.edit(", drag)               # nor the double-click reset
+
+    def test_the_states_are_read_from_the_engine_and_every_view_draws_them(self):
+        live = read("live.js")
+        self.assertIn("quiet('automation_list', { track_id: t.id })", live)
+        self.assertIn("setTimeout(readAllAuto, 0);", live)                        # every track once the engine is connected
+        self.assertIn("slice('auto', routes, S.ui.trackId)", live)                # and again in the light refresh
+        nt = live[live.index("L.notTaken = async function"):live.index("/* one track, right after a change made here")]
+        self.assertIn("Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06", nt)
+        self.assertIn("await L.readAuto(t)", nt)
+        for f, n in (("mixer.js", 4), ("arrange.js", 3), ("clips.js", 2)):
+            self.assertEqual(read(f).count("HX.markHeld("), n, f)
+        auto = read("automation.js")
+        self.assertGreaterEqual(auto.count("HX.setAuto("), 3)                     # the lane's own Play / Off button keeps it true
+        css = (JS.parent / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".held { cursor: not-allowed !important;", css)
+
+
+class ImportedMidiClipsShowTheirNotes(unittest.TestCase):
+    def test_notes_are_read_for_a_midi_region(self):
+        s = read("regions.js")
+        self.assertIn("else loadNotes(c); }", s)                                  # every clip that is not audio
+        self.assertIn("HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })", s)
+        self.assertIn("c.notes = HX.notesFromEngine(r, c.len);", s)
+
+    def test_engine_notes_become_the_page_notes(self):
+        s = read("regions.js")
+        fn = s[s.index("HX.notesFromEngine = function"):s.index("const noteQ = [];")]
+        r = run_js(self, "var HX = window.HX = window.HX || {};\n" + fn + r"""
+var notes = HX.notesFromEngine({ notes: [
+  { note: 38, velocity: 90, startRegionBeats: 1, lengthBeats: 0.25 },
+  { note: 36, velocity: 108, startRegionBeats: 0, lengthBeats: 0.5 },
+  { note: 42, velocity: 60, startRegionBeats: 3.9, lengthBeats: 1 },      /* runs past the end: cut there */
+  { note: 46, velocity: 60, startRegionBeats: 4, lengthBeats: 1 },        /* starts at the end: not heard */
+  { note: 49, velocity: 60, startRegionBeats: -2, lengthBeats: 1 },       /* before a trimmed start */
+  { note: 51, velocity: 60, startRegionBeats: -0.5, lengthBeats: 1 } ] }, 4);
+print(JSON.stringify({ pitches: notes.map(function (n) { return n.pitch; }), first: notes[0], cut: notes[notes.length - 1], empty: HX.notesFromEngine(null, 4).length }));
+""", [])
+        self.assertEqual(r["pitches"], [36, 51, 38, 42])
+        self.assertEqual(r["first"], {"t": 0, "len": 0.5, "pitch": 36, "vel": 108})
+        self.assertAlmostEqual(r["cut"]["len"], 0.1, places=6)
+        self.assertEqual(r["empty"], 0)
+
+    def test_a_midi_track_with_no_instrument_says_it_is_silent(self):
+        a = read("arrange.js")
+        self.assertIn("t.kind === 'midi' && t.real && !t.devices.length ? 'MIDI · no instrument: silent'", a)
+        self.assertIn("'  · reading notes…'", a)
+
+
+if __name__ == "__main__":
+    unittest.main()

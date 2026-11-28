@@ -250,6 +250,7 @@
   function sync(t) {
     const r = mixRefs[t.id]; if (!r) return;
     r.vol.textContent = HX.fmtDb(t.faderDb);
+    HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     r.pan && (r.pan.textContent = HX.fmtPan(t.pan));
     r.m && r.m.classList.toggle('on', t.mute);
     r.s && r.s.classList.toggle('on', t.solo);

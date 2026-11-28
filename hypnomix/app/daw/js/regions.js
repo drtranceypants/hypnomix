@@ -158,7 +158,42 @@
   const coarse = [];
   let coarseBusy = 0;
   HX.loadClipPeaks = (c) => loadClip(c);   // take lanes (js/takes.js)
-  function loadClip(c) { if (c.real && !c.temp && c.kind === 'audio') { coarse.push(c); pumpCoarse(); } }
+  function loadClip(c) { if (c.real && !c.temp && c.kind === 'audio') { coarse.push(c); pumpCoarse(); } else loadNotes(c); }
+
+  /* ── MIDI notes ──
+     track_get_regions says where a MIDI region is, not what is in it: its notes are read afterwards (midi_note_list),
+     two regions at a time, and drawn in the clip. Until this was done an imported MIDI clip was an empty box, which
+     reads as "the notes did not come across". Times are quarter-note beats from the region's start, as the page's own. */
+  HX.notesFromEngine = function (r, lenBeats) {
+    const out = [];
+    for (const n of (r && r.notes) || []) {
+      const t0 = +n.startRegionBeats, d = +n.lengthBeats, pitch = +n.note;
+      if (!isFinite(t0) || !isFinite(pitch) || t0 >= lenBeats) continue;             // starts after the region ends: not heard
+      const len = Math.max(0, isFinite(d) ? d : 0), t = Math.max(0, t0);
+      if (t0 + len < 0) continue;                                                    // wholly before a trimmed start
+      out.push({ t, len: Math.max(1 / 64, Math.min(t0 + len, lenBeats) - t), pitch, vel: isFinite(+n.velocity) ? +n.velocity : 100 });
+    }
+    return out.sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+  };
+  const noteQ = [];
+  let noteBusy = 0;
+  function loadNotes(c) {
+    if (!c.real || c.temp || c.kind !== 'midi' || !HX.mcp.connected || !HX.mcp.tools.includes('midi_note_list')) return;
+    c.loading = true; c.noteErr = null;
+    if (!noteQ.includes(c)) noteQ.push(c);
+    pumpNotes();
+  }
+  HX.loadClipNotes = loadNotes;
+  function pumpNotes() {
+    while (noteBusy < 2 && noteQ.length) {
+      const c = noteQ.shift();
+      noteBusy++;
+      HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })
+        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.noteErr = null; })
+        .catch((e) => { c.noteErr = e.message; HX.log('err', 'notes of ' + c.name + ' · ' + e.message); })
+        .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); pumpNotes(); });
+    }
+  }
   function pumpCoarse() {
     while (coarseBusy < 2 && coarse.length) {
       const c = coarse.shift();
@@ -219,11 +254,12 @@
   /* after loadFromEngine: fetch every region's gain and coarse peaks in the background */
   let keep = null;                          // id → clip of the session before, when it is read again for new tracks
   HX.on('session', () => {
-    if (!keep) { P.clear(); coarse.length = 0; }
+    if (!keep) { P.clear(); coarse.length = 0; noteQ.length = 0; }
     if (!HX.mcp.connected) { keep = null; return; }
     HX.allTracks().forEach((t) => t.clips.forEach((c) => {
       const o = keep && keep.get(c.id);
-      if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr });
+      if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) c.notes = o.notes;
+      else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr });
       else loadClip(c);
     }));
     keep = null;
@@ -248,7 +284,7 @@
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS });
-          if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } }
+          if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
           return o;
         }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
