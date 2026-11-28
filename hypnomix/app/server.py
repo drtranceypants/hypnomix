@@ -2054,7 +2054,7 @@ def make_handler(port):
                 if u.path == "/api/daw/meters":     # DAW mode: the engine's meter stream (a WebSocket), same origin, the page's token
                     from hypnomix.app import daw as DW, daw_meters as DM
                     return DM.relay(self, q, TOKEN, DW.ENGINE)
-                if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import"):   # DAW mode (an import's status needs its random job id)
+                if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import", "/api/daw/places", "/api/daw/places/files", "/api/daw/places/audio"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
                     if r:

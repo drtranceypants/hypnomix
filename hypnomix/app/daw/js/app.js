@@ -543,7 +543,8 @@
     if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
     if (mod && /^[1-4]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review'][+e.key - 1]); }
     if (mod) return;
-    if (e.key === 'Escape' && !e.repeat && HX.cardKey(e.key)) { e.preventDefault(); return; }       // Esc cancels the newest card; Enter approves nothing from here
+    if (e.key === 'Escape' && !e.repeat && HX.browserPreviewing && HX.browserPreviewing()) { e.preventDefault(); HX.stopBrowserPreview(); return; }
+    if (e.key === 'Escape' && !e.repeat && HX.cardKey(e.key)) { e.preventDefault(); return; }       /* Esc cancels the newest card; Enter approves nothing from here */
     const k = e.key;
     const beat = HX.pos();
     const hidden = (t) => !!(t && HX.groups && HX.groups.hidden(t));     /* folded away in a group: not on screen */

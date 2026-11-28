@@ -1240,6 +1240,12 @@ def handle_get(path, q, token):
         return 200, dict(st, daw_mode=STATE["daw"], available=available(), addon=addon)
     if path == "/api/daw/import":
         return 200, import_status(str(q.get("job") or ""))
+    if path == "/api/daw/places":
+        return 200, {"places": places_list()}
+    if path == "/api/daw/places/files":
+        return _place_files_route(str(q.get("place") or ""))
+    if path == "/api/daw/places/audio":
+        return _place_audio_route(str(q.get("place") or ""), str(q.get("file") or ""))
     return None
 
 
@@ -1346,7 +1352,263 @@ def handle_post(path, body):
             return 404, {"error": str(e)}
         except Exception as e:                        # a damaged file: say so, never break the page
             return 500, {"error": f"could not read the session file: {e}"}
+    if path == "/api/daw/places":
+        action = _text(body, "action")
+        if action == "add":
+            return 200, place_add(_text(body, "path"), _text(body, "name", required=False))
+        if action == "remove":
+            return 200, place_remove(_text(body, "id"))
+        raise ValueError("action must be \"add\" or \"remove\"")
     return None
+
+
+# ---------------------------------------------------------------- Browser Places (read-only audio files + preview)
+AUDIO_EXTS = {
+    ".wav": "audio/wav",
+    ".aif": "audio/aiff",
+    ".aiff": "audio/aiff",
+    ".flac": "audio/flac",
+    ".mp3": "audio/mpeg",
+}
+MAX_PLACES = 12
+MAX_PLACE_FILES = 500
+MAX_PREVIEW_BYTES = 100 * 1024 * 1024
+
+
+def _session_audio_dir():
+    """The open session's own audio folder (interchange/<stem>/audiofiles when present, else the session folder)."""
+    s = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
+    if not s:
+        return None
+    p = Path(s)
+    sdir = p.parent if p.suffix == ".ardour" else p
+    if not sdir.is_dir():
+        return None
+    cand = sdir / "interchange" / p.stem / "audiofiles"
+    if cand.is_dir():
+        return cand
+    inter = sdir / "interchange"
+    if inter.is_dir():
+        for sub in sorted(inter.iterdir()):
+            af = sub / "audiofiles"
+            if af.is_dir():
+                return af
+    return sdir
+
+
+def _user_places():
+    raw = _conf().get("places")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("path"), str):
+            out.append({
+                "id": item["id"],
+                "name": str(item.get("name") or Path(item["path"]).name or item["path"]),
+                "path": item["path"],
+            })
+    return out[:MAX_PLACES]
+
+
+def _save_user_places(items):
+    from hypnomix.core import atomic
+    c = _conf()
+    c["places"] = items[:MAX_PLACES]
+    conf_path().parent.mkdir(parents=True, exist_ok=True)
+    atomic.write_json(conf_path(), c)
+
+
+def places_list():
+    """The Browser's Places: the open session's audio folder (if any) plus user-added folders from daw.json."""
+    out = []
+    sdir = _session_audio_dir()
+    if sdir is not None:
+        out.append({"id": "session", "name": "This Project", "kind": "session", "path": str(sdir), "exists": True})
+    for p in _user_places():
+        out.append({
+            "id": p["id"],
+            "name": p["name"],
+            "kind": "user",
+            "path": p["path"],
+            "exists": Path(p["path"]).expanduser().is_dir(),
+        })
+    return out
+
+
+def place_add(path_str, name=None):
+    _fits(path_str)
+    try:
+        p = Path(path_str).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ValueError(f"folder not found: {path_str}") from None
+    if not p.is_dir():
+        raise ValueError(f"not a folder: {path_str}")
+    items = _user_places()
+    for existing in items:
+        try:
+            if Path(existing["path"]).expanduser().resolve(strict=True) == p:
+                return {"places": places_list()}
+        except (OSError, RuntimeError):
+            pass
+    if len(items) >= MAX_PLACES:
+        raise ValueError(f"at most {MAX_PLACES} Places can be added")
+    label = (name.strip() if isinstance(name, str) and name.strip() else p.name) or str(p)
+    items.append({"id": "u" + secrets.token_hex(4), "name": label, "path": str(p)})
+    _save_user_places(items)
+    return {"places": places_list()}
+
+
+def place_remove(place_id):
+    if place_id == "session":
+        raise ValueError("This Project cannot be removed")
+    items = [p for p in _user_places() if p["id"] != place_id]
+    _save_user_places(items)
+    return {"places": places_list()}
+
+
+def _resolve_place_root(place_id):
+    entry = next((p for p in places_list() if p["id"] == place_id), None)
+    if entry is None:
+        raise LookupError(f"unknown place: {place_id}")
+    root = Path(entry["path"]).expanduser()
+    if not root.exists() or not root.is_dir():
+        raise FileNotFoundError(f"folder not found: {entry['name']}")
+    return root.resolve(strict=True)
+
+
+def _resolve_place_file(place_id, rel):
+    """Resolve a relative file path strictly inside a Place, refusing .. escapes, symlinks out, and non-audio files."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel:
+        raise PermissionError("invalid file path")
+    _fits(rel)
+    if rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel):
+        raise PermissionError("path escapes place")
+    parts = re.split(r"[\\/]", rel)
+    if any(part in ("", ".", "..") for part in parts):
+        raise PermissionError("path escapes place")
+    root = _resolve_place_root(place_id)
+    cand = root.joinpath(*parts)
+    real = Path(os.path.realpath(str(cand)))
+    if not real.is_relative_to(root):
+        raise PermissionError("path escapes place")
+    if not real.exists() or not real.is_file():
+        raise FileNotFoundError("file not found")
+    ext = cand.suffix.lower()
+    real_ext = real.suffix.lower()
+    if ext not in AUDIO_EXTS or real_ext not in AUDIO_EXTS:
+        raise PermissionError("not an audio file")
+    return real, AUDIO_EXTS[real_ext]
+
+
+def _audio_meta(path):
+    """Cheaply read (duration_seconds, sample_rate) from wav, aif/aiff, or flac headers; (None, None) otherwise."""
+    ext = path.suffix.lower()
+    try:
+        if ext == ".wav":
+            import wave
+            with wave.open(str(path), "rb") as w:
+                sr = w.getframerate()
+                frames = w.getnframes()
+                return (round(frames / sr, 3) if sr > 0 else None, sr if sr > 0 else None)
+        if ext == ".flac":
+            with open(path, "rb") as fh:
+                hdr = fh.read(26)
+            if len(hdr) >= 26 and hdr[:4] == b"fLaC" and (hdr[4] & 0x7F) == 0:
+                sr = (hdr[18] << 12) | (hdr[19] << 4) | (hdr[20] >> 4)
+                total = ((hdr[21] & 0x0F) << 32) | int.from_bytes(hdr[22:26], "big")
+                return (round(total / sr, 3) if sr > 0 and total > 0 else None, sr if sr > 0 else None)
+        if ext in (".aif", ".aiff"):
+            import struct
+            with open(path, "rb") as fh:
+                head = fh.read(12)
+                if len(head) < 12 or head[:4] != b"FORM" or head[8:12] not in (b"AIFF", b"AIFC"):
+                    return None, None
+                for _ in range(16):
+                    ck = fh.read(8)
+                    if len(ck) < 8:
+                        break
+                    cid, clen = ck[:4], struct.unpack(">I", ck[4:8])[0]
+                    if cid == b"COMM" and clen >= 18:
+                        comm = fh.read(18)
+                        frames = struct.unpack(">I", comm[2:6])[0]
+                        exp = struct.unpack(">H", comm[8:10])[0] & 0x7FFF
+                        mant = struct.unpack(">Q", comm[10:18])[0]
+                        sr = int(round(mant * (2.0 ** (exp - 16383 - 63)))) if exp else 0
+                        return (round(frames / sr, 3) if sr > 0 else None, sr if sr > 0 else None)
+                    fh.seek(clen + (clen & 1), 1)
+    except Exception:
+        pass
+    return None, None
+
+
+def place_files(place_id):
+    """List audio files inside a Place (never outside it, never following symlinks out)."""
+    root = _resolve_place_root(place_id)
+    found = []
+    truncated = False
+    for dirpath, dirnames, filenames in os.walk(str(root), followlinks=False):
+        dirnames.sort()
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            ext = os.path.splitext(fname)[1].lower()
+            if ext not in AUDIO_EXTS:
+                continue
+            full = Path(dirpath) / fname
+            real = Path(os.path.realpath(str(full)))
+            if not real.is_relative_to(root) or not real.is_file() or real.suffix.lower() not in AUDIO_EXTS:
+                continue
+            if len(found) >= MAX_PLACE_FILES:
+                truncated = True
+                break
+            rel = full.relative_to(root).as_posix()
+            dur, sr = _audio_meta(real)
+            try:
+                size = real.stat().st_size
+            except OSError:
+                continue
+            found.append({
+                "name": fname,
+                "rel": rel,
+                "path": str(real),
+                "ext": ext[1:],
+                "size": size,
+                "duration": dur,
+                "sample_rate": sr,
+            })
+        if truncated:
+            break
+    return {"place": place_id, "files": found, "truncated": truncated}
+
+
+def _place_files_route(place_id):
+    try:
+        return 200, place_files(place_id)
+    except LookupError as e:
+        return 404, {"error": str(e)}
+    except FileNotFoundError as e:
+        return 404, {"error": str(e)}
+    except PermissionError as e:
+        return 403, {"error": str(e)}
+
+
+def _place_audio_route(place_id, rel):
+    try:
+        real, ctype = _resolve_place_file(place_id, rel)
+        size = real.stat().st_size
+        if size > MAX_PREVIEW_BYTES:
+            return 413, {"error": "audio file too large to preview"}
+        return 200, real.read_bytes(), ctype, {"Accept-Ranges": "none"}
+    except LookupError as e:
+        return 404, {"error": str(e)}
+    except FileNotFoundError as e:
+        return 404, {"error": str(e)}
+    except PermissionError as e:
+        return 403, {"error": str(e)}
+    except OSError as e:
+        return 404, {"error": str(e)}
 
 
 # ---------------------------------------------------------------- importing another DAW's project

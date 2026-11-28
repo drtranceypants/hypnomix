@@ -558,10 +558,11 @@
       return { t, row, x, beat: x > lanesWrap.clientWidth ? HX.pos() : Math.max(0, snap(B(x))) };   // on a track header: at the playhead
     };
     const files = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    const browserAudio = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-audio');
     const hide = () => { mark.style.display = line.style.display = 'none'; };
     /* the whole lane area takes drops, also the empty space under the tracks (new tracks) */
     body.addEventListener('dragover', (e) => {
-      if (!files(e)) return;
+      if (!files(e) && !browserAudio(e)) return;
       e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
       const tg = target(e);
       line.style.display = ''; line.style.left = X(tg.beat) + 'px';
@@ -571,10 +572,22 @@
     });
     body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) hide(); });
     body.addEventListener('drop', async (e) => {
-      if (!files(e)) return;
+      const isBrowser = browserAudio(e);
+      if (!files(e) && !isBrowser) return;
       e.preventDefault(); hide();
-      const tg = target(e), list = Array.from(e.dataTransfer.files);
+      const tg = target(e);
       if (!HX.mcp.connected) return HX.toast('Importing needs the engine: connect first', 3200);
+      if (isBrowser) {
+        try {
+          const data = JSON.parse(e.dataTransfer.getData('application/x-hypnomix-audio') || '{}');
+          if (!data.path) return;
+          HX.toast('Importing ' + (data.name || data.path.split('/').pop()) + '…', 60000);
+          const r = await HX.importAudio([data.path], { trackId: tg.t && tg.t.id, beat: tg.beat });
+          reportImport(r);
+        } catch (err) { HX.toast('Import failed: ' + err.message, 4200); HX.log('err', 'import · ' + err.message); }
+        return;
+      }
+      const list = Array.from(e.dataTransfer.files);
       try {
         const paths = [];
         for (const [i, f] of list.entries()) {
