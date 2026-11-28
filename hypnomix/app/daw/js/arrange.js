@@ -251,8 +251,9 @@
       const label = c.name + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? '  · reading peaks…' : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
       ctx.fillText(label, Math.max(x, 0) + 4, y + head / 2 + 0.5);
     }
-    if (c.fx && c.fx.length) {
-      const badge = 'FX ' + c.fx.length;
+    const fxN = (c.fx && c.fx.length) || c.fxCount || 0;
+    if (fxN) {
+      const badge = 'FX ' + fxN;
       ctx.font = '700 9px ' + HX.css('--mono');
       const bw = Math.ceil(ctx.measureText(badge).width) + 8;
       const bh0 = Math.min(13, Math.max(10, head || hgt - 2));

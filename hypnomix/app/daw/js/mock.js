@@ -296,50 +296,78 @@
     },
     async list(c) {
       if (this.isLive() && c.real) {
-        const res = await HX.mcp.call('region_fx_list', { regionId: c.id });
-        c.fx = (res && res.effects) || [];
+        const res = await HX.mcp.call('region_fx_list', { region_id: c.id }, { quiet: true });
+        const raw = (res && res.fx) || [];
+        const items = await Promise.all(raw.map(async (item) => {
+          let params = [];
+          try {
+            const d = await HX.mcp.call('region_fx_get_description', { region_id: c.id, index: item.index }, { quiet: true });
+            params = ((d && d.parameters) || [])
+              .filter((p) => p.isControl && p.isInput && !p.isHidden)
+              .map((p) => ({
+                n: p.label, v: p.currentValue, min: p.lower, max: p.upper, unit: '', control: p.index,
+              }));
+          } catch (e) {}
+          return {
+            id: 'rfx-' + item.index,
+            index: item.index,
+            pluginId: item.plugin_id,
+            name: item.name,
+            on: item.enabled !== false,
+            params,
+          };
+        }));
+        c.fx = items;
+        c.fxCount = items.length;
         return c.fx;
       }
-      return HX.mockRegionFx.list(c.id).effects;
+      const list = HX.mockRegionFx.list(c.id).effects;
+      c.fxCount = list.length;
+      return list;
     },
     async add(t, c, plugin) {
       if (this.isLive() && c.real) {
-        await HX.mcp.call('region_fx_add', { regionId: c.id, pluginId: plugin.pluginId || plugin.uniqueId });
+        await HX.mcp.call('region_fx_add', { region_id: c.id, plugin_id: plugin.pluginId || plugin.uniqueId });
         await this.list(c);
       } else {
         HX.mockRegionFx.add(c.id, plugin);
-        HX.log('mock', 'region_fx_add ' + JSON.stringify({ regionId: c.id, plugin: plugin.name }));
+        c.fxCount = (c.fx && c.fx.length) || 0;
+        HX.log('mock', 'region_fx_add ' + JSON.stringify({ region_id: c.id, plugin: plugin.name }));
       }
       HX.emit('select');
       HX.emit('session');
     },
     async remove(t, c, fx) {
       if (this.isLive() && c.real) {
-        await HX.mcp.call('region_fx_remove', { regionId: c.id, fxId: fx.id });
+        await HX.mcp.call('region_fx_remove', { region_id: c.id, index: fx.index });
         await this.list(c);
       } else {
         HX.mockRegionFx.remove(c.id, fx.id);
-        HX.log('mock', 'region_fx_remove ' + JSON.stringify({ regionId: c.id, fxId: fx.id }));
+        c.fxCount = (c.fx && c.fx.length) || 0;
+        HX.log('mock', 'region_fx_remove ' + JSON.stringify({ region_id: c.id, index: fx.index }));
       }
       HX.emit('select');
       HX.emit('session');
     },
     async setEnabled(t, c, fx, on) {
       if (this.isLive() && c.real) {
-        await HX.mcp.call('region_fx_set_enabled', { regionId: c.id, fxId: fx.id, enabled: !!on });
+        await HX.mcp.call('region_fx_set_enabled', { region_id: c.id, index: fx.index, enabled: !!on });
         await this.list(c);
       } else {
         HX.mockRegionFx.setEnabled(c.id, fx.id, on);
-        HX.log('mock', 'region_fx_set_enabled ' + JSON.stringify({ regionId: c.id, fxId: fx.id, enabled: !!on }));
+        HX.log('mock', 'region_fx_set_enabled ' + JSON.stringify({ region_id: c.id, index: fx.index, enabled: !!on }));
       }
       HX.emit('select');
     },
     async setParam(t, c, fx, pIdx, val) {
       if (this.isLive() && c.real) {
-        await HX.mcp.call('region_fx_set_param', { regionId: c.id, fxId: fx.id, index: pIdx, value: val });
+        const p = fx.params && fx.params[pIdx];
+        const control = p && p.control != null ? p.control : pIdx;
+        await HX.mcp.call('region_fx_set_parameter', { region_id: c.id, index: fx.index, control, value: val });
+        if (p) p.v = val;
       } else {
         HX.mockRegionFx.setParam(c.id, fx.id, pIdx, val);
-        HX.log('mock', 'region_fx_set_param ' + JSON.stringify({ regionId: c.id, fxId: fx.id, index: pIdx, value: val }));
+        HX.log('mock', 'region_fx_set_parameter ' + JSON.stringify({ region_id: c.id, index: fx.index, control: pIdx, value: val }));
       }
       HX.emit('select');
     },

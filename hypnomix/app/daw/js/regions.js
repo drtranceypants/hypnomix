@@ -186,6 +186,10 @@
         if (f) HX.emit('param', { trackId: f.track.id, param: 'regionFades', key: c.id });
       }
     }
+    if (typeof info.fx_count === 'number' && info.fx_count !== c.fxCount) {
+      c.fxCount = info.fx_count;
+      HX.arrange.dirty = true;
+    }
   }
   HX.readRegionInfo = readGain;
   async function fillCoarse(c) {
