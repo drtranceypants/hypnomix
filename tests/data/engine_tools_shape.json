@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (157 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (165 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -1770,11 +1770,16 @@
      "items": {
       "type": "object"
      }
+    },
+    "add": {
+     "type": "array",
+     "items": {
+      "type": "object"
+     }
     }
    },
    "required": [
-    "regionId",
-    "edits"
+    "regionId"
    ],
    "title_len": 15
   },
@@ -3709,6 +3714,134 @@
     "bar"
    ],
    "title_len": 9
+  },
+  {
+   "name": "transport_set_click",
+   "desc_len": 48,
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "gainDb": {
+     "type": "number"
+    }
+   },
+   "required": [],
+   "title_len": 15
+  },
+  {
+   "name": "transport_set_count_in",
+   "desc_len": 52,
+   "properties": {
+    "bars": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 8
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [],
+   "title_len": 18
+  },
+  {
+   "name": "midi_note_preview",
+   "desc_len": 54,
+   "properties": {
+    "trackId": {
+     "type": "string"
+    },
+    "note": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127
+    },
+    "velocity": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 127
+    },
+    "durationMs": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 5000
+    }
+   },
+   "required": [
+    "trackId",
+    "note"
+   ],
+   "title_len": 17
+  },
+  {
+   "name": "region_reverse",
+   "desc_len": 46,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "regionId"
+   ],
+   "title_len": 14
+  },
+  {
+   "name": "region_slip",
+   "desc_len": 54,
+   "properties": {
+    "regionId": {
+     "type": "string"
+    },
+    "deltaSamples": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "regionId",
+    "deltaSamples"
+   ],
+   "title_len": 11
+  },
+  {
+   "name": "session_save_as",
+   "desc_len": 52,
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "title_len": 15
+  },
+  {
+   "name": "session_save_template",
+   "desc_len": 52,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "title_len": 21
+  },
+  {
+   "name": "session_list_templates",
+   "desc_len": 46,
+   "properties": {},
+   "required": [],
+   "title_len": 22
   }
  ]
 }

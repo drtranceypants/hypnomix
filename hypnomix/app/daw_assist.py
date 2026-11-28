@@ -37,6 +37,8 @@ READ_ONLY = frozenset({
     # live warp (only an engine that lists it has it): the unit cache, its renders and the regions that stretch as
     # they play. Its `reset` clears those counters, which the person may be reading: taken out of the call (STRIP_ARGS).
     "warp_status",
+    # batch D: listing saved session templates is a pure read.
+    "session_list_templates",
 })
 
 
@@ -642,6 +644,13 @@ TITLES = {
     "automation_write": "Write automation", "automation_clear": "Clear automation",
     "automation_set_state": "Switch automation playback on or off",
     "tempo_set_points": "Change the tempo map", "tempo_set_meter": "Change the time signature",
+    "transport_set_click": "Switch the metronome click on or off",
+    "transport_set_count_in": "Set the recording count-in",
+    "midi_note_preview": "Preview a MIDI note",
+    "region_reverse": "Reverse a region",
+    "region_slip": "Slip a region's audio",
+    "session_save_as": "Save the session to a new folder",
+    "session_save_template": "Save the session as a template",
 }
 
 
@@ -738,6 +747,14 @@ UNDO_NOTES = {
     "warp_set_options": ("back", "Not an undo step and not saved: it lasts until the engine is stopped. Set the old "
                                  "values again with another card (the card shows them) to take it back."),
     "tempo_set_meter": ("step", "One undo step in the engine: Undo puts the old time signature back."),
+    # batch D
+    "transport_set_click": ("play", "Playback only: nothing in the session's content changes."),
+    "transport_set_count_in": ("back", "Not an engine undo step: set the old count-in again with another card."),
+    "midi_note_preview": ("play", "Playback only: nothing in the session's content changes."),
+    "region_reverse": ("step", "One undo step in the engine: Undo reverses it back."),
+    "region_slip": ("step", "One undo step in the engine: Undo slips it back."),
+    "session_save_as": ("none", "Writes a new session copy; the original session is untouched."),
+    "session_save_template": ("none", "Writes a template outside the session; the session itself does not change."),
 }
 UNDO_TEXT = {
     "step": "One undo step in the engine: Undo takes it back.",
@@ -964,6 +981,8 @@ OPTIONAL_GROUPS = {"mpe": MPE_TOOLS, "automation": AUTOMATION_TOOLS, "tempo": TE
 # the other warp tools, so no new group and nothing more in the core; offered only when the engine lists them.
 LIVE_WARP_TOOLS = frozenset("""region_set_warp_mode region_set_follow_tempo region_bake_warp warp_status
     warp_set_options""".split())
+BATCHD_TOOLS = frozenset("""transport_set_click transport_set_count_in midi_note_preview region_reverse region_slip
+    session_save_as session_save_template session_list_templates""".split())
 
 
 def groups_for(names):

@@ -1664,7 +1664,7 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         order = [g for g in DA.GROUPS if g != "regions"] + ["regions"]
         away = []
         again = DA.offered(names, enabled=order, put_away=away)
-        self.assertEqual(away, ["markers", "transport"])
+        self.assertEqual(away, ["markers", "transport", "plugins"])
         self.assertIn("region_move_to_sample", again)
         self.assertLessEqual(len(again), DA.MAX_OFFERED)
         few = DA.offered(names, enabled=("regions",))
@@ -1737,10 +1737,10 @@ class MidiInputsAndMpe(unittest.TestCase):
     def test_the_shape_has_the_eight_and_its_note_says_how_many(self):
         note = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["note"]
         self.assertIn(f"({N_TOOLS} tools)", note)
-        self.assertEqual(N_TOOLS, 157)
-        self.assertEqual(self.names[-16:-8], list(self.MPE))              # the engine's own order (automation and tempo after them)
+        self.assertEqual(N_TOOLS, 165)
+        self.assertEqual(self.names[-24:-16], list(self.MPE))              # the engine's own order (automation, tempo, batch D after them)
         self.assertEqual(set(self.MPE), DA.MPE_TOOLS)
-        self.assertEqual(len(self.without()), 149)
+        self.assertEqual(len(self.without()), 157)
         mpe = next(t for t in self.tools if t["name"] == "track_set_mpe")["inputSchema"]
         self.assertEqual(mpe["required"], ["track_id", "zone"])
         self.assertEqual(mpe["properties"]["zone"]["enum"], ["off", "lower", "upper"])
@@ -1825,7 +1825,7 @@ class MidiInputsAndMpe(unittest.TestCase):
         self.assertTrue(DA.CORE <= set(full))
         self.assertIn("session_save", full)
         self.assertTrue(set(cut) <= set(DA.SECOND_FORMS) | DA.NEVER_OFFERED | {n for n in self.names if DA.group_of(n) in away}, cut)
-        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS]     # 144: no group put away
+        mpe_engine = [n for n in self.names if n not in DA.AUTOMATION_TOOLS | DA.TEMPO_TOOLS | DA.LIVE_WARP_TOOLS | DA.BATCHD_TOOLS]     # 144: no group put away
         cut_mpe, away_mpe = [], []
         self.assertLessEqual(len(DA.offered(mpe_engine, enabled=DA.GROUPS, cut=cut_mpe, put_away=away_mpe)), DA.MAX_OFFERED)
         self.assertEqual(away_mpe, [])
@@ -1913,7 +1913,7 @@ class AutomationAndTempo(unittest.TestCase):
         return sent, CH.CHAT["daw_tools"]["daw_more_tools"]
 
     def test_the_shape_has_them_at_the_end_in_the_engines_order(self):
-        self.assertEqual(self.names[-8:], list(self.AUTO + self.TEMPO))
+        self.assertEqual(self.names[-16:-8], list(self.AUTO + self.TEMPO))
         self.assertEqual(set(self.AUTO), DA.AUTOMATION_TOOLS)
         self.assertEqual(set(self.TEMPO), DA.TEMPO_TOOLS)
         w = next(t for t in self.tools if t["name"] == "automation_write")["inputSchema"]
