@@ -22,7 +22,8 @@
   let busy = false;
 
   function isStreamBus(t) {
-    return !!(t && !t.isMaster && (t.isStream || (t.isReturn && t.name === BUS_NAME))); // a bus only: never a track someone named "Stream"
+    /* a bus only: never a track someone named "Stream" */
+    return !!(t && !t.isMaster && (t.isStream || (t.isReturn && /^Stream( \d+)?$/.test(t.name))));
   }
 
   function findBus() {
@@ -141,18 +142,36 @@
 
   /* one call per channel: route_id, channel, port; exclusive so the bus no longer also feeds Master */
   async function connectPair(busId, ports, exclusive) {
+    const res = [];
     for (let ch = 0; ch < 2; ch++) {
-      await HX.mcp.call('route_connect_output', {
+      res.push(await HX.mcp.call('route_connect_output', {
         route_id: busId,
         channel: ch,
         port: ports[ch] || ports[0],
         exclusive: exclusive !== false,
-      });
+      }));
     }
+    return res;
+  }
+
+  /* the engine names a bus's input ports with its client prefix ("<client>:<bus>/audio_in 1"); the prefix is read
+     from a connection the engine just reported (a bus's output starts on Master's input), else the app's own */
+  const CLIENT_PREFIX = 'hypnomix:';
+  function clientPrefix(results) {
+    for (const r of results || []) {
+      for (const p of (r && r.previous) || []) {
+        const m = /^([^:/]+:)[^/]+\/audio_in \d+$/.exec(String(p));
+        if (m) return m[1];
+      }
+    }
+    return CLIENT_PREFIX;
+  }
+  function busInputPorts(prefix, name) {
+    return [prefix + name + '/audio_in 1', prefix + name + '/audio_in 2'];
   }
 
   function extractInputPorts(io, busName) {
-    const name = (io && io.name) || busName || BUS_NAME;
+    const name = busName || (io && io.name) || BUS_NAME;
     const fromList = (list) => (list || []).map((x) => {
       if (typeof x === 'string') return x;
       if (x && typeof x === 'object' && !Array.isArray(x)) return x.port || x.name || '';
@@ -161,7 +180,7 @@
     }).filter(Boolean);
     const found = fromList(io && (io.inputPorts || io.input_ports || io.inputs));
     if (found.length >= 2) return found.slice(0, 2);
-    return [name + '/audio_in 1', name + '/audio_in 2'];
+    return busInputPorts(CLIENT_PREFIX, name);
   }
 
   async function routeBusOutput(bus, pair) {
@@ -186,7 +205,10 @@
       const master = HX.S && HX.S.session && HX.S.session.master;
       if (HX.mcp && HX.mcp.connected) {
         const added = await HX.mcp.call('buses_add', { type: 'audio', name: BUS_NAME, count: 1, inputChannels: 2, outputChannels: 2 });
-        let busId = added && (added.id || (added.ids && added.ids[0]) || (added.bus && added.bus.id));
+        const made = added && added.created && added.created.routes && added.created.routes[0];
+        let busId = added && (added.id || (added.ids && added.ids[0]) || (added.bus && added.bus.id) || (made && made.id));
+        /* the engine adds a number if the name is taken */
+        const busName = (made && made.name) || BUS_NAME;
         if (!busId) {
           const tl = await HX.mcp.call('tracks_list', { includeHidden: false }, { quiet: true });
           const found = ((tl && tl.tracks) || []).find((r) => r.name === BUS_NAME);
@@ -194,19 +216,17 @@
         }
         if (!busId) throw new Error('the engine did not return the Stream bus');
         let streamInPorts = null;
+        let prefix = CLIENT_PREFIX;
         let masterConnected = false;
         try {
           // Order matters: move Stream's output off Master first (exclusive: true) to avoid a feedback loop,
           // then read Stream's input ports and connect Master's output to them (exclusive: false) so Master's
           // own hardware output stays connected.
           if (chosen && HX.mcp.has('route_connect_output')) {
-            await connectPair(busId, chosen.ports, true);
+            prefix = clientPrefix(await connectPair(busId, chosen.ports, true));
           }
           if (master && HX.mcp.has('route_connect_output')) {
-            const io = HX.mcp.has('track_get_io')
-              ? await HX.mcp.call('track_get_io', { track_id: busId }, { quiet: true })
-              : null;
-            streamInPorts = extractInputPorts(io, BUS_NAME);
+            streamInPorts = busInputPorts(prefix, busName);
             await connectPair(master.id, streamInPorts, false);
             masterConnected = true;
           }
@@ -292,12 +312,7 @@
       const master = HX.S && HX.S.session && HX.S.session.master;
       if (real) {
         if (master && HX.mcp.has('route_disconnect_output')) {
-          let ports = bus.streamInputPorts;
-          if (!ports && HX.mcp.has('track_get_io')) {
-            const io = await HX.mcp.call('track_get_io', { track_id: bus.id }, { quiet: true }).catch(() => null);
-            ports = extractInputPorts(io, bus.name);
-          }
-          ports = ports || [bus.name + '/audio_in 1', bus.name + '/audio_in 2'];
+          const ports = bus.streamInputPorts || busInputPorts(CLIENT_PREFIX, bus.name);
           for (let ch = 0; ch < 2; ch++) {
             await HX.mcp.call('route_disconnect_output', { route_id: master.id, channel: ch, port: ports[ch] }).catch(() => {});
           }

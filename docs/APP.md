@@ -287,6 +287,8 @@ mute, solo or plug-in on/off is read back until the engine shows it (it applies 
 key, without the engine, or with the page opened outside the app, the Assistant column is the scripted demo
 (marked **DEMO · SCRIPTED**): its proposals are real edits on the same path as yours, but its replies are canned.
 
+**Streaming output** (`daw/js/streamout.js`). Add makes a stereo bus `Stream` (`buses_add`), moves its outputs to the chosen hardware pair first (`route_connect_output`, `exclusive: true`), then connects Master's outputs to the bus's inputs (`exclusive: false`), so Master keeps its own hardware out and nothing loops (the engine refuses the other order). The input port names are `<client>:<bus name>/audio_in N`; the client prefix is read from the `previous` list the first call returns, and the bus name is the one the engine reports (it adds a number when the name is taken). Remove disconnects Master from the bus, then `track_remove` (asks first; not one engine undo step, and a removed bus cannot be undone). A limiter and, when the engine lists one, a Probe device are added to the bus; LUFS comes only from a Probe, otherwise the bus level shows with "LUFS not available". Per-bus correlation is a follow-up.
+
 **Mixer, meters, devices and transport on the engine** (`daw/js/live.js`). **The meter stream** comes first: the
 engine measures every route off the audio thread and pushes about 20 frames a second over a WebSocket on a loopback
 port of its own (MCP `meters_stream_info` gives `ws://127.0.0.1:PORT/meters?token=T`). The page opens

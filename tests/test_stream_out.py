@@ -76,7 +76,6 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         self.assertIn("io_list_hardware", names)
         self.assertIn("buses_add", names)
         self.assertNotIn("track_add_send", names)
-        self.assertIn("track_get_io", names)
         self.assertIn("route_connect_output", names)
         self.assertIn("plugin_add_by_plugin_id", names)
         self.assertIn("plugin_set_parameter_by_index_value", names)
@@ -85,7 +84,7 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         self.assertEqual(len(add_route_calls), 4)
         self.assertTrue(all(c["route_id"] == "bus-stream" and c["exclusive"] is True for c in add_route_calls[:2]))
         self.assertTrue(all(c["route_id"] == "m" and c["exclusive"] is False for c in add_route_calls[2:]))
-        self.assertEqual([c["port"] for c in add_route_calls[2:]], ["Stream/audio_in 1", "Stream/audio_in 2"])
+        self.assertEqual([c["port"] for c in add_route_calls[2:]], ["hypnomix:Stream/audio_in 1", "hypnomix:Stream/audio_in 2"])
         self.assertEqual(sorted({c["channel"] for c in add_route_calls[:2]}), [0, 1])
         self.assertEqual(sorted({c["channel"] for c in add_route_calls[2:]}), [0, 1])
         hw = [c[1] for c in out["calls"] if c[0] == "io_list_hardware"]
@@ -101,8 +100,35 @@ console.log(JSON.stringify({ addedCalls, calls, busAfterAdd, masterFaderAfterAdd
         disc_calls = [c[1] for c in out["calls"] if c[0] == "route_disconnect_output"]
         self.assertEqual(len(disc_calls), 2)
         self.assertTrue(all(c["route_id"] == "m" for c in disc_calls))
-        self.assertEqual([c["port"] for c in disc_calls], ["Stream/audio_in 1", "Stream/audio_in 2"])
+        self.assertEqual([c["port"] for c in disc_calls], ["hypnomix:Stream/audio_in 1", "hypnomix:Stream/audio_in 2"])
         self.assertLess(all_names.index("route_disconnect_output"), all_names.index("track_remove"))
+
+    def test_real_engine_shapes_prefix_and_numbered_name(self):
+        out = run_node("""
+const calls = [];
+const HX = window.HX;
+HX.S = { session: { tracks: [], returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, sends: [] } } };
+HX.liveEngine = { plugins: [], async refresh() { HX.S.session.returns.push({ id: '9', name: 'Stream 2', isReturn: true, real: true, devices: [], sends: [], meter: { pk: -120 } }); } };
+HX.mcp = {
+  connected: true,
+  has: () => true,
+  async call(name, args) {
+    calls.push([name, args]);
+    if (name === 'io_list_hardware') return { ports: [{ port: 'system:playback_1', channel: 0 }, { port: 'system:playback_2', channel: 1 }] };
+    if (name === 'buses_add') return { created: { count: 1, routes: [{ id: '9', name: 'Stream 2' }] } };
+    if (name === 'route_connect_output' && args.route_id === '9') return { previous: ['eng:Master/audio_in ' + (args.channel + 1)] };
+    return {};
+  },
+};
+await S.add();
+const busFound = !!S.findBus();
+await S.remove.call(null);
+console.log(JSON.stringify({ calls, busFound }));
+""")
+        self.assertTrue(out["busFound"])
+        m = [c[1]["port"] for c in out["calls"] if c[0] == "route_connect_output" and c[1]["route_id"] == "m"]
+        self.assertEqual(m, ["eng:Stream 2/audio_in 1", "eng:Stream 2/audio_in 2"])
+        self.assertTrue(any(c[0] == "track_remove" and c[1]["track_id"] == "9" for c in out["calls"]))
 
     def test_remove_asks_first_and_failed_add_leaves_no_bus(self):
         out = run_node("""
