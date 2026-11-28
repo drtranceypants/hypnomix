@@ -127,7 +127,7 @@ HX.groups = null; HX.preview = null; HX.liveEngine = { PALETTE: ['#111111', '#22
 HX.modalOpen = function () { return !!document.querySelector('.hx-confirm, .connect-pop, .hx-swatches, #helpOverlay:not([hidden])'); };
 var edits = [];
 HX.edit = function (op, v) { edits.push(op.param + '=' + v); };
-['unwatchVisible', 'selectPress', 'select', 'deleteTrack', 'posToDb'].forEach(function (k) { HX[k] = function () { return 0; }; });
+['unwatchVisible', 'selectPress', 'select', 'deleteTrack', 'posToDb', 'markHeld'].forEach(function (k) { HX[k] = function () { return 0; }; });
 HX.isTrackSelected = function () { return false; }; HX.track = function () { return null; }; HX.allTracks = function () { return []; };
 """
 
@@ -321,11 +321,11 @@ function mkId(tag, id, parent) { var e = new El(tag); e.id = id; byId['#' + id] 
 var appEl = mkId('div', 'app');
 ['viewTabs', 'transport', 'browser', 'main', 'devices', 'assistant', 'demoBadge', 'noEngine', 'noEngineTitle', 'noEngineBody', 'noEngineErr', 'noEngineBtns',
  'sessionName', 'engineStatus', 'connectLabel', 'tempo', 'timecode', 'bbt', 'saveDot', 'saveBtn', 'playBtn', 'stopBtn', 'recBtn', 'loopBtn', 'metroBtn',
- 'btnHelp', 'btnConnect', 'btnTheme', 'btnUndo', 'btnRedo', 'btnSave', 'helpOverlay', 'infoBar', 'dockToggle', 'followBtn'].forEach(function (id) {
+ 'btnHelp', 'btnConnect', 'btnTheme', 'btnUndo', 'btnRedo', 'btnSave', 'helpOverlay', 'infoBar', 'dockToggle', 'followBtn', 'timeSig'].forEach(function (id) {
   var tag = /^btn|Btn$/.test(id) ? 'button' : 'div';
   var el = mkId(tag, id, appEl);
   if (id === 'helpOverlay') el.hidden = true;
-  if (id === 'tempo') { var p = new El('div'); appEl.append(p); p.append(el); el.parentElement = p; }
+  if (id === 'tempo' || id === 'timeSig') { var p = new El('div'); appEl.append(p); p.append(el); el.parentElement = p; }
 });
 HX.$ = function (s) {
   if (byId[s]) return byId[s];
@@ -356,6 +356,8 @@ HX.toggle = function () { pageActions.push('toggle'); };
 HX.edit = function (op) { pageActions.push('edit:' + op.param); };
 HX.select = function (id) { pageActions.push('select:' + id); };
 HX.cardKey = function () { return false; };
+HX.isSimple = function () { return false; }; HX.readLayout = function () { return 'full'; }; HX.saveLayout = function () {};
+HX.prefs = HX.prefs || { get: function () { return null; }, set: function () {} };
 """
 
 APP_BODY = r"""
@@ -423,6 +425,8 @@ class HelpAndConnectPopoverByKeyboard(unittest.TestCase):
             + APP_PRELUDE
             + (DAW / "js" / "util.js").read_text(encoding="utf-8")
             + "\n"
+            + (DAW / "js" / "shortcuts.js").read_text(encoding="utf-8")
+            + "\n"
             + (DAW / "js" / "app.js").read_text(encoding="utf-8")
             + "\n"
             + APP_BODY
@@ -436,10 +440,10 @@ class HelpAndConnectPopoverByKeyboard(unittest.TestCase):
         # Help overlay
         self.assertTrue(out["helpOpen"])
         self.assertTrue(out["helpModal"])
-        self.assertEqual(out["helpFirstFocus"], "Tour 1")
-        self.assertEqual(out["helpAfterTab1"], "Tour 2")
-        self.assertEqual(out["helpAfterTabWrap"], "Tour 1")
-        self.assertEqual(out["helpAfterShiftTabWrap"], "Tour 2")
+        self.assertEqual(out["helpFirstFocus"], "Close")             # the list's own Close button (js/shortcuts.js) takes the focus
+        self.assertEqual(out["helpAfterTab1"], "Tour 1")
+        self.assertEqual(out["helpAfterTabWrap"], "Tour 2")
+        self.assertEqual(out["helpAfterShiftTabWrap"], "Tour 1")
         self.assertTrue(out["helpClosedAfterEsc"])
         self.assertTrue(out["helpReturnedFocus"])
         # Connect popover
@@ -489,6 +493,8 @@ class ConnectPopoverPathBoxTab(unittest.TestCase):
             + APP_PRELUDE
             + "\nHX.api.inApp = true;\n"
             + (DAW / "js" / "util.js").read_text(encoding="utf-8")
+            + "\n"
+            + (DAW / "js" / "shortcuts.js").read_text(encoding="utf-8")
             + "\n"
             + (DAW / "js" / "app.js").read_text(encoding="utf-8")
             + "\n"

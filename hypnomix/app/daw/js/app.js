@@ -754,7 +754,7 @@
     if (HX.modalOpen()) {
       const o = HX.$('#helpOverlay');
       if (e.key === 'Tab') {
-        if (o && !o.hidden) { if (!o.contains(document.activeElement)) trapTab(o, e); }   // inside the list, shortcuts.js goes round it
+        if (o && !o.hidden) trapTab(o, e);           // a Tab inside the list stops at shortcuts.js's own handler; this one is for the rest
         else if (pop) trapTab(pop, e);
       } else if (e.key === 'Escape') {
         if (o && !o.hidden) { e.preventDefault(); HX.hideHelp(); }

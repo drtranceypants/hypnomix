@@ -268,7 +268,7 @@ class TestDawClickEverything(unittest.TestCase):
         wiki = (ROOT / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
         app_md = (ROOT / "docs" / "APP.md").read_text(encoding="utf-8")
         self.assertIn("Escape or switching view closes the swatches", wiki)
-        self.assertIn("the swatches close on Escape", app_md)
+        self.assertIn("Escape or a change of view closes it", app_md)
         self.assertIn("On the demo song a removed device cannot be put back, and a message says so.", wiki)
         self.assertIn("On the demo song <b>Rescan</b> asks first as well, also while findings are on screen.", wiki)
         self.assertIn("On the demo song a removed device leaves the page only", app_md)
