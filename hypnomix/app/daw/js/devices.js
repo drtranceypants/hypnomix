@@ -171,7 +171,7 @@
   document.addEventListener('pointerdown', (e) => { if (pick && !pick.contains(e.target)) closePick(); });
   function picker(t, anchor, onPick) {
     closePick();
-    const all = (HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.plugins.length) ? HX.liveEngine.plugins : (HX.MOCK_PLUGINS || []);
+    const all = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_PLUGINS || []); // mock plug-ins only offline, never offered to a real engine
     const midi = t.kind === 'midi';
     const rank = (p) => (/^hypnomix/i.test(p.name) ? 0 : p.isEffect ? 1 : p.isInstrument ? (midi ? 1 : 3) : 2);
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
