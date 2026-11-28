@@ -2,11 +2,13 @@
 """Propose new colour (timbre) for a song that sounds the same throughout. Proposals only: nothing is added to your
 song unless you ask for it by number.
 
-  hypnomix colour SET.als [--mix MIX.wav] [options]          report + before/after clips, nothing written
-  hypnomix colour SET.als --plan [DIR]                       the proposals as findings in a scan folder (review them,
+  hypnomix colour SET.als|SESSION [--mix MIX.wav] [options]  report + before/after clips, nothing written
+  hypnomix colour SET.als|SESSION --plan [DIR]               the proposals as findings in a scan folder (review them,
                                                              then `hypnomix fix DIR --approved`)
   hypnomix colour SET.als --apply "SET (colour).als" --ids colour-1,colour-3
                                                              a NEW set: each chosen proposal on a new track
+  hypnomix colour SESSION --apply "Song (colour).ardour" --ids colour-1,colour-3
+                                                             a NEW snapshot in the same HypnoMix Studio session folder
 
 How it decides where colour would help (measured, not heard):
   1. The song is cut into sections on its own bar lines (the same method as `hypnomix sections`; or --block N bars).
@@ -46,10 +48,10 @@ Before / after: for each proposal, four bars of the part as it is, and the same 
 (A and B, level matched). The model is an approximation written for HypnoMix, not Live's device: it shows the
 direction, and only Live plays the real thing.
 
-What is not here yet: it writes Live sets only (REAPER and HypnoMix Studio projects are not written yet: the report works
-on any set Live can save). Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
-HypnoMix does not write a third-party plug-in into a set (their settings are not something it touches), so the chain
-itself is Live's. A new instrument doubling a line (from `midi`) is not built yet.
+What is not here yet: it writes Live sets (.als) and HypnoMix Studio sessions (.ardour / session folders); REAPER
+projects are not written yet. Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
+HypnoMix does not write a third-party plug-in into a set or session (their settings are not something it touches), so
+the chain itself uses the DAW's own devices. A new instrument doubling a line (from `midi`) is not built yet.
 
 Close the set in Live before --apply. `hypnomix check` runs on the result, and the set is not opened in Live here.
 """
@@ -648,9 +650,13 @@ def main():
     from hypnomix.core.paths import out_at
     from hypnomix.workflow import prefs as PF
     src = Path(a.als)
+    from hypnomix import project as PJ
+    if src.suffix.lower() == ".ardour" or PJ.ardour_session(src) is not None:
+        from hypnomix.session import colour_ardour as CA
+        return CA.run(src, a)
     if src.suffix.lower() != ".als":
-        sys.exit("colour writes Live sets (.als) for now. REAPER and HypnoMix Studio projects are not written yet; "
-                 "the proposals themselves could be, ask for them to be added.")
+        sys.exit("colour writes Live sets (.als) and HypnoMix Studio sessions (.ardour or session folder); "
+                 "REAPER projects are not written yet.")
     tree = aa.load(src)
     root = tree.getroot()
     tempo = B.set_tempo(root)
