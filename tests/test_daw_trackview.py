@@ -246,6 +246,12 @@ class PageWiring(unittest.TestCase):
         self.assertIn("h('span.label', { 'aria-hidden': 'true' }, 'Height')", arr)
         self.assertIn("h('button.btn.ghost#groupBtn', { title: ", (JS / "groups.js").read_text(encoding="utf-8"))
 
+    def test_a_resize_drag_listens_on_the_window_so_a_redraw_of_the_headers_does_not_end_it(self):
+        arr = self.arr
+        self.assertIn("window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);", arr)
+        self.assertNotIn("el.addEventListener('pointermove', mv)", arr)
+        self.assertIn("window.removeEventListener('pointerup', up)", arr)
+
     def test_the_resize_handle_is_a_keyboard_separator(self):
         arr = self.arr
         self.assertIn("h('div.th-size', { role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0'", arr)

@@ -206,8 +206,9 @@
         const v = TV.clampH(h0 + ev.clientY - y0);
         if ((ev.altKey ? TV.setAll(v) : TV.set(t, v))) { moved = true; syncHeights(); }
       };
-      const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); el.classList.remove('drag'); if (moved) TV.save(); };
-      el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      /* on the window, not on the handle: a header drawn again mid-drag removes the handle, and the drag still ends and saves */
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); el.classList.remove('drag'); if (moved) TV.save(); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     });
     el.addEventListener('dblclick', (e) => { e.stopPropagation(); if (TV.reset(t)) { TV.save(); syncHeights(); } });
     el.addEventListener('click', (e) => e.stopPropagation());
