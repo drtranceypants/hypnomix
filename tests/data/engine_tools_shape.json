@@ -1,5 +1,5 @@
 {
- "note": "The SHAPE of the HypnoMix engine's tools/list (155 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. The last three (plugin_scan_status, plugin_blocklist, plugin_rescan) come from an engine branch not accepted yet. Regenerate it when the engine's tool list changes.",
+ "note": "The SHAPE of the HypnoMix engine's tools/list (155 tools): each tool's name, its arguments (name, type, limits) and the LENGTH of its texts. Made from the engine's list; none of the engine's own wording is kept here. tests/test_daw_assistant.py rebuilds a stand-in list from it (filler words of the same length) to check the Assistant's rules against the real names and sizes. The last three (plugin_scan_status, plugin_blocklist, plugin_rescan) come from the accepted plug-in host isolation engine branch. Regenerate it when the engine's tool list changes.",
  "tools": [
   {
    "name": "hello_world",
@@ -3579,20 +3579,21 @@
   {
    "name": "plugin_scan_status",
    "desc_len": 184,
-   "title_len": 18,
+   "title_len": 19,
    "properties": {},
    "required": []
   },
   {
    "name": "plugin_blocklist",
-   "desc_len": 85,
-   "title_len": 16,
+   "desc_len": 184,
+   "title_len": 17,
    "properties": {
     "action": {
      "type": "string",
      "enum": [
       "list",
-      "remove"
+      "remove",
+      "clear_bypassed"
      ]
     },
     "id": {
@@ -3604,7 +3605,7 @@
   {
    "name": "plugin_rescan",
    "desc_len": 231,
-   "title_len": 13,
+   "title_len": 15,
    "properties": {
     "formats": {
      "type": "array",
