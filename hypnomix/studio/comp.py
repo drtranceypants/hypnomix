@@ -1,8 +1,9 @@
 """Write a comp track from ranked takes into a NEW Live set (.als).
 
 Clip edits only: every clip on the new comp track is cut from the person's own take clip, pointing at the
-original audio file with updated offsets and short crossfades (never rendered copies). The original set is
-only read.
+original audio file with updated offsets and short crossfades (never rendered copies). The take tracks are
+named on the command line; in the new set they stay as they were but switched off, so only the comp plays. The
+original set is only read.
 """
 import copy
 import sys
@@ -205,30 +206,40 @@ def _parse_picks(picks, sections, take_names):
     return overrides
 
 
-def _clip_for_span(take, b0, b1, tempo, fade_in_beats, fade_out_beats):
-    """Clone the take's own AudioClip covering [b0, b1] with updated offsets and fades (never a rendered copy)."""
-    best_ci = max(take["clips"], key=lambda ci: max(0.0, min(b1, ci["end"]) - max(b0, ci["start"])))
-    c = copy.deepcopy(best_ci["el"])
+def _clips_for_span(take, b0, b1, tempo, fade_in_beats, fade_out_beats):
+    """Clone the take's own AudioClip(s) covering [b0, b1] with updated offsets and fades (never a rendered copy).
+
+    Each piece is cut only from inside one of the take's clips, so a comp clip never plays audio from before or
+    after the person's own clip. The fade at a switch (b0 or b1) is the crossfade; every other edge is one of the
+    take clip's own edges and keeps that clip's own fade."""
     spb = 60.0 / tempo
-    if best_ci["warped"]:
-        new_ls = best_ci["ls"] + best_ci["rel"] + (b0 - best_ci["start"])
-        new_le = best_ci["ls"] + best_ci["rel"] + (b1 - best_ci["start"])
-    else:
-        new_ls = best_ci["ls"] + best_ci["rel"] + (b0 - best_ci["start"]) * spb
-        new_le = best_ci["ls"] + best_ci["rel"] + (b1 - best_ci["start"]) * spb
-    B.set_region(c, new_ls, new_le, loop=False)
-    c.set("Time", repr(float(b0)))
-    c.find("./CurrentStart").set("Value", repr(float(b0)))
-    c.find("./CurrentEnd").set("Value", repr(float(b1)))
-    fades = c.find("./Fades")
-    if fades is None:
-        fades = ET.SubElement(c, "Fades")
-    B.set_val(fades, "./FadeInLength", float(fade_in_beats))
-    B.set_val(fades, "./FadeOutLength", float(fade_out_beats))
-    B.set_val(fades, "./IsDefaultFadeIn", "false")
-    B.set_val(fades, "./IsDefaultFadeOut", "false")
-    B.set_val(c, "./Disabled", "false")
-    return c
+    out = []
+    for ci in take["clips"]:
+        p0, p1 = max(b0, ci["start"]), min(b1, ci["end"])
+        if p1 - p0 <= 1e-6:
+            continue
+        c = copy.deepcopy(ci["el"])
+        k = 1.0 if ci["warped"] else spb
+        B.set_region(c, ci["ls"] + ci["rel"] + (p0 - ci["start"]) * k, ci["ls"] + ci["rel"] + (p1 - ci["start"]) * k,
+                     loop=False)
+        c.set("Time", repr(float(p0)))
+        c.find("./CurrentStart").set("Value", repr(float(p0)))
+        c.find("./CurrentEnd").set("Value", repr(float(p1)))
+        fades = c.find("./Fades")
+        if fades is None:
+            fades = ET.SubElement(c, "Fades")
+        span = p1 - p0
+        if abs(p0 - b0) < 1e-6:
+            B.set_val(fades, "./FadeInLength", float(min(fade_in_beats, span / 2)) if fade_in_beats else
+                      float(min(ci["fade_in"], span / 2)))
+            B.set_val(fades, "./IsDefaultFadeIn", "false")
+        if abs(p1 - b1) < 1e-6:
+            B.set_val(fades, "./FadeOutLength", float(min(fade_out_beats, span / 2)) if fade_out_beats else
+                      float(min(ci["fade_out"], span / 2)))
+            B.set_val(fades, "./IsDefaultFadeOut", "false")
+        B.set_val(c, "./Disabled", "false")
+        out.append(c)
+    return out
 
 
 def _clone_comp_track(root, template_track, name):
@@ -280,6 +291,14 @@ def build_plan(src, track_names=(), section_bars=4, beats_per_bar=4, do_pitch=Tr
     tempo = B.set_tempo(root)
     spb = 60.0 / tempo
 
+    audio_names = [t.find("./Name/EffectiveName").get("Value") for t in root.find(".//Tracks") if t.tag == "AudioTrack"]
+    if len(track_names) < 2:
+        # Every other audio track (drums, bass, keys) would be ranked as a take too: the takes are always named.
+        _die(f"name the take tracks to comp, for example hypnomix takes \"Take 1\" \"Take 2\" --comp-into SET.als "
+             f"(audio tracks in {src.name}: {', '.join(audio_names) or 'none'})")
+    missing = [n for n in track_names if not any(n.lower() == a.lower() for a in audio_names)]
+    if missing:
+        _die(f"no audio track named {missing[0]!r} in {src.name} (audio tracks: {', '.join(audio_names) or 'none'})")
     takes = _collect_als_takes(root, src.parent, tempo, names=track_names)
     if len(takes) < 2:
         _die(f"need at least two take tracks with audio clips in {src.name} (found {len(takes)})")
@@ -298,13 +317,15 @@ def build_plan(src, track_names=(), section_bars=4, beats_per_bar=4, do_pitch=Tr
 
     mets = [T.take_metrics(y, sr, tempo, start_beat, do_pitch) for y in audios]
     sec_beats = section_bars * beats_per_bar
-    sec_s = sec_beats * spb
     dur_s = (end_beat - start_beat) * spb
 
+    # Sections sit on the song's bar grid (counted from bar 1), so every switch starts on a bar line even when
+    # the takes start mid-bar; only the first and last sections are cut short by where the takes start and end.
+    grid0 = np.floor(start_beat / sec_beats + 1e-9) * sec_beats
+    bounds = [0.0] + [(b - start_beat) * spb for b in np.arange(grid0 + sec_beats, end_beat - 1e-6, sec_beats)]
+    bounds = [x for x in bounds if x < dur_s - 1e-6] + [dur_s]
     sections = []
-    t0 = 0.0
-    while t0 < dur_s - 1e-6:
-        t1 = min(t0 + sec_s, dur_s)
+    for t0, t1 in zip(bounds[:-1], bounds[1:]):
         sc = [T.section_scores(m, t0, t1, sr) for m in mets]
         vals = np.array([s for s, _ in sc])
         best = int(np.argmin(vals))
@@ -313,11 +334,10 @@ def build_plan(src, track_names=(), section_bars=4, beats_per_bar=4, do_pitch=Tr
         sections.append(dict(
             index=len(sections) + 1,
             t0=t0, t1=t1, b0=b0, b1=b1,
-            bar_start=int(round(b0 / beats_per_bar)) + 1,
-            bar_end=int(round(b1 / beats_per_bar)),
+            bar_start=int(np.floor(b0 / beats_per_bar + 1e-6)) + 1,
+            bar_end=int(np.ceil(b1 / beats_per_bar - 1e-6)),
             best=best, take=best, picked=False, scores=sc,
         ))
-        t0 = t1
 
     take_names = [tk["name"] for tk in takes]
     overrides = _parse_picks(picks, sections, take_names)
@@ -399,7 +419,10 @@ def apply_plan(plan, out_path=None, comp_name="Comp"):
         if not out.is_absolute() and len(out.parts) == 1:
             out = src.parent / out
     else:
-        out = src.with_name(f"{src.stem} (comp).als")
+        out, k = src.with_name(f"{src.stem} (comp).als"), 1
+        while out.exists():                          # earlier comps are never replaced: number the new one
+            k += 1
+            out = src.with_name(f"{src.stem} (comp {k}).als")
     if out.exists():
         _die(f"{out.name} already exists: nothing is ever overwritten, give a new name with --out")
 
@@ -407,12 +430,19 @@ def apply_plan(plan, out_path=None, comp_name="Comp"):
     _, ev = _clone_comp_track(root, template, comp_name)
     xfade_beats = (plan["xfade_ms"] / 1000.0) / plan["spb"]
     segs = plan["segments"]
+    n = 0
     for i, seg in enumerate(segs):
         fi = xfade_beats if i > 0 else 0.0
         fo = xfade_beats if i < len(segs) - 1 else 0.0
-        clip = _clip_for_span(plan["takes"][seg["take"]], seg["b0"], seg["b1"], plan["tempo"], fi, fo)
-        clip.set("Id", str(i))
-        ev.append(clip)
+        for clip in _clips_for_span(plan["takes"][seg["take"]], seg["b0"], seg["b1"], plan["tempo"], fi, fo):
+            clip.set("Id", str(n))
+            ev.append(clip)
+            n += 1
+
+    for tk in plan["takes"]:                         # the comp is what plays; the takes stay, switched off
+        sp = tk["track"].find("./DeviceChain/Mixer/Speaker/Manual")
+        if sp is not None:
+            sp.set("Value", "false")
 
     ok = B.finish(plan["tree"], src, out, added=[comp_name])
     if not ok:

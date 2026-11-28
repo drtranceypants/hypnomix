@@ -19,7 +19,7 @@ BPM = 120.0
 SPB = 60.0 / BPM
 
 
-def _make_take_set(d, consonant_at_bar5=False):
+def _make_take_set(d, consonant_at_bar5=False, take_start=0):
     """Two-take Live 12 set (8 bars = 16 s at 120 BPM):
       - Take 1 is clean in bars 1-4 (0-8 s) and clipped in bars 5-8 (8-16 s).
       - Take 2 is clipped in bars 1-4 (0-8 s) and clean in bars 5-8 (8-16 s).
@@ -55,8 +55,9 @@ def _make_take_set(d, consonant_at_bar5=False):
     sf.write(f1, np.stack([take1, take1], axis=1), SR, subtype="PCM_24")
     sf.write(f2, np.stack([take2, take2], axis=1), SR, subtype="PCM_24")
 
-    t1 = _audio_track(10, "Take 1", _clip(1, 0, 32, f1, ls=0.0, le=16.0), 100, out="AudioOut/Main")
-    t2 = _audio_track(11, "Take 2", _clip(2, 0, 32, f2, ls=0.0, le=16.0), 120, out="AudioOut/Main")
+    ls = take_start * SPB                                       # a later start plays from that point in the file
+    t1 = _audio_track(10, "Take 1", _clip(1, take_start, 32, f1, ls=ls, le=16.0), 100, out="AudioOut/Main")
+    t2 = _audio_track(11, "Take 2", _clip(2, take_start, 32, f2, ls=ls, le=16.0), 120, out="AudioOut/Main")
     xml = (
         f'<?xml version="1.0" encoding="UTF-8"?>'
         f'<Ableton MajorVersion="5" MinorVersion="12.0_12402" Creator="Ableton Live 12.4">'
@@ -83,13 +84,13 @@ class CompWriterTest(unittest.TestCase):
         from hypnomix.studio import comp
         with tempfile.TemporaryDirectory() as td:
             als, _, _ = _make_take_set(td)
-            plan = comp.build_plan(als, section_bars=4, beats_per_bar=4, do_pitch=False)
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=4, beats_per_bar=4, do_pitch=False)
             self.assertEqual(len(plan["sections"]), 2)
             self.assertEqual(plan["takes"][plan["sections"][0]["take"]]["name"], "Take 1")
             self.assertEqual(plan["takes"][plan["sections"][1]["take"]]["name"], "Take 2")
             # CLI dry run writes nothing
             r = subprocess.run(
-                [sys.executable, "-m", "hypnomix.cli", "takes", "--comp-into", str(als), "--no-pitch"],
+                [sys.executable, "-m", "hypnomix.cli", "takes", "Take 1", "Take 2", "--comp-into", str(als), "--no-pitch"],
                 capture_output=True, text=True, timeout=60, encoding="utf-8",
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -100,7 +101,8 @@ class CompWriterTest(unittest.TestCase):
         from hypnomix.studio import comp
         with tempfile.TemporaryDirectory() as td:
             als, _, _ = _make_take_set(td)
-            plan = comp.build_plan(als, section_bars=4, beats_per_bar=4, do_pitch=False, picks=["1=Take 2"])
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=4, beats_per_bar=4,
+                                   do_pitch=False, picks=["1=Take 2"])
             self.assertEqual(plan["takes"][plan["sections"][0]["take"]]["name"], "Take 2")
             self.assertTrue(plan["sections"][0]["picked"])
             # Both sections are now Take 2 -> merged into one clip
@@ -113,7 +115,7 @@ class CompWriterTest(unittest.TestCase):
             orig_bytes = als.read_bytes()
             out = Path(td) / "Demo (comp).als"
 
-            plan = comp.build_plan(als, section_bars=4, beats_per_bar=4, do_pitch=False)
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=4, beats_per_bar=4, do_pitch=False)
             written = comp.apply_plan(plan, out_path=out)
             self.assertEqual(written, out)
             self.assertTrue(out.exists())
@@ -148,13 +150,54 @@ class CompWriterTest(unittest.TestCase):
         from hypnomix.studio import comp
         with tempfile.TemporaryDirectory() as td:
             als, _, _ = _make_take_set(td, consonant_at_bar5=True)
-            plan = comp.build_plan(als, section_bars=4, beats_per_bar=4, do_pitch=False)
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=4, beats_per_bar=4, do_pitch=False)
             self.assertEqual(len(plan["segments"]), 2)
             seg1 = plan["segments"][1]
             self.assertEqual(seg1["switch_reason"], "consonant")
             # Consonant starts at 7.99 s; switch must move earlier than 7.99 s so the 10 ms fade finishes before it
             self.assertLess(seg1["t0"], 7.99)
             self.assertLess(seg1["switch_shift_ms"], -10.0)
+
+    def test_mid_bar_takes_keep_switches_on_bar_lines_and_clips_inside_the_takes(self):
+        from hypnomix.studio import comp
+        with tempfile.TemporaryDirectory() as td:
+            als, _, _ = _make_take_set(td, take_start=6)       # both takes start on beat 3 of bar 2
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=4, beats_per_bar=4, do_pitch=False)
+            self.assertEqual([round(s["b0"], 3) for s in plan["sections"]], [6.0, 16.0])   # bar 5 is beat 16
+            self.assertEqual(plan["sections"][0]["bar_start"], 2)
+            plan = comp.build_plan(als, track_names=("Take 1", "Take 2"), section_bars=4, beats_per_bar=4,
+                                   do_pitch=False, picks=["1=Take 2"])
+            out = comp.apply_plan(plan)
+            with gzip.open(out, "rb") as fh:
+                root = ET.fromstring(fh.read())
+            comp_t = [t for t in root.find(".//Tracks") if t.find("./Name/EffectiveName").get("Value") == "Comp"][0]
+            clips = comp_t.findall("./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip")
+            self.assertEqual(len(clips), 1)
+            self.assertAlmostEqual(float(clips[0].find("./CurrentStart").get("Value")), 6.0, places=4)
+            self.assertAlmostEqual(float(clips[0].find("./Loop/LoopStart").get("Value")), 3.0, places=4)
+
+    def test_take_tracks_must_be_named_and_are_switched_off_in_the_new_set(self):
+        from hypnomix.studio import comp
+        with tempfile.TemporaryDirectory() as td:
+            als, _, _ = _make_take_set(td)
+            for names in ((), ("Take 1", "Vox 9")):
+                with self.assertRaises(SystemExit) as cm:
+                    comp.build_plan(als, track_names=names, do_pitch=False)
+                self.assertEqual(cm.exception.code, 2)
+            out = comp.apply_plan(comp.build_plan(als, track_names=("Take 1", "Take 2"), do_pitch=False))
+            with gzip.open(out, "rb") as fh:
+                root = ET.fromstring(fh.read())
+            on = {t.find("./Name/EffectiveName").get("Value"): t.find("./DeviceChain/Mixer/Speaker/Manual").get("Value")
+                  for t in root.find(".//Tracks")}
+            self.assertEqual(on, {"Take 1": "false", "Comp": "true", "Take 2": "false"})
+
+    def test_default_output_is_numbered_never_replaced(self):
+        from hypnomix.studio import comp
+        with tempfile.TemporaryDirectory() as td:
+            als, _, _ = _make_take_set(td)
+            first = comp.apply_plan(comp.build_plan(als, track_names=("Take 1", "Take 2"), do_pitch=False))
+            second = comp.apply_plan(comp.build_plan(als, track_names=("Take 1", "Take 2"), do_pitch=False))
+            self.assertEqual((first.name, second.name), ("Demo (comp).als", "Demo (comp 2).als"))
 
 
 if __name__ == "__main__":

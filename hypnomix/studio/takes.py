@@ -10,14 +10,17 @@ Each take is scored on what an engineer listens for when comping:
 
 Usage:
     hypnomix takes take1.wav take2.wav … [--bpm 92] [--start-beat 0] [--section-bars 4] [--no-pitch] [--out DIR]
-    hypnomix takes --comp-into SET.als [--out NEW.als] [--pick SECTION=TAKE …] [--apply]
+    hypnomix takes "Take 1" "Take 2" … --comp-into SET.als [--out NEW.als] [--pick SECTION=TAKE …] [--apply]
 
 All takes must start at the same point (export them from the same bar). --start-beat is the beat (0 = bar 1)
 at which the files start, so the grid lines up. Use --no-pitch for drums, strummed chords and pads.
 
-With --comp-into SET.als, hypnomix ranks the take tracks in the set and plans a comp track made of clip edits
+With --comp-into SET.als, the names given are the set's take tracks (two or more): hypnomix ranks them and
+plans a comp track made of clip edits
 on your own take clips (never rendered copies), with 10 ms crossfades moved off word-initial consonants and
-switches on bar lines unless a phrase crosses them. Dry run by default; add --apply to write the NEW set.
+switches on bar lines unless a phrase crosses them. Dry run by default; add --apply to write the NEW set
+("SET (comp).als", then "SET (comp 2).als": an earlier comp is never replaced), where the take tracks are
+switched off so only the comp plays.
 Override any section with --pick SECTION=TAKE (repeatable, e.g. --pick 2=Take1 or --pick bar5=Take1).
 """
 from hypnomix.core.paths import out_at
