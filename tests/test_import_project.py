@@ -1918,6 +1918,69 @@ class ReaperAndAutomationImportTest(unittest.TestCase):
         self.assertIn("1 curved or square automation segment(s)", rep_text)
         self.assertIn("param 0 envelope (not carried)", rep_text)
 
+    def test_reaper_trimmed_midi_end_marker_and_send_envelope_order(self):
+        proj = self.d / "proj_more"
+        proj.mkdir()
+        rpp_text = (
+            '<REAPER_PROJECT 0.1 "7.86/macOS-arm64" 1764000000\n'
+            '  TEMPO 120 4 4\n'
+            '  SAMPLERATE 48000 0 0\n'
+            '  <TRACK\n'
+            '    NAME "Keys"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    ISBUS 0 0\n'
+            '    <ITEM\n'
+            '      POSITION 1.0\n'
+            '      LENGTH 1.5\n'
+            '      NAME "Trimmed"\n'
+            '      SOFFS 0.5\n'
+            '      <SOURCE MIDI\n'
+            '        HASDATA 1 960 QN\n'
+            '        E 0 90 3c 64\n'
+            '        E 1920 80 3c 00\n'
+            '        E 960 90 40 50\n'
+            '        E 480 80 40 00\n'
+            '        E 480 b0 7b 00\n'
+            '      >\n'
+            '    >\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "Lead"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    ISBUS 0 0\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "Verb"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    ISBUS 0 0\n'
+            '    AUXRECV 0 0 0.5 0 0 0 0 0 0 -1:U 0\n'
+            '    AUXRECV 1 0 0.7 0 0 0 0 0 0 -1:U 0\n'
+            '    <AUXVOLENV\n'
+            '      ACT 1 -1\n'
+            '      PT 0 0.25 0\n'
+            '      PT 2 0.75 0\n'
+            '    >\n'
+            '  >\n'
+            '>\n'
+        )
+        src = proj / "more.rpp"
+        src.write_text(rpp_text, encoding="utf-8")
+        from hypnomix.project import import_reaper
+        m = import_reaper.read(src)
+        by = {t["name"]: t for t in m["tracks"]}
+        keys = by["Keys"]["midi"][0]
+        self.assertAlmostEqual(keys["position"], 2.0, places=6)
+        self.assertAlmostEqual(keys["length"], 3.0, places=6)
+        # SOFFS 0.5 s = 1 beat: the first note is cut to its last beat, the second lands on beat 2 of the item
+        self.assertEqual([(round(b, 6), round(n, 6), k, v) for b, n, k, v in keys["notes"]],
+                         [(0.0, 1.0, 60, 100), (2.0, 0.5, 64, 80)])
+        self.assertFalse(any("CC" in w for w in m["not_carried"]))     # REAPER's end-of-source marker is not a CC
+        # the envelope after the second AUXRECV belongs to Lead's send, not Keys'
+        self.assertNotIn("automation", by["Keys"]["sends"][0])
+        self.assertEqual(by["Lead"]["sends"][0]["automation"], [(0.0, 0.25), (2.0, 0.75)])
+        f, rep, _ = import_project.convert(src, self.d / "out_more", log=quiet)
+        self.assertIn("from a MIDI track", rep.read_text(encoding="utf-8"))
+
     def test_dawproject_mixer_automation_after_tempo_change(self):
         xml = dp_xml(
             dp_track("Lead", "t1", channel='<Volume id="pvol" unit="linear" value="1"/><Pan id="ppan" unit="normalized" value="0.5"/>'),

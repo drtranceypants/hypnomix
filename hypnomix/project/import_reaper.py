@@ -126,11 +126,13 @@ def _peakcol_rgba(tr_chunk):
     return importer.rgba(val & 0xFF, (val >> 8) & 0xFF, (val >> 16) & 0xFF, 255)
 
 
-def _parse_midi_source(src_chunk, length_beats):
-    """Parse a REAPER <SOURCE MIDI> chunk -> (notes, cc_count, pb_count).
-    Notes are [(beat_in_region, length_in_beats, key, velocity)]."""
+def _parse_midi_source(src_chunk, length_beats, start_beats=0.0):
+    """Parse a REAPER <SOURCE MIDI> chunk -> (notes, cc_count, pb_count, source_beats).
+    Notes are [(beat_in_region, length_in_beats, key, velocity)]; `start_beats` is the take's start offset in the
+    source (SOFFS), so a trimmed item keeps only the notes it shows. REAPER ends every source with an all-notes-off
+    (CC 123) at its length: that marks the source's length and is not counted as a controller."""
     if src_chunk is None:
-        return [], 0, 0
+        return [], 0, 0, None
     hd = src_chunk.line("HASDATA")
     tpq = int(num(hd.tokens[2], 960)) if hd is not None and len(hd.tokens) > 2 else 960
     if tpq <= 0:
@@ -140,6 +142,7 @@ def _parse_midi_source(src_chunk, length_beats):
     notes = []
     cc_count = 0
     pb_count = 0
+    end_tick = None
     for ch in src_chunk.children:
         if not isinstance(ch, rpp.Line) or ch.key not in ("E", "e") or len(ch.tokens) < 4:
             continue
@@ -158,21 +161,25 @@ def _parse_midi_source(src_chunk, length_beats):
             stack = active.get((chan, d1))
             if stack:
                 t0, vel = stack.pop(0)
-                b0 = t0 / tpq
+                b0 = t0 / tpq - start_beats
                 dur = max(1e-4, (tick - t0) / tpq)
+                if b0 < 0.0 and b0 + dur > 1e-6:           # a note that starts before a trimmed item's start
+                    b0, dur = 0.0, b0 + dur
                 if 0.0 <= b0 < length_beats:
                     notes.append((b0, min(dur, length_beats - b0), d1 & 0x7F, max(1, min(127, vel))))
+        elif msg == 0xB0 and d1 == 0x7B:                   # all notes off: REAPER's end-of-source marker
+            end_tick = tick
         elif msg == 0xB0:
             cc_count += 1
         elif msg == 0xE0:
             pb_count += 1
     for (_, key), stack in active.items():
         for t0, vel in stack:
-            b0 = t0 / tpq
+            b0 = max(0.0, t0 / tpq - start_beats)
             if 0.0 <= b0 < length_beats:
                 notes.append((b0, max(1e-4, length_beats - b0), key & 0x7F, max(1, min(127, vel))))
     notes.sort(key=lambda x: (x[0], x[2]))
-    return notes, cc_count, pb_count
+    return notes, cc_count, pb_count, (end_tick / tpq if end_tick else None)
 
 
 def _shape_curve(shape, u):
@@ -325,12 +332,16 @@ def read(path):
                     src_chunk = src_chunk.chunk("SOURCE")
                 pos_b = _secs_to_beats(tempo, c.start)
                 len_b = max(0.0, _secs_to_beats(tempo, c.start + c.length) - pos_b)
-                m_notes, n_cc, n_pb = _parse_midi_source(src_chunk, len_b)
+                off_b = max(0.0, _secs_to_beats(tempo, c.start + tk.offset) - pos_b) if tk.offset > 0 else 0.0
+                m_notes, n_cc, n_pb, src_b = _parse_midi_source(src_chunk, len_b, off_b)
                 cc_total += n_cc
                 pb_total += n_pb
                 budget.add(regions=1, notes=len(m_notes))
                 tr["midi"].append(dict(name=c.name or tk.name or "MIDI", position=pos_b, length=len_b,
                                        muted=c.muted, notes=m_notes))
+                if c.loop and src_b and off_b + len_b > src_b + 1e-3:
+                    tr["notes"].append(f"MIDI item {c.name or 'item'!r}: looped, longer than its notes: only its "
+                                       f"first pass is placed")
                 continue
             if len(c.takes) > 1:
                 other_takes += len(c.takes) - 1
@@ -369,8 +380,13 @@ def read(path):
         rx_tr = by_index.get(t.index)
         if rx_tr is None:
             continue
-        aux_recvs = list(t.native.lines("AUXRECV"))
-        aux_envs = [ch for ch in t.native.chunks() if ch.name.startswith("AUXVOLENV")]
+        aux_recvs, aux_envs, last = [], {}, None          # a receive's envelopes follow its AUXRECV line
+        for x in t.native.children:
+            if isinstance(x, rpp.Line) and x.key == "AUXRECV":
+                aux_recvs.append(x)
+                last = len(aux_recvs) - 1
+            elif isinstance(x, rpp.Chunk) and x.name.startswith("AUXVOLENV") and last is not None:
+                aux_envs.setdefault(last, x)
         for idx, ln in enumerate(aux_recvs):
             tk = ln.tokens
             if len(tk) < 4:
@@ -388,7 +404,7 @@ def read(path):
             if not rx_tr["regions"] and not rx_tr["midi"]:
                 rx_tr["kind"] = "bus"
             send_dict = dict(bus=rx_tr["key"], gain=vol, pre=(mode in (1, 3)))
-            if idx < len(aux_envs):
+            if idx in aux_envs:
                 s_pts, n_sh = _parse_envelope(aux_envs[idx], "send")
                 if s_pts:
                     send_dict["automation"] = s_pts

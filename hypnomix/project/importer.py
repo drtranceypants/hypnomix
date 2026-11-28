@@ -508,6 +508,9 @@ class Writer(A.Writer):
                     if b is None:
                         tr.setdefault("notes", []).append(f"a send to {self.key_name(s.get('bus'))!r}, which is not "
                                                           f"a bus here: not carried")
+                    elif b is not tr:                         # a MIDI track has no instrument here, so no sound to send
+                        tr.setdefault("notes", []).append(f"a send to {b['ardour_name']!r} from a MIDI track (no "
+                                                          f"instrument here): not carried")
                     continue
                 slot += 1
                 s_auto = [(float(t), float(v)) for t, v in s["automation"]] if s.get("automation") else None
