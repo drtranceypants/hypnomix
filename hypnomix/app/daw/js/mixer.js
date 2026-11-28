@@ -85,7 +85,7 @@
     r.el = el;
     r.chip = h('button.chip', { 'data-info': 'Track colour · click to choose', 'aria-label': 'Colour of ' + t.name, onclick: (e) => { e.stopPropagation(); colourPicker(t, r.chip); } });
     const name = h('div.s-name', { 'data-info': t.name + (group ? ' · drag sideways to move' : '') },
-      t.isMaster ? null : r.chip, h('span', null, t.name),
+      t.isMaster ? null : r.chip, h('span', { title: t.name }, t.name),
       t.isMaster ? null : h('button.s-del', { 'data-info': 'Delete ' + t.name + ' (asks first)', 'aria-label': 'Delete ' + t.name, onclick: (e) => { e.stopPropagation(); HX.deleteTrack(t); } }, '×'));
     el.append(name);
     bindReorder(name, el, t, group);
@@ -107,7 +107,7 @@
         sp.append(h('div.sendrow', null, h('span.label', { title: s.name }, String.fromCharCode(65 + si) + ' · ' + s.name), k), h('div.sendrow', null, h('span'), v));
         r.sends.push({ k, v, index: s.index });
       });
-    } else sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', null, t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends')));
+    } else { const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends'; sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—'))); }
     if (!t.isMaster) {
       r.pan = knob('.bi', 'Pan · drag, double-click = centre');
       r.panV = h('span.mono.sv');

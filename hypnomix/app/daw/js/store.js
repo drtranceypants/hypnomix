@@ -141,7 +141,7 @@
       ops = ops.filter((o) => !heldOps.includes(o));
       if (!ops.length) return Promise.resolve();
     }
-    ops.forEach((o) => HX.setLocal(o, o.after));
+    ops.forEach((o) => { HX.setLocal(o, o.after); if (HX.liveEngine) HX.liveEngine.touch(o.trackId); });   // a poll asked before this says the old state: ignored
     const entry = { label, ops, source: source || 'you', t: Date.now() };
     S.history.push(entry);
     S.future = [];
@@ -170,7 +170,8 @@
   };
   HX.edit = function (op, after, label) {
     const before = op.before !== undefined ? op.before : HX.getVal(op);
-    return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after })]);
+    const more = HX.groups && HX.groups.withMembers ? HX.groups.withMembers(op, after) : [];   // a group bus's solo / mute is its members' too
+    return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...more]);
   };
   function describe(op, v) {
     const t = HX.track(op.trackId);
@@ -202,6 +203,7 @@
     for (const o of ops) {
       if (viaEngine(o)) { done.push(o); continue; }
       HX.setLocal(o, o[key]);
+      if (HX.liveEngine && HX.liveEngine.touch) HX.liveEngine.touch(o.trackId);
       try {
         const r = await send(o, o[key]);
         const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { before: o[back], after: o[key] }), r) : '';
