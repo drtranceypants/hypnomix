@@ -1892,5 +1892,279 @@ class DAWprojectDevicesTest(unittest.TestCase):
         self.assertIn("built-in effects are listed, not carried", report)
 
 
+class ReaperAndAutomationImportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reaper_midi_sends_and_colours(self):
+        proj = self.d / "proj"
+        proj.mkdir()
+        tone(proj / "drums.wav", seconds=4.0)
+        rpp_text = (
+            '<REAPER_PROJECT 0.1 "7.86/macOS-arm64" 1764000000\n'
+            '  TEMPO 120 4 4\n'
+            '  SAMPLERATE 48000 0 0\n'
+            '  <TRACK\n'
+            '    NAME "Keys"\n'
+            '    PEAKCOL 16777471\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    MUTESOLO 0 0 0\n'
+            '    ISBUS 0 0\n'
+            '    <ITEM\n'
+            '      POSITION 1.0\n'
+            '      LENGTH 2.0\n'
+            '      NAME "Chord"\n'
+            '      <SOURCE MIDI\n'
+            '        HASDATA 1 960 QN\n'
+            '        E 0 90 3c 64\n'
+            '        E 480 80 3c 00\n'
+            '        E 0 90 40 50\n'
+            '        E 480 80 40 00\n'
+            '        E 0 b0 07 64\n'
+            '        E 0 90 43 5a\n'
+            '        E 480 80 43 00\n'
+            '        E 0 90 48 6e\n'
+            '        E 480 80 48 00\n'
+            '      >\n'
+            '    >\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "Drums"\n'
+            '    PEAKCOL 33488896\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    MUTESOLO 0 0 0\n'
+            '    ISBUS 0 0\n'
+            '    <ITEM\n'
+            '      POSITION 0.0\n'
+            '      LENGTH 2.0\n'
+            '      NAME "Loop"\n'
+            '      <SOURCE WAVE\n'
+            '        FILE "drums.wav"\n'
+            '      >\n'
+            '    >\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "FX Bus"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    MUTESOLO 0 0 0\n'
+            '    ISBUS 0 0\n'
+            '    AUXRECV 1 3 0.5 0 0 0 0 0 0 -1:U 0\n'
+            '    AUXRECV 1 0 0.8 0 1 0 0 0 0 -1:U 0\n'
+            '  >\n'
+            '>\n'
+        )
+        src = proj / "song.rpp"
+        src.write_text(rpp_text, encoding="utf-8")
+        f, rep, _ = import_project.convert(src, self.d / "out", log=quiet)
+        root, routes = route_by_name(f)
+        self.assertEqual(list(routes), ["Master", "Keys", "Drums", "FX Bus"])
+        # Colours: 0x010000FF (red) -> 0xFF0000FF, 0x01FF0000 (blue) -> 0x0000FFFF
+        self.assertEqual(int(routes["Keys"].find("PresentationInfo").get("color")), 0xFF0000FF)
+        self.assertEqual(int(routes["Drums"].find("PresentationInfo").get("color")), 0x0000FFFF)
+        # MIDI region and .mid file
+        midis = list((self.d / "out" / "interchange" / "out" / "midifiles").glob("*.mid"))
+        self.assertEqual(len(midis), 1)
+        self.assertGreater(midis[0].stat().st_size, 0)
+        p = ardour.read(f)
+        keys = p.track("Keys")
+        self.assertEqual(len(keys.clips), 1)
+        self.assertAlmostEqual(keys.clips[0].start, 1.0, places=3)
+        self.assertAlmostEqual(keys.clips[0].length, 2.0, places=3)
+        # Send on Drums to FX Bus (pre-fader, gain 0.5; muted send skipped)
+        procs = list(routes["Drums"].findall("Processor"))
+        sends = [pr for pr in procs if pr.get("type") == "intsend"]
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(sends[0].get("name"), "FX Bus")
+        self.assertAlmostEqual(float(sends[0].find("Controllable[@name='gaincontrol']").get("value")), 0.5, places=4)
+        amp_idx = next(i for i, pr in enumerate(procs) if pr.get("type") == "amp")
+        send_idx = next(i for i, pr in enumerate(procs) if pr.get("type") == "intsend")
+        self.assertLess(send_idx, amp_idx)  # pre-fader send comes before Amp
+        rep_text = rep.read_text(encoding="utf-8")
+        self.assertIn("1 MIDI CC event(s)", rep_text)
+        self.assertIn("muted send", rep_text)
+
+    def test_reaper_mixer_automation_and_parmenv(self):
+        proj = self.d / "proj_auto"
+        proj.mkdir()
+        rpp_text = (
+            '<REAPER_PROJECT 0.1 "7.86/macOS-arm64" 1764000000\n'
+            '  TEMPO 120 4 4\n'
+            '  SAMPLERATE 48000 0 0\n'
+            '  <TRACK\n'
+            '    NAME "Lead"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    MUTESOLO 0 0 0\n'
+            '    ISBUS 0 0\n'
+            '    <FXCHAIN\n'
+            '      BYPASS 0 0 0\n'
+            '      <JS utility/volume ""\n'
+            '        0 - - -\n'
+            '      >\n'
+            '      <PARMENV 0:0 0 1 0.5\n'
+            '        ACT 1 -1\n'
+            '        PT 0 0.2 0\n'
+            '        PT 2 0.8 0\n'
+            '      >\n'
+            '    >\n'
+            '    <VOLENV2\n'
+            '      ACT 1 -1\n'
+            '      VOLTYPE 0\n'
+            '      PT 0.0 0.5 0\n'
+            '      PT 2.0 1.0 0\n'
+            '    >\n'
+            '    <PANENV2\n'
+            '      ACT 1 -1\n'
+            '      PT 0.0 -0.5 2\n'
+            '      PT 2.0 0.5 0\n'
+            '    >\n'
+            '    <MUTEENV\n'
+            '      ACT 1 -1\n'
+            '      PT 0.0 1 0\n'
+            '      PT 1.0 0 0\n'
+            '      PT 3.0 1 0\n'
+            '    >\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "Bass"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    MUTESOLO 0 0 0\n'
+            '    ISBUS 0 0\n'
+            '    <VOLENV2\n'
+            '      ACT 1 -1\n'
+            '      VOLTYPE 1\n'
+            '      PT 0.0 0.25 0\n'
+            '      PT 1.5 0.75 0\n'
+            '    >\n'
+            '  >\n'
+            '>\n'
+        )
+        src = proj / "auto.rpp"
+        src.write_text(rpp_text, encoding="utf-8")
+        f, rep, _ = import_project.convert(src, self.d / "out_auto", log=quiet)
+        p = ardour.read(f)
+        lead = p.track("Lead")
+        self.assertIn("Volume", lead.envelopes)
+        self.assertIn("Pan", lead.envelopes)
+        self.assertIn("Mute", lead.envelopes)
+        self.assertAlmostEqual(lead.envelopes["Volume"][0][0], 0.0, delta=0.001)
+        self.assertAlmostEqual(lead.envelopes["Volume"][0][1], 0.5, places=3)
+        self.assertAlmostEqual(lead.envelopes["Volume"][-1][0], 2.0, delta=0.001)
+        self.assertAlmostEqual(lead.envelopes["Volume"][-1][1], 1.0, places=3)
+        # Pan: ardour.read returns -1..+1
+        self.assertAlmostEqual(lead.envelopes["Pan"][0][1], -0.5, places=3)
+        self.assertAlmostEqual(lead.envelopes["Pan"][-1][1], 0.5, places=3)
+        self.assertGreater(len(lead.envelopes["Pan"]), 2)  # curved shape expanded
+        # Mute: 0s -> unmuted (0.0), 1s -> muted (1.0), 3s -> unmuted (0.0)
+        self.assertAlmostEqual(lead.envelopes["Mute"][1][0], 1.0, delta=0.001)
+        self.assertAlmostEqual(lead.envelopes["Mute"][1][1], 1.0, places=3)
+        bass = p.track("Bass")
+        self.assertIn("Volume", bass.envelopes)
+        self.assertAlmostEqual(bass.envelopes["Volume"][-1][0], 1.5, delta=0.001)
+        self.assertAlmostEqual(bass.envelopes["Volume"][-1][1], 0.75, places=3)
+        rep_text = rep.read_text(encoding="utf-8")
+        self.assertIn("1 curved or square automation segment(s)", rep_text)
+        self.assertIn("param 0 envelope (not carried)", rep_text)
+
+    def test_reaper_trimmed_midi_end_marker_and_send_envelope_order(self):
+        proj = self.d / "proj_more"
+        proj.mkdir()
+        rpp_text = (
+            '<REAPER_PROJECT 0.1 "7.86/macOS-arm64" 1764000000\n'
+            '  TEMPO 120 4 4\n'
+            '  SAMPLERATE 48000 0 0\n'
+            '  <TRACK\n'
+            '    NAME "Keys"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    ISBUS 0 0\n'
+            '    <ITEM\n'
+            '      POSITION 1.0\n'
+            '      LENGTH 1.5\n'
+            '      NAME "Trimmed"\n'
+            '      SOFFS 0.5\n'
+            '      <SOURCE MIDI\n'
+            '        HASDATA 1 960 QN\n'
+            '        E 0 90 3c 64\n'
+            '        E 1920 80 3c 00\n'
+            '        E 960 90 40 50\n'
+            '        E 480 80 40 00\n'
+            '        E 480 b0 7b 00\n'
+            '      >\n'
+            '    >\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "Lead"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    ISBUS 0 0\n'
+            '  >\n'
+            '  <TRACK\n'
+            '    NAME "Verb"\n'
+            '    VOLPAN 1 0 -1 -1 1\n'
+            '    ISBUS 0 0\n'
+            '    AUXRECV 0 0 0.5 0 0 0 0 0 0 -1:U 0\n'
+            '    AUXRECV 1 0 0.7 0 0 0 0 0 0 -1:U 0\n'
+            '    <AUXVOLENV\n'
+            '      ACT 1 -1\n'
+            '      PT 0 0.25 0\n'
+            '      PT 2 0.75 0\n'
+            '    >\n'
+            '  >\n'
+            '>\n'
+        )
+        src = proj / "more.rpp"
+        src.write_text(rpp_text, encoding="utf-8")
+        from hypnomix.project import import_reaper
+        m = import_reaper.read(src)
+        by = {t["name"]: t for t in m["tracks"]}
+        keys = by["Keys"]["midi"][0]
+        self.assertAlmostEqual(keys["position"], 2.0, places=6)
+        self.assertAlmostEqual(keys["length"], 3.0, places=6)
+        # SOFFS 0.5 s = 1 beat: the first note is cut to its last beat, the second lands on beat 2 of the item
+        self.assertEqual([(round(b, 6), round(n, 6), k, v) for b, n, k, v in keys["notes"]],
+                         [(0.0, 1.0, 60, 100), (2.0, 0.5, 64, 80)])
+        self.assertFalse(any("CC" in w for w in m["not_carried"]))     # REAPER's end-of-source marker is not a CC
+        # the envelope after the second AUXRECV belongs to Lead's send, not Keys'
+        self.assertNotIn("automation", by["Keys"]["sends"][0])
+        self.assertEqual(by["Lead"]["sends"][0]["automation"], [(0.0, 0.25), (2.0, 0.75)])
+        f, rep, _ = import_project.convert(src, self.d / "out_more", log=quiet)
+        self.assertIn("from a MIDI track", rep.read_text(encoding="utf-8"))
+
+    def test_dawproject_mixer_automation_after_tempo_change(self):
+        xml = dp_xml(
+            dp_track("Lead", "t1", channel='<Volume id="pvol" unit="linear" value="1"/><Pan id="ppan" unit="normalized" value="0.5"/>'),
+            '<Lanes track="t1" timeUnit="beats">'
+            '  <Points timeUnit="beats"><Target parameter="pvol"/>'
+            '    <RealPoint time="0" value="0.5" interpolation="linear"/>'
+            '    <RealPoint time="4" value="1.0" interpolation="hold"/>'
+            '    <RealPoint time="6" value="0.25" interpolation="linear"/>'
+            '  </Points>'
+            '  <Points timeUnit="beats"><Target parameter="ppan"/>'
+            '    <RealPoint time="0" value="0.25" interpolation="linear"/>'
+            '    <RealPoint time="6" value="0.75" interpolation="linear"/>'
+            '  </Points>'
+            '</Lanes>',
+            tempo=120,
+            arr='<TempoAutomation timeUnit="beats"><RealPoint time="0" value="120" interpolation="hold"/>'
+                '<RealPoint time="4" value="60" interpolation="hold"/></TempoAutomation>',
+        )
+        src = dp_zip(self.d, xml, name="auto.dawproject")
+        f, rep, _ = import_project.convert(src, self.d / "out_dp", log=quiet)
+        p = ardour.read(f)
+        lead = p.track("Lead")
+        self.assertIn("Volume", lead.envelopes)
+        self.assertIn("Pan", lead.envelopes)
+        # Beat 0 -> 0.0 s, Beat 4 (at 120 BPM) -> 2.0 s, Beat 6 (2 beats at 60 BPM) -> 4.0 s
+        self.assertAlmostEqual(lead.envelopes["Volume"][0][0], 0.0, delta=0.001)
+        self.assertAlmostEqual(lead.envelopes["Volume"][0][1], 0.5, places=3)
+        self.assertAlmostEqual(lead.envelopes["Volume"][-1][0], 4.0, delta=0.001)
+        self.assertAlmostEqual(lead.envelopes["Volume"][-1][1], 0.25, places=3)
+        self.assertAlmostEqual(lead.envelopes["Pan"][-1][0], 4.0, delta=0.001)
+        self.assertAlmostEqual(lead.envelopes["Pan"][-1][1], 0.5, places=3)
+        self.assertIn("1 held or curved automation segment(s)", rep.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

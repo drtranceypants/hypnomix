@@ -22,7 +22,9 @@ The model is plain data:
                           envelope=[(seconds in the region, gain), ...] or None)],
             midi=[dict(name=, position=beats, length=beats, muted=False,
                        notes=[(beat in the region, length in beats, key, velocity), ...])],
-            sends=[dict(bus="the bus track's key", gain=1.0 (linear), pre=False)],
+            sends=[dict(bus="the bus track's key", gain=1.0 (linear), pre=False,
+                        automation=[(seconds, linear gain)] or None)],
+            automation=dict(volume=[(seconds, linear gain)], pan=[(seconds, -1..1)], mute=[(seconds, bool)]) or None,
             plugins=["names of plug-ins not carried, or dicts {uri, ports, active} for carried LV2 plug-ins"],
             notes=["anything about this track the report should say"])],
         not_carried=["what the reader saw and could not carry"],
@@ -205,6 +207,17 @@ def sanitize(p):
         tr["pan"] = lim(tr.get("pan", 0.0), -1.0, 1.0, 0.0)
         for s in tr.get("sends", []):
             s["gain"] = fader(s.get("gain", 1.0), f"its send to {names.get(s.get('bus'), clean(s.get('bus')))!r}", notes)
+            if s.get("automation"):
+                s["automation"] = [(lim(t, 0.0, 1e6, 0.0), lim(v, 0.0, 2.0, 1.0)) for t, v in s["automation"]]
+        if tr.get("automation"):
+            auto = dict(tr["automation"])
+            if auto.get("volume"):
+                auto["volume"] = [(lim(t, 0.0, 1e6, 0.0), lim(v, 0.0, 2.0, 1.0)) for t, v in auto["volume"]]
+            if auto.get("pan"):
+                auto["pan"] = [(lim(t, 0.0, 1e6, 0.0), lim(v, -1.0, 1.0, 0.0)) for t, v in auto["pan"]]
+            if auto.get("mute"):
+                auto["mute"] = [(lim(t, 0.0, 1e6, 0.0), bool(v)) for t, v in auto["mute"]]
+            tr["automation"] = auto
         for r in tr.get("regions", []):
             renamed += clean(r.get("name")) != str(r.get("name") or "")
             r["name"] = clean(r.get("name"))
@@ -400,6 +413,10 @@ class Writer(A.Writer):
                 return tr.get("name")
         return "a track that is not in the project"
 
+    def secs(self, pts):
+        """Automation points in the shared model are already in seconds (unlike als2ardour's beats)."""
+        return A.dedupe_points([(float(t), v) for t, v in pts])
+
     def _route_colour(self, rt, tr):
         if tr.get("rgba") is not None:
             pi = rt.find("PresentationInfo")
@@ -548,7 +565,15 @@ class Writer(A.Writer):
             tr.setdefault("volume", 1.0)
             tr.setdefault("pan", 0.0)
             tr["muted"], tr["solo"] = bool(tr.get("muted")), bool(tr.get("solo"))
-            tr["auto"], tr["aux"], tr["colour"] = {}, [], None
+            auto = tr.get("automation") or {}
+            tr["auto"] = {}
+            if auto.get("volume"):
+                tr["auto"]["volume"] = [(float(t), float(v)) for t, v in auto["volume"]]
+            if auto.get("pan"):
+                tr["auto"]["pan"] = [(float(t), float(v)) for t, v in auto["pan"]]
+            if auto.get("mute"):
+                tr["auto"]["speaker"] = [(float(t), 0.0 if v else 1.0) for t, v in auto["mute"]]
+            tr["aux"], tr["colour"] = [], None
             tr["rid"] = self.ids()
         self.tracks = tracks
         buses = {}
@@ -587,9 +612,13 @@ class Writer(A.Writer):
                     if b is None:
                         tr.setdefault("notes", []).append(f"a send to {self.key_name(s.get('bus'))!r}, which is not "
                                                           f"a bus here: not carried")
+                    elif b is not tr:                         # a MIDI track has no instrument here, so no sound to send
+                        tr.setdefault("notes", []).append(f"a send to {b['ardour_name']!r} from a MIDI track (no "
+                                                          f"instrument here): not carried")
                     continue
                 slot += 1
-                tr["aux"].append(dict(value=float(s.get("gain", 1.0)), pre=bool(s.get("pre")), auto=None,
+                s_auto = [(float(t), float(v)) for t, v in s["automation"]] if s.get("automation") else None
+                tr["aux"].append(dict(value=float(s.get("gain", 1.0)), pre=bool(s.get("pre")), auto=s_auto,
                                       target_id=b["rid"], target_name=b["ardour_name"], bitslot=slot))
 
         groups = {}
