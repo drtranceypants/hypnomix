@@ -131,7 +131,7 @@
         steps: [
           { id: 'transport', title: 'The transport', target: 'transport', wait: 'play',
             say: ['Welcome to HypnoMix Studio. A **DAW** (digital audio workstation) is the program where you play, edit and mix a song.',
-              'These buttons are the **transport**, like the buttons on a tape player: back to the start, play, stop, loop and record.'],
+              'These buttons are the **transport**, like the buttons on a tape player: metronome click (with level, record-only, emphasis and count-in when the engine offers them), back to the start, play, stop, loop and record.'],
             doing: 'Press play. The demo song is made up and plays no sound, but you will see the line move.',
             done: 'That moving line is the **playhead**: it marks where you are in the song. Press stop when you like.',
             missing: 'The transport sits at the top of the window. If you cannot see it, make the window wider.' },

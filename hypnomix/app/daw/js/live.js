@@ -39,7 +39,7 @@
     L.stop();
     L.on = true; gen++; fails = 0; ensureRms = true; T.speed = 1; clk.s = null;
     L.metersLive = HX.mcp.has('meters_get');
-    loadMeta(); loadPlugins(); readLoop(); L.readExport();
+    loadMeta(); loadPlugins(); readLoop(); readTransportState(); L.readExport();
     ST.tries = 0; L.openStream();
     tick(gen);
     refreshTimer = setTimeout(refreshLoop, REFRESH_MS);
@@ -79,6 +79,7 @@
         const s = await quiet('transport_get_state');
         if (g !== gen) return;
         applyTransport(s.rolling, s.sample, performance.now() - t0);
+        if (HX.batchd) HX.batchd.applyTransportState(s);
       }
       if (fails >= 8) HX.emit('engine', 'ok');
       fails = 0;
@@ -501,6 +502,14 @@
     const q = 4 / m[1], bar = m[0] * q;
     return (Math.floor(beats / bar) + 1) + '. ' + (Math.floor((beats % bar) / q) + 1) + '. ' + (Math.floor(((beats % q) / q) * 4) + 1);
   };
+
+  /* click and count-in state from transport_get_state */
+  async function readTransportState() {
+    try {
+      const s = await quiet('transport_get_state');
+      if (HX.batchd) HX.batchd.applyTransportState(s);
+    } catch (e) {}
+  }
 
   /* the loop range from the session's markers */
   async function readLoop() {

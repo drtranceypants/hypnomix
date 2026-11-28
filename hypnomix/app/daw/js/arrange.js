@@ -487,6 +487,15 @@
       if (HX.auto && HX.auto.dblclick(hitAt(e.clientX - rect.left, e.clientY - rect.top))) return;   // a point on the line of an automation lane
       if (S.ui.clipId) { S.ui.bottom = 'clip'; HX.emit('bottom'); }
     });
+    lanesWrap.addEventListener('contextmenu', (e) => {
+      const rect = lanesWrap.getBoundingClientRect();
+      const hit = hitAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (hit && hit.c && HX.batchd) {
+        e.preventDefault();
+        HX.select(hit.row.t.id, hit.c.id);
+        HX.batchd.regionMenu(e, hit.row.t, hit.c);
+      }
+    });
     const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize' };
     const INFO = {
       move: 'drag to move (to another track too) · click = playhead · ⌘E split at the playhead · 0 mute · ⌫ delete · ⌘-drag = no snap',

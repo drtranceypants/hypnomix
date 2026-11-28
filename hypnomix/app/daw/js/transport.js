@@ -256,7 +256,7 @@
   let actx = null, lastBeatInt = -1;
   function metronome(beat) {
     const bi = Math.floor(beat);
-    if (!T.playing || !T.metro) { lastBeatInt = bi; return; }
+    if (!T.playing || !T.metro || HX.mcp.connected) { lastBeatInt = bi; return; }
     if (bi === lastBeatInt) return;
     lastBeatInt = bi;
     try {
