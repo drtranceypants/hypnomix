@@ -57,7 +57,7 @@
     C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
     C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
     /* what the grid shows (names, filled slots, rows, launch settings) vs what only its lights show (states) */
-    const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => [s.slot, s.name, s.regionId, s.launchStyle, s.quantize, s.followAction, s.followAction2, s.followProbability, s.followCount, s.followLengthBars, s.gainDb, s.stretchable, s.tempo, s.beats, s.cueIsolated, (s.jumpTargets || []).join('.'), (s.jumpTargets2 || []).join('.')].join('/')).join(',')).join(';');
+    const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => [s.slot, s.name, s.regionId, s.launchStyle, s.quantize, s.followAction, s.followAction2, s.followProbability, s.followCount, s.useFollowLength && s.followLength ? s.followLength.bars : 0, s.gainDb, s.stretchable, s.tempo, s.beats, s.cueIsolated, (s.jumpTargets || []).join('.'), (s.jumpTargets2 || []).join('.')].join('/')).join(',')).join(';');
     if (sig !== C.sig) { C.sig = sig; HX.emit('cues-structure'); } else HX.emit('cues');
   }
 
@@ -138,8 +138,10 @@
     cue_isolated: 'cueIsolated',
   };
   HX.cueSetProps = async function (trackId, n, props) {
-    if (!C.available()) throw new Error('cue settings need the engine (connect first)');
-    if (HX.editBlocked && HX.editBlocked()) throw new Error(HX.editBlocked());
+    /* the panel's controls call this without a catch: a refusal is said and the panel is drawn again from what
+       the engine holds, so a select or a tick box that was changed goes back */
+    const why = !C.available() ? 'Cue settings need the engine (connect first)' : HX.editBlocked ? HX.editBlocked() : '';
+    if (why) { HX.toast(why, 3600); HX.emit('cues-structure'); return null; }
     const args = Object.assign({ track_id: trackId, slot: n }, props);
     try {
       const r = await HX.mcp.call('cue_set_props', args);
@@ -154,6 +156,7 @@
       return r;
     } catch (err) {
       if (!(HX.exportRefused && HX.exportRefused(err))) HX.toast('Cue settings: ' + err.message, 3600);
+      HX.emit('cues-structure');
       C.kick();
       return null;
     }

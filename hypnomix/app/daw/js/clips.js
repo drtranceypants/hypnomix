@@ -24,7 +24,9 @@
     strip = h('div.cue-strip');
     propsPanel = h('div.cue-props', { role: 'region', 'aria-label': 'Selected cue slot settings' });
     propsPanel.hidden = true;
-    propsPanel.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    /* plain keys stay in the panel (Space, Enter and the arrows answer its controls, not the transport); Escape and
+       the app's ⌘ / Ctrl shortcuts (save, views, assistant) still reach the page */
+    propsPanel.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
@@ -281,7 +283,7 @@
     if (stretchable) {
       const tempo = prop(s, 'tempo', 'tempo', S.session.tempo || 120);
       gridEl.append(wrap('cuePropTempo', 'Clip tempo (BPM)', mkNum('cuePropTempo', 'tempo', tempo, 20, 400, 0.5), 'Original tempo of the clip (20–400 BPM)'));
-      /* the engine does not report a clip's length in beats, so the box starts empty until one is set here */
+      /* cue_list reports beats for an audio clip only; a MIDI clip's box starts empty */
       const beats = prop(s, 'beats', 'beats', null);
       gridEl.append(wrap('cuePropBeats', 'Length (beats)', mkNum('cuePropBeats', 'beats', beats, 0, 4096, 0.25, { exclusiveMin: true }), 'Clip length in beats (must be greater than 0, up to 4096)'));
     }
