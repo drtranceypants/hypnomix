@@ -12,7 +12,9 @@
   GET  /api/dawreview/findings ?dir=   the scan's findings and decisions (as /api/review), each with where it is in
                                seconds (`at_s`), the engine track it is on (`engine_track`) and what Apply does with it
   GET  /api/dawreview/evidence ?dir=&id=   short-term level of the finding's track (the scan's render, or the
-                               recording it names) and of the bounced mix around the spot
+                               recording it names) and of the bounced mix around the spot, their 1/6-octave spectra
+                               over the finding's span (cached in the scan's evidence-spectrum.json) and the problem
+                               band in Hz (`band`, null when the finding names no frequencies)
   POST /api/dawreview/decide   {dir, id, decision: approve|skip|change|clear, note, amount}: the same decisions.json
                                as `hypnomix fix --decide` and the Songs review
   POST /api/dawreview/apply    {dir}: `hypnomix fix SCAN --approved --out "<snapshot> (HypnoMix).ardour"` in the
@@ -372,8 +374,9 @@ def finding_band(f):
     if isinstance(b, (list, tuple)) and len(b) == 2 and all(isinstance(x, (int, float)) for x in b):
         return [round(max(20.0, float(b[0])), 1), round(min(20000.0, float(b[1])), 1)]
     text = " ".join(str(f.get(k) or "") for k in ("problem", "where", "fix"))
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(k)?(?:hz)?\s*(?:–|-|to)\s*(\d+(?:\.\d+)?)\s*(k)?(?:hz)?", text, re.I)
-    if m and (m.group(2) or m.group(4) or "hz" in m.group(0).lower()):
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(k)?(?:hz)?\s*(?:–|-|to)\s*(\d+(?:\.\d+)?)\s*(k)?(?:hz)?", text, re.I):
+        if not (m.group(2) or m.group(4) or "hz" in m.group(0).lower()):
+            continue                                # a range with no Hz in it ('Vox 2-3', bars, times): look on
         u2 = m.group(4) or ""
         u1 = m.group(2) or (u2 if float(m.group(1)) < 30 and u2 else "")
         lo, hi = _parse_hz(m.group(1), u1), _parse_hz(m.group(3), u2)

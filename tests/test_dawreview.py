@@ -276,6 +276,9 @@ class SpectrumEvidence(unittest.TestCase):
         m2 = dict(tool="masking", kind="masking", track="Keys", where="3500 Hz",
                   problem="fights with 'Lead' in 2.5–5k (bite/intelligibility)")
         self.assertEqual(DR.finding_band(m2), [2500.0, 5000.0])
+        named = dict(tool="masking", kind="masking", track="Keys", where="",
+                     problem="fights with 'Vox 2-3' in 315–630 Hz (boxiness): similar level there 55% of the time")
+        self.assertEqual(DR.finding_band(named), [315.0, 630.0])     # a number range in a track name is no band
         sib = dict(tool="deess", kind="sibilance", track="Lead", problem="harsh 's' sounds")
         self.assertEqual(DR.finding_band(sib), [4000.0, 10000.0])
         mud = dict(tool="eq", kind="mud", track="Keys", problem="muddy low mids")

@@ -473,7 +473,7 @@
     if (!tr.values || !tr.values.length) return 'No spectrum for this finding';
     let best = 0;
     for (let i = 1; i < tr.values.length; i++) if (tr.values[i] > tr.values[best]) best = i;
-    const fc = sp.freqs[best], lo = fc / Math.pow(2, 1 / 6), hi = fc * Math.pow(2, 1 / 6);
+    const fc = sp.freqs[best], lo = fc / Math.pow(2, 1 / 12), hi = fc * Math.pow(2, 1 / 12);
     const span = fmtHz(lo) + '–' + fmtHz(hi);
     let txt = 'Spectrum: strongest at ' + span;
     if (mx && mx.values && mx.values[best] != null) {
