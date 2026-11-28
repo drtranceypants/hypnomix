@@ -223,4 +223,48 @@
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
     },
   };
+
+  /* ── mock plug-in health tools (plugin_scan_status, plugin_blocklist, plugin_rescan) ── */
+  const mockHealth = {
+    scanning: false,
+    lastLoading: 'Vintage Tape',
+    failed: [
+      { pluginId: 'au:bad-scan', name: 'Vintage Tape', status: 'failed', reason: 'Crashed during scan' },
+    ],
+    bypassed: [
+      { pluginId: 'vst3:watchdog-1', name: 'Heavy Reverb', status: 'bypassed', reason: 'Bypassed by the watchdog after an audio stall' },
+    ],
+    blocklist: [
+      { pluginId: 'au:bad-scan', name: 'Vintage Tape', status: 'blocklisted', reason: 'Blocklisted after a crash' },
+    ],
+    rescanCalls: 0,
+  };
+  HX.MOCK_PLUGIN_HEALTH = mockHealth;
+  HX.mockPluginHealthTools = {
+    call(name, args) {
+      args = args || {};
+      if (name === 'plugin_scan_status') {
+        return Promise.resolve({
+          scanning: mockHealth.scanning,
+          lastLoading: mockHealth.lastLoading,
+          failed: mockHealth.failed.map((x) => Object.assign({}, x)),
+          bypassed: mockHealth.bypassed.map((x) => Object.assign({}, x)),
+        });
+      }
+      if (name === 'plugin_blocklist') {
+        if (args.action === 'remove' && args.pluginId) {
+          mockHealth.blocklist = mockHealth.blocklist.filter((x) => x.pluginId !== args.pluginId);
+          mockHealth.failed = mockHealth.failed.filter((x) => x.pluginId !== args.pluginId);
+          mockHealth.bypassed = mockHealth.bypassed.filter((x) => x.pluginId !== args.pluginId);
+          return Promise.resolve({ ok: true, removed: args.pluginId });
+        }
+        return Promise.resolve({ entries: mockHealth.blocklist.map((x) => Object.assign({}, x)) });
+      }
+      if (name === 'plugin_rescan') {
+        mockHealth.rescanCalls++;
+        return Promise.resolve({ started: true, scanning: false });
+      }
+      return Promise.reject(new Error('Unknown mock plugin health tool: ' + name));
+    },
+  };
 })();

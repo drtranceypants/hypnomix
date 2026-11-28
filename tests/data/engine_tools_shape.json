@@ -3575,6 +3575,44 @@
     "bar"
    ],
    "title_len": 9
+  },
+  {
+   "name": "plugin_scan_status",
+   "desc_len": 72,
+   "properties": {},
+   "required": [],
+   "title_len": 18
+  },
+  {
+   "name": "plugin_blocklist",
+   "desc_len": 76,
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "pluginId": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "title_len": 16
+  },
+  {
+   "name": "plugin_rescan",
+   "desc_len": 64,
+   "properties": {
+    "force": {
+     "type": "boolean"
+    },
+    "formats": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [],
+   "title_len": 14
   }
  ]
 }
