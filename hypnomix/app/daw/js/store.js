@@ -133,6 +133,14 @@
     ops = ops.filter((o) => o.before !== o.after);
     if (!ops.length) return Promise.resolve();
     if (HX.refuseEdit(ops)) return Promise.resolve();
+    const heldOps = ops.filter((o) => HX.autoHeld(o));   // a control that follows its automation: not sent, said why
+    if (heldOps.length) {
+      heldOps.forEach((o) => HX.setLocal(o, o.before));
+      HX.log('err', 'edit refused · ' + HX.heldReason(heldOps[0]));
+      if (source && source !== 'you') HX.toast(HX.heldReason(heldOps[0]), 4200); else HX.askHeld(heldOps[0]);
+      ops = ops.filter((o) => !heldOps.includes(o));
+      if (!ops.length) return Promise.resolve();
+    }
     ops.forEach((o) => HX.setLocal(o, o.after));
     const entry = { label, ops, source: source || 'you', t: Date.now() };
     S.history.push(entry);
@@ -141,10 +149,15 @@
     HX.emit('edit', entry);                            // one change made (the guided tours listen for it)
     return serial(async () => {
       for (const o of ops) {
-        try { await send(o, o.after); } catch (e) {
+        try {
+          const r = await send(o, o.after);
+          /* the engine answered without an error but kept another value (js/live.js): not done, and said so */
+          const why = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(o, r) : '';
+          if (why) { const e = new Error(why); e.plain = true; throw e; }
+        } catch (e) {
           o.failed = true;
           HX.setLocal(o, o.before);
-          HX.toast('Engine refused: ' + e.message, 3200);
+          HX.toast(e.plain ? e.message : 'Engine refused: ' + e.message, e.plain ? 4200 : 3200);
         }
       }
       if (ops.some((o) => o.failed)) {            // what the engine refused is not in its history: not in ours either
@@ -182,7 +195,12 @@
     for (const o of ops) {
       if (viaEngine(o)) { done.push(o); continue; }
       HX.setLocal(o, o[key]);
-      try { await send(o, o[key]); done.push(o); } catch (e) { bad.push(o); why = e.message; HX.setLocal(o, o[back]); }
+      try {
+        const r = await send(o, o[key]);
+        const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { after: o[key] }), r) : '';
+        if (no) throw new Error(no);
+        done.push(o);
+      } catch (e) { bad.push(o); why = e.message; HX.setLocal(o, o[back]); }
     }
     const inOrder = (list) => h.ops.filter((o) => list.includes(o));
     if (bad.length) {
@@ -348,24 +366,88 @@
     } catch (e) { dev.loaded = false; }
   };
 
+  /* ── a control that follows its automation ──
+     While a control's automation plays (state play, touch or latch) the engine keeps the control on its automation
+     line and ignores a move made by hand, WITHOUT an error: the fader used to follow the mouse and jump back at the
+     next read. The page keeps each track's automation states (t.auto: control → state, read by js/live.js) and
+     refuses such a move before it is sent: the control is drawn held, says why, and a press on it asks whether to
+     switch that automation off (its points are kept). */
+  const AUTO_CONTROL = { fader: () => 'gain', pan: () => 'pan_azimuth', mute: () => 'mute', send: (op) => 'send:' + op.key };
+  const AUTO_WORD = { fader: 'volume', pan: 'pan', mute: 'mute', send: 'send level' };
+  const AUTO_HOLDS = ['play', 'touch', 'latch'];
+  HX.autoControl = (op) => (AUTO_CONTROL[op.param] ? AUTO_CONTROL[op.param](op) : null);
+  HX.autoHeld = function (op) {
+    const t = HX.track(op.trackId), c = HX.autoControl(op), st = t && t.auto && c ? t.auto[c] : '';
+    return AUTO_HOLDS.includes(st) ? st : '';
+  };
+  HX.heldReason = function (op) {
+    if (!HX.autoHeld(op)) return '';
+    const t = HX.track(op.trackId);
+    return t.name + ' ' + AUTO_WORD[op.param] + ' follows its automation: it cannot be moved by hand while that plays';
+  };
+  /* the states of one track, as read from the engine (or changed here): what changed is drawn again */
+  HX.setAuto = function (trackId, states) {
+    const t = HX.track(trackId); if (!t) return;
+    const old = t.auto || {};
+    t.auto = Object.assign({}, old, states);
+    if (Object.keys(t.auto).some((k) => AUTO_HOLDS.includes(t.auto[k]) !== AUTO_HOLDS.includes(old[k]))) HX.emit('param', { trackId, param: 'auto' });
+  };
+  /* a held control (el) shows it: dimmed, a no-drag cursor and the reason in the info line */
+  HX.markHeld = function (el, op) {
+    if (!el) return;
+    const why = HX.heldReason(op);
+    if (!why && !el._hxHeld) return;                     // never held: nothing of its own is touched
+    if (!el._hxHeld) el._hxInfo = el.getAttribute('data-info') || '';
+    el._hxHeld = !!why;
+    el.classList.toggle('held', !!why);
+    el.setAttribute('data-info', why ? why + ' · click to switch the automation off' : el._hxInfo);
+    el.setAttribute('aria-disabled', why ? 'true' : 'false');
+  };
+  /* a press on a held control: say why, and offer the way on. Yes switches that automation to manual in the engine. */
+  let asking = false;
+  HX.askHeld = async function (op) {
+    const why = HX.heldReason(op); if (!why) return false;
+    if (asking) return true;
+    if (!HX.mcp.connected || !HX.dialog) { HX.toast(why, 4200); return true; }
+    asking = true;
+    try {
+      const t = HX.track(op.trackId), control = HX.autoControl(op);
+      const yes = await HX.dialog({ title: t.name + ': the ' + AUTO_WORD[op.param] + ' is automated', cancel: false,
+        body: [why + '.', 'Switch its automation off to set it by hand. The automation points are kept' + (t.isMaster ? '.' : ', and it can be switched on again in the track\u2019s automation lane (the A button on its header).')],
+        buttons: [{ label: 'Leave it', value: false, focus: true }, { label: 'Switch the automation off', value: true }] });
+      if (!yes) return true;
+      try {
+        await HX.mcp.call('automation_set_state', { track_id: op.trackId, control, state: 'manual' });
+        HX.setAuto(op.trackId, { [control]: 'manual' });
+        if (HX.auto && HX.auto.stateChanged) HX.auto.stateChanged(op.trackId, control, 'manual');
+        HX.toast(t.name + ' ' + AUTO_WORD[op.param] + ' automation is off: move it by hand', 3200);
+      } catch (e) { HX.toast('Engine refused: ' + e.message, 3600); }
+    } finally { asking = false; }
+    return true;
+  };
+
   /* ── drag-to-edit binding shared by headers, mixer and devices ──
      getOp() → op; opts: min, max, sens (units/px), toPos/fromPos (drag in another space), reset, label */
   HX.bindDrag = function (el, getOp, opts) {
-    let before, cur, op;
+    let before, cur, op, held;
     HX.dragY(el, () => {
-      op = getOp(); before = HX.getVal(op); cur = opts.toPos ? opts.toPos(before) : before;
+      op = getOp(); held = !!HX.autoHeld(op);
+      if (held) { HX.askHeld(op); return; }               // it follows its automation: nothing moves, the reason is said
+      before = HX.getVal(op); cur = opts.toPos ? opts.toPos(before) : before;
       document.body.style.cursor = 'ns-resize'; HX.dragging = true;
     }, (dy, fine) => {
+      if (held) return;
       const sens = (opts.sens || 1) * (fine ? 0.1 : 1);
       cur = HX.clamp(cur + dy * sens, opts.toPos ? 0 : opts.min, opts.toPos ? 1 : opts.max);
       let v = opts.fromPos ? opts.fromPos(cur) : cur;
       if (opts.step) v = Math.round(v / opts.step) * opts.step;
       HX.live(op, v);
     }, () => {
+      if (held) return;
       document.body.style.cursor = ''; HX.dragging = false;
       const after = HX.getVal(op);
       if (after !== before) HX.commit(opts.label ? opts.label(op, after) : (HX.track(op.trackId).name + ' ' + op.param), [Object.assign({}, op, { before, after })]);
     });
-    if (opts.reset !== undefined) el.addEventListener('dblclick', () => { const o = getOp(); HX.edit(o, opts.reset, (opts.label ? opts.label(o, opts.reset) : 'reset')); });
+    if (opts.reset !== undefined) el.addEventListener('dblclick', () => { const o = getOp(); if (HX.autoHeld(o)) return; HX.edit(o, opts.reset, (opts.label ? opts.label(o, opts.reset) : 'reset')); });
   };
 })();

@@ -153,10 +153,13 @@
     r.ghost.classList.toggle('on', g != null);
     if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
     r.vol.textContent = HX.fmtDb(t.faderDb);
+    HX.markHeld(r.fader, { trackId: t.id, param: 'fader' }); HX.markHeld(r.vol, { trackId: t.id, param: 'fader' });
+    HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     r.fader.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
     r.vol.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
     r.sends.forEach((x) => {
       const s = t.sends.find((s) => s.index === x.index); if (!s) return;
+      HX.markHeld(x.k, { trackId: t.id, param: 'send', key: s.index });
       x.k._set(HX.dbToPos(s.db)); x.v.textContent = HX.fmtDb(s.db) + ' dB';
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
     });

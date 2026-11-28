@@ -21,6 +21,7 @@
     rateHz: 0,
   });
   const PLAY_MS = 66, STOP_MS = 500, HIDDEN_MS = 2000, REFRESH_MS = 3000, DEV_PLAY_MS = 1000, DEV_STOP_MS = 3000;
+  const AUTO_PER_TICK = 4; // automation states read per refresh round (the selected track always)
   const SLICE = 16;       // tracks read per refresh round (the selected one always): a session of 200 tracks is read over about 40 s, not every 3 s
 
   /* tools/call without the log line (the poll runs 15 times a second) */
@@ -38,6 +39,7 @@
   L.start = function () {
     L.stop();
     L.on = true; gen++; fails = 0; ensureRms = true; T.speed = 1; clk.s = null;
+    setTimeout(readAllAuto, 0);
     L.metersLive = HX.mcp.has('meters_get');
     loadMeta(); loadPlugins(); readLoop(); L.readExport();
     ST.tries = 0; L.openStream();
@@ -309,6 +311,30 @@
   }
   const devFrom = (p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader });
 
+  /* ── automation states: which controls follow their automation (store.js refuses a hand move on those) ── */
+  L.readAuto = async function (t) {
+    if (!t || !t.real || !HX.mcp.tools.includes('automation_list')) return;
+    const r = await quiet('automation_list', { track_id: t.id });
+    const st = {};
+    ((r && r.controls) || []).forEach((c) => { if (!String(c.control).startsWith('plugin:')) st[c.control] = c.state || 'manual'; });
+    if (HX.track(t.id) === t) HX.setAuto(t.id, st);
+  };
+  /* every track once, after a session is read (in the background: the view does not wait for it) */
+  async function readAllAuto() {
+    const g = gen;
+    for (const t of HX.allTracks()) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} }
+  }
+  HX.on('session', () => { if (L.on && HX.mcp.connected) setTimeout(readAllAuto, 0); });
+  /* the engine answered a fader write without an error: did it take the value? If not (its automation plays, or
+     anything else that holds it), the reason, and the states are read again so the control is drawn held. */
+  L.notTaken = async function (op, r) {
+    if (op.param !== 'fader' || !r || typeof r.db !== 'number' || !isFinite(r.db)) return '';
+    if (Math.abs(Math.max(-193, r.db) - Math.max(-193, op.after)) <= 0.06) return '';
+    const t = HX.track(op.trackId);
+    try { await L.readAuto(t); } catch (e) {}
+    return HX.heldReason(op) || ((t ? t.name : 'The track') + ' volume stayed at ' + HX.fmtDb(r.db) + ' dB: the engine did not take the change');
+  };
+
   /* one track, right after a change made here (debounced per track) */
   const rb = new Map();
   L.readBack = function (trackId, delay) {
@@ -373,6 +399,10 @@
         if (g !== gen) return;
         const t = HX.track(r.id); if (!t) continue;
         if (applyInfo(t, await quiet('track_get_info', { id: r.id }))) structural = true;
+      }
+      for (const r of slice('auto', routes, S.ui.trackId).slice(-AUTO_PER_TICK)) {   // a state changed elsewhere (the Assistant, a command)
+        if (g !== gen) return;
+        try { await L.readAuto(HX.track(r.id)); } catch (e) {}
       }
       const info = await quiet('session_get_info');
       if (info && info.tempoBpm && Math.abs(info.tempoBpm - S.session.tempo) > 0.005) {

@@ -179,6 +179,10 @@ button { cursor: default; }
 }
 .val:hover { border-color: var(--line2); color: var(--tx0); }
 .val.ai { border-color: var(--ai); color: var(--ai); }
+/* a control that follows its automation: it cannot be moved by hand (js/store.js) */
+.held { cursor: not-allowed !important; opacity: .55; }
+.val.held { border-style: dashed; }
+.strip .fader.held .cap { background: var(--bg2); border-style: dashed; }
 .label { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .08em; color: var(--tx3); font-weight: 600; }
 
 /* knob: conic arc drawn by CSS from --v (0..1) */

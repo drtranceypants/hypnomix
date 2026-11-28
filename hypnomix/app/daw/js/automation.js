@@ -625,8 +625,16 @@
   };
   H.autoState = {
     get: (op) => { const t = HX.track(op.trackId), l = t && laneOf(t, op.key); return l && l.state; },
-    apply(op, v) { const t = HX.track(op.trackId), l = t && laneOf(t, op.key); if (!l) return; l.state = v; A.refreshHeaders(); },
+    apply(op, v) { const t = HX.track(op.trackId), l = t && laneOf(t, op.key); if (!l) return; l.state = v; HX.setAuto(op.trackId, { [op.key]: v }); A.refreshHeaders(); },
     call: (op, v) => ({ tool: 'automation_set_state', args: { track_id: op.trackId, control: op.key, state: v } }),
+  };
+
+  /* a state switched outside the lane (a held fader's "Switch the automation off", store.js): the lane shows it */
+  A.stateChanged = function (trackId, control, state) {
+    const d = A.data[trackId]; if (!d) return;
+    const c = d.controls.find((x) => x.control === control); if (c) c.state = state;
+    if (d.lanes[control]) d.lanes[control].state = state;
+    A.refreshHeaders();
   };
 
   /* ── reading from the engine ── */
@@ -640,6 +648,8 @@
     if (r && (r.isBus || r.isMaster || r.busOfGroup) && HX.api && HX.api.inApp) {
       try { carries = await HX.api.post('/api/daw/carries', { track_id: String(trackId) }); } catch (e) { carries = null; }
     }
+    const st = {}; (r.controls || []).forEach((c) => { if (!String(c.control).startsWith('plugin:')) st[c.control] = c.state || 'manual'; });
+    HX.setAuto(trackId, st);                               // the mixer and headers hold a control whose automation plays (store.js)
     A.data[trackId] = { facts: r, carries, controls: (r.controls || []).map((c) => Object.assign({}, c)), lanes: old ? old.lanes : {}, originals: old ? old.originals || {} : {} };
   };
   A.loadLane = async function (trackId, control) {
@@ -649,6 +659,7 @@
     const r = await HX.mcp.call('automation_get', { track_id: trackId, control }, { quiet: true });
     d.lanes[control] = { points: (r.pointList || []).filter((p) => typeof p.time === 'number').map((p) => ({ t: p.time, v: p.value })), state: r.state || 'manual' };
     const c = d.controls.find((x) => x.control === control); if (c) { c.points = d.lanes[control].points.length; c.state = d.lanes[control].state; }
+    if (!String(control).startsWith('plugin:')) HX.setAuto(trackId, { [control]: d.lanes[control].state });
     if (isLevel(control) && HX.api && HX.api.inApp) {
       /* the original line the app keeps for this lane (the page's drags stop at 3 dB from it; the app is the guard) */
       d.originals = d.originals || {};
