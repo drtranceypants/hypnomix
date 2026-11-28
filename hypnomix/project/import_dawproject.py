@@ -11,6 +11,7 @@ a zip: project.xml plus the audio. Read here:
   warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; other
               warped audio is placed from its first warp marker unstretched, and the report lists it
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
+  automation  mixer automation (volume, pan, mute and send volume; held or curved segments written as close linear runs)
   devices     listed per track by name (their settings are not carried); the master's are listed too
 """
 import zipfile
@@ -97,6 +98,8 @@ class Reader:
         self.budget = Budget(path.name)
         self.skipped = {}
         self.packed = 0
+        self.param_targets = {}
+        self.shaped_auto = 0
 
     def skip(self, what, n=1):
         """Count something left out; the report gets one line per kind (see read)."""
@@ -270,8 +273,11 @@ class Reader:
                 if b is None or b is t:
                     self.skip("send(s) to a channel that is not a bus here")
                     continue
-                t.setdefault("sends", []).append(dict(bus=b["key"], gain=_gain(s.find("Volume")),
-                                                      pre=s.get("type") == "pre"))
+                send_dict = dict(bus=b["key"], gain=_gain(s.find("Volume")), pre=s.get("type") == "pre")
+                vol_el = s.find("Volume")
+                if vol_el is not None and vol_el.get("id"):
+                    self.param_targets[vol_el.get("id")] = (t, "send", vol_el, send_dict)
+                t.setdefault("sends", []).append(send_dict)
 
         if arr is not None and arr.find("Lanes") is not None:
             self.lanes(arr.find("Lanes"), "beats", None)
@@ -287,10 +293,12 @@ class Reader:
             self.not_carried.append(w)
         for what, n in self.skipped.items():
             self.not_carried.append(f"{n} {what}: not carried")
+        if self.shaped_auto:
+            self.not_carried.append(f"{self.shaped_auto} held or curved automation segment(s): written as close linear runs")
         if master is not None and devices(master):
             self.not_carried.append("the master's devices: " + ", ".join(devices(master)))
         self.not_carried += ["plug-in and instrument settings (each track's devices are listed)",
-                             "automation other than tempo (fader, pan, plug-in parameters, MIDI controllers)"]
+                             "automation of plug-in parameters and MIDI controllers"]
         out = []
         for t in self.tracks:
             t.pop("el", None)
@@ -334,12 +342,21 @@ class Reader:
             pts.insert(0, (0.0, pts[0][1]))
         return pts
 
+    def _register_channel_params(self, ch, track):
+        if ch is None:
+            return
+        for tag, kind in (("Volume", "volume"), ("Pan", "pan"), ("Mute", "mute")):
+            el = ch.find(tag)
+            if el is not None and el.get("id"):
+                self.param_targets[el.get("id")] = (track, kind, el, None)
+
     def channel_bus(self, ch, name):
         self.budget.add(tracks=1)
         t = dict(name=name, kind="bus", volume=_gain(ch.find("Volume")), pan=_pan(ch.find("Pan")),
                  muted=_b(ch.find("Mute").get("value")) if ch.find("Mute") is not None else False,
                  solo=_b(ch.get("solo")), regions=[], midi=[], notes=[], plugins=devices(ch), el=ch, channel_el=ch,
                  key=f"k{len(self.tracks)}")
+        self._register_channel_params(ch, t)
         self.tracks.append(t)
         if ch.get("id"):
             self.by_channel[ch.get("id")] = t
@@ -368,6 +385,7 @@ class Reader:
                 t["notes"].append("a VCA in the source: made a bus here; its control of other faders is not carried")
             if ch.get("id"):
                 self.by_channel[ch.get("id")] = t
+            self._register_channel_params(ch, t)
         if kind == "bus" and ch is None:                  # a folder that does nothing to the sound: no bus
             t["kind"] = "folder"
         self.tracks.append(t)
@@ -396,12 +414,79 @@ class Reader:
                 cu = kid.get("timeUnit") or unit              # a timeline may name its own unit
                 for c in kid.findall("Clip"):
                     self.clip(c, cu, track, 0.0, 0.0, None)
-            elif kid.tag == "Points" and track is not None:
-                tgt = kid.find("Target")
-                what = tgt.get("expression") or "a parameter" if tgt is not None else "a parameter"
-                note = f"automation of {what} (not carried)"
-                if note not in track["notes"]:
-                    track["notes"].append(note)
+            elif kid.tag == "Points":
+                self._points(kid, unit, track)
+
+    def _param_value(self, raw_v, kind, el):
+        if kind == "pan":
+            unit = (el.get("unit") or "normalized") if el is not None else "normalized"
+            if unit == "normalized":
+                return max(-1.0, min(1.0, raw_v * 2 - 1))
+            if unit == "percent":
+                return max(-1.0, min(1.0, raw_v / 100.0))
+            lo = _f(el.get("min"), -1.0) if el is not None else -1.0
+            hi = _f(el.get("max"), 1.0) if el is not None else 1.0
+            return max(-1.0, min(1.0, (raw_v - lo) / (hi - lo) * 2 - 1)) if hi > lo else 0.0
+        unit = (el.get("unit") or "linear") if el is not None else "linear"
+        if unit == "decibel":
+            return max(0.0, min(2.0, 10 ** (raw_v / 20.0)))
+        if unit == "normalized":
+            lo = _f(el.get("min"), 0.0) if el is not None else 0.0
+            hi = _f(el.get("max"), 2.0) if el is not None else 2.0
+            return max(0.0, min(2.0, lo + raw_v * (hi - lo)))
+        return max(0.0, min(2.0, raw_v))
+
+    def _points(self, el, unit, track):
+        tgt = el.find("Target")
+        pid = tgt.get("parameter") if tgt is not None else None
+        if pid and pid in self.param_targets:
+            target_tr, kind, param_el, send_dict = self.param_targets[pid]
+            pu = el.get("timeUnit") or unit
+            if kind == "mute":
+                pts = []
+                for pt in el.findall("BoolPoint"):
+                    pts.append((self.secs(_f(pt.get("time")), pu), _b(pt.get("value"))))
+                if not pts:
+                    for pt in el.findall("RealPoint"):
+                        pts.append((self.secs(_f(pt.get("time")), pu), _f(pt.get("value")) >= 0.5))
+                if pts:
+                    pts.sort(key=lambda x: x[0])
+                    target_tr.setdefault("automation", {})["mute"] = pts
+                return
+            raw = []
+            for pt in el.findall("RealPoint"):
+                t = self.secs(_f(pt.get("time")), pu)
+                v = self._param_value(_f(pt.get("value")), kind, param_el)
+                interp = (pt.get("interpolation") or "linear").lower()
+                raw.append((t, v, interp))
+            if not raw:
+                return
+            raw.sort(key=lambda x: x[0])
+            out = [(raw[0][0], raw[0][1])]
+            for (t0, v0, i0), (t1, v1, _) in zip(raw, raw[1:]):
+                if t1 <= t0:
+                    out.append((t1, v1))
+                    continue
+                if i0 == "linear":
+                    out.append((t1, v1))
+                elif i0 == "hold":
+                    self.shaped_auto += 1
+                    if t1 - t0 > 2e-4:
+                        out.append((t1 - 1e-4, v0))
+                    out.append((t1, v1))
+                else:
+                    self.shaped_auto += 1
+                    out.append((t1, v1))
+            if kind == "send" and send_dict is not None:
+                send_dict["automation"] = out
+            else:
+                target_tr.setdefault("automation", {})[kind] = out
+            return
+        if track is not None:
+            what = tgt.get("expression") or "a parameter" if tgt is not None else "a parameter"
+            note = f"automation of {what} (not carried)"
+            if note not in track["notes"]:
+                track["notes"].append(note)
 
     def clip(self, c, unit, track, offset, content0, window, muted=False, depth=0):
         """One Clip. `offset`: where (in `unit`) the parent's content timeline sits; `window`: the parent's visible
