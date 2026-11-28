@@ -801,7 +801,16 @@ def review_payload(d, light=False):
                 stale=st, can_rescan=bool(source) and Path(source).exists(),
                 handoff=sorted(x.name for x in (Path(d) / "handoff").glob("*") if x.is_file()) if (Path(d) / "handoff").is_dir() else [],
                 oversight=ov_payload(d, data["findings"]), ab_live=ab_spec(d), blind=read_json(Path(d) / "blind.json", []),
-                heard=heard_of(d))
+                heard=heard_of(d), plugrecs=plugrecs_of(d))
+
+
+def plugrecs_of(d):
+    """The plug-in advice the first pass wrote (plugrecs.json), or None when it is missing or cannot be read."""
+    try:
+        v = json.loads((Path(d) / "plugrecs.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return v if isinstance(v, dict) and isinstance(v.get("tracks"), list) else None
 
 
 def ov_payload(d, findings):
@@ -1722,12 +1731,21 @@ def scan_steps(src, d, opts, reused):
             for line in set_aside_decisions(d):
                 JOB["log"].append(line)
     steps.append(("Getting ready", remember, True))
+    project = src.suffix.lower() in SET_KINDS if src.is_file() else src.is_dir() and any(src.glob("*.ardour"))      # a project or a Studio session folder, not a folder of recordings
+    if project:
+        steps.append(("Listing your plug-ins", ["plugins", "--save"], False))
     steps.append(("Scanning (changes nothing)" if not since else "Scanning again, keeping your decisions (changes nothing)", argv, True))
     steps.append(("Keeping the times", lambda: save_times(d), False))
     steps.append(("Building before / after clips", ["ab", str(d)], False))
     steps.append(("Keeping the times of the clips", lambda: save_times(d), False))
-    if opts.get("devices") and src.suffix.lower() == ".als":
+    devices = bool(opts.get("devices")) and src.suffix.lower() in (".als", ".rpp")       # HypnoMix Studio has no insert command yet
+    if devices and src.suffix.lower() == ".als":
         steps.append(("A copy of the set with the HypnoMix devices on every track", ["probe", "insert", str(src)], False))
+    elif devices:
+        steps.append(("A copy of the project with the HypnoMix plug-ins on every track", ["reaper", "probes", "insert", str(src)], False))
+    if project:
+        steps.append(("Recommending plug-ins for each track and Main", ["plugrecs", str(src), "--scan", str(d)]
+                      + (["--with-defaults"] if devices else []), False))
     return steps
 
 

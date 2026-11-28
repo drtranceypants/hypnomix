@@ -124,6 +124,7 @@ GROUPS = [
         ("doctor", "hypnomix.install", "check ffmpeg and the Python packages (and, if you use Live: AbletonOSC, BlackHole, plug-in parameter access)"),
         ("report", "hypnomix.workflow.report", "write a problem report on this computer (what happened, your setup, the last job's log, a crash record), with paths, names and keys hidden as far as it can tell; prints it, nothing is sent; --copy and --open help you send it yourself"),
         ("plugins", "hypnomix.session.plugins", "list the plug-ins installed on this computer (VST3, Audio Units, CLAP, LV2), mark the free ones HypnoMix knows, optionally load each safely; --save keeps the list in your preferences  [--check: extra plugins]"),
+        ("plugrecs", "hypnomix.session.plugrecs", "recommend plug-ins per track and for Main from what each needs and what you have installed (advice only; nothing is written into your set)"),
     ]),
 ]
 COMMANDS = {name: (mod, desc) for _, cmds in GROUPS for name, mod, desc in cmds}

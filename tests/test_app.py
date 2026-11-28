@@ -1040,7 +1040,7 @@ history: logged as v1 (`hypnomix history "x"`)
             self.S.JOB["log"] = ["$ hypnomix demo", f"wrote {out / 'Demo.als'}"]
             more = steps[1][1]()
             self.assertEqual(more[0][0], "Getting ready")
-            self.assertEqual([a[0] for _, a, _ in more if isinstance(a, list)], ["scan", "ab"])
+            self.assertEqual([a[0] for _, a, _ in more if isinstance(a, list)], ["plugins", "scan", "ab", "plugrecs"])
             self.assertEqual(self.S.JOB["dir"], str(self.work / "scan" / "Demo"))
             # what `hypnomix demo` really prints: a folder of stems (the default kind), named on its "written to" line
             folder = out / "Hypnomix Demo Song"

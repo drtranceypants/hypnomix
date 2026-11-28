@@ -214,9 +214,9 @@ function homeView() {
       <button data-pick="like:audio">Choose…</button>` : `<input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">`}${f.like && ch ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
     <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">also render every track: frequency fights and mic phase (slower)</span></div>
-    ${/\.als$/i.test(f.source || '') ? `<div class="row"><label for="devices">Live devices</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main), next to yours</span></div>` : ''}
+    ${/\.(als|rpp)$/i.test(f.source || '') ? `<div class="row"><label for="devices">${/\.rpp$/i.test(f.source) ? 'REAPER plug-ins' : 'Live devices'}</label><input type="checkbox" id="devices" ${f.devices ? 'checked' : ''}> <span class="note">also write a copy of the ${/\.rpp$/i.test(f.source) ? 'project with the HypnoMix plug-ins (a probe on every track, HypnoMix Main on the master)' : 'set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main)'}, next to yours</span></div>` : ''}
     <div class="row"><button class="primary" id="scan">Start the first pass</button>
-      <span class="note">Read-only. Close nothing: your project is not touched${/\.als$/i.test(f.source || '') && f.devices ? ' (the devices go into a new copy)' : ''}. A song you scanned before is scanned again in its own folder.</span></div>
+      <span class="note">Read-only. Close nothing: your project is not touched (only your saved list of installed plug-ins is refreshed)${/\.(als|rpp)$/i.test(f.source || '') && f.devices ? ' (the devices go into a new copy)' : ''}. A song you scanned before is scanned again in its own folder.</span></div>
   </div>
   <h2>Your songs</h2>${songs}
   <p class="note">Kept in ${esc(st.home)}</p>`;

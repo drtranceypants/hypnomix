@@ -219,6 +219,24 @@ function listHTML() {
   h += ovc ? batchHTML(ovc) : '';
   return h || '<p class="note">No findings.</p>';
 }
+function plugrecsHTML(R) {                                               // "Plug-ins to consider": advice only, from plugrecs.json (nothing here writes a plug-in anywhere)
+  const P = R.plugrecs;
+  if (!P || !Array.isArray(P.tracks)) return '';
+  const daw = dawOf(R);
+  const recs = rec => {
+    const has = (rec.installed || []).map(x => `${esc(x.name)}${x.paid ? ' (paid)' : ''}`).join(', ');
+    return `<li><b>${esc(rec.label)}</b> ${esc(rec.why)}${has ? `<br>You have: ${has}` : ''}${rec.stock ? `<br>Or ${esc(daw)}'s ${esc(rec.stock)}` : ''}${rec.store ? `<br><button type="button" data-plugstore="${esc(rec.store.id)}">Get ${esc(rec.store.name)} in the Store</button>` : ''}</li>`;
+  };
+  const tracks = P.tracks.filter(t => (t.recs || []).length).map(t => `<p class="note"><b>${esc(t.track)}</b>${t.role ? ' · ' + esc(t.role) : ''}</p><ul class="plain">${t.recs.map(recs).join('')}</ul>`).join('');
+  const none = P.nothing_more ? `<p class="note">Nothing more to add: ${P.with_defaults ? 'the HypnoMix devices and ' : ''}what is already on your tracks cover${P.with_defaults ? '' : 's'} it.</p>` : '';
+  if (!tracks && !none) return '';
+  return `<details class="plugrecs" id="plugrecs"><summary>Plug-ins to consider</summary>
+    <p class="note">Advice only: HypnoMix never writes a plug-in of someone else's into your ${esc(NOUN_[R.kind] || 'song')}.</p>${tracks}${none}</details>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('button[data-plugstore]');
+  if (b) { if (typeof go === 'function') go('store'); else location.hash = '#store'; }                                     // the Store tab (it has no link to one item yet)
+});
 function batchHTML(ovc) {                                                // the low-priority batch: its cards are built when it is opened (in a long review)
   if (!S.rv.lazy) return ovBatchHTML(ovc, cardHTML);
   const html = ovBatchHTML(ovc, () => '');
@@ -779,6 +797,7 @@ function reviewView() {
     <button type="button" data-handoff="${esc(R.dir)}" title="A checklist of the by-hand items, with a marker at each spot">Make the handoff list</button>${handed}</div>${top}${abLiveCard(R)}
   ${barHTML()}
   <div id="rvlist">${listHTML()}</div>
+  ${plugrecsHTML(R)}
   <div id="rvapply">${applyHTML(R)}</div><div id="rvhist">${historyHTML(R)}</div>`;
 }
 function rvMounted() {                      // after the screen is in the page: the card you were on, in view
