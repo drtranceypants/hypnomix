@@ -454,6 +454,11 @@
       });
       return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next });
     }
+    if (toolName === 'strum') {
+      const msg = 'No chords to strum (notes must start at the same time).';
+      if (HX.toast) HX.toast(msg, 3200);
+      return { noop: true, message: msg };
+    }
     if (res.deletes && res.deletes.length) {
       /* the engine's import only adds notes, so replacing notes would leave the originals in place: refuse, as for any add+edit */
       return refuseMixedGesture();
@@ -880,10 +885,10 @@
       },
     }, 'Fold');
 
+    /* Chop and Arpeggiate replace notes, which needs one-step delete+add in the engine;
+       hide them from the menu until that engine route exists. */
     const TOOL_DEFS = [
       { id: 'strum', label: 'Strum…' },
-      { id: 'arpeggiate', label: 'Arpeggiate…' },
-      { id: 'chop', label: 'Chop…' },
       { id: 'velocityRamp', label: 'Velocity Ramp…' },
       { id: 'velocityRandomize', label: 'Randomise Velocity…' },
       { id: 'humanizeTiming', label: 'Humanize Timing…' },
@@ -946,13 +951,11 @@
         controls.push(numField('steps', 'Steps', 16, 1, 64, 1));
         controls.push(numField('pulses', 'Pulses', 4, 0, 64, 1));
         controls.push(numField('pitch', 'Pitch', 36, 0, 127, 1));
-        controls.push(chkField('replace', 'Replace sel', false));
       } else if (toolId === 'generateSeed') {
-        controls.push(numField('count', 'Count (0=dens)', 8, 0, 64, 1));
+        controls.push(numField('count', 'Notes (0 = use density)', 8, 0, 64, 1));
         controls.push(numField('minPitch', 'Min', 48, 0, 127, 1));
         controls.push(numField('maxPitch', 'Max', 72, 0, 127, 1));
-        controls.push(numField('densityPct', 'Dens %', 50, 5, 100, 5));
-        controls.push(chkField('replace', 'Replace sel', false));
+        controls.push(numField('densityPct', 'Density %', 50, 5, 100, 5));
       }
 
       const applyBtn = h('button.btn', {
@@ -971,12 +974,12 @@
           } else if (toolId === 'transposeScale') { o.steps = Number(fields.steps.value); }
           else if (toolId === 'generateRhythm') {
             o.steps = Number(fields.steps.value); o.pulses = Number(fields.pulses.value);
-            o.pitch = Number(fields.pitch.value); o.replace = !!fields.replace.checked;
+            o.pitch = Number(fields.pitch.value);
           } else if (toolId === 'generateSeed') {
             const cnt = Number(fields.count.value);
             o.count = cnt > 0 ? cnt : null;
             o.minPitch = Number(fields.minPitch.value); o.maxPitch = Number(fields.maxPitch.value);
-            o.density = Number(fields.densityPct.value) / 100; o.replace = !!fields.replace.checked;
+            o.density = Number(fields.densityPct.value) / 100;
           }
           applyMidiTool(toolId, o);
         },

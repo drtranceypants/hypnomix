@@ -409,6 +409,93 @@ HX.S.session.tracks.push(track);
         self.assertEqual(out["seedWriteCalls"], ["midi_note_import_json_into_region"])
         self.assertEqual(out["countAfterSeed"], 7)
 
+    def test_ui_hides_unavailable_replace_controls_and_strum_no_chords_feedback(self):
+        out = _run_node(f"""
+const fs = require('fs');
+const toasts = [];
+global.window = global;
+global.performance = {{ now: () => 0 }};
+global.requestAnimationFrame = () => {{}};
+global.localStorage = {{ getItem: () => null, setItem() {{}} }};
+global.document = {{ addEventListener() {{}} }};
+function mkEl(tag, attrs, ...children) {{
+  const parts = tag.split('.');
+  const el = {{
+    tagName: parts[0].toUpperCase(),
+    className: parts.slice(1).join(' '),
+    attrs: Object.assign({{}}, attrs || {{}}),
+    children: [],
+    hidden: false,
+    value: '',
+    listeners: {{}},
+    addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }},
+    append(...xs) {{ xs.forEach((x) => this.children.push(x)); }},
+    setAttribute(k, v) {{ this.attrs[k] = v; }},
+    get textContent() {{
+      return this.children.map((c) => typeof c === 'string' ? c : c.textContent).join('');
+    }},
+    set innerHTML(v) {{ if (v === '') this.children = []; }},
+  }};
+  if (attrs && attrs.onchange) el.onchange = attrs.onchange;
+  if (attrs && attrs.onclick) el.onclick = attrs.onclick;
+  if (attrs && attrs.hidden) el.hidden = true;
+  if (attrs && attrs.value != null) el.value = String(attrs.value);
+  children.forEach((c) => el.children.push(c));
+  return el;
+}}
+const clip = {{
+  id: 'r1', kind: 'midi', start: 0, len: 4,
+  notes: [
+    {{ noteId: 'a', t: 0, len: 1, pitch: 60, vel: 80, channel: 1 }},
+    {{ noteId: 'b', t: 1, len: 1, pitch: 64, vel: 80, channel: 1 }},
+  ],
+}};
+global.HX = {{
+  S: {{ session: {{ tempo: 120, sig: [4, 4] }}, ui: {{ clipId: 'r1', trackId: 't1', zoom: 16 }} }},
+  h: mkEl,
+  on() {{}}, emit() {{}}, onFrame() {{}}, toast(m) {{ toasts.push(m); }}, css: () => '#888',
+  mcp: {{ has: () => true }},
+  findClip: () => ({{ track: {{ id: 't1' }}, clip }}),
+  commit() {{ return Promise.resolve(); }},
+}};
+eval(fs.readFileSync({json.dumps(str(ROOT / 'js/midi_tools.js'))}, 'utf8'));
+eval(fs.readFileSync({json.dumps(str(ROOT / 'js/pianoroll.js'))}, 'utf8'));
+const container = mkEl('div');
+HX.pianoRoll.mount(container, {{ id: 't1', color: '#888' }}, clip);
+const root = container.children[0];
+const bar = root.children[0];
+const toolPanel = root.children[1];
+const toolsSel = bar.children.find((c) => c.className === 'pr-tools-sel');
+const toolValues = toolsSel.children.map((o) => o.value).filter(Boolean);
+
+toolsSel.onchange({{ target: {{ value: 'generateRhythm' }} }});
+const rhyText = toolPanel.textContent;
+const rhyHasCheckbox = toolPanel.children.some((c) => c.children && c.children.some((x) => x.attrs && x.attrs.type === 'checkbox'));
+
+toolsSel.onchange({{ target: {{ value: 'generateSeed' }} }});
+const seedText = toolPanel.textContent;
+const seedHasCheckbox = toolPanel.children.some((c) => c.children && c.children.some((x) => x.attrs && x.attrs.type === 'checkbox'));
+
+const strumRes = HX.pianoRoll.applyMidiTool('strum', {{ direction: 'up', ms: 25 }});
+console.log(JSON.stringify({{
+  toolValues, rhyHasCheckbox, seedHasCheckbox, rhyText, seedText, strumRes, toasts,
+}}));
+""")
+        self.assertNotIn("chop", out["toolValues"])
+        self.assertNotIn("arpeggiate", out["toolValues"])
+        self.assertIn("strum", out["toolValues"])
+        self.assertIn("generateRhythm", out["toolValues"])
+        self.assertIn("generateSeed", out["toolValues"])
+        self.assertFalse(out["rhyHasCheckbox"])
+        self.assertFalse(out["seedHasCheckbox"])
+        self.assertNotIn("Replace sel", out["rhyText"])
+        self.assertNotIn("Replace sel", out["seedText"])
+        self.assertIn("Notes (0 = use density)", out["seedText"])
+        self.assertIn("Density %", out["seedText"])
+        self.assertTrue(out["strumRes"]["noop"])
+        self.assertEqual(len(out["toasts"]), 1)
+        self.assertIn("No chords to strum", out["toasts"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
