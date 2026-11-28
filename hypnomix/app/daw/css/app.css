@@ -706,3 +706,20 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .auto-choose { display: flex; flex-direction: column; gap: var(--s2); max-height: 50vh; overflow: auto; }
 .auto-choose small { color: var(--tx2); }
 .auto-pick { display: flex; gap: var(--s2); align-items: center; }
+
+/* snapshots list (js/snapshots.js, js/browser.js) and undo history (js/history.js) */
+.snap-bar { display: flex; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
+.snap-bar .btn { width: 100%; }
+.br-item.cur { color: var(--tx0); font-weight: 600; }
+.br-item.cur small { color: var(--acc); }
+.br-item .snap-go { margin-left: auto; background: none; border: 1px solid var(--line2); border-radius: var(--r1); color: var(--tx2); font-size: var(--fs-xs); padding: 1px 6px; cursor: pointer; }
+.br-item .snap-go:hover, .br-item .snap-go:focus-visible { color: var(--tx0); border-color: var(--acc); }
+.hist-list { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) 0; }
+.hist-item { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--r2); padding: var(--s2) var(--s3); color: var(--tx1); cursor: pointer; }
+.hist-item:hover { background: var(--bg3); color: var(--tx0); }
+.hist-item:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
+.hist-item.cur { background: var(--acc-2); border-color: var(--acc); color: var(--tx0); font-weight: 600; }
+.hist-item.fut { color: var(--tx3); font-style: italic; }
+.hist-item .hist-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-item .hist-tag { flex: none; font-size: var(--fs-xs); color: var(--tx2); font-style: normal; }
+.hist-item.cur .hist-tag { color: var(--acc); }

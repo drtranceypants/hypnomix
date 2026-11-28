@@ -16,7 +16,7 @@
 
   /* tools that only look: everything else is taken as a change (the page shows "unsaved" at once; the app's own count decides).
      Launching or stopping a clip or a scene plays, like the transport: it changes nothing that is saved. */
-  const READS = /(_get_|_get$|_list|_status|_describe)|^(transport_|meters_|session_(get|save|export|list)|export_)|^(cue_launch|cue_stop|scene_launch)$/;
+  const READS = /(_get_|_get$|_list|_status|_describe)|^(transport_|meters_|session_(get|save|export|list|quick_snapshot)|export_)|^(cue_launch|cue_stop|scene_launch)$/;
 
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
@@ -121,6 +121,8 @@
     undo: (count) => mcp.call('session_undo', { count: count || 1 }),
     redo: (count) => mcp.call('session_redo', { count: count || 1 }),
     save: (snapshotName) => mcp.call('session_save', snapshotName ? { snapshotName, switchToSnapshot: false } : {}),
+    listSnapshots: () => mcp.call('session_list_snapshots'),
+    quickSnapshot: (switchToSnapshot) => mcp.call('session_quick_snapshot', { switchToSnapshot: !!switchToSnapshot }),
   });
 
   function httpError(r, j) { const e = new Error(j.error || r.statusText); e.status = r.status; e.body = j; return e; }

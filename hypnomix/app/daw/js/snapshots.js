@@ -1,0 +1,120 @@
+/* Hypnomix · Snapshots: list (session_list_snapshots), New snapshot (session_quick_snapshot),
+   and switching snapshots through the app's open path (respecting the unsaved save contract). */
+(function () {
+  'use strict';
+  const HX = window.HX, S = HX.S;
+
+  function normSnap(raw, folder) {
+    if (typeof raw === 'string') {
+      const name = raw.replace(/\.ardour$/i, '');
+      return { name, file: folder ? folder.replace(/\/+$/, '') + '/' + name + '.ardour' : '', current: false, when: '' };
+    }
+    const file = raw.file || raw.path || '';
+    const base = file ? file.split('/').pop().replace(/\.ardour$/i, '') : '';
+    const name = raw.name || base || 'Snapshot';
+    const current = !!(raw.open || raw.current);
+    const when = raw.when || (current ? 'current' : '');
+    return {
+      name,
+      file: file || (folder ? folder.replace(/\/+$/, '') + '/' + name + '.ardour' : ''),
+      current,
+      when,
+    };
+  }
+
+  HX.refreshSnapshots = async function () {
+    if (!S.session) return [];
+    if (!HX.mcp.connected) {
+      HX.emit('snapshots');
+      return S.session.snapshots || [];
+    }
+    const r = await HX.mcp.listSnapshots();
+    const folder = (r && typeof r.folder === 'string') ? r.folder : (S.session.folder || '');
+    S.session.folder = folder;
+    const list = (r && Array.isArray(r.snapshots)) ? r.snapshots.map((s) => normSnap(s, folder)) : [];
+    if (list.length && !list.some((s) => s.current) && S.session.name) {
+      const cur = list.find((s) => s.name === S.session.name);
+      if (cur) { cur.current = true; if (!cur.when) cur.when = 'current'; }
+    }
+    S.session.snapshots = list;
+    HX.emit('snapshots');
+    return list;
+  };
+
+  HX.newSnapshot = async function () {
+    if (!S.session) return false;
+    if (HX.mcp.connected) {
+      try {
+        await HX.mcp.quickSnapshot(false);
+        await HX.refreshSnapshots().catch(() => {});
+        HX.toast('Saved a new snapshot');
+        return true;
+      } catch (e) {
+        HX.toast('Could not save snapshot: ' + e.message, 5000);
+        HX.log('err', 'snapshot · ' + e.message);
+        return false;
+      }
+    }
+    const r = HX.mockCall ? HX.mockCall('session_quick_snapshot', { switchToSnapshot: false }) : null;
+    HX.log('mock', 'session_quick_snapshot {"switchToSnapshot":false}');
+    HX.emit('snapshots');
+    HX.toast('Saved snapshot ' + ((r && r.snapshotName) || '') + ' (demo)');
+    return true;
+  };
+
+  HX.switchSnapshot = async function (snap) {
+    if (!S.session || !snap) return false;
+    if (snap.current) {
+      HX.toast('Already on ' + snap.name);
+      return false;
+    }
+    if (HX.mcp.connected && HX.api && HX.api.inApp) {
+      const path = snap.file || (S.session.folder ? S.session.folder.replace(/\/+$/, '') + '/' + snap.name + '.ardour' : '');
+      if (!path) {
+        HX.toast('Cannot open snapshot: path is unknown', 5000);
+        return false;
+      }
+      try {
+        const st = await HX.guardedPost(
+          '/api/daw/open',
+          { path },
+          'Switching to snapshot “' + snap.name + '” closes ' + S.session.name + '.',
+          { before: () => { HX.reopening = true; } }
+        );
+        if (st == null) {
+          HX.reopening = false;
+          return false;
+        }
+        if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
+        HX.mcp.disconnect();
+        HX.engineLost = false;
+        HX.userMock = false;
+        await HX.connectEngine();
+        HX.reopening = false;
+        HX.toast('Opened snapshot ' + snap.name);
+        return true;
+      } catch (e) {
+        HX.reopening = false;
+        HX.toast('Could not open snapshot: ' + e.message, 6000);
+        HX.log('err', 'snapshot open · ' + e.message);
+        return false;
+      }
+    }
+    /* demo or offline mode */
+    if (HX.hasUnsaved && HX.hasUnsaved()) {
+      const g = await HX.askUnsaved('Switching to snapshot “' + snap.name + '” closes ' + S.session.name + '.');
+      if (g === null) return false;
+      if (g.save && HX.saveSession && !(await HX.saveSession())) return false;
+      if (g.discard) HX.dirty = false;
+    }
+    (S.session.snapshots || []).forEach((s) => {
+      s.current = (s.name === snap.name);
+      if (s.current) s.when = 'current';
+    });
+    S.session.name = snap.name;
+    HX.emit('snapshots');
+    HX.emit('session');
+    HX.toast('Switched to ' + snap.name + (HX.mcp.connected ? '' : ' (demo)'));
+    return true;
+  };
+})();

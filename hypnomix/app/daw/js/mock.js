@@ -168,11 +168,66 @@
       loop: { on: false, start: B(25), end: B(41) },
       tracks: t, returns: [ret], master,
       snapshots: [
-        { name: 'Practice Song', when: 'current', current: true },
-        { name: 'Practice Song — rough 3', when: '2 days ago' },
-        { name: 'Practice Song — pre-comp', when: 'last week' },
+        { name: 'Practice Song', file: '/mock/Practice Song.ardour', when: 'current', current: true },
+        { name: 'Practice Song — rough 3', file: '/mock/Practice Song — rough 3.ardour', when: '2 days ago', current: false },
+        { name: 'Practice Song — pre-comp', file: '/mock/Practice Song — pre-comp.ardour', when: 'last week', current: false },
       ],
     };
+  };
+
+  /* mock engine tool handler for page tests and offline demo */
+  HX.mockCall = function (name, args) {
+    args = args || {};
+    const sess = HX.S && HX.S.session;
+    if (!sess) return { ok: false };
+    if (name === 'session_list_snapshots') {
+      return {
+        folder: sess.folder || '/mock',
+        dirty: !!HX.dirty,
+        snapshots: (sess.snapshots || []).map((s) => ({
+          name: s.name,
+          file: s.file || ((sess.folder || '/mock') + '/' + s.name + '.ardour'),
+          open: !!s.current,
+          current: !!s.current,
+          when: s.when || '',
+        })),
+      };
+    }
+    if (name === 'session_save') {
+      if (args.snapshotName) {
+        const sn = String(args.snapshotName).trim();
+        const sw = !!args.switchToSnapshot;
+        if (sw) (sess.snapshots || []).forEach((s) => { s.current = false; });
+        const existing = (sess.snapshots || []).find((s) => s.name === sn);
+        if (existing) { existing.when = 'just now'; if (sw) existing.current = true; }
+        else (sess.snapshots = sess.snapshots || []).push({ name: sn, file: (sess.folder || '/mock') + '/' + sn + '.ardour', when: 'just now', current: sw });
+        return { ok: true, snapshotName: sn, switchToSnapshot: sw };
+      }
+      return { ok: true };
+    }
+    if (name === 'session_quick_snapshot') {
+      const sw = !!args.switchToSnapshot;
+      const n = (sess.snapshots ? sess.snapshots.length : 0) + 1;
+      const sn = sess.name + ' — snapshot ' + n;
+      if (sw) (sess.snapshots || []).forEach((s) => { s.current = false; });
+      (sess.snapshots = sess.snapshots || []).push({ name: sn, file: (sess.folder || '/mock') + '/' + sn + '.ardour', when: 'just now', current: sw });
+      return { ok: true, snapshotName: sn, switchToSnapshot: sw };
+    }
+    if (name === 'session_undo') {
+      const count = Math.max(1, args.count || 1);
+      const before = sess._mockUndoDepth != null ? sess._mockUndoDepth : (HX.S.history ? HX.S.history.length : 0);
+      const after = Math.max(0, before - count);
+      sess._mockUndoDepth = after;
+      return { undoDepthBefore: before, undoDepthAfter: after, redoDepthBefore: 0, redoDepthAfter: before - after };
+    }
+    if (name === 'session_redo') {
+      const count = Math.max(1, args.count || 1);
+      const before = sess._mockRedoDepth != null ? sess._mockRedoDepth : (HX.S.future ? HX.S.future.length : 0);
+      const after = Math.max(0, before - count);
+      sess._mockRedoDepth = after;
+      return { undoDepthBefore: 0, undoDepthAfter: before - after, redoDepthBefore: before, redoDepthAfter: after };
+    }
+    return { ok: true };
   };
 
   /* session clip grid derived from the arrangement: one scene per section */

@@ -1,0 +1,119 @@
+/* Hypnomix · Undo history panel: lists S.history and S.future (newest at top),
+   click or Enter jumps by undoing/redoing in order, stopping and saying so on the first failure.
+   Keyboard: ArrowUp / ArrowDown / Home / End move through the list, Enter jumps. */
+(function () {
+  'use strict';
+  const HX = window.HX, S = HX.S, h = HX.h;
+
+  /* Build the display list, newest at top:
+     - S.future[0 .. last] (redoable future steps, newest first)
+     - S.history[last .. 0] (applied steps, most recent = current)
+     - Initial state (undo all) */
+  HX.historyItems = function () {
+    const items = [];
+    const fut = S.future || [];
+    const hist = S.history || [];
+    for (let i = 0; i < fut.length; i++) {
+      items.push({
+        kind: 'future',
+        label: fut[i].label || '(edit)',
+        steps: fut.length - i,
+        dir: 'redo',
+        entry: fut[i],
+      });
+    }
+    for (let i = hist.length - 1; i >= 0; i--) {
+      const isCur = i === hist.length - 1;
+      items.push({
+        kind: isCur ? 'current' : 'past',
+        label: hist[i].label || '(edit)',
+        steps: hist.length - 1 - i,
+        dir: 'undo',
+        entry: hist[i],
+      });
+    }
+    items.push({
+      kind: hist.length === 0 ? 'current' : 'past',
+      label: 'Initial state',
+      steps: hist.length,
+      dir: 'undo',
+      entry: null,
+    });
+    return items;
+  };
+
+  /* Jump to a history item: runs `steps` undos or redos in order, stopping on the first failure. */
+  HX.jumpHistory = async function (item) {
+    if (!item || !item.steps) return { ok: true, done: 0, total: 0 };
+    if (HX.editBlocked && HX.editBlocked()) {
+      const why = HX.editBlocked();
+      HX.toast(why, 3600);
+      return { ok: false, done: 0, total: item.steps, error: why };
+    }
+    const dir = item.dir === 'redo' ? 'redo' : 'undo';
+    const total = item.steps;
+    let done = 0;
+    for (let i = 0; i < total; i++) {
+      const stack = dir === 'undo' ? S.history : S.future;
+      const beforeLen = stack.length;
+      if (!beforeLen) break;
+      await (dir === 'undo' ? HX.undo() : HX.redo());
+      const afterLen = (dir === 'undo' ? S.history : S.future).length;
+      if (afterLen >= beforeLen) {
+        const msg = 'Stopped after ' + done + ' of ' + total + ' ' + dir + (total === 1 ? '' : 's') + ': step failed';
+        HX.toast(msg, 4200);
+        HX.log('err', 'history · ' + msg);
+        return { ok: false, done, total, error: msg };
+      }
+      done++;
+    }
+    return { ok: true, done, total };
+  };
+
+  HX.renderHistory = function (container) {
+    if (!container) return;
+    container.innerHTML = '';
+    const items = HX.historyItems();
+    const list = h('div.hist-list', { role: 'listbox', 'aria-label': 'Undo history' });
+    if (items.length <= 1 && !S.history.length && !S.future.length) {
+      container.append(h('div.msg.sys', null, 'No edits yet. Changes you make appear here so you can jump back or forward.'));
+    }
+    const curIdx = Math.max(0, items.findIndex((it) => it.kind === 'current'));
+    const rows = items.map((it, idx) => {
+      const cls = 'button.hist-item' + (it.kind === 'current' ? '.cur' : it.kind === 'future' ? '.fut' : '');
+      const tag = it.kind === 'current' ? 'current' : it.kind === 'future' ? 'redo +' + it.steps : 'undo ' + it.steps;
+      const row = h(cls, {
+        type: 'button',
+        role: 'option',
+        'aria-selected': it.kind === 'current' ? 'true' : 'false',
+        tabindex: idx === curIdx ? '0' : '-1',
+        'data-info': it.kind === 'current' ? 'Current state' : (it.dir === 'redo' ? 'Redo ' + it.steps + ' step' + (it.steps === 1 ? '' : 's') + ' to ' + it.label : 'Undo ' + it.steps + ' step' + (it.steps === 1 ? '' : 's') + ' to ' + it.label),
+        onclick: () => HX.jumpHistory(it),
+      }, h('span.hist-lbl', null, it.label), h('small.hist-tag', null, tag));
+      list.append(row);
+      return row;
+    });
+
+    list.addEventListener('keydown', (e) => {
+      const cur = rows.indexOf(document.activeElement);
+      if (cur < 0) return;
+      let next = -1;
+      if (e.key === 'ArrowDown') next = Math.min(rows.length - 1, cur + 1);
+      else if (e.key === 'ArrowUp') next = Math.max(0, cur - 1);
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = rows.length - 1;
+      else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        HX.jumpHistory(items[cur]);
+        return;
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+      rows.forEach((r, i) => { r.tabIndex = i === next ? 0 : -1; });
+      rows[next].focus();
+    });
+
+    container.append(list);
+  };
+})();

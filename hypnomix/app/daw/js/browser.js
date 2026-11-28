@@ -229,7 +229,7 @@
   }
 
   function items() {
-    if (cat === 'snaps') return S.session.snapshots.map((s) => ({ name: s.name, sub: s.when, snap: true }));
+    if (cat === 'snaps') return (S.session.snapshots || []).map((s) => ({ name: s.name, sub: s.current ? 'current' : (s.when || ''), snap: true, current: !!s.current, raw: s }));
     if (cat.startsWith('place:')) {
       const pid = cat.slice(6);
       const st = placeFiles[pid];
@@ -244,6 +244,11 @@
       const st = placeFiles[cat.slice(6)];
       if (st && st.loading) { list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, 'Loading audio files…')); return; }
       if (st && st.error) { list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, st.error)); return; }
+    }
+    if (cat === 'snaps' && !query) {
+      const bar = h('div.snap-bar', null,
+        h('button.btn', { type: 'button', id: 'btnNewSnapshot', onclick: () => HX.newSnapshot && HX.newSnapshot(), 'data-info': 'Save a quick snapshot of the open session (session_quick_snapshot)' }, 'New snapshot'));
+      list.append(bar);
     }
     let arr = items();
     if (query) {
@@ -278,8 +283,12 @@
         type: 'button', 'aria-label': 'Preview ' + it.name,
         onclick: (e) => { e.stopPropagation(); selItem = it; playPreview(it); },
       }, previewing && previewing.place === it.place && previewing.rel === it.rel ? '■' : '▶') : null;
-      const row = h('div.br-item' + (isSel ? '.sel' : ''), {
+      const switchBtn = it.snap && !it.current
+        ? h('button.snap-go', { type: 'button', onclick: (e) => { e.stopPropagation(); HX.switchSnapshot && HX.switchSnapshot(it.raw); }, 'data-info': 'Switch to snapshot ' + it.name }, 'Open')
+        : null;
+      const row = h('div.br-item' + (isSel ? '.sel' : '') + (it.current ? '.cur' : ''), {
         'data-info': hint(k, it),
+        'aria-current': it.current ? 'true' : undefined,
         draggable: isAudio ? 'true' : undefined,
         tabIndex: isAudio ? 0 : undefined,
         role: isAudio ? 'button' : undefined,
@@ -289,7 +298,7 @@
           if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); selItem = it; HX.browserImport(it); }
           else if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); selItem = it; playPreview(it); }
         } : undefined,
-      }, playBtn || ico, h('span.br-name', null, it.name), sub ? h('small', null, sub) : null);
+      }, playBtn || ico, h('span.br-name', null, it.name), sub ? h('small', null, sub) : null, switchBtn);
       if (isAudio) {
         row.addEventListener('dragstart', (e) => {
           if (!e.dataTransfer) return;
@@ -314,11 +323,12 @@
     if (k === 'afx' || k === 'plug' && HX.mcp.connected || k === 'hx' && /^(hx|hypnomix) /i.test(it.name)) return it.name + ' · double-click to add to the selected track';
     if (it.name === 'Scan session…') return 'Run a HypnoMix scan and open Review';
     if (it.name === 'Vocal level check') return 'Ask the Assistant to check vocal levels';
-    if (it.snap) return 'Snapshot · ' + it.sub;
+    if (it.snap) return it.current ? 'Current snapshot · ' + it.name : 'Snapshot · ' + it.name + ' · double-click or press Open to switch';
     return it.name;
   }
   function activate(k, it) {
     if (it.audio) return playPreview(it);
+    if (it.snap && it.raw) return HX.switchSnapshot && HX.switchSnapshot(it.raw);
     if (it.name === 'Scan session…') return HX.runScan();
     if (it.name === 'Vocal level check') return HX.assistantAsk('Check the vocal levels line to line');
     if (HX.liveEngine && HX.liveEngine.browserActivate(k, it)) return;

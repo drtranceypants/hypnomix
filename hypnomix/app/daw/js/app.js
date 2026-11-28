@@ -92,12 +92,17 @@
   HX.dirty = false;
   let dirtyAt = 0, saving = false, markT = 0;
   const btnSave = HX.$('#btnSave');
+  const btnSaveAs = HX.$('#btnSaveAs');
   function syncSave() {
     const on = HX.mcp.connected, dirty = on && HX.dirty;
     btnSave.disabled = !on || saving;
     btnSave.classList.toggle('dirty', dirty);
     btnSave.setAttribute('aria-label', dirty ? 'Save (there are unsaved changes)' : 'Save');
     btnSave.dataset.info = !on ? 'Save needs a session open in the engine' : dirty ? 'Save the session: it has changes that are not saved · ⌘S' : 'Save the session · ⌘S (nothing has changed since the last save)';
+    if (btnSaveAs) {
+      btnSaveAs.disabled = !on || saving;
+      btnSaveAs.dataset.info = !on ? 'Save As needs a session open in the engine' : 'Save the session under a new snapshot name · ⇧⌘S';
+    }
     HX.$('#sessionName').classList.toggle('dirty', dirty);
     document.title = (dirty ? '● ' : '') + 'HypnoMix Studio';
   }
@@ -125,8 +130,38 @@
       return false;
     } finally { saving = false; syncSave(); setTimeout(() => watchEngine(), 300); }
   };
+  HX.saveAsSession = async function (givenName) {
+    if (!HX.mcp.connected) { HX.toast('Nothing to save: no session is open in the engine'); return false; }
+    if (saving) return false;
+    let name = givenName;
+    if (name === undefined) {
+      const inp = h('input', { type: 'text', id: 'saveAsName', value: S.session.name + ' — v2', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Snapshot name' });
+      const ok = await HX.dialog({
+        title: 'Save As…',
+        cancel: null,
+        body: ['Save the open session under a new snapshot name. The current session stays open.', inp],
+        buttons: [{ label: 'Cancel', value: null }, { label: 'Save As', value: 'save', kind: 'primary', focus: true }],
+      });
+      if (ok !== 'save') return false;
+      name = inp.value;
+    }
+    name = String(name || '').trim();
+    if (!name) { HX.toast('Type a snapshot name first'); return false; }
+    saving = true; syncSave();
+    try {
+      await HX.mcp.save(name);
+      HX.toast('Saved snapshot ' + name);
+      if (HX.refreshSnapshots) await HX.refreshSnapshots().catch(() => {});
+      else HX.emit('snapshots');
+      return true;
+    } catch (e) {
+      HX.toast('Not saved: ' + e.message, 5000); HX.log('err', 'save as · ' + e.message);
+      return false;
+    } finally { saving = false; syncSave(); }
+  };
   HX.on('live', syncSave);
   btnSave.addEventListener('click', () => HX.saveSession());
+  if (btnSaveAs) btnSaveAs.addEventListener('click', () => HX.saveAsSession());
   /* Save / Don't save / Cancel, before anything that would lose what is not saved. `what` finishes the sentence "It has
      changes that are not saved. …". Resolves {} when there is nothing to lose (or `force` is not needed), { save: true },
      { discard: true }, or null when the person cancelled. Focus starts on Save. */
@@ -297,6 +332,7 @@
     setMode('engine');
     setConn('on', 'Engine'); HX.startPoll();
     HX.$('#sessionName').textContent = S.session.name;
+    if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});
     HX.toast('Connected to ' + S.session.name);
     setTimeout(() => watchEngine(), 300);          // the app's own count of unsaved changes
   }
@@ -490,7 +526,7 @@
     ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
     ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
     ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
-    ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'],
+    ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'], ['Save As (new snapshot)', '⇧⌘S'],
     ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
     ['Assistant'], ['Palette + chat', '⌘K'], ['Approve / cancel newest card', '⏎  Esc'], ['Hide / show the Assistant', '⌘J'], ['Assistant full height / beside devices', '⌘⇧J'],
     ['Review'], ['Next / previous finding', 'J K'], ['Approve · skip · change', 'Y N C'], ['A/B', 'B'], ['Play from finding', 'P'],
@@ -523,9 +559,12 @@
   };
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {            // the browser's own "save page" is never wanted here
+    if (mod && !e.altKey && e.key.toLowerCase() === 's') {            /* the browser's own "save page" is never wanted here */
       e.preventDefault();
-      if (!HX.modalOpen() && !HX.noEngineScreen()) HX.saveSession();
+      if (!HX.modalOpen() && !HX.noEngineScreen()) {
+        if (e.shiftKey) HX.saveAsSession();
+        else HX.saveSession();
+      }
       return;
     }
     if (HX.noEngineScreen()) return;

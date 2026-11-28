@@ -28,6 +28,7 @@
     root.innerHTML = '';
     const tabs = h('div.seg', null,
       h('button.on', { 'data-t': 'chat', onclick: () => setTab('chat'), 'data-info': 'Chat with the Assistant' }, 'Chat'),
+      h('button', { 'data-t': 'history', onclick: () => setTab('history'), 'data-info': 'Undo history: click or press Enter to jump back or forward' }, 'History'),
       h('button', { 'data-t': 'log', onclick: () => setTab('log'), 'data-info': 'Every engine call the UI makes (mock or MCP), newest last' }, 'Log'));
     const tall = h('button.tbtn', { 'data-info': 'Full height, or beside the device chain · ⌘⇧J', onclick: () => { HX.$('#app').classList.toggle('dock-short'); HX.arrange.dirty = true; }, 'aria-label': 'Change height' }, svg('M5 7l3-3 3 3M5 9l3 3 3-3'));
     const min = h('button.tbtn', { 'data-info': 'Hide the dock · ⌘J brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
@@ -49,6 +50,8 @@
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
   function setTab(t) { tab = t; HX.$$('.as-head .seg button', root).forEach((b) => b.classList.toggle('on', b.dataset.t === t)); renderBody(); }
+  HX.showHistory = () => { HX.$('#app').classList.remove('dock-min'); setTab('history'); };
+  HX.on('history', () => { if (tab === 'history') renderBody(); });
   HX.toggleDock = () => { HX.$('#app').classList.toggle('dock-min'); HX.arrange.dirty = true; };
 
   /* ── messages ── */
@@ -59,6 +62,10 @@
     if (!body) return;
     body.innerHTML = '';
     if (tab === 'chat' && R.on) { renderReal(); body.scrollTop = body.scrollHeight; return; }
+    if (tab === 'history') {
+      if (HX.renderHistory) HX.renderHistory(body);
+      return;
+    }
     if (tab === 'log') {
       const log = h('div.log');
       if (!S.log.length) log.append(h('div.msg.sys', null, 'No engine calls yet. Press Space, move a fader, or approve a change.'));
