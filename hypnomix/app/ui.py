@@ -37,7 +37,7 @@ button.on.change{background:var(--chg);color:var(--accent-ink);border-color:var(
 input[type=text],input[type=search],select,textarea{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;
 background:var(--bg);color:var(--ink);flex:1;min-width:200px}
 .path{flex:1;min-width:200px;color:var(--mute);overflow-wrap:anywhere;font-size:.92rem}
-.note{font-size:.88rem;color:var(--mute);margin:6px 0 0;overflow-wrap:anywhere}.warn{border-left:3px solid var(--hi);padding:4px 12px;margin:0 0 14px}
+.note{font-size:.88rem;color:var(--mute);margin:6px 0 0;overflow-wrap:anywhere}.warn{white-space:pre-line;border-left:3px solid var(--hi);padding:4px 12px;margin:0 0 14px}
 .prefs{border-left:3px solid var(--accent);padding:4px 12px;margin:0 0 14px;color:var(--mute)}
 .bar{position:sticky;top:var(--hh,49px);background:var(--bg);padding:10px 0;border-bottom:1px solid var(--line);display:flex;gap:8px;
 flex-wrap:wrap;align-items:center;z-index:2}.bar .count{margin-right:auto;font-variant-numeric:tabular-nums}
@@ -401,7 +401,14 @@ function liveView() {
 }
 async function pollProbe() {
   if (S.view !== 'live') return;
+  const prevErr = (S.probe && S.probe.error) || '';
+  const prevRec = !!(S.probe && S.probe.recording);
   try { S.probe = await get('/api/probe/status'); } catch (e) { return; }
+  if (S.view !== 'live') return;   // the person moved to another tab while the poll was out: leave that tab alone
+  if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec) {
+    const m = $('#main'); if (m) m.innerHTML = liveView();
+    return;
+  }
   const el = $('#probes'); if (el) el.innerHTML = liveRows(S.probe);
 }
 

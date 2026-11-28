@@ -599,6 +599,11 @@ def main():
     found = scan(str(src), root, tracks, a.look, a.range, a.max_fade_ms, a.loss, a.cut_range, a.swell_s)
     fs = findings(found, a.fix_fade_ms)
     print(f"{src.name}: {len(tracks)} track(s) checked, {len(fs)} edge finding(s)")
+    if not tracks and a.tracks:
+        print("  None of the audio tracks named with --tracks is in the set: check the spelling, or use --all-tracks.")
+    elif not tracks:
+        print("  No tracks matched (by default only vocal-named tracks are checked). "
+              "Use --all-tracks to check every audio track, --names names.json, or --tracks NAME ...")
     if a.tracks:                              # tracks asked for by name: every edge on its own line, own id
         fs = [dict(one(g, a.fix_fade_ms), id=f"edges-{n}") for n, g in enumerate(found, 1)]
     for f in fs:

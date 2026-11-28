@@ -87,9 +87,9 @@ def app_port():
 
 def port_in_use_text(port, err):
     """The status text when the probe hub cannot bind its port: which port, and how to change it."""
-    return (f"UDP port {port} is in use ({err}); close the other program using it, or give this copy its own port: set "
-            f"HYPNOMIX_PROBE_PORT to another number before starting the app (and open the probe devices made by that "
-            f"copy; they send to the same port). It is tried again every few seconds")
+    return (f"UDP port {port} is already in use. HypnoMix retries every few seconds.\n"
+            f"What to do: close the other program using port {port}, or set HYPNOMIX_PROBE_PORT "
+            f"to another number before starting the app and reopen probe devices made by this copy.")
 
 
 PORT_UDP, PORT_APP = probe_port(), app_port()     # at import; the functions above are what the code below asks

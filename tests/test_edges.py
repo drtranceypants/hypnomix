@@ -112,3 +112,28 @@ class Consonant(unittest.TestCase):
         what, _ = E.fix_consonant(lane, cur, "in", -0.05, self.spb)
         self.assertIn("NOT moved", what)
         self.assertAlmostEqual(float(cur.find("./CurrentStart").get("Value")), 8.0)
+
+    def test_zero_tracks_explains_why_and_suggests_flags(self):
+        import contextlib, gzip, io, sys, tempfile
+        from pathlib import Path
+        from unittest import mock
+        als_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Ableton><LiveSet><MasterTrack><DeviceChain><Mixer>'
+            b'<Tempo><Manual Value="120"/></Tempo>'
+            b'</Mixer></DeviceChain></MasterTrack><Tracks>'
+            b'<AudioTrack Id="1"><Name><EffectiveName Value="1-Audio"/></Name></AudioTrack>'
+            b'</Tracks></LiveSet></Ableton>'
+        )
+        with tempfile.TemporaryDirectory() as d:
+            als = Path(d) / "default.als"
+            als.write_bytes(gzip.compress(als_xml))
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", ["hypnomix edges", str(als)]), \
+                    contextlib.redirect_stdout(out):
+                E.main()
+        text = out.getvalue()
+        self.assertIn("0 track(s) checked", text)
+        self.assertIn("--all-tracks", text)
+        self.assertIn("--names", text)
+        self.assertIn("--tracks", text)

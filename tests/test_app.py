@@ -1013,7 +1013,7 @@ history: logged as v1 (`hypnomix history "x"`)
             with mock.patch.dict(os.environ, {"HYPNOMIX_PROBE_PORT": "9123"}), \
                     mock.patch.object(probe, "Hub", side_effect=OSError("Address already in use")):
                 self.S.start_probe_hub()
-            self.assertIn("UDP port 9123 is in use", self.S.PROBE["error"])
+            self.assertIn("UDP port 9123 is already in use", self.S.PROBE["error"])
             self.assertNotIn("8792", self.S.PROBE["error"])
             self.assertIn("HYPNOMIX_PROBE_PORT", self.S.PROBE["error"])
         finally:
