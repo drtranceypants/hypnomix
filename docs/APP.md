@@ -327,7 +327,7 @@ colour, order) and every device change is read back from the engine (`track_get_
 a moment later; a light refresh every 3 s (`tracks_list`, `track_get_info` per route, `session_get_info`) picks up
 changes made by the Assistant or another client, and a track added or removed elsewhere makes the view read the
 session again. Track order is `track_reorder {order}` (one undo step in the view; the engine cannot undo it), delete
-is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color`. The device chain is the track's
+is `track_remove {confirm:true}` after a confirmation, colours are `track_set_color` (the swatches close on Escape, which goes no further, or on a view switch). The device chain is the track's
 real plug-ins: knobs (log, integer, toggle and list parameters as the plug-in describes them) call
 `plugin_set_parameter_by_index_value`, the light `plugin_set_enabled`, dragging a title `plugin_reorder`, × twice
 `plugin_remove`, and **+** or a double-click in the browser (whose Audio Effects, Plug-ins and Hypnomix Tools lists

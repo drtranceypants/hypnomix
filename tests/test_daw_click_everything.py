@@ -34,7 +34,8 @@ var document = window.document = {
   addEventListener: function (type, f) { (docL[type] = docL[type] || []).push(f); },
   fire: function (t, e) {
     e = e || {}; e.type = t; e.preventDefault = function () { e.defaultPrevented = true; };
-    (docL[t] || []).forEach(function (f) { f(e); });
+    var halt = false; e.stopImmediatePropagation = function () { halt = true; };
+    (docL[t] || []).forEach(function (f) { if (!halt) f(e); });
     return e;
   }
 };
@@ -173,6 +174,12 @@ def _run_js(body):
 
 
 class TestDawClickEverything(unittest.TestCase):
+    def test_wiki_and_app_md_say_escape_closes_the_swatches(self):
+        wiki = (ROOT / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
+        app_md = (ROOT / "docs" / "APP.md").read_text(encoding="utf-8")
+        self.assertIn("Escape or switching view closes the swatches", wiki)
+        self.assertIn("the swatches close on Escape", app_md)
+
     def test_click_every_button_in_mixer_and_session(self):
         out = _run_js(r"""
         function trk(id, name, color) {
@@ -212,21 +219,27 @@ class TestDawClickEverything(unittest.TestCase):
         HX.S.session.master.isMaster = true;
         HX.mountMixer();
         var chip = viewMixer.querySelector('.chip');
+        var later = 0; document.addEventListener('keydown', function (e) { if (e.key === 'Escape') later++; });   // app.js's Escape (cancel the newest Assistant card) comes after mixer.js
         chip.click();
         var pop1 = document.body.querySelector('.hx-swatches');
         var swatches = pop1 ? pop1.querySelectorAll('button') : [];
         var labels = swatches.map(function (b) { return b.getAttribute('aria-label'); });
         document.fire('keydown', { key: 'Escape' });
         var afterEsc = !!document.body.querySelector('.hx-swatches');
+        var escWentOn = later;
+        document.fire('keydown', { key: 'Escape' });
+        var escNoPop = later;
         chip.click();
         var reopened = !!document.body.querySelector('.hx-swatches');
         HX.emit('view', 'review');
         var afterView = !!document.body.querySelector('.hx-swatches');
-        print(JSON.stringify({ opened: !!pop1, labels: labels, afterEsc: afterEsc, reopened: reopened, afterView: afterView }));
+        print(JSON.stringify({ opened: !!pop1, labels: labels, afterEsc: afterEsc, escWentOn: escWentOn, escNoPop: escNoPop, reopened: reopened, afterView: afterView }));
         """)
         self.assertTrue(out["opened"])
         self.assertEqual(out["labels"], ["Colour #e06c75", "Colour #98c379", "Colour #61afef"])
         self.assertFalse(out["afterEsc"])
+        self.assertEqual(out["escWentOn"], 0)      # the Escape that closed the swatches did not also cancel an Assistant card
+        self.assertEqual(out["escNoPop"], 1)       # with the swatches shut, Escape reaches the page's own handler again
         self.assertTrue(out["reopened"])
         self.assertFalse(out["afterView"])
 

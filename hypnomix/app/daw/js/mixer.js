@@ -33,7 +33,7 @@
   let pop = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); });
-  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); closePop(); } });
+  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closePop(); } });   // this Escape is the swatches' own: it does not also cancel an Assistant card
   HX.on('view', closePop);
   function colourPicker(t, anchor) {
     closePop();
