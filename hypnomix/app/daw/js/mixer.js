@@ -30,10 +30,10 @@
   }
 
   /* ── colour ── */
-  let pop = null;
+  let pop = null, popAnchor = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target)) closePop(); });
-  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); closePop(); } });
+  document.addEventListener('keydown', (e) => { if (pop && e.key === 'Escape') { e.preventDefault(); const a = popAnchor; closePop(); if (a && a.isConnected) a.focus(); } });
   HX.on('view', closePop);
   function colourPicker(t, anchor) {
     closePop();
@@ -44,6 +44,9 @@
       onclick: () => { closePop(); HX.edit({ trackId: t.id, param: 'color' }, c, t.name + ' colour'); },
     })));
     document.body.append(pop);
+    const first = pop.querySelector('button.on') || pop.querySelector('button');
+    if (first) first.focus();
+    popAnchor = anchor;
   }
 
   /* ── order: drag a strip's name sideways ── */

@@ -39,6 +39,8 @@ class TestDawA11y(unittest.TestCase):
         self.assertIn("e.key === 'Escape'", app_js)
         self.assertIn("e.key === 'Escape'", mixer_js)
         self.assertIn("'aria-label': 'Colour ' + c", mixer_js)
+        self.assertIn('first.focus()', mixer_js)
+        self.assertIn('a.focus()', mixer_js)
 
 
 if __name__ == "__main__":
