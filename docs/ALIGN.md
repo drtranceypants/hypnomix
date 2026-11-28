@@ -100,7 +100,10 @@ hypnomix vocalign Lead.wav "Dbl L.wav" "Dbl R.wav" --to-lead --formant "Dbl L.wa
 - `--formant SEMIS`: the voice's character moves, the pitch doesn't. +0.3 to +0.8 sounds smaller and brighter;
   negative amounts sound bigger and darker. Opposite small amounts on two doubles widen a stack without more takes.
 - `--transpose SEMIS`: the pitch moves, the character stays.
-- `--formant-at 62-70`: only inside these ranges. For every part, or one part by file name (`NAME=SEMIS`).
+- `--formant-at 62-70`: only inside these ranges; everything outside stays bit for bit. Each join is placed in a
+  nearby quiet gap when there is one, and uses a waveform-aligned crossfade for formant-only shifts or a
+  level-matched equal-power crossfade for transpose, so there is no click or level dip. For every part, or one part
+  by file name (`NAME=SEMIS`).
 
 ## In a Live set: alignset
 
