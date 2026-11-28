@@ -1092,7 +1092,7 @@ class Engine:
         saved = click_read(folder)
         if not saved:
             return False
-        if not any(t.get("name") == "transport_set_click" for t in self.tools()):
+        if not any(t.get("name") == "transport_set_click" for t in self.tools(ttl=0)):
             return False
         try:
             self.call("tools/call", {"name": "transport_set_click", "arguments": saved})

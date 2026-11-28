@@ -260,7 +260,8 @@
         h('span', null, 'Fade in'), h('span', null, Math.round(HX.beatsToSec(c.fadeIn) * 1000) + ' ms'),
         h('span', null, 'Fade out'), h('span', null, Math.round(HX.beatsToSec(c.fadeOut) * 1000) + ' ms'),
         h('span', null, 'Source'), h('span', null, c.real ? 'HypnoMix Studio region' : 'mock peaks'),
-        HX.warpctl ? HX.warpctl.rows(t, c) : []),   /* Warp, Follow tempo, Mode (js/warpctl.js) */
+        HX.warpctl ? HX.warpctl.rows(t, c) : [],   /* Warp, Follow tempo, Mode (js/warpctl.js) */
+        HX.batchd ? HX.batchd.regionRows(t, c) : []),   /* Reverse, Slip (js/batchd.js) */
       cv,
       HX.batchd && c.kind === 'midi' ? HX.batchd.midiRoll(t, c) : null);
     chain.append(wrap);

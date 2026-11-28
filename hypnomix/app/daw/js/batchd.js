@@ -220,6 +220,32 @@
     return HX.commit('Slip ' + c.name + ' (' + d + ' samples)', [{ trackId: t.id, param: 'regionSlip', key: c.id, before: 0, after: d }]);
   };
 
+  /* the same two edits as rows of the clip detail, so the keyboard reaches them (Tab, then Space or Return) */
+  B.regionRows = function (t, c) {
+    if (!c || c.kind !== 'audio' || (!B.canReverse() && !B.canSlip())) return [];
+    const rows = [];
+    if (B.canReverse()) {
+      const rv = h('button.btn.ghost.reg-reverse', { type: 'button', 'aria-label': 'Reverse region',
+        'data-info': 'Replace this audio region with a reversed copy · one undo step' }, 'Reverse');
+      rv.addEventListener('click', () => { const p = B.reverseRegion(t, c); if (p && p.catch) p.catch((e) => HX.toast && HX.toast(e.message)); });
+      rows.push(h('span', null, 'Reverse'), h('span', null, rv));
+    }
+    if (B.canSlip()) {
+      const beats = h('input.reg-slip-beats', { type: 'number', step: '0.25', value: '0.25', 'aria-label': 'Slip by beats (positive = later, negative = earlier)' });
+      const go = h('button.btn.ghost.reg-slip', { type: 'button', 'aria-label': 'Slip audio',
+        'data-info': 'Shift the audio inside this region without moving the region or changing its length · one undo step' }, 'Slip');
+      go.addEventListener('click', () => {
+        const n = Number(beats.value);
+        if (!isFinite(n) || n === 0) return;
+        const sr = (S.session && S.session.sampleRate) || 48000, bpm = (S.session && S.session.tempo) || 120;
+        const p = B.slipRegion(t, c, Math.round(n * (sr * 60 / bpm)));
+        if (p && p.catch) p.catch((e) => HX.toast && HX.toast(e.message));
+      });
+      rows.push(h('span', null, 'Slip (beats)'), h('span', null, beats, go));
+    }
+    return rows;
+  };
+
   let regPop = null;
   const closeRegMenu = () => { if (regPop) { regPop.remove(); regPop = null; } };
   B.regionMenu = function (e, t, c) {
@@ -245,7 +271,9 @@
     add('Delete region', () => HX.commit('Delete ' + c.name, [{ trackId: t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: t.clips.indexOf(c) }, after: null }]), 'Delete this region · ⌫');
     regPop = h('div.connect-pop.region-menu', { role: 'menu', 'aria-label': 'Region menu',
       style: { top: (e && e.clientY ? e.clientY : 80) + 'px', left: (e && e.clientX ? e.clientX : 80) + 'px', width: '190px' } }, items);
+    regPop.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeRegMenu(); });
     document.body.append(regPop);
+    if (items[0] && items[0].focus) items[0].focus();
     return regPop;
   };
 
