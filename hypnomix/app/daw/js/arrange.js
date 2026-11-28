@@ -32,7 +32,115 @@
   };
   const X = (beat) => (beat - S.ui.scrollX) * S.ui.zoom;
   const B = (x) => x / S.ui.zoom + S.ui.scrollX;
-  const snapBeats = () => (S.ui.zoom < 5 ? 4 : S.ui.zoom < 16 ? 1 : 0.25);
+
+  /* ── grid and snap (kept per session in localStorage) ── */
+  const VIEW_KEY = 'hx.arrange.view';
+  const FIXED_GRID = [
+    { id: '1bar', label: '1 bar', beats: 4 },
+    { id: '1/2', label: '1/2', beats: 2 },
+    { id: '1/4', label: '1/4', beats: 1 },
+    { id: '1/8', label: '1/8', beats: 0.5 },
+    { id: '1/16', label: '1/16', beats: 0.25 },
+  ];
+  const viewMemo = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); } catch (e) { return {}; } })();
+  const sessionKey = () => (S.session && S.session.name) || '';
+  function saveViewState() {
+    const k = sessionKey();
+    if (!k) return;
+    viewMemo[k] = { grid: S.ui.grid, triplet: !!S.ui.triplet, snap: !!S.ui.snap };
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify(viewMemo)); } catch (e) {}
+  }
+  function loadViewState() {
+    const k = sessionKey(), saved = k && viewMemo[k];
+    S.ui.grid = (saved && (saved.grid === 'adaptive' || FIXED_GRID.some((g) => g.id === saved.grid))) ? saved.grid : 'adaptive';
+    S.ui.triplet = !!(saved && saved.triplet);
+    S.ui.snap = saved && typeof saved.snap === 'boolean' ? saved.snap : true;
+    syncGrid();
+  }
+  function adaptiveBeats(zoom) { return zoom < 5 ? 4 : zoom < 16 ? 1 : 0.25; }
+  function snapBeats(zoom, grid, triplet) {
+    const z = zoom == null ? S.ui.zoom : zoom;
+    const g = grid == null ? S.ui.grid : grid;
+    const tr = triplet == null ? S.ui.triplet : triplet;
+    const fixed = FIXED_GRID.find((f) => f.id === g);
+    const base = fixed ? fixed.beats : adaptiveBeats(z);
+    return tr ? base * (2 / 3) : base;
+  }
+  function gridLabel() {
+    if (!S.ui.snap) return 'Off';
+    const base = S.ui.grid === 'adaptive' ? 'Auto' : S.ui.grid === '1bar' ? '1 bar' : S.ui.grid;
+    return base + (S.ui.triplet ? 'T' : '');
+  }
+  function syncGrid() {
+    const b = HX.$('#gridBtn');
+    if (!b) return;
+    b.textContent = gridLabel();
+    b.classList.toggle('on', S.ui.snap && (S.ui.grid !== 'adaptive' || S.ui.triplet));
+    b.style.color = !S.ui.snap ? 'var(--tx3)' : (S.ui.grid !== 'adaptive' || S.ui.triplet) ? 'var(--acc)' : '';
+  }
+  function setGrid(g) {
+    if (g !== 'adaptive' && !FIXED_GRID.some((f) => f.id === g)) return;
+    S.ui.grid = g;
+    saveViewState(); syncGrid(); A.dirty = true;
+  }
+  function stepGrid(dir) {
+    /* dir > 0: narrower (1bar -> 1/16); dir < 0: wider (1/16 -> 1bar) */
+    let idx = FIXED_GRID.findIndex((f) => f.id === S.ui.grid);
+    if (idx < 0) {
+      const ab = adaptiveBeats(S.ui.zoom);
+      idx = ab >= 4 ? 0 : ab >= 1 ? 2 : 4;
+    }
+    const next = HX.clamp(idx + dir, 0, FIXED_GRID.length - 1);
+    setGrid(FIXED_GRID[next].id);
+    HX.toast('Grid ' + FIXED_GRID[next].label + (S.ui.triplet ? ' triplet' : ''));
+  }
+  function toggleTriplet() {
+    S.ui.triplet = !S.ui.triplet;
+    saveViewState(); syncGrid(); A.dirty = true;
+    HX.toast('Triplet grid ' + (S.ui.triplet ? 'on' : 'off'));
+  }
+  function toggleSnap() {
+    S.ui.snap = !S.ui.snap;
+    saveViewState(); syncGrid(); A.dirty = true;
+    HX.toast('Snap ' + (S.ui.snap ? 'on' : 'off'));
+  }
+  A.snapBeats = snapBeats;
+  A.setGrid = setGrid; A.stepGrid = stepGrid; A.toggleTriplet = toggleTriplet; A.toggleSnap = toggleSnap;
+  A.saveViewState = saveViewState; A.loadViewState = loadViewState;
+
+  let gridPop = null;
+  function closeGridMenu() {
+    if (!gridPop) return;
+    gridPop.remove(); gridPop = null;
+    const b = HX.$('#gridBtn'); if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function openGridMenu(x, y) {
+    if (gridPop) { closeGridMenu(); return; }
+    const btn = HX.$('#gridBtn');
+    const r = btn ? btn.getBoundingClientRect() : { bottom: 60, right: 200 };
+    const left = x != null ? Math.min(x, Math.max(8, innerWidth - 170)) : Math.max(8, r.right - 160);
+    const top = y != null ? Math.min(y, Math.max(8, innerHeight - 260)) : r.bottom + 6;
+    const opt = (label, active, key, fn) => h('button.grid-opt' + (active ? '.on' : ''), {
+      type: 'button', role: 'menuitemradio', 'aria-checked': String(!!active),
+      onclick: () => { fn(); closeGridMenu(); },
+    }, h('span', null, (active ? '✓ ' : '') + label), key ? h('kbd', null, key) : null);
+    gridPop = h('div.grid-pop', { role: 'menu', 'aria-label': 'Grid and snap', style: { top: top + 'px', left: left + 'px' } },
+      opt('Adaptive', S.ui.grid === 'adaptive', '', () => setGrid('adaptive')),
+      h('div.grid-sep'),
+      ...FIXED_GRID.map((g) => opt(g.label, S.ui.grid === g.id, '', () => setGrid(g.id))),
+      h('div.grid-sep'),
+      opt('Triplet', S.ui.triplet, '⌥3', toggleTriplet),
+      opt('Snap to grid', S.ui.snap, '⌥4', toggleSnap));
+    document.body.append(gridPop);
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    const first = gridPop.querySelector('button'); if (first) first.focus();
+    gridPop.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeGridMenu(); if (btn) btn.focus(); }
+    });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (gridPop && !gridPop.contains(e.target) && e.target !== HX.$('#gridBtn')) closeGridMenu();
+  });
 
   HX.mountArrange = function () {
     root = HX.$('#viewArrange');
@@ -54,6 +162,7 @@
         tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
         tool('.zb#tracksTallerBtn', '+', 'All tracks taller · ⌥+ , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(1), { 'aria-label': 'All tracks taller' })),
       h('span.arr-break', { 'aria-hidden': 'true' }),
+      tool('#gridBtn', 'Auto', 'Grid and snap · ⌥1 narrower · ⌥2 wider · ⌥3 triplet · ⌥4 snap · right-click the ruler', () => openGridMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#followBtn', 'Follow', 'Follow the playhead: the view moves along while the song plays · key F', () => { A.follow = !A.follow; syncFollow(); }),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
       tool('#importBtn', 'Import…', 'Import audio: type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
@@ -70,6 +179,7 @@
     bindZoom(topCv); bindZoom(headers, true);
     renderHeaders();
     syncFollow();
+    syncGrid();
   };
   function syncTempo() {
     const b = HX.$('#tempoBtn'); if (!b) return;
@@ -270,13 +380,28 @@
     // returns gap
     const gy = R.find((r) => r.t.isReturn || r.t.isMaster).y - GAP;
     ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, gy, w, GAP);
-    // grid
+    /* grid: bar lines (thinned when zoomed far out), plus subdivision lines following the active grid setting */
     const b0 = Math.floor(sx), b1 = Math.ceil(B(w));
-    let gEvery = 1; while (gEvery * 4 * z < 10) gEvery *= 2; // zoomed far out: every 2nd, 4th… bar, never a solid wash
-    for (let b = b0; b <= b1; b++) {
+    let gEvery = 1; while (gEvery * 4 * z < 10) gEvery *= 2;
+    const barStart = Math.floor(b0 / 4) * 4;
+    for (let b = barStart; b <= b1; b += 4) {
+      if ((b / 4) % gEvery) continue;
       const x = Math.round(X(b)) + 0.5;
-      if (b % 4 === 0) { if ((b / 4) % gEvery) continue; ctx.fillStyle = (b / 4) % (4 * gEvery) === 0 ? colors['--grid2'] : colors['--grid1']; ctx.fillRect(x, 0, 1, R.total); }
-      else if (z > 14) { ctx.fillStyle = colors['--grid1']; ctx.globalAlpha = 0.5; ctx.fillRect(x, 0, 1, R.total); ctx.globalAlpha = 1; }
+      ctx.fillStyle = (b / 4) % (4 * gEvery) === 0 ? colors['--grid2'] : colors['--grid1'];
+      ctx.fillRect(x, 0, 1, R.total);
+    }
+    const step = snapBeats();
+    if (step < 4 && step * z >= 6) {
+      const i0 = Math.floor(sx / step), i1 = Math.ceil(B(w) / step);
+      ctx.fillStyle = colors['--grid1'];
+      for (let i = i0; i <= i1; i++) {
+        const b = i * step;
+        if (Math.abs(b - Math.round(b / 4) * 4) < 1e-6) continue;
+        const x = Math.round(X(b)) + 0.5;
+        ctx.globalAlpha = Math.abs(b - Math.round(b)) < 1e-6 ? 0.5 : 0.3;
+        ctx.fillRect(x, 0, 1, R.total);
+      }
+      ctx.globalAlpha = 1;
     }
     // loop
     const L = S.session.loop;
@@ -447,10 +572,16 @@
       ctx.fillText(s.name, Math.max(x0, 0) + 5, TOP_OVW + TOP_SEC / 2);
       ctx.restore();
     });
-    // loop brace
+    /* loop brace: body and end handles (drag either end or the body) */
     const Lp = S.session.loop, ly = TOP_OVW + TOP_SEC;
-    ctx.fillStyle = Lp.on ? colors['--acc'] : colors['--tx3']; ctx.globalAlpha = Lp.on ? 0.9 : 0.35;
-    ctx.fillRect(X(Lp.start), ly, (Lp.end - Lp.start) * z, 3); ctx.globalAlpha = 1;
+    const lx0 = X(Lp.start), lx1 = X(Lp.end), lw = Math.max(0, lx1 - lx0);
+    ctx.fillStyle = Lp.on ? colors['--acc'] : colors['--tx3']; ctx.globalAlpha = Lp.on ? 0.9 : 0.45;
+    ctx.fillRect(lx0, ly, lw, 5);
+    if (lw >= 4) {
+      ctx.fillRect(lx0, ly, 3, 8);
+      ctx.fillRect(lx1 - 3, ly, 3, 8);
+    }
+    ctx.globalAlpha = 1;
     // bars
     const minPx = 34; let every = 1; while (every * 4 * z < minPx) every *= 2;
     ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'alphabetic';
@@ -625,6 +756,11 @@
     } else if (!mod && f && (e.key === 'Delete' || e.key === 'Backspace')) {
       e.preventDefault();
       HX.commit('Delete ' + f.clip.name, [{ trackId: f.track.id, param: 'regionRemove', key: f.clip.id, before: { clip: Object.assign({}, f.clip), index: f.track.clips.indexOf(f.clip) }, after: null }]);
+    } else if (!mod && e.altKey && !e.shiftKey) {
+      if (e.code === 'Digit1' || e.key === '1') { e.preventDefault(); stepGrid(1); }
+      else if (e.code === 'Digit2' || e.key === '2') { e.preventDefault(); stepGrid(-1); }
+      else if (e.code === 'Digit3' || e.key === '3') { e.preventDefault(); toggleTriplet(); }
+      else if (e.code === 'Digit4' || e.key === '4') { e.preventDefault(); toggleSnap(); }
     } else if (!mod && f && e.key === '0') {
       e.preventDefault();
       HX.commit((f.clip.muted ? 'Unmute ' : 'Mute ') + f.clip.name, [{ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: !f.clip.muted }]);
@@ -727,10 +863,34 @@
       finally { go.disabled = false; go.textContent = 'Import'; }
     });
   }
-  function snap(b) { const s = snapBeats(); return Math.round(b / s) * s; }
+  function snap(b, opts) {
+    const useSnap = opts && typeof opts.snap === 'boolean' ? opts.snap : S.ui.snap;
+    if (!useSnap) return b;
+    const s = opts ? snapBeats(opts.zoom, opts.grid, opts.triplet) : snapBeats();
+    return Math.round(b / s) * s;
+  }
+  A.snap = snap;
+
+  function loopHit(x, y) {
+    const ly = TOP_OVW + TOP_SEC;
+    if (y < ly || y >= ly + 10) return null;
+    const Lp = S.session && S.session.loop;
+    if (!Lp || Lp.end <= Lp.start) return null;
+    const lx0 = X(Lp.start), lx1 = X(Lp.end);
+    if (Math.abs(x - lx0) <= 6) return 'loopL';
+    if (Math.abs(x - lx1) <= 6) return 'loopR';
+    if (x > lx0 + 6 && x < lx1 - 6) return 'loopBody';
+    return null;
+  }
+  A.loopHit = loopHit;
 
   function bindTop() {
+    topCv.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openGridMenu(e.clientX, e.clientY);
+    });
     topCv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
       const rect = topCv.getBoundingClientRect();
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
       topCv.setPointerCapture(e.pointerId);
@@ -743,19 +903,56 @@
         topCv.addEventListener('pointerup', () => topCv.removeEventListener('pointermove', mv), { once: true });
         return;
       }
-      if (e.shiftKey) { // shift-drag sets the loop
+      if (e.shiftKey) { /* shift-drag sets the loop */
         const s0 = snap(B(x));
         const mv = (ev) => { const s1 = snap(B(ev.clientX - rect.left)); S.session.loop.start = Math.min(s0, s1); S.session.loop.end = Math.max(s0, s1) || s0 + 4; S.session.loop.on = true; A.dirty = true; HX.emit('transport'); };
         topCv.addEventListener('pointermove', mv);
-        topCv.addEventListener('pointerup', () => { topCv.removeEventListener('pointermove', mv); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end); }, { once: true });
+        topCv.addEventListener('pointerup', () => { topCv.removeEventListener('pointermove', mv); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); }, { once: true });
+        return;
+      }
+      const lh = loopHit(x, y);
+      if (lh) {
+        const Lp = S.session.loop, origStart = Lp.start, origEnd = Lp.end, grabBeat = B(x), minLen = 0.25;
+        let moved = false;
+        const mv = (ev) => {
+          /* a few pixels of hand shake during a click is still a click (it places the playhead) */
+          if (!moved && Math.abs(ev.clientX - rect.left - x) < 3) return;
+          const cur = B(ev.clientX - rect.left);
+          const free = ev.metaKey || ev.altKey;
+          const sn = (b) => (free ? b : snap(b));
+          if (lh === 'loopL') {
+            Lp.start = HX.clamp(sn(cur), 0, origEnd - minLen);
+          } else if (lh === 'loopR') {
+            Lp.end = HX.clamp(sn(cur), origStart + minLen, S.session.lengthBeats);
+          } else {
+            const len = origEnd - origStart;
+            const ns = HX.clamp(sn(origStart + (cur - grabBeat)), 0, Math.max(0, S.session.lengthBeats - len));
+            Lp.start = ns; Lp.end = ns + len;
+          }
+          moved = true; A.dirty = true; HX.emit('transport');
+        };
+        const up = () => {
+          topCv.removeEventListener('pointermove', mv);
+          topCv.removeEventListener('pointerup', up);
+          topCv.removeEventListener('pointercancel', up);
+          if (moved && (Lp.start !== origStart || Lp.end !== origEnd)) HX.setLoopRange(Lp.start, Lp.end);
+          else if (!moved) HX.locate(snap(grabBeat));
+        };
+        topCv.addEventListener('pointermove', mv);
+        topCv.addEventListener('pointerup', up);
+        topCv.addEventListener('pointercancel', up);
         return;
       }
       if (y < TOP_OVW + TOP_SEC) { const s = S.session.sections.find((s) => B(x) >= s.start && B(x) < s.start + s.len); if (s) return HX.locate(s.start); }
       HX.locate(snap(B(x)));
     });
+    const LOOP_CUR = { loopL: 'w-resize', loopR: 'e-resize', loopBody: 'grab' };
     topCv.addEventListener('mousemove', (e) => {
-      const y = e.clientY - topCv.getBoundingClientRect().top;
-      HX.info(y < TOP_OVW ? 'Overview · click or drag to move the view' : y < TOP_OVW + TOP_SEC ? 'Sections (locators) · click to jump' : 'Ruler · click to place the playhead · shift-drag to set the loop · pinch or ⌘-scroll to zoom');
+      const rect = topCv.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      const lh = loopHit(x, y);
+      topCv.style.cursor = lh ? LOOP_CUR[lh] : '';
+      HX.info(lh ? 'Loop brace · drag either end to resize or the middle to move' : y < TOP_OVW ? 'Overview · click or drag to move the view' : y < TOP_OVW + TOP_SEC ? 'Sections (locators) · click to jump' : 'Ruler · click to place the playhead · shift-drag to set the loop · pinch or ⌘-scroll to zoom · right-click for grid');
     });
   }
 
@@ -785,7 +982,7 @@
     }
   });
 
-  HX.on('session', () => { if (root) { renderHeaders(); HX.zoomFit(); } });
+  HX.on('session', () => { if (root) { loadViewState(); renderHeaders(); HX.zoomFit(); } });
   HX.on('history', () => (A.dirty = true));
   HX.on('transport', () => (A.dirty = true));
   HX.on('view', () => (A.dirty = true));

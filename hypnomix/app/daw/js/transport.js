@@ -76,11 +76,13 @@
     if (HX.mcp.connected) HX.liveEngine.loop(S.session.loop.on);
     else HX.log('mock', 'transport_loop_toggle ' + JSON.stringify({ enabled: S.session.loop.on }));
   };
-  HX.setLoopRange = function (start, end) {
+  /* enable: also switch the loop on (shift-drag sets a new loop); moving the brace only moves the range, one call */
+  HX.setLoopRange = function (start, end, enable) {
     if (busy()) return;
     if (HX.mcp.connected) {
       const sr = S.session.sampleRate;
-      HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr).then(() => HX.mcp.loopToggle(true)).catch((e) => HX.exportRefused(e));
+      const p = HX.mcp.loopRange(HX.beatsToSec(start) * sr, HX.beatsToSec(end) * sr);
+      (enable ? p.then(() => HX.mcp.loopToggle(true)) : p).catch((e) => HX.exportRefused(e));
     } else HX.log('mock', 'transport_loop_location_samples ' + JSON.stringify({ startBeat: start, endBeat: end }));
   };
   HX.toggleRec = function () {

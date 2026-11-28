@@ -620,6 +620,12 @@ button { cursor: default; }
 .connect-pop p { margin: 0; color: var(--tx2); line-height: 1.5; }
 .connect-pop .err { color: var(--bad); }
 .connect-pop .row { display: flex; gap: var(--s2); justify-content: flex-end; }
+.grid-pop { position: fixed; z-index: 45; min-width: 152px; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s2); display: flex; flex-direction: column; gap: 1px; }
+.grid-pop .grid-sep { height: 1px; background: var(--line); margin: var(--s2) 0; }
+.grid-pop .grid-opt { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); width: 100%; border: 0; background: transparent; color: var(--tx1); font: 500 var(--fs-xs)/20px var(--ui); padding: 2px var(--s3); border-radius: var(--r2); cursor: pointer; text-align: left; }
+.grid-pop .grid-opt:hover, .grid-pop .grid-opt:focus-visible { background: var(--bg3); color: var(--tx0); outline: none; }
+.grid-pop .grid-opt.on { color: var(--acc); font-weight: 600; }
+.grid-pop .grid-opt kbd { font: 500 9.5px/14px var(--mono); color: var(--tx3); }
 
 @media (max-width: 1100px) {
   :root { --browser-w: 0px; --dock-w: 340px; }
