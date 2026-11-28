@@ -22,11 +22,10 @@ What is carried
               import does; a file at another sample rate is resampled). Nothing points back into the Live project
   warping     a clip whose warp markers make one straight line plays at one speed: at the set's own tempo it is
               carried exactly; at another speed it is carried as a stretched copy (Rubber Band, pitch kept), and
-              said so. Clips with real warp markers (the timing bends between markers) are carried as non-destructive
-              HypnoMix Studio warp maps (<WarpMap> in frames of the original source, with guard anchors outside the
-              clip; Phase A renders offline, Phase B real-time playback is not built yet). Any segment outside
-              0.25x..4x, or markers that run backwards, falls back to straight-line placement and is listed in the
-              report
+              said so. Clips with real warp markers (the timing bends between markers) still play along the straight
+              line from their first to last marker (and are listed with how far that drifts from what Live plays),
+              while storing the markers as an editable <WarpMap> proposal in frames of the original source (not
+              rendered on load; apply the warp map in HypnoMix Studio to hear the bends)
   MIDI clips  notes (one .mid file per clip, loops unrolled); the instrument is not carried
   groups      a Live group becomes a HypnoMix Studio route group of its tracks, and a bus (its children feed it) when the
               group has devices, a fader, pan, sends or automation of its own; otherwise its tracks feed the
@@ -1272,33 +1271,14 @@ class Writer:
                 if info.get("tempo_follow"):
                     self.report["notes"].append(f"{where}: warped, and the set's tempo changes: the clip is "
                                                 f"placed at its start tempo's speed (Live would follow the tempo)")
-            piece_warps = None
+            orig_for_warp = None
             warp_err = None
+            want_warp = bool(info["warped"] and info["kind"] == "bent" and info.get("warp_markers"))
+            if want_warp:
+                orig_for_warp = srcs.add(path, 1.0)
             use_rate = 1.0 if straight else rate
             got = None
-            if info["warped"] and info["kind"] == "bent" and info.get("warp_markers"):
-                orig = srcs.add(path, 1.0)
-                if orig is not None:
-                    orig_names, orig_len = orig
-                    built = []
-                    for ts, length, src, cpos, cbeat in pieces:
-                        pairs = [(sec, self.tempo.seconds(cbeat + (b - cpos))) for b, sec in info["warp_markers"]]
-                        anc, err = build_warp_map(pairs, ts, max(0.0, src), orig_len, self.sr,
-                                                  pad_s=60.0 / self.tempo.bpm_at(cbeat))
-                        if err:
-                            warp_err = err
-                            built = None
-                            break
-                        built.append(anc)
-                    if built is not None:
-                        piece_warps = built
-                        got = orig
-                        use_rate = 1.0
-                        self.report["warp_carried"].append(dict(where=where, markers=info["markers"]))
-                    else:
-                        self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
-                                                        rate=rate, why=warp_err))
-            if got is None and not straight:
+            if not straight:
                 try:
                     got = srcs.add(path, use_rate)
                 except Exception as e:
@@ -1309,6 +1289,9 @@ class Writer:
                 got = srcs.add(path, 1.0)
                 use_rate = 1.0
             if got is None:
+                if info["warped"] and info["kind"] == "bent":
+                    self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
+                                                    rate=rate))
                 self.report["missing"].append(f"{where}: {path.name} could not be read")
                 continue
             names, src_len = got
@@ -1322,10 +1305,13 @@ class Writer:
             if other_clip_envelopes(c, tr):
                 self.report["uncarried_env"].append(f"{where}: {other_clip_envelopes(c, tr)} clip envelope(s) "
                                                     f"other than volume")
+            any_warp_stored = False
             for k, (ts, length, src, cpos, cbeat) in enumerate(pieces):
+                orig_src = src
                 src = src / use_rate if use_rate != 1.0 else src
                 if src < 0:                          # the clip starts before its file: silence until the file starts
                     ts, length, src = ts - src, length + src, 0.0
+                    orig_src = 0.0
                 if src + length > src_len + 1e-6:
                     cut = src + length - src_len
                     if cut > 0.005:
@@ -1339,10 +1325,25 @@ class Writer:
                 if env:
                     renv = self.region_envelope(env, info["warped"] and info["markers"] >= 2, cpos, cbeat,
                                                 ts, length)
-                w_anc = piece_warps[k] if piece_warps is not None else None
+                w_anc = None
+                if want_warp and orig_for_warp is not None and warp_err is None:
+                    _, orig_len = orig_for_warp
+                    pairs = [(sec, self.tempo.seconds(cbeat + (b - cpos))) for b, sec in info["warp_markers"]]
+                    anc, err = build_warp_map(pairs, ts, max(0.0, orig_src), orig_len, self.sr,
+                                              pad_s=60.0 / self.tempo.bpm_at(cbeat))
+                    if err:
+                        warp_err = err
+                    else:
+                        w_anc = anc
+                        any_warp_stored = True
                 self.region(playlist, cname, sids, ts, length, src, gain, muted,
                             fi if first else 0.0, fo if last else 0.0, renv, warp_anchors=w_anc)
                 made += 1
+            if info["warped"] and info["kind"] == "bent":
+                self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
+                                                rate=rate, why=warp_err))
+                if any_warp_stored and warp_err is None:
+                    self.report["warp_carried"].append(dict(where=where, markers=info["markers"]))
         return made
 
     def mixer_extras(self, tr):
@@ -1858,9 +1859,10 @@ def report_md(song, w, f, sr):
               "copy is new audio, not the original file.", ""]
         L += [f"- {x['where']}: plays at x{x['rate']:.4f}" for x in w.report["warped"]] + [""]
     if w.report["warp_carried"]:
-        L += [f"**Warp maps carried ({len(w.report['warp_carried'])}):** carried as non-destructive HypnoMix Studio "
-              "warp maps (in frames of the original source, with guard anchors outside the clip). Phase A renders "
-              "offline; Phase B real-time playback is not built yet.", ""]
+        L += [f"**Warp maps stored as editable proposals ({len(w.report['warp_carried'])}):** stored on the region "
+              "as `<WarpMap>` in frames of the original source, with guard anchors outside the clip. HypnoMix Studio "
+              "does not render imported warp maps on load, so these clips still play along the straight line from "
+              "their first to last marker until you apply the warp map in HypnoMix Studio.", ""]
         L += [f"- {x['where']}: {x['markers']} markers" for x in w.report["warp_carried"]] + [""]
     if w.report["bent"]:
         L += [f"**Real warp markers: NOT carried ({len(w.report['bent'])}).** These fell back to straight-line "

@@ -300,7 +300,6 @@ def region(rg, clock, srcs, version, sr, warn, tname):
     # a stretched region (stretch != 1) already plays a new, stretched file: nothing to follow here
     return Clip(name=rg.get("name", ""), start=start, length=length, takes=[take], gain=1.0, fade_in=fi,
                 fade_out=fo, fade_in_curve=fic, fade_out_curve=foc, envelope=env, muted=yes(rg.get("muted", "0")),
-                stretch_markers=len(warp_anchors) if warp_anchors else 0,
                 opaque=yes(rg.get("opaque", "1")), layer=int(num(rg.get("layering-index"), 0)), native=rg)
 
 

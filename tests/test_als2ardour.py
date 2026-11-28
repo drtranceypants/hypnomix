@@ -302,7 +302,8 @@ class Als2Ardour(unittest.TestCase):
         self.assertIn("EQ Eight", r)
         self.assertIn("Limiter", r)                             # the main track's
         self.assertIn("Simpler", r)
-        self.assertIn("Warp maps carried (1)", r)
+        self.assertIn("Warp maps stored as editable proposals (1)", r)
+        self.assertIn("up to 200 ms off", r)
         self.assertIn("Bent / c5", r)
         self.assertIn("missing.wav", r)
         self.assertIn("44100 Hz, resampled", r)

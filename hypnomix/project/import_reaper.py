@@ -159,8 +159,11 @@ def read(path):
             if abs(tk.rate - 1.0) > 1e-6:
                 not_carried.append(f"{where}: plays at x{tk.rate:.4f} in the project: placed at its own speed")
             warp = None
+            sec_start = tk.section[0] if tk.section else 0.0
+            rate = tk.rate if abs(tk.rate) > 1e-9 else 1.0
             if tk.stretch and len(tk.stretch) >= 2:
-                warp = [(src_s, c.start + take_t) for take_t, src_s in tk.stretch]
+                warp = [(sec_start + src_s, c.start + take_t / rate) for take_t, src_s in tk.stretch]
+                not_carried.append(f"{where}: stretch markers (stored as a warp map proposal; plays unstretched until applied)")
             elif c.stretch_markers or tk.stretch:
                 not_carried.append(f"{where}: stretch markers (placed unstretched)")
             start = tk.offset

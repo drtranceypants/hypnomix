@@ -1812,7 +1812,34 @@ class WarpMapImportTest(unittest.TestCase):
         self.assertEqual(len(c.take.warp_map), 6)  # 4 markers + 2 guard anchors
         self.assertEqual([s for _, s in c.take.warp_map[1:-1]], [int(round(x * SR)) for x in (1.0, 1.9, 3.1, 4.0)])
         self.assertIsNone(p.track("BadRPP").clips[0].take.warp_map)
-        self.assertIn("warp map not carried: segment at x5.1 is outside 0.25x..4x", rep.read_text(encoding="utf-8"))
+        self.assertEqual(c.stretch_markers, 0)
+        rep_txt = rep.read_text(encoding="utf-8")
+        self.assertIn("warp map not carried: segment at x5.1 is outside 0.25x..4x", rep_txt)
+        self.assertIn("stored as a warp map proposal; plays unstretched until applied", rep_txt)
+
+    def test_reaper_stretch_markers_playrate_and_section(self):
+        rpp = (
+            '<REAPER_PROJECT 0.1 "7.0"\n  TEMPO 120 4 4\n  SAMPLERATE 48000 0 0\n'
+            '  <TRACK\n    NAME "SecRate"\n'
+            '    <ITEM\n      POSITION 1.0\n      LENGTH 2.0\n      SOFFS 0.0\n      PLAYRATE 2 1 0 -1 0 0.0025\n      NAME "sec"\n'
+            '      SM 0 0 + 2 1.2 + 4 2.0\n'
+            '      <SOURCE SECTION\n        LENGTH 3.0\n        STARTPOS 1.5\n'
+            '        <SOURCE WAVE\n          FILE "clip.wav"\n        >\n      >\n    >\n  >\n>\n'
+        )
+        proj = self.d / "rpp_sec"
+        proj.mkdir()
+        shutil.copy(self.d / "clip.wav", proj / "clip.wav")
+        src = proj / "sec.rpp"
+        src.write_text(rpp, encoding="utf-8")
+        f, _, _ = import_project.convert(src, self.d / "out_rpp_sec", log=lambda *a: None)
+        p = ardour.read(f)
+        c = p.track("SecRate").clips[0]
+        self.assertIsNotNone(c.take.warp_map)
+        # Inner anchors: source = 1.5 + {0, 1.2, 2.0}; timeline = 1.0 + {0, 2/2, 4/2} = {1.0, 2.0, 3.0}
+        # natural = region_start (1.5) + (timeline - pos) = {1.5, 2.5, 3.5}
+        inner = c.take.warp_map[1:-1]
+        self.assertEqual([s for _, s in inner], [int(round(x * SR)) for x in (1.5, 2.7, 3.5)])
+        self.assertEqual([n for n, _ in inner], [int(round(x * SR)) for x in (1.5, 2.5, 3.5)])
 
 
 if __name__ == "__main__":

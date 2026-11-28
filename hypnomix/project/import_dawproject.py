@@ -9,8 +9,8 @@ a zip: project.xml plus the audio. Read here:
   clips       audio clips (position, length, start in the file, fades, switched off -> muted, loops unrolled) and MIDI
               clips with their notes (loops unrolled); clips inside clips are flattened
   warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; non-straight
-              warps are carried as HypnoMix Studio warp maps (phase A offline render; segments outside 0.25x..4x or
-              running backwards fall back to straight-line placement and are listed in the report)
+              warps are stored as editable warp-map proposals (clips still play unstretched from their first marker
+              until applied in HypnoMix Studio, and the report lists them)
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
   devices     listed per track by name (their settings are not carried); the master's are listed too
 """
@@ -533,6 +533,8 @@ class Reader:
                 bent = any(abs((ys[i] - ys[0]) - k * (xs[i] - xs[0])) > 0.002 for i in range(len(xs)))
                 if bent:
                     warp_xy = list(zip(xs, ys))
+                    self.warped.append(f"{track['name']} / {name or (f.name if f else 'clip')}: warp markers that bend "
+                                       f"the timing: stored as a warp map proposal; plays unstretched until applied")
                 elif abs(k - 1.0) > 1e-4:
                     self.warped.append(f"{track['name']} / {name or (f.name if f else 'clip')}: plays at x{k:.4f} "
                                        f"speed in the source: placed at its own speed (re-stretch it here)")
