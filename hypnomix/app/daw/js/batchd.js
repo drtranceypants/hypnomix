@@ -144,27 +144,39 @@
     return Promise.resolve(args);
   };
 
+  /* an added note is one history entry, so the app's undo takes it back with the engine's own step
+     ("edit midi notes", session_undo); before = null (no note), after = the note */
+  let addSeq = 0;
+  const findNoteClip = (id) => { const f = HX.findClip && HX.findClip(id); return f ? f.clip : null; };
+  H.midiNoteAdd = {
+    undo: 'edit midi notes',
+    get: (op) => { const c = findNoteClip(op.key), id = op.after && op.after.addId; return (c && (c.notes || []).find((n) => n.addId === id)) || null; },
+    apply(op, v) {
+      const c = findNoteClip(op.key); if (!c) return;
+      const id = op.after && op.after.addId;
+      c.notes = (c.notes || []).filter((n) => n.addId !== id);
+      if (v) c.notes.push(Object.assign({}, v));
+    },
+    done(op, v) { H.midiNoteAdd.apply(op, v); },   /* after the engine's undo or redo: the local note list follows */
+    call: (op, v) => (v ? { tool: 'midi_note_edit', args: { regionId: op.key,
+      add: [{ note: v.pitch, velocity: v.vel, channel: v.ch, startBeats: v.t, lengthBeats: v.len }] } } : null),
+  };
+
   B.addNote = async function (t, c, spec) {
     if (!B.canAddNotes() || !t || !c || c.kind !== 'midi') return null;
-    const item = {
-      note: Math.max(0, Math.min(127, Math.round(spec.note))),
-      velocity: Math.max(1, Math.min(127, Math.round(spec.velocity == null ? 100 : spec.velocity))),
-      channel: Math.max(1, Math.min(16, Math.round(spec.channel == null ? 1 : spec.channel))),
-      startBeats: Math.max(0, Number(spec.startBeats || 0)),
-      lengthBeats: Math.max(0.0625, Number(spec.lengthBeats || 0.5)),
+    const note = {
+      pitch: Math.max(0, Math.min(127, Math.round(spec.note))),
+      vel: Math.max(1, Math.min(127, Math.round(spec.velocity == null ? 100 : spec.velocity))),
+      ch: Math.max(1, Math.min(16, Math.round(spec.channel == null ? 1 : spec.channel))),
+      t: Math.max(0, Number(spec.startBeats || 0)),
+      len: Math.max(0.0625, Number(spec.lengthBeats || 0.5)),
+      addId: 'add' + (++addSeq) + '.' + Date.now(),
     };
-    const payload = { regionId: c.id, add: [item] };
-    let res = null;
-    if (HX.mcp.connected && c.real) {
-      res = await HX.mcp.call('midi_note_edit', payload);
-    } else if (HX.log) {
-      HX.log('mock', 'midi_note_edit ' + JSON.stringify(payload));
-    }
-    if (!c.notes) c.notes = [];
-    c.notes.push({ pitch: item.note, t: item.startBeats, len: item.lengthBeats, vel: item.velocity, ch: item.channel });
-    if (B.canPreviewNote()) B.previewNote(t.id, item.note, item.velocity, 250, item.channel).catch(() => {});
+    const op = { trackId: t.id, param: 'midiNoteAdd', key: c.id, before: null, after: note };
+    await HX.commit('Add note ' + noteName(note.pitch) + ' to ' + (c.name || 'clip'), [op]);
     if (HX.arrange) HX.arrange.dirty = true;
-    return res || payload;
+    if (B.canPreviewNote()) B.previewNote(t.id, note.pitch, note.vel, 250, note.ch).catch(() => {});
+    return H.midiNoteAdd.call(op, note).args;
   };
 
   B.midiRoll = function (t, c) {
@@ -204,9 +216,12 @@
   };
   H.regionSlip = {
     undo: 'slip region',
+    /* before / after = the slip so far (samples); the engine is sent the difference, so an undo or redo that
+       re-sends a value (the demo, with no engine) moves it back or forth by the same amount */
     get: (op) => { const c = findC(op.key); return (c && c.slipSamples) || 0; },
-    apply(op, v) { const c = findC(op.key); if (c) c.slipSamples = ((c.slipSamples || 0) + Math.round(v || 0)); },
-    call: (op, v) => ({ tool: 'region_slip', args: { region_id: op.key, delta_samples: Math.round(v || 0) } }),
+    apply(op, v) { const c = findC(op.key); if (c) c.slipSamples = Math.round(v || 0); },
+    call: (op, v) => ({ tool: 'region_slip', args: { region_id: op.key,
+      delta_samples: Math.round((v || 0) - (v === op.after ? (op.before || 0) : (op.after || 0))) } }),
   };
 
   B.reverseRegion = function (t, c) {
@@ -217,7 +232,8 @@
     if (!B.canSlip() || !t || !c || c.kind !== 'audio') return null;
     const d = Math.round(Number(deltaSamples) || 0);
     if (!d) return null;
-    return HX.commit('Slip ' + c.name + ' (' + d + ' samples)', [{ trackId: t.id, param: 'regionSlip', key: c.id, before: 0, after: d }]);
+    const from = c.slipSamples || 0;
+    return HX.commit('Slip ' + c.name + ' (' + d + ' samples)', [{ trackId: t.id, param: 'regionSlip', key: c.id, before: from, after: from + d }]);
   };
 
   /* the same two edits as rows of the clip detail, so the keyboard reaches them (Tab, then Space or Return) */

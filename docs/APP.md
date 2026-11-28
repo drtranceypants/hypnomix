@@ -453,8 +453,8 @@ Each control shows only when the engine's `tools/list` has its tool (the mock se
 the app writes them to `.hypnomix-click.json` in the session's folder after each successful call and sends them again
 when its engine starts on a session, an Open or a restart) and `transport_set_count_in {bars 0|1|2|4}` (saved in the
 session file: read back from `transport_get_state`, never re-sent). MIDI clip detail: key buttons call
-`midi_note_preview` once per click; Add note calls `midi_note_edit {regionId, add:[...]}` (one engine undo step) and
-previews once. Audio regions: `region_reverse` and `region_slip` (history ops with engine undo steps *reverse region*
+`midi_note_preview` once per click; Add note is a history op that calls `midi_note_edit {regionId, add:[...]}` (undone
+with the engine's own step *edit midi notes*, so ⌘Z takes it back) and previews once. Audio regions: `region_reverse` and `region_slip` (history ops with engine undo steps *reverse region*
 and *slip region*), from the region right-click menu and from Reverse / Slip rows in the clip detail (Tab reaches them).
 Templates (engine panel): `session_save_template`, `session_list_templates` and New from template, which passes
 `template` to `POST /api/daw/new` (`--new --template NAME`). Tested with stand-ins (`tests/test_daw_batchd.py`).

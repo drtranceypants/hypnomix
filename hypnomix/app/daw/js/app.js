@@ -33,7 +33,8 @@
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
   HX.toggleMetro = () => {
-    if (HX.batchd && HX.mcp.connected && HX.batchd.canClick()) {
+    if (HX.batchd && HX.mcp.connected) {   /* K and the command list too: an engine without the click says so */
+      if (!HX.batchd.canClick()) return HX.toast('This engine has no metronome click (a newer HypnoMix Studio engine has one)');
       HX.batchd.setClick({ enabled: !T.metro }).catch((e) => HX.toast(e.message));
       return;
     }

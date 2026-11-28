@@ -178,21 +178,31 @@ var c = {{ id: 'm1', name: 'Chords', kind: 'midi', real: true, notes: [] }};
 var roll = HX.batchd.midiRoll(t, c);
 var firstKey = roll.kids[0].kids[0];
 firstKey.ev.click();
+CLIPS.m1 = c;
 HX.batchd.addNote(t, c, {{ note: 60, startBeats: 1, lengthBeats: 0.5, velocity: 96, channel: 1 }}).then(function () {{
-  print(JSON.stringify({{ calls: CALLS, noteCount: c.notes.length }}));
+  var op = HX.commits[0].ops[0], hd = HX.opHandlers.midiNoteAdd;
+  var sent = hd.call(op, op.after), back = hd.call(op, op.before);
+  var after = c.notes.length;
+  hd.apply(op, op.before);              /* the demo's undo: the note goes again */
+  var undone = c.notes.length;
+  hd.done(op, op.after); hd.done(op, op.after);   /* the engine's redo, read back twice: still one note */
+  print(JSON.stringify({{ calls: CALLS, commits: HX.commits.length, param: op.param, undo: hd.undo, sent: sent, back: back,
+    after: after, undone: undone, redone: c.notes.length }}));
 }});
 """)
-        self.assertEqual(r["noteCount"], 1)
+        self.assertEqual(r["commits"], 1)                       # one history entry per add (the app's undo reaches it)
+        self.assertEqual(r["param"], "midiNoteAdd")
+        self.assertEqual(r["undo"], "edit midi notes")         # the engine's undo name for midi_note_edit
+        self.assertEqual(r["sent"], {"tool": "midi_note_edit", "args":
+            {"regionId": "m1", "add": [{"note": 60, "velocity": 96, "channel": 1, "startBeats": 1, "lengthBeats": 0.5}]}})
+        self.assertIsNone(r["back"])
+        self.assertEqual((r["after"], r["undone"], r["redone"]), (1, 0, 1))
         self.assertEqual(r["calls"][0][0], "midi_note_preview")
         self.assertEqual(r["calls"][0][1]["track_id"], "t1")
         self.assertEqual(r["calls"][0][1]["note"], 72)
-        self.assertEqual(r["calls"][1], [
-            "midi_note_edit",
-            {"regionId": "m1", "add": [{"note": 60, "velocity": 96, "channel": 1, "startBeats": 1, "lengthBeats": 0.5}]},
-        ])
-        self.assertEqual(r["calls"][2][0], "midi_note_preview")
-        self.assertEqual(r["calls"][2][1]["note"], 60)
-        self.assertEqual(len(r["calls"]), 3)
+        self.assertEqual(r["calls"][1][0], "midi_note_preview")
+        self.assertEqual(r["calls"][1][1]["note"], 60)
+        self.assertEqual(len(r["calls"]), 2)                    # the edit itself goes through the history (HX.commit)
 
     def test_region_reverse_and_slip_payloads(self):
         r = run_js(self, f"""
@@ -207,13 +217,19 @@ HX.batchd.reverseRegion(t, c);
 HX.batchd.slipRegion(t, c, 12000);
 var revCall = HX.opHandlers.regionReverse.call({{ key: 'r1' }}, true);
 var slipCall = HX.opHandlers.regionSlip.call({{ key: 'r1' }}, 12000);
-print(JSON.stringify({{ labels: labels, revCall: revCall, slipCall: slipCall, commits: HX.commits.length }}));
+var sop = HX.commits[1].ops[0];
+var slipUndo = HX.opHandlers.regionSlip.call(sop, sop.before), slipRedo = HX.opHandlers.regionSlip.call(sop, sop.after);
+HX.batchd.slipRegion(t, c, -2000);
+print(JSON.stringify({{ labels: labels, revCall: revCall, slipCall: slipCall, commits: HX.commits.length,
+  slipUndo: slipUndo.args.delta_samples, slipRedo: slipRedo.args.delta_samples, second: HX.commits[2].ops[0], slip: c.slipSamples }}));
 """)
+        self.assertEqual((r["slipUndo"], r["slipRedo"]), (-12000, 12000))   # re-sending a value moves back or forth
+        self.assertEqual((r["second"]["before"], r["second"]["after"], r["slip"]), (12000, 10000, 10000))
         self.assertIn("Reverse region", r["labels"])
         self.assertIn("Slip audio…", r["labels"])
         self.assertEqual(r["revCall"], {"tool": "region_reverse", "args": {"region_id": "r1"}})
         self.assertEqual(r["slipCall"], {"tool": "region_slip", "args": {"region_id": "r1", "delta_samples": 12000}})
-        self.assertEqual(r["commits"], 2)
+        self.assertEqual(r["commits"], 3)
 
     def test_templates_calls(self):
         r = run_js(self, f"""
