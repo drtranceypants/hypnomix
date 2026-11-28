@@ -534,6 +534,7 @@
   /* Connected: the page reads the session and drives the engine through the app (POST /mcp). */
   async function connectNow() {
     setConn('busy', 'Connecting…');
+    HX.mcp._starting = false;                      // the app says the engine is up: calls go through again (a poll may have seen "starting")
     await HX.mcp.connect();
     await HX.loadFromEngine();
     HX.userMock = false; HX.dirty = false; dirtyAt = performance.now();
@@ -775,8 +776,8 @@
         HX.mcp._starting = true;
         setConn('busy', 'Starting…');
         HX.$('#engineStatus').textContent = 'Engine starting…';
-      } else if (st.connected) {
-        HX.mcp._starting = false;
+      } else {
+        HX.mcp._starting = false;                 // running, or stopped/failed: nothing is on its way, so calls are not held back
       }
       if (HX.mode === 'noengine') renderNoEngine(st);
       if (!st.connected && st.state === 'stopped' && /no session is open yet/.test(st.error || '') && !watchEngine.toldNoSession) {

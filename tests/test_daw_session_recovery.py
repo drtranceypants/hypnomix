@@ -160,6 +160,13 @@ class SessionRenameTrackingTest(unittest.TestCase):
         self.assertEqual(seen, ["session_rename"])          # no read-back after a refused rename
         self.assertEqual(eng.session, str(old_file))
 
+    def test_connect_lifts_the_starting_hold(self):
+        """Start after the engine was lost: a poll saw "starting" while the engine came up, and the connect that follows
+        must not be refused by the page's own "engine is starting" hold."""
+        app_js = (JS / "app.js").read_text(encoding="utf-8")
+        i = app_js.index("async function connectNow()")
+        self.assertIn("HX.mcp._starting = false", app_js[i:app_js.index("HX.loadFromEngine()", i)])
+
     def test_enter_in_the_path_box_keeps_new_on_the_no_session_screen(self):
         app_js = (JS / "app.js").read_text(encoding="utf-8")
         self.assertIn("makePathControls('~/Music/HypnoMix/My Song', true)", app_js)
