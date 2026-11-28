@@ -52,6 +52,8 @@ function mkEl(tag) {{
     setPointerCapture() {{}},
     getBoundingClientRect() {{ return {{ left: 0, top: 0, right: 800, bottom: 52, width: 800, height: 52 }}; }},
     setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    removeAttribute(k) {{ delete this.attrs[k]; }},
+    toggleAttribute(k, f) {{ const on = f === undefined ? !(k in this.attrs) : !!f; if (on) this.attrs[k] = ''; else delete this.attrs[k]; return on; }},
     append(...kids) {{ this.children.push(...kids.filter(Boolean)); }},
     remove() {{}},
     focus() {{}},
@@ -289,14 +291,21 @@ const HX = (global.HX = {
   const brace = calls.splice(0);
   HX.setLoopRange(4, 8, true);
   await new Promise((r) => setTimeout(r, 10));
-  console.log(JSON.stringify({ brace, shift: calls }));
+  const shift = calls.splice(0);
+  HX.T.playing = true;
+  HX.setLoopRange(4, 8, true);
+  await new Promise((r) => setTimeout(r, 10));
+  console.log(JSON.stringify({ brace, shift, playing: calls }));
 })();
 """
         proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         res = json.loads(proc.stdout)
         self.assertEqual(res["brace"], [["transport_loop_location_samples", 288000, 672000]])
-        self.assertEqual(res["shift"], [["transport_loop_location_samples", 96000, 192000], ["transport_loop_toggle", True]])
+        # Stopped: only the range is sent (the engine's loop switch would start playback).
+        self.assertEqual(res["shift"], [["transport_loop_location_samples", 96000, 192000]])
+        # Playing: the range, then the loop is switched on.
+        self.assertEqual(res["playing"], [["transport_loop_location_samples", 96000, 192000], ["transport_loop_toggle", True]])
 
 
 if __name__ == "__main__":
