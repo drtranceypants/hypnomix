@@ -274,6 +274,20 @@ class TestRecordMode(unittest.TestCase):
         self.assertEqual(out["inputs"], 0)
         self.assertEqual(out["added"], 0)
 
+    def test_io_controls_gated_on_the_engine_tools_list(self):
+        out = run_node_record(r"""
+            const demo = HX.record.ioReady('io_list_hardware', 'tracks_from_inputs', 'track_set_monitoring');
+            HX.mcp = { connected: true, tools: ['track_list'], has: (n) => ['track_list'].includes(n), call: async () => ({}) };
+            const old = HX.record.ioReady('io_list_hardware', 'tracks_from_inputs');
+            HX.mcp.has = () => true;
+            const fresh = HX.record.ioReady('io_list_hardware', 'tracks_from_inputs', 'track_set_monitoring');
+            console.log(JSON.stringify({ demo, old, fresh }));
+        """)
+        self.assertEqual(out, {"demo": True, "old": False, "fresh": True})
+        src = (ROOT / "js" / "record.js").read_text(encoding="utf-8")
+        self.assertIn("disabled: !R.ioReady('io_list_hardware', 'tracks_from_inputs')", src)
+        self.assertIn("disabled: !R.ioReady('track_set_monitoring')", src)
+
     def test_engine_calls_use_the_engine_argument_shapes(self):
         """With an engine connected: the args are exactly the engine's (libs/surfaces/mcp_http io routing tools)."""
         out = run_node_record(r"""

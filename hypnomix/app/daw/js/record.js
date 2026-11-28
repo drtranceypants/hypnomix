@@ -37,6 +37,9 @@
     throw new Error('Tool not available: ' + name);
   }
   R.callTool = callTool;
+  /* like the other engine-dependent features: on a real engine the I/O controls show only when its tools/list has them */
+  R.ioReady = (...names) => !(HX.mcp && HX.mcp.connected) || names.every((n) => HX.mcp.has ? HX.mcp.has(n) : true);
+  const NO_IO = 'This engine has no input routing tools yet: arm tracks and set inputs in the Mixer, or update the engine';
   /* a refused click says why (and redraws, so a select shows what the track really has) instead of failing silently */
   const said = (p) => Promise.resolve(p).catch((e) => { HX.toast && HX.toast(e.message, 4000); render(); });
 
@@ -262,9 +265,9 @@
     clockBox.append(clockEl, clockControls);
 
     const actions = h('div.rec-actions', null,
-      h('button.btn.primary', { type: 'button', onclick: () => said(R.openInputs()) }, 'Set up from inputs'),
+      h('button.btn.primary', { type: 'button', disabled: !R.ioReady('io_list_hardware', 'tracks_from_inputs'), 'data-info': R.ioReady('io_list_hardware', 'tracks_from_inputs') ? 'One armed track per chosen hardware input' : NO_IO, onclick: () => said(R.openInputs()) }, 'Set up from inputs'),
       h('button.btn' + (R.vscOn ? '.on' : ''), {
-        type: 'button', 'aria-pressed': String(R.vscOn),
+        type: 'button', 'aria-pressed': String(R.vscOn), disabled: !R.vscOn && !R.ioReady('track_set_monitoring'),
         onclick: () => said(R.toggleVirtualSoundcheck()),
       }, 'Play the recording through the inputs\u2019 strips'),
       h('button.btn', { type: 'button', onclick: () => R.clearAllClips() }, 'Clear clips'));
@@ -320,6 +323,7 @@
       }, '●');
       const monSel = h('select.rec-mon', {
         'aria-label': 'Input monitoring for ' + t.name,
+        disabled: !R.ioReady('track_set_monitoring'),
         onchange: () => said(R.setMonitoring(t.id, monSel.value)),
       },
         ['auto', 'input', 'disk'].map((m) => h('option', { value: m, selected: (t.monitor || 'auto') === m },
