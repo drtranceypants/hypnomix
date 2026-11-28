@@ -65,6 +65,30 @@
   HX.stopBrowserPreview = stopPreview;
   HX.browserPreviewing = () => !!previewing;
 
+  /* a Browser file dropped on the arrangement (arrange.js): only a file the server listed in a Place is imported,
+     never a path the drag data names (another page can put anything in a drag) */
+  function listedFile(place, rel) {
+    const st = placeFiles[place];
+    return (st && st.files && st.files.find((f) => f.rel === rel)) || null;
+  }
+  HX.browserDropFile = function (dt) {
+    let data = null;
+    try { data = JSON.parse((dt && dt.getData('application/x-hypnomix-audio')) || 'null'); } catch (e) { return null; }
+    return data && typeof data.place === 'string' && typeof data.rel === 'string' ? listedFile(data.place, data.rel) : null;
+  };
+  /* Enter on a focused file: import it onto the selected audio track at the playhead (or a new track), one undo step */
+  HX.browserImport = async function (it) {
+    if (!it || !it.audio) return null;
+    if (!HX.mcp.connected) { HX.toast('Importing needs the engine: connect first', 3200); return null; }
+    try {
+      HX.toast('Importing ' + it.name + '…', 60000);
+      const r = await HX.importAudio([it.path], { trackId: S.ui.trackId, beat: HX.pos() });
+      const ok = (r && r.imported) || [];
+      HX.toast(ok.length ? 'Imported ' + it.name : 'Nothing imported', 4200);
+      return r;
+    } catch (err) { HX.toast('Import failed: ' + err.message, 4200); return null; }
+  };
+
   async function loadPlaces() {
     if (!HX.api || !HX.api.inApp) return;
     try {
@@ -256,7 +280,15 @@
       }, previewing && previewing.place === it.place && previewing.rel === it.rel ? '■' : '▶') : null;
       const row = h('div.br-item' + (isSel ? '.sel' : ''), {
         'data-info': hint(k, it),
-        draggable: isAudio ? true : undefined,
+        draggable: isAudio ? 'true' : undefined,
+        tabIndex: isAudio ? 0 : undefined,
+        role: isAudio ? 'button' : undefined,
+        'aria-label': isAudio ? it.name + ' · Enter imports onto the selected track, Space previews' : undefined,
+        onkeydown: isAudio ? (e) => {
+          if (e.target !== row) return;
+          if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); selItem = it; HX.browserImport(it); }
+          else if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); selItem = it; playPreview(it); }
+        } : undefined,
       }, playBtn || ico, h('span.br-name', null, it.name), sub ? h('small', null, sub) : null);
       if (isAudio) {
         row.addEventListener('dragstart', (e) => {
@@ -274,9 +306,11 @@
       row.addEventListener('dblclick', () => activate(k, it));
       list.append(row);
     });
+    const st = !query && cat.startsWith('place:') ? placeFiles[cat.slice(6)] : null;
+    if (st && st.truncated) list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, 'Showing the first ' + st.files.length + ' files: this folder is large'));
   }
   function hint(k, it) {
-    if (it.audio) return it.name + (fmtMeta(it) ? ' · ' + fmtMeta(it) : '') + ' · drag onto a track to import, or press ▶ to preview';
+    if (it.audio) return it.name + (fmtMeta(it) ? ' · ' + fmtMeta(it) : '') + ' · drag onto a track to import (Enter: onto the selected track at the playhead), ▶ or Space to preview';
     if (k === 'afx' || k === 'plug' && HX.mcp.connected || k === 'hx' && /^(hx|hypnomix) /i.test(it.name)) return it.name + ' · double-click to add to the selected track';
     if (it.name === 'Scan session…') return 'Run a HypnoMix scan and open Review';
     if (it.name === 'Vocal level check') return 'Ask the Assistant to check vocal levels';

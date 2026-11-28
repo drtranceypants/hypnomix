@@ -194,8 +194,108 @@ class TestPlacesServerSecurity(unittest.TestCase):
         self.assertEqual(get("../outside/secret.wav")[0], 403)
         self.assertEqual(get("escape_audio.wav", {"Range": "bytes=0-9"})[0], 403)
 
+    def test_listing_a_big_folder_is_bounded_and_says_truncated(self):
+        from unittest import mock
+        deep = self.place_dir
+        for i in range(4):
+            deep = deep / f"d{i}"
+            deep.mkdir()
+            _write_wav(deep / f"deep{i}.wav")
+        with mock.patch.object(DW, "MAX_PLACE_DEPTH", 2):
+            body = DW.place_files(self.user_id)
+        names = {f["name"] for f in body["files"]}
+        self.assertTrue(body["truncated"])
+        self.assertIn("deep1.wav", names)               # two folders down is still walked
+        self.assertNotIn("deep2.wav", names)
+        self.assertIn("kick.wav", names)                # the siblings of a cut-off folder are still listed
+        with mock.patch.object(DW, "MAX_PLACE_SCAN", 3):
+            body = DW.place_files(self.user_id)
+        self.assertTrue(body["truncated"])
+        self.assertNotIn("deep0.wav", {f["name"] for f in body["files"]})
+        body = DW.place_files(self.user_id)
+        self.assertFalse(body["truncated"])
+        self.assertIn("deep3.wav", {f["name"] for f in body["files"]})
+
 
 class TestBrowserPage(unittest.TestCase):
+    def test_drop_and_enter_import_only_listed_files_in_one_undo_step(self):
+        r = run_js(self, TRACKS + r"""
+HX.mcp.connected = true;
+HX.editBlocked = function () { return null; };
+HX.loadFromEngine = function () { return Promise.resolve(); };
+HX.arrange = { dirty: false };
+HX.S.session.tempo = 120;
+HX.S.session.sampleRate = 48000;
+HX.S.ui = HX.S.ui || {};
+HX.S.ui.trackId = 'a';
+HX.pos = function () { return 2; };
+HX.BROWSER = { cats: [], places: [], items: {} };
+document.createElementNS = function (ns, tag) { return new El(tag); };
+El.prototype.appendChild = function (k) { this.append(k); return k; };
+El.prototype.pause = function () {};
+El.prototype.play = function () { return Promise.resolve(); };
+var brRoot = new El('div');
+HX.$ = function (s) { return s === '#browser' ? brRoot : null; };
+HX.$$ = function () { return []; };
+var listed = [{ name: 'kick.wav', rel: 'kits/kick.wav', path: '/listed/kits/kick.wav', ext: 'wav', size: 10, duration: 0.2, sample_rate: 48000 }];
+HX.api = { inApp: true, get: function (u) {
+  if (u === '/api/daw/places') return Promise.resolve({ places: [{ id: 'u1', name: 'Drums', kind: 'user', path: '/listed', exists: true }] });
+  if (u === '/api/daw/places/files?place=u1') return Promise.resolve({ place: 'u1', files: listed, truncated: false });
+  return Promise.reject(new Error('unexpected ' + u)); } };
+var calls = [];
+HX.mcp.call = function (name, args) { calls.push({ name: name, args: args }); return Promise.resolve({ imported: args.paths.slice() }); };
+function tick(n) { var p = Promise.resolve(); for (var i = 0; i < n; i++) p = p.then(function () {}); return p; }
+function dt(o) { return { types: ['application/x-hypnomix-audio'], getData: function (t) { return t === 'application/x-hypnomix-audio' ? JSON.stringify(o) : ''; } }; }
+HX.mountBrowser();
+var out = {};
+tick(10).then(function () {
+  var cat = brRoot.all(function (k) { return k.attrs['data-info'] === 'Drums · /listed'; })[0];
+  out.placeShown = !!cat;
+  cat.click();
+  return tick(10);
+}).then(function () {
+  out.unlisted = HX.browserDropFile(dt({ path: '/elsewhere/secret.wav', place: 'u1', rel: '../secret.wav' }));
+  out.badJson = HX.browserDropFile({ getData: function () { return '{nope'; } });
+  var f = HX.browserDropFile(dt({ path: '/elsewhere/forged.wav', place: 'u1', rel: 'kits/kick.wav' }));
+  out.dropPath = f && f.path;
+  /* what arrange.js does with a drop below the tracks: no target track -> new tracks at the drop beat */
+  return HX.importAudio([f.path], { trackId: null, beat: 4 });
+}).then(function () {
+  out.histAfterDrop = HX.S.history.length;
+  var row = brRoot.all(function (k) { return k.attrs.role === 'button' && k.attrs.draggable === 'true'; })[0];
+  out.rowTabIndex = row.attrs.tabIndex;
+  var ev = row.fire('keydown', { key: 'Enter', target: row });
+  out.enterPrevented = !!ev.defaultPrevented;
+  return tick(20);
+}).then(function () {
+  out.calls = calls;
+  out.histAfterEnter = HX.S.history.length;
+  out.params = HX.S.history.map(function (x) { return x.ops.length + ':' + x.ops[0].param; });
+  print(JSON.stringify(out));
+});
+""", ["store.js", "regions.js", "browser.js"])
+        self.assertTrue(r["placeShown"])
+        self.assertIsNone(r["unlisted"])
+        self.assertIsNone(r["badJson"])
+        self.assertEqual(r["dropPath"], "/listed/kits/kick.wav")     # the listed path, never the one the drag data names
+        self.assertEqual(r["rowTabIndex"], "0")
+        self.assertTrue(r["enterPrevented"])
+        self.assertEqual([c["name"] for c in r["calls"]], ["session_import_audio", "session_import_audio"])
+        drop, enter = r["calls"][0]["args"], r["calls"][1]["args"]
+        self.assertEqual((drop["mode"], drop["paths"], drop["position_samples"]), ("new_tracks", ["/listed/kits/kick.wav"], 96000))
+        self.assertNotIn("track_id", drop)
+        self.assertEqual((enter["mode"], enter["track_id"], enter["position_samples"]), ("to_track", "a", 48000))
+        self.assertEqual((r["histAfterDrop"], r["histAfterEnter"]), (1, 2))
+        self.assertEqual(r["params"], ["1:regionImport", "1:regionImport"])
+
+    def test_arrange_drop_imports_the_browser_listed_file(self):
+        arr = (Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js" / "arrange.js").read_text(encoding="utf-8")
+        i = arr.index("if (isBrowser) {")
+        branch = arr[i:arr.index("return;\n      }", i)]
+        self.assertIn("HX.browserDropFile(e.dataTransfer)", branch)
+        self.assertIn("HX.importAudio([f.path], { trackId: tg.t && tg.t.id, beat: tg.beat })", branch)
+        self.assertNotIn("data.path", branch)
+
     def test_drop_import_calls_session_import_audio_with_one_undo_step(self):
         r = run_js(self, TRACKS + r"""
 HX.mcp.connected = true;

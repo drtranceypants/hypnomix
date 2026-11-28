@@ -578,11 +578,11 @@
       const tg = target(e);
       if (!HX.mcp.connected) return HX.toast('Importing needs the engine: connect first', 3200);
       if (isBrowser) {
+        const f = HX.browserDropFile && HX.browserDropFile(e.dataTransfer);    /* only a file the Browser listed (browser.js) */
+        if (!f) return HX.toast('That file is not in the Browser\'s Places', 3200);
         try {
-          const data = JSON.parse(e.dataTransfer.getData('application/x-hypnomix-audio') || '{}');
-          if (!data.path) return;
-          HX.toast('Importing ' + (data.name || data.path.split('/').pop()) + '…', 60000);
-          const r = await HX.importAudio([data.path], { trackId: tg.t && tg.t.id, beat: tg.beat });
+          HX.toast('Importing ' + f.name + '…', 60000);
+          const r = await HX.importAudio([f.path], { trackId: tg.t && tg.t.id, beat: tg.beat });
           reportImport(r);
         } catch (err) { HX.toast('Import failed: ' + err.message, 4200); HX.log('err', 'import · ' + err.message); }
         return;

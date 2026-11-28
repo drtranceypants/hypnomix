@@ -1372,6 +1372,8 @@ AUDIO_EXTS = {
 }
 MAX_PLACES = 12
 MAX_PLACE_FILES = 500
+MAX_PLACE_DEPTH = 6               # a Place is walked at most this many folders deep
+MAX_PLACE_SCAN = 20000            # and stops after looking at this many entries (a home folder or a whole drive)
 MAX_PREVIEW_BYTES = 100 * 1024 * 1024
 
 
@@ -1547,9 +1549,17 @@ def place_files(place_id):
     root = _resolve_place_root(place_id)
     found = []
     truncated = False
+    seen, stop = 0, False
     for dirpath, dirnames, filenames in os.walk(str(root), followlinks=False):
         dirnames.sort()
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        if len(Path(dirpath).relative_to(root).parts) >= MAX_PLACE_DEPTH and dirnames:
+            truncated = True              # deeper folders are not walked
+            dirnames[:] = []
+        seen += len(dirnames) + len(filenames)
+        if seen > MAX_PLACE_SCAN:         # a huge folder: list what was found so far and say so
+            truncated = stop = True
+            dirnames[:] = []
         for fname in sorted(filenames):
             if fname.startswith("."):
                 continue
@@ -1561,7 +1571,7 @@ def place_files(place_id):
             if not real.is_relative_to(root) or not real.is_file() or real.suffix.lower() not in AUDIO_EXTS:
                 continue
             if len(found) >= MAX_PLACE_FILES:
-                truncated = True
+                truncated = stop = True
                 break
             rel = full.relative_to(root).as_posix()
             dur, sr = _audio_meta(real)
@@ -1578,7 +1588,7 @@ def place_files(place_id):
                 "duration": dur,
                 "sample_rate": sr,
             })
-        if truncated:
+        if stop:
             break
     return {"place": place_id, "files": found, "truncated": truncated}
 

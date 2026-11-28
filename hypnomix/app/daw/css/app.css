@@ -408,6 +408,7 @@ button { cursor: default; }
 .br-item small { margin-left: auto; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); }
 .br-item.folder { color: var(--tx2); font-weight: 600; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; height: 22px; }
 .br-item .br-name { overflow: hidden; text-overflow: ellipsis; }
+.br-item[draggable]:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
 .br-play { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx1); font-size: 9px; line-height: 1; flex: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .br-play:hover, .br-play:focus-visible { border-color: var(--acc); color: var(--tx0); outline: none; }
 .br-place-rm { margin-left: 4px; width: 14px; height: 14px; padding: 0; border: none; background: transparent; color: var(--tx3); cursor: pointer; font-size: 12px; line-height: 1; border-radius: var(--r2); }
