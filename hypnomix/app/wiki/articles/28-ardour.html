@@ -57,6 +57,7 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
     <div class="term" data-label="HypnoMix Studio"><pre><span class="p">$</span> hypnomix project "Song/"               <span class="c"># what is in the session: tracks, buses, regions, plug-ins, automation</span>
 <span class="p">$</span> hypnomix project "Song/" --render      <span class="c"># render every track (mono, the session's length) the way the session layers the regions</span>
 <span class="p">$</span> hypnomix scan "Song/"                  <span class="c"># the first pass: one review list (or point at Song.ardour)</span>
+<span class="p">$</span> hypnomix watch "Song/"                 <span class="c"># on every save: a quick incremental scan of the newest snapshot (read-only)</span>
 <span class="p">$</span> hypnomix review "hypnomix-out/scan/Song" --serve   <span class="c"># play A and B, approve or skip</span>
 <span class="p">$</span> hypnomix als2ardour "Song.als" "~/HypnoMix/Song"   <span class="c"># a Live set into a NEW session folder; read IMPORT-REPORT.md</span></pre></div>
     <div class="prose paper">

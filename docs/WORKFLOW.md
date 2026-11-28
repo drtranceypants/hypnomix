@@ -423,6 +423,8 @@ fader or pan: intent; tempo or added tracks: everything) and carries the rest ov
 groups whose tracks changed are marked stale). New findings are marked new; decisions follow their findings by
 what they are, and decisions whose finding is gone are kept in `decisions-orphaned.json`. `watch` only reads the set.
 
+A REAPER project (`.rpp`) or HypnoMix Studio session (`.ardour`, or its folder: the newest snapshot) works the same way: `--quick` runs files, clips, intent and structure, `--since` re-runs the groups whose tracks changed (a per-group signature is kept in `raw/project-sigs.json`), and `hypnomix watch Song.rpp` or `hypnomix watch "Song/"` scans on every save.
+
 Every re-scan into a folder that already holds decisions does the same, not only `--since`: a decision follows its
 finding (same tool, track, kind and position, within half a second or about a beat), never its number, so
 "smooth-1 = approve" can not end up on a different clip after the set changed. Decisions that no longer match are

@@ -114,7 +114,7 @@ GROUPS = [
         ("review", "hypnomix.workflow.review", "the review as one page: play each A/B, tick approve / skip / change"),
         ("history", "hypnomix.workflow.history", "every version fix wrote for a song: list, diff, undo into a new set, rebuild without one item"),
         ("handoff", "hypnomix.workflow.handoff", "turn the by-hand list into your DAW's own words: HANDOFF.md checklist by position, plus markers (a new set with locators, a new REAPER project with markers, or a MIDI marker file and CSV)"),
-        ("watch", "hypnomix.workflow.watch", "watch a set while you work: a quick incremental scan on every save (read-only)"),
+        ("watch", "hypnomix.workflow.watch", "watch a set or project while you work: a quick incremental scan on every save (read-only)"),
     ]),
     ("App: no terminal, no AI needed", [
         ("app", "hypnomix.app.server", "the first pass in a window: choose a song, hear each fix, approve, apply (this computer only)"),
