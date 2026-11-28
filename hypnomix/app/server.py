@@ -480,11 +480,11 @@ def scan_summary(d):
     ins = inspect_scan(d) if f.exists() else dict(data=None, dec={}, damage=None)
     data = ins["data"] or {}
     source = data.get("set") or meta.get("set") or ""
+    kind = source_kind(source, meta.get("mode", ""))
     all_act = [x for x in data.get("findings", []) if isinstance(x, dict) and x.get("applies") not in ("info", "answer")]
-    act = [x for x in all_act if (x.get("applies_here") or x.get("applies")) != "manual"]
+    act = [x for x in all_act if (x.get("applies_here") or applies_here(kind, x)) != "manual"]   # as the review bar counts
     by_hand = len(all_act) - len(act)
     dec = ins["dec"]
-    kind = source_kind(source, meta.get("mode", ""))
     row = dict(source=source, kind=kind, findings=len(act), by_hand=by_hand,
                source_name=(Path(source).name if kind == "folder" else Path(source).stem) if source else d.name,
                parent=str(Path(source).parent) if source else "",

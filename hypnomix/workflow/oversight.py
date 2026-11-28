@@ -289,6 +289,17 @@ def bulk_low(findings, dec):
     return ok, out
 
 
+def name_note(e):
+    """The track name a person typed in a decision's note, or '' when the note came from a bulk or "like this" approve
+    ("Approve all low", a batch, or a copy of another finding's decision): a batch note never becomes a track name."""
+    if not isinstance(e, dict):
+        return ""
+    note, via = str(e.get("note") or "").strip(), str(e.get("via") or "")
+    if via in ("bulk-low", "batch") or via.startswith("like:") or note.startswith("batch:"):
+        return ""
+    return note
+
+
 def decision_of(dec, fid):
     d = dec.get(fid)
     return d.get("decision") if isinstance(d, dict) else d

@@ -358,6 +358,16 @@ class Collaborators(unittest.TestCase):
         self.assertEqual(FX._name_from_decision({"decision": "approve", "note": "batch: anything"}), "")
         self.assertEqual(FX._name_from_decision({"decision": "approve", "note": "Lead Synth"}), "Lead Synth")
 
+    def test_like_this_copy_of_a_note_is_never_a_track_name(self):
+        # `fix --decide-like name-1=approve --note X` copies X onto every finding like it (via "like:name-1"); only the
+        # example itself takes the typed name, the copies keep their own guesses
+        from hypnomix.workflow import oversight as O
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth"}), "Lead Synth")
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth", "via": "like:name-1"}), "")
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth", "via": "batch"}), "")
+        self.assertEqual(O.name_note({"decision": "approve", "note": "Lead Synth", "via": "DAW view"}), "Lead Synth")
+        self.assertEqual(O.name_note("approve"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1173,6 +1173,19 @@ history: logged as v1 (`hypnomix history "x"`)
         self.assertEqual(listed["findings"], 2)
         self.assertEqual(listed["by_hand"], 1)
 
+    def test_scan_summary_counts_by_hand_the_way_a_studio_session_review_does(self):
+        # a HypnoMix Studio session leaves set edits other than fades, cuts, dips and mixer moves by hand (applies_here)
+        sd = self.S.work() / "scan" / "ardour_count_test"
+        sd.mkdir(parents=True, exist_ok=True)
+        fs = [{"id": "s-1", "tool": "smooth", "kind": "edge", "severity": "low", "applies": "set", "track": "Vocal",
+               "edit": {"op": "fade"}},
+              {"id": "o-1", "tool": "devices", "kind": "eq", "severity": "low", "applies": "set", "track": "Bass",
+               "edit": {"op": "device"}}]
+        (sd / "findings.json").write_text(json.dumps({"set": "S.ardour", "findings": fs}), encoding="utf-8")
+        self.S._SCAN_CACHE.clear()
+        row = self.S.scan_summary(sd)
+        self.assertEqual((row["findings"], row["by_hand"]), (1, 1))
+
 
 class Device(unittest.TestCase):
     def test_builds_a_device_live_can_read(self):

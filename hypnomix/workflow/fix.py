@@ -112,13 +112,8 @@ def safe_name(track):
 
 
 def _name_from_decision(entry):
-    """The track name a person typed in a decision note, or '' when the note came from a bulk approve."""
-    if not isinstance(entry, dict):
-        return ""
-    note = (entry.get("note") or "").strip()
-    if entry.get("via") == "bulk-low" or note.startswith("batch:"):
-        return ""
-    return note
+    """The track name a person typed in a decision note, or '' when the note came from a bulk or "like this" approve."""
+    return O.name_note(entry)
 
 
 def fingerprint(f):
