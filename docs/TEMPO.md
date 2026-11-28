@@ -49,7 +49,7 @@ set they write, and can be previewed without opening Live. Nothing here snaps a 
   switched on first (they play the same). On a REAPER project it writes a stretch marker on every hit instead,
   into a new `.rpp` in the same folder; items that already have stretch markers, loop past their file's end or are
   not audio are skipped and named, and a project with a tempo envelope is refused. Unit-tested on synthetic
-  projects only: not yet opened in REAPER, not judged by ear.
+  projects only: a run in REAPER is still to do, and it is not judged by ear.
 - **breathe**: tempo automation by section (at most -2% to +2.5%), with a glide into each section. Unwarped
   clips would drift, so it lists them and writes nothing unless `--warp-clips` is given. The song's length
   changes: anything cut to the old audio (a video) will no longer line up.
