@@ -906,7 +906,7 @@ def g_stems(p, R, od, a):
     stems, sr = M.load_stems(R.dir, lazy=True)
     if len(stems) < 2:
         return [], ["stems: fewer than two heard audio tracks"]
-    real = {t.safe_name: t.name for t in p.tracks} if p.daw == "reaper" else None   # only REAPER projects can be written
+    real = {t.safe_name: t.name for t in p.tracks} if p.daw in ("reaper", "ardour") else None   # REAPER projects and HypnoMix Studio sessions can be written
     f, notes = SC.stem_findings(stems, sr, writable=real)
     for x in f:
         if x.get("eq"):
