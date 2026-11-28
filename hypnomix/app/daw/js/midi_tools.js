@@ -295,15 +295,21 @@
     const steps = clamp(Math.round(Number(o.steps) || 16), 1, 64);
     const pulses = clamp(Math.round(Number(o.pulses) || 4), 0, steps);
     const pitch = clamp(Math.round(Number(o.pitch != null ? o.pitch : 36)), MIN_PITCH, MAX_PITCH);
-    const stepLen = Math.max(MIN_LEN, Number(o.stepLen) || 0.25);
+    const lengthBeats = o.lengthBeats != null ? Math.max(MIN_LEN, Number(o.lengthBeats)) : null;
+    const stepLen = o.stepLen != null
+      ? Math.max(MIN_LEN, Number(o.stepLen))
+      : (lengthBeats != null ? Math.max(MIN_LEN, lengthBeats / steps) : 0.25);
     const start = Math.max(0, Number(o.start) || 0);
     const vel = clamp(Math.round(Number(o.vel != null ? o.vel : 100)), 1, 127);
     const channel = clamp(Math.round(Number(o.channel) || 1), 1, 16);
     const pat = euclideanPattern(steps, pulses);
+    const totalSlots = lengthBeats != null ? Math.max(1, Math.round(lengthBeats / stepLen)) : pat.length;
     const added = [];
-    for (let i = 0; i < pat.length; i++) {
-      if (pat[i]) {
-        added.push({ noteId: '', t: Number((start + i * stepLen).toFixed(6)), len: stepLen, pitch, vel, channel });
+    for (let i = 0; i < totalSlots; i++) {
+      if (pat[i % pat.length]) {
+        const t = Number((start + i * stepLen).toFixed(6));
+        if (lengthBeats != null && t >= start + lengthBeats - 1e-6) break;
+        added.push({ noteId: '', t, len: Number(stepLen.toFixed(6)), pitch, vel, channel });
       }
     }
     return { notes: added, added, label: 'Generate rhythm' };
@@ -318,7 +324,7 @@
     const lengthBeats = Math.max(0.25, Number(o.lengthBeats) || 4);
     const stepLen = Math.max(MIN_LEN, Number(o.stepLen) || 0.25);
     const density = clamp(Number(o.density != null ? o.density : 0.5), 0.05, 1.0);
-    const count = o.count != null ? Math.max(1, Math.round(Number(o.count))) : null;
+    const count = o.count != null && Number(o.count) > 0 ? Math.max(1, Math.round(Number(o.count))) : null;
     const velMin = clamp(Math.round(Number(o.velMin != null ? o.velMin : 70)), 1, 127);
     const velMax = clamp(Math.round(Number(o.velMax != null ? o.velMax : 110)), velMin, 127);
     const start = Math.max(0, Number(o.start) || 0);
@@ -329,11 +335,32 @@
     const totalSlots = Math.max(1, Math.floor(lengthBeats / stepLen));
     const added = [];
     if (count != null) {
-      for (let i = 0; i < count; i++) {
+      const maxUnique = totalSlots * pool.length;
+      const target = Math.min(count, maxUnique);
+      const used = new Set();
+      let attempts = 0;
+      const maxAttempts = target * 12;
+      while (added.length < target && attempts < maxAttempts) {
+        attempts++;
         const slot = Math.floor(rng() * totalSlots) % totalSlots;
         const pitch = pool[Math.floor(rng() * pool.length) % pool.length];
+        const key = slot + ':' + pitch;
+        if (used.has(key)) continue;
+        used.add(key);
         const vel = clamp(Math.round(velMin + rng() * (velMax - velMin)), 1, 127);
         added.push({ noteId: '', t: Number((start + slot * stepLen).toFixed(6)), len: stepLen, pitch, vel, channel: 1 });
+      }
+      if (added.length < target) {
+        for (let slot = 0; slot < totalSlots && added.length < target; slot++) {
+          for (let pi = 0; pi < pool.length && added.length < target; pi++) {
+            const pitch = pool[pi];
+            const key = slot + ':' + pitch;
+            if (used.has(key)) continue;
+            used.add(key);
+            const vel = clamp(Math.round(velMin + rng() * (velMax - velMin)), 1, 127);
+            added.push({ noteId: '', t: Number((start + slot * stepLen).toFixed(6)), len: stepLen, pitch, vel, channel: 1 });
+          }
+        }
       }
       added.sort((a, b) => a.t - b.t || a.pitch - b.pitch);
     } else {

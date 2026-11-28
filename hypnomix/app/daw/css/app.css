@@ -384,8 +384,15 @@ button { cursor: default; }
 .clipd canvas { flex: 1; min-width: 0; height: 100%; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r1); display: block; }
 .pr-wrap { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg0); outline: none; }
 .pr-wrap:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
-.pr-bar { display: flex; align-items: center; gap: var(--s3); padding: 4px var(--s4); border-bottom: 1px solid var(--line); background: var(--bg1); font-size: 11px; color: var(--tx2); }
-.pr-grid-sel { background: var(--bg0); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r1); padding: 2px 6px; font-size: 11px; }
+.pr-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); padding: 4px var(--s4); border-bottom: 1px solid var(--line); background: var(--bg1); font-size: 11px; color: var(--tx2); }
+.pr-grid-sel, .pr-key-sel, .pr-scale-sel, .pr-tools-sel { background: var(--bg0); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r1); padding: 2px 6px; font-size: 11px; }
+.pr-fold-btn[aria-pressed="true"] { background: var(--acc-2); border-color: var(--acc); color: var(--tx0); }
+.pr-tool-panel { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); padding: 4px var(--s4); border-bottom: 1px solid var(--line); background: var(--bg2); font-size: 11px; color: var(--tx1); }
+.pr-tool-panel[hidden] { display: none; }
+.pr-tool-panel label { display: inline-flex; align-items: center; gap: 4px; color: var(--tx2); }
+.pr-tool-panel input[type="number"], .pr-tool-panel select { background: var(--bg0); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r1); padding: 1px 4px; font-size: 11px; width: 54px; }
+.pr-tool-panel select { width: auto; }
+.pr-tool-panel .pr-tool-title { font-weight: 600; color: var(--tx0); margin-right: 4px; }
 .pr-vel { font-family: var(--mono); color: var(--tx0); min-width: 72px; }
 .pr-info { margin-left: auto; color: var(--tx3); }
 .pr-body { display: flex; flex: 1; min-height: 0; position: relative; overflow: hidden; }

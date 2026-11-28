@@ -215,6 +215,181 @@ console.log(JSON.stringify({{
         self.assertEqual(out["vpLen"], 75)                      # C major rows in 0..127
         self.assertTrue(out["vpAllInScale"])
 
+    def test_seed_dedup_and_generator_ranges(self):
+        out = _run_node(f"""
+const fs = require('fs');
+global.window = global;
+global.performance = {{ now: () => 0 }};
+global.requestAnimationFrame = () => {{}};
+global.localStorage = {{ getItem: () => null, setItem() {{}} }};
+global.document = {{ addEventListener() {{}} }};
+const clip = {{
+  id: 'r1', kind: 'midi', start: 4, len: 8,
+  notes: [
+    {{ noteId: 'a', t: 2, len: 2, pitch: 60, vel: 80, channel: 1 }},
+  ],
+}};
+const commits = [], toasts = [];
+global.HX = {{
+  S: {{
+    session: {{ tempo: 120, sig: [4, 4], loop: {{ on: true, start: 6, end: 10 }} }},
+    ui: {{ clipId: 'r1', trackId: 't1', zoom: 16 }},
+  }},
+  on() {{}}, emit() {{}}, onFrame() {{}}, toast(m) {{ toasts.push(m); }}, css: () => '#888',
+  findClip: () => ({{ track: {{ id: 't1' }}, clip }}),
+  commit(label, ops) {{ commits.push({{ label, param: ops[0].param, added: ops[0].after.added || [] }}); return Promise.resolve(); }},
+}};
+eval(fs.readFileSync({json.dumps(str(ROOT / 'js/midi_tools.js'))}, 'utf8'));
+eval(fs.readFileSync({json.dumps(str(ROOT / 'js/pianoroll.js'))}, 'utf8'));
+const MT = HX.midiTools, PR = HX.pianoRoll;
+
+/* 1. Seed dedup with constant RNG () => 0 */
+const seedConst = MT.generateSeed({{ count: 10, root: 0, scaleId: 'major', minPitch: 60, maxPitch: 64, lengthBeats: 1, stepLen: 0.25, rng: () => 0 }});
+const keys = seedConst.notes.map((n) => n.t + ':' + n.pitch);
+
+/* 2. Loop range (clip starts at 4, loop 6..10 -> region-relative start=2, len=4) */
+PR.state.selected = new Set();
+PR.applyMidiTool('generateRhythm', {{ steps: 4, pulses: 2, pitch: 36 }});
+const rhyLoop = commits[commits.length - 1].added.map((n) => ({{ t: n.t, len: n.len }}));
+
+/* 3. Selection range overrides loop (note 'a' at t=2..4) */
+PR.state.selected = new Set(['a']);
+PR.applyMidiTool('generateSeed', {{ count: 2, root: 0, scaleId: 'major', minPitch: 60, maxPitch: 64, rng: () => 0 }});
+const seedSel = commits[commits.length - 1].added.map((n) => n.t);
+
+/* 4. Replace selection refuses cleanly */
+const repRef = PR.applyMidiTool('generateRhythm', {{ steps: 4, pulses: 2, pitch: 36, replace: true }});
+
+/* 5. Fold scroll clamp */
+PR.state.scaleRoot = 0;
+PR.state.scaleId = 'major';
+PR.state.foldToScale = false;
+const maxUnfolded = PR.maxScrollY();
+PR.state.foldToScale = true;
+const maxFolded = PR.maxScrollY();
+PR.state.scrollY = 99999;
+PR.clampScrollY();
+const clampedY = PR.state.scrollY;
+
+console.log(JSON.stringify({{
+  seedCount: seedConst.notes.length,
+  seedUnique: new Set(keys).size,
+  rhyLoop,
+  seedSelInRange: seedSel.every((t) => t >= 2 && t < 4),
+  repRefused: !!(repRef && repRef.refused),
+  maxUnfolded,
+  maxFolded,
+  clampedY,
+}}));
+""")
+        self.assertEqual(out["seedCount"], 10)
+        self.assertEqual(out["seedUnique"], 10)
+        self.assertEqual(out["rhyLoop"], [{"t": 3, "len": 1}, {"t": 5, "len": 1}])
+        self.assertTrue(out["seedSelInRange"])
+        self.assertTrue(out["repRefused"])
+        self.assertLess(out["maxFolded"], out["maxUnfolded"])
+        self.assertEqual(out["clampedY"], out["maxFolded"])
+
+    def test_tools_against_mock_midi_engine(self):
+        out = _run_node(f"""
+const fs = require('fs');
+const path = require('path');
+global.window = global;
+global.performance = {{ now: () => 0 }};
+global.requestAnimationFrame = () => {{}};
+global.localStorage = {{ getItem: () => null, setItem() {{}} }};
+global.document = {{ addEventListener() {{}} }};
+
+let mockEngine = null;
+global.HX = {{
+  S: {{ session: {{ tempo: 120, sig: [4, 4], sr: 48000, tracks: [] }}, ui: {{ clipId: 'r1', trackId: 't1', zoom: 16 }} }},
+  on() {{}}, emit() {{}}, onFrame() {{}}, toast() {{}}, css: () => '#888', log() {{}}, hash: () => 1,
+  opHandlers: {{}},
+  mcp: {{
+    connected: true,
+    has: () => true,
+    async call(tool, args) {{ return mockEngine.call(tool, args); }},
+  }},
+  findClip(id) {{
+    for (const t of HX.S.session.tracks) {{
+      const c = t.clips.find((x) => x.id === id);
+      if (c) return {{ track: t, clip: c }};
+    }}
+    return null;
+  }},
+  async commit(label, ops) {{
+    for (const op of ops) {{
+      const h = HX.opHandlers[op.param];
+      h.apply(op, op.after);
+      await HX.sendRegionOp(op, op.after);
+    }}
+  }},
+}};
+
+const rootDir = {json.dumps(str(ROOT / 'js'))};
+eval(fs.readFileSync(path.join(rootDir, 'mock.js'), 'utf8'));
+eval(fs.readFileSync(path.join(rootDir, 'regions.js'), 'utf8'));
+eval(fs.readFileSync(path.join(rootDir, 'midi_tools.js'), 'utf8'));
+eval(fs.readFileSync(path.join(rootDir, 'pianoroll.js'), 'utf8'));
+
+mockEngine = HX.createMockMidiEngine({{
+  r1: [
+    {{ noteId: 'n1', note: 60, velocity: 80, channel: 1, startRegionBeats: 0, lengthBeats: 2 }},
+    {{ noteId: 'n2', note: 64, velocity: 80, channel: 1, startRegionBeats: 0, lengthBeats: 2 }},
+  ],
+}});
+const track = {{ id: 't1', name: 'Keys', kind: 'midi', color: '#8eaab8', real: true, clips: [] }};
+const clip = HX.regionToClip({{ regionId: 'r1', name: 'Lead', type: 'midi', startSample: 0, lengthSamples: 48000 * 4 }}, 48000, 120, 'Demo');
+track.clips.push(clip);
+HX.S.session.tracks.push(track);
+
+(async () => {{
+  await HX.loadClipNotes(clip);
+  const PR = HX.pianoRoll;
+  PR.state.scaleRoot = 0;
+  PR.state.scaleId = 'major';
+
+  /* Strum */
+  mockEngine.calls.length = 0;
+  await PR.applyMidiTool('strum', {{ direction: 'up', ms: 50 }});
+  const strumWriteCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list').map((c) => c.tool);
+  const afterStrumT = clip.notes.map((n) => Number(n.t.toFixed(3))).sort((a, b) => a - b);
+
+  /* Humanize */
+  mockEngine.calls.length = 0;
+  await PR.applyMidiTool('humanizeTiming', {{ ms: 5, rng: () => 1.0 }});
+  const humanWriteCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list').map((c) => c.tool);
+  const afterHumanT = clip.notes.map((n) => Number(n.t.toFixed(3))).sort((a, b) => a - b);
+
+  /* Generate Rhythm (adds 2 notes, no doubling of existing 2 notes -> total 4) */
+  mockEngine.calls.length = 0;
+  await PR.applyMidiTool('generateRhythm', {{ steps: 4, pulses: 2, pitch: 36 }});
+  const rhyWriteCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list').map((c) => c.tool);
+  const countAfterRhy = clip.notes.length;
+
+  /* Generate Seed (adds 3 notes -> total 7, no doubling) */
+  mockEngine.calls.length = 0;
+  await PR.applyMidiTool('generateSeed', {{ count: 3, minPitch: 60, maxPitch: 72, rng: () => 0.25 }});
+  const seedWriteCalls = mockEngine.calls.filter((c) => c.tool !== 'midi_note_list').map((c) => c.tool);
+  const countAfterSeed = clip.notes.length;
+
+  console.log(JSON.stringify({{
+    strumWriteCalls, afterStrumT,
+    humanWriteCalls, afterHumanT,
+    rhyWriteCalls, countAfterRhy,
+    seedWriteCalls, countAfterSeed,
+  }}));
+}})();
+""")
+        self.assertEqual(out["strumWriteCalls"], ["midi_note_edit"])
+        self.assertEqual(out["afterStrumT"], [0.0, 0.1])
+        self.assertEqual(out["humanWriteCalls"], ["midi_note_edit"])
+        self.assertEqual(out["afterHumanT"], [0.01, 0.11])
+        self.assertEqual(out["rhyWriteCalls"], ["midi_note_import_json_into_region"])
+        self.assertEqual(out["countAfterRhy"], 4)
+        self.assertEqual(out["seedWriteCalls"], ["midi_note_import_json_into_region"])
+        self.assertEqual(out["countAfterSeed"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

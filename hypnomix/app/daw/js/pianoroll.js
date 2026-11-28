@@ -385,6 +385,25 @@
     return needs.every(has);
   }
 
+  function generatorRange(c, sel) {
+    if (sel && sel.length) {
+      const start = Math.min(...sel.map((n) => n.t));
+      const end = Math.max(...sel.map((n) => n.t + n.len));
+      return { start: Math.max(0, start), lengthBeats: Math.max(0.25, end - start) };
+    }
+    const L = S && S.session && S.session.loop;
+    const clipStart = (c && c.start) || 0;
+    const clipLen = (c && c.len) || 4;
+    if (L && L.on && typeof L.start === 'number' && typeof L.end === 'number' && L.end > L.start) {
+      const relStart = Math.max(0, L.start - clipStart);
+      const relEnd = Math.min(clipLen, L.end - clipStart);
+      if (relEnd > relStart + 1e-6) {
+        return { start: relStart, lengthBeats: relEnd - relStart };
+      }
+    }
+    return { start: 0, lengthBeats: clipLen };
+  }
+
   function applyMidiTool(toolName, opts) {
     const f = currentPair();
     if (!f || !HX.midiTools || !midiToolAvailable(toolName)) return null;
@@ -394,11 +413,14 @@
     const useSel = sel.length > 0;
     const target = useSel ? sel : (c.notes || []);
     const tempo = (S && S.session && S.session.tempo) || 120;
+    const isGen = toolName === 'generateRhythm' || toolName === 'generateSeed';
+    const range = isGen ? generatorRange(c, sel) : { start: 0, lengthBeats: c.len || 4 };
     const o = Object.assign({
       tempo,
       root: state.scaleRoot,
       scaleId: state.scaleId,
-      lengthBeats: c.len || 4,
+      start: range.start,
+      lengthBeats: range.lengthBeats,
     }, opts || {});
 
     const before = cloneNotes(c.notes);
@@ -416,6 +438,9 @@
     else return null;
 
     if (!res) return null;
+    if (isGen && o.replace && sel.length) {
+      res.deletes = sel.filter((n) => n.noteId).map((n) => ({ noteId: n.noteId, delete: true }));
+    }
     if (res.edits && res.edits.length) {
       const byId = new Map(res.notes.map((n) => [n.noteId, n]));
       const next = cloneNotes(c.notes).map((n) => byId.has(n.noteId) ? cloneNotes([byId.get(n.noteId)])[0] : n);
@@ -441,6 +466,18 @@
       return commitGesture(f.track, c, res.label, before, { added, afterNotes });
     }
     return null;
+  }
+
+  function maxScrollY() {
+    const vp = visiblePitches();
+    const rows = vp ? vp.length : (MAX_PITCH - MIN_PITCH + 1);
+    const gh = (state.gridCv && state.gridCv.clientHeight) || 140;
+    const visibleRows = Math.max(1, Math.floor(gh / ROW_H));
+    return Math.max(0, (rows - visibleRows) * ROW_H);
+  }
+
+  function clampScrollY() {
+    state.scrollY = Math.max(0, Math.min(maxScrollY(), state.scrollY));
   }
 
   /* ── coordinate helpers ── */
@@ -715,7 +752,8 @@
         state.zoom = Math.max(16, Math.min(240, state.zoom * Math.exp(-e.deltaY * 0.005)));
       } else {
         state.scrollX = Math.max(0, state.scrollX + e.deltaX);
-        state.scrollY = Math.max(0, Math.min((MAX_PITCH - 12) * ROW_H, state.scrollY + e.deltaY));
+        state.scrollY = state.scrollY + e.deltaY;
+        clampScrollY();
       }
       state.dirty = true;
     }, { passive: false });
@@ -795,7 +833,7 @@
 
     const keySel = h('select.pr-key-sel', {
       'aria-label': 'Scale root key',
-      onchange: (e) => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; state.dirty = true; draw(); },
+      onchange: (e) => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; clampScrollY(); state.dirty = true; draw(); },
     }, ...NOTE_NAMES.map((nm, idx) => h('option', { value: String(idx) }, nm)));
     keySel.value = String(state.scaleRoot);
 
@@ -807,50 +845,139 @@
     }
     const scaleSel = h('select.pr-scale-sel', {
       'aria-label': 'Piano roll scale',
-      onchange: (e) => { state.scaleId = e.target.value; state.scaleTouched = true; state.dirty = true; draw(); },
+      onchange: (e) => { state.scaleId = e.target.value; state.scaleTouched = true; clampScrollY(); state.dirty = true; draw(); },
     }, ...scaleOpts);
     scaleSel.value = state.scaleId;
 
-    const foldBtn = h('button.btn', {
+    const foldBtn = h('button.btn.pr-fold-btn', {
       type: 'button',
       'aria-label': 'Fold to scale',
       'aria-pressed': String(state.foldToScale),
       onclick: () => {
         state.foldToScale = !state.foldToScale;
         foldBtn.setAttribute && foldBtn.setAttribute('aria-pressed', String(state.foldToScale));
+        clampScrollY();
         state.dirty = true;
         draw();
       },
     }, 'Fold');
 
-    const TOOL_MENU = [
-      ['strum_up', 'Strum Up (25 ms)', 'strum', { direction: 'up', ms: 25 }],
-      ['strum_down', 'Strum Down (25 ms)', 'strum', { direction: 'down', ms: 25 }],
-      ['arp_up', 'Arpeggiate Up (1/16)', 'arpeggiate', { order: 'up', rate: 0.25, gate: 0.8 }],
-      ['arp_down', 'Arpeggiate Down (1/16)', 'arpeggiate', { order: 'down', rate: 0.25, gate: 0.8 }],
-      ['arp_ud', 'Arpeggiate Up-Down (1/16)', 'arpeggiate', { order: 'up_down', rate: 0.25, gate: 0.8 }],
-      ['chop2', 'Chop ×2', 'chop', { parts: 2 }],
-      ['chop4', 'Chop ×4', 'chop', { parts: 4 }],
-      ['vel_ramp', 'Velocity Ramp (50→115)', 'velocityRamp', { from: 50, to: 115 }],
-      ['vel_rand', 'Randomise Velocity', 'velocityRandomize', { min: 65, max: 110 }],
-      ['humanize', 'Humanize Timing (5 ms)', 'humanizeTiming', { ms: 5 }],
-      ['chord_triad', 'Add Scale Triad', 'chords', { mode: 'triad' }],
-      ['chord_7th', 'Add Scale 7th', 'chords', { mode: 'seventh' }],
-      ['tr_up', 'Transpose +1 Scale Step', 'transposeScale', { steps: 1 }],
-      ['tr_down', 'Transpose −1 Scale Step', 'transposeScale', { steps: -1 }],
-      ['gen_rhythm', 'Generate Euclidean Rhythm', 'generateRhythm', { steps: 16, pulses: 4, pitch: 36 }],
-      ['gen_seed', 'Generate Scale Seed', 'generateSeed', { count: 8 }],
-    ].filter((row) => midiToolAvailable(row[2]));
+    const TOOL_DEFS = [
+      { id: 'strum', label: 'Strum…' },
+      { id: 'arpeggiate', label: 'Arpeggiate…' },
+      { id: 'chop', label: 'Chop…' },
+      { id: 'velocityRamp', label: 'Velocity Ramp…' },
+      { id: 'velocityRandomize', label: 'Randomise Velocity…' },
+      { id: 'humanizeTiming', label: 'Humanize Timing…' },
+      { id: 'chords', label: 'Add Chords…' },
+      { id: 'transposeScale', label: 'Transpose in Scale…' },
+      { id: 'generateRhythm', label: 'Generate Rhythm…' },
+      { id: 'generateSeed', label: 'Generate Seed…' },
+    ].filter((d) => midiToolAvailable(d.id));
+
+    const toolPanel = h('div.pr-tool-panel', { hidden: true, role: 'region', 'aria-label': 'MIDI tool parameters' });
+
+    function openToolPanel(toolId) {
+      toolPanel.innerHTML = '';
+      if (!toolId) { toolPanel.hidden = true; return; }
+      const def = TOOL_DEFS.find((d) => d.id === toolId);
+      if (!def) { toolPanel.hidden = true; return; }
+      const fields = {};
+      const numField = (key, lbl, val, min, max, step) => {
+        const inp = h('input', { type: 'number', value: String(val), min: String(min), max: String(max), step: String(step || 1), 'aria-label': lbl });
+        fields[key] = inp;
+        return h('label', null, lbl, inp);
+      };
+      const selField = (key, lbl, opts, val) => {
+        const s = h('select', { 'aria-label': lbl }, ...opts.map(([v, t]) => h('option', { value: v }, t)));
+        s.value = String(val);
+        fields[key] = s;
+        return h('label', null, lbl, s);
+      };
+      const chkField = (key, lbl, checked) => {
+        const inp = h('input', { type: 'checkbox', 'aria-label': lbl });
+        inp.checked = !!checked;
+        fields[key] = inp;
+        return h('label', null, inp, lbl);
+      };
+
+      const controls = [h('span.pr-tool-title', null, def.label.replace('…', ''))];
+      if (toolId === 'strum') {
+        controls.push(selField('direction', 'Dir', [['up', 'Up'], ['down', 'Down']], 'up'));
+        controls.push(numField('ms', 'ms', 25, 0, 100, 1));
+      } else if (toolId === 'arpeggiate') {
+        controls.push(selField('order', 'Order', [['up', 'Up'], ['down', 'Down'], ['up_down', 'Up-Down'], ['random', 'Random']], 'up'));
+        controls.push(selField('rate', 'Rate', [['1', '1/4'], ['0.5', '1/8'], ['0.25', '1/16'], ['0.125', '1/32']], '0.25'));
+        controls.push(numField('gatePct', 'Gate %', 80, 10, 100, 5));
+      } else if (toolId === 'chop') {
+        controls.push(numField('parts', 'Parts', 2, 2, 8, 1));
+      } else if (toolId === 'velocityRamp') {
+        controls.push(numField('from', 'From', 50, 1, 127, 1));
+        controls.push(numField('to', 'To', 115, 1, 127, 1));
+      } else if (toolId === 'velocityRandomize') {
+        controls.push(numField('min', 'Min', 65, 1, 127, 1));
+        controls.push(numField('max', 'Max', 110, 1, 127, 1));
+      } else if (toolId === 'humanizeTiming') {
+        controls.push(numField('ms', 'ms', 5, 0, 20, 1));
+      } else if (toolId === 'chords') {
+        controls.push(selField('mode', 'Mode', [['triad', 'Scale Triad'], ['seventh', 'Scale 7th'], ['fixed', 'Fixed Shape']], 'triad'));
+        controls.push(selField('shape', 'Shape', [['4,7', 'Major'], ['3,7', 'Minor'], ['5,7', 'Sus4'], ['4,7,11', 'Maj7'], ['3,7,10', 'Min7'], ['7', 'Fifth']], '4,7'));
+      } else if (toolId === 'transposeScale') {
+        controls.push(numField('steps', 'Steps', 1, -12, 12, 1));
+      } else if (toolId === 'generateRhythm') {
+        controls.push(numField('steps', 'Steps', 16, 1, 64, 1));
+        controls.push(numField('pulses', 'Pulses', 4, 0, 64, 1));
+        controls.push(numField('pitch', 'Pitch', 36, 0, 127, 1));
+        controls.push(chkField('replace', 'Replace sel', false));
+      } else if (toolId === 'generateSeed') {
+        controls.push(numField('count', 'Count (0=dens)', 8, 0, 64, 1));
+        controls.push(numField('minPitch', 'Min', 48, 0, 127, 1));
+        controls.push(numField('maxPitch', 'Max', 72, 0, 127, 1));
+        controls.push(numField('densityPct', 'Dens %', 50, 5, 100, 5));
+        controls.push(chkField('replace', 'Replace sel', false));
+      }
+
+      const applyBtn = h('button.btn', {
+        type: 'button',
+        onclick: () => {
+          const o = {};
+          if (toolId === 'strum') { o.direction = fields.direction.value; o.ms = Number(fields.ms.value); }
+          else if (toolId === 'arpeggiate') { o.order = fields.order.value; o.rate = Number(fields.rate.value); o.gate = Number(fields.gatePct.value) / 100; }
+          else if (toolId === 'chop') { o.parts = Number(fields.parts.value); }
+          else if (toolId === 'velocityRamp') { o.from = Number(fields.from.value); o.to = Number(fields.to.value); }
+          else if (toolId === 'velocityRandomize') { o.min = Number(fields.min.value); o.max = Number(fields.max.value); }
+          else if (toolId === 'humanizeTiming') { o.ms = Number(fields.ms.value); }
+          else if (toolId === 'chords') {
+            o.mode = fields.mode.value;
+            o.intervals = String(fields.shape.value).split(',').map((x) => parseInt(x, 10)).filter((x) => !isNaN(x));
+          } else if (toolId === 'transposeScale') { o.steps = Number(fields.steps.value); }
+          else if (toolId === 'generateRhythm') {
+            o.steps = Number(fields.steps.value); o.pulses = Number(fields.pulses.value);
+            o.pitch = Number(fields.pitch.value); o.replace = !!fields.replace.checked;
+          } else if (toolId === 'generateSeed') {
+            const cnt = Number(fields.count.value);
+            o.count = cnt > 0 ? cnt : null;
+            o.minPitch = Number(fields.minPitch.value); o.maxPitch = Number(fields.maxPitch.value);
+            o.density = Number(fields.densityPct.value) / 100; o.replace = !!fields.replace.checked;
+          }
+          applyMidiTool(toolId, o);
+        },
+      }, 'Apply');
+      const closeBtn = h('button.btn', { type: 'button', 'aria-label': 'Close tool panel', onclick: () => { toolPanel.hidden = true; } }, '×');
+      controls.push(applyBtn, closeBtn);
+      toolPanel.append(...controls);
+      toolPanel.hidden = false;
+    }
+
     const toolsSel = h('select.pr-tools-sel', {
       'aria-label': 'MIDI tools',
       onchange: (e) => {
         const v = e.target.value;
         e.target.value = '';
-        const row = TOOL_MENU.find((r) => r[0] === v);
-        if (row) applyMidiTool(row[2], row[3]);
+        if (v) openToolPanel(v);
       },
-    }, h('option', { value: '' }, 'Tools…'), ...TOOL_MENU.map((r) => h('option', { value: r[0] }, r[1])));
-    if (!TOOL_MENU.length) toolsSel.hidden = true;
+    }, h('option', { value: '' }, 'Tools…'), ...TOOL_DEFS.map((d) => h('option', { value: d.id }, d.label)));
+    if (!TOOL_DEFS.length) toolsSel.hidden = true;
 
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
@@ -858,7 +985,7 @@
     const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
     const body = h('div.pr-body', null, keysCv, gridWrap);
     const bar = h('div.pr-bar', null, gridSel, keySel, scaleSel, foldBtn, toolsSel, velEl, velDown, velUp, infoEl);
-    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, body);
+    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, toolPanel, body);
 
     root.addEventListener('focusin', () => { state.focused = true; });
     root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) state.focused = false; });
@@ -909,6 +1036,9 @@
     resizeSelected,
     snapPitch,
     visiblePitches,
+    maxScrollY,
+    clampScrollY,
+    generatorRange,
     applyMidiTool,
     midiToolAvailable,
     commitGesture,
