@@ -113,7 +113,7 @@ function blindNote(f) {
   return `<p class="note">Blind test in ${esc(dawOf(S.review))}: you chose the fix ${b} of ${rows.length} time(s)${b * 2 > rows.length ? ', so approving it matches your ears' : b * 2 < rows.length ? ': you preferred what you have' : ''}.</p>`;
 }
 // A note written for the command line, said in the page's own words: a REAPER project is told to use the page's A/B button, never `abset`.
-const noteWords = (R, t) => R && R.kind === 'rpp' ? String(t).replace(/`ab` plays Live sets\. Apply this one fix into a new project \(fix --approve\) and listen there, or build the A\/B project with `hypnomix abset`\./,
+const noteWords = (R, t) => R && R.kind === 'rpp' ? String(t).replace(/(`ab` plays Live sets\. )?Apply this one fix into a new project \(fix --approve\) and listen (there|in REAPER), or build the A\/B project with `hypnomix abset`\./,
   'To hear it, use "Build A/B project for REAPER" above (every fix, with your own plug-ins), or approve just this one, apply, and listen in the new project.') : t;
 function cardHTML(f) {
   const R = S.review, ab = R.ab[f.id] || {};

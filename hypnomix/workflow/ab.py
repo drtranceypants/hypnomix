@@ -732,8 +732,8 @@ def main():
             continue
         if orig is not None and orig.suffix.lower() == ".rpp":
             manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
-                                      "a new project (fix --approve) and listen in REAPER, or build the A/B project "
-                                      "with `hypnomix abset`.")
+                                      "a new project (fix --approve) and listen in REAPER, or "
+                                      "build the A/B project with `hypnomix abset`.")
         elif fid not in manifest:
             manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
                                       "a new set (fix --approve) and listen there.")

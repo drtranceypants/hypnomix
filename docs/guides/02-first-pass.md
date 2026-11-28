@@ -89,7 +89,8 @@ Utility, Limiter, Saturator, Delay and Reverb (the last three as simple approxim
 model of the device, not Live itself**, and says so on the page. What can't be previewed offline (a rack, another
 Live device, a plug-in, a return track, a MIDI note moved by a nudge)
 says why next to the item: apply that one fix into a new set and listen in Live. `ab` plays Live sets and folders
-of recordings. On a REAPER project it plays repaired recordings and says, for each other fix, why it has no clip; `abset` builds
+of recordings. On a REAPER project it plays clip fixes, timing nudges, ReaComp changes, frequency-fight cuts and repaired
+recordings with HypnoMix's own renderer (never REAPER itself) and says, for each other fix, why it has no clip; `abset` builds
 a project with each fix switched off next to yours (guide 8), or apply one fix at a time and listen.
 
 When `--deep` finds two parts fighting over a band, the fix is a bell cut on the part that should give way (2-3 dB
