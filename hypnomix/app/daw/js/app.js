@@ -494,7 +494,7 @@
       btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
       btn('Open', () => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.'), 'Open this session in the engine'),
       btn('New', () => { const f = HX.splitNewPath(sess.value); return HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.'); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
-      btn('Import', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
+      btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder')) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', right: (innerWidth - r.right) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),

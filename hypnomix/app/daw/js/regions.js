@@ -446,6 +446,19 @@
     return HX.refreshRegions(opTracks(rops));
   };
 
+  /* the engine does not undo track creation: the tracks an import made are removed again when the undo left them empty */
+  async function dropImportTracks(ops) {
+    let gone = 0;
+    for (const o of ops) {
+      if (o.param !== 'regionImport' || !o.after || o.after.mode !== 'new_tracks') continue;
+      for (const id of o.after.trackIds || []) {
+        const t = HX.track(id);
+        if (!t || !t.real || t.clips.length) continue;
+        try { await HX.mcp.call('track_remove', { track_id: id, confirm: true }); gone++; } catch (e) { HX.log('err', 'track_remove · ' + e.message); }
+      }
+    }
+    if (gone) await reloadKeepingHistory();
+  }
   /* undo / redo of the engine ops of one history entry, one engine step at a time; each step's name is checked
      against the op, and when it does not match (someone else changed the session since) it is put back */
   HX.engineUndo = async function (entry, dir) {
@@ -476,7 +489,7 @@
     /* no engine tool reads envelope points back: the view puts the undone (or redone) line back itself */
     if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
     if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);   // a refused step changed nothing: the caches keep what they had
-    if (eops.some((o) => o.param === 'regionImport')) await reloadKeepingHistory();
+    if (eops.some((o) => o.param === 'regionImport')) { await reloadKeepingHistory(); if (!bad && dir === 'undo') await dropImportTracks(eops); }
     else await HX.refreshRegions(opTracks(eops));
     if (bad) { HX.toast('Not ' + (dir === 'undo' ? 'undone' : 'redone') + ': ' + bad, 4200); HX.log('err', tool + ' · ' + bad); return false; }
     return true;
@@ -510,6 +523,10 @@
       x.send(file);
     });
   };
+  /* MIDI is not audio: the engine refuses it on purpose (a real MIDI import is not here yet), so the page says so first */
+  HX.isMidiFile = (p) => /\.(mid|midi|smf)$/i.test(String(p));
+  HX.midiRefusal = (p) => 'MIDI files can’t be imported here yet (audio only): ' + String(p).split(/[\\/]/).pop();
+  HX.cleanEngineError = (m) => String(m).replace(/\s*\(-?\d+\)\s*$/, '');
   HX.importAudio = async function (paths, opts) {
     opts = opts || {};
     if (HX.editBlocked()) throw new Error(HX.editBlocked());
@@ -524,8 +541,9 @@
     const M = HX.mcp;
     if (!M._longCalls) M._baseTimeout = M.timeoutMs;
     M._longCalls = (M._longCalls || 0) + 1; M.timeoutMs = 600000;
+    M._importing = (M._importing || 0) + 1;                 /* the engine answers nothing else meanwhile: mcp.js sends no other call */
     let r;
-    try { r = await M.call('session_import_audio', args); } finally { if (--M._longCalls === 0) M.timeoutMs = M._baseTimeout; }
+    try { r = await M.call('session_import_audio', args); } finally { M._importing--; if (--M._longCalls === 0) M.timeoutMs = M._baseTimeout; }
     const ok = (r && r.imported) || [];
     if (ok.length) {
       await reloadKeepingHistory();

@@ -56,7 +56,7 @@
       h('span.arr-break', { 'aria-hidden': 'true' }),
       tool('#followBtn', 'Follow', 'Follow the playhead: the view moves along while the song plays · key F', () => { A.follow = !A.follow; syncFollow(); }),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
-      tool('#importBtn', 'Import…', 'Import audio: type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
+      tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
     root.append(h('div.arr-top', null, topLeft, tools));
     lanesCv = h('canvas');
     ph = h('div.playhead');
@@ -674,22 +674,29 @@
         } catch (err) { HX.toast('Import failed: ' + err.message, 4200); HX.log('err', 'import · ' + err.message); }
         return;
       }
-      const list = Array.from(e.dataTransfer.files);
-      try {
-        const paths = [];
-        for (const [i, f] of list.entries()) {
-          const up = await HX.uploadForImport(f, (p) => HX.toast('Sending ' + f.name + ' to the app · ' + Math.round(p * 100) + '%' + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : ''), 4000));
-          paths.push(up.path);
-        }
-        HX.toast('Importing ' + list.map((f) => f.name).join(', ') + '…', 60000);
-        const r = await HX.importAudio(paths, { trackId: tg.t && tg.t.id, beat: tg.beat });
-        reportImport(r);
-      } catch (err) { HX.toast('Import failed: ' + err.message, 4200); HX.log('err', 'import · ' + err.message); }
+      await importFiles(Array.from(e.dataTransfer.files), { trackId: tg.t && tg.t.id, beat: tg.beat });
     });
+  }
+  /* files from a drop or from the Choose files button: MIDI is turned away (the engine imports audio only), the rest is
+     sent to the app and then imported from there; returns the engine's answer, or null when nothing was sent */
+  async function importFiles(list, opts) {
+    const mid = list.find((f) => HX.isMidiFile(f.name));
+    if (mid) { HX.toast(HX.midiRefusal(mid.name), 4200); list = list.filter((f) => !HX.isMidiFile(f.name)); if (!list.length) return null; }
+    try {
+      const paths = [];
+      for (const [i, f] of list.entries()) {
+        const up = await HX.uploadForImport(f, (p) => HX.toast('Sending ' + f.name + ' to the app · ' + Math.round(p * 100) + '%' + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : ''), 4000));
+        paths.push(up.path);
+      }
+      HX.toast('Importing ' + list.map((f) => f.name).join(', ') + '…', 60000);
+      const r = await HX.importAudio(paths, opts);
+      reportImport(r);
+      return r;
+    } catch (err) { HX.toast('Import failed: ' + HX.cleanEngineError(err.message), 4200); HX.log('err', 'import · ' + err.message); return null; }
   }
   function reportImport(r) {
     const ok = (r && r.imported) || [], bad = (r && r.failed) || [];
-    HX.toast(ok.length ? 'Imported ' + ok.length + ' file' + (ok.length > 1 ? 's' : '') + (bad.length ? ' · ' + bad.length + ' failed' : '') : 'Nothing imported' + (bad.length ? ': ' + (bad[0].error || bad[0].reason || JSON.stringify(bad[0])) : ''), 4200);
+    HX.toast(ok.length ? 'Imported ' + ok.length + ' file' + (ok.length > 1 ? 's' : '') + (bad.length ? ' · ' + bad.length + ' failed' : '') : 'Nothing imported' + (bad.length ? ': ' + HX.cleanEngineError(bad[0].error || bad[0].reason || JSON.stringify(bad[0])) : ''), 4200);
   }
   let importPop = null;
   function openImport() {
@@ -700,16 +707,31 @@
     const ta = h('textarea', { rows: 4, spellcheck: 'false', placeholder: '/path/to/Song/Vocals.wav\n(one path a line)', style: { resize: 'vertical', background: 'var(--bg0)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', padding: '6px', color: 'var(--tx0)', font: '500 var(--fs-xs)/1.5 var(--mono)', outline: 'none' } });
     const where = h('select', { style: { background: 'var(--bg0)', color: 'var(--tx0)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', height: '24px' } },
       h('option', { value: 'new' }, 'New tracks, at the playhead'),
-      onto ? h('option', { value: 'onto' }, 'Onto ' + onto.name + ', at the playhead') : null);
+      onto ? h('option', { value: 'onto' }, 'Onto ' + onto.name + ', at the playhead') : h('option', { value: 'new', disabled: true }, '(select an audio track to import onto it)'));
     const err = h('p.err');
     const go = h('button.btn.primary', null, 'Import');
+    const pick = h('input', { type: 'file', multiple: true, accept: 'audio/*,.wav,.aif,.aiff,.flac,.mp3', style: { display: 'none' } });
+    const choose = h('button.btn', { onclick: () => pick.click() }, 'Choose files…');
     const close = () => { if (importPop) { importPop.remove(); importPop = null; } };
-    importPop = h('div.connect-pop', { style: { top: r.bottom + 6 + 'px', right: (innerWidth - r.right) + 'px', width: '360px' } },
+    importPop = h('div.connect-pop', { style: { top: r.bottom + 6 + 'px', right: Math.max(8, innerWidth - r.right) + 'px', width: '360px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'Import audio'),
       h('p', null, 'Paste the files’ full paths (in the Finder: select them, ⌥⌘C copies the paths). Or drop files from the Finder onto the lanes: the page sends them to the app, which hands them to the engine. Either way the engine copies them into the session.'),
-      ta, where, err, h('div.row', null, h('button.btn', { onclick: close }, 'Cancel'), go));
+      ta, where, err, pick, h('div.row', null, choose, h('button.btn', { onclick: close }, 'Cancel'), go));
     document.body.append(importPop);
-    ta.focus();
+    ta.focus({ preventScroll: true });
+    /* the files the picker (or a drop onto this box) gives: the same upload-then-import as a drop on the lanes */
+    const run = async (list) => {
+      err.textContent = '';
+      if (!HX.mcp.connected) { err.textContent = 'Importing needs the engine: connect first'; return; }
+      go.disabled = choose.disabled = true;
+      try {
+        const res = await importFiles(list, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: HX.pos() });
+        if (res && res.imported && res.imported.length) close();
+      } finally { go.disabled = choose.disabled = false; }
+    };
+    pick.addEventListener('change', () => { const list = Array.from(pick.files || []); pick.value = ''; if (list.length) run(list); });
+    importPop.addEventListener('dragover', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+    importPop.addEventListener('drop', (e) => { if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return; e.preventDefault(); run(Array.from(e.dataTransfer.files)); });
     ta.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') close(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) go.click(); });
     go.addEventListener('click', async () => {
       err.textContent = '';
@@ -717,14 +739,16 @@
       if (!paths.length) { err.textContent = 'Paste at least one path'; return; }
       const rel = paths.find((p) => !p.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(p));
       if (rel) { err.textContent = 'Use full paths (starting with /): ' + rel; return; }
+      const mid = paths.find((p) => HX.isMidiFile(p));
+      if (mid) { err.textContent = HX.midiRefusal(mid); return; }
       if (!HX.mcp.connected) { err.textContent = 'Importing needs the engine: connect first'; return; }
       go.disabled = true; go.textContent = 'Importing…';
       try {
         const res = await HX.importAudio(paths, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: HX.pos() });
         reportImport(res);
         if (res && res.imported && res.imported.length) close();
-        else err.textContent = 'Nothing imported' + (res && res.failed && res.failed.length ? ': ' + JSON.stringify(res.failed[0]) : '');
-      } catch (e) { err.textContent = e.message; }
+        else err.textContent = 'Nothing imported' + (res && res.failed && res.failed.length ? ': ' + HX.cleanEngineError(res.failed[0].error || res.failed[0].reason || JSON.stringify(res.failed[0])) : '');
+      } catch (e) { err.textContent = HX.cleanEngineError(e.message); }
       finally { go.disabled = false; go.textContent = 'Import'; }
     });
   }

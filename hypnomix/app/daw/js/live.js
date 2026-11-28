@@ -86,7 +86,7 @@
       fails = 0;
     } catch (e) {
       if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; HX.emit('live'); }
-      if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
+      if (HX.mcp._importing) { /* an import holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
     } finally { inFlight = false; }
     if (g !== gen) return;
     const now = performance.now();
