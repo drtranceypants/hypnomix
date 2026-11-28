@@ -69,30 +69,35 @@
     return Math.max(0, Math.round(b / g) * g);
   }
 
-  /* convert page notes to midi_note_import_json_into_region payload (region-relative bar/b/t/l, keeping channel) */
+  /* a drag of many notes snaps one note (the grabbed one) and moves the rest by the same amount, so their
+     timing against each other is kept (snapping each note on its own would quantise them) */
+  function snappedDelta(anchorBeat, delta, ev) {
+    if (!delta) return 0;
+    return snapBeat(anchorBeat + delta, ev) - anchorBeat;
+  }
+
+  /* convert page notes to the engine's midi_note_import_json_into_region payload: midi.midi_events, one item per note,
+     region-relative bar (1 = region start) and b (1-based, in the time signature's beat unit, fractional allowed),
+     l = length in beats (quarter notes), channel kept (1..16, so MPE member channels stay) */
   function notesToImportJson(notes) {
-    const bpb = (S && S.session && S.session.sig && S.session.sig[0]) || 4;
-    const byBar = new Map();
-    notes.forEach((n) => {
+    const sig = (S && S.session && S.session.sig) || [4, 4];
+    const num = sig[0] || 4, den = sig[1] || 4;
+    const qPerUnit = 4 / den, qPerBar = num * qPerUnit;
+    const events = notes.map((n) => {
       const start = Math.max(0, n.t);
-      const bar = Math.floor(start / bpb) + 1;
-      const rem = start - (bar - 1) * bpb;
-      const beat = Math.floor(rem) + 1;
-      const tick = Math.round((rem - Math.floor(rem)) * TPQ);
-      const lenTicks = Math.max(1, Math.round(Math.max(MIN_LEN, n.len) * TPQ));
-      if (!byBar.has(bar)) byBar.set(bar, []);
-      byBar.get(bar).push({
+      let bar = Math.floor(start / qPerBar + 1e-9);
+      const rem = Math.max(0, start - bar * qPerBar);
+      bar += 1;
+      return {
+        bar,
+        b: 1 + rem / qPerUnit,
         n: Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch))),
         v: Math.max(1, Math.min(127, Math.round(n.vel != null ? n.vel : 100))),
-        c: typeof n.channel === 'number' ? Math.max(1, Math.min(16, Math.round(n.channel))) : 1,
-        b: beat,
-        t: tick,
-        l: lenTicks,
-      });
-    });
-    const bars = [...byBar.keys()].sort((a, b) => a - b).map((bar) => ({ bar, notes: byBar.get(bar) }));
-    const sig = (S && S.session && S.session.sig) ? (S.session.sig[0] + '/' + S.session.sig[1]) : '4/4';
-    return { ticks_per_quarter: TPQ, time_signature: sig, bars };
+        l: Math.max(MIN_LEN, n.len),
+        channel: typeof n.channel === 'number' ? Math.max(1, Math.min(16, Math.round(n.channel))) : 1,
+      };
+    }).sort((a, b) => a.bar - b.bar || a.b - b.b);
+    return { ticks_per_quarter: TPQ, time_signature: num + '/' + den, channel_base: 'one', midi_events: events };
   }
 
   /* ── opHandlers: one engine undo step per gesture ── */
@@ -310,10 +315,10 @@
     const before = cloneNotes(c.notes);
     const edits = [];
     const next = cloneNotes(c.notes);
+    const dt = snappedDelta(sel[0].t, deltaBeats, ev);
     next.forEach((n) => {
       if (!state.selected.has(n.noteId)) return;
-      const rawT = Math.max(0, n.t + deltaBeats);
-      const nt = (ev && (ev.metaKey || ev.altKey)) ? rawT : (deltaBeats !== 0 ? snapBeat(rawT, ev) : n.t);
+      const nt = Math.max(0, n.t + dt);
       const np = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch + deltaPitch)));
       const ed = { noteId: n.noteId };
       let changed = false;
@@ -334,11 +339,10 @@
     const before = cloneNotes(c.notes);
     const edits = [];
     const next = cloneNotes(c.notes);
+    const dl = snappedDelta(sel[0].t + sel[0].len, deltaLen, ev);
     next.forEach((n) => {
       if (!state.selected.has(n.noteId)) return;
-      const rawEnd = Math.max(n.t + MIN_LEN, n.t + n.len + deltaLen);
-      const snappedEnd = (ev && (ev.metaKey || ev.altKey)) ? rawEnd : Math.max(n.t + MIN_LEN, snapBeat(rawEnd, ev));
-      const nl = Math.max(MIN_LEN, snappedEnd - n.t);
+      const nl = Math.max(MIN_LEN, n.len + dl);
       if (Math.abs(nl - n.len) > 1e-6) {
         n.len = nl;
         edits.push({ noteId: n.noteId, lengthBeats: nl });
@@ -477,15 +481,26 @@
           draft.len = Math.max(MIN_LEN, endBeat - startBeat || defLen);
           state.dirty = true;
         };
+        /* a cancelled pointer (the browser took it): the draft note goes away, nothing is sent */
+        const cancel = () => {
+          cv.removeEventListener('pointermove', mv);
+          cv.removeEventListener('pointerup', up);
+          cv.removeEventListener('pointercancel', cancel);
+          c.notes = cloneNotes(before);
+          state.selected.clear();
+          state.dirty = true;
+        };
         const up = () => {
           cv.removeEventListener('pointermove', mv);
           cv.removeEventListener('pointerup', up);
+          cv.removeEventListener('pointercancel', cancel);
           const after = cloneNotes(c.notes);
           c.notes = cloneNotes(before);
           commitGesture(f.track, c, 'Draw note', before, { added: [draft], afterNotes: after });
         };
         cv.addEventListener('pointermove', mv);
         cv.addEventListener('pointerup', up);
+        cv.addEventListener('pointercancel', cancel);
         return;
       }
 
@@ -501,7 +516,8 @@
       const before = cloneNotes(c.notes);
       const startX = x, startY = y;
       const mode = hit.edge === 'right' ? 'resize' : (e.altKey ? 'vel' : 'move');
-      let moved = false;
+      let moved = false, last = null;
+      const anchor = before.find((o) => o.noteId === hit.note.noteId) || hit.note;
       if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
 
       const mv = (ev) => {
@@ -512,30 +528,39 @@
         const dxBeats = (mx - startX) / state.zoom;
         const dyPitch = -Math.round((my - startY) / ROW_H);
         const next = cloneNotes(before);
+        const dt = mode === 'move' ? snappedDelta(anchor.t, dxBeats, ev) : 0;
+        const dl = mode === 'resize' ? snappedDelta(anchor.t + anchor.len, dxBeats, ev) : 0;
         next.forEach((n) => {
           if (!state.selected.has(n.noteId)) return;
           if (mode === 'move') {
-            const rawT = Math.max(0, n.t + dxBeats);
-            n.t = (ev.metaKey || ev.altKey) ? rawT : snapBeat(rawT, ev);
+            n.t = Math.max(0, n.t + dt);
             n.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, n.pitch + dyPitch));
           } else if (mode === 'resize') {
-            const rawEnd = Math.max(n.t + MIN_LEN, n.t + n.len + dxBeats);
-            const end = (ev.metaKey || ev.altKey) ? rawEnd : Math.max(n.t + MIN_LEN, snapBeat(rawEnd, ev));
-            n.len = Math.max(MIN_LEN, end - n.t);
+            n.len = Math.max(MIN_LEN, n.len + dl);
           } else if (mode === 'vel') {
             const dv = Math.round(-(my - startY));
             n.vel = Math.max(1, Math.min(127, n.vel + dv));
           }
         });
         c.notes = next;
+        last = next;
         state.dirty = true;
       };
 
+      /* a cancelled pointer: the notes go back to where they were, nothing is sent */
+      const cancel = () => {
+        cv.removeEventListener('pointermove', mv);
+        cv.removeEventListener('pointerup', up);
+        cv.removeEventListener('pointercancel', cancel);
+        if (moved) { c.notes = cloneNotes(before); state.dirty = true; }
+      };
       const up = () => {
         cv.removeEventListener('pointermove', mv);
         cv.removeEventListener('pointerup', up);
-        if (!moved) return;
-        const after = cloneNotes(c.notes);
+        cv.removeEventListener('pointercancel', cancel);
+        if (!moved || !last) return;
+        /* from the last drawn state: a note list read back from the engine in between does not drop the gesture */
+        const after = cloneNotes(last);
         const edits = [];
         after.forEach((n) => {
           if (!state.selected.has(n.noteId)) return;
@@ -558,6 +583,7 @@
 
       cv.addEventListener('pointermove', mv);
       cv.addEventListener('pointerup', up);
+      cv.addEventListener('pointercancel', cancel);
     });
 
     cv.addEventListener('wheel', (e) => {
@@ -584,28 +610,30 @@
     if (!S || !S.ui || S.ui.bottom !== 'clip') return false;
     const f = currentPair();
     if (!f) return false;
-    if (state.root && document.activeElement && (document.activeElement === state.root || state.root.contains(document.activeElement))) return true;
-    return state.focused;
+    return !!(state.root && state.root.isConnected && document.activeElement && (document.activeElement === state.root || state.root.contains(document.activeElement)));
   }
 
+  /* registered in the capture phase and stopped once handled: the Arrangement's Delete (delete the region) and the
+     app's arrows (pick another track) must not also act on a key the piano roll answered */
   document.addEventListener('keydown', (e) => {
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen()) || typingNow()) return;
     if (!isActive()) return;
     const mod = e.metaKey || e.ctrlKey;
     const k = e.key;
-    if (k === 'ArrowUp') { e.preventDefault(); transposeSelected(e.shiftKey ? 12 : 1); return; }
-    if (k === 'ArrowDown') { e.preventDefault(); transposeSelected(e.shiftKey ? -12 : -1); return; }
-    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
-    if (mod && k.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
-    if (mod && k.toLowerCase() === 'a') {
+    const take = () => { e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); };
+    if (k === 'ArrowUp' && !mod) { take(); transposeSelected(e.shiftKey ? 12 : 1); return; }
+    if (k === 'ArrowDown' && !mod) { take(); transposeSelected(e.shiftKey ? -12 : -1); return; }
+    if ((k === 'Delete' || k === 'Backspace') && !mod) { take(); deleteSelected(); return; }
+    if (mod && !e.shiftKey && k.toLowerCase() === 'd') { take(); duplicateSelected(); return; }
+    if (mod && !e.shiftKey && k.toLowerCase() === 'a') {
       const f = currentPair();
       if (!f) return;
-      e.preventDefault();
+      take();
       state.selected = new Set((f.clip.notes || []).map((n) => n.noteId));
       state.dirty = true;
       updateReadout(f.clip);
     }
-  });
+  }, true);
 
   /* ── mount into #devices Clip tab ── */
   function mount(container, t, c) {
