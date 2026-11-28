@@ -57,6 +57,11 @@ class NarrowScreenLayoutM13(unittest.TestCase):
         self.assertRegex(phone, r"\.assistant\s*\{[^}]*max-height:\s*\d+px")
         self.assertIn("overflow-x: auto", phone)
 
+    def test_phone_topbar_height_is_auto_so_wrapped_rows_are_not_clipped(self):
+        # measured in a real browser at 390 px: a fixed 104 px bar cut off Save to ? (wraps to four rows)
+        tour = "\n".join(b for b in media_blocks(read("css/tour.css")) if "max-width: 600px" in b)
+        self.assertRegex(tour, r"--top-h:\s*auto")
+
 
 class TopBar1024To1100m24(unittest.TestCase):
     """m24: at 1024-1100 px the top bar wraps so Tour, Theme and ? stay on screen."""

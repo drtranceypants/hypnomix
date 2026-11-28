@@ -88,6 +88,8 @@
 }
 @media (max-width: 600px) {
   .tour-offer { left: 8px; right: 8px; bottom: calc(var(--status-h, 22px) + 40px); width: auto; }
+  .app { --top-h: auto; }                                /* phone: the wrapped top bar sets its own height (four rows at 390 px), so Save to ? are never cut off */
+  .noeng { top: calc(var(--app-h) + 151px); }            /* live.css sums --top-h for this overlay, which does not work with auto */
 }
 @media (prefers-reduced-motion: reduce) {
   .tour-spot { transition: none; }
