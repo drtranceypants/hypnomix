@@ -110,6 +110,14 @@ def main():
         from hypnomix.session import tighten_reaper
         return tighten_reaper.run(a)
     if daw == "ardour":
+        ses = _project.ardour_session(a.als) or Path(a.als)
+        try:
+            ok = "<Session" in ses.read_text(encoding="utf-8", errors="replace")[:4096]
+        except OSError:
+            ok = False
+        if not ok:   # a missing or broken session is refused in one sentence, not met with the notice below
+            print(f"{Path(a.als).name}: not a readable HypnoMix Studio session.", file=sys.stderr)
+            sys.exit(2)
         print("Tightening in HypnoMix Studio is by hand for now until warp handles land.")
         return
     if not 0.1 <= a.strength <= 0.9:
