@@ -284,6 +284,8 @@ class SpectrumEvidence(unittest.TestCase):
         self.assertEqual(DR.finding_band(low), [20.0, 120.0])
         plain = dict(tool="clips", kind="spike", track="Keys", where="2.1.01 (2.00 s)", problem="a burst")
         self.assertIsNone(DR.finding_band(plain))
+        words = dict(tool="level", kind="level", track="Keys", problem="compress it less, excess sustain")
+        self.assertIsNone(DR.finding_band(words))
 
     def test_route_and_cache(self):
         import numpy as np

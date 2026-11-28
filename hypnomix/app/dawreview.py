@@ -396,7 +396,7 @@ def finding_band(f):
         if 20.0 <= fc <= 20000.0:
             return [round(max(20.0, fc / 1.414), 1), round(min(20000.0, fc * 1.414), 1)]
     tag = " ".join(str(f.get(k) or "").lower() for k in ("tool", "kind", "problem"))
-    if any(w in tag for w in ("deess", "sibilan", "harsh", "ess")):
+    if re.search(r"de-?ess|\bess\b|sibilan|harsh", tag):
         return [4000.0, 10000.0]
     if any(w in tag for w in ("mud", "boxy", "boxiness", "lowmid")):
         return [160.0, 500.0]
