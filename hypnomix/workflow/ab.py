@@ -341,7 +341,22 @@ def reaper_time_s(f, p):
     m = re.search(r"\((\d+(?:\.\d+)?)\s*s\)", where)
     if m:
         return float(m.group(1))
-    b = beats_of(where.split()[0] if where else "", p.beats_per_bar)
+    tg = (ed.get("targets") or [None])[0]
+    if isinstance(tg, (list, tuple)) and tg and isinstance(tg[0], dict):   # edges: [item locator, "in" / "out", ...]
+        from hypnomix.project.rpp_edit import locate
+        try:
+            hit = locate(p, tg[0])
+        except Exception:
+            hit = None
+        if hit is not None:
+            return float(hit[1].end if len(tg) > 1 and tg[1] == "out" else hit[1].start)
+        if "start" in tg[0]:
+            return float(tg[0]["start"])
+    if ed.get("op") == "timing":            # a nudge's bar.beat counts four quarter notes a bar, whatever the meter
+        from hypnomix.session.timing import BPB as bpb
+    else:
+        bpb = p.beats_per_bar
+    b = beats_of(where.split()[0] if where else "", bpb)
     if b is not None and p.tempo:
         return b * 60.0 / float(p.tempo)
     if "item" in ed and isinstance(ed["item"], dict) and "start" in ed["item"]:

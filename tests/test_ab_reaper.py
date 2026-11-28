@@ -268,7 +268,14 @@ class ReaperABTests(unittest.TestCase):
                     "where": "", "applies": "audio",
                     "run": ["dehiss", str(proj_dir / "Lead.wav"), "--out", "{out}"],
                 },
-                # 9. Unsupported finding (organisation: rename)
+                # 9. Clip fix: edges, in the scan's shape (targets are [item locator, edge], 'where' is a bar)
+                {
+                    "id": "ed-1", "tool": "edges", "kind": "fades", "track": "Lead",
+                    "where": "bar 1", "applies": "set",
+                    "edit": {"op": "edges", "targets": [[{"guid": "{BBBBBBBB-1111-1111-1111-111111111111}",
+                                                          "track": "Lead", "start": 0.0}, "out"]]},
+                },
+                # 10. Unsupported finding (organisation: rename)
                 {
                     "id": "nm-1", "tool": "names", "kind": "rename", "track": "Track 1",
                     "where": "", "applies": "set", "old": "Drums", "new": "Kick",
@@ -296,7 +303,7 @@ class ReaperABTests(unittest.TestCase):
             manifest = json.loads((od / "ab.json").read_text(encoding="utf-8"))
 
             # Supported findings all have pairs, level-matched within 0.1 dB
-            for fid in ("cl-1", "cl-2", "cl-3", "tm-1", "dv-1", "sc-1", "mk-1", "rec-1"):
+            for fid in ("cl-1", "cl-2", "cl-3", "ed-1", "tm-1", "dv-1", "sc-1", "mk-1", "rec-1"):
                 self.assertIn(fid, manifest, f"missing {fid} in ab.json")
                 row = manifest[fid]
                 self.assertIn("a", row, f"{fid} did not build a pair: {row}")
@@ -338,6 +345,12 @@ class ReaperTimeTests(unittest.TestCase):
         # a fade-out sits at the item's end, given in seconds in 'where'
         fade = {"where": "3.1.00 (4.00 s)", "edit": {"op": "fade", "which": "out", "item": item}}
         self.assertAlmostEqual(ab.reaper_time_s(fade, proj), 4.0)
+        # a nudge's bar.beat counts four quarter notes a bar even in 3/4 (bar 3, beat 2 at 120 bpm = 4.5 s)
+        waltz = mock.Mock(beats_per_bar=3, tempo=120.0)
+        self.assertAlmostEqual(ab.reaper_time_s({"where": "3.2.00", "edit": {"op": "timing", "item": item}}, waltz), 4.5)
+        # an edge fix ('where' is only a bar): the item edge it names, from its locator
+        edge = {"where": "bar 1", "edit": {"op": "edges", "targets": [[item, "in"]]}}
+        self.assertAlmostEqual(ab.reaper_time_s(edge, proj), 0.0)
         # with no spot at all, the item's start
         self.assertAlmostEqual(ab.reaper_time_s({"where": "", "edit": {"op": "fade", "item": item}}, proj), 0.0)
 

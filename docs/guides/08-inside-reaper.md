@@ -44,7 +44,7 @@ hypnomix scan "hypnomix-out/demo/Hypnomix Demo Song/Hypnomix Demo Song.rpp" --ke
 A 40-second synthetic song (nothing downloaded, nothing recorded) with six problems put in on purpose: a click where
 two take items meet, a level jump at a comp cut, hiss, clipped peaks, a harmony that drifts sharp and drums that fall
 behind. `DEMO.md` lists each with its time. The comps are separate items on separate takes, so the scan sees all six.
-Then run the loop of sections 3 and 4 on it: `ab` plays the fixes it can render (clip fixes, timing nudges, repaired recordings)
+Then run the loop of sections 3 and 4 on it: `ab` plays the fixes it can render (clip fixes, timing nudges, ReaComp changes, masking cuts, repaired recordings)
 with HypnoMix's own renderer (never REAPER itself); any other fix is applied into a new `.rpp` and heard there (or use `abset`, section 8). The project was opened in REAPER 7.86 and read back (no offline media, matching what HypnoMix wrote), and REAPER does not need to be open to scan it.
 
 ## 1. Look inside a project
