@@ -60,10 +60,15 @@
       HX.locate(0);
       return;
     }
+    const wasRec = T.rec;
     T.stopBeat = HX.pos(); T.playing = false; T.lastStop = performance.now();
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
-    if (HX.mcp.connected) { HX.mcp.stop().then(sent, refused); T.graceUntil = performance.now() + 2000; }
+    if (HX.mcp.connected) {
+      /* a take was being recorded: the engine writes its region as it stops, so the armed tracks are read again after a moment (not on the next 3 s refresh) */
+      HX.mcp.stop().then((r) => { sent(r); if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300); }, refused);
+      T.graceUntil = performance.now() + 2000;
+    }
     else HX.log('mock', 'transport_stop {}');
   };
   HX.toggle = () => (T.playing ? HX.stop() : HX.play());

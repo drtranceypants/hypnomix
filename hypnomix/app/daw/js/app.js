@@ -112,6 +112,8 @@
     HX.dirty = true; dirtyAt = performance.now(); syncSave();
     clearTimeout(markT); markT = setTimeout(() => watchEngine(), 500);
   };
+  /* the app saved the session for a scan (Save and scan): nothing is unsaved now */
+  HX.markSaved = function () { HX.dirty = false; dirtyAt = performance.now(); syncSave(); };
   HX.hasUnsaved = () => !!(HX.mcp.connected && HX.dirty);
   /* Save: through the app (POST /api/daw/save → the engine's session_save). Resolves true when it was saved. */
   HX.saveSession = async function () {

@@ -279,12 +279,13 @@
 
   function dbOf(f) { return f && f.db != null && isFinite(f.db) ? Math.max(-193, f.db) : -193; }
   /* apply one track_get_info; returns true when the track's structure (sends, plug-ins) changed */
-  function applyInfo(t, ti, force) {
+  function applyInfo(t, ti, force, asked) {
     if (!t || !ti) return false;
     const emit = (param, key) => HX.emit('param', { trackId: t.id, param, key });
     let structural = false;
     if (ti.name && ti.name !== t.name) { t.name = ti.name; structural = true; }
-    if (force || !fresh(t.id)) {
+    const stale = asked != null && (touched.get(t.id) || 0) > asked;   // asked before the last change made here: the reply says the old state
+    if (!stale && (force || !fresh(t.id))) {
       const db = dbOf(ti.fader);
       if (Math.abs(db - t.faderDb) > 0.05) { t.faderDb = Math.round(db * 100) / 100; emit('fader'); }
       if (ti.pan && ti.pan.position != null) { const p = 1 - 2 * ti.pan.position; if (Math.abs(p - t.pan) > 0.005) { t.pan = Math.round(p * 1000) / 1000; emit('pan'); } }
@@ -298,7 +299,7 @@
     const pl = ti.plugins || [];
     const same = pl.length === t.devices.length && pl.every((p, i) => t.devices[i].real && t.devices[i].index === p.index && t.devices[i].name === (p.displayName || p.name));
     if (!same) { t.devices = pl.map(devFrom); dropDevUndo(t); structural = true; HX.emit('devices'); HX.emit('history'); }
-    else pl.forEach((p, i) => { if (!!p.enabled !== !!t.devices[i].on && (force || !fresh(t.id))) { t.devices[i].on = !!p.enabled; emit('devOn', i); } });
+    else pl.forEach((p, i) => { if (!!p.enabled !== !!t.devices[i].on && !stale && (force || !fresh(t.id))) { t.devices[i].on = !!p.enabled; emit('devOn', i); } });
     return structural;
   }
   /* device indices moved (here or in another client): undo steps that point into this chain by position would
@@ -373,7 +374,8 @@
     rb.set(trackId, setTimeout(async () => {
       rb.delete(trackId);
       const t = HX.track(trackId); if (!t || !t.real) return;
-      try { if (applyInfo(t, await quiet('track_get_info', { id: trackId }), true)) HX.emit('session-light'); } catch (e) {}
+      const asked = performance.now();
+      try { if (applyInfo(t, await quiet('track_get_info', { id: trackId }), true, asked)) HX.emit('session-light'); } catch (e) {}
     }, delay == null ? 250 : delay));
   };
   L.afterChange = function (ops) {
@@ -439,7 +441,8 @@
       for (const r of slice('info', routes, S.ui.trackId)) {
         if (g !== gen) return;
         const t = HX.track(r.id); if (!t) continue;
-        if (applyInfo(t, await quiet('track_get_info', { id: r.id }))) structural = true;
+        const asked = performance.now();
+        if (applyInfo(t, await quiet('track_get_info', { id: r.id }), false, asked)) structural = true;
       }
       for (const r of autoSlice(routes, S.ui.trackId)) {   // a state changed elsewhere (the Assistant, a command)
         if (g !== gen) return;
@@ -467,7 +470,8 @@
     if (!HX.refreshRegions || HX.dragging || (HX.editBusy && HX.editBusy())) return;
     const changed = [];
     const withRegions = HX.allTracks().filter((t) => t.real && !t.isMaster && !t.isReturn && t.kind !== 'bus' && t.clips);
-    for (const t of slice('regions', withRegions, S.ui.trackId)) {
+    const armed = withRegions.filter((t) => t.arm);   // a take is being recorded on these: always looked at
+    for (const t of [...new Set([...slice('regions', withRegions, S.ui.trackId), ...armed])]) {
       if (g !== gen || HX.dragging) return;
       let rg; try { rg = await quiet('track_get_regions', { id: t.id }); } catch (e) { continue; }
       const list = ((rg && rg.regions) || []).filter((x) => !x.hidden).sort((a, b) => a.startSample - b.startSample);

@@ -104,6 +104,7 @@
       HX.log('mcp', 'HypnoMix review · session_save, session_export_mix, hypnomix scan ' + r.session.split('/').pop() + ' --mix');
       follow(r.job, async (ok) => {
         if (!ok) { R.err = 'The scan did not finish: ' + (R.log.slice(-3).join(' · ') || 'see the log'); return draw(); }
+        if (HX.markSaved) HX.markSaved();   // the scan saved the session first
         R.st = await api.get('/api/dawreview/state').catch(() => R.st);
         await loadFindings(r.dir).catch((e) => (R.err = e.message));
         HX.toast(list().length + ' findings');
@@ -157,6 +158,7 @@
         if (!ok || !wrote) { R.err = (ok ? 'Nothing was written: ' : 'Apply failed: ') + (R.log.filter((l) => l.trim()).slice(-3).join(' · ') || 'see the log'); return draw(); }
         ids.forEach((id) => (R.applied[id] = true));
         R.lastOut = r.out; R.confirm = 'open';
+        if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});   // the new snapshot file is in the folder: the Snapshots list says so
         HX.emit('review', { what: 'applied' });
         await loadFindings(R.data.dir).catch(() => {});
         draw();
