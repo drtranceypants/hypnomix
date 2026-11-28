@@ -259,6 +259,42 @@ class TimingPairs(TimingBase):
         peak = f[int(np.argmax(np.abs(np.fft.rfft(seg * np.hanning(len(seg))))))]
         self.assertAlmostEqual(peak, 440.0, delta=440 * 0.04)                        # read at varying speed this would sit near 730 Hz
 
+    def test_a_plain_render_keeps_the_pitch_of_a_clip_with_many_markers(self):
+        # no preview switch: scan, tune and every other tool that listens to a render hear what Live plays
+        self.assertFalse(R.WARP_TIMEMAP[0])
+        y, spb, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        seg = y["Keys"][int(4.045 * SR):int(4.045 * SR) + 2048]
+        f = np.fft.rfftfreq(len(seg), 1 / SR)
+        peak = f[int(np.argmax(np.abs(np.fft.rfft(seg * np.hanning(len(seg))))))]
+        self.assertAlmostEqual(peak, 440.0, delta=440 * 0.04)
+
+    def test_many_marker_render_lands_hits_on_their_markers(self):
+        # default path (no WARP_TIMEMAP): every hit lands within 3 ms of its marker and of the varying-speed read
+        self.assertFalse(R.WARP_TIMEMAP[0])
+        y_tm, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y_vs, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        for exp in (2.0, 4.04, 6.0):
+            o_tm = onset(y_tm["Keys"], exp - 0.15)
+            o_vs = onset(y_vs["Keys"], exp - 0.15)
+            self.assertAlmostEqual(o_tm, exp, delta=0.003)
+            self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
+
+        # second map: more markers with 40% squeezes and stretches
+        wav2 = self.td / "drums2.wav"
+        hits_wav(wav2, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], length=0.15, seconds=8.0)
+        map2 = [(0.0, 0.0), (1.0, 2.0), (2.0, 3.2), (3.0, 5.8), (4.0, 7.0),
+                (5.0, 9.8), (6.0, 12.0), (7.0, 14.0), (8.0, 16.0)]
+        als2 = write_set(self.td / "map2.als", [track_xml(1, "Keys", wav2, map2)])
+        y2_tm, _, _ = ab.render_tracks(als2, ["Keys"], SR)
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y2_vs, _, _ = ab.render_tracks(als2, ["Keys"], SR)
+        for exp in (1.0, 1.6, 2.9, 3.5, 4.9, 6.0, 7.0):
+            o_tm = onset(y2_tm["Keys"], exp - 0.15)
+            o_vs = onset(y2_vs["Keys"], exp - 0.15)
+            self.assertAlmostEqual(o_tm, exp, delta=0.003)
+            self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
+
     def test_a_midi_note_nudge_is_refused_with_the_reason(self):
         f = dict(self.f, problem="beat hit 40 ms early against the band (MIDI note)")
         m, _ = self.run_preview([f])

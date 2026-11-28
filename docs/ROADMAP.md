@@ -181,6 +181,10 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `--force-live-version` on a command that has it); reading and scanning still work, with one warning line.
 - **Safety and care:** a security pass (the Assistant runs only read-only commands without a click, wiki content is
   cleaned, updates are checked harder) and automatic disk care.
+- **Offline render with many warp markers:** `render` stretches each segment between warp markers with Rubber Band
+  (when installed), keeping pitch and landing hits within 3 ms of their markers (looped clips and systems without
+  Rubber Band fall back to varying-speed reads). Verified by unit tests on synthetic audio; not yet judged by ear on
+  real songs.
 
 ### Why the review is the product
 

@@ -69,14 +69,14 @@ def clip_source(c, als, sources):
 # kept with a running total (CacheIndex below): the folder is listed once, not again every few writes.
 # Off with --no-cache or HYPNOMIX_NO_CACHE=1. Clips are kept as 32-bit float (what render writes; clips on one
 # Arrangement track never overlap, so the written files are bit for bit the same with or without the cache).
-CACHE_VERSION = 1
+CACHE_VERSION = 2        # 2: clips with many warp markers keep their pitch
 CACHE_STATS = {"hits": 0, "misses": 0, "writes": 0, "scans": 0}      # scans: full listings of the cache folder
 _PUTS = [0]
 _HAVE_RB = [bool(shutil.which("rubberband"))]       # the stretcher in use is part of every key
-# A preview of timing nudges (`hypnomix ab`) turns this on: every warped clip is then stretched ALONG its markers by
-# Rubber Band (a time map: each stretch between two markers plays at its own speed, the pitch stays), the same way
-# for the clip before and after a nudge, instead of read at a varying speed (which moves the pitch where a stretch
-# is large). Looped clips and files that cannot be mapped keep the plain read.
+# A preview of timing nudges (`hypnomix ab`) turns this on so two-marker clips also go through `_timemap_read`
+# (the same way for the clip before and after a nudge). Clips with more than two markers now always use
+# `_timemap_read` when Rubber Band is installed, so for those clips this switch is redundant (kept for `ab`).
+# Looped clips and files that cannot be mapped keep the plain read.
 WARP_TIMEMAP = [False]
 
 
@@ -315,35 +315,77 @@ def song_end(root):
 
 
 def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
-    """The clip's source stretched along its warp markers with Rubber Band's time map, pitch kept, or None when it
-    cannot be done (a start before the file, a stretch too short to map): the caller then reads at varying speed.
+    """The clip's source stretched along its warp markers with Rubber Band, pitch kept, or None when it cannot be
+    done (a start before the file, a stretch too short to map): the caller then reads at varying speed.
+    Stretches each segment between consecutive markers individually (with window padding and a short crossfade at
+    marker boundaries; unstretched 1:1 segments are copied directly) because Rubber Band's single-pass `-M` time
+    map smooths ratio jumps across FFT frames and drifts 8-20+ ms on abrupt warps.
     sec = source seconds at every output sample, ms / mb = the markers (source seconds, clip beats), cb = clip beats
     at every output sample."""
     if len(sec) < 4096 or sec[0] < 0 or sec[-1] * SR > len(srcm) + 2:
         return None
-    a, b = int(np.floor(sec[0] * SR)), min(int(np.ceil(sec[-1] * SR)) + 1, len(srcm))
-    keys = [(0, 0)]
+    keys = [(float(sec[0]) * SR, 0.0)]
     for s_, b_ in zip(ms, mb):
         if cb[0] < b_ < cb[-1]:
-            keys.append((int(round(s_ * SR)) - a, int(round((b_ - cb[0]) * spb * SR))))
-    keys.append((b - 1 - a, clip_len))
+            keys.append((float(s_) * SR, float((b_ - cb[0]) * spb * SR)))
+    keys.append((float(sec[-1]) * SR, float(clip_len)))
     ok = [keys[0]]
-    for k in keys[1:]:                                   # both columns must rise, or Rubber Band refuses the map
-        if k[0] > ok[-1][0] and k[1] > ok[-1][1]:
+    for k in keys[1:]:
+        if k[0] > ok[-1][0] + 1e-6 and k[1] > ok[-1][1] + 1e-6:
             ok.append(k)
-    if len(ok) < 2 or b - a < 2048:
+    if len(ok) < 2 or ok[-1][0] - ok[0][0] < 2048:
         return None
+    pad = 4096                                           # context samples on each side for Rubber Band's FFT window
+    xfade = 128                                          # ~3 ms crossfade at segment boundaries
+    out = np.zeros(clip_len, dtype=np.float64)
+    w = np.zeros(clip_len, dtype=np.float64)
     try:
         with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
-            fi, fo, fm = (os.path.join(td, n) for n in ("i.wav", "o.wav", "m.txt"))
-            sf.write(fi, srcm[a:b].astype(np.float32), SR, subtype="FLOAT")
-            Path(fm).write_text("".join(f"{x} {y}\n" for x, y in ok), encoding="utf-8")
-            subprocess.run(["rubberband", "-3", "-q", "-M", fm, "-D", f"{clip_len / SR:.6f}", fi, fo],
-                           check=True, capture_output=True)
-            y = sf.read(fo, always_2d=True)[0].mean(1)
+            for i in range(len(ok) - 1):
+                x0, y0 = ok[i]
+                x1, y1 = ok[i + 1]
+                dx, dy = x1 - x0, y1 - y0
+                oy0, oy1 = int(round(y0)), int(round(y1))
+                olen = oy1 - oy0
+                if olen <= 0:
+                    continue
+                k = dy / dx
+                if k < 0.05 or k > 20.0:
+                    return None
+                ext_l = min(xfade, olen // 2) if i > 0 else 0
+                ext_r = min(xfade, olen // 2) if i < len(ok) - 2 else 0
+                need_out = olen + ext_l + ext_r
+                if abs(k - 1.0) < 1e-4:
+                    idx = x0 + (np.arange(need_out) - ext_l) / k
+                    seg = np.interp(idx, np.arange(len(srcm)), srcm, left=0.0, right=0.0)
+                else:
+                    sx0 = int(round(x0 - ext_l / k)) - pad
+                    sx1 = int(round(x1 + ext_r / k)) + pad
+                    chunk = np.zeros(sx1 - sx0, dtype=np.float32)
+                    c0, c1 = max(0, sx0), min(len(srcm), sx1)
+                    if c1 > c0:
+                        chunk[c0 - sx0:c1 - sx0] = srcm[c0:c1]
+                    fi, fo = os.path.join(td, f"i{i}.wav"), os.path.join(td, f"o{i}.wav")
+                    sf.write(fi, chunk, SR, subtype="FLOAT")
+                    subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.8f}", fi, fo],
+                                   check=True, capture_output=True)
+                    st = sf.read(fo, always_2d=True)[0].mean(1)
+                    start = int(round(pad * k))
+                    seg = np.pad(st, (0, max(0, start + need_out - len(st))))[start:start + need_out]
+                wt = np.ones(need_out, dtype=np.float64)
+                if ext_l > 0:
+                    wt[:ext_l] = np.linspace(0.0, 1.0, ext_l, endpoint=False)
+                if ext_r > 0:
+                    wt[-ext_r:] = np.linspace(1.0, 0.0, ext_r, endpoint=False)
+                p0, p1 = oy0 - ext_l, oy0 - ext_l + need_out
+                s0, s1 = max(0, -p0), need_out - max(0, p1 - clip_len)
+                p0c, p1c = max(0, p0), min(clip_len, p1)
+                if p1c > p0c:
+                    out[p0c:p1c] += seg[s0:s1] * wt[s0:s1]
+                    w[p0c:p1c] += wt[s0:s1]
     except Exception:
         return None
-    return np.pad(y, (0, max(0, clip_len - len(y))))[:clip_len]
+    return np.where(w > 1e-9, out / np.maximum(w, 1e-9), 0.0)
 
 
 def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on):
@@ -365,8 +407,9 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
     clip_len = int((e - s) * spb * SR)
     if multi is not None:
         # many warp markers (transient-warped drums, edited takes): every stretch between two markers keeps
-        # its own timing. Read straight from the source along the marker map (varispeed per segment: timing
-        # exact, pitch may waver a little where a segment is stretched a lot)
+        # its own timing. Stretched along the marker map with Rubber Band (pitch kept); without Rubber Band, for a
+        # looped clip or a file that cannot be mapped, read straight from the source at varying speed (timing
+        # exact, but the pitch moves with the speed of each stretch)
         try:
             from hypnomix.core import dsp
             srcy, _ = dsp.load(src, SR)
@@ -386,8 +429,9 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
         sec = np.interp(cb, mb, ms)
         sec = np.where(cb < mb[0], ms[0] + (cb - mb[0]) * lo_slope, sec)       # Live extends the end segments
         sec = np.where(cb > mb[-1], ms[-1] + (cb - mb[-1]) * hi_slope, sec)
-        seg = _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len) if (WARP_TIMEMAP[0] and not loop_on
-                                                                        and _HAVE_RB[0]) else None
+        # more than two markers: always along the markers with Rubber Band when it is there (the pitch stays); a
+        # plain read at varying speed moves the pitch of every stretch that is not at the recorded speed
+        seg = _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len) if (not loop_on and _HAVE_RB[0]) else None
         if seg is None:
             seg = np.interp(sec * SR, np.arange(len(srcm)), srcm, left=0.0, right=0.0)
     else:
