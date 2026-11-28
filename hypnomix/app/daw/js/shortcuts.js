@@ -76,8 +76,29 @@
     { group: 'Piano roll', label: 'Transpose · by an octave', keys: '↑ ↓  ⇧↑ ⇧↓', binds: [] },
     { group: 'Piano roll', label: 'Delete notes', keys: '⌫', binds: [] },
     { group: 'Piano roll', label: 'Duplicate notes', keys: '⌘D', binds: [] },
+    { group: 'Piano roll', label: 'Select all notes', keys: '⌘A', binds: [] },
     { group: 'Piano roll', label: 'Velocity', keys: '⌥-drag up / down', binds: [] },
     { group: 'Piano roll', label: 'No snapping', keys: '⌘-drag', binds: [] },
+
+    /* Automation lane (with a lane header focused) */
+    { group: 'Automation', label: 'Pick the previous / next point', keys: '← →', binds: [] },
+    { group: 'Automation', label: 'Move the picked point (finer with ⇧)', keys: '↑ ↓  ⇧↑ ⇧↓', binds: [] },
+    { group: 'Automation', label: 'Add a point at the playhead', keys: 'A  +', binds: [] },
+    { group: 'Automation', label: 'Remove the picked point', keys: '⌫', binds: [] },
+    { group: 'Automation', label: 'Lane on / off (play · manual)', keys: 'P', binds: [] },
+
+    /* Clip gain envelope (with the envelope focused) */
+    { group: 'Clip envelope', label: 'Pick the previous / next point', keys: '← →', binds: [] },
+    { group: 'Clip envelope', label: 'Nudge the point 0.5 dB (0.1 dB with ⇧)', keys: '↑ ↓  ⇧↑ ⇧↓', binds: [] },
+    { group: 'Clip envelope', label: 'Remove the point', keys: '⌫', binds: [] },
+
+    /* Warp markers (with a marker focused) */
+    { group: 'Warp markers', label: 'Move a marker 10 ms (1 ms with ⌥)', keys: '← →  ⌥← ⌥→', binds: [] },
+    { group: 'Warp markers', label: 'Remove a marker', keys: '⌫', binds: [] },
+
+    /* History list (with the list focused) */
+    { group: 'History', label: 'Move through the steps', keys: '↑ ↓  Home End', binds: [] },
+    { group: 'History', label: 'Jump to the step', keys: '⏎  Space', binds: [] },
 
     /* Review */
     { group: 'Review', label: 'Next / previous finding', keys: 'J K', binds: ['J', 'K'] },
