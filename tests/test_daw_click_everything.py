@@ -239,7 +239,8 @@ var HX = window.HX = {
   makeFindings: function () { return []; },
   mcp: { connected: false, has: function () { return false; }, call: function () { return Promise.resolve({}); } },
   api: { inApp: false, get: function () { return Promise.resolve({}); }, post: function () { return Promise.resolve({}); } },
-  liveEngine: { PALETTE: ['#e06c75', '#98c379', '#61afef'], ref: function (t) { return t.id; }, afterChange: function () {}, removePlugin: function () {} }
+  liveEngine: { PALETTE: ['#e06c75', '#98c379', '#61afef'], ref: function (t) { return t.id; }, afterChange: function () {}, removePlugin: function () {}, touch: function () {} },
+  prefs: { get: function () { return null; }, set: function () {} }
 };
 """
 
@@ -365,7 +366,7 @@ class TestDawClickEverything(unittest.TestCase):
         Promise.resolve().then(function () {
           print(JSON.stringify({ clicked: clicked, errors: errors, rejections: rejections }));
         });
-        """, script_names=("store.js", "arrange.js", "devices.js"))
+        """, script_names=("timemap.js", "store.js", "tempogrid.js", "trackview.js", "arrange.js", "devices.js"))
         self.assertGreater(out["clicked"], 0)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["rejections"], [])
@@ -445,8 +446,8 @@ class TestDawClickEverything(unittest.TestCase):
         );
         var transport = HX.h('div#transport', null,
           HX.h('button#btnMetro'), HX.h('button#btnStart'), HX.h('button#btnPlay'),
-          HX.h('button#btnStop'), HX.h('button#btnRec'), HX.h('button#btnLoop'),
-          HX.h('div.tempo-wrap', null, HX.h('span#tempo', null, '120.00'))
+          HX.h('button#btnStop'), HX.h('button#btnRec'), HX.h('button#btnLoop'), HX.h('button#btnFollow'),
+          HX.h('div.tempo-wrap', null, HX.h('span#tempo', null, '120.00')), HX.h('div.meter-wrap', null, HX.h('span#timeSig', null, '4/4'))
         );
         appEl.append(
           HX.h('div#infoLine'), viewTabs, transport,
@@ -571,7 +572,7 @@ class TestDawClickEverything(unittest.TestCase):
             rejections: rejections
           }));
         });
-        """, script_names=("store.js", "arrange.js", "mixer.js", "clips.js", "review.js", "groups.js", "app.js"), pre_scripts=pre)
+        """, script_names=("timemap.js", "store.js", "tempogrid.js", "trackview.js", "arrange.js", "mixer.js", "clips.js", "review.js", "groups.js", "shortcuts.js", "app.js"), pre_scripts=pre)
         self.assertTrue(out["helpOpenedByBtn"])
         self.assertTrue(out["helpClosedByEsc"])
         self.assertIn(out["themeAfterBtn"], ("dark", "light"))
