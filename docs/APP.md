@@ -339,6 +339,21 @@ record, with the loop range read from the session's markers. The time signature 
 saved session file (`POST /api/daw/meta`, `hypnomix/app/daw_meta.py`), since no MCP tool reports them; a colour set
 since the last save is remembered by the browser for that session.
 
+**Plug-in panels and descriptions** (`hypnomix/app/daw_plugins.py`, `POST /api/daw/plugins {}` →
+`{what: {pluginId: {what, from}}, meta: {uniqueId: {by, klass, inline, params, presets}}}`). The engine's
+`plugin_get_description` gives each control's label, range, flags and menu entries but no unit, default, group or
+preset, so the app reads those from the plug-in's own files: an LV2 bundle's Turtle (`lv2:default`, `unit:unit`,
+`pg:group`, `rdfs:comment`, `pset:Preset`; matched by port index) and a Lua script's `dsp_params ()` and
+`presets ()` tables (matched by place, and only where the name at that place is the script's). `what` is the
+1 to 3 word description: `STOCK` (the add-on's own plug-ins), `KNOWN` (one entry per effect, synth and instrument of
+the Store's catalogue; a test holds that), then the plug-in's category, a word of its name, its kind; `from` says
+which. The page (`live.js`, `devices.js`) shows every control, grouped, with a reset to the declared default and a
+Presets menu, and draws the stock EQ's and compressor's curves from their settings. A unit is guessed from a label
+only for a plug-in whose files declare nothing. Presets are applied as parameter writes (one undo step), since the
+engine has no preset tool; a plug-in's inline display is not shown for the same reason. Tested with made-up bundles
+and scripts and by running the page's functions (`tests/test_daw_plugins.py`), and looked at in a browser against
+engine 0.2.0 on its silent test backend.
+
 **Group tracks and sidechains on the engine** (`daw/js/groups.js`, `daw/js/sidechain.js`). A group track is what
 Live has: on the engine a route group plus its subgroup bus, made together by `group_create` (the tracks'
 outputs go to the bus, the bus goes to the master and sits right above its tracks). The view reads `group_list`

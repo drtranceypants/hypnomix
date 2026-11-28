@@ -50,7 +50,7 @@
     if (query) {
       // search everything when typing, grouped by category
       arr = [];
-      Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => { if (n.toLowerCase().includes(query)) arr.push({ name: n, cat: k }); }));
+      Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => { if ((n + ' ' + what(n)).toLowerCase().includes(query)) arr.push({ name: n, cat: k }); }));
     }
     if (!arr.length) list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, HX.mcp.connected && !query ? 'The engine lists nothing here yet' : 'No matches'));
     let lastCat = null;
@@ -58,13 +58,18 @@
       if (it.cat && it.cat !== lastCat) { lastCat = it.cat; const c = [...HX.BROWSER.cats, ...HX.BROWSER.places].find((c) => c.id === it.cat); list.append(h('div.br-item.folder', null, c ? c.name : it.cat)); }
       const k = it.cat || cat;
       const ico = h('i.ico' + (k === 'afx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
-      const row = h('div.br-item' + (selItem === it.name ? '.sel' : ''), { 'data-info': hint(k, it) }, ico, it.name, it.sub ? h('small', null, it.sub) : null);
+      const w = what(it.name);
+      const row = h('div.br-item' + (selItem === it.name ? '.sel' : ''), { 'data-info': hint(k, it) }, ico, it.name, w ? h('span.what', null, w) : null, it.sub ? h('small', null, it.sub) : null);
       row.addEventListener('click', () => { selItem = it.name; HX.$$('.br-item', list).forEach((r) => r.classList.remove('sel')); row.classList.add('sel'); drawPreview(it.name); });
       row.addEventListener('dblclick', () => activate(k, it));
       list.append(row);
     });
   }
+  /* what a plug-in of the engine's list is, in 1 to 3 words ("room reverb"): shown next to its name, and searched */
+  const what = (n) => (HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.whatFor(n)) || '';
   function hint(k, it) {
+    const w = what(it.name);
+    if (w) return it.name + ' · ' + w + ' · double-click to add to the selected track';
     if (k === 'afx' || k === 'plug' && HX.mcp.connected || k === 'hx' && /^(hx|hypnomix) /i.test(it.name)) return it.name + ' · double-click to add to the selected track';
     if (it.name === 'Scan session…') return 'Run a HypnoMix scan and open Review';
     if (it.name === 'Vocal level check') return 'Ask the Assistant to check vocal levels';
