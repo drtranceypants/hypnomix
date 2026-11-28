@@ -488,7 +488,7 @@
   /* ── help ── */
   const KEYS = [
     ['Transport'], ['Play / stop', 'Space'], ['Stop twice → start', 'Space Space'], ['Go to start', 'Home / ↩'], ['Move by bar', '← →'], ['Move by 4 bars', '⇧← ⇧→'], ['Loop on/off', 'L'], ['Record arm', 'F9'], ['Metronome', 'K'],
-    ['Views'], ['Arrange · Session · Mixer · Review', '⌘1 ⌘2 ⌘3 ⌘4'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
+    ['Views'], ['Arrange · Session · Mixer · Review · Record', '⌘1–⌘5'], ['Zoom in / out', '+ −  (⌘-scroll)'], ['Zoom to fit', 'Z'], ['Follow playhead', 'F'], ['Light / dark', '⇧T'], ['Browser search', '⌘F'], ['Hide / show browser', '⌘⌥B'],
     ['Clips (Arrangement)'], ['Split at the playhead', '⌘E'], ['Mute / unmute clip', '0'], ['Delete clip', '⌫'], ['Drag without snapping', '⌘-drag'], ['Import audio', 'drop files'],
     ['Tracks'], ['Select track above / below', '↑ ↓'], ['Select one more / a range', '⌘-click  ⇧-click'], ['Group the selected tracks', '⌘G'], ['Mute / solo selected', 'M  S'], ['Undo / redo', '⌘Z  ⇧⌘Z'], ['Save the session', '⌘S'],
     ['Session view'], ['Launch scene', '1 – 8'], ['Into the clip slots', 'Tab'], ['Move between slots', '← → ↑ ↓'], ['Launch the focused slot', '⏎  Space'], ['Clear the focused slot', '⌫'], ['Pick a region chip, then put it in a slot', '⏎  then ⏎'], ['Let go of a picked region', 'Esc'],
@@ -541,7 +541,7 @@
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           // the focused control answers
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
     if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
-    if (mod && /^[1-4]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review'][+e.key - 1]); }
+    if (mod && /^[1-5]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record'][+e.key - 1]); }
     if (mod) return;
     if (e.key === 'Escape' && !e.repeat && HX.cardKey(e.key)) { e.preventDefault(); return; }       // Esc cancels the newest card; Enter approves nothing from here
     const k = e.key;
@@ -585,7 +585,7 @@
   /* ── boot ── */
   /* the theme was set before first paint in index.html */
   HX.loadMock();
-  HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountAssistant();
+  HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountRecord && HX.mountRecord(); HX.mountAssistant();
   HX.emit('session');
   HX.emit('theme');
   let v = 'arrange'; try { v = localStorage.getItem('hx.view') || 'arrange'; } catch (e) {}

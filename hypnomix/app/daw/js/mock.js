@@ -122,7 +122,7 @@
   const COMP = (thr, ratio, att, rel, mk) => dev('ACE Compressor', 'comp', [P('Threshold', thr, -40, 0, 'dB'), P('Ratio', ratio, 1, 20, ':1'), P('Attack', att, 0.1, 100, 'ms', { log: true }), P('Release', rel, 10, 1000, 'ms', { log: true }), P('Makeup', mk, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]);
 
   function makeTrack(id, name, role, kind, color, faderDb, pan, devices, sendDb) {
-    return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb }], height: 52, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
+    return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, monitor: 'auto', clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb }], height: 52, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
   }
 
   HX.makeMockSession = function () {
@@ -221,6 +221,46 @@
       hx: ['hx Align (vocal stacks)', 'hx Dehiss', 'hx Sidechain', 'hx Smooth', 'Scan session…', 'Vocal level check'],
       proj: ['Lead Vocal comp.wav', 'Harmony 1.wav', 'Harmony 2.wav', 'Drums (stem).wav', 'Bass DI.wav', 'Guitar L.wav', 'Keys.mid'],
       user: ['My Vocal Chain', 'Parallel Drum Bus', 'Tape Master'],
+    },
+  };
+
+  /* Mock engine tools for Record mode until neon/r20-eng-io-routing lands. */
+  const MOCK_COLORS = ['#d9967a', '#d6a98c', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4', '#c48f9f', '#8fb8a8'];
+  let mockInputSeq = 0;
+  HX.mockTools = {
+    io_list_hardware() {
+      const inputs = [];
+      for (let i = 1; i <= 8; i++) inputs.push({ id: 'in:' + i, name: 'Input ' + i, channels: 1 });
+      return { inputs };
+    },
+    tracks_from_inputs(args) {
+      const S = HX.S;
+      const list = (args && args.inputs) || [];
+      const created = [];
+      list.forEach((inp, idx) => {
+        const name = typeof inp === 'string' ? inp : (inp.name || ('Input ' + (idx + 1)));
+        const port = typeof inp === 'string' ? inp : (inp.id || name);
+        const n = S.session.tracks.length + 1;
+        const id = 'rec_' + (++mockInputSeq);
+        const t = makeTrack(id, n + ' · ' + name, 'audio', 'audio', MOCK_COLORS[(n - 1) % MOCK_COLORS.length], 0, 0, [], null);
+        t.input = port;
+        t.arm = true;
+        t.monitor = 'auto';
+        S.session.tracks.push(t);
+        created.push({ id: t.id, name: t.name, input: port });
+      });
+      HX.emit && HX.emit('session');
+      return { created };
+    },
+    track_set_monitoring(args) {
+      const id = args && args.id;
+      const mode = (args && args.mode) || 'auto';
+      const t = HX.track && HX.track(id);
+      if (!t) throw new Error('Track not found: ' + id);
+      if (!['auto', 'in', 'disk'].includes(mode)) throw new Error('Invalid monitor mode: ' + mode);
+      t.monitor = mode;
+      HX.emit && HX.emit('param', { trackId: id, param: 'monitor' });
+      return { id, mode };
     },
   };
 })();

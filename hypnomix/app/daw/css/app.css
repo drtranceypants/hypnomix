@@ -248,7 +248,8 @@ button { cursor: default; }
 .app[data-view="arrange"] .view-arrange,
 .app[data-view="session"] .view-session,
 .app[data-view="mixer"] .view-mixer,
-.app[data-view="review"] .view-review { display: flex; }
+.app[data-view="review"] .view-review,
+.app[data-view="record"] .view-record { display: flex; }
 
 /* ───────────── arrangement ───────────── */
 .view-arrange { flex-direction: column; }
