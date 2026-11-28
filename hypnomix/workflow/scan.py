@@ -1950,6 +1950,67 @@ def incremental_plan(als, od, prev, groups, a):
                 old_dec=old_dec)
 
 
+def incremental_plan_project(path, od, prev, groups, a):
+    """Incremental `--since` plan for a REAPER project or HypnoMix Studio session, using per-group model signatures."""
+    from hypnomix import project as PJ
+    from hypnomix.workflow import scan_project as SP
+    prev = prev.resolve()
+    if not (prev / "findings.json").exists():
+        sys.exit(f"--since: no scan in {prev}")
+    old_groups = {g: json.loads((prev / f"{g}.json").read_text(encoding="utf-8")) for g in ALL_GROUPS if (prev / f"{g}.json").exists()}
+    old_findings = (AT.load_json(prev / "findings.json", {}) or {}).get("findings") or []
+    old_dec = AT.load_json(prev / "decisions.json", {}) or {}
+    old_sigs = AT.load_json(prev / "raw" / SP.SIG_FILE, None, warn=False)
+    p = PJ.load(path)
+    new_sigs = SP.group_signatures(p)
+    if not isinstance(old_sigs, dict):
+        rows = [{"track": "(project)", "what": "no earlier signatures to compare"}]
+        rerun = list(groups)
+        why = {g: "no earlier signatures to compare" for g in groups}
+        affected = set(old_groups)
+    else:
+        rerun, why, rows = [], {}, []
+        affected = {g for g in old_groups if old_sigs.get(g) != new_sigs.get(g)}
+        for g in groups:
+            if g not in old_groups:
+                rerun.append(g)
+                why[g] = "not in the previous scan"
+                rows.append({"track": "(project)", "what": f"{g} not in previous scan"})
+            elif old_sigs.get(g) != new_sigs.get(g):
+                rerun.append(g)
+                why[g] = "project changed"
+                rows.append({"track": "(project)", "what": f"{g} changed"})
+        if a.mix and "mix" in groups and "mix" not in rerun:
+            old_scan = AT.load_json(prev / "scan.json", {}) or {}
+            if old_scan.get("mix") != a.mix or Path(a.mix).stat().st_mtime > (prev / "findings.json").stat().st_mtime:
+                rerun.append("mix")
+                why["mix"] = "a new or re-bounced mix"
+                rows.append({"track": "(project)", "what": "mix changed"})
+    if od.resolve() != prev:
+        for sub in ("names",):
+            if (prev / "raw" / sub).is_dir() and not (od / "raw" / sub).exists():
+                shutil.copytree(prev / "raw" / sub, od / "raw" / sub)
+        for j in (prev / "raw").glob("*.json"):
+            if j.name != SP.SIG_FILE and not (od / "raw" / j.name).exists():
+                shutil.copyfile(j, od / "raw" / j.name)
+    for g, d in old_groups.items():
+        if g in rerun:
+            continue
+        for f in d["findings"]:
+            f["carried"] = True
+            f.pop("new", None)
+            if g in affected:
+                f["stale"] = True
+        d.setdefault("notes", [])
+        d["notes"] = [n for n in d["notes"] if not n.startswith(f"{g}: carried")] + [
+            f"{g}: carried over from the scan in {prev.name}" + (" (its tracks changed since: run the full scan for this "
+                                                                 "group)" if g in affected else "")]
+        AT.write_text(od / f"{g}.json", json.dumps(d, indent=1, default=str), backup=False)
+    AT.write_json(od / "raw" / SP.SIG_FILE, new_sigs)
+    return dict(dir=str(prev), rows=rows, rerun=rerun, why=why, old_groups=old_groups, old_findings=old_findings,
+                old_dec=old_dec)
+
+
 def incremental_finish(od, since):
     """Mark the re-run groups' findings that were not in the previous scan as new."""
     from hypnomix.workflow import quick as Q
@@ -2081,9 +2142,9 @@ def main():
         sys.exit(f"{als.name}: not something scan can read: give a Live set (.als), a REAPER project (.rpp), a HypnoMix Studio "
                  "session (.ardour, or its folder) or a folder of recordings" + ("; to look at one audio file use `hypnomix measure`"
                                                          if als.suffix.lower() in AUDIO_EXT + (".mp3", ".m4a", ".aac", ".ogg") else ""))
-    if a.since and (reaper or folder):
-        what = "a folder of recordings" if folder else f"{'an' if PJ.NAMES[daw][0] in 'AEIOU' else 'a'} {PJ.NAMES[daw]} project"
-        sys.exit(f"--since is for a Live set (.als): {what} is scanned in full each time, so leave it out "
+    if a.since and folder:
+        sys.exit("--since is for a Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour): "
+                 "a folder of recordings is scanned in full each time, so leave it out "
                  "(your decisions are kept by what each finding is about).")
     if folder and not audio_files(als):
         sys.exit(f"no audio files (wav, aif, flac) in {als}")
@@ -2107,9 +2168,12 @@ def main():
     groups = a.only or mine
     if a.quick:
         if folder:
-            sys.exit("--quick is for a Live set (a folder of audio is always measured)")
-        from hypnomix.workflow.quick import QUICK_GROUPS
-        groups = [g for g in groups if g in QUICK_GROUPS] or list(QUICK_GROUPS)
+            sys.exit("--quick is for a project (a folder of audio is always measured)")
+        if reaper:
+            quick_groups = SP.QUICK_GROUPS
+        else:
+            from hypnomix.workflow.quick import QUICK_GROUPS as quick_groups
+        groups = [g for g in groups if g in quick_groups] or list(quick_groups)
     wrong = [g for g in groups if g not in mine]
     if wrong:
         sys.exit(f"{', '.join(wrong)}: not a group for a {'folder' if folder else PJ.NAMES[daw] + ' project' if reaper else 'Live set'} (use {', '.join(mine)})")
@@ -2141,18 +2205,21 @@ def main():
                 info["group_seconds"] = old["group_seconds"]
     since = None
     if a.since and not folder:
-        since = incremental_plan(als, od, Path(a.since).expanduser(), groups, a)
+        since = (incremental_plan_project(als, od, Path(a.since).expanduser(), groups, a) if reaper
+                 else incremental_plan(als, od, Path(a.since).expanduser(), groups, a))
         groups = since["rerun"]
         info["since"] = str(Path(a.since).expanduser().resolve())
     info["quick"] = bool(a.quick)
     AT.write_json(sj, info)
-    if not folder and not reaper:
+    if reaper and not a.since:
+        SP.save_signatures(PJ.load(als), od)
+    elif not folder and not reaper:
         from hypnomix.workflow.quick import keep_snapshot
         keep_snapshot(als, od)              # the next `--since` compares against this copy
     print(f"scanning {als.name}: {', '.join(groups) or 'nothing changed'} → {od}")
     if reaper:
         SP.run(a, als, od, groups)
-        return finish(od)
+        return finish(od, since)
     if folder:
         warm_features(audio_files(als), a.jobs)
     role = roles(als, od) if {"names", "timing", "vocals", "devices"} & set(groups) else {}

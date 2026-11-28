@@ -76,6 +76,8 @@ W = dict(WORDS["reaper"])
 
 GROUPS = ["names", "files", "clips", "timing", "vocals", "effects", "devices", "recordings", "noise", "intent", "structure",
           "mix", "stems", "mpe"]
+QUICK_GROUPS = ["files", "clips", "intent", "structure"]
+SIG_FILE = "project-sigs.json"
 SR = 44100
 LIMITER_WORDS = ("limit", "maximi", "loudmax", "clipper")
 
@@ -997,7 +999,106 @@ STALE_ERRORS = {"clips": ("edges-error.txt",), "vocals": ("key-error.txt", "tune
                 "effects": ("sidechain-error.txt",)}
 
 
+def _fstat(path):
+    if not path:
+        return "none"
+    try:
+        st = Path(path).stat()
+        return [str(path), st.st_size, st.st_mtime_ns]
+    except OSError:
+        return [str(path), "missing"]
+
+
+def _digest(obj):
+    return hashlib.sha1(json.dumps(obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def group_signatures(p):
+    """Per-group model signatures for incremental `--since` scans of REAPER projects and HypnoMix Studio sessions."""
+    files_data = [
+        (t.name, [(c.name, str(c.path or ""), c.start, c.muted, bool(c.path and Path(c.path).exists())) for c in t.clips],
+         [(ln.name, [(c.name, str(c.path or ""), c.start, bool(c.path and Path(c.path).exists())) for c in ln.clips])
+          for ln in t.take_lanes])
+        for t in p.tracks
+    ]
+    clips_data = [
+        (t.name, t.on, t.muted,
+         [(c.name, c.kind, c.muted, c.start, c.length, c.fade_in, c.fade_out, c.level, _fstat(c.path))
+          for c in t.clips])
+        for t in p.audio_tracks(include_off=True)
+    ]
+    intent_data = [
+        (t.name, t.on, t.muted, t.pan, t.polarity,
+         sorted((k, pts) for k, pts in t.envelopes.items()),
+         [(c.name, c.muted, c.start, c.level, c.stretch_markers) for c in t.clips])
+        for t in p.tracks
+    ]
+    structure_data = (
+        p.daw, len(p.tracks),
+        [(t.name, t.on, t.muted, t.volume, len(t.clips), t.parent.index if t.parent is not None else None,
+          (t.native.line("ISBUS").tokens if p.daw == "reaper" and t.native is not None and t.native.line("ISBUS") is not None else None),
+          ([ln.tokens for ln in t.native.lines("AUXRECV")] if p.daw == "reaper" and t.native is not None else None))
+         for t in p.tracks],
+    )
+    effects_data = [
+        (t.name, t.on, [(d.name, d.on, getattr(d, "params", None)) for d in t.devices])
+        for t in p.tracks
+    ]
+    names_data = [
+        (t.name, t.kind, t.parent.index if t.parent is not None else None, t.on,
+         [d.name for d in t.devices if d.on], [(c.name, _fstat(c.path)) for c in t.clips])
+        for t in p.tracks
+    ]
+    timing_data = (
+        p.tempo,
+        [(t.name, t.on, [(c.start, c.length, c.stretch_markers, _fstat(c.path)) for c in t.clips if c.kind == "audio"])
+         for t in p.audio_tracks(include_off=True)],
+    )
+    vocals_data = (
+        p.tempo,
+        [(t.name, t.on, t.volume, t.pan, sorted((k, pts) for k, pts in t.envelopes.items()),
+          [(c.start, c.length, c.fade_in, c.fade_out, c.level, _fstat(c.path)) for c in t.clips if c.kind == "audio"])
+         for t in p.audio_tracks(include_off=True)],
+    )
+    rec_paths = sorted({str(c.path) for t in p.audio_tracks() for c in t.clips if c.kind == "audio" and c.path})
+    recordings_data = [_fstat(fp) for fp in rec_paths]
+    noise_data = [
+        (t.name, t.on, [(c.name, c.muted, c.start, c.level, _fstat(c.path)) for c in t.clips if c.kind == "audio"])
+        for t in p.audio_tracks(include_off=True)
+    ]
+    mpe_data = [
+        (t.name, t.on, [(c.name, c.start, c.length, len(getattr(c, "notes", ()) or ())) for c in t.clips])
+        for t in p.tracks if t.kind == "midi"
+    ]
+    return {
+        "files": _digest(files_data),
+        "clips": _digest(clips_data),
+        "intent": _digest(intent_data),
+        "structure": _digest(structure_data),
+        "effects": _digest(effects_data),
+        "devices": _digest((effects_data, clips_data)),
+        "names": _digest(names_data),
+        "timing": _digest(timing_data),
+        "vocals": _digest(vocals_data),
+        "recordings": _digest(recordings_data),
+        "noise": _digest(noise_data),
+        "stems": signature(p),
+        "mpe": _digest(mpe_data),
+        "mix": _digest(p.tempo),
+    }
+
+
+def save_signatures(p, od):
+    """Record per-group signatures in raw/project-sigs.json so the next `--since` scan can tell what changed."""
+    sigs = group_signatures(p)
+    (Path(od) / "raw").mkdir(parents=True, exist_ok=True)
+    AT.write_json(Path(od) / "raw" / SIG_FILE, sigs)
+    return sigs
+
+
 def run(a, path, od, groups):
+    if not groups:
+        return
     p = PJ.load(path)
     W.clear()
     W.update(WORDS.get(p.daw, WORDS["reaper"]))
