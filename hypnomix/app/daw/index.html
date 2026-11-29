@@ -121,6 +121,8 @@
       <div class="cpu" data-info="Engine DSP load (simulated on the demo song)"><span>DSP</span><div class="cpu-bar"><i id="cpuBar"></i></div></div>
       <button class="btn save" id="btnSave" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)">Save</button>
       <button class="btn save-as" id="btnSaveAs" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S">Save As…</button>
+      <button class="btn" id="btnTemplates" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template">Templates…</button>
+      <button class="btn" id="btnCollectAll" aria-label="Collect All and Save" data-info="Collect All and Save: copy external audio and SF2 files into the session folder">Collect All</button>
       <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
         <i class="dot"></i><span id="connectLabel">Engine</span>
       </button>
@@ -207,6 +209,7 @@
 <script src="js/groups.js"></script>
 <script src="js/sidechain.js"></script>
 <script src="js/snapshots.js"></script>
+<script src="js/templates.js"></script>
 <script src="js/history.js"></script>
 <script src="js/browser.js"></script>
 <script src="js/review.js"></script>
