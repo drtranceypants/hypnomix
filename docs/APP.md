@@ -605,6 +605,8 @@ The routes are `POST /api/dawreview/scan`, `decide`, `apply`, `ab`, `abset {dir}
 (with the page's token) and `GET /api/dawreview/state` (with `ab_session` when the engine has a scan's A/B snapshot open),
 `findings?dir=`, `evidence?dir=&id=`, `abstate?dir=`; progress is the app's `GET /api/job`.
 
+**Session View Follow Actions & Clip Launch Quantization** (`daw/js/launch.js`, `HX.launch`). Session view includes a Global Launch Quantization bar (`None`, `8 Bars`, `4 Bars`, `2 Bars`, `1 Bar` default, `1/2`, `1/4`, `1/8`, `1/16`). The Clip Inspector (`daw/js/devices.js`) exposes per-clip Launch Mode (`Trigger`, `Gate`, `Toggle`, `Repeat`), Quantization (`Global` or override), Legato toggle, and Follow Actions (Enabled, Bars, Action A, Action B from `None`, `Stop`, `Again`, `Previous`, `Next`, `First`, `Last`, `Any`, `Other`, plus Chance A/B split). `HX.launch.resolveFollowAction(slotIdx, totalSlots, cfg, rng)` resolves follow actions deterministically when an RNG is supplied. All edits commit as single undo steps via `HX.commit` and sync to the engine with `cue_set_props` when connected (or update mock state in Demo mode).
+
 **The Session view on the engine** (`daw/js/cues.js`, `daw/js/clips.js`). The grid is the engine's cue slots: every
 audio and MIDI track's 16 slots from `cue_list`, read about every 600 ms while the Session view is open (every 150 ms
 while a clip is queued or playing, never two requests out), and not polled in the other views (read once when the

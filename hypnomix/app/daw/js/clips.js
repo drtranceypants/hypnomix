@@ -31,6 +31,8 @@
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
+    const qbar = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
+    if (qbar) root.append(qbar);
     root.append(h('div.sg-scroll', null, grid), propsPanel, strip, mix);
     render();
   };
