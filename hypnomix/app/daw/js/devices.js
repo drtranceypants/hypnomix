@@ -772,6 +772,7 @@
     HX.$('#devSub').textContent = c.name + ' · ' + (c.kind === 'midi' ? 'MIDI' : 'audio') + (c.real ? ' · region ' + c.id : ' · mock');
     if (c.kind === 'midi' && HX.pianoRoll && HX.pianoRoll.mount) {
       HX.pianoRoll.mount(chain, t, c);
+      if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(chain, t, c);
       HX._clipGainEl = null;
       return;
     }
@@ -798,6 +799,7 @@
     if (HX.warp) HX.warp.mountClip(wrap, cv, t, c);
     requestAnimationFrame(() => drawClipDetail(cv, t, c));
     HX._clipGainEl = gain;
+    if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(chain, t, c);
 
     /* Clip effects section (order shown = processing order); hidden when the engine has no region_fx_* tools */
     if (HX.regionFx.hidden() || c.kind === 'midi') return;   // the engine's region effects are audio-only
@@ -909,6 +911,8 @@
       render();   /* an undo or redo of a warp edit (with no engine nothing else redraws the handles) */
     } else if (op.param === 'regionEnvelope' && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
       const f = HX.findClip(op.key); if (f) drawClipDetail(chain.querySelector('canvas'), f.track, f.clip);   /* an undo or redo of the gain envelope */
+    } else if (op.param === 'clipEnvelope' && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
+      render();
     }
   });
   if (typeof window !== 'undefined' && window.addEventListener) {
