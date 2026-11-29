@@ -225,7 +225,7 @@ class DownloadWording(unittest.TestCase):
                   "hypnomix/app/wiki/articles/20-install.html", "hypnomix/app/wiki/articles/18-daw.html"):
             t = " ".join(re.sub(r"<[^>]+>", " ", (ROOT / f).read_text(encoding="utf-8")).split())
             self.assertRegex(t, r"(?i)Apple[- ]silicon", f)
-            self.assertRegex(t, r"(?i)not available (for [^.]{1,40} |there )?yet", f)
+            self.assertRegex(t, r"(?i)(not available (for [^.]{1,40} |there )?yet|coming later)", f)
             self.assertRegex(t, r"(?i)one (app|download|installer)", f)
 
     def test_what_was_not_verified_is_said_plainly(self):

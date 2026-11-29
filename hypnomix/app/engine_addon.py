@@ -116,7 +116,7 @@ def _is_rosetta():
     """True on macOS when running x86_64 Python under Rosetta on an Apple-silicon Mac."""
     for key in ("sysctl.proc_translated", "hw.optional.arm64"):
         try:
-            r = subprocess.run(["sysctl", "-in", key], capture_output=True, text=True, timeout=2)
+            r = subprocess.run(["sysctl", "-in", key], capture_output=True, text=True, encoding="utf-8", timeout=2)
             if r.returncode == 0 and r.stdout.strip() == "1":
                 return True
         except Exception:
