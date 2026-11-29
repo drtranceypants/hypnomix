@@ -402,6 +402,7 @@
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()),
       tool('#autoModeBtn', 'Automation', 'Toggle global Arrangement automation mode · key A (hold ≥ 500 ms to peek)', () => { if (HX.auto) HX.auto.toggleMode(); }, { 'aria-pressed': 'false' }),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
+      tool('#timeBtn', 'Time…', 'Arrangement time editing: Insert Silence (⌘I), Duplicate Time (⇧⌘D), Delete Time (⇧⌘⌫), Cut Time (⇧⌘X), Paste Time (⇧⌘V)', () => { if (HX.timeOps) HX.timeOps.openMenu(HX.$('#timeBtn')); }, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#addTrackBtn', 'Add track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
     root.append(h('div.arr-top', null, topLeft, tools));
