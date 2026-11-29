@@ -279,9 +279,18 @@ button { cursor: default; }
 .sep { width: 1px; height: 18px; background: var(--line2); margin: 0 var(--s2); }
 .top-right { display: flex; align-items: center; gap: var(--s2); margin-left: auto; }
 .views { margin-left: var(--s4); }
-.cpu { display: flex; align-items: center; gap: var(--s3); font: 600 var(--fs-xs)/1 var(--ui); letter-spacing: .08em; color: var(--tx3); margin-right: var(--s4); }
-.cpu-bar { width: 44px; height: 6px; background: var(--m-bg); border-radius: 1px; overflow: hidden; }
-.cpu-bar i { display: block; height: 100%; width: 12%; background: var(--m-lo); transition: width .4s; }
+.cpu { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); font: 600 var(--fs-xs)/1 var(--ui); letter-spacing: .06em; color: var(--tx3); margin-right: var(--s2); white-space: nowrap; }
+.cpu-label { color: var(--tx3); }
+.cpu-bar { width: 38px; height: 6px; background: var(--m-bg); border-radius: 2px; overflow: hidden; }
+.cpu-bar i { display: block; height: 100%; width: 0%; background: var(--m-lo); transition: width .25s, background-color .2s; }
+.cpu-pct { font-family: var(--mono); font-variant-numeric: tabular-nums; min-width: 28px; text-align: right; color: var(--tx2); }
+.cpu[data-level="warn"] .cpu-bar i, .cpu.is-warn .cpu-bar i { background: var(--warn); }
+.cpu[data-level="warn"] .cpu-pct, .cpu.is-warn .cpu-pct { color: var(--warn); }
+.cpu[data-level="high"] .cpu-bar i, .cpu.is-high .cpu-bar i { background: var(--bad); }
+.cpu[data-level="high"] .cpu-pct, .cpu.is-high .cpu-pct { color: var(--bad); }
+.cpu-disk { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg1); color: var(--tx3); font: 700 10px/1 var(--mono); display: grid; place-items: center; cursor: pointer; opacity: .6; transition: background-color .15s, color .15s, border-color .15s, opacity .15s; }
+.cpu-disk:hover { opacity: 1; color: var(--tx1); border-color: var(--tx3); }
+.cpu-disk.overload { opacity: 1; background: var(--bad); border-color: var(--bad); color: #fff; box-shadow: 0 0 0 2px rgba(239, 68, 68, .22); }
 .connect { white-space: nowrap; height: 24px; display: inline-flex; align-items: center; gap: var(--s3); padding: 0 var(--s4); border: 1px solid var(--line2); background: var(--bg2); border-radius: 12px; color: var(--tx1); font-weight: 600; }
 .connect .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); }
 .connect.on .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(69,211,138,.18); }
