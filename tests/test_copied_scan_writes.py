@@ -160,7 +160,7 @@ class CopiedScanWritePathsTests(unittest.TestCase):
             r = subprocess.run(
                 [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approved",
                  "--out", "Song (fixed).rpp", "--stale-ok", "--no-verify"],
-                capture_output=True, text=True, cwd=str(ROOT),
+                capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
             )
             self.assertEqual(r.returncode, 0, msg=r.stdout + "\n" + r.stderr)
             out_rpp = sd / "fixed" / "Song (fixed).rpp"
@@ -177,7 +177,7 @@ class CopiedScanWritePathsTests(unittest.TestCase):
             r2 = subprocess.run(
                 [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approved",
                  "--out", str(proj_dir / "Song (bad).rpp"), "--stale-ok", "--no-verify"],
-                capture_output=True, text=True, cwd=str(ROOT),
+                capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
             )
             self.assertNotEqual(r2.returncode, 0)
             self.assertEqual(set(p.name for p in proj_dir.iterdir()), before)
@@ -286,7 +286,7 @@ class CopiedScanWritePathsTests(unittest.TestCase):
             r = subprocess.run(
                 [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approved",
                  "--out", "StudioSong (fixed).ardour", "--stale-ok", "--no-verify"],
-                capture_output=True, text=True, cwd=str(ROOT),
+                capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
             )
             self.assertNotEqual(r.returncode, 0)
             self.assertIn(".ardour snapshot must live in the session's own folder", r.stderr + r.stdout)
