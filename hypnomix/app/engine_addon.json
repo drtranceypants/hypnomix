@@ -5,8 +5,8 @@
   "platforms": {
     "mac-arm64": {
       "url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.3/HypnoMix-engine-0.3.0-mac-arm64.tar.gz",
-      "sha256": "3bc4c73d94f2d8048c94f170a3c4d3d3b59a0cd5ec5e2478e71b074d1f30f982",
-      "size": 30541823
+      "sha256": "a9e4367bd2e6d3233f6e822f56e0d20668cbebe0a89866cbc69edc0c83c54a18",
+      "size": 32449795
     }
   }
 }
