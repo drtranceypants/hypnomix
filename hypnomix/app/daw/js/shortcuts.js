@@ -29,6 +29,7 @@
     { group: 'Editing', label: 'Insert MIDI track', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', keys: '⌘R', binds: ['Mod+R'] },
+    { group: 'Editing', label: 'Copy / cut / paste clip', keys: '⌘C  ⌘X  ⌘V', binds: ['Mod+C', 'Mod+X', 'Mod+V'] },
     { group: 'Editing', label: 'Split clip at playhead', keys: '⌘E', binds: ['Mod+E'] },
     { group: 'Editing', label: 'Crossfade adjacent clips', keys: '⌥⌘F', binds: ['Mod+Alt+F'] },
     { group: 'Editing', label: 'Crossfade shape', keys: '⇧⌥⌘F', binds: ['Mod+Shift+Alt+F'] },

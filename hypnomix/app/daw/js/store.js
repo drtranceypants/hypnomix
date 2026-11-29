@@ -15,6 +15,7 @@
     future: [],
     log: [],
     launched: {}, // trackId → { slot, startBeat, queued }
+    clipboard: null, // { clip, sourceTrackId, sourceClipId }
   });
 
   HX.allTracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);

@@ -777,12 +777,36 @@
     }
     const gain = h('span.val', { 'data-info': 'Clip gain · drag, double-click = 0 dB' }, HX.fmtDb(c.gainDb, true) + ' dB');
     HX.bindDrag(gain, () => ({ trackId: t.id, param: 'clipGain', key: c.id }), { min: -24, max: 12, sens: 0.1, step: 0.1, reset: 0, label: (o, v) => c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB' });
+    const loopOn = !!c.loop;
+    const loopReps = loopOn ? (c.loopRepeats || 2) : 2;
+    const loopBase = c.loopBaseLen || c.len;
+    const loopBtn = h('button.btn.sm#clipLoopBtn' + (loopOn ? '.on' : ''), {
+      type: 'button',
+      'aria-pressed': loopOn ? 'true' : 'false',
+      'data-info': 'Toggle clip looping (repeats clip length as one undo step)',
+      onclick: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id),
+    }, loopOn ? 'On' : 'Off');
+    const loopRepInp = h('input#clipLoopRepeats', {
+      type: 'number', min: '2', max: '32', step: '1', value: String(loopReps),
+      disabled: !loopOn,
+      'aria-label': 'Loop repeats',
+      style: { width: '52px', marginLeft: '6px' },
+      onchange: (e) => {
+        const n = Math.max(2, Math.min(32, Math.round(Number(e.target.value) || 2)));
+        if (HX.setClipLoop) HX.setClipLoop(c.id, true, n);
+      },
+    });
+    const loopRow = h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
+      loopBtn,
+      loopRepInp,
+      h('small', { style: { color: 'var(--tx2)' } }, loopOn ? ('× (' + ((loopBase * loopReps) / 4).toFixed(2) + ' bars)') : 'repeats'));
     const cv = h('canvas');
     const wrap = h('div.clipd', null,
       h('div.props', null,
         h('span', null, 'Name'), h('span', null, c.name),
         h('span', null, 'Start'), h('span', null, HX.bbtStr(c.start)),
         h('span', null, 'Length'), h('span', null, (c.len / 4).toFixed(2) + ' bars'),
+        h('span', null, 'Loop'), loopRow,
         h('span', null, 'Gain'), h('span', null, gain),
         h('span', null, 'Fade in'), h('span', null, Math.round(HX.beatsToSec(c.fadeIn) * 1000) + ' ms'),
         h('span', null, 'Fade out'), h('span', null, Math.round(HX.beatsToSec(c.fadeOut) * 1000) + ' ms'),
@@ -893,7 +917,7 @@
   HX.on('theme', render);
   HX.on('preview', render);
   HX.on('param', (op) => {
-    if (S.ui.bottom === 'clip' && /^(regionMove|regionTrim|regionFades|regionMute|clipStart)$/.test(op.param) && op.key === S.ui.clipId && !HX.dragging) return render();
+    if (S.ui.bottom === 'clip' && /^(regionMove|regionTrim|regionFades|regionMute|regionLoop|clipStart)$/.test(op.param) && op.key === S.ui.clipId && !HX.dragging) return render();
     if (op.trackId !== S.ui.trackId) return;
     if (op.param === 'devParam') {
       knobRefs.filter((k) => k.di === op.key[0] && k.pi === op.key[1]).forEach((k) => k.sync());
