@@ -362,6 +362,7 @@ out of that call and sends it with the first change (from the view, the Assistan
 never makes it unsaved, and until then a session whose meters were never switched shows peak only. The status line says **meters live**. The playhead is interpolated between polls by a gentle phase-locked
 clock: it learns the engine's real speed (a dummy or busy backend runs slower than the wall clock), never steps
 backwards, and snaps only on a jump (locate, loop). Every mixer change (fader, pan, mute, solo, arm, send level, send pre/post position via `track_set_send_position`,
+I/O routing via `daw/js/io_routing.js` (`HX.ioRouting`, toggled by the Mixer `I-O` button: `To` (`Master`, Bus/Group, `Sends Only`), `Resampling` source, and MIDI `M-In`/`M-To`/`Ch`, wired to `route_connect_output` / `route_disconnect_output` on the engine and mock state via `HX.commit` in Demo mode),
 colour, order) and every device change is read back from the engine (`track_get_info`, `plugin_get_description`)
 a moment later; Alt/Option-clicking a Solo button solos only that track (unsoloing others in one batch via
 `HX.soloTrack`), and `#btnClearSolo` in the transport bar lights up when any track is soloed to clear all solos
