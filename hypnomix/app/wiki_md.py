@@ -134,6 +134,9 @@ def to_html(text):
                 and not LIST.match(lines[i]) and not lines[i].strip().startswith("<!--"):
             para.append(lines[i].strip())
             i += 1
+        if not para:                      # a line no branch above took (e.g. a stray "|" or "#####"): keep it as text
+            para.append(lines[i].strip())  # and move on, or the loop never advances
+            i += 1
         cls = ' class="lead"' if intro and not out else ""
         out.append(f"<p{cls}>" + inline(" ".join(para)) + "</p>")
     return "\n".join(out)
