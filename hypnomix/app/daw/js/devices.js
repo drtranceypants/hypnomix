@@ -240,6 +240,9 @@
     if (S.ui.bottom === 'clip') { syncWatches(null); return renderClip(t); }
     syncWatches(t);
     HX.$('#devSub').textContent = t.devices.length + ' device' + (t.devices.length === 1 ? '' : 's') + ' · Devices (left → right)';
+    if (HX.drumRack && HX.drumRack.isDrumTrack(t) && !t.devices.some((d) => HX.drumRack.isDrumDevice(d))) {
+      chain.append(HX.drumRack.buildCard(t));
+    }
     t.devices.forEach((d, di) => {
       if (d.real && !d.loaded) HX.loadDeviceParams(t, d);
       chain.append(device(t, d, di));
@@ -394,6 +397,7 @@
       body.append(outs);
       syncOuts(d);
     }
+    if (HX.drumRack) HX.drumRack.decorate(t, d, body);     /* 16-pad GM drum rack: js/drum_rack.js */
     if (HX.sidechain) HX.sidechain.decorate(t, d, body);   /* sidechain source picker: js/sidechain.js */
     el.append(body);
     return el;
