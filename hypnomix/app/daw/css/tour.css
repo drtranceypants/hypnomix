@@ -19,10 +19,10 @@
 .tour-card[hidden] { display: none; }
 .tour-card.dock { left: 8px; right: 8px; bottom: 8px; top: auto; width: auto; max-height: 52vh; }
 .tour-card.dock.top { top: 8px; bottom: auto; }                /* the target is low on a narrow screen: the card goes to the top, so it does not cover it */
-.tour-top { display: flex; align-items: center; gap: var(--s4); font-size: var(--fs-xs); color: var(--tx2); }
-.tour-name { font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--acc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tour-count { margin-left: auto; font-family: var(--mono); white-space: nowrap; }
-.tour-x { border: 0; background: transparent; color: var(--tx2); font-size: 18px; line-height: 1; padding: 0 var(--s2); cursor: pointer; border-radius: var(--r2); }
+.tour-top { display: flex; align-items: center; gap: var(--s4); font-size: var(--fs-xs); color: var(--tx2); min-width: 0; }
+.tour-name { font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--acc); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tour-count { margin-left: auto; font-family: var(--mono); white-space: nowrap; flex-shrink: 0; }
+.tour-x { border: 0; background: transparent; color: var(--tx2); font-size: 18px; line-height: 1; padding: 0 var(--s2); cursor: pointer; border-radius: var(--r2); flex-shrink: 0; }
 .tour-x:hover { color: var(--tx0); background: var(--bg3); }
 .tour-title { margin: 0; font-family: var(--serif); font-weight: 500; font-size: var(--fs-xl); line-height: 1.2; color: var(--tx0); }
 .tour-say p { margin: 0 0 var(--s3); color: var(--tx1); }
