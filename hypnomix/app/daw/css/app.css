@@ -412,6 +412,9 @@ button { cursor: default; }
 .tbtn.solo-clear { font-weight: 700; font-size: 11px; color: var(--tx2); }
 .tbtn.solo-clear.on { background: #5aa8ff; border-color: #5aa8ff; color: #04121f; }
 .tbtn.solo-clear:disabled { opacity: .45; cursor: default; }
+.tbtn.sync-link, .tbtn.sync-ss, .tbtn.sync-opts { width: auto; padding: 0 7px; font-size: 11px; white-space: nowrap; }
+.sync-pop select { flex: 1; min-width: 0; background: var(--bg2); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r2); padding: 2px 6px; font-size: 11px; }
+.sync-pop select:disabled { opacity: .45; }
 .strip .fader-wrap { flex: 1; min-height: 120px; display: grid; grid-template-columns: 1fr 22px 1fr; padding: var(--s4) var(--s3); gap: var(--s2); position: relative; }
 .strip .fader { position: relative; cursor: ns-resize; }
 .strip .fader .track { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 3px; transform: translateX(-50%); background: var(--bg0); border-radius: 2px; box-shadow: 0 0 0 1px var(--line) inset; }

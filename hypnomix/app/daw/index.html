@@ -79,6 +79,9 @@
         <option value="2">2 bars</option>
         <option value="4">4 bars</option>
       </select>
+      <button class="tbtn sync-link" id="btnLink" type="button" hidden aria-pressed="false" aria-label="Ableton Link" data-info="Ableton Link: sync tempo and phase with Link peers on your local network">Link</button>
+      <button class="tbtn sync-ss" id="btnLinkStartStop" type="button" hidden aria-pressed="false" aria-label="Link Start/Stop Sync" data-info="Ableton Link Start/Stop Sync (off by default): share play and stop with Link peers">S/S</button>
+      <button class="tbtn sync-opts" id="btnSyncOpts" type="button" hidden aria-haspopup="dialog" aria-label="MIDI Clock and Sync settings" data-info="MIDI Clock &amp; Sync: Send MIDI Clock, Sync Source (Internal, MIDI Clock, Ableton Link), and port pickers">Sync ▾</button>
       <span class="sep"></span>
       <button class="tbtn" id="btnStart" data-info="Go to start · Home / Return" aria-label="Go to start">
         <svg viewBox="0 0 16 16"><path d="M4 3v10M13 3 6 8l7 5z" fill="currentColor"/></svg>
@@ -188,6 +191,7 @@
 <script src="js/warp.js"></script>
 <script src="js/warpctl.js"></script>
 <script src="js/batchd.js"></script>
+<script src="js/sync.js"></script>
 <script src="js/transport.js"></script>
 <script src="js/live.js"></script>
 <script src="js/trackview.js"></script>

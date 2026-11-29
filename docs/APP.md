@@ -552,6 +552,12 @@ delta plays the audio earlier), so the view sends the negative. The metronome bu
 Templates (engine panel): `session_save_template`, `session_list_templates` and New from template, which passes
 `template` to `POST /api/daw/new` (`--new --template NAME`). Tested with stand-ins (`tests/test_daw_batchd.py`).
 
+**Sync Bar (Ableton Link & MIDI Clock UI)** (`daw/js/sync.js`, with mock support in `mock.js` and hooks in `index.html`, `app.js`, and `transport.js`).
+Each control shows only when the engine's `tools/list` includes its tool (or in Demo mode via `HX.mockSyncTools`):
+- Transport bar: **Link** toggle (`#btnLink`, showing `Link` or `Link (N)` peer count) and **Start/Stop Sync** toggle (`#btnLinkStartStop`, default off), wired to `link_set_enabled`, `link_set_start_stop_sync`, `link_get_state`, and `link_set_tempo` (also called when changing BPM while Link is enabled).
+- **MIDI Clock & Sync** popover (`#btnSyncOpts`): **Send MIDI Clock** toggle + output port picker (`midi_clock_send`) and **Sync Source** selector (`Internal`, `MIDI Clock`, `Ableton Link`) + input port picker (`transport_set_sync_source`).
+Hidden cleanly when connected to an engine without `link_get_state` / `transport_set_sync_source` / `midi_clock_send`. Tested with stand-ins (`tests/test_daw_sync_ui.py`).
+
 **Takes and comping** (`daw/js/takes.js`, with small hooks in `arrange.js`, `store.js` and `regions.js`). On the
 engine a track's takes are its playlists named `<track>.take N` (`take_list`); the track plays its comp, its active
 playlist. A recording pass lands on the comp and also goes into a new take (the engine's session option
