@@ -312,7 +312,9 @@ def _main(argv=None):
         getattr(mod, cmd)(rest)
     else:
         try:
-            mod.main()
+            rc = mod.main()
+            if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
+                sys.exit(rc)
         except Exception as e:                # Live not answering, or its script missing a piece: say so plainly
             if type(e).__name__ != "LiveError":
                 raise
