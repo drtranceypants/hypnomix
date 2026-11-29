@@ -63,6 +63,7 @@
       mx.append(strip(S.session.master, 'M', 'master'));
     }
     if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
+    if (HX.ioRouting) mx.append(h('div.mx-tools', null, HX.ioRouting.renderToggleButton()));
     root.append(mx);
     root.scrollLeft = sx;
   }
@@ -182,6 +183,11 @@
       sp.append(h('div.sendrow', null, h('span.label', null, 'Pan'), r.pan), h('div.sendrow', null, h('span'), r.panV));
     }
     el.append(sp);
+    // I-O routing section (Ableton Live 12 style, shown when I-O toggle is active)
+    if (HX.ioRouting && !t.isMaster) {
+      const ioSec = HX.ioRouting.renderSection(t);
+      if (ioSec) el.append(ioSec);
+    }
     // fader + meter
     const scale = h('div.scale');
     [6, 0, -6, -12, -24, -48].forEach((d) => scale.append(h('span', { style: { top: (100 - HX.dbToPos(d) * 100).toFixed(2) + '%' } }, d > 0 ? '+' + d : String(d))));
@@ -250,6 +256,8 @@
   HX.on('session', () => { syncClearSolo(); root && render(); });
   HX.on('session-light', syncClearSolo);
   HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
+  HX.on('io-routing-vis', () => { root && render(); });
+  HX.on('io-routing', () => { root && render(); });
 
   /* a WeakMap: a strip that is re-built (every structural change) takes its canvas context with it */
   const ctxs = new WeakMap();
