@@ -800,7 +800,7 @@ function reviewView() {
   return `${head}
   <p class="sub">Nothing has been changed. Listen, decide each item, then apply only what you approved. Press <kbd>?</kbd> for the keyboard shortcuts.</p>
   <div class="row">${R.can_rescan ? `<button type="button" data-rescan="${esc(R.dir)}" data-kind="${esc(R.kind)}" title="Run the scan again on the song as it is now${R.kind === 'als' ? ': your decisions are kept' : ''}">Re-scan</button>` : ''}
-    <button type="button" data-handoff="${esc(R.dir)}" title="A checklist of the by-hand items, with a marker at each spot${R.handoff_where ? ' (writes ' + esc(R.handoff_where) + ')' : ''}">Make the handoff list</button>${handed}</div>${top}${abLiveCard(R)}
+    <button type="button" data-handoff="${esc(R.dir)}" title="A checklist of the by-hand items, with a marker at each spot${!R.handoff_where ? '' : R.kind === 'als' || R.kind === 'rpp' ? ". The list goes in this scan's handoff folder; the copy with markers goes " + esc(R.handoff_where) : '. It goes ' + esc(R.handoff_where)}">Make the handoff list</button>${handed}</div>${top}${abLiveCard(R)}
   ${barHTML()}
   <div id="rvlist">${listHTML()}</div>
   ${plugrecsHTML(R)}

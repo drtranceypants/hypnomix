@@ -569,6 +569,26 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
         self.assertEqual(payload["ab_where"], "next to your original")
         self.assertEqual(payload["handoff_where"], "next to your original")
 
+    def test_app_review_copied_ardour_scan_never_names_the_scan_fixed_folder(self):
+        from hypnomix.app import server as S
+        sess_dir = self.tmp / "RevStudio"
+        sess_dir.mkdir(parents=True)
+        ard = sess_dir / "RevStudio.ardour"
+        ard.write_text(_minimal_ardour("RevStudio"), encoding="utf-8")
+        for copied in (True, False):
+            sd = self.tmp / ("rev_ard_c" if copied else "rev_ard_p")
+            sd.mkdir()
+            rec = (self.tmp / "elsewhere_scan") if copied else sd
+            (sd / "findings.json").write_text(json.dumps({"set": str(ard), "notes": [], "findings": []}), encoding="utf-8")
+            (sd / "scan.json").write_text(json.dumps({"set": str(ard), "mode": "ardour", "scan_dir": str(rec.resolve())}),
+                                          encoding="utf-8")
+            payload = S.review_payload(sd)
+            self.assertEqual(payload["kind"], "ardour")
+            self.assertNotIn("this scan's fixed folder", payload["apply_where"])   # fix refuses there: never promise it
+            self.assertTrue(payload["apply_where"].startswith("next to your original"))
+            self.assertEqual("refuses" in payload["apply_where"], copied)
+            self.assertEqual(payload["handoff_where"], "in this scan's handoff folder")   # no marked copy of a session
+
     def test_history_undo_and_undo_item_copied_ardour_scan_refused(self):
         sess_dir = self.tmp / "StudioSong"
         sess_dir.mkdir(parents=True)

@@ -825,9 +825,15 @@ def review_payload(d, light=False):
         _suggested_out = free_out(source, kind, out_dir=_sugg_dir)
         _, _ab_redir = safe_output_dir(d, Path(source).parent, "ab")
         _, _handoff_redir = safe_output_dir(d, Path(source).parent, "handoff")
-        _apply_where = "in this scan's fixed folder" if _fix_redir else "next to your original"
-        _ab_where = "in this scan's ab folder" if _ab_redir else "next to your original"
-        _handoff_where = "in this scan's handoff folder" if _handoff_redir else "next to your original"
+        if kind == "ardour":       # a snapshot never moves out of its session folder: a redirect is a refusal (fix, abset)
+            _apply_where = ("next to your original, but Apply refuses on this scan (a .ardour snapshot must stay in the "
+                            "session's own folder)") if _fix_redir else "next to your original"
+            _ab_where = "next to your original"
+            _handoff_where = "in this scan's handoff folder"      # handoff writes no marked copy of a session
+        else:
+            _apply_where = "in this scan's fixed folder" if _fix_redir else "next to your original"
+            _ab_where = "in this scan's ab folder" if _ab_redir else "next to your original"
+            _handoff_where = "in this scan's handoff folder" if _handoff_redir else "next to your original"
     else:
         _suggested_out = ""
         _apply_where = "in this scan's fixed folder" if kind == "folder" else ""
