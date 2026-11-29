@@ -380,23 +380,39 @@ class TimingPairs(TimingBase):
                     self.assertGreaterEqual(tm_db, -2.0, msg)
 
     def test_hits_between_markers_over_sustained_bed_land_within_3_ms(self):
-        # Hits halfway between markers over a 55 Hz bass bed and over a triad pad at +-20%, +-10%, +-5%
-        # and random +-4%: every hit must land within 3 ms of the varying-speed read.
+        # Hits halfway between markers over sustained beds (55 Hz sine, triad pad, 55 Hz sawtooth with kick,
+        # and 55 Hz sine + 0.02-rms noise floor with click): every hit must land within 3 ms of the varying-speed read.
         t = np.arange(int(10.0 * SR)) / SR
         bed_55 = 0.25 * np.sin(2 * np.pi * 55.0 * t)
         bed_pad = 0.12 * (np.sin(2 * np.pi * 220.0 * t) + np.sin(2 * np.pi * 277.18 * t) + np.sin(2 * np.pi * 329.63 * t))
+        bed_saw55 = 0.16 * sum(np.sin(2 * np.pi * 55.0 * h * t) / h for h in range(1, 21))
+        rng_n = np.random.default_rng(23)
+        bed_55_noise = bed_55 + rng_n.normal(0.0, 0.02, len(t))
+
         click_len = int(0.008 * SR)
         ct = np.arange(click_len) / SR
         click = 0.7 * np.sin(2 * np.pi * 3000.0 * ct) * np.exp(-ct / 0.0015)
 
+        kick_len = int(0.15 * SR)
+        kt = np.arange(kick_len) / SR
+        kick = (0.8 * np.exp(-kt / 0.035) * np.sin(2 * np.pi * (50.0 + 130.0 * np.exp(-kt / 0.02)) * kt)
+                + 0.4 * np.exp(-kt / 0.002) * np.sin(2 * np.pi * 2500.0 * kt))
+
         rng = np.random.default_rng(11)
-        patterns = {
+        patterns_all = {
             "+-20%": [1.20 if i % 2 == 0 else 0.80 for i in range(16)],
             "+-10%": [1.10 if i % 2 == 0 else 0.90 for i in range(16)],
             "+-5%":  [1.05 if i % 2 == 0 else 0.95 for i in range(16)],
             "rand4": list(1.0 + rng.uniform(-0.04, 0.04, 16)),
         }
-        for bed_name, bed in (("55hz", bed_55), ("pad", bed_pad)):
+        patterns_3 = {k: patterns_all[k] for k in ("+-20%", "+-5%", "rand4")}
+        cases = (
+            ("55hz", bed_55, click, patterns_all),
+            ("pad", bed_pad, click, patterns_all),
+            ("saw55_kick", bed_saw55, kick, patterns_3),
+            ("55hz_noise_click", bed_55_noise, click, patterns_3),
+        )
+        for bed_name, bed, hit, patterns in cases:
             for p_idx, (pname, ratios) in enumerate(patterns.items()):
                 mk, cur_s = [(0.0, 0.0)], 0.0
                 hit_src_times = []
@@ -408,25 +424,26 @@ class TimingPairs(TimingBase):
                 sig = bed.copy()
                 for hs in hit_src_times:
                     idx = int(round(hs * SR))
-                    if idx + click_len < len(sig):
-                        sig[idx:idx + click_len] += click
+                    if idx + len(hit) < len(sig):
+                        sig[idx:idx + len(hit)] += hit
                 wav = self.td / f"mix_{bed_name}_{p_idx}.wav"
                 sf.write(wav, sig.astype(np.float32), SR, subtype="PCM_24")
                 als = write_set(self.td / f"mix_{bed_name}_{p_idx}.als", [track_xml(1, "Keys", wav, mk)])
                 y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
                 with mock.patch.object(R, "_HAVE_RB", [False]):
                     y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
-                # High-pass both renders (2nd difference) and cross-correlate around each mid-marker hit
-                hp_tm = np.diff(y_tm["Keys"].astype(np.float64), n=2)
-                hp_vs = np.diff(y_vs["Keys"].astype(np.float64), n=2)
+                # High-pass both renders (1st difference) and cross-correlate their 3 ms energy envelopes around each hit
+                k_env = np.ones(int(0.003 * SR)) / int(0.003 * SR)
+                s_tm = np.convolve(np.diff(y_tm["Keys"].astype(np.float64), n=1) ** 2, k_env, mode="same")
+                s_vs = np.convolve(np.diff(y_vs["Keys"].astype(np.float64), n=1) ** 2, k_env, mode="same")
                 win = int(0.030 * SR)
                 search = int(0.020 * SR)
                 for i in range(1, 16):
                     c = int(round((0.5 * i + 0.25) * SR))
-                    ref = hp_vs[c - win:c + win]
-                    cand = hp_tm[c - win - search:c + win + search]
+                    ref = s_vs[c - win:c + win]
+                    cand = s_tm[c - win - search:c + win + search]
                     if len(ref) == 2 * win and len(cand) >= len(ref):
-                        cc = np.correlate(cand, ref, mode="valid")
+                        cc = np.correlate(cand - np.mean(cand), ref - np.mean(ref), mode="valid")
                         lag_samples = int(np.argmax(cc)) - search
                         lag_ms = 1000.0 * lag_samples / SR
                         self.assertLessEqual(abs(lag_ms), 3.0,

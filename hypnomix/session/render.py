@@ -433,17 +433,29 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
             if ref_e > 1e-12:
                 # Only search beyond +-3 ms when the incoming segment has no transient/onset
                 # (e.g. a sustained bass or pad); any segment with a hit stays within +-3 ms.
-                body = seg[ext_l:min(len(seg), ext_l + olen)]
+                body = seg[ext_l:min(len(seg), ext_l + olen)].astype(np.float64)
                 has_onset = False
-                if len(body) >= 64:
-                    hp = np.diff(body.astype(np.float64))
-                    hop = max(16, int(round(0.010 * SR)))
-                    nf = len(hp) // hop
-                    if nf >= 2:
-                        frm = np.sqrt(np.mean(hp[:nf * hop].reshape(nf, hop) ** 2, axis=1))
-                        if float(np.max(frm)) > 1e-4 and float(np.max(frm)) > 2.5 * float(np.median(frm)) + 1e-6:
+                if len(body) >= 512:
+                    # 1) Broadband 20 ms RMS jump (covers >1 period down to 50 Hz, catches kicks over saw/square beds)
+                    hop20 = max(32, int(round(0.020 * SR)))
+                    nf20 = len(body) // hop20
+                    if nf20 >= 3:
+                        frm20 = np.sqrt(np.mean(body[:nf20 * hop20].reshape(nf20, hop20) ** 2, axis=1))
+                        if float(np.max(frm20)) > 1e-3 and float(np.max(frm20)) > 1.5 * float(np.median(frm20)) + 1e-6:
                             has_onset = True
-                lag_lim = int(round(0.0025 * SR)) if has_onset else max_lag
+                    # 2) Short-frame (~2.9 ms hop) 1.4-7 kHz spectral flux against segment median (catches clicks over noise/beds)
+                    if not has_onset:
+                        nfft, hop = 512, 128
+                        nfr = (len(body) - nfft) // hop + 1
+                        if nfr >= 5:
+                            win_sf = np.hanning(nfft)
+                            idx_sf = np.arange(nfft)[None, :] + (np.arange(nfr) * hop)[:, None]
+                            mag = np.abs(np.fft.rfft(body[idx_sf] * win_sf, axis=1))[:, 16:80]
+                            flux = np.sum(np.maximum(0.0, mag[1:] - mag[:-1]), axis=1)
+                            med_f = float(np.median(flux))
+                            if float(np.max(flux)) > 0.5 and float(np.max(flux)) > 3.5 * med_f + 0.1:
+                                has_onset = True
+                lag_lim = int(round(0.002 * SR)) if has_onset else max_lag
                 lo = -min(lag_lim, ext_l)
                 hi = min(lag_lim, len(seg) - (ext_l + ov))
                 if hi >= lo:
