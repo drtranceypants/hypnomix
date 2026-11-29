@@ -1680,7 +1680,7 @@ class NullableFieldsAndTheToolLimit(unittest.TestCase):
         order = [g for g in DA.GROUPS if g != "regions"] + ["regions"]
         away = []
         again = DA.offered(names, enabled=order, put_away=away)
-        self.assertEqual(away, ["markers", "transport", "plugins", "tracks"])    # and engine 0.3.0's 64 tools + batch D tipped tracks over
+        self.assertEqual(away, ["markers", "transport", "plugins", "tracks", "session"])    # engine 0.3.0's 64 tools + batch D's 8 tools tipped tracks and session over
         self.assertIn("region_move_to_sample", again)
         self.assertLessEqual(len(again), DA.MAX_OFFERED)
         few = DA.offered(names, enabled=("regions",))
