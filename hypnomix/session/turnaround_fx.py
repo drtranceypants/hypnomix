@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fills engine preview: periodic turnarounds, glitches and fills on a loop, offline.
 
-The reference for the Hypnomix Turnaround device (gen~ does the same live). One fill is planned for the
+The reference for the HypnoMix Turnaround device (gen~ does the same live). One fill is planned for the
 last few steps of every cycle (4 / 8 / 16 bars), from a seeded random pattern: repeats, rolls, reverse,
 tape stop, half time, drop-outs, filter sweeps, gates, bit crush, echo, rearranged steps, and (off until
 you give them a weight) tape echo, ping-pong, dub throw, spiral delay, backspin, scratch and jet flanger. Everything

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Make the Hypnomix Turnaround device: turnarounds, glitches and fills on a repeating loop, live in Ableton Live.
+"""Make the HypnoMix Turnaround device: turnarounds, glitches and fills on a repeating loop, live in Ableton Live.
 
-  hypnomix turnarounddevice                 write "Hypnomix Turnaround.amxd" + hypnomix_turnaround.js into your Live User Library
+  hypnomix turnarounddevice                 write "HypnoMix Turnaround.amxd" + hypnomix_turnaround.js into your Live User Library
   hypnomix turnarounddevice --out FOLDER    write them somewhere else
 
-Drag "Hypnomix Turnaround" (User Library → Presets → Audio Effects → Max Audio Effect) onto a track or a group
+Drag "HypnoMix Turnaround" (User Library → Presets → Audio Effects → Max Audio Effect) onto a track or a group
 that plays a loop. While Live plays, the end of every phrase gets a short fill made from the track's own audio:
 
   Cycle      the phrase length in bars (4, 8, 16): the fill comes in its last bar
@@ -32,10 +32,17 @@ the next fill's pieces. The same engine runs offline in `hypnomix turnaround fx`
 Assumes 4/4. Not yet verified by loading in Live: if it shows an error, the Max window (right-click the
 title → Open Max Window) says which line.
 """
-import argparse, json, sys
+import argparse, json, os, sys
 from pathlib import Path
 
 from hypnomix.app import device as D
+
+DEVICE_NAME = "HypnoMix Turnaround"
+OLD_DEVICE_NAME = "Hypnomix Turnaround"
+DEVICE_NAMES = (DEVICE_NAME, OLD_DEVICE_NAME)
+DEVICE_FILE = f"{DEVICE_NAME}.amxd"
+OLD_DEVICE_FILE = f"{OLD_DEVICE_NAME}.amxd"
+JS_FILE = "hypnomix_turnaround.js"
 
 W, H = 876, 169
 STRIP_Y, STRIP_H = 128, 38
@@ -325,7 +332,7 @@ def gen_code():
 
 
 # ------------------------------------------------------------------------------------------------ the strip (jsui)
-JS = r"""// Hypnomix Turnaround (jsui strip): where the phrase is, and the next fill's pieces.
+JS = r"""// HypnoMix Turnaround (jsui strip): where the phrase is, and the next fill's pieces.
 // pattern() is a twin of hypnomix/session/turnaround_fx.pattern and of the gen~ code.
 autowatch = 1;
 inlets = 1;
@@ -416,6 +423,7 @@ function paint() {
     g.select_font_face("Arial"); g.set_font_size(10);
     var txt = fx > 0 ? ("now: " + NAMES[fx]) : (segs.length ? ("next fill: " + segs.map(function (s) { return NAMES[s.effect]; }).join(" + ")) : "next phrase: no fill");
     g.set_source_rgba(0.9, 0.85, 0.75, 1); g.move_to(x0, y + h + 13); g.show_text(txt);
+    g.set_source_rgba(0.65, 0.60, 0.52, 1); g.move_to(W - 112, y + h + 13); g.show_text("HypnoMix Turnaround");
 }
 """
 
@@ -550,8 +558,82 @@ def build_patch(patch):
     p["lines"] = lines
     p["openinpresentation"] = 1
     p["devicewidth"] = float(W)
-    p["description"] = "Hypnomix Turnaround: turnarounds, glitches and fills at the end of every phrase, from the track's own audio"
+    p["description"] = "HypnoMix Turnaround: turnarounds, glitches and fills at the end of every phrase, from the track's own audio"
     return patch
+
+
+def is_turnaround_device(name):
+    """Return True if *name* refers to the Turnaround device under either its current or legacy name."""
+    s = str(name).strip()
+    if s.lower().endswith(".amxd"):
+        s = s[:-5]
+    return s in DEVICE_NAMES
+
+
+def find_turnaround_device(base):
+    """Find the Turnaround .amxd under *base* (a Max Audio Effect folder, User Library, or direct folder).
+
+    Accepts both the current name ("HypnoMix Turnaround") and the legacy name ("Hypnomix Turnaround").
+    Returns the Path to the .amxd file, or None if not found.
+    """
+    base = Path(base).expanduser()
+    roots = [base, base / "Presets" / "Audio Effects" / "Max Audio Effect"]
+    for root in roots:
+        for dname in DEVICE_NAMES:
+            for fname in (f"{dname}.amxd", DEVICE_FILE, OLD_DEVICE_FILE):
+                cand = root / dname / fname
+                if cand.is_file():
+                    return cand
+        for fname in (DEVICE_FILE, OLD_DEVICE_FILE):
+            cand = root / fname
+            if cand.is_file():
+                return cand
+    return None
+
+
+def _same_path(a, b):
+    try:
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _rename_case_in_place(old_path, new_path):
+    """Update the on-disk casing of *old_path* to *new_path* on a case-insensitive filesystem."""
+    try:
+        entries = os.listdir(old_path.parent)
+    except OSError:
+        return
+    if old_path.name in entries and new_path.name not in entries:
+        os.rename(old_path, new_path)
+
+
+def _legacy_copy(out):
+    """Check for an existing legacy copy beside *out* without deleting it.
+
+    On a case-insensitive filesystem, the old and new folder/file are the same entry; rename in place
+    so the new casing is used while saved Live sets still resolve it.
+    On a case-sensitive filesystem, leave the old copy untouched and return its path.
+    """
+    if out.name == DEVICE_NAME:
+        old_dir = out.parent / OLD_DEVICE_NAME
+        if old_dir.exists():
+            if _same_path(old_dir, out):
+                _rename_case_in_place(old_dir, out)
+                old_file = out / OLD_DEVICE_FILE
+                new_file = out / DEVICE_FILE
+                if _same_path(old_file, new_file):
+                    _rename_case_in_place(old_file, new_file)
+                return None
+            return old_dir
+    old_file = out / OLD_DEVICE_FILE
+    new_file = out / DEVICE_FILE
+    if old_file.exists():
+        if _same_path(old_file, new_file):
+            _rename_case_in_place(old_file, new_file)
+            return None
+        return old_file
+    return None
 
 
 def build(out, tpl=None):
@@ -561,13 +643,14 @@ def build(out, tpl=None):
                                 "pass --template PATH to a 'Max Audio Effect.amxd'")
     head, patch = D.read_amxd(tpl)
     out = Path(out).expanduser()
+    _legacy_copy(out)
     out.mkdir(parents=True, exist_ok=True)
     js = (JS.replace("__W__", str(W)).replace("__H__", str(STRIP_H)).replace("__NE__", str(NE))
           .replace("__NAMES__", json.dumps([""] + [NAMES_LONG.get(n, l) for _, n, l, _ in EFFECTS]))
           .replace("__WT__", json.dumps([0] + [w for _, _, _, w in EFFECTS]))
           .replace("__WN__", json.dumps([""] + [n for _, n, _, _ in EFFECTS])))
-    (out / "hypnomix_turnaround.js").write_text(js, encoding="utf-8")
-    D.write_amxd(out / "Hypnomix Turnaround.amxd", head, build_patch(patch))
+    (out / JS_FILE).write_text(js, encoding="utf-8")
+    D.write_amxd(out / DEVICE_FILE, head, build_patch(patch))
     return out
 
 
@@ -578,15 +661,18 @@ def main():
     a = ap.parse_args()
     from hypnomix.install import user_library, user_library_words
     lib = user_library()
-    out = a.out or (lib / "Presets" / "Audio Effects" / "Max Audio Effect" / "Hypnomix Turnaround")
+    out = Path(a.out).expanduser() if a.out else (lib / "Presets" / "Audio Effects" / "Max Audio Effect" / DEVICE_NAME)
     if not a.out and not lib.is_dir():
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
     try:
         od = build(out, a.template)
     except FileNotFoundError as e:
         sys.exit(str(e))
-    print(f"wrote {od / 'Hypnomix Turnaround.amxd'}\n      {od / 'hypnomix_turnaround.js'}   (keep the two together)")
-    print("In Live: drag Hypnomix Turnaround onto a track or group that plays a loop, and press play.")
+    old_left = _legacy_copy(out)
+    print(f"wrote {od / DEVICE_FILE}\n      {od / JS_FILE}   (keep the two together)")
+    if old_left is not None:
+        print(f"left existing {old_left} in place so saved Live sets still open.")
+    print(f"In Live: drag {DEVICE_NAME} onto a track or group that plays a loop, and press play.")
 
 
 if __name__ == "__main__":
