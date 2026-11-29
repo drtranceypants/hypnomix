@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, headT, chain, tabs, knobRefs = [];
+  let root, headT, chain, tabs, chainsBtn, knobRefs = [];
 
   /* ── live device displays (gated on engine tools device_watch, device_unwatch, device_response) ── */
   const MAX_WATCH = 4;
@@ -209,10 +209,19 @@
     root = HX.$('#devices');
     root.innerHTML = '';
     headT = h('div.t');
+    chainsBtn = h('button.rack-chains-toggle', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'data-info': 'Toggle parallel effect rack chains (Dry/Wet, Mute, Solo, Gain, Pan)',
+      onclick: () => {
+        const t = HX.track(S.ui.trackId);
+        if (t && HX.racks && HX.racks.isSupported(t)) HX.racks.toggleOpen(t);
+      },
+    }, 'Chains');
     tabs = h('div.seg', null,
       h('button', { 'data-b': 'devices', onclick: () => { S.ui.bottom = 'devices'; render(); }, 'data-info': 'Device chain of the selected track' }, 'Devices'),
       h('button', { 'data-b': 'clip', onclick: () => { S.ui.bottom = 'clip'; render(); }, 'data-info': 'Detail of the selected clip' }, 'Clip'));
-    root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), tabs));
+    root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), chainsBtn, tabs));
     chain = h('div.dev-chain');
     root.append(chain);
     render();
@@ -237,9 +246,21 @@
     HX.prefs.set('bottom', S.ui.bottom);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     chain.innerHTML = ''; knobRefs = [];
-    if (S.ui.bottom === 'clip') { syncWatches(null); return renderClip(t); }
+    if (S.ui.bottom === 'clip') {
+      if (chainsBtn) chainsBtn.hidden = true;
+      syncWatches(null);
+      return renderClip(t);
+    }
+    const rackOk = !!(HX.racks && HX.racks.isSupported(t));
+    const rackOpen = rackOk && HX.racks.isOpen(t);
+    if (chainsBtn) {
+      chainsBtn.hidden = !rackOk;
+      chainsBtn.classList.toggle('on', rackOpen);
+      chainsBtn.setAttribute('aria-pressed', String(rackOpen));
+    }
     syncWatches(t);
     HX.$('#devSub').textContent = t.devices.length + ' device' + (t.devices.length === 1 ? '' : 's') + ' · Devices (left → right)';
+    if (rackOpen) chain.append(HX.racks.renderPanel(t));
     t.devices.forEach((d, di) => {
       if (d.real && !d.loaded) HX.loadDeviceParams(t, d);
       chain.append(device(t, d, di));
