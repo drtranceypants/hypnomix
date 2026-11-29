@@ -409,6 +409,7 @@
     if (!sess.master) sess.master = { id: 'master-local', name: 'Master', role: 'master', kind: 'master', color: '#bdb6aa', faderDb: 0, pan: 0, mute: false, solo: false, arm: false, clips: [], sends: [], devices: [], height: 60, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, isMaster: true };
     sess.lengthBeats = Math.ceil(maxBeat / 4) * 4 + 16;
     sess.sections = [];
+    sess.locators = [];
     try {
       const ml = await m.call('markers_list');
       const arr = Array.isArray(ml) ? ml : (ml && ml.markers) || [];
@@ -417,6 +418,16 @@
       const secs = usable.filter((k) => k.isSection);
       const pts = (secs.length ? secs : usable.filter((k) => !k.isRange || k.isRangeMarker)).map((k) => ({ name: k.name, start: s2b(k.startSample) })).sort((a, b) => a.start - b.start);
       pts.forEach((p, i) => sess.sections.push({ name: p.name, start: p.start, len: ((pts[i + 1] ? pts[i + 1].start : sess.lengthBeats) - p.start) }));
+      usable.filter((k) => !k.isRange || k.isRangeMarker).forEach((k, i) => {
+        sess.locators.push({
+          id: k.locationId != null ? 'loc-' + k.locationId : 'loc-' + i,
+          locationId: k.locationId != null ? k.locationId : undefined,
+          beat: s2b(k.startSample),
+          name: k.name || ('Locator ' + (i + 1)),
+          real: true,
+        });
+      });
+      sess.locators.sort((a, b) => a.beat - b.beat);
     } catch (e) {}
     sess.snapshots = [{ name: sess.name, when: 'current', current: true }];
     S.session = sess;
