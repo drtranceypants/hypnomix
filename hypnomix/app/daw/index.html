@@ -145,6 +145,7 @@
       <div class="cpu" data-info="Engine DSP load (simulated on the demo song)"><span>DSP</span><div class="cpu-bar"><i id="cpuBar"></i></div></div>
       <button class="btn save" id="btnSave" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)">Save</button>
       <button class="btn save-as" id="btnSaveAs" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S">Save As…</button>
+      <button class="btn export-btn" id="btnExport" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R">Export…</button>
       <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
         <i class="dot"></i><span id="connectLabel">Engine</span>
       </button>
@@ -201,6 +202,7 @@
 </section>
 
 <div class="overlay" id="helpOverlay" hidden></div>
+<div class="overlay" id="exportOverlay" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="js/util.js"></script>
@@ -254,6 +256,7 @@
 <script src="js/assistant.js"></script>
 <script src="js/shortcuts.js"></script>
 <script src="js/plugin_health.js"></script>
+<script src="js/export_dialog.js"></script>
 <script src="js/app.js"></script>
 <script src="js/tours.js"></script>
 <script src="js/tour.js"></script>

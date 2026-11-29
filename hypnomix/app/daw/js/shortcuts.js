@@ -250,6 +250,7 @@
     { group: 'Editing', label: 'Undo / redo', actions: ['undo', 'redo'], keys: '⌘Z  ⇧⌘Z  (⌘Y)', binds: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'] },
     { group: 'Editing', label: 'Save the session', action: 'save', keys: '⌘S', binds: ['Mod+S'] },
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
+    { group: 'Editing', label: 'Export audio / stems', keys: '⇧⌘R', binds: ['Mod+Shift+R'] },
     { group: 'Editing', label: 'Insert audio track', action: 'addAudioTrack', keys: '⌘T', binds: ['Mod+T'] },
     { group: 'Editing', label: 'Insert MIDI track', action: 'addMidiTrack', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
     { group: 'Editing', label: 'Insert return / bus track', keys: '⌥⌘T', binds: ['Mod+Alt+T'] },

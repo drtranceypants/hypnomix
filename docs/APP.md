@@ -492,6 +492,8 @@ on undo and redo, and read back with `track_get_info` a moment later. Edits, und
 after another, so an undo never overtakes the edit it undoes, and an op the engine refuses is taken out of the view's
 history (it is not in the engine's either). With the demo song the same ops apply locally.
 
+**Export Audio dialog** (`daw/js/export_dialog.js`, `HX.exportDialog`). Triggered by **Export…** (`#btnExport`) in the top bar or `⇧⌘R` (`Mod+Shift+R`). Configures Rendered Track (`Master`, `All Individual Tracks`, `Selected Tracks`), Render Start/Length (defaults to the active loop range or full song), Sample Rate (`44100`, `48000`, `96000`), Bit Depth (`16`, `24`, `32`), Dither (`None`, `Triangular`, `Shaped`), Normalize toggle, Format (`WAV`, `FLAC`, `MP3`), and output folder/name. Wires `Master` to `session_export_mix` and `All`/`Selected` tracks to `stems_export` on a live engine with live `export_status` progress feedback, or displays a mock export summary in Demo mode. Supports Escape-to-close and Tab focus trapping.
+
 **Save As, snapshots and undo history** (`daw/js/snapshots.js`, `daw/js/history.js`, `daw/js/browser.js`,
 `daw/js/assistant.js`, `daw/js/app.js`). **Save As…** (`#btnSaveAs`, `⇧⌘S`) asks for a snapshot name and calls
 `session_save {snapshotName, switchToSnapshot: false}` (handled in `daw.py` without clearing the current session's

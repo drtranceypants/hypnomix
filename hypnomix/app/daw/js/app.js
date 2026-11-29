@@ -940,14 +940,22 @@
       }
       return;
     }
+    if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'r') {  /* Export Audio dialog (⇧⌘R) */
+      e.preventDefault();
+      if (!HX.modalOpen() && !HX.noEngineScreen() && HX.exportDialog) HX.exportDialog.open();
+      return;
+    }
     if (HX.noEngineScreen()) return;
     if (HX.modalOpen()) {
       const o = HX.$('#helpOverlay');
+      const eo = HX.$('#exportOverlay');
       if (e.key === 'Tab') {
-        if (o && !o.hidden) trapTab(o, e);           // a Tab inside the list stops at shortcuts.js's own handler; this one is for the rest
+        if (eo && !eo.hidden) trapTab(eo, e);
+        else if (o && !o.hidden) trapTab(o, e);      // a Tab inside the list stops at shortcuts.js's own handler; this one is for the rest
         else if (pop) trapTab(pop, e);
       } else if (e.key === 'Escape') {
-        if (o && !o.hidden) { e.preventDefault(); HX.hideHelp(); }
+        if (eo && !eo.hidden) { e.preventDefault(); if (HX.exportDialog) HX.exportDialog.close(); }
+        else if (o && !o.hidden) { e.preventDefault(); HX.hideHelp(); }
         else if (pop) closePop(true);
       } else if (e.key === '?' && o && !o.hidden && !typing()) { e.preventDefault(); HX.hideHelp(); }
       return;
