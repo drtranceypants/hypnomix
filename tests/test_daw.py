@@ -937,9 +937,6 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         warp_status warp_set_options
         transport_set_click midi_note_preview session_list_templates session_save_template
     """.split())
-    # engine batch D's reads (click, note preview, templates): the shape file is still the engine list without batch D
-    # (adding its tools there needs the Assistant's titles, groups and undo words for them), so they are not in it yet
-    NOT_IN_SHAPE_YET = frozenset("transport_set_click midi_note_preview session_list_templates session_save_template".split())
 
     def test_the_read_list_is_exactly_this(self):
         self.assertEqual(DW.READ_ONLY_TOOLS, self.EXPECTED_READS)
@@ -947,9 +944,7 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
     def test_every_engine_tool_is_one_or_the_other(self):
         shape = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["tools"]
         names = [t["name"] for t in shape]
-        self.assertTrue(self.EXPECTED_READS - self.NOT_IN_SHAPE_YET <= set(names), sorted(self.EXPECTED_READS - set(names)))
-        for name in self.NOT_IN_SHAPE_YET:
-            self.assertEqual(DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}), [], name)
+        self.assertTrue(self.EXPECTED_READS <= set(names), sorted(self.EXPECTED_READS - set(names)))
         for name in ("transport_set_count_in", "midi_note_edit", "region_reverse", "region_slip", "session_save_as"):
             self.assertEqual(DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}),
                              [(1, "change")], name)                  # batch D's edits mark the session unsaved
