@@ -122,6 +122,7 @@ class TopBarInARealBrowser(unittest.TestCase):
             page.write_text(HARNESS % (json.dumps(WIDTHS), json.dumps((ROOT / "index.html").resolve().as_uri())),
                             encoding="utf-8")
             p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                "--use-mock-keychain", "--password-store=basic",
                                 "--user-data-dir=" + str(Path(t) / "profile"), "--window-size=1600,900",
                                 "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
                                capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -163,6 +164,7 @@ W.forEach(function (w) {
             page = Path(t) / "harness.html"
             page.write_text(harness, encoding="utf-8")
             p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                "--use-mock-keychain", "--password-store=basic",
                                 "--user-data-dir=" + str(Path(t) / "profile"), "--window-size=1600,900",
                                 "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
                                capture_output=True, text=True, encoding="utf-8", timeout=120)
