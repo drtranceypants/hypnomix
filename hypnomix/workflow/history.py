@@ -16,7 +16,8 @@ the log (history/vN-input.als, history/vN-output.als; .rpp for a REAPER project,
 `--diff` shows the changed lines of the project file. A folder of recordings has no set to go back to: `fix` wrote
 repaired copies into SCAN_DIR/fixed (a taken name gets a number), so there `--undo` and `--undo-item` say so.
 Undo and undo-item are logged as versions too. New sets go next to the original set (its samples are found
-from there), with a new name and the original's file type; nothing is ever written over.
+from there), or into SCAN_DIR/fixed with media paths repointed when the scan was copied or moved (or the
+original folder is not writable), with a new name and the original's file type; nothing is ever written over.
 """
 import argparse, difflib, json, shutil, subprocess, sys, time
 from pathlib import Path
@@ -188,8 +189,28 @@ def undo(sd, h, n):
         sys.exit(f"version {n} kept no copy of its input set; nothing to go back to")
     scan = atomic.load_json(Path(sd) / "scan.json", {}) or {}
     orig = Path(scan.get("set") or v["input"])
-    dest = free_name(orig.with_name(f"{orig.stem} (back to v{n} input){snap.suffix}"))
-    shutil.copyfile(snap, dest)
+    from hypnomix.workflow.scan import safe_output_dir
+    target_dir, redirected = safe_output_dir(sd, orig.parent, "fixed")
+    if redirected:
+        if snap.suffix.lower() == ".ardour":
+            sys.exit(f"Cannot undo a HypnoMix Studio session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        print(f"note: writing output into {target_dir} ({redirected})")
+    dest = free_name(target_dir / f"{orig.stem} (back to v{n} input){snap.suffix}")
+    src_dir = Path(v["input"]).parent if v.get("input") else orig.parent
+    moved = dest.resolve().parent != src_dir.resolve()
+    if moved and snap.suffix.lower() == ".rpp":
+        from hypnomix.project import rpp as RPP, rpp_edit as RE
+        _root = RPP.load(snap)
+        RE.repoint_moved_rpp(_root, src_dir, dest.parent)
+        RPP.save(_root, dest)
+    else:
+        shutil.copyfile(snap, dest)
+        if moved and snap.suffix.lower() == ".als":
+            from hypnomix.session import automation as _aa, sources as _SRC
+            _tr = _aa.load(dest)
+            if _SRC.repoint_moved_als(_tr, src_dir, dest.parent):
+                _aa.save(_tr, snap, dest)
     m = log_run(sd, scan, Path(v["input"]) if Path(v["input"]).exists() else snap, dest, [], kind="undo",
                 extra={"undo_of": n})
     return dest, m
@@ -211,7 +232,11 @@ def undo_item(sd, h, fid, extra_args=()):
     if not keep:
         sys.exit(f"v{v['n']} has only {fid}: to go back to before it, use --undo {v['n']}")
     orig = Path(scan.get("set") or v["input"])
-    dest = free_name(orig.with_name(f"{orig.stem} (v{v['n']} without {fid}){orig.suffix.lower()}"))
+    from hypnomix.workflow.scan import safe_output_dir
+    target_dir, redirected = safe_output_dir(sd, orig.parent, "fixed")
+    if redirected and orig.suffix.lower() == ".ardour":
+        sys.exit(f"Cannot undo an item in a HypnoMix Studio session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
+    dest = free_name(target_dir / f"{orig.stem} (v{v['n']} without {fid}){orig.suffix.lower()}")
     args = [sys.executable, "-m", "hypnomix.workflow.fix", str(sd), "--approve", ",".join(keep), "--out", str(dest)]
     inp = Path(v["input"]) if v.get("input") else None
     if inp and inp.resolve() != orig.resolve():

@@ -434,5 +434,150 @@ class ABOnlyTheChangedTrackGetsAB(unittest.TestCase):
         self.assertEqual((new_dir / rel).resolve(), new.resolve())
 
 
+class HistoryUndoCopiedScanTests(unittest.TestCase):
+    """hypnomix history --undo and --undo-item on copied scans write into SCAN_DIR/fixed and repoint media."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        home = self.tmp / "home"
+        self._env = {k: os.environ.get(k) for k in ("HOME", "HYPNOMIX_HOME", "HYPNOMIX_APP_HOME", "HYPNOMIX_USER_HOME", "HYPNOMIX_DISKCARE")}
+        os.environ.update(HOME=str(home), HYPNOMIX_HOME=str(home / "hm"), HYPNOMIX_APP_HOME=str(home / "app"),
+                          HYPNOMIX_USER_HOME=str(home / "user"), HYPNOMIX_DISKCARE="off")
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._td.cleanup()
+
+    def test_history_undo_and_undo_item_copied_live_scan(self):
+        import gzip, re
+        song, als, sd = _two_track_live_scan(self.tmp, copied=True)
+        # Add a second finding so --undo-item has a remaining item to rebuild with
+        fj = json.loads((sd / "findings.json").read_text(encoding="utf-8"))
+        fj["findings"].append(dict(n=2, id="name-2", tool="name", applies="set", kind="track-name",
+                                   old="Gtr", new="Guitar", track="Gtr", severity="low",
+                                   where="1.1.00", problem="p", fix="f"))
+        (sd / "findings.json").write_text(json.dumps(fj), encoding="utf-8")
+        before = set(p.name for p in song.iterdir())
+
+        r_fix = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approve", "name-1,name-2",
+             "--out", "Song (fixed).als", "--stale-ok", "--no-verify"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertEqual(r_fix.returncode, 0, msg=r_fix.stdout + "\n" + r_fix.stderr)
+        self.assertEqual(set(p.name for p in song.iterdir()), before)
+
+        r_undo = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo", "1"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertEqual(r_undo.returncode, 0, msg=r_undo.stdout + "\n" + r_undo.stderr)
+        self.assertIn("writing output into", r_undo.stdout)
+        undo_out = sd / "fixed" / "Song (back to v1 input).als"
+        self.assertTrue(undo_out.exists(), msg=r_undo.stdout)
+        self.assertEqual(set(p.name for p in song.iterdir()), before)
+        xml = gzip.open(undo_out).read().decode()
+        rels = re.findall(r'<RelativePath Value="([^"]*)"', xml)
+        self.assertTrue(rels)
+        for rel in rels:
+            self.assertTrue((undo_out.parent / rel).resolve().exists(), rel)
+
+        r_item = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo-item", "name-1", "--stale-ok"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertEqual(r_item.returncode, 0, msg=r_item.stdout + "\n" + r_item.stderr)
+        item_out = sd / "fixed" / "Song (v1 without name-1).als"
+        self.assertTrue(item_out.exists(), msg=r_item.stdout)
+        self.assertEqual(set(p.name for p in song.iterdir()), before)
+        xml2 = gzip.open(item_out).read().decode()
+        rels2 = re.findall(r'<RelativePath Value="([^"]*)"', xml2)
+        self.assertTrue(rels2)
+        for rel in rels2:
+            self.assertTrue((item_out.parent / rel).resolve().exists(), rel)
+
+    def test_history_undo_and_undo_item_copied_reaper_scan(self):
+        from hypnomix.project import rpp as RPP
+        proj_dir, rpp_file, audio, sd = _make_rpp_scan(self.tmp, copied=True)
+        before = set(p.name for p in proj_dir.iterdir())
+
+        r_fix = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approve", "F1,F2",
+             "--out", "Song (fixed).rpp", "--stale-ok", "--no-verify"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertEqual(r_fix.returncode, 0, msg=r_fix.stdout + "\n" + r_fix.stderr)
+        self.assertEqual(set(p.name for p in proj_dir.iterdir()), before)
+
+        r_undo = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo", "1"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertEqual(r_undo.returncode, 0, msg=r_undo.stdout + "\n" + r_undo.stderr)
+        self.assertIn("writing output into", r_undo.stdout)
+        undo_out = sd / "fixed" / "Song (back to v1 input).rpp"
+        self.assertTrue(undo_out.exists(), msg=r_undo.stdout)
+        self.assertEqual(set(p.name for p in proj_dir.iterdir()), before)
+        files = _rpp_files(RPP.load(undo_out))
+        self.assertTrue(files)
+        self.assertEqual((undo_out.parent / files[0]).resolve(), audio.resolve())
+
+        r_item = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo-item", "F1", "--stale-ok"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertEqual(r_item.returncode, 0, msg=r_item.stdout + "\n" + r_item.stderr)
+        item_out = sd / "fixed" / "Song (v1 without F1).rpp"
+        self.assertTrue(item_out.exists(), msg=r_item.stdout)
+        self.assertEqual(set(p.name for p in proj_dir.iterdir()), before)
+        files2 = _rpp_files(RPP.load(item_out))
+        self.assertTrue(files2)
+        self.assertEqual((item_out.parent / files2[0]).resolve(), audio.resolve())
+
+    def test_history_undo_and_undo_item_copied_ardour_scan_refused(self):
+        sess_dir = self.tmp / "StudioSong"
+        sess_dir.mkdir(parents=True)
+        ard = sess_dir / "StudioSong.ardour"
+        ard.write_text(_minimal_ardour("StudioSong"), encoding="utf-8")
+        before = set(p.name for p in sess_dir.iterdir())
+
+        sd = self.tmp / "copied_ardour_scan"
+        (sd / "history").mkdir(parents=True)
+        (sd / "scan.json").write_text(json.dumps({
+            "set": str(ard),
+            "scan_dir": str((self.tmp / "orig_ardour_scan").resolve()),
+        }), encoding="utf-8")
+        (sd / "history" / "v1-input.ardour").write_text(ard.read_text(encoding="utf-8"), encoding="utf-8")
+        (sd / "history" / "history.json").write_text(json.dumps({
+            "versions": [{
+                "n": 1, "kind": "fix", "at": "2026-01-01 00:00:00",
+                "input": str(ard), "output": str(sess_dir / "StudioSong (fixed).ardour"),
+                "input_snapshot": "v1-input.ardour",
+                "approved": [{"id": "F1", "amount": 100}, {"id": "F2", "amount": 100}],
+            }]
+        }), encoding="utf-8")
+
+        r_undo = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo", "1"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertNotEqual(r_undo.returncode, 0)
+        self.assertIn(".ardour snapshot must live in the session's own folder", r_undo.stderr + r_undo.stdout)
+        self.assertEqual(set(p.name for p in sess_dir.iterdir()), before)
+
+        r_item = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo-item", "F1"],
+            capture_output=True, text=True, cwd=str(ROOT),
+        )
+        self.assertNotEqual(r_item.returncode, 0)
+        self.assertIn(".ardour snapshot must live in the session's own folder", r_item.stderr + r_item.stdout)
+        self.assertEqual(set(p.name for p in sess_dir.iterdir()), before)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,3 +8,4 @@ group: Training
 <span class="p">$</span> hypnomix history "Song" --diff 2 3            <span class="c"># what changed between two versions</span>
 <span class="p">$</span> hypnomix history "Song" --undo-item tune-Lead  <span class="c"># the latest version without one fix</span>
 <span class="p">$</span> hypnomix history "Song" --undo 2               <span class="c"># go back to version 2 (as a new set)</span></pre></div>
+<p><code>--undo</code> and <code>--undo-item</code> normally write the new set beside the original. On a copied or moved scan (or when the original folder is not writable), they write into the scan's <code>fixed/</code> folder instead, with media paths kept pointing at the original audio; for a HypnoMix Studio (<code>.ardour</code>) session on a copied scan, they refuse so the session folder is never touched.</p>
