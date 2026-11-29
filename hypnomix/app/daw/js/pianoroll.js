@@ -43,6 +43,9 @@
     gridSel: null,
     drag: null,
     mpeByTrack: {},
+    ghostClips: [],
+    expressionLane: 'velocity',
+    lanesCtl: null,
   };
 
   /* ── MPE helpers (read once on mount via track_get_mpe, never polled) ── */
@@ -152,6 +155,8 @@
       if (typeof n.probability === 'number' && !isNaN(n.probability)) {
         out.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
       }
+      if (n.velRange != null && n.velRange > 0) out.velRange = n.velRange;
+      if (n.mpe && HX.prMpeMulti && HX.prMpeMulti.cloneMpe) out.mpe = HX.prMpeMulti.cloneMpe(n.mpe);
       return out;
     });
   }
@@ -754,6 +759,59 @@
     return null;
   }
 
+  /* ── Multi-clip ghost notes, MPE expression lanes, velocity deviation & Live 12 transforms ── */
+  function setGhostClips(clips) {
+    const M = HX.prMpeMulti;
+    const f = currentPair();
+    const activeId = f ? f.clip.id : state.clipId;
+    state.ghostClips = M && M.normalizeGhostClips
+      ? M.normalizeGhostClips(clips, activeId)
+      : (Array.isArray(clips) ? clips.slice() : []);
+    state.dirty = true;
+    draw();
+    return state.ghostClips;
+  }
+
+  function getGhostClips() {
+    return state.ghostClips.slice();
+  }
+
+  function setExpressionLane(laneId) {
+    state.expressionLane = laneId || 'velocity';
+    if (state.lanesCtl && state.lanesCtl.setLane) state.lanesCtl.setLane(state.expressionLane);
+    return state.expressionLane;
+  }
+
+  function getExpressionLane() {
+    return state.lanesCtl && state.lanesCtl.getLane ? state.lanesCtl.getLane() : state.expressionLane;
+  }
+
+  function setVelocityDeviation(range) {
+    const M = HX.prMpeMulti;
+    const f = currentPair();
+    if (!f || !M || !M.setVelocityDeviation) return null;
+    const c = f.clip;
+    const before = cloneNotes(c.notes);
+    const res = M.setVelocityDeviation(before, range, { selectedIds: state.selected });
+    return commitGesture(f.track, c, res.label, before, { edits: res.edits, afterNotes: res.afterNotes });
+  }
+
+  function applyTransform(name, opts) {
+    const M = HX.prMpeMulti;
+    const f = currentPair();
+    if (!f || !M || typeof M[name] !== 'function') return null;
+    const c = f.clip;
+    const before = cloneNotes(c.notes);
+    const res = M[name](before, Object.assign({}, opts || {}, { selectedIds: state.selected }));
+    if (!res) return null;
+    if (res.kind === 'add') {
+      if (!res.added || !res.added.length) return null;
+      return commitGesture(f.track, c, res.label, before, { added: res.added, afterNotes: res.afterNotes });
+    }
+    if (!res.edits || !res.edits.length) return null;
+    return commitGesture(f.track, c, res.label, before, { edits: res.edits, afterNotes: res.afterNotes });
+  }
+
   /* ── drawing ── */
   function draw() {
     if (!state.root || !state.gridCv || !state.keysCv) return;
@@ -820,6 +878,17 @@
     }
     ctx.globalAlpha = 1;
 
+    if (HX.prMpeMulti && HX.prMpeMulti.drawGhostNotes && state.ghostClips && state.ghostClips.length) {
+      HX.prMpeMulti.drawGhostNotes(ctx, state.ghostClips, c, {
+        xOfBeat,
+        yOfPitch,
+        zoom: state.zoom,
+        rowH: ROW_H,
+        gw,
+        gh,
+      });
+    }
+
     (c.notes || []).forEach((n) => {
       const nx = xOfBeat(n.t);
       const nw = Math.max(4, n.len * state.zoom - 1);
@@ -850,6 +919,7 @@
       }
     });
     updateReadout(c);
+    if (state.lanesCtl && state.lanesCtl.draw) state.lanesCtl.draw();
     state.dirty = false;
   }
 
@@ -1140,6 +1210,13 @@
       { id: 'generateRhythm', label: 'Generate Rhythm…' },
       { id: 'generateSeed', label: 'Generate Seed…' },
     ].filter((d) => midiToolAvailable(d.id));
+    if (HX.prMpeMulti) {
+      TOOL_DEFS.push(
+        { id: 'ornament', label: 'Ornament…' },
+        { id: 'span', label: 'Span…' },
+        { id: 'connect', label: 'Connect…' }
+      );
+    }
 
     const toolPanel = h('div.pr-tool-panel', { hidden: true, role: 'region', 'aria-label': 'MIDI tool parameters' });
 
@@ -1219,6 +1296,14 @@
         controls.push(numField('minPitch', 'Min', 48, 0, 127, 1));
         controls.push(numField('maxPitch', 'Max', 72, 0, 127, 1));
         controls.push(numField('densityPct', 'Density %', 50, 5, 100, 5));
+      } else if (toolId === 'ornament') {
+        controls.push(numField('offsetBeats', 'Offset (beats)', 0.0625, 0.015625, 1, 0.0625));
+        controls.push(numField('pitchOffset', 'Pitch ±', 0, -12, 12, 1));
+        controls.push(numField('velScale', 'Vel scale', 0.65, 0.1, 1.5, 0.05));
+      } else if (toolId === 'span') {
+        controls.push(numField('factor', 'Factor', 1.5, 0.1, 8, 0.1));
+      } else if (toolId === 'connect') {
+        controls.push(chkField('samePitchOnly', 'Same pitch only', false));
       }
 
       const applyBtn = h('button.btn', {
@@ -1249,6 +1334,19 @@
             o.count = cnt > 0 ? cnt : null;
             o.minPitch = Number(fields.minPitch.value); o.maxPitch = Number(fields.maxPitch.value);
             o.density = Number(fields.densityPct.value) / 100;
+          } else if (toolId === 'ornament') {
+            applyTransform('ornament', {
+              offsetBeats: Number(fields.offsetBeats.value),
+              pitchOffset: Number(fields.pitchOffset.value),
+              velScale: Number(fields.velScale.value),
+            });
+            return;
+          } else if (toolId === 'span') {
+            applyTransform('span', { factor: Number(fields.factor.value) });
+            return;
+          } else if (toolId === 'connect') {
+            applyTransform('connect', { samePitchOnly: !!fields.samePitchOnly.checked });
+            return;
           }
           applyMidiTool(toolId, o);
         },
@@ -1320,6 +1418,37 @@
     state.drawBtn = drawBtn;
     state.quantBtn = quantBtn;
 
+    if (HX.prMpeMulti && HX.prMpeMulti.mountExpressionLanes) {
+      state.lanesCtl = HX.prMpeMulti.mountExpressionLanes(root, {
+        initialLane: state.expressionLane,
+        onLaneChange: (id) => { state.expressionLane = id; },
+        getContextData: () => {
+          const pair = currentPair();
+          if (!pair) return null;
+          return {
+            clip: pair.clip,
+            color: pair.track.color || '#8eaab8',
+            selected: state.selected,
+            zoom: state.zoom,
+            xOfBeat,
+            beatOfX,
+          };
+        },
+        onVelocitySet: (note, vel) => {
+          const pair = currentPair();
+          if (!pair || !note) return;
+          const before = cloneNotes(pair.clip.notes);
+          const next = cloneNotes(pair.clip.notes);
+          const target = next.find((x) => x.noteId === note.noteId);
+          if (!target) return;
+          target.vel = Math.max(1, Math.min(127, vel));
+          const edits = target.noteId ? [{ noteId: target.noteId, velocity: target.vel }] : [];
+          commitGesture(pair.track, pair.clip, 'Edit note velocity', before, { edits, afterNotes: next });
+        },
+        onMpeChange: () => { state.dirty = true; draw(); },
+      });
+    }
+
     updateMpeBadge(t.id, c);
     loadTrackMpe(t, c);
 
@@ -1375,6 +1504,12 @@
     midiToolAvailable,
     commitGesture,
     pickMemberChannel,
+    setGhostClips,
+    getGhostClips,
+    setExpressionLane,
+    getExpressionLane,
+    setVelocityDeviation,
+    applyTransform,
     MIXED_REFUSAL,
   };
 })();
