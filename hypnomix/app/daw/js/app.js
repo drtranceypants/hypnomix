@@ -104,6 +104,47 @@
   };
   HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
 
+  /* ── UI text & button scale (shared with main HypnoMix app via hx_ui_scale) ── */
+  const UI_SCALES = [
+    { key: 'normal', label: '100%', name: 'Normal (100%)' },
+    { key: 'large', label: '115%', name: 'Large (115%)' },
+    { key: 'xl', label: '130%', name: 'XL (130%)' },
+  ];
+  const syncScaleBtn = (s) => {
+    const entry = UI_SCALES.find((x) => x.key === s) || UI_SCALES[0];
+    const btn = HX.$('#btnScale');
+    if (btn) {
+      btn.textContent = entry.label;
+      btn.setAttribute('aria-label', 'Text size: ' + entry.name);
+      btn.classList.toggle('on', entry.key !== 'normal');
+    }
+  };
+  HX.setScale = function (scale) {
+    const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'normal';
+    document.documentElement.dataset.scale = s;
+    S.ui.scale = s;
+    try { localStorage.setItem('hx_ui_scale', s); } catch (e) {}
+    syncScaleBtn(s);
+    HX.emit('scale', s);
+  };
+  HX.cycleScale = function () {
+    const cur = document.documentElement.dataset.scale || 'normal';
+    const idx = UI_SCALES.findIndex((x) => x.key === cur);
+    const next = UI_SCALES[(idx + 1) % UI_SCALES.length].key;
+    HX.setScale(next);
+  };
+  syncScaleBtn(document.documentElement.dataset.scale || 'normal');
+  const btnScale = HX.$('#btnScale');
+  if (btnScale) btnScale.addEventListener('click', () => HX.cycleScale());
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'hx_ui_scale') {
+      const s = UI_SCALES.some((x) => x.key === e.newValue) ? e.newValue : 'normal';
+      document.documentElement.dataset.scale = s;
+      S.ui.scale = s;
+      syncScaleBtn(s);
+    }
+  });
+
   /* ── transport bar ── */
   HX.$('#btnPlay').addEventListener('click', () => HX.toggle());
   HX.$('#btnStop').addEventListener('click', () => HX.stop());
