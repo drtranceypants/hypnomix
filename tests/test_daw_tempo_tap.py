@@ -86,9 +86,9 @@ class PageMarkup(unittest.TestCase):
         self.assertEqual(DW._events(body), [])
         # Frontend: mcp.js READS regex matches tempo_get_map but not tempo_set_points / tempo_set_meter
         mcp_js = read("js/mcp.js")
-        m = re.search(r"const READS = /([^/]+)/;", mcp_js)
+        m = re.search(r"const READS = /(.+)/;", mcp_js)
         self.assertIsNotNone(m)
-        pat = re.compile(m.group(1))
+        pat = re.compile(m.group(1).replace(r"\/", "/"))
         self.assertIsNotNone(pat.search("tempo_get_map"))
         self.assertIsNone(pat.search("tempo_set_points"))
         self.assertIsNone(pat.search("tempo_set_meter"))
