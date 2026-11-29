@@ -325,6 +325,10 @@
       tool('#gridBtn', 'Auto', 'Grid and snap · ⌥1 narrower · ⌥2 wider · ⌥3 triplet · ⌥4 snap · right-click the ruler', () => openGridMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
+      h('div.arr-zoom.arr-loc', { role: 'group', 'aria-label': 'Locators' },
+        tool('.zb#locPrevBtn', '◀', 'Jump to previous locator', () => { if (HX.locators) HX.locators.jumpPrev(); }, { 'aria-label': 'Previous locator' }),
+        tool('#locSetBtn', 'Set', 'Add a locator at the playhead', () => { if (HX.locators) HX.locators.add(); }, { 'aria-label': 'Set locator at playhead' }),
+        tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })),
       tool('#addTrackBtn', 'Add track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
     root.append(h('div.arr-top', null, topLeft, tools));
@@ -830,6 +834,8 @@
       ctx.fillText(s.name, Math.max(x0, 0) + 5, TOP_OVW + TOP_SEC / 2);
       ctx.restore();
     });
+    // locator flags in the ruler
+    if (HX.locators) HX.locators.draw(ctx, w, X, TOP_OVW, TOP_SEC, colors);
     /* loop brace: body and end handles (drag either end or the body) */
     const Lp = S.session.loop, ly = TOP_OVW + TOP_SEC;
     const lx0 = X(Lp.start), lx1 = X(Lp.end), lw = Math.max(0, lx1 - lx0);
@@ -1258,6 +1264,9 @@
   function bindTop() {
     topCv.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      const rect = topCv.getBoundingClientRect();
+      const loc = HX.locators && HX.locators.hitAt(e.clientX - rect.left, e.clientY - rect.top, X, TOP_OVW, TOP_SEC);
+      if (loc) return HX.locators.openMenu(loc, e.clientX, e.clientY);
       openGridMenu(e.clientX, e.clientY);
     });
     topCv.addEventListener('pointerdown', (e) => {
@@ -1314,7 +1323,12 @@
         topCv.addEventListener('pointercancel', up);
         return;
       }
-      if (y < TOP_OVW + TOP_SEC) { const s = S.session.sections.find((s) => B(x) >= s.start && B(x) < s.start + s.len); if (s) return HX.locate(s.start); }
+      if (y < TOP_OVW + TOP_SEC) {
+        const loc = HX.locators && HX.locators.hitAt(x, y, X, TOP_OVW, TOP_SEC);
+        if (loc) return HX.locators.jumpTo(loc.id);
+        const s = S.session.sections.find((s) => B(x) >= s.start && B(x) < s.start + s.len);
+        if (s) return HX.locate(s.start);
+      }
       HX.locate(snap(B(x)));
     });
     const LOOP_CUR = { loopL: 'w-resize', loopR: 'e-resize', loopBody: 'grab' };
