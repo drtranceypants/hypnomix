@@ -325,6 +325,7 @@ READ_ONLY_TOOLS = frozenset("""
     plugin_scan_status plugin_blocklist plugin_rescan
     engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
     plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
+    transport_set_click midi_note_preview session_list_templates session_save_template
 """.split())
 # Tools the page may not call through POST /mcp: the meter stream's address and token are the app's (daw_meters.py
 # relays the stream on the app's own origin), so neither reaches a page or the Assistant.
@@ -610,7 +611,10 @@ class Engine:
             elif not self.dummy:
                 argv += audio_args(args)
             if self.new:                               # after "--" a name is a name, never an option
-                argv += ["--new", "--", str(Path(self.new[0]) / self.new[1]), self.new[1]]
+                argv += ["--new"]
+                if len(self.new) > 2 and self.new[2]:
+                    argv += ["--template", str(self.new[2])]
+                argv += ["--", str(Path(self.new[0]) / self.new[1]), self.new[1]]
             elif self.session:
                 sp = Path(self.session)
                 argv += ["--", str(sp.parent), sp.stem]
@@ -807,8 +811,10 @@ class Engine:
             raise ValueError(f"not a usable folder ({getattr(e, 'strerror', None) or e})") from None
         return str(d), name
 
-    def new_session(self, folder, name):
-        new = self.check_new(folder, name)
+    def new_session(self, folder, name, template=None):
+        d, n = self.check_new(folder, name)
+        tpl = str(template).strip() if template else ""
+        new = (d, n, tpl) if tpl else (d, n)
         if self.binary() is None:
             self.attach()
             if self.mode != "attached":              # nothing answered either: there is no engine at all, so say that
@@ -1000,6 +1006,7 @@ class Engine:
                         threading.Thread(target=engine_addon.note_ran, args=(ran,), daemon=True).start()   # removing old versions can take a moment
                     except Exception:
                         pass
+                    threading.Thread(target=self.restore_click, daemon=True).start()
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
             self._say(f"(reading the engine's output stopped: {ex})")
             try:
@@ -1118,9 +1125,56 @@ class Engine:
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
+        if code == 200:
+            self._remember_click(payload, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
+
+    def _session_dir(self):
+        """The open session's folder, or None when no session is known."""
+        if self.session:
+            p = Path(self.session)
+            return p.parent if p.is_file() or p.suffix == ".ardour" else p
+        if self.new:
+            return Path(self.new[0]) / self.new[1]
+        return None
+
+    def _remember_click(self, payload, raw):
+        """Keep the session's click settings (enabled, gain_db, record_only, emphasis) in the session folder so they
+        can be sent again on open or restart (the headless engine does not save them in the session file)."""
+        try:
+            msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+            res = json.loads(raw or b"{}")
+        except ValueError:
+            return
+        if not isinstance(msg, dict) or msg.get("method") != "tools/call":
+            return
+        pr = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        if str(pr.get("name") or "").replace("/", "_") != "transport_set_click":
+            return
+        if not isinstance(res, dict) or res.get("error") or (res.get("result") or {}).get("isError"):
+            return
+        args = pr.get("arguments") if isinstance(pr.get("arguments"), dict) else {}
+        folder = self._session_dir()
+        if folder and args:
+            click_write(folder, args)
+
+    def restore_click(self):
+        """Re-send the session's saved click settings to the engine when it offers transport_set_click."""
+        folder = self._session_dir()
+        if not folder or not self.connected():
+            return False
+        saved = click_read(folder)
+        if not saved:
+            return False
+        if not any(t.get("name") == "transport_set_click" for t in self.tools(ttl=0)):
+            return False
+        try:
+            self.call("tools/call", {"name": "transport_set_click", "arguments": saved})
+            return True
+        except Exception:
+            return False
 
     def _read_tool(self, url, tool, args):
         """One read sent straight to the engine (no unsaved tracking: it only reads) -> its structured reply, or None."""
@@ -1279,6 +1333,51 @@ def _expand_import_paths(payload):
     if not hit:
         return payload
     return json.dumps(msg).encode() if isinstance(payload, (bytes, bytearray, str)) else msg
+
+
+CLICK_FILE = ".hypnomix-click.json"
+
+
+def _click_clean(data):
+    """Keep only valid transport_set_click fields: enabled, gain_db (-40..+6), record_only, emphasis."""
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for k in ("enabled", "record_only", "emphasis"):
+        if isinstance(data.get(k), bool):
+            out[k] = data[k]
+    g = data.get("gain_db")
+    if isinstance(g, (int, float)) and not isinstance(g, bool):
+        out["gain_db"] = max(-40.0, min(6.0, float(g)))
+    return out
+
+
+def click_read(session_dir):
+    """Read the session's saved click settings from .hypnomix-click.json, or {} when none are kept."""
+    try:
+        p = Path(session_dir) / CLICK_FILE
+        if not p.is_file():
+            return {}
+        return _click_clean(json.loads(p.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+
+
+def click_write(session_dir, updates):
+    """Merge valid click fields into <session_dir>/.hypnomix-click.json (best effort; never breaks a call)."""
+    clean = _click_clean(updates)
+    if not clean:
+        return {}
+    try:
+        d = Path(session_dir)
+        if not d.is_dir():
+            return {}
+        cur = click_read(d)
+        cur.update(clean)
+        (d / CLICK_FILE).write_text(json.dumps(cur, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return cur
+    except OSError:
+        return {}
 
 
 def _err(rid, code, message):
@@ -1593,8 +1692,9 @@ def handle_post(path, body):
         return _unsaved(body) or (200, ENGINE.open(target))
     if path == "/api/daw/new":
         folder, name = _text(body, "folder"), _text(body, "name")
+        template = _text(body, "template", required=False)
         ENGINE.check_new(folder, name)                # a name that cannot be used is refused before anything is asked or saved
-        return _unsaved(body) or (200, ENGINE.new_session(folder, name))
+        return _unsaved(body) or (200, ENGINE.new_session(folder, name, template=template))
     if path == "/api/daw/import":                     # another DAW's project -> a new session (a job; the page polls)
         return 200, import_start(_text(body, "path"), _text(body, "out", required=False),
                                  allow_outside=body.get("allow_outside") is True)

@@ -72,6 +72,13 @@
       <button class="tbtn" id="btnMetro" data-info="Metronome · O (or K)" aria-label="Metronome">
         <svg viewBox="0 0 16 16"><path d="M5 14h6L9.2 3H6.8L5 14zm3-8.5 4-3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       </button>
+      <button class="tbtn" id="btnClickOpts" hidden data-info="Metronome click level (-40 to +6 dB), record-only and downbeat emphasis" aria-label="Click settings">▾</button>
+      <select class="count-in" id="countInSel" hidden aria-label="Recording count-in" data-info="Recording count-in length (0, 1, 2 or 4 bars, saved with the session)">
+        <option value="0">Count-in: Off</option>
+        <option value="1">1 bar</option>
+        <option value="2">2 bars</option>
+        <option value="4">4 bars</option>
+      </select>
       <span class="sep"></span>
       <button class="tbtn" id="btnStart" data-info="Go to start · Home / Return" aria-label="Go to start">
         <svg viewBox="0 0 16 16"><path d="M4 3v10M13 3 6 8l7 5z" fill="currentColor"/></svg>
@@ -180,6 +187,7 @@
 <script src="js/regions.js"></script>
 <script src="js/warp.js"></script>
 <script src="js/warpctl.js"></script>
+<script src="js/batchd.js"></script>
 <script src="js/transport.js"></script>
 <script src="js/live.js"></script>
 <script src="js/trackview.js"></script>

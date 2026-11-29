@@ -537,6 +537,21 @@ says to ask the Assistant. After each change the page reads `region_get_warp` ba
 `warpEngine` and `followTempo` too, so a change made elsewhere shows up. Tested with stand-ins
 (`tests/test_daw_warpctl.py`) and in a browser against a development build of the engine.
 
+**Batch D controls** (`daw/js/batchd.js`, with small hooks in `app.js`, `arrange.js`, `devices.js`, `live.js` and `daw.py`).
+Each control shows only when the engine's `tools/list` has its tool (the mock session shows them all). Transport:
+`transport_set_click {enabled, gain_db -40..+6, record_only, emphasis}` (the engine keeps these only while it runs, so
+the app writes them to `.hypnomix-click.json` in the session's folder after each successful call and sends them again
+when its engine starts on a session, an Open or a restart) and `transport_set_count_in {bars 0|1|2|4}` (saved in the
+session file: read back from `transport_get_state`, never re-sent). MIDI clip detail: key buttons call
+`midi_note_preview` once per click; Add note is a history op that calls `midi_note_edit {regionId, add:[...]}` (undone
+with the engine's own step *edit midi notes*, so ⌘Z takes it back) and previews once. Audio regions: `region_reverse` and `region_slip` (history ops with engine undo steps *reverse region*
+and *slip region*), from the region right-click menu and from Reverse / Slip rows in the clip detail (Tab reaches them).
+Slip takes beats with positive = later; the engine adds `delta_samples` to the region's start in its source (a positive
+delta plays the audio earlier), so the view sends the negative. The metronome button stays on every engine: with
+`transport_set_click` it switches the engine's click (the page's own blip is silent), without it the page's own click.
+Templates (engine panel): `session_save_template`, `session_list_templates` and New from template, which passes
+`template` to `POST /api/daw/new` (`--new --template NAME`). Tested with stand-ins (`tests/test_daw_batchd.py`).
+
 **Takes and comping** (`daw/js/takes.js`, with small hooks in `arrange.js`, `store.js` and `regions.js`). On the
 engine a track's takes are its playlists named `<track>.take N` (`take_list`); the track plays its comp, its active
 playlist. A recording pass lands on the comp and also goes into a new take (the engine's session option

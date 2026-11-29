@@ -45,6 +45,8 @@ READ_ONLY = frozenset({
     # (engine 0.3.0): each only reads what the engine holds. plugin_inline_display draws a picture for the page: never offered.
     "engine_get_latency", "track_get_latency", "scene/list", "vca_list", "midi_capture_status", "plugin_inline_display",
     "macro_list", "rack_list", "plugin_get_files", "io_list_hardware", "track_get_io", "track_freeze_state", "midi_map_list",
+    # batch D: listing saved session templates is a pure read.
+    "session_list_templates",
 })
 
 
@@ -678,6 +680,13 @@ TITLES = {
     "track_freeze": "Freeze a track", "track_unfreeze": "Unfreeze a track", "midi_map_learn_start": "Start MIDI learn",
     "midi_map_learn_cancel": "Cancel MIDI learn", "midi_map_set": "Change a MIDI mapping", "midi_map_remove": "Remove a MIDI mapping",
     "midi_map_clear": "Clear every MIDI mapping",
+    "transport_set_click": "Switch the metronome click on or off",
+    "transport_set_count_in": "Set the recording count-in",
+    "midi_note_preview": "Preview a MIDI note",
+    "region_reverse": "Reverse a region",
+    "region_slip": "Slip a region's audio",
+    "session_save_as": "Save the session to a new folder",
+    "session_save_template": "Save the session as a template",
 }
 
 
@@ -803,6 +812,14 @@ UNDO_NOTES = {
     "rack_delete": ("none", "The engine does not list it as an undo step, and removing the plug-ins with it loses their settings; make the rack again to group them."),
     "cue_record_arm": ("none", "Only arms a slot to record: disarm it with another card. What it records is a new clip in the slot."),
     "cue_record_stop": ("none", "Stops recording into the slot; the clip it recorded stays in the slot (clear the slot with another card to remove it)."),
+    # batch D
+    "transport_set_click": ("play", "Playback only: nothing in the session's content changes."),
+    "transport_set_count_in": ("back", "Not an engine undo step: set the old count-in again with another card."),
+    "midi_note_preview": ("play", "Playback only: nothing in the session's content changes."),
+    "region_reverse": ("step", "One undo step in the engine: Undo reverses it back."),
+    "region_slip": ("step", "One undo step in the engine: Undo slips it back."),
+    "session_save_as": ("none", "Writes a new session copy; the original session is untouched."),
+    "session_save_template": ("none", "Writes a template outside the session; the session itself does not change."),
 }
 UNDO_TEXT = {
     "step": "One undo step in the engine: Undo takes it back.",
@@ -997,13 +1014,13 @@ CORE = frozenset("""
 GROUPS = ("regions", "markers", "transport", "plugins", "tracks", "session", "midi", "cues", "mpe", "automation", "tempo",
           "other")
 GROUP_ABOUT = {
-    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), peaks, remove, effects on one audio region",
+    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), reverse, slip, peaks, remove, effects on one audio region",
     "markers": "markers and the loop / punch ranges",
-    "transport": "play, stop, move the playhead, loop and speed",
+    "transport": "play, stop, move the playhead, loop and speed, the metronome click and the count-in",
     "plugins": "the rest of the plug-in tools: other ways to set a parameter, reorder, place, add by unique id",
     "tracks": "add, rename, select, arm, colour, reorder or remove tracks and buses, sends, fader by position, import audio, takes and comping, group tracks",
-    "session": "rename, snapshots, mixer scenes, bounce the mix to a file",
-    "midi": "MIDI regions and notes",
+    "session": "rename, snapshots, mixer scenes, bounce the mix to a file, save as, session templates",
+    "midi": "MIDI regions and notes, preview a note",
     "cues": "the Session view's clip slots: list, fill, launch, stop, scenes",
     "mpe": "MIDI inputs and MPE: the controller ports and their flags, a track's MIDI input, the per-note input monitor, a track's MPE mode",
     "automation": "automation lanes: a route's controls and what it carries, read and write points (level moves as gentle S-curves), clear, playback state",
@@ -1029,6 +1046,8 @@ OPTIONAL_GROUPS = {"mpe": MPE_TOOLS, "automation": AUTOMATION_TOOLS, "tempo": TE
 # the other warp tools, so no new group and nothing more in the core; offered only when the engine lists them.
 LIVE_WARP_TOOLS = frozenset("""region_set_warp_mode region_set_follow_tempo region_bake_warp warp_status
     warp_set_options""".split())
+BATCHD_TOOLS = frozenset("""transport_set_click transport_set_count_in midi_note_preview region_reverse region_slip
+    session_save_as session_save_template session_list_templates""".split())
 
 
 def groups_for(names):

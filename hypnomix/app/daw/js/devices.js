@@ -788,8 +788,10 @@
         h('span', null, 'Fade out'), h('span', null, Math.round(HX.beatsToSec(c.fadeOut) * 1000) + ' ms'),
         h('span', null, 'Source'), h('span', { title: c.source || '' }, c.real ? (c.source || 'HypnoMix Studio region') : 'mock peaks'),
         c.kind === 'audio' ? h('div.clip-actions', null, h('button.btn.sm#clipNormBtn', { type: 'button', 'data-info': 'Normalize clip peak (changes clip gain only)', onclick: () => HX.normalizeClip && HX.normalizeClip(c.id) }, 'Normalize…')) : null,
-        HX.warpctl ? HX.warpctl.rows(t, c) : []),   /* Warp, Follow tempo, Mode (js/warpctl.js) */
-      cv);
+        HX.warpctl ? HX.warpctl.rows(t, c) : [],   /* Warp, Follow tempo, Mode (js/warpctl.js) */
+        HX.batchd ? HX.batchd.regionRows(t, c) : []),   /* Reverse, Slip (js/batchd.js) */
+      cv,
+      HX.batchd && c.kind === 'midi' ? HX.batchd.midiRoll(t, c) : null);
     chain.append(wrap);
     /* the envelope first (it puts the canvas in its own column), then the warp strip on top of the canvas */
     if (HX.envelope && c.kind !== 'midi') HX.envelope.mount(wrap, cv, t, c, () => drawClipDetail(cv, t, c));

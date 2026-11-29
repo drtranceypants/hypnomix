@@ -953,6 +953,18 @@
       const items = [];
       if (c.kind === 'audio') {
         items.push({ label: 'Normalize…', run: () => HX.normalizeClip && HX.normalizeClip(c.id) });
+        if (HX.batchd && HX.batchd.canReverse()) {
+          items.push({ label: 'Reverse region', run: () => HX.batchd.reverseRegion(row.t, c) });
+        }
+        if (HX.batchd && HX.batchd.canSlip()) {
+          items.push({ label: 'Slip audio…', run: () => {
+            const ans = typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null;
+            if (ans == null) return;
+            const beats = Number(ans);
+            if (!isFinite(beats) || beats === 0) return;
+            HX.batchd.slipRegion(row.t, c, HX.batchd.slipDelta(beats));
+          } });
+        }
       }
       items.push({ label: c.muted ? 'Unmute' : 'Mute', run: () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: row.t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]) });
       items.push({ label: 'Delete', run: () => HX.commit('Delete ' + c.name, [{ trackId: row.t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: row.t.clips.indexOf(c) }, after: null }]) });
