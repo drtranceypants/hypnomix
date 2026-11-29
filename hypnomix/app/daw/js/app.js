@@ -111,6 +111,8 @@
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
   HX.$('#btnFollow').addEventListener('click', () => { if (HX.arrange) HX.arrange.toggleFollow(); });
+  const btnAutoMode = HX.$('#btnAutoMode');
+  if (btnAutoMode) btnAutoMode.addEventListener('click', () => { if (HX.auto && HX.auto.toggleMode) HX.auto.toggleMode(); });
   HX.toggleMetro = () => {
     if (HX.batchd && HX.mcp.connected && HX.batchd.canClick()) {   /* K and the command list too: the engine's own click */
       HX.batchd.setClick({ enabled: !T.metro }).catch((e) => HX.toast(e.message));
@@ -852,6 +854,20 @@
     const a = document.activeElement;
     return !byMouse && !!a && a !== document.body && !!a.closest('button, a[href], summary, [role="button"], .th');
   };
+  /* Momentary key latching (Ableton Live 12 parity): holding A, S, or Tab for >= 500 ms and releasing reverts the toggle. */
+  HX.LATCH_MS = 500;
+  const latchMap = new Map();
+  const latchNow = () => (typeof HX._now === 'function' ? HX._now() : Date.now());
+  const latchStart = (tok, revert) => { latchMap.set(tok, { downAt: latchNow(), revert }); };
+  document.addEventListener('keyup', (e) => {
+    const tok = e.key === 'Tab' ? 'tab' : String(e.key || '').toLowerCase();
+    const entry = latchMap.get(tok);
+    if (!entry) return;
+    latchMap.delete(tok);
+    if (latchNow() - entry.downAt >= HX.LATCH_MS) entry.revert();
+  });
+  window.addEventListener('blur', () => { latchMap.clear(); });
+
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey && e.key.toLowerCase() === 's') {            /* the browser's own "save page" is never wanted here */
@@ -878,7 +894,14 @@
     if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
     if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
-    if (!mod && !e.shiftKey && e.key === 'Tab') { e.preventDefault(); return HX.toggleSessionArrange(); }
+    if (!mod && !e.shiftKey && e.key === 'Tab') {
+      e.preventDefault();
+      if (e.repeat) return;
+      const prevView = S.ui.view;
+      HX.toggleSessionArrange();
+      latchStart('tab', () => { if (S.ui.view !== prevView) HX.setView(prevView); });
+      return;
+    }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
@@ -917,8 +940,22 @@
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
       case k === '+' || k === '=': HX.zoomBy(HX.tv.ZOOM_STEP); break;
       case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
+      case (k === 'a' || k === 'A') && !e.altKey && !e.shiftKey && S.ui.view === 'arrange' && !!(HX.auto && HX.auto.setMode): {
+        e.preventDefault();
+        if (e.repeat) break;
+        const prevMode = !!HX.auto.mode;
+        HX.auto.setMode(!prevMode);
+        latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
+        break;
+      }
       case (k === 'm' || k === 'M') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); break;
-      case (k === 's' || k === 'S') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'solo' }, !sel.solo, (sel.solo ? 'Unsolo ' : 'Solo ') + sel.name); break;
+      case (k === 's' || k === 'S') && sel && !sel.isMaster: {
+        if (e.repeat) break;
+        const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
+        HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
+        latchStart('s', () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+        break;
+      }
       case /^[1-8]$/.test(k) && S.ui.view === 'session': HX.launchScene(+k - 1); break;
       case k === '?': HX.showHelp(); break;
       default: return;
