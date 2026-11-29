@@ -537,6 +537,9 @@ says to ask the Assistant. After each change the page reads `region_get_warp` ba
 `warpEngine` and `followTempo` too, so a change made elsewhere shows up. Tested with stand-ins
 (`tests/test_daw_warpctl.py`) and in a browser against a development build of the engine.
 
+**On-Clip Warp Markers UI & Warp Modes** (`daw/js/warp_ui.js`, extending `HX.warp` with hooks in `devices.js` and `arrange.js`).
+In the Clip Inspector for audio clips, adds a **Live Warp** toggle, Warp Mode selector (`Beats`, `Tones`, `Texture`, `Re-Pitch`, `Complex`, `Complex Pro` with `Formants %` and `Envelope` controls), and a yellow warp marker model (`clip.warpMarkers = [{ sourceBeat, targetBeat }]`) with `addMarker`, `moveMarker`, and `removeMarker` clamped monotonically so markers never cross. Every edit commits as a single reversible undo step via `HX.commit` (wired to `region_set_warp` when connected, local mock in Demo mode). Warped audio clips draw yellow warp marker flags on the Arrangement canvas (`HX.warp.drawArrangeFlags`). Tested in `tests/test_daw_warp_ui.py`.
+
 **Batch D controls** (`daw/js/batchd.js`, with small hooks in `app.js`, `arrange.js`, `devices.js`, `live.js` and `daw.py`).
 Each control shows only when the engine's `tools/list` has its tool (the mock session shows them all). Transport:
 `transport_set_click {enabled, gain_db -40..+6, record_only, emphasis}` (the engine keeps these only while it runs, so

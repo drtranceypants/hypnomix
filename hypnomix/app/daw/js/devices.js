@@ -789,6 +789,7 @@
         h('span', null, 'Source'), h('span', { title: c.source || '' }, c.real ? (c.source || 'HypnoMix Studio region') : 'mock peaks'),
         c.kind === 'audio' ? h('div.clip-actions', null, h('button.btn.sm#clipNormBtn', { type: 'button', 'data-info': 'Normalize clip peak (changes clip gain only)', onclick: () => HX.normalizeClip && HX.normalizeClip(c.id) }, 'Normalize…')) : null,
         HX.warpctl ? HX.warpctl.rows(t, c) : [],   /* Warp, Follow tempo, Mode (js/warpctl.js) */
+        HX.warp && HX.warp.inspectorRows ? HX.warp.inspectorRows(t, c) : [],   /* Live 12 Warp Modes & Markers (js/warp_ui.js) */
         HX.batchd ? HX.batchd.regionRows(t, c) : []),   /* Reverse, Slip (js/batchd.js) */
       cv,
       HX.batchd && c.kind === 'midi' ? HX.batchd.midiRoll(t, c) : null);
