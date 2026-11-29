@@ -317,7 +317,7 @@ class TestDawClickEverything(unittest.TestCase):
         chip.click();
         var pop1 = document.body.querySelector('.hx-swatches');
         var swatches = pop1 ? pop1.querySelectorAll('button') : [];
-        var labels = swatches.map(function (b) { return b.getAttribute('aria-label'); });
+        var labels = swatches.map(function (b) { return b.getAttribute('aria-label') || (b.textContent || '').trim(); });
         document.fire('keydown', { key: 'Escape' });
         var afterEsc = !!document.body.querySelector('.hx-swatches');
         var escWentOn = later;
@@ -330,7 +330,7 @@ class TestDawClickEverything(unittest.TestCase):
         print(JSON.stringify({ opened: !!pop1, labels: labels, afterEsc: afterEsc, escWentOn: escWentOn, escNoPop: escNoPop, reopened: reopened, afterView: afterView }));
         """)
         self.assertTrue(out["opened"])
-        self.assertEqual(out["labels"], ["Colour #e06c75", "Colour #98c379", "Colour #61afef"])
+        self.assertEqual(out["labels"], ["Colour #e06c75", "Colour #98c379", "Colour #61afef", "Assign Track Color to Clips"])
         self.assertFalse(out["afterEsc"])
         self.assertEqual(out["escWentOn"], 0)      # the Escape that closed the swatches did not also cancel an Assistant card
         self.assertEqual(out["escNoPop"], 1)       # with the swatches shut, Escape reaches the page's own handler again

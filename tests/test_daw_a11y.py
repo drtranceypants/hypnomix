@@ -138,19 +138,24 @@ HX.mountMixer();
 function swatches() { var p = document.body.querySelector('.hx-swatches'); return p ? p.querySelectorAll('button') : []; }
 var chip = viewMixer.querySelector('.chip');
 chip.focus(); chip.click();
+function btnName(b) {
+  if (b && b.attrs && (b.attrs['aria-label'] || b.attrs.title)) return b.attrs['aria-label'] || b.attrs.title;
+  return ((b && (b.textContent || b.text || b.nodeValue)) || ((b && b.kids) || []).map(function (k) { return typeof k === 'string' ? k : (k && (k.textContent || k.text || k.nodeValue)) || ''; }).join('')).trim();
+}
 var out = { n: swatches().length, focusLabel: document.activeElement.attrs['aria-label'], focusOn: document.activeElement.cls.indexOf('on') >= 0 };
-/* Verify Tab wraps forward from last swatch (#888, index 2) to first (#111111, index 0), and Shift+Tab wraps back to last */
+/* Verify Tab moves from #888 (index 2) to Assign Track Color to Clips (index 3), wraps forward to #111111 (index 0), and Shift+Tab wraps back to index 3 */
 docKey('Tab');
-out.afterTabFromLast = document.activeElement.attrs['aria-label'];
+out.afterTabToAction = btnName(document.activeElement);
+docKey('Tab');
+out.afterTabFromLast = btnName(document.activeElement);
 docKey('Tab', { shiftKey: true });
-out.afterShiftTabFromFirst = document.activeElement.attrs['aria-label'];
+out.afterShiftTabFromFirst = btnName(document.activeElement);
 /* a dialog over the popover keeps its own keys: Tab and Escape are left alone */
 var dlg = new El('div'); dlg.classList.add('hx-confirm'); document.body.append(dlg);
 var held = document.activeElement, tabUnder = docKey('Tab'), escUnder = docKey('Escape');
 out.underDialog = { prevented: !!(tabUnder.defaultPrevented || escUnder.defaultPrevented), focusKept: document.activeElement === held, open: swatches().length };
 dlg.remove(); cardEscapes = 0;
 /* Verify every dynamically built button in the mixer strip + colour popover has an accessible name */
-function btnName(b) { return (b.attrs && (b.attrs['aria-label'] || b.attrs.title)) || (b.textContent || '').trim(); }
 out.unnamedMixerBtns = viewMixer.querySelectorAll('button').concat(swatches()).filter(function (b) { return !btnName(b); }).length;
 var esc = docKey('Escape');
 out.afterEsc = { open: swatches().length, backOnChip: document.activeElement === chip, cardEscapes: cardEscapes, prevented: !!esc.defaultPrevented };
@@ -175,14 +180,15 @@ class MixerColourPopoverByKeyboard(unittest.TestCase):
 
     def test_enter_focuses_the_current_swatch_and_escape_closes_only_the_popover(self):
         out = self.run_mixer()
-        self.assertEqual(out["n"], 3)
+        self.assertEqual(out["n"], 4)
         self.assertEqual(out["focusLabel"], "Colour #888")        # the track's own colour takes the focus
         self.assertTrue(out["focusOn"])
-        # Tab wraps inside the popover instead of escaping behind it
+        # Tab moves to the action button, then wraps inside the popover instead of escaping behind it
+        self.assertEqual(out["afterTabToAction"], "Assign Track Color to Clips")
         self.assertEqual(out["afterTabFromLast"], "Colour #111111")
-        self.assertEqual(out["afterShiftTabFromFirst"], "Colour #888")
+        self.assertEqual(out["afterShiftTabFromFirst"], "Assign Track Color to Clips")
         # with a dialog open over it, the popover takes neither Tab nor Escape (the dialog's own trap does)
-        self.assertEqual(out["underDialog"], {"prevented": False, "focusKept": True, "open": 3})
+        self.assertEqual(out["underDialog"], {"prevented": False, "focusKept": True, "open": 4})
         # Every dynamically created button in the rendered mixer strip and popover has an accessible name
         self.assertEqual(out["unnamedMixerBtns"], 0)
         # Escape closes the popover, puts the focus back on the chip, and is not also an Escape for the rest of the
@@ -279,6 +285,7 @@ matches = function (n, sel) {
   return sel.split(',').some(function (s) {
     s = s.trim();
     if (s === '#helpOverlay:not([hidden])') return n.id === 'helpOverlay' && !n.hidden;
+    if (s === '#exportOverlay:not([hidden])') return n.id === 'exportOverlay' && !n.hidden;
     if (s === '[tabindex]:not([tabindex="-1"])') return n.attrs && n.attrs.tabindex !== undefined && n.attrs.tabindex !== '-1';
     if (s === 'a[href]') return n.tag === 'a' && n.attrs && 'href' in n.attrs;
     var m = s.match(/^([a-z]*)((?:[.#][\w-]+)*)$/i); if (!m) return false;
@@ -321,10 +328,10 @@ function mkId(tag, id, parent) { var e = new El(tag); e.id = id; byId['#' + id] 
 var appEl = mkId('div', 'app');
 ['viewTabs', 'transport', 'browser', 'main', 'devices', 'assistant', 'demoBadge', 'noEngine', 'noEngineTitle', 'noEngineBody', 'noEngineErr', 'noEngineBtns',
  'sessionName', 'engineStatus', 'connectLabel', 'tempo', 'timecode', 'bbt', 'saveDot', 'saveBtn', 'playBtn', 'stopBtn', 'recBtn', 'loopBtn', 'metroBtn',
- 'btnHelp', 'btnConnect', 'btnTheme', 'btnUndo', 'btnRedo', 'btnSave', 'helpOverlay', 'infoBar', 'dockToggle', 'followBtn', 'timeSig'].forEach(function (id) {
+ 'btnHelp', 'btnConnect', 'btnTheme', 'btnUndo', 'btnRedo', 'btnSave', 'helpOverlay', 'exportOverlay', 'infoBar', 'dockToggle', 'followBtn', 'timeSig'].forEach(function (id) {
   var tag = /^btn|Btn$/.test(id) ? 'button' : 'div';
   var el = mkId(tag, id, appEl);
-  if (id === 'helpOverlay') el.hidden = true;
+  if (id === 'helpOverlay' || id === 'exportOverlay') el.hidden = true;
   if (id === 'tempo' || id === 'timeSig') { var p = new El('div'); appEl.append(p); p.append(el); el.parentElement = p; }
 });
 HX.$ = function (s) {
@@ -377,7 +384,11 @@ var out = {
   helpFirstFocus: txt(document.activeElement),
 };
 docKey('Tab');
-out.helpAfterTab1 = txt(document.activeElement);
+out.helpAfterTab1 = (document.activeElement && document.activeElement.attrs && document.activeElement.attrs['aria-label']) || txt(document.activeElement);
+docKey('Tab');
+out.helpAfterTab2 = txt(document.activeElement);
+docKey('Tab');
+out.helpAfterTab3 = txt(document.activeElement);
 docKey('Tab');
 out.helpAfterTabWrap = txt(document.activeElement);
 docKey('Tab', { shiftKey: true });
@@ -441,9 +452,11 @@ class HelpAndConnectPopoverByKeyboard(unittest.TestCase):
         self.assertTrue(out["helpOpen"])
         self.assertTrue(out["helpModal"])
         self.assertEqual(out["helpFirstFocus"], "Close")             # the list's own Close button (js/shortcuts.js) takes the focus
-        self.assertEqual(out["helpAfterTab1"], "Tour 1")
-        self.assertEqual(out["helpAfterTabWrap"], "Tour 2")
-        self.assertEqual(out["helpAfterShiftTabWrap"], "Tour 1")
+        self.assertEqual(out["helpAfterTab1"], "DAW keymap preset")
+        self.assertEqual(out["helpAfterTab2"], "Tour 1")
+        self.assertEqual(out["helpAfterTab3"], "Tour 2")
+        self.assertEqual(out["helpAfterTabWrap"], "Close")
+        self.assertEqual(out["helpAfterShiftTabWrap"], "Tour 2")
         self.assertTrue(out["helpClosedAfterEsc"])
         self.assertTrue(out["helpReturnedFocus"])
         # Connect popover

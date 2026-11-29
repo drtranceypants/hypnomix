@@ -76,7 +76,7 @@
   .topbar .top-right { flex-wrap: wrap; }
   .topbar .ver { display: none; }
 }
-@media (max-width: 1240px) {
+@media (max-width: 1480px) {
   .app { --top-h: 104px; }
 }
 /* a window narrower than the whole top bar (about 1100 px and less): the bar wraps onto more rows, so Save, Engine, Tour,
