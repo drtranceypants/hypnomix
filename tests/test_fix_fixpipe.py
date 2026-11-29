@@ -712,5 +712,42 @@ class AbsetOnACopiedScan(Base):
         self.assertNotIn("redirected", spec)
 
 
+class ConcreteNameNoteGuardTests(Base):
+    """Commentary notes on concrete name-* findings must not overwrite f['new']; track-name-question still uses the note."""
+
+    def test_concrete_rename_ignores_commentary_note(self):
+        import gzip
+        import xml.etree.ElementTree as ET
+        finding = dict(RENAME, new="Lead Vocal")
+        sd, als = scenario(self.td / "concrete", [finding])
+        (sd / "decisions.json").write_text(json.dumps({
+            "name-1": {"decision": "approve", "note": "looks good, keep this rename"},
+        }), encoding="utf-8")
+        code, out = self.fix(sd, "--approved", "--out", "Song (fixed).als")
+        self.assertEqual(code, 0, out)
+        fixed = als.parent / "Song (fixed).als"
+        self.assertTrue(fixed.exists())
+        root = ET.fromstring(gzip.open(fixed).read())
+        eff = root.find(".//AudioTrack/Name/EffectiveName").get("Value")
+        self.assertEqual(eff, "Lead Vocal")
+        self.assertNotIn("looks good", out)
+
+    def test_track_name_question_uses_explicit_name_note(self):
+        import gzip
+        import xml.etree.ElementTree as ET
+        finding = dict(RENAME, kind="track-name-question", new="Pad")
+        sd, als = scenario(self.td / "question", [finding])
+        (sd / "decisions.json").write_text(json.dumps({
+            "name-1": {"decision": "approve", "note": "Lead Synth"},
+        }), encoding="utf-8")
+        code, out = self.fix(sd, "--approved", "--out", "Song (fixed).als")
+        self.assertEqual(code, 0, out)
+        fixed = als.parent / "Song (fixed).als"
+        self.assertTrue(fixed.exists())
+        root = ET.fromstring(gzip.open(fixed).read())
+        eff = root.find(".//AudioTrack/Name/EffectiveName").get("Value")
+        self.assertEqual(eff, "Lead Synth")
+
+
 if __name__ == "__main__":
     unittest.main()

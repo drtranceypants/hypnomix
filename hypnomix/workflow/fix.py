@@ -97,14 +97,35 @@ VOCALLEVEL_HINT = (' (or, to write every vocal-level fix at once, not only the a
                    'hypnomix vocallevel "SET.als" --heard SOLO_EXPORTS_FOLDER --apply "NEW.als")')
 
 
-def hx(*args, timeout=7200):
+def hx(*args, timeout=7200, allow_tmp=False):
+    env = {**os.environ, "HYPNOMIX_ALLOW_TMP_SET": "1"} if allow_tmp else None
     try:
         r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout)
+                           timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return 1, f"timed out after {timeout} s: HypnoMix {' '.join(map(str, args[:2]))}"
     out = (r.stdout or "") + (r.stderr or "")
     return r.returncode, "\n".join(l for l in out.splitlines() if "Warning" not in l and "warnings.warn" not in l)
+
+
+def _repoint_moved_file(als_path, src):
+    """Rewrite relative FileRef paths in `als_path` when it lives in a different folder than `src`."""
+    if os.environ.get("HYPNOMIX_AB_SCRATCH"):
+        return False
+    als_path, src = Path(als_path), Path(src)
+    if als_path.resolve().parent == src.resolve().parent:
+        return False
+    from hypnomix.session import automation as _aa, sources as _SRC
+    _tr = _aa.load(als_path)
+    if _SRC.repoint_moved_als(_tr, src.parent, als_path.parent):
+        import gzip as _gz
+        import xml.etree.ElementTree as _ET
+        from hypnomix.session import liveversion as _LV
+        _LV.guard_write(_tr.getroot())
+        data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + _ET.tostring(_tr.getroot(), encoding="utf-8")
+        with _gz.open(als_path, "wb") as fh:
+            fh.write(data)
+    return True
 
 
 def safe_name(track):
@@ -428,7 +449,7 @@ def list_line(f, dec):
             f"{f['tool']}: {f.get('track') or '-'} {f.get('where', '')}  {str(f.get('problem'))[:80]}")
 
 
-def describe_default(f, src):
+def describe_default(f, src, out_dir=None):
     """One plain phrase for a finding that is applied because it is on by default."""
     kind = f.get("kind")
     if kind == "track-order":
@@ -437,7 +458,7 @@ def describe_default(f, src):
         n = len(f.get("retire") or [])
         try:
             from hypnomix.session import tidy as TD
-            arch = TD.archive_path(src).name if src else "<name> (archive, all takes).als"
+            arch = TD.archive_path(src, out_dir=out_dir).name if src else "<name> (archive, all takes).als"
         except Exception:
             arch = "<name> (archive, all takes).als"
         return f"removes {n} switched-off track{'s' if n != 1 else ''}; a full copy is kept as '{arch}'"
@@ -457,7 +478,8 @@ def planned_files(chosen, sd, src, out, orig, reaper_, verify=True):
     if src and not reaper_ and any(f.get("tool") == "tidy" for f in chosen):
         try:
             from hypnomix.session import tidy as TD
-            rows.append((TD.archive_path(src), "a full copy of the set as it is now, written first so every take "
+            arch_dir = out.parent if (out is not None and out.resolve().parent != Path(src).resolve().parent) else None
+            rows.append((TD.archive_path(src, out_dir=arch_dir), "a full copy of the set as it is now, written first so every take "
                                                "stays reachable (when the tidy step runs)"))
         except Exception:
             pass
@@ -798,8 +820,9 @@ def main():
     # say what is about to be written, and which clean-ups are only here because they are on by default
     defaults_used = [f for f in chosen if f["id"] in dflt]
     if defaults_used:
+        arch_dir = target_dir if redirected else None
         print("Also applied because they are on by default (skip them to opt out, or pass --no-defaults): "
-              + ", ".join(f"{f['id']} ({describe_default(f, src)})" for f in defaults_used))
+              + ", ".join(f"{f['id']} ({describe_default(f, src, out_dir=arch_dir)})" for f in defaults_used))
     doing = [f for f in chosen if id(f) not in {id(s) for s, _ in stuck}]
     files = planned_files(doing, sd, src, out, orig, reaper_, verify=not a.no_verify)
     print("About to write (all new; nothing existing is overwritten):")
@@ -845,6 +868,8 @@ def main():
         set_items = []
         out = wrote
         wrote_any = wrote_any or bool(wrote)
+    allow_tmp = bool(redirected) or (out is not None and src is not None and out.resolve().parent != src.resolve().parent)
+    already_repointed = False
     if set_items:
         tj = sd / "raw" / "timing.json"
         tjd = json.loads(tj.read_text(encoding="utf-8")) if tj.exists() else {}
@@ -872,12 +897,14 @@ def main():
                         amt = amounts[f["id"]]
                         made = target if amt >= 100 else target.with_name(target.stem + " full.als")
                         temps.append(made)
-                        c, t = hx("sidechain", tmp, "--host", f["host"], "--apply", made, *extra)
+                        c, t = hx("sidechain", tmp, "--host", f["host"], "--apply", made, *extra, allow_tmp=allow_tmp)
                         txt += t + "\n"
                         if c == 0 and made.exists() and made != target:
                             ns, nk = O.blend(tmp, made, target, amt / 100.0)
                             txt += f"amount {amt}%: {ns} value(s) moved {amt}% of the way, {nk} kept as written\n"
                         if c == 0 and target.exists():
+                            if tmp == src and _repoint_moved_file(target, src):
+                                already_repointed = True
                             tmp = target
                         else:
                             failed.append(f"{f['id']}: sidechain on {f['host']} failed")
@@ -918,7 +945,7 @@ def main():
                                           timing_melodic, timing_low)
                         if mode == "flags":
                             args += O.amount_flags(tool, amt)
-                        code, t_ = hx(*args)
+                        code, t_ = hx(*args, allow_tmp=allow_tmp)
                         txt += t_ + "\n"
                         if tool == "masking":
                             for m_ in re.finditer(r"^- (\S+): not written: (.*)$", t_, re.M):   # what the writer left out
@@ -937,6 +964,8 @@ def main():
                                   + (f", {nk} kept in full (added or switches)" if nk else ""))
                         elif mode == "flags":
                             txt += f"amount {amt}%: {' '.join(O.amount_flags(tool, amt))}\n"
+                        if gcur == src and _repoint_moved_file(gnxt, src):
+                            already_repointed = True
                         gcur = gnxt
                     if not any_ids and not broke:
                         log += [f"### {tool}: nothing to apply (see skipped)", ""]
@@ -1038,7 +1067,7 @@ def main():
                     args += ["--lead", f["lead"]]
                 if scan.get("tempo"):
                     args += ["--bpm", scan["tempo"]]
-                code, txt = hx(*args)
+                code, txt = hx(*args, allow_tmp=allow_tmp)
                 ok = code == 0 and tmp.exists()
                 if ok:
                     shutil.move(str(tmp), str(target))
@@ -1072,7 +1101,8 @@ def main():
             gone_n |= {f["track"].split(" → ")[0] for f in set_items if f.get("kind") == "consolidate" and f.get("removes")}
             name_items = [f for f in name_items if f["old"] not in gone_n]
         for f in name_items:
-            note = _name_from_decision(dec.get(f["id"]))
+            is_question = f.get("kind") == "track-name-question" or not (f.get("new") or "").strip()
+            note = _name_from_decision(dec.get(f["id"])) if is_question else ""
             mapping[f["old"]] = note or f["new"]
             if f.get("kind") == "track-name-question" and not note:
                 print(f"name       {f['old']}: approved without a name from the person; using the guess {f['new']!r}")
@@ -1355,12 +1385,10 @@ def main():
         for x in failed:
             print(f"- {x}")
     final = name_out if name_out and Path(name_out).exists() else None
-    if (final and redirected and not reaper_ and not ardour_ and not os.environ.get("HYPNOMIX_AB_SCRATCH")
+    if (final and redirected and not reaper_ and not ardour_ and not already_repointed
+            and not os.environ.get("HYPNOMIX_AB_SCRATCH")
             and Path(final).resolve().parent != src.resolve().parent):
-        from hypnomix.session import automation as _aa, sources as _SRC
-        _tr = _aa.load(final)
-        if _SRC.repoint_moved_als(_tr, src.parent, Path(final).parent):
-            _aa.save(_tr, src, final)
+        _repoint_moved_file(final, src)
     if not (final or wrote_any):
         log.append("history: nothing was written, so this run is not a version")
         print("\nnothing was written: no new set and no repaired file.")

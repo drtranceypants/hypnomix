@@ -11,7 +11,7 @@ Note: once unrolled, editing "the loop" in Live no longer changes every pass: ea
 
 Usage:  hypnomix unroll SET.als --track NAME [--track …] --apply NEW.als [--at BAR]   (only the clip playing at BAR)
 """
-import argparse, copy, gzip, sys
+import argparse, copy, gzip, os, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -92,7 +92,7 @@ def main():
     src = Path(a.als)
     if Path(a.apply).resolve() == src.resolve():
         sys.exit("refusing to overwrite the set; give a new file name")
-    if Path(a.apply).resolve().parent != src.resolve().parent:
+    if not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
         sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
     root = ET.fromstring(read_gz(src))
     tempo = float(v(root, ".//Tempo/Manual"))

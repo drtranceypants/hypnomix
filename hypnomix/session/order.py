@@ -38,7 +38,7 @@ Usage:
   hypnomix order SET.als --names names.json [--json OUT.json]           # proposal (names.json: `hypnomix name`)
   hypnomix order SET.als --names names.json --apply NEW.als [--ids order-1,order-2]
 """
-import argparse, gzip, json, sys
+import argparse, gzip, json, os, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -381,7 +381,7 @@ def main():
         ap.error("--names is needed for a Live set (names.json from `hypnomix name`)")
     if a.apply and Path(a.apply).resolve() == src.resolve():
         sys.exit("refusing to overwrite the set; give a new file name")
-    if a.apply and Path(a.apply).resolve().parent != src.resolve().parent:
+    if a.apply and not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
         sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
     names = read_names(a.names)
     if not src.is_file():

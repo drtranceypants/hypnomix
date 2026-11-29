@@ -629,5 +629,117 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
         self.assertEqual(set(p.name for p in sess_dir.iterdir()), before)
 
 
+class CopiedScanSetModifyingFixTests(unittest.TestCase):
+    """fix on a copied scan succeeds for set-modifying sub-tools (tidy, order, etc.), writes ONLY to
+    <scan>/fixed/ (including tidy's archive set), leaves the original folder untouched, and repoints media."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        home = self.tmp / "home"
+        self._env = {k: os.environ.get(k) for k in ("HOME", "HYPNOMIX_HOME", "HYPNOMIX_APP_HOME", "HYPNOMIX_USER_HOME", "HYPNOMIX_DISKCARE")}
+        os.environ.update(HOME=str(home), HYPNOMIX_HOME=str(home / "hm"), HYPNOMIX_APP_HOME=str(home / "app"),
+                          HYPNOMIX_USER_HOME=str(home / "user"), HYPNOMIX_DISKCARE="off")
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._td.cleanup()
+
+    def _make_copied_tidy_scan(self):
+        import gzip
+        import shutil
+        song, als, sd = _two_track_live_scan(self.tmp, copied=False)
+        # Switch Gtr off so tidy proposes retire-1, and clear <Path> so only RelativePath resolves media.
+        xml = gzip.open(als).read().decode("utf-8")
+        # Turn off Gtr's Speaker
+        gtr_idx = xml.index('Value="Gtr"')
+        spk_idx = xml.index('<Speaker><Manual Value="true"/>', gtr_idx)
+        xml = xml[:spk_idx] + '<Speaker><Manual Value="false"/>' + xml[spk_idx + len('<Speaker><Manual Value="true"/>'):]
+        # Clear absolute Path so media resolution depends on RelativePath being repointed
+        xml = xml.replace(f'<Path Value="{song}/Samples/vox.wav"/>', '<Path Value=""/>')
+        xml = xml.replace(f'<Path Value="{song}/Samples/gtr.wav"/>', '<Path Value=""/>')
+        with gzip.open(als, "wb") as fh:
+            fh.write(xml.encode("utf-8"))
+
+        # Write names.json required by tidy/order
+        (sd / "raw" / "names").mkdir(parents=True, exist_ok=True)
+        (sd / "raw" / "names" / "names.json").write_text(json.dumps({
+            "tracks": [
+                {"old": "Vox", "new": "Lead Vocal", "role": "vocal"},
+                {"old": "Gtr", "new": "Rhythm Guitar", "role": "guitar"},
+            ]
+        }), encoding="utf-8")
+        # Run tidy --json to get exact finding shape
+        tidy_json = sd / "raw" / "tidy.json"
+        r = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "tidy", str(als), "--names", str(sd / "raw" / "names" / "names.json"),
+             "--json", str(tidy_json)],
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        trows = json.loads(tidy_json.read_text(encoding="utf-8"))["findings"]
+        self.assertTrue(any(f["id"] == "retire-1" for f in trows), trows)
+        for idx, row in enumerate(trows, 1):
+            row["n"] = idx
+            row["tool"] = "tidy"
+        (sd / "findings.json").write_text(json.dumps({"set": str(als), "notes": [], "findings": trows}), encoding="utf-8")
+        (sd / "scan.json").write_text(json.dumps({
+            "set": str(als), "mode": "set", "set_mtime": als.stat().st_mtime, "scan_dir": str(sd.resolve()),
+        }), encoding="utf-8")
+        copied_sd = self.tmp / "copied_location" / "scan"
+        shutil.copytree(sd, copied_sd)
+        return song, als, copied_sd
+
+    def test_fix_tidy_on_copied_scan_writes_only_to_fixed_and_repoints_media(self):
+        import gzip
+        import re
+        song, als, sd = self._make_copied_tidy_scan()
+        before = set(p.name for p in song.iterdir())
+
+        r = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approve", "retire-1",
+             "--out", "Song (fixed).als", "--stale-ok"],
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Original project folder must be completely untouched (no fixed set, no archive set, no step files)
+        self.assertEqual(set(p.name for p in song.iterdir()), before)
+
+        fixed_dir = sd / "fixed"
+        fixed_als = fixed_dir / "Song (fixed).als"
+        arch_als = fixed_dir / "Song (archive, all takes).als"
+        self.assertTrue(fixed_als.exists(), list(fixed_dir.iterdir()))
+        self.assertTrue(arch_als.exists(), list(fixed_dir.iterdir()))
+
+        # Relative media paths in BOTH the fixed set and the archive set must resolve to the original samples
+        for candidate in (fixed_als, arch_als):
+            xml = gzip.open(candidate).read().decode("utf-8")
+            rels = re.findall(r'<RelativePath Value="([^"]*)"', xml)
+            self.assertTrue(rels, f"no RelativePath in {candidate.name}")
+            for rel in rels:
+                resolved = (candidate.parent / rel).resolve()
+                self.assertTrue(resolved.exists(), f"{candidate.name}: {rel} -> {resolved}")
+                self.assertEqual(resolved.parent, (song / "Samples").resolve())
+
+    def test_direct_subtool_cli_still_enforces_same_folder_guard_without_env(self):
+        song, als, sd = self._make_copied_tidy_scan()
+        other_dir = self.tmp / "other_folder"
+        other_dir.mkdir()
+        env = {k: v for k, v in os.environ.items() if k != "HYPNOMIX_ALLOW_TMP_SET"}
+        r = subprocess.run(
+            [sys.executable, "-m", "hypnomix.cli", "tidy", str(als),
+             "--names", str(sd / "raw" / "names" / "names.json"),
+             "--apply", str(other_dir / "Song (tidy).als"), "--ids", "retire-1"],
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT), env=env,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("write the new set in the same folder as the original", r.stdout + r.stderr)
+        self.assertFalse((other_dir / "Song (tidy).als").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

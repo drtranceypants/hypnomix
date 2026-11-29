@@ -37,7 +37,7 @@ Fine controls per move (in --tweak, or the review note): bars=N (length), depth=
 range; for sends: dB=N), every=N (throws: one per N bars), track=NAME (move it to another track that has the
 same kind of control).
 """
-import argparse, gzip, json, math, re, sys
+import argparse, gzip, json, math, os, re, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -788,7 +788,7 @@ def main(argv=None):
     if a.apply:
         if Path(a.apply).resolve() == src.resolve():
             sys.exit("refusing to overwrite the set; give a new file name")
-        if Path(a.apply).resolve().parent != src.resolve().parent:
+        if not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
             sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
         if not want:

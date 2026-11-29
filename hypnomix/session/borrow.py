@@ -26,7 +26,7 @@ Usage:
   hypnomix borrow SET.als --mix MIX.wav [--from ORIGINAL.als …] [--names names.json] [--plan [DIR]] [--json OUT]
   hypnomix borrow SET.als --mix MIX.wav --apply NEW.als --ids borrow-1,borrow-3
 """
-import argparse, copy, gzip, hashlib, json, math, re, sys
+import argparse, copy, gzip, hashlib, json, math, os, re, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -394,7 +394,7 @@ def main():
     if a.apply:
         if Path(a.apply).resolve() == src.resolve():
             sys.exit("refusing to overwrite the set; give a new file name")
-        if Path(a.apply).resolve().parent != src.resolve().parent:
+        if not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
             sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
         if not want:

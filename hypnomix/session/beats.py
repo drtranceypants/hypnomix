@@ -339,7 +339,7 @@ def finish(tree, src, out, added=()):
     `added`: names of tracks this change adds on purpose (everything else must be the same tracks in order)."""
     from hypnomix.session import automation as aa, check
     src, out = Path(src), Path(out)
-    if out.resolve().parent != src.resolve().parent:
+    if not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and out.resolve().parent != src.resolve().parent:
         sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
     if out.exists():
         sys.exit(f"{out.name} already exists: nothing is ever overwritten, give a new name")

@@ -39,7 +39,7 @@ Usage:
   hypnomix tidy SET.als [--names names.json] [--json OUT.json]
   hypnomix tidy SET.als --apply NEW.als [--ids retire-1,merge-2] [--mode remove|bottom] [--tweak "retire-1:keep: A, B"]
 """
-import argparse, copy, gzip, json, math, re, shutil, sys
+import argparse, copy, gzip, json, math, os, re, shutil, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -159,13 +159,14 @@ def retire_plan(root, keep=()):
     return out
 
 
-def archive_path(src):
+def archive_path(src, out_dir=None):
     src = Path(src)
+    dest_dir = Path(out_dir) if out_dir is not None else src.parent
     stem = re.sub(r" \([^()]*\)$", "", src.stem)
-    p = src.with_name(f"{stem} (archive, all takes).als")
+    p = dest_dir / f"{stem} (archive, all takes).als"
     n = 2
     while p.exists():
-        p = src.with_name(f"{stem} (archive {n}, all takes).als")
+        p = dest_dir / f"{stem} (archive {n}, all takes).als"
         n += 1
     return p
 
@@ -477,7 +478,7 @@ def main():
         sys.exit(AG.run_cli("tidy", src, a, lambda p: [] if a.no_retire else AG.plan_old_takes(p)))
     if a.apply and Path(a.apply).resolve() == src.resolve():
         sys.exit("refusing to overwrite the set; give a new file name")
-    if a.apply and Path(a.apply).resolve().parent != src.resolve().parent:
+    if a.apply and not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
         sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
     root = ET.fromstring(read_gz(src))
     rplan = [] if a.no_retire else retire_plan(root, tweaks(a.tweak))
@@ -509,8 +510,16 @@ def main():
         gone = []
         if "retire-1" in want and rplan:
             orig = Path(a.archive_from) if a.archive_from else src
-            arch = archive_path(orig)
+            out_dir = Path(a.apply).resolve().parent
+            arch = archive_path(orig, out_dir=out_dir if out_dir != orig.resolve().parent else None)
             shutil.copy2(orig, arch)                  # every take stays reachable
+            if arch.resolve().parent != orig.resolve().parent:
+                from hypnomix.session import automation as _aa, sources as _SRC
+                _tr = _aa.load(arch)
+                if _SRC.repoint_moved_als(_tr, orig.parent, arch.parent):
+                    data_a = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(_tr.getroot(), encoding="utf-8")
+                    with gzip.open(arch, "wb") as fh:
+                        fh.write(data_a)
             print(f"archived the full set as {arch.name}")
             gone = retire(root, rplan, a.mode)
         data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
