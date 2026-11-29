@@ -95,14 +95,24 @@
   };
   HX.$$('#layoutSwitch button').forEach((b) => b.addEventListener('click', () => HX.setLayout(b.dataset.layout)));
 
-  /* ── theme ── */
-  HX.toggleTheme = function (force) {
-    const t = force || (document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
-    document.documentElement.dataset.theme = t; S.ui.theme = t;
-    try { localStorage.setItem('hx.theme', t); } catch (e) {}
-    HX.emit('theme');
-  };
-  HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
+  /* ── theme & color scheme ── */
+  if (!HX.setTheme) {
+    HX.setTheme = function (t) {
+      t = t || 'dark';
+      document.documentElement.dataset.theme = t; S.ui.theme = t;
+      try { localStorage.setItem('hx_theme', t); localStorage.setItem('hx.theme', t); } catch (e) {}
+      HX.emit('theme', t);
+      return t;
+    };
+  }
+  if (!HX.toggleTheme) {
+    HX.toggleTheme = function (force) {
+      const t = force || (document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+      return HX.setTheme(t);
+    };
+  }
+  if (HX.themes && HX.themes.bindButton) HX.themes.bindButton(HX.$('#btnTheme'));
+  else HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
 
   /* ── transport bar ── */
   HX.$('#btnPlay').addEventListener('click', () => HX.toggle());

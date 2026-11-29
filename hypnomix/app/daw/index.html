@@ -16,12 +16,17 @@
   window.HX_TEACHER = "__TEACHER__" === "true"; /* true when teacher mode is on: new installs start in Simple layout */
 </script>
 <script>
-  /* theme before first paint: the saved choice, else the system's */
+  /* theme & color scheme before first paint: the saved choice, else the system's */
   (function () {
-    var t = null;
-    try { t = localStorage.getItem('hx.theme'); } catch (e) {}
-    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    var themes = { dark: 1, midnight: 1, slate: 1, light: 1, paper: 1 };
+    var schemes = { amber: 1, cyan: 1, emerald: 1, violet: 1, rose: 1, cobalt: 1 };
+    var t = null, s = null;
+    try { t = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme'); } catch (e) {}
+    if (!themes[t]) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    try { s = localStorage.getItem('hx_scheme'); } catch (e) {}
+    if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
+    document.documentElement.dataset.scheme = s;
   })();
 </script>
 </head>
@@ -129,7 +134,7 @@
         <button type="button" id="btnLayoutFull" data-layout="full" aria-pressed="true" class="on">Full</button>
       </div>
       <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
-      <button class="tbtn" id="btnTheme"data-info="Light / dark theme · ⇧T" aria-label="Theme">
+      <button class="tbtn" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Theme" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
       </button>
       <button class="tbtn" id="btnHelp" data-info="Keyboard shortcuts · ?" aria-label="Shortcuts">?</button>
@@ -183,6 +188,7 @@
 <script src="js/mock.js"></script>
 <script src="js/mcp.js"></script>
 <script src="js/store.js"></script>
+<script src="js/themes.js"></script>
 <script src="js/tempogrid.js"></script>
 <script src="js/regions.js"></script>
 <script src="js/warp.js"></script>

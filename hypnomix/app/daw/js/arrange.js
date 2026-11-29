@@ -63,7 +63,8 @@
   function readColors() {
     ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
     colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
-    colors.light = document.documentElement.dataset.theme === 'light';
+    const th = document.documentElement.dataset.theme;
+    colors.light = th === 'light' || th === 'paper';
     A.dirty = true;
   }
 

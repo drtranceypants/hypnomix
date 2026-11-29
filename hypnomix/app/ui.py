@@ -9,8 +9,23 @@ PAGE = r"""<!doctype html>
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
-:root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}
-:root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
+:root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
+:root[data-theme=midnight]{--bg:#0b0e14;--card:#141a26;--ink:#eef2f8;--mute:#98a6bd;--line:#232c3d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#98a6bd;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
+:root[data-theme=slate]{--bg:#16191d;--card:#22272f;--ink:#f0f3f7;--mute:#a0aab7;--line:#323842;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a0aab7;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
+:root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#b2562d;--accent-ink:#fff8f2;--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--focus:#9e4822}
+:root[data-theme=paper]{--bg:#fbf7ee;--card:#f4ede0;--ink:#231e18;--mute:#63574a;--line:#dcd0bc;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#63574a;--chg:#8a5a00;--accent:#b2562d;--accent-ink:#fff8f2;--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--focus:#9e4822}
+:root[data-scheme=amber]{--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--accent:#e0895d;--accent-ink:#1b120c;--focus:#f0a47c}
+:root[data-scheme=cyan]{--acc:#5cc8d8;--acc-dim:#3d9aa8;--acc-bg:rgba(92,200,216,.16);--accent:#5cc8d8;--accent-ink:#091c20;--focus:#82dce8}
+:root[data-scheme=emerald]{--acc:#5bc98c;--acc-dim:#3d9a67;--acc-bg:rgba(91,201,140,.16);--accent:#5bc98c;--accent-ink:#0a1e13;--focus:#80dca8}
+:root[data-scheme=violet]{--acc:#b098f0;--acc-dim:#8870cc;--acc-bg:rgba(176,152,240,.16);--accent:#b098f0;--accent-ink:#171029;--focus:#c8b6f7}
+:root[data-scheme=rose]{--acc:#f07b94;--acc-dim:#c45870;--acc-bg:rgba(240,123,148,.16);--accent:#f07b94;--accent-ink:#240c12;--focus:#f79fb2}
+:root[data-scheme=cobalt]{--acc:#6fa3f5;--acc-dim:#4c7cc8;--acc-bg:rgba(111,163,245,.16);--accent:#6fa3f5;--accent-ink:#0b1629;--focus:#96bdf9}
+:root[data-theme=light][data-scheme=amber],:root[data-theme=paper][data-scheme=amber]{--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--accent:#b2562d;--accent-ink:#fff8f2;--focus:#9e4822}
+:root[data-theme=light][data-scheme=cyan],:root[data-theme=paper][data-scheme=cyan]{--acc:#0e7488;--acc-dim:#0a5a6a;--acc-bg:rgba(14,116,136,.13);--accent:#0e7488;--accent-ink:#fff;--focus:#0b6173}
+:root[data-theme=light][data-scheme=emerald],:root[data-theme=paper][data-scheme=emerald]{--acc:#1e7a4c;--acc-dim:#155e39;--acc-bg:rgba(30,122,76,.13);--accent:#1e7a4c;--accent-ink:#fff;--focus:#17653e}
+:root[data-theme=light][data-scheme=violet],:root[data-theme=paper][data-scheme=violet]{--acc:#6750c2;--acc-dim:#4f3ba0;--acc-bg:rgba(103,80,194,.13);--accent:#6750c2;--accent-ink:#fff;--focus:#5741ae}
+:root[data-theme=light][data-scheme=rose],:root[data-theme=paper][data-scheme=rose]{--acc:#b83354;--acc-dim:#922440;--acc-bg:rgba(184,51,84,.13);--accent:#b83354;--accent-ink:#fff;--focus:#9e2946}
+:root[data-theme=light][data-scheme=cobalt],:root[data-theme=paper][data-scheme=cobalt]{--acc:#2558b8;--acc-dim:#1b4391;--acc-bg:rgba(37,88,184,.13);--accent:#2558b8;--accent-ink:#fff;--focus:#1d499e}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:4px;
 align-items:center;padding:8px 16px;flex-wrap:nowrap}
@@ -94,16 +109,35 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 .more{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 18px}.more .note{margin:0}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}*{scroll-behavior:auto!important;transition:none!important}}
 @media (max-width:560px){.ab{grid-template-columns:1fr}.row label{min-width:100%}}
+#btnTheme{padding:4px 9px;font-size:.82rem;border-radius:8px}
+.theme-pop{position:fixed;z-index:40;width:224px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.28);color:var(--ink)}
+.theme-pop-h{font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:0 0 6px}
+.theme-pop-h:not(:first-child){margin-top:10px}
+.theme-pop-list{display:flex;flex-direction:column;gap:3px}
+.theme-opt{display:flex;align-items:center;justify-content:space-between;width:100%;padding:5px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink);font-size:.86rem;text-align:left;cursor:pointer}
+.theme-opt:hover{border-color:var(--line)}
+.theme-opt.on{background:var(--acc-bg);border-color:var(--acc);font-weight:600}
+.theme-pop-swatches{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
+.scheme-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:.84rem;cursor:pointer}
+.scheme-chip.on{background:var(--acc-bg);border-color:var(--acc);font-weight:600}
+.scheme-dot{width:10px;height:10px;border-radius:50%;flex:none;border:1px solid rgba(0,0,0,.22)}
 </style></head><body>
 <a class="skiplink" href="#main">Skip to the page</a>
 <header><span class="brand">HypnoMix</span>
 <nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
 <button class="tab" data-view="chat">Assistant</button><button class="tab" data-view="wiki">Wiki</button><button class="tab" data-view="teach" title="Teacher: make a song from scratch, step by step, in your DAW">Teacher</button><button class="tab" data-view="live">Live</button><button class="tab" data-view="tools">Tools</button><button class="tab" data-view="job" id="jobtab" hidden>Activity</button><button class="tab" data-setup title="How you work with HypnoMix: AI provider, keys, your DAW, teacher mode">Setup</button></nav>
+<button type="button" id="btnTheme" aria-label="Theme and color scheme" aria-haspopup="dialog" aria-expanded="false" title="Theme &amp; color scheme">Theme</button>
 <span class="live" id="live" role="status"></span></header>
 <div id="msg" role="alert"></div><div id="sr" class="sr" role="status" aria-live="polite"></div>
 <main id="main" tabindex="-1"></main>
 <script>
-try { const t0 = localStorage.getItem('hx.theme'); if (t0 === 'light' || t0 === 'dark') document.documentElement.dataset.theme = t0; } catch (e) {}
+try {
+  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1};
+  const t0 = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme');
+  if (_th[t0]) document.documentElement.dataset.theme = t0;
+  const s0 = localStorage.getItem('hx_scheme');
+  if (_sc[s0]) document.documentElement.dataset.scheme = s0;
+} catch (e) {}
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -363,9 +397,87 @@ async function openReview(dir) {
   if (!r || r.error) throw new Error((r && r.error) || 'that review could not be opened');      // a scan that is gone (the browser remembered it) is not a review
   S.review = r; S.histOpen = false; S.hist = null; S.rvScroll = true; go('review'); }
 
-// ---------------------------------------------------------------- preferences
-function themePref() { try { const t = localStorage.getItem('hx.theme'); return t === 'light' || t === 'dark' ? t : ''; } catch (e) { return ''; } }
-function setTheme(t) { try { if (t) localStorage.setItem('hx.theme', t); else localStorage.removeItem('hx.theme'); } catch (e) {} if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
+// ---------------------------------------------------------------- preferences & theme/color scheme
+const THEMES = [
+  {id:'dark', label:'Studio Dark'}, {id:'midnight', label:'Deep Midnight'}, {id:'slate', label:'Cool Slate'},
+  {id:'light', label:'Daylight'}, {id:'paper', label:'Warm Paper'},
+];
+const SCHEMES = [
+  {id:'amber', label:'Amber', swatch:'#e0895d'}, {id:'cyan', label:'Cyan', swatch:'#5cc8d8'},
+  {id:'emerald', label:'Emerald', swatch:'#5bc98c'}, {id:'violet', label:'Violet', swatch:'#b098f0'},
+  {id:'rose', label:'Rose', swatch:'#f07b94'}, {id:'cobalt', label:'Cobalt', swatch:'#6fa3f5'},
+];
+const _TH_OK = new Set(THEMES.map(x => x.id)), _SC_OK = new Set(SCHEMES.map(x => x.id));
+function themePref() { try { const t = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme'); return _TH_OK.has(t) ? t : ''; } catch (e) { return ''; } }
+function schemePref() { try { const s = localStorage.getItem('hx_scheme'); return _SC_OK.has(s) ? s : 'amber'; } catch (e) { return 'amber'; } }
+let _themePop = null;
+function _syncThemePop() {
+  if (!_themePop) return;
+  const ct = document.documentElement.dataset.theme || themePref() || 'dark';
+  const cs = document.documentElement.dataset.scheme || schemePref() || 'amber';
+  _themePop.querySelectorAll('[data-theme-pick]').forEach(b => { const on = b.dataset.themePick === ct; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  _themePop.querySelectorAll('[data-scheme-pick]').forEach(b => { const on = b.dataset.schemePick === cs; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+}
+function setTheme(t) {
+  try {
+    if (t && _TH_OK.has(t)) { localStorage.setItem('hx_theme', t); localStorage.setItem('hx.theme', t); }
+    else { localStorage.removeItem('hx_theme'); localStorage.removeItem('hx.theme'); }
+  } catch (e) {}
+  if (t && _TH_OK.has(t)) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  _syncThemePop();
+}
+function setScheme(s) {
+  const next = _SC_OK.has(s) ? s : 'amber';
+  try { localStorage.setItem('hx_scheme', next); } catch (e) {}
+  document.documentElement.dataset.scheme = next;
+  _syncThemePop();
+}
+function _closeThemePop(refocus) {
+  if (!_themePop) return;
+  _themePop.hidden = true;
+  const btn = document.getElementById('btnTheme');
+  if (btn) { btn.setAttribute('aria-expanded', 'false'); if (refocus) btn.focus(); }
+}
+function _toggleThemePop() {
+  const btn = document.getElementById('btnTheme');
+  if (!_themePop) {
+    const el = document.createElement('div');
+    el.id = 'themePopover'; el.className = 'theme-pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Theme and color scheme'); el.hidden = true;
+    el.innerHTML = `<div class="theme-pop-h">Theme</div><div class="theme-pop-list">${THEMES.map(x => `<button type="button" class="theme-opt" data-theme-pick="${x.id}">${esc(x.label)}</button>`).join('')}</div>`
+      + `<div class="theme-pop-h">Accent</div><div class="theme-pop-swatches">${SCHEMES.map(x => `<button type="button" class="scheme-chip" data-scheme-pick="${x.id}" aria-label="${esc(x.label)}"><i class="scheme-dot" style="background:${x.swatch}"></i><span>${esc(x.label)}</span></button>`).join('')}</div>`;
+    el.addEventListener('click', e => {
+      const tb = e.target.closest('[data-theme-pick]'); if (tb) { setTheme(tb.dataset.themePick); return; }
+      const sb = e.target.closest('[data-scheme-pick]'); if (sb) { setScheme(sb.dataset.schemePick); return; }
+    });
+    document.body.appendChild(el); _themePop = el;
+  }
+  if (!_themePop.hidden) { _closeThemePop(false); return; }
+  _syncThemePop(); _themePop.hidden = false;
+  if (btn) {
+    const r = btn.getBoundingClientRect();
+    _themePop.style.top = Math.round(r.bottom + 6) + 'px';
+    _themePop.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+  }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#btnTheme')) { e.stopPropagation(); _toggleThemePop(); return; }
+  if (_themePop && !_themePop.hidden && !_themePop.contains(e.target)) _closeThemePop(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && _themePop && !_themePop.hidden) { e.preventDefault(); _closeThemePop(true); }
+});
+window.addEventListener('storage', e => {
+  if (!e) return;
+  if (e.key === 'hx_theme' || e.key === 'hx.theme') {
+    if (e.newValue && _TH_OK.has(e.newValue)) document.documentElement.dataset.theme = e.newValue;
+    else if (e.newValue == null) delete document.documentElement.dataset.theme;
+    _syncThemePop();
+  } else if (e.key === 'hx_scheme' && e.newValue && _SC_OK.has(e.newValue)) {
+    document.documentElement.dataset.scheme = e.newValue;
+    _syncThemePop();
+  }
+});
 const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoMix Studio', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
 const optWord = (key, o) => key === 'tools.daw' && OPTION_WORDS[o] ? OPTION_WORDS[o] : String(o);
 const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
@@ -382,7 +494,8 @@ async function prefsView() {
       : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}"${q.hint ? ` placeholder="${esc(q.hint)}"` : ''} aria-describedby="${id}-why">`;
     return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(plainText(q.ask))}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(plainText(q.why))}</p></div>`;
   }).join('')}
-  <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Light or dark look</label><select id="pf-theme"><option value="">Follow this computer</option><option value="light" ${themePref() === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${themePref() === 'dark' ? 'selected' : ''}>Dark</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Theme</label><select id="pf-theme"><option value="">Follow this computer</option>${THEMES.map(x => `<option value="${x.id}" ${themePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-scheme" style="min-width:100%;color:var(--ink)">Accent color scheme</label><select id="pf-scheme">${SCHEMES.map(x => `<option value="${x.id}" ${schemePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies cleanly to any theme, here and in HypnoMix Studio.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 
@@ -565,6 +678,7 @@ document.addEventListener('pointerup', () => { setTimeout(() => { ptrDown = fals
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'pf-theme') { setTheme(t.value); return; }
+  if (t.id === 'pf-scheme') { setScheme(t.value); return; }
   if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); if (ptrDown) setTimeout(render, 0); else render(); return; }   // a click on Start that blurred the box must not lose its button to a redraw
   if (t.id === 'deep' || t.id === 'devices') { S.form[t.id] = t.checked; saveForm(); return; }
   if (t.id === 'out' && S.review) {
