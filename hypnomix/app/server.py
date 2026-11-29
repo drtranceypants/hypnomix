@@ -1031,12 +1031,16 @@ def hist_entries(d, h, kind, source):
     meta = read_scan_json(d) or {}
     rows = []
     for v in reversed(h.get("versions", [])):
+        where = ""
         snap = v.get("input_snapshot")
         wrote = bool(v.get("output"))
         can = kind == "als" and wrote and bool(snap) and (d / "history" / snap).exists()
         if can:
             orig = Path(meta.get("set") or v.get("input") or source)
-            name, why = H.free_name(orig.with_name(f"{orig.stem} (back to v{v['n']} input).als")).name, ""
+            from hypnomix.workflow.scan import safe_output_dir
+            target_dir, redirected = safe_output_dir(d, orig.parent, "fixed")
+            name, why = H.free_name(target_dir / f"{orig.stem} (back to v{v['n']} input).als").name, ""
+            where = "in this scan's fixed folder" if redirected else "next to your original"
         elif kind != "als":
             name = ""
             why = (f"HypnoMix keeps no snapshot of {NO_UNDO.get(kind, 'this')} to go back to, so there is no Undo button here. "
@@ -1050,7 +1054,7 @@ def hist_entries(d, h, kind, source):
         rows.append(dict(n=v.get("n"), at=v.get("at", ""), kind=v.get("kind", ""),
                          output=Path(v["output"]).name if v.get("output") else "", input=Path(v["input"]).name if v.get("input") else "",
                          approved=[a.get("id") for a in v.get("approved", [])], changes=v.get("changes"),
-                         failed=[app_words(x) for x in (v.get("failed") or [])], can_undo=can, undo_name=name, why_not=why))
+                         failed=[app_words(x) for x in (v.get("failed") or [])], can_undo=can, undo_name=name, undo_where=where, why_not=why))
     return rows
 
 
@@ -1985,8 +1989,10 @@ def start_undo(body):
         raise ValueError(f"there is no version {n} in this song's history")
     if not row["can_undo"]:
         raise RuntimeError(row["why_not"] or "that version cannot be undone")
+    from hypnomix.workflow.scan import safe_output_dir
+    target_dir, _ = safe_output_dir(d, Path(src).parent, "fixed")
     jid = run_job("undo", f"Undo version {n}: {d.name}", [(f"Writing {row['undo_name']}: a new set equal to what version {n} started from",
-                                                          ["history", str(d), "--undo", str(n)], True)], d, [Path(src).parent])
+                                                          ["history", str(d), "--undo", str(n)], True)], d, [target_dir])
     return {"job": jid, "writes": row["undo_name"]}
 
 

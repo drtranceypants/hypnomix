@@ -345,7 +345,7 @@ function historyHTML(R) {
       <b>Version ${v.n}</b> <span class="note">${esc(v.at)} · ${esc(v.kind)}</span>
       <div class="note">${v.output ? 'wrote ' + esc(v.output) : 'no new file'}${v.input ? ' from ' + esc(v.input) : ''}${v.approved.length ? ' · ' + v.approved.length + ' item(s): ' + esc(v.approved.join(', ')) : ''}${v.changes != null ? ' · ' + v.changes + ' change(s)' : ''}</div>
       ${v.failed.length ? `<div class="bad">FAILED: ${esc(v.failed.join('; '))}</div>` : ''}
-      ${v.can_undo ? `<div class="act"><button type="button" data-undo="${v.n}" data-undoname="${esc(v.undo_name)}">Undo this</button></div>` : `<p class="note">${esc(v.why_not)}</p>`}</div>`).join('')
+      ${v.can_undo ? `<div class="act"><button type="button" data-undo="${v.n}" data-undoname="${esc(v.undo_name)}" data-undowhere="${esc(v.undo_where || '')}">Undo this</button></div>` : `<p class="note">${esc(v.why_not)}</p>`}</div>`).join('')
       : '<p class="note">Nothing has been applied for this song yet.</p>');
   }
   return `<h2>History</h2><div class="row"><button type="button" data-hist="1" aria-expanded="${!!S.histOpen}">${S.histOpen ? 'Hide the history' : 'Show the history'}</button>

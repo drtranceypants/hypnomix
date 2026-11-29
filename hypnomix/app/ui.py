@@ -350,7 +350,7 @@ function resultView() {
     : (!bad ? `<h2>New files</h2><p class="note">${r.kind === 'folder' ? 'Repaired copies are in this scan\'s "fixed" folder.' : 'No new project file was written.'}</p>${r.kind === 'folder' ? `<button data-reveal="${esc(r.dir)}/fixed">Show the fixed folder</button>` : ''}` : '');
   const listen = r.listen.length && !r.wrote_nothing ? `<h2>Listen at these spots</h2><p class="note">HypnoMix re-checked what it changed; only you can hear it. Open the new project and A/B each spot against the original.</p>
     <ul class="plain">${r.listen.map(x => `<li><b>${esc(x.track)}</b>${x.where ? ' at <span class="where">' + esc(x.where) + '</span>' : ''}${x.what ? ': ' + esc(x.what) : ''}</li>`).join('')}</ul>` : '';
-  const undo = u && u.can_undo ? `<button data-undo="${u.n}" data-undoname="${esc(u.undo_name)}">Undo this</button>`
+  const undo = u && u.can_undo ? `<button data-undo="${u.n}" data-undoname="${esc(u.undo_name)}" data-undowhere="${esc(u.undo_where || '')}">Undo this</button>`
     : (u ? `<p class="note">${esc(u.why_not)}</p>` : '');
   return `<div class="res">${head}${why}${nothing}${files}${r.default_ids.length ? `<p class="note">These steps were on by default in this run: ${esc(r.default_ids.join(', '))}.</p>` : ''}
   <div class="row"><button class="primary" data-open="${esc(r.dir)}">Open the review again</button>${u && u.can_undo ? undo : ''}<button data-handoff="${esc(r.dir)}">Make the handoff list</button></div>
@@ -487,7 +487,7 @@ document.addEventListener('click', async e => {
     }
     else if (ds.undo) {
       const dir = S.view === 'result' ? S.result.dir : S.review.dir;
-      if (!confirm(`This writes a new set named "${ds.undoname}" next to your original, equal to what version ${ds.undo} started from. Nothing is overwritten. Go on?`)) return;
+      if (!confirm(`This writes a new set named "${ds.undoname}" ${ds.undowhere || 'next to your original'}, equal to what version ${ds.undo} started from. Nothing is overwritten. Go on?`)) return;
       await post('/api/undo', {dir, n: +ds.undo}); await startJob();
     }
     else if (ds.clear) { S.form[ds.clear] = ''; saveForm(); render(); }
