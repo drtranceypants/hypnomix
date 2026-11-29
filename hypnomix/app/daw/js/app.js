@@ -1053,7 +1053,7 @@
     if (act('loop')) { e.preventDefault(); return HX.toggleLoop(); }
     if (act('metronome')) { e.preventDefault(); return HX.toggleMetro(); }
     if (act('help')) { e.preventDefault(); return HX.showHelp(); }
-    if (mod && /^[1-5]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record'][+e.key - 1]); }
+    if (mod && /^[1-6]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record', 'dj'][+e.key - 1]); }
     if (mod) return;
     if (e.key === 'Escape' && !e.repeat && HX.browserPreviewing && HX.browserPreviewing()) { e.preventDefault(); HX.stopBrowserPreview(); return; }
     if (e.key === 'Escape' && !e.repeat && HX.cardKey(e.key)) { e.preventDefault(); return; }       /* Esc cancels the newest card; Enter approves nothing from here */
