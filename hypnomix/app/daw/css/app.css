@@ -920,3 +920,22 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .hist-item .hist-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist-item .hist-tag { flex: none; font-size: var(--fs-xs); color: var(--tx2); font-style: normal; }
 .hist-item.cur .hist-tag { color: var(--acc); }
+
+/* 16-pad Drum Rack UI (js/drum_rack.js, js/devices.js) */
+.drum-rack { flex: none; display: flex; flex-direction: column; }
+.dr-grid { display: grid; grid-template-columns: repeat(4, 68px); grid-template-rows: repeat(4, 34px); gap: 3px; }
+.dr-pad { display: flex; flex-direction: column; justify-content: space-between; padding: 2px 4px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg2); color: var(--tx1); cursor: pointer; user-select: none; transition: background-color 80ms ease, border-color 80ms ease; }
+.dr-pad:hover { border-color: var(--acc); color: var(--tx0); }
+.dr-pad:focus-visible { outline: 2px solid var(--acc); outline-offset: -1px; }
+.dr-pad.hit { background: var(--acc); border-color: var(--acc); color: var(--bg0); }
+.dr-pad.dim { opacity: .42; }
+.dr-pad.soloed { border-color: var(--warn, var(--acc)); }
+.dr-pad-top { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.dr-note { font: 500 8.5px/1 var(--mono); color: var(--tx3); }
+.dr-pad.hit .dr-note { color: var(--bg0); }
+.dr-ctl { display: flex; gap: 2px; }
+.dr-btn { width: 13px; height: 13px; padding: 0; border: 1px solid var(--line2); border-radius: 2px; background: var(--bg0); color: var(--tx2); font: 600 8px/1 var(--ui); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.dr-btn:hover { color: var(--tx0); border-color: var(--tx1); }
+.dr-m.on { background: var(--warn, #e0a030); border-color: var(--warn, #e0a030); color: #121212; }
+.dr-s.on { background: var(--acc); border-color: var(--acc); color: #121212; }
+.dr-name { font-size: 9.5px; line-height: 1.1; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
