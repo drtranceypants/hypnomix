@@ -167,7 +167,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button[dat
 document.addEventListener('click', e => { if (e.target.closest('button.tab[data-daw]')) location.href = '/daw/'; });   // the nav tab only: Setup's DAW choices are buttons with data-daw too
 // The Studio tab is shown only when there is an engine to drive: `hypnomix app --daw`, an engine program found, or a window attached.
 async function dawTab() {
-  try { const st = await get('/api/daw/state'); const b = $('button.tab[data-daw]'); if (b) b.hidden = !(DAW_MODE || st.daw_mode || st.binary || st.mode || st.connected); } catch (e) { /* no answer: the tab stays as it was */ }
+  try { const st = await get('/api/daw/state'); const b = $('button.tab[data-daw]'); if (b) b.hidden = (st.studio_supported === false) || !(DAW_MODE || st.daw_mode || st.binary || st.mode || st.connected); } catch (e) { /* no answer: the tab stays as it was */ }
 }
 dawTab(); setInterval(dawTab, 15000);
 async function openTool(cmd, push) {

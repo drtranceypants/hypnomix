@@ -379,7 +379,7 @@ class Adding(Base):
         with mock.patch.object(EA, "platform_key", lambda: "windows-x64"):
             with self.assertRaises(EA.AddonError) as cm:
                 EA.install()
-            self.assertIn("not available for Windows yet", str(cm.exception))
+            self.assertEqual(str(cm.exception), "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW.")
             self.assertFalse(EA.state()["available"])
         self.assertEqual(self.server.seen, [])
         self.assertFalse(self.root.exists())
@@ -617,8 +617,8 @@ class Shipped(unittest.TestCase):
                     with self.assertRaises(EA.AddonError):
                         EA.start_install()
             self.assertEqual(os.listdir(td), [])                                   # not even a folder was made
-        self.assertEqual(said["mac-intel"], "HypnoMix Studio is not available for Intel Macs yet.")
-        self.assertEqual(said["windows-x64"], "HypnoMix Studio is not available for Windows yet.")
+        self.assertEqual(said["mac-intel"], "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW.")
+        self.assertEqual(said["windows-x64"], "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW.")
         self.assertEqual(said["linux-x64"], "HypnoMix Studio is not available for Linux yet.")
 
     def test_nothing_is_fetched_without_a_click(self):

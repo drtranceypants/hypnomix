@@ -502,16 +502,23 @@
       body.textContent = 'The DAW view shows and edits what the HypnoMix Studio engine has open: it plays, records and saves nothing by itself. Start the engine, then open or make a session. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
       btns.replaceChildren(mkBtn('Start the engine', 'primary', () => startAgain()), again, demo);
     } else {
-      title.textContent = 'There is no engine on this computer';
       const ad = st.addon || {};
-      body.textContent = 'The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
-        + (ad.available ? 'It is ready to add: press Add HypnoMix Studio (about 100 MB, fetched once and checked against a fingerprint), or use Setup → Extras. ' : 'HypnoMix Studio is not available for this computer yet (its engine is for Apple-silicon Macs only), so there is nothing here to play, edit or save. ')
-        + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-      const add = ad.available ? mkBtn('Add HypnoMix Studio', 'primary', async () => {
-        try { await HX.api.post('/api/setup/engine/install', {}); HX.toast('Adding HypnoMix Studio: the progress is in Setup → Extras', 6000); }
-        catch (e) { HX.toast(e.message, 6000); }
-      }) : null;
-      btns.replaceChildren(...[add, again, demo].filter(Boolean));
+      if (st.studio_supported === false || ad.supported === false || !ad.available) {
+        title.textContent = 'HypnoMix Studio is for Apple-silicon Macs only';
+        body.textContent = ad.message || 'HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW.';
+        const standalone = mkBtn('Open Standalone', 'primary', () => { location.href = '/'; });
+        btns.replaceChildren(standalone, again, demo);
+      } else {
+        title.textContent = 'There is no engine on this computer';
+        body.textContent = 'The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
+          + 'It is ready to add: press Add HypnoMix Studio (about 100 MB, fetched once and checked against a fingerprint), or use Setup → Extras. '
+          + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
+        const add = mkBtn('Add HypnoMix Studio', 'primary', async () => {
+          try { await HX.api.post('/api/setup/engine/install', {}); HX.toast('Adding HypnoMix Studio: the progress is in Setup → Extras', 6000); }
+          catch (e) { HX.toast(e.message, 6000); }
+        });
+        btns.replaceChildren(add, again, demo);
+      }
     }
     err.textContent = st.binary && !(st.session || st.new) ? '' : (st.error || '');   /* "no session yet" is what the screen already says */
   }

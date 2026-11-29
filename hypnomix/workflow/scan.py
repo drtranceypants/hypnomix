@@ -1598,20 +1598,59 @@ def carry_decisions(od, old_findings, findings):
     return len(dropped)
 
 
+_WIN_RESERVED = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+
+
+def _norm_scan_path(p, is_win=None):
+    """Normalize a path for same-folder comparison, handling Windows drive letters,
+    backslashes, case-insensitivity, and \\\\?\\ extended-length prefixes."""
+    if is_win is None:
+        is_win = os.name == "nt" or sys.platform == "win32"
+    s = str(p)
+    if is_win:
+        if s.startswith("\\\\?\\UNC\\"):
+            s = "\\\\" + s[8:]
+        elif s.startswith("\\\\?\\"):
+            s = s[4:]
+        s = s.replace("/", "\\").rstrip("\\")
+        if len(s) == 2 and s[1] == ":":
+            s += "\\"
+        return s.lower()
+    return str(Path(s).resolve())
+
+
+def _has_win_reserved(p):
+    """Return True if any path component is a Windows reserved device name (CON, NUL, COM1, etc.)."""
+    for part in Path(str(p).replace("\\", "/")).parts:
+        stem = part.split(".", 1)[0].rstrip(" ").lower()
+        if stem in _WIN_RESERVED:
+            return True
+    return False
+
+
 def safe_output_dir(sd, orig_parent, subdir):
     """Where review actions (abset, handoff, fix) should write project copies.
     If scan.json recorded a different scan_dir (the scan was copied or moved) or orig_parent is not writable,
     write into sd/subdir instead of beside the foreign set. Old scans without scan_dir behave as before."""
     sd = Path(sd)
     orig_parent = Path(orig_parent)
+    is_win = os.name == "nt" or sys.platform == "win32"
     info = AT.load_json(sd / "scan.json", {}) or {}
     recorded = info.get("scan_dir")
     if recorded:
         try:
-            if Path(recorded).resolve() != sd.resolve():
+            rec_norm = _norm_scan_path(recorded, is_win=is_win)
+            sd_norm = _norm_scan_path(sd.resolve() if not is_win else sd, is_win=is_win)
+            if rec_norm != sd_norm:
                 return sd / subdir, "this scan was copied or moved from its original folder"
         except OSError:
             return sd / subdir, "this scan was copied or moved from its original folder"
+    if is_win and _has_win_reserved(orig_parent):
+        return sd / subdir, "the original set's folder is not writable"
     if not os.access(orig_parent, os.W_OK):
         return sd / subdir, "the original set's folder is not writable"
     return orig_parent, None
