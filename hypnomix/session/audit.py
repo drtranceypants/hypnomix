@@ -30,7 +30,8 @@ from pathlib import Path
 from hypnomix.core.paths import out as out_dir
 TYPES = {0: "LowCut48", 1: "LowCut12", 2: "LowShelf", 3: "Bell", 4: "Notch", 5: "HighShelf", 6: "HighCut12", 7: "HighCut48"}
 LIMITERS = ("Limiter", "Maximizer", "LoudMax", "ReaLimit")
-DYNAMICS = ("compressor", "glue", "limiter", "maximizer", "loudmax", "kotelnikov", "channel strip", "reacomp", "realimit")
+DYNAMICS = ("compressor", "glue", "limiter", "maximizer", "loudmax", "kotelnikov", "channel strip", "reacomp", "realimit",
+            "multiband", "de-esser", "deesser", "deess")
 
 
 def val(n, p, d=None):
@@ -170,6 +171,25 @@ def is_saturator(d):
     return (d.uid or "") == "urn:hypnomix:saturator" or d.name.lower().startswith("hypnomix saturator")
 
 
+def is_hx_multiband(d):
+    u = (d.uid or "").lower()
+    n = d.name.lower()
+    return u.startswith("urn:hypnomix:multiband") or "hx-multiband" in u or ("hypnomix" in n and "multiband" in n)
+
+
+def is_hx_reverb(d):
+    u = (d.uid or "").lower()
+    n = d.name.lower()
+    return u.startswith("urn:hypnomix:reverb") or "hx-reverb" in u or ("hypnomix" in n and "reverb" in n)
+
+
+def is_hx_deess(d):
+    u = (d.uid or "").lower()
+    n = d.name.lower()
+    return (u.startswith(("urn:hypnomix:deess", "urn:hypnomix:de-ess")) or "hx-deess" in u
+            or ("hypnomix" in n and ("de-ess" in n or "deess" in n)))
+
+
 def ace_eq_bands(d):
     """ACE EQ's bands as EQ Eight's: [(label, on, mode, freq, gain, q)]; the cut bands only when the session has them
     (a session saved before ACE EQ had High Pass / Low Pass bands does not)."""
@@ -202,11 +222,40 @@ def ardour_device_text(d):
         mix = _p(d, "Mix", 100.0)
         if mix < 100.0 - 1e-6:
             bits.append(f"mix {mix:g}%")
+        if _p(d, "Sidechain", 0.0) > 0.5:
+            bits.append("sidechain")
         return n + (f" [{', '.join(bits)}]" if bits else "")
     if is_saturator(d):
         curve = SAT_CURVES.get(int(round(_p(d, "Curve", 0.0))), "curve ?")
         return (f"{n} [{curve}, drive {_p(d, 'Drive', 0.0):+g} dB, output {_p(d, 'Output', 0.0):+g} dB, "
                 f"mix {_p(d, 'Mix', 100.0):g}%]")
+    if is_hx_multiband(d):
+        bits = []
+        lo = _p(d, "Low Crossover", 0.0)
+        hi = _p(d, "High Crossover", 0.0)
+        if lo > 0 and hi > 0:
+            bits.append(f"{lo:g} Hz / {hi:g} Hz")
+        mix = _p(d, "Mix", 100.0)
+        if mix < 100.0 - 1e-6:
+            bits.append(f"mix {mix:g}%")
+        return n + (f" [{', '.join(bits)}]" if bits else "")
+    if is_hx_reverb(d):
+        bits = []
+        lc = _p(d, "Low Cut", _p(d, "High Pass Frequency", 0.0))
+        if lc > 0:
+            bits.append(f"low cut {lc:g} Hz")
+        dec = _p(d, "Decay", _p(d, "Room Size", 0.0))
+        if dec > 0:
+            bits.append(f"decay {dec:g} s")
+        mix = _p(d, "Mix", _p(d, "Dry/Wet", 100.0))
+        bits.append(f"mix {mix:g}%")
+        return f"{n} [{', '.join(bits)}]"
+    if is_hx_deess(d):
+        bits = [f"{_p(d, 'Frequency', 6500.0):g} Hz", f"thresh {_p(d, 'Threshold', -18.0):+g} dB"]
+        rng = _p(d, "Range", _p(d, "Max Reduction", 0.0))
+        if rng > 0:
+            bits.append(f"range {rng:g} dB")
+        return f"{n} [{', '.join(bits)}]"
     return n
 
 

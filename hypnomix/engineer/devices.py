@@ -120,6 +120,208 @@ def comp_settings(d):
     return c, out
 
 
+# ------------------------------------------------------------------ ACE / HypnoMix LV2 device models
+HX_SAT_CURVES = {0: "Soft Sine", 1: "Analog Clip", 2: "Hard Clip"}
+HX_SAT_CLIP_DB = 0.0
+
+
+def _dev_uid_name(d):
+    uid = (d.get("uid") if isinstance(d, dict) else getattr(d, "uid", "")) or ""
+    name = (d.get("name") if isinstance(d, dict) else getattr(d, "name", "")) or ""
+    return uid.lower(), name.lower()
+
+
+def _dev_params(d):
+    return (d.get("params") if isinstance(d, dict) else getattr(d, "params", None)) or {}
+
+
+def _dev_on(d):
+    on = bool(d.get("on", True) if isinstance(d, dict) else getattr(d, "on", True))
+    params = _dev_params(d)
+    try:
+        en = float(params.get("Enable", 1.0))
+    except (TypeError, ValueError):
+        en = 1.0
+    return on and en > 0.5
+
+
+def _pf(params, key, default=0.0):
+    try:
+        return float(params.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def is_ace_eq(d):
+    u, n = _dev_uid_name(d)
+    return u.startswith("urn:ardour:a-eq") or "a-eq" in u or n.startswith("ace eq")
+
+
+def is_ace_comp(d):
+    return SC.is_ace_comp(d)
+
+
+def is_hx_saturator(d):
+    u, n = _dev_uid_name(d)
+    return u == "urn:hypnomix:saturator" or "hx-saturator" in u or ("hypnomix" in n and "saturator" in n)
+
+
+def is_hx_multiband(d):
+    u, n = _dev_uid_name(d)
+    return u.startswith("urn:hypnomix:multiband") or "hx-multiband" in u or ("hypnomix" in n and "multiband" in n)
+
+
+def is_hx_reverb(d):
+    u, n = _dev_uid_name(d)
+    return u.startswith("urn:hypnomix:reverb") or "hx-reverb" in u or ("hypnomix" in n and "reverb" in n)
+
+
+def is_hx_deess(d):
+    u, n = _dev_uid_name(d)
+    return (u.startswith(("urn:hypnomix:deess", "urn:hypnomix:de-ess")) or "hx-deess" in u
+            or ("hypnomix" in n and ("de-ess" in n or "deess" in n)))
+
+
+def ace_device_kind(d):
+    """Return canonical ACE / HypnoMix LV2 device kind, or None if not recognized."""
+    if is_ace_eq(d):
+        return "a-eq"
+    if is_ace_comp(d):
+        return "a-comp"
+    if is_hx_saturator(d):
+        return "hx-saturator"
+    if is_hx_multiband(d):
+        return "hx-multiband"
+    if is_hx_reverb(d):
+        return "hx-reverb"
+    if is_hx_deess(d):
+        return "hx-deess"
+    return None
+
+
+def read_ace_eq(d):
+    """Read ACE EQ (`a-eq`) bands and HP/LP cut slopes into a normalized model dict."""
+    p = _dev_params(d)
+    bands = []
+    for k, mode in (("L", "LowShelf"), ("1", "Bell"), ("2", "Bell"), ("3", "Bell"), ("4", "Bell"), ("H", "HighShelf")):
+        bw = _pf(p, f"Bandwidth {k}", 1.0)
+        q = math.sqrt(2 ** bw) / (2 ** bw - 1) if mode == "Bell" and bw > 0 else 0.71
+        bands.append(dict(
+            label=k,
+            on=_pf(p, f"Filter {k}", 1.0) > 0.5,
+            mode=mode,
+            freq=_pf(p, f"Frequency {k}", 1000.0),
+            gain=_pf(p, f"Gain {k}", 0.0),
+            q=q,
+        ))
+    hp = dict(
+        present="High Pass" in p,
+        on=_pf(p, "High Pass", 0.0) > 0.5,
+        freq=_pf(p, "High Pass Frequency", 30.0),
+        slope=int(round(_pf(p, "High Pass Slope", 12.0))),
+    )
+    lp = dict(
+        present="Low Pass" in p,
+        on=_pf(p, "Low Pass", 0.0) > 0.5,
+        freq=_pf(p, "Low Pass Frequency", 18000.0),
+        slope=int(round(_pf(p, "Low Pass Slope", 12.0))),
+    )
+    return dict(on=_dev_on(d), master_gain_db=_pf(p, "Master Gain", 0.0), hp=hp, lp=lp, bands=bands)
+
+
+def ace_comp_settings(d):
+    """Return (compressor_model_dict, makeup_db) for an ACE Compressor (`a-comp`), parallel to `comp_settings`."""
+    c = SC.read_ace_comp(d)
+    return c, c["makeup_db"]
+
+
+def read_hx_saturator(d):
+    """Read HypnoMix Saturator (`hx-saturator`) parameters into a normalized model dict."""
+    p = _dev_params(d)
+    curve_idx = int(round(_pf(p, "Curve", 0.0)))
+    return dict(
+        on=_dev_on(d),
+        curve_index=curve_idx,
+        curve=HX_SAT_CURVES.get(curve_idx, f"curve {curve_idx}"),
+        hard=curve_idx == 2,
+        drive_db=_pf(p, "Drive", 0.0),
+        output_db=_pf(p, "Output", 0.0),
+        mix=max(0.0, min(1.0, _pf(p, "Mix", 100.0) / 100.0)),
+    )
+
+
+def simulate_hx_saturator(x, d):
+    """Simulate HypnoMix Saturator (`hx-saturator`) on signal `x` -> (y, settings)."""
+    s = read_hx_saturator(d)
+    if not s["on"]:
+        return np.array(x, dtype=float), s
+    c = 10 ** (HX_SAT_CLIP_DB / 20.0)
+    u = np.asarray(x, dtype=float) * (10 ** (s["drive_db"] / 20.0))
+    if s["curve_index"] == 2:
+        wet = np.clip(u, -c, c)
+    elif s["curve_index"] == 1:
+        wet = c * np.tanh(u / c)
+    else:
+        wet = np.where(np.abs(u) < c * np.pi / 2, c * np.sin(np.clip(u / c, -np.pi / 2, np.pi / 2)), np.sign(u) * c)
+    y = (np.asarray(x, dtype=float) * (1.0 - s["mix"]) + wet * s["mix"]) * (10 ** (s["output_db"] / 20.0))
+    return y, s
+
+
+def read_hx_multiband(d):
+    """Read HypnoMix Multiband (`hx-multiband`) crossovers and per-band dynamics parameters."""
+    p = _dev_params(d)
+    bands = {}
+    for band in ("Low", "Mid", "High"):
+        bands[band.lower()] = dict(
+            threshold_db=_pf(p, f"{band} Threshold", -18.0),
+            ratio=max(_pf(p, f"{band} Ratio", 2.0), 1.0),
+            attack=max(_pf(p, f"{band} Attack", 15.0), 0.1),
+            release=max(_pf(p, f"{band} Release", 120.0), 1.0),
+            gain_db=_pf(p, f"{band} Gain", _pf(p, f"{band} Makeup", 0.0)),
+        )
+    return dict(
+        on=_dev_on(d),
+        low_crossover_hz=_pf(p, "Low Crossover", 200.0),
+        high_crossover_hz=_pf(p, "High Crossover", 2500.0),
+        mix=max(0.0, min(1.0, _pf(p, "Mix", 100.0) / 100.0)),
+        bands=bands,
+    )
+
+
+def read_hx_reverb(d):
+    """Read HypnoMix Reverb (`hx-reverb`) parameters including low/high cut, decay, pre-delay, and mix."""
+    p = _dev_params(d)
+    low_cut = _pf(p, "Low Cut", _pf(p, "High Pass Frequency", 0.0))
+    high_cut = _pf(p, "High Cut", _pf(p, "Low Pass Frequency", 0.0))
+    return dict(
+        on=_dev_on(d),
+        low_cut_hz=low_cut if low_cut > 0 else None,
+        high_cut_hz=high_cut if high_cut > 0 else None,
+        decay_s=_pf(p, "Decay", _pf(p, "Room Size", 1.5)),
+        predelay_ms=_pf(p, "Pre-Delay", _pf(p, "Predelay", 0.0)),
+        mix=max(0.0, min(1.0, _pf(p, "Mix", _pf(p, "Dry/Wet", 100.0)) / 100.0)),
+    )
+
+
+def hx_reverb_low_cut(d):
+    """Effective low-cut Hz of a HypnoMix Reverb (`hx-reverb`), or None if no low cut is set."""
+    return read_hx_reverb(d)["low_cut_hz"]
+
+
+def read_hx_deess(d):
+    """Read HypnoMix De-Esser (`hx-deess`) parameters."""
+    p = _dev_params(d)
+    return dict(
+        on=_dev_on(d),
+        freq_hz=_pf(p, "Frequency", 6500.0),
+        threshold_db=_pf(p, "Threshold", -18.0),
+        range_db=_pf(p, "Range", _pf(p, "Max Reduction", 6.0)),
+        ratio=max(_pf(p, "Ratio", 4.0), 1.0),
+        bandwidth=_pf(p, "Bandwidth", _pf(p, "Q", 1.0)),
+        mix=max(0.0, min(1.0, _pf(p, "Mix", 100.0) / 100.0)),
+    )
+
+
 def measure_comp(x, act, c):
     """(gain heard per sample in dB, measures): the reduction with Range and the release model, and then Dry/Wet (Mix)
     mixing the dry signal back in, so a parallel compressor is judged on what is really heard."""
