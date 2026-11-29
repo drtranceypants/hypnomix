@@ -7,6 +7,27 @@ every change.
 **What comes next, in one sentence:** open everything the newest release added in real DAWs and on real songs,
 before building anything else on top of it.
 
+## New in 0.4.4
+
+Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoMix Studio's engine
+manifest is now per-platform (engine 0.3.0 on Apple-silicon Macs; Intel Mac and Windows remain "Studio coming later"
+until their engine builds ship).
+
+1. **HypnoMix Studio: Ableton Live 12 editing, arrangement, MIDI, mixer and Session parity.** Upgraded clip editing
+   (trim, split, duplicate, consolidate, fades, gain and warp workflows), arrangement navigation and track controls,
+   piano-roll MIDI editing, mixer routing and colour controls, and Session view clip launching and cue workflows.
+2. **7-DAW keymap presets.** Built-in shortcut presets for 7 DAWs, defaulting to Ableton Live, switchable in
+   Preferences and reflected in the shortcut reference.
+3. **Themes, colour schemes and UI scaling.** 5 app themes × 6 colour schemes, plus independent UI text and button
+   scale controls for readability across screen sizes.
+4. **Export dialog, Templates and Collect All and Save.** Dedicated Export dialog for bouncing mixes/stems, reusable
+   session templates, and Collect All and Save to gather external audio into the session folder.
+5. **Live CPU and Disk meter.** Real-time engine CPU and disk usage indicators in the Studio top bar.
+6. **CLI assistant provider.** The Assistant tab can now use a local CLI assistant provider alongside API-key
+   providers.
+7. **Per-platform engine manifest.** Setup reads a per-platform engine manifest so each OS/architecture resolves its
+   own verified engine build cleanly.
+
 ## New in 0.4.3
 
 Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoMix Studio (the
