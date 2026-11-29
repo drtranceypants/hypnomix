@@ -274,6 +274,16 @@
       chain.append(device(t, d, di));
     });
     const live = HX.mcp.connected && t.real && HX.liveEngine.plugins;
+    if (HX.lfo) {
+      HX.lfo.forTrack(t.id).forEach((mod) => chain.append(lfoCard(t, mod)));
+      const addLfo = h('button.btn.lfo-add-btn', {
+        type: 'button',
+        'data-info': 'Add an LFO / Envelope Follower modulator to ' + t.name,
+        onclick: () => { HX.lfo.add(t.id); render(); },
+      }, '+ LFO');
+      chain.append(addLfo);
+      startLfoAnim();
+    }
     const add = h('div.dev-add' + (live ? '.live' : ''), live ? { onclick: () => picker(t, add), 'data-info': 'Add a plug-in from the engine\'s list to ' + t.name } : null,
       live ? h('b', null, '+') : null, live ? 'Add a plug-in' : 'Drop an effect here', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
     chain.append(add);
@@ -391,6 +401,114 @@
       rack.append(card);
     });
     return rack;
+  }
+
+  /* ── LFO / Envelope Follower modulator cards ── */
+  let lfoRaf = null;
+  function drawLfoCanvas(cv, mod, timeSec) {
+    if (!cv || !cv.getContext || !HX.lfo) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const w = cv.width, ht = cv.height;
+    ctx.clearRect(0, 0, w, ht);
+    const bpm = (S.session && S.session.tempo) || 120;
+    const pts = HX.lfo.samplePreview(mod, 48, timeSec, bpm);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, ht * 0.5);
+    ctx.lineTo(w, ht * 0.5);
+    ctx.stroke();
+    ctx.strokeStyle = mod.enabled ? '#57c7ff' : '#666';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const x = (i / (pts.length - 1)) * w;
+      const y = (1 - pts[i]) * (ht - 6) + 3;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  function startLfoAnim() {
+    if (lfoRaf != null || typeof requestAnimationFrame !== 'function') return;
+    const tick = (now) => {
+      lfoRaf = null;
+      if (!chain || S.ui.bottom !== 'devices' || (typeof document !== 'undefined' && document.hidden)) return;
+      const cvs = chain.querySelectorAll ? chain.querySelectorAll('canvas.lfo-cv') : [];
+      if (!cvs.length) return;
+      const tSec = (now || Date.now()) / 1000;
+      for (let i = 0; i < cvs.length; i++) {
+        if (cvs[i]._lfo) drawLfoCanvas(cvs[i], cvs[i]._lfo, tSec);
+      }
+      lfoRaf = requestAnimationFrame(tick);
+    };
+    lfoRaf = requestAnimationFrame(tick);
+  }
+  function lfoCard(t, mod) {
+    const el = h('div.dev.dev-lfo' + (mod.enabled ? '' : '.off'), { 'data-lfo': mod.id });
+    const led = h('button.led', {
+      type: 'button',
+      'aria-label': (mod.enabled ? 'Bypass ' : 'Enable ') + 'LFO on ' + t.name,
+      'aria-pressed': String(!!mod.enabled),
+      onclick: () => { HX.lfo.update(t.id, mod.id, { enabled: !mod.enabled }); render(); },
+    });
+    const modeBtn = h('button.lfo-mode', {
+      type: 'button',
+      'data-info': 'Switch between LFO and Envelope Follower mode',
+      onclick: () => { HX.lfo.update(t.id, mod.id, { mode: mod.mode === 'env' ? 'lfo' : 'env' }); render(); },
+    }, mod.mode === 'env' ? 'Env' : 'LFO');
+    const del = h('button.dev-x', {
+      type: 'button',
+      'aria-label': 'Remove LFO from ' + t.name,
+      onclick: () => { HX.lfo.remove(t.id, mod.id); render(); },
+    }, '×');
+    const cv = h('canvas.lfo-cv', { width: 156, height: 38 });
+    cv._lfo = mod;
+    drawLfoCanvas(cv, mod, 0);
+
+    const shapeSel = h('select.lfo-sel', {
+      'aria-label': 'LFO shape',
+      onchange: (e) => { HX.lfo.update(t.id, mod.id, { shape: e.target.value }); render(); },
+    }, ...HX.lfo.SHAPES.map((s) => h('option', { value: s, selected: mod.shape === s }, HX.lfo.SHAPE_LABELS[s] || s)));
+
+    const syncSel = h('select.lfo-sel', {
+      'aria-label': 'LFO rate sync',
+      onchange: (e) => { HX.lfo.update(t.id, mod.id, { syncRate: e.target.value }); render(); },
+    }, ...HX.lfo.SYNC_RATES.map((r) => h('option', { value: r, selected: mod.syncRate === r }, r === 'free' ? mod.rateHz.toFixed(1) + ' Hz' : r)));
+
+    const depthIn = h('input.lfo-rng', {
+      type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.depth),
+      'aria-label': 'LFO depth',
+      oninput: (e) => { HX.lfo.update(t.id, mod.id, { depth: Number(e.target.value) }); },
+    });
+    const offsetIn = h('input.lfo-rng', {
+      type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.offset),
+      'aria-label': 'LFO offset',
+      oninput: (e) => { HX.lfo.update(t.id, mod.id, { offset: Number(e.target.value) }); },
+    });
+    const phaseIn = h('input.lfo-rng', {
+      type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.phase),
+      'aria-label': 'LFO phase',
+      oninput: (e) => { HX.lfo.update(t.id, mod.id, { phase: Number(e.target.value) }); },
+    });
+
+    const params = HX.lfo.mappableParams(t);
+    const mapSel = h('select.lfo-map', {
+      'aria-label': 'Map LFO to parameter',
+      onchange: (e) => { HX.lfo.update(t.id, mod.id, { targetParam: e.target.value }); },
+    }, ...params.map((p) => h('option', { value: p.value, selected: mod.targetParam === p.value }, p.label)));
+
+    el.append(
+      h('div.dev-top', null, led, h('span.dev-name', null, mod.mode === 'env' ? 'Env Follower' : 'LFO'), modeBtn, del),
+      cv,
+      h('div.lfo-grid', null,
+        h('label', null, 'Shape', shapeSel),
+        h('label', null, 'Rate', syncSel),
+        h('label', null, 'Depth', depthIn),
+        h('label', null, 'Offset', offsetIn),
+        h('label', null, 'Phase', phaseIn),
+        h('label.lfo-map-row', null, 'Map', mapSel)));
+    return el;
   }
 
   HX.REMOVE_ARM_MS = 4000;
