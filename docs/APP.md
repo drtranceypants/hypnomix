@@ -657,7 +657,7 @@ From the engine now: meters (peak over RMS), the playhead, tempo and time signat
 to set the song's meter at bar 1; `tempo_set_points` and `tempo_set_meter`, one engine undo step each; when the map
 has more than one point only the point in effect at the playhead changes, where it starts; the engine refuses over
 400 BPM), every mixer and device setting, regions with their gain
-and fades, and real waveforms for every region. Not from the engine yet: the transport's loop and record state (no
+and fades (audio clips in Arrangement show Ableton-style top-left fade-in and top-right fade-out square handles and a shaded ramp curve on hover, selection, or when a fade is active; dragging clamps to the opposite fade, shows a live `ms` readout badge, commits one reversible `region_set_fades` undo step on release, and double-clicking a handle resets it to `0 ms`), and real waveforms for every region. Not from the engine yet: the transport's loop and record state (no
 tool reads them without changing them, so the buttons show what was last set here; `transport_loop_toggle`'s
 `playLoop` is the state *before* the request, so it is not read back, and turning the loop on while stopped starts loop
 playback, as in HypnoMix Studio), track colours since the last save (as above) and the DSP load (not shown).
