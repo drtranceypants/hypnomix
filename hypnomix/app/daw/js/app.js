@@ -136,6 +136,7 @@
   };
   HX.$('#btnMetro').addEventListener('click', HX.toggleMetro);
   if (HX.batchd) HX.batchd.mountTransport();
+  if (HX.sync) HX.sync.mountTransport();
   const syncTransport = () => {
     HX.$('#btnPlay').classList.toggle('on', T.playing);
     HX.$('#btnRec').classList.toggle('on', T.rec);

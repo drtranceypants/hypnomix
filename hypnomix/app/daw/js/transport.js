@@ -386,6 +386,9 @@
       previewBase = null;
       if (!HX.mcp.connected) {
         applyLocalBpm(bpm);
+        if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
+          HX.sync.setLinkTempo(bpm).catch(() => {});
+        }
         HX.log('mock', 'tempo ' + bpm + ' (the demo song: nothing is sent)');
         return true;
       }
@@ -419,6 +422,9 @@
             mode: 'replace-all',
           });
           applyLocalBpm(bpm);
+        }
+        if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
+          HX.sync.setLinkTempo(bpm).catch(() => {});
         }
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;

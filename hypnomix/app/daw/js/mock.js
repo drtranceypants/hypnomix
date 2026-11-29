@@ -991,4 +991,78 @@
       return Promise.reject(new Error('Unknown mock plugin health tool: ' + name));
     },
   };
+
+  /* ── mock sync tools (Ableton Link + MIDI Clock for Demo mode) ── */
+  const mockSync = {
+    enabled: false,
+    startStopSync: false,
+    peers: 2,
+    tempo: 92,
+    beat: 0,
+    phase: 0,
+    midiClockSend: false,
+    midiClockOutputPort: '',
+    syncSource: 'internal',
+    syncInputPort: '',
+    ports: {
+      inputs: [
+        { id: 'midi:in:1', name: 'USB MIDI In 1' },
+        { id: 'midi:in:2', name: 'IAC Driver Bus 1' },
+      ],
+      outputs: [
+        { id: 'midi:out:1', name: 'USB MIDI Out 1' },
+        { id: 'midi:out:2', name: 'IAC Driver Bus 1' },
+      ],
+    },
+  };
+  HX.MOCK_SYNC = mockSync;
+  HX.mockSyncTools = {
+    call(name, args) {
+      args = args || {};
+      const linkState = () => ({
+        enabled: mockSync.enabled,
+        startStopSync: mockSync.startStopSync,
+        peers: mockSync.enabled ? mockSync.peers : 0,
+        tempo: (HX.S && HX.S.session && HX.S.session.tempo) || mockSync.tempo,
+        beat: mockSync.beat,
+        phase: mockSync.phase,
+      });
+      if (name === 'link_get_state') return Promise.resolve(linkState());
+      if (name === 'link_set_enabled') {
+        mockSync.enabled = !!args.enabled;
+        return Promise.resolve(linkState());
+      }
+      if (name === 'link_set_start_stop_sync') {
+        mockSync.startStopSync = !!args.enabled;
+        return Promise.resolve(linkState());
+      }
+      if (name === 'link_set_tempo') {
+        const bpm = Number(args.bpm);
+        if (!isFinite(bpm) || bpm < 20 || bpm > 999) return Promise.reject(new Error('Invalid Link BPM'));
+        mockSync.tempo = Math.round(bpm * 100) / 100;
+        return Promise.resolve(Object.assign(linkState(), { tempo: mockSync.tempo }));
+      }
+      if (name === 'midi_clock_send') {
+        mockSync.midiClockSend = !!args.enabled;
+        if (args.port !== undefined) mockSync.midiClockOutputPort = String(args.port || '');
+        return Promise.resolve({ ok: true, enabled: mockSync.midiClockSend, port: mockSync.midiClockOutputPort });
+      }
+      if (name === 'transport_set_sync_source') {
+        const src = String(args.source || 'internal');
+        if (!['internal', 'midi_clock', 'link'].includes(src)) {
+          return Promise.reject(new Error('Invalid sync source: ' + src));
+        }
+        mockSync.syncSource = src;
+        if (args.port !== undefined) mockSync.syncInputPort = String(args.port || '');
+        return Promise.resolve({ ok: true, source: mockSync.syncSource, port: mockSync.syncInputPort });
+      }
+      if (name === 'midi_list_ports') {
+        return Promise.resolve({
+          inputs: mockSync.ports.inputs.map((p) => Object.assign({}, p)),
+          outputs: mockSync.ports.outputs.map((p) => Object.assign({}, p)),
+        });
+      }
+      return Promise.reject(new Error('Unknown mock sync tool: ' + name));
+    },
+  };
 })();
