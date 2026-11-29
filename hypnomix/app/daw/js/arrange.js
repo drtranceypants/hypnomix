@@ -94,6 +94,7 @@
     { id: '1/4', label: '1/4', beats: 1 },
     { id: '1/8', label: '1/8', beats: 0.5 },
     { id: '1/16', label: '1/16', beats: 0.25 },
+    { id: '1/32', label: '1/32', beats: 0.125 },
   ];
   const viewMemo = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); } catch (e) { return {}; } })();
   const sessionKey = () => (S.session && S.session.name) || '';
@@ -126,10 +127,25 @@
   }
   function syncGrid() {
     const b = HX.$('#gridBtn');
-    if (!b) return;
-    b.textContent = gridLabel();
-    b.classList.toggle('on', S.ui.snap && (S.ui.grid !== 'adaptive' || S.ui.triplet));
-    b.style.color = !S.ui.snap ? 'var(--tx3)' : (S.ui.grid !== 'adaptive' || S.ui.triplet) ? 'var(--acc)' : '';
+    if (b) {
+      b.textContent = gridLabel();
+      b.classList.toggle('on', S.ui.snap && (S.ui.grid !== 'adaptive' || S.ui.triplet));
+      b.style.color = !S.ui.snap ? 'var(--tx3)' : (S.ui.grid !== 'adaptive' || S.ui.triplet) ? 'var(--acc)' : '';
+    }
+    const sel = HX.$('#gridDivSel');
+    if (sel) sel.value = S.ui.grid;
+    const tb = HX.$('#gridTripletBtn');
+    if (tb) {
+      tb.classList.toggle('on', !!S.ui.triplet);
+      tb.setAttribute('aria-pressed', String(!!S.ui.triplet));
+      tb.style.color = S.ui.triplet ? 'var(--acc)' : '';
+    }
+    const sb = HX.$('#gridSnapBtn');
+    if (sb) {
+      sb.classList.toggle('on', !!S.ui.snap);
+      sb.setAttribute('aria-pressed', String(!!S.ui.snap));
+      sb.style.color = S.ui.snap ? 'var(--acc)' : 'var(--tx3)';
+    }
   }
   function setGrid(g) {
     if (g !== 'adaptive' && !FIXED_GRID.some((f) => f.id === g)) return;
@@ -322,7 +338,17 @@
         tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
         tool('.zb#tracksTallerBtn', '+', 'All tracks taller · ⌥+ , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(1), { 'aria-label': 'All tracks taller' })),
       h('span.arr-break', { 'aria-hidden': 'true' }),
-      tool('#gridBtn', 'Auto', 'Grid and snap · ⌥1 narrower · ⌥2 wider · ⌥3 triplet · ⌥4 snap · right-click the ruler', () => openGridMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
+      h('div.arr-grid-ctl', { role: 'group', 'aria-label': 'Grid and snap' },
+        h('select.grid-div#gridDivSel', {
+          'aria-label': 'Grid division',
+          title: 'Grid division · ⌥1 narrower · ⌥2 wider',
+          'data-info': 'Arrangement grid division · ⌥1 narrower · ⌥2 wider · right-click the ruler for the full grid menu',
+          onchange: (e) => setGrid(e.target.value),
+        },
+          h('option', { value: 'adaptive' }, 'Auto'),
+          ...FIXED_GRID.map((g) => h('option', { value: g.id }, g.label))),
+        tool('#gridTripletBtn', 'T', 'Triplet grid · ⌥3', () => toggleTriplet(), { 'aria-label': 'Triplet grid', 'aria-pressed': 'false' }),
+        tool('#gridSnapBtn', 'Snap', 'Snap to grid · ⌥4 (hold ⌘ or ⌥ while dragging to bypass)', () => toggleSnap(), { 'aria-label': 'Snap to grid', 'aria-pressed': 'true' })),
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
       tool('#addTrackBtn', 'Add track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
@@ -877,8 +903,7 @@
       HX.select(row.t.id, c && c.id);
       if (!c) { HX.locate(snap(hit.beat)); return; }
       lanesWrap.setPointerCapture(e.pointerId);
-      const free = (ev) => ev.metaKey || ev.altKey;              // hold ⌘ (or ⌥) while dragging: no snapping
-      const sn = (b, ev) => (free(ev) ? b : snap(b));
+      const sn = (b, ev) => HX.snapBeat(b, ev);                  // hold ⌘ (or ⌥) while dragging, or turn Snap off: no snapping
       const bx = (ev) => B(ev.clientX - rect.left);
       let moved = false, mv, up;
       if (zone === 'move') {
@@ -1060,7 +1085,22 @@
   }
   const canHold = (t, c) => !t.isReturn && !t.isMaster && (c.kind === 'midi' ? t.kind === 'midi' : t.kind === 'audio');
 
-  /* ── clip keys (Live's): ⌘E split at the playhead, 0 mute, Delete / Backspace remove ── */
+  function nudgeSelectedClip(dir, fine) {
+    const f = S.ui.clipId && HX.findClip(S.ui.clipId);
+    if (!f) return false;
+    const c = f.clip;
+    const step = fine ? 0.05 : (S.ui.snap ? snapBeats() : 1 / 16);
+    const nextStart = Math.max(0, Math.round((c.start + dir * step) * 1e6) / 1e6);
+    if (Math.abs(nextStart - c.start) <= 1e-9) return true;
+    HX.commit('Nudge ' + c.name + (dir < 0 ? ' left' : ' right'), [
+      { trackId: f.track.id, param: 'regionMove', key: c.id, before: { trackId: f.track.id, start: c.start }, after: { trackId: f.track.id, start: nextStart } },
+    ]);
+    return true;
+  }
+  A.nudgeSelectedClip = nudgeSelectedClip;
+  HX.nudgeClip = nudgeSelectedClip;
+
+  /* ── clip keys (Live's): ⌘E split at the playhead, ←/→ nudge, 0 mute, Delete / Backspace remove ── */
   const typingNow = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable;
   document.addEventListener('keydown', (e) => {
     if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
@@ -1069,13 +1109,17 @@
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') {
       e.preventDefault();
       if (!f) return HX.toast('Select a clip to split');
-      const at = HX.pos(), c = f.clip;
+      const at = HX.snapBeat(HX.pos()), c = f.clip;
       if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) return HX.toast('Put the playhead inside ' + c.name + ' to split it (click the clip where you want the cut)');
       HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }]);
     } else if (mod && e.altKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       const near = (p) => { const r = lanesWrap.getBoundingClientRect(); return { x: r.left + HX.clamp(X(p.center), 0, r.width), y: r.top + 24 }; };
       if (HX.xfade) { if (e.shiftKey) HX.xfade.pickShape(near); else HX.xfade.shortcut(); }
+    } else if (!mod && !e.shiftKey && f && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      nudgeSelectedClip(e.key === 'ArrowLeft' ? -1 : 1, e.altKey);
     } else if (!mod && f && (e.key === 'Delete' || e.key === 'Backspace')) {
       e.preventDefault();
       HX.commit('Delete ' + f.clip.name, [{ trackId: f.track.id, param: 'regionRemove', key: f.clip.id, before: { clip: Object.assign({}, f.clip), index: f.track.clips.indexOf(f.clip) }, after: null }]);
@@ -1234,13 +1278,16 @@
       finally { go.disabled = false; go.textContent = 'Import'; }
     });
   }
-  function snap(b, opts) {
+  function snapBeat(b, opts) {
+    if (opts && (opts.metaKey || opts.altKey)) return b;
     const useSnap = opts && typeof opts.snap === 'boolean' ? opts.snap : S.ui.snap;
     if (!useSnap) return b;
-    const s = opts ? snapBeats(opts.zoom, opts.grid, opts.triplet) : snapBeats();
+    const s = opts && ('zoom' in opts || 'grid' in opts || 'triplet' in opts) ? snapBeats(opts.zoom, opts.grid, opts.triplet) : snapBeats();
     return HX.grid ? HX.grid.snap(b, s) : Math.round(b / s) * s;      /* to the bars and beats of the tempo map */
   }
-  A.snap = snap;
+  const snap = snapBeat;
+  A.snap = snapBeat;
+  HX.snapBeat = snapBeat;
 
   function loopHit(x, y) {
     const ly = TOP_OVW + TOP_SEC;
