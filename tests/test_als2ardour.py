@@ -947,6 +947,31 @@ class WarpMaps(unittest.TestCase):
                 self.assertNotIn("(x", names[sid])
         self.assertTrue(list(root.iter("WarpMap")))
 
+    def test_stretched_bent_clip_anchors_land_on_the_markers(self):
+        """A bent clip whose straight line is not speed 1 plays a stretched copy: its map still points at the
+        original file, and each anchor sits where the marker is (timeline = position + natural - start)."""
+        import xml.etree.ElementTree as ET
+        from hypnomix.project import ardour, als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        markers = ((0, 1.0), (2, 2.0), (4, 3.5), (6, 4.5))          # 3 s of timeline over 3.5 s of source
+        bent = _audio_track(16, "Bent4", _clip(9, 0, 6, td / "vox.wav", warped=True, markers=markers, le=6),
+                            270, out="AudioOut/Main")
+        f, rep, w = X.convert(make_set(td, extra=bent), td / "S", log=lambda *a: None)
+        c = ardour.read(f).track("Bent4").clips[0]
+        self.assertIn("(x1.1667)", Path(c.take.path).name)          # plays the straight-line stretched copy
+        inner = c.take.warp_map[1:-1]
+        self.assertEqual([s for _, s in inner], [int(round(sec * SR)) for _, sec in markers])
+        for (nat, _), (beat, _) in zip(inner, markers):
+            self.assertAlmostEqual(c.start + nat / SR - c.take.offset, c.start + beat * 0.5, delta=2.0 / SR)
+        root = ET.parse(f).getroot()
+        names = {s.get("id"): s.get("name") for s in root.iter("Source")}
+        wms = list(root.iter("WarpMap"))
+        self.assertTrue(wms)
+        for wm in wms:
+            for sid in wm.get("original-sources").split():
+                self.assertNotIn("(x", names[sid])
+
     def test_out_of_range_and_backwards_fall_back_with_report_line(self):
         from hypnomix.project import ardour, als2ardour as X
         td = Path(tempfile.mkdtemp())

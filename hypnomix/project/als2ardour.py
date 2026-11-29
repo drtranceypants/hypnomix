@@ -1312,11 +1312,9 @@ class Writer:
                 if len(warp_sids) == 1:
                     warp_sids = warp_sids * 2
             for k, (ts, length, src, cpos, cbeat) in enumerate(pieces):
-                orig_src = src
                 src = src / use_rate if use_rate != 1.0 else src
                 if src < 0:                          # the clip starts before its file: silence until the file starts
                     ts, length, src = ts - src, length + src, 0.0
-                    orig_src = 0.0
                 if src + length > src_len + 1e-6:
                     cut = src + length - src_len
                     if cut > 0.005:
@@ -1334,7 +1332,9 @@ class Writer:
                 if want_warp and orig_for_warp is not None and warp_err is None:
                     _, orig_len = orig_for_warp
                     pairs = [(sec, self.tempo.seconds(cbeat + (b - cpos))) for b, sec in info["warp_markers"]]
-                    anc, err = build_warp_map(pairs, ts, max(0.0, orig_src), orig_len, self.sr,
+                    # natural frames count from the region's own start (timeline = position + natural - start),
+                    # which is in frames of the stretched copy when one plays; source frames are the original's
+                    anc, err = build_warp_map(pairs, ts, src, orig_len, self.sr,
                                               pad_s=60.0 / self.tempo.bpm_at(cbeat))
                     if err:
                         warp_err = err
@@ -1871,8 +1871,9 @@ def report_md(song, w, f, sr):
               "their first to last marker until you apply the warp map in HypnoMix Studio.", ""]
         L += [f"- {x['where']}: {x['markers']} markers" for x in w.report["warp_carried"]] + [""]
     if w.report["bent"]:
-        L += [f"**Real warp markers: NOT carried ({len(w.report['bent'])}).** These fell back to straight-line "
-              "placement from their first to last marker:", ""]
+        L += [f"**Real warp markers: played along a straight line ({len(w.report['bent'])}).** These play along the "
+              "straight line from their first to last marker, so their timing drifts from Live between markers by up "
+              "to the amount shown. Each has a warp map stored as above, unless a reason is given:", ""]
         L += [f"- {x['where']}: {x['why']} ({x['markers']} markers, up to {x['drift']:.0f} ms off)" if x.get("why")
               else f"- {x['where']}: {x['markers']} markers, up to {x['drift']:.0f} ms off"
               for x in w.report["bent"]]
