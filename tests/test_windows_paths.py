@@ -86,7 +86,7 @@ class TestStudioUnavailableFallback(unittest.TestCase):
     def test_studio_supported_apple_silicon_native_and_rosetta(self):
         with mock.patch("platform.system", return_value="Darwin"), \
                 mock.patch("platform.machine", return_value="arm64"):
-            self.assertEqual(EA.platform_key(), "mac-arm64")
+            self.assertEqual(EA.platform_key(), "darwin-arm64")
             self.assertTrue(EA.studio_supported())
 
         # x86_64 Python running under Rosetta on Apple silicon still counts as Apple silicon
@@ -94,7 +94,7 @@ class TestStudioUnavailableFallback(unittest.TestCase):
         with mock.patch("platform.system", return_value="Darwin"), \
                 mock.patch("platform.machine", return_value="x86_64"), \
                 mock.patch("subprocess.run", return_value=fake_rosetta):
-            self.assertEqual(EA.platform_key(), "mac-arm64")
+            self.assertEqual(EA.platform_key(), "darwin-arm64")
             self.assertTrue(EA.studio_supported())
 
     def test_studio_unsupported_intel_mac_and_windows_never_offer_or_install(self):
@@ -102,7 +102,7 @@ class TestStudioUnavailableFallback(unittest.TestCase):
         from hypnomix.store import install as I
 
         cases = [
-            ("Darwin", "x86_64", "mac-intel", self.INTEL_LINE),
+            ("Darwin", "x86_64", "darwin-x86_64", self.INTEL_LINE),
             ("Windows", "AMD64", "windows-x64", self.WIN_LINE),
         ]
         fake_no_rosetta = mock.Mock(returncode=0, stdout="0\n")

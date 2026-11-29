@@ -593,20 +593,20 @@ class Shipped(unittest.TestCase):
         d = json.loads(EA.MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(d["format"], 1)
         self.assertRegex(d["engine"], EA.VERSION.pattern)
-        self.assertEqual(sorted(d["platforms"]), ["mac-arm64"])                    # a new platform changes this test with it
-        e = EA.manifest()["platforms"]["mac-arm64"]                                # whole: an address, a fingerprint, a size
+        self.assertEqual(sorted(d["platforms"]), ["darwin-arm64", "darwin-x86_64", "linux-x86_64", "windows-x64"])
+        e = EA.manifest()["platforms"]["darwin-arm64"]                             # whole: an address, a fingerprint, a size
         self.assertRegex(e["sha256"], EA.SHA.pattern)
         self.assertGreater(e["size"], 10 << 20)
         self.assertTrue(e["url"].endswith(f"/HypnoMix-engine-{d['engine']}-mac-arm64.tar.gz"), e["url"])
 
     def test_it_can_be_added_on_apple_silicon_and_nowhere_else_yet(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}):
-            with mock.patch.object(EA, "platform_key", lambda: "mac-arm64"):
+            with mock.patch.object(EA, "platform_key", lambda: "darwin-arm64"):
                 s = EA.state()
                 self.assertTrue(s["available"])
                 self.assertEqual((s["installed"], s["size"]), ("", EA.entry()["size"]))
             said = {}
-            for key in ("mac-intel", "windows-x64", "linux-x64"):
+            for key in ("darwin-x86_64", "windows-x64", "linux-x86_64"):
                 with mock.patch.object(EA, "platform_key", lambda k=key: k):
                     s = EA.state()
                     self.assertFalse(s["available"], key)
@@ -617,9 +617,9 @@ class Shipped(unittest.TestCase):
                     with self.assertRaises(EA.AddonError):
                         EA.start_install()
             self.assertEqual(os.listdir(td), [])                                   # not even a folder was made
-        self.assertEqual(said["mac-intel"], "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW.")
+        self.assertEqual(said["darwin-x86_64"], "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW.")
         self.assertEqual(said["windows-x64"], "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW.")
-        self.assertEqual(said["linux-x64"], "HypnoMix Studio is not available for Linux yet.")
+        self.assertEqual(said["linux-x86_64"], "HypnoMix Studio is coming later for Linux; HypnoMix Standalone works with Live, REAPER or another DAW.")
 
     def test_nothing_is_fetched_without_a_click(self):
         """Starting the app, reading Setup's state and the DAW's state never download or write anything."""
@@ -705,7 +705,7 @@ class Command(Base):
         self.manifest.write_text(json.dumps({"format": 1, "engine": "1.0.0", "platforms": {}}), encoding="utf-8")
         code, out, err = self.run_cmd("install", "--yes")
         self.assertEqual(code, 1)
-        self.assertIn("not available yet", err)
+        self.assertIn("coming later", err)
         self.assertFalse(self.root.exists())
 
     def test_it_is_registered_and_documented(self):
@@ -788,7 +788,7 @@ class Routes(Base):
         code, s = self.call("/api/setup/state")
         self.assertEqual(code, 200)
         self.assertFalse(s["engine"]["available"])
-        self.assertIn("not available yet", s["engine"]["message"])
+        self.assertIn("coming later", s["engine"]["message"])
         self.assertNotIn("downloads", s)                                                # the "Which Hypnomix do you want?" step is gone
         self.assertNotIn("edition", s)
         self.assertIn("hypnomix", [d["id"] for d in s["daws"]])
@@ -845,7 +845,7 @@ class Routes(Base):
         self.manifest.write_text(json.dumps({"format": 1, "engine": "1.0.0", "platforms": {}}), encoding="utf-8")
         code, r = self.call("/api/setup/engine/install", {})
         self.assertEqual(code, 400)
-        self.assertIn("not available yet", r["error"])
+        self.assertIn("coming later", r["error"])
         self.assertEqual(r["engine"]["job"]["status"], "idle")
         self.assertFalse(self.root.exists())
 
@@ -1264,6 +1264,105 @@ class ElsewhereRunning(Base):
         other.write_text("x", encoding="utf-8")
         EA.mark_running(other, os.getpid())
         self.assertFalse((self.root / ".running").exists())
+
+
+class PerPlatformAndSignature(Base):
+    """Per-platform archive selection (Rosetta-aware), SHA-256 + signature verification, and coming-later fallback."""
+
+    def test_each_platform_picks_its_own_entry_including_rosetta(self):
+        plats = {
+            "darwin-arm64": {"url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.4/HypnoMix-engine-0.4.4-darwin-arm64.tar.gz", "sha256": "1" * 64, "size": 1001, "signature": "rsa-sha256:AAAA"},
+            "darwin-x86_64": {"url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.4/HypnoMix-engine-0.4.4-darwin-x86_64.tar.gz", "sha256": "2" * 64, "size": 1002, "signature": "rsa-sha256:BBBB"},
+            "windows-x64": {"url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.4/HypnoMix-engine-0.4.4-windows-x64.tar.gz", "sha256": "3" * 64, "size": 1003, "signature": "rsa-sha256:CCCC"},
+            "linux-x86_64": {"url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.4/HypnoMix-engine-0.4.4-linux-x86_64.tar.gz", "sha256": "4" * 64, "size": 1004, "signature": "rsa-sha256:DDDD"},
+        }
+        self.manifest.write_text(json.dumps({"format": 1, "engine": "0.4.4", "platforms": plats}), encoding="utf-8")
+        cases = [
+            ("Darwin", "arm64", False, "darwin-arm64"),
+            ("Darwin", "x86_64", True, "darwin-arm64"),
+            ("Darwin", "x86_64", False, "darwin-x86_64"),
+            ("Windows", "AMD64", False, "windows-x64"),
+            ("Linux", "x86_64", False, "linux-x86_64"),
+        ]
+        for sys_name, mach, rosetta, expected in cases:
+            with self.subTest(sys=sys_name, mach=mach, rosetta=rosetta):
+                with mock.patch.object(EA, "platform_key", side_effect=lambda e=expected: e):
+                    self.assertTrue(EA.studio_supported())
+                    e = EA.entry()
+                    self.assertIsNotNone(e)
+                    self.assertEqual(e["url"], plats[expected]["url"])
+                    self.assertEqual(e["sha256"], plats[expected]["sha256"])
+                    self.assertEqual(e["size"], plats[expected]["size"])
+                    self.assertEqual(e["signature"], plats[expected]["signature"])
+
+    def _kit_arc(self):
+        kit = make_kit(Path(self.td.name) / "sig-kit")
+        return tar_dir(kit, Path(self.td.name) / "sig-kit.tar.gz")
+
+    def test_bad_signature_is_refused_in_one_plain_sentence_before_unpacking(self):
+        arc = self._kit_arc()
+        self.server.routes["/engine.tar.gz"] = ("ok", arc)
+        self.manifest.write_text(json.dumps({
+            "format": 1,
+            "engine": "0.4.4",
+            "platforms": {
+                "darwin-arm64": {
+                    "url": self.server.url("/engine.tar.gz"),
+                    "sha256": hashlib.sha256(arc).hexdigest(),
+                    "size": len(arc),
+                    "signature": "rsa-sha256:bm90LWEtcmVhbC1zaWduYXR1cmU=",
+                }
+            }
+        }), encoding="utf-8")
+        with mock.patch.object(I, "unpack", side_effect=AssertionError("must not unpack on bad signature")):
+            with self.assertRaises(EA.AddonError) as ctx:
+                EA.install()
+        msg = str(ctx.exception)
+        self.assertIn("signature", msg.lower())
+        self.assertNotIn("\n", msg)
+        self.assertFalse((self.root / "0.4.4").exists())
+
+    def test_valid_openssl_signature_installs_cleanly(self):
+        import base64 as _b64
+        arc = self._kit_arc()
+        arc_path = Path(self.td.name) / "signed.tar.gz"
+        arc_path.write_bytes(arc)
+        priv = Path(self.td.name) / "priv.pem"
+        pub = Path(self.td.name) / "pub.pem"
+        subprocess.run(["openssl", "genrsa", "-out", str(priv), "2048"], check=True, capture_output=True)
+        subprocess.run(["openssl", "rsa", "-in", str(priv), "-pubout", "-out", str(pub)], check=True, capture_output=True)
+        sig_raw = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(priv), str(arc_path)],
+                                 check=True, capture_output=True).stdout
+        sig_str = "rsa-sha256:" + _b64.b64encode(sig_raw).decode("ascii")
+        self.server.routes["/engine.tar.gz"] = ("ok", arc)
+        self.manifest.write_text(json.dumps({
+            "format": 1,
+            "engine": "0.4.4",
+            "public_key": pub.read_text(encoding="utf-8"),
+            "platforms": {
+                "darwin-arm64": {
+                    "url": self.server.url("/engine.tar.gz"),
+                    "sha256": hashlib.sha256(arc).hexdigest(),
+                    "size": len(arc),
+                    "signature": sig_str,
+                }
+            }
+        }), encoding="utf-8")
+        st = EA.install()
+        self.assertEqual(st["installed"], "0.4.4")
+        self.assertTrue((self.root / "0.4.4" / "bin" / "hypnomix-engine").is_file())
+
+    def test_missing_platform_shows_coming_later_line(self):
+        self.manifest.write_text(json.dumps({"format": 1, "engine": "0.4.4", "platforms": {}}), encoding="utf-8")
+        for key, place in (("darwin-x86_64", "Intel Macs"), ("windows-x64", "Windows"), ("linux-x86_64", "Linux")):
+            with self.subTest(key=key), mock.patch.object(EA, "platform_key", lambda k=key: k):
+                s = EA.state()
+                self.assertFalse(s["available"])
+                self.assertFalse(s["supported"])
+                self.assertIn(f"HypnoMix Studio is coming later for {place};", s["message"])
+                with self.assertRaises(EA.AddonError) as ctx:
+                    EA.install()
+                self.assertEqual(str(ctx.exception), s["message"])
 
 
 if __name__ == "__main__":
