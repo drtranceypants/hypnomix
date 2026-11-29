@@ -124,7 +124,7 @@ class TopBarInARealBrowser(unittest.TestCase):
             p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                                 "--user-data-dir=" + str(Path(t) / "profile"), "--window-size=1600,900",
                                 "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
         if not m:
             self.skipTest("headless Chrome gave no measurement")
@@ -165,7 +165,7 @@ W.forEach(function (w) {
             p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                                 "--user-data-dir=" + str(Path(t) / "profile"), "--window-size=1600,900",
                                 "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
         if not m:
             self.skipTest("headless Chrome gave no measurement")

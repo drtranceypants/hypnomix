@@ -16,9 +16,9 @@ class Layout(unittest.TestCase):
         self.assertNotIn("top:64px", TEACHER)
 
     def test_the_header_does_not_wrap_the_free_space(self):
-        self.assertIn("header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap}", UI)
+        self.assertIn("header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap;flex-shrink:0}", UI)
         self.assertIn("#dc{background:none;border:0;color:var(--mute);font:inherit;font-size:.8rem;cursor:pointer;padding:4px 8px;white-space:nowrap}", DISK)
-        self.assertIn("@media(max-width:1100px){header nav{flex:1 1 auto;min-width:0}}", UI)
+        self.assertIn("header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:none}", UI)
 
     def test_links_use_the_accent_not_browser_blue(self):
         self.assertIn("\na{color:var(--accent)}\n", UI)
@@ -34,7 +34,7 @@ class Layout(unittest.TestCase):
 
 class Feedback(unittest.TestCase):
     def test_saving_preferences_shows_the_standard_message(self):
-        self.assertIn("$('#saved').textContent = 'Saved.'; showMsg('Preferences saved.', 'ok');", UI)
+        self.assertIn("if (sv) sv.textContent = 'Saved.'; showMsg('Preferences saved.', 'ok');", UI)
 
     def test_record_is_off_while_the_receiver_is_down(self):
         self.assertIn("""id="probestart"${P.error ? ' disabled title=""", UI)

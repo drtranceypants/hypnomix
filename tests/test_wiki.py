@@ -755,7 +755,7 @@ class WikiQA(unittest.TestCase):
         wikiFromHash(); fromHash();
         if (W.id !== 'l2' || renders !== 1) fail('Back drew ' + renders + ' times');
         """
-        r = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
