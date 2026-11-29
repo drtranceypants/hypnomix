@@ -264,17 +264,11 @@
   meterField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMeterEdit(); } });
   if (btnTap) btnTap.addEventListener('click', () => HX.tempo.tap());
 
-  const bbtEl = HX.$('#posBBT'), timeEl = HX.$('#posTime'), cpu = HX.$('#cpuBar');
-  let cpuV = 4, lastCpu = 0;
+  const bbtEl = HX.$('#posBBT'), timeEl = HX.$('#posTime');
+  if (HX.cpuMeter) HX.cpuMeter.init();
   HX.onFrame((beat, dt, now) => {
     const b = HX.bbtStr(beat); if (bbtEl.textContent !== b) bbtEl.textContent = b;
     const t = HX.timeStr(HX.beatsToSec(beat)); if (timeEl.textContent !== t) timeEl.textContent = t;
-    if (HX.mcp.connected) { /* the engine does not report its DSP load over MCP yet: show nothing rather than a guess */
-      if (lastCpu !== -1) { lastCpu = -1; cpu.style.width = '0%'; cpu.parentElement.parentElement.dataset.info = 'Engine DSP load: not reported by the engine yet'; }
-    } else if (now - lastCpu > 500) {
-      lastCpu = now; cpuV = HX.clamp(cpuV + (Math.random() - 0.5) * 4 + ((T.playing ? 14 : 3) - cpuV) * 0.3, 1, 60);
-      cpu.style.width = cpuV.toFixed(0) + '%'; cpu.parentElement.parentElement.dataset.info = 'Engine DSP load ' + cpuV.toFixed(0) + '% (mocked)';
-    }
   });
   HX.on('select', () => {
     const t = HX.track(S.ui.trackId), c = S.ui.clipId && HX.findClip(S.ui.clipId);
