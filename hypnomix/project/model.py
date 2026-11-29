@@ -49,6 +49,7 @@ class Take:
     preserve_pitch: bool = True
     section: tuple = None          # (start, length) in the source when the take plays a section of a file
     stretch: list = None           # REAPER stretch markers [(take time, source seconds)], sorted
+    warp_map: list = None          # HypnoMix Studio WarpMap anchors [(natural frame, source frame)]
     kind: str = "audio"
     extra_paths: list = field(default_factory=list)   # more channels of one clip, one file each (Ardour)
     native: object = None

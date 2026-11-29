@@ -18,8 +18,9 @@ a zip: project.xml plus the audio. Read here:
               (out-of-range points clamped and counted); clips with expression are written as MPE through live_mpe
               and switch the track's MPE mode on; clips whose notes only differ by channel keep their channels
               without MPE
-  warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; other
-              warped audio is placed from its first warp marker unstretched, and the report lists it
+  warps       audio whose warp markers make one straight line at the project's own speed is placed exactly; non-straight
+              warps are stored as editable warp-map proposals (clips still play unstretched from their first marker
+              until applied in HypnoMix Studio, and the report lists them)
   tempo       the tempo, time signature and tempo automation (held and straight-line tempo changes); markers
   automation  mixer automation (volume, pan, mute and send volume; held or curved segments written as close linear runs)
   devices     built-in Equalizer, Compressor, Limiter and NoiseGate are carried into HypnoMix Studio's own plug-ins
@@ -944,6 +945,7 @@ class Reader:
         at = self.beats(sa, "seconds")
         cs = lambda x, u: self.secs_after(x, u, at)                # noqa: E731  content -> seconds from the clip
         to_file = lambda c: c                                      # noqa: E731  content seconds -> seconds in the file
+        warp_xy = None
         if el.tag == "Warps":
             warps = sorted(((_f(w.get("time")), _f(w.get("contentTime"))) for w in el.findall("Warp")))
             wu, wcu = el.get("timeUnit") or cu, el.get("contentTimeUnit") or "seconds"
@@ -953,8 +955,9 @@ class Reader:
                 k = (ys[-1] - ys[0]) / (xs[-1] - xs[0]) if xs[-1] > xs[0] else 1.0
                 bent = any(abs((ys[i] - ys[0]) - k * (xs[i] - xs[0])) > 0.002 for i in range(len(xs)))
                 if bent:
+                    warp_xy = list(zip(xs, ys))
                     self.warped.append(f"{track['name']} / {name or (f.name if f else 'clip')}: warp markers that bend "
-                                       f"the timing: placed along the straight line from its first to last marker")
+                                       f"the timing: plays unstretched; a warp map proposal is stored only if its segments are valid (a line below says when not)")
                 elif abs(k - 1.0) > 1e-4:
                     self.warped.append(f"{track['name']} / {name or (f.name if f else 'clip')}: plays at x{k:.4f} "
                                        f"speed in the source: placed at its own speed (re-stretch it here)")
@@ -965,9 +968,12 @@ class Reader:
         pieces = self.passes(sa, se, cs(ps, cu), loop_s, short=MIN_PASS)
         self.budget.add(regions=len(pieces))                    # counted before they are built
         for a, b, c in pieces:
-            track["regions"].append(dict(name=name or (f.stem if f else "clip"), file=f, position=a,
-                                         start=max(0.0, to_file(c)), length=b - a, muted=muted,
-                                         fade_in=fade_in if a == sa else 0.0, fade_out=fade_out if b == se else 0.0))
+            reg = dict(name=name or (f.stem if f else "clip"), file=f, position=a,
+                       start=max(0.0, to_file(c)), length=b - a, muted=muted,
+                       fade_in=fade_in if a == sa else 0.0, fade_out=fade_out if b == se else 0.0)
+            if warp_xy:
+                reg["warp"] = [(y, a + (x - c)) for x, y in warp_xy]
+            track["regions"].append(reg)
 
 
 def _channels_smf(notes, length_beats):
