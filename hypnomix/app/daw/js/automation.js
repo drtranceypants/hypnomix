@@ -303,6 +303,17 @@
         onchange: (e) => { e.stopPropagation(); Promise.resolve(A.setState(t, r.control, e.target.value)).then((p) => { if (!p) A.refreshHeaders(); }); } },
         ...MODES.map((m) => h('option', { value: m[0] }, m[1])));
       st.value = MODES.some((m) => m[0] === lane.state) ? lane.state : 'manual';
+      const sh = HX.autoShapes ? h('select.auto-shape', { 'aria-label': 'Insert automation shape on ' + info.name + ' of ' + t.name,
+        'data-info': 'Insert an automation shape (Sine, Triangle, Saw, Square, Ramp, S-Curve) over the active loop or selection range in one undo step',
+        onpointerdown: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(), onclick: (e) => e.stopPropagation(),
+        onchange: (e) => {
+          e.stopPropagation();
+          const shape = e.target.value;
+          e.target.value = '';
+          if (shape && HX.autoShapes) HX.autoShapes.insertIntoLane(t, r.control, shape);
+        } },
+        h('option', { value: '' }, 'Shape…'),
+        ...HX.autoShapes.SHAPES.map((s) => h('option', { value: s }, HX.autoShapes.LABELS[s] || s))) : null;
       const hide = h('button.auto-hide', { type: 'button', 'aria-label': 'Hide the ' + info.name + ' lane of ' + t.name, 'data-info': 'Hide this lane (the automation stays)',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); setShown(t, shownOf(t).filter((c) => c !== r.control)); } }, '×');
       const n = lane.points.length;
@@ -313,7 +324,7 @@
         onpointerdown: () => HX.select(t.id), onkeydown: (e) => keys(e, t, r.control) },
         h('i.chip', { style: { background: t.color, opacity: 0.6 } }),
         h('div.th-name', null, h('b', null, info.name), h('small', null, sub)),
-        h('div.auto-ctl', null, st, hide));
+        h('div.auto-ctl', null, sh, st, hide));
       return el;
     });
   };

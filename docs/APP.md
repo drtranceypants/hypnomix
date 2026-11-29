@@ -525,6 +525,14 @@ session's tempo and meter (`tests/test_daw_tempogrid.py`). With the
 mock session the first vocal track has a fader lane with one ride. Tested with stand-ins (`tests/test_daw_automation.py`)
 and in a browser against a development build of the engine on its silent test backend.
 
+**Automation shapes & LFO / Envelope Follower modulator** (`daw/js/auto_shapes_lfo.js`, wired into `automation.js` and
+`devices.js`). `HX.autoShapes.generate(shape, startBeat, endBeat, minVal, maxVal, cycles)` generates breakpoint curves
+for `sine`, `triangle`, `saw_up`, `saw_down`, `square`, `ramp_up`, `ramp_down`, and `s_curve`; the lane header's
+**Shape…** picker inserts the chosen curve over the active loop or selection range in one reversible undo step
+(`automation_write` on the live engine, local commit in Demo mode). `HX.lfo` provides a pure LFO and Envelope-Follower
+evaluator (`rateHz`/`syncRate`, `shape`, `depth`, `offset`, `phase`, `targetParam`) and powers the **+ LFO** modulator
+card in the Device panel with a Map-to-parameter selector and live animated waveform preview (`tests/test_daw_auto_shapes_lfo.py`).
+
 **Live warp in the clip detail** (`daw/js/warpctl.js`, with small hooks in `devices.js`, `regions.js` and `live.js`).
 On an engine that lists `region_set_follow_tempo` (and with the mock session, as a local change) an audio clip's detail
 adds three rows: **Warp** (not warped, heard as it plays, follows the tempo, rendered into files, from the region
