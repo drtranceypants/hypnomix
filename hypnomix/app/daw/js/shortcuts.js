@@ -255,6 +255,8 @@
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', action: 'rename', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Split clip at playhead', action: 'split', keys: '⌘E', binds: ['Mod+E'] },
+    { group: 'Editing', label: 'Duplicate clip', keys: '⌘D', binds: ['Mod+D'] },
+    { group: 'Editing', label: 'Consolidate clip / range', keys: '⌘J', binds: ['Mod+J'] },
     { group: 'Editing', label: 'Crossfade adjacent clips', keys: '⌥⌘F', binds: ['Mod+Alt+F'] },
     { group: 'Editing', label: 'Crossfade shape', keys: '⇧⌥⌘F', binds: ['Mod+Shift+Alt+F'] },
     { group: 'Editing', label: 'Mute / unmute clip', keys: '0', binds: ['0'] },
@@ -291,7 +293,7 @@
     /* Assistant */
     { group: 'Assistant', label: 'Palette + chat', keys: '⌘K', binds: ['Mod+K'] },
     { group: 'Assistant', label: 'Approve / cancel newest card', keys: '⏎  Esc', binds: ['Enter', 'Escape'] },
-    { group: 'Assistant', label: 'Hide / show the Assistant', keys: '⌘J', binds: ['Mod+J'] },
+    { group: 'Assistant', label: 'Hide / show the Assistant', keys: '⌥⌘A', binds: ['Mod+Alt+A'] },
     { group: 'Assistant', label: 'Assistant full height / beside devices', keys: '⌘⇧J', binds: ['Mod+Shift+J'] },
 
     /* Session view */

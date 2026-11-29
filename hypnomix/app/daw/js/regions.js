@@ -433,6 +433,98 @@
     },
     call: (op, v) => (v ? null : { tool: 'region_remove', args: { region_id: op.key } }),
   };
+  H.regionDuplicate = {
+    undo: 'copy region',
+    /* before = null, after = { id, start, len, clip } */
+    get: () => null,
+    apply(op, v) {
+      const t = HX.track(op.trackId); if (!t) return;
+      if (v && v.id) {
+        if (!t.clips.some((c) => c.id === v.id)) {
+          const src = t.clips.find((c) => c.id === op.key) || v.clip;
+          if (!src) return;
+          const copy = Object.assign(snap(src), {
+            id: v.id,
+            start: v.start,
+            len: v.len != null ? v.len : src.len,
+          });
+          if (src.pos != null) copy.pos = b2s(v.start);
+          if (Array.isArray(src.notes)) copy.notes = src.notes.map((n) => Object.assign({}, n));
+          if (src.peaks && typeof src.peaks.slice === 'function') copy.peaks = src.peaks.slice();
+          t.clips.push(copy);
+          t.clips.sort((a, b) => a.start - b.start);
+          const end = copy.start + copy.len;
+          if (S.session && end + 8 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil(end / 4) * 4 + 16;
+        }
+        S.ui.clipId = v.id;
+        HX.emit('select');
+      } else if (op.after && op.after.id) {
+        t.clips = t.clips.filter((c) => c.id !== op.after.id);
+        if (S.ui.clipId === op.after.id) S.ui.clipId = t.clips.some((c) => c.id === op.key) ? op.key : null;
+        HX.emit('select');
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => (v && v.id ? { tool: 'region_copy_to_sample', args: { regionId: op.key, trackId: op.trackId, sample: b2s(v.start) } } : null),
+  };
+  H.regionConsolidate = {
+    undo: 'consolidate',
+    /* before = { clips: [...], clipId }, after = { id, start, end, name, kind, mode } */
+    get: (op) => op.before,
+    apply(op, v) {
+      const t = HX.track(op.trackId); if (!t || !v) return;
+      if (typeof v.start === 'number' && typeof v.end === 'number') {
+        const dropIds = new Set(((op.before && op.before.clips) || []).map((c) => c.id));
+        const srcClips = t.clips.filter((c) => dropIds.has(c.id));
+        t.clips = t.clips.filter((c) => !dropIds.has(c.id) && c.id !== v.id);
+        const len = Math.max(1 / 64, v.end - v.start);
+        const merged = {
+          id: v.id,
+          name: v.name,
+          start: v.start,
+          len,
+          gainDb: 0,
+          kind: v.kind || (t.kind === 'midi' ? 'midi' : 'audio'),
+          seed: HX.hash ? HX.hash(v.id) : 1,
+          fadeIn: 0,
+          fadeOut: 0,
+          muted: false,
+          consolidated: true,
+        };
+        if (merged.kind === 'midi') {
+          const notes = [];
+          srcClips.forEach((sc) => {
+            const off = sc.start - v.start;
+            (sc.notes || []).forEach((n) => {
+              const ns = (n.start != null ? n.start : (n.b || 0)) + off;
+              if (ns >= -1e-6 && ns < len) notes.push(Object.assign({}, n, { start: Math.max(0, ns) }));
+            });
+          });
+          merged.notes = notes;
+          merged.notesLoaded = true;
+        } else if (srcClips[0] && srcClips[0].peaks) {
+          merged.peaks = srcClips[0].peaks.slice ? srcClips[0].peaks.slice() : srcClips[0].peaks;
+        }
+        t.clips.push(merged);
+        t.clips.sort((a, b) => a.start - b.start);
+        S.ui.clipId = merged.id;
+        HX.emit('select');
+      } else if (Array.isArray(v.clips)) {
+        const remId = op.after && op.after.id;
+        if (remId) t.clips = t.clips.filter((c) => c.id !== remId);
+        v.clips.forEach((c) => {
+          if (!t.clips.some((x) => x.id === c.id)) t.clips.push(snap(c));
+        });
+        t.clips.sort((a, b) => a.start - b.start);
+        S.ui.clipId = v.clipId || (v.clips[0] && v.clips[0].id) || null;
+        HX.emit('select');
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => (v && typeof v.start === 'number' && typeof v.end === 'number'
+      ? { tool: 'region_consolidate', args: { track_id: op.trackId, start: b2s(v.start), end: b2s(v.end), mode: v.mode || 'render', name: v.name } }
+      : null),
+  };
   /* clip gain keeps store.js's own get/set and region_set_gain_db; here it only gains engine undo */
   H.clipGain = { undo: 'set region gain', storeOwned: true };
   H.regionNormalize = {

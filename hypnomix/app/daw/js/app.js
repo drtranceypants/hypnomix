@@ -876,7 +876,8 @@
       return;
     }
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
-    if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
+    if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; }
     if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */

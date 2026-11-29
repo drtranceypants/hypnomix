@@ -2265,7 +2265,7 @@ A.approve(card).then(function () {
         self.assertIn('id="btnShowDock"', html)
         self.assertIn(".app:not(.dock-min) #btnShowDock { display: none; }", css)
         self.assertIn("HX.$('#btnShowDock')", src)
-        self.assertIn("n: 'Toggle Assistant', kb: '⌘J'", src)
+        self.assertIn("n: 'Toggle Assistant', kb: '⌥⌘A'", src)
         util = (ROOT / "daw" / "js" / "util.js").read_text(encoding="utf-8")
         r = self.run_js("""
 var store = {}, mode = 'ok';

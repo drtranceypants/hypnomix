@@ -31,7 +31,7 @@
       h('button', { 'data-t': 'history', onclick: () => setTab('history'), 'data-info': 'Undo history: click or press Enter to jump back or forward' }, 'History'),
       h('button', { 'data-t': 'log', onclick: () => setTab('log'), 'data-info': 'Every engine call the UI makes (mock or MCP), newest last' }, 'Log'));
     const tall = h('button.tbtn', { 'data-info': 'Full height, or beside the device chain · ⌘⇧J', onclick: () => { HX.$('#app').classList.toggle('dock-short'); HX.arrange.dirty = true; }, 'aria-label': 'Change height' }, svg('M5 7l3-3 3 3M5 9l3 3 3-3'));
-    const min = h('button.tbtn', { 'data-info': 'Hide the dock · ⌘J brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
+    const min = h('button.tbtn', { 'data-info': 'Hide the dock · ⌥⌘A brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
     tagEl = h('span.demo-tag', { 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO · SCRIPTED');
     root.append(h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), tagEl, tabs, tall, min));
     body = h('div.as-body');
@@ -42,7 +42,7 @@
     bindInput();
     setTag();
     const sb = HX.$('#btnShowBottom'); if (sb) sb.onclick = () => HX.toggleBottom();
-    const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌘J does the same) */
+    const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌥⌘A does the same) */
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
     if (HX.api.inApp) HX.api.post('/api/chat/preview', { end: true, why: 'the page was opened' }).catch(() => {});
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
@@ -514,7 +514,7 @@
       { k: 'View', n: 'Show Review', kb: '⌘4', run: () => HX.setView('review') },
       { k: 'View', n: 'Zoom to fit', kb: 'Z', run: () => { HX.setView('arrange'); HX.zoomFit(); } },
       { k: 'View', n: 'Toggle theme (light / dark)', kb: '⇧T', run: HX.toggleTheme },
-      { k: 'View', n: 'Toggle Assistant', kb: '⌘J', run: HX.toggleDock },
+      { k: 'View', n: 'Toggle Assistant', kb: '⌥⌘A', run: HX.toggleDock },
       { k: 'View', n: 'Toggle Devices / Clip panel', kb: '⌘⌥P', run: () => HX.toggleBottom() },
       { k: 'View', n: 'Toggle browser', kb: '⌘⌥B', run: () => { HX.$('#app').classList.toggle('browser-min'); HX.arrange.dirty = true; } },
       { k: 'View', n: 'Show keyboard shortcuts', kb: '?', run: HX.showHelp },
