@@ -1306,6 +1306,11 @@ class Writer:
                 self.report["uncarried_env"].append(f"{where}: {other_clip_envelopes(c, tr)} clip envelope(s) "
                                                     f"other than volume")
             any_warp_stored = False
+            warp_sids = None                         # the warp map is in frames of the ORIGINAL file, not a stretched copy
+            if want_warp and orig_for_warp is not None and use_rate != 1.0:
+                warp_sids = self.source_ids(orig_for_warp[0], sources_el, regions_el, orig_for_warp[1])
+                if len(warp_sids) == 1:
+                    warp_sids = warp_sids * 2
             for k, (ts, length, src, cpos, cbeat) in enumerate(pieces):
                 orig_src = src
                 src = src / use_rate if use_rate != 1.0 else src
@@ -1337,7 +1342,8 @@ class Writer:
                         w_anc = anc
                         any_warp_stored = True
                 self.region(playlist, cname, sids, ts, length, src, gain, muted,
-                            fi if first else 0.0, fo if last else 0.0, renv, warp_anchors=w_anc)
+                            fi if first else 0.0, fo if last else 0.0, renv, warp_anchors=w_anc,
+                            warp_sids=warp_sids)
                 made += 1
             if info["warped"] and info["kind"] == "bent":
                 self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
@@ -1419,7 +1425,7 @@ class Writer:
         self.src_ids[key] = ids
         return list(ids)
 
-    def region(self, playlist, name, sids, ts, length, src, gain, muted, fi, fo, env, warp_anchors=None):
+    def region(self, playlist, name, sids, ts, length, src, gain, muted, fi, fo, env, warp_anchors=None, warp_sids=None):
         if fi + fo > length:                       # Live never lets the two fades overlap; keep their proportion
             k = length / (fi + fo)
             fi, fo = fi * k, fo * k
@@ -1451,7 +1457,7 @@ class Writer:
             pts = [(x * L, g if rising else 1.0 - g) for x, g in fade_curve("linear")]
             alist(node, self.ids, "fadein" if rising else "fadeout", pts, "Curved")
         if warp_anchors:
-            wm = sub(rg, "WarpMap", original_sources=" ".join(sids))
+            wm = sub(rg, "WarpMap", original_sources=" ".join(warp_sids or sids))
             for nat, src_f in warp_anchors:
                 sub(wm, "Anchor", natural=nat, source=src_f)
         return rg
@@ -1867,7 +1873,7 @@ def report_md(song, w, f, sr):
     if w.report["bent"]:
         L += [f"**Real warp markers: NOT carried ({len(w.report['bent'])}).** These fell back to straight-line "
               "placement from their first to last marker:", ""]
-        L += [f"- {x['where']}: {x['why']}" if x.get("why")
+        L += [f"- {x['where']}: {x['why']} ({x['markers']} markers, up to {x['drift']:.0f} ms off)" if x.get("why")
               else f"- {x['where']}: {x['markers']} markers, up to {x['drift']:.0f} ms off"
               for x in w.report["bent"]]
         L += [""]

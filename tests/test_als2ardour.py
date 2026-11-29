@@ -931,6 +931,22 @@ class WarpMaps(unittest.TestCase):
         # straight-line warped clip (Gtr) has no WarpMap
         self.assertIsNone(p.track("Gtr _ DI").clips[0].take.warp_map)
 
+    def test_warp_map_points_at_original_sources_not_stretched_copy(self):
+        import xml.etree.ElementTree as ET
+        from hypnomix.project import als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        markers = ((0, 1.0), (2, 1.9), (4, 3.1), (6, 4.0))
+        bent4 = _audio_track(16, "Bent4", _clip(9, 0, 6, td / "vox.wav", warped=True, markers=markers, le=6),
+                             270, out="AudioOut/Main")
+        f, rep, w = X.convert(make_set(td, extra=bent4), td / "S", log=lambda *a: None)
+        root = ET.parse(f).getroot()
+        names = {s.get("id"): s.get("name") for s in root.iter("Source")}
+        for wm in root.iter("WarpMap"):
+            for sid in wm.get("original-sources").split():
+                self.assertNotIn("(x", names[sid])
+        self.assertTrue(list(root.iter("WarpMap")))
+
     def test_out_of_range_and_backwards_fall_back_with_report_line(self):
         from hypnomix.project import ardour, als2ardour as X
         td = Path(tempfile.mkdtemp())

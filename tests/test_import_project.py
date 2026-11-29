@@ -1815,7 +1815,7 @@ class WarpMapImportTest(unittest.TestCase):
         self.assertEqual(c.stretch_markers, 0)
         rep_txt = rep.read_text(encoding="utf-8")
         self.assertIn("warp map not carried: segment at x5.1 is outside 0.25x..4x", rep_txt)
-        self.assertIn("stored as a warp map proposal; plays unstretched until applied", rep_txt)
+        self.assertIn("plays unstretched; a warp map proposal is stored only if its segments are valid", rep_txt)
 
     def test_reaper_stretch_markers_playrate_and_section(self):
         rpp = (

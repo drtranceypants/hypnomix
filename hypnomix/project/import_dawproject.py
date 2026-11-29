@@ -534,7 +534,7 @@ class Reader:
                 if bent:
                     warp_xy = list(zip(xs, ys))
                     self.warped.append(f"{track['name']} / {name or (f.name if f else 'clip')}: warp markers that bend "
-                                       f"the timing: stored as a warp map proposal; plays unstretched until applied")
+                                       f"the timing: plays unstretched; a warp map proposal is stored only if its segments are valid (a line below says when not)")
                 elif abs(k - 1.0) > 1e-4:
                     self.warped.append(f"{track['name']} / {name or (f.name if f else 'clip')}: plays at x{k:.4f} "
                                        f"speed in the source: placed at its own speed (re-stretch it here)")
