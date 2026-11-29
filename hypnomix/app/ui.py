@@ -506,7 +506,8 @@ document.addEventListener('click', async e => {
       if (said.length) { body.answers = said; if ($('#fkey') && !body.key.trim()) body.key = 'sections'; }
       if ($('#fkey') && !body.key.trim()) { showMsg('Vocal tuning is approved, and it needs the song\'s key: type it in "Confirmed key" (for example F# major), or turn the tuning off, then apply.'); $('#fkey').focus(); return; }
       const made = [b.dataset.writes ?(withSuffix(body.out, S.review.suffix) || S.review.suggested_out) : '', b.dataset.archive].filter(x => x).join(' and ');
-      if (!confirm(`Apply now? ${made ? 'This writes ' + made + ' next to your original.' : 'This writes repaired copies in this scan\'s fixed folder.'} Your original is not changed.${S.review.kind === 'als' ? ' Is the set closed in Live?' : ''}`)) return;
+      const applyWhere = S.review.apply_where || 'next to your original';
+      if (!confirm(`Apply now? ${made ? 'This writes ' + made + ' ' + applyWhere + '.' : 'This writes repaired copies in this scan\'s fixed folder.'} Your original is not changed.${S.review.kind === 'als' ? ' Is the set closed in Live?' : ''}`)) return;
       await post('/api/fix', body); await startJob();
     }
     else if (ds.reveal) { const r = await post('/api/reveal', {path: ds.reveal}); showMsg(r.shown ? 'Showing it in your file manager: ' + ds.reveal : (r.message || 'Could not open the folder.')); }
