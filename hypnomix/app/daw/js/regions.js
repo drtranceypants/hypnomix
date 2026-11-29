@@ -402,6 +402,7 @@
       if (v.shapeIn !== undefined) c.fadeInShape = v.shapeIn;
       if (v.shapeOut !== undefined) c.fadeOutShape = v.shapeOut;
       c.fadesKnown = true; rememberFades(c);
+      if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => {
       const args = { region_id: op.key, fade_in_samples: b2s(v.fin), fade_out_samples: b2s(v.fout) };
@@ -435,6 +436,45 @@
   };
   /* clip gain keeps store.js's own get/set and region_set_gain_db; here it only gains engine undo */
   H.clipGain = { undo: 'set region gain', storeOwned: true };
+  function pitchCall(regionId, pitch, detune) {
+    const args = { region_id: regionId, semitones: pitch, cents: detune };
+    if (!HX.mcp.connected) return { tool: 'region_set_pitch', args };
+    const tools = HX.mcp.tools || [];
+    if (tools.includes('region_set_pitch')) return { tool: 'region_set_pitch', args };
+    if (tools.includes('region_set_warp')) return { tool: 'region_set_warp', args };
+    return null;
+  }
+  H.clipPitch = {
+    get: (op) => { const c = findC(op.key); return (c && typeof c.pitch === 'number') ? c.pitch : 0; },
+    apply(op, v) {
+      const c = findC(op.key); if (!c) return;
+      c.pitch = HX.clamp(Math.round(Number(v) || 0), -48, 48);
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => {
+      const c = findC(op.key);
+      return pitchCall(op.key, HX.clamp(Math.round(Number(v) || 0), -48, 48), (c && c.detune) || 0);
+    },
+  };
+  H.clipDetune = {
+    get: (op) => { const c = findC(op.key); return (c && typeof c.detune === 'number') ? c.detune : 0; },
+    apply(op, v) {
+      const c = findC(op.key); if (!c) return;
+      c.detune = HX.clamp(Math.round(Number(v) || 0), -50, 50);
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => {
+      const c = findC(op.key);
+      return pitchCall(op.key, (c && c.pitch) || 0, HX.clamp(Math.round(Number(v) || 0), -50, 50));
+    },
+  };
+  HX.reverseClip = function (clipId) {
+    const f = HX.findClip && HX.findClip(clipId);
+    if (!f || !f.clip || f.clip.kind !== 'audio') return null;
+    if (HX.batchd && HX.batchd.reverseRegion) return HX.batchd.reverseRegion(f.track, f.clip);
+    const c = f.clip;
+    return HX.commit('Reverse ' + c.name, [{ trackId: f.track.id, param: 'regionReverse', key: c.id, before: !!c.reversed, after: !c.reversed }]);
+  };
   H.regionNormalize = {
     undo: 'normalize region',
     get: (op) => { const c = findC(op.key); return c ? (c.gainDb || 0) : 0; },

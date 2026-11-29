@@ -672,12 +672,13 @@
       ctx.fillText(label, Math.max(x, 0) + 4, y + head / 2 + 0.5);
     }
     const fxN = (c.fx && c.fx.length) || c.fxCount || 0;
+    let badgeRight = x + w - 3;
     if (fxN) {
       const badge = 'FX ' + fxN;
       ctx.font = '700 9px ' + HX.css('--mono');
       const bw = Math.ceil(ctx.measureText(badge).width) + 8;
       const bh0 = Math.min(13, Math.max(10, head || hgt - 2));
-      const bx = x + w - bw - 3;
+      const bx = badgeRight - bw;
       const by0 = y + (head ? (head - bh0) / 2 : 1);
       if (bx > x + 2) {
         ctx.fillStyle = 'rgba(0,0,0,.72)';
@@ -685,6 +686,22 @@
         ctx.fillStyle = '#fff';
         ctx.textBaseline = 'middle';
         ctx.fillText(badge, bx + 4, by0 + bh0 / 2 + 0.5);
+        badgeRight = bx - 3;
+      }
+    }
+    if (c.reversed) {
+      const revBadge = '↺';
+      ctx.font = '700 10px ' + HX.css('--mono');
+      const rbw = Math.ceil(ctx.measureText(revBadge).width) + 6;
+      const rbh = Math.min(13, Math.max(10, head || hgt - 2));
+      const rbx = badgeRight - rbw;
+      const rby = y + (head ? (head - rbh) / 2 : 1);
+      if (rbx > x + 2) {
+        ctx.fillStyle = 'rgba(0,0,0,.55)';
+        ctx.fillRect(rbx, rby, rbw, rbh);
+        ctx.fillStyle = '#fff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(revBadge, rbx + 3, rby + rbh / 2 + 0.5);
       }
     }
     const by = y + head, bh = hgt - head;
@@ -692,12 +709,22 @@
     if (c.kind === 'midi') drawNotes(ctx, c, x, by, w, bh, ink);
     else drawWave(ctx, c, x, by, w, bh, ink, prev);
     if (HX.warp && c.kind === 'audio') HX.warp.drawArrange(ctx, c, x, by, w, bh, colors);
-    // fades: the faded corner is shaded, and the selected or hovered clip shows its handles (drag them)
-    ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
+    // fades: the faded corner is shaded with a smooth curve, and the selected or hovered clip shows its handles (drag them)
+    ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 1.25;
     const fi = c.fadeIn * S.ui.zoom, fo = c.fadeOut * S.ui.zoom;
-    ctx.fillStyle = colors.light ? 'rgba(0,0,0,.07)' : 'rgba(0,0,0,.22)';
-    if (fi > 2) { ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.lineTo(x + fi, by); ctx.lineTo(x, by); ctx.fill(); ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.lineTo(x + fi, by); ctx.stroke(); }
-    if (fo > 2) { ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.lineTo(x + w, by + bh); ctx.lineTo(x + w, by); ctx.fill(); ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.lineTo(x + w, by + bh); ctx.stroke(); }
+    ctx.fillStyle = colors.light ? 'rgba(0,0,0,.09)' : 'rgba(0,0,0,.25)';
+    if (fi > 2) {
+      const cpX = x + fi * (c.fadeInShape === 'linear' ? 0.5 : 0.35);
+      const cpY = by + bh * (c.fadeInShape === 'linear' ? 0.5 : 0.15);
+      ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.quadraticCurveTo(cpX, cpY, x + fi, by); ctx.lineTo(x, by); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.quadraticCurveTo(cpX, cpY, x + fi, by); ctx.stroke();
+    }
+    if (fo > 2) {
+      const cpX = x + w - fo * (c.fadeOutShape === 'linear' ? 0.5 : 0.35);
+      const cpY = by + bh * (c.fadeOutShape === 'linear' ? 0.5 : 0.15);
+      ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.quadraticCurveTo(cpX, cpY, x + w, by + bh); ctx.lineTo(x + w, by); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.quadraticCurveTo(cpX, cpY, x + w, by + bh); ctx.stroke();
+    }
     if (c.kind === 'audio' && (sel || A.hover === c.id) && w > 16) {
       ctx.fillStyle = colors['--tx0'];
       ctx.fillRect(Math.round(x + Math.max(fi, 2)) - 2, by, 5, 5);

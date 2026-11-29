@@ -919,6 +919,7 @@
       case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
       case (k === 'm' || k === 'M') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); break;
       case (k === 's' || k === 'S') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'solo' }, !sel.solo, (sel.solo ? 'Unsolo ' : 'Solo ') + sel.name); break;
+      case (k === 'r' || k === 'R') && S.ui.bottom === 'clip' && S.ui.clipId: HX.reverseClip && HX.reverseClip(S.ui.clipId); break;
       case /^[1-8]$/.test(k) && S.ui.view === 'session': HX.launchScene(+k - 1); break;
       case k === '?': HX.showHelp(); break;
       default: return;

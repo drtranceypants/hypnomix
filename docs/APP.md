@@ -446,7 +446,9 @@ one engine undo step:
 | drag a clip (also onto another track; ⌘ = no snap) | `regionMove` | `region_move_to_sample` (+`trackId`) | move region |
 | drag a clip's left / right edge | `regionTrim` | `region_resize_samples` | resize region |
 | click (sets the playhead), ⌘E | `regionSplit` | `region_split` | split region |
-| drag a top-corner handle | `regionFades` | `region_set_fades` | set region fades |
+| drag a top-corner handle, or Clip view **Fade in / Fade out** (ms) | `regionFades` | `region_set_fades` | set region fades |
+| Clip view **↺ Reverse** (`#clipRevBtn`, or `R` in Clip Inspector) | `regionReverse` | `region_reverse` | reverse region (draws `↺` badge in Arrangement) |
+| Clip view **Transpose** (`#clipPitch`, −48..+48 st) & **Detune** (`#clipDetune`, −50..+50 ct) | `clipPitch` / `clipDetune` | `region_set_pitch` / `region_set_warp` (when available; mock in Demo) | local/engine undo |
 | drag a seam handle, or ⌥⌘F (crossfade, `daw/js/xfade.js`; click it or ⇧⌥⌘F for the shape) | `regionFades` (×2, one undo entry) | `region_set_fades` (`shape_out` / `shape_in`) | set region fades (×2) |
 | drag the gain line (4 px a dB, shift = fine) | `clipGain` | `region_set_gain_db` (sent once, on release) | set region gain |
 | Clip view: click, drag, Delete, arrows, Reset on the gain envelope | `regionEnvelope` | `region_set_envelope` (sent once, on release) | set region envelope |
