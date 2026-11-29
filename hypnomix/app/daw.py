@@ -1383,7 +1383,7 @@ def handle_get(path, q, token):
             addon = engine_addon.brief()                  # the add-on: added, or a newer one wanted (the view says so)
         except Exception:
             addon = {}
-        return 200, dict(st, daw_mode=STATE["daw"], available=available(), addon=addon, teacher=_teacher_on())
+        return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, teacher=_teacher_on())
     if path == "/api/daw/import":
         return 200, import_status(str(q.get("job") or ""))
     if path == "/api/daw/mpe":

@@ -214,9 +214,9 @@ function live() {
 function extras() {
   const X = U.extras, rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included);
   return `<h2>Optional extras</h2><p class="sub">HypnoMix Studio is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${esc(X.where)}</code>)`}.</p>
-  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b> <span class="small">· ${esc(U.engine.size_text)} · GNU GPL</span>
-    <p style="margin:4px 0">${esc(U.engine.what)}</p>${engineAct(false)}
-    <p class="small" style="margin:4px 0">${esc(U.engine.licence)}</p></div>
+  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.supported === false ? '' : ` <span class="small">· ${esc(U.engine.size_text)} · GNU GPL</span>`}
+    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${esc(U.engine.what)}</p>${engineAct(false)}
+    <p class="small" style="margin:4px 0">${esc(U.engine.licence)}</p>`}</div>
   ${rows.map(e => `<div class="cost" style="padding:10px 12px">
     <b>${esc(e.title)}</b> <span class="small">· ${esc(e.size)} · ${esc(e.license)}</span>
     <p style="margin:4px 0">${esc(e.what)}${e.commands.length ? ` <span class="small">Commands: ${e.commands.map(c => `<code>${esc(c)}</code>`).join(', ')}</span>` : ''}</p>
@@ -243,6 +243,7 @@ function engineAct(rich) {
   const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--ink);border:1px solid var(--line)" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoMix Studio</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
   if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${esc(E.message)}</div>${err}${rm}`;
   if (E.available) return `<p style="margin:4px 0">${esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;
+  if (E.supported === false) return `<p style="margin:4px 0">${esc(E.message)}</p>`;
   return `<p style="margin:4px 0">${esc(E.message)}${rich ? ' Your choice is remembered, and nothing is downloaded. When one is published for this computer it is added from here, only when you click.' : ''}</p>${err}${rm}`;
 }
 

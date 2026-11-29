@@ -503,9 +503,9 @@
       btns.replaceChildren(mkBtn('Start the engine', 'primary', () => startAgain()), again, demo);
     } else {
       const ad = st.addon || {};
-      if (!ad.available) {
+      if (st.studio_supported === false || ad.supported === false || !ad.available) {
         title.textContent = 'HypnoMix Studio is for Apple-silicon Macs only';
-        body.textContent = 'HypnoMix Studio\u2019s engine exists for Apple-silicon Macs only; use HypnoMix Standalone to scan, review and fix songs on this computer.';
+        body.textContent = ad.message || 'HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW.';
         const standalone = mkBtn('Open Standalone', 'primary', () => { location.href = '/'; });
         btns.replaceChildren(standalone, again, demo);
       } else {

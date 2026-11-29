@@ -36,6 +36,7 @@ import platform
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import tarfile
 import threading
@@ -111,16 +112,38 @@ def _https(url):
         return False
 
 
+def _is_rosetta():
+    """True on macOS when running x86_64 Python under Rosetta on an Apple-silicon Mac."""
+    for key in ("sysctl.proc_translated", "hw.optional.arm64"):
+        try:
+            r = subprocess.run(["sysctl", "-in", key], capture_output=True, text=True, timeout=2)
+            if r.returncode == 0 and r.stdout.strip() == "1":
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def platform_key():
     """mac-arm64, mac-intel, windows-x64 or linux-x64 for this computer, or "" for any other."""
+    s = platform.system().lower()
     m = platform.machine().lower()
-    if sys.platform == "darwin":
-        return "mac-arm64" if m in ("arm64", "aarch64") else "mac-intel" if m in ("x86_64", "amd64") else ""
-    if sys.platform == "win32":
-        return "windows-x64" if m in ("amd64", "x86_64") else ""
-    if sys.platform.startswith("linux"):
+    if s == "darwin":
+        if m in ("arm64", "aarch64"):
+            return "mac-arm64"
+        if m in ("x86_64", "amd64"):
+            return "mac-arm64" if _is_rosetta() else "mac-intel"
+        return ""
+    if s == "windows":
+        return "windows-x64" if m in ("amd64", "x86_64", "arm64", "aarch64") else ""
+    if s == "linux":
         return "linux-x64" if m in ("x86_64", "amd64") else ""
     return ""
+
+
+def studio_supported():
+    """True only on Apple-silicon Macs (including x86_64 Python running under Rosetta)."""
+    return platform_key() == "mac-arm64"
 
 
 def _place(key=None):
@@ -130,18 +153,24 @@ def _place(key=None):
 
 def entry():
     """The archive for this computer in the shipped manifest, or None (no address published for it)."""
+    if not studio_supported():
+        return None
     return manifest()["platforms"].get(platform_key())
 
 
 def unavailable_message():
     """Why nothing can be added here, in one plain sentence."""
+    key = platform_key()
+    if key == "mac-intel":
+        return "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
+    if key.startswith("windows") or platform.system().lower() == "windows":
+        return "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW."
     plats = manifest()["platforms"]
     if not plats:
-        return NOT_YET + ("" if platform_key().startswith("mac") else f" It is being made for the Mac first, so it is not yet for {_place()}.")
-    key = platform_key()
+        return NOT_YET + ("" if key.startswith("mac") else f" It is being made for the Mac first, so it is not yet for {_place(key)}.")
     if key.startswith("mac") and any(k.startswith("mac") for k in plats):     # the other kind of Mac has one: say which has not
         return f"HypnoMix Studio is not available for {'Intel Macs' if key == 'mac-intel' else 'Apple-silicon Macs'} yet."
-    return f"HypnoMix Studio is not available for {_place()} yet."
+    return f"HypnoMix Studio is not available for {_place(key)} yet."
 
 
 # ---------------------------------------------------------------- where it lives
@@ -288,7 +317,8 @@ def _size_text(n):
 def state():
     """Everything a page or a command says about the add-on."""
     m, key = manifest(), platform_key()
-    e = m["platforms"].get(key)
+    sup = studio_supported()
+    e = m["platforms"].get(key) if sup else None
     have = installed_versions()
     cur = m["engine"]
     f = find()
@@ -296,7 +326,9 @@ def state():
     rebuilt = bool(cur) and cur in have and not current
     needs_update = bool(e) and bool(have) and not current
     job = dict(JOB)
-    if e and current:
+    if not sup:
+        msg = unavailable_message()
+    elif e and current:
         msg = f"HypnoMix Studio {cur} is added."
     elif e and rebuilt:
         msg = (f"A rebuilt HypnoMix Studio {cur} has been published: the one added is not the file this version of HypnoMix names. "
@@ -310,7 +342,7 @@ def state():
         msg = f"HypnoMix Studio {have[0]} is added."
     else:
         msg = unavailable_message()
-    return dict(available=bool(e), platform=key, version=cur, installed=have[0] if have else "", versions=have, current=current,
+    return dict(available=bool(e), supported=sup, platform=key, version=cur, installed=have[0] if have else "", versions=have, current=current,
                 needs_update=needs_update, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),
                 where=str(root() / cur) if cur else str(root()), program=str(f) if f else "", running=running(),
                 message=msg, what=WHAT, licence=LICENCE, job=job, busy=job["status"] in _BUSY)
@@ -323,10 +355,10 @@ def brief():
     """What the DAW view needs: is there an engine from the add-on, and is a newer one wanted."""
     try:
         s = state()
-        return dict(available=s["available"], installed=s["installed"], version=s["version"], current=s["current"],
-                    needs_update=s["needs_update"], message=s["message"] if s["needs_update"] or s["available"] else "")
+        return dict(available=s["available"], supported=s["supported"], installed=s["installed"], version=s["version"], current=s["current"],
+                    needs_update=s["needs_update"], message=s["message"] if (s["needs_update"] or s["available"] or not s["supported"]) else "")
     except Exception:
-        return dict(available=False, installed="", version="", current=False, needs_update=False, message="")
+        return dict(available=False, supported=False, installed="", version="", current=False, needs_update=False, message="")
 
 
 # ---------------------------------------------------------------- the kit check (the same as packaging/mac/check_kit.sh)
