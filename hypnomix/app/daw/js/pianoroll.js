@@ -327,6 +327,55 @@
     return HX.commit(label, [op]);
   }
 
+  function gridDivisionLabel(g) {
+    if (Math.abs(g - 4) < 1e-4) return '1 bar';
+    if (Math.abs(g - 2) < 1e-4) return '1/2';
+    if (Math.abs(g - 1) < 1e-4) return '1/4';
+    if (Math.abs(g - 0.5) < 1e-4) return '1/8';
+    if (Math.abs(g - 0.25) < 1e-4) return '1/16';
+    if (Math.abs(g - 0.125) < 1e-4) return '1/32';
+    if (Math.abs(g - 1 / 3) < 1e-3) return '1/8T';
+    if (Math.abs(g - 1 / 6) < 1e-3) return '1/16T';
+    return g.toFixed(3).replace(/\.?0+$/, '') + ' beats';
+  }
+
+  function quantiseNotes(opts) {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const all = c.notes || [];
+    if (!all.length) {
+      if (HX.toast) HX.toast('No notes to quantise');
+      return null;
+    }
+    const sel = selectedNotes(c);
+    const targetIds = new Set((sel.length ? sel : all).map((n) => n.noteId));
+    const g = (opts && typeof opts.grid === 'number' && opts.grid > 0) ? opts.grid : (pageGridBeats() || 0.25);
+    const rawStrength = opts && typeof opts.strength === 'number' ? opts.strength : 1;
+    const strength = Math.max(0, Math.min(1, rawStrength));
+    const before = cloneNotes(all);
+    const next = cloneNotes(all);
+    const edits = [];
+    next.forEach((n) => {
+      if (!targetIds.has(n.noteId)) return;
+      const snapped = Math.max(0, Math.round(n.t / g) * g);
+      const nextT = Math.max(0, n.t + (snapped - n.t) * strength);
+      if (Math.abs(nextT - n.t) > 1e-6) {
+        n.t = nextT;
+        edits.push({ noteId: n.noteId, startBeats: nextT });
+      }
+    });
+    if (!edits.length) {
+      if (HX.toast) HX.toast('Already on the ' + gridDivisionLabel(g) + ' grid');
+      return null;
+    }
+    const pct = strength < 1 ? ' (' + Math.round(strength * 100) + '%)' : '';
+    const msg = 'Quantised ' + edits.length + ' ' + (edits.length === 1 ? 'note' : 'notes') + ' to ' + gridDivisionLabel(g) + pct;
+    const res = commitGesture(f.track, c, 'Quantise notes', before, { edits, afterNotes: next });
+    if (HX.toast) HX.toast(msg);
+    return res;
+  }
+
   function transposeSelected(delta) {
     const f = currentPair();
     if (!f || !delta) return null;
@@ -797,7 +846,14 @@
         const mpe = c.real ? mpeForTrack(f.track.id) : null;
         const draftCh = mpe ? pickMemberChannel(before, startBeat, defLen, mpe, { quiet: true }) : 1;
         const draft = { noteId: tempId, t: startBeat, len: defLen, pitch, vel: 100, channel: draftCh };
+        const drawOn = !!(HX.drawMode && HX.drawMode());
         let drawing = false;
+        if (drawOn) {
+          drawing = true;
+          c.notes.push(draft);
+          state.selected.add(tempId);
+          state.dirty = true;
+        }
         if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
         const mv = (ev) => {
           const mx = ev.clientX - rect.left;
@@ -958,6 +1014,7 @@
     if (k === 'ArrowDown' && !mod) { take(); transposeSelected(e.shiftKey ? -12 : -1); return; }
     if ((k === 'Delete' || k === 'Backspace') && !mod) { take(); deleteSelected(); return; }
     if (mod && !e.shiftKey && k.toLowerCase() === 'd') { take(); duplicateSelected(); return; }
+    if (mod && !e.shiftKey && !e.altKey && k.toLowerCase() === 'u') { take(); quantiseNotes(); return; }
     if (mod && !e.shiftKey && k.toLowerCase() === 'a') {
       const f = currentPair();
       if (!f) return;
@@ -1150,12 +1207,28 @@
     }, h('option', { value: '' }, 'Tools…'), ...TOOL_DEFS.map((d) => h('option', { value: d.id }, d.label)));
     if (!TOOL_DEFS.length) toolsSel.hidden = true;
 
+    const drawOn = !!(HX.drawMode && HX.drawMode());
+    const drawBtn = h('button.btn.pr-draw-btn', {
+      type: 'button',
+      'aria-label': 'Draw mode',
+      'aria-pressed': String(drawOn),
+      'data-info': 'Draw mode · B (single-click/drag draws notes directly)',
+      onclick: () => { if (HX.toggleDrawMode) HX.toggleDrawMode(); },
+    }, '✎ Draw');
+
+    const quantBtn = h('button.btn.pr-quant-btn', {
+      type: 'button',
+      'aria-label': 'Quantise notes',
+      'data-info': 'Quantise selected notes (or all notes) to the active grid · ⌘U',
+      onclick: () => quantiseNotes(),
+    }, 'Quantise');
+
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
     const playhead = h('div.pr-playhead');
     const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
     const body = h('div.pr-body', null, keysCv, gridWrap);
-    const bar = h('div.pr-bar', null, gridSel, keySel, scaleSel, foldBtn, toolsSel, velEl, velDown, velUp, infoEl, mpeEl);
+    const bar = h('div.pr-bar', null, gridSel, drawBtn, quantBtn, keySel, scaleSel, foldBtn, toolsSel, velEl, velDown, velUp, infoEl, mpeEl);
     const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, toolPanel, body);
 
     root.addEventListener('focusin', () => { state.focused = true; });
@@ -1172,6 +1245,8 @@
     state.infoEl = infoEl;
     state.mpeEl = mpeEl;
     state.gridSel = gridSel;
+    state.drawBtn = drawBtn;
+    state.quantBtn = quantBtn;
 
     updateMpeBadge(t.id, c);
     loadTrackMpe(t, c);
@@ -1195,6 +1270,12 @@
 
   HX.on('midiNotes', (cid) => { if (cid === state.clipId) { state.dirty = true; draw(); } });
   HX.on('theme', () => { state.dirty = true; });
+  HX.on('drawMode', (on) => {
+    if (state.drawBtn && state.drawBtn.setAttribute) {
+      state.drawBtn.setAttribute('aria-pressed', String(!!on));
+      if (state.drawBtn.classList) state.drawBtn.classList.toggle('on', !!on);
+    }
+  });
 
   HX.pianoRoll = {
     mount,
@@ -1203,6 +1284,7 @@
     notesToImportJson,
     snapBeat,
     pageGridBeats,
+    quantiseNotes,
     transposeSelected,
     deleteSelected,
     duplicateSelected,

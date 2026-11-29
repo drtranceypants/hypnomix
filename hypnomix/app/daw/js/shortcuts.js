@@ -267,6 +267,7 @@
     { group: 'Editing', label: 'Solo only this track', keys: '⌥-click S', binds: [] },
     { group: 'Editing', label: 'Select one more / a range', keys: '⌘-click  ⇧-click', binds: [] },
     { group: 'Editing', label: 'Drag without snapping', keys: '⌘-drag', binds: [] },
+    { group: 'Editing', label: 'Draw mode (Piano roll & automation)', keys: 'B', binds: ['B'] },
     { group: 'Editing', label: 'Import audio', keys: 'drop files', binds: [] },
 
     /* Views */
@@ -307,7 +308,8 @@
 
     /* Piano roll (the Clip tab of a MIDI clip; these keys work while the piano roll has the focus) */
     { group: 'Piano roll', label: 'Move a note · change its length', keys: 'drag · drag its right edge', binds: [] },
-    { group: 'Piano roll', label: 'Draw a note', keys: 'drag on the empty grid', binds: [] },
+    { group: 'Piano roll', label: 'Draw a note', keys: 'drag on empty grid (or click in Draw mode · B)', binds: [] },
+    { group: 'Piano roll', label: 'Quantise notes to grid', keys: '⌘U', binds: ['Mod+U'] },
     { group: 'Piano roll', label: 'Transpose · by an octave', keys: '↑ ↓  ⇧↑ ⇧↓', binds: [] },
     { group: 'Piano roll', label: 'Delete notes', keys: '⌫', binds: [] },
     { group: 'Piano roll', label: 'Duplicate notes', keys: '⌘D', binds: [] },
