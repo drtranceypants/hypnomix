@@ -514,6 +514,11 @@ button { cursor: default; }
 .pr-grid-wrap { flex: 1; min-width: 0; height: 100%; position: relative; overflow: hidden; }
 .pr-grid { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .pr-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; }
+.pr-lanes { display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--bg1); }
+.pr-lane-tabs { display: flex; align-items: center; gap: 4px; padding: 2px var(--s4); border-bottom: 1px solid var(--line); }
+.pr-lane-tab { background: transparent; color: var(--tx2); border: 1px solid transparent; border-radius: var(--r1); padding: 1px 6px; font-size: 10px; cursor: pointer; }
+.pr-lane-tab[aria-selected="true"] { background: var(--acc-2); border-color: var(--acc); color: var(--tx0); }
+.pr-lane-cv { width: 100%; height: 56px; display: block; cursor: crosshair; }
 .norm-field { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
 .norm-field label { color: var(--tx1); }
 .norm-input { width: 92px; padding: var(--s2) var(--s3); border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg0); color: var(--tx0); font-family: var(--mono); text-align: right; }
