@@ -125,6 +125,8 @@
   HX.toggleDrawMode = (opts) => HX.setDrawMode(!HX.drawMode(), opts);
   const btnDraw = HX.$('#btnDraw');
   if (btnDraw) btnDraw.addEventListener('click', () => HX.toggleDrawMode());
+  const btnAutoMode = HX.$('#btnAutoMode');
+  if (btnAutoMode) btnAutoMode.addEventListener('click', () => { if (HX.auto && HX.auto.toggleMode) HX.auto.toggleMode(); });
   HX.toggleMetro = () => {
     if (HX.batchd && HX.mcp.connected && HX.batchd.canClick()) {   /* K and the command list too: the engine's own click */
       HX.batchd.setClick({ enabled: !T.metro }).catch((e) => HX.toast(e.message));
@@ -866,6 +868,20 @@
     const a = document.activeElement;
     return !byMouse && !!a && a !== document.body && !!a.closest('button, a[href], summary, [role="button"], .th');
   };
+  /* Momentary key latching (Ableton Live 12 parity): holding A, S, or Tab for >= 500 ms and releasing reverts the toggle. */
+  HX.LATCH_MS = 500;
+  const latchMap = new Map();
+  const latchNow = () => (typeof HX._now === 'function' ? HX._now() : Date.now());
+  const latchStart = (tok, revert) => { latchMap.set(tok, { downAt: latchNow(), revert }); };
+  document.addEventListener('keyup', (e) => {
+    const tok = e.key === 'Tab' ? 'tab' : String(e.key || '').toLowerCase();
+    const entry = latchMap.get(tok);
+    if (!entry) return;
+    latchMap.delete(tok);
+    if (latchNow() - entry.downAt >= HX.LATCH_MS) entry.revert();
+  });
+  window.addEventListener('blur', () => { latchMap.clear(); });
+
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
     const act = (name) => !!(HX.matchAction && HX.matchAction(e, name));
@@ -894,6 +910,14 @@
     if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; }
     if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
+    if (!mod && !e.shiftKey && e.key === 'Tab') {
+      e.preventDefault();
+      if (e.repeat) return;
+      const prevView = S.ui.view;
+      HX.toggleSessionArrange();
+      latchStart('tab', () => { if (S.ui.view !== prevView) HX.setView(prevView); });
+      return;
+    }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
     if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
@@ -920,7 +944,14 @@
     const sel0 = HX.track(S.ui.trackId), sel = hidden(sel0) ? null : sel0;
     const list = HX.allTracks().filter((t) => t === sel0 || !hidden(t));
     if (act('mute') && sel && !sel.isMaster) { e.preventDefault(); HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); return; }
-    if (act('solo') && sel && !sel.isMaster) { e.preventDefault(); HX.edit({ trackId: sel.id, param: 'solo' }, !sel.solo, (sel.solo ? 'Unsolo ' : 'Solo ') + sel.name); return; }
+    if (act('solo') && sel && !sel.isMaster) {
+      e.preventDefault();
+      if (e.repeat) return;
+      const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
+      HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
+      latchStart('s', () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+      return;
+    }
     switch (true) {
       case k === 'Home' || k === 'Enter': e.preventDefault(); HX.locate(0); break;
       case k === 'End': HX.locate(S.session.lengthBeats - 4); break;
@@ -937,6 +968,14 @@
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
       case k === '+' || k === '=': HX.zoomBy(HX.tv.ZOOM_STEP); break;
       case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
+      case (k === 'a' || k === 'A') && !e.altKey && !e.shiftKey && S.ui.view === 'arrange' && !!(HX.auto && HX.auto.setMode): {
+        e.preventDefault();
+        if (e.repeat) break;
+        const prevMode = !!HX.auto.mode;
+        HX.auto.setMode(!prevMode);
+        latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
+        break;
+      }
       case /^[1-8]$/.test(k) && S.ui.view === 'session': HX.launchScene(+k - 1); break;
       default: return;
     }

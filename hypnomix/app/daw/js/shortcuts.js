@@ -263,7 +263,7 @@
     { group: 'Editing', label: 'Delete clip', action: 'deleteClip', keys: '⌫', binds: ['Delete', 'Backspace'] },
     { group: 'Editing', label: 'Group selected tracks', action: 'group', keys: '⌘G', binds: ['Mod+G'] },
     { group: 'Editing', label: 'Select track above / below', keys: '↑ ↓', binds: ['ArrowUp', 'ArrowDown'] },
-    { group: 'Editing', label: 'Mute / solo selected track', actions: ['mute', 'solo'], keys: 'M  S', binds: ['M', 'S'] },
+    { group: 'Editing', label: 'Mute / solo selected track (hold S to peek)', actions: ['mute', 'solo'], keys: 'M  S', binds: ['M', 'S'] },
     { group: 'Editing', label: 'Solo only this track', keys: '⌥-click S', binds: [] },
     { group: 'Editing', label: 'Select one more / a range', keys: '⌘-click  ⇧-click', binds: [] },
     { group: 'Editing', label: 'Drag without snapping', keys: '⌘-drag', binds: [] },
@@ -272,7 +272,7 @@
 
     /* Views */
     { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'] },
-    { group: 'Views', label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
+    { group: 'Views', label: 'Switch Arrange / Session (hold Tab to peek)', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },
     { group: 'Views', label: 'Move in time', keys: '⇧-scroll', binds: [] },
@@ -317,7 +317,8 @@
     { group: 'Piano roll', label: 'Velocity', keys: '⌥-drag up / down', binds: [] },
     { group: 'Piano roll', label: 'No snapping', keys: '⌘-drag', binds: [] },
 
-    /* Automation lane (with a lane header focused) */
+    /* Automation */
+    { group: 'Automation', label: 'Toggle global automation mode (hold A to peek)', keys: 'A', binds: ['A'] },
     { group: 'Automation', label: 'Pick the previous / next point', keys: '← →', binds: [] },
     { group: 'Automation', label: 'Move the picked point (finer with ⇧)', keys: '↑ ↓  ⇧↑ ⇧↓', binds: [] },
     { group: 'Automation', label: 'Add a point at the playhead', keys: 'A  +', binds: [] },

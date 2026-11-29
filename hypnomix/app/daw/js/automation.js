@@ -42,6 +42,7 @@
     data: {},              // trackId → { facts, controls: [info], lanes: { control: { points: [{ t (s), v }], state } }, originals: { control: { points, value } } }
     sel: null,             // { trackId, control, i } the selected point
     drag: null,            // { trackId, control, i, t, v } while a point is dragged
+    mode: false,           // global Arrangement automation mode (A key)
     tempo: { shown: false, points: [], loaded: false },
     LANE_H, rules: null,
   });
@@ -340,6 +341,53 @@
     return A.tempo.shown;
   };
   A.tempoAvailable = () => (HX.mcp.connected ? HX.mcp.tools.includes('tempo_get_map') : true);
+
+  /* global Arrangement automation mode (A key): show/hide primary automation lane across Arrangement tracks */
+  A.syncMode = function () {
+    if (!HX.$) return;
+    const on = !!A.mode;
+    const tb = HX.$('#btnAutoMode');
+    if (tb) { tb.classList.toggle('on', on); tb.setAttribute('aria-pressed', String(on)); }
+    const ab = HX.$('#autoModeBtn');
+    if (ab) {
+      const hide = (HX.isSimple && HX.isSimple()) || !available();
+      ab.hidden = hide;
+      ab.toggleAttribute('inert', hide);
+      ab.classList.toggle('on', on);
+      ab.setAttribute('aria-pressed', String(on));
+      ab.style.color = on ? 'var(--acc)' : '';
+    }
+  };
+  A.setMode = function (on) {
+    const next = !!on;
+    A.mode = next;
+    const tracks = HX.allTracks ? HX.allTracks() : (S.session && S.session.tracks) || [];
+    if (next) {
+      tracks.forEach((t) => {
+        if (!t || t.isMaster) return;
+        const cur = shownOf(t);
+        if (!cur.includes('gain')) t.autoShown = ['gain', ...cur];
+        if (!HX.mcp.connected) {
+          if (!A.data[t.id]) A.data[t.id] = mockData(t);
+        } else if (t.real) {
+          A.loadLane(t.id, 'gain').catch((e) => HX.log('err', 'automation_get · ' + e.message));
+        }
+      });
+    } else {
+      tracks.forEach((t) => {
+        if (!t || t.isMaster) return;
+        t.autoShown = [];
+      });
+    }
+    A.syncMode();
+    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit && HX.emit('auto-mode', A.mode);
+    return A.mode;
+  };
+  A.toggleMode = function () {
+    return A.setMode(!A.mode);
+  };
 
   /* ── drawing ── */
   A.drawLane = function (ctx, r, g) {
@@ -804,7 +852,8 @@
   }
 
   HX.on('session', () => {
-    A.data = {}; A.sel = null; A.drag = null; A.tempo.points = []; A.tempo.loaded = false;
+    A.data = {}; A.sel = null; A.drag = null; A.mode = false; A.tempo.points = []; A.tempo.loaded = false;
+    A.syncMode();
     if (!S.session) return;
     try { A.tempo.shown = localStorage.getItem('hx.auto.tempo') === '1'; } catch (e) {}
     S.session.tracks.forEach((t) => { if (Array.isArray(memo[memoKey(t)])) t.autoShown = memo[memoKey(t)].slice(); });
