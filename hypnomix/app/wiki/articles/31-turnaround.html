@@ -1,14 +1,14 @@
 <!--
-title: Turnaround and loops
+title: HypnoMix Turnaround and loops
 sub: Fills on a running loop, clean loop edges, and loop sets made from your stems or long takes · Ableton Live
 group: Tools
-teaser: The Turnaround device adds turnarounds, glitches and fills to a repeating loop while Live plays. loopset finds the best sections of a song or a long take to loop, lines their edges up on the downbeat, makes variations and puts them all in Session scenes of a new set.
+teaser: HypnoMix Turnaround adds turnarounds, glitches and fills to a repeating loop while Live plays. loopset finds the best sections of a song or a long take to loop, lines their edges up on the downbeat, makes variations and puts them all in Session scenes of a new set.
 -->
 <div class="prose paper">
-<p>Four tools work together here. Two run live in Ableton (the Turnaround device), two prepare material for it (loopedges and loopset), and one lets you hear the fills offline first (turnaround). They are for Ableton Live only for now.</p>
+<p>Four tools work together here. Two run live in Ableton (HypnoMix Turnaround), two prepare material for it (loopedges and loopset), and one lets you hear the fills offline first (turnaround). They are for Ableton Live only for now.</p>
 
-<h3>The Turnaround device (Fills)</h3>
-<p><code>hypnomix turnarounddevice</code> makes a Max for Live audio effect and puts it in your Live User Library (or <code>--out</code> a folder). Drop it on a track playing a loop. Every few bars it changes the end of the loop: repeats, stutters, reverses, crushes, echoes, gaps, so the loop doesn't sound the same each time round.</p>
+<h3>HypnoMix Turnaround (Fills)</h3>
+<p><code>hypnomix turnarounddevice</code> makes the HypnoMix Turnaround Max for Live audio effect and puts it in your Live User Library (or <code>--out</code> a folder). Drop it on a track playing a loop. Every few bars it changes the end of the loop: repeats, stutters, reverses, crushes, echoes, gaps, so the loop doesn't sound the same each time round.</p>
 <div class="tablewrap"><table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>Cycle</td><td>A fill every 4, 8 or 16 bars</td></tr>
@@ -46,5 +46,5 @@ teaser: The Turnaround device adds turnarounds, glitches and fills to a repeatin
 <p><b>From stems.</b> Export every track from your song (all starting at bar 1) and run <code>hypnomix loopset STEMS_FOLDER</code>. It finds the tempo and the first bar from the drums, scores every 1, 2, 4 and 8 bar window on how well its end leads back to its start and how steady the section is, keeps the best <code>--top</code> (6) from different sections, cuts every stem on the same clean edges and makes <code>--variations</code> (4) of the drum loop. <code>--complexity subtle|normal|complex</code> sets how far the variations go.</p>
 <p><b>From long takes.</b> <code>hypnomix loopset --takes SET.als</code> reads a Live set with long recorded takes (a B-take of a guitar part, say). For each track (<code>--tracks "Guitar,Keys"</code> to choose) it finds the best <code>--per-track</code> (6) loops, makes variations, and adds <code>--combos</code> (16) scenes that play loops from different tracks together.</p>
 <p>Add <code>--set SET.als --apply NEW.als</code> (stems mode) or <code>--apply NEW.als</code> (takes mode) to get a new Live set. It adds a "&lt;track&gt; loops" track for each source, fills scenes named "Combo n", "Pick n" and "Pick n v2", warps every clip at the set's tempo, and uses the set's empty scenes before adding new ones. It never overwrites a file: give it a new name. Close the original set in Live before you open the new one.</p>
-<p>The Turnaround device sits well on the new loop tracks: fire a scene, and the fills keep it moving.</p>
+<p>HypnoMix Turnaround sits well on the new loop tracks: fire a scene, and the fills keep it moving.</p>
 </div>

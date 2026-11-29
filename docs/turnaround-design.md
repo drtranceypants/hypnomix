@@ -1,10 +1,10 @@
-# Hypnomix Turnaround: design (internal; not shipped in the wiki)
+# HypnoMix Turnaround: design (internal; not shipped in the wiki)
 
 A free, original Max for Live device for **Ableton Live only** (REAPER / HypnoMix Studio later releases).
 Clean-room: functionality studied from Loopmix, Beat Repeat, Effectrix, Stutter Edit, Glitch, Gross Beat
 (research: ~/ai-producer/research/loop-tools-research.md). No code, names, presets, samples or GUI copied.
 
-Two modes, one device ("Hypnomix Turnaround", Max Audio Effect):
+Two modes, one device ("HypnoMix Turnaround", Max Audio Effect):
 
 - **Fills** (real time, gen~): periodic turnarounds, glitches and effects on the loop the track is playing,
   synced to Live's transport, aware of phrase position (vary the end of every 4 / 8 / 16 bars).
