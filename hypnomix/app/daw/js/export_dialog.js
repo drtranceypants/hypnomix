@@ -1,0 +1,512 @@
+/* Hypnomix · Export Audio dialog (⇧⌘R / Export… button).
+   Supports Master bounce (session_export_mix) and All / Selected Track stems (stems_export)
+   on the live engine, plus a mock export summary in Demo mode, with live progress feedback,
+   Escape-to-close, and keyboard focus trapping. */
+(function () {
+  'use strict';
+  const HX = window.HX, h = HX.h;
+
+  const SAMPLE_RATES = [44100, 48000, 96000];
+  const BIT_DEPTHS = [16, 24, 32];
+  const DITHERS = [
+    { value: 'none', label: 'None' },
+    { value: 'triangular', label: 'Triangular' },
+    { value: 'shaped', label: 'Shaped' },
+  ];
+  const FORMATS = [
+    { value: 'wav', label: 'WAV' },
+    { value: 'flac', label: 'FLAC' },
+    { value: 'mp3', label: 'MP3' },
+  ];
+  const TRACK_MODES = [
+    { value: 'master', label: 'Master' },
+    { value: 'all', label: 'All Individual Tracks' },
+    { value: 'selected', label: 'Selected Tracks' },
+  ];
+
+  let prevFocus = null;
+  let running = false;
+  let pollTimer = null;
+  let demoTimer = null;
+  let unsubExport = null;
+  let els = null;
+
+  function beatsPerBar() {
+    const s = HX.S && HX.S.session;
+    const ts = s && s.timeSig;
+    return (ts && ts[0] > 0) ? ts[0] : 4;
+  }
+
+  function sanitizeName(raw) {
+    return String(raw || 'Untitled').trim().replace(/[^\w\s.-]+/g, '_').replace(/\s+/g, ' ') || 'Untitled';
+  }
+
+  function defaultRange() {
+    const s = (HX.S && HX.S.session) || {};
+    const bpb = beatsPerBar();
+    const lp = s.loop;
+    if (lp && lp.enabled && Number.isFinite(lp.start) && Number.isFinite(lp.end) && lp.end > lp.start) {
+      return { startBeat: Math.max(0, lp.start), lengthBeats: lp.end - lp.start, source: 'loop' };
+    }
+    const len = Number.isFinite(s.lengthBeats) && s.lengthBeats > 0 ? s.lengthBeats : bpb * 8;
+    return { startBeat: 0, lengthBeats: len, source: 'song' };
+  }
+
+  function selectedTracks() {
+    const S = HX.S || {};
+    const all = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter((t) => t && !t.isMaster);
+    const ids = new Set();
+    if (S.ui && Array.isArray(S.ui.selectedTracks)) {
+      S.ui.selectedTracks.forEach((id) => ids.add(id));
+    }
+    if (S.ui && S.ui.trackId) ids.add(S.ui.trackId);
+    return all.filter((t) => ids.has(t.id));
+  }
+
+  function allExportableTracks() {
+    const S = HX.S || {};
+    return (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter((t) => t && !t.isMaster);
+  }
+
+  function beatsToSec(beats) {
+    if (HX.beatsToSec) return HX.beatsToSec(beats);
+    const bpm = (HX.S && HX.S.session && HX.S.session.bpm) || 120;
+    return (beats * 60) / bpm;
+  }
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const r = (s % 60).toFixed(1).padStart(4, '0');
+    return m + ':' + r;
+  }
+
+  function isLive() {
+    return !!(HX.mcp && HX.mcp.connected && HX.live && HX.live.on);
+  }
+
+  function ensureOverlay() {
+    let o = HX.$('#exportOverlay');
+    if (!o) {
+      o = h('div.overlay', { id: 'exportOverlay', hidden: true });
+      document.body.append(o);
+    }
+    return o;
+  }
+
+  function clearTimers() {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (demoTimer) { clearTimeout(demoTimer); demoTimer = null; }
+    if (unsubExport) { unsubExport(); unsubExport = null; }
+  }
+
+  function trapFocus(o, dialog, e) {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const f = [...o.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')].filter(
+      (x) => x !== dialog && !x.disabled && x.tabIndex >= 0 && !x.hidden
+    );
+    if (!f.length) { dialog.focus(); return; }
+    const i = f.indexOf(document.activeElement);
+    const next = i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length;
+    f[next].focus();
+  }
+
+  function readOptions() {
+    if (!els) return null;
+    const bpb = beatsPerBar();
+    const startBar = Math.max(1, Number(els.startBar.value) || 1);
+    const lengthBars = Math.max(0.25, Number(els.lengthBars.value) || 1);
+    const startBeat = (startBar - 1) * bpb;
+    const lengthBeats = lengthBars * bpb;
+    const renderedTrack = els.renderedTrack.value;
+    const sampleRate = Number(els.sampleRate.value) || 48000;
+    const bitDepth = Number(els.bitDepth.value) || 24;
+    const dither = bitDepth === 32 ? 'none' : els.dither.value;
+    const normalize = !!els.normalize.checked;
+    const format = els.format.value || 'wav';
+    const folder = (els.folder.value || '').trim() || '~/Music/HypnoMix Exports';
+    const name = sanitizeName(els.name.value);
+    const tracks = renderedTrack === 'selected' ? selectedTracks()
+      : renderedTrack === 'all' ? allExportableTracks() : [];
+    return {
+      renderedTrack,
+      startBar,
+      lengthBars,
+      startBeat,
+      lengthBeats,
+      sampleRate,
+      bitDepth,
+      dither,
+      normalize,
+      format,
+      folder,
+      name,
+      tracks,
+      trackIds: tracks.map((t) => t.id),
+    };
+  }
+
+  function buildPayload(opts) {
+    const o = opts || readOptions();
+    const startSec = beatsToSec(o.startBeat);
+    const endSec = beatsToSec(o.startBeat + o.lengthBeats);
+    const sr = o.sampleRate;
+    const startSample = Math.max(0, Math.round(startSec * sr));
+    const endSample = Math.max(startSample + 1, Math.round(endSec * sr));
+    const baseFolder = o.folder.replace(/\/+$/, '');
+    const ext = '.' + o.format;
+
+    if (o.renderedTrack === 'master') {
+      const filename = o.name.toLowerCase().endsWith(ext) ? o.name : (o.name + ext);
+      return {
+        tool: 'session_export_mix',
+        args: {
+          path: baseFolder + '/' + filename,
+          sample_rate: o.sampleRate,
+          bit_depth: o.bitDepth,
+          dither: o.dither,
+          normalize: o.normalize,
+          format: o.format,
+          start_sample: startSample,
+          end_sample: endSample,
+        },
+      };
+    }
+
+    return {
+      tool: 'stems_export',
+      args: {
+        directory: baseFolder,
+        prefix: o.name,
+        scope: o.renderedTrack === 'selected' ? 'selected' : 'all',
+        track_ids: o.trackIds,
+        sample_rate: o.sampleRate,
+        bit_depth: o.bitDepth,
+        dither: o.dither,
+        normalize: o.normalize,
+        format: o.format,
+        start_sample: startSample,
+        end_sample: endSample,
+      },
+    };
+  }
+
+  function updateDerived() {
+    if (!els) return;
+    const o = readOptions();
+    const startSec = beatsToSec(o.startBeat);
+    const lenSec = beatsToSec(o.lengthBeats);
+    if (els.rangeHint) {
+      els.rangeHint.textContent = fmtDur(startSec) + ' → ' + fmtDur(startSec + lenSec) + ' (' + fmtDur(lenSec) + ')';
+    }
+    if (els.dither) {
+      const isFloat = o.bitDepth === 32;
+      els.dither.disabled = running || isFloat;
+      if (isFloat) els.dither.value = 'none';
+    }
+    if (els.trackHint) {
+      if (o.renderedTrack === 'master') {
+        els.trackHint.textContent = 'Stereo master output';
+      } else if (o.renderedTrack === 'all') {
+        els.trackHint.textContent = o.tracks.length + ' individual track' + (o.tracks.length === 1 ? '' : 's');
+      } else {
+        els.trackHint.textContent = o.tracks.length
+          ? o.tracks.length + ' selected (' + o.tracks.map((t) => t.name).slice(0, 3).join(', ') + (o.tracks.length > 3 ? '…' : '') + ')'
+          : 'No non-master tracks selected';
+      }
+    }
+  }
+
+  function setProgress(pct, label, kind) {
+    if (!els) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    els.progWrap.hidden = false;
+    els.progBar.style.width = clamped + '%';
+    els.progBar.setAttribute('aria-valuenow', String(clamped));
+    els.progText.textContent = label || (clamped + '%');
+    els.progWrap.classList.toggle('err', kind === 'err');
+    els.progWrap.classList.toggle('done', kind === 'done');
+  }
+
+  function setBusy(on) {
+    running = !!on;
+    if (!els) return;
+    els.exportBtn.disabled = running;
+    els.exportBtn.textContent = running ? 'Exporting…' : 'Export';
+    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.format, els.folder, els.name].forEach((el) => {
+      if (el) el.disabled = running;
+    });
+    if (!running) updateDerived();
+  }
+
+  function showSummary(lines) {
+    if (!els) return;
+    els.summary.replaceChildren(...lines.map((line) => h('div.exp-sum-line', null, line)));
+    els.summary.hidden = false;
+  }
+
+  async function runExport() {
+    if (running || !els) return;
+    const opts = readOptions();
+    if (opts.renderedTrack === 'selected' && !opts.trackIds.length) {
+      setProgress(0, 'Select at least one track before exporting Selected Tracks.', 'err');
+      return;
+    }
+    const payload = buildPayload(opts);
+    els.summary.hidden = true;
+    setBusy(true);
+
+    if (!isLive()) {
+      /* Demo mode: simulate brief progress then show mock export summary */
+      setProgress(25, 'Demo mode · preparing mock export…');
+      await new Promise((resolve) => { demoTimer = setTimeout(resolve, 120); });
+      if (!api.isOpen()) { setBusy(false); return; }
+      setProgress(100, 'Demo export complete (no audio written)', 'done');
+      const targetLabel = opts.renderedTrack === 'master'
+        ? 'Master (' + payload.args.path + ')'
+        : (opts.renderedTrack === 'all' ? 'All Individual Tracks' : 'Selected Tracks') +
+          ' (' + opts.tracks.length + ' stem' + (opts.tracks.length === 1 ? '' : 's') + ' → ' + opts.folder + ')';
+      showSummary([
+        'Demo mode summary — no files were written to disk.',
+        'Source: ' + targetLabel,
+        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither + (opts.normalize ? ' · Normalized' : ''),
+        'Range: Bar ' + opts.startBar + ', length ' + opts.lengthBars + ' bars (' + fmtDur(beatsToSec(opts.lengthBeats)) + ')',
+        'RPC: ' + payload.tool,
+      ]);
+      if (HX.toast) HX.toast('Demo export summary ready', 2400);
+      setBusy(false);
+      return;
+    }
+
+    /* Live engine mode */
+    setProgress(5, 'Starting ' + payload.tool + '…');
+    try {
+      const res = await HX.mcp.call(payload.tool, payload.args);
+      const jobId = res && (res.jobId || res.job_id);
+      if (HX.live && HX.live.readExport) HX.live.readExport();
+
+      if (jobId && HX.mcp.has && HX.mcp.has('export_status')) {
+        await new Promise((resolve, reject) => {
+          const poll = async () => {
+            if (!api.isOpen()) { resolve(); return; }
+            try {
+              const st = await HX.mcp.call('export_status', { job_id: jobId }, { quiet: true });
+              const job = (st && st.jobs && st.jobs.find((j) => j.jobId === jobId || j.job_id === jobId)) || st || {};
+              const pct = Math.round(((job.progress != null ? job.progress : 0) * 100));
+              if (job.state === 'running') {
+                setProgress(Math.max(5, pct), 'Exporting… ' + pct + '%');
+                pollTimer = setTimeout(poll, 600);
+              } else if (job.state === 'error' || job.state === 'failed') {
+                reject(new Error(job.error || 'Export failed'));
+              } else {
+                setProgress(100, 'Export complete', 'done');
+                resolve(job);
+              }
+            } catch (err) {
+              reject(err);
+            }
+          };
+          pollTimer = setTimeout(poll, 300);
+        });
+      } else {
+        setProgress(100, 'Export complete', 'done');
+      }
+
+      const dest = opts.renderedTrack === 'master' ? payload.args.path : (payload.args.directory + '/' + payload.args.prefix + '_*.' + opts.format);
+      showSummary([
+        'Exported via ' + payload.tool,
+        'Destination: ' + dest,
+        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither + (opts.normalize ? ' · Normalized' : ''),
+      ]);
+      if (HX.toast) HX.toast('Export finished', 2600);
+    } catch (err) {
+      setProgress(0, 'Export failed: ' + (err && err.message ? err.message : String(err)), 'err');
+      if (HX.toast) HX.toast('Export failed', 3000);
+    } finally {
+      clearTimers();
+      setBusy(false);
+    }
+  }
+
+  function close() {
+    const o = HX.$('#exportOverlay');
+    if (!o || o.hidden) return;
+    clearTimers();
+    running = false;
+    o.hidden = true;
+    els = null;
+    const back = prevFocus;
+    prevFocus = null;
+    try { if (back && back.focus) back.focus(); } catch (e) {}
+  }
+
+  function open(overrides) {
+    const o = ensureOverlay();
+    if (!o.hidden) return;
+    prevFocus = document.activeElement;
+
+    const s = (HX.S && HX.S.session) || {};
+    const bpb = beatsPerBar();
+    const defRange = defaultRange();
+    const initSr = SAMPLE_RATES.includes(Number(s.sampleRate)) ? Number(s.sampleRate) : 48000;
+    const initName = sanitizeName(s.name || 'Untitled');
+
+    const renderedTrack = h('select', { id: 'expRenderedTrack', 'aria-label': 'Rendered Track', onchange: updateDerived },
+      ...TRACK_MODES.map((m) => h('option', { value: m.value }, m.label)));
+    const trackHint = h('span.exp-hint', { id: 'expTrackHint' });
+
+    const startBar = h('input', {
+      id: 'expStartBar', type: 'number', min: '1', step: '0.25',
+      value: String(Math.round((defRange.startBeat / bpb + 1) * 100) / 100),
+      'aria-label': 'Render Start (bar)', oninput: updateDerived,
+    });
+    const lengthBars = h('input', {
+      id: 'expLengthBars', type: 'number', min: '0.25', step: '0.25',
+      value: String(Math.round((defRange.lengthBeats / bpb) * 100) / 100),
+      'aria-label': 'Render Length (bars)', oninput: updateDerived,
+    });
+    const rangeHint = h('span.exp-hint', { id: 'expRangeHint' });
+
+    const sampleRate = h('select', { id: 'expSampleRate', 'aria-label': 'Sample Rate', onchange: updateDerived },
+      ...SAMPLE_RATES.map((r) => h('option', { value: String(r) }, r + ' Hz')));
+    sampleRate.value = String(initSr);
+
+    const bitDepth = h('select', { id: 'expBitDepth', 'aria-label': 'Bit Depth', onchange: updateDerived },
+      ...BIT_DEPTHS.map((b) => h('option', { value: String(b) }, b + '-bit' + (b === 32 ? ' float' : ''))));
+    bitDepth.value = '24';
+
+    const dither = h('select', { id: 'expDither', 'aria-label': 'Dither', onchange: updateDerived },
+      ...DITHERS.map((d) => h('option', { value: d.value }, d.label)));
+    dither.value = 'none';
+
+    const normalize = h('input', { id: 'expNormalize', type: 'checkbox', 'aria-label': 'Normalize' });
+
+    const format = h('select', { id: 'expFormat', 'aria-label': 'Format', onchange: updateDerived },
+      ...FORMATS.map((f) => h('option', { value: f.value }, f.label)));
+    format.value = 'wav';
+
+    const folder = h('input', {
+      id: 'expFolder', type: 'text', value: '~/Music/HypnoMix Exports',
+      'aria-label': 'Output Folder',
+    });
+    const name = h('input', {
+      id: 'expName', type: 'text', value: initName,
+      'aria-label': 'Output Name',
+    });
+
+    const progBar = h('div.exp-prog-fill', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' });
+    const progText = h('div.exp-prog-text', { id: 'expProgText' }, '');
+    const progWrap = h('div.exp-prog', { id: 'expProg', hidden: true }, h('div.exp-prog-track', null, progBar), progText);
+    const summary = h('div.exp-summary', { id: 'expSummary', hidden: true });
+
+    const closeBtn = h('button.btn', { type: 'button', id: 'expCancelBtn', onclick: close }, 'Cancel');
+    const exportBtn = h('button.btn.primary', { type: 'button', id: 'expRunBtn', onclick: runExport }, 'Export');
+
+    const modeBadge = h('span.exp-mode', null, isLive() ? 'Engine connected' : 'Demo mode');
+
+    const form = h('div.exp-grid', null,
+      h('label', { for: 'expRenderedTrack' }, 'Rendered Track'),
+      h('div.exp-field', null, renderedTrack, trackHint),
+
+      h('label', { for: 'expStartBar' }, 'Render Start (bar)'),
+      h('div.exp-field.exp-range', null,
+        startBar,
+        h('span.exp-sep', null, 'Length (bars)'),
+        lengthBars,
+        rangeHint),
+
+      h('label', { for: 'expSampleRate' }, 'Sample Rate'),
+      h('div.exp-field', null, sampleRate),
+
+      h('label', { for: 'expBitDepth' }, 'Bit Depth'),
+      h('div.exp-field', null, bitDepth),
+
+      h('label', { for: 'expDither' }, 'Dither'),
+      h('div.exp-field', null, dither),
+
+      h('label', { for: 'expNormalize' }, 'Normalize'),
+      h('div.exp-field', null, h('label.exp-chk', null, normalize, h('span', null, 'Normalize peak to 0 dBFS'))),
+
+      h('label', { for: 'expFormat' }, 'Format'),
+      h('div.exp-field', null, format),
+
+      h('label', { for: 'expFolder' }, 'Output Folder'),
+      h('div.exp-field', null, folder),
+
+      h('label', { for: 'expName' }, 'Output Name'),
+      h('div.exp-field', null, name),
+    );
+
+    const dialog = h('div.export-dlg', {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Export Audio',
+      tabindex: '-1',
+    },
+      h('h3', null, 'Export Audio', modeBadge, h('small', null, '⇧⌘R · Esc to close')),
+      form,
+      progWrap,
+      summary,
+      h('div.exp-actions', null, closeBtn, exportBtn),
+    );
+
+    els = {
+      renderedTrack, trackHint, startBar, lengthBars, rangeHint,
+      sampleRate, bitDepth, dither, normalize, format, folder, name,
+      progWrap, progBar, progText, summary, closeBtn, exportBtn, dialog,
+    };
+
+    if (overrides && typeof overrides === 'object') {
+      if (overrides.renderedTrack) renderedTrack.value = overrides.renderedTrack;
+      if (overrides.sampleRate) sampleRate.value = String(overrides.sampleRate);
+      if (overrides.bitDepth) bitDepth.value = String(overrides.bitDepth);
+      if (overrides.dither) dither.value = overrides.dither;
+      if (overrides.normalize !== undefined) normalize.checked = !!overrides.normalize;
+      if (overrides.format) format.value = overrides.format;
+      if (overrides.folder) folder.value = overrides.folder;
+      if (overrides.name) name.value = overrides.name;
+    }
+
+    updateDerived();
+    o.replaceChildren(dialog);
+    o.hidden = false;
+
+    o.onclick = (e) => { if (e.target === o && !running) close(); };
+    o.onkeydown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!running) close();
+        return;
+      }
+      trapFocus(o, dialog, e);
+    };
+
+    if (HX.on) {
+      unsubExport = HX.on('exporting', (st) => {
+        if (!running || !st) return;
+        const pct = Math.round((st.progress || 0) * 100);
+        setProgress(Math.max(5, pct), 'Exporting… ' + pct + '%');
+      });
+    }
+
+    try { renderedTrack.focus(); } catch (e) {}
+  }
+
+  const api = {
+    open,
+    close,
+    isOpen: () => { const o = HX.$('#exportOverlay'); return !!(o && !o.hidden); },
+    getOptions: readOptions,
+    buildPayload,
+    run: runExport,
+  };
+
+  HX.exportDialog = api;
+
+  /* Wire top-bar Export… button if present */
+  const btn = HX.$('#btnExport');
+  if (btn) btn.addEventListener('click', () => api.open());
+})();

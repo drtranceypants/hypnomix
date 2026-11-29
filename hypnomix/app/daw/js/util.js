@@ -168,7 +168,7 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, #helpOverlay:not([hidden])');
+  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, #helpOverlay:not([hidden]), #exportOverlay:not([hidden])');
 
   HX.timeStr = function (sec) {
     const m = Math.floor(sec / 60), s = sec - m * 60;
