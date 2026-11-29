@@ -913,8 +913,8 @@ def place(item_id, bpm=120.0, bars=None, session=None, rate=None):
 # loops use, on the General MIDI drum keys, so a drum track's notes play it. Nothing is downloaded or shipped.
 KIT_PLAYER = {"uri": "urn:ardour:a-fluidsynth", "name": "a-fluidsynth"}       # the soundfont player the engine ships
 KIT_KEYS = {"kick": (35, 36), "rim": (37,), "snare": (38, 40), "clap": (39,), "hat": (42, 44), "ohat": (46,),
-            "toml": (41, 43, 45), "tomh": (47, 48, 50), "crash": (49, 57), "shaker": (69, 70, 82)}
-KIT_FORMAT = 1                 # in the file's name: a change to what is written makes a new file
+            "toml": (41, 43, 45), "tomh": (47, 48, 50), "crash": (49, 51, 53, 57, 59), "shaker": (69, 70, 82)}
+KIT_FORMAT = 2                 # in the file's name: a change to what is written makes a new file
 
 
 def _sf2(name, voices):
