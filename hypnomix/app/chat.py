@@ -102,6 +102,8 @@ PROVIDERS = {
                     keys_at="console.mistral.ai"),
     "ollama": dict(label="Ollama on this computer (free, no key)", kind="openai", base_url="http://localhost:11434/v1",
                    model="llama3.2", keys_at="", no_key=True),
+    "cli": dict(label="Installed AI CLI (subscription, no API key)", kind="cli", base_url="",
+                model="claude", keys_at="", no_key=True),
     "custom": dict(label="Other (OpenAI-compatible address)", kind="openai", base_url="", model="", keys_at=""),
 }
 # Prices: one table for the whole app, hypnomix/core/prices.py ($ per million tokens: input, output, cache read; writing
@@ -130,7 +132,7 @@ def count(model, provider, inp=0, out=0, cw=0, cr=0):
     u = CHAT["usage"]
     u["calls"] += 1
     u["input"] += inp; u["output"] += out; u["cache_write"] += cw; u["cache_read"] += cr
-    if provider == "ollama":
+    if provider in ("ollama", "cli"):
         return
     if provider == "anthropic":
         c = prices.claude_cost(model, inp, out, cw, cr)
@@ -238,7 +240,9 @@ def settings_view():
                          key_hint=("…" + saved[-4:]) if len(saved) >= 8 else ("saved" if saved else
                                                                             f"from {d['env']}" if env else "")))
     listen = dict(provider=lp, options=opts)
-    return dict(provider=p, providers=out, listen=listen, budget_tokens=budget_limit(c), budget_default=BUDGET_TOKENS)
+    from hypnomix.app import cli_provider as CP
+    return dict(provider=p, providers=out, listen=listen, clis=CP.detect_clis(),
+                budget_tokens=budget_limit(c), budget_default=BUDGET_TOKENS)
 
 
 def budget_limit(c=None):
@@ -311,6 +315,10 @@ def active(provider=None):
 
 def list_models(provider=None):
     p, d, model, base, key = active(provider)
+    if p == "cli":
+        from hypnomix.app import cli_provider as CP
+        found = [c["id"] for c in CP.detect_clis() if c["available"]]
+        return found or list(CP.CLIS.keys())
     if not key:
         raise ValueError(f"save a {d['label']} key first")
     if d["kind"] == "anthropic":
@@ -1597,6 +1605,7 @@ def budget_ok(provider):
         return True
     spent = u["cost"] - m["cost0"]
     cost = ("free, it runs on this computer" if provider == "ollama" else
+            "covered by your CLI subscription" if provider == "cli" else
             f"roughly ${spent:.2f}{', an estimate' if u.get('estimated') else ''}" if u.get("priced", True)
             else "cost: see your provider's price list")
     heard = u.get("listen_cost", 0.0) - m.get("listen0", 0.0)
@@ -1659,6 +1668,8 @@ def cost_text(u, provider):
     free chat model does not make a paid listen free."""
     if provider == "ollama":
         chat = "free (on this computer)"
+    elif provider == "cli":
+        chat = "CLI subscription (no API key)"
     elif u.get("priced", True):
         chat = f"about {_dollars(u.get('cost') or 0.0)}" + (f" ({GEMINI_ESTIMATE})" if u.get("estimated") else "")
     else:
@@ -2032,6 +2043,155 @@ def _openai_turn(model, key, base):
     say("note", f"Stopped after {MAX_STEPS} steps; send a message to carry on.")
 
 
+_CLI_TOOL_RE = re.compile(r"```hypnomix_tool\s*\n(.*?)\n```", re.DOTALL)
+CLI_TIMEOUT = 180.0
+
+
+def _cli_tool_guide(daw_tools):
+    """Concise tool reference for CLI subprocesses so they can invoke HypnoMix tools safely."""
+    all_tools = list(TOOLS) + list(daw_tools or [])
+    lines = [
+        "When you need to inspect or change a project, call a HypnoMix tool by outputting a fenced block:",
+        "```hypnomix_tool",
+        '{"name": "tool_name", "arguments": {"key": "value"}}',
+        "```",
+        "You may output one or more tool blocks; HypnoMix will run read-only tools automatically and ask the user to approve any mutating change before running it.",
+        "Available tools:",
+    ]
+    for t in all_tools:
+        name = t.get("name", "")
+        desc = (t.get("description") or "").split("\n")[0][:140]
+        props = list(((t.get("input_schema") or {}).get("properties") or {}).keys())
+        args_s = f" ({', '.join(props)})" if props else ""
+        lines.append(f"- {name}{args_s}: {desc}")
+    return "\n".join(lines)
+
+
+def _cli_history_prompt(history):
+    """Format CHAT['history'] into a plain-text transcript for a stateless CLI invocation."""
+    parts = []
+    for h in history:
+        role = h.get("role") or ""
+        c = h.get("content")
+        if isinstance(c, list):
+            c = "\n".join(str(x.get("text") or x.get("content") or "") for x in c if isinstance(x, dict))
+        text = str(c or "").strip()
+        if not text:
+            continue
+        if role == "user":
+            parts.append(f"User:\n{text}")
+        elif role == "assistant":
+            parts.append(f"Assistant:\n{text}")
+        elif role == "tool":
+            parts.append(f"Tool result:\n{text}")
+    return "\n\n".join(parts)
+
+
+def _parse_cli_tools(text):
+    """Extract (calls, prose) from a CLI reply containing ```hypnomix_tool blocks."""
+    calls = []
+    for m in _CLI_TOOL_RE.finditer(text or ""):
+        raw = m.group(1).strip()
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str) and obj["name"].strip():
+            args = obj.get("arguments")
+            calls.append((obj["name"].strip(), args if isinstance(args, dict) else None))
+    prose = _CLI_TOOL_RE.sub("", text or "").strip()
+    return calls, prose
+
+
+def _cli_turn(cli_id):
+    """Run one assistant turn via a local subscription CLI subprocess."""
+    from hypnomix.app import cli_provider as CP
+    daw_tools = _load_daw_tools()
+    repeats = Repeats()
+    for _ in range(MAX_STEPS):
+        if CHAT["stop"] or not budget_ok(CHAT["provider"]):
+            return
+        if CHAT.get("daw_more"):
+            daw_tools = _reoffer()
+        sys_prompt = system_prompt() + "\n\n" + _cli_tool_guide(daw_tools)
+        prompt = _cli_history_prompt(CHAT["history"])
+
+        stream_item = None
+
+        def on_chunk(chunk):
+            nonlocal stream_item
+            clean = scrub(chunk)
+            with LOCK:
+                if stream_item is None:
+                    stream_item = {"kind": "assistant", "text": clean}
+                    CHAT["items"].append(stream_item)
+                else:
+                    stream_item["text"] += clean
+
+        def on_process(proc):
+            with LOCK:
+                CHAT["cli_proc"] = proc
+
+        try:
+            reply = CP.run_cli(
+                cli_id,
+                prompt,
+                system_prompt=sys_prompt,
+                on_chunk=on_chunk,
+                should_stop=lambda: bool(CHAT["stop"]),
+                on_process=on_process,
+                timeout=CLI_TIMEOUT,
+            )
+        except CP.CLICancelledError:
+            say("note", STOPPED)
+            return
+
+        count(cli_id, CHAT["provider"])
+        calls, prose = _parse_cli_tools(reply)
+
+        with LOCK:
+            if stream_item is not None:
+                if prose:
+                    stream_item["text"] = scrub(prose)
+                else:
+                    try:
+                        CHAT["items"].remove(stream_item)
+                    except ValueError:
+                        pass
+            elif prose:
+                CHAT["items"].append({"kind": "assistant", "text": scrub(prose)})
+
+        if reply.strip():
+            CHAT["history"].append(scrub_obj({"role": "assistant", "content": reply.strip()}))
+
+        if not calls:
+            if not reply.strip():
+                say("note", "The CLI sent back an empty reply. Send the message again, or rephrase it.")
+            return
+
+        circles, done = "", {}
+        for name, inp in calls:
+            key = (name, json.dumps(inp, sort_keys=True, default=str))
+            if not isinstance(inp, dict):
+                out = "error: the arguments were not valid JSON; send them again"
+            elif key in done:
+                out = done[key]
+            elif repeats.again(name, inp):
+                circles = circles or name
+                out = "not run: this is the same call with the same arguments as the ones just before it. Stop and tell the person what you are stuck on."
+            else:
+                say("tool", _label(name, inp))
+                out = tool(name, inp)
+                repeats.note(out)
+            done[key] = out
+            CHAT["history"].append({"role": "tool", "content": f"[{name}] {out}"})
+        _save()
+        if circles:
+            say("note", repeat_note(circles))
+            return
+    say("note", f"Stopped after {MAX_STEPS} steps; send a message to carry on.")
+
+
 def _load_daw_tools():
     """The engine's tools for this message, kept for the calls that follow. When the engine is restarting (or
     stopped) in DAW mode, the last ones are kept, so the conversation goes on: their calls then say plainly that the
@@ -2130,6 +2290,9 @@ def _label_text(name, inp):
 
 
 def _friendly(e, label):
+    from hypnomix.app import cli_provider as CP
+    if isinstance(e, CP.CLIError):
+        return str(e)
     lib = str(getattr(e, "name", None) or "").split(".")[0]
     if not lib:                                        # an error raised without the name: read it from the words
         m = re.search(r"No module named '([\w.]+)'", str(e))
@@ -2168,10 +2331,15 @@ def send(text, view=None):
     """Start one message. view: the DAW view the person is looking at ('arrange', 'session', 'mixer', 'review'): it
     decides which engine tools this request carries (see daw_assist.offered); None keeps the core."""
     p, d, model, base, key = active()
-    if not key:
-        raise ValueError(f"add a {d['label']} key in the settings first")
-    if not model:
-        raise ValueError("choose a model in the settings (List models shows what your key can use)")
+    if p == "cli":
+        from hypnomix.app import cli_provider as CP
+        if model not in CP.CLIS:
+            raise ValueError("choose claude, codex, or gemini in the settings")
+    else:
+        if not key:
+            raise ValueError(f"add a {d['label']} key in the settings first")
+        if not model:
+            raise ValueError("choose a model in the settings (List models shows what your key can use)")
     with LOCK:
         if CHAT["busy"]:
             raise RuntimeError("the assistant is still working on the last message")
@@ -2192,6 +2360,8 @@ def send(text, view=None):
         try:
             if d["kind"] == "anthropic":
                 _anthropic_turn(model, key)
+            elif d["kind"] == "cli":
+                _cli_turn(model)
             else:
                 _openai_turn(model, key, base)
         except Exception as e:                    # shown in the chat, never as a crash
@@ -2323,6 +2493,12 @@ def stop():
     p = CHAT.get("pending")
     if p:
         p["event"].set()
+    proc = CHAT.get("cli_proc")
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
 
 
 def reset():
@@ -2436,6 +2612,7 @@ def state(since=0):
                     asks={it["id"]: {k: it.get(k) for k in ("answer", "error", "now") if it.get(k) is not None}
                           for it in CHAT["items"] if it.get("kind") == "ask" and it.get("id")},
                     preview=preview_state(), settings=settings_view(),
+                    clis=settings_view()["clis"],
                     usage=dict(CHAT["usage"], cost_text=cost_text(CHAT["usage"], CHAT["provider"] or load_conf().get("provider"))))
 
 

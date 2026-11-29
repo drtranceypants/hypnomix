@@ -92,6 +92,14 @@ def modes():
              pros=["Free and fully private, works offline", "No account, no key, no usage limits"],
              cons=["Needs a recent computer: 16 GB of memory for a good model (8 GB for a small one)", "Slower, and small models make more mistakes when running tools",
                    "A few GB download per model"]),
+        dict(id="cli", title="Use an installed AI CLI (subscription, no API key)", tag="existing CLI login",
+             cost="Included in your Claude, OpenAI Codex, or Google Gemini CLI subscription",
+             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), or Google Gemini CLI (gemini) directly inside HypnoMix's Assistant tab and Studio dock using your existing terminal login — no API key needed.",
+             pros=["Works right inside HypnoMix with no API key",
+                   "Uses your existing CLI login (HypnoMix never reads or stores CLI credentials)",
+                   "All HypnoMix safety gates stay active: mutating changes still wait for your click"],
+             cons=["Requires claude, codex, or gemini installed and signed in on this computer",
+                   "Subject to your CLI subscription's usage limits"]),
         dict(id="desktop", title="A desktop AI app drives HypnoMix", tag="most capable · subscription",
              cost="Claude Pro $20 / month (includes Claude Code); Max $100 or $200 / month for heavy use. Other agents: their own plans",
              what="Claude Code (in the Claude desktop app's Code tab, or in a terminal) or another agent like Codex or Cursor runs HypnoMix commands, reads the reports and works through a whole song with you. This sets up a `hypnomix` command and a folder with the instructions the agent reads.",
@@ -355,13 +363,14 @@ def state_view():
     from hypnomix import extras as X
     from hypnomix.app import engine_addon as EA
     s = load()
+    sv = CH.settings_view()
     return dict(done=bool(s.get("done")) and s.get("version", 0) >= VERSION, mode=s.get("mode", ""),
                 daw=s.get("daw", ""), teach_level=_level(s), daws=DAWS, engine=EA.state(),
                 reaper=reaper_status(),
                 platform="windows" if sys.platform == "win32" else "mac" if sys.platform == "darwin" else "linux",
                 bundled=bundled(), modes=modes(), providers=PROVIDER_GUIDES, local=LOCAL_GUIDES,
                 typical=TYPICAL, prices_checked=PRICES_CHECKED,
-                settings=CH.settings_view(), live=live_status(), cli=cli_status(), extras=X.status())
+                settings=sv, clis=sv["clis"], live=live_status(), cli=cli_status(), extras=X.status())
 
 
 def connect(body):
@@ -378,6 +387,18 @@ def connect(body):
     if "listen_provider" in body:
         upd["listen_provider"] = body["listen_provider"]
     CH.update_settings(upd)
+    if p == "cli":
+        from hypnomix.app import cli_provider as CP
+        chosen_cli = CH.active("cli")[2]
+        if chosen_cli not in CP.CLIS:
+            return 400, dict(ok=False, error="Choose claude, codex, or gemini first.", settings=CH.settings_view())
+        resolved = CP.resolve_cli(chosen_cli)
+        if not resolved:
+            spec = CP.CLIS[chosen_cli]
+            return 400, dict(ok=False, error=f"{spec['name']} ({spec['executable']}) was not found on this computer.",
+                             settings=CH.settings_view())
+        found = [c["id"] for c in CP.detect_clis() if c["available"]]
+        return 200, dict(ok=True, models=found, count=len(found), model=chosen_cli, settings=CH.settings_view())
     label = dict(ollama="Ollama", custom="LM Studio").get(p) or CH.PROVIDERS.get(p, {}).get("label", p)
     if not CH.active()[4]:
         return 400, dict(ok=False, error=f"Paste your {label} key above first.", settings=CH.settings_view())

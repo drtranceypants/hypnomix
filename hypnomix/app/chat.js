@@ -89,16 +89,23 @@ function chatSettings() {
   const p = st.providers.find(x => x.id === pid) || st.providers[0];
   const opts = st.providers.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
   const needsBase = p.id === 'custom' || p.id === 'ollama';
+  const isCli = p.id === 'cli';
+  const clis = st.clis || [];
   const dm = p.default_model || '', models = (dm ? [dm] : []).concat(C.models.filter(m => m !== dm));
+  const cliOpts = clis.map(c => `<option value="${esc(c.id)}" ${c.id === p.model ? 'selected' : ''}>${esc(c.name)} (${esc(c.executable)}) — ${c.available ? 'detected' : 'not found'}</option>`).join('');
+  const curCli = clis.find(c => c.id === p.model);
   return `<div class="card"><div class="row"><label for="cprov">AI provider</label><select id="cprov">${opts}</select></div>
-    ${p.no_key ? '<div class="row note">No key needed: Ollama runs models on this computer (ollama.com).</div>' :
+    ${isCli ? '<div class="row note">No API key needed: uses your existing CLI subscription login. HypnoMix never reads or stores CLI credentials.</div>'
+      : p.no_key ? '<div class="row note">No key needed: Ollama runs models on this computer (ollama.com).</div>' :
       `<div class="row"><label for="ckey">API key</label><input type="password" id="ckey" placeholder="${p.key_hint ? 'saved (' + esc(p.key_hint) + '): paste to replace' : 'paste your key'}" autocomplete="off">
       ${p.key_hint ? '<button id="cforget">Forget key</button>' : ''}</div>
       <div class="row note">${p.keys_at ? 'Get a key at ' + esc(p.keys_at) + '. ' : ''}Kept on this computer only, and sent only to ${esc(p.label)}.${st.listen && st.listen.provider ? '' : ' Your audio never leaves this computer.'}</div>`}
     ${needsBase ? `<div class="row"><label for="cbase">Address</label><input type="text" id="cbase" value="${esc(p.base_url)}" placeholder="https://…/v1"></div>` : ''}
-    <div class="row"><label for="cmodel">Model</label><input type="text" id="cmodel" list="cmodels" value="${esc(p.model)}" placeholder="choose with List models">
+    ${isCli ? `<div class="row"><label for="cmodel">Installed CLI</label><select id="cmodel">${cliOpts}</select></div>
+      <div class="row note">${curCli && curCli.available ? 'Found at <code>' + esc(curCli.path) + '</code>.' : 'Not detected on PATH. Install it and sign in once in a terminal, then reload.'}</div>`
+      : `<div class="row"><label for="cmodel">Model</label><input type="text" id="cmodel" list="cmodels" value="${esc(p.model)}" placeholder="choose with List models">
       <datalist id="cmodels">${models.map(m => `<option value="${esc(m)}"${m === dm ? ' label="' + esc(m) + ' (suggested)"' : ''}>`).join('')}</datalist><button id="clist">List models</button></div>
-    ${dm ? `<div class="row note">${p.model === dm ? esc(dm) + ' is the suggested default model.' : 'Suggested default: <b>' + esc(dm) + '</b>.'} You can overwrite it, use List models, or type any model name.</div>` : ''}
+    ${dm ? `<div class="row note">${p.model === dm ? esc(dm) + ' is the suggested default model.' : 'Suggested default: <b>' + esc(dm) + '</b>.'} You can overwrite it, use List models, or type any model name.</div>` : ''}`}
     <div class="row"><label for="cbudget">Ask me before one message uses more than</label><input type="number" id="cbudget" min="50000" step="50000" value="${st.budget_tokens}" style="width:9em"> <span>input tokens</span></div>
     <div class="row note">Each step re-reads the conversation, so a long message adds up. Past this it stops and asks "keep going?" (default ${(st.budget_default || 400000).toLocaleString('en-US')}).</div>
     ${C.notice ? `<div class="row note"><b>${esc(C.notice)}</b></div>` : ''}

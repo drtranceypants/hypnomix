@@ -30,7 +30,7 @@ const css = `
 #su .bar{height:6px;background:var(--line);border-radius:4px;margin:6px 0;overflow:hidden}#su .bar i{display:block;height:100%;background:var(--accent)}`;
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
-let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
+let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
 const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoMix Studio'};       // the DAWs the teacher courses exist for
 const STEPNAME = Object.assign({hypnomix: 'HypnoMix Studio'}, DAWNAME);
 const steps = () => ['Welcome', 'How you work', 'Standalone or Studio', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
@@ -48,6 +48,9 @@ async function open(force) {
   const sp = U.settings.provider, saved = (U.settings.providers.find(p => p.id === sp) || {}).key_hint;
   prov = U.providers[sp] && saved ? sp : 'gemini';     // the recommended free start, unless a key is already saved
   if (sp === 'ollama' || sp === 'custom') loc = sp === 'ollama' ? 'ollama' : 'lmstudio';
+  const availCli = (U.clis || []).find(c => c.available);
+  if (sp === 'cli') cliPick = (U.settings.providers.find(p => p.id === 'cli') || {}).model || (availCli ? availCli.id : 'claude');
+  else if (availCli) cliPick = availCli.id;
   tested = '';
   if (!document.getElementById('su')) {
     opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -141,6 +144,17 @@ function connect() {
     <input type="text" id="su-model" value="${esc(model)}" spellcheck="false">
     <button class="act" data-su="test" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Test the connection'}</button>${msgHtml()}
     <p class="small">Small models sometimes misread a report or call a command wrong; the Assistant still asks before anything changes a set.</p>`;
+  }
+  if (mode === 'cli') {
+    const clis = U.clis || [];
+    const cur = clis.find(c => c.id === cliPick) || clis[0];
+    return `<h2>Use an installed AI CLI</h2><p class="sub">Run your existing Claude Code, OpenAI Codex CLI, or Google Gemini CLI subscription directly inside HypnoMix — no API key needed. HypnoMix never reads or stores your CLI credentials.</p>
+    <div class="pills">${clis.map(c => `<button data-clipick="${esc(c.id)}" class="${c.id === cliPick ? 'sel' : ''}">${esc(c.name)} (${esc(c.executable)}) · ${c.available ? 'detected' : 'not found'}</button>`).join('')}</div>
+    ${cur ? (cur.available
+      ? `<div class="msg ok">${esc(cur.name)} detected at <code>${esc(cur.path)}</code>.</div>`
+      : `<div class="msg bad">${esc(cur.name)} (<code>${esc(cur.executable)}</code>) was not found on this computer. Install it, run <code>${esc(cur.login_cmd)}</code> once in a terminal to sign in, then try again.</div>`) : ''}
+    <button class="act" data-su="test" ${busy || !(cur && cur.available) ? 'disabled' : ''}>${busy ? 'Saving…' : 'Save and use this CLI'}</button>${msgHtml()}
+    <p class="small">All HypnoMix safety gates stay active: read-only checks run automatically, and any mutating change still waits for your click.</p>`;
   }
   // desktop
   const c = cliDone || U.cli, win = U.platform === 'windows';
@@ -263,8 +277,8 @@ async function refreshExtras() {
 function done() {
   const m = U.modes.find(x => x.id === mode);
   const next = teach ? `Open the <b>Teacher</b> tab: ${teach === 'tour' ? `the tour starts with how HypnoMix works and connecting it to ${esc(DAWNAME[daw] || 'your DAW')}` : teach === 'az' ? 'the course starts with what sound is' : `the first lesson is the words and the screen of ${esc(DAWNAME[daw] || 'your DAW')}`}. Go at your own pace; it remembers where you are.` : { app: 'Open the <b>Songs</b> tab and scan your first song.', key: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.',
-    local: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', desktop: 'Open your AI app in the AI agent folder and ask it to scan a song.' }[mode] || '';
-  const ai = (mode === 'key' || mode === 'local') && tested !== 'ok';      // asked for an AI, and no test of it passed here: do not say it is set
+    local: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', cli: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', desktop: 'Open your AI app in the AI agent folder and ask it to scan a song.' }[mode] || '';
+  const ai = (mode === 'key' || mode === 'local' || mode === 'cli') && tested !== 'ok';      // asked for an AI, and no test of it passed here: do not say it is set
   const aiNote = !ai ? '' : tested === 'bad'
     ? `<div class="msg bad">The AI is not connected yet: the last connection test did not pass. Open the <b>Assistant</b> tab to ${mode === 'key' ? 'add or fix the key' : 'check the connection'}. Everything else works without it.</div>`
     : `<div class="msg">The AI connection was not tested in this setup. If you already added ${mode === 'key' ? 'a key' : 'a local model'}, it is still saved; to add or check ${mode === 'key' ? 'one' : 'it'}, open the <b>Assistant</b> tab. Everything else works without it.</div>`;      // an untested AI is not "not connected": an earlier session may have saved a working one
@@ -282,6 +296,8 @@ async function test() {
   keep(); busy = true; msg = null; draw();
   const body = mode === 'local'
     ? (loc === 'ollama' ? { provider: 'ollama', model } : { provider: 'custom', base_url: U.local.lmstudio.base_url, key: 'lm-studio', model })
+    : mode === 'cli'
+    ? { provider: 'cli', model: cliPick }
     : { provider: prov, key, model, ...(U.providers[prov].listen ? { listen_provider: listen ? prov : '' } : {}) };
   try {
     const r = await fetch('/api/setup/connect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': TOKEN }, body: JSON.stringify(body) }).then(r => r.json());
@@ -297,7 +313,7 @@ async function test() {
 
 document.addEventListener('click', async e => {
   if (!document.getElementById('su')) { const b = e.target.closest('[data-setup]'); if (b) open(true); return; }
-  const t = e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-extra],[data-daw],[data-teach]'); if (!t || !t.closest('#su')) return;
+  const t = e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach]'); if (!t || !t.closest('#su')) return;
   keep();
   if (t.dataset.engine) {                       // the one place anything is fetched or removed: a click on its button; the request carries nothing
     msg = null;
@@ -314,6 +330,7 @@ document.addEventListener('click', async e => {
     draw(); return refreshExtras();
   }
   if (t.dataset.loc) { loc = t.dataset.loc; model = ''; msg = null; tested = ''; return draw(); }
+  if (t.dataset.clipick) { cliPick = t.dataset.clipick; msg = null; tested = ''; return draw(); }
   const a = t.dataset.su;
   if (a === 'next') { step = Math.min(LAST, step + 1); msg = null; return draw(); }
   if (a === 'back') { step = Math.max(0, step - 1); msg = null; return draw(); }
