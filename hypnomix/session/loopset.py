@@ -124,7 +124,7 @@ def grid(stems, sr, bpm, downbeat, bpb, drums):
     """(bpm, first bar line in seconds, how it was found)."""
     if bpm is not None and downbeat is not None:
         return float(bpm), float(downbeat), "given"
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(prefix="hypnomix-loopset-") as td:
         f = Path(td) / "grid.wav"
         y = stems[drums] if drums else sum(y.mean(1) for y in stems.values()).reshape(-1, 1)
         if not drums:
