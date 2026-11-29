@@ -553,6 +553,22 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
             self.assertEqual(row["undo_where"], where)
             self.assertEqual(row["undo_name"], "Song (back to v1 input).als")
 
+    def test_app_review_copied_scan_names_scan_folders(self):
+        from hypnomix.app import server as S
+        _, _, sd = _two_track_live_scan(self.tmp / "c_rev", copied=True)
+        payload = S.review_payload(sd)
+        self.assertEqual(payload["apply_where"], "in this scan's fixed folder")
+        self.assertEqual(payload["ab_where"], "in this scan's ab folder")
+        self.assertEqual(payload["handoff_where"], "in this scan's handoff folder")
+
+    def test_app_review_fresh_scan_says_next_to_original(self):
+        from hypnomix.app import server as S
+        _, _, sd = _two_track_live_scan(self.tmp / "p_rev", copied=False)
+        payload = S.review_payload(sd)
+        self.assertEqual(payload["apply_where"], "next to your original")
+        self.assertEqual(payload["ab_where"], "next to your original")
+        self.assertEqual(payload["handoff_where"], "next to your original")
+
     def test_history_undo_and_undo_item_copied_ardour_scan_refused(self):
         sess_dir = self.tmp / "StudioSong"
         sess_dir.mkdir(parents=True)

@@ -299,11 +299,12 @@ function applyHTML(R) {
   const prot = R.findings.some(f => f.protected && dec[f.id] && dec[f.id].decision === 'approve');
   const tune = R.findings.some(f => f.tool === 'tune' && dec[f.id] && dec[f.id].decision === 'approve');
   const archive = pl.auto.some(f => f.kind === 'retire-off') && R.archive_name ? R.archive_name : '';
+  const applyWhere = R.apply_where || 'next to your original';
   const e = pl.explicit.length;
   let t = '';
   if (e) {
     t += `<p style="margin-top:0"><b>${e}</b> approved fix${e === 1 ? '' : 'es'} will be written ${R.kind === 'folder' ? 'as repaired copies in this scan\'s "fixed" folder. Your files are not changed.'
-      : writes ? `into <b>one new ${NEWTHING[R.kind]}</b>, <b id="outshow">${esc(outName)}</b>, next to the original. The original is not changed.${R.kind === 'als' ? ' <b>Close the set in Live first.</b>' : ''}`
+      : writes ? `into <b>one new ${NEWTHING[R.kind]}</b>, <b id="outshow">${esc(outName)}</b>, ${esc(applyWhere)}. The original is not changed.${R.kind === 'als' ? ' <b>Close the set in Live first.</b>' : ''}`
       : 'as new audio files. Your project is not changed.'}</p>`;
   } else if (pl.defs.length) t += '<p style="margin-top:0">None of your own fixes are approved.</p>';
   else t += '<p style="margin-top:0">No fix is approved yet.</p>';
@@ -324,7 +325,7 @@ function applyHTML(R) {
   const made = [];
   if (R.kind !== 'folder' && writes) made.push(esc(outName));
   if (archive) made.push(esc(archive));
-  if (nAuto && made.length) t += `<p><b>Files that will be created next to the original:</b> ${made.join(' and ')}. Nothing is overwritten.</p>`;
+  if (nAuto && made.length) t += `<p><b>Files that will be created ${esc(applyWhere)}:</b> ${made.join(' and ')}. Nothing is overwritten.</p>`;
   const stale = R.stale && R.stale.newer, missing = R.stale && R.stale.missing;
   const field = writes ? `<div class="row"><label for="out">New file name</label><input type="text" id="out" value="${esc(outName)}"><span class="note">ends in ${esc(R.suffix)}: added if you leave it out</span></div>` : '';
   const tuneF = tune ? `<div class="row"><label for="fkey">Confirmed key</label><input type="text" id="fkey" placeholder='needed for vocal tuning, e.g. F# major (or "sections")' value="${esc(S.rv.fkey != null ? S.rv.fkey : (S.form.key || R.scan_key || ''))}"></div>` : '';
@@ -369,8 +370,9 @@ function abLiveCard(R) {
   const how = R.kind === 'rpp' ? `open this project, then run <code>hypnomix reaper review</code> to open the HypnoMix Review panel in REAPER, then use <b>A · now</b>, <b>B · fix</b> and <b>Blind</b> on each finding`
     : `open this set, put the HypnoMix device on any track, then use <b>A · now</b>, <b>B · fix</b> and <b>Blind</b> on each finding`;
   const ready = R.ab_live ? `<p style="margin-top:0"><b>Ready:</b> ${esc(R.ab_live.set.split(/[\\/]/).pop())}. Close the original in ${daw}, ${how}. Every plug-in plays; nothing is rendered.</p>` : '';
+  const abWhere = R.ab_where || 'next to your original';
   return `<div class="card">${ready || `<p style="margin-top:0">Hear every fix inside ${daw}, with all your plug-ins, by switching A and B instantly.</p>`}
-    <div class="row"><button type="button" id="abbuild">${R.ab_live ? 'Build it again' : `Build A/B ${noun} for ${daw}`}</button><span class="note">Writes one new ${noun} next to the original; the original is not changed.</span></div></div>`;
+    <div class="row"><button type="button" id="abbuild">${R.ab_live ? 'Build it again' : `Build A/B ${noun} for ${daw}`}</button><span class="note">Writes one new ${noun} ${esc(abWhere)}; the original is not changed.</span></div></div>`;
 }
 
 // ---------------------------------------------------------------- the bar: counts, filters
@@ -798,7 +800,7 @@ function reviewView() {
   return `${head}
   <p class="sub">Nothing has been changed. Listen, decide each item, then apply only what you approved. Press <kbd>?</kbd> for the keyboard shortcuts.</p>
   <div class="row">${R.can_rescan ? `<button type="button" data-rescan="${esc(R.dir)}" data-kind="${esc(R.kind)}" title="Run the scan again on the song as it is now${R.kind === 'als' ? ': your decisions are kept' : ''}">Re-scan</button>` : ''}
-    <button type="button" data-handoff="${esc(R.dir)}" title="A checklist of the by-hand items, with a marker at each spot">Make the handoff list</button>${handed}</div>${top}${abLiveCard(R)}
+    <button type="button" data-handoff="${esc(R.dir)}" title="A checklist of the by-hand items, with a marker at each spot${R.handoff_where ? ' (writes ' + esc(R.handoff_where) + ')' : ''}">Make the handoff list</button>${handed}</div>${top}${abLiveCard(R)}
   ${barHTML()}
   <div id="rvlist">${listHTML()}</div>
   ${plugrecsHTML(R)}

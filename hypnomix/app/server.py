@@ -758,7 +758,8 @@ def rpp_grid(path):
 
 PLACEHOLDER_PAYLOAD = dict(is_set=False, mode="folder", kind="folder", suffix="", findings=[], decisions={}, ab={}, prefs=[],
                            broken=[], fix_log="", last_run=None, suggested_out="", archive_name="", oversight={}, ab_live=None,
-                           blind=[], stale=None, handoff=[], can_rescan=False, heard={})
+                           blind=[], stale=None, handoff=[], can_rescan=False, heard={},
+                           apply_where="", ab_where="", handoff_where="")
 
 
 _LIGHT = {}               # scan folder -> (stamp of its files, the song it is of, that song's stamp, the light payload)
@@ -820,10 +821,18 @@ def review_payload(d, light=False):
     needs_archive = kind == "als" and any(f.get("kind") == "retire-off" for f in data["findings"])
     if kind != "folder" and source:
         from hypnomix.workflow.scan import safe_output_dir
-        _sugg_dir, _ = safe_output_dir(d, Path(source).parent, "fixed")
+        _sugg_dir, _fix_redir = safe_output_dir(d, Path(source).parent, "fixed")
         _suggested_out = free_out(source, kind, out_dir=_sugg_dir)
+        _, _ab_redir = safe_output_dir(d, Path(source).parent, "ab")
+        _, _handoff_redir = safe_output_dir(d, Path(source).parent, "handoff")
+        _apply_where = "in this scan's fixed folder" if _fix_redir else "next to your original"
+        _ab_where = "in this scan's ab folder" if _ab_redir else "next to your original"
+        _handoff_where = "in this scan's handoff folder" if _handoff_redir else "next to your original"
     else:
         _suggested_out = ""
+        _apply_where = "in this scan's fixed folder" if kind == "folder" else ""
+        _ab_where = ""
+        _handoff_where = "in this scan's handoff folder" if kind == "folder" else ""
     return dict(dir=str(d), name=Path(d).name, source=source, is_set=is_set, kind=kind, suffix=SUFFIX[kind],
                 mode=meta.get("mode", "set" if is_set else "folder"), scan_key=str(meta.get("key") or ""),
                 key_info=key_info(data["findings"], meta),
@@ -831,6 +840,7 @@ def review_payload(d, light=False):
                 broken=[n for n in notes if "failed" in n or n.startswith("WARNING") or "did NOT run" in n],
                 fix_log=full[-6000:], last_run=parse_fix_log(full),
                 suggested_out=_suggested_out,
+                apply_where=_apply_where, ab_where=_ab_where, handoff_where=_handoff_where,
                 archive_name=archive_name(source) if needs_archive and Path(source).exists() else "",
                 stale=st, can_rescan=bool(source) and Path(source).exists(),
                 handoff=sorted(x.name for x in (Path(d) / "handoff").glob("*") if x.is_file()) if (Path(d) / "handoff").is_dir() else [],
