@@ -5,13 +5,10 @@ PAGE = r"""<!doctype html>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238e3f3f'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-size='16' font-weight='700' fill='%23fff'%3EH%3C/text%3E%3C/svg%3E">
 <title>HypnoMix</title>
 <style>
-:root{--ui-scale:1;--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
+:root{--ui-scale:1.15;--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
-:root[data-scale=compact]{--ui-scale:0.9}
-:root[data-scale=normal]{--ui-scale:1}
-:root[data-scale=large]{--ui-scale:1.15}
-:root[data-scale=xl]{--ui-scale:1.3}
-:root[data-scale=xxl]{--ui-scale:1.45}
+:root[data-scale=comfortable]{--ui-scale:1.15}
+:root[data-scale=compact]{--ui-scale:1}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
 :root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
@@ -47,7 +44,6 @@ main{max-width:900px;margin:0 auto;padding:20px 16px 140px}
 h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:28px 0 8px}.sub{color:var(--mute);margin:0 0 16px}
 button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;
 padding:calc(7px * var(--ui-scale)) calc(13px * var(--ui-scale));min-height:calc(34px * var(--ui-scale));cursor:pointer}button:hover{border-color:var(--mute)}button:disabled{opacity:.5;cursor:default}
-button.scale-btn{font-size:.82rem;font-variant-numeric:tabular-nums;padding:calc(4px * var(--ui-scale)) calc(9px * var(--ui-scale));min-height:calc(28px * var(--ui-scale))}button.scale-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button.tab{border-color:transparent;background:none}button.tab.on{border-color:var(--line);background:var(--card);font-weight:600}
 button.on.approve{background:var(--ok);color:var(--accent-ink);border-color:var(--ok)}
@@ -132,21 +128,20 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 <header><span class="brand">HypnoMix</span>
 <nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
 <button class="tab" data-view="chat">Assistant</button><button class="tab" data-view="wiki">Wiki</button><button class="tab" data-view="teach" title="Teacher: make a song from scratch, step by step, in your DAW">Teacher</button><button class="tab" data-view="live">Live</button><button class="tab" data-view="tools">Tools</button><button class="tab" data-view="job" id="jobtab" hidden>Activity</button><button class="tab" data-setup title="How you work with HypnoMix: AI provider, keys, your DAW, teacher mode">Setup</button></nav>
-<button class="scale-btn" id="btnScale" type="button" title="Text &amp; button size: Normal (100%) / Large (115%) / XL (130%)" aria-label="Text size: Normal (100%)">100%</button>
 <button type="button" id="btnTheme" aria-label="Theme and color scheme" aria-haspopup="dialog" aria-expanded="false" title="Theme &amp; color scheme">Theme</button>
 <span class="live" id="live" role="status"></span></header>
 <div id="msg" role="alert"></div><div id="sr" class="sr" role="status" aria-live="polite"></div>
 <main id="main" tabindex="-1"></main>
 <script>
 try {
-  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1}, _sz = {compact:1,normal:1,large:1,xl:1,xxl:1};
+  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1}, _sz = {comfortable:1,compact:1};
   const t0 = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme');
   document.documentElement.dataset.theme = _th[t0] ? t0 : 'dark';
   const s0 = localStorage.getItem('hx_scheme');
   document.documentElement.dataset.scheme = _sc[s0] ? s0 : 'amber';
   const sc0 = localStorage.getItem('hx_ui_scale');
-  document.documentElement.dataset.scale = _sz[sc0] ? sc0 : 'normal';
-} catch (e) { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.scheme = 'amber'; document.documentElement.dataset.scale = 'normal'; }
+  document.documentElement.dataset.scale = _sz[sc0] ? sc0 : 'comfortable';
+} catch (e) { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.scheme = 'amber'; document.documentElement.dataset.scale = 'comfortable'; }
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -406,55 +401,30 @@ async function openReview(dir) {
   if (!r || r.error) throw new Error((r && r.error) || 'that review could not be opened');      // a scan that is gone (the browser remembered it) is not a review
   S.review = r; S.histOpen = false; S.hist = null; S.rvScroll = true; go('review'); }
 
-// ---------------------------------------------------------------- preferences & UI text scale
+// ---------------------------------------------------------------- preferences & UI size
 const UI_SCALES = [
-  {key:'compact',label:'90%',name:'Compact (90%)'},
-  {key:'normal',label:'100%',name:'Normal (100%)'},
-  {key:'large',label:'115%',name:'Large (115%)'},
-  {key:'xl',label:'130%',name:'XL (130%)'},
-  {key:'xxl',label:'145%',name:'XXL (145%)'},
+  {key:'comfortable',name:'Comfortable (Default)'},
+  {key:'compact',name:'Compact'},
 ];
-function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'normal'; } catch (e) { return 'normal'; } }
-function syncScaleBtn(s) {
-  const entry = UI_SCALES.find(x => x.key === s) || UI_SCALES[1];
-  const btn = $('#btnScale');
-  if (btn) { btn.textContent = entry.label; btn.setAttribute('aria-label', 'Text size: ' + entry.name); btn.classList.toggle('on', entry.key !== 'normal'); }
+function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'comfortable'; } catch (e) { return 'comfortable'; } }
+function syncScalePref(s) {
+  const entry = UI_SCALES.find(x => x.key === s) || UI_SCALES[0];
   const sel = $('#pf-scale');
   if (sel) sel.value = entry.key;
 }
 function setScale(s) {
-  const v = UI_SCALES.some(x => x.key === s) ? s : 'normal';
+  const v = UI_SCALES.some(x => x.key === s) ? s : 'comfortable';
   try { localStorage.setItem('hx_ui_scale', v); } catch (e) {}
   document.documentElement.dataset.scale = v;
-  syncScaleBtn(v);
+  syncScalePref(v);
   headerHeight();
 }
-function cycleScale() {
-  const cur = scalePref();
-  const idx = UI_SCALES.findIndex(x => x.key === cur);
-  setScale(UI_SCALES[(idx + 1) % UI_SCALES.length].key);
-}
-function stepScale(dir) {
-  const cur = scalePref();
-  const idx = Math.max(0, UI_SCALES.findIndex(x => x.key === cur));
-  const nextIdx = Math.max(0, Math.min(UI_SCALES.length - 1, idx + (dir > 0 ? 1 : -1)));
-  setScale(UI_SCALES[nextIdx].key);
-}
-syncScaleBtn(scalePref());
-const _scaleBtn = $('#btnScale');
-if (_scaleBtn) _scaleBtn.addEventListener('click', cycleScale);
-document.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-    if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') { e.preventDefault(); stepScale(1); }
-    else if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') { e.preventDefault(); stepScale(-1); }
-    else if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') { e.preventDefault(); setScale('normal'); }
-  }
-});
+syncScalePref(scalePref());
 window.addEventListener('storage', e => {
   if (e.key === 'hx_ui_scale') {
-    const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'normal';
+    const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'comfortable';
     document.documentElement.dataset.scale = v;
-    syncScaleBtn(v);
+    syncScalePref(v);
     headerHeight();
   }
 });
@@ -557,7 +527,7 @@ async function prefsView() {
   }).join('')}
   <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Theme</label><select id="pf-theme"><option value="">Follow this computer</option>${THEMES.map(x => `<option value="${x.id}" ${themePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><label for="pf-scheme" style="min-width:100%;color:var(--ink)">Accent color scheme</label><select id="pf-scheme">${SCHEMES.map(x => `<option value="${x.id}" ${schemePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies cleanly to any theme, here and in HypnoMix Studio.</p></div>
-  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">Text &amp; button size</label><select id="pf-scale"><option value="normal" ${scalePref() === 'normal' ? 'selected' : ''}>Normal (100%)</option><option value="large" ${scalePref() === 'large' ? 'selected' : ''}>Large (115%)</option><option value="xl" ${scalePref() === 'xl' ? 'selected' : ''}>XL (130%)</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI size</label><select id="pf-scale"><option value="comfortable" ${scalePref() === 'comfortable' ? 'selected' : ''}>Comfortable (Default)</option><option value="compact" ${scalePref() === 'compact' ? 'selected' : ''}>Compact</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 

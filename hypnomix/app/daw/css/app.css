@@ -3,8 +3,8 @@
    Violet = the Assistant (anything it proposes is drawn in violet until you approve it). */
 
 :root {
-  /* UI text & control scale: compact (0.9), normal (1), large (1.15), xl (1.3), xxl (1.45) */
-  --ui-scale: 1;
+  /* UI size: comfortable (1.15, default) or compact (1) */
+  --ui-scale: 1.15;
   /* spacing scale (px): 2 4 6 8 12 16 24 */
   --s1: 2px; --s2: 4px; --s3: 6px; --s4: 8px; --s5: 12px; --s6: 16px; --s7: 24px;
   /* type scale (comfortable base >= 12px-14px, scaled by --ui-scale) */
@@ -27,11 +27,8 @@
   --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
   --ease: cubic-bezier(.2,.7,.2,1);
 }
-:root[data-scale="compact"] { --ui-scale: 0.9; }
-:root[data-scale="normal"] { --ui-scale: 1; }
-:root[data-scale="large"] { --ui-scale: 1.15; }
-:root[data-scale="xl"] { --ui-scale: 1.3; }
-:root[data-scale="xxl"] { --ui-scale: 1.45; }
+:root[data-scale="comfortable"] { --ui-scale: 1.15; }
+:root[data-scale="compact"] { --ui-scale: 1; }
 
 /* Colour: warm paper neutrals in light, warm charcoal in dark (from the calm-studio prototype).
    Clay = you and the transport. Muted violet = the Assistant. Nothing else is coloured except
@@ -415,8 +412,7 @@ button { cursor: default; }
 .status .status-loud[hidden] { display: none; }
 .field.pos + .field.pos .num { color: var(--tx2); min-width: 64px; display: inline-block; text-align: right; }
 .tbtn { min-width: calc(28px * var(--ui-scale)); height: calc(26px * var(--ui-scale)); border: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2); color: var(--tx1); display: inline-grid; place-items: center; padding: 0 var(--s2); font-weight: 600; font-size: var(--fs-xs); flex-shrink: 0; white-space: nowrap; }
-.tbtn.scale-btn { width: auto; padding: 0 calc(var(--s3) * var(--ui-scale)); font-size: var(--fs-xs); font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.tbtn svg { width: 14px; height: 14px; }
+.tbtn svg { width: calc(14px * var(--ui-scale)); height: calc(14px * var(--ui-scale)); }
 .tbtn:hover { background: var(--bg4); color: var(--tx0); }
 .tbtn.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
 .tbtn.rec.on { background: var(--bad); border-color: var(--bad); color: #fff; }

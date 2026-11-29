@@ -114,57 +114,25 @@
   if (HX.themes && HX.themes.bindButton) HX.themes.bindButton(HX.$('#btnTheme'));
   else HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
 
-  /* ── UI text & button scale (shared with main HypnoMix app via hx_ui_scale) ── */
+  /* ── UI size (shared with main HypnoMix app via hx_ui_scale: comfortable default, compact option in Preferences) ── */
   const UI_SCALES = [
-    { key: 'compact', label: '90%',  name: 'Compact (90%)' },
-    { key: 'normal',  label: '100%', name: 'Normal (100%)' },
-    { key: 'large',   label: '115%', name: 'Large (115%)' },
-    { key: 'xl',      label: '130%', name: 'XL (130%)' },
-    { key: 'xxl',     label: '145%', name: 'XXL (145%)' },
+    { key: 'comfortable', name: 'Comfortable (Default)' },
+    { key: 'compact',     name: 'Compact' },
   ];
-  const syncScaleBtn = (s) => {
-    const entry = UI_SCALES.find((x) => x.key === s) || UI_SCALES[1];
-    const btn = HX.$('#btnScale');
-    if (btn) {
-      btn.textContent = entry.label;
-      btn.setAttribute('aria-label', 'Text size: ' + entry.name);
-      btn.classList.toggle('on', entry.key !== 'normal');
-    }
-  };
-  HX.setScale = function (scale, announce) {
-    const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'normal';
+  HX.setScale = function (scale) {
+    const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'comfortable';
     document.documentElement.dataset.scale = s;
     S.ui.scale = s;
     try { localStorage.setItem('hx_ui_scale', s); } catch (e) {}
-    syncScaleBtn(s);
     HX.emit('scale', s);
-    if (announce && typeof HX.toast === 'function') {
-      const entry = UI_SCALES.find((x) => x.key === s) || UI_SCALES[1];
-      HX.toast('UI size: ' + entry.label);
-    }
   };
-  HX.cycleScale = function () {
-    const cur = document.documentElement.dataset.scale || 'normal';
-    const idx = UI_SCALES.findIndex((x) => x.key === cur);
-    const next = UI_SCALES[(idx + 1) % UI_SCALES.length].key;
-    HX.setScale(next, true);
-  };
-  HX.stepScale = function (dir) {
-    const cur = document.documentElement.dataset.scale || 'normal';
-    const idx = Math.max(0, UI_SCALES.findIndex((x) => x.key === cur));
-    const nextIdx = Math.max(0, Math.min(UI_SCALES.length - 1, idx + (dir > 0 ? 1 : -1)));
-    HX.setScale(UI_SCALES[nextIdx].key, true);
-  };
-  HX.resetScale = function () { HX.setScale('normal', true); };
-  syncScaleBtn(document.documentElement.dataset.scale || 'normal');
-  const btnScale = HX.$('#btnScale');
-  if (btnScale) btnScale.addEventListener('click', () => HX.cycleScale());
+  S.ui.scale = document.documentElement.dataset.scale || 'comfortable';
   window.addEventListener('storage', (ev) => {
     if (ev.key === 'hx_ui_scale') {
-      const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'normal';
+      const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'comfortable';
       document.documentElement.dataset.scale = s;
       S.ui.scale = s;
-      syncScaleBtn(s);
+      HX.emit('scale', s);
     }
   });
 
@@ -200,18 +168,6 @@
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
-    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey) {
-      if (ev.key === '+' || ev.key === '=' || ev.code === 'Equal' || ev.code === 'NumpadAdd') {
-        ev.preventDefault();
-        HX.stepScale(1);
-      } else if (ev.key === '-' || ev.key === '_' || ev.code === 'Minus' || ev.code === 'NumpadSubtract') {
-        ev.preventDefault();
-        HX.stepScale(-1);
-      } else if (ev.key === '0' || ev.code === 'Digit0' || ev.code === 'Numpad0') {
-        ev.preventDefault();
-        HX.resetScale();
-      }
-    }
   });
 
   /* ── transport bar ── */
