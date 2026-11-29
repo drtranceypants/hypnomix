@@ -299,6 +299,7 @@
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAddTrackMenu(); if (btn) btn.focus(); }
     });
   }
+  HX.addTrack = addTrack;
   HX.openAddTrackMenu = openAddTrackMenu;
 
   HX.mountArrange = function () {

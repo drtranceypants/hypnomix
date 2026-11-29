@@ -210,19 +210,17 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
         self.assertIn('id="btnFollow"', html)
         self.assertIn('aria-label="Follow playhead"', html)
         self.assertIn('aria-pressed="true"', html)
-        self.assertIn('data-view="arrange" data-info="Arrangement view · ⌘1 · ⌥Tab"', html)
-        self.assertIn('data-view="session" data-info="Session clip grid · ⌘2 · ⌥Tab"', html)
+        self.assertIn('data-view="arrange" data-info="Arrangement view · ⌘1 · Tab"', html)
+        self.assertIn('data-view="session" data-info="Session clip grid · ⌘2 · Tab"', html)
 
-    def test_alt_tab_toggle_and_plain_tab_stays_untouched(self):
+    def test_tab_and_alt_tab_toggle_session_arrange(self):
         app_js = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
-        # Alt+Tab is listed in the shortcuts table (js/shortcuts.js) under Views
+        # Tab (and Alt+Tab) is listed in the shortcuts table (js/shortcuts.js) under Views
         sc_js = (ROOT / "js" / "shortcuts.js").read_text(encoding="utf-8")
-        self.assertIn("label: 'Switch Arrange / Session', keys: '⌥Tab'", sc_js)
-        # Alt+Tab handler exists and toggles Session/Arrangement
-        self.assertIn("e.altKey && !mod && !e.shiftKey && e.key === 'Tab'", app_js)
+        self.assertIn("label: 'Switch Arrange / Session', keys: 'Tab  (⌥Tab)'", sc_js)
+        # Tab (with or without altKey) toggles Session/Arrangement when not typing
+        self.assertIn("!mod && !e.shiftKey && e.key === 'Tab'", app_js)
         self.assertIn("HX.toggleSessionArrange", app_js)
-        # Plain Tab (without altKey) is still never prevented in app.js
-        self.assertIn("if (e.key === 'Tab' && !e.altKey) byMouse = false;", app_js)
 
     def test_no_existing_key_binding_changed(self):
         app_js = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
@@ -234,7 +232,7 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
             "case k === 'ArrowRight':",
             "case k === 'ArrowUp' || k === 'ArrowDown':",
             "case k === 'l' || k === 'L':",
-            "case k === 'k' || k === 'K':",
+            "case k === 'o' || k === 'O' || k === 'k' || k === 'K':",
             "case k === 'F9':",
             "case k === 'T' && e.shiftKey:",
             "case k === 'z' || k === 'Z':",

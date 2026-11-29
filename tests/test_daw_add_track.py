@@ -141,8 +141,9 @@ print(JSON.stringify(out));
 
     def test_m8_shortcut_in_shortcuts_overlay(self):
         out = run_add_track_js(self, r"""
-var found = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Alt+N') >= 0; });
-var old = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Shift+T') >= 0; });
+var foundMenu = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Alt+N') >= 0; });
+var foundAudio = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+T') >= 0; });
+var foundMidi = (HX.SHORTCUTS || []).filter(function (s) { return s.binds && s.binds.indexOf('Mod+Shift+T') >= 0; });
 var seen = {}, dupes = [];
 (HX.SHORTCUTS || []).forEach(function (s) {
   if (['Transport', 'Editing', 'Views', 'Browser', 'Assistant'].indexOf(s.group) < 0) return;
@@ -153,26 +154,31 @@ var seen = {}, dupes = [];
     }
   });
 });
-print(JSON.stringify({ found: found, old: old, dupes: dupes }));
+print(JSON.stringify({ foundMenu: foundMenu, foundAudio: foundAudio, foundMidi: foundMidi, dupes: dupes }));
 """, scripts=("shortcuts.js",))
-        self.assertEqual(len(out["found"]), 1, "Mod+Alt+N must be listed in HX.SHORTCUTS")
-        self.assertEqual(len(out["old"]), 0, "Mod+Shift+T clashes with browser reopen-tab and must not be bound")
+        self.assertEqual(len(out["foundMenu"]), 1, "Mod+Alt+N must be listed in HX.SHORTCUTS")
+        self.assertEqual(len(out["foundAudio"]), 1, "Mod+T (Insert audio track) must be listed in HX.SHORTCUTS")
+        self.assertEqual(len(out["foundMidi"]), 1, "Mod+Shift+T (Insert MIDI track) must be listed in HX.SHORTCUTS")
         self.assertEqual(out["dupes"], [], f"Colliding modifier shortcuts in HX.SHORTCUTS: {out['dupes']}")
 
     def test_add_track_shortcut_opens_menu_and_adds_track(self):
         app_js = (JS / "app.js").read_text(encoding="utf-8")
         self.assertIn("mod && e.altKey && e.code === 'KeyN'", app_js)
-        self.assertNotIn("e.shiftKey && e.key.toLowerCase() === 't'", app_js)
+        self.assertIn("mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 't'", app_js)
+        self.assertIn("mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 't'", app_js)
         out = run_add_track_js(self, SETUP_ARRANGE + r"""
 HX.mcp = { connected: false, has: function () { return false; } };
 HX.mountArrange();
 HX.openAddTrackMenu();
 var menu = document.body.all(function (k) { return k.cls.indexOf('add-track-pop') >= 0; })[0];
 if (menu) menu.querySelectorAll('button')[0].click();
-print(JSON.stringify({ hasMenu: !!menu, tracksAfter: HX.S.session.tracks.length }));
+HX.addTrack('audio');
+HX.addTrack('midi');
+print(JSON.stringify({ hasMenu: !!menu, tracksAfter: HX.S.session.tracks.length, lastKind: HX.S.session.tracks[HX.S.session.tracks.length - 1].kind }));
 """)
         self.assertTrue(out["hasMenu"])
-        self.assertEqual(out["tracksAfter"], 1)
+        self.assertEqual(out["tracksAfter"], 3)
+        self.assertEqual(out["lastKind"], "midi")
 
 
 # the page's own script order: regions.js shares HX.opHandlers and takes every op that is not storeOwned
