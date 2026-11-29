@@ -89,32 +89,29 @@ class TopBarLoudness(unittest.TestCase):
                 self.assertNotRegex(block, r"loud", f"{css_file.name}: a width rule for the loudness readout")
 
     def test_the_page_never_scrolls_sideways_the_bar_does(self):
-        # at every width (no @media needed) what does not fit in the top bar scrolls inside it, never the page: a longer
-        # label ("Opening…" while the stream is on) or other fonts must not push the page sideways
+        # Top bar never scrolls horizontally (no overflow-x: auto); secondary controls live in File ▾ and Studio ▾ popovers.
         app = read("css/app.css")
         base = re.search(r"^\.topbar \{([^}]*display: flex[^}]*)\}", app, re.M)
         self.assertIsNotNone(base, "the top bar's base rule is gone")
-        self.assertIn("overflow-x: auto", base.group(1))
-        self.assertIn("overflow-y: hidden", base.group(1))
-        self.assertRegex(app, r"\.topbar::-webkit-scrollbar \{ display: none; \}")
+        self.assertNotIn("overflow-x: auto", base.group(1))
         self.assertIn("overflow: hidden", app.split(".brand {", 1)[1].split("}", 1)[0])
+        self.assertIn('id="btnFileMenu"', self.html)
+        self.assertIn('id="btnTransportMore"', self.html)
         # below the full width the less used readouts give way first, and the name block may shrink to the mark
-        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar .cpu" in b and "max-width: 1520px" in b]   # the two-row wrap block shares the width
+        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar .cpu" in b and "max-width: 1520px" in b]
         self.assertEqual(len(narrow), 1)
-        self.assertIn(".topbar .brand { min-width: 24px; }", narrow[0])
+        self.assertIn(".topbar .brand { min-width: 24px;", narrow[0])
         self.assertIn(".topbar .cpu", narrow[0])
 
 
 class TopBarNarrowAndVersion(unittest.TestCase):
-    """r16 fix-topbar: at 1100 px and less the bar wraps onto three rows (Save, Engine, Tour, Theme and ? stay on screen), the app and
-    engine versions are in the bar, and the session name keeps its room."""
+    """At narrow widths (<= 960 px) the bar wraps cleanly without horizontal scrolling; at desktop widths (1024-1440 px) it stays single-row."""
 
     def test_the_bar_wraps_and_its_grid_row_grows_at_narrow_widths(self):
-        blocks = [b for b in media_blocks(read("css/tour.css")) if "max-width: 1100px" in b]   # 1000 px left 1001-1090 px on three rows in a 72 px bar
+        blocks = [b for b in media_blocks(read("css/tour.css")) if "max-width: 960px" in b]
         self.assertEqual(len(blocks), 1)
         self.assertIn(".topbar { flex-wrap: wrap;", blocks[0])
-        self.assertRegex(blocks[0], r"--top-h: \d+px")                  # a length, not auto: the no-engine screen sums it
-        # three blocks, three rows: with two rows (72 px) the Save to ? block was cut off between 700 and 1000 px
+        self.assertRegex(blocks[0], r"--top-h: \d+px")
         self.assertGreaterEqual(int(re.search(r"--top-h: (\d+)px", blocks[0]).group(1)), 104)
 
     def test_the_tour_offer_stays_clear_of_the_assistant_at_640(self):

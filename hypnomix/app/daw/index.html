@@ -16,20 +16,21 @@
   window.HX_TEACHER = "__TEACHER__" === "true"; /* true when teacher mode is on: new installs start in Simple layout */
 </script>
 <script>
-  /* theme, color scheme & UI text scale before first paint: the saved choice, else the system's */
+  /* theme, color scheme & UI text scale before first paint: saved choice, else original Studio Dark + Amber */
   (function () {
     var themes = { dark: 1, midnight: 1, slate: 1, light: 1, paper: 1 };
     var schemes = { amber: 1, cyan: 1, emerald: 1, violet: 1, rose: 1, cobalt: 1 };
+    var scales = { compact: 1, normal: 1, large: 1, xl: 1, xxl: 1 };
     var t = null, s = null;
     try { t = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme'); } catch (e) {}
-    if (!themes[t]) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    if (!themes[t]) t = 'dark';
     try { s = localStorage.getItem('hx_scheme'); } catch (e) {}
     if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.scheme = s;
     var sc = null;
     try { sc = localStorage.getItem('hx_ui_scale'); } catch (e) {}
-    if (sc !== 'normal' && sc !== 'large' && sc !== 'xl') sc = 'normal';
+    if (!scales[sc]) sc = 'normal';
     document.documentElement.dataset.scale = sc;
   })();
 </script>
@@ -81,16 +82,6 @@
       <button class="tbtn" id="btnMetro" data-info="Metronome · O (or K)" aria-label="Metronome">
         <svg viewBox="0 0 16 16"><path d="M5 14h6L9.2 3H6.8L5 14zm3-8.5 4-3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       </button>
-      <button class="tbtn" id="btnClickOpts" hidden data-info="Metronome click level (-40 to +6 dB), record-only and downbeat emphasis" aria-label="Click settings">▾</button>
-      <select class="count-in" id="countInSel" hidden aria-label="Recording count-in" data-info="Recording count-in length (None, 1 Bar, 2 Bars or 4 Bars)">
-        <option value="0">None</option>
-        <option value="1">1 Bar</option>
-        <option value="2">2 Bars</option>
-        <option value="4">4 Bars</option>
-      </select>
-      <button class="tbtn sync-link" id="btnLink" type="button" hidden aria-pressed="false" aria-label="Ableton Link" data-info="Ableton Link: sync tempo and phase with Link peers on your local network">Link</button>
-      <button class="tbtn sync-ss" id="btnLinkStartStop" type="button" hidden aria-pressed="false" aria-label="Link Start/Stop Sync" data-info="Ableton Link Start/Stop Sync (off by default): share play and stop with Link peers">S/S</button>
-      <button class="tbtn sync-opts" id="btnSyncOpts" type="button" hidden aria-haspopup="dialog" aria-label="MIDI Clock and Sync settings" data-info="MIDI Clock &amp; Sync: Send MIDI Clock, Sync Source (Internal, MIDI Clock, Ableton Link), and port pickers">Sync ▾</button>
       <span class="sep"></span>
       <button class="tbtn" id="btnStart" data-info="Go to start · Home / Return" aria-label="Go to start">
         <svg viewBox="0 0 16 16"><path d="M4 3v10M13 3 6 8l7 5z" fill="currentColor"/></svg>
@@ -107,27 +98,6 @@
       <button class="tbtn" id="btnLoop" data-info="Loop · L" aria-label="Loop">
         <svg viewBox="0 0 16 16"><path d="M3 9.5V7a2 2 0 0 1 2-2h7m-2-2 2 2-2 2M13 6.5V9a2 2 0 0 1-2 2H4m2 2-2-2 2-2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       </button>
-      <button class="tbtn" id="btnPunchIn" data-info="Punch-in at loop start · toggle automatic record start" aria-label="Punch-in" aria-pressed="false">
-        <svg viewBox="0 0 16 16"><path d="M3 3h10M5 3v10M5 13h4m-4-5 3-2.5v5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-      <button class="tbtn" id="btnPunchOut" data-info="Punch-out at loop end · toggle automatic record stop" aria-label="Punch-out" aria-pressed="false">
-        <svg viewBox="0 0 16 16"><path d="M3 3h10M11 3v10M7 13h4m0-5-3-2.5v5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-      <button class="tbtn on" id="btnFollow" data-info="Follow playhead by pages · F (scrolling by hand pauses until Follow or Play)" aria-label="Follow playhead" aria-pressed="true">
-        <svg viewBox="0 0 16 16"><path d="M3 4v8M6 8h7m-3-3 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-      <button class="tbtn" id="btnDraw" data-info="Draw mode · B (single-click/drag draws notes in Piano roll and points in automation lanes)" aria-label="Draw mode" aria-pressed="false">
-        <svg viewBox="0 0 16 16"><path d="M11.5 2.5l2 2-7.5 7.5-3 1 1-3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-      </button>
-      <button class="tbtn" id="btnAutoMode" data-info="Global Arrangement automation mode · A (hold ≥ 500 ms to peek)" aria-label="Automation mode" aria-pressed="false">A</button>
-      <button class="tbtn solo-clear" id="btnClearSolo" disabled aria-label="Clear all solos" aria-pressed="false" data-info="Clear all solos: unsolo every soloed track">S</button>
-      <span class="sep"></span>
-      <button class="tbtn" id="btnMidiKbd" type="button" aria-label="Computer MIDI Keyboard" aria-pressed="false" data-info="Computer MIDI Keyboard · play notes with QWERTY keys (A–K, Z/X octave, C/V velocity)">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5 3.5v5.2M8 3.5v5.2M11 3.5v5.2M6 8.7v3.8M10 8.7v3.8" stroke="currentColor" stroke-width="1.1"/></svg>
-      </button>
-      <button class="tbtn" id="btnCaptureMidi" type="button" aria-label="Capture MIDI" data-info="Capture MIDI · turn recently played notes (last 30 s) into a MIDI clip at the playhead">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>
-      </button>
       <span class="sep"></span>
       <div class="field pos" data-info="Song position (bars . beats . sixteenths) · ←/→ move by bar">
         <span class="num big" id="posBBT">1. 1. 1</span>
@@ -135,6 +105,43 @@
       <div class="field pos" data-info="Song position (minutes:seconds)"><span class="num" id="posTime">0:00.000</span></div>
       <div class="field loud" id="loudField" hidden data-info="The master's loudness (short-term LUFS, the last 3 seconds) from the engine's meter stream. Momentary loudness, true peak and correlation are in the status bar">
         <span class="sr-only">Master loudness, short-term: </span><span class="num" id="loudS">–</span><span class="unit">LUFS</span>
+      </div>
+      <div class="top-menu" id="transportMenuWrap">
+        <button class="btn top-menu-btn" id="btnTransportMore" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="transportPop" data-info="Studio transport extras: Follow, Draw, Automation, Clear Solo, Punch In/Out, Count-In, Click, MIDI &amp; Sync">Studio ▾</button>
+        <div class="top-pop" id="transportPop" role="menu" aria-label="Studio transport options" hidden>
+          <div class="top-pop-h">Arrangement &amp; Modes</div>
+          <div class="top-pop-row">
+            <button class="tbtn on" id="btnFollow" type="button" data-info="Follow playhead by pages · F (scrolling by hand pauses until Follow or Play)" aria-label="Follow playhead" aria-pressed="true">Follow</button>
+            <button class="tbtn" id="btnDraw" type="button" data-info="Draw mode · B (single-click/drag draws notes in Piano roll and points in automation lanes)" aria-label="Draw mode" aria-pressed="false">Draw</button>
+            <button class="tbtn" id="btnAutoMode" type="button" data-info="Global Arrangement automation mode · A (hold ≥ 500 ms to peek)" aria-label="Automation mode" aria-pressed="false">Auto</button>
+            <button class="tbtn solo-clear" id="btnClearSolo" type="button" disabled aria-label="Clear all solos" aria-pressed="false" data-info="Clear all solos: unsolo every soloed track">Clear Solo</button>
+          </div>
+          <div class="top-pop-h">Recording &amp; Click</div>
+          <div class="top-pop-row">
+            <button class="tbtn" id="btnPunchIn" type="button" data-info="Punch-in at loop start · toggle automatic record start" aria-label="Punch-in" aria-pressed="false">Punch In</button>
+            <button class="tbtn" id="btnPunchOut" type="button" data-info="Punch-out at loop end · toggle automatic record stop" aria-label="Punch-out" aria-pressed="false">Punch Out</button>
+          </div>
+          <div class="top-pop-row">
+            <label class="top-pop-lbl" for="countInSel">Count-In</label>
+            <select class="count-in" id="countInSel" aria-label="Recording count-in" data-info="Recording count-in length (None, 1 Bar, 2 Bars or 4 Bars)">
+              <option value="0">None</option>
+              <option value="1">1 Bar</option>
+              <option value="2">2 Bars</option>
+              <option value="4">4 Bars</option>
+            </select>
+            <button class="tbtn" id="btnClickOpts" type="button" data-info="Metronome click level (-40 to +6 dB), record-only and downbeat emphasis" aria-label="Click settings">Click ▾</button>
+          </div>
+          <div class="top-pop-h">MIDI &amp; Sync</div>
+          <div class="top-pop-row">
+            <button class="tbtn" id="btnMidiKbd" type="button" aria-label="Computer MIDI Keyboard" aria-pressed="false" data-info="Computer MIDI Keyboard · play notes with QWERTY keys (A–K, Z/X octave, C/V velocity)">MIDI Kbd</button>
+            <button class="tbtn" id="btnCaptureMidi" type="button" aria-label="Capture MIDI" data-info="Capture MIDI · turn recently played notes (last 30 s) into a MIDI clip at the playhead">Capture MIDI</button>
+          </div>
+          <div class="top-pop-row">
+            <button class="tbtn sync-link" id="btnLink" type="button" aria-pressed="false" aria-label="Ableton Link" data-info="Ableton Link: sync tempo and phase with Link peers on your local network">Link</button>
+            <button class="tbtn sync-ss" id="btnLinkStartStop" type="button" aria-pressed="false" aria-label="Link Start/Stop Sync" data-info="Ableton Link Start/Stop Sync (off by default): share play and stop with Link peers">S/S</button>
+            <button class="tbtn sync-opts" id="btnSyncOpts" type="button" aria-haspopup="dialog" aria-label="MIDI Clock and Sync settings" data-info="MIDI Clock &amp; Sync: Send MIDI Clock, Sync Source (Internal, MIDI Clock, Ableton Link), and port pickers">Sync ▾</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -153,11 +160,18 @@
         <span class="cpu-pct" id="cpuPct" aria-live="off">0%</span>
         <button type="button" class="cpu-disk" id="cpuDisk" aria-label="Disk overload indicator" aria-pressed="false" title="Disk / xrun overload indicator (normal)">D</button>
       </div>
-      <button class="btn save" id="btnSave" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)">Save</button>
-      <button class="btn save-as" id="btnSaveAs" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S">Save As…</button>
-      <button class="btn export-btn" id="btnExport" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R">Export…</button>
-      <button class="btn" id="btnTemplates" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template">Templates…</button>
-      <button class="btn" id="btnCollectAll" aria-label="Collect All and Save" data-info="Collect All and Save: copy external audio and SF2 files into the session folder">Collect All</button>
+      <div class="top-menu" id="fileMenuWrap">
+        <button class="btn top-menu-btn" id="btnFileMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="filePop" data-info="File menu: Save, Save As, Templates, Collect All and Export">File ▾</button>
+        <div class="top-pop" id="filePop" role="menu" aria-label="File menu" hidden>
+          <button class="top-pop-item save" id="btnSave" type="button" role="menuitem" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)"><span>Save</span><kbd>⌘S</kbd></button>
+          <button class="top-pop-item save-as" id="btnSaveAs" type="button" role="menuitem" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S"><span>Save As…</span><kbd>⇧⌘S</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnTemplates" type="button" role="menuitem" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template"><span>New from Template…</span></button>
+          <button class="top-pop-item" id="btnCollectAll" type="button" role="menuitem" aria-label="Collect All and Save" data-info="Collect All and Save: copy external audio and SF2 files into the session folder"><span>Collect All &amp; Save</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item export-btn" id="btnExport" type="button" role="menuitem" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R"><span>Export Audio…</span><kbd>⇧⌘R</kbd></button>
+        </div>
+      </div>
       <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
         <i class="dot"></i><span id="connectLabel">Engine</span>
       </button>
@@ -166,7 +180,7 @@
         <button type="button" id="btnLayoutFull" data-layout="full" aria-pressed="true" class="on">Full</button>
       </div>
       <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
-      <button class="tbtn scale-btn" id="btnScale" type="button" data-info="Text &amp; button size: Normal (100%) / Large (115%) / XL (130%)" aria-label="Text size: Normal (100%)">100%</button>
+      <button class="tbtn scale-btn" id="btnScale" type="button" data-info="Text &amp; button size · ⌘+ / ⌘- / ⌘0 (90% / 100% / 115% / 130% / 145%)" aria-label="Text size: Normal (100%)">100%</button>
       <button class="tbtn" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Theme" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
       </button>

@@ -7,16 +7,18 @@ PAGE = r"""<!doctype html>
 <style>
 :root{--ui-scale:1;--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
+:root[data-scale=compact]{--ui-scale:0.9}
 :root[data-scale=normal]{--ui-scale:1}
 :root[data-scale=large]{--ui-scale:1.15}
 :root[data-scale=xl]{--ui-scale:1.3}
+:root[data-scale=xxl]{--ui-scale:1.45}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
 :root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
 :root[data-theme=midnight]{--bg:#0b0e14;--card:#141a26;--ink:#eef2f8;--mute:#98a6bd;--line:#232c3d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#98a6bd;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
 :root[data-theme=slate]{--bg:#16191d;--card:#22272f;--ink:#f0f3f7;--mute:#a0aab7;--line:#323842;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a0aab7;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
-:root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#b2562d;--accent-ink:#fff8f2;--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--focus:#9e4822}
-:root[data-theme=paper]{--bg:#fbf7ee;--card:#f4ede0;--ink:#231e18;--mute:#63574a;--line:#dcd0bc;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#63574a;--chg:#8a5a00;--accent:#b2562d;--accent-ink:#fff8f2;--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--focus:#9e4822}
+:root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1a1816;--mute:#555049;--line:#e2ddd2;--hi:#b3261e;--med:#8a5205;--low:#2f6344;--info:#4c5664;--ok:#256644;--skip:#57524b;--chg:#8a5a00;--accent:#b2562d;--accent-ink:#fff8f2;--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--focus:#9e4822}
+:root[data-theme=paper]{--bg:#fbf7ee;--card:#f4ede0;--ink:#1c1813;--mute:#52483d;--line:#dcd0bc;--hi:#b3261e;--med:#8a5205;--low:#2f6344;--info:#4c5664;--ok:#256644;--skip:#52483d;--chg:#8a5a00;--accent:#b2562d;--accent-ink:#fff8f2;--acc:#b2562d;--acc-dim:#8c4120;--acc-bg:rgba(178,86,45,.13);--focus:#9e4822}
 :root[data-scheme=amber]{--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--accent:#e0895d;--accent-ink:#1b120c;--focus:#f0a47c}
 :root[data-scheme=cyan]{--acc:#5cc8d8;--acc-dim:#3d9aa8;--acc-bg:rgba(92,200,216,.16);--accent:#5cc8d8;--accent-ink:#091c20;--focus:#82dce8}
 :root[data-scheme=emerald]{--acc:#5bc98c;--acc-dim:#3d9a67;--acc-bg:rgba(91,201,140,.16);--accent:#5bc98c;--accent-ink:#0a1e13;--focus:#80dca8}
@@ -137,14 +139,14 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 <main id="main" tabindex="-1"></main>
 <script>
 try {
-  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1};
+  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1}, _sz = {compact:1,normal:1,large:1,xl:1,xxl:1};
   const t0 = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme');
-  if (_th[t0]) document.documentElement.dataset.theme = t0;
+  document.documentElement.dataset.theme = _th[t0] ? t0 : 'dark';
   const s0 = localStorage.getItem('hx_scheme');
-  if (_sc[s0]) document.documentElement.dataset.scheme = s0;
+  document.documentElement.dataset.scheme = _sc[s0] ? s0 : 'amber';
   const sc0 = localStorage.getItem('hx_ui_scale');
-  document.documentElement.dataset.scale = (sc0 === 'normal' || sc0 === 'large' || sc0 === 'xl') ? sc0 : 'normal';
-} catch (e) { document.documentElement.dataset.scale = 'normal'; }
+  document.documentElement.dataset.scale = _sz[sc0] ? sc0 : 'normal';
+} catch (e) { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.scheme = 'amber'; document.documentElement.dataset.scale = 'normal'; }
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -405,10 +407,16 @@ async function openReview(dir) {
   S.review = r; S.histOpen = false; S.hist = null; S.rvScroll = true; go('review'); }
 
 // ---------------------------------------------------------------- preferences & UI text scale
-const UI_SCALES = [{key:'normal',label:'100%',name:'Normal (100%)'},{key:'large',label:'115%',name:'Large (115%)'},{key:'xl',label:'130%',name:'XL (130%)'}];
+const UI_SCALES = [
+  {key:'compact',label:'90%',name:'Compact (90%)'},
+  {key:'normal',label:'100%',name:'Normal (100%)'},
+  {key:'large',label:'115%',name:'Large (115%)'},
+  {key:'xl',label:'130%',name:'XL (130%)'},
+  {key:'xxl',label:'145%',name:'XXL (145%)'},
+];
 function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'normal'; } catch (e) { return 'normal'; } }
 function syncScaleBtn(s) {
-  const entry = UI_SCALES.find(x => x.key === s) || UI_SCALES[0];
+  const entry = UI_SCALES.find(x => x.key === s) || UI_SCALES[1];
   const btn = $('#btnScale');
   if (btn) { btn.textContent = entry.label; btn.setAttribute('aria-label', 'Text size: ' + entry.name); btn.classList.toggle('on', entry.key !== 'normal'); }
   const sel = $('#pf-scale');
@@ -426,9 +434,22 @@ function cycleScale() {
   const idx = UI_SCALES.findIndex(x => x.key === cur);
   setScale(UI_SCALES[(idx + 1) % UI_SCALES.length].key);
 }
+function stepScale(dir) {
+  const cur = scalePref();
+  const idx = Math.max(0, UI_SCALES.findIndex(x => x.key === cur));
+  const nextIdx = Math.max(0, Math.min(UI_SCALES.length - 1, idx + (dir > 0 ? 1 : -1)));
+  setScale(UI_SCALES[nextIdx].key);
+}
 syncScaleBtn(scalePref());
 const _scaleBtn = $('#btnScale');
 if (_scaleBtn) _scaleBtn.addEventListener('click', cycleScale);
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') { e.preventDefault(); stepScale(1); }
+    else if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') { e.preventDefault(); stepScale(-1); }
+    else if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') { e.preventDefault(); setScale('normal'); }
+  }
+});
 window.addEventListener('storage', e => {
   if (e.key === 'hx_ui_scale') {
     const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'normal';

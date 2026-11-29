@@ -67,25 +67,42 @@
   .tour-acts { justify-content: flex-start; }
   .tour-title { font-size: var(--fs-l); }
 }
-/* 1101–1520 px: wrap the top bar onto two rows and hide the version label (already in the status bar) so Tour, Theme and ? stay on screen.
-   Measured in the real page with the engine's loudness shown: one row needs about 1620 px, so at 1401–1440 px a 1400 px
-   breakpoint scrolled ? (and Theme) out of the bar */
+/* Responsive top bar: stays crisp single-row at 1440px, 1280px, and 1024px by shedding secondary readouts
+   (version, CPU meter, secondary clock, brand words) while keeping File ▾, Studio ▾, Engine, Scale, Theme, ? visible.
+   Only wraps at <= 960px (and never scrolls horizontally). */
 @media (max-width: 1520px) {
-  .app { --top-h: 72px; }
-  .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
-  .topbar .top-right { flex-wrap: wrap; }
+  .topbar { gap: var(--s1); padding: 0 var(--s2); }
+  .topbar .transport, .topbar .top-right { gap: var(--s1); }
+  .topbar .views { margin-left: 0; }
+  .topbar .sep { display: none; }
   .topbar .ver { display: none; }
+  .topbar .brand { min-width: 24px; max-width: 130px; }
+  .topbar .brand-name { display: none; }
+  .topbar .cpu, .topbar .field.pos + .field.pos, .topbar .field[data-info="Time signature"], .topbar #btnTap { display: none; }
+  .topbar .views.seg button { padding: 0 var(--s3); }
+  .topbar .layout-seg button { padding: 0 var(--s3); }
 }
-@media (max-width: 1480px) {
-  .app { --top-h: 104px; }
+@media (max-width: 1280px) {
+  .topbar .brand { max-width: 96px; }
+  .topbar .field.pos { display: none; }
+  .topbar .tbtn { min-width: calc(26px * var(--ui-scale)); }
+  .topbar .btn, .topbar .connect { padding: 0 var(--s2); }
+  .topbar .field { padding: 0 var(--s2); }
 }
-/* a window narrower than the whole top bar (about 1100 px and less): the bar wraps onto more rows, so Save, Engine, Tour,
-   Theme and ? are always on screen (the top row of the grid grows with it). Its three blocks (name and views, transport,
-   Save to ?) take a row each from about 1090 px down, measured in the real page at 1080, 1050, 1001, 1000, 900, 800 and
-   640 px: two rows hid the third */
-@media (max-width: 1100px) {
+@media (max-width: 1220px) {
+  .topbar .tour-btn { display: none; }
+  .topbar .brand { max-width: 64px; }
+  .topbar .views.seg button { padding: 0 var(--s2); font-size: var(--fs-xs); }
+  .topbar .layout-seg button { padding: 0 var(--s2); font-size: var(--fs-xs); }
+  .topbar #btnStart, .topbar #btnStop { display: none; }
+}
+@media (max-width: 1040px) {
+  .topbar .session-name { display: none; }
+  .topbar .brand { max-width: 24px; }
+}
+@media (max-width: 960px) {
   .app { --top-h: 104px; }
-  .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; overflow: hidden; }
+  .topbar { flex-wrap: wrap; row-gap: 4px; padding-block: 4px; }
   .topbar .top-right { flex-wrap: wrap; }
 }
 @media (max-width: 700px) {
@@ -94,23 +111,10 @@
 }
 @media (max-width: 600px) {
   .tour-offer { left: 8px; right: 8px; bottom: calc(var(--status-h, 22px) + 40px); width: auto; }
-  .app { --top-h: auto; }                                /* phone: the wrapped top bar sets its own height (four rows at 390 px), so Save to ? are never cut off */
+  .app { --top-h: auto; }                                /* phone: the wrapped top bar sets its own height, so controls are never cut off */
   .topbar .transport { flex-wrap: wrap; }
   .noeng { top: calc(var(--app-h) + 151px); }            /* live.css sums --top-h for this overlay, which does not work with auto */
 }
 @media (prefers-reduced-motion: reduce) {
   .tour-spot { transition: none; }
-}
-
-/* a window narrower than the whole top bar (about 1430 px with the engine's loudness shown, and the name block needs
-   room too): the less used readouts give way (the DSP meter, the clock, the time signature) and the name block may shrink
-   down to the mark. The bar itself scrolls sideways inside itself at every width (app.css), never the page, so a longer
-   label or other fonts cannot push the page sideways either (the tour scrolls a button it points at into view), and Save,
-   Engine and Tour can still be reached. The ? key opens the shortcuts list, which has a "Take a tour" button too. The
-   loudness readout itself has no width rule: it is one number at every width (the rest of the loudness is in the status bar). */
-@media (max-width: 1520px) {
-  .topbar { gap: var(--s3); }
-  .topbar > *:not(.brand) { flex-shrink: 0; }
-  .topbar .brand { min-width: 24px; }
-  .topbar .cpu, .topbar .field.pos + .field.pos, .topbar .field[data-info="Time signature"] { display: none; }
 }

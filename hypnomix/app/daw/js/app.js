@@ -116,12 +116,14 @@
 
   /* ── UI text & button scale (shared with main HypnoMix app via hx_ui_scale) ── */
   const UI_SCALES = [
-    { key: 'normal', label: '100%', name: 'Normal (100%)' },
-    { key: 'large', label: '115%', name: 'Large (115%)' },
-    { key: 'xl', label: '130%', name: 'XL (130%)' },
+    { key: 'compact', label: '90%',  name: 'Compact (90%)' },
+    { key: 'normal',  label: '100%', name: 'Normal (100%)' },
+    { key: 'large',   label: '115%', name: 'Large (115%)' },
+    { key: 'xl',      label: '130%', name: 'XL (130%)' },
+    { key: 'xxl',     label: '145%', name: 'XXL (145%)' },
   ];
   const syncScaleBtn = (s) => {
-    const entry = UI_SCALES.find((x) => x.key === s) || UI_SCALES[0];
+    const entry = UI_SCALES.find((x) => x.key === s) || UI_SCALES[1];
     const btn = HX.$('#btnScale');
     if (btn) {
       btn.textContent = entry.label;
@@ -129,20 +131,31 @@
       btn.classList.toggle('on', entry.key !== 'normal');
     }
   };
-  HX.setScale = function (scale) {
+  HX.setScale = function (scale, announce) {
     const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'normal';
     document.documentElement.dataset.scale = s;
     S.ui.scale = s;
     try { localStorage.setItem('hx_ui_scale', s); } catch (e) {}
     syncScaleBtn(s);
     HX.emit('scale', s);
+    if (announce && typeof HX.toast === 'function') {
+      const entry = UI_SCALES.find((x) => x.key === s) || UI_SCALES[1];
+      HX.toast('UI size: ' + entry.label);
+    }
   };
   HX.cycleScale = function () {
     const cur = document.documentElement.dataset.scale || 'normal';
     const idx = UI_SCALES.findIndex((x) => x.key === cur);
     const next = UI_SCALES[(idx + 1) % UI_SCALES.length].key;
-    HX.setScale(next);
+    HX.setScale(next, true);
   };
+  HX.stepScale = function (dir) {
+    const cur = document.documentElement.dataset.scale || 'normal';
+    const idx = Math.max(0, UI_SCALES.findIndex((x) => x.key === cur));
+    const nextIdx = Math.max(0, Math.min(UI_SCALES.length - 1, idx + (dir > 0 ? 1 : -1)));
+    HX.setScale(UI_SCALES[nextIdx].key, true);
+  };
+  HX.resetScale = function () { HX.setScale('normal', true); };
   syncScaleBtn(document.documentElement.dataset.scale || 'normal');
   const btnScale = HX.$('#btnScale');
   if (btnScale) btnScale.addEventListener('click', () => HX.cycleScale());
@@ -152,6 +165,52 @@
       document.documentElement.dataset.scale = s;
       S.ui.scale = s;
       syncScaleBtn(s);
+    }
+  });
+
+  /* ── topbar popovers (File ▾ and Studio ▾) ── */
+  const topMenus = [
+    { btn: HX.$('#btnFileMenu'), pop: HX.$('#filePop'), closeOnItemClick: true },
+    { btn: HX.$('#btnTransportMore'), pop: HX.$('#transportPop'), closeOnItemClick: false },
+  ].filter((m) => m.btn && m.pop);
+  const closeAllTopMenus = (exceptPop) => {
+    topMenus.forEach((m) => {
+      if (m.pop !== exceptPop) {
+        m.pop.hidden = true;
+        m.btn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  };
+  topMenus.forEach((m) => {
+    m.btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const willOpen = m.pop.hidden;
+      closeAllTopMenus(willOpen ? m.pop : null);
+      m.pop.hidden = !willOpen;
+      m.btn.setAttribute('aria-expanded', String(willOpen));
+    });
+    if (m.closeOnItemClick) {
+      m.pop.addEventListener('click', (ev) => {
+        if (ev.target.closest('button')) closeAllTopMenus(null);
+      });
+    }
+  });
+  document.addEventListener('click', (ev) => {
+    if (!ev.target.closest('.top-menu')) closeAllTopMenus(null);
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closeAllTopMenus(null);
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey) {
+      if (ev.key === '+' || ev.key === '=' || ev.code === 'Equal' || ev.code === 'NumpadAdd') {
+        ev.preventDefault();
+        HX.stepScale(1);
+      } else if (ev.key === '-' || ev.key === '_' || ev.code === 'Minus' || ev.code === 'NumpadSubtract') {
+        ev.preventDefault();
+        HX.stepScale(-1);
+      } else if (ev.key === '0' || ev.code === 'Digit0' || ev.code === 'Numpad0') {
+        ev.preventDefault();
+        HX.resetScale();
+      }
     }
   });
 

@@ -7,6 +7,13 @@ every change.
 **What comes next, in one sentence:** open everything the newest release added in real DAWs and on real songs,
 before building anything else on top of it.
 
+## New in 0.4.5
+
+- **HypnoMix Studio & App UI / GUI Overhaul:**
+  - **Clean single-row top bar (zero horizontal scroll, zero button spill):** Removed `overflow-x: auto` from `.topbar` and organized secondary controls into tidy **File ▾** (Save, Save As, Templates, Collect All, Export) and **Studio ▾** (Follow, Draw, Automation, Clear Solo, Punch In/Out, Count-In, Click settings, MIDI Keyboard, Capture MIDI, Ableton Link & Sync) popovers so every desktop width (`1024px`, `1280px`, `1440px+`) stays crisp and single-row.
+  - **Bigger default typography & buttons + `⌘+` / `⌘-` / `⌘0` (`Ctrl+` / `Ctrl-` / `Ctrl+0`) UI scaling:** Bumped base font sizes (`--fs-xs: 12px`, `--fs-s: 13px`, `--fs-m: 14px`) and control heights without touching track height (`--tr-h`) or timeline zoom; wired 5-step in-app UI scaling (`90%`, `100%`, `115%`, `130%`, `145%`) persisted in `hx_ui_scale` with toast feedback.
+  - **Original Studio Dark + Amber default & WCAG AA light/grey contrast fixes:** Restored the original `v0.4.2` Studio Dark + Amber palette as the default across both Studio and the main HypnoMix app, and darkened muted/secondary text and active button ink on `light` and `paper` themes to exceed WCAG AA 4.5:1 contrast everywhere.
+
 ## New in 0.4.4
 
 Standalone installers ship for Apple-silicon Mac, Intel Mac and Windows; Linux is source only. HypnoMix Studio's engine

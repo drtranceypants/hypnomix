@@ -55,7 +55,8 @@ class NarrowScreenLayoutM13(unittest.TestCase):
         self.assertIn('"dev"', phone)
         self.assertIn('"dock"', phone)
         self.assertRegex(phone, r"\.assistant\s*\{[^}]*max-height:\s*\d+px")
-        self.assertIn("overflow-x: auto", phone)
+        self.assertIn("flex-wrap: wrap", phone)
+        self.assertNotIn("overflow-x: auto", phone)
 
     def test_phone_topbar_height_is_auto_so_wrapped_rows_are_not_clipped(self):
         # measured in a real browser at 390 px: a fixed 104 px bar cut off Save to ? (wraps to four rows)
@@ -69,14 +70,12 @@ class TopBar1101To1520m24(unittest.TestCase):
 
     def test_topbar_wraps_up_to_1520px(self):
         tour_css = read("css/tour.css")
-        blocks = [b for b in media_blocks(tour_css) if "max-width: 1520px" in b and "flex-wrap: wrap" in b]
-        self.assertEqual(len(blocks), 1, "missing the two-row @media (max-width: 1520px) rule in tour.css")
-        block = blocks[0]
-        self.assertIn(".topbar .ver { display: none; }", block)
-        self.assertRegex(block, r"--top-h:\s*72px")
-        three = [b for b in media_blocks(tour_css) if "max-width: 1100px" in b]
-        self.assertEqual(len(three), 1, "missing the three-row @media (max-width: 1100px) rule in tour.css")
-        self.assertRegex(three[0], r"--top-h:\s*104px")
+        blocks = [b for b in media_blocks(tour_css) if "max-width: 1520px" in b]
+        self.assertEqual(len(blocks), 1, "missing @media (max-width: 1520px) rule in tour.css")
+        self.assertIn(".topbar .ver { display: none; }", blocks[0])
+        narrow = [b for b in media_blocks(tour_css) if "max-width: 960px" in b and "flex-wrap: wrap" in b]
+        self.assertEqual(len(narrow), 1, "missing narrow wrap @media (max-width: 960px) rule in tour.css")
+        self.assertRegex(narrow[0], r"--top-h:\s*104px")
 
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"

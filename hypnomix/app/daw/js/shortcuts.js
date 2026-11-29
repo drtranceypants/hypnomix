@@ -352,6 +352,11 @@
     { group: 'Review', label: 'Approve · skip · change', keys: 'Y N C  (or A S C)', binds: ['Y', 'N', 'C'] },
     { group: 'Review', label: 'A/B', keys: 'B', binds: ['B'] },
     { group: 'Review', label: 'Play from finding', keys: 'P', binds: ['P'] },
+
+    /* Interface */
+    { group: 'Interface', label: 'Increase UI text & button size', keys: '⌘+  (⌘=)', binds: ['Mod+=', 'Mod++'] },
+    { group: 'Interface', label: 'Decrease UI text & button size', keys: '⌘-', binds: ['Mod+-'] },
+    { group: 'Interface', label: 'Reset UI text & button size (100%)', keys: '⌘0', binds: ['Mod+0'] },
   ];
 
   function syncShortcutsToKeymap() {
