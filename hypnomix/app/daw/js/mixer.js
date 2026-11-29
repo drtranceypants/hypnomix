@@ -4,9 +4,19 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, refs = {};
+  let root, refs = {}, showDelay = false;
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
+  HX.toggleTrackDelay = function (force) {
+    showDelay = force === undefined ? !showDelay : !!force;
+    S.ui.trackDelay = showDelay;
+    const btn = HX.$('#btnTrackDelay');
+    if (btn) { btn.classList.toggle('on', showDelay); btn.setAttribute('aria-pressed', String(showDelay)); }
+    for (const id in refs) {
+      if (refs[id].delayRow) refs[id].delayRow.hidden = !showDelay;
+    }
+    return showDelay;
+  };
 
   /* ── pre/post fader send toggle (separate helper for clean merges) ── */
   function sendPosButton(t, s) {
@@ -63,6 +73,15 @@
       mx.append(strip(S.session.master, 'M', 'master'));
     }
     if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
+    const dBtn = h('button.tbtn.mx-delay-tog' + (showDelay ? '.on' : ''), {
+      id: 'btnTrackDelay',
+      type: 'button',
+      'aria-label': 'Track delay',
+      'aria-pressed': String(showDelay),
+      'data-info': 'Track delay (D) · show/hide per-track -500 to +500 ms delay offset',
+      onclick: () => HX.toggleTrackDelay(),
+    }, 'D');
+    mx.append(h('div.mx-toggles', null, dBtn));
     root.append(mx);
     root.scrollLeft = sx;
   }
@@ -96,6 +115,20 @@
     }
   });
   HX.on('view', closePop);
+  HX.assignTrackColorToClips = function (t) {
+    if (!t || !Array.isArray(t.clips)) return Promise.resolve(0);
+    const ops = t.clips
+      .filter((c) => c.color !== t.color)
+      .map((c) => ({ trackId: t.id, param: 'clipColor', key: c.id, before: c.color || null, after: t.color }));
+    if (!ops.length) {
+      if (HX.toast) HX.toast('All clips on ' + t.name + ' already match track colour');
+      return Promise.resolve(0);
+    }
+    const p = HX.commit('Assign ' + t.name + ' colour to clips', ops);
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit('session-light');
+    return Promise.resolve(p).then(() => ops.length);
+  };
   function colourPicker(t, anchor) {
     closePop();
     const r = anchor.getBoundingClientRect();
@@ -104,6 +137,13 @@
       style: { background: c }, 'data-info': c, 'aria-label': 'Colour ' + c, class: c === t.color ? 'on' : null,
       onclick: () => { closePop(); HX.edit({ trackId: t.id, param: 'color' }, c, t.name + ' colour'); },
     })));
+    if (!t.isMaster && !t.isReturn) {
+      pop.append(h('button.swatch-action', {
+        type: 'button',
+        'data-info': 'Apply ' + t.name + '\'s colour to every clip on this track in one undo step',
+        onclick: () => { closePop(); HX.assignTrackColorToClips(t); },
+      }, 'Assign Track Color to Clips'));
+    }
     document.body.append(pop);
     const first = pop.querySelector('button.on') || pop.querySelector('button');
     if (first) first.focus();
@@ -202,8 +242,25 @@
       r.s = h('button.tog.s', { onclick: (e) => HX.soloTrack(t, !!e.altKey), 'data-info': 'Solo · Alt-click for exclusive solo', 'aria-label': 'Solo ' + t.name }, 'S');
       row.append(r.m, r.s);
       if (!t.isReturn) { r.r = h('button.tog.r', { onclick: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name), 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●'); row.append(r.r); }
+      const delayInp = h('input.delay-inp', {
+        type: 'number', min: '-500', max: '500', step: '1',
+        value: String(t.delayMs || 0),
+        'aria-label': 'Track delay (ms) for ' + t.name,
+        'data-info': 'Track delay offset (-500 to +500 ms)',
+        onclick: (e) => e.stopPropagation(),
+        onpointerdown: (e) => e.stopPropagation(),
+        onchange: () => {
+          const raw = parseFloat(delayInp.value);
+          const v = isFinite(raw) ? Math.max(-500, Math.min(500, Math.round(raw * 10) / 10)) : 0;
+          delayInp.value = String(v);
+          HX.edit({ trackId: t.id, param: 'trackDelay' }, v, t.name + ' delay ' + (v > 0 ? '+' : '') + v + ' ms');
+        },
+      });
+      r.delayInp = delayInp;
+      r.delayRow = h('div.s-delay', null, delayInp, h('span.unit', null, 'ms'));
+      r.delayRow.hidden = !showDelay;
     }
-    el.append(h('div.s-foot', null, r.peak, r.vol, row, h('div.num-id', null, String(num))));
+    el.append(h('div.s-foot', null, r.peak, r.vol, row, r.delayRow || null, h('div.num-id', null, String(num))));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
@@ -242,6 +299,8 @@
     r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
     r.s && (r.s.classList.toggle('on', t.solo), r.s.setAttribute('aria-pressed', String(!!t.solo)));
     r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
+    if (r.delayInp) r.delayInp.value = String(t.delayMs || 0);
+    if (r.delayRow) r.delayRow.hidden = !showDelay;
   }
 
   HX.on('param', (op) => { if (op.param === 'solo') syncClearSolo(); if (op.param === 'devOn') return render(); const t = HX.track(op.trackId); t && sync(t); });

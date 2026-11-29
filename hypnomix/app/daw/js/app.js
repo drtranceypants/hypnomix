@@ -110,6 +110,9 @@
   HX.$('#btnStart').addEventListener('click', () => HX.locate(0));
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
+  const btnPunchIn = HX.$('#btnPunchIn'), btnPunchOut = HX.$('#btnPunchOut');
+  if (btnPunchIn) btnPunchIn.addEventListener('click', () => HX.togglePunchIn());
+  if (btnPunchOut) btnPunchOut.addEventListener('click', () => HX.togglePunchOut());
   HX.$('#btnFollow').addEventListener('click', () => { if (HX.arrange) HX.arrange.toggleFollow(); });
   HX.toggleMetro = () => {
     if (HX.batchd && HX.mcp.connected && HX.batchd.canClick()) {   /* K and the command list too: the engine's own click */
@@ -125,14 +128,16 @@
     HX.$('#btnRec').classList.toggle('on', T.rec);
     HX.$('#btnLoop').classList.toggle('on', S.session.loop.on);
     HX.$('#btnMetro').classList.toggle('on', T.metro);
+    if (btnPunchIn) { btnPunchIn.classList.toggle('on', !!T.punchIn); btnPunchIn.setAttribute('aria-pressed', String(!!T.punchIn)); }
+    if (btnPunchOut) { btnPunchOut.classList.toggle('on', !!T.punchOut); btnPunchOut.setAttribute('aria-pressed', String(!!T.punchOut)); }
   };
   HX.on('transport', syncTransport);
   /* an export holds the engine's transport (live.js): the buttons are disabled and say why */
-  const TBTN = ['#btnPlay', '#btnStop', '#btnStart', '#btnRec', '#btnLoop'];
+  const TBTN = ['#btnPlay', '#btnStop', '#btnStart', '#btnRec', '#btnLoop', '#btnPunchIn', '#btnPunchOut'];
   HX.on('exporting', (x) => {
     const tr = HX.$('#transport');
     tr.classList.toggle('exporting', !!x);
-    TBTN.forEach((id) => { const b = HX.$(id); b.disabled = !!x; });
+    TBTN.forEach((id) => { const b = HX.$(id); if (b) b.disabled = !!x; });
     let note = HX.$('#exportNote');
     if (x) {
       if (!note) { note = HX.h('span.export-note#exportNote'); HX.$('#btnLoop').after(note); }

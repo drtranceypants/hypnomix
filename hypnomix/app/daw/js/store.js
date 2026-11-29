@@ -76,6 +76,8 @@
       case 'devParam': return [t.devices[op.key[0]].params[op.key[1]], 'v'];
       case 'clipGain': { const f = HX.findClip(op.key); return [f && f.clip, 'gainDb']; }
       case 'clipStart': { const f = HX.findClip(op.key); return [f && f.clip, 'start']; }
+      case 'clipColor': { const f = HX.findClip(op.key); return [f && f.clip, 'color']; }
+      case 'trackDelay': return [t, 'delayMs'];
     }
     return [null, null];
   }
@@ -102,6 +104,14 @@
     if (op.param === 'arm') {
       if (HX.mcp.connected) return HX.mcp.setRecEnable(op.trackId, value);
       return HX.log('mock', 'track_set_rec_enable ' + JSON.stringify({ id: op.trackId, value }));
+    }
+    if (op.param === 'trackDelay') {
+      if (HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.includes('track_set_delay')) return HX.mcp.call('track_set_delay', { id: op.trackId, delay_ms: value });
+      return HX.log('mock', 'track_set_delay ' + JSON.stringify({ id: op.trackId, delay_ms: value }));
+    }
+    if (op.param === 'clipColor') {
+      if (HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.includes('region_set_color')) return HX.mcp.call('region_set_color', { id: op.key, color: value });
+      return HX.log('mock', 'region_set_color ' + JSON.stringify({ id: op.key, color: value }));
     }
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return; }
     if (op.param === 'devParam' || op.param === 'devOn') {

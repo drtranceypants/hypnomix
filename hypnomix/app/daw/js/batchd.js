@@ -68,6 +68,7 @@
     const n = Number(bars);
     if (![0, 1, 2, 4].includes(n)) return null;
     T.countInBars = n;
+    try { localStorage.setItem('hx_count_in', String(n)); } catch (_) {}
     B.syncTransport();
     if (HX.mcp.connected) {
       if (!B.canCountIn()) return null;
@@ -121,6 +122,13 @@
   B.mountTransport = function () {
     clickBtn = HX.$ && HX.$('#btnClickOpts');
     countSel = HX.$ && HX.$('#countInSel');
+    try {
+      const saved = localStorage.getItem('hx_count_in');
+      if (saved != null) {
+        const n = Number(saved);
+        if ([0, 1, 2, 4].includes(n)) T.countInBars = n;
+      }
+    } catch (_) {}
     if (clickBtn) clickBtn.addEventListener('click', openClickPop);
     if (countSel) countSel.addEventListener('change', () => B.setCountIn(Number(countSel.value)).catch((e) => HX.toast && HX.toast(e.message)));
     B.syncTransport();
