@@ -825,6 +825,80 @@
       loopBtn,
       loopRepInp,
       h('small', { style: { color: 'var(--tx2)' } }, loopOn ? ('× (' + ((loopBase * loopReps) / 4).toFixed(2) + ' bars)') : 'repeats'));
+    const fadeInMs = Math.round(HX.beatsToSec(c.fadeIn || 0) * 1000);
+    const fadeOutMs = Math.round(HX.beatsToSec(c.fadeOut || 0) * 1000);
+    const maxFadeInMs = Math.max(0, Math.round(HX.beatsToSec(Math.max(0, c.len - (c.fadeOut || 0))) * 1000));
+    const maxFadeOutMs = Math.max(0, Math.round(HX.beatsToSec(Math.max(0, c.len - (c.fadeIn || 0))) * 1000));
+    const fadeInCtl = c.kind === 'audio' ? (() => {
+      const inp = h('input.clip-num#clipFadeIn', {
+        type: 'number', min: '0', max: String(maxFadeInMs), step: '5', value: String(fadeInMs),
+        'aria-label': 'Clip fade in (ms)',
+        'data-info': 'Fade-in length in milliseconds · one undo step (⌥⌘F crossfades adjacent clips)',
+      });
+      inp.addEventListener('change', () => {
+        const ms = HX.clamp(Math.max(0, Number(inp.value) || 0), 0, maxFadeInMs);
+        const fin = HX.clamp(HX.secToBeats(ms / 1000), 0, Math.max(0, c.len - (c.fadeOut || 0)));
+        if (Math.abs(fin - (c.fadeIn || 0)) < 1e-6) { inp.value = String(Math.round(HX.beatsToSec(c.fadeIn || 0) * 1000)); return; }
+        HX.commit('Fade in ' + c.name, [{
+          trackId: t.id, param: 'regionFades', key: c.id,
+          before: { fin: c.fadeIn || 0, fout: c.fadeOut || 0, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape },
+          after: { fin, fout: c.fadeOut || 0, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape },
+        }]);
+      });
+      return h('span', null, inp, ' ms');
+    })() : h('span', null, fadeInMs + ' ms');
+    const fadeOutCtl = c.kind === 'audio' ? (() => {
+      const inp = h('input.clip-num#clipFadeOut', {
+        type: 'number', min: '0', max: String(maxFadeOutMs), step: '5', value: String(fadeOutMs),
+        'aria-label': 'Clip fade out (ms)',
+        'data-info': 'Fade-out length in milliseconds · one undo step (⌥⌘F crossfades adjacent clips)',
+      });
+      inp.addEventListener('change', () => {
+        const ms = HX.clamp(Math.max(0, Number(inp.value) || 0), 0, maxFadeOutMs);
+        const fout = HX.clamp(HX.secToBeats(ms / 1000), 0, Math.max(0, c.len - (c.fadeIn || 0)));
+        if (Math.abs(fout - (c.fadeOut || 0)) < 1e-6) { inp.value = String(Math.round(HX.beatsToSec(c.fadeOut || 0) * 1000)); return; }
+        HX.commit('Fade out ' + c.name, [{
+          trackId: t.id, param: 'regionFades', key: c.id,
+          before: { fin: c.fadeIn || 0, fout: c.fadeOut || 0, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape },
+          after: { fin: c.fadeIn || 0, fout, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape },
+        }]);
+      });
+      return h('span', null, inp, ' ms');
+    })() : h('span', null, fadeOutMs + ' ms');
+    const pitchRows = c.kind === 'audio' ? (() => {
+      const pVal = typeof c.pitch === 'number' ? c.pitch : 0;
+      const dVal = typeof c.detune === 'number' ? c.detune : 0;
+      const pInp = h('input.clip-num#clipPitch', {
+        type: 'number', min: '-48', max: '48', step: '1', value: String(pVal),
+        'aria-label': 'Clip transpose (semitones)',
+        'data-info': 'Transpose clip pitch (-48 to +48 semitones) · one undo step',
+      });
+      pInp.addEventListener('change', () => {
+        const v = HX.clamp(Math.round(Number(pInp.value) || 0), -48, 48);
+        pInp.value = String(v);
+        if (v === pVal) return;
+        HX.commit('Transpose ' + c.name + ' (' + (v >= 0 ? '+' : '') + v + ' st)', [{
+          trackId: t.id, param: 'clipPitch', key: c.id, before: pVal, after: v,
+        }]);
+      });
+      const dInp = h('input.clip-num#clipDetune', {
+        type: 'number', min: '-50', max: '50', step: '1', value: String(dVal),
+        'aria-label': 'Clip detune (cents)',
+        'data-info': 'Fine-tune clip pitch (-50 to +50 cents) · one undo step',
+      });
+      dInp.addEventListener('change', () => {
+        const v = HX.clamp(Math.round(Number(dInp.value) || 0), -50, 50);
+        dInp.value = String(v);
+        if (v === dVal) return;
+        HX.commit('Detune ' + c.name + ' (' + (v >= 0 ? '+' : '') + v + ' ct)', [{
+          trackId: t.id, param: 'clipDetune', key: c.id, before: dVal, after: v,
+        }]);
+      });
+      return [
+        h('span', null, 'Transpose'), h('span', null, pInp, ' st'),
+        h('span', null, 'Detune'), h('span', null, dInp, ' ct'),
+      ];
+    })() : [];
     const cv = h('canvas');
     const wrap = h('div.clipd', null,
       h('div.props', null,
@@ -833,10 +907,17 @@
         h('span', null, 'Length'), h('span', null, (c.len / 4).toFixed(2) + ' bars'),
         h('span', null, 'Loop'), loopRow,
         h('span', null, 'Gain'), h('span', null, gain),
-        h('span', null, 'Fade in'), h('span', null, Math.round(HX.beatsToSec(c.fadeIn) * 1000) + ' ms'),
-        h('span', null, 'Fade out'), h('span', null, Math.round(HX.beatsToSec(c.fadeOut) * 1000) + ' ms'),
+        h('span', null, 'Fade in'), fadeInCtl,
+        h('span', null, 'Fade out'), fadeOutCtl,
+        ...pitchRows,
         h('span', null, 'Source'), h('span', { title: c.source || '' }, c.real ? (c.source || 'HypnoMix Studio region') : 'mock peaks'),
-        c.kind === 'audio' ? h('div.clip-actions', null, h('button.btn.sm#clipNormBtn', { type: 'button', 'data-info': 'Normalize clip peak (changes clip gain only)', onclick: () => HX.normalizeClip && HX.normalizeClip(c.id) }, 'Normalize…')) : null,
+        c.kind === 'audio' ? h('div.clip-actions', null,
+          h('button.btn.sm#clipRevBtn' + (c.reversed ? '.on' : ''), {
+            type: 'button', 'aria-pressed': String(!!c.reversed),
+            'data-info': 'Reverse audio clip (R in Clip Inspector) · one undo step',
+            onclick: () => HX.reverseClip && HX.reverseClip(c.id),
+          }, '↺ Reverse'),
+          h('button.btn.sm#clipNormBtn', { type: 'button', 'data-info': 'Normalize clip peak (changes clip gain only)', onclick: () => HX.normalizeClip && HX.normalizeClip(c.id) }, 'Normalize…')) : null,
         HX.warpctl ? HX.warpctl.rows(t, c) : [],   /* Warp, Follow tempo, Mode (js/warpctl.js) */
         HX.batchd ? HX.batchd.regionRows(t, c) : []),   /* Reverse, Slip (js/batchd.js) */
       cv,
@@ -942,7 +1023,7 @@
   HX.on('theme', render);
   HX.on('preview', render);
   HX.on('param', (op) => {
-    if (S.ui.bottom === 'clip' && /^(regionMove|regionTrim|regionFades|regionMute|regionLoop|clipStart)$/.test(op.param) && op.key === S.ui.clipId && !HX.dragging) return render();
+    if (S.ui.bottom === 'clip' && /^(regionMove|regionTrim|regionFades|regionMute|regionLoop|regionReverse|clipPitch|clipDetune|clipStart)$/.test(op.param) && op.key === S.ui.clipId && !HX.dragging) return render();
     if (op.trackId !== S.ui.trackId) return;
     if (op.param === 'devParam') {
       knobRefs.filter((k) => k.di === op.key[0] && k.pi === op.key[1]).forEach((k) => k.sync());

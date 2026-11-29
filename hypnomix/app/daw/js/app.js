@@ -1018,6 +1018,7 @@
         latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
         break;
       }
+      case (k === 'r' || k === 'R') && S.ui.bottom === 'clip' && S.ui.clipId: HX.reverseClip && HX.reverseClip(S.ui.clipId); break;
       case /^[1-8]$/.test(k) && S.ui.view === 'session': HX.launchScene(+k - 1); break;
       default: return;
     }

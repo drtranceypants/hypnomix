@@ -211,7 +211,7 @@
   H.regionReverse = {
     undo: 'reverse region',
     get: (op) => { const c = findC(op.key); return !!(c && c.reversed); },
-    apply(op, v) { const c = findC(op.key); if (c) c.reversed = !!v; },
+    apply(op, v) { const c = findC(op.key); if (c) { c.reversed = !!v; if (HX.arrange) HX.arrange.dirty = true; } },
     call: (op) => ({ tool: 'region_reverse', args: { region_id: op.key } }),
   };
   H.regionSlip = {

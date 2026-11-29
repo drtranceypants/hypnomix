@@ -261,6 +261,7 @@
     { group: 'Editing', label: 'Crossfade adjacent clips', keys: '⌥⌘F', binds: ['Mod+Alt+F'] },
     { group: 'Editing', label: 'Crossfade shape', keys: '⇧⌥⌘F', binds: ['Mod+Shift+Alt+F'] },
     { group: 'Editing', label: 'Mute / unmute clip', keys: '0', binds: ['0'] },
+    { group: 'Editing', label: 'Reverse clip (Clip Inspector)', keys: 'R', binds: ['R'] },
     { group: 'Editing', label: 'Delete clip', action: 'deleteClip', keys: '⌫', binds: ['Delete', 'Backspace'] },
     { group: 'Editing', label: 'Group selected tracks', action: 'group', keys: '⌘G', binds: ['Mod+G'] },
     { group: 'Editing', label: 'Select track above / below', keys: '↑ ↓', binds: ['ArrowUp', 'ArrowDown'] },
