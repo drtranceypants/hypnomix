@@ -4,9 +4,19 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, refs = {};
+  let root, refs = {}, showDelay = false;
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
+  HX.toggleTrackDelay = function (force) {
+    showDelay = force === undefined ? !showDelay : !!force;
+    S.ui.trackDelay = showDelay;
+    const btn = HX.$('#btnTrackDelay');
+    if (btn) { btn.classList.toggle('on', showDelay); btn.setAttribute('aria-pressed', String(showDelay)); }
+    for (const id in refs) {
+      if (refs[id].delayRow) refs[id].delayRow.hidden = !showDelay;
+    }
+    return showDelay;
+  };
 
   /* ── A/B crossfader (equal-power law, -1.0 = full A, 0 = centre, +1.0 = full B) ── */
   HX.crossfaderGains = function (pos) {
@@ -90,6 +100,15 @@
       mx.append(strip(S.session.master, 'M', 'master'));
     }
     if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
+    const dBtn = h('button.tbtn.mx-delay-tog' + (showDelay ? '.on' : ''), {
+      id: 'btnTrackDelay',
+      type: 'button',
+      'aria-label': 'Track delay',
+      'aria-pressed': String(showDelay),
+      'data-info': 'Track delay (D) · show/hide per-track -500 to +500 ms delay offset',
+      onclick: () => HX.toggleTrackDelay(),
+    }, 'D');
+    mx.append(h('div.mx-toggles', null, dBtn));
     root.append(mx);
     root.scrollLeft = sx;
   }
@@ -123,6 +142,20 @@
     }
   });
   HX.on('view', closePop);
+  HX.assignTrackColorToClips = function (t) {
+    if (!t || !Array.isArray(t.clips)) return Promise.resolve(0);
+    const ops = t.clips
+      .filter((c) => c.color !== t.color)
+      .map((c) => ({ trackId: t.id, param: 'clipColor', key: c.id, before: c.color || null, after: t.color }));
+    if (!ops.length) {
+      if (HX.toast) HX.toast('All clips on ' + t.name + ' already match track colour');
+      return Promise.resolve(0);
+    }
+    const p = HX.commit('Assign ' + t.name + ' colour to clips', ops);
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit('session-light');
+    return Promise.resolve(p).then(() => ops.length);
+  };
   function colourPicker(t, anchor) {
     closePop();
     const r = anchor.getBoundingClientRect();
@@ -131,6 +164,13 @@
       style: { background: c }, 'data-info': c, 'aria-label': 'Colour ' + c, class: c === t.color ? 'on' : null,
       onclick: () => { closePop(); HX.edit({ trackId: t.id, param: 'color' }, c, t.name + ' colour'); },
     })));
+    if (!t.isMaster && !t.isReturn) {
+      pop.append(h('button.swatch-action', {
+        type: 'button',
+        'data-info': 'Apply ' + t.name + '\'s colour to every clip on this track in one undo step',
+        onclick: () => { closePop(); HX.assignTrackColorToClips(t); },
+      }, 'Assign Track Color to Clips'));
+    }
     document.body.append(pop);
     const first = pop.querySelector('button.on') || pop.querySelector('button');
     if (first) first.focus();
@@ -261,7 +301,26 @@
         h('div.xf-bar', null, h('span.xf-lbl', null, 'A'), r.xfSlider, h('span.xf-lbl', null, 'B')),
         r.xfVal);
     }
-    el.append(h('div.s-foot', null, r.peak, r.vol, row, xfRow, h('div.num-id', null, String(num))));
+    if (!t.isMaster) {
+      const delayInp = h('input.delay-inp', {
+        type: 'number', min: '-500', max: '500', step: '1',
+        value: String(t.delayMs || 0),
+        'aria-label': 'Track delay (ms) for ' + t.name,
+        'data-info': 'Track delay offset (-500 to +500 ms)',
+        onclick: (e) => e.stopPropagation(),
+        onpointerdown: (e) => e.stopPropagation(),
+        onchange: () => {
+          const raw = parseFloat(delayInp.value);
+          const v = isFinite(raw) ? Math.max(-500, Math.min(500, Math.round(raw * 10) / 10)) : 0;
+          delayInp.value = String(v);
+          HX.edit({ trackId: t.id, param: 'trackDelay' }, v, t.name + ' delay ' + (v > 0 ? '+' : '') + v + ' ms');
+        },
+      });
+      r.delayInp = delayInp;
+      r.delayRow = h('div.s-delay', null, delayInp, h('span.unit', null, 'ms'));
+      r.delayRow.hidden = !showDelay;
+    }
+    el.append(h('div.s-foot', null, r.peak, r.vol, row, xfRow, r.delayRow || null, h('div.num-id', null, String(num))));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
@@ -314,6 +373,8 @@
       r.xfSlider.value = String(xf);
       if (r.xfVal) r.xfVal.textContent = fmtCrossfader(xf);
     }
+    if (r.delayInp) r.delayInp.value = String(t.delayMs || 0);
+    if (r.delayRow) r.delayRow.hidden = !showDelay;
   }
 
   HX.on('param', (op) => {

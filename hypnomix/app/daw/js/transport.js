@@ -5,7 +5,7 @@
   'use strict';
   const HX = window.HX, S = HX.S;
 
-  const T = (HX.T = { playing: false, rec: false, metro: false, anchorBeat: 0, anchorT: 0, stopBeat: 0, lastStop: 0, graceUntil: 0, trim: 0, speed: 1 });
+  const T = (HX.T = { playing: false, rec: false, metro: false, punchIn: false, punchOut: false, anchorBeat: 0, anchorT: 0, stopBeat: 0, lastStop: 0, graceUntil: 0, trim: 0, speed: 1 });
   /* after a command, the engine's next replies may still show the old state for a moment */
   const sent = () => { T.graceUntil = performance.now() + 600; if (HX.liveEngine) HX.liveEngine.kick(); };
 
@@ -135,6 +135,25 @@
     if (HX.mcp.connected) HX.liveEngine.rec(T.rec);
     else HX.log('mock', 'transport_set_record_enable {"enabled":' + T.rec + '}');
   };
+  HX.setPunch = async function (patch) {
+    if (busy()) return null;
+    if (patch && typeof patch.punch_in === 'boolean') T.punchIn = patch.punch_in;
+    if (patch && typeof patch.punch_out === 'boolean') T.punchOut = patch.punch_out;
+    const args = { punch_in: !!T.punchIn, punch_out: !!T.punchOut };
+    HX.emit('transport');
+    if (HX.mcp.connected) {
+      try {
+        return await HX.mcp.call('transport_set_punch', args);
+      } catch (e) {
+        if (HX.toast) HX.toast(e.message);
+        return null;
+      }
+    }
+    HX.log('mock', 'transport_set_punch ' + JSON.stringify(args));
+    return args;
+  };
+  HX.togglePunchIn = () => HX.setPunch({ punch_in: !T.punchIn });
+  HX.togglePunchOut = () => HX.setPunch({ punch_out: !T.punchOut });
 
   /* engine poll (connected only): live.js */
   HX.startPoll = () => HX.liveEngine.start();
@@ -171,7 +190,11 @@
     HX.log('mock', 'clip launch ' + JSON.stringify({ track: HX.track(trackId).name, scene: sc.name }) + ' (no MCP tool for cues yet)');
     HX.emit('launch');
   };
-  HX.launchScene = function (i) { S.session.tracks.forEach((t) => HX.launch(t.id, i)); };
+  HX.launchScene = function (i) {
+    const sc = S.scenes && S.scenes[i];
+    if (sc && sc.name && HX.applySceneHeader) HX.applySceneHeader(sc.name);
+    S.session.tracks.forEach((t) => HX.launch(t.id, i));
+  };
   HX.stopTrackClip = function (trackId) { delete S.launched[trackId]; HX.emit('launch'); };
   function quantizeLaunches(beat) {
     let changed = false;

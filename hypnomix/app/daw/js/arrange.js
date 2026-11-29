@@ -741,7 +741,7 @@
     const sel = S.ui.clipId === c.id;
     const head = hgt > 34 ? 12 : 0;
     const muted = c.muted || t.mute;
-    const col = muted ? colors['--tx3'] : t.color;
+    const col = muted ? colors['--tx3'] : (c.color || t.color);
     const prev = HX.preview && HX.preview.clipGain(c.id);
     ctx.save();
     ctx.beginPath(); ctx.rect(Math.max(x, -2), y, Math.min(w, lanesCv.width) + 4, hgt); ctx.clip();
@@ -981,7 +981,7 @@
     // overview: every track as a 1px row of its clips
     ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, 0, w, TOP_OVW);
     const ow = w / L, tr = S.session.tracks, rh = Math.max(1, (TOP_OVW - 3) / tr.length);
-    tr.forEach((t, i) => { ctx.fillStyle = t.color; ctx.globalAlpha = 0.75; t.clips.forEach((c) => ctx.fillRect(c.start * ow, 1.5 + i * rh, Math.max(1, c.len * ow), Math.max(1, rh - 0.5))); });
+    tr.forEach((t, i) => { ctx.globalAlpha = 0.75; t.clips.forEach((c) => { ctx.fillStyle = c.color || t.color; ctx.fillRect(c.start * ow, 1.5 + i * rh, Math.max(1, c.len * ow), Math.max(1, rh - 0.5)); }); });
     ctx.globalAlpha = 1;
     const vx = S.ui.scrollX * ow, vw = (w / z) * ow;
     ctx.strokeStyle = colors['--tx1']; ctx.lineWidth = 1; ctx.strokeRect(Math.round(vx) + 0.5, 0.5, Math.max(4, Math.round(vw) - 1), TOP_OVW - 1);

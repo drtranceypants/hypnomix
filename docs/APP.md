@@ -117,6 +117,8 @@ app. Press `?` in it for every shortcut, `Tab` (or `⌥Tab`) to switch between A
 
 Mixer also supports `⌥⌘T` return/bus track insertion, per-send pre/post toggle, and A/B crossfader assignment with live crossfader slider.
 
+Also supports Punch-In/Out, Count-In, Track Delay (-500..+500 ms), and Clip/Track Color Palette.
+
 **When the Studio tab is there.** There is one app and one installer for everyone, and DAW mode's engine is not inside
 them: HypnoMix Studio, HypnoMix's own DAW, is an **add-on** that is added from
 **Setup** on a click (below). The engine is published for **Apple-silicon Macs only**. On an Intel Mac,
