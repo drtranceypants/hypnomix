@@ -1066,7 +1066,7 @@
     if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') {
+    if (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e')) {
       e.preventDefault();
       if (!f) return HX.toast('Select a clip to split');
       const at = HX.pos(), c = f.clip;
@@ -1076,7 +1076,7 @@
       e.preventDefault();
       const near = (p) => { const r = lanesWrap.getBoundingClientRect(); return { x: r.left + HX.clamp(X(p.center), 0, r.width), y: r.top + 24 }; };
       if (HX.xfade) { if (e.shiftKey) HX.xfade.pickShape(near); else HX.xfade.shortcut(); }
-    } else if (!mod && f && (e.key === 'Delete' || e.key === 'Backspace')) {
+    } else if (f && (HX.matchAction ? HX.matchAction(e, 'deleteClip') : (!mod && (e.key === 'Delete' || e.key === 'Backspace')))) {
       e.preventDefault();
       HX.commit('Delete ' + f.clip.name, [{ trackId: f.track.id, param: 'regionRemove', key: f.clip.id, before: { clip: Object.assign({}, f.clip), index: f.track.clips.indexOf(f.clip) }, after: null }]);
     } else if (!mod && e.altKey && !e.shiftKey) {

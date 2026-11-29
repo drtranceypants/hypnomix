@@ -360,7 +360,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen()) || e.repeat) return;   // dead behind a dialog and on the no-engine screen
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'g' && !(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'))) {
+    const matchGroup = HX.matchAction ? HX.matchAction(e, 'group') : ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'g');
+    if (matchGroup && !(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'))) {
       e.preventDefault();
       if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
       G.create();
