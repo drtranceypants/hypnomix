@@ -500,7 +500,8 @@ button { cursor: default; }
 .pr-wrap:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .pr-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); padding: 4px var(--s4); border-bottom: 1px solid var(--line); background: var(--bg1); font-size: 11px; color: var(--tx2); }
 .pr-grid-sel, .pr-key-sel, .pr-scale-sel, .pr-tools-sel { background: var(--bg0); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r1); padding: 2px 6px; font-size: 11px; }
-.pr-fold-btn[aria-pressed="true"] { background: var(--acc-2); border-color: var(--acc); color: var(--tx0); }
+.pr-fold-btn[aria-pressed="true"], .pr-draw-btn[aria-pressed="true"] { background: var(--acc-2); border-color: var(--acc); color: var(--tx0); }
+.draw-mode .pr-grid { cursor: crosshair; }
 .pr-tool-panel { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); padding: 4px var(--s4); border-bottom: 1px solid var(--line); background: var(--bg2); font-size: 11px; color: var(--tx1); }
 .pr-tool-panel[hidden] { display: none; }
 .pr-tool-panel label { display: inline-flex; align-items: center; gap: 4px; color: var(--tx2); }

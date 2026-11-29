@@ -432,6 +432,73 @@
     const info = infoOf(t, control), lane = laneOf(t, control);
     if (!info || !lane) return;
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if (HX.drawMode && HX.drawMode()) {
+      const why = busRefusal(t.id, control);
+      if (why) { HX.toast(why, 5200); A.refreshHeaders(); return; }
+      const y0 = hit.row.y + 4, hh = hit.row.hgt - 9;
+      const sampleAt = (cx, cy) => {
+        const tt = Math.round(HX.beatsToSec(Math.max(0, B(cx - rect.left))) * 1e4) / 1e4;
+        let vv = fromPos(info, 1 - (cy - rect.top - y0) / hh);
+        if (kindOf(control) === 'mute') vv = vv >= 0.5 ? 1 : 0;
+        return { t: tt, v: vv };
+      };
+      const stroke = [sampleAt(e.clientX, e.clientY)];
+      const buildCall = () => {
+        const pts = stroke.slice().sort((a, b) => a.t - b.t);
+        const dedup = [];
+        for (const p of pts) {
+          if (!dedup.length || p.t - dedup[dedup.length - 1].t >= MIN_GAP) dedup.push(p);
+          else dedup[dedup.length - 1] = p;
+        }
+        const lo = dedup[0].t, hi = dedup[dedup.length - 1].t;
+        return {
+          tool: 'automation_write',
+          args: {
+            track_id: t.id,
+            control,
+            points: dedup.map((p) => ({ time: p.t, value: p.v })),
+            mode: 'replace-range',
+            curve: isLevel(control) ? 's_curve' : 'linear',
+            start: Math.max(0, Math.round((lo - EPS) * 1e6) / 1e6),
+            end: Math.round((hi + EPS) * 1e6) / 1e6,
+            guard: false,
+          },
+        };
+      };
+      const initCall = buildCall();
+      A.drag = { trackId: t.id, control, i: -1, t: stroke[0].t, v: stroke[0].v, preview: after(lane.points, initCall), moved: true, held: '', call: initCall };
+      HX.arrange.dirty = true;
+      if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+      const mv = (ev) => {
+        if (!A.drag) return;
+        const pt = sampleAt(ev.clientX, ev.clientY);
+        const prev = stroke[stroke.length - 1];
+        if (Math.abs(pt.t - prev.t) < MIN_GAP) {
+          stroke[stroke.length - 1] = pt;
+        } else {
+          stroke.push(pt);
+        }
+        const call = buildCall();
+        Object.assign(A.drag, { t: pt.t, v: pt.v, preview: after(lane.points, call), call });
+        HX.arrange.dirty = true;
+      };
+      const cancel = () => {
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        A.drag = null; HX.arrange.dirty = true; A.refreshHeaders();
+      };
+      const up = () => {
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        const d = A.drag; A.drag = null; HX.arrange.dirty = true;
+        if (!d || !d.call) { A.refreshHeaders(); return; }
+        const nPts = d.call.args.points.length;
+        const lbl = nPts === 1
+          ? 'Draw ' + info.name + ' automation point on ' + t.name + ' at ' + d.t.toFixed(2) + ' s'
+          : 'Draw ' + nPts + ' ' + info.name + ' automation points on ' + t.name;
+        A.write(t, control, d.call, lbl);
+      };
+      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel);
+      return;
+    }
     const i = nearest(t, control, x, y, { row: hit.row, X });
     if (i < 0) { A.sel = null; HX.locate(hit.beat); A.refreshHeaders(); return; }
     A.sel = { trackId: t.id, control, i };

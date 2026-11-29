@@ -111,6 +111,20 @@
   HX.$('#btnRec').addEventListener('click', () => HX.toggleRec());
   HX.$('#btnLoop').addEventListener('click', () => HX.toggleLoop());
   HX.$('#btnFollow').addEventListener('click', () => { if (HX.arrange) HX.arrange.toggleFollow(); });
+  HX.drawMode = () => !!(S && S.ui && S.ui.drawMode);
+  HX.setDrawMode = (on, opts) => {
+    const next = !!on;
+    if (S && S.ui) S.ui.drawMode = next;
+    app.classList.toggle('draw-mode', next);
+    const btn = HX.$('#btnDraw');
+    if (btn) { btn.classList.toggle('on', next); btn.setAttribute('aria-pressed', String(next)); }
+    HX.emit('drawMode', next);
+    if (!opts || !opts.quiet) HX.toast('Draw mode ' + (next ? 'on' : 'off'));
+    return next;
+  };
+  HX.toggleDrawMode = (opts) => HX.setDrawMode(!HX.drawMode(), opts);
+  const btnDraw = HX.$('#btnDraw');
+  if (btnDraw) btnDraw.addEventListener('click', () => HX.toggleDrawMode());
   HX.toggleMetro = () => {
     if (HX.batchd && HX.mcp.connected && HX.batchd.canClick()) {   /* K and the command list too: the engine's own click */
       HX.batchd.setClick({ enabled: !T.metro }).catch((e) => HX.toast(e.message));
@@ -912,6 +926,7 @@
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;
       case k === 'f' || k === 'F': { const on = HX.arrange.toggleFollow(); HX.toast('Follow ' + (on ? 'on' : 'off')); break; }
+      case (k === 'b' || k === 'B') && !e.altKey && !e.shiftKey && S.ui.view !== 'review': HX.toggleDrawMode(); break;
       /* ⌥ with + or − : every track taller or shorter (by the key's place: ⌥ changes the character it types) */
       case e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(1); break;
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
