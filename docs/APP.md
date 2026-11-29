@@ -276,6 +276,12 @@ member_bend_range 0-96, global_bend_range 0-96, clear_channel_filter, resend}`. 
 answers 409 with the engine's sentence and `channel_filter: true`; the page only sends `clear_channel_filter` after the person
 clicks the button that says so.
 
+MIDI tracks also include a built-in **MIDI Effects Rack** (`hypnomix/app/daw/js/midi_fx.js`, rendered in `devices.js`) with six
+pure note processors — **Arpeggiator** (Up/Down/UpDown/Random, rate, gate, octaves), **Chord** (+1..+4 semitone voices),
+**Scale** (root + mode snap), **Velocity** (out low/high, drive, random), **Note Length** (gate % or fixed beats), and **Pitch**
+(-48..+48 st) — with `+ MIDI FX` picker, per-effect bypass/remove/parameter controls, and **Print to Clip** to commit the active
+chain's output to the selected MIDI clip in one reversible undo step via `HX.commit`.
+
 **The Assistant in the DAW.** With a model key set (the Assistant tab's settings) and the engine connected, the
 Assistant column is the app's real Assistant, the same conversation as the Assistant tab. It gets the engine's own
 tools (its `tools/list`, offered to the model as `daw_<tool>`, with any provider) on top of HypnoMix's, and calls them

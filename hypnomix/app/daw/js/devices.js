@@ -259,7 +259,12 @@
       chainsBtn.setAttribute('aria-pressed', String(rackOpen));
     }
     syncWatches(t);
-    HX.$('#devSub').textContent = t.devices.length + ' device' + (t.devices.length === 1 ? '' : 's') + ' · Devices (left → right)';
+    const mfxCount = (t.kind === 'midi' && HX.midiFx) ? HX.midiFx.getTrackChain(t).length : 0;
+    const totalDevs = t.devices.length + mfxCount;
+    HX.$('#devSub').textContent = totalDevs + ' device' + (totalDevs === 1 ? '' : 's') + ' · Devices (left → right)';
+    if (t.kind === 'midi' && HX.midiFx) {
+      chain.append(renderMidiFxRack(t));
+    }
     if (HX.drumRack && HX.drumRack.isDrumTrack(t) && !t.devices.some((d) => HX.drumRack.isDrumDevice(d))) {
       chain.append(HX.drumRack.buildCard(t));
     }
@@ -274,6 +279,119 @@
     chain.append(add);
   }
   HX.renderDevices = render;
+
+  let midiFxPickerOpen = false;
+
+  function renderMidiFxRack(t) {
+    const MFX = HX.midiFx;
+    const fxList = MFX.getTrackChain(t);
+    const activeCount = fxList.filter((f) => f && f.enabled !== false).length;
+    const targetClip = MFX.resolveTargetClip(t);
+    const rack = h('div.midi-fx-rack', { 'aria-label': 'MIDI Effects Rack' });
+
+    const pickerBox = midiFxPickerOpen
+      ? h('div.midi-fx-picker', { role: 'menu', 'aria-label': 'Add MIDI effect' },
+        ...MFX.CATALOG.map((def) => h('button.btn.sm.midi-fx-pick', {
+          type: 'button',
+          'data-midi-fx-add': def.type,
+          onclick: (e) => {
+            e.stopPropagation();
+            midiFxPickerOpen = false;
+            MFX.addEffect(t, def.type);
+          },
+        }, def.name)))
+      : null;
+
+    const addBtn = h('button.btn.sm.midi-fx-add', {
+      type: 'button',
+      'aria-expanded': String(midiFxPickerOpen),
+      'data-info': 'Add a built-in MIDI effect (Arpeggiator, Chord, Scale, Velocity, Note Length, Pitch)',
+      onclick: (e) => {
+        e.stopPropagation();
+        midiFxPickerOpen = !midiFxPickerOpen;
+        render();
+      },
+    }, '+ MIDI FX');
+
+    const printBtn = h('button.btn.sm.midi-fx-print', {
+      type: 'button',
+      disabled: !(activeCount > 0 && targetClip),
+      'data-info': activeCount > 0 && targetClip
+        ? 'Print active MIDI FX chain to ' + (targetClip.name || targetClip.id) + ' (one undo step)'
+        : 'Add and enable at least one MIDI FX on a track with a MIDI clip to print',
+      onclick: (e) => {
+        e.stopPropagation();
+        const res = MFX.printToClip(t, targetClip);
+        if (res && HX.toast) HX.toast('Printed MIDI FX (' + res.beforeCount + ' → ' + res.afterCount + ' notes)', 2600);
+      },
+    }, 'Print to Clip');
+
+    rack.append(h('div.midi-fx-bar', null, addBtn, printBtn, pickerBox));
+
+    fxList.forEach((fx) => {
+      const def = MFX.BY_TYPE[fx.type];
+      if (!def) return;
+      const flip = (e) => {
+        if (e) e.stopPropagation();
+        MFX.toggleEffect(t, fx.id);
+      };
+      const card = h('div.dev.midi-fx-dev' + (fx.enabled ? '' : '.off'), {
+        'data-midi-fx-id': fx.id,
+        'data-midi-fx-type': fx.type,
+      });
+      const title = h('div.dev-t', null,
+        h('button.led', {
+          type: 'button',
+          'aria-label': (fx.enabled ? 'Bypass ' : 'Enable ') + fx.name,
+          'aria-pressed': String(!!fx.enabled),
+          onclick: flip,
+        }),
+        h('span.dev-act', { onclick: flip }, fx.enabled ? 'Active' : 'Bypassed'),
+        h('b', null, fx.name),
+        h('small', null, 'MIDI FX'),
+        h('button.dev-x', {
+          type: 'button',
+          'aria-label': 'Remove ' + fx.name,
+          onclick: (e) => { e.stopPropagation(); MFX.removeEffect(t, fx.id); },
+        }, '×'));
+      const body = h('div.dev-b');
+      const ps = h('div.params');
+      def.params.forEach((p) => {
+        const cur = fx.params[p.key];
+        if (p.kind === 'select') {
+          const sel = h('select', {
+            'aria-label': fx.name + ' ' + p.label,
+            'data-midi-fx-param': p.key,
+            onchange: (e) => MFX.setParam(t, fx.id, p.key, e.target.value),
+          }, ...p.options.map((opt) => {
+            const o = h('option', { value: opt.value }, opt.label);
+            if (String(opt.value) === String(cur)) o.selected = true;
+            return o;
+          }));
+          ps.append(h('div.param', null, h('span.pn', null, p.label), sel));
+        } else {
+          const fmt = (v) => (Number.isInteger(v) ? String(v) : Number(v).toFixed(2)) + (p.unit ? ' ' + p.unit : '');
+          const pv = h('span.pv', null, fmt(cur));
+          const inp = h('input', {
+            type: 'range',
+            min: p.min,
+            max: p.max,
+            step: p.step,
+            value: cur,
+            'aria-label': fx.name + ' ' + p.label,
+            'data-midi-fx-param': p.key,
+            oninput: (e) => { pv.textContent = fmt(parseFloat(e.target.value)); },
+            onchange: (e) => MFX.setParam(t, fx.id, p.key, parseFloat(e.target.value)),
+          });
+          ps.append(h('div.param', null, h('span.pn', null, p.label), inp, pv));
+        }
+      });
+      body.append(ps);
+      card.append(title, body);
+      rack.append(card);
+    });
+    return rack;
+  }
 
   HX.REMOVE_ARM_MS = 4000;
   const removeArm = { key: null, until: 0, timer: null };      // the one armed Remove? button (track|device)
