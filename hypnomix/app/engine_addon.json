@@ -3,10 +3,29 @@
   "about": "Which HypnoMix Studio engine this version of the app works with, and where each platform's archive is. A platform with no 'url' has nothing to download. To publish one: see packaging/README.md.",
   "engine": "0.3.0",
   "platforms": {
-    "mac-arm64": {
+    "darwin-arm64": {
       "url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.3/HypnoMix-engine-0.3.0-mac-arm64.tar.gz",
       "sha256": "a9e4367bd2e6d3233f6e822f56e0d20668cbebe0a89866cbc69edc0c83c54a18",
-      "size": 32449795
+      "size": 32449795,
+      "signature": ""
+    },
+    "darwin-x86_64": {
+      "url": "",
+      "sha256": "",
+      "size": 0,
+      "signature": ""
+    },
+    "windows-x64": {
+      "url": "",
+      "sha256": "",
+      "size": 0,
+      "signature": ""
+    },
+    "linux-x86_64": {
+      "url": "",
+      "sha256": "",
+      "size": 0,
+      "signature": ""
     }
   }
 }

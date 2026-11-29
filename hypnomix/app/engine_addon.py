@@ -28,6 +28,7 @@ Nothing here runs by itself: the app does not add or remove the engine unless yo
 report unless you add --yes.
 """
 import argparse
+import base64
 import gzip
 import hashlib
 import json
@@ -39,6 +40,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import unicodedata
@@ -68,8 +70,10 @@ FIXED_TIME = 1735689600                        # the time every entry of an arch
 # Nothing else in engine/ matches, so remove() and the tidying never touch a file or folder that is not the add-on's.
 VERSION = re.compile(r"(?=.{1,40}$)[0-9]+(?:\.[0-9]+)*(?:-(?:rc|alpha|beta|dev|pre)[0-9.]{0,10})?")
 SHA = re.compile(r"[0-9a-f]{64}")
-PLATFORMS = ("mac-arm64", "mac-intel", "windows-x64", "linux-x64")
-_PLACE = {"mac": "the Mac", "windows": "Windows", "linux": "Linux"}
+PLATFORMS = ("darwin-arm64", "darwin-x86_64", "windows-x64", "linux-x86_64")
+_PLATFORM_ALIASES = {"mac-arm64": "darwin-arm64", "mac-intel": "darwin-x86_64", "linux-x64": "linux-x86_64"}
+_PLACE = {"darwin": "the Mac", "mac": "the Mac", "windows": "Windows", "linux": "Linux"}
+PUBLIC_KEY_PEM = ""                            # PEM public key for verifying detached archive signatures
 LOCK = threading.Lock()
 JOB = {"status": "idle", "got": 0, "size": 0, "error": ""}      # idle | downloading | verifying | unpacking | checking | installing | done | error
 
@@ -80,27 +84,34 @@ class AddonError(Exception):
 
 # ---------------------------------------------------------------- the manifest (shipped inside the app)
 def manifest():
-    """The shipped manifest: {"engine": version, "platforms": {key: {"url", "sha256", "size"}}}, each platform only when
-    its entry is whole (an https address, a SHA-256, a size). A damaged file gives an engine of "" and no platforms."""
+    """The shipped manifest: {"engine": version, "platforms": {key: {"url", "sha256", "size", "signature"}}}, each
+    platform only when its entry is whole (an https address, a SHA-256, a size). A damaged file gives an engine of ""
+    and no platforms."""
     try:
         d = json.loads(MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"engine": "", "platforms": {}}
+        return {"engine": "", "platforms": {}, "public_key": ""}
     if not isinstance(d, dict):
-        return {"engine": "", "platforms": {}}
+        return {"engine": "", "platforms": {}, "public_key": ""}
     ver = d.get("engine")
     ver = ver if isinstance(ver, str) and VERSION.fullmatch(ver) else ""
+    pub = d.get("public_key")
+    pub = pub if isinstance(pub, str) else ""
     out = {}
     plats = d.get("platforms") if isinstance(d.get("platforms"), dict) else {}
-    for key, e in plats.items():
-        if not (ver and isinstance(key, str) and isinstance(e, dict)):
+    for raw_key, e in plats.items():
+        if not (ver and isinstance(raw_key, str) and isinstance(e, dict)):
             continue
+        key = _PLATFORM_ALIASES.get(raw_key, raw_key)
         url, sha, size = e.get("url"), e.get("sha256"), e.get("size")
+        sig = e.get("signature", "")
+        if not isinstance(sig, str):
+            continue
         if not (isinstance(url, str) and _https(url) and isinstance(sha, str) and SHA.fullmatch(sha.lower())
                 and isinstance(size, int) and not isinstance(size, bool) and size > 0):
             continue
-        out[key] = {"url": url, "sha256": sha.lower(), "size": size}
-    return {"engine": ver, "platforms": out}
+        out[key] = {"url": url, "sha256": sha.lower(), "size": size, "signature": sig.strip()}
+    return {"engine": ver, "platforms": out, "public_key": pub}
 
 
 def _https(url):
@@ -125,52 +136,95 @@ def _is_rosetta():
 
 
 def platform_key():
-    """mac-arm64, mac-intel, windows-x64 or linux-x64 for this computer, or "" for any other."""
+    """darwin-arm64, darwin-x86_64, windows-x64 or linux-x86_64 for this computer, or "" for any other."""
     s = platform.system().lower()
     m = platform.machine().lower()
     if s == "darwin":
         if m in ("arm64", "aarch64"):
-            return "mac-arm64"
+            return "darwin-arm64"
         if m in ("x86_64", "amd64"):
-            return "mac-arm64" if _is_rosetta() else "mac-intel"
+            return "darwin-arm64" if _is_rosetta() else "darwin-x86_64"
         return ""
     if s == "windows":
         return "windows-x64" if m in ("amd64", "x86_64", "arm64", "aarch64") else ""
     if s == "linux":
-        return "linux-x64" if m in ("x86_64", "amd64") else ""
+        return "linux-x86_64" if m in ("x86_64", "amd64") else ""
     return ""
 
 
+def _canonical_key(key=None):
+    k = platform_key() if key is None else key
+    return _PLATFORM_ALIASES.get(k, k)
+
+
 def studio_supported():
-    """True only on Apple-silicon Macs (including x86_64 Python running under Rosetta)."""
-    return platform_key() == "mac-arm64"
+    """True when the shipped manifest has a valid engine archive for this computer's platform."""
+    return bool(manifest()["platforms"].get(_canonical_key()))
 
 
 def _place(key=None):
-    key = platform_key() if key is None else key
+    key = _canonical_key(key)
     return _PLACE.get(key.split("-")[0], "this computer") if key else "this computer"
 
 
 def entry():
     """The archive for this computer in the shipped manifest, or None (no address published for it)."""
-    if not studio_supported():
-        return None
-    return manifest()["platforms"].get(platform_key())
+    return manifest()["platforms"].get(_canonical_key())
 
 
 def unavailable_message():
     """Why nothing can be added here, in one plain sentence."""
     key = platform_key()
-    if key == "mac-intel":
+    if key in ("darwin-x86_64", "mac-intel"):
         return "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
     if key.startswith("windows") or platform.system().lower() == "windows":
         return "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW."
-    plats = manifest()["platforms"]
-    if not plats:
-        return NOT_YET + ("" if key.startswith("mac") else f" It is being made for the Mac first, so it is not yet for {_place(key)}.")
-    if key.startswith("mac") and any(k.startswith("mac") for k in plats):     # the other kind of Mac has one: say which has not
-        return f"HypnoMix Studio is not available for {'Intel Macs' if key == 'mac-intel' else 'Apple-silicon Macs'} yet."
-    return f"HypnoMix Studio is not available for {_place(key)} yet."
+    if key.startswith("linux") or platform.system().lower() == "linux":
+        return "HypnoMix Studio is coming later for Linux; HypnoMix Standalone works with Live, REAPER or another DAW."
+    if key in ("darwin-arm64", "mac-arm64"):
+        return "HypnoMix Studio is coming later for Apple-silicon Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
+    return "HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW."
+
+
+def verify_signature(arc, digest, signature, public_key=None):
+    """Verify a detached signature over the downloaded archive using openssl.
+    Accepts 'ed25519:<b64>', 'rsa-sha256:<b64>', or raw '<b64>' (defaulting to rsa-sha256).
+    Returns True only when the signature is valid for the archive and public key."""
+    if not signature or not isinstance(signature, str):
+        return False
+    pem = (public_key or PUBLIC_KEY_PEM or "").strip()
+    if not pem:
+        return False
+    alg = "rsa-sha256"
+    raw_b64 = signature.strip()
+    if ":" in raw_b64:
+        prefix, rest = raw_b64.split(":", 1)
+        if prefix.lower() in ("ed25519", "rsa-sha256"):
+            alg, raw_b64 = prefix.lower(), rest.strip()
+        else:
+            return False
+    try:
+        sig_bytes = base64.b64decode(raw_b64, validate=True)
+        if not sig_bytes:
+            return False
+    except Exception:
+        return False
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            key_path = Path(td) / "pub.pem"
+            sig_path = Path(td) / "archive.sig"
+            key_path.write_text(pem + "\n", encoding="utf-8")
+            sig_path.write_bytes(sig_bytes)
+            if alg == "ed25519":
+                cmd = ["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(key_path),
+                       "-rawin", "-in", str(arc), "-sigfile", str(sig_path)]
+            else:
+                cmd = ["openssl", "dgst", "-sha256", "-verify", str(key_path),
+                       "-signature", str(sig_path), str(arc)]
+            r = subprocess.run(cmd, capture_output=True, timeout=15)
+            return r.returncode == 0
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------- where it lives
@@ -183,7 +237,8 @@ def root():
 
 
 def program(ver):
-    return root() / ver / "bin" / NAME
+    exe = NAME + ".exe" if (os.name == "nt" or platform_key().startswith("windows")) else NAME
+    return root() / ver / "bin" / exe
 
 
 def _vkey(v):
@@ -316,7 +371,7 @@ def _size_text(n):
 
 def state():
     """Everything a page or a command says about the add-on."""
-    m, key = manifest(), platform_key()
+    m, key = manifest(), _canonical_key()
     sup = studio_supported()
     e = m["platforms"].get(key) if sup else None
     have = installed_versions()
@@ -369,6 +424,8 @@ NOTICE_TESTS = (re.compile(r"general public licen[sc]e", re.I),
                 re.compile(r"https?://|will be published with the first release that includes the engine", re.I),
                 re.compile(r"(version|commit|revision|built from)[^A-Za-z0-9\n]+[A-Za-z0-9._-]*[0-9a-f.]{4,}", re.I))
 HOME_PATH = re.compile(rb"/Users/(?!Shared/)[A-Za-z0-9._-]+/")
+HOME_PATH_WIN = re.compile(rb"[A-Za-z]:[/\\]Users[/\\](?!Public[/\\])[A-Za-z0-9._-]+[/\\]")
+HOME_PATH_LINUX = re.compile(rb"/home/[A-Za-z0-9._-]+/")
 NO_LICENCE = "the engine kit has no licence text: COPYING (the GNU General Public License) must be at the top of the kit"
 NO_NOTICE = ("the engine kit has no source notice: SOURCE.txt must say the licence (GNU General Public License, version 2 or "
              "later), that the source is available and where or when it is published, and the version or commit it was built from")
@@ -418,9 +475,14 @@ def kit_problems(kit, builder=False):
     kit, bad = Path(kit), []
     if not kit.is_dir() or kit.is_symlink():
         return [f"no engine kit folder: {kit.name}"]
-    for rel in ("bin/" + NAME, "lib/" + NAME):
+    win_bin = kit / "bin" / (NAME + ".exe")
+    if win_bin.is_file() and not win_bin.is_symlink():
+        required = ("bin/" + NAME + ".exe",)
+    else:
+        required = ("bin/" + NAME, "lib/" + NAME)
+    for rel in required:
         p = kit / rel
-        if not (p.is_file() and not p.is_symlink() and os.access(p, os.X_OK)):
+        if not (p.is_file() and not p.is_symlink() and (rel.endswith(".exe") or os.access(p, os.X_OK))):
             return [f"this is not a HypnoMix Studio engine kit (no {rel})"]
     try:
         lic = kit / "COPYING"
@@ -438,7 +500,7 @@ def kit_problems(kit, builder=False):
         links = [p for p in _files(kit) if p.is_symlink()]
         if links:
             bad.append("the engine kit has symbolic links (a link could point out of the folder it is added to)")
-        pats = [HOME_PATH] + (_builder_strings() if builder else [])
+        pats = [HOME_PATH, HOME_PATH_WIN, HOME_PATH_LINUX] + (_builder_strings() if builder else [])
         hits = sorted({str(p.relative_to(kit)) for p in _files(kit) if p.is_file() and not p.is_symlink()
                        and any(_has(p, q) for q in pats)})
         if hits:
@@ -532,6 +594,11 @@ def _install(progress, cancel):
             _rm(arc)
             raise AddonError("The download is not the file the project published (its SHA-256 fingerprint does not match), "
                              "so it was deleted and nothing was added. Try again later.")
+        if e.get("signature"):                                      # BEFORE anything is unpacked
+            if not verify_signature(arc, digest, e["signature"], m.get("public_key")):
+                _rm(arc)
+                raise AddonError("The download's signature could not be verified, so it was deleted and nothing was added. "
+                                 "Try again later.")
         JOB.update(status="unpacking")
         kit = stage / "kit"
         try:

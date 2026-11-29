@@ -1,0 +1,312 @@
+# Builds the four HypnoMix Studio engine add-on kits (darwin-arm64, darwin-x86_64, windows-x64, linux-x86_64),
+# fills in hypnomix/app/engine_addon.json with url, size, sha256 and signature, and attaches the kits to a
+# DRAFT GitHub release only.
+#
+# Signing secrets (named placeholders — the owner supplies real keys when ready):
+#   MACOS_CERT_P12, MACOS_CERT_PASSWORD, MACOS_SIGN_ID     Developer ID Application certificate for macOS codesign
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD            Apple notarisation credentials for macOS kits
+#   WINDOWS_CERT_PFX, WINDOWS_CERT_PASSWORD                Authenticode certificate (.pfx, base64) for Windows kit
+#   WINDOWS_TIMESTAMP_URL                                  RFC 3161 timestamp server URL for signtool.exe
+#   ENGINE_SIGN_KEY_PEM                                    Private key (PEM) for detached archive signatures
+name: engine-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: "hypnomix-daw ref (tag, branch or commit)"
+        required: true
+        default: "main"
+      engine_version:
+        description: "Engine version string (e.g. 0.4.4)"
+        required: true
+        default: "0.4.4"
+      release_tag:
+        description: "Draft release tag on hypnomix (e.g. v0.4.4)"
+        required: true
+        default: "v0.4.4"
+
+permissions:
+  contents: read
+
+jobs:
+  build-darwin-arm64:
+    runs-on: macos-14
+    env:
+      PLATFORM: darwin-arm64
+      HAS_MAC_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+      HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout engine source (r29 mac-arm64)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: drtranceypants/hypnomix-daw
+          ref: ${{ inputs.engine_ref }}
+          path: engine-src
+      - name: Build darwin-arm64 engine kit
+        run: |
+          mkdir -p dist
+          ./engine-src/scripts/build_kit_mac.sh arm64 "$RUNNER_TEMP/kit"
+      - name: Codesign macOS kit (placeholder until owner supplies secrets)
+        if: ${{ env.HAS_MAC_CERT == 'true' }}
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+        run: |
+          kc="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p ci "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p ci "$kc"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          find "$RUNNER_TEMP/kit" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) -print0 | \
+            xargs -0 -I{} codesign --force --options runtime --timestamp --sign "$SIGN_ID" "{}"
+      - name: Notarise macOS kit (placeholder until owner supplies secrets)
+        if: ${{ env.HAS_MAC_CERT == 'true' && env.HAS_NOTARY == 'true' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ditto -c -k --keepParent "$RUNNER_TEMP/kit" "$RUNNER_TEMP/kit.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/kit.zip" --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+      - name: Pack and sign archive
+        env:
+          SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}
+        run: |
+          arc="dist/HypnoMix-engine-${{ inputs.engine_version }}-${PLATFORM}.tar.gz"
+          python3 packaging/mac/pack_engine.py "$RUNNER_TEMP/kit" "$arc"
+          if [ "$HAS_SIGN_KEY" = "true" ]; then
+            printf '%s\n' "$SIGN_KEY_PEM" > "$RUNNER_TEMP/sign.pem"
+            sig=$(openssl dgst -sha256 -sign "$RUNNER_TEMP/sign.pem" "$arc" | base64 | tr -d '\n')
+            printf 'rsa-sha256:%s' "$sig" > "${arc}.sig"
+            rm -f "$RUNNER_TEMP/sign.pem"
+          else
+            : > "${arc}.sig"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-darwin-arm64
+          path: dist/HypnoMix-engine-*
+          if-no-files-found: error
+
+  build-darwin-x86_64:
+    runs-on: macos-13
+    env:
+      PLATFORM: darwin-x86_64
+      HAS_MAC_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+      HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout engine source (r29 mac-intel)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: drtranceypants/hypnomix-daw
+          ref: ${{ inputs.engine_ref }}
+          path: engine-src
+      - name: Build darwin-x86_64 engine kit
+        run: |
+          mkdir -p dist
+          ./engine-src/scripts/build_kit_mac.sh x86_64 "$RUNNER_TEMP/kit"
+      - name: Codesign macOS kit (placeholder until owner supplies secrets)
+        if: ${{ env.HAS_MAC_CERT == 'true' }}
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+        run: |
+          kc="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p ci "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p ci "$kc"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          find "$RUNNER_TEMP/kit" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) -print0 | \
+            xargs -0 -I{} codesign --force --options runtime --timestamp --sign "$SIGN_ID" "{}"
+      - name: Notarise macOS kit (placeholder until owner supplies secrets)
+        if: ${{ env.HAS_MAC_CERT == 'true' && env.HAS_NOTARY == 'true' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ditto -c -k --keepParent "$RUNNER_TEMP/kit" "$RUNNER_TEMP/kit.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/kit.zip" --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+      - name: Pack and sign archive
+        env:
+          SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}
+        run: |
+          arc="dist/HypnoMix-engine-${{ inputs.engine_version }}-${PLATFORM}.tar.gz"
+          python3 packaging/mac/pack_engine.py "$RUNNER_TEMP/kit" "$arc"
+          if [ "$HAS_SIGN_KEY" = "true" ]; then
+            printf '%s\n' "$SIGN_KEY_PEM" > "$RUNNER_TEMP/sign.pem"
+            sig=$(openssl dgst -sha256 -sign "$RUNNER_TEMP/sign.pem" "$arc" | base64 | tr -d '\n')
+            printf 'rsa-sha256:%s' "$sig" > "${arc}.sig"
+            rm -f "$RUNNER_TEMP/sign.pem"
+          else
+            : > "${arc}.sig"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-darwin-x86_64
+          path: dist/HypnoMix-engine-*
+          if-no-files-found: error
+
+  build-windows-x64:
+    runs-on: windows-latest
+    env:
+      PLATFORM: windows-x64
+      HAS_WIN_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+      HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout engine source (r29 windows-x64)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: drtranceypants/hypnomix-daw
+          ref: ${{ inputs.engine_ref }}
+          path: engine-src
+      - name: Build windows-x64 engine kit
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          ./engine-src/scripts/build_kit_windows.ps1 -OutDir "$env:RUNNER_TEMP\kit"
+      - name: Authenticode-sign Windows kit (placeholder until owner supplies secrets)
+        if: ${{ env.HAS_WIN_CERT == 'true' }}
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $pfx = "$env:RUNNER_TEMP\cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          $ts = if ($env:TIMESTAMP_URL) { $env:TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          Get-ChildItem "$env:RUNNER_TEMP\kit" -Recurse -Include *.exe,*.dll | ForEach-Object {
+            signtool.exe sign /fd SHA256 /f $pfx /p $env:PFX_PASSWORD /tr $ts /td SHA256 $_.FullName
+          }
+          Remove-Item -Force $pfx
+      - name: Pack and sign archive
+        shell: pwsh
+        env:
+          SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}
+        run: |
+          $arc = "dist/HypnoMix-engine-${{ inputs.engine_version }}-$env:PLATFORM.tar.gz"
+          python packaging/mac/pack_engine.py "$env:RUNNER_TEMP\kit" "$arc"
+          if ($env:HAS_SIGN_KEY -eq "true") {
+            Set-Content -Path "$env:RUNNER_TEMP\sign.pem" -Value $env:SIGN_KEY_PEM -NoNewline
+            $sigBytes = openssl dgst -sha256 -sign "$env:RUNNER_TEMP\sign.pem" "$arc"
+            $sig = [Convert]::ToBase64String([Text.Encoding]::Default.GetBytes($sigBytes))
+            Set-Content -Path "${arc}.sig" -Value "rsa-sha256:$sig" -NoNewline
+            Remove-Item -Force "$env:RUNNER_TEMP\sign.pem"
+          } else {
+            Set-Content -Path "${arc}.sig" -Value "" -NoNewline
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-windows-x64
+          path: dist/HypnoMix-engine-*
+          if-no-files-found: error
+
+  build-linux-x86_64:
+    runs-on: ubuntu-22.04
+    env:
+      PLATFORM: linux-x86_64
+      HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout engine source (r29 linux-x86_64)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: drtranceypants/hypnomix-daw
+          ref: ${{ inputs.engine_ref }}
+          path: engine-src
+      - name: Build linux-x86_64 engine kit
+        run: |
+          mkdir -p dist
+          ./engine-src/scripts/build_kit_linux.sh "$RUNNER_TEMP/kit"
+      - name: Pack and sign archive
+        env:
+          SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}
+        run: |
+          arc="dist/HypnoMix-engine-${{ inputs.engine_version }}-${PLATFORM}.tar.gz"
+          python3 packaging/mac/pack_engine.py "$RUNNER_TEMP/kit" "$arc"
+          if [ "$HAS_SIGN_KEY" = "true" ]; then
+            printf '%s\n' "$SIGN_KEY_PEM" > "$RUNNER_TEMP/sign.pem"
+            sig=$(openssl dgst -sha256 -sign "$RUNNER_TEMP/sign.pem" "$arc" | base64 | tr -d '\n')
+            printf 'rsa-sha256:%s' "$sig" > "${arc}.sig"
+            rm -f "$RUNNER_TEMP/sign.pem"
+          else
+            : > "${arc}.sig"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-linux-x86_64
+          path: dist/HypnoMix-engine-*
+          if-no-files-found: error
+
+  draft-release:
+    needs: [build-darwin-arm64, build-darwin-x86_64, build-windows-x64, build-linux-x86_64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: engine-*
+          path: dist
+          merge-multiple: true
+      - name: Fill in engine_addon.json for all four platforms
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+
+          ver = "${{ inputs.engine_version }}"
+          tag = "${{ inputs.release_tag }}"
+          base_url = f"https://github.com/drtranceypants/hypnomix/releases/download/{tag}"
+          manifest_path = Path("hypnomix/app/engine_addon.json")
+          data = json.loads(manifest_path.read_text(encoding="utf-8"))
+          data["engine"] = ver
+          platforms = {}
+          for key in ("darwin-arm64", "darwin-x86_64", "windows-x64", "linux-x86_64"):
+              name = f"HypnoMix-engine-{ver}-{key}.tar.gz"
+              arc = Path("dist") / name
+              h = hashlib.sha256()
+              with open(arc, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              sig_file = Path("dist") / (name + ".sig")
+              sig = sig_file.read_text(encoding="utf-8").strip() if sig_file.is_file() else ""
+              platforms[key] = {
+                  "url": f"{base_url}/{name}",
+                  "sha256": h.hexdigest(),
+                  "size": arc.stat().st_size,
+                  "signature": sig,
+              }
+          data["platforms"] = platforms
+          out = json.dumps(data, indent=2) + "\n"
+          manifest_path.write_text(out, encoding="utf-8")
+          (Path("dist") / "engine_addon.json").write_text(out, encoding="utf-8")
+          PY
+      - name: Attach kits and engine_addon.json to a draft release only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --title "HypnoMix $TAG (engine kits draft)" \
+              --notes "Draft release carrying the four HypnoMix Studio engine kits and generated engine_addon.json. Review and publish manually."
+          fi
+          gh release upload "$TAG" dist/HypnoMix-engine-*.tar.gz dist/engine_addon.json --clobber
