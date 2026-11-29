@@ -146,6 +146,10 @@
           if (typeof ed.startBeats === 'number' && ed.startBeats !== item.startRegionBeats) { item.startRegionBeats = Math.max(0, ed.startBeats); dirty = true; }
           if (typeof ed.deltaBeats === 'number' && ed.deltaBeats !== 0) { item.startRegionBeats = Math.max(0, item.startRegionBeats + ed.deltaBeats); dirty = true; }
           if (typeof ed.lengthBeats === 'number' && ed.lengthBeats !== item.lengthBeats) { item.lengthBeats = Math.max(1 / 64, ed.lengthBeats); dirty = true; }
+          if (typeof ed.probability === 'number') {
+            const p = Math.max(0, Math.min(100, Math.round(ed.probability)));
+            if (p !== (typeof item.probability === 'number' ? item.probability : 100)) { item.probability = p; dirty = true; }
+          }
           if (dirty) changed++; else unchanged++;
         });
         store.set(rid, list.filter((n) => !toDelete.has(n.noteId)));

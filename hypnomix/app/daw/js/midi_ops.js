@@ -1,0 +1,233 @@
+/* HypnoMix Studio · Piano Roll Groove Pool / Swing & MIDI Ops (r35-live-groove-swing-midi-ops).
+   Pure note-math helpers for Groove/Swing, Legato, Invert, Reverse, ×2/÷2 Speed,
+   and per-note Probability / Chance. Used by pianoroll.js and tested directly in Node. */
+(function () {
+  'use strict';
+  const HX = (window.HX = window.HX || {});
+
+  const MIN_PITCH = 0;
+  const MAX_PITCH = 127;
+  const MIN_LEN = 1 / 64;
+  const EPS = 1e-6;
+
+  const GROOVES = {
+    straight:   { label: 'Straight (0%)',      division: '1/16', amount: 0 },
+    mpc_54:     { label: 'MPC 16th 54%',       division: '1/16', amount: 24 },
+    mpc_58:     { label: 'MPC 16th 58%',       division: '1/16', amount: 48 },
+    mpc_62:     { label: 'MPC 16th 62%',       division: '1/16', amount: 72 },
+    triplet_16: { label: 'Swing 16th Triplet', division: '1/16', amount: 67 },
+    triplet_8:  { label: 'Swing 8th Triplet',  division: '1/8',  amount: 67 },
+    shuffle_8:  { label: 'Shuffle 8th Heavy',  division: '1/8',  amount: 85 },
+  };
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function round6(v) {
+    return Number(v.toFixed(6));
+  }
+
+  function normalizeProbability(v) {
+    if (typeof v !== 'number' || isNaN(v)) return 100;
+    return clamp(Math.round(v), 0, 100);
+  }
+
+  function cloneNote(n) {
+    const out = {
+      noteId: n.noteId != null ? String(n.noteId) : '',
+      t: Number(n.t) || 0,
+      len: Math.max(MIN_LEN, Number(n.len) || MIN_LEN),
+      pitch: clamp(Math.round(n.pitch != null ? n.pitch : 60), MIN_PITCH, MAX_PITCH),
+      vel: clamp(Math.round(n.vel != null ? n.vel : 100), 1, 127),
+      channel: typeof n.channel === 'number' ? n.channel : 1,
+    };
+    if (typeof n.probability === 'number' && !isNaN(n.probability)) {
+      out.probability = normalizeProbability(n.probability);
+    }
+    return out;
+  }
+
+  function divisionToBeats(div) {
+    if (typeof div === 'number' && div > 0) return div;
+    if (div === '1/8' || div === '8' || div === '8th' || div === '0.5') return 0.5;
+    return 0.25; /* default 1/16 */
+  }
+
+  /* ── Groove / Swing (0%–100% on 8th or 16th off-beats) ── */
+  function swing(notes, opts) {
+    const o = opts || {};
+    const preset = o.groove && GROOVES[o.groove] ? GROOVES[o.groove] : null;
+    const amount = clamp(Number(o.amount != null ? o.amount : (preset ? preset.amount : 50)), 0, 100);
+    const step = divisionToBeats(o.division != null ? o.division : (preset ? preset.division : '1/16'));
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    if (!out.length || amount <= 0) {
+      return { notes: out, edits, label: 'Apply groove / swing' };
+    }
+    const maxShift = step * 0.5; /* 100% swing delays off-beat by half a grid step */
+    const shift = (amount / 100) * maxShift;
+    const tol = step * 0.25;
+
+    out.forEach((n) => {
+      const idx = Math.round(n.t / step);
+      const gridT = idx * step;
+      if (idx % 2 === 1 && Math.abs(n.t - gridT) <= tol + EPS) {
+        const newT = round6(Math.max(0, n.t + shift));
+        if (Math.abs(newT - n.t) > EPS) {
+          n.t = newT;
+          edits.push({ noteId: n.noteId, start: newT });
+        }
+      }
+    });
+    return { notes: out, edits, label: 'Apply groove / swing' };
+  }
+
+  /* ── Legato (extend each note to the next note's start, avoiding overlap) ── */
+  function legato(notes, opts) {
+    const o = opts || {};
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    if (!out.length) return { notes: out, edits, label: 'Legato notes' };
+
+    const starts = Array.from(new Set(out.map((n) => round6(n.t)))).sort((a, b) => a - b);
+    const clipEnd = typeof o.clipEnd === 'number' && o.clipEnd > 0 ? o.clipEnd : null;
+
+    out.forEach((n) => {
+      const curT = round6(n.t);
+      let nextT = null;
+      for (let i = 0; i < starts.length; i++) {
+        if (starts[i] > curT + EPS) {
+          nextT = starts[i];
+          break;
+        }
+      }
+      if (nextT != null) {
+        const newLen = Math.max(MIN_LEN, round6(nextT - n.t));
+        if (Math.abs(newLen - n.len) > EPS) {
+          n.len = newLen;
+          edits.push({ noteId: n.noteId, length: newLen });
+        }
+      } else if (clipEnd != null && clipEnd > n.t + MIN_LEN) {
+        const newLen = Math.max(MIN_LEN, round6(clipEnd - n.t));
+        if (Math.abs(newLen - n.len) > EPS) {
+          n.len = newLen;
+          edits.push({ noteId: n.noteId, length: newLen });
+        }
+      }
+    });
+    return { notes: out, edits, label: 'Legato notes' };
+  }
+
+  /* ── Invert (mirror note pitches around the selection's vertical center) ── */
+  function invert(notes) {
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    if (out.length < 2) return { notes: out, edits, label: 'Invert notes' };
+
+    let minP = MAX_PITCH;
+    let maxP = MIN_PITCH;
+    out.forEach((n) => {
+      if (n.pitch < minP) minP = n.pitch;
+      if (n.pitch > maxP) maxP = n.pitch;
+    });
+
+    out.forEach((n) => {
+      const newPitch = clamp(Math.round(minP + maxP - n.pitch), MIN_PITCH, MAX_PITCH);
+      if (newPitch !== n.pitch) {
+        n.pitch = newPitch;
+        edits.push({ noteId: n.noteId, pitch: newPitch });
+      }
+    });
+    return { notes: out, edits, label: 'Invert notes' };
+  }
+
+  /* ── Reverse (reverse note start positions within the selection span) ── */
+  function reverse(notes) {
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    if (out.length < 2) return { notes: out, edits, label: 'Reverse notes' };
+
+    let minT = Infinity;
+    let maxEnd = -Infinity;
+    out.forEach((n) => {
+      if (n.t < minT) minT = n.t;
+      if (n.t + n.len > maxEnd) maxEnd = n.t + n.len;
+    });
+
+    out.forEach((n) => {
+      const newT = round6(Math.max(0, minT + maxEnd - (n.t + n.len)));
+      if (Math.abs(newT - n.t) > EPS) {
+        n.t = newT;
+        edits.push({ noteId: n.noteId, start: newT });
+      }
+    });
+    return { notes: out, edits, label: 'Reverse notes' };
+  }
+
+  /* ── ×2 / ÷2 Speed (double or halve note start offsets and lengths) ── */
+  function scaleTime(notes, opts) {
+    const o = opts || {};
+    const factor = Number(o.factor) === 0.5 ? 0.5 : 2;
+    const label = factor > 1 ? 'Double note timing (×2)' : 'Halve note timing (÷2)';
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    if (!out.length) return { notes: out, edits, label };
+
+    let anchor = Infinity;
+    out.forEach((n) => { if (n.t < anchor) anchor = n.t; });
+
+    out.forEach((n) => {
+      const newT = round6(Math.max(0, anchor + (n.t - anchor) * factor));
+      const newLen = Math.max(MIN_LEN, round6(n.len * factor));
+      const tChanged = Math.abs(newT - n.t) > EPS;
+      const lenChanged = Math.abs(newLen - n.len) > EPS;
+      if (tChanged || lenChanged) {
+        n.t = newT;
+        n.len = newLen;
+        const ed = { noteId: n.noteId };
+        if (tChanged) ed.start = newT;
+        if (lenChanged) ed.length = newLen;
+        edits.push(ed);
+      }
+    });
+    return { notes: out, edits, label };
+  }
+
+  function doubleTime(notes, opts) {
+    return scaleTime(notes, Object.assign({}, opts, { factor: 2 }));
+  }
+
+  function halfTime(notes, opts) {
+    return scaleTime(notes, Object.assign({}, opts, { factor: 0.5 }));
+  }
+
+  /* ── Probability / Chance (0%–100% per-note metadata) ── */
+  function setProbability(notes, opts) {
+    const o = opts || {};
+    const prob = normalizeProbability(o.probability != null ? o.probability : (o.chance != null ? o.chance : 100));
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    out.forEach((n) => {
+      const prev = normalizeProbability(n.probability);
+      if (prev !== prob) {
+        n.probability = prob;
+        edits.push({ noteId: n.noteId, probability: prob });
+      }
+    });
+    return { notes: out, edits, label: 'Set note probability' };
+  }
+
+  HX.midiOps = {
+    GROOVES,
+    normalizeProbability,
+    swing,
+    legato,
+    invert,
+    reverse,
+    scaleTime,
+    doubleTime,
+    halfTime,
+    setProbability,
+  };
+})();
