@@ -966,6 +966,8 @@
           } });
         }
       }
+      items.push({ label: 'Duplicate', run: () => HX.duplicateClip && HX.duplicateClip(c.id) });
+      items.push({ label: 'Consolidate', run: () => HX.consolidateClip && HX.consolidateClip(c.id) });
       items.push({ label: c.muted ? 'Unmute' : 'Mute', run: () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: row.t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]) });
       items.push({ label: 'Delete', run: () => HX.commit('Delete ' + c.name, [{ trackId: row.t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: row.t.clips.indexOf(c) }, after: null }]) });
       const btns = items.map((it) => h('button.clip-menu-item', { type: 'button', role: 'menuitem', onclick: () => { closeClipMenu(); it.run(); } }, it.label));
@@ -997,7 +999,7 @@
     });
     const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize', xfade: 'ew-resize' };
     const INFO = {
-      move: 'drag to move (to another track too) · click = playhead · ⌘E split at the playhead · ⌥⌘F crossfade · 0 mute · ⌫ delete · ⌘-drag = no snap',
+      move: 'drag to move (to another track too) · click = playhead · ⌘E split · ⌘D duplicate · ⌘J consolidate · ⌥⌘F crossfade · 0 mute · ⌫ delete · ⌘-drag = no snap',
       trimL: 'drag to trim the start', trimR: 'drag to trim the end', fadeIn: 'drag the fade-in handle', fadeOut: 'drag the fade-out handle', gain: 'drag the clip gain line up or down (shift = fine)',
     };
     lanesWrap.addEventListener('mousemove', (e) => {
@@ -1060,7 +1062,53 @@
   }
   const canHold = (t, c) => !t.isReturn && !t.isMaster && (c.kind === 'midi' ? t.kind === 'midi' : t.kind === 'audio');
 
-  /* ── clip keys (Live's): ⌘E split at the playhead, 0 mute, Delete / Backspace remove ── */
+  let dupSeq = 0, consSeq = 0;
+  HX.duplicateClip = function (clipId) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to duplicate'); return false; }
+    const c = f.clip, t = f.track;
+    const newId = c.id + '.dup' + (++dupSeq);
+    const start = c.start + c.len;
+    return HX.commit('Duplicate ' + c.name, [{
+      trackId: t.id,
+      param: 'regionDuplicate',
+      key: c.id,
+      before: null,
+      after: { id: newId, start, len: c.len, clip: Object.assign({}, c) },
+    }]);
+  };
+  HX.consolidateClip = function (clipId) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    let t = f ? f.track : HX.track(S.ui.trackId);
+    let start, end, anchorId, label;
+    if (f) {
+      start = f.clip.start;
+      end = f.clip.start + f.clip.len;
+      anchorId = f.clip.id;
+      label = f.clip.name;
+    } else if (t && S.transport && S.transport.loop && S.transport.loopEnd > S.transport.loopStart) {
+      start = S.transport.loopStart;
+      end = S.transport.loopEnd;
+      anchorId = null;
+      label = t.name;
+    } else {
+      HX.toast('Select a clip to consolidate');
+      return false;
+    }
+    const affected = (t.clips || []).filter((c) => c.start < end - 1e-6 && c.start + c.len > start + 1e-6);
+    if (!affected.length) { HX.toast('No clips in range to consolidate'); return false; }
+    const newId = (anchorId || t.id) + '.cons' + (++consSeq);
+    const name = label.replace(/\s*\(consolidated\)$/i, '') + ' (consolidated)';
+    return HX.commit('Consolidate ' + label, [{
+      trackId: t.id,
+      param: 'regionConsolidate',
+      key: anchorId || affected[0].id,
+      before: { clips: affected.map((c) => Object.assign({}, c)), clipId: S.ui.clipId },
+      after: { id: newId, start, end, name, kind: t.kind === 'midi' ? 'midi' : 'audio', mode: 'render' },
+    }]);
+  };
+
+  /* ── clip keys (Live's): ⌘E split at the playhead, ⌘D duplicate, ⌘J consolidate, 0 mute, Delete / Backspace remove ── */
   const typingNow = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable;
   document.addEventListener('keydown', (e) => {
     if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
@@ -1072,6 +1120,12 @@
       const at = HX.pos(), c = f.clip;
       if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) return HX.toast('Put the playhead inside ' + c.name + ' to split it (click the clip where you want the cut)');
       HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }]);
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      HX.duplicateClip();
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      HX.consolidateClip();
     } else if (mod && e.altKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       const near = (p) => { const r = lanesWrap.getBoundingClientRect(); return { x: r.left + HX.clamp(X(p.center), 0, r.width), y: r.top + 24 }; };
