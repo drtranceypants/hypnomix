@@ -140,14 +140,20 @@
   }
 
   function cloneNotes(list) {
-    return (list || []).map((n) => ({
-      noteId: n.noteId != null ? String(n.noteId) : '',
-      t: n.t,
-      len: n.len,
-      pitch: n.pitch,
-      vel: n.vel,
-      channel: typeof n.channel === 'number' ? n.channel : 1,
-    }));
+    return (list || []).map((n) => {
+      const out = {
+        noteId: n.noteId != null ? String(n.noteId) : '',
+        t: n.t,
+        len: n.len,
+        pitch: n.pitch,
+        vel: n.vel,
+        channel: typeof n.channel === 'number' ? n.channel : 1,
+      };
+      if (typeof n.probability === 'number' && !isNaN(n.probability)) {
+        out.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
+      }
+      return out;
+    });
   }
 
   function pageGridBeats() {
@@ -562,6 +568,8 @@
     strum: [EDIT_TOOL], velocityRamp: [EDIT_TOOL], velocityRandomize: [EDIT_TOOL], humanizeTiming: [EDIT_TOOL],
     transposeScale: [EDIT_TOOL], chords: [IMPORT_TOOL], generateRhythm: [IMPORT_TOOL], generateSeed: [IMPORT_TOOL],
     arpeggiate: [EDIT_TOOL, IMPORT_TOOL], chop: [EDIT_TOOL, IMPORT_TOOL],
+    swing: [EDIT_TOOL], legato: [EDIT_TOOL], invert: [EDIT_TOOL], reverse: [EDIT_TOOL],
+    doubleTime: [EDIT_TOOL], halfTime: [EDIT_TOOL], setProbability: [EDIT_TOOL],
   };
   function midiToolAvailable(toolName) {
     const needs = MIDI_TOOL_NEEDS[toolName];
@@ -591,9 +599,13 @@
 
   function applyMidiTool(toolName, opts) {
     const f = currentPair();
-    if (!f || !HX.midiTools || !midiToolAvailable(toolName)) return null;
+    if (!f || !midiToolAvailable(toolName)) return null;
+    const isOp = ['swing', 'legato', 'invert', 'reverse', 'doubleTime', 'halfTime', 'setProbability'].indexOf(toolName) >= 0;
+    if (isOp && !HX.midiOps) return null;
+    if (!isOp && !HX.midiTools) return null;
     const c = f.clip;
     const MT = HX.midiTools;
+    const MO = HX.midiOps;
     const sel = selectedNotes(c);
     const useSel = sel.length > 0;
     const target = useSel ? sel : (c.notes || []);
@@ -610,7 +622,14 @@
 
     const before = cloneNotes(c.notes);
     let res = null;
-    if (toolName === 'strum') res = MT.strum(target, o);
+    if (toolName === 'swing') res = MO.swing(target, o);
+    else if (toolName === 'legato') res = MO.legato(target, o);
+    else if (toolName === 'invert') res = MO.invert(target, o);
+    else if (toolName === 'reverse') res = MO.reverse(target, o);
+    else if (toolName === 'doubleTime') res = MO.doubleTime(target, o);
+    else if (toolName === 'halfTime') res = MO.halfTime(target, o);
+    else if (toolName === 'setProbability') res = MO.setProbability(target, o);
+    else if (toolName === 'strum') res = MT.strum(target, o);
     else if (toolName === 'arpeggiate') res = MT.arpeggiate(target, o);
     else if (toolName === 'chop') res = MT.chop(target, o);
     else if (toolName === 'velocityRamp') res = MT.velocityRamp(target, o);
@@ -635,6 +654,7 @@
         if (ed.length != null) out.lengthBeats = ed.length;
         if (ed.pitch != null) out.note = ed.pitch;
         if (ed.velocity != null) out.velocity = ed.velocity;
+        if (ed.probability != null) out.probability = ed.probability;
         return out;
       });
       return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next });
@@ -805,10 +825,24 @@
       const nw = Math.max(4, n.len * state.zoom - 1);
       const ny = yOfPitch(n.pitch) + 1;
       if (nx + nw < 0 || nx > gw || ny + ROW_H < 0 || ny > gh) return;
+      const prob = typeof n.probability === 'number' ? Math.max(0, Math.min(100, Math.round(n.probability))) : 100;
       ctx.fillStyle = t.color || '#8eaab8';
       ctx.globalAlpha = 0.45 + (Math.max(1, Math.min(127, n.vel || 100)) / 127) * 0.55;
       ctx.fillRect(nx, ny, nw, ROW_H - 2);
       ctx.globalAlpha = 1;
+      if (prob < 100) {
+        const barH = 2;
+        const barY = ny + ROW_H - 2 - barH;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(nx, barY, nw, barH);
+        ctx.fillStyle = tx0;
+        ctx.fillRect(nx, barY, Math.max(1, Math.round(nw * (prob / 100))), barH);
+        if (nw >= 26) {
+          ctx.fillStyle = tx0;
+          ctx.font = '8px ' + mono;
+          ctx.fillText(prob + '%', nx + 2, ny + ROW_H - 4);
+        }
+      }
       if (state.selected.has(n.noteId)) {
         ctx.strokeStyle = tx0;
         ctx.lineWidth = 1.5;
@@ -1095,6 +1129,8 @@
     /* Chop and Arpeggiate replace notes, which needs one-step delete+add in the engine;
        hide them from the menu until that engine route exists. */
     const TOOL_DEFS = [
+      { id: 'swing', label: 'Groove / Swing…' },
+      { id: 'setProbability', label: 'Probability / Chance…' },
       { id: 'strum', label: 'Strum…' },
       { id: 'velocityRamp', label: 'Velocity Ramp…' },
       { id: 'velocityRandomize', label: 'Randomise Velocity…' },
@@ -1132,7 +1168,27 @@
       };
 
       const controls = [h('span.pr-tool-title', null, def.label.replace('…', ''))];
-      if (toolId === 'strum') {
+      if (toolId === 'swing') {
+        const grooveOpts = [['', 'Custom']].concat(
+          HX.midiOps && HX.midiOps.GROOVES
+            ? Object.keys(HX.midiOps.GROOVES).map((k) => [k, HX.midiOps.GROOVES[k].label])
+            : []
+        );
+        controls.push(selField('groove', 'Groove', grooveOpts, ''));
+        controls.push(selField('division', 'Grid', [['1/16', '1/16'], ['1/8', '1/8']], '1/16'));
+        controls.push(numField('amount', 'Swing %', 50, 0, 100, 1));
+        if (fields.groove) {
+          fields.groove.onchange = () => {
+            const g = HX.midiOps && HX.midiOps.GROOVES && HX.midiOps.GROOVES[fields.groove.value];
+            if (g) {
+              if (fields.division) fields.division.value = g.division;
+              if (fields.amount) fields.amount.value = String(g.amount);
+            }
+          };
+        }
+      } else if (toolId === 'setProbability') {
+        controls.push(numField('probability', 'Chance %', 80, 0, 100, 5));
+      } else if (toolId === 'strum') {
         controls.push(selField('direction', 'Dir', [['up', 'Up'], ['down', 'Down']], 'up'));
         controls.push(numField('ms', 'ms', 25, 0, 100, 1));
       } else if (toolId === 'arpeggiate') {
@@ -1169,7 +1225,13 @@
         type: 'button',
         onclick: () => {
           const o = {};
-          if (toolId === 'strum') { o.direction = fields.direction.value; o.ms = Number(fields.ms.value); }
+          if (toolId === 'swing') {
+            if (fields.groove && fields.groove.value) o.groove = fields.groove.value;
+            o.division = fields.division.value;
+            o.amount = Number(fields.amount.value);
+          } else if (toolId === 'setProbability') {
+            o.probability = Number(fields.probability.value);
+          } else if (toolId === 'strum') { o.direction = fields.direction.value; o.ms = Number(fields.ms.value); }
           else if (toolId === 'arpeggiate') { o.order = fields.order.value; o.rate = Number(fields.rate.value); o.gate = Number(fields.gatePct.value) / 100; }
           else if (toolId === 'chop') { o.parts = Number(fields.parts.value); }
           else if (toolId === 'velocityRamp') { o.from = Number(fields.from.value); o.to = Number(fields.to.value); }
@@ -1222,13 +1284,23 @@
       'data-info': 'Quantise selected notes (or all notes) to the active grid · ⌘U',
       onclick: () => quantiseNotes(),
     }, 'Quantise');
+    const opBtns = [];
+    if (HX.midiOps && midiToolAvailable('legato')) {
+      opBtns.push(
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Legato notes', title: 'Extend each note to the next note start', onclick: () => applyMidiTool('legato') }, 'Legato'),
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Invert notes', title: 'Mirror note pitches around selection center', onclick: () => applyMidiTool('invert') }, 'Inv'),
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Reverse notes', title: 'Reverse note positions in selection span', onclick: () => applyMidiTool('reverse') }, 'Rev'),
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Double note timing (×2)', title: 'Double note offsets and lengths', onclick: () => applyMidiTool('doubleTime') }, '×2'),
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Halve note timing (÷2)', title: 'Halve note offsets and lengths', onclick: () => applyMidiTool('halfTime') }, '÷2')
+      );
+    }
 
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
     const playhead = h('div.pr-playhead');
     const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
     const body = h('div.pr-body', null, keysCv, gridWrap);
-    const bar = h('div.pr-bar', null, gridSel, drawBtn, quantBtn, keySel, scaleSel, foldBtn, toolsSel, velEl, velDown, velUp, infoEl, mpeEl);
+    const bar = h('div.pr-bar', null, gridSel, drawBtn, quantBtn, keySel, scaleSel, foldBtn, toolsSel, ...opBtns, velEl, velDown, velUp, infoEl, mpeEl);
     const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, toolPanel, body);
 
     root.addEventListener('focusin', () => { state.focused = true; });
@@ -1299,6 +1371,7 @@
     relayoutRows,
     generatorRange,
     applyMidiTool,
+    applyMidiOp: applyMidiTool,
     midiToolAvailable,
     commitGesture,
     pickMemberChannel,
