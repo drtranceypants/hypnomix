@@ -1,0 +1,479 @@
+/* Hypnomix · Ableton Live 12-style MIDI Effects Rack (HX.midiFx).
+   Pure note-processing chain for 6 built-in MIDI effects:
+   Arpeggiator, Chord, Scale, Velocity, Note Length, Pitch.
+   Applies non-destructively in the rack and prints to a MIDI clip in one reversible undo step via HX.commit. */
+(function () {
+  'use strict';
+  const HX = (window.HX = window.HX || {});
+
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const SCALES = {
+    major: [0, 2, 4, 5, 7, 9, 11],
+    minor: [0, 2, 3, 5, 7, 8, 10],
+    dorian: [0, 2, 3, 5, 7, 9, 10],
+    phrygian: [0, 1, 3, 5, 7, 8, 10],
+    lydian: [0, 2, 4, 6, 7, 9, 11],
+    mixolydian: [0, 2, 4, 5, 7, 9, 10],
+    locrian: [0, 1, 3, 5, 6, 8, 10],
+    minor_pentatonic: [0, 3, 5, 7, 10],
+    major_pentatonic: [0, 2, 4, 7, 9],
+    blues: [0, 3, 5, 6, 7, 10],
+    harmonic_minor: [0, 2, 3, 5, 7, 8, 11],
+    chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  };
+
+  const CATALOG = [
+    {
+      type: 'arpeggiator',
+      name: 'Arpeggiator',
+      params: [
+        { key: 'style', label: 'Style', kind: 'select', options: [
+          { value: 'up', label: 'Up' },
+          { value: 'down', label: 'Down' },
+          { value: 'updown', label: 'UpDown' },
+          { value: 'random', label: 'Random' },
+        ], def: 'up' },
+        { key: 'rate', label: 'Rate', kind: 'select', options: [
+          { value: '1', label: '1/4' },
+          { value: '0.5', label: '1/8' },
+          { value: '0.25', label: '1/16' },
+          { value: '0.125', label: '1/32' },
+        ], def: 0.25, numeric: true },
+        { key: 'gate', label: 'Gate', kind: 'range', min: 0.1, max: 1.0, step: 0.05, def: 0.8, unit: '' },
+        { key: 'octaves', label: 'Octaves', kind: 'range', min: 1, max: 4, step: 1, def: 1, unit: 'oct' },
+      ],
+    },
+    {
+      type: 'chord',
+      name: 'Chord',
+      params: [
+        { key: 'shift1', label: 'Shift 1', kind: 'range', min: -24, max: 24, step: 1, def: 4, unit: 'st' },
+        { key: 'shift2', label: 'Shift 2', kind: 'range', min: -24, max: 24, step: 1, def: 7, unit: 'st' },
+        { key: 'shift3', label: 'Shift 3', kind: 'range', min: -24, max: 24, step: 1, def: 0, unit: 'st' },
+        { key: 'shift4', label: 'Shift 4', kind: 'range', min: -24, max: 24, step: 1, def: 0, unit: 'st' },
+      ],
+    },
+    {
+      type: 'scale',
+      name: 'Scale',
+      params: [
+        { key: 'root', label: 'Root', kind: 'select', options: NOTE_NAMES.map((n, i) => ({ value: String(i), label: n })), def: 0, numeric: true },
+        { key: 'mode', label: 'Mode', kind: 'select', options: [
+          { value: 'major', label: 'Major' },
+          { value: 'minor', label: 'Minor' },
+          { value: 'dorian', label: 'Dorian' },
+          { value: 'phrygian', label: 'Phrygian' },
+          { value: 'lydian', label: 'Lydian' },
+          { value: 'mixolydian', label: 'Mixolydian' },
+          { value: 'locrian', label: 'Locrian' },
+          { value: 'minor_pentatonic', label: 'Minor Pent' },
+          { value: 'major_pentatonic', label: 'Major Pent' },
+          { value: 'blues', label: 'Blues' },
+          { value: 'harmonic_minor', label: 'Harmonic Min' },
+          { value: 'chromatic', label: 'Chromatic' },
+        ], def: 'major' },
+      ],
+    },
+    {
+      type: 'velocity',
+      name: 'Velocity',
+      params: [
+        { key: 'outLow', label: 'Out Low', kind: 'range', min: 1, max: 127, step: 1, def: 1, unit: '' },
+        { key: 'outHigh', label: 'Out High', kind: 'range', min: 1, max: 127, step: 1, def: 127, unit: '' },
+        { key: 'drive', label: 'Drive', kind: 'range', min: -1, max: 1, step: 0.05, def: 0, unit: '' },
+        { key: 'random', label: 'Random', kind: 'range', min: 0, max: 64, step: 1, def: 0, unit: '' },
+      ],
+    },
+    {
+      type: 'note_length',
+      name: 'Note Length',
+      params: [
+        { key: 'mode', label: 'Mode', kind: 'select', options: [
+          { value: 'gate', label: 'Gate %' },
+          { value: 'fixed', label: 'Fixed Beats' },
+        ], def: 'gate' },
+        { key: 'gate', label: 'Gate', kind: 'range', min: 10, max: 400, step: 5, def: 100, unit: '%' },
+        { key: 'beats', label: 'Length', kind: 'range', min: 0.0625, max: 4, step: 0.0625, def: 0.5, unit: 'bt' },
+      ],
+    },
+    {
+      type: 'pitch',
+      name: 'Pitch',
+      params: [
+        { key: 'semitones', label: 'Pitch', kind: 'range', min: -48, max: 48, step: 1, def: 0, unit: 'st' },
+      ],
+    },
+  ];
+
+  const BY_TYPE = Object.create(null);
+  CATALOG.forEach((def) => { BY_TYPE[def.type] = def; });
+
+  let seq = 0;
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function cloneNote(n, idOverride) {
+    return {
+      noteId: idOverride || n.noteId || ('mfx_' + (++seq)),
+      t: Math.max(0, Number(n.t) || 0),
+      len: Math.max(0.03125, Number(n.len) || 0.25),
+      pitch: clamp(Math.round(Number(n.pitch) || 60), 0, 127),
+      vel: clamp(Math.round(Number(n.vel) || 100), 1, 127),
+      channel: clamp(Math.round(Number(n.channel) || 1), 1, 16),
+    };
+  }
+
+  function cloneNotes(notes) {
+    return (notes || []).map((n) => cloneNote(n));
+  }
+
+  function createEffect(type, overrides) {
+    const def = BY_TYPE[type];
+    if (!def) throw new Error('Unknown MIDI FX type: ' + type);
+    const params = {};
+    def.params.forEach((p) => { params[p.key] = p.def; });
+    if (overrides && typeof overrides === 'object') {
+      Object.keys(overrides).forEach((k) => {
+        if (k in params) params[k] = overrides[k];
+      });
+    }
+    return {
+      id: 'mfx_' + type + '_' + (++seq),
+      type: def.type,
+      name: def.name,
+      enabled: true,
+      params,
+    };
+  }
+
+  /* ── 1. Arpeggiator ── */
+  function applyArpeggiator(notes, params, opts) {
+    const list = cloneNotes(notes);
+    if (!list.length) return [];
+    const style = (params && params.style) || 'up';
+    const rate = Math.max(0.0625, Number(params && params.rate) || 0.25);
+    const gate = clamp(Number(params && params.gate) || 0.8, 0.05, 1.0);
+    const octaves = clamp(Math.round(Number(params && params.octaves) || 1), 1, 4);
+    const rng = (opts && typeof opts.rng === 'function') ? opts.rng : Math.random;
+
+    /* Group overlapping/simultaneous notes into chords by start time (within 1/64 beat) */
+    list.sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+    const groups = [];
+    for (const n of list) {
+      const g = groups[groups.length - 1];
+      if (g && Math.abs(n.t - g.t) <= 0.03125) {
+        g.notes.push(n);
+        g.end = Math.max(g.end, n.t + n.len);
+      } else {
+        groups.push({ t: n.t, end: n.t + n.len, notes: [n] });
+      }
+    }
+
+    const out = [];
+    for (const g of groups) {
+      const basePitches = g.notes.map((n) => n.pitch).sort((a, b) => a - b);
+      const pool = [];
+      for (let oct = 0; oct < octaves; oct++) {
+        for (const p of basePitches) {
+          const shifted = p + oct * 12;
+          if (shifted <= 127) pool.push(shifted);
+        }
+      }
+      if (!pool.length) continue;
+
+      let order;
+      if (style === 'down') {
+        order = pool.slice().reverse();
+      } else if (style === 'updown') {
+        order = pool.length > 2
+          ? pool.concat(pool.slice(1, -1).reverse())
+          : pool.slice();
+      } else {
+        order = pool.slice();
+      }
+
+      const avgVel = clamp(Math.round(g.notes.reduce((s, n) => s + n.vel, 0) / g.notes.length), 1, 127);
+      const ch = g.notes[0].channel || 1;
+      const steps = Math.max(1, Math.round((g.end - g.t) / rate));
+      for (let i = 0; i < steps; i++) {
+        const pitch = style === 'random'
+          ? order[Math.floor(clamp(rng(), 0, 0.999999) * order.length)]
+          : order[i % order.length];
+        out.push(cloneNote({
+          noteId: 'mfx_arp_' + (++seq),
+          t: Number((g.t + i * rate).toFixed(6)),
+          len: Math.max(0.03125, Number((rate * gate).toFixed(6))),
+          pitch,
+          vel: avgVel,
+          channel: ch,
+        }));
+      }
+    }
+    return out;
+  }
+
+  /* ── 2. Chord ── */
+  function applyChord(notes, params) {
+    const list = cloneNotes(notes);
+    const shifts = [
+      Math.round(Number(params && params.shift1) || 0),
+      Math.round(Number(params && params.shift2) || 0),
+      Math.round(Number(params && params.shift3) || 0),
+      Math.round(Number(params && params.shift4) || 0),
+    ].filter((s) => s !== 0);
+
+    const out = [];
+    for (const n of list) {
+      out.push(n);
+      const seen = new Set([n.pitch]);
+      for (const s of shifts) {
+        const p = n.pitch + s;
+        if (p < 0 || p > 127 || seen.has(p)) continue;
+        seen.add(p);
+        out.push(cloneNote({
+          noteId: 'mfx_chd_' + (++seq),
+          t: n.t,
+          len: n.len,
+          pitch: p,
+          vel: n.vel,
+          channel: n.channel,
+        }));
+      }
+    }
+    return out;
+  }
+
+  /* ── 3. Scale ── */
+  function snapPitch(pitch, root, mode) {
+    const intervals = SCALES[mode] || SCALES.major;
+    const r = ((Math.round(Number(root) || 0) % 12) + 12) % 12;
+    const p = clamp(Math.round(pitch), 0, 127);
+    const pc = ((p - r) % 12 + 12) % 12;
+    if (intervals.includes(pc)) return p;
+    let best = p;
+    let bestDist = 99;
+    for (let d = 1; d <= 6; d++) {
+      const lo = p - d;
+      if (lo >= 0 && intervals.includes(((lo - r) % 12 + 12) % 12)) {
+        best = lo; bestDist = d; break;
+      }
+      const hi = p + d;
+      if (hi <= 127 && intervals.includes(((hi - r) % 12 + 12) % 12)) {
+        best = hi; bestDist = d; break;
+      }
+    }
+    return bestDist < 99 ? best : p;
+  }
+
+  function applyScale(notes, params) {
+    const root = Number(params && params.root) || 0;
+    const mode = (params && params.mode) || 'major';
+    return cloneNotes(notes).map((n) => {
+      n.pitch = snapPitch(n.pitch, root, mode);
+      return n;
+    });
+  }
+
+  /* ── 4. Velocity ── */
+  function applyVelocity(notes, params, opts) {
+    const outLow = clamp(Math.round(Number(params && params.outLow != null ? params.outLow : 1)), 1, 127);
+    const outHigh = clamp(Math.round(Number(params && params.outHigh != null ? params.outHigh : 127)), 1, 127);
+    const lo = Math.min(outLow, outHigh);
+    const hi = Math.max(outLow, outHigh);
+    const drive = clamp(Number(params && params.drive) || 0, -1, 1);
+    const random = clamp(Math.round(Number(params && params.random) || 0), 0, 64);
+    const rng = (opts && typeof opts.rng === 'function') ? opts.rng : Math.random;
+
+    /* Drive > 0 lifts mid velocities (concave up); drive < 0 softens (concave down) */
+    const gamma = Math.pow(2, -drive * 2);
+    return cloneNotes(notes).map((n) => {
+      const norm = clamp((n.vel - 1) / 126, 0, 1);
+      const shaped = Math.pow(norm, gamma);
+      let v = lo + shaped * (hi - lo);
+      if (random > 0) {
+        v += (rng() * 2 - 1) * random;
+      }
+      n.vel = clamp(Math.round(v), 1, 127);
+      return n;
+    });
+  }
+
+  /* ── 5. Note Length ── */
+  function applyNoteLength(notes, params) {
+    const mode = (params && params.mode) || 'gate';
+    const gate = clamp(Number(params && params.gate != null ? params.gate : 100), 5, 400);
+    const beats = clamp(Number(params && params.beats != null ? params.beats : 0.5), 0.03125, 16);
+    return cloneNotes(notes).map((n) => {
+      const nextLen = mode === 'fixed' ? beats : n.len * (gate / 100);
+      n.len = Math.max(0.03125, Number(nextLen.toFixed(6)));
+      return n;
+    });
+  }
+
+  /* ── 6. Pitch ── */
+  function applyPitch(notes, params) {
+    const semitones = clamp(Math.round(Number(params && params.semitones) || 0), -48, 48);
+    return cloneNotes(notes).map((n) => {
+      n.pitch = clamp(n.pitch + semitones, 0, 127);
+      return n;
+    });
+  }
+
+  const PROCESSORS = {
+    arpeggiator: applyArpeggiator,
+    chord: applyChord,
+    scale: applyScale,
+    velocity: applyVelocity,
+    note_length: applyNoteLength,
+    pitch: applyPitch,
+  };
+
+  function processNoteChain(notes, chain, opts) {
+    let cur = cloneNotes(notes);
+    for (const fx of (chain || [])) {
+      if (!fx || fx.enabled === false) continue;
+      const fn = PROCESSORS[fx.type];
+      if (typeof fn === 'function') cur = fn(cur, fx.params || {}, opts);
+    }
+    cur.sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+    return cur;
+  }
+
+  /* ── Track MIDI FX rack state helpers ── */
+  function getTrackChain(track) {
+    if (!track) return [];
+    if (!Array.isArray(track.midiFx)) track.midiFx = [];
+    return track.midiFx;
+  }
+
+  function addEffect(track, type, overrides) {
+    const chain = getTrackChain(track);
+    const fx = createEffect(type, overrides);
+    chain.push(fx);
+    if (HX.emit) HX.emit('devices', track.id);
+    return fx;
+  }
+
+  function removeEffect(track, fxId) {
+    const chain = getTrackChain(track);
+    const idx = chain.findIndex((f) => f.id === fxId);
+    if (idx < 0) return false;
+    chain.splice(idx, 1);
+    if (HX.emit) HX.emit('devices', track.id);
+    return true;
+  }
+
+  function toggleEffect(track, fxId, enabled) {
+    const chain = getTrackChain(track);
+    const fx = chain.find((f) => f.id === fxId);
+    if (!fx) return null;
+    fx.enabled = typeof enabled === 'boolean' ? enabled : !fx.enabled;
+    if (HX.emit) HX.emit('devices', track.id);
+    return fx;
+  }
+
+  function setParam(track, fxId, key, value) {
+    const chain = getTrackChain(track);
+    const fx = chain.find((f) => f.id === fxId);
+    if (!fx) return null;
+    const def = BY_TYPE[fx.type];
+    const pdef = def && def.params.find((p) => p.key === key);
+    if (!pdef) return null;
+    let v = value;
+    if (pdef.kind === 'range' || pdef.numeric) {
+      v = Number(value);
+      if (!Number.isFinite(v)) return null;
+      if (typeof pdef.min === 'number') v = Math.max(pdef.min, v);
+      if (typeof pdef.max === 'number') v = Math.min(pdef.max, v);
+    }
+    fx.params[key] = v;
+    if (HX.emit) HX.emit('devices', track.id);
+    return fx;
+  }
+
+  /* ── Reversible undo handler for Print to Clip via HX.commit ── */
+  const H = (HX.opHandlers = HX.opHandlers || {});
+  const findC = (id) => { const f = HX.findClip && HX.findClip(id); return f ? f.clip : null; };
+
+  H.midiFxPrint = {
+    undo: 'print midi fx',
+    get: (op) => {
+      const c = findC(op.key);
+      return c ? { notes: cloneNotes(c.notes || []) } : null;
+    },
+    apply(op, v) {
+      const c = findC(op.key);
+      if (!c || !v) return;
+      c.notes = cloneNotes(v.notes || []);
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.emit) HX.emit('midiNotes', c.id);
+    },
+  };
+
+  function resolveTargetClip(track, clip) {
+    if (clip && clip.kind === 'midi') return clip;
+    if (HX.S && HX.S.ui && HX.S.ui.clipId && HX.findClip) {
+      const f = HX.findClip(HX.S.ui.clipId);
+      if (f && f.track && track && f.track.id === track.id && f.clip && f.clip.kind === 'midi') {
+        return f.clip;
+      }
+    }
+    const clips = (track && track.clips) || [];
+    return clips.find((c) => c && c.kind === 'midi') || null;
+  }
+
+  function printToClip(track, clip, opts) {
+    if (!track) return null;
+    const target = resolveTargetClip(track, clip);
+    if (!target) return null;
+    const active = getTrackChain(track).filter((f) => f && f.enabled !== false);
+    if (!active.length) return null;
+    const beforeNotes = cloneNotes(target.notes || []);
+    const afterNotes = processNoteChain(beforeNotes, active, opts);
+    const label = 'Print MIDI FX (' + active.map((f) => f.name).join(' → ') + ') to ' + (target.name || target.id);
+    const op = {
+      trackId: track.id,
+      param: 'midiFxPrint',
+      key: target.id,
+      before: { notes: beforeNotes },
+      after: { notes: afterNotes },
+    };
+    if (typeof HX.commit === 'function') {
+      HX.commit(label, [op]);
+    } else {
+      target.notes = afterNotes;
+      if (HX.emit) HX.emit('midiNotes', target.id);
+    }
+    return {
+      clipId: target.id,
+      label,
+      beforeCount: beforeNotes.length,
+      afterCount: afterNotes.length,
+      notes: afterNotes,
+    };
+  }
+
+  HX.midiFx = {
+    CATALOG,
+    BY_TYPE,
+    SCALES,
+    NOTE_NAMES,
+    createEffect,
+    applyArpeggiator,
+    applyChord,
+    applyScale,
+    applyVelocity,
+    applyNoteLength,
+    applyPitch,
+    processNoteChain,
+    getTrackChain,
+    addEffect,
+    removeEffect,
+    toggleEffect,
+    setParam,
+    resolveTargetClip,
+    printToClip,
+  };
+})();
