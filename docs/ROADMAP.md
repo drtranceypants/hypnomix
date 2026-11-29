@@ -220,7 +220,11 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Windows loopback capture:** `loop` and `chain --verify` capture the default Windows WASAPI output in loopback mode
   behind the same `record()` helper Mac uses with BlackHole (device selection and one-sentence refusal tested with
   mocked device lists; real Windows WASAPI capture not yet tested on Windows hardware).
-
+- **Offline render with many warp markers:** `render` stretches each segment between warp markers with Rubber Band
+  (when installed), keeping pitch, landing hits (including markers on hits at +-20%) within 3 ms of their markers,
+  and keeping held notes (196 Hz and 55 Hz bass) within 2 dB across joins (looped clips and systems without
+  Rubber Band fall back to varying-speed reads). Verified by unit tests on synthetic audio; not yet judged by ear on
+  real songs.
 
 ### Why the review is the product
 

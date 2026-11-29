@@ -388,6 +388,196 @@ class TimingPairs(TimingBase):
         peak = f[int(np.argmax(np.abs(np.fft.rfft(seg * np.hanning(len(seg))))))]
         self.assertAlmostEqual(peak, 440.0, delta=440 * 0.04)                        # read at varying speed this would sit near 730 Hz
 
+    def test_a_plain_render_keeps_the_pitch_of_a_clip_with_many_markers(self):
+        # no preview switch: scan, tune and every other tool that listens to a render hear what Live plays
+        self.assertFalse(R.WARP_TIMEMAP[0])
+        y, spb, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        seg = y["Keys"][int(4.045 * SR):int(4.045 * SR) + 2048]
+        f = np.fft.rfftfreq(len(seg), 1 / SR)
+        peak = f[int(np.argmax(np.abs(np.fft.rfft(seg * np.hanning(len(seg))))))]
+        self.assertAlmostEqual(peak, 440.0, delta=440 * 0.04)
+
+    def test_many_marker_render_lands_hits_on_their_markers(self):
+        # default path (no WARP_TIMEMAP): every hit lands within 3 ms of its marker and of the varying-speed read
+        self.assertFalse(R.WARP_TIMEMAP[0])
+        y_tm, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y_vs, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        for exp in (2.0, 4.04, 6.0):
+            o_tm = onset(y_tm["Keys"], exp - 0.15)
+            o_vs = onset(y_vs["Keys"], exp - 0.15)
+            self.assertAlmostEqual(o_tm, exp, delta=0.003)
+            self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
+
+        # second map: more markers with 40% squeezes and stretches
+        wav2 = self.td / "drums2.wav"
+        hits_wav(wav2, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], length=0.15, seconds=8.0)
+        map2 = [(0.0, 0.0), (1.0, 2.0), (2.0, 3.2), (3.0, 5.8), (4.0, 7.0),
+                (5.0, 9.8), (6.0, 12.0), (7.0, 14.0), (8.0, 16.0)]
+        als2 = write_set(self.td / "map2.als", [track_xml(1, "Keys", wav2, map2)])
+        y2_tm, _, _ = ab.render_tracks(als2, ["Keys"], SR)
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y2_vs, _, _ = ab.render_tracks(als2, ["Keys"], SR)
+        for exp in (1.0, 1.6, 2.9, 3.5, 4.9, 6.0, 7.0):
+            o_tm = onset(y2_tm["Keys"], exp - 0.15)
+            o_vs = onset(y2_vs["Keys"], exp - 0.15)
+            self.assertAlmostEqual(o_tm, exp, delta=0.003)
+            self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
+
+    def test_markers_on_hits_land_within_3_ms(self):
+        # 180 Hz decaying hit every 0.5 s, a marker on every hit, alternating +-20% stretches:
+        # every hit lands within 3 ms of its marker and of the varying-speed read (onset threshold 0.05)
+        self.assertFalse(R.WARP_TIMEMAP[0])
+        hit_times = [0.5 * i for i in range(1, 16)]
+        sig = np.zeros(int(8.5 * SR), dtype=np.float32)
+        ht = np.arange(int(0.15 * SR)) / SR
+        hit = (0.8 * np.exp(-ht / 0.035) * np.sin(2 * np.pi * 180.0 * ht)).astype(np.float32)
+        for s_t in hit_times:
+            i0 = int(round(s_t * SR))
+            sig[i0:i0 + len(hit)] += hit
+        wav = self.td / "drums_on_markers.wav"
+        sf.write(wav, sig, SR, subtype="PCM_24")
+        ratios = [1.2 if i % 2 == 0 else 0.8 for i in range(16)]
+        mk, cur_b = [(0.0, 0.0)], 0.0
+        for i, r in enumerate(ratios):
+            cur_b += (0.5 * r) * 2.0
+            mk.append((0.5 * (i + 1), cur_b))
+        als = write_set(self.td / "drums_on_markers.als", [track_xml(1, "Keys", wav, mk, end=cur_b)])
+        y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
+        for exp in (b / 2.0 for _, b in mk[1:-1]):
+            o_tm = onset(y_tm["Keys"], exp - 0.15)
+            o_vs = onset(y_vs["Keys"], exp - 0.15)
+            self.assertAlmostEqual(o_tm, exp, delta=0.003)
+            self.assertAlmostEqual(o_tm, o_vs, delta=0.003)
+
+    def test_a_one_core_computer_renders_every_stretch(self):
+        # the stretches run in parallel; with one core they run one after another, and none is left silent
+        with mock.patch.dict("os.environ", {"HYPNOMIX_NO_CACHE": "1"}):
+            y_many, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+            with mock.patch.object(R.os, "cpu_count", return_value=1):
+                y_one, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
+        self.assertGreater(np.max(np.abs(y_one["Keys"][int(5.9 * SR):int(6.2 * SR)])), 0.1)   # the last hit
+        np.testing.assert_allclose(y_one["Keys"], y_many["Keys"], atol=1e-4)
+
+    def test_held_note_does_not_dip_at_warp_markers(self):
+        # 8 s held notes (196 Hz and 55 Hz bass, 6 harmonics, 0.3% vibrato) through 16 markers 0.5 s apart:
+        # the one-period rolling RMS across each join (the marker and the crossfade after it) never drops more
+        # than 1.5 dB below the varying-speed read, nor more than 2 dB below the level around it
+        t = np.arange(int(10.0 * SR)) / SR
+        vib = 0.003 * np.sin(2 * np.pi * 5.0 * t)
+
+        def marker_dips(y, times, win):
+            sq = y.astype(np.float64) ** 2
+            cs = np.concatenate([[0.0], np.cumsum(sq)])
+            rms = np.sqrt(np.maximum(1e-12, (cs[win:] - cs[:-win]) / win))
+            dips = []
+            for m in times:
+                c = int(round(m * SR)) - win // 2
+                base = np.median(np.concatenate([rms[c - 4000:c - 600], rms[c + 1700:c + 5000]]))
+                dips.append(float(20 * np.log10(np.min(rms[c - 300:c + 1400]) / base)))
+            return dips
+
+        rng = np.random.default_rng(7)
+        patterns = {f"+-{p:.0%}": [(1.0 + p) if i % 2 == 0 else (1.0 - p) for i in range(16)]
+                    for p in (0.04, 0.10, 0.12, 0.25)}
+        patterns["random within +-15%"] = list(1.0 + rng.uniform(-0.15, 0.15, 16))
+        patterns["rising 1% a stretch"] = [1.0 + 0.01 * i for i in range(16)]
+
+        for freq, win in ((196.0, 225), (55.0, 802)):
+            phase = 2 * np.pi * freq * (t + np.cumsum(vib) / SR)
+            held = sum((0.5 ** (h - 1)) * np.sin(h * phase) for h in range(1, 7)).astype(np.float32)
+            held /= np.max(np.abs(held)) * 1.2
+            wav = self.td / f"held_{int(freq)}.wav"
+            sf.write(wav, held, SR, subtype="PCM_24")
+            for n, (pct, ratios) in enumerate(patterns.items()):
+                mk, cur_s = [(0.0, 0.0)], 0.0
+                for i, r in enumerate(ratios):
+                    cur_s += 0.5 / r
+                    mk.append((cur_s, (i + 1) * 1.0))
+                als = write_set(self.td / f"held_{int(freq)}_{n}.als", [track_xml(1, "Keys", wav, mk)])
+                y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
+                with mock.patch.object(R, "_HAVE_RB", [False]):
+                    y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
+                times = [0.5 * i for i in range(1, 16)]
+                d_tm = marker_dips(y_tm["Keys"], times, win)
+                d_vs = marker_dips(y_vs["Keys"], times, win)
+                for t_m, tm_db, vs_db in zip(times, d_tm, d_vs):
+                    msg = f"{int(freq)}Hz {pct} at {t_m:.1f}s: tm={tm_db:.2f} dB vs={vs_db:.2f} dB"
+                    self.assertGreaterEqual(tm_db - vs_db, -1.5, msg)
+                    self.assertGreaterEqual(tm_db, -2.0, msg)
+
+    def test_hits_between_markers_over_sustained_bed_land_within_3_ms(self):
+        # Hits halfway between markers over sustained beds (55 Hz sine, triad pad, 55 Hz sawtooth with kick,
+        # and 55 Hz sine + 0.02-rms noise floor with click): every hit must land within 3 ms of the varying-speed read.
+        t = np.arange(int(10.0 * SR)) / SR
+        bed_55 = 0.25 * np.sin(2 * np.pi * 55.0 * t)
+        bed_pad = 0.12 * (np.sin(2 * np.pi * 220.0 * t) + np.sin(2 * np.pi * 277.18 * t) + np.sin(2 * np.pi * 329.63 * t))
+        bed_saw55 = 0.16 * sum(np.sin(2 * np.pi * 55.0 * h * t) / h for h in range(1, 21))
+        rng_n = np.random.default_rng(23)
+        bed_55_noise = bed_55 + rng_n.normal(0.0, 0.02, len(t))
+
+        click_len = int(0.008 * SR)
+        ct = np.arange(click_len) / SR
+        click = 0.7 * np.sin(2 * np.pi * 3000.0 * ct) * np.exp(-ct / 0.0015)
+
+        kick_len = int(0.15 * SR)
+        kt = np.arange(kick_len) / SR
+        kick = (0.8 * np.exp(-kt / 0.035) * np.sin(2 * np.pi * (50.0 + 130.0 * np.exp(-kt / 0.02)) * kt)
+                + 0.4 * np.exp(-kt / 0.002) * np.sin(2 * np.pi * 2500.0 * kt))
+
+        rng = np.random.default_rng(11)
+        patterns_all = {
+            "+-20%": [1.20 if i % 2 == 0 else 0.80 for i in range(16)],
+            "+-10%": [1.10 if i % 2 == 0 else 0.90 for i in range(16)],
+            "+-5%":  [1.05 if i % 2 == 0 else 0.95 for i in range(16)],
+            "rand4": list(1.0 + rng.uniform(-0.04, 0.04, 16)),
+        }
+        patterns_3 = {k: patterns_all[k] for k in ("+-20%", "+-5%", "rand4")}
+        cases = (
+            ("55hz", bed_55, click, patterns_all),
+            ("pad", bed_pad, click, patterns_all),
+            ("saw55_kick", bed_saw55, kick, patterns_3),
+            ("55hz_noise_click", bed_55_noise, click, patterns_3),
+        )
+        for bed_name, bed, hit, patterns in cases:
+            for p_idx, (pname, ratios) in enumerate(patterns.items()):
+                mk, cur_s = [(0.0, 0.0)], 0.0
+                hit_src_times = []
+                for i, r in enumerate(ratios):
+                    seg_src = 0.5 / r
+                    hit_src_times.append(cur_s + 0.5 * seg_src)
+                    cur_s += seg_src
+                    mk.append((cur_s, (i + 1) * 1.0))
+                sig = bed.copy()
+                for hs in hit_src_times:
+                    idx = int(round(hs * SR))
+                    if idx + len(hit) < len(sig):
+                        sig[idx:idx + len(hit)] += hit
+                wav = self.td / f"mix_{bed_name}_{p_idx}.wav"
+                sf.write(wav, sig.astype(np.float32), SR, subtype="PCM_24")
+                als = write_set(self.td / f"mix_{bed_name}_{p_idx}.als", [track_xml(1, "Keys", wav, mk)])
+                y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
+                with mock.patch.object(R, "_HAVE_RB", [False]):
+                    y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
+                # High-pass both renders (1st difference) and cross-correlate their 3 ms energy envelopes around each hit
+                k_env = np.ones(int(0.003 * SR)) / int(0.003 * SR)
+                s_tm = np.convolve(np.diff(y_tm["Keys"].astype(np.float64), n=1) ** 2, k_env, mode="same")
+                s_vs = np.convolve(np.diff(y_vs["Keys"].astype(np.float64), n=1) ** 2, k_env, mode="same")
+                win = int(0.030 * SR)
+                search = int(0.020 * SR)
+                for i in range(1, 16):
+                    c = int(round((0.5 * i + 0.25) * SR))
+                    ref = s_vs[c - win:c + win]
+                    cand = s_tm[c - win - search:c + win + search]
+                    if len(ref) == 2 * win and len(cand) >= len(ref):
+                        cc = np.correlate(cand - np.mean(cand), ref - np.mean(ref), mode="valid")
+                        lag_samples = int(np.argmax(cc)) - search
+                        lag_ms = 1000.0 * lag_samples / SR
+                        self.assertLessEqual(abs(lag_ms), 3.0,
+                                             f"{bed_name} {pname} hit {i}: shifted {lag_ms:+.2f} ms")
+
     def test_a_midi_note_nudge_is_refused_with_the_reason(self):
         f = dict(self.f, problem="beat hit 40 ms early against the band (MIDI note)")
         m, _ = self.run_preview([f])
