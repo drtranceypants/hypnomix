@@ -736,6 +736,9 @@ button { cursor: default; }
 .help h3 { margin: 0 0 var(--s5); color: var(--tx0); font-size: var(--fs-l); font-weight: 600; display: flex; align-items: center; gap: var(--s3); }
 .help h3 small { margin-left: auto; color: var(--tx3); font-weight: 400; font-size: var(--fs-s); }
 .help .help-close { margin-left: var(--s2); }
+.help .help-keymap { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s4); padding: var(--s2) 0 var(--s3); border-bottom: 1px solid var(--line); }
+.help .help-keymap label { color: var(--tx2); font-size: var(--fs-s); font-weight: 500; }
+.help .help-keymap select { background: var(--bg2); color: var(--tx0); border: 1px solid var(--line2); border-radius: var(--r1); padding: 3px var(--s3); font-size: var(--fs-s); }
 .help .cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1) var(--s7); }
 .help .k { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .help .k span { color: var(--tx1); }

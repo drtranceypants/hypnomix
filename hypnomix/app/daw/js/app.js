@@ -854,7 +854,8 @@
   };
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.altKey && e.key.toLowerCase() === 's') {            /* the browser's own "save page" is never wanted here */
+    const act = (name) => !!(HX.matchAction && HX.matchAction(e, name));
+    if (act('save') || (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 's')) {            /* the browser's own "save page" is never wanted here */
       e.preventDefault();
       if (!HX.modalOpen() && !HX.noEngineScreen()) {
         if (e.shiftKey) HX.saveAsSession();
@@ -878,17 +879,22 @@
     if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); if (e.shiftKey) { app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; } return HX.toggleDock(); }
     if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
-    if (!mod && !e.shiftKey && e.key === 'Tab') { e.preventDefault(); return HX.toggleSessionArrange(); }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
+    if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
+    if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); return HX.addTrack && HX.addTrack('audio'); }
-    if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
+    if (act('addAudioTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('audio'); }
+    if (act('addMidiTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
     if (mod && e.altKey && e.code === 'KeyN' && !e.shiftKey) { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
-    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); return HX.redo(); }
+    if (act('undo')) { e.preventDefault(); return HX.undo(); }
+    if (act('redo')) { e.preventDefault(); return HX.redo(); }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
-    if (mod && e.altKey && e.code === 'KeyB') { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
+    if (act('browser')) { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
+    if (act('play')) { e.preventDefault(); return HX.toggle(); }
+    if (act('record')) { e.preventDefault(); return HX.toggleRec(); }
+    if (act('loop')) { e.preventDefault(); return HX.toggleLoop(); }
+    if (act('metronome')) { e.preventDefault(); return HX.toggleMetro(); }
+    if (act('help')) { e.preventDefault(); return HX.showHelp(); }
     if (mod && /^[1-5]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record'][+e.key - 1]); }
     if (mod) return;
     if (e.key === 'Escape' && !e.repeat && HX.browserPreviewing && HX.browserPreviewing()) { e.preventDefault(); HX.stopBrowserPreview(); return; }
@@ -898,17 +904,15 @@
     const hidden = (t) => !!(t && HX.groups && HX.groups.hidden(t));     /* folded away in a group: not on screen */
     const sel0 = HX.track(S.ui.trackId), sel = hidden(sel0) ? null : sel0;
     const list = HX.allTracks().filter((t) => t === sel0 || !hidden(t));
+    if (act('mute') && sel && !sel.isMaster) { e.preventDefault(); HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); return; }
+    if (act('solo') && sel && !sel.isMaster) { e.preventDefault(); HX.edit({ trackId: sel.id, param: 'solo' }, !sel.solo, (sel.solo ? 'Unsolo ' : 'Solo ') + sel.name); return; }
     switch (true) {
-      case k === ' ': e.preventDefault(); HX.toggle(); break;
       case k === 'Home' || k === 'Enter': e.preventDefault(); HX.locate(0); break;
       case k === 'End': HX.locate(S.session.lengthBeats - 4); break;
       case k === 'ArrowLeft': e.preventDefault(); HX.locate(Math.max(0, Math.floor(beat / 4 - (e.shiftKey ? 4 : 1) + 0.001) * 4)); HX.scrollToBeat(HX.pos()); break;
       case k === 'ArrowRight': e.preventDefault(); HX.locate((Math.floor(beat / 4 + 0.001) + (e.shiftKey ? 4 : 1)) * 4); HX.scrollToBeat(HX.pos()); break;
       case k === 'ArrowUp' || k === 'ArrowDown': { e.preventDefault(); const i = list.indexOf(sel0) + (k === 'ArrowUp' ? -1 : 1); if (list[i]) HX.select(list[i].id); break; }
-      case k === 'l' || k === 'L': HX.toggleLoop(); break;
-      case k === 'o' || k === 'O' || k === 'k' || k === 'K': HX.toggleMetro(); break;
       case k === 't' && !e.shiftKey: if (!e.repeat) HX.tempo.tap(); break;   // a held key is one tap, not a burst
-      case k === 'F9': HX.toggleRec(); break;
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
       case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;
       case k === 'f' || k === 'F': { const on = HX.arrange.toggleFollow(); HX.toast('Follow ' + (on ? 'on' : 'off')); break; }
@@ -917,10 +921,7 @@
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
       case k === '+' || k === '=': HX.zoomBy(HX.tv.ZOOM_STEP); break;
       case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
-      case (k === 'm' || k === 'M') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); break;
-      case (k === 's' || k === 'S') && sel && !sel.isMaster: HX.edit({ trackId: sel.id, param: 'solo' }, !sel.solo, (sel.solo ? 'Unsolo ' : 'Solo ') + sel.name); break;
       case /^[1-8]$/.test(k) && S.ui.view === 'session': HX.launchScene(+k - 1); break;
-      case k === '?': HX.showHelp(); break;
       default: return;
     }
   });
