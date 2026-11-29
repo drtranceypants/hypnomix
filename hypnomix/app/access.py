@@ -50,7 +50,7 @@ Routes that do NOT require the token (and why they are safe):
   - GET /, GET /daw, GET /daw/: the app's entry pages (show the unlock screen
     without TOKEN when `access.ask_code` is on; issue the session cookie when
     `access.ask_code` is off).
-  - Static scripts and read-only bundled assets: /review.js, /chat.js,
+  - Static scripts and read-only bundled assets: /favicon.ico, /review.js, /chat.js,
     /wiki.js, /store.js, /report.js, /diskcare.js, /update.js, /setup.js,
     /teacher.js, /daw/* static files, /wiki/assets/* (contain no user data or
     secrets).
@@ -96,7 +96,7 @@ _ASK_CODE_CACHE = {"path": None, "mtime_ns": None, "size": None, "enabled": Fals
 
 # Routes that are intentionally exempt from token/cookie checks (see docstring above).
 GET_PUBLIC_ROUTES = frozenset({
-    "/", "/daw", "/daw/",
+    "/", "/daw", "/daw/", "/favicon.ico",
     "/review.js", "/chat.js", "/wiki.js", "/store.js", "/report.js",
     "/diskcare.js", "/update.js", "/setup.js", "/teacher.js",
 })
