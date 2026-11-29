@@ -122,9 +122,9 @@ loop brace on the spot, clip open. See [docs/APP.md](docs/APP.md).
 New to audio? The app's **Teacher** tab is a free course in your own DAW (Live, REAPER or HypnoMix Studio): the complete course from what sound is to releasing a song
 (138 to 146 lessons depending on your DAW, with audio examples, exercises, quizzes and a glossary), a 101 crash course, or a tour of HypnoMix for engineers. Turn it on in the app's guided setup.
 
-### The Assistant: chat with an AI inside the app, your own key
+### The Assistant: chat with an AI inside the app, your own key or installed CLI
 
-No Claude Code needed. Open the app's **Assistant** tab, choose a provider, paste a key, and talk about your
+No extra API key needed if you already have an AI subscription CLI (`claude`, `codex`, or `gemini`) installed and signed in, or bring your own API key. Open the app's **Assistant** tab (or **Setup**), choose **Installed AI CLI (subscription, no API key)** or an API provider, and talk about your song. HypnoMix never reads or stores CLI credentials; it runs the CLI as a subprocess using your existing login, and all HypnoMix approval cards stay active.
 song: "do a first pass on this set", "what does the review say about the vocals?", "apply what I approved".
 The assistant runs HypnoMix for you and explains each finding.
 
