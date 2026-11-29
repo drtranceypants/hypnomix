@@ -539,6 +539,20 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
         self.assertTrue(files2)
         self.assertEqual((item_out.parent / files2[0]).resolve(), audio.resolve())
 
+    def test_app_history_rows_say_where_undo_writes(self):
+        from hypnomix.app import server as S
+        for copied, where in ((True, "in this scan's fixed folder"), (False, "next to your original")):
+            t = self.tmp / ("c" if copied else "p")
+            song, als, sd = _two_track_live_scan(t, copied=copied)
+            (sd / "history").mkdir(exist_ok=True)
+            (sd / "history" / "v1-input.als").write_bytes(als.read_bytes())
+            h = {"versions": [dict(n=1, kind="fix", input=str(als), output=str(song / "Song (fixed).als"),
+                                   input_snapshot="v1-input.als", approved=[dict(id="name-1")])]}
+            row = S.hist_entries(sd, h, "als", str(als))[0]
+            self.assertTrue(row["can_undo"])
+            self.assertEqual(row["undo_where"], where)
+            self.assertEqual(row["undo_name"], "Song (back to v1 input).als")
+
     def test_history_undo_and_undo_item_copied_ardour_scan_refused(self):
         sess_dir = self.tmp / "StudioSong"
         sess_dir.mkdir(parents=True)
