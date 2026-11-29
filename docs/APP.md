@@ -135,7 +135,7 @@ that asks first.
 inside the bar (the tours scroll a control they point at into view). At 1520 px wide or less the top bar gives way first:
 the DSP meter, the clock and the time signature are hidden, and the name block may shrink down to the mark. At 1520 px wide or less the top bar wraps onto two rows (and hides the version label, which stays in the status bar) so Save, Engine, Tour, Theme and `?` stay on screen, with the engine's loudness shown too; at 1100 px or less it wraps onto three rows. At phone widths (`<= 600 px`), Studio switches to a single-column layout with an auto-height wrapped top bar, a capped Assistant height, and a full-width tour offer above the status bar. Track toggle buttons (`M`, `S`, `R`, `A`, `T`) keep their compact 18×16 drawn size while enlarging their hit area to at least 24×24 px (and larger on coarse/touch pointers) without overlapping neighbouring toggles, and muted labels (`--tx3`) meet WCAG AA 4.5:1 contrast in both dark and light themes. The engine's loudness in the top bar is
 one number (short-term LUFS) at every width; momentary LUFS, true peak and correlation are in the status bar. The status
-bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.2.0 · … tools · … kHz · meters
+bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.3.0 · … tools · … kHz · meters
 streaming`): never the name the engine's MCP surface gives itself in its `initialize` reply, so renaming that surface
 changes nothing on the page. The Assistant's header (its tag, tabs and two buttons) clips inside the dock rather than widening the page at 700 to 1000 px. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`.
 
@@ -232,7 +232,7 @@ for each platform. The first one, engine 0.1.0, is published for `mac-arm64` (Ap
 with and, per platform, the https address and SHA-256 of the archive. For a platform with no archive the manifest carries
 no address and the state says **HypnoMix Studio is not available for** that computer **yet** (for example "HypnoMix Studio is not
 available for Windows yet"). The archive is on the HypnoMix release page, and it is installed to
-`<HypnoMix home>/engine/0.2.0/`. Nothing is
+`<HypnoMix home>/engine/0.3.0/`. Nothing is
 downloaded without a click, and nothing in a request names the address or a folder: the routes are
 `GET /api/setup/engine` (the state) and `POST /api/setup/engine/install` and `/remove` (the page's token, no foreign
 origin, and a body that names anything is refused with 400). An add downloads over https with a size limit (the manifest's
