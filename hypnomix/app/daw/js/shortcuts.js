@@ -18,14 +18,16 @@
     { group: 'Transport', label: 'Loop on/off', keys: 'L', binds: ['L'] },
     { group: 'Transport', label: 'Loop to selected clip', keys: '⌘L', binds: ['Mod+L'] },
     { group: 'Transport', label: 'Record arm', keys: 'F9', binds: ['F9'] },
-    { group: 'Transport', label: 'Metronome', keys: 'K', binds: ['K'] },
+    { group: 'Transport', label: 'Metronome', keys: 'O  (K)', binds: ['O', 'K'] },
     { group: 'Transport', label: 'Tap tempo', keys: 'T', binds: ['T'] },
 
     /* Editing */
-    { group: 'Editing', label: 'Undo / redo', keys: '⌘Z  ⇧⌘Z', binds: ['Mod+Z', 'Mod+Shift+Z'] },
+    { group: 'Editing', label: 'Undo / redo', keys: '⌘Z  ⇧⌘Z  (⌘Y)', binds: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'] },
     { group: 'Editing', label: 'Save the session', keys: '⌘S', binds: ['Mod+S'] },
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
-    { group: 'Editing', label: 'Add track', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
+    { group: 'Editing', label: 'Insert audio track', keys: '⌘T', binds: ['Mod+T'] },
+    { group: 'Editing', label: 'Insert MIDI track', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
+    { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Split clip at playhead', keys: '⌘E', binds: ['Mod+E'] },
     { group: 'Editing', label: 'Crossfade adjacent clips', keys: '⌥⌘F', binds: ['Mod+Alt+F'] },
@@ -42,7 +44,7 @@
 
     /* Views */
     { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'] },
-    { group: 'Views', label: 'Switch Arrange / Session', keys: '⌥Tab', binds: ['Alt+Tab'] },
+    { group: 'Views', label: 'Switch Arrange / Session', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },
     { group: 'Views', label: 'Move in time', keys: '⇧-scroll', binds: [] },
