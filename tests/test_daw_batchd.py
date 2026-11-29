@@ -131,7 +131,7 @@ print(JSON.stringify({
   tplCount: tplBtns.length,
 }));
 """)
-        self.assertTrue(r["metroHidden"])
+        self.assertFalse(r["metroHidden"])                      # the metronome button stays: the app's own click
         self.assertTrue(r["clickOptsHidden"])
         self.assertTrue(r["countInHidden"])
         self.assertIsNone(r["midiRoll"])
@@ -230,6 +230,33 @@ print(JSON.stringify({{ labels: labels, revCall: revCall, slipCall: slipCall, co
         self.assertEqual(r["revCall"], {"tool": "region_reverse", "args": {"region_id": "r1"}})
         self.assertEqual(r["slipCall"], {"tool": "region_slip", "args": {"region_id": "r1", "delta_samples": 12000}})
         self.assertEqual(r["commits"], 3)
+
+    def test_slip_typed_later_sends_a_negative_delta(self):
+        # region_slip adds delta_samples to the region's start in its source: a positive delta plays the audio
+        # EARLIER. The rows and the menu take beats with positive = later, so 0.25 beats later (48 kHz, 120 BPM) is -6000.
+        r = run_js(self, f"""
+HX.mcp.connected = true;
+HX.mcp.tools = {json.dumps(ALL_TOOLS)};
+var prompt = function () {{ return '-0.5'; }};
+var t = {{ id: 't1', clips: [] }};
+var c = CLIPS.r1 = {{ id: 'r1', name: 'Vox', kind: 'audio', real: true }};
+t.clips.push(c);
+var rows = HX.batchd.regionRows(t, c);
+var slipCell = rows[3], beats = slipCell.kids[0], go = slipCell.kids[1];
+beats.value = '0.25';
+go.ev.click();
+var first = HX.commits[0].ops[0];
+var menu = HX.batchd.regionMenu({{}}, t, c);
+var item = menu.kids.filter(function (b) {{ return b.kids[0] === 'Slip audio\u2026'; }})[0];
+Promise.resolve(item.ev.click()).then(function () {{
+  var second = HX.commits[1].ops[0];
+  print(JSON.stringify({{ first: [first.before, first.after], second: [second.before, second.after],
+    call: HX.opHandlers.regionSlip.call(first, first.after).args.delta_samples }}));
+}});
+""")
+        self.assertEqual(r["first"], [0, -6000])
+        self.assertEqual(r["call"], -6000)
+        self.assertEqual(r["second"], [-6000, 6000])           # 0.5 beats earlier from there: +12000
 
     def test_templates_calls(self):
         r = run_js(self, f"""

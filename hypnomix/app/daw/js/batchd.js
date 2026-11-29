@@ -80,9 +80,9 @@
   };
 
   B.syncTransport = function () {
+    /* the metronome button stays on every engine: one without transport_set_click keeps the app's own click */
     const metro = HX.$ && HX.$('#btnMetro');
-    if (metro && HX.mcp.connected) metro.hidden = !B.canClick();
-    else if (metro) metro.hidden = false;
+    if (metro) metro.hidden = false;
     if (clickBtn) clickBtn.hidden = !B.canClick();
     if (countSel) {
       countSel.hidden = !B.canCountIn();
@@ -236,6 +236,13 @@
     return HX.commit('Slip ' + c.name + ' (' + d + ' samples)', [{ trackId: t.id, param: 'regionSlip', key: c.id, before: from, after: from + d }]);
   };
 
+  /* beats the person typed (positive = the audio plays later) -> the engine's delta_samples: region_slip adds the
+     delta to the region's start in its source, so a positive delta makes the audio play EARLIER; hence the minus */
+  B.slipDelta = function (beats) {
+    const sr = (S.session && S.session.sampleRate) || 48000, bpm = (S.session && S.session.tempo) || 120;
+    return -Math.round(Number(beats) * (sr * 60 / bpm));
+  };
+
   /* the same two edits as rows of the clip detail, so the keyboard reaches them (Tab, then Space or Return) */
   B.regionRows = function (t, c) {
     if (!c || c.kind !== 'audio' || (!B.canReverse() && !B.canSlip())) return [];
@@ -253,8 +260,7 @@
       go.addEventListener('click', () => {
         const n = Number(beats.value);
         if (!isFinite(n) || n === 0) return;
-        const sr = (S.session && S.session.sampleRate) || 48000, bpm = (S.session && S.session.tempo) || 120;
-        const p = B.slipRegion(t, c, Math.round(n * (sr * 60 / bpm)));
+        const p = B.slipRegion(t, c, B.slipDelta(n));
         if (p && p.catch) p.catch((e) => HX.toast && HX.toast(e.message));
       });
       rows.push(h('span', null, 'Slip (beats)'), h('span', null, beats, go));
@@ -275,13 +281,11 @@
     }
     if (c.kind === 'audio' && B.canSlip()) {
       add('Slip audio…', async () => {
-        const sr = (S.session && S.session.sampleRate) || 48000;
-        const bpm = (S.session && S.session.tempo) || 120;
         const ans = typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null;
         if (ans == null) return;
         const beats = Number(ans);
         if (!isFinite(beats) || beats === 0) return;
-        B.slipRegion(t, c, Math.round(beats * (sr * 60 / bpm)));
+        B.slipRegion(t, c, B.slipDelta(beats));
       }, 'Shift the audio inside this region without moving the region or changing its length');
     }
     add('Delete region', () => HX.commit('Delete ' + c.name, [{ trackId: t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: t.clips.indexOf(c) }, after: null }]), 'Delete this region · ⌫');

@@ -456,6 +456,9 @@ session file: read back from `transport_get_state`, never re-sent). MIDI clip de
 `midi_note_preview` once per click; Add note is a history op that calls `midi_note_edit {regionId, add:[...]}` (undone
 with the engine's own step *edit midi notes*, so ⌘Z takes it back) and previews once. Audio regions: `region_reverse` and `region_slip` (history ops with engine undo steps *reverse region*
 and *slip region*), from the region right-click menu and from Reverse / Slip rows in the clip detail (Tab reaches them).
+Slip takes beats with positive = later; the engine adds `delta_samples` to the region's start in its source (a positive
+delta plays the audio earlier), so the view sends the negative. The metronome button stays on every engine: with
+`transport_set_click` it switches the engine's click (the page's own blip is silent), without it the page's own click.
 Templates (engine panel): `session_save_template`, `session_list_templates` and New from template, which passes
 `template` to `POST /api/daw/new` (`--new --template NAME`). Tested with stand-ins (`tests/test_daw_batchd.py`).
 

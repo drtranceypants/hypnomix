@@ -949,13 +949,13 @@ CORE = frozenset("""
 GROUPS = ("regions", "markers", "transport", "plugins", "tracks", "session", "midi", "cues", "mpe", "automation", "tempo",
           "other")
 GROUP_ABOUT = {
-    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), peaks, remove",
+    "regions": "regions on the timeline: gain, move, copy, split, resize, fades, envelope, warp (markers, mode, follow the tempo, bake, the warp cache), reverse, slip, peaks, remove",
     "markers": "markers and the loop / punch ranges",
-    "transport": "play, stop, move the playhead, loop and speed",
+    "transport": "play, stop, move the playhead, loop and speed, the metronome click and the count-in",
     "plugins": "the rest of the plug-in tools: other ways to set a parameter, reorder, place, add by unique id",
     "tracks": "add, rename, select, arm, colour, reorder or remove tracks and buses, sends, fader by position, import audio, takes and comping, group tracks",
-    "session": "rename, snapshots, mixer scenes, bounce the mix to a file",
-    "midi": "MIDI regions and notes",
+    "session": "rename, snapshots, mixer scenes, bounce the mix to a file, save as, session templates",
+    "midi": "MIDI regions and notes, preview a note",
     "cues": "the Session view's clip slots: list, fill, launch, stop, scenes",
     "mpe": "MIDI inputs and MPE: the controller ports and their flags, a track's MIDI input, the per-note input monitor, a track's MPE mode",
     "automation": "automation lanes: a route's controls and what it carries, read and write points (level moves as gentle S-curves), clear, playback state",
