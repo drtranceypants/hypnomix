@@ -194,6 +194,18 @@ def _pump_env(n, sr, bpm, downbeat_s, depth):
     return env[:, None]
 
 
+def _isolator_eq(x, sr, low=1.0, mid=1.0, high=1.0, f_lo=250.0, f_hi=2500.0):
+    """3-band DJ Isolator EQ (full kill at 0.0, unity at 1.0, +6 dB at 2.0)."""
+    low, mid, high = float(low), float(mid), float(high)
+    if abs(low - 1.0) < 1e-4 and abs(mid - 1.0) < 1e-4 and abs(high - 1.0) < 1e-4:
+        return x
+    lo_band = _lowpass(x, sr, f_lo)
+    lo_mid = _lowpass(x, sr, f_hi)
+    mid_band = lo_mid - lo_band
+    hi_band = x - lo_mid
+    return lo_band * max(0.0, low) + mid_band * max(0.0, mid) + hi_band * max(0.0, high)
+
+
 def _params(**kw):
     p = dict(
         trance=0.5,
@@ -211,6 +223,10 @@ def _params(**kw):
         width_mod=0.15,
         pump_depth=0.0,
         warmth=0.0,
+        washout=0.0,
+        iso_low=1.0,
+        iso_mid=1.0,
+        iso_high=1.0,
         keep_lows=True,
         keep_lows_hz=120.0,
         mix=1.0,
@@ -275,17 +291,27 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
     n = len(x2)
     tr = min(max(float(p["trance"]), 0.0), 1.0)
     mix = min(max(float(p["mix"]), 0.0), 1.0)
-    if mix <= 1e-6 or tr <= 1e-6:
+    if mix <= 1e-6 or (tr <= 1e-6 and abs(p["iso_low"] - 1.0) < 1e-4 and abs(p["iso_mid"] - 1.0) < 1e-4
+                       and abs(p["iso_high"] - 1.0) < 1e-4 and p["washout"] <= 1e-6):
         return x.copy()
 
-    if p["keep_lows"]:
-        lo = _lowpass(x2, sr, p["keep_lows_hz"])
-        hi = x2 - lo
-    else:
-        lo = np.zeros_like(x2)
-        hi = x2
+    # 3-Band DJ Isolator EQ (applied pre-crossover so full bass kill works even when keep_lows=True)
+    x_eq = _isolator_eq(x2, sr, p["iso_low"], p["iso_mid"], p["iso_high"])
 
+    if p["keep_lows"]:
+        lo = _lowpass(x_eq, sr, p["keep_lows_hz"])
+        hi = x_eq - lo
+    else:
+        lo = np.zeros_like(x_eq)
+        hi = x_eq
+
+    wash = min(max(float(p["washout"]), 0.0), 1.0)
     f_curve, r_curve = _build_curves(n, sr, bpm, downbeat_s, p)
+    if wash > 1e-4:
+        # One-knob Washout (Fade-to-Grey): adds airy HP lift + huge reverb/delay swell + dry fade past 0.5
+        f_curve = np.clip(f_curve + 0.65 * wash, -1.0, 1.0)
+        r_curve = np.clip(r_curve + 0.75 * wash, 0.0, 1.0)
+
     proc = _dj_bipolar_filter(hi, sr, f_curve, res=p["filter_res"])
     proc = _slow_phaser(proc, sr, bpm, p["drift_bars"], p["phaser_mix"] * tr)
     proc = _stereo_width_breathe(proc, sr, bpm, p["drift_bars"], p["width_mod"] * tr)
@@ -294,11 +320,17 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
     pump = _pump_env(n, sr, bpm, downbeat_s, p["pump_depth"] * tr)
     send_wet = np.zeros_like(proc)
     if r_curve.max() > 1e-4:
-        send_wet += _space_reverb(proc, sr, size=p["reverb_size"]) * r_curve[:, None]
-    d_mix = float(p["delay_mix"]) * tr
+        r_size = min(1.0, p["reverb_size"] + 0.25 * wash)
+        send_wet += _space_reverb(proc, sr, size=r_size) * r_curve[:, None]
+    d_mix = min(1.0, float(p["delay_mix"]) * tr + 0.55 * wash)
     if d_mix > 1e-4:
-        send_wet += _tempo_delay(proc, sr, bpm, mode=p["delay_mode"], div=p["delay_div"], fb=p["delay_fb"]) * d_mix
-    proc = proc + send_wet * pump
+        d_fb = min(0.85, float(p["delay_fb"]) + 0.25 * wash)
+        send_wet += _tempo_delay(proc, sr, bpm, mode=p["delay_mode"], div=p["delay_div"], fb=d_fb) * d_mix
+
+    # Dry fade-out when washout > 0.5 so track dissolves cleanly into the cloud
+    dry_gain = 1.0 if wash <= 0.5 else max(0.0, 1.0 - (wash - 0.5) * 2.0)
+    proc = proc * dry_gain + send_wet * pump
+    lo = lo * dry_gain
 
     warmth = float(p["warmth"]) * tr
     if warmth > 1e-4:
@@ -334,6 +366,10 @@ def main():
     ap.add_argument("--width-mod", type=float, default=0.15)
     ap.add_argument("--pump-depth", type=float, default=0.0)
     ap.add_argument("--warmth", type=float, default=0.0)
+    ap.add_argument("--washout", type=float, default=0.0, help="0..1 one-knob Fade-to-Grey washout")
+    ap.add_argument("--iso-low", type=float, default=1.0, help="0=kill, 1=unity, 2=+6dB")
+    ap.add_argument("--iso-mid", type=float, default=1.0)
+    ap.add_argument("--iso-high", type=float, default=1.0)
     ap.add_argument("--no-keep-lows", action="store_true")
     ap.add_argument("--keep-lows-hz", type=float, default=120.0)
     ap.add_argument("--mix", type=float, default=1.0)
@@ -348,7 +384,8 @@ def main():
         reverb_mix=a.reverb_mix, reverb_size=a.reverb_size,
         delay_mix=a.delay_mix, delay_mode=a.delay_mode, delay_div=a.delay_div, delay_fb=a.delay_fb,
         phaser_mix=a.phaser_mix, width_mod=a.width_mod, pump_depth=a.pump_depth,
-        warmth=a.warmth, keep_lows=not a.no_keep_lows, keep_lows_hz=a.keep_lows_hz,
+        warmth=a.warmth, washout=a.washout, iso_low=a.iso_low, iso_mid=a.iso_mid, iso_high=a.iso_high,
+        keep_lows=not a.no_keep_lows, keep_lows_hz=a.keep_lows_hz,
         mix=a.mix, preset=a.preset, sections=sections,
     )
     out = a.out or str(Path(a.infile).with_name(Path(a.infile).stem + " (entrancer).wav"))

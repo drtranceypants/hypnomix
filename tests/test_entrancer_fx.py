@@ -63,6 +63,19 @@ class EntrancerFxTests(unittest.TestCase):
         assert y.shape == x.shape and np.isfinite(y).all() and np.abs(y).max() < 5.0
         assert np.abs(y - x).max() > 1e-2
 
+    def test_isolator_eq_full_kill(self):
+        x = rich_signal(2.0)
+        y_kill_all = E.render(x, SR, BPM, trance=0.0, iso_low=0.0, iso_mid=0.0, iso_high=0.0)
+        assert np.abs(y_kill_all).max() < 1e-6
+        y_kill_lo = E.render(x, SR, BPM, trance=0.0, iso_low=0.0, iso_mid=1.0, iso_high=1.0)
+        assert np.abs(y_kill_lo - x).max() > 0.1
+
+    def test_one_knob_washout(self):
+        x = rich_signal(3.0)
+        y_w = E.render(x, SR, BPM, trance=0.0, washout=0.9)
+        assert np.isfinite(y_w).all() and np.abs(y_w).max() < 5.0
+        assert np.abs(y_w - x).max() > 0.1
+
 
 if __name__ == "__main__":
     unittest.main()
