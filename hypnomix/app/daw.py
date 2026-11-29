@@ -1750,6 +1750,23 @@ def handle_post(path, body):
     if path == "/api/daw/save":
         st = ENGINE.save()
         return 200, dict(ok=True, dirty=st["dirty"])
+    if path == "/api/daw/collect-all":
+        from hypnomix.project.collect_all import collect_all_and_save
+        target = _text(body, "session", required=False) or session_ref()
+        if not target:
+            return 404, {"error": "no session open"}
+        if ENGINE.connected() and body.get("save", True) is not False:
+            try:
+                ENGINE.save()
+            except Exception:
+                pass
+        try:
+            summary = collect_all_and_save(target)
+        except (FileNotFoundError, ValueError) as e:
+            return 404, {"error": str(e)}
+        except Exception as e:
+            return 500, {"error": f"collect all failed: {e}"}
+        return 200, {"ok": True, **summary}
     if path == "/api/daw/stop":
         return _unsaved(body) or (200, ENGINE.stop())
     if path == "/api/daw/restart":

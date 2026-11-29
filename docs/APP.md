@@ -505,6 +505,14 @@ clicking or pressing Enter (with ↑ / ↓ keyboard navigation) runs the require
 in order and stops with a message on the first failure. The count is taken from where the step is when the jump starts, and
 a second click or Enter while a jump is still going is ignored, so a double click never undoes twice as far.
 
+**Session templates and Collect All and Save** (`daw/js/templates.js`, `hypnomix/project/collect_all.py`, `POST /api/daw/collect-all`).
+**Templates…** (`#btnTemplates`) opens the **New from Template…** modal with five built-in starters (`Empty`, `Band`,
+`Vocal + Beat`, `Electronic`, `Podcast`) and **Save as Default Template** (persisted in `localStorage` under
+`hx_default_template`). **Collect All** (`#btnCollectAll`) calls `POST /api/daw/collect-all` when live (returning a mock
+summary in Demo mode), which invokes `collect_all_and_save(session_dir)` to copy external audio and `.sf2`/`.sfz` files
+into `session_dir/externals/` without overwriting existing files that have different hashes, repoint relative XML paths,
+and return `{copied, already_local, missing}`.
+
 **Zoom and track heights** (`daw/js/trackview.js`, used by `arrange.js`). The sums live in `trackview.js` so they
 can be tested without a page: a track is 24 to 240 px tall (60 by default), and a header shows what fits its row
 (`tier`: from 60 px the name, the line under it and the volume / pan row; from 44 px the name and volume / pan; below
