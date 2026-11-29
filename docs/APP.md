@@ -720,6 +720,15 @@ Drag `macapp/dist/Hypnomix.app` into Applications if you want to keep it. Things
   the browser is the way (on Linux too, but the project does not test on Linux).
 - To remove it, delete the app. Your songs' scans stay in `~/Documents/Hypnomix`.
 
+## Slice to MIDI Track & Convert Audio to MIDI (Studio)
+
+In HypnoMix Studio, right-clicking an audio clip in the Arrangement or opening its **Clip** inspector offers:
+
+- **Slice to MIDI Track** — slices transients, beats, or bars into chromatic MIDI notes (`C1`=36 through `D#2`=51) on a new MIDI track.
+- **Audio → Drums / Melody / Harmony** — transcribes percussive hits, monophonic melodies, or polyphonic chords to MIDI note events via `POST /api/daw/audio-to-midi` (backed by `hypnomix/studio/audio_to_midi.py`), with full Demo-mode support.
+
+Every conversion creates the new MIDI track and MIDI clip in one reversible `HX.commit` undo step.
+
 ## The Live device (Max for Live)
 
 ```bash

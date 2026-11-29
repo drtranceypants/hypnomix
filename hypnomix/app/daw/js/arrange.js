@@ -965,6 +965,9 @@
             HX.batchd.slipRegion(row.t, c, HX.batchd.slipDelta(beats));
           } });
         }
+        if (HX.sliceMidi && HX.sliceMidi.menuItems) {
+          items.push(...HX.sliceMidi.menuItems(row.t, c));
+        }
       }
       items.push({ label: c.muted ? 'Unmute' : 'Mute', run: () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: row.t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]) });
       items.push({ label: 'Delete', run: () => HX.commit('Delete ' + c.name, [{ trackId: row.t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: row.t.clips.indexOf(c) }, after: null }]) });

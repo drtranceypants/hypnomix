@@ -1675,6 +1675,74 @@ def mpe_set(body):
     return 200, {"ok": True, "mpe": _tool_result_data(rb)}
 
 
+def _load_wav_samples(wav_path):
+    """Read a PCM WAV file into (mono float64 numpy array, sr) using stdlib wave."""
+    import wave
+    import numpy as np
+
+    p = Path(wav_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"audio file not found: {wav_path}")
+    with wave.open(str(p), "rb") as wf:
+        sr = wf.getframerate()
+        nch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+    if sw == 1:
+        arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
+    elif sw == 2:
+        arr = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768.0
+    elif sw == 4:
+        arr = np.frombuffer(raw, dtype="<i4").astype(np.float64) / 2147483648.0
+    else:
+        raise ValueError(f"unsupported WAV sample width: {sw} bytes")
+    if nch > 1:
+        arr = arr.reshape(-1, nch).mean(axis=1)
+    return arr, sr
+
+
+def audio_to_midi_post(body):
+    """POST /api/daw/audio-to-midi: run slice_audio_to_midi or convert_audio_to_midi on a WAV path or sample array."""
+    from hypnomix.studio.audio_to_midi import (
+        CONVERT_MODES,
+        SLICE_MODES,
+        convert_audio_to_midi,
+        slice_audio_to_midi,
+    )
+
+    body = body or {}
+    mode = str(body.get("mode") or "transients").strip().lower()
+    action = str(body.get("action") or ("slice" if mode in SLICE_MODES else "convert")).strip().lower()
+    bpm = float(body.get("bpm") or 120.0)
+    max_slices = int(body.get("max_slices") or 16)
+
+    if "samples" in body and body["samples"] is not None:
+        samples = body["samples"]
+        sr = int(body.get("sr") or 44100)
+    elif body.get("path"):
+        try:
+            samples, sr = _load_wav_samples(str(body["path"]))
+        except FileNotFoundError as e:
+            return 404, {"error": str(e)}
+        except (ValueError, OSError) as e:
+            return 400, {"error": str(e)}
+    else:
+        return 400, {"error": "provide either 'samples' or 'path'"}
+
+    try:
+        if action == "slice":
+            res = slice_audio_to_midi(samples, sr, mode=mode, bpm=bpm, max_slices=max_slices)
+            return 200, {"ok": True, "action": "slice", **res}
+        if action == "convert":
+            if mode not in CONVERT_MODES:
+                raise ValueError(f"mode must be one of {CONVERT_MODES}, got {mode!r}")
+            notes = convert_audio_to_midi(samples, sr, mode=mode, bpm=bpm)
+            return 200, {"ok": True, "action": "convert", "mode": mode, "bpm": bpm, "sr": sr, "notes": notes}
+        return 400, {"error": f"action must be 'slice' or 'convert', got {action!r}"}
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
 def handle_post(path, body):
     """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
     if path == "/api/daw/start":
@@ -1712,6 +1780,8 @@ def handle_post(path, body):
         return original_line(_text(body, "track_id"), _text(body, "control"))
     if path == "/api/daw/mpe":                        # a MIDI track's MPE setting: validated here, set, then read back
         return mpe_set(body)
+    if path == "/api/daw/audio-to-midi":              # Slice to MIDI Track / Convert Audio to MIDI (Drums / Melody / Harmony)
+        return audio_to_midi_post(body)
     if path == "/api/daw/meta":                       # time signature + track colours from the saved session file
         from hypnomix.app import daw_meta
         s = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
