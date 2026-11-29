@@ -870,22 +870,6 @@
         ctx.textBaseline = 'middle';
         ctx.fillText(badge, bx + 4, by0 + bh0 / 2 + 0.5);
       }
-=======
-    if (HX.warp && c.kind === 'audio') {
-      HX.warp.drawArrange(ctx, c, x, by, w, bh, colors);
-      if (HX.warp.drawArrangeFlags) HX.warp.drawArrangeFlags(ctx, c, x, by, w, bh, colors);
-    }
-    // fades: the faded corner is shaded, and the selected or hovered clip shows its handles (drag them)
-    ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
-    const fi = c.fadeIn * S.ui.zoom, fo = c.fadeOut * S.ui.zoom;
-    ctx.fillStyle = colors.light ? 'rgba(0,0,0,.07)' : 'rgba(0,0,0,.22)';
-    if (fi > 2) { ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.lineTo(x + fi, by); ctx.lineTo(x, by); ctx.fill(); ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.lineTo(x + fi, by); ctx.stroke(); }
-    if (fo > 2) { ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.lineTo(x + w, by + bh); ctx.lineTo(x + w, by); ctx.fill(); ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.lineTo(x + w, by + bh); ctx.stroke(); }
-    if (c.kind === 'audio' && (sel || A.hover === c.id) && w > 16) {
-      ctx.fillStyle = colors['--tx0'];
-      ctx.fillRect(Math.round(x + Math.max(fi, 2)) - 2, by, 5, 5);
-      ctx.fillRect(Math.round(x + w - Math.max(fo, 2)) - 3, by, 5, 5);
->>>>>>> neon/r37-live-warp-markers-ui
     }
     ctx.restore();
     // outline
@@ -1165,6 +1149,9 @@
             if (!isFinite(beats) || beats === 0) return;
             HX.batchd.slipRegion(row.t, c, HX.batchd.slipDelta(beats));
           } });
+        }
+        if (HX.sliceMidi && HX.sliceMidi.menuItems) {
+          items.push(...HX.sliceMidi.menuItems(row.t, c));
         }
       }
       items.push({ label: 'Duplicate', run: () => HX.duplicateClip && HX.duplicateClip(c.id) });
