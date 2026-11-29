@@ -5,6 +5,56 @@
   const HX = window.HX, S = HX.S, h = HX.h, TV = HX.tv;
   const GAP = 6, TOP_OVW = 14, TOP_SEC = 18, TOP_BAR = 20, TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
   const A = (HX.arrange = { dirty: true });
+  let fadeDrag = null;
+  /* On-clip Ableton-style fade-in / fade-out handle math, hit-testing, clamping, and double-click reset. */
+  A.fades = {
+    beatsToMs(beats, tempo) {
+      const bpm = tempo || (S.session && S.session.tempo) || 120;
+      return ((beats || 0) * 60000) / bpm;
+    },
+    msToBeats(ms, tempo) {
+      const bpm = tempo || (S.session && S.session.tempo) || 120;
+      return ((ms || 0) * bpm) / 60000;
+    },
+    formatMs(ms) {
+      return Math.round(Math.max(0, ms || 0)) + ' ms';
+    },
+    clampFadeIn(beats, c) {
+      return HX.clamp(beats || 0, 0, Math.max(0, (c && c.len || 0) - (c && c.fadeOut || 0)));
+    },
+    clampFadeOut(beats, c) {
+      return HX.clamp(beats || 0, 0, Math.max(0, (c && c.len || 0) - (c && c.fadeIn || 0)));
+    },
+    clampFadeInMs(ms, clipDurationMs, fadeOutMs) {
+      return HX.clamp(ms || 0, 0, Math.max(0, (clipDurationMs || 0) - (fadeOutMs || 0)));
+    },
+    clampFadeOutMs(ms, clipDurationMs, fadeInMs) {
+      return HX.clamp(ms || 0, 0, Math.max(0, (clipDurationMs || 0) - (fadeInMs || 0)));
+    },
+    hitTest(c, x, y, geom) {
+      if (!c || c.kind !== 'audio' || !geom) return null;
+      const { x0, x1, by, zoom } = geom;
+      if (x1 - x0 <= 16) return null;
+      if (y < by - 2 || y > by + 10) return null;
+      const inX = x0 + Math.max((c.fadeIn || 0) * zoom, 3);
+      const outX = x1 - Math.max((c.fadeOut || 0) * zoom, 3);
+      const dIn = Math.abs(x - inX);
+      const dOut = Math.abs(x - outX);
+      if (dIn <= 6 && dOut <= 6) return dIn <= dOut ? 'fadeIn' : 'fadeOut';
+      if (dIn <= 6) return 'fadeIn';
+      if (dOut <= 6) return 'fadeOut';
+      return null;
+    },
+    resetFade(trackId, c, zone) {
+      if (!c || (zone !== 'fadeIn' && zone !== 'fadeOut')) return false;
+      const before = { fin: c.fadeIn || 0, fout: c.fadeOut || 0 };
+      const after = { fin: zone === 'fadeIn' ? 0 : before.fin, fout: zone === 'fadeOut' ? 0 : before.fout };
+      if (Math.abs(after.fin - before.fin) <= 1e-9 && Math.abs(after.fout - before.fout) <= 1e-9) return false;
+      const op = { trackId, param: 'regionFades', key: c.id, before, after };
+      HX.commit((zone === 'fadeIn' ? 'Reset fade in ' : 'Reset fade out ') + c.name, [op]);
+      return true;
+    },
+  };
   S.ui.follow = !HX.prefs || HX.prefs.get('follow', true) !== false;   /* remembered on this computer */
   Object.defineProperty(A, 'follow', {
     get() { return !!S.ui.follow; },
@@ -728,26 +778,64 @@
       ctx.restore();
     }
     if (HX.warp && c.kind === 'audio') HX.warp.drawArrange(ctx, c, x, by, w, bh, colors);
-    // fades: the faded corner is shaded with a smooth curve, and the selected or hovered clip shows its handles (drag them)
-    ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 1.25;
-    const fi = c.fadeIn * S.ui.zoom, fo = c.fadeOut * S.ui.zoom;
-    ctx.fillStyle = colors.light ? 'rgba(0,0,0,.09)' : 'rgba(0,0,0,.25)';
-    if (fi > 2) {
-      const cpX = x + fi * (c.fadeInShape === 'linear' ? 0.5 : 0.35);
-      const cpY = by + bh * (c.fadeInShape === 'linear' ? 0.5 : 0.15);
-      ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.quadraticCurveTo(cpX, cpY, x + fi, by); ctx.lineTo(x, by); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(x, by + bh); ctx.quadraticCurveTo(cpX, cpY, x + fi, by); ctx.stroke();
+    // fades: shaded fade ramp curve across the waveform + crisp Ableton-style square handles when hovered, selected, or active
+    const fi = Math.max(0, (c.fadeIn || 0) * S.ui.zoom), fo = Math.max(0, (c.fadeOut || 0) * S.ui.zoom);
+    const draggingThis = fadeDrag && fadeDrag.clipId === c.id;
+    ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.25;
+    ctx.fillStyle = colors.light ? 'rgba(0,0,0,.10)' : 'rgba(0,0,0,.28)';
+    if (fi > 0.5) {
+      const fxi = Math.min(x + w, x + fi);
+      ctx.beginPath();
+      ctx.moveTo(x, by + bh);
+      ctx.quadraticCurveTo(x + (fxi - x) * 0.35, by + bh * 0.25, fxi, by);
+      ctx.lineTo(x, by);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x, by + bh);
+      ctx.quadraticCurveTo(x + (fxi - x) * 0.35, by + bh * 0.25, fxi, by);
+      ctx.stroke();
     }
-    if (fo > 2) {
-      const cpX = x + w - fo * (c.fadeOutShape === 'linear' ? 0.5 : 0.35);
-      const cpY = by + bh * (c.fadeOutShape === 'linear' ? 0.5 : 0.15);
-      ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.quadraticCurveTo(cpX, cpY, x + w, by + bh); ctx.lineTo(x + w, by); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(x + w - fo, by); ctx.quadraticCurveTo(cpX, cpY, x + w, by + bh); ctx.stroke();
+    if (fo > 0.5) {
+      const fxo = Math.max(x, x + w - fo);
+      ctx.beginPath();
+      ctx.moveTo(fxo, by);
+      ctx.quadraticCurveTo(x + w - (x + w - fxo) * 0.35, by + bh * 0.25, x + w, by + bh);
+      ctx.lineTo(x + w, by);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(fxo, by);
+      ctx.quadraticCurveTo(x + w - (x + w - fxo) * 0.35, by + bh * 0.25, x + w, by + bh);
+      ctx.stroke();
     }
-    if (c.kind === 'audio' && (sel || A.hover === c.id) && w > 16) {
-      ctx.fillStyle = colors['--tx0'];
-      ctx.fillRect(Math.round(x + Math.max(fi, 2)) - 2, by, 5, 5);
-      ctx.fillRect(Math.round(x + w - Math.max(fo, 2)) - 3, by, 5, 5);
+    if (c.kind === 'audio' && w > 16 && (sel || A.hover === c.id || (c.fadeIn || 0) > 0 || (c.fadeOut || 0) > 0 || draggingThis)) {
+      const inCx = HX.clamp(x + Math.max(fi, 3), x + 3, x + w - 3);
+      const outCx = HX.clamp(x + w - Math.max(fo, 3), x + 3, x + w - 3);
+      const drawHandle = (cx, active) => {
+        const hx = Math.round(cx) - 3, hy = Math.round(by);
+        ctx.fillStyle = active ? colors['--ai'] : colors['--tx0'];
+        ctx.fillRect(hx, hy, 6, 6);
+        ctx.strokeStyle = colors.light ? 'rgba(255,255,255,.85)' : 'rgba(0,0,0,.85)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hx + 0.5, hy + 0.5, 5, 5);
+      };
+      drawHandle(inCx, draggingThis && fadeDrag.zone === 'fadeIn');
+      drawHandle(outCx, draggingThis && fadeDrag.zone === 'fadeOut');
+      if (draggingThis) {
+        const badge = A.fades.formatMs(fadeDrag.ms);
+        ctx.font = '700 9px ' + HX.css('--mono');
+        const bw = Math.ceil(ctx.measureText(badge).width) + 8;
+        const bh0 = 13;
+        const anchorX = fadeDrag.zone === 'fadeIn' ? inCx + 6 : outCx - bw - 6;
+        const bx = HX.clamp(anchorX, x + 2, Math.max(x + 2, x + w - bw - 2));
+        const by0 = by + 2;
+        ctx.fillStyle = 'rgba(0,0,0,.82)';
+        ctx.fillRect(bx, by0, bw, bh0);
+        ctx.fillStyle = '#fff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badge, bx + 4, by0 + bh0 / 2 + 0.5);
+      }
     }
     ctx.restore();
     // outline
@@ -957,15 +1045,29 @@
         };
         up = () => { if (moved && (c.start !== before.start || c.len !== before.len)) HX.commit('Trim ' + c.name, [Object.assign({}, op, { before, after: { start: c.start, len: c.len } })]); };
       } else if (zone === 'fadeIn' || zone === 'fadeOut') {
-        const before = { fin: c.fadeIn, fout: c.fadeOut };
+        const before = { fin: c.fadeIn || 0, fout: c.fadeOut || 0 };
         const op = { trackId: row.t.id, param: 'regionFades', key: c.id };
+        fadeDrag = { clipId: c.id, zone, ms: A.fades.beatsToMs(zone === 'fadeIn' ? before.fin : before.fout) };
+        A.dirty = true;
         mv = (ev) => {
           moved = true;
           const b = bx(ev);
-          if (zone === 'fadeIn') HX.setLocal(op, { fin: HX.clamp(b - c.start, 0, c.len - c.fadeOut), fout: c.fadeOut });
-          else HX.setLocal(op, { fin: c.fadeIn, fout: HX.clamp(c.start + c.len - b, 0, c.len - c.fadeIn) });
+          const fin = zone === 'fadeIn' ? A.fades.clampFadeIn(b - c.start, c) : (c.fadeIn || 0);
+          const fout = zone === 'fadeOut' ? A.fades.clampFadeOut(c.start + c.len - b, c) : (c.fadeOut || 0);
+          HX.setLocal(op, { fin, fout });
+          const ms = A.fades.beatsToMs(zone === 'fadeIn' ? fin : fout);
+          fadeDrag = { clipId: c.id, zone, ms };
+          HX.info((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + c.name + ' · ' + A.fades.formatMs(ms));
+          A.dirty = true;
         };
-        up = () => { if (moved && (c.fadeIn !== before.fin || c.fadeOut !== before.fout)) HX.commit((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + c.name, [Object.assign({}, op, { before, after: { fin: c.fadeIn, fout: c.fadeOut } })]); };
+        up = () => {
+          fadeDrag = null;
+          A.dirty = true;
+          if (moved && (c.fadeIn !== before.fin || c.fadeOut !== before.fout)) {
+            const ms = A.fades.beatsToMs(zone === 'fadeIn' ? c.fadeIn : c.fadeOut);
+            HX.commit((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + c.name + ' (' + A.fades.formatMs(ms) + ')', [Object.assign({}, op, { before, after: { fin: c.fadeIn, fout: c.fadeOut } })]);
+          }
+        };
       } else if (zone === 'gain') {
         const before = c.gainDb || 0, op = { trackId: row.t.id, param: 'clipGain', key: c.id };
         mv = (ev) => {
@@ -980,7 +1082,9 @@
     });
     lanesWrap.addEventListener('dblclick', (e) => {
       const rect = lanesWrap.getBoundingClientRect();
-      if (HX.auto && HX.auto.dblclick(hitAt(e.clientX - rect.left, e.clientY - rect.top))) return;   /* a point on the line of an automation lane */
+      const hit = hitAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (HX.auto && HX.auto.dblclick(hit)) return;   /* a point on the line of an automation lane */
+      if (hit && hit.c && (hit.zone === 'fadeIn' || hit.zone === 'fadeOut')) { A.fades.resetFade(hit.row.t.id, hit.c, hit.zone); return; }
       if (S.ui.clipId) { S.ui.bottom = 'clip'; HX.emit('bottom'); }
     });
     let clipMenu = null;
@@ -1052,7 +1156,7 @@
     const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize', xfade: 'ew-resize' };
     const INFO = {
       move: 'drag to move (to another track too) · click = playhead · ⌘E split · ⌘D duplicate · ⌘J consolidate · ⌥⌘F crossfade · 0 mute · ⌫ delete · ⌘-drag = no snap',
-      trimL: 'drag to trim the start', trimR: 'drag to trim the end', fadeIn: 'drag the fade-in handle', fadeOut: 'drag the fade-out handle', gain: 'drag the clip gain line up or down (shift = fine)',
+      trimL: 'drag to trim the start', trimR: 'drag to trim the end', fadeIn: 'drag the fade-in handle · double-click to reset to 0 ms', fadeOut: 'drag the fade-out handle · double-click to reset to 0 ms', gain: 'drag the clip gain line up or down (shift = fine)',
     };
     lanesWrap.addEventListener('mousemove', (e) => {
       if (e.buttons) return;
@@ -1105,8 +1209,8 @@
     const head = hh > 34 ? 12 : 0, by = y0 + head, bh = hh - head;
     let zone = 'move';
     const audio = c.kind === 'audio', wide = x1 - x0 > 16;
-    if (audio && wide && y < by + 8 && Math.abs(x - (x0 + Math.max(c.fadeIn * z, 2))) <= 5) zone = 'fadeIn';
-    else if (audio && wide && y < by + 8 && Math.abs(x - (x1 - Math.max(c.fadeOut * z, 2))) <= 5) zone = 'fadeOut';
+    const fadeHit = A.fades.hitTest(c, x, y, { x0, x1, by, zoom: z });
+    if (fadeHit) zone = fadeHit;
     else if (wide && x - x0 <= 5) zone = 'trimL';
     else if (wide && x1 - x <= 5) zone = 'trimR';
     else if (audio && y > by && Math.abs(y - gainLineY(c.gainDb || 0, by, bh)) <= 3) zone = 'gain';
