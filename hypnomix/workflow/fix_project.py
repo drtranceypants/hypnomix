@@ -20,6 +20,7 @@ again on the new project and say which approved problems are no longer measured.
 REAPER can stay open; open the new .rpp when it is written (File > Open, or drag it in).
 """
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -262,7 +263,7 @@ def run(sd, scan, src, out, set_items, tune_items, dec, key, verify=True):
         tuned += tune_takes(p, f, key, scan, sd, log, failed, out_dir=Path(out).parent)
     if not done and not tuned:
         return None, log, failed, skipped
-    if Path(out).resolve().parent != Path(src).resolve().parent:
+    if Path(out).resolve().parent != Path(src).resolve().parent and not os.environ.get("HYPNOMIX_AB_SCRATCH"):
         E.repoint_moved_rpp(p.native, Path(src).parent, Path(out).parent)
     E.save(p, out)
     errs = E.check(src, out, trims=any(f.get("tool") == "edges" and f["id"] in done for f in set_items),

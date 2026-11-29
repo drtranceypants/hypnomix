@@ -325,5 +325,114 @@ class CopiedScanWritePathsTests(unittest.TestCase):
             self.assertFalse(step.exists())
 
 
+
+def _two_track_live_scan(tmp: Path, copied):
+    """A Live set with Vox and Gtr (each clip plays a real file by absolute and relative path) and a rename of Vox."""
+    import gzip
+    from tests.test_fix_fixpipe import named_set
+    song = tmp / "song"
+    (song / "Samples").mkdir(parents=True)
+    for n in ("vox", "gtr"):
+        (song / "Samples" / f"{n}.wav").write_bytes(b"0" * 16)
+    als = named_set(song / "Song.als")
+    x = gzip.open(als).read().decode()
+    x = x.replace('<Path Value=""/><RelativePath Value="missing.wav"/>',
+                  f'<Path Value="{song}/Samples/vox.wav"/><RelativePath Value="Samples/vox.wav"/>')
+    s, e = x.index('<AudioTrack Id="1">'), x.index('</AudioTrack>') + len('</AudioTrack>')
+    gtr = x[s:e].replace('Id="1"', 'Id="2"', 1).replace('Value="Vox"', 'Value="Gtr"').replace("vox.wav", "gtr.wav")
+    for a, b in (("10", "40"), ("11", "41"), ("12", "42"), ("20", "50"), ("21", "51")):
+        gtr = gtr.replace(f'AutomationTarget Id="{a}"', f'AutomationTarget Id="{b}"')
+    with gzip.open(als, "wb") as f:
+        f.write((x[:e] + gtr + x[e:]).encode())
+    sd = tmp / "scan"
+    sd.mkdir()
+    rows = [dict(n=1, id="name-1", tool="name", applies="set", kind="track-name", old="Vox", new="Lead", track="Vox",
+                 severity="low", where="1.1.00", problem="p", fix="f")]
+    (sd / "findings.json").write_text(json.dumps({"set": str(als), "notes": [], "findings": rows}), encoding="utf-8")
+    (sd / "scan.json").write_text(json.dumps({"set": str(als), "mode": "set", "set_mtime": als.stat().st_mtime,
+                                              "scan_dir": str(sd.resolve())}), encoding="utf-8")
+    if copied:
+        import shutil
+        shutil.copytree(sd, tmp / "elsewhere" / "scan")
+        sd = tmp / "elsewhere" / "scan"
+    return song, als, sd
+
+
+class ABOnlyTheChangedTrackGetsAB(unittest.TestCase):
+    """The throwaway B copy keeps the original's media paths, so a fix on one track never makes every other track
+    with audio look changed (a 'Gtr · B …' copy for a rename of Vox)."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        home = self.tmp / "home"
+        self._env = {k: os.environ.get(k) for k in ("HOME", "HYPNOMIX_HOME", "HYPNOMIX_APP_HOME", "HYPNOMIX_DISKCARE")}
+        os.environ.update(HOME=str(home), HYPNOMIX_HOME=str(home / "hm"), HYPNOMIX_APP_HOME=str(home / "app"),
+                          HYPNOMIX_DISKCARE="off")
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._td.cleanup()
+
+    def b_tracks(self, spec):
+        return sorted(b for it in spec["items"].values() for p in it["parts"] for b in p.get("b", []))
+
+    def test_live_fresh_and_copied_scans(self):
+        import gzip, re
+        from hypnomix.workflow import abset as AB
+        for copied in (False, True):
+            with self.subTest(copied=copied):
+                tmp = self.tmp / ("copied" if copied else "fresh")
+                tmp.mkdir()
+                song, als, sd = _two_track_live_scan(tmp, copied)
+                with redirect_stdout(io.StringIO()):
+                    out, spec = AB.build(sd, ids="name-1")
+                # a rename changes only the track's name, which Live cannot switch: no B at all, and never a Gtr one
+                self.assertEqual(self.b_tracks(spec), [], spec)
+                xml = gzip.open(out).read().decode()
+                for rel in re.findall(r'<RelativePath Value="([^"]*)"', xml):
+                    self.assertTrue((out.parent / rel).resolve().exists(), rel)
+
+    def test_reaper_fresh_and_copied_scans(self):
+        from hypnomix.workflow import abset as AB
+        from hypnomix.project import rpp as RPP
+        for copied in (False, True):
+            with self.subTest(copied=copied):
+                tmp = self.tmp / ("copied" if copied else "fresh")
+                tmp.mkdir()
+                proj_dir, rpp_file, audio, sd = _make_rpp_scan(tmp, copied=copied)
+                txt = rpp_file.read_text(encoding="utf-8")
+                s, e = txt.index("  <TRACK"), txt.rindex(">\n")
+                gtr = (txt[s:e].replace("Lead Vox", "Gtr").replace("1111", "4444").replace("2222", "5555")
+                       .replace("3333", "6666").replace("vox.wav", "gtr.wav"))
+                (proj_dir / "audio" / "gtr.wav").write_bytes(audio.read_bytes())
+                rpp_file.write_text(txt[:e] + gtr + txt[e:], encoding="utf-8")
+                with redirect_stdout(io.StringIO()):
+                    out, spec = AB.build(sd, ids="F1")
+                self.assertEqual(self.b_tracks(spec), ["Lead Vox · B F1"], spec)
+                for f in _rpp_files(RPP.load(out)):
+                    self.assertTrue((out.parent / f).resolve().exists(), f)
+
+    def test_repoint_keeps_the_file_the_clip_plays(self):
+        from hypnomix.session import sources as SRC
+        orig_dir, new_dir = self.tmp / "orig", self.tmp / "scan" / "fixed"
+        (orig_dir / "Samples" / "Tuned").mkdir(parents=True)
+        (new_dir / "Samples" / "Tuned").mkdir(parents=True)
+        old = orig_dir / "Samples" / "Tuned" / "vox (tuned).wav"       # an earlier run's take, same name
+        new = new_dir / "Samples" / "Tuned" / "vox (tuned).wav"        # this run's take, beside the new set
+        old.write_bytes(b"0")
+        new.write_bytes(b"1")
+        xml = ET.ElementTree(ET.fromstring(
+            '<Ableton><LiveSet><FileRef><RelativePath Value="Samples/Tuned/vox (tuned).wav"/>'
+            f'<Path Value="{new}"/></FileRef></LiveSet></Ableton>'))
+        SRC.repoint_moved_als(xml, orig_dir, new_dir)
+        rel = xml.getroot().find(".//RelativePath").get("Value")
+        self.assertEqual((new_dir / rel).resolve(), new.resolve())
+
+
 if __name__ == "__main__":
     unittest.main()

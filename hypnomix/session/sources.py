@@ -67,14 +67,12 @@ def repoint_moved_als(tree, orig_dir, new_dir):
         rel_val = (rel_el.get("Value") or "").strip() if rel_el is not None else ""
         abs_val = (path_el.get("Value") or "").strip() if path_el is not None else ""
         target = None
-        if rel_val:
+        if abs_val and Path(abs_val).exists():   # the file the clip plays (as clip_source reads it): a tuned take
+            target = Path(abs_val).resolve()      # written beside the new set must not be swapped for a same-named one
+        if target is None and rel_val:
             cand = (orig_dir / rel_val).resolve()
             if cand.exists():
                 target = cand
-        if target is None and abs_val:
-            cand = Path(abs_val)
-            if cand.exists():
-                target = cand.resolve()
         if target is None and rel_val:
             target = (orig_dir / rel_val).resolve()
         if target is None:

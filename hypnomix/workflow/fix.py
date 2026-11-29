@@ -1350,7 +1350,8 @@ def main():
         for x in failed:
             print(f"- {x}")
     final = name_out if name_out and Path(name_out).exists() else None
-    if final and redirected and not reaper_ and not ardour_ and Path(final).resolve().parent != src.resolve().parent:
+    if (final and redirected and not reaper_ and not ardour_ and not os.environ.get("HYPNOMIX_AB_SCRATCH")
+            and Path(final).resolve().parent != src.resolve().parent):
         from hypnomix.session import automation as _aa, sources as _SRC
         _tr = _aa.load(final)
         if _SRC.repoint_moved_als(_tr, src.parent, Path(final).parent):

@@ -361,7 +361,10 @@ def fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
     try:
         cmd = [sys.executable, "-m", "hypnomix.cli", "fix", str(tmp), "--approve", fid, "--out", out_name,
                "--stale-ok", "--no-verify", "--allow-protected"] + list(extra)
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(Path(__file__).resolve().parents[2]))
+        # AB_SCRATCH: the throwaway B copy keeps the original's media paths (no repoint), so it is compared with the
+        # original track for track and only what the fix changed becomes a B
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(Path(__file__).resolve().parents[2]),
+                           env=dict(os.environ, HYPNOMIX_AB_SCRATCH="1"))
         if r.returncode == 0 and staged.exists():
             fd, keep_path = tempfile.mkstemp(prefix=f"ab-{fid}-", suffix=suffix)
             os.close(fd)
