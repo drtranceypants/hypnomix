@@ -387,7 +387,8 @@ class Writer(A.Writer):
                     num=int(project.get("num") or 4), den=int(project.get("den") or 4))
         super().__init__(song, out, sr, log, name=name)
         self.project = project
-        self.made = dict(regions=0, midi=0, notes=0, missing=[], resampled=[], outside=[])
+        self.made = dict(regions=0, midi=0, notes=0, missing=[], resampled=[], outside=[],
+                         drum_kits=[], drum_kit_fallback=[])
         roots = project.get("roots") or []
         self.roots = [Path(r).resolve() for r in roots]
         self.roots_text = [Path(os.path.normpath(os.path.abspath(str(r)))) for r in roots] + self.roots
@@ -590,8 +591,20 @@ class Writer(A.Writer):
         for tr in tracks:
             tr["rid"] = tr.get("rid") or self.ids()
             if tr["kind"] == "midi":
-                out_of[tr["ardour_name"]] = None     # no instrument is carried: nothing to feed yet
-                continue
+                from hypnomix.project import drum_kit as DK
+                if DK.is_drum_track(tr):
+                    try:
+                        DK.ensure_session_kit(out)
+                        tr["_default_kit"] = DK.DEFAULT_KIT_REL
+                        self.made["drum_kits"].append(tr["ardour_name"])
+                    except RuntimeError as e:
+                        tr["_default_kit_fallback"] = str(e)
+                        self.made["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
+                        out_of[tr["ardour_name"]] = None
+                        continue
+                else:
+                    out_of[tr["ardour_name"]] = None     # no instrument is carried: nothing to feed yet
+                    continue
             dest = buses.get(tr.get("output")) if tr.get("output") else None
             if dest is tr:
                 dest = None
@@ -779,6 +792,8 @@ def report_md(project, w, f, sr):
               "(hypnomix import):", ""] + [f"- {_line(m)}" for m in w.made["outside"]] + [""]
     elif p.get("allow_outside") and w.roots:
         L += ["- Audio from outside the project was allowed (--allow-outside).", ""]
+    from hypnomix.project import drum_kit as DK
+    L += DK.report_section(w.made.get("drum_kits", []), w.made.get("drum_kit_fallback", []))
     notes = [f"{t['name']}: {n}" for t in w.tracks for n in t.get("notes", [])]
     if notes:
         L += ["## Track notes", ""] + [f"- {_line(n)}" for n in notes] + [""]

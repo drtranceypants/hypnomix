@@ -706,12 +706,17 @@
   DK.afterImport = async function () {
     if (!DK.pending || !HX.mcp.connected) return;
     DK.pending = false;
-    if (!DK.ready()) return;
+    const drums = HX.allTracks().filter((t) => DK.silent(t) && DK.isDrums(t));
+    if (!drums.length) return;
+    if (!DK.ready()) {
+      HX.toast('Imported drum track' + (drums.length > 1 ? 's ' : ' ') + drums.map((t) => t.name).join(', ') + ' left silent: this engine cannot load the default drum kit yet', 7000);
+      return;
+    }
     const got = [];
-    for (const t of HX.allTracks().filter((t) => DK.silent(t) && DK.isDrums(t))) if (await DK.give(t, null, true)) got.push(t.name);
+    for (const t of drums) if (await DK.give(t, null, true)) got.push(t.name);
     if (!got.length) return;
     await HX.loadFromEngine();
-    HX.toast('The imported drum track' + (got.length > 1 ? 's ' : ' ') + got.join(', ') + (got.length > 1 ? ' were' : ' was') + ' given the Clean Kit so ' + (got.length > 1 ? 'they play' : 'it plays') + ': change or remove it in Devices', 7000);
+    HX.toast('Default kit (the original kit could not be loaded) added to ' + got.join(', ') + ': swap or remove it in Devices', 7000);
   };
 
   HX.on('session', () => { if (root) { SN.load(true); renderCats(); renderItems(); } DK.afterImport(); });

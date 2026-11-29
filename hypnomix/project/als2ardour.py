@@ -1091,7 +1091,8 @@ class Writer:
         self.at = ""                                  # what is being built now, for the message if it fails
         self.outside = {}                             # sample outside the project folder -> clips that use it
         self.report = dict(tracks=[], warped=[], bent=[], missing=[], notes=[], uncarried_env=[], clamped=[],
-                           pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], midi_mpe=[], split_pan=[], groove=[], crossfade=[])
+                           pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], midi_mpe=[], split_pan=[], groove=[], crossfade=[],
+                           drum_kits=[], drum_kit_fallback=[])
 
     # ---- small parts
     def controllables(self, rt, tr, kind):
@@ -1147,7 +1148,11 @@ class Writer:
         dtype = "midi" if kind == "midi" else "audio"
         if kind == "midi":
             self.io(rt, name, "Input", 1, "midi")
-            self.io(rt, name, "Output", 1, "midi")
+            if tr.get("_default_kit"):
+                con = {0: [f"{out_to}/audio_in 1"], 1: [f"{out_to}/audio_in 2"]} if out_to else None
+                self.io(rt, name, "Output", 2, "audio", con)
+            else:
+                self.io(rt, name, "Output", 1, "midi")
         else:
             self.io(rt, name, "Input", n_in, "audio", tr.get("inputs"))
             con = {0: [f"{out_to}/audio_in 1"], 1: [f"{out_to}/audio_in 2"]} if out_to else None
@@ -1201,6 +1206,12 @@ class Writer:
             sub(rt, "Controllable", name="monitor", id=self.ids(), flags="RealTime", value=0, monitoring="")
             sub(rt, "Controllable", name="rec-safe", id=self.ids(), flags="Toggle,RealTime", value=0)
             sub(rt, "Controllable", name="rec-enable", id=self.ids(), flags="Toggle,RealTime", value=0)
+        if kind == "midi":
+            from hypnomix.project import drum_kit as DK
+            if tr.get("_default_kit"):
+                DK.attach_default_kit(rt, self.ids, tr["_default_kit"])
+            elif tr.get("_default_kit_fallback"):
+                DK.attach_silent_label(rt, tr["_default_kit_fallback"])
         return rt
 
     def send(self, rt, s):
@@ -1579,8 +1590,20 @@ class Writer:
             if tr["kind"] == "group" and not tr["bus"]:
                 continue
             if tr["kind"] == "midi":
-                out_of[tr["ardour_name"]] = None
-                continue
+                from hypnomix.project import drum_kit as DK
+                if DK.is_drum_track(tr):
+                    try:
+                        DK.ensure_session_kit(out)
+                        tr["_default_kit"] = DK.DEFAULT_KIT_REL
+                        self.report["drum_kits"].append(tr["ardour_name"])
+                    except RuntimeError as e:
+                        tr["_default_kit_fallback"] = str(e)
+                        self.report["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
+                        out_of[tr["ardour_name"]] = None
+                        continue
+                else:
+                    out_of[tr["ardour_name"]] = None
+                    continue
             target = tr["output"] or ""
             if tr["kind"] != "return" and target and not (target.startswith("AudioOut/GroupTrack") or
                                                          target.startswith("AudioOut/Main") or
@@ -1862,6 +1885,8 @@ def report_md(song, w, f, sr):
         L += [""]
     L += ["Live's own warp algorithms (Beats, Tones, Texture, Complex) are not Rubber Band, so a stretched copy "
           "sounds a little different from Live's playback of the same clip.", ""] if w.report["warped"] else []
+    from hypnomix.project import drum_kit as DK
+    L += DK.report_section(w.report.get("drum_kits", []), w.report.get("drum_kit_fallback", []))
     for key, title in (("missing", "Missing or unreadable audio (left out)"),
                        ("clamped", "Clips longer than their file"),
                        ("uncarried_env", "Clip envelopes not carried"), ("notes", "Check these")):
