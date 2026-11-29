@@ -209,6 +209,66 @@ class TurnaroundFx(unittest.TestCase):
         y = run_single("backspin", x)                                           # fades to nothing before the downbeat
         assert np.abs(y[a + L - 300:a + L - 140]).max() < 0.05
 
+    def test_v2_effects_off_by_default(self):
+        for e in ("pitch_stutter", "gran_freeze", "comb_buzz", "reverb_wash", "reverse_delay", "riser_noise"):
+            assert T.DEFAULT_WEIGHTS[T.IDS[e]] == 0
+
+    def test_v2_glitch_and_transition_effects(self):
+        x = tone(SR * 12)
+        a, L = int(round(40 * STEP)), int(round(8 * STEP))
+        for e in ("pitch_stutter", "gran_freeze", "comb_buzz", "riser_noise"):
+            for p in (0.1, 0.9):
+                y = run_single(e, x, p=p)
+                assert np.isfinite(y).all() and np.abs(y).max() < 4.0, e
+                assert np.array_equal(y[:a], x[:a]) and np.array_equal(y[a + L:], x[a + L:]), e
+                assert np.abs(y[a:a + L] - x[a:a + L]).max() > 1e-3, e
+
+    def test_v2_tail_effects_ring_on(self):
+        x = tone(SR * 12)
+        a, L = int(round(40 * STEP)), int(round(8 * STEP))
+        for e in ("reverb_wash", "reverse_delay"):
+            for p in (0.1, 0.9):
+                y = run_single(e, x, p=p)
+                assert np.isfinite(y).all() and np.abs(y).max() < 4.0, e
+                assert np.array_equal(y[:a], x[:a]), e
+                assert np.abs(y[a + L + 200:a + L + SR] - x[a + L + 200:a + L + SR]).max() > 1e-3, e
+
+    def test_v2_banks_lock_exclude(self):
+        # Lock forces a single effect
+        segs = T.pattern(1, 0, 8, 3, chance=1.0, locked_effect="pitch_stutter")
+        assert segs and all(s["name"] == "pitch_stutter" for s in segs)
+        # Exclude removes an effect
+        for seed in range(1, 15):
+            segs = T.pattern(seed, 0, 8, 3, chance=1.0, excluded_effects=["repeat", "roll", "reverse"])
+            assert all(s["name"] not in ("repeat", "roll", "reverse") for s in segs)
+        # Bank weights zeroing delay removes all delay effects
+        for seed in range(1, 15):
+            segs = T.pattern(seed, 0, 8, 3, chance=1.0, bank_weights={"delay": 0.0, "dj": 0.0, "transition": 0.0})
+            assert segs and all(s["effect"] in T.BANKS["glitch"] for s in segs)
+
+    def test_v2_chain_delay_and_duck_downbeat(self):
+        x = tone(SR * 12)
+        a, L = int(round(40 * STEP)), int(round(8 * STEP))
+        y_no_chain = run_single("pitch_stutter", x, p=0.1, chain_delay=False)
+        y_chain = run_single("pitch_stutter", x, p=0.1, chain_delay=True, chain_delay_effect="tape", chain_delay_mix=0.6)
+        assert np.array_equal(y_no_chain[a + L:], x[a + L:])
+        assert np.abs(y_chain[a + L + 200:a + L + SR] - x[a + L + 200:a + L + SR]).max() > 1e-3
+        # Downbeat ducking reduces tail right after a+L
+        y_duck = run_single("tape", x, p=0.1, duck_downbeat=0.9)
+        y_noduck = run_single("tape", x, p=0.1, duck_downbeat=0.0)
+        duck_win = slice(a + L + int(0.005 * SR), a + L + int(0.06 * SR))
+        assert np.abs(y_duck[duck_win] - x[duck_win]).mean() < 0.5 * np.abs(y_noduck[duck_win] - x[duck_win]).mean()
+
+    def test_v2_intensity_and_keep_lows_hz(self):
+        x = tone(SR * 12)
+        p_lo = T._params(intensity=0.0)
+        p_hi = T._params(intensity=1.0)
+        assert p_lo["level"] == 1 and p_hi["level"] == 3
+        assert p_lo["chance"] < p_hi["chance"] and p_lo["mix"] < p_hi["mix"]
+        y150 = run_single("drop", x, p=0.9, keep_lows=True, keep_lows_hz=150.0)
+        y400 = run_single("drop", x, p=0.9, keep_lows=True, keep_lows_hz=400.0)
+        assert not np.array_equal(y150, y400)
+
 
 if __name__ == "__main__":
     unittest.main()

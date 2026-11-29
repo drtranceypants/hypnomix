@@ -160,3 +160,30 @@ step and samples-per-step derive from it in gen~ (slope → tempo). Stopped tran
 
 Loops tab (jsui, talks to the HypnoMix app like Align): tracks (+ Track from the selection, or All), Range
 (brace / song), Lengths, Find → list (score, bars, label) → Audition (writes nothing) → Write set / Open set.
+
+---------------------------------------------------------------------------------------------------------
+## 5. Turnaround v2 (Cross-DAW: Live M4L, Ardour/Studio LV2, REAPER JSFX)
+
+Backward-compatible extension of the Fills engine (all v1 seeds, weights, and effects 1–18 remain bit-identical when v2 options are at their defaults).
+
+### New Effects (ids 19–24; default weight 0 so v1 seeds stay identical)
+| id | name | bank | what |
+|---|---|---|---|
+| 19 | pitch_stutter | Glitch | beat-repeat where each repeat steps pitch up/down (+2/+3/+5/+12 or −2 semitones by `p`) via linear-interpolated resampling |
+| 20 | gran_freeze | Glitch | 20–60 ms Hann-windowed micro-grain freeze captured at segment start with subtle stereo jitter |
+| 21 | comb_buzz | Glitch | pitched feedback comb resonator (sweeping delay 2–12 ms, feedback 0.72) into the downbeat |
+| 22 | reverb_wash | Delay/Space | high-passed Schroeder/FDN reverb throw building wet + decay over the segment; tail rings cleanly over bar 1 |
+| 23 | reverse_delay | Delay/Space | tempo-synced reversed echo throw (1/8 or 3/16 slice reversed into the feedback path) |
+| 24 | riser_noise | Filter/Tone | subtle tempo-synced bandpass-swept white-noise riser (400 Hz → 8 kHz) layered under the fill window |
+
+### Two-Lane Chaining (`chain_delay`, default False)
+- **Lane A (Glitch / Time / Filter):** effects 1–9, 11, 16–21, 24.
+- **Lane B (Delay / Space):** effects 10, 12–15, 22–23.
+- When `chain_delay=True`, Lane A renders first and feeds into an independently picked Lane B throw (using a separate Park-Miller stream `s0 + 2` so Lane A's pattern stays deterministic).
+
+### Randomizer & Controllability
+- **4 Effect Banks:** `glitch` (1, 2, 8, 9, 19, 20, 21), `time` (3, 4, 5, 11, 16, 17), `delay` (10, 12, 13, 14, 15, 22, 23), `tone` (6, 7, 18, 24), with per-bank weight multipliers (`bank_weights`) and per-effect `locked_effect` / `excluded_effects`.
+- **Intensity Macro (`intensity`, 0..1, default 1.0):** scales effective wet mix, glitch density, filter depth, and delay feedback together.
+- **Adjustable Low-End Protection (`keep_lows_hz`, 60–300 Hz, default 150.0):** Butterworth crossover protecting kick/sub.
+- **Downbeat Ducking (`duck_downbeat`, 0..1, default 0.0):** ducks delay/reverb tails for 1/8 note starting on bar 1 beat 1 so the downbeat hits clean.
+- **Cross-DAW targets:** `turnaround_fx.py` (reference + offline), Live M4L (`gen~`), Ardour/HypnoMix Studio (LV2), REAPER (JSFX).
