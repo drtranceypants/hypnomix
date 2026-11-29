@@ -467,14 +467,14 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
         r_fix = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approve", "name-1,name-2",
              "--out", "Song (fixed).als", "--stale-ok", "--no-verify"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(r_fix.returncode, 0, msg=r_fix.stdout + "\n" + r_fix.stderr)
         self.assertEqual(set(p.name for p in song.iterdir()), before)
 
         r_undo = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo", "1"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(r_undo.returncode, 0, msg=r_undo.stdout + "\n" + r_undo.stderr)
         self.assertIn("writing output into", r_undo.stdout)
@@ -489,7 +489,7 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
 
         r_item = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo-item", "name-1", "--stale-ok"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(r_item.returncode, 0, msg=r_item.stdout + "\n" + r_item.stderr)
         item_out = sd / "fixed" / "Song (v1 without name-1).als"
@@ -509,14 +509,14 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
         r_fix = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "fix", str(sd), "--approve", "F1,F2",
              "--out", "Song (fixed).rpp", "--stale-ok", "--no-verify"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(r_fix.returncode, 0, msg=r_fix.stdout + "\n" + r_fix.stderr)
         self.assertEqual(set(p.name for p in proj_dir.iterdir()), before)
 
         r_undo = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo", "1"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(r_undo.returncode, 0, msg=r_undo.stdout + "\n" + r_undo.stderr)
         self.assertIn("writing output into", r_undo.stdout)
@@ -529,7 +529,7 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
 
         r_item = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo-item", "F1", "--stale-ok"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertEqual(r_item.returncode, 0, msg=r_item.stdout + "\n" + r_item.stderr)
         item_out = sd / "fixed" / "Song (v1 without F1).rpp"
@@ -578,7 +578,7 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
 
         r_undo = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo", "1"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertNotEqual(r_undo.returncode, 0)
         self.assertIn(".ardour snapshot must live in the session's own folder", r_undo.stderr + r_undo.stdout)
@@ -586,7 +586,7 @@ class HistoryUndoCopiedScanTests(unittest.TestCase):
 
         r_item = subprocess.run(
             [sys.executable, "-m", "hypnomix.cli", "history", str(sd), "--undo-item", "F1"],
-            capture_output=True, text=True, cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT),
         )
         self.assertNotEqual(r_item.returncode, 0)
         self.assertIn(".ardour snapshot must live in the session's own folder", r_item.stderr + r_item.stdout)
