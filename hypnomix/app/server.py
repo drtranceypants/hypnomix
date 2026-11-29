@@ -183,16 +183,25 @@ def stop_job():
 
 
 def fix_leftovers(scan_d, started):
-    """Remove the temporary "(fix step N)" sets a stopped fix left next to the original (only ones made by that run)."""
+    """Remove the temporary "(fix step N)" sets a stopped fix left behind (only ones made by that run)."""
     removed = []
     try:
         meta = json.loads((Path(scan_d) / "findings.json").read_text(encoding="utf-8"))
         src = Path(meta.get("set") or "")
         rx = re.compile(re.escape(src.stem) + r" \(fix step \d+(?:\.\d+)?\)(?: full)?\.als$")
-        for f in (src.parent.iterdir() if src.name else []):
-            if rx.match(f.name) and f.is_file() and f.stat().st_mtime >= started - 2:
-                f.unlink()
-                removed.append(f.name)
+        dirs = []
+        if src.name:
+            dirs.append(src.parent)
+        fixed_d = Path(scan_d) / "fixed"
+        if fixed_d.is_dir() and (not dirs or fixed_d.resolve() != dirs[0].resolve()):
+            dirs.append(fixed_d)
+        for d in dirs:
+            if not d.is_dir():
+                continue
+            for f in d.iterdir():
+                if rx.match(f.name) and f.is_file() and f.stat().st_mtime >= started - 2:
+                    f.unlink()
+                    removed.append(f.name)
     except (OSError, ValueError):
         pass
     return removed
@@ -635,21 +644,22 @@ def scan_slot(src):
     return cand, False
 
 
-def free_out(source, kind):
-    """The new file's name next to the original: 'Song (fixed).als', or 'Song (fixed 2).als' ... the first that is free."""
+def free_out(source, kind, out_dir=None):
+    """The new file's name in the target folder: 'Song (fixed).als', or 'Song (fixed 2).als' ... the first that is free."""
     suf, src, n = SUFFIX.get(kind, ""), Path(str(source)), 1
+    base = Path(out_dir) if out_dir is not None else src.parent
     while True:
         name = f"{src.stem} (fixed{'' if n == 1 else ' ' + str(n)}){suf}"
-        if not (src.parent / name).exists():
+        if not (base / name).exists():
             return name
         n += 1
 
 
-def clean_out(raw, kind, source):
+def clean_out(raw, kind, source, out_dir=None):
     """The name typed for the new file, with the right ending for this kind of project, and no folders in it."""
     suf = SUFFIX.get(kind, "")
     if not str(raw or "").strip():
-        return free_out(source, kind)
+        return free_out(source, kind, out_dir=out_dir)
     name = safe(str(raw)).strip(" .")
     more = True
     while more:                                      # "Song.rpp.als" and "Song.als" are both just "Song" with the right ending added
@@ -657,7 +667,7 @@ def clean_out(raw, kind, source):
         for end in (".als", ".rpp", ".ardour"):
             if name.lower().endswith(end):
                 name, more = name[:-len(end)].strip(" ."), True
-    return (name + suf) if name else free_out(source, kind)
+    return (name + suf) if name else free_out(source, kind, out_dir=out_dir)
 
 
 def archive_name(source):
@@ -842,13 +852,19 @@ def review_payload(d, light=False):
     full = (Path(d) / "fix-log.md").read_text(encoding="utf-8") if (Path(d) / "fix-log.md").exists() else ""
     st = stale_info(data, meta)
     needs_archive = kind == "als" and any(f.get("kind") == "retire-off" for f in data["findings"])
+    if kind != "folder" and source:
+        from hypnomix.workflow.scan import safe_output_dir
+        _sugg_dir, _ = safe_output_dir(d, Path(source).parent, "fixed")
+        _suggested_out = free_out(source, kind, out_dir=_sugg_dir)
+    else:
+        _suggested_out = ""
     return dict(dir=str(d), name=Path(d).name, source=source, is_set=is_set, kind=kind, suffix=SUFFIX[kind],
                 mode=meta.get("mode", "set" if is_set else "folder"), scan_key=str(meta.get("key") or ""),
                 key_info=key_info(data["findings"], meta),
                 findings=data["findings"], decisions=dec, ab=ab, prefs=P.summary(P.load()), damaged=ins["damage"],
                 broken=[n for n in notes if "failed" in n or n.startswith("WARNING") or "did NOT run" in n],
                 fix_log=full[-6000:], last_run=parse_fix_log(full),
-                suggested_out=free_out(source, kind) if kind != "folder" and source else "",
+                suggested_out=_suggested_out,
                 archive_name=archive_name(source) if needs_archive and Path(source).exists() else "",
                 stale=st, can_rescan=bool(source) and Path(source).exists(),
                 handoff=sorted(x.name for x in (Path(d) / "handoff").glob("*") if x.is_file()) if (Path(d) / "handoff").is_dir() else [],
@@ -1369,6 +1385,14 @@ def job_progress():
         out.update(kind="ab", done=n, total=None, eta=None if left is None else round(left),
                    last_total=None if not prior.get("ab_wall") else round(prior["ab_wall"]),
                    over=bool(prior.get("ab_wall") and elapsed > prior["ab_wall"]))
+    elif step.startswith("Building every fix"):
+        done, total = 0, None
+        for x in log:
+            m = re.search(r"building B (\d+) of (\d+)", x)
+            if m:
+                done, total = int(m.group(1)), int(m.group(2))
+        eta = round(elapsed * (total - done) / done) if (total and done and done < total and elapsed > 0) else None
+        out.update(kind="abset", done=done, total=total, eta=eta)
     elif step.startswith("Applying"):
         n = sum(1 for x in log if FIX_DONE.match(x))
         out.update(kind="fix", done=n, total=JOB.get("expect") or None)
@@ -1872,10 +1896,15 @@ def start_fix(body):
     argv = ["fix", str(d), "--approved"]
     out = ""
     if kind != "folder":
-        name = clean_out(body.get("out") or p["suggested_out"], kind, src)
-        target = src.parent / name
-        if any(writes_set(f, kind) for f in plan["auto"]) and (target.exists() or target == src):
-            raise RuntimeError(f"{name} already exists next to the original: choose a new name (nothing is ever overwritten)")
+        from hypnomix.workflow.scan import safe_output_dir
+        target_dir, redirected = safe_output_dir(d, src.parent, "fixed")
+        if kind == "ardour" and redirected:
+            raise RuntimeError(f"Cannot apply to a HypnoMix Studio session ({redirected}): a .ardour snapshot must live in the session's own folder to find its audio files.")
+        name = clean_out(body.get("out") or p["suggested_out"], kind, src, out_dir=target_dir)
+        target = target_dir / name
+        if any(writes_set(f, kind) for f in plan["auto"]) and (target.exists() or target.resolve() == src.resolve()):
+            where = "in this scan's fixed folder" if redirected else "next to the original"
+            raise RuntimeError(f"{name} already exists {where}: choose a new name (nothing is ever overwritten)")
         out = str(target)
         argv += ["--out", out]
     if body.get("key"):

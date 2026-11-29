@@ -20,6 +20,7 @@ again on the new project and say which approved problems are no longer measured.
 REAPER can stay open; open the new .rpp when it is written (File > Open, or drag it in).
 """
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -193,7 +194,7 @@ def apply_edits(p, items, dec, log, failed, skipped):
     return done
 
 
-def tune_takes(p, f, key, scan, sd, log, failed):
+def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
     """Pitch-correct every take file this track's items play; add each as a new active take."""
     import soundfile as sf
     from hypnomix.studio import chords as CHD
@@ -214,8 +215,8 @@ def tune_takes(p, f, key, scan, sd, log, failed):
         if c.muted or c.kind != "audio" or c.path is None:
             continue
         by_file.setdefault(Path(c.path), []).append(c)
-    tdir = Path(p.path).parent / "Tuned"
-    tdir.mkdir(exist_ok=True)
+    tdir = Path(out_dir if out_dir is not None else Path(p.path).parent) / "Tuned"
+    tdir.mkdir(parents=True, exist_ok=True)
     n = 0
     for take, clips in by_file.items():
         if not take.exists():
@@ -260,9 +261,11 @@ def run(sd, scan, src, out, set_items, tune_items, dec, key, verify=True):
         if key == "sections":
             failed.append(f"{f['id']}: not tuned: tuning the takes needs one key (--key \"<key>\")")
             continue
-        tuned += tune_takes(p, f, key, scan, sd, log, failed)
+        tuned += tune_takes(p, f, key, scan, sd, log, failed, out_dir=Path(out).parent)
     if not done and not tuned:
         return None, log, failed, skipped
+    if Path(out).resolve().parent != Path(src).resolve().parent and not os.environ.get("HYPNOMIX_AB_SCRATCH"):
+        E.repoint_moved_rpp(p.native, Path(src).parent, Path(out).parent)
     E.save(p, out)
     errs = E.check(src, out, trims=any(f.get("tool") == "edges" and f["id"] in done for f in set_items),
                    moved=getattr(p, "moved", set()), added=getattr(p, "added_tracks", ()))

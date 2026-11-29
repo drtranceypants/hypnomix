@@ -146,6 +146,9 @@ def finalize(ab, items):
 def build(sd, ids=None, out=None, extra=()):
     from hypnomix import project as PJ
     from hypnomix.project import rpp_edit as E
+    from hypnomix.workflow.scan import safe_output_dir
+    from hypnomix.workflow import abset as A
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     sd = Path(sd)
     from hypnomix.workflow import oversight as O
     data = O.load_findings_doc(sd)
@@ -155,30 +158,53 @@ def build(sd, ids=None, out=None, extra=()):
     cands = candidates(data["findings"], ids)
     if not cands:
         raise RuntimeError("no findings that change the project (pass --ids to choose)")
-    out = Path(out) if out else orig.with_name(f"{orig.stem} (A-B).rpp")
+    out_dir, redirected = safe_output_dir(sd, orig.parent, "ab")
+    if redirected:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        print(f"note: writing A/B project into {out_dir} ({redirected})", flush=True)
+    out = Path(out) if out else out_dir / f"{orig.stem} (A-B).rpp"
     if not out.is_absolute():
-        out = orig.parent / out
+        out = out_dir / out
     if out.exists() or out.resolve() == orig.resolve():
         raise RuntimeError(f"{out.name} already exists: choose a new name with --out (nothing is overwritten)")
     o = PJ.load(orig)
     ab = PJ.load(orig)
     items, copies, b_fx = {}, [], {}
-    for f in cands:
-        print(f"  {f['id']}: building B …", flush=True)
-        fx, err = fixed_copy(sd, f["id"], orig, extra)
-        if not fx:
-            items[f["id"]] = dict(parts=[], note="could not be built: " + "; ".join(err))
-            continue
-        try:
+    total = len(cands)
+    print(f"  building B 0 of {total} …", flush=True)
+    built = [None] * total
+    if total == 1:
+        built[0] = A.safe_fixed_copy(sd, cands[0]["id"], orig, extra, ".rpp")
+        print(f"  building B 1 of {total}: {cands[0]['id']}", flush=True)
+    else:
+        done_n = 0
+        with ThreadPoolExecutor(max_workers=min(3, total)) as pool:
+            futs = {pool.submit(A.safe_fixed_copy, sd, f["id"], orig, extra, ".rpp"): idx for idx, f in enumerate(cands)}
+            for fut in as_completed(futs):
+                idx = futs[fut]
+                built[idx] = fut.result()
+                done_n += 1
+                print(f"  building B {done_n} of {total}: {cands[idx]['id']}", flush=True)
+    try:
+        for f, (fx, err) in zip(cands, built):
+            if not fx:
+                items[f["id"]] = dict(parts=[], note="could not be built: " + "; ".join(err))
+                continue
             parts, notes = build_one(ab, o, PJ.load(fx), f["id"], copies, b_fx)
-        finally:
-            fx.unlink(missing_ok=True)
-        items[f["id"]] = dict(parts=parts, note="; ".join(notes) if notes else ("" if parts else "the fix changed nothing"),
-                              track=f.get("track"), problem=f.get("problem"))
+            items[f["id"]] = dict(parts=parts, note="; ".join(notes) if notes else ("" if parts else "the fix changed nothing"),
+                                  track=f.get("track"), problem=f.get("problem"))
+    finally:
+        for res in built:
+            if res and res[0]:
+                res[0].unlink(missing_ok=True)
     if copies:
         E.insert_copies(ab, copies)
     finalize(ab, items)
+    if out.resolve().parent != orig.resolve().parent:
+        E.repoint_moved_rpp(ab.native, orig.parent, out.parent)
     E.save(ab, out)
     spec = dict(set=str(out), original=str(orig), daw="reaper", built=time.strftime("%Y-%m-%d %H:%M"), items=items)
+    if redirected:
+        spec["redirected"] = redirected
     (sd / "ab_live.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     return out, spec

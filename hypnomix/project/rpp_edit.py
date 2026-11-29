@@ -108,6 +108,37 @@ def add_take(clip, path, name=None, offset=None, rate=None):
     return True
 
 
+def repoint_moved_rpp(root, orig_dir, new_dir):
+    """Rewrite relative FILE paths in SOURCE chunks when a .rpp is saved to a different folder."""
+    import os
+    orig_dir = Path(orig_dir).resolve()
+    new_dir = Path(new_dir).resolve()
+    if orig_dir == new_dir:
+        return 0
+    changed = 0
+
+    def walk(chunk):
+        nonlocal changed
+        for c in chunk.children:
+            if isinstance(c, rpp.Chunk):
+                walk(c)
+            elif isinstance(c, rpp.Line) and c.key == "FILE" and chunk.name == "SOURCE" and len(c.tokens) > 1:
+                raw = str(c.tokens[1])
+                if not raw or Path(raw).is_absolute():
+                    continue
+                target = (orig_dir / raw).resolve()
+                try:
+                    new_rel = os.path.relpath(target, new_dir).replace(os.sep, "/")
+                except ValueError:
+                    new_rel = str(target)
+                if new_rel != raw:
+                    c.set(new_rel, *c.tokens[2:])
+                    changed += 1
+
+    walk(root)
+    return changed
+
+
 def set_stretch(clip, marks):
     """Replace the active take's stretch markers with `marks` [(take time, source seconds)] (REAPER's SM line: take
     time from the item start in source seconds at the take's rate, source position within the section, offset

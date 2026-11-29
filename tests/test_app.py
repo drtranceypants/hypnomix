@@ -1566,6 +1566,12 @@ class ReviewB(unittest.TestCase):
         self.running("Applying only what you approved", ["$ hypnomix fix X", "smooth      ok  (3 approved)", "check      structure OK", "timing      FAILED  (re-check did not run)"], expect=3)
         p = self.S.job_progress()
         self.assertEqual((p["kind"], p["done"], p["total"]), ("fix", 2, 3))
+        self.running("Building every fix as a switch (changes nothing)",
+                     ["  building B 0 of 10 …", "  building B 1 of 10: a-1", "  building B 2 of 10: a-2"], elapsed=20)
+        p = self.S.job_progress()
+        self.assertEqual((p["kind"], p["done"], p["total"], p["eta"]), ("abset", 2, 10, 80))
+        from hypnomix.app import ui
+        self.assertIn("p.kind === 'abset'", ui.PAGE[ui.PAGE.index("function progressHTML"):ui.PAGE.index("function jobView")])
         self.running("Something else", [], elapsed=7)
         self.assertEqual(self.S.job_progress()["kind"], "other")
         self.S.JOB["status"] = "idle"

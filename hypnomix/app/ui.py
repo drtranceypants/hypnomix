@@ -284,6 +284,10 @@ function progressHTML(p) {
       ${names.length ? `<div class="note">Still running: ${names.join(', ')}</div>` : ''}`;
   }
   if (p.kind === 'ab') return `<div class="big">Building the before / after clips: ${p.done} step${p.done === 1 ? '' : 's'} so far · ${secWords(p.elapsed)} so far${left}</div>`;
+  if (p.kind === 'abset') {
+    const est = p.eta != null ? ` · about ${secWords(p.eta)} left` : '';
+    return `<div class="big">${p.total != null ? `${p.done} of ${p.total} fixes built` : 'Building fixes'} · ${secWords(p.elapsed)} so far${est}</div>`;
+  }
   if (p.kind === 'fix') return `<div class="big">${p.total && p.done <= p.total ? `${p.done} of ${p.total} tools done` : `${p.done} step${p.done === 1 ? '' : 's'} done`} · ${secWords(p.elapsed)} so far</div>`;
   return `<div class="big">${secWords(p.since_start)} so far</div>`;
 }

@@ -268,6 +268,7 @@ def candidates(findings, ids=None):
 
 
 NOT_COPIED = {"history", "ab"}      # `fix` never reads these; and a throwaway run must never write into the real history
+OWN_FOLDER = {"raw"}                # `fix` writes its re-check files (raw/recheck-<tool>-<tag>.json) here
 
 
 def link_or_copy(src, dst, **_):
@@ -293,11 +294,31 @@ def scratch_scan(sd):
             if p.is_file():
                 shutil.copy2(p, tmp / p.name)
                 continue
+            if p.name in OWN_FOLDER:            # the inner run writes here: a folder of its own with its contents
+                (tmp / p.name).mkdir()          # linked, so parallel builds never share (or touch the real) re-check files
+                try:
+                    for q in p.iterdir():
+                        os.symlink(q.resolve(), tmp / p.name / q.name)
+                except OSError:                 # no symlinks here: rebuilt from hard links, as for any other folder
+                    shutil.rmtree(tmp / p.name)
+                    shutil.copytree(p, tmp / p.name, copy_function=link_or_copy)
+                continue
             try:
                 os.symlink(p.resolve(), tmp / p.name)
             except OSError:
                 shutil.copytree(p, tmp / p.name, copy_function=link_or_copy)
         (tmp / "decisions.json").write_text("{}", encoding="utf-8")
+        sj = tmp / "scan.json"
+        if sj.exists():
+            try:
+                info = json.loads(sj.read_text(encoding="utf-8"))
+                if isinstance(info, dict) and not info.get("scan_dir"):
+                    info["scan_dir"] = str(Path(sd).resolve())
+                    sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
+            except Exception:
+                pass
+        else:
+            sj.write_text(json.dumps({"scan_dir": str(Path(sd).resolve())}, indent=1), encoding="utf-8")
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -319,23 +340,41 @@ def fail_reason(stdout, stderr):
     return last_line(stderr) or last_line(stdout) or "fix failed"
 
 
+def safe_fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
+    """fixed_copy that reports any unexpected error for this one finding instead of stopping the whole build."""
+    try:
+        return fixed_copy(sd, fid, orig, extra, suffix)
+    except Exception as e:
+        return None, [f"{type(e).__name__}: {e}"]
+
+
 def fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
-    """Build this one fix into a temporary set next to the original, from a throwaway copy of the scan.
+    """Build this one fix into a temporary set inside a throwaway scratch folder (never beside the original).
     Returns (path, []) or (None, [why])."""
     try:
         tmp = scratch_scan(sd)
     except OSError as e:
         return None, [f"the scan folder could not be copied to build this fix ({e.strerror or e})"]
-    out = orig.with_name(f".{orig.stem} (ab-{fid}-{int(time.time() * 1000) % 10 ** 8}){suffix}")
+    out_name = f".{orig.stem} (ab-{fid}-{int(time.time() * 1000) % 10 ** 8}){suffix}"
+    staged = tmp / "fixed" / out_name
+    keep = None
     try:
-        cmd = [sys.executable, "-m", "hypnomix.cli", "fix", str(tmp), "--approve", fid, "--out", out.name,
+        cmd = [sys.executable, "-m", "hypnomix.cli", "fix", str(tmp), "--approve", fid, "--out", out_name,
                "--stale-ok", "--no-verify", "--allow-protected"] + list(extra)
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(Path(__file__).resolve().parents[2]))
+        # AB_SCRATCH: the throwaway B copy keeps the original's media paths (no repoint), so it is compared with the
+        # original track for track and only what the fix changed becomes a B
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(Path(__file__).resolve().parents[2]),
+                           env=dict(os.environ, HYPNOMIX_AB_SCRATCH="1"))
+        if r.returncode == 0 and staged.exists():
+            fd, keep_path = tempfile.mkstemp(prefix=f"ab-{fid}-", suffix=suffix)
+            os.close(fd)
+            keep = Path(keep_path)
+            shutil.move(str(staged), str(keep))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    if r.returncode != 0 or not out.exists():
+    if keep is None or not keep.exists():
         return None, [fail_reason(r.stdout, r.stderr)]
-    return out, []
+    return keep, []
 
 
 def _ardour_session(path):
@@ -346,6 +385,7 @@ def _ardour_session(path):
 def build(sd, ids=None, out=None, extra=()):
     sd = Path(sd)
     from hypnomix.workflow import oversight as O
+    from hypnomix.workflow.scan import safe_output_dir
     data = O.load_findings_doc(sd)
     orig = Path(data.get("set") or "")
     if orig.suffix.lower() == ".rpp":            # a REAPER project: workflow/abset_project.py
@@ -361,30 +401,60 @@ def build(sd, ids=None, out=None, extra=()):
     cands = candidates(data["findings"], ids)
     if not cands:
         raise RuntimeError("no findings that change the set (pass --ids to choose)")
-    out = Path(out) if out else orig.with_name(f"{orig.stem} (A-B).als")
+    out_dir, redirected = safe_output_dir(sd, orig.parent, "ab")
+    if redirected:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        print(f"note: writing A/B set into {out_dir} ({redirected})", flush=True)
+    out = Path(out) if out else out_dir / f"{orig.stem} (A-B).als"
     if not out.is_absolute():
-        out = orig.parent / out
+        out = out_dir / out
     if out.exists() or out.resolve() == orig.resolve():
         raise RuntimeError(f"{out.name} already exists: choose a new name with --out (nothing is overwritten)")
     orig_tree = load(orig)
     ab_tree = load(orig)
     ids_ = Ids(ab_tree.getroot())
     items, refs = {}, {}
-    for f in cands:
-        print(f"  {f['id']}: building B …", flush=True)
-        fx, err = fixed_copy(sd, f["id"], orig, extra)
-        if not fx:
-            items[f["id"]] = dict(parts=[], note="could not be built: " + "; ".join(err))
-            continue
-        try:
-            parts, notes = build_one(ab_tree.getroot(), orig_tree.getroot(), load(fx).getroot(), f["id"], ids_, refs)
-        finally:
-            fx.unlink(missing_ok=True)
-        items[f["id"]] = dict(parts=parts, note="; ".join(notes) if notes else ("" if parts else "the fix changed nothing in the set"),
-                              track=f.get("track"), problem=f.get("problem"))
+    total = len(cands)
+    print(f"  building B 0 of {total} …", flush=True)
+    built = [None] * total
+    if total == 1:
+        built[0] = safe_fixed_copy(sd, cands[0]["id"], orig, extra)
+        print(f"  building B 1 of {total}: {cands[0]['id']}", flush=True)
+    else:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=min(3, total)) as pool:
+            futs = {pool.submit(safe_fixed_copy, sd, f["id"], orig, extra): (i, f) for i, f in enumerate(cands)}
+            done = 0
+            for fut in as_completed(futs):
+                i, f = futs[fut]
+                built[i] = fut.result()
+                done += 1
+                print(f"  building B {done} of {total}: {f['id']}", flush=True)
+    try:
+        for i, f in enumerate(cands):
+            fx, err = built[i]
+            if not fx:
+                items[f["id"]] = dict(parts=[], note="could not be built: " + "; ".join(err))
+                continue
+            try:
+                parts, notes = build_one(ab_tree.getroot(), orig_tree.getroot(), load(fx).getroot(), f["id"], ids_, refs)
+            finally:
+                fx.unlink(missing_ok=True)
+                built[i] = (None, err)
+            items[f["id"]] = dict(parts=parts, note="; ".join(notes) if notes else ("" if parts else "the fix changed nothing in the set"),
+                                  track=f.get("track"), problem=f.get("problem"))
+    finally:
+        for res in built:
+            if res and res[0]:
+                res[0].unlink(missing_ok=True)
     finalize(ab_tree.getroot(), items)
+    if out.resolve().parent != orig.resolve().parent:
+        from hypnomix.session import sources as SRC
+        SRC.repoint_moved_als(ab_tree, orig.parent, out.parent)
     save(ab_tree, out)
     spec = dict(set=str(out), original=str(orig), built=time.strftime("%Y-%m-%d %H:%M"), items=items)
+    if redirected:
+        spec["redirected"] = redirected
     (sd / "ab_live.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     return out, spec
 
