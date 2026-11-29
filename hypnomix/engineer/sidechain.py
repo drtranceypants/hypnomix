@@ -161,6 +161,59 @@ def read_glue(d):
     )
 
 
+ACE_RANGE_OFF = 60.0
+ACE_AUTO_MS = 300.0
+
+
+def is_ace_comp(d):
+    """True when `d` (a project.Device or dict) is an ACE Compressor LV2 plug-in (`urn:ardour:a-comp*`)."""
+    uid = (d.get("uid") if isinstance(d, dict) else getattr(d, "uid", "")) or ""
+    name = (d.get("name") if isinstance(d, dict) else getattr(d, "name", "")) or ""
+    return uid.lower().startswith("urn:ardour:a-comp") or "ace compressor" in name.lower()
+
+
+def read_ace_comp(d):
+    """Map an ACE Compressor (`a-comp` / `a-comp#stereo`) Device or dict into the shared compressor model dict.
+    ACE's Knee is `6 * Knee` dB wide; Range >= 60 dB means no cap (None); Auto Release models as ACE_AUTO_MS (300 ms);
+    Mix is 0..100 % mapped to dry_wet 0..1."""
+    params = (d.get("params") if isinstance(d, dict) else getattr(d, "params", None)) or {}
+    dev_on = bool(d.get("on", True) if isinstance(d, dict) else getattr(d, "on", True))
+
+    def _pf(k, default):
+        try:
+            return float(params.get(k, default))
+        except (TypeError, ValueError):
+            return default
+
+    auto_rel = _pf("Auto Release", 0.0) > 0.5
+    rng = _pf("Range", ACE_RANGE_OFF)
+    return dict(
+        kind="ace_comp",
+        on=dev_on and _pf("Enable", 1.0) > 0.5,
+        sc_on=_pf("Sidechain", 0.0) > 0.5,
+        source_target="",
+        source_name="",
+        source_tap="",
+        sc_gain_db=0.0,
+        threshold_db=_pf("Threshold", -10.0),
+        ratio=max(_pf("Ratio", 4.0), 1.0),
+        attack=max(_pf("Attack", 10.0), 0.1),
+        release=ACE_AUTO_MS if auto_rel else max(_pf("Release", 100.0), 1.0),
+        auto_release=auto_rel,
+        range_db=None if rng >= ACE_RANGE_OFF - 1e-6 else rng,
+        knee=max(_pf("Knee", 0.0), 0.0) * 6.0,
+        model=0,
+        lookahead=0,
+        dry_wet=max(0.0, min(1.0, _pf("Mix", 100.0) / 100.0)),
+        makeup_db=_pf("Makeup", 0.0),
+        eq_on=False,
+        eq_mode=5,
+        eq_freq=100.0,
+        eq_q=0.707,
+        eq_gain=0.0,
+    )
+
+
 def find_sidechains(root):
     """Every Compressor and Glue Compressor with its sidechain on, with the track that hosts it."""
     ids = {t.get("Id"): t for t in all_tracks(root) if t.get("Id")}

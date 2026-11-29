@@ -46,6 +46,29 @@ NEW = dict(kind="compressor", model=0, ratio=4.0, knee=6.0, attack=1.0, release=
            eq_on=False, eq_mode=SC.HIGHPASS, eq_freq=100.0, eq_q=0.707, eq_gain=0.0, dry_wet=1.0, range_db=None)
 
 
+def is_ace_duck_comp(d):
+    """True when `d` is an ACE Compressor (`a-comp*`) with its external Sidechain enabled."""
+    return SC.is_ace_comp(d) and SC.read_ace_comp(d)["sc_on"]
+
+
+def ace_duck_params(c):
+    """Map a ducking compressor model dict `c` (from `fit_duck` / `SC.read_ace_comp`) to ACE Compressor LV2 port values."""
+    rng = c.get("range_db")
+    return {
+        "Threshold": float(c.get("threshold_db", -20.0)),
+        "Ratio": max(float(c.get("ratio", 4.0)), 1.0),
+        "Attack": max(float(c.get("attack", 1.0)), 0.1),
+        "Release": max(float(c.get("release", 205.0)), 1.0),
+        "Knee": max(float(c.get("knee", 6.0)), 0.0) / 6.0,
+        "Makeup": float(c.get("makeup_db", 0.0)),
+        "Sidechain": 1.0 if c.get("sc_on", True) else 0.0,
+        "Range": SC.ACE_RANGE_OFF if rng is None else float(rng),
+        "Auto Release": 1.0 if c.get("auto_release", False) else 0.0,
+        "Mix": max(0.0, min(100.0, float(c.get("dry_wet", 1.0)) * 100.0)),
+        "Enable": 1.0,
+    }
+
+
 def hx(*args):
     r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, (r.stdout or "") + (r.stderr or "")
