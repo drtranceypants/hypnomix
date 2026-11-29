@@ -3,24 +3,33 @@
    Violet = the Assistant (anything it proposes is drawn in violet until you approve it). */
 
 :root {
+  /* UI text & control scale: normal (1), large (1.15), xl (1.3) */
+  --ui-scale: 1;
   /* spacing scale (px): 2 4 6 8 12 16 24 */
   --s1: 2px; --s2: 4px; --s3: 6px; --s4: 8px; --s5: 12px; --s6: 16px; --s7: 24px;
-  /* type scale */
-  --fs-xs: 9.5px; --fs-s: 11px; --fs-m: 12px; --fs-l: 14px; --fs-xl: 20px;
+  /* type scale (comfortable base >= 11px-12px, scaled by --ui-scale) */
+  --fs-xs: calc(11px * var(--ui-scale));
+  --fs-s: calc(12px * var(--ui-scale));
+  --fs-m: calc(13px * var(--ui-scale));
+  --fs-l: calc(15px * var(--ui-scale));
+  --fs-xl: calc(20px * var(--ui-scale));
   --ui: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --serif: "Iowan Old Style", "New York", "Charter", "Palatino Linotype", ui-serif, Georgia, serif; /* titles and the Assistant's voice */
   --r1: 2px; --r2: 4px; --r3: 6px;
-  --row: 20px;          /* standard control height */
-  --top-h: 40px;
-  --app-h: 30px;                 /* the HypnoMix app's own bar, above the Studio's */
-  --status-h: 22px;
+  --row: calc(22px * var(--ui-scale));          /* standard control height */
+  --top-h: calc(40px * var(--ui-scale));
+  --app-h: calc(30px * var(--ui-scale));        /* the HypnoMix app's own bar, above the Studio's */
+  --status-h: calc(24px * var(--ui-scale));
   --browser-w: 212px;
   --dock-w: 368px;        /* the Assistant column (full height on the right) */
   --bottom-h: 276px;
   --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
   --ease: cubic-bezier(.2,.7,.2,1);
 }
+:root[data-scale="normal"] { --ui-scale: 1; }
+:root[data-scale="large"] { --ui-scale: 1.15; }
+:root[data-scale="xl"] { --ui-scale: 1.3; }
 
 /* Colour: warm paper neutrals in light, warm charcoal in dark (from the calm-studio prototype).
    Clay = you and the transport. Muted violet = the Assistant. Nothing else is coloured except
@@ -180,7 +189,7 @@ button { cursor: default; }
 .badge { font: 600 var(--fs-xs)/14px var(--mono); min-width: 16px; padding: 0 4px; border-radius: 7px; background: var(--ai); color: var(--ai-ink); text-align: center; }
 .badge:empty { display: none; }
 .btn {
-  height: var(--row); padding: 0 var(--s4); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx1);
+  min-height: var(--row); padding: 0 calc(var(--s4) * var(--ui-scale)); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx1);
   border-radius: var(--r2); display: inline-flex; align-items: center; gap: var(--s2); white-space: nowrap; font-weight: 500;
 }
 .btn:hover { background: var(--bg4); color: var(--tx0); }
@@ -267,7 +276,8 @@ button { cursor: default; }
 .status .status-loud .num { min-width: 34px; display: inline-block; text-align: right; font-variant-numeric: tabular-nums; }
 .status .status-loud[hidden] { display: none; }
 .field.pos + .field.pos .num { color: var(--tx2); min-width: 64px; display: inline-block; text-align: right; }
-.tbtn { width: 28px; height: 24px; border: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2); color: var(--tx1); display: grid; place-items: center; padding: 0; font-weight: 700; }
+.tbtn { min-width: calc(28px * var(--ui-scale)); height: calc(24px * var(--ui-scale)); border: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2); color: var(--tx1); display: grid; place-items: center; padding: 0; font-weight: 700; }
+.tbtn.scale-btn { width: auto; padding: 0 calc(var(--s3) * var(--ui-scale)); font-size: var(--fs-xs); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .tbtn svg { width: 14px; height: 14px; }
 .tbtn:hover { background: var(--bg4); color: var(--tx0); }
 .tbtn.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }

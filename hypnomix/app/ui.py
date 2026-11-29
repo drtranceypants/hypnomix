@@ -5,13 +5,16 @@ PAGE = r"""<!doctype html>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238e3f3f'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-size='16' font-weight='700' fill='%23fff'%3EH%3C/text%3E%3C/svg%3E">
 <title>HypnoMix</title>
 <style>
-:root{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
+:root{--ui-scale:1;--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
+:root[data-scale=normal]{--ui-scale:1}
+:root[data-scale=large]{--ui-scale:1.15}
+:root[data-scale=xl]{--ui-scale:1.3}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
 :root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}
 :root[data-theme=light]{--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;--info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
-*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+*{box-sizing:border-box}html{font-size:calc(16px * var(--ui-scale))}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:4px;
 align-items:center;padding:8px 16px;flex-wrap:nowrap}
 header .brand{font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-right:12px;flex-shrink:0}
@@ -26,7 +29,8 @@ header .live b{color:var(--ok)}
 main{max-width:900px;margin:0 auto;padding:20px 16px 140px}
 h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:28px 0 8px}.sub{color:var(--mute);margin:0 0 16px}
 button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;
-padding:7px 13px;cursor:pointer}button:hover{border-color:var(--mute)}button:disabled{opacity:.5;cursor:default}
+padding:calc(7px * var(--ui-scale)) calc(13px * var(--ui-scale));min-height:calc(34px * var(--ui-scale));cursor:pointer}button:hover{border-color:var(--mute)}button:disabled{opacity:.5;cursor:default}
+button.scale-btn{font-size:.82rem;font-variant-numeric:tabular-nums;padding:calc(4px * var(--ui-scale)) calc(9px * var(--ui-scale));min-height:calc(28px * var(--ui-scale))}button.scale-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button.tab{border-color:transparent;background:none}button.tab.on{border-color:var(--line);background:var(--card);font-weight:600}
 button.on.approve{background:var(--ok);color:var(--accent-ink);border-color:var(--ok)}
@@ -99,11 +103,12 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 <header><span class="brand">HypnoMix</span>
 <nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="prefs">Preferences</button>
 <button class="tab" data-view="chat">Assistant</button><button class="tab" data-view="wiki">Wiki</button><button class="tab" data-view="teach" title="Teacher: make a song from scratch, step by step, in your DAW">Teacher</button><button class="tab" data-view="live">Live</button><button class="tab" data-view="tools">Tools</button><button class="tab" data-view="job" id="jobtab" hidden>Activity</button><button class="tab" data-setup title="How you work with HypnoMix: AI provider, keys, your DAW, teacher mode">Setup</button></nav>
-<span class="live" id="live" role="status"></span></header>
+<button class="scale-btn" id="btnScale" type="button" title="Text &amp; button size: Normal (100%) / Large (115%) / XL (130%)" aria-label="Text size: Normal (100%)">100%</button><span class="live" id="live" role="status"></span></header>
 <div id="msg" role="alert"></div><div id="sr" class="sr" role="status" aria-live="polite"></div>
 <main id="main" tabindex="-1"></main>
 <script>
 try { const t0 = localStorage.getItem('hx.theme'); if (t0 === 'light' || t0 === 'dark') document.documentElement.dataset.theme = t0; } catch (e) {}
+try { const s0 = localStorage.getItem('hx_ui_scale'); document.documentElement.dataset.scale = (s0 === 'normal' || s0 === 'large' || s0 === 'xl') ? s0 : 'normal'; } catch (e) { document.documentElement.dataset.scale = 'normal'; }
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -366,6 +371,38 @@ async function openReview(dir) {
 // ---------------------------------------------------------------- preferences
 function themePref() { try { const t = localStorage.getItem('hx.theme'); return t === 'light' || t === 'dark' ? t : ''; } catch (e) { return ''; } }
 function setTheme(t) { try { if (t) localStorage.setItem('hx.theme', t); else localStorage.removeItem('hx.theme'); } catch (e) {} if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
+const UI_SCALES = [{key:'normal',label:'100%',name:'Normal (100%)'},{key:'large',label:'115%',name:'Large (115%)'},{key:'xl',label:'130%',name:'XL (130%)'}];
+function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'normal'; } catch (e) { return 'normal'; } }
+function syncScaleBtn(s) {
+  const entry = UI_SCALES.find(x => x.key === s) || UI_SCALES[0];
+  const btn = $('#btnScale');
+  if (btn) { btn.textContent = entry.label; btn.setAttribute('aria-label', 'Text size: ' + entry.name); btn.classList.toggle('on', entry.key !== 'normal'); }
+  const sel = $('#pf-scale');
+  if (sel) sel.value = entry.key;
+}
+function setScale(s) {
+  const v = UI_SCALES.some(x => x.key === s) ? s : 'normal';
+  try { localStorage.setItem('hx_ui_scale', v); } catch (e) {}
+  document.documentElement.dataset.scale = v;
+  syncScaleBtn(v);
+  headerHeight();
+}
+function cycleScale() {
+  const cur = scalePref();
+  const idx = UI_SCALES.findIndex(x => x.key === cur);
+  setScale(UI_SCALES[(idx + 1) % UI_SCALES.length].key);
+}
+syncScaleBtn(scalePref());
+const _scaleBtn = $('#btnScale');
+if (_scaleBtn) _scaleBtn.addEventListener('click', cycleScale);
+window.addEventListener('storage', e => {
+  if (e.key === 'hx_ui_scale') {
+    const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'normal';
+    document.documentElement.dataset.scale = v;
+    syncScaleBtn(v);
+    headerHeight();
+  }
+});
 const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoMix Studio', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
 const optWord = (key, o) => key === 'tools.daw' && OPTION_WORDS[o] ? OPTION_WORDS[o] : String(o);
 const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
@@ -383,6 +420,7 @@ async function prefsView() {
     return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(plainText(q.ask))}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(plainText(q.why))}</p></div>`;
   }).join('')}
   <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Light or dark look</label><select id="pf-theme"><option value="">Follow this computer</option><option value="light" ${themePref() === 'light' ? 'selected' : ''}>Light</option><option value="dark" ${themePref() === 'dark' ? 'selected' : ''}>Dark</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">Text &amp; button size</label><select id="pf-scale"><option value="normal" ${scalePref() === 'normal' ? 'selected' : ''}>Normal (100%)</option><option value="large" ${scalePref() === 'large' ? 'selected' : ''}>Large (115%)</option><option value="xl" ${scalePref() === 'xl' ? 'selected' : ''}>XL (130%)</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 
@@ -565,6 +603,7 @@ document.addEventListener('pointerup', () => { setTimeout(() => { ptrDown = fals
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'pf-theme') { setTheme(t.value); return; }
+  if (t.id === 'pf-scale') { setScale(t.value); return; }
   if (t.id === 'src') { S.form.source = barePath(t.value); saveForm(); if (ptrDown) setTimeout(render, 0); else render(); return; }   // a click on Start that blurred the box must not lose its button to a redraw
   if (t.id === 'deep' || t.id === 'devices') { S.form[t.id] = t.checked; saveForm(); return; }
   if (t.id === 'out' && S.review) {
