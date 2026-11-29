@@ -697,7 +697,11 @@ Region gain envelopes are drawn and edited over the waveform in the Clip view
 (`js/envelope.js`, committing once per gesture via `region_set_envelope` with S-curve default shape and
 smooth-automation rules: <= 3 dB from the original line, < 7 dB/s); because no read tool returns region envelope
 points yet (`region_get_info` only reports `envelopeActive`), the page keeps a per-session/region copy after each
-write. With an older engine whose
+write. For Ableton Live-style per-clip modulation across targets (`gain`, `pan`, `transpose`, and track device
+parameters), `daw/js/clip_envelopes.js` (`HX.clipEnv`) stores `clip.envelopes[target]` with Linked vs. Unlinked
+independent loop length (`lengthBeats`), `HX.clipEnv.evalAt(env, beat)` evaluation, and a compact interactive SVG
+editor mounted in the Clip Inspector (`devices.js`) where every edit commits as a single reversible undo step via
+`HX.commit` (wired to `region_set_envelope` for `gain` when connected). With an older engine whose
 `region_get_info` has no fade fields, the view falls back to remembering the fade lengths it set in this browser (per
 session and region; after a split each part keeps the fade on its outer edge and the engine's 64-sample fade at the
 cut). On the demo song, Review's findings are scripted.
