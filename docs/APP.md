@@ -115,6 +115,8 @@ Assistant in its own column on the right. **Songs**, **Assistant** and **Wiki** 
 app. Press `?` in it for every shortcut, `Tab` (or `⌥Tab`) to switch between Arrangement and Session as Live does, `A` in Arrangement to toggle global Automation Mode (showing or hiding the primary automation lane across Arrangement tracks, with an active **A** / **Automation** toolbar indicator), `⌘T` / `⇧⌘T` to insert an audio / MIDI track, `O` (or `K`) for the metronome, and `F` (or the **Follow** button in the transport bar) for page-by-page playhead following in Arrangement
 (manual scrolling pauses following until you press Follow again or restart playback). Holding `A`, `S` (solo), or `Tab` for at least 500 ms and releasing reverts the toggle back to its previous state (Ableton Live 12 momentary latching), while a quick tap keeps the toggled state.
 
+Mixer also supports `⌥⌘T` return/bus track insertion, per-send pre/post toggle, and A/B crossfader assignment with live crossfader slider.
+
 **When the Studio tab is there.** There is one app and one installer for everyone, and DAW mode's engine is not inside
 them: HypnoMix Studio, HypnoMix's own DAW, is an **add-on** that is added from
 **Setup** on a click (below). The engine is published for **Apple-silicon Macs only**. On an Intel Mac,

@@ -252,6 +252,7 @@
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
     { group: 'Editing', label: 'Insert audio track', action: 'addAudioTrack', keys: '⌘T', binds: ['Mod+T'] },
     { group: 'Editing', label: 'Insert MIDI track', action: 'addMidiTrack', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
+    { group: 'Editing', label: 'Insert return / bus track', keys: '⌥⌘T', binds: ['Mod+Alt+T'] },
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', action: 'rename', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Copy / cut / paste clip', keys: '⌘C  ⌘X  ⌘V', binds: ['Mod+C', 'Mod+X', 'Mod+V'] },
