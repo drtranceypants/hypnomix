@@ -111,6 +111,13 @@
       <button class="tbtn" id="btnAutoMode" data-info="Global Arrangement automation mode · A (hold ≥ 500 ms to peek)" aria-label="Automation mode" aria-pressed="false">A</button>
       <button class="tbtn solo-clear" id="btnClearSolo" disabled aria-label="Clear all solos" aria-pressed="false" data-info="Clear all solos: unsolo every soloed track">S</button>
       <span class="sep"></span>
+      <button class="tbtn" id="btnMidiKbd" type="button" aria-label="Computer MIDI Keyboard" aria-pressed="false" data-info="Computer MIDI Keyboard · play notes with QWERTY keys (A–K, Z/X octave, C/V velocity)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5 3.5v5.2M8 3.5v5.2M11 3.5v5.2M6 8.7v3.8M10 8.7v3.8" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button class="tbtn" id="btnCaptureMidi" type="button" aria-label="Capture MIDI" data-info="Capture MIDI · turn recently played notes (last 30 s) into a MIDI clip at the playhead">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>
+      </button>
+      <span class="sep"></span>
       <div class="field pos" data-info="Song position (bars . beats . sixteenths) · ←/→ move by bar">
         <span class="num big" id="posBBT">1. 1. 1</span>
       </div>
@@ -222,6 +229,7 @@
 <script src="js/devices.js"></script>
 <script src="js/midi_tools.js"></script>
 <script src="js/midi_ops.js"></script>
+<script src="js/capture_midi.js"></script>
 <script src="js/pianoroll.js"></script>
 <script src="js/groups.js"></script>
 <script src="js/sidechain.js"></script>
