@@ -27,6 +27,7 @@
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
     { group: 'Editing', label: 'Insert audio track', keys: '⌘T', binds: ['Mod+T'] },
     { group: 'Editing', label: 'Insert MIDI track', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
+    { group: 'Editing', label: 'Insert return / bus track', keys: '⌥⌘T', binds: ['Mod+Alt+T'] },
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Split clip at playhead', keys: '⌘E', binds: ['Mod+E'] },

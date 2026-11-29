@@ -170,6 +170,9 @@
       case 'solo': return { tool: 'track_set_solo', args: { id: op.trackId, value: op.after } };
       case 'send': return { tool: 'track_set_send_level_db', args: { id: op.trackId, sendIndex: op.key, db: +op.after.toFixed(2) } };
       case 'sendPos': return { tool: 'track_set_send_position', args: { id: op.trackId, sendIndex: op.key, postFader: !!op.after } };
+      case 'frozen': return { tool: op.after ? 'track_freeze' : 'track_unfreeze', args: { id: op.trackId } };
+      case 'crossfadeAssign': return { tool: '(local)', args: { id: op.trackId, assign: op.after || null } };
+      case 'crossfader': return { tool: '(local)', args: { value: +Number(op.after || 0).toFixed(3) } };
       case 'devOn': return { tool: 'plugin_set_enabled', args: { id: op.trackId, pluginIndex: opPluginIndex(op), enabled: op.after } };
       case 'devParam': return { tool: 'plugin_set_parameter_by_index_value', args: { id: op.trackId, pluginIndex: opPluginIndex(op), parameterIndex: op.realIndex != null ? op.realIndex : op.key[1], value: op.after } };
       case 'clipGain': return { tool: 'region_set_gain_db', args: { regionId: op.key, db: +op.after.toFixed(2) } };

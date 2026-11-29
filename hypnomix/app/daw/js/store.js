@@ -72,6 +72,9 @@
       case 'name': return [t, 'name'];
       case 'send': return [t.sends.find((s) => s.index === op.key), 'db'];
       case 'sendPos': return [t.sends.find((s) => s.index === op.key), 'postFader'];
+      case 'frozen': return [t, 'frozen'];
+      case 'crossfadeAssign': return [t, 'crossfadeAssign'];
+      case 'crossfader': return [S.session, 'crossfader'];
       case 'devOn': return [t.devices[op.key], 'on'];
       case 'devParam': return [t.devices[op.key[0]].params[op.key[1]], 'v'];
       case 'clipGain': { const f = HX.findClip(op.key); return [f && f.clip, 'gainDb']; }
@@ -102,6 +105,10 @@
     if (op.param === 'arm') {
       if (HX.mcp.connected) return HX.mcp.setRecEnable(op.trackId, value);
       return HX.log('mock', 'track_set_rec_enable ' + JSON.stringify({ id: op.trackId, value }));
+    }
+    if (op.param === 'crossfadeAssign' || op.param === 'crossfader') {
+      if (!HX.mcp.connected) HX.log('mock', d.tool + ' ' + JSON.stringify(d.args));
+      return;
     }
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return; }
     if (op.param === 'devParam' || op.param === 'devOn') {

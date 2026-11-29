@@ -884,6 +884,7 @@
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); return HX.addTrack && HX.addTrack('audio'); }
     if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
+    if (mod && e.altKey && !e.shiftKey && e.code === 'KeyT') { e.preventDefault(); return HX.addTrack && HX.addTrack('bus'); }
     if (mod && e.altKey && e.code === 'KeyN' && !e.shiftKey) { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? HX.redo() : HX.undo(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); return HX.redo(); }
