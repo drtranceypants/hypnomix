@@ -123,6 +123,19 @@ class TurnaroundDeviceTests(unittest.TestCase):
             self.assertTrue(old_dir.exists())
             self.assertTrue(old_amxd.exists())
 
+    def test_missing_template_does_not_mutate_legacy_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "User Library"
+            mae = lib / "Presets" / "Audio Effects" / "Max Audio Effect"
+            old_dir = mae / TD.OLD_DEVICE_NAME
+            old_dir.mkdir(parents=True)
+            with mock.patch("hypnomix.install.user_library", return_value=lib), \
+                 mock.patch.object(sys, "argv", ["hypnomix turnarounddevice", "--template", str(root / "missing.amxd")]):
+                with self.assertRaises(SystemExit):
+                    TD.main()
+            self.assertIn(TD.OLD_DEVICE_NAME, os.listdir(mae))
+
 
 if __name__ == "__main__":
     unittest.main()

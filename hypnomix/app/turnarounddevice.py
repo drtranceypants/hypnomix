@@ -664,11 +664,11 @@ def main():
     out = Path(a.out).expanduser() if a.out else (lib / "Presets" / "Audio Effects" / "Max Audio Effect" / DEVICE_NAME)
     if not a.out and not lib.is_dir():
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
-    old_left = _legacy_copy(out)
     try:
         od = build(out, a.template)
     except FileNotFoundError as e:
         sys.exit(str(e))
+    old_left = _legacy_copy(out)
     print(f"wrote {od / DEVICE_FILE}\n      {od / JS_FILE}   (keep the two together)")
     if old_left is not None:
         print(f"left existing {old_left} in place so saved Live sets still open.")
