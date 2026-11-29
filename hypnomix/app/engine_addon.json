@@ -11,9 +11,9 @@
       "signature": ""
     },
     "darwin-x86_64": {
-      "url": "",
-      "sha256": "",
-      "size": 0,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v0.4.5/HypnomixEngine-darwin-x86_64.tar.gz",
+      "sha256": "da5ab7f3abe2f62b2b10204cd676745e968105f75c3c6996bf10e03d2dede880",
+      "size": 72317247,
       "signature": ""
     },
     "windows-x64": {
