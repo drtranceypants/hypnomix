@@ -40,7 +40,7 @@ class TestDawLiveAutoLatch(unittest.TestCase):
         self.assertIn("binds: ['A']", shortcuts_js)
         self.assertIn("hold A to peek", shortcuts_js)
         self.assertIn("hold S to peek", shortcuts_js)
-        self.assertIn("hold Tab to peek", shortcuts_js)
+        self.assertIn("action: 'switchView'", shortcuts_js)
 
         wiki_html = (REPO / "hypnomix/app/wiki/articles/18-daw.html").read_text(encoding="utf-8")
         self.assertIn("global Automation Mode", wiki_html)

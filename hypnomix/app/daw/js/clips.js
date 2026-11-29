@@ -200,7 +200,7 @@
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, n, sName); },
         'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · double-click to edit · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sName), h('small', null, filled ? filled + '' : ''));
-      cell(scn, null, n, tracks.length, 'Launch ' + sName + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
+      cell(scn, null, n, tracks.length, 'Launch ' + (sceneNames[n] ? sName : ('scene ' + (n + 1))) + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
       grid.append(scn);
     }
     stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)');

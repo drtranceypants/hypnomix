@@ -281,7 +281,7 @@
 
     /* Views */
     { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'] },
-    { group: 'Views', label: 'Switch Arrange / Session (hold Tab to peek)', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
+    { group: 'Views', label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },
     { group: 'Views', label: 'Move in time', keys: '⇧-scroll', binds: [] },

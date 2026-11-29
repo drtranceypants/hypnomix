@@ -256,7 +256,7 @@
     if (chainsBtn) {
       chainsBtn.hidden = !rackOk;
       chainsBtn.classList.toggle('on', rackOpen);
-      chainsBtn.setAttribute('aria-pressed', String(rackOpen));
+      if (chainsBtn.setAttribute) chainsBtn.setAttribute('aria-pressed', String(rackOpen));
     }
     syncWatches(t);
     const mfxCount = (t.kind === 'midi' && HX.midiFx) ? HX.midiFx.getTrackChain(t).length : 0;

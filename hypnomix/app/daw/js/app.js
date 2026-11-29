@@ -146,9 +146,9 @@
   syncScaleBtn(document.documentElement.dataset.scale || 'normal');
   const btnScale = HX.$('#btnScale');
   if (btnScale) btnScale.addEventListener('click', () => HX.cycleScale());
-  window.addEventListener('storage', (e) => {
-    if (e.key === 'hx_ui_scale') {
-      const s = UI_SCALES.some((x) => x.key === e.newValue) ? e.newValue : 'normal';
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === 'hx_ui_scale') {
+      const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'normal';
       document.documentElement.dataset.scale = s;
       S.ui.scale = s;
       syncScaleBtn(s);
@@ -1003,8 +1003,8 @@
     const hidden = (t) => !!(t && HX.groups && HX.groups.hidden(t));     /* folded away in a group: not on screen */
     const sel0 = HX.track(S.ui.trackId), sel = hidden(sel0) ? null : sel0;
     const list = HX.allTracks().filter((t) => t === sel0 || !hidden(t));
-    if (act('mute') && sel && !sel.isMaster) { e.preventDefault(); HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); return; }
-    if (act('solo') && sel && !sel.isMaster) {
+    if ((act('mute') || (!HX.matchAction && !mod && !e.altKey && !e.shiftKey && (k === 'm' || k === 'M'))) && sel && !sel.isMaster) { e.preventDefault(); HX.edit({ trackId: sel.id, param: 'mute' }, !sel.mute, (sel.mute ? 'Unmute ' : 'Mute ') + sel.name); return; }
+    if ((act('solo') || (!HX.matchAction && !mod && !e.altKey && !e.shiftKey && (k === 's' || k === 'S'))) && sel && !sel.isMaster) {
       e.preventDefault();
       if (e.repeat) return;
       const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;

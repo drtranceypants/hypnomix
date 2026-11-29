@@ -164,8 +164,8 @@ print(JSON.stringify({ foundMenu: foundMenu, foundAudio: foundAudio, foundMidi: 
     def test_add_track_shortcut_opens_menu_and_adds_track(self):
         app_js = (JS / "app.js").read_text(encoding="utf-8")
         self.assertIn("mod && e.altKey && e.code === 'KeyN'", app_js)
-        self.assertIn("mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 't'", app_js)
-        self.assertIn("mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 't'", app_js)
+        self.assertIn("act('addAudioTrack')", app_js)
+        self.assertIn("act('addMidiTrack')", app_js)
         out = run_add_track_js(self, SETUP_ARRANGE + r"""
 HX.mcp = { connected: false, has: function () { return false; } };
 HX.mountArrange();

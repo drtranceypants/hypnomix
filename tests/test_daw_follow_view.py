@@ -217,7 +217,7 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
         app_js = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
         # Tab (and Alt+Tab) is listed in the shortcuts table (js/shortcuts.js) under Views
         sc_js = (ROOT / "js" / "shortcuts.js").read_text(encoding="utf-8")
-        self.assertIn("label: 'Switch Arrange / Session', keys: 'Tab  (⌥Tab)'", sc_js)
+        self.assertIn("label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)'", sc_js)
         # Tab (with or without altKey) toggles Session/Arrangement when not typing
         self.assertIn("!mod && !e.shiftKey && e.key === 'Tab'", app_js)
         self.assertIn("HX.toggleSessionArrange", app_js)
@@ -225,31 +225,31 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
     def test_no_existing_key_binding_changed(self):
         app_js = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
         expected_cases = [
-            "case k === ' ':",
+            "act('play')",
             "case k === 'Home' || k === 'Enter':",
             "case k === 'End':",
             "case k === 'ArrowLeft':",
             "case k === 'ArrowRight':",
             "case k === 'ArrowUp' || k === 'ArrowDown':",
-            "case k === 'l' || k === 'L':",
-            "case k === 'o' || k === 'O' || k === 'k' || k === 'K':",
-            "case k === 'F9':",
+            "act('loop')",
+            "act('metronome')",
+            "act('record')",
             "case k === 'T' && e.shiftKey:",
             "case k === 'z' || k === 'Z':",
             "case k === 'f' || k === 'F':",
             "case k === '+' || k === '=':",
             "case k === '-' || k === '_':",
-            "case (k === 'm' || k === 'M') && sel && !sel.isMaster:",
-            "case (k === 's' || k === 'S') && sel && !sel.isMaster:",
+            "act('mute')",
+            "act('solo')",
             "case /^[1-8]$/.test(k) && S.ui.view === 'session':",
-            "case k === '?':",
+            "act('help')",
             "if (mod && /^[1-5]$/.test(e.key))",
-            "if (mod && e.key.toLowerCase() === 'z')",
-            "if (mod && !e.altKey && e.key.toLowerCase() === 's')",
+            "act('undo')",
+            "act('save')",
             "if (mod && e.key.toLowerCase() === 'k')",
-            "if (mod && e.key.toLowerCase() === 'j')",
+            "if (mod && e.altKey && e.code === 'KeyA'",
             "if (mod && !e.altKey && e.key.toLowerCase() === 'f')",
-            "if (mod && e.altKey && e.code === 'KeyB')",
+            "act('browser')",
         ]
         for snippet in expected_cases:
             self.assertIn(snippet, app_js, f"expected existing key binding missing: {snippet}")

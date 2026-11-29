@@ -50,7 +50,8 @@ print(JSON.stringify(out));
 
     def test_all_five_op_builders_carry_plugin_index(self):
         devices = read("devices.js")
-        dev_fn = devices[devices.index("function device(t, d, di)"):devices.index("const del = h('button.dev-x'")]
+        dev_start = devices.index("function device(t, d, di)")
+        dev_fn = devices[dev_start:devices.index("const del = h('button.dev-x'", dev_start)]
         self.assertIn("param: 'devOn'", dev_fn)
         self.assertIn("pluginIndex: d.index", dev_fn)
 
