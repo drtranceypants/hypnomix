@@ -254,6 +254,7 @@
     { group: 'Editing', label: 'Insert MIDI track', action: 'addMidiTrack', keys: '⇧⌘T', binds: ['Mod+Shift+T'] },
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', action: 'rename', keys: '⌘R', binds: ['Mod+R'] },
+    { group: 'Editing', label: 'Copy / cut / paste clip', keys: '⌘C  ⌘X  ⌘V', binds: ['Mod+C', 'Mod+X', 'Mod+V'] },
     { group: 'Editing', label: 'Split clip at playhead', action: 'split', keys: '⌘E', binds: ['Mod+E'] },
     { group: 'Editing', label: 'Duplicate clip', keys: '⌘D', binds: ['Mod+D'] },
     { group: 'Editing', label: 'Consolidate clip / range', keys: '⌘J', binds: ['Mod+J'] },

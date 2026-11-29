@@ -670,7 +670,7 @@
       ctx.fillStyle = col; ctx.fillRect(x, y, w, head);
       ctx.fillStyle = 'rgba(0,0,0,.78)'; ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
       ctx.textBaseline = 'middle';
-      const label = c.name + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? (c.kind === 'midi' ? '  · reading notes…' : '  · reading peaks…') : c.noteErr ? '  · notes not read: ' + c.noteErr : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
+      const label = c.name + (c.loop && (c.loopRepeats || 1) > 1 ? '  · loop ×' + c.loopRepeats : '') + (c.gainDb ? '  ' + (c.gainDb > 0 ? '+' : '') + c.gainDb.toFixed(1) + ' dB' : '') + (c.muted ? '  · muted' : '') + (c.building ? '  · the engine is building its waveform…' : c.loading ? (c.kind === 'midi' ? '  · reading notes…' : '  · reading peaks…') : c.noteErr ? '  · notes not read: ' + c.noteErr : c.peakErr ? '  · no waveform: ' + c.peakErr : '');
       ctx.fillText(label, Math.max(x, 0) + 4, y + head / 2 + 0.5);
     }
     const fxN = (c.fx && c.fx.length) || c.fxCount || 0;
@@ -693,6 +693,23 @@
     const ink = colors.light ? shade(col, 0.42) : col; // waveforms need more contrast on the pale body
     if (c.kind === 'midi') drawNotes(ctx, c, x, by, w, bh, ink);
     else drawWave(ctx, c, x, by, w, bh, ink, prev);
+    if (c.loop && c.loopBaseLen > 0 && c.len > c.loopBaseLen + 1e-6) {
+      const seamCol = colors.light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.45)';
+      ctx.save();
+      ctx.strokeStyle = seamCol;
+      ctx.fillStyle = seamCol;
+      ctx.lineWidth = 1;
+      for (let b = c.loopBaseLen; b < c.len - 1e-6; b += c.loopBaseLen) {
+        const sx = Math.round(x + b * S.ui.zoom) + 0.5;
+        if (sx <= x + 1 || sx >= x + w - 1) continue;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath(); ctx.moveTo(sx, by); ctx.lineTo(sx, by + bh); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(sx - 3, by); ctx.lineTo(sx + 3, by); ctx.lineTo(sx, by + 4); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(sx - 3, by + bh); ctx.lineTo(sx + 3, by + bh); ctx.lineTo(sx, by + bh - 4); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
     if (HX.warp && c.kind === 'audio') HX.warp.drawArrange(ctx, c, x, by, w, bh, colors);
     // fades: the faded corner is shaded, and the selected or hovered clip shows its handles (drag them)
     ctx.strokeStyle = colors.light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
@@ -970,6 +987,12 @@
       }
       items.push({ label: 'Duplicate', run: () => HX.duplicateClip && HX.duplicateClip(c.id) });
       items.push({ label: 'Consolidate', run: () => HX.consolidateClip && HX.consolidateClip(c.id) });
+      items.push({ label: 'Copy (⌘C)', run: () => HX.copyClip && HX.copyClip(c.id) });
+      items.push({ label: 'Cut (⌘X)', run: () => HX.cutClip && HX.cutClip(c.id) });
+      if (S.clipboard && S.clipboard.clip) {
+        items.push({ label: 'Paste at playhead (⌘V)', run: () => HX.pasteClip && HX.pasteClip(row.t.id) });
+      }
+      items.push({ label: c.loop ? 'Unloop clip' : 'Loop clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) });
       items.push({ label: c.muted ? 'Unmute' : 'Mute', run: () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: row.t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]) });
       items.push({ label: 'Delete', run: () => HX.commit('Delete ' + c.name, [{ trackId: row.t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: row.t.clips.indexOf(c) }, after: null }]) });
       const btns = items.map((it) => h('button.clip-menu-item', { type: 'button', role: 'menuitem', onclick: () => { closeClipMenu(); it.run(); } }, it.label));
@@ -1110,13 +1133,25 @@
     }]);
   };
 
-  /* ── clip keys (Live's): ⌘E split at the playhead, ⌘D duplicate, ⌘J consolidate, 0 mute, Delete / Backspace remove ── */
+  /* ── clip keys (Live's): ⌘C/⌘X/⌘V copy/cut/paste, ⌘E split at the playhead, ⌘D duplicate, ⌘J consolidate, 0 mute, Delete / Backspace remove ── */
   const typingNow = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable;
+  const hasTextSel = () => { try { const sel = window.getSelection && window.getSelection(); return !!(sel && !sel.isCollapsed && String(sel).length > 0); } catch (e) { return false; } };
   document.addEventListener('keydown', (e) => {
     if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
-    if (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e')) {
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+      if (hasTextSel()) return;
+      e.preventDefault();
+      if (HX.copyClip) HX.copyClip();
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'x') {
+      if (hasTextSel()) return;
+      e.preventDefault();
+      if (HX.cutClip) HX.cutClip();
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      if (HX.pasteClip) HX.pasteClip();
+    } else if (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e')) {
       e.preventDefault();
       if (!f) return HX.toast('Select a clip to split');
       const at = HX.pos(), c = f.clip;

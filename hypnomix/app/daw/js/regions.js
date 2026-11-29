@@ -525,6 +525,152 @@
       ? { tool: 'region_consolidate', args: { track_id: op.trackId, start: b2s(v.start), end: b2s(v.end), mode: v.mode || 'render', name: v.name } }
       : null),
   };
+  let pasteSeq = 0;
+  function cloneClip(c) {
+    const copy = Object.assign({}, c);
+    if (Array.isArray(c.notes)) copy.notes = c.notes.map((n) => Object.assign({}, n));
+    if (Array.isArray(c.fx)) copy.fx = c.fx.map((fx) => Object.assign({}, fx, { params: (fx.params || []).map((p) => Object.assign({}, p)) }));
+    if (Array.isArray(c.envelope)) copy.envelope = c.envelope.map((p) => Object.assign({}, p));
+    if (c.peaks && typeof c.peaks.slice === 'function') copy.peaks = c.peaks.slice();
+    return copy;
+  }
+  H.regionPaste = {
+    undo: 'copy region',
+    /* before = null, after = { clip, sourceRegionId, targetTrackId, start } */
+    get: (op) => {
+      const f = HX.findClip(op.key);
+      return f ? { clip: cloneClip(f.clip), sourceRegionId: op.after && op.after.sourceRegionId, targetTrackId: f.track.id, start: f.clip.start } : null;
+    },
+    apply(op, v) {
+      const t = HX.track(op.trackId); if (!t) return;
+      if (v && v.clip) {
+        if (!t.clips.some((c) => c.id === v.clip.id)) {
+          t.clips.push(cloneClip(v.clip));
+          t.clips.sort((a, b) => a.start - b.start);
+        }
+        S.ui.clipId = v.clip.id;
+        S.ui.trackId = t.id;
+      } else {
+        t.clips = t.clips.filter((c) => c.id !== op.key);
+        if (S.ui.clipId === op.key) S.ui.clipId = null;
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => {
+      if (!v || !v.clip || !v.sourceRegionId || !v.clip.real) return null;
+      const args = { regionId: v.sourceRegionId, sample: b2s(v.start) };
+      if (v.targetTrackId) args.trackId = v.targetTrackId;
+      return { tool: 'region_copy_to_sample', args };
+    },
+    tracks: (op) => [op.trackId],
+  };
+  H.regionLoop = {
+    undo: 'copy region',
+    /* before/after = { loop, baseLen, repeats, len, start } */
+    get: (op) => {
+      const c = findC(op.key);
+      if (!c) return null;
+      const baseLen = c.loopBaseLen || c.len;
+      return { loop: !!c.loop, baseLen, repeats: c.loop ? (c.loopRepeats || 2) : 1, len: c.len, start: c.start };
+    },
+    apply(op, v) {
+      const c = findC(op.key); if (!c || !v) return;
+      c.loop = !!v.loop;
+      c.loopBaseLen = v.baseLen || c.loopBaseLen || c.len;
+      c.loopRepeats = v.loop ? Math.max(2, Math.round(v.repeats || 2)) : 1;
+      c.len = v.len != null ? v.len : (c.loop ? c.loopBaseLen * c.loopRepeats : c.loopBaseLen);
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => {
+      if (!v || !v.loop || !(v.repeats > 1)) return null;
+      return { tool: 'region_copy_to_sample', args: { regionId: op.key, sample: b2s((v.start || 0) + (v.baseLen || 0)), trackId: op.trackId } };
+    },
+    async send(op, v) {
+      if (!v || !v.loop || !(v.repeats > 1)) return null;
+      const c = findC(op.key);
+      if (!HX.mcp.connected) {
+        HX.log('mock', 'region_copy_to_sample ×' + (v.repeats - 1) + ' ' + JSON.stringify({ regionId: op.key, trackId: op.trackId }));
+        return null;
+      }
+      if (c && !c.real) { HX.log('err', 'region_copy_to_sample skipped: mock clip'); return null; }
+      let last = null;
+      for (let i = 1; i < v.repeats; i++) {
+        const at = (v.start || 0) + (v.baseLen || 0) * i;
+        last = await HX.mcp.call('region_copy_to_sample', { regionId: op.key, sample: b2s(at), trackId: op.trackId });
+      }
+      return last;
+    },
+    tracks: (op) => [op.trackId],
+  };
+  HX.copyClip = function (clipId) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to copy'); return false; }
+    S.clipboard = { clip: cloneClip(f.clip), sourceTrackId: f.track.id, sourceClipId: f.clip.id };
+    HX.toast('Copied ' + f.clip.name);
+    return true;
+  };
+  HX.cutClip = function (clipId) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to cut'); return false; }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    S.clipboard = { clip: cloneClip(f.clip), sourceTrackId: f.track.id, sourceClipId: f.clip.id };
+    HX.commit('Cut ' + f.clip.name, [{
+      trackId: f.track.id,
+      param: 'regionRemove',
+      key: f.clip.id,
+      before: { clip: cloneClip(f.clip), index: f.track.clips.indexOf(f.clip) },
+      after: null,
+    }]);
+    HX.toast('Cut ' + f.clip.name);
+    return true;
+  };
+  HX.pasteClip = function (trackId, atBeat) {
+    const cb = S.clipboard;
+    if (!cb || !cb.clip) { HX.toast('Nothing to paste — copy a clip first (⌘C)'); return false; }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    const src = cb.clip;
+    const t = HX.track(trackId || S.ui.trackId) || HX.track(cb.sourceTrackId);
+    if (!t || t.isReturn || t.isMaster || (src.kind === 'midi' ? t.kind !== 'midi' : t.kind !== 'audio')) {
+      HX.toast('Select an ' + (src.kind === 'midi' ? 'MIDI' : 'audio') + ' track to paste ' + src.name);
+      return false;
+    }
+    const at = Math.max(0, atBeat != null ? atBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)));
+    const newId = src.id + '.paste.' + (++pasteSeq);
+    const pasted = Object.assign(cloneClip(src), { id: newId, start: at });
+    HX.commit('Paste ' + src.name + ' at ' + (HX.bbtStr ? HX.bbtStr(at) : at.toFixed(2)), [{
+      trackId: t.id,
+      param: 'regionPaste',
+      key: newId,
+      before: null,
+      after: { clip: pasted, sourceRegionId: cb.sourceClipId, targetTrackId: t.id, start: at },
+    }]);
+    return true;
+  };
+  HX.setClipLoop = function (clipId, on, repeats) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to loop'); return false; }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    const c = f.clip, t = f.track;
+    const baseLen = c.loopBaseLen || c.len;
+    const nextOn = !!on;
+    const nextRepeats = nextOn ? HX.clamp(Math.round(Number(repeats) || c.loopRepeats || 2), 2, 32) : 1;
+    const before = { loop: !!c.loop, baseLen, repeats: c.loop ? (c.loopRepeats || 2) : 1, len: c.len, start: c.start };
+    const after = { loop: nextOn, baseLen, repeats: nextRepeats, len: nextOn ? baseLen * nextRepeats : baseLen, start: c.start };
+    if (before.loop === after.loop && before.repeats === after.repeats && Math.abs(before.len - after.len) < 1e-6) return false;
+    HX.commit(nextOn ? ('Loop ' + c.name + ' ×' + nextRepeats) : ('Unloop ' + c.name), [{
+      trackId: t.id,
+      param: 'regionLoop',
+      key: c.id,
+      before,
+      after,
+    }]);
+    return true;
+  };
+  HX.toggleClipLoop = function (clipId) {
+    const f = HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to loop'); return false; }
+    return HX.setClipLoop(f.clip.id, !f.clip.loop, f.clip.loopRepeats || 2);
+  };
   /* clip gain keeps store.js's own get/set and region_set_gain_db; here it only gains engine undo */
   H.clipGain = { undo: 'set region gain', storeOwned: true };
   H.regionNormalize = {
@@ -694,6 +840,7 @@
   };
   HX.sendRegionOp = async function (op, value) {
     const h = H[op.param];
+    if (h && typeof h.send === 'function') return h.send(op, value);
     const d = h.call(op, value);
     if (!d) return null;
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return null; }

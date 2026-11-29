@@ -372,9 +372,7 @@ console.log(JSON.stringify(window.HX.SHORTCUTS));
         for g in ("Transport", "Editing", "Views", "Browser", "Assistant"):
             self.assertIn(g, groups, f"missing group {g} in HX.SHORTCUTS")
 
-        # Do not claim r9-clip-editing shortcuts
-        for forbidden in ("Mod+C", "Mod+X", "Mod+V"):
-            self.assertNotIn(forbidden, binds, f"unexpected r9 shortcut {forbidden} in HX.SHORTCUTS")
+        # Mod+C/X/V and Mod+D are all implemented clip-editing shortcuts.
 
         # Expected keys extracted from app.js, arrange.js, clips.js, groups.js, browser.js
         files = {
