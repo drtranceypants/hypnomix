@@ -112,6 +112,20 @@ class TurnaroundJSFXTests(unittest.TestCase):
             self.assertTrue(installed.is_file())
             self.assertEqual(installed.read_text(encoding="utf-8"), self.src)
 
+    def test_wiki_documents_where_it_runs(self):
+        wiki = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "wiki" / "articles" / "31-turnaround.html"
+        self.assertTrue(wiki.is_file())
+        text = wiki.read_text(encoding="utf-8")
+        for expected in (
+            "Where it runs",
+            "Max for Live",
+            "hypnomix_turnaround.jsfx",
+            "hypnomix reaper probes install",
+            "HypnoMix Studio",
+            "hypnomix turnaround",
+        ):
+            self.assertIn(expected, text)
+
 
 if __name__ == "__main__":
     unittest.main()
