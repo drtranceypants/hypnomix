@@ -746,7 +746,10 @@ button { cursor: default; }
 /* the meter stands beside the grid (in its last column's place) and is always as tall as the row: a canvas keeps the
    height it was last drawn at, and must never be what makes a short row's content too tall */
 .th .meter-v { position: absolute; right: 10px; top: 3px; height: calc(100% - 6px) !important; border-radius: 1px; width: 6px; }
-.th.take { background: var(--bg0); grid-template-columns: 4px 1fr; }
+.th.return, .th.master { position: sticky; z-index: 4; background: var(--bg2); }
+.th.master { bottom: 0; border-top: 1px solid var(--line2); }
+.th.return { bottom: 38px; }
+.th.return + .th.return { bottom: 38px; }
 .th .th-name small.th-kit { color: var(--acc); cursor: pointer; }
 .th .th-name small.th-kit:hover, .th .th-name small.th-kit:focus-visible { text-decoration: underline; outline: none; }
 .th.take .th-name b { font-weight: 500; color: var(--tx1); }

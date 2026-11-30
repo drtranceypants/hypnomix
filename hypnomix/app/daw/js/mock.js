@@ -236,7 +236,7 @@
   const COMP = (thr, ratio, att, rel, mk) => dev('ACE Compressor', 'comp', [P('Threshold', thr, -40, 0, 'dB'), P('Ratio', ratio, 1, 20, ':1'), P('Attack', att, 0.1, 100, 'ms', { log: true }), P('Release', rel, 10, 1000, 'ms', { log: true }), P('Makeup', mk, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]);
 
   function makeTrack(id, name, role, kind, color, faderDb, pan, devices, sendDb) {
-    return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, monitor: 'auto', clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb, postFader: true }], height: 60, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
+    return { id, name, role, kind, color, faderDb, pan, mute: false, solo: false, arm: false, monitor: 'auto', clips: [], devices, sends: sendDb == null ? [] : [{ index: 0, name: 'Reverb', db: sendDb, postFader: true }, { index: 1, name: 'Delay', db: -193, postFader: true }], height: 60, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false } };
   }
 
   HX.makeMockStreamBus = function (pairId) {
@@ -296,7 +296,7 @@
       lengthBeats: B(81),
       sections: SECTIONS.slice(0, 8).map((s, idx) => ({ name: s.name, start: B(1 + idx * 10), len: 40 })),
       loop: { on: false, start: B(17), end: B(33) },
-      tracks, returns: [ret], master, cues,
+      tracks, returns: [ret, retDelay], master, cues,
       snapshots: [{ name: 'Big Practice Song', when: 'current', current: true }],
     };
   }
@@ -344,7 +344,7 @@
       lengthBeats: B(105),
       sections: SECTIONS.map((s) => ({ name: s.name, start: B(s.bar), len: s.len * 4 })),
       loop: { on: false, start: B(25), end: B(41) },
-      tracks: t, returns: [ret], master,
+      tracks: t, returns: [ret, retDelay], master,
       snapshots: [
         { name: 'Practice Song', file: '/mock/Practice Song.ardour', when: 'current', current: true },
         { name: 'Practice Song — rough 3', file: '/mock/Practice Song — rough 3.ardour', when: '2 days ago', current: false },
