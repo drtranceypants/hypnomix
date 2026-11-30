@@ -110,7 +110,7 @@ class TurnaroundFx(unittest.TestCase):
 
     def test_reverse_relationship(self):
         x = np.random.RandomState(2).randn(SR * 12, 1)
-        y = run_single("reverse", x)
+        y = run_single("reverse", x, safety_clip=False)     # raw relationship on a hot noise file
         a = int(round(40 * STEP)); L = int(round(48 * STEP)) - a
         mid = np.arange(int(0.01 * SR), L - int(0.01 * SR))
         assert np.allclose(y[a + mid, 0], x[a - BAR + (L - mid), 0])
@@ -121,7 +121,7 @@ class TurnaroundFx(unittest.TestCase):
         a = int(round(40 * STEP)); L = int(round(48 * STEP)) - a
         mid = np.arange(int(0.01 * SR), L - int(0.01 * SR))
         for p, off in ((0.1, -4), (0.5, -8), (0.9, 4)):
-            y = run_single("rearrange", x, p=p)
+            y = run_single("rearrange", x, p=p, safety_clip=False)
             assert np.allclose(y[a + mid, 0], x[a - BAR + int(round(off * STEP)) + mid, 0])
 
 
@@ -278,6 +278,41 @@ class TurnaroundFx(unittest.TestCase):
         y = T.render(x, SR, BPM, cycle=4, where=8, seed=7, chance=1.0, locked_effect=23)
         assert np.isfinite(y).all()
         assert float(np.abs(y).max()) <= float(np.abs(x).max()) + 1e-6
+
+    def test_safety_clip_all_effects_stay_under_ceiling(self):
+        """Gentle output safety: every effect at intensity 1.0 on a hot signal peaks under -0.3 dBFS."""
+        n = int(SR * 8.0)                                       # 4 bars at 120 BPM
+        rng = np.random.default_rng(46)
+        t = np.arange(n) / SR
+        s = 0.5 * rng.standard_normal(n) + np.sin(2 * np.pi * 220 * t)
+        s *= 10 ** (-0.13 / 20) / np.abs(s).max()               # peak -0.13 dBFS
+        x = np.stack([s, s * 0.97], axis=1)
+        dry_pk = float(np.abs(x).max())
+        ceil = 10 ** (-0.3 / 20)
+        for name in T.IDS:
+            y = T.render(x, SR, BPM, 0.0, intensity=1.0, seed=7, locked_effect=name, chance=1.0, humanise_ms=0.0)
+            assert np.isfinite(y).all(), name
+            pk = float(np.abs(y).max())
+            assert pk <= dry_pk * 10 ** (1 / 20), (name, pk)
+            assert pk <= ceil + 1e-9, (name, pk)
+
+    def test_safety_clip_is_identity_below_the_knee(self):
+        v = np.linspace(-T.SAFE_KNEE, T.SAFE_KNEE, 1001)
+        assert np.array_equal(T._safety_clip(v), v)
+        hot = np.array([0.8, 1.0, 4.0, -4.0])
+        c = T._safety_clip(hot)
+        assert np.all(np.abs(c) <= T.SAFE_CEIL) and np.all(np.diff(np.abs(c)) >= 0) and c[0] > T.SAFE_KNEE
+
+    def test_h5_silence_tail_no_nans_or_denormals(self):
+        """H5: 30 s of silence after a burst through the delay/reverb effects stays finite and decays."""
+        n = SR * 31
+        x = np.zeros((n, 2))
+        x[:SR] = tone(SR)
+        for e in ("echo", "tape", "pingpong", "dub", "spiral", "reverb_wash", "reverse_delay"):
+            y = run_single(e, x, p=0.9, L_steps=8, first=0, chain_delay=True, chain_delay_mix=0.9)
+            assert np.isfinite(y).all(), e
+            tail = y[-SR:]
+            assert tail.size and (np.abs(tail).max() == 0.0 or 20 * np.log10(np.sqrt((tail ** 2).mean())) < -90), e
 
 
 if __name__ == "__main__":

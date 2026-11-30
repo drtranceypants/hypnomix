@@ -662,7 +662,7 @@ def _params(**kw):
              weights=None, keep_lows=True, keep_lows_hz=150.0, mix=1.0, humanise_ms=1.5,
              bank_weights=None, locked_effect=None, excluded_effects=None,
              chain_delay=False, chain_delay_mix=0.45, chain_delay_effect=None,
-             intensity=None, duck_downbeat=0.0)
+             intensity=None, duck_downbeat=0.0, safety_clip=True)
     bad = set(kw) - set(p)
     if bad:
         raise TypeError("unknown parameter: " + ", ".join(sorted(bad)))
@@ -673,6 +673,20 @@ def _params(**kw):
         p["level"] = 1 if inten < 0.34 else (2 if inten < 0.67 else 3)
         p["mix"] = p["mix"] * (0.4 + 0.6 * inten)
     return p
+
+
+SAFE_KNEE = 10.0 ** (-3.0 / 20.0)      # the safety clip leaves everything below -3 dBFS untouched
+SAFE_CEIL = 10.0 ** (-0.3 / 20.0)      # and never lets a sample past -0.3 dBFS
+
+
+def _safety_clip(x):
+    """Gentle output safety: identity below the knee, a tanh shoulder from the knee up to the ceiling."""
+    a = np.abs(x)
+    if not (a > SAFE_KNEE).any():
+        return x
+    room = SAFE_CEIL - SAFE_KNEE
+    over = np.maximum(a - SAFE_KNEE, 0.0)
+    return np.where(a > SAFE_KNEE, np.sign(x) * (SAFE_KNEE + room * np.tanh(over / room)), x)
 
 
 def _apply(x2, sr, bpm, downbeat_s, windows, p):
@@ -744,7 +758,7 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
                 if duck > 0.0:
                     tail = _duck_tail(tail, L, sr, cx.step, duck)
                 out[a:a + M] += (mix * chain_mix) * tail
-    return out, plans
+    return (_safety_clip(out) if p["safety_clip"] else out), plans
 
 
 def _shape(x):

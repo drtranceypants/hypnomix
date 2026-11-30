@@ -143,6 +143,73 @@ class EntrancerFxTests(unittest.TestCase):
         assert np.isfinite(y).all()
         assert float(np.abs(y[-SR:]).max()) < 0.2
 
+    # --- 0.4.6 round 3: macros that change over time glide; kills crossfade; idle is free; tails decay
+    @staticmethod
+    def _sine(sec, hz, amp=0.5, sr=SR):
+        t = np.arange(int(sr * sec)) / sr
+        s = amp * np.sin(2 * np.pi * hz * t)
+        return np.stack([s, s], axis=1)
+
+    @staticmethod
+    def _max_jump(y, lo, hi):
+        return float(np.abs(np.diff(y[lo:hi, 0])).max())
+
+    def test_step_in_filter_and_washout_glides(self):
+        x = self._sine(3.0, 100.0)
+        n = len(x)
+        mid = n // 2
+        for macro, kw in (("filter_pos", dict(trance=1.0, filter_drift=0.0, reverb_mix=0.0, delay_mix=0.0,
+                                              phaser_mix=0.0, width_mod=0.0, keep_lows=False)),
+                          ("washout", dict(trance=0.0, keep_lows=False))):
+            step = np.zeros(n)
+            step[mid:] = 0.8 if macro == "filter_pos" else 0.9
+            y = E.render(x, SR, BPM, **{macro: step}, **kw)
+            assert np.isfinite(y).all(), macro
+            steady = self._max_jump(E.render(x, SR, BPM, **{macro: np.zeros(n)}, **kw), SR // 2, mid - 100)
+            jump = self._max_jump(y, mid - 200, mid + int(0.5 * SR))
+            assert jump <= 4 * steady, (macro, jump, steady)
+            assert np.abs(y[-SR // 2:] - x[-SR // 2:]).max() > 0.05, macro   # the step did take effect
+
+    def test_iso_kill_toggle_crossfades(self):
+        x = self._sine(3.0, 60.0)
+        n = len(x)
+        for lo_, hi_ in ((1.0, 0.0), (0.0, 1.0)):
+            g = np.full(n, lo_)
+            g[n // 2:] = hi_
+            y = E.render(x, SR, BPM, trance=0.0, iso_low=g)
+            steady = self._max_jump(y, SR // 4, n // 2 - 200) if lo_ == 1.0 else self._max_jump(y, n // 2 + SR, n - 10)
+            killed = y[SR // 4:n // 2 - SR // 10] if lo_ == 0.0 else y[n // 2 + SR // 4:]
+            assert np.abs(killed).max() < 0.05, (lo_, hi_)                  # the kill took (60 Hz is the low band)
+            jump = self._max_jump(y, n // 2 - 500, n // 2 + SR // 2)
+            assert jump <= 4 * max(steady, 0.5 * 2 * np.pi * 60 / SR), (lo_, hi_, jump, steady)
+
+    def test_idle_is_bit_identical_and_cheap(self):
+        import time
+        sr = 48000
+        x = self._sine(60.0, 220.0, sr=sr)
+        idle = dict(trance=0.5, filter_pos=0.0, filter_drift=0.0, reverb_mix=0.0, delay_mix=0.0, phaser_mix=0.0,
+                    width_mod=0.0, pump_depth=0.0, warmth=0.0, washout=0.0)
+        t0 = time.perf_counter()
+        y = E.render(x, sr, BPM, **idle)
+        t_idle = time.perf_counter() - t0
+        assert np.array_equal(y, x)
+        assert np.array_equal(E.render(x, sr, BPM, trance=0.0), x)
+        xs = x[:sr * 6]
+        t0 = time.perf_counter()
+        E.render(xs, sr, BPM, preset="trance_drift", trance=0.7)
+        t_act = (time.perf_counter() - t0) * 10            # scaled from 6 s to 60 s
+        assert t_idle < max(0.02 * t_act, 0.05), (t_idle, t_act)
+
+    def test_h5_30s_tail_through_delay_reverb_phaser(self):
+        x = np.zeros((SR * 31, 2))
+        x[:SR] = rich_signal(1.0)
+        for mode in E.DELAY_MODES:
+            y = E.render(x, SR, BPM, trance=1.0, reverb_mix=0.6, delay_mix=0.5, delay_fb=0.9, delay_mode=mode,
+                         phaser_mix=0.6, washout=0.3, filter_drift=0.0)
+            assert np.isfinite(y).all(), mode
+            tail = y[-SR:]
+            assert np.abs(tail).max() == 0.0 or 20 * np.log10(np.sqrt((tail ** 2).mean())) < -90, mode
+
 
 if __name__ == "__main__":
     unittest.main()

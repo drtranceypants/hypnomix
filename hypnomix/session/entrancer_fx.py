@@ -43,6 +43,58 @@ SECTION_PRESETS = {
 }
 
 
+SMOOTH_MS = 20.0       # one-pole time constant for macros that change over time (>= 10 ms)
+KILL_MS = 8.0          # isolator kill/restore crossfade (a linear ramp of 5-10 ms)
+
+
+def _smooth(c, sr, ms=SMOOTH_MS):
+    """One-pole smoothing of a per-sample control curve so a step in it becomes a ramp, not a click. Curves that
+    only drift slowly (preset ramps) are returned untouched."""
+    c = np.asarray(c, dtype=np.float64)
+    if len(c) < 2 or np.abs(np.diff(c)).max() < 1e-4:
+        return c
+    a = 1.0 - math.exp(-1.0 / max(ms * 1e-3 * sr, 1.0))
+    try:
+        from scipy.signal import lfilter
+        return lfilter([a], [1.0, a - 1.0], c, zi=[(1.0 - a) * c[0]])[0]
+    except ImportError:
+        y = [0.0] * len(c)
+        z = float(c[0])
+        for i, v in enumerate(c.tolist()):
+            z += a * (v - z)
+            y[i] = z
+        return np.asarray(y)
+
+
+def _ramp(c, sr, ms=KILL_MS):
+    """Linear-ramp (boxcar) smoothing: a 0 <-> 1 toggle becomes a crossfade of `ms` milliseconds."""
+    c = np.asarray(c, dtype=np.float64)
+    w = max(int(round(ms * 1e-3 * sr)), 1)
+    if len(c) < 2 or w < 2 or np.abs(np.diff(c)).max() < 1e-4:
+        return c
+    pad = np.concatenate([np.full(w // 2, c[0]), c, np.full(w - w // 2, c[-1])])
+    cs = np.concatenate([[0.0], np.cumsum(pad)])
+    return (cs[w:w + len(c)] - cs[:len(c)]) / w
+
+
+def _ctl(v, n, sr, lo=0.0, hi=None, ramp=False):
+    """A macro as a clipped float (constant over the render) or, when given per sample (length n), a smoothed
+    per-sample curve. Macros that change over time must come through here."""
+    a = np.asarray(v, dtype=np.float64)
+    if a.ndim == 0:
+        return float(np.clip(a, lo, hi))
+    if a.shape != (n,):
+        raise ValueError(f"a time-varying macro needs {n} samples, got shape {a.shape}")
+    a = _ramp(a, sr) if ramp else _smooth(a, sr)
+    return np.clip(a, lo, hi)
+
+
+def _col(v):
+    """A macro as something that multiplies an (n, ch) block."""
+    v = np.asarray(v)
+    return v[:, None] if v.ndim == 1 else v
+
+
 def _dj_bipolar_filter(x, sr, pos_curve, res=0.25):
     """TPT SVF DJ bipolar filter: pos in [-1, 1].
     pos < 0: LP sweeping 18000 Hz -> 180 Hz; pos > 0: HP sweeping 25 Hz -> 3500 Hz; pos == 0: bypass."""
@@ -86,7 +138,7 @@ def _dj_bipolar_filter(x, sr, pos_curve, res=0.25):
 
 def _slow_phaser(x, sr, bpm, drift_bars, mix):
     """Slow tempo-synced 2-stage allpass phaser for hypnotic psychedelic motion."""
-    if mix <= 1e-4:
+    if np.max(mix) <= 1e-4:
         return x
     n, ch = x.shape
     bar_s = 60.0 / bpm * 4.0
@@ -108,13 +160,13 @@ def _slow_phaser(x, sr, bpm, drift_bars, mix):
             z2 = y1 - a * y2
             ys[i] = 0.5 * (xs[i] + y2)
         wet[:, c] = ys
-    m = min(max(float(mix), 0.0), 1.0)
+    m = _col(np.clip(mix, 0.0, 1.0))
     return x * (1.0 - m) + wet * m
 
 
 def _stereo_width_breathe(x, sr, bpm, drift_bars, width_mod):
     """Slow M/S stereo width modulation (stereo only)."""
-    if width_mod <= 1e-4 or x.shape[1] != 2:
+    if np.max(width_mod) <= 1e-4 or x.shape[1] != 2:
         return x
     n = len(x)
     bar_s = 60.0 / bpm * 4.0
@@ -185,9 +237,9 @@ def _tempo_delay(x, sr, bpm, mode="pingpong", div="3/16", fb=0.45):
 
 def _pump_env(n, sr, bpm, downbeat_s, depth):
     """1/4-note trance sidechain pump envelope."""
-    if depth <= 1e-4:
+    if np.max(depth) <= 1e-4:
         return np.ones((n, 1))
-    depth = min(max(float(depth), 0.0), 1.0)
+    depth = np.clip(depth, 0.0, 1.0)
     beat = sr * 60.0 / bpm
     phase = ((np.arange(n) - downbeat_s * sr) % beat) / beat
     env = (1.0 - depth) + depth * (phase ** 0.65)
@@ -242,12 +294,12 @@ def _isolator_eq(x, sr, low=1.0, mid=1.0, high=1.0, f_lo=250.0, f_hi=2500.0):
     """3-band DJ Isolator EQ (full kill at 0.0, unity at 1.0, +6 dB at 2.0). Returns (eq'd, aligned dry): the
     aligned dry is the same allpass the bands sum to, so a dry/wet mix with it does not comb. Unity on all three
     bands returns x itself for both (exact dry)."""
-    low, mid, high = float(low), float(mid), float(high)
-    if abs(low - 1.0) < 1e-4 and abs(mid - 1.0) < 1e-4 and abs(high - 1.0) < 1e-4:
+    low, mid, high = (np.maximum(np.asarray(g, dtype=np.float64), 0.0) for g in (low, mid, high))
+    if all(np.abs(g - 1.0).max() < 1e-4 for g in (low, mid, high)):
         return x, x
     lo_band, mid_band, hi_band = _isolator_bands(x, sr, f_lo, f_hi)
     aligned = lo_band + mid_band + hi_band
-    return lo_band * max(0.0, low) + mid_band * max(0.0, mid) + hi_band * max(0.0, high), aligned
+    return lo_band * _col(low) + mid_band * _col(mid) + hi_band * _col(high), aligned
 
 
 def _params(**kw):
@@ -292,9 +344,9 @@ def _build_curves(n, sr, bpm, downbeat_s, p):
     """Build per-sample filter_pos and reverb_mix curves from preset/sections + slow drift."""
     bar_s = 60.0 / bpm * 4.0
     t = np.arange(n) / sr
-    tr = min(max(float(p["trance"]), 0.0), 1.0)
-    f_curve = np.full(n, float(p["filter_pos"]), dtype=np.float64)
-    r_curve = np.full(n, float(p["reverb_mix"]), dtype=np.float64)
+    tr = np.clip(p["trance"], 0.0, 1.0)
+    f_curve = np.broadcast_to(np.asarray(p["filter_pos"], dtype=np.float64), (n,)).copy()
+    r_curve = np.broadcast_to(np.asarray(p["reverb_mix"], dtype=np.float64), (n,)).copy()
 
     if p["preset"] is not None:
         if p["preset"] not in SECTION_PRESETS:
@@ -317,12 +369,13 @@ def _build_curves(n, sr, bpm, downbeat_s, p):
 
     # Add slow multi-bar drift to filter
     drift = float(p["filter_drift"]) * tr
-    if drift > 1e-4:
+    if np.max(drift) > 1e-4:
         lfo_hz = 1.0 / max(p["drift_bars"] * bar_s, 1.0)
         f_curve = f_curve + 0.25 * drift * np.sin(2.0 * math.pi * lfo_hz * t)
 
-    f_curve = np.clip(f_curve * tr, -1.0, 1.0)
-    r_curve = np.clip(r_curve * tr, 0.0, 1.0)
+    # Section edges and automated macros step; ramp them so the filter and reverb send glide instead of clicking
+    f_curve = np.clip(_smooth(f_curve, sr) * tr, -1.0, 1.0)
+    r_curve = np.clip(_smooth(r_curve, sr) * tr, 0.0, 1.0)
     return f_curve, r_curve
 
 
@@ -333,14 +386,32 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
     mono = x.ndim == 1
     x2 = x[:, None] if mono else x
     n = len(x2)
-    tr = min(max(float(p["trance"]), 0.0), 1.0)
-    mix = min(max(float(p["mix"]), 0.0), 1.0)
-    if mix <= 1e-6 or (tr <= 1e-6 and abs(p["iso_low"] - 1.0) < 1e-4 and abs(p["iso_mid"] - 1.0) < 1e-4
-                       and abs(p["iso_high"] - 1.0) < 1e-4 and p["washout"] <= 1e-6):
+    # Every macro that can change over time comes in as a scalar or a per-sample curve, and curves are ramped
+    c = lambda name, hi=None, lo=0.0, **k: _ctl(p[name], n, sr, lo, hi, **k)
+    tr = c("trance", 1.0)
+    mix = c("mix", 1.0)
+    wash = c("washout", 1.0)
+    iso = [c(k, None, ramp=True) for k in ("iso_low", "iso_mid", "iso_high")]
+    iso_unity = all(np.abs(g - 1.0).max() < 1e-4 for g in iso)
+    fpos = c("filter_pos", 1.0, -1.0)
+    rmix = c("reverb_mix")
+    dmix = c("delay_mix")
+    phmix = c("phaser_mix", 1.0)
+    wmod = c("width_mod")
+    pdep = c("pump_depth", 1.0)
+    warm = c("warmth")
+    if np.max(mix) <= 1e-6 or (np.max(tr) <= 1e-6 and iso_unity and np.max(wash) <= 1e-6):
+        return x.copy()
+    # Idle short-circuit: nothing set to do anything (no preset/sections, no drift, every send and mod at zero,
+    # unity isolator, no washout) -> bit-identical dry, without the band split or any filter pass
+    drift = float(p["filter_drift"]) * tr
+    if (iso_unity and np.max(wash) <= 1e-6 and p["preset"] is None and not p["sections"]
+            and np.max(np.abs(fpos)) < 1e-4 and np.max(drift) <= 1e-4
+            and all(np.max(v * tr) <= 1e-4 for v in (rmix, dmix, phmix, wmod, pdep, warm))):
         return x.copy()
 
     # 3-Band DJ Isolator EQ (applied pre-crossover so full bass kill works even when keep_lows=True)
-    x_eq, x_dry = _isolator_eq(x2, sr, p["iso_low"], p["iso_mid"], p["iso_high"])
+    x_eq, x_dry = _isolator_eq(x2, sr, *iso)
 
     if p["keep_lows"]:
         lo = _lowpass(x_eq, sr, p["keep_lows_hz"])
@@ -349,42 +420,43 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
         lo = np.zeros_like(x_eq)
         hi = x_eq
 
-    wash = min(max(float(p["washout"]), 0.0), 1.0)
-    f_curve, r_curve = _build_curves(n, sr, bpm, downbeat_s, p)
-    if wash > 1e-4:
+    f_curve, r_curve = _build_curves(n, sr, bpm, downbeat_s, dict(p, trance=tr, filter_pos=fpos, reverb_mix=rmix))
+    if np.max(wash) > 1e-4:
         # One-knob Washout (Fade-to-Grey): adds airy HP lift + huge reverb/delay swell + dry fade past 0.5
         f_curve = np.clip(f_curve + 0.65 * wash, -1.0, 1.0)
         r_curve = np.clip(r_curve + 0.75 * wash, 0.0, 1.0)
 
     proc = _dj_bipolar_filter(hi, sr, f_curve, res=p["filter_res"])
-    proc = _slow_phaser(proc, sr, bpm, p["drift_bars"], p["phaser_mix"] * tr)
-    proc = _stereo_width_breathe(proc, sr, bpm, p["drift_bars"], p["width_mod"] * tr)
+    proc = _slow_phaser(proc, sr, bpm, p["drift_bars"], phmix * tr)
+    proc = _stereo_width_breathe(proc, sr, bpm, p["drift_bars"], wmod * tr)
 
     # Parallel space sends (reverb wash + tempo-synced delay), optionally pumped
-    pump = _pump_env(n, sr, bpm, downbeat_s, p["pump_depth"] * tr)
+    pump = _pump_env(n, sr, bpm, downbeat_s, pdep * tr)
     send_wet = np.zeros_like(proc)
+    wash_hi = float(np.max(wash))
     if r_curve.max() > 1e-4:
-        r_size = min(1.0, p["reverb_size"] + 0.25 * wash)
+        r_size = min(1.0, p["reverb_size"] + 0.25 * wash_hi)
         send_wet += _space_reverb(proc, sr, size=r_size) * r_curve[:, None]
-    d_mix = min(1.0, float(p["delay_mix"]) * tr + 0.55 * wash)
-    if d_mix > 1e-4:
-        d_fb = min(0.85, float(p["delay_fb"]) + 0.25 * wash)
-        send_wet += _tempo_delay(proc, sr, bpm, mode=p["delay_mode"], div=p["delay_div"], fb=d_fb) * d_mix
+    d_mix = np.minimum(1.0, dmix * tr + 0.55 * wash)
+    if np.max(d_mix) > 1e-4:
+        d_fb = min(0.85, float(p["delay_fb"]) + 0.25 * wash_hi)
+        send_wet += _tempo_delay(proc, sr, bpm, mode=p["delay_mode"], div=p["delay_div"], fb=d_fb) * _col(d_mix)
 
     # Dry fade-out when washout > 0.5 so track dissolves cleanly into the cloud
-    dry_gain = 1.0 if wash <= 0.5 else max(0.0, 1.0 - (wash - 0.5) * 2.0)
+    dry_gain = _col(np.where(wash <= 0.5, 1.0, np.maximum(0.0, 1.0 - (wash - 0.5) * 2.0)))
     proc = proc * dry_gain + send_wet * pump
     lo = lo * dry_gain
 
-    warmth = float(p["warmth"]) * tr
-    if warmth > 1e-4:
+    warmth = warm * tr
+    if np.max(warmth) > 1e-4:
         # Saturation, not a level change: divide by the drive so quiet material passes at unity gain and only the
         # peaks are rounded off. (Dividing by tanh(drive) instead turned warmth 1.0 into about +8 dB of gain.)
-        drive = 1.0 + 1.5 * warmth
+        drive = _col(1.0 + 1.5 * warmth)
         proc = np.tanh(proc * drive) / drive
 
     wet_full = lo + proc
-    out = x_dry * (1.0 - mix) + wet_full * mix
+    out = x_dry * (1.0 - _col(mix)) + wet_full * _col(mix)
+    out[np.abs(out) < 1e-30] = 0.0                       # flush denormals out of the reverb/delay tails
     return out[:, 0] if mono else out
 
 
