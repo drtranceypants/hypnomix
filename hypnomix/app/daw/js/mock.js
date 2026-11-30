@@ -281,9 +281,11 @@
       tracks.push(tr);
     }
     const ret = makeTrack('r1', 'Reverb', 'return', 'bus', '#9aa3ad', -2.0, 0, [dev('ACE Reverb', 'reverb', [P('Size', 64, 0, 100, '%'), P('Decay', 2.4, 0.2, 10, 's', { log: true }), P('Mix', 100, 0, 100, '%')])], null);
-    ret.isReturn = true;
+    ret.isReturn = true; ret.height = 30;
+    const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -4.0, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat'), P('Feedback', 35, 0, 95, '%'), P('Mix', 100, 0, 100, '%')])], null);
+    retDelay.isReturn = true; retDelay.height = 30;
     const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [dev('Limiter', 'limiter', [P('Gain', 3, 0, 24, 'dB'), P('Ceiling', -0.3, -6, 0, 'dBTP')])], null);
-    master.isMaster = true;
+    master.isMaster = true; master.height = 38;
     const cues = [];
     for (let i = 0; i < 64; i++) {
       const tr = tracks[i % 8];
@@ -318,9 +320,11 @@
       makeTrack('t7', 'Guitar', 'guitar', 'audio', '#a9a0c4', -8.0, 0.4, [EQ([-4, -1, 1, 1, 110]), COMP(-18, 2.5, 12, 160, 2), dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat'), P('Feedback', 28, 0, 95, '%'), P('Mix', 14, 0, 100, '%')])], -18),
     ];
     const ret = makeTrack('r1', 'Reverb', 'return', 'bus', '#9aa3ad', -2.0, 0, [dev('ACE Reverb', 'reverb', [P('Size', 64, 0, 100, '%'), P('Decay', 2.4, 0.2, 10, 's', { log: true }), P('Pre-delay', 22, 0, 200, 'ms'), P('Damping', 55, 0, 100, '%'), P('Mix', 100, 0, 100, '%')]), EQ([-6, -1, 0, -3, 220])], null);
-    ret.isReturn = true;
+    ret.isReturn = true; ret.height = 30;
+    const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -4.0, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat'), P('Feedback', 35, 0, 95, '%'), P('Mix', 100, 0, 100, '%')])], null);
+    retDelay.isReturn = true; retDelay.height = 30;
     const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [EQ([0.5, 0, 0, 0.8, 20]), dev('Bus Comp', 'comp', [P('Threshold', -10, -40, 0, 'dB'), P('Ratio', 2, 1, 20, ':1'), P('Attack', 30, 0.1, 100, 'ms', { log: true }), P('Release', 200, 10, 1000, 'ms', { log: true }), P('Makeup', 1, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]), dev('Limiter', 'limiter', [P('Gain', 4.5, 0, 24, 'dB'), P('Ceiling', -0.3, -6, 0, 'dBTP'), P('Release', 60, 1, 1000, 'ms', { log: true })])], null);
-    master.isMaster = true;
+    master.isMaster = true; master.height = 38;
 
     const [lead, h1, h2, dr, bs, ky, gt] = t;
     clip(lead, 9, 8, 'Verse 1 A'); clip(lead, 17, 8, 'Verse 1 B');
