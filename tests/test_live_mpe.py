@@ -238,3 +238,24 @@ class Whole(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DrumTrack(unittest.TestCase):
+    """A drum track played on an expressive controller gets the default kit, which plays one channel and no
+    per-note bend: its notes are written plainly, not as MPE (spread over channels 2-16 the kit played them detuned)."""
+    def test_drum_notes_are_plain_and_the_report_says_why(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            als = TA.make_set(d, extra=track(name="Drum Kit"))
+            out = d / "out"
+            TA._convert(als, out)
+            root = ET.parse(next(out.glob("*.ardour"))).getroot()
+            rt = next(r for r in root.iter("Route") if r.get("name") == "Drum Kit")
+            self.assertIsNone(rt.find("MPE"))
+            f = next((out / "interchange").glob("*/midifiles/Drum Kit*.mid"))
+            chans = {m[0] & 15 for _, m in T.events_of(f) if m[0] & 0xF0 == 0x90}
+            self.assertEqual(len(chans), 1)
+            self.assertFalse(any(m[0] & 0xF0 == 0xE0 for _, m in T.events_of(f)))
+            rep = (out / "IMPORT-REPORT.md").read_text()
+            self.assertIn("a drum track, so its per-note", rep)
+            self.assertIn("MIDI track (default drum kit)", rep)
