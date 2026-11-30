@@ -195,7 +195,7 @@
     if (sb) {
       sb.classList.toggle('on', !!S.ui.snap);
       sb.setAttribute('aria-pressed', String(!!S.ui.snap));
-      sb.style.color = S.ui.snap ? 'var(--acc)' : 'var(--tx3)';
+      sb.style.color = S.ui.snap ? '' : 'var(--tx3)';  /* lit: .arr-tools button.on sets ink on accent */
     }
   }
   function setGrid(g) {
@@ -434,13 +434,13 @@
     const hide = (HX.isSimple && HX.isSimple()) || !(HX.auto && HX.auto.tempoAvailable());
     b.hidden = hide;
     b.toggleAttribute('inert', hide);
-    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = on ? 'var(--acc)' : '';
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = '';
   }
   function syncFollow() {
     if (HX.prefs) HX.prefs.set('follow', !!S.ui.follow);
     const active = A.isFollowing();
     const b = HX.$('#followBtn');
-    if (b) { b.classList.toggle('on', active); b.setAttribute('aria-pressed', String(active)); b.style.color = active ? 'var(--acc)' : ''; }
+    if (b) { b.classList.toggle('on', active); b.setAttribute('aria-pressed', String(active)); b.style.color = ''; }
     const tb = HX.$('#btnFollow');
     if (tb) { tb.classList.toggle('on', active); tb.setAttribute('aria-pressed', String(active)); }
   }

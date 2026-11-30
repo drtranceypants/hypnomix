@@ -199,7 +199,7 @@
               f.kill ? h('button', { class: cls('dj-kill', state['kill_' + f.kill] && 'killed'), 'data-kill': f.kill, type: 'button' }, 'KILL') : null)))),
 
         h('div.dj-panel', null,
-          h('h3', null, h('span', null, 'Performance Macros (11)'), h('span', { style: { fontSize: '10px', opacity: '0.7' } }, 'Double-click any fader to reset')),
+          h('h3', null, h('span', null, 'Performance Macros (11)'), h('span.dj-hint', null, 'Double-click any control to reset')),
           h('div.dj-knobs', null, KNOBS.map(k => {
             const norm = (state[k.id] - k.min) / (k.max - k.min);
             return h('div', { class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning'), 'data-learn': k.id },

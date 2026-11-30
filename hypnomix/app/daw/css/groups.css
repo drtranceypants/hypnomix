@@ -6,22 +6,22 @@
 .grp-fold { background: none; border: 0; color: var(--tx1); cursor: pointer; font: inherit; padding: 0 4px 0 0; line-height: 1; }
 .grp-fold:hover { color: var(--acc); }
 .grp-x { position: absolute; right: 6px; bottom: 4px; background: none; border: 1px solid var(--line); border-radius: 3px;
-  color: var(--tx2); font-size: 10px; padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+  color: var(--tx2); font-size: var(--fs-2xs); padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .th.th-group { position: relative; }
 .th.th-group:hover .grp-x, .grp-x:focus-visible { opacity: 1; }
 .grp-menu { position: absolute; right: 62px; bottom: 4px; background: none; border: 1px solid var(--line); border-radius: 3px;
-  color: var(--tx2); font-size: 10px; padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+  color: var(--tx2); font-size: var(--fs-2xs); padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .th.th-group:hover .grp-menu, .grp-menu:focus-visible { opacity: 1; }
 .grp-menu.in-strip { position: static; opacity: .75; margin-left: auto; padding: 0 3px; }
 .grp-menu.in-strip:hover, .grp-menu.in-strip:focus-visible { opacity: 1; color: var(--tx0); border-color: var(--acc); }
 .grp-pop { position: fixed; z-index: 90; min-width: 210px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .35); padding: 8px; display: grid; gap: 6px; font-size: 11px; color: var(--tx0); }
-.grp-pop-hd { font-size: 10px; font-weight: 600; color: var(--tx2); text-transform: uppercase; letter-spacing: .04em; }
+.grp-pop-hd { font-size: var(--fs-2xs); font-weight: 600; color: var(--tx2); text-transform: uppercase; letter-spacing: .04em; }
 .grp-pop-flags { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
 .grp-pop-chk { display: flex; align-items: center; gap: 4px; cursor: pointer; }
 .grp-pop-mems { display: grid; gap: 3px; max-height: 140px; overflow: auto; }
 .grp-pop-mem { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.grp-pop-rm, .grp-pop-add, .grp-pop-un { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx1); font-size: 10px; padding: 2px 6px; cursor: pointer; }
+.grp-pop-rm, .grp-pop-add, .grp-pop-un { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx1); font-size: var(--fs-2xs); padding: 2px 6px; cursor: pointer; }
 .grp-pop-rm:hover, .grp-pop-add:hover, .grp-pop-un:hover,
 .grp-pop-rm:focus-visible, .grp-pop-add:focus-visible, .grp-pop-un:focus-visible { border-color: var(--acc); color: var(--tx0); }
 .grp-pop-addrow { display: flex; gap: 4px; }
