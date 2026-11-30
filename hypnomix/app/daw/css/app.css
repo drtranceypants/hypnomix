@@ -661,18 +661,16 @@ button { cursor: default; }
 
 /* ───────────── arrangement ───────────── */
 .view-arrange { flex-direction: column; }
-.arr-top { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); grid-template-rows: auto auto; border-bottom: 1px solid var(--line); background: var(--bg1); flex: none; }
-.arr-top canvas { grid-row: 2; grid-column: 1; display: block; width: 100%; align-self: end; }
-.arr-top .arr-tools {
-  grid-row: 1; grid-column: 1 / -1; border-bottom: 1px solid var(--line); border-left: 0;
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px;
-  min-width: 0; font-size: 12px; background: var(--bg2);
+.arr-top { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); border-bottom: 1px solid var(--line); background: var(--bg1); flex: none; }
+.arr-top canvas { display: block; width: 100%; align-self: end; }
+.transport .arr-tools {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px 6px;
+  min-width: 0; font-size: 11.5px; margin-left: 2px;
 }
-.arr-tools .arr-zoom { display: flex; align-items: center; gap: 2px; flex-shrink: 0; white-space: nowrap; }
-.arr-tools .arr-zoom + .arr-zoom { margin-left: 4px; }
-.arr-tools .arr-zoom .label { margin-right: var(--s1); letter-spacing: .04em; white-space: nowrap; font-size: 10.5px; }
+.arr-tools .arr-zoom { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; white-space: nowrap; }
+.arr-tools .arr-zoom .label { margin-right: var(--s1); letter-spacing: .04em; white-space: nowrap; font-size: 10px; }
 .arr-tools .arr-break { display: none; }
-.arr-tools .tbtn, .arr-tools .btn { height: 24px; min-width: 24px; padding: 0 6px; font-size: 11.5px; }
+.arr-tools .tbtn, .arr-tools .btn { height: 24px; min-width: 22px; padding: 0 6px; font-size: 11px; }
 .arr-tools .arr-grid-ctl { display: flex; align-items: center; gap: 2px; }
 .arr-tools .grid-div { height: 20px; padding: 0 3px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font: 500 10px/1 var(--mono); }
 .arr-tools .grid-div:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
