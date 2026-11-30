@@ -180,3 +180,40 @@ class MidiInstrument(unittest.TestCase):
             self.assertEqual(p.get("unique-id"), "aumu-NECZ-Vend")
             outs = next(io for io in rt.findall("IO") if io.get("direction") == "Output")
             self.assertEqual(outs.get("default-type"), "audio")
+
+
+
+class Vst3InstallCheck(unittest.TestCase):
+    """Bundles without moduleinfo.json: the engine's scan cache names the class id; failing that, carried unverified."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory(); self.addCleanup(td.cleanup)
+        d = Path(td.name)
+        self.plug = d / "VST3"; (self.plug / "Big.vst3" / "Contents").mkdir(parents=True)
+        self.cache = d / "cache"; (self.cache / "vst-arm64").mkdir(parents=True)
+
+    def check(self):
+        P, C = (str(self.plug),), (str(self.cache),)
+        ix, sc, un = AP._vst3_index.__wrapped__, AP._vst3_scanned.__wrapped__, AP._vst3_unindexed.__wrapped__
+        with mock.patch.multiple(AP, _vst3_index=lambda: ix(P), _vst3_scanned=lambda: sc(C),
+                                 _vst3_unindexed=lambda: un(P)):
+            return AP.vst3_installed(CID, "Big Verb")
+
+    def test_engine_scan_cache(self):
+        (self.cache / "vst-arm64" / "x.v3i").write_text(
+            f'<VST3Cache version="3" bundle="{self.plug / "Big.vst3"}"><VST3Info uid="{CID}" name="Big Verb"/>'
+            '</VST3Cache>')
+        self.assertEqual(self.check(), (str(self.plug / "Big.vst3"), "engine scan"))
+
+    def test_unverified_when_a_bundle_has_no_moduleinfo(self):
+        self.assertEqual(self.check(), (None, "unverified"))
+
+    def test_missing_when_every_bundle_is_indexed(self):
+        (self.plug / "Big.vst3" / "Contents" / "moduleinfo.json").write_text('{"Classes": [{"CID": "00"}]}')
+        self.assertIsNone(self.check())
+
+    def test_unverified_plugin_is_carried_with_a_note(self):
+        with mock.patch.object(AP, "vst3_installed", lambda cid, name: (None, "unverified")):
+            p, how, notes = AP.plan(ET.fromstring(vst3_device()))
+        self.assertEqual((p.fmt, p.unique_id), ("VST3", CID))
+        self.assertTrue(any("moduleinfo.json" in n for n in notes))

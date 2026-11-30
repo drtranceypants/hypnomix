@@ -98,12 +98,54 @@ def au_installed(codes):
     return _au_index().get((codes["type"], codes["subtype"], codes["manufacturer"]))
 
 
+VST3_CACHES = ["~/Library/Caches/Hypnomix9", "~/Library/Caches/Ardour9", "~/Library/Caches/Ardour8"]
+
+
+@functools.lru_cache(maxsize=None)
+def _vst3_scanned(dirs=tuple(VST3_CACHES)):
+    """{class id: bundle} from the engine's own VST3 scan cache (`<cache>/vst-*/*.v3i`): it covers bundles
+    that ship no moduleinfo.json, once HypnoMix Studio (or Ardour) has scanned them."""
+    out = {}
+    for base in _dirs(dirs):
+        for f in sorted(base.glob("vst-*/*.v3i")):
+            try:
+                root = ET.parse(f).getroot()
+            except Exception:
+                continue
+            for i in root.iter("VST3Info"):
+                cid = (i.get("uid") or "").upper()
+                if cid and root.get("bundle"):
+                    out.setdefault(cid, root.get("bundle"))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def _vst3_unindexed(dirs=tuple(VST3_DIRS)):
+    """Installed bundles with no moduleinfo.json (their class ids cannot be read without loading them)."""
+    out = []
+    for base in _dirs(dirs):
+        try:
+            bundles = sorted(base.rglob("*.vst3"))
+        except OSError:
+            continue
+        out += [str(b) for b in bundles if not any((b / r).is_file() for r in
+                ("Contents/moduleinfo.json", "Contents/Resources/moduleinfo.json"))]
+    return tuple(out)
+
+
 def vst3_installed(cid, name):
-    """(bundle path, how it was matched) when a VST3 with this class id is installed, else None. Only a bundle's
-    moduleinfo.json is trusted for the id: a bundle without one is not matched by name (the id could differ)."""
+    """(bundle path, how it was matched) when a VST3 with this class id is installed, else None.
+    The id is matched against the bundles' moduleinfo.json, then the engine's scan cache. Many bundles ship no
+    moduleinfo.json and may not be scanned yet: when any such bundle is installed the plug-in is carried
+    unverified (path None); the engine finds it by class id when the session opens, or keeps it as a stub."""
     by_cid, by_name = _vst3_index()
     if cid and cid in by_cid:
         return by_cid[cid], "class id"
+    hit = _vst3_scanned().get(cid) if cid else None
+    if hit:
+        return hit, "engine scan"
+    if cid and _vst3_unindexed():
+        return None, "unverified"
     return None
 
 
@@ -189,6 +231,7 @@ def _automated(d, automated):
 def plan(d, automated=()):
     """A PluginDevice / AuPluginDevice -> (PluginPlan or None, summary, notes). None = not carried, notes say why."""
     on = AD._on(d)
+    pre_notes = []
     if d.tag == "AuPluginDevice":
         au = d.find("./PluginDesc/AuPluginInfo")
         if au is None:
@@ -222,12 +265,15 @@ def plan(d, automated=()):
         found = vst3_installed(cid, name)
         if not found:
             return None, "", [f"{name} (VST3 {cid}) is not installed on this computer"]
+        pre_notes = ([f"no installed bundle lists class id {cid} (some ship no moduleinfo.json and HypnoMix Studio "
+                      "has not scanned them yet): carried anyway; if it is missing, the session keeps it as a "
+                      "stub with its state"] if found[1] == "unverified" else [])
         comp = _hex(pre.find("./ProcessorState")) if pre is not None else b""
         cont = _hex(pre.find("./ControllerState")) if pre is not None else b""
         chunk = vst3_chunk(cid, comp, cont) if comp else None
         p = PluginPlan(name, "VST3", cid, chunk, on, AD._v(v3, "./DeviceType") == "1", len(comp) + len(cont))
         fmt = "VST3"
-    notes = []
+    notes = pre_notes
     if not p.state_bytes:
         notes.append("the set holds no saved state (Live loads it at its defaults): it loads at its defaults here too")
     if not on:

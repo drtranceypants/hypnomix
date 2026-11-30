@@ -2240,11 +2240,12 @@ def main(argv=None):
           "as the same installed VST3 / AU plug-in; every other device is listed in the report, not carried")
 
 
-if __name__ == "__main__":
-    main()
-
 
 def _drum(tr):
     """A MIDI drum track with no carried instrument (it gets the default kit): its notes are written plainly."""
     from hypnomix.project import drum_kit as DK
     return DK.is_drum_track(tr)
+
+
+if __name__ == "__main__":
+    main()
