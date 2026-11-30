@@ -8,12 +8,60 @@
   HX.info = (txt) => { const el = HX.$('#infoLine'); if (el.textContent !== txt) el.textContent = txt; };
   document.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-info]'); if (el) { HX.info(el.dataset.info); if (!el.title) el.title = el.dataset.info; } });
 
+  /* ── section show/hide toggles (Ableton-style) ── */
+  let djSavedPanels = null;
+  HX.syncPanelToggles = function () {
+    const set = (id, shown) => {
+      const b = HX.$('#' + id);
+      if (!b) return;
+      b.classList.toggle('on', shown);
+      b.setAttribute('aria-pressed', String(shown));
+    };
+    set('togTopbar', !app.classList.contains('top-min'));
+    set('togBrowser', !app.classList.contains('browser-min') && !HX.isSimple());
+    set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
+    set('togAssistant', !app.classList.contains('dock-min'));
+  };
+  HX.toggleTopbar = function () {
+    const on = app.classList.toggle('top-min');
+    HX.prefs.set('topMin', !!on);
+    HX.arrange.dirty = true;
+    HX.syncPanelToggles();
+  };
+  HX.toggleBrowser = function () {
+    const on = app.classList.toggle('browser-min');
+    HX.prefs.set('browserMin', !!on);
+    HX.arrange.dirty = true;
+    HX.syncPanelToggles();
+  };
+  { const tt = HX.$('#togTopbar'); if (tt) tt.onclick = () => HX.toggleTopbar(); }
+  { const tb = HX.$('#togBrowser'); if (tb) tb.onclick = () => HX.toggleBrowser(); }
+  { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
+  { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => HX.toggleDock && HX.toggleDock(); }
+
   /* ── views ── */
   HX.setView = function (v) {
     if (HX.isSimple() && v === 'session') v = 'arrange';
+    const prev = S.ui.view;
+    if (v === 'dj' && prev !== 'dj') {
+      djSavedPanels = {
+        browser: app.classList.contains('browser-min'),
+        bottom: app.classList.contains('bottom-min'),
+        dock: app.classList.contains('dock-min'),
+      };
+      app.classList.add('browser-min', 'bottom-min', 'dock-min');
+      if (!app.dataset.djPeek) app.dataset.djPeek = 'arrange';
+      HX.arrange.dirty = true;
+    } else if (v !== 'dj' && prev === 'dj' && djSavedPanels) {
+      app.classList.toggle('browser-min', djSavedPanels.browser);
+      app.classList.toggle('bottom-min', djSavedPanels.bottom);
+      app.classList.toggle('dock-min', djSavedPanels.dock);
+      djSavedPanels = null;
+    }
     S.ui.view = v; app.dataset.view = v;
     HX.$$('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     try { localStorage.setItem('hx.view', v); } catch (e) {}
+    HX.syncPanelToggles();
     HX.emit('view', v);
   };
   HX.toggleSessionArrange = function () {
@@ -1003,7 +1051,7 @@
     if (act('undo')) { e.preventDefault(); return HX.undo(); }
     if (act('redo')) { e.preventDefault(); return HX.redo(); }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
-    if (act('browser')) { e.preventDefault(); app.classList.toggle('browser-min'); HX.arrange.dirty = true; return; }
+    if (act('browser')) { e.preventDefault(); HX.toggleBrowser(); return; }
     if (act('play')) { e.preventDefault(); return HX.toggle(); }
     if (act('record')) { e.preventDefault(); return HX.toggleRec(); }
     if (act('loop')) { e.preventDefault(); return HX.toggleLoop(); }
@@ -1075,6 +1123,8 @@
   { const b = HX.prefs.get('bottom', 'devices'); if (b === 'devices' || b === 'clip') HX.S.ui.bottom = b; }
   HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountRecord && HX.mountRecord(); HX.mountAssistant();
   HX.emit('session');
+  if (HX.prefs.get('topMin', false) === true) HX.$('#app').classList.add('top-min');
+  if (HX.prefs.get('browserMin', false) === true) HX.$('#app').classList.add('browser-min');
   if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */
   if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */
   HX.emit('theme');

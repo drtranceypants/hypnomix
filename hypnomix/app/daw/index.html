@@ -211,6 +211,12 @@
 
   <!-- ───────────── status / info view ───────────── -->
   <footer class="status">
+    <div class="panel-toggles" id="panelToggles" role="group" aria-label="Show or hide DAW sections">
+      <button type="button" class="ptog on" id="togTopbar" aria-pressed="true" data-info="Show or hide the Top transport bar">Top Bar</button>
+      <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Browser sidebar · ⌘⌥B">Browser</button>
+      <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
+      <button type="button" class="ptog on" id="togAssistant" aria-pressed="true" data-info="Show or hide the AI Assistant sidebar · ⌥⌘A">AI Chat</button>
+    </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>
     <span class="status-loud" id="loudStatus" hidden data-info="The master from the engine's meter stream: momentary loudness (M, the last 0.4 seconds, LUFS), true peak (TP, dBTP, estimated) and stereo correlation (C: 1 mono-like, 0 wide, below 0 out of phase). The short-term LUFS is in the transport bar"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>
     <span class="status-engine" id="engineStatus">Looking for the engine…</span>

@@ -55,8 +55,8 @@
   function setTab(t) { tab = t; HX.$$('.as-head .seg button', root).forEach((b) => b.classList.toggle('on', b.dataset.t === t)); renderBody(); }
   HX.showHistory = () => { HX.$('#app').classList.remove('dock-min'); setTab('history'); };
   HX.on('history', () => { if (tab === 'history') renderBody(); });
-  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; };   /* the Devices / Clip panel at the bottom */
-  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; };
+  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); };   /* the Devices / Clip panel at the bottom */
+  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); };
 
   /* ── messages ── */
   function sys(text) { msgs.push({ role: 'sys', html: HX.esc(text) }); }
