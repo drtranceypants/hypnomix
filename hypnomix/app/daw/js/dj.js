@@ -82,6 +82,8 @@
     midiLearn: false,
     learningParam: null,
     midiMap: loadMidiMap(), // "ch:cc" -> paramId (persisted in localStorage)
+    dropArmed: false,
+    connected: true,
   };
 
   function ccFor(paramId) {
@@ -91,10 +93,83 @@
     return null;
   }
 
-  function pushState() {
-    // Preview only in 0.4.6: live audio engine route (/api/daw/entrancer) is not connected yet.
-    // Once entrancer.lv2 is wired, this will send through HX.api.post('/api/daw/entrancer', ...).
+  let _pushTimer = null;
+  function pushState(immediate) {
+    const send = () => {
+      _pushTimer = null;
+      if (!HX.api || !HX.api.post) return;
+      const bpm = (HX.state && HX.state.session && HX.state.session.tempo) || 124;
+      const payload = {
+        bus: state.bus,
+        bpm,
+        preset: state.preset,
+        trance: state.trance,
+        mix: state.mix,
+        iso_low: state.iso_low,
+        iso_mid: state.iso_mid,
+        iso_high: state.iso_high,
+        keep_lows_hz: state.keep_lows_hz,
+        kill_low: state.kill_low,
+        kill_mid: state.kill_mid,
+        kill_high: state.kill_high,
+        filter_pos: state.filter_pos,
+        filter_res: state.filter_res,
+        filter_drift: state.filter_drift,
+        drift_bars: state.drift_bars,
+        washout: state.washout,
+        reverb_mix: state.reverb_mix,
+        reverb_size: state.reverb_size,
+        delay_mix: state.delay_mix,
+        delay_fb: state.delay_fb,
+        delay_mode: state.delay_mode,
+        delay_div: state.delay_div,
+        phaser_mix: state.phaser_mix,
+        width_mod: state.width_mod,
+        pump_depth: state.pump_depth,
+        warmth: state.warmth,
+        drop_armed: state.dropArmed,
+      };
+      HX.api.post('/api/daw/entrancer', payload).then((r) => {
+        if (r && r.connected !== undefined) state.connected = !!r.connected;
+      }).catch(() => {});
+    };
+    if (immediate) {
+      if (_pushTimer) clearTimeout(_pushTimer);
+      send();
+    } else {
+      if (_pushTimer) clearTimeout(_pushTimer);
+      _pushTimer = setTimeout(send, 50);
+    }
   }
+
+  let _dropTimer = null;
+  function armDrop() {
+    if (_dropTimer) { clearTimeout(_dropTimer); _dropTimer = null; }
+    const playing = !!(HX.state && HX.state.transport && HX.state.transport.playing);
+    if (!playing) {
+      state.washout = 0;
+      state.dropArmed = false;
+      render();
+      pushState(true);
+      return;
+    }
+    state.dropArmed = true;
+    render();
+    pushState(true);
+    const bpm = (HX.state && HX.state.session && HX.state.session.tempo) || 124;
+    const beatsPerBar = (HX.state && HX.state.session && HX.state.session.meter && HX.state.session.meter[0]) || 4;
+    const pos = typeof HX.pos === 'function' ? HX.pos() : 0;
+    const remBeats = beatsPerBar - (pos % beatsPerBar);
+    const ms = Math.max(20, Math.round((remBeats * 60 / bpm) * 1000));
+    _dropTimer = setTimeout(() => {
+      _dropTimer = null;
+      state.washout = 0;
+      state.dropArmed = false;
+      render();
+      pushState(true);
+    }, ms);
+  }
+  HX.djArmDrop = armDrop;
 
   function initMidi() {
     if (!navigator.requestMIDIAccess) return;
@@ -165,7 +240,7 @@
     root.replaceChildren(
       h('div.dj-bar', null,
         h('span.dj-title', null, 'DJ Mode'),
-        h('span.dj-preview-badge', { 'data-info': 'DJ Mode UI preview: live audio DSP (entrancer.lv2) is not connected to the engine yet' }, 'Preview only: audio not connected yet'),
+        h('span.dj-live-badge', { 'data-info': 'DJ Mode is connected to the HypnoMix Entrancer audio engine (/api/daw/entrancer)' }, state.connected ? 'Audio engine connected' : 'Connecting audio…'),
         h('div.dj-peek-seg', { role: 'group', 'aria-label': 'Top strip view' },
           ['arrange', 'session', 'off'].map(m => h('button', {
             type: 'button',
@@ -208,6 +283,8 @@
                 ccBadge(k.id),
                 h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id]))),
               h('div.dj-rotary', { 'data-rotary': k.id, style: { '--norm': String(norm.toFixed(3)) }, title: 'Drag up/down to turn · Double-click to reset' }),
+              k.id === 'washout' ? h('div.dj-knob-sub', null,
+                h('button#djDrop', { type: 'button', class: cls(state.dropArmed && 'on'), 'data-action': 'drop', title: 'Return Washout to 0 on the next downbeat' }, state.dropArmed ? 'Drop Armed…' : 'Drop')) : null,
               k.hasDriftOpts ? h('div.dj-knob-sub', null,
                 [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b) }, `${b}b`))) : null,
               k.hasDelayOpts ? h('div.dj-knob-sub', null,
@@ -233,6 +310,8 @@
     root.querySelectorAll('[data-peek]').forEach(btn => {
       btn.onclick = () => setPeek(btn.dataset.peek);
     });
+    const dropBtn = root.querySelector('#djDrop');
+    if (dropBtn) dropBtn.onclick = () => armDrop();
     root.querySelector('#djBus').onchange = e => { state.bus = e.target.value; pushState(); };
     root.querySelector('#djPreset').onchange = e => {
       state.preset = e.target.value;

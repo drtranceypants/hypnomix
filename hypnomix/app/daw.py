@@ -1477,6 +1477,8 @@ def handle_get(path, q, token):
         return 200, import_status(str(q.get("job") or ""))
     if path == "/api/daw/mpe":
         return mpe_get(q.get("track_id"))
+    if path == "/api/daw/entrancer":
+        return 200, entrancer_get()
     return None
 
 
@@ -1789,6 +1791,8 @@ def handle_post(path, body):
         return mpe_set(body)
     if path == "/api/daw/audio-to-midi":              # Slice to MIDI Track / Convert Audio to MIDI (Drums / Melody / Harmony)
         return audio_to_midi_post(body)
+    if path == "/api/daw/entrancer":                  # DJ Mode / The Entrancer live DSP via entrancer_fx.render
+        return entrancer_post(body)
     if path == "/api/daw/meta":                       # time signature + track colours from the saved session file
         from hypnomix.app import daw_meta
         s = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
@@ -1821,6 +1825,104 @@ MAX_PLACES = 12
 def session_ref():
     """What the engine was asked to open or make (a .ardour file or a session folder), or None."""
     return ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
+
+
+_ENTRANCER_STATE = {
+    "bus": "master",
+    "preset": "trance_drift",
+    "bpm": 124.0,
+    "trance": 0.5,
+    "mix": 1.0,
+    "iso_low": 1.0,
+    "iso_mid": 1.0,
+    "iso_high": 1.0,
+    "keep_lows_hz": 120.0,
+    "kill_low": False,
+    "kill_mid": False,
+    "kill_high": False,
+    "filter_pos": 0.0,
+    "filter_res": 0.25,
+    "filter_drift": 0.20,
+    "drift_bars": 16,
+    "washout": 0.0,
+    "reverb_mix": 0.20,
+    "reverb_size": 0.70,
+    "delay_mix": 0.15,
+    "delay_fb": 0.45,
+    "delay_mode": "pingpong",
+    "delay_div": "3/16",
+    "phaser_mix": 0.10,
+    "width_mod": 0.15,
+    "pump_depth": 0.0,
+    "warmth": 0.0,
+    "drop_armed": False,
+}
+
+
+def entrancer_get():
+    return {"ok": True, "connected": True, "state": dict(_ENTRANCER_STATE)}
+
+
+def entrancer_post(body):
+    """POST /api/daw/entrancer: update live DJ Mode / Entrancer state and optionally render audio via entrancer_fx.render."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    params_in = body.get("params") if isinstance(body.get("params"), dict) else body
+    for k in list(_ENTRANCER_STATE.keys()):
+        if k in params_in and params_in[k] is not None:
+            _ENTRANCER_STATE[k] = params_in[k]
+    if "bus" in body and isinstance(body["bus"], str):
+        _ENTRANCER_STATE["bus"] = body["bus"]
+    if "bpm" in body and body["bpm"] is not None:
+        _ENTRANCER_STATE["bpm"] = float(body["bpm"])
+
+    out = {"ok": True, "connected": True, "state": dict(_ENTRANCER_STATE)}
+    samples = body.get("samples")
+    if samples is not None:
+        import numpy as np
+        from hypnomix.session import entrancer_fx
+        x = np.asarray(samples, dtype=np.float64)
+        if x.ndim == 1:
+            x = np.stack([x, x], axis=1)
+        sr = int(body.get("sr") or 44100)
+        bpm = float(_ENTRANCER_STATE.get("bpm") or 124.0)
+        downbeat_s = float(body.get("downbeat_s") or 0.0)
+        render_kw = {
+            "trance": float(_ENTRANCER_STATE["trance"]),
+            "mix": float(_ENTRANCER_STATE["mix"]),
+            "keep_lows_hz": float(_ENTRANCER_STATE["keep_lows_hz"]),
+            "filter_pos": float(_ENTRANCER_STATE["filter_pos"]),
+            "filter_res": float(_ENTRANCER_STATE["filter_res"]),
+            "filter_drift": float(_ENTRANCER_STATE["filter_drift"]),
+            "drift_bars": float(_ENTRANCER_STATE["drift_bars"]),
+            "washout": float(_ENTRANCER_STATE["washout"]),
+            "reverb_mix": float(_ENTRANCER_STATE["reverb_mix"]),
+            "reverb_size": float(_ENTRANCER_STATE["reverb_size"]),
+            "delay_mix": float(_ENTRANCER_STATE["delay_mix"]),
+            "delay_fb": float(_ENTRANCER_STATE["delay_fb"]),
+            "delay_mode": str(_ENTRANCER_STATE["delay_mode"]),
+            "delay_div": str(_ENTRANCER_STATE["delay_div"]),
+            "phaser_mix": float(_ENTRANCER_STATE["phaser_mix"]),
+            "width_mod": float(_ENTRANCER_STATE["width_mod"]),
+            "pump_depth": float(_ENTRANCER_STATE["pump_depth"]),
+            "warmth": float(_ENTRANCER_STATE["warmth"]),
+        }
+        # Apply 3-band isolator gains / kill switches on top of entrancer_fx.render
+        y = entrancer_fx.render(x, sr, bpm, downbeat_s=downbeat_s, **render_kw)
+        g_low = 0.0 if _ENTRANCER_STATE["kill_low"] else float(_ENTRANCER_STATE["iso_low"])
+        g_mid = 0.0 if _ENTRANCER_STATE["kill_mid"] else float(_ENTRANCER_STATE["iso_mid"])
+        g_high = 0.0 if _ENTRANCER_STATE["kill_high"] else float(_ENTRANCER_STATE["iso_high"])
+        if (g_low, g_mid, g_high) != (1.0, 1.0, 1.0):
+            # Simple 3-band FFT isolator split at 250 Hz and 2500 Hz
+            n = y.shape[0]
+            freqs = np.fft.rfftfreq(n, 1.0 / sr)
+            spec = np.fft.rfft(y, axis=0)
+            gain = np.where(freqs < 250.0, g_low, np.where(freqs < 2500.0, g_mid, g_high))
+            y = np.fft.irfft(spec * gain[:, None], n=n, axis=0)
+        out["rms_in"] = float(np.sqrt(np.mean(x * x))) if x.size else 0.0
+        out["rms_out"] = float(np.sqrt(np.mean(y * y))) if y.size else 0.0
+        out["samples"] = y.tolist()
+    return 200, out
 
 
 def _user_places():

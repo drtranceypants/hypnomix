@@ -96,6 +96,15 @@ class EntrancerDeviceTests(unittest.TestCase):
         self.assertIn("entrancerdevice", cli.COMMANDS)
         self.assertEqual(cli.COMMANDS["entrancerdevice"][0], "hypnomix.app.entrancerdevice")
 
+    def test_legacy_copy_handles_device_name_without_nameerror(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / ED.DEVICE_NAME
+            out.mkdir(parents=True)
+            (out / ED.DEVICE_FILE).write_bytes(b"amxd")
+            self.assertIsNone(ED._legacy_copy(out))
+            self.assertIsNone(ED.OLD_DEVICE_NAME)
+            self.assertIsNone(ED.OLD_DEVICE_FILE)
+
 
 if __name__ == "__main__":
     unittest.main()

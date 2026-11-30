@@ -507,7 +507,7 @@
         { name: 'Saturator', cat: 'Drive & Tone', type: 'Built-in', sub: 'Drive & Tone' },
         { name: 'The Entrancer', cat: 'HypnoMix', type: 'Built-in', sub: 'HypnoMix' },
         { name: 'HypnoMix Turnaround', cat: 'HypnoMix', type: 'Built-in', sub: 'HypnoMix' },
-        { name: 'Tempo Follower', cat: 'HypnoMix', type: 'Built-in', sub: 'HypnoMix' },
+        { name: 'HypnoMix Tempo Follower', cat: 'HypnoMix', type: 'Built-in', sub: 'HypnoMix' },
         { name: 'Utility', cat: 'Utility', type: 'Built-in', sub: 'Utility' },
         { name: 'ACE Inline Scope', cat: 'Utility', type: 'Built-in', sub: 'Utility' },
       ],

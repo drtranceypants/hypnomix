@@ -347,7 +347,7 @@
       await callPluginTool('plugin_add', { id: t.id, pluginId: p.pluginId, uniqueId: p.uniqueId, type: p.type, name: p.name });
       HX.log && HX.log('mock', 'plugin_add ' + JSON.stringify({ id: t.id, pluginId: p.pluginId }));
       HX.toast && HX.toast('Added ' + p.name + ' to ' + t.name);
-      S.ui.bottom = 'devices'; HX.emit('devices'); HX.emit('session-light');
+      S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
     } catch (e) {
       HX.toast && HX.toast('Could not add ' + p.name + ': ' + e.message, 3200);
     }
@@ -915,14 +915,27 @@
       return;
     }
     if (HX.liveEngine && HX.liveEngine.browserActivate(k, it)) return;
-    if (k === 'afx' || (k === 'hx' && /^hx /.test(it.name))) {
+    if (k === 'afx' || (k === 'hx' && (/^(hx|hypnomix) /i.test(it.name) || /entrancer|turnaround|tempo follower/i.test(it.name)))) {
       const t = HX.track(S.ui.trackId);
-      const d = { id: 'd' + Date.now(), name: it.name.replace(/ \(.*\)$/, ''), kind: /EQ/.test(it.name) ? 'eq' : /Comp/.test(it.name) ? 'comp' : /Reverb/.test(it.name) ? 'reverb' : 'hx', on: true, params: [{ n: 'Amount', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }] };
+      if (!t) return HX.toast && HX.toast('Pick a track first');
+      const cleanName = it.name.replace(/ \(.*\)$/, '');
+      const isHx = /entrancer|turnaround|tempo follower|^(hx|hypnomix) /i.test(cleanName);
+      const d = {
+        id: 'd' + Date.now(),
+        name: cleanName,
+        kind: /EQ/.test(it.name) ? 'eq' : /Comp/.test(it.name) ? 'comp' : /Reverb/.test(it.name) ? 'reverb' : 'hx',
+        appSide: isHx,
+        on: true,
+        params: [{ n: 'Amount', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }],
+      };
       if (d.kind === 'eq') d.params = [{ n: 'Low', v: 0, min: -12, max: 12, unit: 'dB' }, { n: 'Lo-Mid', v: 0, min: -12, max: 12, unit: 'dB' }, { n: 'Hi-Mid', v: 0, min: -12, max: 12, unit: 'dB' }, { n: 'High', v: 0, min: -12, max: 12, unit: 'dB' }, { n: 'HPF', v: 20, min: 20, max: 400, unit: 'Hz', log: true }, { n: 'Output', v: 0, min: -12, max: 12, unit: 'dB' }];
+      else if (/entrancer/i.test(cleanName)) d.params = [{ n: 'Filter', v: 0, min: -100, max: 100, unit: '%' }, { n: 'Washout', v: 0, min: 0, max: 100, unit: '%' }, { n: 'Reverb', v: 20, min: 0, max: 100, unit: '%' }, { n: 'Delay', v: 15, min: 0, max: 100, unit: '%' }, { n: 'Warmth', v: 0, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }];
+      else if (/turnaround/i.test(cleanName)) d.params = [{ n: 'Wet', v: 80, min: 0, max: 100, unit: '%' }, { n: 'Energy', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }];
+      else if (/tempo follower/i.test(cleanName)) d.params = [{ n: 'Sensitivity', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Smoothing', v: 40, min: 0, max: 100, unit: '%' }];
       t.devices.push(d);
-      HX.log(HX.mcp.connected ? 'err' : 'mock', 'plugin_add_by_plugin_id ' + JSON.stringify({ id: t.id, name: d.name }) + (HX.mcp.connected ? ' · not wired yet (needs a plug-in id from plugin_list_available)' : ''));
+      HX.log(HX.mcp.connected && !isHx ? 'err' : 'mock', 'plugin_add_app_side ' + JSON.stringify({ id: t.id, name: d.name, appSide: d.appSide }));
       HX.toast('Added ' + d.name + ' to ' + t.name);
-      S.ui.bottom = 'devices'; HX.emit('devices'); HX.emit('session-light');
+      S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
       return;
     }
   }

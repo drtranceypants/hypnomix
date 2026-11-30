@@ -258,7 +258,7 @@ button { cursor: default; }
 .app {
   height: 100vh;
   display: grid;
-  grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) var(--bottom-h) var(--status-h);
+  grid-template-rows: var(--app-h) minmax(var(--top-h), auto) minmax(0, 1fr) var(--bottom-h) var(--status-h);
   grid-template-columns: var(--browser-w) minmax(0, 1fr);
   grid-template-areas:
     "appbar appbar"
@@ -392,8 +392,8 @@ button { cursor: default; }
 
 /* ───────────── top bar (balanced 2-row engine bar) ───────────── */
 .topbar {
-  display: flex; flex-wrap: wrap; align-items: center; align-content: center;
-  gap: 5px var(--s3); padding: 4px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
+  display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start;
+  gap: 5px var(--s3); padding: 6px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
 }
 .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 0 1 auto; max-width: 340px; overflow: hidden; }
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
@@ -421,6 +421,7 @@ button { cursor: default; }
 .app:not(.dock-min) #aiFab { display: none; }
 .status .info { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dj-preview-badge { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn, #d8b456) 20%, var(--bg2)); color: var(--warn, #d8b456); border: 1px solid color-mix(in srgb, var(--warn, #d8b456) 45%, transparent); white-space: nowrap; }
+.dj-live-badge { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok, #4ade80) 18%, var(--bg2)); color: var(--ok, #4ade80); border: 1px solid color-mix(in srgb, var(--ok, #4ade80) 45%, transparent); white-space: nowrap; }
 .tbtn svg { width: calc(14px * var(--ui-scale)); height: calc(14px * var(--ui-scale)); }
 .tbtn:hover { background: var(--bg4); color: var(--tx0); }
 .tbtn.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
