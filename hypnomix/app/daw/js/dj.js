@@ -56,10 +56,17 @@
     { id: 'riser',     label: 'Riser',       key: '8' },
   ];
 
+  function loadMidiMap() {
+    try { const raw = localStorage.getItem('hx_dj_midimap'); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+  }
+  function saveMidiMap() {
+    try { localStorage.setItem('hx_dj_midimap', JSON.stringify(state.midiMap)); } catch (e) {}
+  }
+
   const state = HX.djState = {
     bus: 'master',
     preset: 'trance_drift',
-    theme: 'studio', // 'studio' | 'club' | 'analog' | 'neon'
+    theme: 'studio', // 'studio' | 'club' | 'analog' | 'neon' | 'retro'
     peek: 'arrange', // 'arrange' | 'session' | 'off'
     trance: 0.5,
     mix: 1.0,
@@ -74,7 +81,7 @@
     activePads: {},
     midiLearn: false,
     learningParam: null,
-    midiMap: {}, // "ch:cc" -> paramId
+    midiMap: loadMidiMap(), // "ch:cc" -> paramId (persisted in localStorage)
   };
 
   function ccFor(paramId) {
@@ -84,41 +91,9 @@
     return null;
   }
 
-  let syncTimer = null;
   function pushState() {
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => {
-      if (typeof fetch !== 'function') return;
-      fetch('/api/daw/entrancer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bus: state.bus,
-          trance: state.trance,
-          mix: state.mix,
-          iso_low: state.kill_low ? 0.0 : state.iso_low,
-          iso_mid: state.kill_mid ? 0.0 : state.iso_mid,
-          iso_high: state.kill_high ? 0.0 : state.iso_high,
-          keep_lows_hz: state.keep_lows_hz,
-          filter_pos: state.filter_pos,
-          filter_res: state.filter_res,
-          filter_drift: state.filter_drift,
-          drift_bars: state.drift_bars,
-          washout: state.washout,
-          reverb_mix: state.reverb_mix,
-          reverb_size: state.reverb_size,
-          delay_mix: state.delay_mix,
-          delay_fb: state.delay_fb,
-          delay_mode: state.delay_mode,
-          delay_div: state.delay_div,
-          phaser_mix: state.phaser_mix,
-          width_mod: state.width_mod,
-          pump_depth: state.pump_depth,
-          warmth: state.warmth,
-          active_pads: Object.keys(state.activePads).filter(k => state.activePads[k]),
-        }),
-      }).catch(() => {});
-    }, 30);
+    // Preview only in 0.4.6: live audio engine route (/api/daw/entrancer) is not connected yet.
+    // Once entrancer.lv2 is wired, this will send through HX.api.post('/api/daw/entrancer', ...).
   }
 
   function initMidi() {
@@ -133,6 +108,7 @@
             if (state.midiLearn && state.learningParam) {
               state.midiMap[key] = state.learningParam;
               state.learningParam = null;
+              saveMidiMap();
               render();
               return;
             }
@@ -189,6 +165,7 @@
     root.replaceChildren(
       h('div.dj-bar', null,
         h('span.dj-title', null, 'DJ Mode'),
+        h('span.dj-preview-badge', { 'data-info': 'DJ Mode UI preview: live audio DSP (entrancer.lv2) is not connected to the engine yet' }, 'Preview only: audio not connected yet'),
         h('div.dj-peek-seg', { role: 'group', 'aria-label': 'Top strip view' },
           ['arrange', 'session', 'off'].map(m => h('button', {
             type: 'button',
@@ -276,7 +253,7 @@
       render();
     };
     const clearBtn = root.querySelector('#djClearMidi');
-    if (clearBtn) clearBtn.onclick = () => { state.midiMap = {}; state.learningParam = null; render(); };
+    if (clearBtn) clearBtn.onclick = () => { state.midiMap = {}; state.learningParam = null; saveMidiMap(); render(); };
     root.querySelector('#djReset').onclick = () => {
       Object.assign(state, PRESETS.trance_drift, {
         preset: 'trance_drift',
@@ -374,8 +351,15 @@
         };
       } else {
         const set = on => { state.activePads[id] = on; btn.classList.toggle('held', on); pushState(); };
-        btn.onpointerdown = e => { if (state.midiLearn) return; e.preventDefault(); set(true); };
+        btn.onpointerdown = e => {
+          if (state.midiLearn) return;
+          e.preventDefault();
+          try { if (btn.setPointerCapture) btn.setPointerCapture(e.pointerId); } catch (_) {}
+          set(true);
+        };
         btn.onpointerup = () => { if (!state.midiLearn) set(false); };
+        btn.onpointercancel = () => { if (!state.midiLearn) set(false); };
+        btn.onlostpointercapture = () => { if (!state.midiLearn && state.activePads[id]) set(false); };
         btn.onpointerleave = () => { if (!state.midiLearn && state.activePads[id]) set(false); };
       }
     });

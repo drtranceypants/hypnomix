@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HypnoMix Studio</title>
-<link rel="stylesheet" href="css/app.css?v=046k">
-<link rel="stylesheet" href="css/live.css">
-<link rel="stylesheet" href="css/tour.css">
+<link rel="stylesheet" href="css/app.css?v=0.4.6">
+<link rel="stylesheet" href="css/live.css?v=0.4.6">
+<link rel="stylesheet" href="css/tour.css?v=0.4.6">
 <link rel="stylesheet" href="css/groups.css">
 <link rel="stylesheet" href="css/record.css">
 <script>
@@ -28,8 +28,11 @@
     if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.scheme = s;
+    var scales = { compact: 1, comfortable: 1, large: 1 };
+    var legacy = { normal: 'compact', xl: 'large', xxl: 'large' };
     var sc = null;
     try { sc = localStorage.getItem('hx_ui_scale'); } catch (e) {}
+    if (legacy[sc]) sc = legacy[sc];
     if (!scales[sc]) sc = 'comfortable';
     document.documentElement.dataset.scale = sc;
   })();
@@ -96,9 +99,23 @@
       <button class="tbtn rec" id="btnRec" data-info="Arm global record · F9" aria-label="Record">
         <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6" fill="currentColor"/></svg>
       </button>
+      <button class="tbtn" id="btnSessionRec" type="button" aria-pressed="false" data-info="Session Record: overdub into Session clips" aria-label="Session Record">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>
+      </button>
+      <button class="tbtn" id="btnOverdub" type="button" aria-pressed="false" data-info="MIDI Arrangement Overdub: layer new MIDI notes over existing clips" aria-label="MIDI Overdub">+</button>
       <button class="tbtn" id="btnAutoArm" type="button" aria-pressed="false" data-info="Automation Arm: record parameter knob &amp; fader moves while playing or recording (Ableton-style)" aria-label="Automation Arm">
         <svg viewBox="0 0 16 16"><circle cx="4" cy="11" r="2.2" fill="currentColor"/><circle cx="12" cy="5" r="2.2" fill="currentColor"/><path d="M5.6 9.8 L10.4 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       </button>
+      <button class="tbtn" id="btnReenableAuto" type="button" aria-pressed="false" data-info="Re-enable Automation: restore automation lanes overridden by manual moves" aria-label="Re-enable Automation">↩</button>
+      <button class="tbtn" id="btnBackToArr" type="button" aria-pressed="false" data-info="Back to Arrangement: return playback to Arrangement when Session clips override it" aria-label="Back to Arrangement">▤</button>
+      <select class="count-in" id="globalQuant" aria-label="Global launch quantisation" data-info="Global Launch Quantisation (clip launch timing)">
+        <option value="None">None</option><option value="8 Bars">8 Bars</option><option value="4 Bars">4 Bars</option><option value="2 Bars">2 Bars</option><option value="1 Bar" selected>1 Bar</option><option value="1/2">1/2</option><option value="1/4">1/4</option><option value="1/8">1/8</option><option value="1/16">1/16</option><option value="1/32">1/32</option>
+      </select>
+      <select class="count-in" id="topCountIn" aria-label="Count-in bars" data-info="Count-in before recording (None / 1 / 2 / 4 bars)">
+        <option value="0" selected>CI: Off</option><option value="1">CI: 1b</option><option value="2">CI: 2b</option><option value="4">CI: 4b</option>
+      </select>
+      <button class="tbtn" id="btnMidiMap" type="button" aria-pressed="false" data-info="MIDI Map Mode · ⌘M (map any fader, knob, or pad to a MIDI CC)" aria-label="MIDI Map Mode">MIDI</button>
+      <button class="tbtn" id="btnKeyMap" type="button" aria-pressed="false" data-info="Key Map Mode · ⌘K (map computer keys to controls)" aria-label="Key Map Mode">KEY</button>
       <button class="tbtn" id="btnLoop" data-info="Loop · L" aria-label="Loop">
         <svg viewBox="0 0 16 16"><path d="M3 9.5V7a2 2 0 0 1 2-2h7m-2-2 2 2-2 2M13 6.5V9a2 2 0 0 1-2 2H4m2 2-2-2 2-2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       </button>
@@ -182,7 +199,7 @@
         <button type="button" id="btnLayoutFull" data-layout="full" aria-pressed="true" class="on">Full</button>
       </div>
       <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
-      <button class="tbtn" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false" style="display:inline-flex;align-items:center;gap:5px;padding:0 9px;">
+      <button class="tbtn with-label" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
         <span>Themes</span>
       </button>
@@ -258,7 +275,7 @@
 <script src="js/live.js"></script>
 <script src="js/trackview.js"></script>
 <script src="js/locators.js"></script>
-<script src="js/arrange.js"></script>
+<script src="js/arrange.js?v=0.4.6"></script>
 <script src="js/time_ops.js"></script>
 <script src="js/takes.js"></script>
 <script src="js/xfade.js"></script>
@@ -272,7 +289,7 @@
 <script src="js/clips.js"></script>
 <script src="js/streamout.js"></script>
 <script src="js/io_routing.js"></script>
-<script src="js/mixer.js"></script>
+<script src="js/mixer.js?v=0.4.6"></script>
 <script src="js/drum_rack.js"></script>
 <script src="js/racks.js"></script>
 <script src="js/midi_fx.js"></script>
@@ -288,16 +305,16 @@
 <script src="js/snapshots.js"></script>
 <script src="js/templates.js"></script>
 <script src="js/history.js"></script>
-<script src="js/browser.js"></script>
+<script src="js/browser.js?v=0.4.6"></script>
 <script src="js/review.js"></script>
 <script src="js/record.js"></script>
-<script src="js/dj.js"></script>
-<script src="js/assistant.js"></script>
-<script src="js/shortcuts.js"></script>
+<script src="js/dj.js?v=0.4.6"></script>
+<script src="js/assistant.js?v=0.4.6"></script>
+<script src="js/shortcuts.js?v=0.4.6"></script>
 <script src="js/plugin_health.js"></script>
 <script src="js/export_dialog.js"></script>
 <script src="js/cpu_meter.js"></script>
-<script src="js/app.js"></script>
+<script src="js/app.js?v=0.4.6"></script>
 <script src="js/tours.js"></script>
 <script src="js/tour.js"></script>
 <script src="js/report.js"></script>

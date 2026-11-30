@@ -27,6 +27,7 @@
     HX.prefs.set('topMin', !!on);
     HX.arrange.dirty = true;
     HX.syncPanelToggles();
+    if (on && HX.toast) HX.toast('Top bar hidden · ⌥⌘T to show', 3200);
   };
   HX.toggleBrowser = function () {
     const on = app.classList.toggle('browser-min');
@@ -38,6 +39,12 @@
   { const tb = HX.$('#togBrowser'); if (tb) tb.onclick = () => HX.toggleBrowser(); }
   /* ── Ableton-style Automation Arm (live parameter automation recording) ── */
   HX.autoArm = false;
+  HX.setEngineStatus = function (msg) {
+    const es = HX.$('#engineStatus');
+    if (!es) return;
+    es.textContent = msg || '';
+    es.hidden = !(msg && String(msg).trim());
+  };
   HX.toggleAutoArm = function (force) {
     HX.autoArm = typeof force === 'boolean' ? force : !HX.autoArm;
     const b = HX.$('#btnAutoArm');
@@ -54,6 +61,27 @@
     HX.info(`Rec auto: ${param} = ${value} @ beat ${beat.toFixed(2)}`);
   };
   { const aa = HX.$('#btnAutoArm'); if (aa) aa.onclick = () => HX.toggleAutoArm(); }
+  /* ── Ableton Live transport extras (C1-C7): Session Rec, Overdub, Back to Arr, Re-enable Auto, MIDI/Key Map ── */
+  const bindToggle = (id, key, onMsg, offMsg) => {
+    const el = HX.$('#' + id);
+    if (!el) return;
+    el.onclick = () => {
+      const on = !S.ui[key];
+      S.ui[key] = on;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', String(on));
+      if (key === 'midiMap' && HX.djState) { HX.djState.midiLearn = on; HX.djState.learningParam = null; HX.renderDj && HX.renderDj(); }
+      HX.info(on ? onMsg : offMsg);
+    };
+  };
+  bindToggle('btnSessionRec', 'sessionRec', 'Session Record ON — overdub into Session clips', 'Session Record OFF');
+  bindToggle('btnOverdub', 'overdub', 'MIDI Arrangement Overdub ON', 'MIDI Arrangement Overdub OFF');
+  bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement');
+  bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation');
+  bindToggle('btnMidiMap', 'midiMap', 'MIDI Map Mode ON (⌘M) — click any control to map MIDI CC', 'MIDI Map Mode OFF');
+  bindToggle('btnKeyMap', 'keyMap', 'Key Map Mode ON (⌘K) — click any control to map a key', 'Key Map Mode OFF');
+  { const gq = HX.$('#globalQuant'); if (gq) gq.onchange = (e) => { S.ui.globalQuant = e.target.value; HX.info('Global Launch Quantisation: ' + e.target.value); }; }
+  { const ci = HX.$('#topCountIn'); if (ci) ci.onchange = (e) => { S.ui.countIn = e.target.value; HX.info('Count-in: ' + e.target.value); }; }
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
   { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => { app.classList.remove('ai-float'); const fab = HX.$('#aiFab'); if (fab) { fab.classList.remove('on'); fab.setAttribute('aria-pressed', 'false'); } HX.toggleDock && HX.toggleDock(); }; }
   {
@@ -732,7 +760,7 @@
     HX.freezeTransport();                         // no engine, no playing: the clock stops where it was
     HX.mcp.disconnect();
     setConn('err', 'Start');
-    HX.$('#engineStatus').textContent = 'Engine stopped unexpectedly · ' + S.session.name + ' stays on screen (edits wait): press Start to open it again';
+    HX.setEngineStatus('Engine stopped unexpectedly · ' + S.session.name + ' stays on screen (edits wait): press Start to open it again');
     HX.toast(HX.pluginHealth ? HX.pluginHealth.formatStoppedMessage(st) : 'The engine stopped unexpectedly: press Start (top right) to open the session again. Changes you had not saved may be lost with it, and the undo history is dropped when the session is read again.', 8000);
     HX.log('err', 'engine · ' + ((st && st.error) || 'stopped unexpectedly'));
   }
@@ -948,11 +976,11 @@
         HX.mcp._starting = true;
         HX.freezeTransport();
         setConn('err', 'Restarting…');
-        HX.$('#engineStatus').textContent = 'Engine stopped: starting it again…';
+        HX.setEngineStatus('Engine stopped: starting it again…');
       } else if (st.state === 'starting') {
         HX.mcp._starting = true;
         setConn('busy', 'Starting…');
-        HX.$('#engineStatus').textContent = 'Engine starting…';
+        HX.setEngineStatus('Engine starting…');
       } else {
         HX.mcp._starting = false;                 // running, or stopped/failed: nothing is on its way, so calls are not held back
       }
@@ -1062,6 +1090,21 @@
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
     if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; }
+    if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
+    if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
+      e.preventDefault();
+      const order = ['compact', 'comfortable', 'large'];
+      const cur = document.documentElement.dataset.scale || 'comfortable';
+      let next = 'comfortable';
+      if (e.key === '0') next = 'comfortable';
+      else if (e.key === '=' || e.key === '+') next = order[Math.min(order.length - 1, order.indexOf(cur) + 1)];
+      else if (e.key === '-') next = order[Math.max(0, order.indexOf(cur) - 1)];
+      document.documentElement.dataset.scale = next;
+      try { localStorage.setItem('hx_ui_scale', next); } catch (_) {}
+      HX.info('Text size: ' + next);
+      return;
+    }
     if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
     if (!mod && !e.shiftKey && e.key === 'Tab') {

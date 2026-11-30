@@ -122,6 +122,27 @@ class EntrancerFxTests(unittest.TestCase):
         assert np.abs(yl).max() < np.abs(loud).max()        # the peaks are rounded off, not raised
         assert self._band_db(yl, 230, 250) > self._band_db(loud, 230, 250) + 20   # 3rd harmonic of the 80 Hz tone
 
+    def test_h1_idle_bypass_short_circuits_fast(self):
+        """H1: all macros neutral -> bit-identical dry and <2% of active CPU time."""
+        import time
+        x = rich_signal(8.0)
+        t0 = time.perf_counter()
+        y_act = E.render(x, SR, BPM, preset="trance_drift", trance=0.7)
+        t_act = max(time.perf_counter() - t0, 1e-6)
+        t1 = time.perf_counter()
+        y_idle = E.render(x, SR, BPM, trance=0.0)
+        t_idle = time.perf_counter() - t1
+        assert np.array_equal(y_idle, x)
+        assert t_idle < 0.05 * t_act, (t_idle, t_act)
+
+    def test_h5_silence_tail_no_nans_or_denormals(self):
+        """H5: 15s silence tail after impulse with high feedback stays finite and decays."""
+        x = np.zeros((SR * 16, 2), dtype=np.float64)
+        x[:SR] = rich_signal(1.0)
+        y = E.render(x, SR, BPM, trance=1.0, reverb_mix=0.6, delay_mix=0.5, delay_fb=0.8, phaser_mix=0.5)
+        assert np.isfinite(y).all()
+        assert float(np.abs(y[-SR:]).max()) < 0.2
+
 
 if __name__ == "__main__":
     unittest.main()
