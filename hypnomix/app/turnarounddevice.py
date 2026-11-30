@@ -42,6 +42,8 @@ OLD_DEVICE_NAME = "Hypnomix Turnaround"
 DEVICE_NAMES = (DEVICE_NAME, OLD_DEVICE_NAME)
 DEVICE_FILE = f"{DEVICE_NAME}.amxd"
 OLD_DEVICE_FILE = f"{OLD_DEVICE_NAME}.amxd"
+PRESET_NAMES = ("subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break")
+PRESET_LABELS = ("Subtle Groove", "Club Build", "Dub Throw", "Glitch Hop", "Trance Lift", "Vinyl DJ", "Wild Break")
 JS_FILE = "hypnomix_turnaround.js"
 
 W, H = 876, 169
@@ -62,6 +64,7 @@ MAIN = 11                     # the first row of dials; the rest sit in a panel 
 # A line-by-line twin of hypnomix/session/turnaround_fx.py (the pattern generator must give the same fills).
 GEN = r"""
 Param phrase(4, min=1, max=32);
+Param preset(0, min=0, max=6);
 Param where(16, min=1, max=32);
 Param grow(1, min=0, max=1);
 Param chance(0.75, min=0, max=1);
@@ -457,6 +460,7 @@ def controls():
     add("offset", "live.numbox", "Offset", [490, y1 + 14, 40, 15], _p("Offset", "Offset", 1, 0, 64, 0, unit=0), None)
     add("keeplows", "live.text", "Keep lows", [534, y1 + 14, 52, 15], _p("Keep lows", "Lows", 2, 0, 1, 1, ["off", "on"]), None, mode=1, text="Lows", texton="Keep lows")
     add("fillnow", "live.text", "Fill now", [590, y1 + 14, 46, 15], _p("Fill now", "Fill", 2, 0, 1, 0, ["off", "on"]), "count", mode=0, text="Fill now", texton="Fill now")
+    add("preset", "live.menu", "Preset", [4, y1 + 32, 114, 15], _p("Preset", "Preset", 2, 0, len(PRESET_LABELS) - 1, 0, list(PRESET_LABELS)), "0 1 2 3 4 5 6")
     for i, (eid, name, label, w) in enumerate(EFFECTS):
         if i < MAIN:
             rect = [4 + i * 57.5, y2, 44, 48]

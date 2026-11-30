@@ -620,6 +620,12 @@ class Engine:
                 argv += ["--", str(sp.parent), sp.stem]
             self._say("$ " + " ".join(shlex.quote(a) for a in argv))
             try:
+                # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).
+                from hypnomix.ardour import sync_studio_scripts
+                sync_studio_scripts(b, ignore_errors=True)
+            except Exception:
+                pass
+            try:
                 self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                              encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
                                              start_new_session=True, env=engine_env(), cwd=self._cwd())
@@ -1477,6 +1483,8 @@ def handle_get(path, q, token):
         return 200, import_status(str(q.get("job") or ""))
     if path == "/api/daw/mpe":
         return mpe_get(q.get("track_id"))
+    if path == "/api/daw/entrancer":
+        return 200, entrancer_get()
     return None
 
 
@@ -1789,6 +1797,8 @@ def handle_post(path, body):
         return mpe_set(body)
     if path == "/api/daw/audio-to-midi":              # Slice to MIDI Track / Convert Audio to MIDI (Drums / Melody / Harmony)
         return audio_to_midi_post(body)
+    if path == "/api/daw/entrancer":                  # DJ Mode / The Entrancer live DSP via entrancer_fx.render
+        return entrancer_post(body)
     if path == "/api/daw/meta":                       # time signature + track colours from the saved session file
         from hypnomix.app import daw_meta
         s = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
@@ -1821,6 +1831,143 @@ MAX_PLACES = 12
 def session_ref():
     """What the engine was asked to open or make (a .ardour file or a session folder), or None."""
     return ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
+
+
+_ENTRANCER_STATE = {
+    "bus": "master",
+    "preset": "trance_drift",
+    "bpm": 124.0,
+    "trance": 0.5,
+    "mix": 1.0,
+    "iso_low": 1.0,
+    "iso_mid": 1.0,
+    "iso_high": 1.0,
+    "keep_lows_hz": 120.0,
+    "keep_lows": True,
+    "kill_low": False,
+    "kill_mid": False,
+    "kill_high": False,
+    "filter_pos": 0.0,
+    "filter_res": 0.25,
+    "filter_drift": 0.20,
+    "drift_bars": 16,
+    "washout": 0.0,
+    "reverb_mix": 0.20,
+    "reverb_size": 0.70,
+    "delay_mix": 0.15,
+    "delay_fb": 0.45,
+    "delay_mode": "pingpong",
+    "delay_div": "3/16",
+    "phaser_mix": 0.10,
+    "width_mod": 0.15,
+    "pump_depth": 0.0,
+    "warmth": 0.0,
+    "drop_armed": False,
+}
+
+
+# Who owns the live DJ Mode values. "engine": the HypnoMix Entrancer Lua plug-in on a bus takes every knob (DJ Mode
+# sends them straight to the engine with plugin_set_parameter_by_index_value), so _ENTRANCER_STATE is only a mirror
+# for the offline render below and never pushes anything back. "app": no engine plug-in, the offline render is all.
+_ENTRANCER_LINK = {"owner": "app", "track": None, "plugin_index": None}
+
+
+def _entrancer_reply():
+    eng = _ENTRANCER_LINK["owner"] == "engine"
+    return {"ok": True, "connected": eng, "owner": _ENTRANCER_LINK["owner"],
+            "engine": {"track": _ENTRANCER_LINK["track"], "plugin_index": _ENTRANCER_LINK["plugin_index"]} if eng else None,
+            "state": dict(_ENTRANCER_STATE)}
+
+
+def entrancer_get():
+    return _entrancer_reply()
+
+
+def entrancer_post(body):
+    """POST /api/daw/entrancer: update live DJ Mode / Entrancer state and optionally render audio via entrancer_fx.render."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    params_in = body.get("params") if isinstance(body.get("params"), dict) else body
+    owner = body.get("owner")
+    track, pix = body.get("engine_track"), body.get("engine_plugin_index")
+    if owner is not None:                             # checked first: a 400 leaves no half-applied state behind
+        if owner not in ("engine", "app"):
+            raise ValueError("owner: 'engine' or 'app'")
+        if owner == "engine" and (track in (None, "") or isinstance(pix, bool) or not isinstance(pix, int) or pix < 0):
+            raise ValueError("owner 'engine' needs engine_track and a plug-in index")
+    staged = dict(_ENTRANCER_STATE)
+    for k, cur in list(_ENTRANCER_STATE.items()):     # keep each value's type, so a bad value is a 400, never a 500 later
+        v = params_in.get(k)
+        if v is None:
+            continue
+        try:
+            if isinstance(cur, bool):
+                staged[k] = bool(v)
+            elif isinstance(cur, (int, float)):
+                f = float(v)
+                if f != f or f in (float("inf"), float("-inf")):
+                    raise ValueError
+                staged[k] = int(f) if isinstance(cur, int) else f
+            else:
+                staged[k] = str(v)[:32]
+        except (TypeError, ValueError):
+            raise ValueError(f"{k}: bad value")
+
+    _ENTRANCER_STATE.update(staged)
+    if owner is not None:                             # only DJ Mode's own engine link says who owns the live values
+        _ENTRANCER_LINK.update(owner=owner, track=str(track)[:64] if owner == "engine" else None,
+                               plugin_index=pix if owner == "engine" else None)
+    # the reply never pushes values back to DJ Mode: while the engine owns them this is a mirror for the offline render
+    out = _entrancer_reply()
+    samples = body.get("samples")
+    if samples is not None:
+        import numpy as np
+        from hypnomix.session import entrancer_fx
+        x = np.asarray(samples, dtype=np.float64)
+        if x.ndim == 1:
+            x = np.stack([x, x], axis=1)
+        sr = int(body.get("sr") or 44100)
+        if x.ndim != 2 or x.shape[1] != 2 or not 8000 <= sr <= 192000 or x.shape[0] > sr * 30:
+            raise ValueError("samples: mono or stereo, at most 30 s, sr 8000-192000")
+        bpm = float(_ENTRANCER_STATE.get("bpm") or 124.0)
+        downbeat_s = float(body.get("downbeat_s") or 0.0)
+        render_kw = {
+            "trance": float(_ENTRANCER_STATE["trance"]),
+            "mix": float(_ENTRANCER_STATE["mix"]),
+            "keep_lows": bool(_ENTRANCER_STATE["keep_lows"]),
+            "keep_lows_hz": float(_ENTRANCER_STATE["keep_lows_hz"]),
+            "filter_pos": float(_ENTRANCER_STATE["filter_pos"]),
+            "filter_res": float(_ENTRANCER_STATE["filter_res"]),
+            "filter_drift": float(_ENTRANCER_STATE["filter_drift"]),
+            "drift_bars": float(_ENTRANCER_STATE["drift_bars"]),
+            "washout": float(_ENTRANCER_STATE["washout"]),
+            "reverb_mix": float(_ENTRANCER_STATE["reverb_mix"]),
+            "reverb_size": float(_ENTRANCER_STATE["reverb_size"]),
+            "delay_mix": float(_ENTRANCER_STATE["delay_mix"]),
+            "delay_fb": float(_ENTRANCER_STATE["delay_fb"]),
+            "delay_mode": str(_ENTRANCER_STATE["delay_mode"]),
+            "delay_div": str(_ENTRANCER_STATE["delay_div"]),
+            "phaser_mix": float(_ENTRANCER_STATE["phaser_mix"]),
+            "width_mod": float(_ENTRANCER_STATE["width_mod"]),
+            "pump_depth": float(_ENTRANCER_STATE["pump_depth"]),
+            "warmth": float(_ENTRANCER_STATE["warmth"]),
+        }
+        # Apply 3-band isolator gains / kill switches on top of entrancer_fx.render
+        y = entrancer_fx.render(x, sr, bpm, downbeat_s=downbeat_s, **render_kw)
+        g_low = 0.0 if _ENTRANCER_STATE["kill_low"] else float(_ENTRANCER_STATE["iso_low"])
+        g_mid = 0.0 if _ENTRANCER_STATE["kill_mid"] else float(_ENTRANCER_STATE["iso_mid"])
+        g_high = 0.0 if _ENTRANCER_STATE["kill_high"] else float(_ENTRANCER_STATE["iso_high"])
+        if (g_low, g_mid, g_high) != (1.0, 1.0, 1.0):
+            # Simple 3-band FFT isolator split at 250 Hz and 2500 Hz
+            n = y.shape[0]
+            freqs = np.fft.rfftfreq(n, 1.0 / sr)
+            spec = np.fft.rfft(y, axis=0)
+            gain = np.where(freqs < 250.0, g_low, np.where(freqs < 2500.0, g_mid, g_high))
+            y = np.fft.irfft(spec * gain[:, None], n=n, axis=0)
+        out["rms_in"] = float(np.sqrt(np.mean(x * x))) if x.size else 0.0
+        out["rms_out"] = float(np.sqrt(np.mean(y * y))) if y.size else 0.0
+        out["samples"] = y.tolist()
+    return 200, out
 
 
 def _user_places():

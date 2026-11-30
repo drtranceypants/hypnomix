@@ -49,6 +49,7 @@ jobs:
         run: |
           mkdir -p dist
           ./engine-src/scripts/build_kit_mac.sh arm64 "$RUNNER_TEMP/kit"
+          python3 -c "from hypnomix.ardour import sync_studio_scripts as s; import sys; assert s(sys.argv[1])" "$RUNNER_TEMP/kit"
       - name: Codesign macOS kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_MAC_CERT == 'true' }}
         env:
@@ -115,6 +116,7 @@ jobs:
         run: |
           mkdir -p dist
           ./engine-src/scripts/build_kit_mac.sh x86_64 "$RUNNER_TEMP/kit"
+          python3 -c "from hypnomix.ardour import sync_studio_scripts as s; import sys; assert s(sys.argv[1])" "$RUNNER_TEMP/kit"
       - name: Codesign macOS kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_MAC_CERT == 'true' }}
         env:
@@ -181,6 +183,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           ./engine-src/scripts/build_kit_windows.ps1 -OutDir "$env:RUNNER_TEMP\kit"
+          python -c "from hypnomix.ardour import sync_studio_scripts as s; import sys; assert s(sys.argv[1])" "$env:RUNNER_TEMP\kit"
       - name: Authenticode-sign Windows kit (placeholder until owner supplies secrets)
         if: ${{ env.HAS_WIN_CERT == 'true' }}
         shell: pwsh
@@ -235,6 +238,7 @@ jobs:
         run: |
           mkdir -p dist
           ./engine-src/scripts/build_kit_linux.sh "$RUNNER_TEMP/kit"
+          python3 -c "from hypnomix.ardour import sync_studio_scripts as s; import sys; assert s(sys.argv[1])" "$RUNNER_TEMP/kit"
       - name: Pack and sign archive
         env:
           SIGN_KEY_PEM: ${{ secrets.ENGINE_SIGN_KEY_PEM }}

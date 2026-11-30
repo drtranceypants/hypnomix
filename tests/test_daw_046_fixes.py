@@ -8,7 +8,8 @@ DAW = ROOT / "hypnomix" / "app" / "daw"
 class TestDaw046Fixes(unittest.TestCase):
     def test_a1_a4_a5_dj_mode_preview_midi_persist_and_pointer_capture(self):
         src = (DAW / "js" / "dj.js").read_text(encoding="utf-8")
-        self.assertIn("Preview only: audio not connected yet", src)
+        self.assertIn("Preview only: ", src)
+        self.assertIn("Engine: Entrancer on ", src)
         self.assertNotIn("fetch('/api/daw/entrancer'", src)
         self.assertIn("hx_dj_midimap", src)
         self.assertIn("setPointerCapture", src)

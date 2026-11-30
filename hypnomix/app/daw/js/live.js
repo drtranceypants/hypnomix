@@ -305,9 +305,11 @@
       });
     }
     const pl = ti.plugins || [];
-    const same = pl.length === t.devices.length && pl.every((p, i) => t.devices[i].real && t.devices[i].index === p.index && t.devices[i].name === (p.displayName || p.name));
-    if (!same) { t.devices = pl.map(devFrom); dropDevUndo(t); structural = true; HX.emit('devices'); HX.emit('history'); }
-    else pl.forEach((p, i) => { if (!!p.enabled !== !!t.devices[i].on && !stale && (force || !fresh(t.id))) { t.devices[i].on = !!p.enabled; emit('devOn', i); } });
+    const realDevs = t.devices.filter((d) => d.real);
+    const appDevs = t.devices.filter((d) => d.appSide);
+    const same = pl.length === realDevs.length && pl.every((p, i) => realDevs[i].index === p.index && realDevs[i].name === (p.displayName || p.name));
+    if (!same) { t.devices = pl.map(devFrom).concat(appDevs); dropDevUndo(t); structural = true; HX.emit('devices', t.id); HX.emit('history'); }
+    else pl.forEach((p, i) => { if (!!p.enabled !== !!realDevs[i].on && !stale && (force || !fresh(t.id))) { realDevs[i].on = !!p.enabled; emit('devOn', i); } });
     return structural;
   }
   /* device indices moved (here or in another client): undo steps that point into this chain by position would
@@ -820,9 +822,10 @@
   /* the device chain's structure: re-read it from the engine after an add, remove or move */
   async function rereadDevices(t) {
     const ti = await quiet('track_get_info', { id: t.id });
-    t.devices = (ti.plugins || []).map(devFrom);
+    const appDevs = (t.devices || []).filter((d) => d.appSide);
+    t.devices = (ti.plugins || []).map(devFrom).concat(appDevs);
     dropDevUndo(t);
-    HX.emit('devices'); HX.emit('session-light'); HX.emit('history');
+    HX.emit('devices', t.id); HX.emit('session-light'); HX.emit('history');
     return t.devices;
   }
   /* ── adding or removing a plug-in is ONE undo step of the view (the engine keeps no undo for a plug-in chain).
@@ -858,8 +861,9 @@
   }
   async function plugReread(t) {           // the chain after one of these: read again, without dropping this undo step
     const ti = await quiet('track_get_info', { id: t.id });
-    t.devices = (ti.plugins || []).map(devFrom);
-    HX.emit('devices'); HX.emit('session-light');
+    const appDevs = (t.devices || []).filter((d) => d.appSide);
+    t.devices = (ti.plugins || []).map(devFrom).concat(appDevs);
+    HX.emit('devices', t.id); HX.emit('session-light');
   }
   HX.opHandlers = HX.opHandlers || {};
   HX.opHandlers.plugChain = { storeOwned: true, get: (op) => op.before, apply() {} };
@@ -1034,7 +1038,8 @@
   /* the browser's double-click: true when it was a real plug-in (added to the selected track) */
   L.browserActivate = function (cat, it) {
     if (!HX.mcp.connected || !L.plugins) return false;
-    const p = L.pluginByName(it.name);
+    const aliases = { 'The Entrancer': 'HypnoMix Entrancer', 'HypnoMix Tempo Follower': 'Tempo Follower' };
+    const p = L.pluginByName(it.name) || (aliases[it.name] && L.pluginByName(aliases[it.name]));
     if (!p) return false;
     L.addPlugin(HX.track(S.ui.trackId), p);
     return true;

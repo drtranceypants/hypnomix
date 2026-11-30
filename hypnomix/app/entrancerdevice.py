@@ -41,8 +41,10 @@ from pathlib import Path
 from hypnomix.app import device as D
 
 DEVICE_NAME = "HypnoMix Entrancer"
+OLD_DEVICE_NAME = None
 DEVICE_NAMES = (DEVICE_NAME,)
 DEVICE_FILE = f"{DEVICE_NAME}.amxd"
+OLD_DEVICE_FILE = None
 
 W, H = 560, 169
 
@@ -58,6 +60,7 @@ Param phaser_mix(0.1, min=0, max=1);
 Param width_mod(0.15, min=0, max=1);
 Param pump_depth(0, min=0, max=1);
 Param warmth(0, min=0, max=1);
+Param drop(0, min=0, max=1);
 Param washout(0, min=0, max=1);
 Param keep_lows(1, min=0, max=1);
 Param wet(1, min=0, max=1);
@@ -343,6 +346,8 @@ def controls():
         _p("Delay Div", "Dly Div", 2, 0, 2, 1, ["1/8", "3/16", "1/4"]), "2 3 4")
     add("delay_mix", "live.dial", "Delay", [360, y1, 56, 48], _p("Delay", "Delay", 0, 0.0, 100.0, 15.0, unit=5), "pct")
     add("washout", "live.dial", "Washout", [444, y1, 56, 48], _p("Washout", "Washout", 0, 0.0, 100.0, 0.0, unit=5), "pct")
+    add("drop", "live.text", "Drop", [506, y1 + 16, 46, 15],
+        _p("Drop", "Drop", 2, 0, 1, 0, ["off", "on"]), None, mode=0, text="Drop", texton="Drop")
     # Row 2: Phaser, Width, Pump, Warmth, Mix, Keep Lows
     add("phaser_mix", "live.dial", "Phaser", [16, y2, 56, 48], _p("Phaser", "Phaser", 0, 0.0, 100.0, 10.0, unit=5), "pct")
     add("width_mod", "live.dial", "Width", [92, y2, 56, 48], _p("Width", "Width", 0, 0.0, 100.0, 15.0, unit=5), "pct")
@@ -506,24 +511,26 @@ def _legacy_copy(out):
     so the new casing is used while saved Live sets still resolve it.
     On a case-sensitive filesystem, leave the old copy untouched and return its path.
     """
-    if out.name == DEVICE_NAME:
+    if OLD_DEVICE_NAME and out.name == DEVICE_NAME:
         old_dir = out.parent / OLD_DEVICE_NAME
         if old_dir.exists():
             if _same_path(old_dir, out):
                 _rename_case_in_place(old_dir, out)
-                old_file = out / OLD_DEVICE_FILE
-                new_file = out / DEVICE_FILE
-                if _same_path(old_file, new_file):
-                    _rename_case_in_place(old_file, new_file)
+                if OLD_DEVICE_FILE:
+                    old_file = out / OLD_DEVICE_FILE
+                    new_file = out / DEVICE_FILE
+                    if _same_path(old_file, new_file):
+                        _rename_case_in_place(old_file, new_file)
                 return None
             return old_dir
-    old_file = out / OLD_DEVICE_FILE
-    new_file = out / DEVICE_FILE
-    if old_file.exists():
-        if _same_path(old_file, new_file):
-            _rename_case_in_place(old_file, new_file)
-            return None
-        return old_file
+    if OLD_DEVICE_FILE:
+        old_file = out / OLD_DEVICE_FILE
+        new_file = out / DEVICE_FILE
+        if old_file.exists():
+            if _same_path(old_file, new_file):
+                _rename_case_in_place(old_file, new_file)
+                return None
+            return old_file
     return None
 
 

@@ -496,8 +496,16 @@
   HX.noEngineScreen = () => HX.mode === 'noengine';
   /* the engine's name in the status bar: always "HypnoMix engine" and its version, never the name its MCP surface
      gives itself in its initialize reply, so renaming that surface changes nothing on the page */
+  HX.engineVersion = '';
+  HX.realEngineVersion = (info) => {
+    const raw = info && typeof info.version === 'string' ? info.version.trim().slice(0, 32) : '';
+    const addonVer = HX.engineVersion || (HX.engineState && HX.engineState.addon && (HX.engineState.addon.installed || HX.engineState.addon.version)) || '';
+    if (addonVer && (!raw || raw === '0.1.0')) return String(addonVer).trim().slice(0, 32);
+    return raw || String(addonVer).trim().slice(0, 32);
+  };
   HX.engineLabel = (info) => {
-    const v = info && typeof info.version === 'string' ? info.version.trim().slice(0, 32) : '';
+    const v = typeof HX !== 'undefined' && HX.realEngineVersion ? HX.realEngineVersion(info)
+      : (info && typeof info.version === 'string' ? info.version.trim().slice(0, 32) : '');
     return 'HypnoMix engine' + (v ? ' ' + v : '');
   };
   const idleLabel = () => (HX.mode === 'demo' ? 'Demo' : 'No engine');
@@ -513,7 +521,7 @@
   function syncVersion() {
     const el = HX.$('#verLabel'); if (!el) return;
     const app = window.HX_VERSION && !/^__/.test(window.HX_VERSION) ? 'v' + window.HX_VERSION : '';
-    const eng = HX.mcp.connected && HX.mcp.serverInfo && typeof HX.mcp.serverInfo.version === 'string' ? HX.mcp.serverInfo.version.trim().slice(0, 32) : '';
+    const eng = HX.mcp.connected ? HX.realEngineVersion(HX.mcp.serverInfo) : '';
     el.textContent = app + (app && eng ? ' · ' : '') + (eng ? 'engine ' + eng : '');
     el.hidden = !el.textContent;
   }
@@ -896,6 +904,10 @@
     try {
       const st = await HX.api.get('/api/daw/state');
       HX.engineState = st;
+      if (st.addon && (st.addon.installed || st.addon.version)) {
+        const v = String(st.addon.installed || st.addon.version).trim();
+        if (v && v !== HX.engineVersion) { HX.engineVersion = v; syncVersion(); }
+      }
       if (st.addon && st.addon.needs_update && !watchEngine.toldUpdate) {      /* a newer engine is wanted by this version of the app */
         watchEngine.toldUpdate = true;
         HX.toast(st.addon.message + ' Setup → Extras has the button.', 12000);

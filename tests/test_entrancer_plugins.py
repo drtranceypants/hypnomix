@@ -8,8 +8,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hypnomix import install as hx_install
-from hypnomix.ardour import LUA_DSP_DIR, LUA_FILES, ardour_scripts_dir, install_lua_dsp
+from hypnomix.ardour import (
+    LUA_DSP_DIR,
+    LUA_FILES,
+    ardour_scripts_dir,
+    install_lua_dsp,
+    studio_scripts_dir,
+    sync_studio_scripts,
+)
 from hypnomix.reaper import probes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,6 +118,101 @@ class TestEntrancerInstallers(unittest.TestCase):
                 out = install_lua_dsp()
                 self.assertEqual(out, Path(td))
                 self.assertTrue((Path(td) / "hypnomix_entrancer.lua").is_file())
+
+    def test_sync_studio_scripts_bundles_into_engine_kit_and_binary(self):
+        with tempfile.TemporaryDirectory() as td:
+            kit = Path(td) / "engine" / "0.3.0"
+            (kit / "bin").mkdir(parents=True)
+            (kit / "share").mkdir(parents=True)
+            eng = kit / "bin" / "hypnomix-engine"
+            eng.write_text("#!/bin/sh\n", encoding="utf-8")
+            (kit / "COPYING").write_text("GNU GENERAL PUBLIC LICENSE\n", encoding="utf-8")
+            (kit / "SOURCE.txt").write_text("GPL v2 source\n", encoding="utf-8")
+
+            # From kit root (CI / unpacked kit)
+            out_kit = sync_studio_scripts(kit)
+            self.assertEqual(out_kit, kit / "share" / "scripts")
+            self.assertTrue((kit / "share" / "scripts" / "hypnomix_entrancer.lua").is_file())
+            self.assertTrue((kit / "share" / "scripts" / "hypnomix_turnaround.lua").is_file())
+
+            # From engine binary path (updates stale script)
+            (kit / "share" / "scripts" / "hypnomix_entrancer.lua").write_text("-- stale\n", encoding="utf-8")
+            out_bin = sync_studio_scripts(eng)
+            self.assertEqual(out_bin, kit / "share" / "scripts")
+            self.assertEqual(
+                (kit / "share" / "scripts" / "hypnomix_entrancer.lua").read_bytes(),
+                LUA_FILE.read_bytes(),
+            )
+
+            # Installed add-on kit marked by ADDON.json also qualifies
+            addon_kit = Path(td) / "addon" / "0.4.0"
+            (addon_kit / "bin").mkdir(parents=True)
+            addon_eng = addon_kit / "bin" / "hypnomix-engine"
+            addon_eng.write_text("#!/bin/sh\n", encoding="utf-8")
+            (addon_kit / "ADDON.json").write_text('{"engine": "0.4.0"}\n', encoding="utf-8")
+            self.assertEqual(sync_studio_scripts(addon_eng), addon_kit / "share" / "scripts")
+
+            # Dev build tree (bin/hypnomix-engine + share/, no kit markers) is NOT written into
+            dev_tree = Path(td) / "dev-build"
+            (dev_tree / "bin").mkdir(parents=True)
+            (dev_tree / "share").mkdir(parents=True)
+            dev_eng = dev_tree / "bin" / "hypnomix-engine"
+            dev_eng.write_text("#!/bin/sh\n", encoding="utf-8")
+            self.assertIsNone(studio_scripts_dir(dev_tree))
+            self.assertIsNone(studio_scripts_dir(dev_eng))
+            self.assertIsNone(sync_studio_scripts(dev_eng))
+            self.assertFalse((dev_tree / "share" / "scripts").exists())
+
+            # Non-engine binary inside a kit dir is ignored
+            other_bin = kit / "bin" / "other-tool"
+            other_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+            self.assertIsNone(studio_scripts_dir(other_bin))
+
+            # Non-kit path returns None without creating anything
+            other = Path(td) / "not-a-kit"
+            other.mkdir()
+            self.assertIsNone(studio_scripts_dir(other))
+            self.assertIsNone(sync_studio_scripts(other))
+
+    def test_daw_spawn_syncs_scripts_only_when_launching(self):
+        from hypnomix.app import daw
+
+        with tempfile.TemporaryDirectory() as td:
+            kit = Path(td) / "kit"
+            (kit / "bin").mkdir(parents=True)
+            eng = kit / "bin" / "hypnomix-engine"
+            eng.write_text("#!/bin/sh\n", encoding="utf-8")
+            (kit / "COPYING").write_text("GNU GENERAL PUBLIC LICENSE\n", encoding="utf-8")
+            (kit / "SOURCE.txt").write_text("GPL v2 source\n", encoding="utf-8")
+
+            e = daw.Engine()
+            with mock.patch.object(e, "binary", return_value=eng), mock.patch(
+                "hypnomix.ardour.sync_studio_scripts"
+            ) as m_sync:
+                # No session/new -> early return, no disk sync
+                self.assertIsNone(e._spawn())
+                m_sync.assert_not_called()
+
+                # With a new session -> sync runs right before Popen
+                with mock.patch("hypnomix.app.daw.subprocess.Popen", side_effect=OSError("boom")):
+                    self.assertIsNone(e._spawn(new=(td, "demo")))
+                m_sync.assert_called_once_with(eng, ignore_errors=True)
+
+    def test_engine_release_workflow_uses_sync_studio_scripts(self):
+        wf = (ROOT / ".github" / "workflows" / "engine-release.yml").read_text(encoding="utf-8")
+        self.assertEqual(wf.count("sync_studio_scripts"), 4)
+        self.assertNotIn("hypnomix/ardour/lua/*.lua", wf)
+        self.assertNotIn(r"hypnomix\ardour\lua\*.lua", wf)
+
+    def test_daw_plugins_parses_entrancer_lua_and_marks_stock(self):
+        from hypnomix.app import daw_plugins
+        meta = daw_plugins.lua_script(LUA_FILE)
+        self.assertIsNotNone(meta)
+        self.assertEqual(len(meta["params"]), 19)
+        self.assertEqual(meta["params"]["18"].get("unit"), "BPM")
+        what, src = daw_plugins.describe({"name": "HypnoMix Entrancer", "type": "lua"})
+        self.assertEqual(src, "stock")
+        self.assertEqual(what, "hypnotic bus FX")
 
 
 class TestEntrancerWiki(unittest.TestCase):
