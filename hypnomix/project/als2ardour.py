@@ -1635,6 +1635,9 @@ class Writer:
         for base in dict.fromkeys([name, name.replace("|", "_"), legal(name)]):
             for ext in (".wav", ".aif", ".aiff", ".flac"):
                 p = have.get((base + ext).lower())
+                if p is None:   # Live's "All Individual Tracks" export names each file "<export name> <track>.wav"
+                    hits = [q for k, q in have.items() if k.endswith((" " + base + ext).lower())]
+                    p = min(hits, key=lambda q: len(q.name)) if hits else None
                 if p is not None:
                     try:
                         sf.info(str(p))
