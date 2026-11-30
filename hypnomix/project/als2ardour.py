@@ -1569,6 +1569,13 @@ class Writer:
             sid = self.ids()
             src = sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid,
                       origin="")
+            if expr and _drum(tr):
+                # A drum kit plays one channel and ignores per-note bend/pressure. Written as MPE the notes land on
+                # channels 2-16 with a +-48 st bend range, so the kit plays them detuned. Plain notes instead.
+                notes, expr = [n[:4] for n in notes], {}
+                self.report["notes"].append(f"{tr['name']} / MIDI clip {k + 1}: a drum track, so its per-note "
+                                               f"pressure, slide and bend were left out and the notes written "
+                                               f"plainly (a drum kit does not play them)")
             if expr:
                 try:
                     self.midi_mpe(tr, k, src, midi_dir / fn, notes, expr, other, e - s)
@@ -1934,6 +1941,8 @@ def report_md(song, w, f, sr):
     for i, tr in enumerate(song["tracks"], 1):
         here = {"audio": "audio track", "midi": "MIDI track (plug-in instrument)" if tr.get("_inst") else "MIDI track (no instrument)", "return": "bus + aux sends",
                 "group": "route group + bus" if tr.get("bus") else "route group only"}[tr["kind"]]
+        if tr["kind"] == "midi" and tr.get("_default_kit"):
+            here = "MIDI track (default drum kit)"
         if tr.get("parent"):
             here += f", in {tr['parent']['name']}"
         other = []
@@ -2123,3 +2132,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def _drum(tr):
+    """A MIDI drum track with no carried instrument (it gets the default kit): its notes are written plainly."""
+    from hypnomix.project import drum_kit as DK
+    return DK.is_drum_track(tr)
