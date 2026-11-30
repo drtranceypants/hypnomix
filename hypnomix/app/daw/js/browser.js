@@ -456,7 +456,7 @@
     root = HX.$('#browser');
     root.innerHTML = '';
     const savedW = HX.prefs.get('browserW', null);
-    if (savedW && savedW >= 180 && savedW <= 520) HX.$('#app').style.setProperty('--browser-w', savedW + 'px');
+    if (savedW && savedW >= 240 && savedW <= 520) HX.$('#app').style.setProperty('--browser-w', savedW + 'px');
 
     const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); } });
     search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); } });
@@ -503,7 +503,7 @@
       const startX = e.clientX;
       const startW = root.getBoundingClientRect().width;
       const move = (ev) => {
-        const w = Math.max(180, Math.min(520, Math.round(startW + (ev.clientX - startX))));
+        const w = Math.max(240, Math.min(520, Math.round(startW + (ev.clientX - startX))));
         HX.$('#app').style.setProperty('--browser-w', w + 'px');
         HX.arrange.dirty = true;
       };

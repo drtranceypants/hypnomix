@@ -41,6 +41,30 @@
     root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
     bindInput();
     setTag();
+    const savedH = HX.prefs.get('bottomH', null);
+    if (savedH && savedH >= 150 && savedH <= 520) HX.$('#app').style.setProperty('--bottom-h', savedH + 'px');
+    const vResizer = h('div.as-resize', { title: 'Drag up/down to resize AI Chat & Browser height' });
+    vResizer.onpointerdown = (e) => {
+      e.preventDefault();
+      vResizer.classList.add('dragging');
+      const startY = e.clientY;
+      const startH = root.getBoundingClientRect().height;
+      const maxH = Math.max(200, Math.min(520, window.innerHeight - 280));
+      const move = (ev) => {
+        const nh = Math.max(150, Math.min(maxH, Math.round(startH + (startY - ev.clientY))));
+        HX.$('#app').style.setProperty('--bottom-h', nh + 'px');
+        HX.arrange.dirty = true;
+      };
+      const up = () => {
+        vResizer.classList.remove('dragging');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        HX.prefs.set('bottomH', Math.round(root.getBoundingClientRect().height));
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    root.append(vResizer);
     const sb = HX.$('#btnShowBottom'); if (sb) sb.onclick = () => HX.toggleBottom();
     const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌥⌘A does the same) */
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
