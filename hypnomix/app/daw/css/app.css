@@ -610,7 +610,10 @@ button { cursor: default; }
 .view-dj[data-dj-theme="neon"] .dj-rotary::after { background: #ff4fd8; }
 
 /* ───────────── dj mode (The Entrancer live performance rack) ───────────── */
-.app[data-view="dj"] .main { display: flex; flex-direction: column; }
+.app[data-view="dj"].browser-min.dock-min { grid-template-columns: 0px minmax(0, 1fr) !important; }
+.app[data-view="dj"].bottom-min.dock-min { grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 0px var(--status-h) !important; }
+.app[data-view="dj"].top-min.bottom-min.dock-min { grid-template-rows: var(--app-h) 0px minmax(0, 1fr) 0px var(--status-h) !important; }
+.app[data-view="dj"] .main { display: flex; flex-direction: column; overflow: hidden; }
 .app[data-view="dj"] .main > .view { position: relative; inset: auto; }
 .app[data-view="dj"][data-dj-peek="arrange"] .view-arrange,
 .app[data-view="dj"][data-dj-peek="session"] .view-session {
