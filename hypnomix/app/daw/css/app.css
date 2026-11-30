@@ -263,21 +263,21 @@ button { cursor: default; }
   grid-template-areas:
     "appbar appbar"
     "top top"
-    "browser main"
-    "dock dev"
+    "side main"
+    "side dev"
     "status status";
   gap: 1px;
   background: var(--line);
 }
-.app.dock-short { grid-template-areas: "appbar appbar" "top top" "browser main" "dock dev" "status status"; }
 .app.top-min { --top-h: 0px; grid-template-rows: var(--app-h) 0px minmax(0, 1fr) var(--bottom-h) var(--status-h) !important; }
 .app.top-min .topbar { display: none; }
-.app.dock-min { --dock-w: 0px; grid-template-areas: "appbar appbar" "top top" "browser main" "browser dev" "status status"; }
+.app.dock-min { --dock-w: 0px; grid-template-areas: "appbar appbar" "top top" "side main" "side dev" "status status"; }
 .app.dock-min .assistant { display: none; }
 .app:not(.dock-min) #btnShowDock { display: none; }
 .app.browser-min.dock-min { --browser-w: 0px; grid-template-columns: 0px minmax(0, 1fr) !important; }
-.app.browser-min:not(.dock-min) { grid-template-areas: "appbar appbar" "top top" "dock main" "dock dev" "status status"; }
+.app.browser-min:not(.dock-min) { grid-template-areas: "appbar appbar" "top top" "side main" "side dev" "status status"; }
 .app.browser-min .browser { display: none; }
+.app.browser-min.dock-min .sidecol { display: none; }
 .app.bottom-min { --bottom-h: 0px; }                       /* the Devices / Clip panel folded away (the button at the top right, ⌘⌥P) */
 .app.bottom-min .devices { display: none; }
 .app.bottom-min.dock-min { grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 0px var(--status-h) !important; }
@@ -286,12 +286,12 @@ button { cursor: default; }
   grid-template-columns: 0px minmax(0, 1fr) !important;
   grid-template-areas: "appbar appbar" "top top" "main main" "main main" "status status" !important;
 }
-.app.bottom-min:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "browser main" "dock main" "status status"; }
-.app.browser-min.bottom-min:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "dock main" "dock main" "status status"; }
+.app.bottom-min:not(.dock-min) { --bottom-h: 0px; grid-template-areas: "appbar appbar" "top top" "side main" "side main" "status status"; }
+.app.browser-min.bottom-min:not(.dock-min) { --bottom-h: 0px; grid-template-areas: "appbar appbar" "top top" "side main" "side main" "status status"; }
 .app[data-view="review"] { --bottom-h: 0px; }               /* the Review view has no use for the panel: its row goes to the findings */
 .app[data-view="review"] .devices { display: none; }
 .app[data-view="review"].dock-min { grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 0px var(--status-h); }
-.app[data-view="review"]:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "browser main" "dock main" "status status"; }
+.app[data-view="review"]:not(.dock-min) { --bottom-h: 0px; grid-template-areas: "appbar appbar" "top top" "side main" "side main" "status status"; }
 .app:not(.bottom-min) #btnShowBottom { display: none; }
 .engine-notice {
   position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
@@ -304,10 +304,13 @@ button { cursor: default; }
 }
 .connect-pop .eng-log { max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-xs); }
 .topbar { grid-area: top; }
-.browser { grid-area: browser; }
+.sidecol { grid-area: side; display: flex; flex-direction: column; gap: 1px; min-width: 0; min-height: 0; background: var(--line); overflow: hidden; }
+/* Library on top at the height of its folders (the splitter sets --br-h, clamped in assistant.js), AI Chat takes the rest */
+.sidecol > .browser { flex: 0 0 var(--br-h, auto); max-height: calc(100% - 170px); }
+.sidecol > .assistant { flex: 1 1 0; }
+.app.dock-min .sidecol > .browser { flex: 1 1 auto; max-height: none; }
 .main { grid-area: main; }
 .devices { grid-area: dev; }
-.assistant { grid-area: dock; }
 .status { grid-area: status; }
 .topbar, .browser, .main, .devices, .assistant, .status { background: var(--bg1); min-width: 0; min-height: 0; }
 
@@ -392,7 +395,7 @@ button { cursor: default; }
   display: flex; flex-wrap: wrap; align-items: center; align-content: center;
   gap: 5px var(--s3); padding: 4px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
 }
-.brand { display: flex; align-items: center; gap: var(--s2); min-width: 0; flex: 0 1 auto; max-width: 240px; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 0 1 auto; max-width: 340px; overflow: hidden; }
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
 .brand-name { font-weight: 650; color: var(--tx0); letter-spacing: .01em; font-size: var(--fs-m); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); flex: 0 0 auto; min-width: 6ch; max-width: 18ch; }
@@ -490,9 +493,8 @@ button { cursor: default; }
   letter-spacing: 0.02em; transition: background 80ms ease, color 80ms ease;
 }
 .ptog:hover { color: var(--tx0); border-color: var(--tx2); }
-.ptog.on { background: color-mix(in srgb, var(--acc) 22%, var(--bg2)); color: var(--tx0); border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
+.ptog.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
 .ptog.ai-pill { padding: 0 10px; font-size: 12px; }
-.ptog.ai-pill.on { background: color-mix(in srgb, var(--acc) 22%, var(--bg2)); border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
 
 /* ───────────── bottom-right Ask AI bubble (in-line with status bar) & popup ───────────── */
 .ai-fab {
@@ -519,7 +521,7 @@ button { cursor: default; }
 .dj-map-tag { font-size: var(--fs-2xs); color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 /* ───────────── resizable left sidebar, popout menu & mini FX strip ───────────── */
-.browser { position: relative; min-height: 160px; overflow: hidden; }
+.browser { position: relative; min-height: 120px; overflow: hidden; }
 .assistant { position: relative; min-height: 150px; overflow: hidden; }
 .devices { min-height: 140px; overflow: hidden; }
 .main { min-width: 360px; min-height: 180px; }
@@ -533,29 +535,41 @@ button { cursor: default; }
   background: transparent; transition: background 120ms ease;
 }
 .as-resize:hover, .as-resize.dragging { background: color-mix(in srgb, var(--ai) 65%, transparent); }
-.br-mode-bar { display: flex; gap: 4px; padding: 6px 8px 4px; border-bottom: 1px solid var(--line); background: var(--bg2); flex: none; }
-.br-mode-bar button {
-  flex: 1; padding: 4px 6px; font-size: var(--fs-xs); font-weight: 600; border-radius: 5px;
-  border: 1px solid var(--line); background: var(--bg1); color: var(--tx2); cursor: pointer; white-space: nowrap;
-}
-.br-mode-bar button.on { background: var(--acc); color: var(--acc-ink); border-color: transparent; }
+.dev-resize { position: absolute; top: 0; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 25; background: transparent; transition: background 120ms ease; }
+.dev-resize:hover, .dev-resize.dragging { background: color-mix(in srgb, var(--acc) 55%, transparent); }
+.sidecol { position: relative; }
 .br-fx { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .br-fx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.br-fx-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 7px; padding: 7px; display: flex; flex-direction: column; gap: 5px; }
+.br-fx-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 7px; padding: 7px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .br-fx-card .dj-knob-head { font-size: 11px; }
+.br-fx-card input[type="range"] { width: 100%; accent-color: var(--acc); }
+/* the Browser pop-out: docked to the column's right edge, full column height, its own scroll; folders stay in the column */
 .br-popout {
-  position: fixed; z-index: 80; width: 280px; max-height: 62vh; overflow-y: auto;
-  background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow);
-  padding: 8px; display: flex; flex-direction: column; gap: 4px;
+  position: fixed; z-index: 80; width: 320px; min-width: 260px; max-width: 560px;
+  background: var(--bg1); border: 1px solid var(--line2); border-left: 0; border-radius: 0 10px 10px 0;
+  box-shadow: 10px 0 28px rgba(0,0,0,.38); display: flex; flex-direction: column; overflow: hidden;
 }
-.br-popout-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 6px 6px; border-bottom: 1px solid var(--line); font-weight: 700; font-size: var(--fs-s); color: var(--tx0); }
-.br-popout-item {
-  display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 8px;
-  border-radius: 6px; border: 0; background: transparent; color: var(--tx0); font-size: var(--fs-s);
-  cursor: pointer; text-align: left; width: 100%;
+.br-popout[hidden] { display: none; }
+.br-popout-head { flex: none; display: flex; align-items: center; gap: var(--s3); height: 34px; padding: 0 var(--s3) 0 var(--s5); border-bottom: 1px solid var(--line); background: var(--bg2); }
+.br-pop-title { font-weight: 700; font-size: var(--fs-s); color: var(--tx0); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-pop-count { color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); margin-right: auto; }
+.br-pop-sort { flex: none; height: 22px; background: var(--bg3); color: var(--tx1); border: 1px solid var(--line2); border-radius: var(--r2); font-size: var(--fs-xs); padding: 0 4px; }
+.br-pop-x { flex: none; }
+.br-popout .br-items { flex: 1; min-height: 0; }
+.br-popout .br-item.folder { position: sticky; top: 0; z-index: 1; background: var(--bg1); border-bottom: 1px solid var(--line); margin-top: var(--s2); }
+.br-pop-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; background: transparent; transition: background 120ms ease; }
+.br-pop-resize:hover, .br-pop-resize.dragging { background: color-mix(in srgb, var(--acc) 55%, transparent); }
+.br-cat.open { background: var(--bg3); color: var(--tx0); box-shadow: inset 2px 0 0 var(--acc); }
+/* the Controls popup (mini FX rack) */
+.ctl-pop {
+  position: fixed; right: 16px; bottom: 44px; z-index: 85; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 120px);
+  display: flex; flex-direction: column; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden;
 }
-.br-popout-item:hover { background: var(--bg4); }
-.br-popout-item small { color: var(--tx2); font-size: var(--fs-xs); }
+.ctl-pop[hidden] { display: none; }
+.ctl-head { flex: none; display: flex; align-items: center; gap: var(--s3); height: 32px; padding: 0 var(--s3) 0 var(--s5); background: var(--bg2); border-bottom: 1px solid var(--line); cursor: move; user-select: none; }
+.ctl-head span { font-weight: 700; color: var(--tx0); }
+.ctl-head small { color: var(--tx3); margin-right: auto; }
+.ctl-body { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 
 /* ───────────── DJ Mode hardware gear themes (Waves-style analog / retro / modern) ───────────── */
 .dj-rotary {
@@ -724,7 +738,7 @@ button { cursor: default; }
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .arr-tools button:hover { background: var(--bg4); color: var(--tx0); }
-.arr-tools button.on { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); font-weight: 700; }
+.arr-tools button.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); font-weight: 600; }   /* v0.4.5 look: accent text on a quiet button, never a solid fill */
 .arr-tools .arr-grid-ctl { display: flex; align-items: center; gap: 2px; }
 .arr-tools .grid-div { height: 20px; padding: 0 3px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font: 500 var(--fs-2xs)/1 var(--mono); }
 .arr-tools .grid-div:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
@@ -755,10 +769,9 @@ button { cursor: default; }
 /* the meter stands beside the grid (in its last column's place) and is always as tall as the row: a canvas keeps the
    height it was last drawn at, and must never be what makes a short row's content too tall */
 .th .meter-v { position: absolute; right: 10px; top: 3px; height: calc(100% - 6px) !important; border-radius: 1px; width: 6px; }
-.th.return, .th.master { position: sticky; z-index: 4; background: var(--bg2); }
-.th.master { bottom: 0; border-top: 1px solid var(--line2); }
-.th.return { bottom: 38px; }
-.th.return + .th.return { bottom: 38px; }
+/* returns and Master scroll with their lanes (pinning only the headers put them beside other tracks' lanes) */
+.th.return, .th.master { background: var(--bg2); }
+.th.master { border-top: 1px solid var(--line2); }
 .th .th-name small.th-kit { color: var(--acc); cursor: pointer; }
 .th .th-name small.th-kit:hover, .th .th-name small.th-kit:focus-visible { text-decoration: underline; outline: none; }
 .th.take .th-name b { font-weight: 500; color: var(--tx1); }
@@ -907,10 +920,10 @@ button { cursor: default; }
 .dev-t small { margin-left: auto; color: var(--tx3); font-size: var(--fs-xs); flex-shrink: 0; white-space: nowrap; }
 .dev-b { flex: 1; display: flex; gap: var(--s4); padding: var(--s4); align-items: flex-start; }
 .dev-b .viz { width: 200px; height: 100%; min-height: 110px; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r1); display: block; }
-.params { display: grid; grid-template-columns: repeat(var(--cols, 2), 56px); gap: var(--s4) var(--s2); align-content: start; }
+.params { display: grid; grid-template-columns: repeat(var(--cols, 2), 68px); gap: var(--s4) var(--s2); align-content: start; }
 .param { display: flex; flex-direction: column; align-items: center; gap: var(--s1); }
-.param .label { font-size: var(--fs-2xs); letter-spacing: .05em; white-space: nowrap; max-width: 56px; overflow: hidden; text-overflow: ellipsis; }
-.param .pv { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx1); white-space: nowrap; max-width: 58px; overflow: hidden; text-overflow: ellipsis; }
+.param .label { font-size: var(--fs-2xs); letter-spacing: .05em; white-space: nowrap; max-width: 68px; overflow: hidden; text-overflow: ellipsis; }
+.param .pv { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx1); white-space: nowrap; max-width: 68px; overflow: hidden; text-overflow: ellipsis; }
 .param.ai .pv { color: var(--ai); }
 .param.ai .knob { --c: var(--ai); }
 .dev-add { flex: none; width: 120px; border: 1px dashed var(--line2); border-radius: var(--r2); display: grid; place-items: center; color: var(--tx3); text-align: center; padding: var(--s4); font-size: var(--fs-xs); }
@@ -994,8 +1007,9 @@ button { cursor: default; }
 .br-search input { width: 100%; height: 22px; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); padding: 0 var(--s4) 0 22px; color: var(--tx0); outline: none;
   background-image: radial-gradient(circle at 10px 10px, transparent 3.5px, var(--tx3) 4px, transparent 5px); background-repeat: no-repeat; }
 .br-search input:focus { border-color: var(--acc); }
-.br-cols { flex: 1; min-height: 0; display: grid; grid-template-rows: auto minmax(0,1fr); }
-.br-cats { padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+.br-cats { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s2) 0 var(--s3); }
+.br-cat { cursor: pointer; }
+.br-cat small { flex: none; }
 .br-group { padding: var(--s3) var(--s5) var(--s1); }
 .br-cat { height: 20px; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s5); color: var(--tx1); }
 .br-cat svg { width: 12px; height: 12px; color: var(--tx3); flex: none; }
@@ -1055,6 +1069,8 @@ button { cursor: default; }
 .as-head { min-width: 0; overflow: hidden; }                   /* a narrow dock never widens the page: the tag gives way first */
 .as-head .t, .as-head .seg, .as-head .tbtn { flex: none; }
 .as-head .demo-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant { container-type: inline-size; }
+@container (max-width: 330px) { .as-head .demo-tag { display: none; } }   /* too narrow for the tag: the status bar already says Demo */
 .as-head .seg button { height: 18px; padding: 0 var(--s4); font-size: var(--fs-xs); }
 .as-head .tbtn { width: 22px; height: 18px; }
 .as-head .tbtn svg { width: 11px; height: 11px; }
@@ -1285,7 +1301,7 @@ button { cursor: default; }
 /* phone / very narrow windows (<=600 px): single column, devices stack under lanes, Assistant collapses to a bar */
 @media (max-width: 600px) {
   :root { --browser-w: 0px; --dock-w: 0px; --bottom-h: 180px; }
-  .app, .app.dock-short {
+  .app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) var(--bottom-h) auto var(--status-h);
     grid-template-areas:

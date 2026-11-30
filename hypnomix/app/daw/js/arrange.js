@@ -1013,8 +1013,10 @@
     }
     ctx.globalAlpha = 1;
     // bars
-    const RL = HX.grid.lines(S.ui.scrollX, B(w), z).filter((gl) => gl.kind === 'bar');
-    const minPx = 34; let every = 1; while (every * RL.barPx < minPx && every < 1024) every *= 2;
+    const GL = HX.grid.lines(S.ui.scrollX, B(w), z), RL = GL.filter((gl) => gl.kind === 'bar');
+    /* the filtered list loses barPx: read it from the full one, or every bar number is drawn and they overlap */
+    const barPx = GL.barPx || (RL.length > 1 ? (RL[1].at - RL[0].at) * z : 999);
+    const minPx = 34; let every = 1; while (every * barPx < minPx && every < 1024) every *= 2;
     ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'alphabetic';
     for (const gl of RL) {
       const x = Math.round(X(gl.at)) + 0.5;
@@ -1563,33 +1565,56 @@
       }
       if (e.shiftKey) { /* shift-drag sets the loop */
         const s0 = snap(B(x));
-        const mv = (ev) => { const s1 = snap(B(ev.clientX - rect.left)); S.session.loop.start = Math.min(s0, s1); S.session.loop.end = Math.max(s0, s1) || s0 + 4; S.session.loop.on = true; A.dirty = true; HX.emit('transport'); };
+        const mv = (ev) => { const s1 = snap(B(ev.clientX - rect.left)); S.session.loop.start = Math.min(s0, s1); S.session.loop.end = Math.max(s0, s1) || s0 + 4; if (S.session.loop.end + 16 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil((S.session.loop.end + 16) / 4) * 4; S.session.loop.on = true; A.dirty = true; HX.emit('transport'); };
         topCv.addEventListener('pointermove', mv);
         topCv.addEventListener('pointerup', () => { topCv.removeEventListener('pointermove', mv); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); }, { once: true });
         return;
       }
       const lh = loopHit(x, y);
       if (lh) {
+        /* Like Live, the brace is not held inside the song: it can go past the last clip, the timeline grows with it
+           (S.session.lengthBeats) and the view scrolls while the pointer is held at either edge. */
         const Lp = S.session.loop, origStart = Lp.start, origEnd = Lp.end, grabBeat = B(x), minLen = 0.25;
-        let moved = false;
-        const mv = (ev) => {
-          /* a few pixels of hand shake during a click is still a click (it places the playhead) */
-          if (!moved && Math.abs(ev.clientX - rect.left - x) < 3) return;
+        let moved = false, lastEv = null, edgeTimer = null;
+        const grow = (beat) => { if (beat + 16 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil((beat + 16) / 4) * 4; };
+        const apply = (ev) => {
           const cur = B(ev.clientX - rect.left);
           const free = ev.metaKey || ev.altKey;
           const sn = (b) => (free ? b : snap(b));
           if (lh === 'loopL') {
             Lp.start = HX.clamp(sn(cur), 0, origEnd - minLen);
           } else if (lh === 'loopR') {
-            Lp.end = HX.clamp(sn(cur), origStart + minLen, S.session.lengthBeats);
+            Lp.end = Math.max(sn(cur), origStart + minLen);
+            grow(Lp.end);
           } else {
             const len = origEnd - origStart;
-            const ns = HX.clamp(sn(origStart + (cur - grabBeat)), 0, Math.max(0, S.session.lengthBeats - len));
+            const ns = Math.max(0, sn(origStart + (cur - grabBeat)));
             Lp.start = ns; Lp.end = ns + len;
+            grow(Lp.end);
           }
           moved = true; A.dirty = true; HX.emit('transport');
         };
+        const edgeStep = () => {
+          edgeTimer = null;
+          if (!lastEv) return;
+          const px = lastEv.clientX - rect.left, edge = 24;
+          const dir = px > rect.width - edge ? 1 : px < edge ? -1 : 0;
+          if (!dir) return;
+          const step = (40 / S.ui.zoom) * dir;
+          if (dir > 0) grow(B(rect.width) + step);
+          S.ui.scrollX = Math.max(0, S.ui.scrollX + step); clampScroll(); A.pauseFollow && A.pauseFollow();
+          apply(lastEv);
+          edgeTimer = setTimeout(edgeStep, 40);
+        };
+        const mv = (ev) => {
+          /* a few pixels of hand shake during a click is still a click (it places the playhead) */
+          if (!moved && Math.abs(ev.clientX - rect.left - x) < 3) return;
+          lastEv = ev;
+          apply(ev);
+          if (!edgeTimer) edgeStep();
+        };
         const up = () => {
+          clearTimeout(edgeTimer); edgeTimer = null; lastEv = null;
           topCv.removeEventListener('pointermove', mv);
           topCv.removeEventListener('pointerup', up);
           topCv.removeEventListener('pointercancel', up);

@@ -1,0 +1,95 @@
+"""v1.0.0 Studio UI pass (owner feedback 2026-11-30): pins the fixes so they do not drift back.
+
+- the loop brace is not held inside the song (it stopped near bar 21 on a song whose last clip ended near bar 17)
+- the ruler's bar numbers thin out when bars are narrow (they were all drawn, on top of each other)
+- lit toggles are the v0.4.5 look again: accent text on a quiet fill, never a solid accent fill
+- the left column: Library folders on top, AI Chat below; a folder's items open only in the pop-out (sorted by type,
+  resizable); no Files / Plugins / Controls buttons above it; Controls is a popup from the bottom bar
+- every movable edge has limits (column width, Library/AI split, Devices height, pop-out width)
+"""
+import re
+import unittest
+from pathlib import Path
+
+DAW = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw"
+
+
+def read(rel):
+    return (DAW / rel).read_text(encoding="utf-8")
+
+
+class LoopBrace(unittest.TestCase):
+    def test_the_brace_end_and_body_are_not_clamped_to_the_song_length(self):
+        js = read("js/arrange.js")
+        drag = js[js.index("const lh = loopHit(x, y);\n      if (lh) {"):js.index("if (y < TOP_OVW + TOP_SEC) {\n        const loc")]
+        self.assertNotIn("S.session.lengthBeats);", drag.split("const grow")[1].split("const edgeStep")[0])
+        self.assertIn("grow(Lp.end)", drag)                       # the timeline grows with the brace
+        self.assertIn("edgeStep", drag)                           # held at an edge, the view scrolls
+        self.assertIn("clearTimeout(edgeTimer)", drag)            # and stops on release
+
+    def test_ruler_numbers_thin_out_using_the_unfiltered_bar_width(self):
+        js = read("js/arrange.js")
+        self.assertIn("GL.barPx", js)
+        self.assertNotIn("every * RL.barPx", js)
+
+
+class CalmToggles(unittest.TestCase):
+    def test_lit_toggles_are_accent_text_not_a_solid_fill(self):
+        for f in ("css/app.css", "css/live.css"):
+            css = read(f)
+            for m in re.finditer(r"\.ptog\.on \{([^}]*)\}", css):
+                self.assertNotRegex(m.group(1), r"background: var\(--acc\);", f)
+                self.assertIn("color: var(--acc)", m.group(1), f)
+        app = read("css/app.css")
+        self.assertNotIn(".br-mode-bar button.on", app)
+
+
+class LeftColumn(unittest.TestCase):
+    def test_library_and_ai_chat_share_one_column(self):
+        html = read("index.html")
+        i, j, k = html.index('id="sidecol"'), html.index('id="browser"'), html.index('id="assistant"')
+        self.assertTrue(i < j < k < html.index('id="main"'))
+        css = read("css/app.css")
+        self.assertIn('"side main"', css)
+        self.assertNotRegex(css, r'"browser main"|"dock main"|"dock dev"')
+
+    def test_no_mode_buttons_above_the_browser_and_items_only_in_the_popout(self):
+        js = read("js/browser.js")
+        self.assertNotIn("br-mode-bar", js)
+        self.assertNotIn("'Files')", js)
+        mount = js[js.index("HX.mountBrowser = function"):js.index("function pick(id, anchorEl)")]
+        self.assertIn("pop = h('div.br-popout'", mount)
+        self.assertIn("list, prevWrap, popResize", mount)         # the items and the preview live in the pop-out
+        self.assertIn("root.append(h('div.br-search', null, search), cats, pop)", mount)
+
+    def test_popout_sorts_by_type_and_resizes_within_limits(self):
+        js = read("js/browser.js")
+        self.assertIn("function sortRows(", js)
+        self.assertIn("'Dynamics'", js)
+        self.assertIn("POP_MIN = 260, POP_MAX = 560", js)
+        self.assertIn("HX.clamp(Math.round(w0 + ev.clientX - x0), POP_MIN, POP_MAX)", js)
+
+    def test_controls_is_a_popup_from_the_bottom_bar(self):
+        self.assertIn('id="togControls"', read("index.html"))
+        js = read("js/browser.js")
+        self.assertIn("HX.toggleControls = function", js)
+        self.assertIn("set('togControls'", read("js/app.js"))
+
+    def test_resize_edges_have_limits(self):
+        js = read("js/browser.js")
+        self.assertIn("Math.max(240, Math.min(420,", js)          # column width
+        a = read("js/assistant.js")
+        self.assertIn("Math.max(120, Math.min(ch - 170, v))", a)  # Library / AI Chat split
+        app = read("js/app.js")
+        self.assertIn("Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v))", app)   # Devices height
+        self.assertIn("dev-resize", read("css/app.css"))
+
+
+class HeadersMatchLanes(unittest.TestCase):
+    def test_returns_and_master_headers_are_not_pinned_apart_from_their_lanes(self):
+        css = read("css/app.css")
+        self.assertNotRegex(css, r"\.th\.return, \.th\.master \{[^}]*position: sticky")
+
+
+if __name__ == "__main__":
+    unittest.main()

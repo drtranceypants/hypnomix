@@ -306,7 +306,6 @@
     { group: 'Interface', label: 'Key Map mode', keys: '⌥⌘K', binds: ['Mod+Alt+K'] },
     { group: 'Assistant', label: 'Approve / cancel newest card', keys: '⏎  Esc', binds: ['Enter', 'Escape'] },
     { group: 'Assistant', label: 'Hide / show the Assistant', keys: '⌥⌘A', binds: ['Mod+Alt+A'] },
-    { group: 'Assistant', label: 'Assistant full height / beside devices', keys: '⌘⇧J', binds: ['Mod+Shift+J'] },
 
     /* Session view */
     { group: 'Session', label: 'Launch scene', keys: '1 – 8', binds: ['1', '2', '3', '4', '5', '6', '7', '8'] },

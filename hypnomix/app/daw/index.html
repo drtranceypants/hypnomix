@@ -199,8 +199,12 @@
     </div>
   </header>
 
-  <!-- ───────────── browser ───────────── -->
+  <!-- ───────────── left column: Library (folders) on top, AI Chat below; the folders' items open in the pop-out ───────────── -->
+  <div class="sidecol" id="sidecol">
   <aside class="browser" id="browser"></aside>
+  <!-- assistant dock (AI Chat) -->
+  <section class="assistant" id="assistant"></section>
+  </div>
 
   <!-- ───────────── main view ───────────── -->
   <main class="main" id="main">
@@ -216,15 +220,14 @@
   <!-- ───────────── device chain ───────────── -->
   <section class="devices" id="devices"></section>
 
-  <!-- ───────────── assistant dock ───────────── -->
-  <section class="assistant" id="assistant"></section>
 
   <!-- ───────────── status / info view ───────────── -->
   <footer class="status">
     <div class="panel-toggles" id="panelToggles" role="group" aria-label="Show or hide DAW sections">
       <button type="button" class="ptog on" id="togTopbar" aria-pressed="true" data-info="Show or hide the Top transport bar">Top Bar</button>
-      <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Left Sidebar (Library &amp; Mini FX) · ⌘⌥B">Library</button>
+      <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
+      <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Controls: the mini FX rack (filter, washout, phaser, width, pump, warmth and the bus levels) in a small floating panel">Controls</button>
       <button type="button" class="ptog ai-pill on" id="togAssistant" aria-pressed="true" data-info="Show or hide AI Chat in the bottom-left corner · ⌥⌘A">AI</button>
     </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>

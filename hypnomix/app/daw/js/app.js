@@ -20,9 +20,10 @@
     set('togTopbar', !app.classList.contains('top-min'));
     const narrow = window.matchMedia && window.matchMedia('(max-width: 1100px)').matches;   /* the layout hides the Library below 1101 px */
     set('togBrowser', !narrow && !app.classList.contains('browser-min'));
-    { const tb = HX.$('#togBrowser'); if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Left Sidebar (Library & Mini FX) · ⌘⌥B'; } }
+    { const tb = HX.$('#togBrowser'); if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B'; } }
     set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
     set('togAssistant', !app.classList.contains('dock-min'));
+    set('togControls', !!(HX.controlsOpen && HX.controlsOpen()));
   };
   if (window.matchMedia) { const mq = window.matchMedia('(max-width: 1100px)'); if (mq.addEventListener) mq.addEventListener('change', () => HX.syncPanelToggles()); }
   HX.toggleTopbar = function () {
@@ -34,12 +35,14 @@
   };
   HX.toggleBrowser = function () {
     const on = app.classList.toggle('browser-min');
+    if (on && HX.browserPopout) HX.browserPopout.close();
     HX.prefs.set('browserMin', !!on);
     HX.arrange.dirty = true;
     HX.syncPanelToggles();
   };
   { const tt = HX.$('#togTopbar'); if (tt) tt.onclick = () => HX.toggleTopbar(); }
   { const tb = HX.$('#togBrowser'); if (tb) tb.onclick = () => HX.toggleBrowser(); }
+  { const tc = HX.$('#togControls'); if (tc) tc.onclick = () => HX.toggleControls && HX.toggleControls(); }
   /* ── Ableton-style Automation Arm (live parameter automation recording) ── */
   HX.autoArm = false;
   HX.setEngineStatus = function (msg) {
@@ -1018,7 +1021,6 @@
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); const b = HX.$('#btnKeyMap'); if (b) b.click(); return; }   /* Key Map mode (⌘K stays the Assistant palette) */
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
-    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; }
     if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
@@ -1125,6 +1127,26 @@
   { const b = HX.prefs.get('bottom', 'devices'); if (b === 'devices' || b === 'clip') HX.S.ui.bottom = b; }
   HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountRecord && HX.mountRecord(); HX.mountAssistant();
   HX.emit('session');
+  /* the Devices / Clip panel's top edge: drag to give the lanes or the devices more room (150 px up to the window less
+     300 px, so the lanes and the transport always keep their text); double-click puts the default back */
+  {
+    const app = HX.$('#app'), dev = HX.$('#devices');
+    const clampDev = (v) => Math.round(Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v)));
+    const saved = HX.prefs.get('bottomH', null);
+    if (saved && saved >= 150 && saved <= 1200) app.style.setProperty('--bottom-h', clampDev(saved) + 'px');
+    const hd = HX.h('div.dev-resize', { title: 'Drag up or down to resize the Devices / Clip panel · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
+    hd.ondblclick = () => { app.style.removeProperty('--bottom-h'); HX.prefs.set('bottomH', null); HX.arrange.dirty = true; };
+    hd.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); hd.classList.add('dragging');
+      const y0 = e.clientY, h0 = dev.getBoundingClientRect().height;
+      const mv = (ev) => { app.style.setProperty('--bottom-h', clampDev(h0 + (y0 - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
+      const up = () => { hd.classList.remove('dragging'); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); HX.prefs.set('bottomH', Math.round(dev.getBoundingClientRect().height)); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+    };
+    dev.style.position = dev.style.position || 'relative';
+    dev.append(hd);
+  }
   if (HX.prefs.get('topMin', false) === true) HX.$('#app').classList.add('top-min');
   if (HX.prefs.get('browserMin', false) === true) HX.$('#app').classList.add('browser-min');
   if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */

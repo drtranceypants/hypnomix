@@ -356,53 +356,119 @@
   HX.refreshBrowserPlugins = refreshPlugins;
   HX.rescanBrowserPlugins = rescanPlugins;
 
-  let sidebarMode = 'files', popoutEl = null, popoutTimer = null;
+  /* ── the pop-out: a folder's items open beside the column (the column itself keeps only the folders, so the room
+     below them is AI Chat's). It stays open until ×, Esc, the folder is clicked again or a click lands elsewhere; its
+     right edge resizes it (260 to 560 px, kept), and its items are sorted by type (Live's way) or by name. ── */
+  let pop = null, popTitle = null, popCount = null, popOpen = false, sortMode = 'type';
+  const POP_MIN = 260, POP_MAX = 560;
+  function popWidth() {
+    const saved = HX.prefs ? +HX.prefs.get('browserPopW', 0) : 0;
+    return HX.clamp(saved || 320, POP_MIN, POP_MAX);
+  }
+  function placePopout() {
+    if (!pop || !popOpen) return;
+    const col = HX.$('#sidecol') || root;
+    if (!col || !col.getBoundingClientRect) return;
+    const r = col.getBoundingClientRect();
+    const room = Math.max(POP_MIN, window.innerWidth - r.right - 240);      /* the lanes keep at least 240 px */
+    pop.style.left = Math.round(r.right) + 'px';
+    pop.style.top = Math.round(r.top) + 'px';
+    pop.style.height = Math.round(r.height) + 'px';
+    pop.style.width = Math.min(popWidth(), room) + 'px';
+  }
+  function popTitleFor(id) {
+    if (query) return 'Search';
+    const c = HX.BROWSER.cats.concat(HX.BROWSER.places).find((c) => c.id === id);
+    return placeName(id) || (c ? c.name : id);
+  }
+  function openPopout() {
+    if (!pop) return;
+    popOpen = true; pop.hidden = false;
+    popTitle.textContent = popTitleFor(cat);
+    placePopout();
+  }
   function closePopout() {
-    clearTimeout(popoutTimer);
-    if (popoutEl) { popoutEl.remove(); popoutEl = null; }
+    if (!pop || !popOpen) return;
+    popOpen = false; pop.hidden = true;
+    if (previewing) stopPreview();
+    HX.$$('.br-cat.open', root).forEach((r) => r.classList.remove('open'));
   }
+  HX.browserPopout = { open: () => openPopout(), close: closePopout, isOpen: () => popOpen };
   document.addEventListener('pointerdown', (e) => {
-    if (popoutEl && !popoutEl.contains(e.target) && !e.target.closest('.br-cat')) closePopout();
-  });
-  document.addEventListener('pointermove', (e) => {
-    if (!popoutEl || !root) return;
-    const br = root.getBoundingClientRect();
-    const pr = popoutEl.getBoundingClientRect();
-    const inUnion = e.clientX >= br.left && e.clientX <= pr.right + 8 && e.clientY >= Math.min(br.top, pr.top) && e.clientY <= Math.max(br.bottom, pr.bottom);
-    if (inUnion) { clearTimeout(popoutTimer); popoutTimer = null; }
-    else if (!popoutTimer) { popoutTimer = setTimeout(closePopout, 140); }
-  });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopout(); });
-
-  function openCategoryPopout(id, anchorEl) {
+    if (!popOpen || !pop) return;
+    if (root && root.contains(e.target)) return;      /* the pop-out is the Browser's child */
+    if (e.target.closest && e.target.closest('.hx-menu, .ctx, [role="menu"]')) return;
     closePopout();
-    const listItems = items();
-    if (!anchorEl || !root) return;
-    const br = root.getBoundingClientRect();
-    const title = (HX.BROWSER.cats.concat(HX.BROWSER.places).find((c) => c.id === id) || { name: id }).name;
-    const pop = h('div.br-popout', {
-      style: {
-        left: Math.min(window.innerWidth - 290, Math.round(br.right)) + 'px',
-        top: Math.round(br.top) + 'px',
-        height: Math.round(br.height) + 'px',
-        maxHeight: Math.round(br.height) + 'px',
-        borderRadius: '0 10px 10px 0',
-      },
-    },
-      h('div.br-popout-head', null, h('span', null, title), h('button', { type: 'button', onclick: closePopout, style: { background: 'none', border: 0, color: 'var(--tx2)', cursor: 'pointer', fontSize: '15px' } }, '×')));
-    if (!listItems.length) {
-      pop.append(h('div', { style: { padding: '10px', color: 'var(--tx2)', fontSize: 'var(--fs-xs)' } }, 'No items in this folder'));
-    } else {
-      listItems.slice(0, 60).forEach((it) => {
-        pop.append(h('button.br-popout-item', {
-          type: 'button',
-          onclick: () => { activate(id, it); closePopout(); },
-        }, h('span', null, it.name), it.sub ? h('small', null, it.sub) : null));
-      });
-    }
-    document.body.append(pop);
-    popoutEl = pop;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !popOpen) return;
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;   /* a dialog's Esc is its own */
+    if (document.activeElement === HX.browserSearch && query) return;      /* Esc in Search clears it first */
+    closePopout();
+  });
+  if (window.addEventListener) window.addEventListener('resize', () => placePopout());
+
+  /* Live-style type of a row, for sorting and the headers in the pop-out */
+  const TYPE_RULES = [
+    [/de-?ess|compress|comp\b|limit|expander|gate|dynamic|transient|glue|leveler|sidechain/i, 'Dynamics'],
+    [/\beq\b|equali|filter|pass\b|high\/low|tilt|graphic/i, 'EQ & Filters'],
+    [/reverb|hall|room|plate|delay|echo|verb/i, 'Delay & Reverb'],
+    [/chorus|flang|phas|tremolo|wobble|vibrato|ensemble|rotary|pan\b|width|stereo/i, 'Modulation'],
+    [/saturat|distort|drive|tape|crush|amp\b|warm|fuzz|clip/i, 'Distortion & Saturation'],
+    [/pitch|tune|align|harmon|vocal/i, 'Pitch & Vocals'],
+    [/utility|gain|meter|analy|scope|tuner|scan|check|dehiss|smooth|noise/i, 'Utility & Repair'],
+  ];
+  const MIDI_RULES = [[/arp/i, 'Arpeggiators'], [/chord|harm/i, 'Chords'], [/scale|pitch|transpos/i, 'Pitch & Scale'], [/velocity|random|humani|groove/i, 'Feel & Velocity'], [/echo|repeat|delay/i, 'Note Echo & Repeat']];
+  const INST_RULES = [[/drum|kit|808|909|perc/i, 'Drums'], [/sampl|sf2|rompler/i, 'Samplers'], [/piano|keys|organ|rhodes|wurl|clav/i, 'Keys & Pianos'], [/string|pad|choir|orchestr/i, 'Strings & Pads'], [/synth|mono|poly|bass|lead|fm|wavetable/i, 'Synths']];
+  function typeOf(it, k) {
+    if (it.group) return it.group;
+    const n = (it.name || '') + ' ' + (it.sub || '');
+    const rules = k === 'mfx' ? MIDI_RULES : k === 'inst' ? INST_RULES : (k === 'afx' || k === 'plug' || k === 'hx' || k === 'user') ? TYPE_RULES : null;
+    if (!rules) return '';
+    for (const [re, t] of rules) if (re.test(n)) return t;
+    return 'Other';
   }
+  function sortRows(arr, k) {
+    const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base', numeric: true });
+    if (sortMode === 'name') return arr.slice().sort(byName).map((it) => Object.assign({}, it, { group: undefined, _type: '' }));
+    const typed = arr.map((it) => Object.assign({}, it, { _type: typeOf(it, k) }));
+    if (!typed.some((it) => it._type)) return typed.sort(byName);
+    const fixed = TYPE_RULES.concat(MIDI_RULES, INST_RULES).map((r) => r[1]);
+    const rank = (t) => (t === 'Other' || !t ? 1e6 : fixed.indexOf(t) >= 0 ? fixed.indexOf(t) : 1e3);
+    return typed.sort((a, b) => rank(a._type) - rank(b._type) || String(a._type).localeCompare(String(b._type)) || byName(a, b));
+  }
+
+  /* the Controls popup (the mini FX rack that was a sidebar tab): a small floating panel, opened from the bar at the
+     bottom (Controls) or ⌥⌘K; drag its title to move it, Esc or × closes it */
+  let ctlPop = null;
+  HX.toggleControls = function (force) {
+    const show = force != null ? !!force : !(ctlPop && !ctlPop.hidden);
+    if (!show) { if (ctlPop) ctlPop.hidden = true; HX.syncPanelToggles && HX.syncPanelToggles(); return; }
+    if (!ctlPop) {
+      const body = h('div.ctl-body');
+      const head = h('div.ctl-head', null, h('span', null, 'Controls'), h('small', null, 'Mini FX rack'),
+        h('button.tbtn', { type: 'button', 'aria-label': 'Close Controls', onclick: () => HX.toggleControls(false) }, '×'));
+      ctlPop = h('div.ctl-pop', { role: 'dialog', 'aria-label': 'Controls' }, head, body);
+      ctlPop.hidden = true;
+      head.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        const r = ctlPop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+        const mv = (ev) => {
+          ctlPop.style.left = HX.clamp(ev.clientX - dx, 0, window.innerWidth - r.width) + 'px';
+          ctlPop.style.top = HX.clamp(ev.clientY - dy, 0, window.innerHeight - 40) + 'px';
+          ctlPop.style.right = 'auto'; ctlPop.style.bottom = 'auto';
+        };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ctlPop && !ctlPop.hidden && !(HX.modalOpen && HX.modalOpen())) HX.toggleControls(false); });
+      document.body.append(ctlPop);
+    }
+    renderMiniFx(ctlPop.querySelector('.ctl-body'));
+    ctlPop.hidden = false;
+    HX.syncPanelToggles && HX.syncPanelToggles();
+  };
+  HX.controlsOpen = () => !!(ctlPop && !ctlPop.hidden);
 
   function renderMiniFx(box) {
     box.replaceChildren();
@@ -464,8 +530,8 @@
     });
     box.append(
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
-        h('span.label', null, 'Mini FX Rack'),
-        h('button.btn', { type: 'button', onclick: () => HX.setView && HX.setView('dj') }, 'Full DJ ↗')),
+        h('span.label', null, busLabel + ' bus'),
+        h('button.btn', { type: 'button', onclick: () => { HX.toggleControls(false); HX.setView && HX.setView('dj'); }, 'data-info': 'Open DJ Mode, the full rack' }, 'Full DJ ↗')),
       grid,
       faders
     );
@@ -474,10 +540,11 @@
   HX.mountBrowser = function () {
     root = HX.$('#browser');
     root.innerHTML = '';
+    const app = HX.$('#app');
     const savedW = (HX.prefs ? HX.prefs.get('browserW', null) : null);
-    if (savedW && savedW >= 280 && savedW <= 520) HX.$('#app').style.setProperty('--browser-w', savedW + 'px');
+    if (savedW && savedW >= 240 && savedW <= 420) app.style.setProperty('--browser-w', savedW + 'px');
 
-    const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); } });
+    const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); if (query) openPopout(); else popTitle.textContent = popTitleFor(cat); } });
     search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); } });
     HX.browserSearch = search;
     cats = h('div.br-cats');
@@ -491,69 +558,75 @@
     }, '▶');
     prevName = h('span.br-prev-name', null, 'No sound selected');
     prevMeta = h('small.br-prev-meta');
-
-    const searchWrap = h('div.br-search', null, search);
-    const colsWrap = h('div.br-cols', null, cats, list);
     const prevWrap = h('div.br-preview', { 'data-info': 'Preview of the selected sound: a few seconds, turned down · ■, Esc or transport Play stops it' }, prevBtn, prevName, prevMeta);
-    const fxWrap = h('div.br-fx', { hidden: true });
 
-    const btnFiles = h('button.on', { type: 'button', onclick: () => setMode('files') }, 'Files');
-    const btnPlugins = h('button', { type: 'button', onclick: () => setMode('plugins') }, 'Plugins');
-    const btnFx = h('button', { type: 'button', onclick: () => setMode('fx') }, 'Controls');
-    function setMode(m) {
-      sidebarMode = m;
-      btnFiles.classList.toggle('on', m === 'files');
-      btnPlugins.classList.toggle('on', m === 'plugins');
-      btnFx.classList.toggle('on', m === 'fx');
-      const showBrowser = m !== 'fx';
-      searchWrap.hidden = !showBrowser;
-      colsWrap.hidden = !showBrowser;
-      prevWrap.hidden = !showBrowser;
-      fxWrap.hidden = m !== 'fx';
-      if (m === 'plugins') { cat = 'plug'; renderCats(); renderItems(); }
-      else if (m === 'files' && cat === 'plug') { cat = 'afx'; renderCats(); renderItems(); }
-      else if (m === 'fx') renderMiniFx(fxWrap);
-    }
+    /* the pop-out (built once, shown beside the column) */
+    popTitle = h('span.br-pop-title');
+    popCount = h('small.br-pop-count');
+    const sortSel = h('select.br-pop-sort', { 'aria-label': 'Sort', 'data-info': 'Sort the items: by type (grouped, as Live does) or A to Z',
+      onchange: (e) => { sortMode = e.target.value; HX.prefs && HX.prefs.set('browserSort', sortMode); renderItems(); } },
+      h('option', { value: 'type' }, 'By type'), h('option', { value: 'name' }, 'A–Z'));
+    sortMode = (HX.prefs && HX.prefs.get('browserSort', 'type')) === 'name' ? 'name' : 'type';
+    sortSel.value = sortMode;
+    const popResize = h('div.br-pop-resize', { title: 'Drag to resize · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
+    popResize.ondblclick = () => { HX.prefs && HX.prefs.set('browserPopW', null); placePopout(); };
+    popResize.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); popResize.classList.add('dragging');
+      const x0 = e.clientX, w0 = pop.getBoundingClientRect().width;
+      const mv = (ev) => { const w = HX.clamp(Math.round(w0 + ev.clientX - x0), POP_MIN, POP_MAX); HX.prefs && HX.prefs.set('browserPopW', w); placePopout(); };
+      const up = () => { popResize.classList.remove('dragging'); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+    };
+    if (pop) pop.remove();
+    pop = h('div.br-popout', { role: 'region', 'aria-label': 'Browser items' },
+      h('div.br-popout-head', null, popTitle, popCount, sortSel,
+        h('button.tbtn.br-pop-x', { type: 'button', 'aria-label': 'Close', 'data-info': 'Close · Esc', onclick: closePopout }, '×')),
+      list, prevWrap, popResize);
+    pop.hidden = true;   /* position: fixed, so it sits beside the column though it is the Browser's own child */
 
-    const resizer = h('div.br-resize', { title: 'Drag to resize sidebar' });
+    /* the column's right edge: its width (Library and AI Chat together), 240 to 420 px */
+    const col = HX.$('#sidecol') || root;
+    HX.$$('.br-resize', col).forEach((r) => r.remove());
+    const resizer = h('div.br-resize', { title: 'Drag to resize the column · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
+    resizer.ondblclick = () => { app.style.removeProperty('--browser-w'); HX.prefs && HX.prefs.set('browserW', null); HX.arrange.dirty = true; placePopout(); };
     resizer.onpointerdown = (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       resizer.classList.add('dragging');
       const startX = e.clientX;
-      const startW = root.getBoundingClientRect().width;
+      const startW = col.getBoundingClientRect().width;
       const move = (ev) => {
-        const w = Math.max(280, Math.min(520, Math.round(startW + (ev.clientX - startX))));
-        HX.$('#app').style.setProperty('--browser-w', w + 'px');
-        HX.arrange.dirty = true;
+        const w = Math.max(240, Math.min(420, Math.round(startW + (ev.clientX - startX))));
+        app.style.setProperty('--browser-w', w + 'px');
+        HX.arrange.dirty = true; placePopout();
       };
       const up = () => {
         resizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        const w = Math.round(root.getBoundingClientRect().width);
-        if (HX.prefs) HX.prefs.set('browserW', w);
+        if (HX.prefs) HX.prefs.set('browserW', Math.round(col.getBoundingClientRect().width));
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
     };
 
-    root.append(
-      h('div.br-mode-bar', null, btnFiles, btnPlugins, btnFx),
-      searchWrap,
-      colsWrap,
-      prevWrap,
-      fxWrap,
-      resizer
-    );
+    root.append(h('div.br-search', null, search), cats, pop);
+    col.append(resizer);
     renderCats(); renderItems(); updatePreviewUI();
     SN.load();
     refreshPlugins();
   };
 
   function pick(id, anchorEl) {
-    cat = id; selItem = null; renderCats(); renderItems(); updatePreviewUI();
+    if (popOpen && cat === id && !query && anchorEl) { closePopout(); return; }     /* the open folder again: close it */
+    cat = id; selItem = null;
+    if (query && HX.browserSearch) { HX.browserSearch.value = ''; query = ''; }
+    renderCats(); renderItems(); updatePreviewUI();
     if (SOUND_CATS.includes(id) || placeKey(id)) SN.load();
-    if (anchorEl) openCategoryPopout(id, anchorEl);
+    openPopout();
+    const row = cats && cats.querySelector('[data-cat="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
+    if (row) row.classList.add('open');
   }
   const keyPick = (id) => (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(id); } };
   function renderCats() {
@@ -570,8 +643,8 @@
           type: 'button', 'aria-label': 'Remove ' + p.name, title: 'Remove folder from Places',
           onclick: (e) => { e.stopPropagation(); removePlace(p); },
         }, '×') : null;
-        cats.append(h('div.br-cat' + (cat === p.id ? '.on' : ''), {
-          tabIndex: 0, role: 'button', onclick: (e) => pick(p.id, e.currentTarget), onkeydown: keyPick(p.id),
+        cats.append(h('div.br-cat' + (cat === p.id ? '.on' : '') + (popOpen && cat === p.id ? '.open' : ''), {
+          'data-cat': p.id, tabIndex: 0, role: 'button', onclick: (e) => pick(p.id, e.currentTarget), onkeydown: keyPick(p.id),
           'data-info': p.name + (p.path ? ' · ' + p.path : '') + (p.missing ? ' · this folder is not there now' : ''),
         }, svg(p.kind === 'session' ? 'proj' : p.kind === 'library' ? 'user' : p.kind === 'other' ? 'other' : 'folder'), p.name, h('small', null, p.missing ? '?' : String((d.cats[p.id] || []).length)), rm));
       });
@@ -584,8 +657,9 @@
     cats.append(h('div.br-cat', { onclick: () => HX.leavePage('/#store'), 'data-info': 'Store · get free plug-ins, instruments, drum kits and sample packs' }, svg('plug'), 'Store', h('small', null, '↗')));
   }
   function catRow(c) {
-    const n = c.id === 'snaps' ? S.session.snapshots.length : c.id === 'plug' ? scannedPlugins.length : c.n;
-    return h('div.br-cat' + (cat === c.id ? '.on' : ''), { 'data-cat': c.id, tabIndex: 0, role: 'button', onclick: (e) => pick(c.id, e.currentTarget), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
+    const listed = HX.BROWSER.items[c.id];
+    const n = c.id === 'snaps' ? S.session.snapshots.length : c.id === 'plug' ? scannedPlugins.length : (listed && listed.length ? listed.length : c.n);   /* the count of what the pop-out shows, when it is known */
+    return h('div.br-cat' + (cat === c.id ? '.on' : '') + (popOpen && cat === c.id ? '.open' : ''), { 'data-cat': c.id, tabIndex: 0, role: 'button', onclick: (e) => pick(c.id, e.currentTarget), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
   }
 
   function items() {
@@ -689,6 +763,7 @@
       list.append(bar);
     }
     let arr = items();
+    if (!query) arr = sortRows(arr, cat);
     if (query) {
       arr = [];
       const seen = new Set();                 // a file is listed in its category and in its place: once is enough
@@ -707,6 +782,7 @@
         });
       }
     }
+    if (popCount) popCount.textContent = arr.length ? String(arr.length) : '';
     const more = Math.max(0, arr.length - ROWS_MAX);
     if (more) arr = arr.slice(0, ROWS_MAX);
     if (!arr.length) emptyState();
@@ -717,7 +793,8 @@
         const c = [...HX.BROWSER.cats, ...HX.BROWSER.places].find((c) => c.id === it.cat);
         list.append(h('div.br-item.folder', null, placeName(it.cat) || (c ? c.name : it.cat)));
       }
-      if (!it.cat && it.group && it.group !== lastGroup) { lastGroup = it.group; list.append(h('div.br-item.folder', { title: it.group }, it.group)); }
+      const grp = it._type || it.group;
+      if (!it.cat && grp && grp !== lastGroup) { lastGroup = grp; list.append(h('div.br-item.folder', { title: grp }, grp)); }
       const k = it.cat || cat, snd = isSound(it), key = it.id || it.name;
       const ico = h('i.ico' + (k === 'afx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
       const sub = snd ? fmtMeta(it) : it.sub;

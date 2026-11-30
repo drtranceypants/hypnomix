@@ -27,7 +27,9 @@ class Polish046(unittest.TestCase):
         self.assertIsNotNone(retro)
 
     def test_lit_toolbar_buttons_use_ink(self):
-        self.assertRegex(APP, r"\.arr-tools button\.on \{[^}]*color: var\(--acc-ink\)")
+        # v1: back to the v0.4.5 look (owner, 2026-11-30): a lit toolbar button is accent text on a quiet fill, never solid accent
+        self.assertRegex(APP, r"\.arr-tools button\.on \{[^}]*color: var\(--acc\);")
+        self.assertNotRegex(APP, r"\.arr-tools button\.on \{[^}]*background: var\(--acc\);")
         js = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
         self.assertNotIn("S.ui.snap ? 'var(--acc)'", js)  # inline accent text on an accent button = invisible
 

@@ -30,10 +30,9 @@
       h('button.on', { 'data-t': 'chat', onclick: () => setTab('chat'), 'data-info': 'Chat with the Assistant' }, 'Chat'),
       h('button', { 'data-t': 'history', onclick: () => setTab('history'), 'data-info': 'Undo history: click or press Enter to jump back or forward' }, 'History'),
       h('button', { 'data-t': 'log', onclick: () => setTab('log'), 'data-info': 'Every engine call the UI makes (mock or MCP), newest last' }, 'Log'));
-    const tall = h('button.tbtn', { 'data-info': 'Full height, or beside the device chain · ⌘⇧J', onclick: () => { HX.$('#app').classList.toggle('dock-short'); HX.arrange.dirty = true; }, 'aria-label': 'Change height' }, svg('M5 7l3-3 3 3M5 9l3 3 3-3'));
     const min = h('button.tbtn', { 'data-info': 'Hide the dock · ⌥⌘A brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
-    tagEl = h('span.demo-tag', { 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO · SCRIPTED');
-    root.append(h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), tagEl, tabs, tall, min));
+    tagEl = h('span.demo-tag', { 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO');
+    root.append(h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), tagEl, tabs, min));
     body = h('div.as-body');
     root.append(body);
     pal = h('div.palette', { hidden: true });
@@ -41,25 +40,25 @@
     root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
     bindInput();
     setTag();
-    const savedH = (HX.prefs ? HX.prefs.get('bottomH', null) : null);
-    if (savedH && savedH >= 150 && savedH <= 520) HX.$('#app').style.setProperty('--bottom-h', savedH + 'px');
-    const vResizer = h('div.as-resize', { title: 'Drag up/down to resize AI Chat & Browser height' });
+    /* the splitter between the Library (folders, above) and AI Chat: it sets the Library's height (--br-h), held so
+       neither side ever squeezes its text: Library 120 px to (column - 170 px), AI Chat at least 170 px */
+    const app = HX.$('#app'), col = HX.$('#sidecol') || root.parentElement;
+    const clampBr = (v) => { const ch = (col && col.getBoundingClientRect().height) || window.innerHeight; return Math.round(Math.max(120, Math.min(ch - 170, v))); };
+    const savedBr = HX.prefs ? HX.prefs.get('browserH', null) : null;
+    if (savedBr && savedBr >= 120 && savedBr <= 1600) app.style.setProperty('--br-h', savedBr + 'px');
+    const vResizer = h('div.as-resize', { title: 'Drag up or down: more room for the Library or for AI Chat · double-click: fit the Library to its folders', role: 'separator', 'aria-orientation': 'horizontal' });
+    vResizer.ondblclick = () => { app.style.removeProperty('--br-h'); HX.prefs && HX.prefs.set('browserH', null); };
     vResizer.onpointerdown = (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       vResizer.classList.add('dragging');
-      const startY = e.clientY;
-      const startH = root.getBoundingClientRect().height;
-      const maxH = Math.max(200, Math.min(520, window.innerHeight - 280));
-      const move = (ev) => {
-        const nh = Math.max(150, Math.min(maxH, Math.round(startH + (startY - ev.clientY))));
-        HX.$('#app').style.setProperty('--bottom-h', nh + 'px');
-        HX.arrange.dirty = true;
-      };
+      const br = HX.$('#browser'), startY = e.clientY, startH = br ? br.getBoundingClientRect().height : 300;
+      const move = (ev) => { app.style.setProperty('--br-h', clampBr(startH + (ev.clientY - startY)) + 'px'); HX.arrange.dirty = true; };
       const up = () => {
         vResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        HX.prefs && HX.prefs.set('bottomH', Math.round(root.getBoundingClientRect().height));
+        if (HX.prefs && br) HX.prefs.set('browserH', Math.round(br.getBoundingClientRect().height));
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -350,7 +349,7 @@
   HX._assistant = { realCard, realAnswer, propose, audition, approve, cancel, cards };      /* a seam for the tests (tests/test_daw_assistant.py runs this file with stand-ins) */
   function setTag() {
     if (!tagEl) return;
-    tagEl.textContent = R.on ? 'ASSISTANT' : 'DEMO · SCRIPTED';
+    tagEl.textContent = R.on ? 'LIVE' : 'DEMO';
     tagEl.dataset.info = R.on ? 'The app’s Assistant (' + R.label + '): it reads the session through the engine and asks before every change. Same conversation as the Assistant tab.'
       : 'Scripted demo replies' + (R.why ? ' (' + R.why + ')' : '') + '. The edits they propose are real ops.';
   }
