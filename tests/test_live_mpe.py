@@ -259,3 +259,8 @@ class DrumTrack(unittest.TestCase):
             rep = (out / "IMPORT-REPORT.md").read_text()
             self.assertIn("a drum track, so its per-note", rep)
             self.assertIn("MIDI track (default drum kit)", rep)
+            kit_proc = next(p for p in rt.findall("Processor") if p.get("unique-id") == "urn:ardour:a-fluidsynth")
+            self.assertEqual(kit_proc.find("lv2").get("state-dir"), "state1")
+            ttl = out / "plugins" / kit_proc.get("id") / "state1" / "state.ttl"
+            self.assertTrue(ttl.is_file())
+            self.assertIn("<../../../externals/default-drum-kit.sf2>", ttl.read_text(encoding="utf-8"))

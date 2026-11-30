@@ -1260,7 +1260,7 @@ class Writer:
         if kind == "midi":
             from hypnomix.project import drum_kit as DK
             if tr.get("_default_kit"):
-                DK.attach_default_kit(rt, self.ids, tr["_default_kit"])
+                DK.attach_default_kit(rt, self.ids, tr["_default_kit"], session_dir=self.out)
             elif tr.get("_default_kit_fallback"):
                 DK.attach_silent_label(rt, tr["_default_kit_fallback"])
         return rt

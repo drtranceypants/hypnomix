@@ -9,8 +9,10 @@ crash 49/57, ride 51/53/59, shaker 69/70/82) into the new session's `externals/`
 If the default kit cannot be generated or loaded, callers fall back to the silent-with-label behaviour and
 record why in the track comment and `IMPORT-REPORT.md`.
 """
+import os
 import re
 import shutil
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -18,6 +20,7 @@ DEFAULT_KIT_ID = "gen:kit:clean"
 DEFAULT_KIT_REL = "externals/default-drum-kit.sf2"
 DEFAULT_KIT_LABEL = "Default kit (the original kit could not be loaded)"
 KIT_PLAYER_URI = "urn:ardour:a-fluidsynth"
+DEFAULT_STATE_DIR = "state1"
 
 DRUM_RE = re.compile(
     r"(^|[^a-z])(drums?|kit|kick|snare|hats?|hi-?hat|claps?|perc(ussion)?|toms?|cymbals?|beat|808|909)([^a-z]|$)",
@@ -81,16 +84,68 @@ def ensure_session_kit(out_dir, kit_id=DEFAULT_KIT_ID):
         raise RuntimeError(str(e) or type(e).__name__) from e
 
 
-def attach_default_kit(rt, ids, kit_rel=DEFAULT_KIT_REL, label=DEFAULT_KIT_LABEL):
+def _ttl_path_uri(session_dir, state_dir_path, kit_rel):
+    """Turtle URI reference for `kit_rel` resolved relative to `state_dir_path` (portable across moves)."""
+    kp = Path(kit_rel)
+    if kp.is_absolute():
+        return kp.as_uri()
+    target = Path(session_dir) / kp
+    rel = os.path.relpath(target, state_dir_path).replace(os.sep, "/")
+    return urllib.parse.quote(rel, safe="/:@!$&'()*+,;=-._~")
+
+
+def write_lv2_state(session_dir, proc_id, kit_rel=DEFAULT_KIT_REL, state_dir=DEFAULT_STATE_DIR):
+    """Write Lilv LV2 state files (`plugins/<proc_id>/<state_dir>/state.ttl` + `manifest.ttl`)
+    so the engine restores `urn:ardour:a-fluidsynth:sf2file` on load in both HypnoMix Studio and
+    headless export (`hypnomix9-export`). Returns the state directory path."""
+    sdir = Path(session_dir) / "plugins" / str(proc_id) / state_dir
+    sdir.mkdir(parents=True, exist_ok=True)
+    sf2_uri = _ttl_path_uri(session_dir, sdir, kit_rel)
+    manifest = (
+        "@prefix atom: <http://lv2plug.in/ns/ext/atom#> .\n"
+        "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n"
+        "@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n"
+        "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n"
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+        "@prefix state: <http://lv2plug.in/ns/ext/state#> .\n"
+        "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n"
+        "<state.ttl>\n"
+        f"\tlv2:appliesTo <{KIT_PLAYER_URI}> ;\n"
+        "\ta pset:Preset ;\n"
+        "\trdfs:seeAlso <state.ttl> .\n"
+    )
+    ttl = (
+        "@prefix atom: <http://lv2plug.in/ns/ext/atom#> .\n"
+        "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n"
+        "@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n"
+        "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n"
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+        "@prefix state: <http://lv2plug.in/ns/ext/state#> .\n"
+        "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n"
+        "<>\n"
+        "\ta pset:Preset ;\n"
+        f"\tlv2:appliesTo <{KIT_PLAYER_URI}> ;\n"
+        "\tstate:state [\n"
+        f"\t\t<{KIT_PLAYER_URI}:sf2file> <{sf2_uri}>\n"
+        "\t] .\n"
+    )
+    (sdir / "manifest.ttl").write_text(manifest, encoding="utf-8")
+    (sdir / "state.ttl").write_text(ttl, encoding="utf-8")
+    return sdir
+
+
+def attach_default_kit(rt, ids, kit_rel=DEFAULT_KIT_REL, label=DEFAULT_KIT_LABEL, session_dir=None):
     """Insert an `a-fluidsynth` LV2 instrument Processor loaded with `kit_rel` before `amp` on route `rt`,
+    write its Lilv `state.ttl` under `session_dir/plugins/<id>/state1/` when `session_dir` is given,
     and set the route's Comment to `label` so the user sees why it is there and can swap it in Devices."""
     at = len(rt)
     for i, child in enumerate(rt):
         if child.tag == "Processor" and child.get("type") in ("intsend", "send", "amp"):
             at = i
             break
+    proc_id = str(ids())
     p = ET.Element("Processor", {
-        "id": str(ids()),
+        "id": proc_id,
         "name": label,
         "active": "1",
         "user-latency": "0",
@@ -100,11 +155,15 @@ def attach_default_kit(rt, ids, kit_rel=DEFAULT_KIT_REL, label=DEFAULT_KIT_LABEL
         "count": "1",
         "custom": "0",
     })
-    lv2 = ET.SubElement(p, "lv2", {
+    lv2_attrs = {
         "last-preset-uri": "",
         "last-preset-label": "",
         "parameter-changed-since-last-preset": "1",
-    })
+    }
+    if session_dir is not None:
+        write_lv2_state(session_dir, proc_id, kit_rel)
+        lv2_attrs["state-dir"] = DEFAULT_STATE_DIR
+    lv2 = ET.SubElement(p, "lv2", lv2_attrs)
     state = ET.SubElement(lv2, "State")
     ET.SubElement(state, "Value", {
         "property": "urn:ardour:a-fluidsynth:sf2file",
