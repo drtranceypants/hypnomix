@@ -188,7 +188,7 @@
 
     root.replaceChildren(
       h('div.dj-bar', null,
-        h('span.dj-title', null, 'The Entrancer · DJ Mode'),
+        h('span.dj-title', null, 'DJ Mode'),
         h('div.dj-peek-seg', { role: 'group', 'aria-label': 'Top strip view' },
           ['arrange', 'session', 'off'].map(m => h('button', {
             type: 'button',
@@ -220,7 +220,7 @@
               f.kill ? h('button', { class: cls('dj-kill', state['kill_' + f.kill] && 'killed'), 'data-kill': f.kill, type: 'button' }, 'KILL') : null)))),
 
         h('div.dj-panel', null,
-          h('h3', null, h('span', null, 'Entrancer Performance Macros (11)'), h('span', { style: { fontSize: '10px', opacity: '0.7' } }, 'Double-click any fader to reset')),
+          h('h3', null, h('span', null, 'Performance Macros (11)'), h('span', { style: { fontSize: '10px', opacity: '0.7' } }, 'Double-click any fader to reset')),
           h('div.dj-knobs', null, KNOBS.map(k => {
             const norm = (state[k.id] - k.min) / (k.max - k.min);
             return h('div', { class: cls('dj-knob', state.learningParam === k.id && 'learning'), 'data-learn': k.id },

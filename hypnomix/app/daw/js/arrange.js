@@ -410,13 +410,7 @@
         tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })),
       tool('#addTrackBtn', 'Add track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
-    const transportBar = HX.$('#transport');
-    if (transportBar) {
-      transportBar.append(h('span.sep'), tools);
-      root.append(h('div.arr-top', null, topLeft));
-    } else {
-      root.append(h('div.arr-top', null, topLeft, tools));
-    }
+    root.append(h('div.arr-top', null, tools, topLeft));
     lanesCv = h('canvas');
     ph = h('div.playhead');
     emptyHint = h('div.arr-empty', { role: 'status' }, 'No tracks yet: Add track, or drop audio files here');
