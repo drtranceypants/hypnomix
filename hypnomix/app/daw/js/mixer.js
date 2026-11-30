@@ -228,9 +228,32 @@
     // inserts
     const ins = h('div.s-sec');
     const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
-    t.devices.slice(0, 4).forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
-    if (t.devices.length > 4) ins.append(h('div.ins.more', { onclick: show, 'data-info': 'Show every device' }, '+' + (t.devices.length - 4) + ' more'));
-    for (let i = t.devices.length; i < 3; i++) ins.append(h('div.ins.empty', null, '—'));
+    t.devices.slice(0, 6).forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
+    if (t.devices.length > 6) ins.append(h('div.ins.more', { onclick: show, 'data-info': 'Show every device' }, '+' + (t.devices.length - 6) + ' more'));
+    for (let i = t.devices.length; i < 6; i++) ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Empty device slot · click to open device chain' }, '+ Slot ' + (i + 1)));
+
+    // 3-band channel EQ knobs (HI / MID / LO, Ableton-style)
+    t.eq = t.eq || { hi: 0, mid: 0, lo: 0 };
+    const eqSec = h('div.s-eq');
+    [['hi', 'HI'], ['mid', 'MID'], ['lo', 'LO']].forEach(([band, lbl]) => {
+      const k = h('div.knob.bi.sm', { style: { '--v': ((t.eq[band] + 12) / 24).toFixed(3), '--c': 'var(--acc)' }, title: lbl + ' EQ · drag up/down · double-click to reset' });
+      const vEl = h('span.val', null, (t.eq[band] >= 0 ? '+' : '') + t.eq[band].toFixed(1));
+      k.onpointerdown = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const sy = e.clientY, sv = t.eq[band];
+        const mv = (ev) => {
+          t.eq[band] = Math.max(-12, Math.min(12, +(sv + (sy - ev.clientY) * 0.15).toFixed(1)));
+          k.style.setProperty('--v', ((t.eq[band] + 12) / 24).toFixed(3));
+          vEl.textContent = (t.eq[band] >= 0 ? '+' : '') + t.eq[band].toFixed(1);
+          if (HX.recordAutomationPoint) HX.recordAutomationPoint(`${t.name}:EQ_${lbl}`, t.eq[band]);
+        };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      };
+      k.ondblclick = (e) => { e.stopPropagation(); t.eq[band] = 0; k.style.setProperty('--v', '0.5'); vEl.textContent = '+0.0'; };
+      eqSec.append(h('div.eq-col', null, h('span.label', null, lbl), k, vEl));
+    });
+    ins.after ? null : null;
     el.append(ins);
     // sends + pan
     const sp = h('div.s-sec');
