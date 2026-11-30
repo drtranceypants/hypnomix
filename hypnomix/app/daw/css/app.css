@@ -563,15 +563,15 @@ button { cursor: default; }
 
 /* ───────────── DJ Mode hardware gear themes & rotary knobs ───────────── */
 .dj-rotary {
-  width: 56px; height: 56px; border-radius: 50%; margin: 2px auto; position: relative; cursor: ns-resize;
+  width: 44px; height: 44px; border-radius: 50%; margin: 2px auto; position: relative; cursor: ns-resize;
   background:
     radial-gradient(circle at 38% 32%, var(--bg4), var(--bg1) 70%),
     conic-gradient(from 225deg, var(--acc) 0 calc(var(--norm, 0.5) * 270deg), var(--bg0) calc(var(--norm, 0.5) * 270deg) 270deg, transparent 270deg);
-  border: 2px solid var(--line2); box-shadow: inset 0 2px 4px rgba(255,255,255,.08), 0 3px 8px rgba(0,0,0,.45);
+  border: 2px solid var(--line2); box-shadow: inset 0 2px 4px rgba(255,255,255,.08), 0 2px 6px rgba(0,0,0,.35);
   touch-action: none; user-select: none;
 }
 .dj-rotary::after {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 20px; border-radius: 2px;
+  content: ""; position: absolute; left: 50%; top: 50%; width: 2.5px; height: 15px; border-radius: 2px;
   background: var(--acc); transform-origin: 50% 100%;
   transform: translate(-50%, -100%) rotate(calc(-135deg + var(--norm, 0.5) * 270deg));
 }
@@ -641,15 +641,15 @@ button { cursor: default; }
   background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 6px; cursor: pointer;
 }
 .dj-fader-col.learning, .dj-knob.learning, .dj-pad.learning { outline: 2px solid #f5b942; box-shadow: 0 0 0 3px color-mix(in srgb, #f5b942 25%, transparent); }
-.dj-fader-col input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 175px; accent-color: var(--acc); cursor: pointer; }
+.dj-fader-col input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 145px; accent-color: var(--acc); cursor: pointer; }
 .dj-fader-lbl { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tx1); text-align: center; }
-.dj-kill { width: 100%; padding: 5px 0; font-size: 11px; font-weight: 700; border-radius: 5px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; }
+.dj-kill { width: 100%; padding: 4px 0; font-size: 10.5px; font-weight: 700; border-radius: 5px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; }
 .dj-kill.killed { background: #e05252; color: #fff; border-color: #e05252; }
 
-.dj-knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; align-content: start; flex: 1; }
+.dj-knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; align-content: start; flex: 1; }
 @media (max-width: 700px) { .dj-knobs { grid-template-columns: repeat(2, 1fr); } }
-.dj-knob { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 11px; display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
-.dj-knob-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 6px; font-size: 11px; color: var(--tx1); font-weight: 600; }
+.dj-knob { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; align-items: center; }
+.dj-knob-head { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 4px; font-size: 10.5px; color: var(--tx1); font-weight: 600; }
 .dj-knob-val { font-variant-numeric: tabular-nums; color: var(--acc); font-weight: 600; font-size: 11px; }
 .dj-cc { font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, #f5b942 25%, var(--bg1)); color: #f5b942; border: 1px solid color-mix(in srgb, #f5b942 50%, transparent); }
 .dj-knob input[type="range"] { width: 100%; height: 22px; accent-color: var(--acc); cursor: pointer; }
@@ -1221,11 +1221,9 @@ button { cursor: default; }
 .fader .ghost { position: absolute; left: 50%; width: 26px; margin-left: -13px; height: 0; border-top: 1.5px dashed var(--ai); pointer-events: none; display: none; z-index: 2; }
 .fader .ghost.on { display: block; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; } }
-/* narrow windows: the Assistant moves beside the device chain so the main view keeps its width */
+/* narrow windows: keep the 2-column layout clean and compact */
 @media (max-width: 1000px) {
-  .app, .app.dock-short { grid-template-areas: "appbar appbar appbar" "top top top" "browser main main" "browser dev dock" "status status status"; }
-  :root { --dock-w: 300px; }
-  .views.seg button { padding: 0 var(--s4); }
+  .views.seg button { padding: 0 var(--s3); }
 }
 /* phone / very narrow windows (<=600 px): single column, devices stack under lanes, Assistant collapses to a bar */
 @media (max-width: 600px) {

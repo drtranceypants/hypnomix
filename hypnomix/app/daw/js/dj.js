@@ -59,7 +59,7 @@
   const state = HX.djState = {
     bus: 'master',
     preset: 'trance_drift',
-    theme: 'club', // 'studio' | 'club' | 'analog' | 'neon'
+    theme: 'studio', // 'studio' | 'club' | 'analog' | 'neon'
     peek: 'arrange', // 'arrange' | 'session' | 'off'
     trance: 0.5,
     mix: 1.0,
@@ -229,7 +229,6 @@
                 ccBadge(k.id),
                 h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id]))),
               h('div.dj-rotary', { 'data-rotary': k.id, style: { '--norm': String(norm.toFixed(3)) }, title: 'Drag up/down to turn · Double-click to reset' }),
-              range(k.min, k.max, k.step, state[k.id], k.id),
               k.hasDriftOpts ? h('div.dj-knob-sub', null,
                 [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b) }, `${b}b`))) : null,
               k.hasDelayOpts ? h('div.dj-knob-sub', null,
