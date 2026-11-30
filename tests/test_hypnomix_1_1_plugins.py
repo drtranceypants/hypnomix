@@ -25,7 +25,7 @@ class TestHypnoMix11Plugins(unittest.TestCase):
 
     def test_3_dj_mode_connected_to_entrancer_fx(self):
         dj_js = (ROOT / "hypnomix/app/daw/js/dj.js").read_text()
-        self.assertNotIn("Preview only: audio not connected yet", dj_js)
+        self.assertIn("connected: false", dj_js)   # no fake "connected" badge before the engine runs the plug-in
         self.assertIn("/api/daw/entrancer", dj_js)
         self.assertIn("#djDrop", dj_js)
 
@@ -44,7 +44,9 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         })
         self.assertEqual(code, 200)
         self.assertTrue(res["ok"])
-        self.assertTrue(res["connected"])
+        self.assertFalse(res["connected"])
+        with self.assertRaises(ValueError):
+            daw.entrancer_post({"washout": "loud"})
         self.assertIn("samples", res)
         self.assertEqual(len(res["samples"]), len(sig))
         self.assertGreater(res["rms_out"], 0.0)

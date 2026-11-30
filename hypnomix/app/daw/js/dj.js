@@ -83,7 +83,7 @@
     learningParam: null,
     midiMap: loadMidiMap(), // "ch:cc" -> paramId (persisted in localStorage)
     dropArmed: false,
-    connected: true,
+    connected: false, // true only once a real HypnoMix Entrancer plug-in processes the bus (engine update pending)
   };
 
   function ccFor(paramId) {
@@ -240,7 +240,9 @@
     root.replaceChildren(
       h('div.dj-bar', null,
         h('span.dj-title', null, 'DJ Mode'),
-        h('span.dj-live-badge', { 'data-info': 'DJ Mode is connected to the HypnoMix Entrancer audio engine (/api/daw/entrancer)' }, state.connected ? 'Audio engine connected' : 'Connecting audio…'),
+        state.connected
+          ? h('span.dj-live-badge', { 'data-info': 'DJ Mode drives the HypnoMix Entrancer plug-in on this bus' }, 'Audio engine connected')
+          : h('span.dj-preview-badge', { 'data-info': 'DJ Mode UI preview: the HypnoMix Entrancer plug-in is not in the Studio engine yet, so the knobs do not change the sound' }, 'Preview only: audio not connected yet'),
         h('div.dj-peek-seg', { role: 'group', 'aria-label': 'Top strip view' },
           ['arrange', 'session', 'off'].map(m => h('button', {
             type: 'button',

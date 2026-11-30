@@ -504,7 +504,8 @@
     return raw || String(addonVer).trim().slice(0, 32);
   };
   HX.engineLabel = (info) => {
-    const v = HX.realEngineVersion(info);
+    const v = typeof HX !== 'undefined' && HX.realEngineVersion ? HX.realEngineVersion(info)
+      : (info && typeof info.version === 'string' ? info.version.trim().slice(0, 32) : '');
     return 'HypnoMix engine' + (v ? ' ' + v : '');
   };
   const idleLabel = () => (HX.mode === 'demo' ? 'Demo' : 'No engine');

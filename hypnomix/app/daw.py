@@ -1860,7 +1860,7 @@ _ENTRANCER_STATE = {
 
 
 def entrancer_get():
-    return {"ok": True, "connected": True, "state": dict(_ENTRANCER_STATE)}
+    return {"ok": True, "connected": False, "state": dict(_ENTRANCER_STATE)}
 
 
 def entrancer_post(body):
@@ -1868,15 +1868,25 @@ def entrancer_post(body):
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     params_in = body.get("params") if isinstance(body.get("params"), dict) else body
-    for k in list(_ENTRANCER_STATE.keys()):
-        if k in params_in and params_in[k] is not None:
-            _ENTRANCER_STATE[k] = params_in[k]
-    if "bus" in body and isinstance(body["bus"], str):
-        _ENTRANCER_STATE["bus"] = body["bus"]
-    if "bpm" in body and body["bpm"] is not None:
-        _ENTRANCER_STATE["bpm"] = float(body["bpm"])
+    for k, cur in list(_ENTRANCER_STATE.items()):     # keep each value's type, so a bad value is a 400, never a 500 later
+        v = params_in.get(k)
+        if v is None:
+            continue
+        try:
+            if isinstance(cur, bool):
+                _ENTRANCER_STATE[k] = bool(v)
+            elif isinstance(cur, (int, float)):
+                f = float(v)
+                if f != f or f in (float("inf"), float("-inf")):
+                    raise ValueError
+                _ENTRANCER_STATE[k] = int(f) if isinstance(cur, int) else f
+            else:
+                _ENTRANCER_STATE[k] = str(v)[:32]
+        except (TypeError, ValueError):
+            raise ValueError(f"{k}: bad value")
 
-    out = {"ok": True, "connected": True, "state": dict(_ENTRANCER_STATE)}
+    # state only: no engine plug-in runs this yet (the Studio engine update bundles the Lua DSP), so never claim audio
+    out = {"ok": True, "connected": False, "state": dict(_ENTRANCER_STATE)}
     samples = body.get("samples")
     if samples is not None:
         import numpy as np
@@ -1885,6 +1895,8 @@ def entrancer_post(body):
         if x.ndim == 1:
             x = np.stack([x, x], axis=1)
         sr = int(body.get("sr") or 44100)
+        if x.ndim != 2 or x.shape[1] != 2 or not 8000 <= sr <= 192000 or x.shape[0] > sr * 30:
+            raise ValueError("samples: mono or stereo, at most 30 s, sr 8000-192000")
         bpm = float(_ENTRANCER_STATE.get("bpm") or 124.0)
         downbeat_s = float(body.get("downbeat_s") or 0.0)
         render_kw = {

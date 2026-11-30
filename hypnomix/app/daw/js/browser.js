@@ -934,7 +934,8 @@
       else if (/tempo follower/i.test(cleanName)) d.params = [{ n: 'Sensitivity', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Smoothing', v: 40, min: 0, max: 100, unit: '%' }];
       t.devices.push(d);
       HX.log(HX.mcp.connected && !isHx ? 'err' : 'mock', 'plugin_add_app_side ' + JSON.stringify({ id: t.id, name: d.name, appSide: d.appSide }));
-      HX.toast('Added ' + d.name + ' to ' + t.name);
+      /* app-side devices are placeholders: no engine plug-in runs behind them yet, so say so instead of implying sound */
+      HX.toast(HX.mcp.connected ? 'Added ' + d.name + ' to ' + t.name + ' (preview: not processing audio in Studio yet)' : 'Added ' + d.name + ' to ' + t.name, HX.mcp.connected ? 4200 : undefined);
       S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
       return;
     }
