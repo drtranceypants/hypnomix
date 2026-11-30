@@ -32,6 +32,29 @@ HERE = Path(__file__).with_name("catalogue.json")
 
 KINDS = ("effect", "instrument", "synth", "drum kit", "sample pack", "sfz instrument")
 CONTENT_KINDS = ("drum kit", "sample pack", "sfz instrument")          # files, not plug-ins
+CATEGORIES = ("synth", "instrument", "effect", "mixing", "mastering", "drum kit", "sample pack", "loops", "clips", "sfz instrument")
+DAWS = ("Ableton Live", "REAPER", "HypnoMix Studio")
+_CATEGORY_ALIASES = {
+    "synths": "synth",
+    "synthesizer": "synth",
+    "synthesizers": "synth",
+    "instruments": "instrument",
+    "effects": "effect",
+    "fx": "effect",
+    "mix": "mixing",
+    "master": "mastering",
+    "drum kits": "drum kit",
+    "drums": "drum kit",
+    "soundpack": "sample pack",
+    "soundpacks": "sample pack",
+    "sound pack": "sample pack",
+    "sound packs": "sample pack",
+    "sample packs": "sample pack",
+    "samples": "sample pack",
+    "loop": "loops",
+    "clip": "clips",
+    "sfz": "sfz instrument",
+}
 FORMATS = ("VST3", "AU", "CLAP", "LV2", "VST", "AAX", "SFZ", "SF2", "WAV", "FLAC")
 METHODS = ("bundles", "pkg", "content", "page")
 # SPDX ids (and "freeware" for closed, free-to-use software). Add to this list when a new licence appears.
@@ -179,6 +202,12 @@ def validate(data):
         seen.add(it["id"])
         if it["kind"] not in KINDS:
             errs.append(f"{where}: kind {it['kind']!r} is not one of {KINDS}")
+        if "category" in it and it["category"] not in CATEGORIES:
+            errs.append(f"{where}: category {it['category']!r} is not one of {CATEGORIES}")
+        if "tags" in it and (not isinstance(it["tags"], list) or not all(isinstance(t, str) and t.strip() and t == t.lower() for t in it["tags"])):
+            errs.append(f"{where}: tags must be a list of non-empty lower-case strings")
+        if "daws" in it and (not isinstance(it["daws"], list) or not it["daws"] or any(d not in DAWS for d in it["daws"])):
+            errs.append(f"{where}: daws must be some of {DAWS}")
         if it["licence"] not in LICENCES:
             errs.append(f"{where}: licence {it['licence']!r} is not a known SPDX id (or 'freeware')")
         if not isinstance(it["open_source"], bool) or it["open_source"] != (it["licence"] in OPEN):
@@ -191,7 +220,7 @@ def validate(data):
             errs.append(f"{where}: homepage must be https, with a host and no user name or password in it")
         if it["method"] not in METHODS:
             errs.append(f"{where}: method must be one of {METHODS}")
-        if (it["kind"] in CONTENT_KINDS) != (it["method"] == "content"):
+        if it["method"] != "page" and (it["kind"] in CONTENT_KINDS) != (it["method"] == "content"):
             errs.append(f"{where}: content kinds (and only they) install as method 'content'")
         s = it["source"]
         t = s.get("type")
@@ -225,16 +254,58 @@ def validate(data):
     return errs
 
 
-def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None):
-    """Filter items. q matches name, vendor, about, kind and formats; licence 'open' / 'freeware' or an exact id;
+def item_category(it):
+    """The item's normalized category (falls back to its kind when no explicit category is set)."""
+    return it.get("category") or it["kind"]
+
+
+def _normalize_category(category):
+    c = str(category or "").strip().lower()
+    return _CATEGORY_ALIASES.get(c, c)
+
+
+def by_category(its):
+    """Group items into an ordered dict keyed by normalized category."""
+    groups = {}
+    for cat in CATEGORIES:
+        matched = [it for it in its if item_category(it) == cat]
+        if matched:
+            groups[cat] = matched
+    for it in its:
+        cat = item_category(it)
+        if cat not in groups:
+            groups.setdefault(cat, []).append(it)
+    return groups
+
+
+def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, category="", tag="", daw=""):
+    """Filter items. q matches name, vendor, about, kind, category, tags, daws, formats and licence;
+    category filters by normalized type/category (accepting plural/common aliases like 'synths', 'soundpacks',
+    'loops', 'mixing', 'mastering'); tag filters by a tag; daw filters by DAW compatibility
+    (e.g. 'Ableton Live', 'REAPER', 'HypnoMix Studio'); licence 'open' / 'freeware' or an exact id;
     mpe=True keeps only the items with an MPE mark (MPE, MPE? or MPE tool)."""
     words = [w for w in q.lower().split() if w]
+    cat_want = _normalize_category(category)
+    tag_want = str(tag or "").strip().lower()
+    daw_want = str(daw or "").strip().lower()
     out = []
     for it in its:
-        hay = " ".join([it["name"], it["vendor"], it["about"], it["kind"], " ".join(it["formats"]), it["licence"]]).lower()
+        tags = [t.lower() for t in it.get("tags", [])]
+        daws = [d.lower() for d in it.get("daws", [])]
+        cat = item_category(it).lower()
+        hay = " ".join([
+            it["name"], it["vendor"], it["about"], it["kind"], cat,
+            " ".join(tags), " ".join(daws), " ".join(it["formats"]), it["licence"],
+        ]).lower()
         if any(w not in hay for w in words):
             continue
         if kind and it["kind"] != kind:
+            continue
+        if cat_want and cat != cat_want and it["kind"].lower() != cat_want and cat_want not in tags:
+            continue
+        if tag_want and tag_want not in tags:
+            continue
+        if daw_want and not any(daw_want == d or daw_want in d for d in daws):
             continue
         if fmt and fmt not in it["formats"]:
             continue

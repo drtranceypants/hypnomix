@@ -135,6 +135,50 @@ class Catalogue(unittest.TestCase):
         self.assertTrue(all(i["open_source"] for i in C.search(its, licence="open")))
         self.assertEqual({i["licence"] for i in C.search(its, licence="CC0-1.0")}, {"CC0-1.0"})
 
+    def test_search_by_type_tags_and_daw(self):
+        its = C.items()
+        # Every shipped item carries clean category, tags, and daws
+        for it in its:
+            self.assertIn(C.item_category(it), C.CATEGORIES, it["id"])
+            self.assertTrue(it.get("tags"), it["id"])
+            self.assertTrue(it.get("daws"), it["id"])
+        # Organized by category/type
+        groups = C.by_category(its)
+        for cat in ("synth", "instrument", "effect", "mixing", "mastering", "drum kit", "sample pack", "loops", "clips", "sfz instrument"):
+            self.assertIn(cat, groups)
+            self.assertTrue(groups[cat])
+        self.assertEqual(sum(len(v) for v in groups.values()), len(its))
+        # Search/filter by category (including plural/friendly aliases)
+        self.assertIn("tal-noisemaker", [i["id"] for i in C.search(its, category="synths")])
+        self.assertIn("youlean-loudness-meter", [i["id"] for i in C.search(its, category="mastering")])
+        self.assertIn("ott", [i["id"] for i in C.search(its, category="mixing")])
+        self.assertIn("sampleradar-free-packs", [i["id"] for i in C.search(its, category="loops")])
+        self.assertIn("ableton-free-packs", [i["id"] for i in C.search(its, category="clips")])
+        self.assertIn("freesound-cc0-packs", [i["id"] for i in C.search(its, category="soundpacks")])
+        # Search/filter by tag and DAW compatibility
+        self.assertIn("orilriver", [i["id"] for i in C.search(its, tag="reverb")])
+        ableton_ids = [i["id"] for i in C.search(its, daw="Ableton Live")]
+        reaper_ids = [i["id"] for i in C.search(its, daw="REAPER")]
+        hypnomix_ids = [i["id"] for i in C.search(its, daw="HypnoMix Studio")]
+        self.assertIn("ableton-free-packs", ableton_ids)
+        self.assertNotIn("reaper-stash-jsfx", ableton_ids)
+        self.assertIn("reaper-stash-jsfx", reaper_ids)
+        self.assertIn("avl-drumkits", hypnomix_ids)
+        # Free-text query matches category/tags/daws too
+        self.assertIn("youlean-loudness-meter", [i["id"] for i in C.search(its, "mastering lufs")])
+
+    def test_category_tags_daws_validation(self):
+        good = C.load()
+        for mut, want in (
+            (lambda d: d["items"][0].update(category="bogus"), "category"),
+            (lambda d: d["items"][0].update(tags=["UpperCase"]), "tags must be"),
+            (lambda d: d["items"][0].update(daws=["Unknown DAW"]), "daws must be"),
+        ):
+            bad = json.loads(json.dumps(good))
+            mut(bad)
+            errs = C.validate(bad)
+            self.assertTrue(any(want in e for e in errs), (want, errs))
+
 
 class Installer(unittest.TestCase):
     def setUp(self):

@@ -51,6 +51,9 @@ def _parser():
     ap.add_argument("action", nargs="?", default="list", choices=["list", "search", "info", "install", "uninstall", "updates", "check"])
     ap.add_argument("words", nargs="*")
     ap.add_argument("--kind", default="", choices=[""] + list(C.KINDS))
+    ap.add_argument("--category", default="", help="filter by category/type (e.g. synth, mixing, mastering, loops, clips, soundpacks)")
+    ap.add_argument("--tag", default="", help="filter by tag (e.g. reverb, eq, cc0, drums)")
+    ap.add_argument("--daw", default="", help="filter by DAW compatibility (e.g. 'Ableton Live', REAPER, 'HypnoMix Studio')")
     ap.add_argument("--format", default="", choices=[""] + list(C.FORMATS))
     ap.add_argument("--open", action="store_true", help="open-source only")
     ap.add_argument("--mpe", action="store_true", help="only items marked MPE, MPE? or MPE tool (per-note pitch bend, pressure and slide)")
@@ -77,7 +80,8 @@ def main():
         sys.exit(str(e))
     if a.action in ("list", "search"):
         st = I.status(its)
-        hits = C.search(its, " ".join(a.words), a.kind, a.format, a.licence, True if a.open else None, True if a.mpe else None)
+        hits = C.search(its, " ".join(a.words), a.kind, a.format, a.licence, True if a.open else None, True if a.mpe else None,
+                        category=a.category, tag=a.tag, daw=a.daw)
         print("\n".join(_row(it, st) for it in hits) or "nothing matches")
         return
     if not a.words:
@@ -87,6 +91,9 @@ def main():
         if a.action == "info":
             for k in ("name", "kind", "vendor", "licence", "open_source", "formats", "macos_arm64", "homepage", "about"):
                 print(f"{k:>12}: {it[k]}")
+            for k in ("category", "tags", "daws"):
+                if it.get(k):
+                    print(f"{k:>12}: {it[k]}")
             if it.get("credit"):
                 print(f"{'credit':>12}: {it['credit']}")
             if it.get("mpe"):

@@ -1,18 +1,48 @@
 {
   "schema": 1,
-  "version": "2026.11.27",
+  "version": "2026.11.30",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
-    {"name": "x42 plug-ins", "why": "free and open source (GPL-2.0+), but macOS builds are sold through the publisher's store; no free direct macOS download"},
-    {"name": "LSP plug-ins", "why": "the official releases have Linux and FreeBSD builds only, no macOS"},
-    {"name": "Helm", "why": "no release builds on GitHub, and the last macOS build predates Apple Silicon"},
-    {"name": "Bespoke Synth", "why": "a stand-alone application, not a plug-in; the store installs plug-ins and sounds only"},
-    {"name": "Hydrogen", "why": "a stand-alone drum machine application, not a plug-in, and without MPE"},
-    {"name": "Geonkick", "why": "free and open source (GPL-3.0), but its releases have Windows and Linux builds only"},
-    {"name": "DrumGizmo", "why": "the macOS download is an old-style VST2 archive with no stated Apple silicon or VST3 and AU support; its kits are here as SFZ ports instead"},
-    {"name": "Decent Sampler", "why": "MPE is documented (alpha), but its download sits behind an email form, no size is given, and the plug-in's own licence terms are not stated"},
-    {"name": "Free editions of synths with paid editions", "why": "a wavetable synth and a modular rack: their makers sell paid editions under the same name, and neither has release builds the store can fetch (Cardinal, in this store, is the open-source modular plug-in)"},
-    {"name": "A free, cut-down edition of a larger synth", "why": "free, but its maker describes it as a teaser for the full one, which is sold"}
+    {
+      "name": "x42 plug-ins",
+      "why": "free and open source (GPL-2.0+), but macOS builds are sold through the publisher's store; no free direct macOS download"
+    },
+    {
+      "name": "LSP plug-ins",
+      "why": "the official releases have Linux and FreeBSD builds only, no macOS"
+    },
+    {
+      "name": "Helm",
+      "why": "no release builds on GitHub, and the last macOS build predates Apple Silicon"
+    },
+    {
+      "name": "Bespoke Synth",
+      "why": "a stand-alone application, not a plug-in; the store installs plug-ins and sounds only"
+    },
+    {
+      "name": "Hydrogen",
+      "why": "a stand-alone drum machine application, not a plug-in, and without MPE"
+    },
+    {
+      "name": "Geonkick",
+      "why": "free and open source (GPL-3.0), but its releases have Windows and Linux builds only"
+    },
+    {
+      "name": "DrumGizmo",
+      "why": "the macOS download is an old-style VST2 archive with no stated Apple silicon or VST3 and AU support; its kits are here as SFZ ports instead"
+    },
+    {
+      "name": "Decent Sampler",
+      "why": "MPE is documented (alpha), but its download sits behind an email form, no size is given, and the plug-in's own licence terms are not stated"
+    },
+    {
+      "name": "Free editions of synths with paid editions",
+      "why": "a wavetable synth and a modular rack: their makers sell paid editions under the same name, and neither has release builds the store can fetch (Cardinal, in this store, is the open-source modular plug-in)"
+    },
+    {
+      "name": "A free, cut-down edition of a larger synth",
+      "why": "free, but its maker describes it as a teaser for the full one, which is sold"
+    }
   ],
   "items": [
     {
@@ -22,15 +52,36 @@
       "vendor": "Surge Synth Team",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://surge-synthesizer.github.io/",
       "about": "A big hybrid synth (subtractive, wavetable, FM) with a full multi-effects section and thousands of presets.",
-      "source": {"type": "github", "repo": "surge-synthesizer/releases-xt", "asset": "^surge-xt-macos-[0-9.]+-pluginsonly\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "surge-synthesizer/releases-xt",
+        "asset": "^surge-xt-macos-[0-9.]+-pluginsonly\\.zip$"
+      },
       "method": "bundles",
       "size": "190 MB",
       "mpe": true,
-      "mpe_note": "The manual documents MPE: switch it on with the MPE button in the header and right-click it to set the bend range; per-note bend, pressure and slide then work as voice modulators."
+      "mpe_note": "The manual documents MPE: switch it on with the MPE button in the header and right-click it to set the bend range; per-note bend, pressure and slide then work as voice modulators.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "wavetable",
+        "fm",
+        "subtractive",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "six-sines",
@@ -39,16 +90,35 @@
       "vendor": "Six Sines project",
       "licence": "MIT",
       "open_source": true,
-      "formats": ["CLAP", "VST3", "AU"],
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/baconpaul/six-sines",
       "about": "A small synth built on audio-rate modulation between six sine operators (more phase and amplitude modulation than classic FM), with a big modulation matrix.",
-      "source": {"type": "github", "repo": "baconpaul/six-sines", "asset": "^six-sines-macOS-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "baconpaul/six-sines",
+        "asset": "^six-sines-macOS-.*\\.dmg$"
+      },
       "method": "pkg",
       "size": "64 MB",
       "mpe": true,
       "mpe_note": "The maker's manual documents MPE: switch it on, and set the bend range, in the MPE section of the settings screen; per-note pressure and slide can then drive its modulation.",
-      "note": "It comes as a disk image. If that holds the maker's installer, the store opens it in Apple's Installer for you to click through, and it may ask for your password. The maker gives the source code an MIT licence but states no licence for the built plug-in."
+      "note": "It comes as a disk image. If that holds the maker's installer, the store opens it in Apple's Installer for you to click through, and it may ask for your password. The maker gives the source code an MIT licence but states no licence for the built plug-in.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "fm",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "js80p",
@@ -57,16 +127,34 @@
       "vendor": "JS80P project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3"],
+      "formats": [
+        "VST3"
+      ],
       "macos_arm64": true,
       "homepage": "https://attilammagyar.github.io/js80p/",
       "about": "A 64-voice synth with two oscillators, a sub-bass sine, filters, effects and macros (subtractive, FM, phase and amplitude modulation). This package installs the VST3 only. Small download.",
-      "source": {"type": "github", "repo": "attilammagyar/js80p", "asset": "^js80p-.*-macos-universal-vst3_bundle-signed\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "attilammagyar/js80p",
+        "asset": "^js80p-.*-macos-universal-vst3_bundle-signed\\.pkg$"
+      },
       "method": "pkg",
       "size": "6 MB",
       "mpe": true,
       "mpe_note": "The README documents MPE: in the header of oscillator 1, click the MPE box and choose a lower or an upper zone; each note then follows its own bend, pressure and slide (CC 74).",
-      "note": "An installer package signed by the maker: you click through it in Apple's Installer, and it may ask for your password."
+      "note": "An installer package signed by the maker: you click through it in Apple's Installer, and it may ask for your password.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "fm",
+        "subtractive",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "overtonium",
@@ -75,16 +163,34 @@
       "vendor": "Overtonium project",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://benjamindehli.github.io/overtonium/",
       "about": "A 32-partial additive synth laid out like a mixer, each partial tuned anywhere between equal temperament and pure ratios. A young project.",
-      "source": {"type": "github", "repo": "benjamindehli/overtonium", "asset": "^Overtonium-v[0-9.]+-macOS\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "benjamindehli/overtonium",
+        "asset": "^Overtonium-v[0-9.]+-macOS\\.pkg$"
+      },
       "method": "pkg",
       "size": "19 MB",
       "mpe": true,
       "mpe_note": "The maker documents MPE, and it is off by default: turn it on in Settings (or the Playing bar); per-note bend and pressure work, and slide moves that note's brightness or its tuning.",
-      "note": "An installer package, signed and notarised by the maker, that lets you choose VST3 and AU; it may ask for your password."
+      "note": "An installer package, signed and notarised by the maker, that lets you choose VST3 and AU; it may ask for your password.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "additive",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "ca-72",
@@ -93,16 +199,35 @@
       "vendor": "Idle Foundry",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/idlefoundry/ca-72",
       "about": "A synth modelled on the circuit of a 1970s analogue monophonic synth, played mono or with one whole instrument per note (poly). Early version (0.3). The maker's licence is GPL 3 or later.",
-      "source": {"type": "github", "repo": "idlefoundry/ca-72", "asset": "^CA-72-[0-9.]+-macOS\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "idlefoundry/ca-72",
+        "asset": "^CA-72-[0-9.]+-macOS\\.pkg$"
+      },
       "method": "pkg",
       "size": "131 MB",
       "mpe": true,
       "mpe_note": "The README documents MPE: each note's pressure, slide (CC 74) and bend move only that note; in Settings, MPE can follow the controller automatically, be set to the lower zone, or be turned off.",
-      "note": "A big installer package (about 130 MB), signed and notarised by the maker; it may ask for your password."
+      "note": "A big installer package (about 130 MB), signed and notarised by the maker; it may ask for your password.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "analog",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "resonarium",
@@ -111,16 +236,34 @@
       "vendor": "Resonarium project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/gabrielsoule/resonarium",
       "about": "A physical-modelling synth built on coupled string waveguides, made to be played with pressure and slide. Feature-complete: the maker now only fixes bugs.",
-      "source": {"type": "github", "repo": "gabrielsoule/resonarium", "asset": "^Resonarium-Instrument-.*-macOS-notarized\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "gabrielsoule/resonarium",
+        "asset": "^Resonarium-Instrument-.*-macOS-notarized\\.zip$"
+      },
       "method": "bundles",
       "size": "56 MB",
       "mpe": true,
       "mpe_note": "The README calls it MPE-compatible and says many presets work best with a controller that sends pressure and slide; it names no switch to turn on.",
-      "note": "The maker warns that an unstable preset can be very loud: turn your volume down before you try new presets."
+      "note": "The maker warns that an unstable preset can be very loud: turn your volume down before you try new presets.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "physical",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "sfizioso-player",
@@ -129,16 +272,34 @@
       "vendor": "Sfizioso project",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": null,
       "homepage": "https://github.com/rullopat/sfizioso-player",
       "about": "A sample player for SFZ instruments, built on a fork of the sfizz engine that adds MPE. It plays the same SFZ kits and instruments as sfizz. The player is AGPL, its engine BSD 2-clause. A young project.",
-      "source": {"type": "github", "repo": "rullopat/sfizioso-player", "asset": "^sfizioso-player-macos\\.tar\\.gz$"},
+      "source": {
+        "type": "github",
+        "repo": "rullopat/sfizioso-player",
+        "asset": "^sfizioso-player-macos\\.tar\\.gz$"
+      },
       "method": "bundles",
       "size": "8 MB",
       "mpe": true,
       "mpe_note": "The README and release notes document MPE: in the player, change the MPE mode from Off to Full (it is not switched on for you); per-note bend, pressure and slide (CC 74) then reach the sampled sound.",
-      "note": "The maker does not sign or notarise this build, so macOS blocks it the first time: approve it once in System Settings, Privacy and Security. It was built on an Apple silicon computer, so it is probably Apple silicon only."
+      "note": "The maker does not sign or notarise this build, so macOS blocks it the first time: approve it once in System Settings, Privacy and Security. It was built on an Apple silicon computer, so it is probably Apple silicon only.",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "sfz",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "vaporizer2",
@@ -147,16 +308,38 @@
       "vendor": "VAST Dynamics",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://vast-dynamics.com/?q=products",
       "about": "A wavetable, additive and sampler synth with a large preset library, released as free software by its makers in 2023.",
-      "source": {"type": "github", "repo": "VASTDynamics/Vaporizer2", "asset": "^Vaporizer2_installer_OSX64_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "VASTDynamics/Vaporizer2",
+        "asset": "^Vaporizer2_installer_OSX64_.*\\.zip$"
+      },
       "method": "pkg",
       "size": "637 MB",
-      "mpe": true, "mpe_level": "partial",
+      "mpe": true,
+      "mpe_level": "partial",
       "mpe_note": "The release notes mention MPE fixes and some factory presets are made for MPE, but no maker page says how MPE is switched on: try it with your controller.",
-      "note": "A large download (about 640 MB): a zip holding the maker's own installer, whose kind is not known before it is opened, so this one may need installing by hand from the maker's page. No release since March 2024."
+      "note": "A large download (about 640 MB): a zip holding the maker's own installer, whose kind is not known before it is opened, so this one may need installing by hand from the maker's page. No release since March 2024.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "wavetable",
+        "additive",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "plugdata",
@@ -165,16 +348,36 @@
       "vendor": "plugdata team",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://plugdata.org/",
       "about": "Pure Data with a modern interface, usable as a plug-in: build your own instruments and effects. Large download.",
-      "source": {"type": "github", "repo": "plugdata-team/plugdata", "asset": "^plugdata-macOS-Universal\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "plugdata-team/plugdata",
+        "asset": "^plugdata-macOS-Universal\\.pkg$"
+      },
       "method": "pkg",
       "size": "771 MB",
-      "mpe": true, "mpe_level": "partial",
+      "mpe": true,
+      "mpe_level": "partial",
       "mpe_note": "Its bundled ELSE library has an [mpe.in] object that turns raw MIDI into per-voice MPE data; there is no ready-made MPE voice, so you build the patch yourself.",
-      "note": "A very large installer package (about 770 MB) that may ask for your password."
+      "note": "A very large installer package (about 770 MB) that may ask for your password.",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "dexed",
@@ -183,15 +386,35 @@
       "vendor": "Digital Suburban",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://asb2m10.github.io/dexed/",
       "about": "A classic six-operator FM synth; loads that family of FM patch cartridges (sysex).",
-      "source": {"type": "github", "repo": "asb2m10/dexed", "asset": "^Dexed-[0-9.]+-macOS\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "asb2m10/dexed",
+        "asset": "^Dexed-[0-9.]+-macOS\\.zip$"
+      },
       "method": "bundles",
       "size": "23 MB",
-      "mpe": true, "mpe_level": "partial",
-      "mpe_note": "The release notes say MPE support is initial (since 0.9.5); the maker has no page on how to switch it on, so try it with your controller."
+      "mpe": true,
+      "mpe_level": "partial",
+      "mpe_note": "The release notes say MPE support is initial (since 0.9.5); the maker has no page on how to switch it on, so try it with your controller.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "fm",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "cardinal",
@@ -200,16 +423,37 @@
       "vendor": "DISTRHO",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://cardinal.kx.studio/",
       "about": "A modular synth in a plug-in, with over a thousand open-source modules built in and no account needed.",
-      "source": {"type": "github", "repo": "DISTRHO/Cardinal", "asset": "^Cardinal-macOS-universal-.*\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "DISTRHO/Cardinal",
+        "asset": "^Cardinal-macOS-universal-.*\\.pkg$"
+      },
       "method": "pkg",
       "size": "975 MB",
-      "mpe": true, "mpe_level": "partial",
+      "mpe": true,
+      "mpe_level": "partial",
       "mpe_note": "Found in the maker's source rather than the README: the Host MIDI modules have an MPE mode, and you patch per-note pitch, pressure and slide yourself.",
-      "note": "Some artwork in its bundled modules is under a non-commercial, no-derivatives or custom licence (the project's README says so): the licence label shown here is still to be checked against it."
+      "note": "Some artwork in its bundled modules is under a non-commercial, no-derivatives or custom licence (the project's README says so): the licence label shown here is still to be checked against it.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "modular",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "mpe-emulator",
@@ -218,16 +462,33 @@
       "vendor": "MPE Emulator project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3"],
+      "formats": [
+        "VST3"
+      ],
       "macos_arm64": true,
       "homepage": "https://attilammagyar.github.io/mpe-emulator/",
       "about": "A MIDI plug-in that gives an ordinary keyboard MPE: it applies channel pressure, pitch bend or any control change to one note at a time (lowest, highest, oldest or newest) and sends MPE to the synth after it. Not needed for a controller that already sends MPE.",
-      "source": {"type": "github", "repo": "attilammagyar/mpe-emulator", "asset": "^mpe-emulator-.*-macos-universal-vst3_bundle-signed\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "attilammagyar/mpe-emulator",
+        "asset": "^mpe-emulator-.*-macos-universal-vst3_bundle-signed\\.pkg$"
+      },
       "method": "pkg",
       "size": "2 MB",
-      "mpe": true, "mpe_level": "tool",
+      "mpe": true,
+      "mpe_level": "tool",
       "mpe_note": "Giving MPE to controllers that lack it is its whole job (README): it turns aftertouch, bend or a control change into per-note expression. It does not turn velocity into pressure or slide.",
-      "note": "Your DAW has to pass a MIDI plug-in's output on to the instrument after it, and not every one does. An installer package signed by the maker; it may ask for your password."
+      "note": "Your DAW has to pass a MIDI plug-in's output on to the instrument after it, and not every one does. An installer package signed by the maker; it may ask for your password.",
+      "category": "effect",
+      "tags": [
+        "pitch",
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "ob-xf",
@@ -236,14 +497,32 @@
       "vendor": "Surge Synth Team",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/surge-synthesizer/OB-Xf",
       "about": "An open-source virtual analog polyphonic synth, the continuation of an earlier open-source synth; it reads that synth's banks. Free in all contexts.",
-      "source": {"type": "github", "repo": "surge-synthesizer/OB-Xf", "asset": "^ob-xf-macOS-v[0-9.]+\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "surge-synthesizer/OB-Xf",
+        "asset": "^ob-xf-macOS-v[0-9.]+\\.dmg$"
+      },
       "method": "pkg",
       "size": "61 MB",
-      "note": "The stable release this entry installs has no MPE. The maker's nightly builds do, but that is not documented yet."
+      "note": "The stable release this entry installs has no MPE. The maker's nightly builds do, but that is not documented yet.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "analog"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "ob-xd",
@@ -252,13 +531,30 @@
       "vendor": "discoDSP",
       "licence": "freeware",
       "open_source": false,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/reales/OB-Xd",
       "about": "A virtual analog polyphonic synth in the style of a classic eight-voice analog polysynth. Version 2 is freeware from discoDSP (the old open-source code is a separate project).",
-      "source": {"type": "github", "repo": "reales/OB-Xd", "asset": "^OB-Xd.*\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "reales/OB-Xd",
+        "asset": "^OB-Xd.*\\.pkg$"
+      },
       "method": "pkg",
-      "size": "40 MB"
+      "size": "40 MB",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "analog"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "odin2",
@@ -267,14 +563,32 @@
       "vendor": "Odin 2 project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://thewavewarden.com/odin2",
       "about": "A 24-voice polyphonic synth: three oscillators, three filters, a modulation matrix and effects.",
-      "source": {"type": "github", "repo": "TheWaveWarden/odin2", "tag": "NightlyDevel", "asset": "^Odin2.*MacInstaller\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "TheWaveWarden/odin2",
+        "tag": "NightlyDevel",
+        "asset": "^Odin2.*MacInstaller\\.pkg$"
+      },
       "method": "pkg",
       "size": "133 MB",
-      "note": "This installs the maker's nightly development build, which the maker calls not the stable release; its stable release is a link the store cannot fetch."
+      "note": "This installs the maker's nightly development build, which the maker calls not the stable release; its stable release is a link the store cannot fetch.",
+      "category": "synth",
+      "tags": [
+        "synth"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "shortcircuit-xt",
@@ -283,14 +597,33 @@
       "vendor": "Surge Synth Team",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["CLAP", "VST3", "AU"],
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/surge-synthesizer/shortcircuit-xt",
       "about": "A multi-zone sampler with a modulation matrix and effects, in public beta. The source is MIT; the built plug-in is AGPL.",
-      "source": {"type": "github", "repo": "surge-synthesizer/shortcircuit-xt", "asset": "^shortcircuit-xt-macOS-.*\\.dmg$", "tag": "Nightly"},
+      "source": {
+        "type": "github",
+        "repo": "surge-synthesizer/shortcircuit-xt",
+        "asset": "^shortcircuit-xt-macOS-.*\\.dmg$",
+        "tag": "Nightly"
+      },
       "method": "pkg",
       "size": "76 MB",
-      "note": "A beta with no numbered release: this installs the maker's nightly build, which is replaced almost every day and may have bugs. The source has per-note MPE fields, but the maker has written no user documentation for them."
+      "note": "A beta with no numbered release: this installs the maker's nightly build, which is replaced almost every day and may have bugs. The source has per-note MPE fields, but the maker has written no user documentation for them.",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "sampler"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "sfizz",
@@ -299,14 +632,33 @@
       "vendor": "SFZTools",
       "licence": "BSD-2-Clause",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://sfz.tools/sfizz/",
       "about": "The SFZ sample player: plays every SFZ instrument and drum kit in this store.",
-      "source": {"type": "github", "repo": "sfztools/sfizz-ui", "asset": "^sfizz-.*-macos\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "sfztools/sfizz-ui",
+        "asset": "^sfizz-.*-macos\\.pkg$"
+      },
       "method": "pkg",
       "size": "12 MB",
-      "note": "The maker has archived both repositories (March 2025); the last release is 1.2.3 (January 2024) and it has no MPE. Sfizioso Player, in this store, is a fork of its engine that adds MPE."
+      "note": "The maker has archived both repositories (March 2025); the last release is 1.2.3 (January 2024) and it has no MPE. Sfizioso Player, in this store, is a fork of its engine that adds MPE.",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "sfz",
+        "drum"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "chowkick",
@@ -315,13 +667,32 @@
       "vendor": "Chowdhury DSP",
       "licence": "BSD-3-Clause",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://chowdsp.com/products.html#kick",
       "about": "A kick drum synth modelled on old drum machine circuits.",
-      "source": {"type": "github", "repo": "Chowdhury-DSP/ChowKick", "asset": "^ChowKick-Mac-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "Chowdhury-DSP/ChowKick",
+        "asset": "^ChowKick-Mac-.*\\.dmg$"
+      },
       "method": "pkg",
-      "size": "19 MB"
+      "size": "19 MB",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "drum",
+        "kick"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "membrum",
@@ -330,14 +701,32 @@
       "vendor": "Krate Audio",
       "licence": "MIT",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://krateaudio.com/membrum/",
       "about": "A 32-pad drum synth with no samples: six exciters, six body models, choke groups and 20 factory kits. It answers velocity only (no pressure or slide). Version 0.x.",
-      "source": {"type": "url", "url": "https://github.com/rolandzwaga/krate-audio/releases/download/membrum/v0.12.5/Membrum-0.12.5-macOS.pkg", "version": "0.12.5", "sha256": "ab3543b1a0381562da99dc27644a9d4e985e8638f8cb3efce4f5efc8d14ca6c5"},
+      "source": {
+        "type": "url",
+        "url": "https://github.com/rolandzwaga/krate-audio/releases/download/membrum/v0.12.5/Membrum-0.12.5-macOS.pkg",
+        "version": "0.12.5",
+        "sha256": "ab3543b1a0381562da99dc27644a9d4e985e8638f8cb3efce4f5efc8d14ca6c5"
+      },
       "method": "pkg",
       "size": "7 MB",
-      "note": "Installs for all users in the Mac's main Library, so Apple's Installer asks for your password. This entry is pinned to version 0.12.5 and checked against the maker's fingerprint; it does not move to a newer release by itself."
+      "note": "Installs for all users in the Mac's main Library, so Apple's Installer asks for your password. This entry is pinned to version 0.12.5 and checked against the maker's fingerprint; it does not move to a newer release by itself.",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "drum"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "airwindows-consolidated",
@@ -346,13 +735,35 @@
       "vendor": "Airwindows",
       "licence": "MIT",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://www.airwindows.com/consolidated/",
       "about": "Every Airwindows processor in one plug-in: consoles, saturation, tape, dithers, reverbs, EQs.",
-      "source": {"type": "github", "repo": "baconpaul/airwin2rack", "tag": "DAWPlugin", "asset": "^airwindows-consolidated-macOS-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "baconpaul/airwin2rack",
+        "tag": "DAWPlugin",
+        "asset": "^airwindows-consolidated-macOS-.*\\.dmg$"
+      },
       "method": "pkg",
-      "size": "50 MB"
+      "size": "50 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "reverb",
+        "tape",
+        "saturation",
+        "eq"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "dragonfly-reverb",
@@ -361,13 +772,31 @@
       "vendor": "Dragonfly Reverb project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "CLAP", "LV2", "VST"],
+      "formats": [
+        "VST3",
+        "CLAP",
+        "LV2",
+        "VST"
+      ],
       "macos_arm64": true,
       "homepage": "https://michaelwillis.github.io/dragonfly-reverb/",
       "about": "Four reverbs: Hall, Room, Plate and Early Reflections. Natural and easy on the CPU.",
-      "source": {"type": "github", "repo": "michaelwillis/dragonfly-reverb", "asset": "^dragonfly-reverb-.*-macos-universal\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "michaelwillis/dragonfly-reverb",
+        "asset": "^dragonfly-reverb-.*-macos-universal\\.dmg$"
+      },
       "method": "pkg",
-      "size": "25 MB"
+      "size": "25 MB",
+      "category": "effect",
+      "tags": [
+        "reverb"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "chowtapemodel",
@@ -376,13 +805,31 @@
       "vendor": "Chowdhury DSP",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://chowdsp.com/products.html#tape",
       "about": "A physical model of an analog reel-to-reel tape machine: saturation, wow and flutter, loss.",
-      "source": {"type": "github", "repo": "jatinchowdhury18/AnalogTapeModel", "asset": "^ChowTapeModel-Mac-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "jatinchowdhury18/AnalogTapeModel",
+        "asset": "^ChowTapeModel-Mac-.*\\.dmg$"
+      },
       "method": "pkg",
-      "size": "29 MB"
+      "size": "29 MB",
+      "category": "effect",
+      "tags": [
+        "tape",
+        "saturation"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "chowmatrix",
@@ -391,13 +838,30 @@
       "vendor": "Chowdhury DSP",
       "licence": "BSD-3-Clause",
       "open_source": true,
-      "formats": ["VST3", "AU", "VST"],
+      "formats": [
+        "VST3",
+        "AU",
+        "VST"
+      ],
       "macos_arm64": true,
       "homepage": "https://chowdsp.com/products.html#matrix",
       "about": "A tree of analog-style delay lines you grow by clicking: from slapback to strange.",
-      "source": {"type": "github", "repo": "Chowdhury-DSP/ChowMatrix", "asset": "^ChowMatrix-Mac-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "Chowdhury-DSP/ChowMatrix",
+        "asset": "^ChowMatrix-Mac-.*\\.dmg$"
+      },
       "method": "pkg",
-      "size": "17 MB"
+      "size": "17 MB",
+      "category": "effect",
+      "tags": [
+        "delay"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "byod",
@@ -406,13 +870,32 @@
       "vendor": "Chowdhury DSP",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://chowdsp.com/products.html#byod",
       "about": "Guitar and bass distortion built from modules: pedals, amps, cabinets, EQ.",
-      "source": {"type": "github", "repo": "Chowdhury-DSP/BYOD", "asset": "^BYOD-Mac-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "Chowdhury-DSP/BYOD",
+        "asset": "^BYOD-Mac-.*\\.dmg$"
+      },
       "method": "pkg",
-      "size": "90 MB"
+      "size": "90 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "distortion",
+        "eq"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "valentine",
@@ -421,13 +904,30 @@
       "vendor": "Tote Bag Labs",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/tote-bag-labs/valentine",
       "about": "A compressor and saturator meant to pump and breathe, for drums and buses.",
-      "source": {"type": "github", "repo": "tote-bag-labs/valentine", "asset": "^valentine-.*-macOS\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "tote-bag-labs/valentine",
+        "asset": "^valentine-.*-macOS\\.dmg$"
+      },
       "method": "pkg",
-      "size": "6 MB"
+      "size": "6 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "compressor"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "gate12",
@@ -436,13 +936,31 @@
       "vendor": "tilr",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/tiagolr/gate12",
       "about": "A trance gate and volume shaper: draw the pattern, trigger it by tempo, MIDI or audio.",
-      "source": {"type": "github", "repo": "tiagolr/gate12", "asset": "^gate12-macos-v.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "tiagolr/gate12",
+        "asset": "^gate12-macos-v.*\\.zip$"
+      },
       "method": "bundles",
-      "size": "13 MB"
+      "size": "13 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "gate"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "reevr",
@@ -451,14 +969,33 @@
       "vendor": "tilr",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/tiagolr/reevr",
       "about": "A convolution reverb with drawn modulation before and after the reverb (swells, gated tails).",
-      "source": {"type": "github", "repo": "tiagolr/reevr", "asset": "^reevr-macos-v.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "tiagolr/reevr",
+        "asset": "^reevr-macos-v.*\\.zip$"
+      },
       "method": "bundles",
       "size": "19 MB",
-      "note": "The maker's own README calls the macOS build untested."
+      "note": "The maker's own README calls the macOS build untested.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "reverb",
+        "gate"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "time12",
@@ -467,13 +1004,32 @@
       "vendor": "tilr",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/tiagolr/time12",
       "about": "A delay whose time follows a drawn envelope: tape stops, stutters, pitch warps.",
-      "source": {"type": "github", "repo": "tiagolr/time12", "asset": "^time12-macos-v.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "tiagolr/time12",
+        "asset": "^time12-macos-v.*\\.zip$"
+      },
       "method": "bundles",
-      "size": "13 MB"
+      "size": "13 MB",
+      "category": "effect",
+      "tags": [
+        "delay",
+        "tape",
+        "pitch"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "filtr",
@@ -482,13 +1038,30 @@
       "vendor": "tilr",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/tiagolr/filtr",
       "about": "A filter whose cutoff and resonance follow drawn envelopes, by tempo, MIDI or audio.",
-      "source": {"type": "github", "repo": "tiagolr/filtr", "asset": "^filtr-macos-v.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "tiagolr/filtr",
+        "asset": "^filtr-macos-v.*\\.zip$"
+      },
       "method": "bundles",
-      "size": "13 MB"
+      "size": "13 MB",
+      "category": "effect",
+      "tags": [
+        "filter"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "wolf-shaper",
@@ -497,13 +1070,31 @@
       "vendor": "Wolf Plugins",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "CLAP", "LV2", "VST"],
+      "formats": [
+        "VST3",
+        "CLAP",
+        "LV2",
+        "VST"
+      ],
       "macos_arm64": true,
       "homepage": "https://wolf-plugins.github.io/wolf-shaper/",
       "about": "A waveshaper you draw as a curve: soft clipping to wild distortion.",
-      "source": {"type": "github", "repo": "wolf-plugins/wolf-shaper", "asset": "^wolf-shaper-.*-macos-universal\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "wolf-plugins/wolf-shaper",
+        "asset": "^wolf-shaper-.*-macos-universal\\.zip$"
+      },
       "method": "pkg",
-      "size": "6 MB"
+      "size": "6 MB",
+      "category": "effect",
+      "tags": [
+        "distortion"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "zl-equalizer-2",
@@ -512,14 +1103,33 @@
       "vendor": "ZL Audio",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://zl-audio.github.io/plugins/zlequalizer2/",
       "about": "A parametric EQ with an analyser, high-pass and low-pass filters, shelves, bells, notches and tilt, and dynamic bands with side-chain filters. Apple silicon build. Actively maintained.",
-      "source": {"type": "github", "repo": "ZL-Audio/ZLEqualizer", "asset": "^ZL\\.Equalizer\\.2-.*-macOS-arm64\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "ZL-Audio/ZLEqualizer",
+        "asset": "^ZL\\.Equalizer\\.2-.*-macOS-arm64\\.dmg$"
+      },
       "method": "pkg",
       "size": "12 MB",
-      "note": "It comes with the maker's installer, which installs for all users in the Mac's main Library, so Apple's Installer asks for your password. The maker says AI tools have helped write it since October 2026."
+      "note": "It comes with the maker's installer, which installs for all users in the Mac's main Library, so Apple's Installer asks for your password. The maker says AI tools have helped write it since October 2026.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "filter",
+        "eq",
+        "equalizer"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "zl-compressor",
@@ -528,14 +1138,32 @@
       "vendor": "ZL Audio",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://zl-audio.github.io/plugins/zlcompressor/",
       "about": "A modern compressor with look-ahead, up to 8x oversampling, a side-chain EQ and a clipper stage. Apple silicon build. Version 0.x, actively developed.",
-      "source": {"type": "github", "repo": "ZL-Audio/ZLCompressor", "asset": "^ZL\\.Compressor-.*-macOS-arm64\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "ZL-Audio/ZLCompressor",
+        "asset": "^ZL\\.Compressor-.*-macOS-arm64\\.dmg$"
+      },
       "method": "pkg",
       "size": "13 MB",
-      "note": "It comes with the maker's installer, which installs for all users in the Mac's main Library, so Apple's Installer asks for your password. Version 0.x."
+      "note": "It comes with the maker's installer, which installs for all users in the Mac's main Library, so Apple's Installer asks for your password. Version 0.x.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "compressor",
+        "eq"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "master-me",
@@ -544,14 +1172,36 @@
       "vendor": "master_me project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "CLAP", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/trummerschlunk/master_me",
       "about": "A one-box mastering chain: gate, EQ, leveler, compressor, multiband mid-side compressor, limiter and stereo correction. Fills the missing multiband stage. The release also carries its source code.",
-      "source": {"type": "github", "repo": "trummerschlunk/master_me", "asset": "^master_me-.*-macos-universal\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "trummerschlunk/master_me",
+        "asset": "^master_me-.*-macos-universal\\.dmg$"
+      },
       "method": "pkg",
       "size": "13 MB",
-      "note": "It comes with the maker's installer, which installs for all users in the Mac's main Library, so Apple's Installer asks for your password. The installer inside the disk image is signed."
+      "note": "It comes with the maker's installer, which installs for all users in the Mac's main Library, so Apple's Installer asks for your password. The installer inside the disk image is signed.",
+      "category": "mastering",
+      "tags": [
+        "mastering",
+        "compressor",
+        "eq",
+        "limiter",
+        "gate"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "chowmultitool",
@@ -560,14 +1210,32 @@
       "vendor": "Chowdhury DSP",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU"],
+      "formats": [
+        "VST3",
+        "AU"
+      ],
       "macos_arm64": true,
       "homepage": "https://chowdsp.com/products.html#multitool",
       "about": "A bundle of tools in one plug-in: linear-phase and analog-style EQ, steep brickwall filters, a band splitter, a waveshaper and a state-variable filter. Gives the steep high-pass and low-pass that the stock EQ lacks.",
-      "source": {"type": "github", "repo": "Chowdhury-DSP/ChowMultiTool", "asset": "^ChowMultiTool-Mac-.*\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "Chowdhury-DSP/ChowMultiTool",
+        "asset": "^ChowMultiTool-Mac-.*\\.dmg$"
+      },
       "method": "pkg",
       "size": "31 MB",
-      "note": "It comes as a disk image with the maker's installer, which the store opens in Apple's Installer for you to click through; it may ask for your password."
+      "note": "It comes as a disk image with the maker's installer, which the store opens in Apple's Installer for you to click through; it may ask for your password.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "filter",
+        "eq"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "noise-repellent",
@@ -576,14 +1244,32 @@
       "vendor": "Noise Repellent project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/lucianodato/noise-repellent",
       "about": "Spectral broadband noise reduction: learn the noise, then take it out. GPL 3 or later.",
-      "source": {"type": "github", "repo": "lucianodato/noise-repellent", "asset": "^NoiseRepellent-macOS-Universal-.*\\.pkg$"},
+      "source": {
+        "type": "github",
+        "repo": "lucianodato/noise-repellent",
+        "asset": "^NoiseRepellent-macOS-Universal-.*\\.pkg$"
+      },
       "method": "pkg",
       "size": "18 MB",
-      "note": "An installer package: you click through it in Apple's Installer, and it may ask for your password."
+      "note": "An installer package: you click through it in Apple's Installer, and it may ask for your password.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "noise"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "rnnoise-voice",
@@ -592,13 +1278,31 @@
       "vendor": "Real-time Noise Suppression project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "VST"],
+      "formats": [
+        "VST3",
+        "AU",
+        "VST"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/werman/noise-suppression-for-voice",
       "about": "A speech noise suppressor built on the RNNoise model. Made for talking, not singing: it can damage a sung vocal.",
-      "source": {"type": "github", "repo": "werman/noise-suppression-for-voice", "asset": "^macos-rnnoise\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "werman/noise-suppression-for-voice",
+        "asset": "^macos-rnnoise\\.zip$"
+      },
       "method": "bundles",
-      "size": "29 MB"
+      "size": "29 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "noise"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "aida-x",
@@ -607,14 +1311,32 @@
       "vendor": "AIDA DSP",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["CLAP", "LV2", "VST", "VST3"],
+      "formats": [
+        "CLAP",
+        "LV2",
+        "VST",
+        "VST3"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/AidaDSP/AIDA-X",
       "about": "Plays neural-network models of guitar and bass amps and pedals, plus a cabinet impulse response. GPL 3 or later. The disk image's installer is unsigned: open it with a right-click.",
-      "source": {"type": "github", "repo": "AidaDSP/AIDA-X", "asset": "^AIDA-X-.*-macos-universal-10\\.15\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "AidaDSP/AIDA-X",
+        "asset": "^AIDA-X-.*-macos-universal-10\\.15\\.dmg$"
+      },
       "method": "pkg",
       "size": "16 MB",
-      "note": "The maker's installer is not notarised, so macOS refuses it at first: approve it once in System Settings, Privacy and Security (or open it with a right-click). One amp model and one cabinet are included; more are a separate download from the maker."
+      "note": "The maker's installer is not notarised, so macOS refuses it at first: approve it once in System Settings, Privacy and Security (or open it with a right-click). One amp model and one cabinet are included; more are a separate download from the maker.",
+      "category": "effect",
+      "tags": [
+        "effect"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "qpitch",
@@ -623,13 +1345,28 @@
       "vendor": "QPitch project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3"],
+      "formats": [
+        "VST3"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/Skynse/qpitch",
       "about": "Basic pitch correction for vocals, by its own description. A young project. This package installs the VST3 only.",
-      "source": {"type": "github", "repo": "Skynse/qpitch", "asset": "^QPitch-v.*-macos-universal-vst3\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "Skynse/qpitch",
+        "asset": "^QPitch-v.*-macos-universal-vst3\\.zip$"
+      },
       "method": "bundles",
-      "size": "7 MB"
+      "size": "7 MB",
+      "category": "effect",
+      "tags": [
+        "pitch"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "stftpitchshift",
@@ -638,14 +1375,31 @@
       "vendor": "StftPitchShiftPlugin project",
       "licence": "GPL-3.0",
       "open_source": true,
-      "formats": ["VST3", "AU", "LV2"],
+      "formats": [
+        "VST3",
+        "AU",
+        "LV2"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/jurihock/stftPitchShiftPlugin",
       "about": "Pitch shifting with formant control, for creative vocal shifts and harmonies. The build is unsigned, so macOS asks you to approve it.",
-      "source": {"type": "github", "repo": "jurihock/stftPitchShiftPlugin", "asset": "^StftPitchShiftPlugin-macos-v.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "jurihock/stftPitchShiftPlugin",
+        "asset": "^StftPitchShiftPlugin-macos-v.*\\.zip$"
+      },
       "method": "bundles",
       "size": "12 MB",
-      "note": "The maker does not notarise this build, so macOS asks you to approve it in System Settings, Privacy and Security the first time."
+      "note": "The maker does not notarise this build, so macOS asks you to approve it in System Settings, Privacy and Security the first time.",
+      "category": "effect",
+      "tags": [
+        "pitch"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "fire",
@@ -654,14 +1408,35 @@
       "vendor": "Blue Wings",
       "licence": "AGPL-3.0",
       "open_source": true,
-      "formats": ["AU", "VST3", "CLAP"],
+      "formats": [
+        "AU",
+        "VST3",
+        "CLAP"
+      ],
       "macos_arm64": true,
       "homepage": "https://www.bluewingsmusic.com/fire.html",
       "about": "A multiband distortion and effects chain: distortion, dynamics, EQ, modulation, delay, reverb, lo-fi and granular blocks, with macros and LFOs. The build is not notarised, so macOS asks you to approve it.",
-      "source": {"type": "github", "repo": "jerryuhoo/Fire", "asset": "^Fire-.*-macOS\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "jerryuhoo/Fire",
+        "asset": "^Fire-.*-macOS\\.zip$"
+      },
       "method": "bundles",
       "size": "76 MB",
-      "note": "The maker does not notarise this build, so macOS asks you to approve it in System Settings, Privacy and Security the first time."
+      "note": "The maker does not notarise this build, so macOS asks you to approve it in System Settings, Privacy and Security the first time.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "reverb",
+        "delay",
+        "distortion",
+        "eq"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "zam-plugins",
@@ -670,14 +1445,33 @@
       "vendor": "ZAM Plugins project",
       "licence": "GPL-2.0",
       "open_source": true,
-      "formats": ["LV2", "VST"],
+      "formats": [
+        "LV2",
+        "VST"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/zamaudio/zam-plugins",
       "about": "A set of dynamics and EQ plug-ins: multiband compressors, dynamic EQ, parametric and graphic EQ, gate, tube saturation, maximiser. Large download; which formats the Mac disk image holds is not stated by the maker.",
-      "source": {"type": "github", "repo": "zamaudio/zam-plugins", "asset": "^zam-plugins-.*-macos-universal\\.dmg$"},
+      "source": {
+        "type": "github",
+        "repo": "zamaudio/zam-plugins",
+        "asset": "^zam-plugins-.*-macos-universal\\.dmg$"
+      },
       "method": "pkg",
       "size": "247 MB",
-      "note": "A large disk image (about 250 MB) holding the whole set; the maker does not say which plug-in formats the Mac version holds."
+      "note": "A large disk image (about 250 MB) holding the whole set; the maker does not say which plug-in formats the Mac version holds.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "saturation",
+        "compressor",
+        "eq",
+        "gate"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "ildaeil",
@@ -686,14 +1480,32 @@
       "vendor": "DISTRHO",
       "licence": "GPL-2.0",
       "open_source": true,
-      "formats": ["CLAP", "LV2", "VST", "VST3"],
+      "formats": [
+        "CLAP",
+        "LV2",
+        "VST",
+        "VST3"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/DISTRHO/Ildaeil",
       "about": "A plug-in that hosts other plug-ins, CLAP included, inside a VST3 or LV2 plug-in: the way to use CLAP-only plug-ins in a DAW that cannot load CLAP. The hosted plug-in's parameters are not exposed for automation. Not tested with MPE.",
-      "source": {"type": "github", "repo": "DISTRHO/Ildaeil", "asset": "^Ildaeil-macOS-universal-v.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "DISTRHO/Ildaeil",
+        "asset": "^Ildaeil-macOS-universal-v.*\\.zip$"
+      },
       "method": "bundles",
       "size": "149 MB",
-      "note": "A large download (about 150 MB). The hosted plug-in's own controls cannot be automated from your DAW."
+      "note": "A large download (about 150 MB). The hosted plug-in's own controls cannot be automated from your DAW.",
+      "category": "effect",
+      "tags": [
+        "mpe"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "salamander-grand-piano",
@@ -702,14 +1514,32 @@
       "vendor": "FreePats",
       "licence": "CC-BY-3.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html",
       "about": "A concert grand piano, 16 velocity layers, SFZ with FLAC samples. Plays in sfizz. The licence asks for a credit (see Credit).",
-      "source": {"type": "url", "url": "https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPiano-SFZ+FLAC-V3+20200602.tar.gz", "version": "V3+20200602"},
+      "source": {
+        "type": "url",
+        "url": "https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPiano-SFZ+FLAC-V3+20200602.tar.gz",
+        "version": "V3+20200602"
+      },
       "method": "content",
       "size": "740 MB",
-      "credit": "Salamander Grand Piano V3 by Alexander Holm (CC-BY-3.0): credit it when you release music made with it"
+      "credit": "Salamander Grand Piano V3 by Alexander Holm (CC-BY-3.0): credit it when you release music made with it",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "vsco2-ce",
@@ -718,13 +1548,31 @@
       "vendor": "Versilian Studios",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sgossner/VSCO-2-CE",
       "about": "A small orchestra: strings, woodwinds, brass, keys and percussion as SFZ instruments. Public domain.",
-      "source": {"type": "url", "url": "https://github.com/sgossner/VSCO-2-CE/archive/refs/tags/1.1.0.zip", "version": "1.1.0"},
+      "source": {
+        "type": "url",
+        "url": "https://github.com/sgossner/VSCO-2-CE/archive/refs/tags/1.1.0.zip",
+        "version": "1.1.0"
+      },
       "method": "content",
-      "size": "3 GB"
+      "size": "3 GB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "vcsl",
@@ -733,13 +1581,30 @@
       "vendor": "Versilian Studios",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["WAV", "SFZ"],
+      "formats": [
+        "WAV",
+        "SFZ"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sgossner/VCSL",
       "about": "Raw WAV samples of hundreds of instruments (percussion, keys, strings, winds, found sounds), with SFZ maps. Public domain.",
-      "source": {"type": "url", "url": "https://github.com/sgossner/VCSL/archive/refs/tags/v1.2.2-RC.zip", "version": "v1.2.2-RC"},
+      "source": {
+        "type": "url",
+        "url": "https://github.com/sgossner/VCSL/archive/refs/tags/v1.2.2-RC.zip",
+        "version": "v1.2.2-RC"
+      },
       "method": "content",
-      "size": "4 GB"
+      "size": "4 GB",
+      "category": "sample pack",
+      "tags": [
+        "samples",
+        "soundpack"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "muldjordkit",
@@ -748,14 +1613,31 @@
       "vendor": "FreePats",
       "licence": "CC-BY-4.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://freepats.zenvoid.org/Percussion/acoustic-drum-kit.html",
       "about": "An acoustic drum kit with velocity layers and round robins, SFZ with FLAC samples. Plays in sfizz. The licence asks for a credit (see Credit).",
-      "source": {"type": "github", "repo": "freepats/muldjordkit", "asset": "^MuldjordKit-SFZ\\+FLAC-.*\\.7z$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/muldjordkit",
+        "asset": "^MuldjordKit-SFZ\\+FLAC-.*\\.7z$"
+      },
       "method": "content",
       "size": "165 MB",
-      "credit": "MuldjordKit by Lars Muldjord (CC-BY-4.0): credit it when you release music made with it"
+      "credit": "MuldjordKit by Lars Muldjord (CC-BY-4.0): credit it when you release music made with it",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "big-rusty-drums",
@@ -764,13 +1646,30 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.big-rusty-drums",
       "about": "A big, roomy, slightly battered rock kit. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.big-rusty-drums", "asset": "^Big_Rusty_Drums_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.big-rusty-drums",
+        "asset": "^Big_Rusty_Drums_.*\\.zip$"
+      },
       "method": "content",
-      "size": "620 MB"
+      "size": "620 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "virtuosity-drums",
@@ -779,13 +1678,30 @@
       "vendor": "Versilian Studios and Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/virtuosity_drums",
       "about": "A detailed jazz and pop kit with many velocity layers. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/virtuosity_drums", "asset": "^Virtuosity_Drums_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/virtuosity_drums",
+        "asset": "^Virtuosity_Drums_.*\\.zip$"
+      },
       "method": "content",
-      "size": "1.2 GB"
+      "size": "1.2 GB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "freepats-synthesizer-percussion",
@@ -794,13 +1710,29 @@
       "vendor": "FreePats",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ"],
+      "formats": [
+        "SFZ"
+      ],
       "macos_arm64": true,
       "homepage": "https://freepats.zenvoid.org/Percussion/electric-percussion.html",
       "about": "Drum and percussion sounds in the style of vintage synthesiser music, made with free synths. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "freepats/synthesizer-percussion", "asset": "^SynthesizerPercussion-[0-9]+\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/synthesizer-percussion",
+        "asset": "^SynthesizerPercussion-[0-9]+\\.zip$"
+      },
       "method": "content",
-      "size": "2 MB"
+      "size": "2 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "freepats-world-percussion",
@@ -809,14 +1741,31 @@
       "vendor": "FreePats",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://freepats.zenvoid.org/Percussion/world-and-rare-percussion.html",
       "about": "Cajon, bongos, congas, egg shakers, tambourines, hand clap, claves, castanets, maracas and darbuka, recorded from real instruments. The sounds are public domain. Plays in sfizz.",
       "note": "The folder also holds a picture (picture.jpg) that is under the Creative Commons Attribution 4.0 licence, not public domain: credit its maker if you ever share or publish it. The sounds need no credit.",
-      "source": {"type": "github", "repo": "freepats/world-percussion", "asset": "^WorldPercussion-SFZ\\+FLAC-.*\\.7z$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/world-percussion",
+        "asset": "^WorldPercussion-SFZ\\+FLAC-.*\\.7z$"
+      },
       "method": "content",
-      "size": "7 MB"
+      "size": "7 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "freepats-colomboadk",
@@ -825,13 +1774,30 @@
       "vendor": "FreePats",
       "licence": "GPL-2.0-or-later",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/freepats/colomboADK",
       "about": "A hand-made 1970s-80s drum kit with wooden toms and a piccolo snare. GPL 2 or later with an exception: using the sounds in a song does not make the song GPL. Plays in sfizz.",
-      "source": {"type": "github", "repo": "freepats/colomboADK", "asset": "^ColomboADK-FreePats-SFZ\\+FLAC-.*\\.7z$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/colomboADK",
+        "asset": "^ColomboADK-FreePats-SFZ\\+FLAC-.*\\.7z$"
+      },
       "method": "content",
-      "size": "10 MB"
+      "size": "10 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "freepats-hang",
@@ -840,13 +1806,31 @@
       "vendor": "FreePats",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://freepats.zenvoid.org/ChromaticPercussion/hang.html",
       "about": "A hand-played tuned steel instrument in D minor, ten notes (A3 to D5), recorded with the player. A good one-pitch-per-pad sound. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "freepats/hang-D-minor", "asset": "^Hang-D-minor-SFZ\\+FLAC-.*\\.7z$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/hang-D-minor",
+        "asset": "^Hang-D-minor-SFZ\\+FLAC-.*\\.7z$"
+      },
       "method": "content",
-      "size": "14 MB"
+      "size": "14 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "freepats-timpani",
@@ -855,13 +1839,31 @@
       "vendor": "FreePats",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/freepats/timpani",
       "about": "Timpani built from the Versilian Community Sample Library. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "freepats/timpani", "asset": "^Timpani-SFZ\\+FLAC-.*\\.7z$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/timpani",
+        "asset": "^Timpani-SFZ\\+FLAC-.*\\.7z$"
+      },
       "method": "content",
-      "size": "10 MB"
+      "size": "10 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "freepats-glass",
@@ -870,13 +1872,31 @@
       "vendor": "FreePats",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/freepats/glass",
       "about": "A pitched instrument made from tuned glasses of water, about A4 to G6. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "freepats/glass", "asset": "^Glass-[0-9]+\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "freepats/glass",
+        "asset": "^Glass-[0-9]+\\.zip$"
+      },
       "method": "content",
-      "size": "11 MB"
+      "size": "11 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "gogodze-phu",
@@ -885,13 +1905,30 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-i",
       "about": "Five hand drums from Ghana and a cajon with five strike positions, side hits and finger rolls. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.gogodze-phu-vol-i", "asset": "^Karoryfer\\.Gogodze_Phu_vol_I\\..*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.gogodze-phu-vol-i",
+        "asset": "^Karoryfer\\.Gogodze_Phu_vol_I\\..*\\.zip$"
+      },
       "method": "content",
-      "size": "32 MB"
+      "size": "32 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "body-percussion",
@@ -900,14 +1937,32 @@
       "vendor": "SFZ Instruments project",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/body_percussion",
       "about": "Claps, slaps and other body-percussion samples, 24-bit stereo, 4 to 6 round robins. Public domain. Plays in sfizz.",
-      "source": {"type": "url", "url": "https://github.com/sfzinstruments/body_percussion/archive/4ac9d8966679c648b62fa10a188179e186b97f24.zip", "version": "4ac9d89"},
+      "source": {
+        "type": "url",
+        "url": "https://github.com/sfzinstruments/body_percussion/archive/4ac9d8966679c648b62fa10a188179e186b97f24.zip",
+        "version": "4ac9d89"
+      },
       "method": "content",
       "size": "62 MB",
-      "note": "A snapshot of the maker's repository at one fixed commit, not a numbered release: it has no fingerprint, and the real download size is not stated (the size here is the sum of its files)."
+      "note": "A snapshot of the maker's repository at one fixed commit, not a numbered release: it has no fingerprint, and the real download size is not stated (the size here is the sum of its files).",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "frankensnare",
@@ -916,13 +1971,30 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.frankensnare",
       "about": "Thirty snare drums, from small ash snares to a large birch one, one program each. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.frankensnare", "asset": "^Frankensnare_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.frankensnare",
+        "asset": "^Frankensnare_.*\\.zip$"
+      },
       "method": "content",
-      "size": "366 MB"
+      "size": "366 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "swirly-drums",
@@ -931,14 +2003,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.swirly-drums",
       "about": "Brushed drums and percussion: kick, snare, tom, cymbal, hi-hat and percussion buses, as a basic and a full kit program. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.swirly-drums", "asset": "^Swirly\\.Drums_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.swirly-drums",
+        "asset": "^Swirly\\.Drums_.*\\.zip$"
+      },
       "method": "content",
       "size": "869 MB",
-      "note": "A large download (about 870 MB). The zip also holds files for another sample player, which the store ignores; load the .sfz programs in sfizz."
+      "note": "A large download (about 870 MB). The zip also holds files for another sample player, which the store ignores; load the .sfz programs in sfizz.",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "unruly-drums",
@@ -947,13 +2036,30 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.unruly-drums",
       "about": "A kit where every drum, the kick included, has snare wires; sticks, brushes and whole-kit programs. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.unruly-drums", "asset": "^Unruly_Drums_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.unruly-drums",
+        "asset": "^Unruly_Drums_.*\\.zip$"
+      },
       "method": "content",
-      "size": "677 MB"
+      "size": "677 MB",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "the-hat-with-the-phat",
@@ -962,14 +2068,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.TheHatWithThePhat",
       "about": "An oversized hi-hat made from two ride cymbals, with a continuous hi-hat position control (CC 4). Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.TheHatWithThePhat", "asset": "^The\\.Hat\\.With\\.The\\.Phat\\.bank\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.TheHatWithThePhat",
+        "asset": "^The\\.Hat\\.With\\.The\\.Phat\\.bank\\.zip$"
+      },
       "method": "content",
       "size": "667 MB",
-      "note": "The maker's own page for it still says GPL 3, but the repository and the maker's free-libraries page say CC0, which is what is shown here. A large download (about 670 MB)."
+      "note": "The maker's own page for it still says GPL 3, but the repository and the maker's free-libraries page say CC0, which is what is shown here. A large download (about 670 MB).",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "naked-drums",
@@ -978,15 +2101,32 @@
       "vendor": "SFZ Instruments project",
       "licence": "CC-BY-4.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums",
       "about": "A multi-microphone kit: 10 round robins, up to 5 velocity layers, kick, snare, five toms, hi-hats, ride and cymbals, with hi-hat openness on CC 4. The licence asks for a credit (see Credit). Plays in sfizz.",
-      "source": {"type": "url", "url": "https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums/archive/407732a548606ac715ad8f3fbac63d9f4df77c0d.zip", "version": "407732a"},
+      "source": {
+        "type": "url",
+        "url": "https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums/archive/407732a548606ac715ad8f3fbac63d9f4df77c0d.zip",
+        "version": "407732a"
+      },
       "method": "content",
       "size": "1.3 GB",
       "note": "A snapshot of the maker's repository at one fixed commit, not a numbered release: it has no fingerprint, and the real download size is not stated (the size here is the sum of its files). A large download.",
-      "credit": "Naked Drums by Wilkinson Audio, SFZ version by kinwie (CC-BY-4.0): credit them when you release music made with it"
+      "credit": "Naked Drums by Wilkinson Audio, SFZ version by kinwie (CC-BY-4.0): credit them when you release music made with it",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "drskit",
@@ -995,15 +2135,32 @@
       "vendor": "SFZ Instruments project",
       "licence": "CC-BY-4.0",
       "open_source": true,
-      "formats": ["SFZ", "FLAC"],
+      "formats": [
+        "SFZ",
+        "FLAC"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/DrumGizmo.DRSKit",
       "about": "A rock and jazz kit: kick, hanging tom, two floor toms, snare, hi-hat, two crashes and a ride. The old stereo version of the DrumGizmo project's kit, made for SFZ players. The licence asks for a credit (see Credit). Plays in sfizz.",
-      "source": {"type": "url", "url": "https://github.com/sfzinstruments/DrumGizmo.DRSKit/archive/b01448990a31f722542f1812e56159a97a6a2a82.zip", "version": "b014489"},
+      "source": {
+        "type": "url",
+        "url": "https://github.com/sfzinstruments/DrumGizmo.DRSKit/archive/b01448990a31f722542f1812e56159a97a6a2a82.zip",
+        "version": "b014489"
+      },
       "method": "content",
       "size": "760 MB",
       "note": "A snapshot of the maker's repository at one fixed commit, not a numbered release: it has no fingerprint, and the real download size is not stated (the size here is the sum of its files). A large download.",
-      "credit": "DRSKit v1.0 by the DrumGizmo team and Jes Eiler of DRSDrums, SFZ version by kinwie (CC-BY-4.0): credit them when you release music made with it"
+      "credit": "DRSKit v1.0 by the DrumGizmo team and Jes Eiler of DRSDrums, SFZ version by kinwie (CC-BY-4.0): credit them when you release music made with it",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "black-and-blue-basses",
@@ -1012,13 +2169,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.black-and-blue-basses",
       "about": "Two electric basses, fingered and picked, with slides and mutes. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.black-and-blue-basses", "asset": "^Black_And_Blue_Basses_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.black-and-blue-basses",
+        "asset": "^Black_And_Blue_Basses_.*\\.zip$"
+      },
       "method": "content",
-      "size": "1 GB"
+      "size": "1 GB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "meatbass",
@@ -1027,13 +2202,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.meatbass",
       "about": "A punchy electric bass. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.meatbass", "asset": "^Karoryfer\\.Meatbass\\..*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.meatbass",
+        "asset": "^Karoryfer\\.Meatbass\\..*\\.zip$"
+      },
       "method": "content",
-      "size": "255 MB"
+      "size": "255 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "weresax",
@@ -1042,13 +2235,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.weresax",
       "about": "An alto saxophone in three forms: sax, 'saxcordion' (sax sounds played as an accordion) and 'sxnth' (a polyphonic subtractive synth). Vibrato, tremolo and brightness are on CCs. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.weresax", "asset": "^Karoryfer\\.Weresax\\..*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.weresax",
+        "asset": "^Karoryfer\\.Weresax\\..*\\.zip$"
+      },
       "method": "content",
-      "size": "198 MB"
+      "size": "198 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "bear-sax",
@@ -1057,13 +2268,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.bear-sax",
       "about": "A baritone saxophone, solo and duo, with five keyswitch articulations and synth-like variants; dynamics and breath noise on the mod wheel. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.bear-sax", "asset": "^Karoryfer\\.Bear_Sax\\..*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.bear-sax",
+        "asset": "^Karoryfer\\.Bear_Sax\\..*\\.zip$"
+      },
       "method": "content",
-      "size": "132 MB"
+      "size": "132 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "war-tuba",
@@ -1072,13 +2301,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.war-tuba",
       "about": "A tuba, solo to trio, legato and poly, with keyswitch articulations and a synth-like variant. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.war-tuba", "asset": "^Karoryfer_War_Tuba_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.war-tuba",
+        "asset": "^Karoryfer_War_Tuba_.*\\.zip$"
+      },
       "method": "content",
-      "size": "110 MB"
+      "size": "110 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "string-cyborgs",
@@ -1087,13 +2334,31 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/karoryfer.string-cyborgs",
       "about": "Bowed double bass and cello samples used as the oscillators of three subtractive synths, with a long list of CC controls. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/karoryfer.string-cyborgs", "asset": "^Karoryfer\\.String_Cyborgs\\..*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/karoryfer.string-cyborgs",
+        "asset": "^Karoryfer\\.String_Cyborgs\\..*\\.zip$"
+      },
       "method": "content",
-      "size": "64 MB"
+      "size": "64 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     },
     {
       "id": "horse-pulse",
@@ -1102,13 +2367,1064 @@
       "vendor": "Karoryfer Samples",
       "licence": "CC0-1.0",
       "open_source": true,
-      "formats": ["SFZ", "WAV"],
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
       "macos_arm64": true,
       "homepage": "https://github.com/sfzinstruments/Karoryfer.HorsePulse",
       "about": "A bass tagelharpa (a bowed folk instrument) played pizzicato, with pluck, scrape, soft scrape, nail, flam and effect techniques. Public domain. Plays in sfizz.",
-      "source": {"type": "github", "repo": "sfzinstruments/Karoryfer.HorsePulse", "asset": "^Karoryfer_Horse_Pulse_.*\\.zip$"},
+      "source": {
+        "type": "github",
+        "repo": "sfzinstruments/Karoryfer.HorsePulse",
+        "asset": "^Karoryfer_Horse_Pulse_.*\\.zip$"
+      },
       "method": "content",
-      "size": "148 MB"
+      "size": "148 MB",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "samples",
+        "instrument"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "spitfire-labs",
+      "name": "Spitfire LABS",
+      "kind": "instrument",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "piano",
+        "strings",
+        "orchestral",
+        "sampler"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Spitfire Audio",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://labs.spitfireaudio.com/",
+      "about": "Free collection of expressive sampled instruments including Soft Piano, Strings, Choir, Drums, and ambient textures.",
+      "source": {
+        "type": "page",
+        "note": "Download the free LABS player and free packs from labs.spitfireaudio.com."
+      },
+      "method": "page",
+      "size": "250 MB"
+    },
+    {
+      "id": "decent-sampler",
+      "name": "Decent Sampler",
+      "kind": "instrument",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "sampler",
+        "pianobook",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Decent Samples",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.decentsamples.com/product/decent-sampler-plugin/",
+      "about": "Free sample player for hundreds of community-created Pianobook and Decent Samples instruments.",
+      "source": {
+        "type": "page",
+        "note": "Download from decentsamples.com (free; works with Pianobook libraries)."
+      },
+      "method": "page",
+      "size": "120 MB"
+    },
+    {
+      "id": "sitala",
+      "name": "Sitala",
+      "kind": "instrument",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "sampler",
+        "instrument",
+        "one-shots"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Decomposer",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://decomposer.de/sitala/",
+      "about": "Fast 16-pad drum sampler with per-pad shape, tuning, compression, tone, and drag-and-drop WAV loading.",
+      "source": {
+        "type": "page",
+        "note": "Download Sitala 1.0 (free) from decomposer.de/sitala/."
+      },
+      "method": "page",
+      "size": "35 MB"
+    },
+    {
+      "id": "avl-drumkits",
+      "name": "AVL Drumkits",
+      "kind": "drum kit",
+      "category": "drum kit",
+      "tags": [
+        "drums",
+        "acoustic",
+        "lv2",
+        "samples"
+      ],
+      "daws": [
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "x42 / AV Linux",
+      "licence": "GPL-2.0",
+      "open_source": true,
+      "formats": [
+        "LV2",
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://x42-plugins.com/x42/x42-avldrumkits",
+      "about": "Open-source Black Pearl and Red Zeppelin acoustic drum kits with multi-velocity samples and General MIDI mapping.",
+      "source": {
+        "type": "page",
+        "note": "Download source or kits from x42-plugins.com/x42/x42-avldrumkits."
+      },
+      "method": "page",
+      "size": "180 MB"
+    },
+    {
+      "id": "pianobook-library",
+      "name": "Pianobook Community Instruments",
+      "kind": "sfz instrument",
+      "category": "sfz instrument",
+      "tags": [
+        "sfz",
+        "piano",
+        "strings",
+        "instrument",
+        "samples"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Pianobook Community",
+      "licence": "CC-BY-4.0",
+      "open_source": true,
+      "formats": [
+        "SFZ",
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.pianobook.co.uk/",
+      "about": "Hundreds of free community-sampled pianos, strings, pads, and acoustic instruments in SFZ and Decent Sampler formats.",
+      "credit": "Pianobook Community contributors (CC-BY-4.0; check individual instrument pages for creator credit).",
+      "source": {
+        "type": "page",
+        "note": "Browse and download free SFZ and Decent Sampler packs at pianobook.co.uk."
+      },
+      "method": "page",
+      "size": "500 MB"
+    },
+    {
+      "id": "tal-noisemaker",
+      "name": "TAL-NoiseMaker",
+      "kind": "synth",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "analog",
+        "subtractive"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "TAL Software",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://tal-software.com/products/tal-noisemaker",
+      "about": "Virtual analog synthesizer with dual oscillators, sub-oscillator, ring modulation, self-resonating filters, chorus, and reverb.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from tal-software.com/products/tal-noisemaker."
+      },
+      "method": "page",
+      "size": "15 MB"
+    },
+    {
+      "id": "tyrell-n6",
+      "name": "TyrellN6",
+      "kind": "synth",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "analog",
+        "subtractive"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "u-he",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://u-he.com/products/tyrelln6/",
+      "about": "Compact virtual analog synthesizer with dual oscillators, twin-filter architecture, chorus, and 580+ factory presets.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS build from u-he.com/products/tyrelln6/."
+      },
+      "method": "page",
+      "size": "45 MB"
+    },
+    {
+      "id": "podolski",
+      "name": "Podolski",
+      "kind": "synth",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "analog",
+        "arpeggiator"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "u-he",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://u-he.com/products/podolski/",
+      "about": "CPU-efficient single-oscillator virtual analog synth with wave-warping, arpeggiator, chorus, and delay.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS build from u-he.com/products/podolski/."
+      },
+      "method": "page",
+      "size": "30 MB"
+    },
+    {
+      "id": "zebralette",
+      "name": "Zebralette",
+      "kind": "synth",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "wavetable",
+        "spectral"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "u-he",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://u-he.com/products/zebralette/",
+      "about": "Free spectral wavetable synthesizer featuring a 16-slot wave editor, spectral effects, and 300+ presets.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS build from u-he.com/products/zebralette/."
+      },
+      "method": "page",
+      "size": "40 MB"
+    },
+    {
+      "id": "orilriver",
+      "name": "OrilRiver",
+      "kind": "effect",
+      "category": "mixing",
+      "tags": [
+        "reverb",
+        "mixing",
+        "room"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Denis Tihanov",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.kvraudio.com/product/orilriver-by-denis-tihanov",
+      "about": "Algorithmic stereo reverb simulating small rooms to grand halls with 12 early reflection patterns and 3-band EQ.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS build from the KVR Audio OrilRiver page."
+      },
+      "method": "page",
+      "size": "20 MB"
+    },
+    {
+      "id": "ott",
+      "name": "OTT",
+      "kind": "effect",
+      "category": "mixing",
+      "tags": [
+        "compressor",
+        "multiband",
+        "mixing",
+        "dynamics"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Xfer Records",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://xferrecords.com/freeware",
+      "about": "Iconic aggressive upwards and downwards 3-band multiband compressor for punchy drums, synths, and vocals.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from xferrecords.com/freeware."
+      },
+      "method": "page",
+      "size": "10 MB"
+    },
+    {
+      "id": "klanghelm-mjuc-jr",
+      "name": "Klanghelm MJUC jr.",
+      "kind": "effect",
+      "category": "mixing",
+      "tags": [
+        "compressor",
+        "tube",
+        "mixing",
+        "dynamics"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Klanghelm",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://klanghelm.com/contents/products/MJUCjr",
+      "about": "Variable-mu tube compressor with smooth musical gain reduction, three timing modes, and warm harmonic character.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from klanghelm.com/contents/products/MJUCjr."
+      },
+      "method": "page",
+      "size": "18 MB"
+    },
+    {
+      "id": "klanghelm-ivgi",
+      "name": "Klanghelm IVGI",
+      "kind": "effect",
+      "category": "mixing",
+      "tags": [
+        "saturation",
+        "distortion",
+        "mixing",
+        "warmth"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Klanghelm",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://klanghelm.com/contents/products/IVGI",
+      "about": "Musical console and tape saturation plug-in with asymmetrical drive, frequency response control, and stereo crosstalk.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from klanghelm.com/contents/products/IVGI."
+      },
+      "method": "page",
+      "size": "18 MB"
+    },
+    {
+      "id": "voxengo-span",
+      "name": "Voxengo SPAN",
+      "kind": "effect",
+      "category": "mastering",
+      "tags": [
+        "analyzer",
+        "spectrum",
+        "metering",
+        "mastering",
+        "mixing"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Voxengo",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.voxengo.com/product/span/",
+      "about": "Real-time FFT audio spectrum analyzer with mid/side routing, correlation meter, K-system metering, and true-peak readout.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from voxengo.com/product/span/."
+      },
+      "method": "page",
+      "size": "25 MB"
+    },
+    {
+      "id": "youlean-loudness-meter",
+      "name": "Youlean Loudness Meter",
+      "kind": "effect",
+      "category": "mastering",
+      "tags": [
+        "loudness",
+        "lufs",
+        "metering",
+        "mastering"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Youlean",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://youlean.co/youlean-loudness-meter/",
+      "about": "Industry-standard LUFS integrated, momentary, short-term, and true-peak loudness meter for streaming and broadcast mastering.",
+      "source": {
+        "type": "page",
+        "note": "Download free edition from youlean.co/youlean-loudness-meter/."
+      },
+      "method": "page",
+      "size": "35 MB"
+    },
+    {
+      "id": "loudmax",
+      "name": "LoudMax",
+      "kind": "effect",
+      "category": "mastering",
+      "tags": [
+        "limiter",
+        "mastering",
+        "dynamics",
+        "true-peak"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Thomas Mundt",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://loudmax.blogspot.com/",
+      "about": "Transparent look-ahead brickwall limiter with inter-sample peak detection for clean mastering loudness.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS build from loudmax.blogspot.com."
+      },
+      "method": "page",
+      "size": "5 MB"
+    },
+    {
+      "id": "tal-chorus-lx",
+      "name": "TAL-Chorus-LX",
+      "kind": "effect",
+      "category": "effect",
+      "tags": [
+        "chorus",
+        "modulation",
+        "analog",
+        "effect"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "TAL Software",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://tal-software.com/products/tal-chorus-lx",
+      "about": "Classic two-mode stereo analog chorus modeled after the Roland Juno-60 chorus circuit.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from tal-software.com/products/tal-chorus-lx."
+      },
+      "method": "page",
+      "size": "12 MB"
+    },
+    {
+      "id": "tal-filter-2",
+      "name": "TAL-Filter-2",
+      "kind": "effect",
+      "category": "effect",
+      "tags": [
+        "filter",
+        "tremolo",
+        "panner",
+        "modulation",
+        "effect"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "TAL Software",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://tal-software.com/products/tal-filter",
+      "about": "Host-synced resonant filter, tremolo, and stereo panner module with drawable modulation curves.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from tal-software.com/products/tal-filter."
+      },
+      "method": "page",
+      "size": "12 MB"
+    },
+    {
+      "id": "melda-mfreefx-bundle",
+      "name": "Melda MFreeFXBundle",
+      "kind": "effect",
+      "category": "mixing",
+      "tags": [
+        "bundle",
+        "eq",
+        "compressor",
+        "analyzer",
+        "mixing",
+        "effect"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "MeldaProduction",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.meldaproduction.com/MFreeFXBundle",
+      "about": "37 free mixing and creative effects including MEqualizer, MCompressor, MAnalyzer, MAutoPitch, and MConvolutionEZ.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS bundle installer from meldaproduction.com/MFreeFXBundle."
+      },
+      "method": "page",
+      "size": "400 MB"
+    },
+    {
+      "id": "kilohearts-essentials",
+      "name": "Kilohearts Essentials",
+      "kind": "effect",
+      "category": "effect",
+      "tags": [
+        "bundle",
+        "eq",
+        "delay",
+        "reverb",
+        "transient",
+        "effect",
+        "mixing"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Kilohearts",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://kilohearts.com/products/kilohearts_essentials",
+      "about": "Over 30 clean, lightweight utility and creative effects including 3-Band EQ, Transient Shaper, Chorus, Delay, and Reverb.",
+      "source": {
+        "type": "page",
+        "note": "Download free via Kilohearts Installer at kilohearts.com/products/kilohearts_essentials."
+      },
+      "method": "page",
+      "size": "150 MB"
+    },
+    {
+      "id": "tdr-molotok",
+      "name": "TDR Molotok",
+      "kind": "effect",
+      "category": "mixing",
+      "tags": [
+        "compressor",
+        "character",
+        "mixing",
+        "dynamics"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Tokyo Dawn Labs",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.tokyodawn.net/tdr-molotok/",
+      "about": "Character dynamic compressor delivering vintage punch, flexible attack/release topologies, and musical color.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from tokyodawn.net/tdr-molotok/."
+      },
+      "method": "page",
+      "size": "30 MB"
+    },
+    {
+      "id": "tdr-prism",
+      "name": "TDR Prism",
+      "kind": "effect",
+      "category": "mastering",
+      "tags": [
+        "analyzer",
+        "spectrum",
+        "mastering",
+        "metering"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Tokyo Dawn Labs",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.tokyodawn.net/tdr-prism/",
+      "about": "Modern frequency analyzer with human-hearing tilt/weighting curves, peak hold, and sidechain reference comparison.",
+      "source": {
+        "type": "page",
+        "note": "Download free macOS installer from tokyodawn.net/tdr-prism/."
+      },
+      "method": "page",
+      "size": "30 MB"
+    },
+    {
+      "id": "freesound-cc0-packs",
+      "name": "Freesound CC0 Sample Packs",
+      "kind": "sample pack",
+      "category": "sample pack",
+      "tags": [
+        "samples",
+        "soundpack",
+        "cc0",
+        "foley",
+        "one-shots"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Freesound Community",
+      "licence": "CC0-1.0",
+      "open_source": true,
+      "formats": [
+        "WAV",
+        "FLAC"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://freesound.org/browse/tags/cc0/",
+      "about": "Public-domain CC0 field recordings, percussion hits, synth one-shots, and ambient textures ready for any DAW.",
+      "source": {
+        "type": "page",
+        "note": "Browse and download CC0-licensed packs at freesound.org."
+      },
+      "method": "page",
+      "size": "500 MB"
+    },
+    {
+      "id": "musopen-classical-samples",
+      "name": "Musopen Public Domain Recordings",
+      "kind": "sample pack",
+      "category": "clips",
+      "tags": [
+        "clips",
+        "samples",
+        "orchestral",
+        "piano",
+        "cc0"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Musopen",
+      "licence": "CC0-1.0",
+      "open_source": true,
+      "formats": [
+        "WAV",
+        "FLAC"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://musopen.org/music/",
+      "about": "Royalty-free public-domain orchestral, chamber, piano, and solo instrument recordings for sampling and audio clips.",
+      "source": {
+        "type": "page",
+        "note": "Download public-domain audio recordings from musopen.org/music/."
+      },
+      "method": "page",
+      "size": "500 MB"
+    },
+    {
+      "id": "sampleradar-free-packs",
+      "name": "SampleRadar Free Sample Packs",
+      "kind": "sample pack",
+      "category": "loops",
+      "tags": [
+        "loops",
+        "samples",
+        "soundpack",
+        "drums",
+        "breaks"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "MusicRadar",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.musicradar.com/news/tech/free-music-samples-royalty-free-loops-hits-and-multis-to-download",
+      "about": "Over 70,000 royalty-free WAV loops, drum breaks, synth riffs, and one-shot sample packs curated by MusicRadar.",
+      "source": {
+        "type": "page",
+        "note": "Browse and download individual ZIP packs from MusicRadar SampleRadar."
+      },
+      "method": "page",
+      "size": "400 MB"
+    },
+    {
+      "id": "99sounds-free-packs",
+      "name": "99Sounds Free Sound Libraries",
+      "kind": "sample pack",
+      "category": "sample pack",
+      "tags": [
+        "samples",
+        "soundpack",
+        "drums",
+        "cinematic",
+        "foley"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "99Sounds",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://99sounds.org/free-sound-effects/",
+      "about": "Curated royalty-free drum kits, cinematic atmospheres, foley hits, and percussion libraries in 24-bit WAV.",
+      "source": {
+        "type": "page",
+        "note": "Download free royalty-free packs from 99sounds.org."
+      },
+      "method": "page",
+      "size": "350 MB"
+    },
+    {
+      "id": "bpb-free-sample-packs",
+      "name": "Bedroom Producers Blog Free Packs",
+      "kind": "sample pack",
+      "category": "sample pack",
+      "tags": [
+        "samples",
+        "soundpack",
+        "drums",
+        "vintage",
+        "one-shots"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Bedroom Producers Blog",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://bedroomproducersblog.com/free-samples/",
+      "about": "Free vintage drum machines, cassette loops, analog synth one-shots, and percussion libraries curated by BPB.",
+      "source": {
+        "type": "page",
+        "note": "Download free WAV packs from bedroomproducersblog.com/free-samples/."
+      },
+      "method": "page",
+      "size": "300 MB"
+    },
+    {
+      "id": "cymatics-free-packs",
+      "name": "Cymatics Free Sample Packs",
+      "kind": "sample pack",
+      "category": "loops",
+      "tags": [
+        "loops",
+        "samples",
+        "soundpack",
+        "drums",
+        "clips"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Cymatics",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://cymatics.fm/pages/free-download-vault",
+      "about": "Royalty-free hip-hop, lo-fi, EDM, and trap melody loops, 808s, drum hits, and vocal chops.",
+      "source": {
+        "type": "page",
+        "note": "Download free packs from the Cymatics Free Download Vault."
+      },
+      "method": "page",
+      "size": "500 MB"
+    },
+    {
+      "id": "ableton-free-packs",
+      "name": "Ableton Free Packs",
+      "kind": "sample pack",
+      "category": "clips",
+      "tags": [
+        "clips",
+        "loops",
+        "soundpack",
+        "drums",
+        "ableton"
+      ],
+      "daws": [
+        "Ableton Live"
+      ],
+      "vendor": "Ableton",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://www.ableton.com/en/packs/#?item_type=free",
+      "about": "Official free Ableton Live Packs including drums, instruments, loops, and creative audio/MIDI clips.",
+      "source": {
+        "type": "page",
+        "note": "Download free Packs directly from ableton.com/en/packs/."
+      },
+      "method": "page",
+      "size": "500 MB"
+    },
+    {
+      "id": "reaper-stash-jsfx",
+      "name": "REAPER Stash & JSFX Packs",
+      "kind": "sample pack",
+      "category": "clips",
+      "tags": [
+        "clips",
+        "reaper",
+        "jsfx",
+        "templates",
+        "samples"
+      ],
+      "daws": [
+        "REAPER"
+      ],
+      "vendor": "REAPER Community",
+      "licence": "CC0-1.0",
+      "open_source": true,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://stash.reaper.fm/",
+      "about": "Community-shared JSFX effects, drum maps, project templates, and free audio clips on REAPER Stash.",
+      "source": {
+        "type": "page",
+        "note": "Browse and download community packs at stash.reaper.fm."
+      },
+      "method": "page",
+      "size": "50 MB"
+    },
+    {
+      "id": "converse-rubber-tracks",
+      "name": "Converse Rubber Tracks Sample Library",
+      "kind": "sample pack",
+      "category": "loops",
+      "tags": [
+        "loops",
+        "samples",
+        "drums",
+        "guitar",
+        "stems",
+        "cc0"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Converse Rubber Tracks",
+      "licence": "CC0-1.0",
+      "open_source": true,
+      "formats": [
+        "WAV"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://archive.org/details/converse-rubber-tracks-sample-library",
+      "about": "Studio-recorded live drums, guitars, bass, vocals, and instrument loops released royalty-free for music production.",
+      "source": {
+        "type": "page",
+        "note": "Download WAV stems and loops from the Internet Archive mirror."
+      },
+      "method": "page",
+      "size": "1 GB"
     }
   ]
 }
