@@ -1130,10 +1130,11 @@ def dedupe_points(pts):
 
 
 class Writer:
-    def __init__(self, song, out, sr, log, name=None):
+    def __init__(self, song, out, sr, log, name=None, stems=None):
         """`out` is the folder written into (a temporary one while building); `name` is the session's name (the final
         folder's name)."""
         self.song, self.out, self.sr, self.log = song, out, sr, log
+        self.stems = Path(stems).expanduser() if stems else None   # folder of audio stems exported from Live
         self.name = name or out.name
         _SR[0] = int(sr)
         self.ids = Ids()
@@ -1141,7 +1142,7 @@ class Writer:
         self.at = ""                                  # what is being built now, for the message if it fails
         self.outside = {}                             # sample outside the project folder -> clips that use it
         self.report = dict(tracks=[], warped=[], warp_carried=[], bent=[], missing=[], notes=[], uncarried_env=[],
-                           clamped=[], pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], midi_mpe=[],
+                           clamped=[], pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], midi_mpe=[], mpe_tracks=[],
                            split_pan=[], groove=[], crossfade=[], drum_kits=[], drum_kit_fallback=[])
 
     # ---- small parts
@@ -1554,11 +1555,13 @@ class Writer:
                 expr, other = LM.clip_expression(c)
             except ValueError as err:
                 expr, other = {}, 0
-                self.report["notes"].append(f"{tr['name']} / MIDI clip {k + 1}: its per-note pressure, slide and "
-                                               f"bend are not carried ({err}); the notes are")
+                if not tr.get("_plain"):
+                    self.report["notes"].append(f"{tr['name']} / MIDI clip {k + 1}: its per-note pressure, slide and "
+                                                   f"bend are not carried ({err}); the notes are")
             notes = midi_notes(c, ids=bool(expr))
-            self.midi_extras(tr, c, k)
-            self.groove_note(c, f"{tr['name']} / MIDI clip {k + 1}")
+            if not tr.get("_plain"):                    # the simple copy's clips were listed on the original
+                self.midi_extras(tr, c, k)
+                self.groove_note(c, f"{tr['name']} / MIDI clip {k + 1}")
             # not <track>-N.mid: Ardour's own capture files. Unique (case-insensitively), so two tracks whose
             # names clean to the same text (non-ASCII names, say) never share or overwrite a file
             stem = short_stem(re.sub(r'[^\w ().-]', '-', tr['ardour_name']).strip() or "MIDI")
@@ -1569,7 +1572,9 @@ class Writer:
             sid = self.ids()
             src = sub(sources_el, "Source", name=fn, take_id="", type="midi", flags="Writable,CanRename", id=sid,
                       origin="")
-            if expr and _drum(tr):
+            if tr.get("_plain"):
+                notes, expr = [n[:4] for n in notes], {}      # the simple copy: plain notes on one channel
+            elif expr and _drum(tr):
                 # A drum kit plays one channel and ignores per-note bend/pressure. Written as MPE the notes land on
                 # channels 2-16 with a +-48 st bend range, so the kit plays them detuned. Plain notes instead.
                 notes, expr = [n[:4] for n in notes], {}
@@ -1600,6 +1605,83 @@ class Writer:
             tr["notes"] += len(notes)
             made += 1
         return made
+
+    # ---- MPE tracks: a plain MIDI copy and an audio stem
+    def has_mpe(self, tr):
+        """True when at least one clip of this (non-drum) MIDI track is written as MPE (the same test midi_regions makes)."""
+        from hypnomix.project import live_mpe as LM
+        if tr["kind"] != "midi" or _drum(tr):
+            return False
+        for c in tr["clips"]:
+            s, e = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
+            if s is None or e is None or e <= s:
+                continue
+            try:
+                expr, _ = LM.clip_expression(c)
+                if expr:
+                    LM.smf(LM.events(midi_notes(c, ids=True), expr)[0], e - s)
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    def find_stem(self, name):
+        """(path, None) of the stem file for a Live track name in the --stems folder, (None, why) when there is none."""
+        if self.stems is None:
+            return None, None
+        if not self.stems.is_dir():
+            return None, f"the stems folder {self.stems} does not exist"
+        have = {p.name.lower(): p for p in self.stems.iterdir() if p.is_file()}
+        for base in dict.fromkeys([name, name.replace("|", "_"), legal(name)]):
+            for ext in (".wav", ".aif", ".aiff", ".flac"):
+                p = have.get((base + ext).lower())
+                if p is not None:
+                    try:
+                        sf.info(str(p))
+                    except Exception as err:
+                        return None, f"{p.name} could not be read ({err})"
+                    return p, None
+        return None, None
+
+    def add_mpe_extras(self, tracks):
+        """After each non-drum MIDI track with MPE clips: a muted plain-notes copy "<name> (simple)" and, when --stems
+        holds that track's export, an audio track "<name> (stem)" (the original is then muted: the stem plays it)."""
+        out = []
+        for tr in tracks:
+            out.append(tr)
+            if not self.has_mpe(tr):
+                continue
+            row = dict(name=tr["name"], stem_file=None, why=None)
+            self.report["mpe_tracks"].append(row)
+            simple = dict(tr, name=f"{tr['name']} (simple)", live_id=f"{tr['live_id']}-simple", muted=True, solo=False,
+                          _plain=True, _extra=True, devices=[], sends=[dict(s) for s in tr["sends"]],
+                          auto=dict(tr["auto"], speaker=None), regions=0, notes=0)
+            out.append(simple)
+            path, why = self.find_stem(tr["name"])
+            row["why"] = why
+            if path is not None:
+                row["stem_file"] = path.name
+                stem = dict(mixer(None, f"{tr['name']} (stem)"), kind="audio", live_id=f"{tr['live_id']}-stem",
+                            group=tr["group"], colour=tr["colour"], devices=[], el=None, delay=None,
+                            output=tr["output"], clips=[], take_lanes=0, session_clips=0, return_index=None,
+                            sends=[dict(s) for s in tr["sends"]], _extra=True, _stem_path=path, regions=0)
+                out.append(stem)
+                tr["muted"] = True                         # the stem plays it: not doubled
+                tr["auto"] = dict(tr["auto"], speaker=None)
+        tracks[:] = out
+
+    def stem_region(self, tr, playlist, sources_el, regions_el, srcs):
+        path = tr["_stem_path"]
+        got = srcs.add(path, 1.0)
+        if got is None:
+            self.report["notes"].append(f"{tr['name']}: the stem {path.name} could not be read: the track is empty")
+            return 0
+        names, length = got
+        sids = self.source_ids(names, sources_el, regions_el, length)
+        if len(sids) == 1:
+            sids = sids * 2
+        self.region(playlist, path.stem, sids, 0.0, length, 0.0, 1.0, False, 0.0, 0.0, None)
+        return 1
 
     # ---- the whole session
     def build(self):
@@ -1637,6 +1719,7 @@ class Writer:
         # names Ardour can use, unique
         used = {"Master"}
         tracks = song["tracks"]
+        self.add_mpe_extras(tracks)
         for tr in tracks:
             base = legal(tr["name"])
             n, i = base, 2
@@ -1691,6 +1774,8 @@ class Writer:
                     tr["_inst"] = True
                 else:
                     tr["plans"], tr["device_entries"] = [], []
+            if tr.get("_extra"):
+                tr["device_entries"] = []                  # listed once, on the original
         song["main_entries"] = master["device_entries"]
 
         master_ins = {0: [], 1: []}
@@ -1783,6 +1868,8 @@ class Writer:
                          orig_track_id=tr["rid"], pgroup_id="", shared_with_ids="", frozen=0, combine_ops=0)
                 if kind == "audio":
                     tr["regions"] = self.audio_regions(tr, pl, sources_el, regions_el, srcs)
+                    if tr.get("_stem_path"):
+                        tr["regions"] += self.stem_region(tr, pl, sources_el, regions_el, srcs)
                 else:
                     tr["regions"] = self.midi_regions(tr, pl, sources_el, midi_dir)
 
@@ -1936,6 +2023,21 @@ def report_md(song, w, f, sr):
               f"drive). They were copied into the session like the rest, so nothing here points back to them:", "",
               *[f"- `{x}` ({w.outside[x]} clip(s))" for x in shown],
               *([f"- ... and {len(w.outside) - 40} more"] if len(w.outside) > 40 else []), ""]
+    if w.report["mpe_tracks"]:
+        L += ["## MPE tracks", "",
+              "These MIDI tracks carry per-note expression (MPE) that only an MPE instrument plays. Each got a MUTED "
+              "plain copy (notes on one channel, no MPE) named \"(simple)\", with the same regions, instrument, "
+              "fader, pan and sends, to switch on for an instrument that is not MPE.", ""]
+        for r in w.report["mpe_tracks"]:
+            if r["stem_file"]:
+                what = (f"stem `{r['stem_file']}` used (audio track \"{r['name']} (stem)\", from bar 1, fader 0 dB, "
+                        f"same sends); the MPE MIDI track is muted so it is not doubled")
+            else:
+                what = ("no stem" + (f" ({r['why']})" if r["why"] else "") + "; the MPE track plays as it is. To hear it "
+                        "as Live played it, export this track from Live (full length from the song start) and import "
+                        "again with `--stems <folder>`, the file named after the track")
+            L.append(f"- **{r['name']}**: simple copy made (muted); {what}.")
+        L.append("")
     L += ["## Tracks", "", "| # | Track | Kind | Here | Fader | Regions | Live devices (carried ones say what as) | Other |",
           "|---|---|---|---|---|---|---|---|"]
     for i, tr in enumerate(song["tracks"], 1):
@@ -2034,7 +2136,7 @@ def _move_up(tmp, out):
         raise
 
 
-def convert(als, out, sr=None, log=print):
+def convert(als, out, sr=None, log=print, stems=None):
     """Make the new session at `out`. It is built in a hidden folder next to `out` and renamed into place at the end:
     on any failure nothing is left behind (`out` is not created). Returns (the .ardour file, the report, the Writer)."""
     als = Path(als).expanduser().resolve()
@@ -2072,7 +2174,7 @@ def convert(als, out, sr=None, log=print):
     except OSError as e:
         _remove_empty(made)
         raise SystemExit(f"{out}: cannot be created here ({e.strerror or e}); choose a folder you can write to") from e
-    w = Writer(song, tmp, rate, log, name=out.name)
+    w = Writer(song, tmp, rate, log, name=out.name, stems=stems)
     try:
         f_tmp = w.build()
         atomic.write_text(tmp / "IMPORT-REPORT.md", report_md(song, w, out / f_tmp.name, rate), backup=False)
@@ -2101,11 +2203,16 @@ def main(argv=None):
     ap.add_argument("als", help="the Live set (.als); only read")
     ap.add_argument("out", help="the new session folder (must not exist yet, or be empty)")
     ap.add_argument("--sr", type=int, help="session sample rate in Hz (default: the rate most of the set's audio uses)")
+    ap.add_argument("--stems", metavar="DIR",
+                    help="a folder of audio exports from Live, one per track named like the track (<name>.wav, .aif, "
+                         ".aiff or .flac, full length from the song start). For a MIDI track with per-note expression "
+                         "(MPE) a stem becomes an audio track \"<name> (stem)\" and the MPE track is muted; every such "
+                         "track also gets a muted plain \"<name> (simple)\" MIDI copy")
     a_ = ap.parse_args(argv)
-    f, rep, w = convert(a_.als, a_.out, a_.sr)
+    f, rep, w = convert(a_.als, a_.out, a_.sr, stems=a_.stems)
     n = sum(tr.get("regions", 0) for tr in w.song["tracks"])
     print(f"wrote {f}")
-    print(f"  {len(w.song['tracks'])} Live tracks -> {n} regions; report: {rep}")
+    print(f"  {sum(1 for t in w.song['tracks'] if not t.get('_extra'))} Live tracks -> {n} regions; report: {rep}")
     for key, label in (("bent", "clips with real warp markers NOT carried as warps"),
                        ("warped", "constant-ratio warped clips carried as stretched copies"),
                        ("missing", "clips left out (missing audio)"),

@@ -155,7 +155,7 @@ def read(path, kind, media):
     raise SystemExit(f"{Path(path).name}: not a project this can import")
 
 
-def convert(project, out, sr=None, kind=None, log=print, allow_outside=False):
+def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, stems=None):
     """-> (the .ardour file, the report, a short summary line)."""
     project = Path(project).expanduser().resolve()
     if not project.exists():
@@ -176,7 +176,7 @@ def convert(project, out, sr=None, kind=None, log=print, allow_outside=False):
         from hypnomix.project import als2ardour
         outp = Path(out).expanduser().resolve()
         existed = outp.exists()
-        f, rep, w = als2ardour.convert(project, out, sr, log=log)
+        f, rep, w = als2ardour.convert(project, out, sr, log=log, stems=stems)
         n = sum(t.get("regions", 0) for t in w.song["tracks"])
         try:                                              # read back, as every other kind is
             from hypnomix.project import ardour
@@ -252,8 +252,13 @@ def main(argv=None):
     ap.add_argument("--allow-outside", action="store_true",
                     help="also copy in audio the project points to outside its own folder (left out by default; a "
                          ".als copies its samples wherever they are)")
+    ap.add_argument("--stems", metavar="DIR",
+                    help="a .als only: a folder of audio exports from Live, one per track named like the track "
+                         "(<name>.wav, .aif, .aiff or .flac, full length from the song start). A MIDI track with "
+                         "per-note expression (MPE) gets a muted plain \"<name> (simple)\" copy, and with a stem "
+                         "also an audio track \"<name> (stem)\" while the MPE track is muted")
     a = ap.parse_args(argv)
-    f, rep, summary = convert(a.project, a.out, a.sr, a.kind, allow_outside=a.allow_outside)
+    f, rep, summary = convert(a.project, a.out, a.sr, a.kind, allow_outside=a.allow_outside, stems=a.stems)
     print(f"wrote {f}")
     print(f"  {summary}; report: {rep}")
 
