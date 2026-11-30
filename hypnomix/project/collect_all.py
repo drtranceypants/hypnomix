@@ -1,9 +1,10 @@
 """Collect All and Save for HypnoMix Studio (.ardour) sessions.
 
-Scans a session's referenced external audio and SoundFont (.sf2/.sfz) files,
-copies any located outside `session_dir` into `session_dir/externals/` without
-overwriting existing files that have different content hashes, repoints the
-XML references to relative `externals/...` paths, and returns a summary dict:
+Scans a session's referenced external audio and SoundFont (.sf2/.sfz) files —
+including LV2 `plugins/<id>/<state-dir>/state.ttl` SoundFont URIs — copies any
+located outside `session_dir` into `session_dir/externals/` without overwriting
+existing files that have different content hashes, repoints XML and `state.ttl`
+references to relative `externals/...` paths, and returns a summary dict:
 
     {"session_dir": ..., "copied": [...], "already_local": [...], "missing": [...]}
 """
@@ -12,10 +13,14 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import tempfile
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from hypnomix.project import drum_kit
 
 MEDIA_EXTS = frozenset({
     ".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3", ".caf", ".m4a",
@@ -23,6 +28,8 @@ MEDIA_EXTS = frozenset({
 })
 
 SF_EXTS = frozenset({".sf2", ".sfz"})
+
+_TTL_SF2_RE = re.compile(r"(<[^>\s]*:sf2file>\s*)<([^>\r\n]+)>")
 
 
 def _sha256(path: Path) -> str:
@@ -84,23 +91,37 @@ def _resolve_external(session_dir: Path, raw: str) -> Path:
 def _copy_to_externals(src: Path, externals_dir: Path) -> Path:
     """Copy `src` into `externals_dir` without overwriting a different file."""
     externals_dir.mkdir(parents=True, exist_ok=True)
-    src_hash = _sha256(src)
+    src_resolved = src.resolve()
+    src_hash = _sha256(src_resolved)
     dest = externals_dir / src.name
-    if dest.exists():
-        if dest.is_file() and _sha256(dest) == src_hash:
+    if dest.is_symlink() and dest.exists() and dest.resolve() == src_resolved:
+        fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(externals_dir))
+        os.close(fd)
+        try:
+            shutil.copy2(src_resolved, tmp_name)
+            os.replace(tmp_name, dest)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        return dest
+    if dest.exists() or dest.is_symlink():
+        if not dest.is_symlink() and dest.is_file() and _sha256(dest) == src_hash:
             return dest
         # Collision with a different file: pick a hash-suffixed name
         stem, suffix = src.stem, src.suffix
         short = src_hash[:8]
         cand = externals_dir / f"{stem}-{short}{suffix}"
         n = 2
-        while cand.exists():
-            if cand.is_file() and _sha256(cand) == src_hash:
+        while cand.exists() or cand.is_symlink():
+            if not cand.is_symlink() and cand.is_file() and _sha256(cand) == src_hash:
                 return cand
             cand = externals_dir / f"{stem}-{short}-{n}{suffix}"
             n += 1
         dest = cand
-    shutil.copy2(src, dest)
+    shutil.copy2(src_resolved, dest)
     return dest
 
 
@@ -116,6 +137,45 @@ def _atomic_write_xml(tree: ET.ElementTree, target: Path) -> None:
         except OSError:
             pass
         raise
+
+
+def _atomic_write_text(text: str, target: Path) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _ttl_uri_to_path(uri: str, state_dir_path: Path) -> tuple[Path, bool] | None:
+    """Decode a Turtle URI in `state.ttl` to `(path, is_absolute_uri)`.
+
+    Returns None for empty URIs or non-file schemes (e.g. `http:`, `urn:`).
+    """
+    raw = uri.strip()
+    if not raw:
+        return None
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme:
+        if parsed.scheme.lower() != "file":
+            return None
+        if parsed.netloc and parsed.netloc.lower() != "localhost":
+            return None
+        path_str = urllib.parse.unquote(parsed.path)
+        if not path_str:
+            return None
+        return Path(path_str), True
+    path_str = urllib.parse.unquote(raw)
+    p = Path(path_str)
+    if p.is_absolute():
+        return p, True
+    return state_dir_path / p, False
 
 
 def _is_lv2_path_value(el: ET.Element) -> bool:
@@ -154,6 +214,7 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
     seen_copied: dict[Path, str] = {}
     seen_local: set[str] = set()
     seen_missing: set[str] = set()
+    seen_state_ttls: set[Path] = set()
 
     def _process_ref(raw: str) -> str | None:
         """Process a single path reference. Returns new relative path if repointed, else None."""
@@ -188,6 +249,40 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
             missing.append(raw)
         return None
 
+    def _process_ttl_sf2(uri: str, state_dir_path: Path) -> str | None:
+        """Process a single `sf2file` URI from `state.ttl`. Returns new Turtle URI if rewritten, else None."""
+        decoded = _ttl_uri_to_path(uri, state_dir_path)
+        if decoded is None:
+            return None
+        path, is_abs_uri = decoded
+
+        if _is_inside(path, root_dir) and path.is_file():
+            rel = path.resolve().relative_to(root_dir.resolve()).as_posix()
+            if rel not in seen_local:
+                seen_local.add(rel)
+                already_local.append(rel)
+            if is_abs_uri:
+                return drum_kit._ttl_path_uri(root_dir, state_dir_path, rel)
+            return None
+
+        if path.is_file():
+            resolved = path.resolve()
+            if resolved in seen_copied:
+                rel = seen_copied[resolved]
+            else:
+                dest = _copy_to_externals(resolved, externals_dir)
+                rel = dest.resolve().relative_to(root_dir.resolve()).as_posix()
+                seen_copied[resolved] = rel
+                copied.append({"source": str(resolved), "dest": rel})
+            new_uri = drum_kit._ttl_path_uri(root_dir, state_dir_path, rel)
+            return new_uri if new_uri != uri else None
+
+        missing_key = str(path) if is_abs_uri else uri
+        if missing_key not in seen_missing:
+            seen_missing.add(missing_key)
+            missing.append(missing_key)
+        return None
+
     for af in ardour_files:
         tree = ET.parse(af)
         root = tree.getroot()
@@ -215,6 +310,42 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
             if new_rel is not None and new_rel != raw:
                 val_el.set("value", new_rel)
                 changed = True
+
+        # 3. LV2 plugin state files (`plugins/<id>/<state-dir>/state.ttl`)
+        for proc_el in root.iter("Processor"):
+            proc_id = (proc_el.get("id") or "").strip()
+            if not proc_id:
+                continue
+            for lv2_el in proc_el.findall("lv2"):
+                state_dir = (lv2_el.get("state-dir") or "").strip()
+                if not state_dir:
+                    continue
+                state_dir_path = root_dir / "plugins" / proc_id / state_dir
+                if not _is_inside(state_dir_path, root_dir):
+                    continue
+                state_ttl = state_dir_path / "state.ttl"
+                if not state_ttl.is_file():
+                    continue
+                ttl_key = state_ttl.resolve()
+                if ttl_key in seen_state_ttls:
+                    continue
+                seen_state_ttls.add(ttl_key)
+
+                ttl_text = state_ttl.read_text(encoding="utf-8")
+                ttl_changed = False
+
+                def _replace_sf2(m: re.Match[str]) -> str:
+                    nonlocal ttl_changed
+                    prefix, uri = m.group(1), m.group(2)
+                    new_uri = _process_ttl_sf2(uri, state_dir_path)
+                    if new_uri is not None and new_uri != uri:
+                        ttl_changed = True
+                        return f"{prefix}<{new_uri}>"
+                    return m.group(0)
+
+                new_ttl = _TTL_SF2_RE.sub(_replace_sf2, ttl_text)
+                if ttl_changed:
+                    _atomic_write_text(new_ttl, state_ttl)
 
         if changed:
             _atomic_write_xml(tree, af)
