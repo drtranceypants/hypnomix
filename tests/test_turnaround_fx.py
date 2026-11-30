@@ -271,8 +271,10 @@ class TurnaroundFx(unittest.TestCase):
 
     def test_reverse_delay_peak_bounded(self):
         """A7: reverse_delay (id 23) on a hot stem must not push output peak above dry peak."""
-        x = beat_signal(8)
-        x = x / max(float(np.abs(x).max()), 1e-9) * 0.98
+        n = int(SR * 4.0)
+        t = np.arange(n) / SR
+        s = 0.98 * np.sin(2 * np.pi * 440 * t)
+        x = np.stack([s, s], axis=1)
         y = T.render(x, SR, BPM, cycle=4, where=8, seed=7, chance=1.0, locked_effect=23)
         assert np.isfinite(y).all()
         assert float(np.abs(y).max()) <= float(np.abs(x).max()) + 1e-6

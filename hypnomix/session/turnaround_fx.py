@@ -726,18 +726,13 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
                     wet = _duck_tail(wet, L, sr, cx.step, duck)
                 if s["effect"] == 23:
                     dry_pk = float(np.abs(out[a:a + M]).max())
-                    cand_pk = float(np.abs(out[a:a + M] + mix * wet).max())
-                    if dry_pk > 1e-6 and cand_pk > dry_pk:
-                        # Binary-search / linear scale wet so output peak stays <= dry peak
-                        wet = wet * max(0.0, (dry_pk - float(np.abs(out[a:a + M]).max()) * 0.0) / cand_pk)
-                        # Exact scale: ensure |out + scale*mix*wet| <= dry_pk everywhere
-                        excess = np.abs(out[a:a + M] + mix * wet)
-                        if float(excess.max()) > dry_pk:
-                            over = excess > dry_pk
-                            room = np.maximum(0.0, dry_pk - np.abs(out[a:a + M][over]))
-                            wmag = np.maximum(1e-12, np.abs((mix * wet)[over]))
-                            wet = wet * float(np.min(room / wmag))
-                out[a:a + M] += mix * wet                                  # tail rings on after the window
+                    cand = out[a:a + M] + mix * wet
+                    if dry_pk > 1e-6 and float(np.abs(cand).max()) > dry_pk:
+                        out[a:a + M] = np.clip(cand, -dry_pk, dry_pk)
+                    else:
+                        out[a:a + M] = cand
+                else:
+                    out[a:a + M] += mix * wet                                  # tail rings on after the window
                 continue
             wet = _effect(s["effect"], hi, a, L, s["p"], cx, rng2)
             dry = hi[a:a + L]
