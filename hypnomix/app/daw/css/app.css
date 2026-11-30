@@ -18,8 +18,8 @@
   --serif: "Iowan Old Style", "New York", "Charter", "Palatino Linotype", ui-serif, Georgia, serif; /* titles and the Assistant's voice */
   --r1: 2px; --r2: 5px; --r3: 7px;
   --row: calc(28px * var(--ui-scale));          /* standard control height */
-  --top-h: 84px;                                /* 2-row Ableton-style control bar */
-  --app-h: calc(32px * var(--ui-scale));        /* the HypnoMix app's own bar, above the Studio's */
+  --top-h: 46px;                                /* sleek single-line engine transport & views bar */
+  --app-h: 40px;                                /* HypnoMix app bar (tabs + right utility controls) */
   --status-h: 34px;
   --browser-w: 280px;     /* resizable left sidebar (Library / Controls + bottom-left AI Chat) */
   --dock-w: 0px;          /* legacy variable kept for compat; AI Chat now lives in bottom-left */
@@ -401,10 +401,10 @@ button { cursor: default; }
 .knob.sm { width: 20px; height: 20px; }
 .knob.sm::after { height: 6px; }
 
-/* ───────────── top bar (2-row Ableton-style control bar) ───────────── */
+/* ───────────── top bar (single-line engine views + transport) ───────────── */
 .topbar {
-  display: flex; flex-wrap: wrap; align-items: center; align-content: center;
-  gap: 4px var(--s3); padding: 4px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
+  display: flex; flex-wrap: nowrap; align-items: center;
+  gap: var(--s3); padding: 0 var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
 }
 .brand { display: flex; align-items: center; gap: var(--s2); min-width: 0; flex: 0 1 auto; max-width: 240px; overflow: hidden; }
 .app[data-layout="simple"] .brand { max-width: 260px; }
@@ -413,7 +413,7 @@ button { cursor: default; }
 .session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); flex: 0 0 auto; min-width: 6ch; max-width: 18ch; }
 .ver { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx3); white-space: nowrap; flex-shrink: 0; margin-right: var(--s2); }
 .session-name::before { content: "/"; margin-right: var(--s2); color: var(--tx3); }
-.transport { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); flex: 1 0 100%; order: 3; min-width: 0; padding-top: 2px; border-top: 1px solid var(--line); }
+.transport { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s2); margin-left: auto; min-width: 0; }
 .field { height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); padding: 0 10px; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); line-height: 1; color: var(--tx0); flex-shrink: 0; white-space: nowrap; }
 .field .unit { font-size: 11px; color: var(--tx3); font-weight: 600; letter-spacing: .06em; line-height: 1; }
 .field.tempo { cursor: ns-resize; }
@@ -1287,7 +1287,7 @@ button { cursor: default; }
 }
 
 /* the hypnomix app around the DAW view: links to its other tabs, and the engine panel */
-.appbar { grid-area: appbar; display: flex; align-items: center; gap: 2px; padding: 0 var(--s5); background: var(--bg0); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; white-space: nowrap; }
+.appbar { grid-area: appbar; display: flex; align-items: center; gap: 2px; padding: 0 var(--s5); background: var(--bg0); min-width: 0; overflow: visible; position: relative; z-index: 30; white-space: nowrap; }
 .appbar::-webkit-scrollbar { display: none; }
 .appbar-brand { font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: var(--fs-xs); color: var(--tx0); margin-right: var(--s5); flex-shrink: 0; }
 .appbar a { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s4); color: var(--tx2); text-decoration: none; border-radius: var(--r2); font-size: var(--fs-xs); border: 1px solid transparent; flex-shrink: 0; }
