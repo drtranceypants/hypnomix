@@ -567,52 +567,82 @@ button { cursor: default; }
 .br-popout-item:hover { background: var(--bg4); }
 .br-popout-item small { color: var(--tx2); font-size: var(--fs-xs); }
 
-/* ───────────── DJ Mode hardware gear themes & rotary knobs ───────────── */
+/* ───────────── DJ Mode hardware gear themes (Waves-style analog / retro / modern) ───────────── */
 .dj-rotary {
-  width: 44px; height: 44px; border-radius: 50%; margin: 2px auto; position: relative; cursor: ns-resize;
+  width: 50px; height: 50px; border-radius: 50%; margin: 4px auto; position: relative; cursor: ns-resize;
   background:
-    radial-gradient(circle at 38% 32%, var(--bg4), var(--bg1) 70%),
-    conic-gradient(from 225deg, var(--acc) 0 calc(var(--norm, 0.5) * 270deg), var(--bg0) calc(var(--norm, 0.5) * 270deg) 270deg, transparent 270deg);
-  border: 2px solid var(--line2); box-shadow: inset 0 2px 4px rgba(255,255,255,.08), 0 2px 6px rgba(0,0,0,.35);
+    radial-gradient(circle at 35% 28%, rgba(255,255,255,.22), transparent 45%),
+    radial-gradient(circle at 50% 50%, var(--bg3) 0 58%, transparent 60%),
+    conic-gradient(from 225deg, var(--acc) 0 calc(var(--norm, 0.5) * 270deg), rgba(0,0,0,.55) calc(var(--norm, 0.5) * 270deg) 270deg, transparent 270deg);
+  border: 2px solid var(--line2);
+  box-shadow: inset 0 2px 4px rgba(255,255,255,.12), inset 0 -3px 6px rgba(0,0,0,.5), 0 4px 10px rgba(0,0,0,.45);
   touch-action: none; user-select: none;
 }
+.dj-rotary::before {
+  content: ""; position: absolute; inset: 7px; border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #4a4a4e, #18181b 75%);
+  box-shadow: inset 0 1px 2px rgba(255,255,255,.25), 0 1px 3px rgba(0,0,0,.7);
+}
 .dj-rotary::after {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 2.5px; height: 15px; border-radius: 2px;
-  background: var(--acc); transform-origin: 50% 100%;
+  content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 17px; border-radius: 2px;
+  background: var(--acc); transform-origin: 50% 100%; z-index: 2;
   transform: translate(-50%, -100%) rotate(calc(-135deg + var(--norm, 0.5) * 270deg));
+  box-shadow: 0 0 4px color-mix(in srgb, var(--acc) 60%, transparent);
 }
-.view-dj[data-dj-theme="club"] {
-  background: linear-gradient(180deg, #0d0f14, #141720);
-}
-.view-dj[data-dj-theme="club"] .dj-panel {
-  background: linear-gradient(180deg, #1b1f2a, #13161f); border-color: #2c3345;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
-}
-.view-dj[data-dj-theme="club"] .dj-fader-col, .view-dj[data-dj-theme="club"] .dj-knob {
-  background: #10131a; border-color: #282f40;
-}
+/* Classic Analog (Waves-style brushed gunmetal + walnut cheeks + warm amber LEDs) */
 .view-dj[data-dj-theme="analog"] {
-  background: linear-gradient(180deg, #1e1712, #140f0c);
+  background: linear-gradient(90deg, #3c2212 0, #5a351d 10px, #1c1b1a 11px, #262422 50%, #1c1b1a calc(100% - 11px), #5a351d calc(100% - 10px), #3c2212 100%);
 }
 .view-dj[data-dj-theme="analog"] .dj-panel {
-  background: linear-gradient(180deg, #2b231d, #211a15); border: 2px solid #594332;
-  box-shadow: inset 0 1px 0 rgba(255,220,180,.08), 0 4px 14px rgba(0,0,0,.4);
+  background: repeating-linear-gradient(180deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px), linear-gradient(180deg, #2d2b29, #1f1d1b);
+  border: 1px solid #4d4740; border-top-color: #6b6359;
+  box-shadow: inset 0 1px 0 rgba(255,235,200,.12), 0 6px 18px rgba(0,0,0,.55);
 }
-.view-dj[data-dj-theme="analog"] .dj-rotary {
-  background: radial-gradient(circle at 35% 30%, #443a32, #171310 72%);
-  border-color: #8c6d4f;
+.view-dj[data-dj-theme="analog"] .dj-knob, .view-dj[data-dj-theme="analog"] .dj-fader-col {
+  background: linear-gradient(180deg, #22201e, #181614); border-color: #3f3a34;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.6);
 }
-.view-dj[data-dj-theme="analog"] .dj-rotary::after { background: #f6c478; }
-.view-dj[data-dj-theme="neon"] {
-  background: radial-gradient(circle at 50% 0%, #190d2e, #080710 70%);
+.view-dj[data-dj-theme="analog"] .dj-knob-val {
+  background: #120d08; color: #ffbe5c; padding: 1px 6px; border-radius: 3px; border: 1px solid #3d2c19;
+  text-shadow: 0 0 6px rgba(255, 190, 92, .45);
 }
-.view-dj[data-dj-theme="neon"] .dj-panel {
-  background: rgba(18, 14, 34, 0.92); border-color: #5b2be0;
-  box-shadow: 0 0 16px rgba(91, 43, 224, 0.22);
+.view-dj[data-dj-theme="analog"] .dj-rotary::before {
+  background: radial-gradient(circle at 35% 30%, #63584c, #1a1612 72%);
+  border: 1px solid #8a7459;
 }
-.view-dj[data-dj-theme="neon"] .dj-rotary {
-  border-color: #00e5ff; box-shadow: 0 0 10px rgba(0, 229, 255, 0.3);
+.view-dj[data-dj-theme="analog"] .dj-rotary::after { background: #ffd27d; }
+/* Retro Console (70s brushed aluminum & champagne faceplate, dark bakelite knobs) */
+.view-dj[data-dj-theme="retro"] {
+  background: linear-gradient(180deg, #c9c3b8, #b4ada0);
+  color: #1c1916;
 }
+.view-dj[data-dj-theme="retro"] .dj-bar, .view-dj[data-dj-theme="retro"] .dj-panel {
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.08) 0 1px, transparent 1px 4px), linear-gradient(180deg, #dfd9ce, #cbc4b6);
+  border: 1px solid #968f82; box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 3px 10px rgba(0,0,0,.18);
+  color: #1c1916;
+}
+.view-dj[data-dj-theme="retro"] .dj-panel h3, .view-dj[data-dj-theme="retro"] .dj-knob-head, .view-dj[data-dj-theme="retro"] .dj-fader-lbl { color: #2b2620; }
+.view-dj[data-dj-theme="retro"] .dj-knob, .view-dj[data-dj-theme="retro"] .dj-fader-col {
+  background: rgba(255,252,245,.55); border-color: #a69f91;
+}
+.view-dj[data-dj-theme="retro"] .dj-knob-val {
+  background: #231e18; color: #f6b352; padding: 1px 6px; border-radius: 3px;
+}
+.view-dj[data-dj-theme="retro"] .dj-rotary::before { background: radial-gradient(circle at 35% 30%, #3a3632, #12100e 75%); }
+.view-dj[data-dj-theme="retro"] .dj-rotary::after { background: #fff4df; }
+/* Modern Club (Pro matte black anodized mixer + crisp cyan OLEDs) */
+.view-dj[data-dj-theme="club"] { background: linear-gradient(180deg, #0b0d12, #121620); }
+.view-dj[data-dj-theme="club"] .dj-panel {
+  background: linear-gradient(180deg, #1a1f2b, #12151e); border-color: #2b3347;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 4px 14px rgba(0,0,0,.5);
+}
+.view-dj[data-dj-theme="club"] .dj-fader-col, .view-dj[data-dj-theme="club"] .dj-knob { background: #0e1118; border-color: #262e42; }
+.view-dj[data-dj-theme="club"] .dj-knob-val { color: #38e8ff; text-shadow: 0 0 6px rgba(56,232,255,.35); }
+.view-dj[data-dj-theme="club"] .dj-rotary::after { background: #38e8ff; }
+/* Neon Rack */
+.view-dj[data-dj-theme="neon"] { background: radial-gradient(circle at 50% 0%, #190d2e, #080710 70%); }
+.view-dj[data-dj-theme="neon"] .dj-panel { background: rgba(18, 14, 34, 0.92); border-color: #5b2be0; box-shadow: 0 0 16px rgba(91, 43, 224, 0.22); }
+.view-dj[data-dj-theme="neon"] .dj-rotary { border-color: #00e5ff; box-shadow: 0 0 10px rgba(0, 229, 255, 0.3); }
 .view-dj[data-dj-theme="neon"] .dj-rotary::after { background: #ff4fd8; }
 
 /* ───────────── dj mode (The Entrancer live performance rack) ───────────── */
@@ -655,16 +685,17 @@ button { cursor: default; }
 .dj-kill { width: 100%; padding: 4px 0; font-size: 10.5px; font-weight: 700; border-radius: 5px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; }
 .dj-kill.killed { background: #e05252; color: #fff; border-color: #e05252; }
 
-.dj-knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; align-content: start; flex: 1; }
+.dj-knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 10px; align-content: start; flex: 1; }
 @media (max-width: 700px) { .dj-knobs { grid-template-columns: repeat(2, 1fr); } }
-.dj-knob { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; align-items: center; }
-.dj-knob-head { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 4px; font-size: 10.5px; color: var(--tx1); font-weight: 600; }
+.dj-knob { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; align-items: center; }
+.dj-knob.wide { grid-column: span 2; }
+.dj-knob-head { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 4px; font-size: 11px; color: var(--tx1); font-weight: 600; }
 .dj-knob-val { font-variant-numeric: tabular-nums; color: var(--acc); font-weight: 600; font-size: 11px; }
 .dj-cc { font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, #f5b942 25%, var(--bg1)); color: #f5b942; border: 1px solid color-mix(in srgb, #f5b942 50%, transparent); }
 .dj-knob input[type="range"] { width: 100%; height: 22px; accent-color: var(--acc); cursor: pointer; }
-.dj-knob-sub { display: flex; gap: 4px; flex-wrap: wrap; }
-.dj-knob-sub button { font-size: 10px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; }
-.dj-knob-sub button.on { background: var(--acc); color: var(--bg0); border-color: transparent; font-weight: 600; }
+.dj-knob-sub { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.dj-knob-sub button { font-size: 10px; padding: 3px 4px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; text-align: center; white-space: nowrap; }
+.dj-knob-sub button.on { background: var(--acc); color: var(--bg0); border-color: transparent; font-weight: 700; }
 
 .dj-pads { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 900px) { .dj-pads { grid-template-columns: repeat(4, 1fr); } }

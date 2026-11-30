@@ -200,9 +200,10 @@
           opt('music', 'Music Group', state.bus), opt('vocals', 'Vocals Group', state.bus))),
         h('label', null, 'Preset: ', h('select#djPreset', null,
           Object.keys(PRESETS).map(k => opt(k, k.replace('_', ' '), state.preset)))),
-        h('label', null, 'Board: ', h('select#djTheme', null,
-          opt('club', 'Club Mixer', state.theme), opt('analog', 'Analog Console', state.theme),
-          opt('neon', 'Neon Rack', state.theme), opt('studio', 'Studio Clean', state.theme))),
+        h('label', null, 'Gear Theme: ', h('select#djTheme', null,
+          opt('analog', 'Classic Analog', state.theme), opt('retro', 'Retro Console', state.theme),
+          opt('club', 'Modern Club', state.theme), opt('neon', 'Neon Rack', state.theme),
+          opt('studio', 'System Default', state.theme))),
         h('button#djLatch', { class: cls(state.latch && 'active'), type: 'button' }, 'Latch Pads'),
         h('button#djMidi', { class: cls(state.midiLearn && 'active'), type: 'button' }, midiLabel),
         mappedCount ? h('button#djClearMidi', { type: 'button' }, `Clear MIDI (${mappedCount})`) : null,
@@ -223,7 +224,7 @@
           h('h3', null, h('span', null, 'Performance Macros (11)'), h('span', { style: { fontSize: '10px', opacity: '0.7' } }, 'Double-click any fader to reset')),
           h('div.dj-knobs', null, KNOBS.map(k => {
             const norm = (state[k.id] - k.min) / (k.max - k.min);
-            return h('div', { class: cls('dj-knob', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
+            return h('div', { class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
               h('div.dj-knob-head', null,
                 h('span', null, k.label),
                 ccBadge(k.id),
