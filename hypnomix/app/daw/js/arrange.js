@@ -410,8 +410,8 @@
         tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })));
     const cornerTools = h('div.arr-corner', null,
       tool('#addTrackBtn', '+ Track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
-      tool('#importBtn', 'Import…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes', openImport));
-    root.append(h('div.arr-top', null, tools, topLeft, cornerTools));
+      tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes', openImport));
+    root.append(h('div.arr-top', null, topLeft, tools, cornerTools));   /* topLeft first: code and tests find the ruler canvas by position; CSS grid puts the tools on row 1 */
     lanesCv = h('canvas');
     ph = h('div.playhead');
     emptyHint = h('div.arr-empty', { role: 'status' }, 'No tracks yet: Add track, or drop audio files here');

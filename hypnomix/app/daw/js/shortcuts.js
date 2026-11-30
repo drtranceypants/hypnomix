@@ -302,6 +302,8 @@
 
     /* Assistant */
     { group: 'Assistant', label: 'Palette + chat', keys: '⌘K', binds: ['Mod+K'] },
+    { group: 'Interface', label: 'MIDI Map mode (Live-style keymap)', keys: '⌘M', binds: ['Mod+M'] },
+    { group: 'Interface', label: 'Key Map mode', keys: '⌥⌘K', binds: ['Mod+Alt+K'] },
     { group: 'Assistant', label: 'Approve / cancel newest card', keys: '⏎  Esc', binds: ['Enter', 'Escape'] },
     { group: 'Assistant', label: 'Hide / show the Assistant', keys: '⌥⌘A', binds: ['Mod+Alt+A'] },
     { group: 'Assistant', label: 'Assistant full height / beside devices', keys: '⌘⇧J', binds: ['Mod+Shift+J'] },

@@ -82,7 +82,7 @@
   bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement');
   bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation');
   bindToggle('btnMidiMap', 'midiMap', 'MIDI Map Mode ON (⌘M) — click any control to map MIDI CC', 'MIDI Map Mode OFF');
-  bindToggle('btnKeyMap', 'keyMap', 'Key Map Mode ON (⌘K) — click any control to map a key', 'Key Map Mode OFF');
+  bindToggle('btnKeyMap', 'keyMap', 'Key Map Mode ON (⌥⌘K) — click any control to map a key', 'Key Map Mode OFF');
   { const gq = HX.$('#globalQuant'); if (gq) gq.onchange = (e) => { S.ui.globalQuant = e.target.value; HX.info('Global Launch Quantisation: ' + e.target.value); }; }
   { const ci = HX.$('#topCountIn'); if (ci) ci.onchange = (e) => { S.ui.countIn = e.target.value; HX.info('Count-in: ' + e.target.value); }; }
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
@@ -1090,11 +1090,12 @@
       } else if (e.key === '?' && o && !o.hidden && !typing()) { e.preventDefault(); HX.hideHelp(); }
       return;
     }
+    if (mod && e.altKey && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); const b = HX.$('#btnKeyMap'); if (b) b.click(); return; }   /* Key Map mode (⌘K stays the Assistant palette) */
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
     if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); app.classList.toggle('dock-short'); HX.arrange.dirty = true; return; }
     if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
       e.preventDefault();
       const order = ['compact', 'comfortable', 'large'];

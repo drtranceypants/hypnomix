@@ -143,8 +143,11 @@ class PrefsAndAppShell(unittest.TestCase):
         self.assertIn(b"<svg", icon)
 
     def test_c2_header_does_not_wrap(self):
+        # 0.4.6 (5c3cfbe): the tabs wrap onto a second row instead of scrolling sideways behind a hidden
+        # scrollbar, which left Teacher/Live/Tools/Store/Setup unreachable at 1024 px. No tab is ever hidden.
         from hypnomix.app import ui
-        self.assertIn("header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto", ui.PAGE)
+        self.assertIn("header nav{display:flex;gap:4px;flex-wrap:wrap;", ui.PAGE)
+        self.assertNotIn("header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto", ui.PAGE)
         # the other header items (version, Report a problem, disk) keep one line too: the nav is what shrinks
         self.assertIn("header>:not(nav){flex-shrink:0;white-space:nowrap}", ui.PAGE)
 

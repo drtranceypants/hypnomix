@@ -32,10 +32,9 @@ class TestDaw046Fixes(unittest.TestCase):
 
     def test_a8_consistent_version_query_and_b_no_inline_theme_style(self):
         html = (DAW / "index.html").read_text(encoding="utf-8")
-        for asset in ("css/app.css?v=0.4.6", "css/live.css?v=0.4.6", "css/tour.css?v=0.4.6",
-                      "js/app.js?v=0.4.6", "js/dj.js?v=0.4.6", "js/browser.js?v=0.4.6",
-                      "js/assistant.js?v=0.4.6", "js/mixer.js?v=0.4.6", "js/arrange.js?v=0.4.6"):
-            self.assertIn(asset, html)
+        # the server answers every request with Cache-Control: no-store, so asset ?v= tags are not needed
+        # (and they broke the script-order wiring tests): plain paths only
+        self.assertNotIn("?v=", html)
         self.assertIn('class="tbtn with-label" id="btnTheme"', html)
 
     def test_c_ableton_transport_buttons_exist_with_tooltips(self):

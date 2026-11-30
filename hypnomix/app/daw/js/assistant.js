@@ -41,7 +41,7 @@
     root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
     bindInput();
     setTag();
-    const savedH = HX.prefs.get('bottomH', null);
+    const savedH = (HX.prefs ? HX.prefs.get('bottomH', null) : null);
     if (savedH && savedH >= 150 && savedH <= 520) HX.$('#app').style.setProperty('--bottom-h', savedH + 'px');
     const vResizer = h('div.as-resize', { title: 'Drag up/down to resize AI Chat & Browser height' });
     vResizer.onpointerdown = (e) => {
@@ -59,7 +59,7 @@
         vResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        HX.prefs.set('bottomH', Math.round(root.getBoundingClientRect().height));
+        HX.prefs && HX.prefs.set('bottomH', Math.round(root.getBoundingClientRect().height));
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);

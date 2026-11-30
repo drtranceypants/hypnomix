@@ -474,7 +474,7 @@
   HX.mountBrowser = function () {
     root = HX.$('#browser');
     root.innerHTML = '';
-    const savedW = HX.prefs.get('browserW', null);
+    const savedW = (HX.prefs ? HX.prefs.get('browserW', null) : null);
     if (savedW && savedW >= 280 && savedW <= 520) HX.$('#app').style.setProperty('--browser-w', savedW + 'px');
 
     const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); } });
@@ -531,7 +531,7 @@
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         const w = Math.round(root.getBoundingClientRect().width);
-        HX.prefs.set('browserW', w);
+        if (HX.prefs) HX.prefs.set('browserW', w);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);

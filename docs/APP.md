@@ -106,7 +106,7 @@ can't touch your real ones.
 
 **Section toggles and sidebar.** The status bar has toggles for Top Bar, Library, Devices and AI. With Library, Devices and AI all off, every view fills the screen. The left sidebar has the tabs Files | Plugins | Controls (6 knobs, the Reverb bus, the Delay bus and the Master faders). The AI chat sits in the lower part of the sidebar with a draggable split, and a floating **✦ Ask AI** button is at the bottom right.
 
-**Transport and top-bar buttons.** Like Ableton Live: Automation Arm, Session Record, MIDI Overdub, Re-enable Automation, Back to Arrangement, a global launch quantisation, count-in, MIDI Map mode (`⌘M`) and Key Map mode (`⌘K`).
+**Transport and top-bar buttons.** Like Ableton Live: Automation Arm, Session Record, MIDI Overdub, Re-enable Automation, Back to Arrangement, a global launch quantisation, count-in, MIDI Map mode (`⌘M`, Live-style keymap) and Key Map mode (`⌥⌘K`).
 
 **Mixer and Arrange.** The mixer strips fill the screen. Each channel has 6 device slots, a 3-band channel EQ (HI, MID, LO) and Reverb and Delay sends. In Arrange, the Reverb and Delay return tracks are collapsed, and Master is pinned at the bottom.
 
