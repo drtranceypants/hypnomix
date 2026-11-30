@@ -21,7 +21,7 @@
   --top-h: 84px;                                /* 2-row Ableton-style control bar */
   --app-h: calc(32px * var(--ui-scale));        /* the HypnoMix app's own bar, above the Studio's */
   --status-h: 34px;
-  --browser-w: 260px;     /* resizable left sidebar (Library / Mini FX + bottom-left AI Chat) */
+  --browser-w: 280px;     /* resizable left sidebar (Library / Controls + bottom-left AI Chat) */
   --dock-w: 0px;          /* legacy variable kept for compat; AI Chat now lives in bottom-left */
   --bottom-h: clamp(240px, 38vh, 420px);
   --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
@@ -545,8 +545,8 @@ button { cursor: default; }
 .as-resize:hover, .as-resize.dragging { background: color-mix(in srgb, var(--ai) 65%, transparent); }
 .br-mode-bar { display: flex; gap: 4px; padding: 6px 8px 4px; border-bottom: 1px solid var(--line); background: var(--bg2); flex: none; }
 .br-mode-bar button {
-  flex: 1; padding: 4px 8px; font-size: var(--fs-xs); font-weight: 600; border-radius: 5px;
-  border: 1px solid var(--line); background: var(--bg1); color: var(--tx2); cursor: pointer;
+  flex: 1; padding: 4px 6px; font-size: var(--fs-xs); font-weight: 600; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--bg1); color: var(--tx2); cursor: pointer; white-space: nowrap;
 }
 .br-mode-bar button.on { background: var(--acc); color: var(--acc-ink); border-color: transparent; }
 .br-fx { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
