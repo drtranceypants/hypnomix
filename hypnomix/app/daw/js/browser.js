@@ -388,11 +388,25 @@
     if (!t || !t.real) return HX.toast('Pick a track of the engine’s session first');
     const p = HX.liveEngine.pluginByName(TA.NAME);
     if (!p) return HX.toast(TA.NAME + ' is not in this engine yet: restart Studio so it copies the HypnoMix scripts', 4200);
+    if (HX.editBlocked && HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    const count = async () => { const i = await HX.mcp.call('track_get_info', { id: t.id }); return ((i && i.plugins) || []).filter((x) => (x.displayName || x.name) === TA.NAME).length; };
+    const before = await count();
     await HX.liveEngine.addPlugin(t, p);
+    /* only the new one gets the preset: when the add failed or was refused, a Turnaround already there stays as it was */
+    if ((await count()) <= before) return;
     const ix = await TA.find(t);
     if (ix == null) return;
-    try { await TA.setPreset(t, ix, n); HX.toast('Turnaround preset: ' + TA.PRESETS[n], 2200); HX.emit('devices', t.id); }
-    catch (e) { HX.toast('Preset not set: ' + e.message, 3600); }
+    try {
+      await TA.setPreset(t, ix, n);
+      /* the undo entry addPlugin wrote holds Preset 0: give it the preset, so Undo → Redo brings this one back */
+      const h = S.history[S.history.length - 1];
+      const op = h && h.ops && h.ops[0];
+      if (op && op.param === 'plugChain' && op.trackId === t.id && op.after && op.after.index === ix && Array.isArray(op.after.params)) {
+        const q = op.after.params.find((x) => x[0] === TA.PRESET_INDEX);
+        if (q) q[1] = n; else op.after.params.push([TA.PRESET_INDEX, n]);
+      }
+      HX.toast('Turnaround preset: ' + TA.PRESETS[n], 2200); HX.emit('devices', t.id);
+    } catch (e) { HX.toast('Preset not set: ' + e.message, 3600); }
   };
   /* the Turnaround row is followed by its 7 presets (as Live lists a device's presets under it), only beside a real one */
   function withTurnaroundPresets(rows) {
@@ -971,7 +985,7 @@
     if (it.taPreset != null) return TA.addWithPreset(it.taPreset);
     if (HX.liveEngine && HX.liveEngine.browserActivate(k, it)) return;
     /* beside the engine, Entrancer and Turnaround are its real Lua plug-ins: never a stand-in device that makes no sound */
-    if (HX.mcp.connected && k === 'hx' && /entrancer|turnaround/i.test(it.name)) {
+    if (HX.mcp.connected && (k === 'hx' || k === 'afx') && /entrancer|turnaround/i.test(it.name)) {
       return HX.toast(it.name + ' is not in this engine yet: restart Studio so it copies the HypnoMix scripts', 4200);
     }
     if (k === 'afx' || (k === 'hx' && (/^(hx|hypnomix) /i.test(it.name) || /entrancer|turnaround|tempo follower/i.test(it.name)))) {

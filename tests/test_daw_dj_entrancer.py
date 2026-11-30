@@ -43,9 +43,11 @@ var HX = globalThis.HX = {
   toast(m) { toasts.push(m); },
   log() {},
   api: { post(url, body) { posts.push({ url, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ connected: false }); } },
-  state: { ui: { view: 'arrange' }, transport: { playing: true }, session: { tempo: 120, meter: [4, 4],
+  /* the app's real globals: HX.S (store.js) and HX.T (transport.js), as in Studio */
+  S: { ui: { view: 'arrange' }, session: { tempo: 120, sig: [4, 4],
     master: { id: 'm', name: 'Master', real: true, isMaster: true },
     tracks: [{ id: 'g1', name: 'Drums', real: true, isGroup: true }], returns: [] } },
+  T: { playing: true },
   pos: () => 5.5,
   mcp: {
     connected: true,
@@ -71,7 +73,7 @@ var HX = globalThis.HX = {
     },
   },
 };
-HX.allTracks = () => [...HX.state.session.tracks, HX.state.session.master];
+HX.allTracks = () => [...HX.S.session.tracks, HX.S.session.master];
 HX.track = (id) => HX.allTracks().find((t) => t.id === id);
 const flush = () => new Promise((r) => setImmediate(r));
 async function settle() { for (let i = 0; i < 30; i++) await flush(); }
@@ -96,7 +98,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
 
     def test_enable_inserts_lua_plugin_on_master_and_sends_0_to_17(self):
         out = self.run_js("""
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
           const add = calls.filter((c) => c[0].startsWith('plugin_add'));
           const s = sets();
           console.log(JSON.stringify({ add, idx: s.map((c) => c[1].parameterIndex), all: s.every((c) => c[1].id === 'm' && c[1].pluginIndex === 1),
@@ -122,7 +124,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         out = self.run_js("""
           ENGINE.chains.m.push({ index: 1, name: 'HypnoMix Entrancer' });
           ENGINE.values['m:1'] = { 0: 0.9, 8: 2, 9: 2, 15: 0.3, 16: 0, 18: 128 };
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
           const st = HX.djState;
           console.log(JSON.stringify({ adds: calls.filter((c) => c[0].startsWith('plugin_add')).length,
             trance: st.trance, mode: st.delay_mode, div: st.delay_div, wash: st.washout, kl: st.keep_lows,
@@ -134,7 +136,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
 
     def test_only_changed_values_are_sent_after_the_link(self):
         out = self.run_js("""
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
           const n = sets().length;
           HX.djState.filter_pos = -0.4; HX.djState.delay_div = '1/8';
           await HX.djSyncEngine(); await settle();
@@ -144,7 +146,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
 
     def test_group_bus_by_name_and_missing_bus_stays_preview(self):
         out = self.run_js("""
-          HX.state.ui.view = 'dj';
+          HX.S.ui.view = 'dj';
           HX.djState.bus = 'drums'; await HX.djSyncEngine(true); await settle();
           const drums = { connected: HX.djState.connected, track: HX.djEngine.trackId };
           HX.djState.bus = 'vocals'; await HX.djSyncEngine(true); await settle();
@@ -157,7 +159,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
     def test_no_lua_plugin_means_preview_with_a_reason(self):
         out = self.run_js("""
           ENGINE.plugins = ENGINE.plugins.filter((p) => p.type !== 'lua');
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
           console.log(JSON.stringify({ c: HX.djState.connected, adds: calls.filter((c) => c[0].startsWith('plugin_add')).length, reason: HX.djEngine.reason, sets: sets().length }));
         """)
         self.assertFalse(out["c"])
@@ -167,7 +169,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
 
     def test_drop_washes_out_then_resets_on_the_next_downbeat(self):
         out = self.run_js("""
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
           timers = [];
           HX.djArmDrop(); await settle();
           const during = ENGINE.values['m:1'][15];
@@ -179,6 +181,74 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(out["ms"], 1250)      # pos 5.5 beats in 4/4 at 120 bpm: 2.5 beats to bar 3
         self.assertEqual(out["after"], 0)
         self.assertFalse(out["armed"])
+
+    def test_dj_reads_the_apps_real_globals_only(self):
+        src = (JS / "dj.js").read_text(encoding="utf-8")
+        self.assertNotIn("HX.state", src)      # Studio has HX.S / HX.T, no HX.state
+
+    def test_stopped_transport_drop_resets_at_once(self):
+        out = self.run_js("""
+          HX.T.playing = false;
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.djArmDrop(); await settle();
+          console.log(JSON.stringify({ wash: ENGINE.values['m:1'][15], armed: HX.djState.dropArmed }));
+        """)
+        self.assertEqual((out["wash"], out["armed"]), (0, False))
+
+    def test_drop_bar_length_follows_the_time_signature(self):
+        out = self.run_js("""
+          HX.S.session.sig = [6, 8];
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          timers = [];
+          HX.djArmDrop(); await settle();
+          console.log(JSON.stringify({ ms: timers.find((x) => x.ms > 100).ms }));
+        """)
+        self.assertEqual(out["ms"], 250)       # 6/8 = 3 quarter notes a bar: pos 5.5 → 0.5 beat to beat 6 at 120 bpm
+
+    def test_no_real_master_is_never_linked(self):
+        out = self.run_js("""
+          HX.S.session.master.real = false;
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          console.log(JSON.stringify({ c: HX.djState.connected, adds: calls.filter((c) => c[0].startsWith('plugin_add')).length }));
+        """)
+        self.assertEqual((out["c"], out["adds"]), (False, 0))
+
+    def test_plain_bus_by_name_is_used_when_no_group_says_so(self):
+        out = self.run_js("""
+          HX.S.session.tracks = [{ id: 'g1', name: 'Drums', real: true, kind: 'bus' }];
+          HX.S.ui.view = 'dj'; HX.djState.bus = 'drums'; await HX.djSyncEngine(true); await settle();
+          console.log(JSON.stringify({ c: HX.djState.connected, t: HX.djEngine.trackId }));
+        """)
+        self.assertEqual(out, {"c": True, "t": "g1"})
+
+    def test_engine_gone_unlinks_and_tells_the_server(self):
+        out = self.run_js("""
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          const before = HX.djState.connected;
+          HX.mcp.connected = false; HX.emit('live'); await settle();
+          console.log(JSON.stringify({ before, after: HX.djState.connected, owner: posts[posts.length - 1].body.owner }));
+        """)
+        self.assertEqual(out, {"before": True, "after": False, "owner": "app"})
+
+    def test_session_light_links_a_group_marked_late(self):
+        out = self.run_js("""
+          HX.S.session.tracks = [{ id: 'g1', name: 'Drums', real: true }];
+          HX.S.ui.view = 'dj'; HX.djState.bus = 'drums'; await HX.djSyncEngine(true); await settle();
+          const before = HX.djState.connected;
+          HX.S.session.tracks[0].isGroup = true; HX.emit('session-light'); await settle();
+          console.log(JSON.stringify({ before, after: HX.djState.connected }));
+        """)
+        self.assertEqual(out, {"before": False, "after": True})
+
+    def test_failed_read_back_does_not_overwrite_the_plugin(self):
+        out = self.run_js("""
+          ENGINE.chains.m.push({ index: 1, name: 'HypnoMix Entrancer' });
+          const call = HX.mcp.call;
+          HX.mcp.call = (n, a) => n === 'plugin_get_description' ? Promise.reject(new Error('boom')) : call.call(HX.mcp, n, a);
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          console.log(JSON.stringify({ c: HX.djState.connected, sets: sets().length }));
+        """)
+        self.assertEqual((out["c"], out["sets"]), (False, 0))
 
 
 @unittest.skipUnless(_node(), "node not installed")
@@ -274,6 +344,14 @@ class TestEntrancerOwner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 DW.entrancer_post(bad)
 
+    def test_a_400_changes_nothing(self):
+        before = dict(DW._ENTRANCER_STATE)
+        with self.assertRaises(ValueError):
+            DW.entrancer_post({"washout": 0.9, "trance": 0.1, "owner": "both"})
+        with self.assertRaises(ValueError):
+            DW.entrancer_post({"washout": 0.9, "mix": "loud"})
+        self.assertEqual(DW._ENTRANCER_STATE, before)
+
     def test_offline_render_still_works_and_keep_lows_reaches_it(self):
         import numpy as np
         sr = 22050
@@ -359,10 +437,10 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
         dry = bounce("dj_dry.wav")
         # DJ Mode opens on the Drums bus (the harness's session says this track is the Drums group): the plug-in goes on
         out = self.node("""
-          HX.state.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
-          HX.state.session.master = { id: '__none__', name: 'Master', real: true };
+          HX.S.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
+          HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
           console.log(JSON.stringify({ c: HX.djState.connected, ix: HX.djEngine.pluginIndex, reason: HX.djEngine.reason,
             adds: calls.filter((c) => c[0].startsWith('plugin_add')).map((c) => c[1].pluginId) }));
         """, {"TID": str(tid)})
@@ -373,10 +451,10 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
 
         # turn knobs: DJ filter to high-pass, keep lows off, then a re-open reads the engine's values back
         out = self.node("""
-          HX.state.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
-          HX.state.session.master = { id: '__none__', name: 'Master', real: true };
+          HX.S.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
+          HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
           const adds = calls.filter((c) => c[0].startsWith('plugin_add')).length;
           HX.djState.filter_pos = 0.9; HX.djState.keep_lows = false; HX.djState.trance = 1;
           await HX.djSyncEngine(); await settle();
@@ -388,10 +466,10 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
         self.assertGreater(turned[2], base[2] + 300)
 
         out = self.node("""
-          HX.state.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
-          HX.state.session.master = { id: '__none__', name: 'Master', real: true };
+          HX.S.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
+          HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
-          HX.state.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
           console.log(JSON.stringify({ f: HX.djState.filter_pos, kl: HX.djState.keep_lows, tr: HX.djState.trance }));
         """, {"TID": str(tid)})
         self.assertAlmostEqual(out["f"], 0.9, places=3)

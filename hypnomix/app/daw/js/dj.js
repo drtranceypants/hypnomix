@@ -120,22 +120,29 @@
   const link = HX.djEngine = { trackId: null, pluginIndex: null, pluginId: null, uniqueId: null, sent: {}, busy: null, reason: '' };
 
   const mcpOn = () => !!(HX.mcp && HX.mcp.connected);
+  /* the app's real globals: HX.S (store.js: session, ui) and HX.T (transport.js: playing) */
+  const sess = () => (HX.S && HX.S.session) || null;
+  const tempo = () => (sess() && sess().tempo) || 124;
+  /* HX.pos() counts quarter notes: one bar is num × 4/den of them (6/8 → 3) */
+  const barBeats = () => { const g = sess() && sess().sig; return g && g[0] && g[1] ? g[0] * (4 / g[1]) : 4; };
   const mcpHas = (n) => mcpOn() && HX.mcp.has(n);
   const toEngine = (key) => { const m = ENGINE_MAP.find((x) => x[0] === key); return m && m[2] ? m[2](state[key]) : +state[key]; };
 
   /* the track a bus name means: the session's master, or a group track (its bus) whose name says drums / music / vocals */
   function busTrack(bus) {
-    const sess = HX.state && HX.state.session;
-    if (!sess) return null;
-    if (bus === 'master' || !BUS_MATCH[bus]) return sess.master || null;
-    const all = HX.allTracks ? HX.allTracks() : [];
-    return all.find((t) => t && t.real && t.isGroup && BUS_MATCH[bus].test(t.name || '')) || null;
+    const s = sess();
+    if (!s) return null;
+    if (bus === 'master' || !BUS_MATCH[bus]) return s.master && s.master.real ? s.master : null;   // never the stand-in master before a load
+    const all = (HX.allTracks ? HX.allTracks() : []).filter((t) => t && t.real && !t.isMaster && BUS_MATCH[bus].test(t.name || ''));
+    /* a group's bus first; a plain bus of that name (made with + Bus, or before groups.js has read the groups) next */
+    return all.find((t) => t.isGroup) || all.find((t) => t.kind === 'bus') || null;
   }
   HX.djBusTrack = busTrack;
 
   function unlink(reason) {
     link.trackId = null; link.pluginIndex = null; link.sent = {};
     link.reason = reason || '';
+    link.noBus = false;
     state.connected = false;
   }
 
@@ -143,7 +150,7 @@
   async function attach() {
     if (!mcpHas('plugin_list_available') || !mcpHas('plugin_set_parameter_by_index_value')) { unlink('Start the Studio engine to hear DJ Mode'); return false; }
     const t = busTrack(state.bus);
-    if (!t) { unlink('No ' + (BUS_NAMES[state.bus] || state.bus) + ' in this session: make a group named ' + state.bus); return false; }
+    if (!t) { unlink('No ' + (BUS_NAMES[state.bus] || state.bus) + ' in this session: make a group named ' + state.bus); link.noBus = true; return false; }
     const r = await HX.mcp.call('plugin_list_available', {});
     const p = ((r && r.plugins) || []).find((x) => x.name === ENTRANCER_NAME && String(x.type).toLowerCase() === 'lua');
     if (!p) { unlink('The engine has no ' + ENTRANCER_NAME + ' plug-in: restart Studio so it copies the HypnoMix scripts'); return false; }
@@ -166,6 +173,7 @@
       if (ix == null) { unlink('The engine did not add ' + ENTRANCER_NAME + ' to ' + t.name); return false; }
       fresh = true;
       if (HX.toast) HX.toast('DJ Mode: added ' + ENTRANCER_NAME + ' to ' + t.name, 2600);
+      if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(t.id, 0);   // Device Chain shows it now, not on the next poll
       if (HX.emit) { HX.emit('devices', t.id); HX.emit('session-light'); }
     }
     link.trackId = t.id; link.pluginIndex = ix; link.sent = {}; link.reason = '';
@@ -179,9 +187,14 @@
           if (!byIx.has(pi) || byIx.get(pi) == null) return;
           const v = +byIx.get(pi);
           state[key] = from ? from(v) : v;
-          link.sent[pi] = v;
+          link.sent[pi] = toEngine(key);   // what the knob now sends: a non-integer float on an enum index is not written back
         });
-      } catch (e) { if (HX.log) HX.log('err', 'DJ Mode read-back · ' + e.message); }
+      } catch (e) {
+        /* engine values win: without them the knobs would overwrite the plug-in with DJ Mode's defaults, so no link */
+        if (HX.log) HX.log('err', 'DJ Mode read-back · ' + e.message);
+        unlink('Could not read ' + ENTRANCER_NAME + ' on ' + t.name + ': ' + (e.message || e));
+        return false;
+      }
     }
     return true;
   }
@@ -236,7 +249,7 @@
   function pushState(immediate) {
     const send = () => {
       _pushTimer = null;
-      const bpm = (HX.state && HX.state.session && HX.state.session.tempo) || 124;
+      const bpm = tempo();
       syncEngine();
       const payload = {
         /* one owner: 'engine' while the Lua plug-in takes the knobs, so the app's copy is a mirror for the offline render */
@@ -288,9 +301,13 @@
 
   /* Drop: Washout (engine index 15) jumps to full now and falls back to 0 on the next downbeat (stopped: back to 0 at once) */
   let _dropTimer = null;
+  function cancelDrop() {
+    if (_dropTimer) { clearTimeout(_dropTimer); _dropTimer = null; }
+    state.dropArmed = false;
+  }
   function armDrop() {
     if (_dropTimer) { clearTimeout(_dropTimer); _dropTimer = null; }
-    const playing = !!(HX.state && HX.state.transport && HX.state.transport.playing);
+    const playing = !!(HX.T && HX.T.playing);
     if (!playing) {
       state.washout = 0;
       state.dropArmed = false;
@@ -302,8 +319,8 @@
     state.dropArmed = true;
     render();
     pushState(true);
-    const bpm = (HX.state && HX.state.session && HX.state.session.tempo) || 124;
-    const beatsPerBar = (HX.state && HX.state.session && HX.state.session.meter && HX.state.session.meter[0]) || 4;
+    const bpm = tempo();
+    const beatsPerBar = barBeats();
     const pos = typeof HX.pos === 'function' ? HX.pos() : 0;
     let remBeats = beatsPerBar - (pos % beatsPerBar);
     if (remBeats < 0.05) remBeats += beatsPerBar;   // pressed right on a downbeat: the wash gets the next one, not 0 ms
@@ -463,7 +480,7 @@
     });
     const dropBtn = root.querySelector('#djDrop');
     if (dropBtn) dropBtn.onclick = () => armDrop();
-    root.querySelector('#djBus').onchange = e => { state.bus = e.target.value; syncEngine(true); render(); pushState(); };
+    root.querySelector('#djBus').onchange = e => { state.bus = e.target.value; render(); syncEngine(true).then(() => { render(); pushState(true); }); };
     root.querySelector('#djFill').onclick = async e => {
       e.stopPropagation();
       const t = busTrack(state.bus);
@@ -473,6 +490,7 @@
     };
     root.querySelector('#djKeepLows').onclick = e => { e.stopPropagation(); state.keep_lows = !state.keep_lows; render(); pushState(); };
     root.querySelector('#djPreset').onchange = e => {
+      cancelDrop();
       state.preset = e.target.value;
       Object.assign(state, PRESETS[state.preset]);
       render(); pushState();
@@ -493,6 +511,7 @@
     const clearBtn = root.querySelector('#djClearMidi');
     if (clearBtn) clearBtn.onclick = () => { state.midiMap = {}; state.learningParam = null; saveMidiMap(); render(); };
     root.querySelector('#djReset').onclick = () => {
+      cancelDrop();
       Object.assign(state, PRESETS.trance_drift, {
         preset: 'trance_drift',
         iso_low: 1, iso_mid: 1, iso_high: 1, keep_lows_hz: 120, keep_lows: true,
@@ -606,7 +625,7 @@
   HX.renderDj = render;
   document.addEventListener('DOMContentLoaded', render);
   /* "on enable": opening DJ Mode links the bus (adding the plug-in when it is missing); a new session or engine re-links */
-  const inDj = () => !!(HX.state && HX.state.ui && HX.state.ui.view === 'dj');
+  const inDj = () => !!(HX.S && HX.S.ui && HX.S.ui.view === 'dj');
   if (HX.on) {
     HX.on('view', (v) => { if (v === 'dj') syncEngine(true).then(() => { render(); pushState(true); }); });
     /* 'session' also comes with refreshes: re-link only when the linked bus is gone or the bus name now means another track */
@@ -614,7 +633,19 @@
       if (!inDj()) { if (state.connected) unlink(''); return; }
       const t = busTrack(state.bus);
       if (state.connected && t && t.id === link.trackId) return;
-      syncEngine(true).then(() => render());
+      syncEngine(true).then(() => { render(); pushState(true); });
+    });
+    /* groups.js marks group buses a moment after a load ('session-light'): try the link again then */
+    HX.on('session-light', () => {
+      /* only after a "no such bus" miss: any other failure keeps the 4 s retry limit ('session-light' comes often) */
+      if (!inDj() || state.connected || link.busy || state.bus === 'master' || !link.noBus || !busTrack(state.bus)) return;
+      syncEngine(true).then(() => { render(); pushState(true); });
+    });
+    /* the engine stopped or went away: the badge and the server's owner go back to the app at once */
+    HX.on('live', () => {
+      if (mcpOn() || !state.connected) return;
+      unlink('Start the Studio engine to hear DJ Mode');
+      render(); pushState(true);
     });
   }
 })();

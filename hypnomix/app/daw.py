@@ -1888,30 +1888,33 @@ def entrancer_post(body):
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     params_in = body.get("params") if isinstance(body.get("params"), dict) else body
+    owner = body.get("owner")
+    track, pix = body.get("engine_track"), body.get("engine_plugin_index")
+    if owner is not None:                             # checked first: a 400 leaves no half-applied state behind
+        if owner not in ("engine", "app"):
+            raise ValueError("owner: 'engine' or 'app'")
+        if owner == "engine" and (track in (None, "") or isinstance(pix, bool) or not isinstance(pix, int) or pix < 0):
+            raise ValueError("owner 'engine' needs engine_track and a plug-in index")
+    staged = dict(_ENTRANCER_STATE)
     for k, cur in list(_ENTRANCER_STATE.items()):     # keep each value's type, so a bad value is a 400, never a 500 later
         v = params_in.get(k)
         if v is None:
             continue
         try:
             if isinstance(cur, bool):
-                _ENTRANCER_STATE[k] = bool(v)
+                staged[k] = bool(v)
             elif isinstance(cur, (int, float)):
                 f = float(v)
                 if f != f or f in (float("inf"), float("-inf")):
                     raise ValueError
-                _ENTRANCER_STATE[k] = int(f) if isinstance(cur, int) else f
+                staged[k] = int(f) if isinstance(cur, int) else f
             else:
-                _ENTRANCER_STATE[k] = str(v)[:32]
+                staged[k] = str(v)[:32]
         except (TypeError, ValueError):
             raise ValueError(f"{k}: bad value")
 
-    owner = body.get("owner")
+    _ENTRANCER_STATE.update(staged)
     if owner is not None:                             # only DJ Mode's own engine link says who owns the live values
-        if owner not in ("engine", "app"):
-            raise ValueError("owner: 'engine' or 'app'")
-        track, pix = body.get("engine_track"), body.get("engine_plugin_index")
-        if owner == "engine" and (track in (None, "") or isinstance(pix, bool) or not isinstance(pix, int) or pix < 0):
-            raise ValueError("owner 'engine' needs engine_track and a plug-in index")
         _ENTRANCER_LINK.update(owner=owner, track=str(track)[:64] if owner == "engine" else None,
                                plugin_index=pix if owner == "engine" else None)
     # the reply never pushes values back to DJ Mode: while the engine owns them this is a mirror for the offline render
