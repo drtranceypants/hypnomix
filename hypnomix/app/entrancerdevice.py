@@ -260,6 +260,8 @@ if (idle) {
         if (dmode == 1) lp_hz = 3400;
         else if (dmode == 2) lp_hz = 2600;
         dal = 1 - exp(-2 * pi * lp_hz / samplerate);
+        out_dl = 0;
+        out_dr = 0;
         if (dmode == 0) {
             mono_in = 0.5 * (pl + pr);
             poke(dbuf, mono_in + dfb * rd_r, didx, 0);
