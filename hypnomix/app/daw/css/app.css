@@ -744,7 +744,7 @@ button { cursor: default; }
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .arr-tools button:hover { background: var(--bg4); color: var(--tx0); }
-.arr-tools button.on { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); }
+.arr-tools button.on { background: var(--acc); color: #12100e; border-color: var(--acc); font-weight: 700; }
 .arr-tools .arr-grid-ctl { display: flex; align-items: center; gap: 2px; }
 .arr-tools .grid-div { height: 20px; padding: 0 3px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font: 500 10px/1 var(--mono); }
 .arr-tools .grid-div:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }

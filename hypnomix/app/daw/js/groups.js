@@ -270,7 +270,7 @@
     const tools = HX.$('.arr-tools'); if (!tools || HX.$('#groupBtn')) return;
     const b = h('button.btn.ghost#groupBtn', { title: 'Group tracks (⌘G): a group track with its own bus and fader, as in Live', 'data-info': 'Group tracks (⌘G): a group track with its own bus and fader, as in Live', onclick: () => G.create() }, 'Group…');
     const imp = HX.$('#importBtn');
-    tools.insertBefore(b, imp || null);
+    tools.insertBefore(b, imp && imp.parentNode === tools ? imp : null);
   }
   HX.on('live', () => { const b = HX.$('#groupBtn'); if (b) b.disabled = !G.available(); });
 
