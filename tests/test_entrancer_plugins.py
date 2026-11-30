@@ -47,6 +47,7 @@ class TestEntrancerJSFX(unittest.TestCase):
         self.assertIn("smooth_a", self.text)
         self.assertIn("flush_denorm", self.text)
         self.assertIn("DENORM = 1e-30", self.text)
+        self.assertIn("DLY_MAX = ceil(max(srate, 44100) * 1.6);", self.text)
         # Balanced parentheses outside comments
         code = "\n".join(line.split("//", 1)[0] for line in self.text.splitlines())
         self.assertEqual(code.count("("), code.count(")"))
@@ -87,9 +88,10 @@ class TestEntrancerArdourLua(unittest.TestCase):
 
 class TestEntrancerInstallers(unittest.TestCase):
     def test_reaper_install_copies_entrancer(self):
+        from hypnomix.reaper import probes
         with tempfile.TemporaryDirectory() as td:
             dest = Path(td) / "Effects" / "hypnomix"
-            out = hx_install.install_reaper_jsfx(dest=dest)
+            out = probes.install(dest=dest)
             self.assertEqual(out, dest)
             self.assertTrue((dest / "hypnomix_entrancer.jsfx").is_file())
             self.assertTrue((dest / "hypnomix_main.jsfx").is_file())
@@ -98,7 +100,7 @@ class TestEntrancerInstallers(unittest.TestCase):
     def test_ardour_install_copies_lua_dsp(self):
         with tempfile.TemporaryDirectory() as td:
             dest = Path(td) / "scripts"
-            out = hx_install.install_ardour_lua_dsp(dest=dest)
+            out = install_lua_dsp(dest=dest)
             self.assertEqual(out, dest)
             for fname in LUA_FILES:
                 self.assertTrue((dest / fname).is_file())
@@ -124,8 +126,11 @@ class TestEntrancerWiki(unittest.TestCase):
             "Max for Live",
             "hypnomix_entrancer.jsfx",
             "hypnomix_entrancer.lua",
+            "hypnomix reaper probes install",
         ):
             self.assertIn(platform_ref, text)
+        self.assertNotIn("install_lua_dsp()", text)
+        self.assertNotIn("hypnomix ardour install", text)
 
 
 if __name__ == "__main__":

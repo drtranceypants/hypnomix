@@ -71,9 +71,9 @@ phaser_phase = 0;
 width_phase = 0;
 pump_phase = 0;
 
-// Memory layout: 4 stereo comb buffers (max 16384 samples each) + 2 delay buffers (max 131072 samples each)
+// Memory layout: 4 stereo comb buffers (max 16384 samples each) + 2 delay buffers sized from srate (1.6 s covers 1/4-note down to ~38 BPM at any rate)
 COMB_MAX = 16384;
-DLY_MAX = 131072;
+DLY_MAX = ceil(max(srate, 44100) * 1.6);
 
 c0_l = 0;                c0_r = c0_l + COMB_MAX;
 c1_l = c0_r + COMB_MAX;  c1_r = c1_l + COMB_MAX;

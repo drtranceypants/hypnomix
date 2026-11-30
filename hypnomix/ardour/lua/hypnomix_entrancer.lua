@@ -16,6 +16,10 @@ function dsp_ioconfig ()
 	}
 end
 
+function dsp_options ()
+	return { time_info = true }
+end
+
 function dsp_params ()
 	return {
 		{ ["type"] = "input", name = "Trance Amount",        min = 0.0,  max = 1.0,   default = 0.50 },
@@ -45,8 +49,8 @@ end
 local PI = math.pi
 local TWO_PI = 2.0 * math.pi
 local DENORM = 1e-30
-local COMB_MAX = 16384
-local DLY_MAX = 131072
+local COMB_MAX = math.ceil(48000.0 * 0.08) + 8
+local DLY_MAX = math.ceil(48000.0 * 1.6)
 
 local srate = 48000.0
 local smooth_a = 0.001
@@ -67,12 +71,11 @@ local dly_lp_l, dly_lp_r = 0.0, 0.0
 -- LFO and beat phases
 local drift_phase, phaser_phase, width_phase, pump_phase = 0.0, 0.0, 0.0, 0.0
 
--- Ring buffers
-local c_l = { {}, {}, {}, {} }
-local c_r = { {}, {}, {}, {} }
+-- C-allocated ring buffers via ARDOUR.DSP.DspShm (keeps Lua's RT heap tiny)
+local cmem = nil
+local c0_l, c0_r, c1_l, c1_r, c2_l, c2_r, c3_l, c3_r = nil, nil, nil, nil, nil, nil, nil, nil
 local c_idx = { 1, 1, 1, 1 }
-local dly_l = {}
-local dly_r = {}
+local dly_l, dly_r = nil, nil
 local dly_idx = 1
 
 local function flush_denorm (v)
@@ -96,6 +99,8 @@ end
 
 function dsp_init (rate)
 	srate = rate > 0 and rate or 48000.0
+	COMB_MAX = math.ceil(srate * 0.08) + 8
+	DLY_MAX = math.ceil(srate * 1.6)
 	smooth_a = 1.0 - math.exp(-1.0 / math.max(0.020 * srate, 1.0))
 
 	lo_l, lo_r = 0.0, 0.0
@@ -105,18 +110,19 @@ function dsp_init (rate)
 	dly_lp_l, dly_lp_r = 0.0, 0.0
 	drift_phase, phaser_phase, width_phase, pump_phase = 0.0, 0.0, 0.0, 0.0
 
-	for k = 1, 4 do
-		local bl, br = c_l[k], c_r[k]
-		for i = 1, COMB_MAX do
-			bl[i] = 0.0
-			br[i] = 0.0
-		end
-		c_idx[k] = 1
-	end
-	for i = 1, DLY_MAX do
-		dly_l[i] = 0.0
-		dly_r[i] = 0.0
-	end
+	cmem = ARDOUR.DSP.DspShm(8 * COMB_MAX + 2 * DLY_MAX)
+	cmem:clear()
+	c0_l = cmem:to_float(0 * COMB_MAX):array()
+	c0_r = cmem:to_float(1 * COMB_MAX):array()
+	c1_l = cmem:to_float(2 * COMB_MAX):array()
+	c1_r = cmem:to_float(3 * COMB_MAX):array()
+	c2_l = cmem:to_float(4 * COMB_MAX):array()
+	c2_r = cmem:to_float(5 * COMB_MAX):array()
+	c3_l = cmem:to_float(6 * COMB_MAX):array()
+	c3_r = cmem:to_float(7 * COMB_MAX):array()
+	dly_l = cmem:to_float(8 * COMB_MAX):array()
+	dly_r = cmem:to_float(8 * COMB_MAX + DLY_MAX):array()
+	c_idx[1], c_idx[2], c_idx[3], c_idx[4] = 1, 1, 1, 1
 	dly_idx = 1
 end
 
@@ -142,6 +148,18 @@ function dsp_run (ins, outs, n_samples)
 	local p_mix    = ctrl[18] or 1.0
 	local bpm      = clamp(ctrl[19] or 120.0, 40.0, 240.0)
 
+	-- Sync tempo and 1/4-note pump phase to Ardour's transport when rolling
+	if type(time) == "table" and time.beat ~= nil and time.beat_end ~= nil and n_samples > 0 then
+		local dbeat = time.beat_end - time.beat
+		if dbeat > 0.0 then
+			local host_bpm = (dbeat / n_samples) * srate * 60.0
+			if host_bpm >= 40.0 and host_bpm <= 240.0 then
+				bpm = host_bpm
+			end
+			pump_phase = time.beat - math.floor(time.beat)
+		end
+	end
+
 	local bar_s = (60.0 / bpm) * 4.0
 	local beat_s = 60.0 / bpm
 	local drift_inc  = TWO_PI / math.max(p_dbars * bar_s * srate, srate)
@@ -163,11 +181,7 @@ function dsp_run (ins, outs, n_samples)
 	local out_l = outs[1]:array()
 	local out_r = outs[2]:array()
 
-	local sin, tan, pow, abs, floor = math.sin, math.tan, math.pow, math.abs, math.floor
-	local c0_l, c0_r = c_l[1], c_r[1]
-	local c1_l, c1_r = c_l[2], c_r[2]
-	local c2_l, c2_r = c_l[3], c_r[3]
-	local c3_l, c3_r = c_l[4], c_r[4]
+	local sin, tan, abs, floor = math.sin, math.tan, math.abs, math.floor
 	local i0, i1, i2, i3 = c_idx[1], c_idx[2], c_idx[3], c_idx[4]
 
 	for s = 1, n_samples do
@@ -215,9 +229,9 @@ function dsp_run (ins, outs, n_samples)
 			local svf_k = 1.0 / svf_Q
 			local svf_fc
 			if eff_fpos < 0.0 then
-				svf_fc = 18000.0 * pow(180.0 / 18000.0, -eff_fpos)
+				svf_fc = 18000.0 * ((180.0 / 18000.0) ^ (-eff_fpos))
 			else
-				svf_fc = 25.0 * pow(3500.0 / 25.0, eff_fpos)
+				svf_fc = 25.0 * ((3500.0 / 25.0) ^ eff_fpos)
 			end
 			if svf_fc > 0.45 * srate then svf_fc = 0.45 * srate end
 			local svf_g = tan(PI * svf_fc / srate)
@@ -252,7 +266,7 @@ function dsp_run (ins, outs, n_samples)
 		if phaser_phase >= TWO_PI then phaser_phase = phaser_phase - TWO_PI end
 
 		if eff_phmix > 0.0001 then
-			local ph_fc = 300.0 * pow(8.0, ph_lfo)
+			local ph_fc = 300.0 * (8.0 ^ ph_lfo)
 			if ph_fc > 0.45 * srate then ph_fc = 0.45 * srate end
 			local ph_t = tan(PI * ph_fc / srate)
 			local ph_a = (ph_t - 1.0) / (ph_t + 1.0)
@@ -354,7 +368,7 @@ function dsp_run (ins, outs, n_samples)
 
 		-- 1/4-Note Trance Pump envelope
 		local eff_pdep = clamp(s_pdep * s_trance, 0.0, 1.0)
-		local pump_env = (eff_pdep > 0.0001) and ((1.0 - eff_pdep) + eff_pdep * pow(pump_phase, 0.65)) or 1.0
+		local pump_env = (eff_pdep > 0.0001) and ((1.0 - eff_pdep) + eff_pdep * (pump_phase ^ 0.65)) or 1.0
 		pump_phase = pump_phase + pump_inc
 		if pump_phase >= 1.0 then pump_phase = pump_phase - 1.0 end
 
