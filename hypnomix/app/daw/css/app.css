@@ -17,10 +17,10 @@
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --serif: "Iowan Old Style", "New York", "Charter", "Palatino Linotype", ui-serif, Georgia, serif; /* titles and the Assistant's voice */
   --r1: 2px; --r2: 5px; --r3: 7px;
-  --row: calc(26px * var(--ui-scale));          /* standard control height */
-  --top-h: calc(74px * var(--ui-scale));        /* 2-row Ableton-style control bar */
+  --row: calc(28px * var(--ui-scale));          /* standard control height */
+  --top-h: 84px;                                /* 2-row Ableton-style control bar */
   --app-h: calc(32px * var(--ui-scale));        /* the HypnoMix app's own bar, above the Studio's */
-  --status-h: calc(28px * var(--ui-scale));
+  --status-h: 34px;
   --browser-w: 260px;     /* resizable left sidebar (Library / Mini FX + bottom-left AI Chat) */
   --dock-w: 0px;          /* legacy variable kept for compat; AI Chat now lives in bottom-left */
   --bottom-h: clamp(240px, 38vh, 420px);
@@ -414,20 +414,20 @@ button { cursor: default; }
 .ver { font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx3); white-space: nowrap; flex-shrink: 0; margin-right: var(--s2); }
 .session-name::before { content: "/"; margin-right: var(--s2); color: var(--tx3); }
 .transport { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); flex: 1 0 100%; order: 3; min-width: 0; padding-top: 2px; border-top: 1px solid var(--line); }
-.field { height: calc(28px * var(--ui-scale)); display: inline-flex; align-items: baseline; gap: var(--s2); padding: 0 var(--s3); background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); line-height: calc(26px * var(--ui-scale)); color: var(--tx0); flex-shrink: 0; white-space: nowrap; }
-.field .unit { font-size: var(--fs-xs); color: var(--tx3); font-weight: 600; letter-spacing: .06em; }
+.field { height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); padding: 0 10px; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r2); line-height: 1; color: var(--tx0); flex-shrink: 0; white-space: nowrap; }
+.field .unit { font-size: 11px; color: var(--tx3); font-weight: 600; letter-spacing: .06em; line-height: 1; }
 .field.tempo { cursor: ns-resize; }
-.field .num { font-size: var(--fs-m); }
-.field .num.big { font-size: var(--fs-m); font-weight: 600; min-width: 72px; display: inline-block; text-align: right; }
+.field .num { font-size: 14px; line-height: 1; }
+.field .num.big { font-size: 14px; font-weight: 600; min-width: 72px; display: inline-block; text-align: right; line-height: 1; }
 .field.loud .num { min-width: 34px; display: inline-block; text-align: right; font-variant-numeric: tabular-nums; }
 .field.loud[hidden] { display: none; }
-.status .status-loud { font-family: var(--mono); color: var(--tx2); white-space: nowrap; display: inline-flex; gap: 4px; align-items: baseline; }
+.status .status-loud { font-family: var(--mono); color: var(--tx2); white-space: nowrap; display: inline-flex; gap: 4px; align-items: center; }
 .status .status-loud .unit { color: var(--tx3); }
 .status .status-loud .unit + .unit { margin-left: var(--s4); }
 .status .status-loud .num { min-width: 34px; display: inline-block; text-align: right; font-variant-numeric: tabular-nums; }
 .status .status-loud[hidden] { display: none; }
 .field.pos + .field.pos .num { color: var(--tx2); min-width: 64px; display: inline-block; text-align: right; }
-.tbtn { min-width: calc(30px * var(--ui-scale)); height: calc(28px * var(--ui-scale)); border: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2); color: var(--tx1); display: inline-grid; place-items: center; padding: 0 var(--s3); font-weight: 600; font-size: var(--fs-xs); flex-shrink: 0; white-space: nowrap; }
+.tbtn { min-width: 32px; height: 30px; border: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2); color: var(--tx1); display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; font-weight: 600; font-size: 13px; line-height: 1; flex-shrink: 0; white-space: nowrap; }
 .tbtn svg { width: calc(14px * var(--ui-scale)); height: calc(14px * var(--ui-scale)); }
 .tbtn:hover { background: var(--bg4); color: var(--tx0); }
 .tbtn.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
@@ -492,22 +492,24 @@ button { cursor: default; }
 .app[data-view="dj"] .view-dj { display: flex; }
 
 /* ───────────── Ableton-style section show/hide toggles in status bar ───────────── */
-.panel-toggles { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-right: 10px; }
+.panel-toggles { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-right: 10px; }
 .ptog {
-  padding: 2px 8px; height: 20px; border-radius: 4px; border: 1px solid var(--line);
-  background: var(--bg1); color: var(--tx2); font-size: 11px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0 10px; height: 24px; border-radius: 5px; border: 1px solid var(--line);
+  background: var(--bg1); color: var(--tx2); font-size: 12px; font-weight: 600; line-height: 1; cursor: pointer;
   letter-spacing: 0.02em; transition: background 80ms ease, color 80ms ease;
 }
 .ptog:hover { color: var(--tx0); border-color: var(--tx2); }
 .ptog.on { background: color-mix(in srgb, var(--acc) 22%, var(--bg2)); color: var(--tx0); border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
-.ptog.ai-pill { padding: 2px 7px; font-size: 11px; }
+.ptog.ai-pill { padding: 0 10px; font-size: 12px; }
 .ptog.ai-pill.on { background: color-mix(in srgb, var(--acc) 22%, var(--bg2)); border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
 
 /* ───────────── bottom-right Ask AI bubble (in-line with status bar) & popup ───────────── */
 .ai-fab {
-  margin-left: auto; flex: none; padding: 2px 10px; height: 22px; border-radius: 999px;
+  margin-left: auto; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0 12px; height: 24px; border-radius: 999px;
   border: 1px solid var(--ai); background: color-mix(in srgb, var(--ai) 22%, var(--bg2));
-  color: var(--tx0); font: 600 11px/1 var(--ui); cursor: pointer;
+  color: var(--tx0); font: 600 12px/1 var(--ui); cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
 .ai-fab:hover { background: color-mix(in srgb, var(--ai) 38%, var(--bg2)); }
