@@ -1,0 +1,504 @@
+desc:HypnoMix Turnaround
+//tags: fx glitch fill turnaround hypnomix
+//author: HypnoMix
+// Phrase-end turnaround, glitch, and fill engine for REAPER (twin of hypnomix/session/turnaround_fx.py
+// and the Ableton Live Turnaround device). Captures the track's own audio into a stereo ring buffer and
+// plays seeded phrase-end fills synced to REAPER's transport (beat_position, tempo, play_state).
+// Low frequencies under 150 Hz are kept untouched when Keep Lows is enabled.
+
+slider1:phrase=4<1,32,1>Phrase (bars)
+slider2:where=8<1,32,1>Where (16th steps)
+slider3:grow=1<0,1,1{off,on}>Grow (2x / 4x)
+slider4:chance=0.75<0,1,0.01>Chance
+slider5:level=2<1,3,1{gentle,medium,wild}>Level
+slider6:seed=1<0,100000,1>Seed
+slider7:evolve=1<0,64,1>Evolve (every N phrases, 0=never)
+slider8:offset=0<0,64,1>Offset (bars)
+slider9:keeplows=1<0,1,1{off,on}>Keep Lows (<150 Hz)
+slider10:wet=1<0,1,0.01>Wet Mix
+slider11:fillnow=0<0,1000,1>Fill Now (increment to trigger)
+
+slider12:w_repeat=3<0,10,1>Weight: Repeat
+slider13:w_roll=2<0,10,1>Weight: Roll
+slider14:w_reverse=2<0,10,1>Weight: Reverse
+slider15:w_tapestop=1<0,10,1>Weight: Tape Stop
+slider16:w_halftime=1<0,10,1>Weight: Half-Time
+slider17:w_drop=2<0,10,1>Weight: Drop
+slider18:w_filter=2<0,10,1>Weight: Filter Sweep
+slider19:w_gate=1<0,10,1>Weight: Gate
+slider20:w_crush=0<0,10,1>Weight: Crush
+slider21:w_echo=1<0,10,1>Weight: Echo
+slider22:w_rearrange=2<0,10,1>Weight: Rearrange
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+buf_n = 524288;
+buf_l = 0;
+buf_r = buf_n;
+
+ebuf_n = 131072;
+ebuf_l = buf_r + buf_n;
+ebuf_r = ebuf_l + ebuf_n;
+
+segs_mem = ebuf_r + ebuf_n;
+wts_mem = segs_mem + 64;
+
+ne = 12; // effects 1..11
+
+widx = 0;
+eidx = 0;
+cur_beat = 0;
+prev_beat_int = -1;
+lastfill = fillnow;
+armed = 0;
+mstart = -1;
+mlen = 0;
+inwin_prev = 0;
+nseg = 0;
+curfx = 0;
+cur_pin = 0;
+cur_cyc = 64;
+cur_cidx = 0;
+
+// 150 Hz 2-pole Butterworth low-pass state
+lx1 = 0; lx2 = 0; ly1 = 0; ly2 = 0;
+rx1 = 0; rx2 = 0; ry1 = 0; ry2 = 0;
+
+// SVF filter sweep state
+fl1 = 0; fl2 = 0; fr1 = 0; fr2 = 0;
+
+// Crush sample-and-hold state
+hl = 0; hr = 0; hcount = 0;
+
+// Echo 4 kHz low-pass state
+elp_l = 0; elp_r = 0;
+
+function clamp(v, lo, hi) (
+  v < lo ? lo : v > hi ? hi : v;
+);
+
+function fmod(a, b) (
+  a - floor(a / b) * b;
+);
+
+function read_buf(base, size, pos) local(p, i0, i1, frac) (
+  p = fmod(pos, size);
+  p < 0 ? p += size;
+  i0 = floor(p);
+  frac = p - i0;
+  i1 = i0 + 1;
+  i1 >= size ? i1 -= size;
+  base[i0] * (1 - frac) + base[i1] * frac;
+);
+
+function pm_next(state) local(s) (
+  s = state * 16807;
+  s - floor(s / 2147483647) * 2147483647;
+);
+
+function sync_weights() (
+  wts_mem[1] = w_repeat;
+  wts_mem[2] = w_roll;
+  wts_mem[3] = w_reverse;
+  wts_mem[4] = w_tapestop;
+  wts_mem[5] = w_halftime;
+  wts_mem[6] = w_drop;
+  wts_mem[7] = w_filter;
+  wts_mem[8] = w_gate;
+  wts_mem[9] = w_crush;
+  wts_mem[10] = w_echo;
+  wts_mem[11] = w_rearrange;
+);
+
+function update_lp150() local(w0, cs, al, a0) (
+  w0 = 2 * $pi * 150 / srate;
+  cs = cos(w0);
+  al = sin(w0) / (2 * 0.70710678);
+  a0 = 1 + al;
+  lp_b0 = (1 - cs) * 0.5 / a0;
+  lp_b1 = (1 - cs) / a0;
+  lp_a1 = -2 * cs / a0;
+  lp_a2 = (1 - al) / a0;
+);
+
+update_lp150();
+sync_weights();
+
+@slider
+sync_weights();
+update_lp150();
+
+@block
+running = (play_state & 1) || (play_state & 4);
+cur_bpm = tempo > 1 ? tempo : 120;
+spb = srate * 60 / cur_bpm;
+stp = spb * 0.25;
+bar = stp * 16;
+beat_inc = 1 / spb;
+cur_beat = beat_position;
+echo_lpa = 1 - exp(-2 * $pi * 4000 / srate);
+
+@sample
+// --- transport
+beat_int = floor(cur_beat);
+wrapped = (beat_int != prev_beat_int) && (prev_beat_int >= 0);
+prev_beat_int = beat_int;
+posst = cur_beat * 4;
+
+// --- keep lows: 2-pole Butterworth LP at 150 Hz; effects act on hi = x - lo
+in_l = spl0;
+in_r = spl1;
+lol = lp_b0 * in_l + lp_b1 * lx1 + lp_b0 * lx2 - lp_a1 * ly1 - lp_a2 * ly2;
+lx2 = lx1; lx1 = in_l; ly2 = ly1; ly1 = lol;
+lor = lp_b0 * in_r + lp_b1 * rx1 + lp_b0 * rx2 - lp_a1 * ry1 - lp_a2 * ry2;
+rx2 = rx1; rx1 = in_r; ry2 = ry1; ry1 = lor;
+!keeplows ? (lol = 0; lor = 0;);
+hil = in_l - lol;
+hir = in_r - lor;
+
+buf_l[widx] = hil;
+buf_r[widx] = hir;
+
+// --- phrase window or manual "Fill Now" window
+cyc = max(1, floor(phrase)) * 16;
+rel = posst - floor(offset) * 16;
+cidx = floor(rel / cyc);
+pin = rel - cidx * cyc;
+k1 = cidx + 1;
+wwin = max(1, floor(where));
+lvl = clamp(floor(level), 1, 3);
+grow && (fmod(k1, 4) == 0) ? (
+  wwin *= 4;
+  lvl += 2;
+) : grow && (fmod(k1, 2) == 0) ? (
+  wwin *= 2;
+  lvl += 1;
+);
+wwin = min(min(wwin, 32), cyc);
+lvl = min(lvl, 3);
+
+tst = pin - (cyc - wwin);
+inwin = running && (rel >= 0) && (tst >= 0);
+fidx = cidx;
+force = 0;
+
+fillnow != lastfill ? (
+  lastfill = fillnow;
+  armed = 1;
+);
+armed && wrapped && running ? (
+  armed = 0;
+  mstart = floor(posst + 0.5);
+  mlen = max(1, floor(where));
+);
+(mstart >= 0) && running && (posst >= mstart) && (posst < mstart + mlen) ? (
+  inwin = 1;
+  tst = posst - mstart;
+  wwin = mlen;
+  lvl = clamp(floor(level), 1, 3);
+  fidx = 100000 + floor(fillnow);
+  force = 1;
+) : (mstart >= 0) && (posst >= mstart + mlen) ? (
+  mstart = -1;
+  inwin_prev = 0;
+);
+
+// --- generate pattern on window entry (Park-Miller, matching turnaround_fx.pattern)
+inwin && !inwin_prev ? (
+  ep = evolve >= 1 ? floor(fidx / floor(evolve)) : 0;
+  s = 1 + fmod(floor(seed) * 7919 + ep * 104729, 2147483646);
+  s < 1 ? s += 2147483646;
+  s = pm_next(s);
+  s = pm_next(s);
+  s = pm_next(s);
+  s = pm_next(s);
+  r = s / 2147483647;
+  act = (r < chance) || force;
+  n = 0;
+  act ? (
+    s = pm_next(s);
+    r = s / 2147483647;
+    k = 1 + floor(r * lvl);
+    pos = wwin;
+    prev_fx = 0;
+    j = 0;
+    loop(k,
+      pos > 0 ? (
+        s = pm_next(s);
+        r = s / 2147483647;
+        sgl = 8;
+        r < 0.125 ? sgl = 1 : r < 0.5 ? sgl = 2 : r < 0.875 ? sgl = 4;
+        (j == 0) && (wwin >= 8) ? sgl = max(sgl, 2);
+        sgl = min(sgl, pos);
+
+        tot = 0;
+        ei = 1;
+        loop(ne - 1,
+          ei != prev_fx ? tot += wts_mem[ei];
+          ei += 1;
+        );
+        ex = prev_fx;
+        tot <= 0 ? (
+          tot = 0;
+          ei = 1;
+          loop(ne - 1,
+            tot += wts_mem[ei];
+            ei += 1;
+          );
+          ex = -1;
+        );
+
+        s = pm_next(s);
+        r = s / 2147483647;
+        pick = 0;
+        acc = 0;
+        tgt = r * tot;
+        ei = 1;
+        loop(ne - 1,
+          we = (ei == ex) ? 0 : wts_mem[ei];
+          (pick == 0) && (we > 0) ? (
+            acc += we;
+            tgt < acc ? pick = ei;
+          );
+          ei += 1;
+        );
+        pick == 0 ? (
+          ei = 1;
+          loop(ne - 1,
+            (wts_mem[ei] > 0) && (ei != ex) ? pick = ei;
+            ei += 1;
+          );
+        );
+
+        s = pm_next(s);
+        p = s / 2147483647;
+        pick > 0 ? (
+          segs_mem[n * 4 + 0] = pos - sgl;
+          segs_mem[n * 4 + 1] = sgl;
+          segs_mem[n * 4 + 2] = pick;
+          segs_mem[n * 4 + 3] = p;
+          n += 1;
+        );
+        prev_fx = pick;
+        pos -= sgl;
+
+        s = pm_next(s);
+        r = s / 2147483647;
+        r < (0.5 - 0.15 * lvl) ? (
+          s = pm_next(s);
+          r = s / 2147483647;
+          gp = r < 0.5 ? 2 : 4;
+          pos = max(0, pos - gp);
+        );
+      );
+      j += 1;
+    );
+  );
+  nseg = n;
+);
+inwin_prev = inwin;
+
+// --- find active segment
+fx = 0; sst = 0; sln = 0; sp = 0;
+inwin ? (
+  si = 0;
+  loop(nseg,
+    sa = segs_mem[si * 4 + 0];
+    sl_step = segs_mem[si * 4 + 1];
+    (tst >= sa) && (tst < sa + sl_step) ? (
+      fx = segs_mem[si * 4 + 2];
+      sst = sa;
+      sln = sl_step;
+      sp = segs_mem[si * 4 + 3];
+    );
+    si += 1;
+  );
+);
+
+seg_len = sln * stp;
+seg_t = (tst - sst) * stp;
+env = 0;
+fx > 0 ? (
+  fade_s = 0.003 * srate;
+  env = clamp(min(seg_t / fade_s, (seg_len - seg_t) / fade_s), 0, 1);
+);
+
+dl = 0;
+gain = 1;
+usebuf = 0;
+jenv = 1;
+
+// 1: repeat, 2: roll
+(fx == 1) || (fx == 2) ? (
+  sl = 2 * stp;
+  fx == 1 ? (
+    sp < 0.3333333 ? sl = 2 * stp : sp < 0.6666667 ? sl = stp : sl = stp * 0.5;
+  ) : (
+    seg_t >= 0.75 * seg_len ? sl = stp * 0.5 : seg_t >= 0.5 * seg_len ? sl = stp;
+  );
+  q = fmod(seg_t, sl);
+  dl = seg_t - q;
+  nrep = floor(seg_t / sl);
+  fx == 1 ? (gain = pow(0.92, nrep);) : (gain = 0.8 + 0.2 * seg_t / max(1, seg_len););
+  rfade = 0.002 * srate;
+  jenv = clamp(min(q / rfade, (sl - q) / rfade), 0, 1);
+  nrep < 1 ? jenv = clamp((sl - q) / rfade, 0, 1);
+  usebuf = 1;
+) : fx == 3 ? (
+  // 3: reverse
+  dl = bar - seg_len + 2 * seg_t;
+  usebuf = 1;
+) : fx == 4 ? (
+  // 4: tape stop
+  nx = seg_t / max(1, seg_len);
+  dl = seg_t - seg_len * (1 - pow(1 - nx, 2.5)) / 2.5;
+  usebuf = 1;
+) : fx == 5 ? (
+  // 5: half-time
+  dl = 0.5 * seg_t;
+  usebuf = 1;
+) : fx == 11 ? (
+  // 11: rearrange
+  roff = sp < 0.3333333 ? -4 : sp < 0.6666667 ? -8 : 4;
+  dl = bar - roff * stp;
+  usebuf = 1;
+);
+
+wl = hil;
+wr = hir;
+usebuf ? (
+  ri = widx - max(0, dl);
+  wl = read_buf(buf_l, buf_n, ri) * gain * jenv;
+  wr = read_buf(buf_r, buf_n, ri) * gain * jenv;
+);
+
+// 6: drop
+fx == 6 ? (
+  dg = 0;
+  sp < 0.5 ? dg = clamp(1 - (seg_t - 0.5 * seg_len) / (0.003 * srate), 0, 1);
+  wl = hil * dg;
+  wr = hir * dg;
+);
+
+// 7: filter sweep (2-pole TPT SVF, Q = 0.9)
+fx == 7 ? (
+  nx = seg_t / max(1, seg_len);
+  fc = sp < 0.5 ? (18000 * pow(400 / 18000, nx)) : (30 * pow(1500 / 30, nx));
+  svf_g = tan($pi * min(fc, srate * 0.45) / srate);
+  svf_k = 1 / 0.9;
+  svf_a1 = 1 / (1 + svf_g * (svf_g + svf_k));
+  svf_a2 = svf_g * svf_a1;
+  svf_a3 = svf_g * svf_a2;
+
+  v3 = hil - fl2;
+  v1 = svf_a1 * fl1 + svf_a2 * v3;
+  v2 = fl2 + svf_a2 * fl1 + svf_a3 * v3;
+  fl1 = 2 * v1 - fl1;
+  fl2 = 2 * v2 - fl2;
+  lp_l = v2;
+  hp_l = hil - svf_k * v1 - v2;
+
+  v3 = hir - fr2;
+  v1 = svf_a1 * fr1 + svf_a2 * v3;
+  v2 = fr2 + svf_a2 * fr1 + svf_a3 * v3;
+  fr1 = 2 * v1 - fr1;
+  fr2 = 2 * v2 - fr2;
+  lp_r = v2;
+  hp_r = hir - svf_k * v1 - v2;
+
+  sp < 0.5 ? (wl = lp_l; wr = lp_r;) : (wl = hp_l; wr = hp_r;);
+) : (
+  fl1 = 0; fl2 = 0; fr1 = 0; fr2 = 0;
+);
+
+// 8: gate
+fx == 8 ? (
+  gs = sp < 0.5 ? stp : stp * 0.5;
+  gq = fmod(seg_t, gs);
+  gfade = 0.002 * srate;
+  ge = gq >= gs * 0.5 ? 0 : clamp(min(gq / gfade, (gs * 0.5 - gq) / gfade), 0, 1);
+  wl = hil * ge;
+  wr = hir * ge;
+);
+
+// 9: crush
+fx == 9 ? (
+  hn = sp < 0.5 ? 8 : 16;
+  hcount <= 0 ? (
+    hl = floor(hil * 128) / 128;
+    hr = floor(hir * 128) / 128;
+    hcount = hn;
+  );
+  hcount -= 1;
+  wl = 0.5 * hil + 0.5 * hl;
+  wr = 0.5 * hir + 0.5 * hr;
+);
+
+// 10: echo (3/16 delay, feedback 0.45, LP 4 kHz, rings on past window)
+ein_l = 0;
+ein_r = 0;
+fx == 10 ? (
+  ein_l = hil * env;
+  ein_r = hir * env;
+  wl = hil;
+  wr = hir;
+);
+edl = clamp(3 * stp, 1, ebuf_n - 2);
+el = read_buf(ebuf_l, ebuf_n, eidx - edl);
+er = read_buf(ebuf_r, ebuf_n, eidx - edl);
+elp_l += (el - elp_l) * echo_lpa;
+elp_r += (er - elp_r) * echo_lpa;
+ebuf_l[eidx] = ein_l + 0.45 * elp_l;
+ebuf_r[eidx] = ein_r + 0.45 * elp_r;
+
+eidx += 1;
+eidx >= ebuf_n ? eidx = 0;
+widx += 1;
+widx >= buf_n ? widx = 0;
+
+amt = env * wet;
+spl0 = lol + hil * (1 - amt) + wl * amt + elp_l * wet;
+spl1 = lor + hir * (1 - amt) + wr * amt + elp_r * wet;
+
+curfx = fx;
+cur_pin = pin;
+cur_cyc = cyc;
+cur_cidx = cidx;
+running ? cur_beat += beat_inc;
+
+@gfx 420 96
+gfx_set(0.08, 0.09, 0.11, 1);
+gfx_rect(0, 0, gfx_w, gfx_h);
+
+gfx_set(0.88, 0.90, 0.94, 1);
+gfx_x = 12; gfx_y = 10;
+gfx_drawstr("HypnoMix Turnaround");
+
+gfx_set(0.55, 0.60, 0.68, 1);
+gfx_x = 12; gfx_y = 30;
+gfx_drawstr("Effect: ");
+gfx_set(0.95, 0.72, 0.30, 1);
+curfx == 0 ? gfx_drawstr("dry") :
+curfx == 1 ? gfx_drawstr("repeat") :
+curfx == 2 ? gfx_drawstr("roll") :
+curfx == 3 ? gfx_drawstr("reverse") :
+curfx == 4 ? gfx_drawstr("tape stop") :
+curfx == 5 ? gfx_drawstr("half-time") :
+curfx == 6 ? gfx_drawstr("drop") :
+curfx == 7 ? gfx_drawstr("filter sweep") :
+curfx == 8 ? gfx_drawstr("gate") :
+curfx == 9 ? gfx_drawstr("crush") :
+curfx == 10 ? gfx_drawstr("echo") :
+curfx == 11 ? gfx_drawstr("rearrange") : gfx_drawstr("active");
+
+// Phrase progress bar
+bar_x = 12; bar_y = 56; bar_w = gfx_w - 24; bar_h = 18;
+gfx_set(0.18, 0.20, 0.24, 1);
+gfx_rect(bar_x, bar_y, bar_w, bar_h);
+prog = cur_cyc > 0 ? clamp(cur_pin / cur_cyc, 0, 1) : 0;
+gfx_set(curfx > 0 ? 0.95 : 0.30, curfx > 0 ? 0.55 : 0.68, curfx > 0 ? 0.20 : 0.88, 1);
+gfx_rect(bar_x, bar_y, bar_w * prog, bar_h);
