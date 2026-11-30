@@ -36,6 +36,24 @@
   };
   { const tt = HX.$('#togTopbar'); if (tt) tt.onclick = () => HX.toggleTopbar(); }
   { const tb = HX.$('#togBrowser'); if (tb) tb.onclick = () => HX.toggleBrowser(); }
+  /* ── Ableton-style Automation Arm (live parameter automation recording) ── */
+  HX.autoArm = false;
+  HX.toggleAutoArm = function (force) {
+    HX.autoArm = typeof force === 'boolean' ? force : !HX.autoArm;
+    const b = HX.$('#btnAutoArm');
+    if (b) { b.classList.toggle('on', HX.autoArm); b.setAttribute('aria-pressed', String(HX.autoArm)); }
+    HX.info(HX.autoArm ? 'Automation Arm ON — parameter moves will record during playback' : 'Automation Arm OFF');
+  };
+  HX.recordAutomationPoint = function (param, value) {
+    if (!HX.autoArm) return;
+    const playing = !!(HX.T && (HX.T.playing || HX.T.recording));
+    if (!playing) return;
+    const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
+    S.ui.recordedAuto = S.ui.recordedAuto || [];
+    S.ui.recordedAuto.push({ beat: +beat.toFixed(3), param, value });
+    HX.info(`Rec auto: ${param} = ${value} @ beat ${beat.toFixed(2)}`);
+  };
+  { const aa = HX.$('#btnAutoArm'); if (aa) aa.onclick = () => HX.toggleAutoArm(); }
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
   { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => { app.classList.remove('ai-float'); const fab = HX.$('#aiFab'); if (fab) { fab.classList.remove('on'); fab.setAttribute('aria-pressed', 'false'); } HX.toggleDock && HX.toggleDock(); }; }
   {

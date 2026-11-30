@@ -294,6 +294,7 @@
         if (vEl) vEl.textContent = spec ? spec.fmt(state[id]) : `${Math.round(state[id] * 100)}%`;
         const rot = root.querySelector(`[data-rotary="${id}"]`);
         if (rot && spec) rot.style.setProperty('--norm', ((state[id] - spec.min) / (spec.max - spec.min)).toFixed(3));
+        if (HX.recordAutomationPoint) HX.recordAutomationPoint(id, state[id]);
         pushState();
       };
       el.ondblclick = () => {
@@ -321,6 +322,7 @@
           if (vEl) vEl.textContent = spec.fmt(nv);
           const inp = root.querySelector(`input[data-param="${id}"]`);
           if (inp) inp.value = String(nv);
+          if (HX.recordAutomationPoint) HX.recordAutomationPoint(id, nv);
           pushState();
         };
         const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
