@@ -37,7 +37,21 @@
   { const tt = HX.$('#togTopbar'); if (tt) tt.onclick = () => HX.toggleTopbar(); }
   { const tb = HX.$('#togBrowser'); if (tb) tb.onclick = () => HX.toggleBrowser(); }
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
-  { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => HX.toggleDock && HX.toggleDock(); }
+  { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => { app.classList.remove('ai-float'); const fab = HX.$('#aiFab'); if (fab) { fab.classList.remove('on'); fab.setAttribute('aria-pressed', 'false'); } HX.toggleDock && HX.toggleDock(); }; }
+  {
+    const fab = HX.$('#aiFab');
+    if (fab) {
+      fab.onclick = () => {
+        const on = app.classList.toggle('ai-float');
+        fab.classList.toggle('on', on);
+        fab.setAttribute('aria-pressed', String(on));
+        if (on) {
+          app.classList.add('dock-min');
+          HX.syncPanelToggles();
+        }
+      };
+    }
+  }
 
   /* ── views ── */
   HX.setView = function (v) {

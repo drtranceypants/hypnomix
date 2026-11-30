@@ -356,9 +356,76 @@
   HX.refreshBrowserPlugins = refreshPlugins;
   HX.rescanBrowserPlugins = rescanPlugins;
 
+  let sidebarMode = 'files', popoutEl = null;
+  function closePopout() { if (popoutEl) { popoutEl.remove(); popoutEl = null; } }
+  document.addEventListener('pointerdown', (e) => {
+    if (popoutEl && !popoutEl.contains(e.target) && !e.target.closest('.br-cat')) closePopout();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopout(); });
+
+  function openCategoryPopout(id, anchorEl) {
+    closePopout();
+    const listItems = items();
+    if (!anchorEl) return;
+    const r = anchorEl.getBoundingClientRect();
+    const title = (HX.BROWSER.cats.concat(HX.BROWSER.places).find((c) => c.id === id) || { name: id }).name;
+    const pop = h('div.br-popout', { style: { left: Math.min(window.innerWidth - 295, r.right + 6) + 'px', top: Math.max(56, Math.min(window.innerHeight - 360, r.top)) + 'px' } },
+      h('div.br-popout-head', null, h('span', null, title), h('button', { type: 'button', onclick: closePopout, style: { background: 'none', border: 0, color: 'var(--tx2)', cursor: 'pointer', fontSize: '15px' } }, '×')));
+    if (!listItems.length) {
+      pop.append(h('div', { style: { padding: '10px', color: 'var(--tx2)', fontSize: 'var(--fs-xs)' } }, 'No items in this folder'));
+    } else {
+      listItems.slice(0, 40).forEach((it) => {
+        pop.append(h('button.br-popout-item', {
+          type: 'button',
+          onclick: () => { activate(id, it); closePopout(); },
+        }, h('span', null, it.name), it.sub ? h('small', null, it.sub) : null));
+      });
+    }
+    document.body.append(pop);
+    popoutEl = pop;
+  }
+
+  function renderMiniFx(box) {
+    box.replaceChildren();
+    const dj = HX.djState;
+    if (!dj) { box.append(h('div', { style: { padding: '8px', color: 'var(--tx2)' } }, 'FX strip ready')); return; }
+    const MINI = [
+      { id: 'filter_pos', label: 'DJ Filter', min: -1, max: 1, step: 0.01, fmt: v => v === 0 ? 'OFF' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
+      { id: 'washout',    label: 'Washout',   min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'reverb_mix', label: 'Reverb',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'delay_mix',  label: 'Delay',     min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'phaser_mix', label: 'Phaser',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'width_mod',  label: 'Width',     min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'pump_depth', label: 'Pump 1/4',  min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'trance',     label: 'Trance',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+    ];
+    const grid = h('div.br-fx-grid');
+    MINI.forEach((k) => {
+      const valEl = h('span.dj-knob-val', null, k.fmt(dj[k.id] || 0));
+      const inp = h('input', {
+        type: 'range', min: k.min, max: k.max, step: k.step, value: dj[k.id] || 0,
+        oninput: (e) => {
+          dj[k.id] = parseFloat(e.target.value);
+          valEl.textContent = k.fmt(dj[k.id]);
+          if (HX.renderDj) HX.renderDj();
+        },
+      });
+      grid.append(h('div.br-fx-card', null, h('div.dj-knob-head', null, h('span', null, k.label), valEl), inp));
+    });
+    box.append(
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+        h('span.label', null, 'Mini FX Rack'),
+        h('button.btn', { type: 'button', onclick: () => HX.setView && HX.setView('dj') }, 'Full DJ ↗')),
+      grid
+    );
+  }
+
   HX.mountBrowser = function () {
     root = HX.$('#browser');
     root.innerHTML = '';
+    const savedW = HX.prefs.get('browserW', null);
+    if (savedW && savedW >= 180 && savedW <= 520) HX.$('#app').style.setProperty('--browser-w', savedW + 'px');
+
     const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); } });
     search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); } });
     HX.browserSearch = search;
@@ -373,17 +440,65 @@
     }, '▶');
     prevName = h('span.br-prev-name', null, 'No sound selected');
     prevMeta = h('small.br-prev-meta');
+
+    const searchWrap = h('div.br-search', null, search);
+    const colsWrap = h('div.br-cols', null, cats, list);
+    const prevWrap = h('div.br-preview', { 'data-info': 'Preview of the selected sound: a few seconds, turned down · ■, Esc or transport Play stops it' }, prevBtn, prevName, prevMeta);
+    const fxWrap = h('div.br-fx', { hidden: true });
+
+    const btnFiles = h('button.on', { type: 'button', onclick: () => setMode('files') }, 'Files');
+    const btnFx = h('button', { type: 'button', onclick: () => setMode('fx') }, 'FX Knobs');
+    function setMode(m) {
+      sidebarMode = m;
+      btnFiles.classList.toggle('on', m === 'files');
+      btnFx.classList.toggle('on', m === 'fx');
+      searchWrap.hidden = m !== 'files';
+      colsWrap.hidden = m !== 'files';
+      prevWrap.hidden = m !== 'files';
+      fxWrap.hidden = m !== 'fx';
+      if (m === 'fx') renderMiniFx(fxWrap);
+    }
+
+    const resizer = h('div.br-resize', { title: 'Drag to resize sidebar' });
+    resizer.onpointerdown = (e) => {
+      e.preventDefault();
+      resizer.classList.add('dragging');
+      const startX = e.clientX;
+      const startW = root.getBoundingClientRect().width;
+      const move = (ev) => {
+        const w = Math.max(180, Math.min(520, Math.round(startW + (ev.clientX - startX))));
+        HX.$('#app').style.setProperty('--browser-w', w + 'px');
+        HX.arrange.dirty = true;
+      };
+      const up = () => {
+        resizer.classList.remove('dragging');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        const w = Math.round(root.getBoundingClientRect().width);
+        HX.prefs.set('browserW', w);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+
     root.append(
-      h('div.br-search', null, search),
-      h('div.br-cols', null, cats, list),
-      h('div.br-preview', { 'data-info': 'Preview of the selected sound: a few seconds, turned down · ■, Esc or transport Play stops it' }, prevBtn, prevName, prevMeta)
+      h('div.br-mode-bar', null, btnFiles, btnFx),
+      searchWrap,
+      colsWrap,
+      prevWrap,
+      fxWrap,
+      resizer
     );
     renderCats(); renderItems(); updatePreviewUI();
     SN.load();
     refreshPlugins();
   };
 
-  function pick(id) { cat = id; selItem = null; renderCats(); renderItems(); updatePreviewUI(); if (SOUND_CATS.includes(id) || placeKey(id)) SN.load(); }
+  function pick(id, anchorEl) {
+    cat = id; selItem = null; renderCats(); renderItems(); updatePreviewUI();
+    if (SOUND_CATS.includes(id) || placeKey(id)) SN.load();
+    if (anchorEl) openCategoryPopout(id, anchorEl);
+  }
   const keyPick = (id) => (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(id); } };
   function renderCats() {
     cats.innerHTML = '';
@@ -400,7 +515,7 @@
           onclick: (e) => { e.stopPropagation(); removePlace(p); },
         }, '×') : null;
         cats.append(h('div.br-cat' + (cat === p.id ? '.on' : ''), {
-          tabIndex: 0, role: 'button', onclick: () => pick(p.id), onkeydown: keyPick(p.id),
+          tabIndex: 0, role: 'button', onclick: (e) => pick(p.id, e.currentTarget), onkeydown: keyPick(p.id),
           'data-info': p.name + (p.path ? ' · ' + p.path : '') + (p.missing ? ' · this folder is not there now' : ''),
         }, svg(p.kind === 'session' ? 'proj' : p.kind === 'library' ? 'user' : p.kind === 'other' ? 'other' : 'folder'), p.name, h('small', null, p.missing ? '?' : String((d.cats[p.id] || []).length)), rm));
       });
@@ -414,7 +529,7 @@
   }
   function catRow(c) {
     const n = c.id === 'snaps' ? S.session.snapshots.length : c.id === 'plug' ? scannedPlugins.length : c.n;
-    return h('div.br-cat' + (cat === c.id ? '.on' : ''), { 'data-cat': c.id, tabIndex: 0, role: 'button', onclick: () => pick(c.id), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
+    return h('div.br-cat' + (cat === c.id ? '.on' : ''), { 'data-cat': c.id, tabIndex: 0, role: 'button', onclick: (e) => pick(c.id, e.currentTarget), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
   }
 
   function items() {

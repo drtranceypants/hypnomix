@@ -59,6 +59,7 @@
   const state = HX.djState = {
     bus: 'master',
     preset: 'trance_drift',
+    theme: 'club', // 'studio' | 'club' | 'analog' | 'neon'
     peek: 'arrange', // 'arrange' | 'session' | 'off'
     trance: 0.5,
     mix: 1.0,
@@ -165,6 +166,7 @@
   function render() {
     const root = document.getElementById('viewDj');
     if (!root) return;
+    root.dataset.djTheme = state.theme;
     const app = document.getElementById('app');
     if (app && !app.dataset.djPeek) app.dataset.djPeek = state.peek;
     const h = HX.h;
@@ -191,6 +193,9 @@
           opt('music', 'Music Group', state.bus), opt('vocals', 'Vocals Group', state.bus))),
         h('label', null, 'Preset: ', h('select#djPreset', null,
           Object.keys(PRESETS).map(k => opt(k, k.replace('_', ' '), state.preset)))),
+        h('label', null, 'Board: ', h('select#djTheme', null,
+          opt('club', 'Club Mixer', state.theme), opt('analog', 'Analog Console', state.theme),
+          opt('neon', 'Neon Rack', state.theme), opt('studio', 'Studio Clean', state.theme))),
         h('button#djLatch', { class: cls(state.latch && 'active'), type: 'button' }, 'Latch Pads'),
         h('button#djMidi', { class: cls(state.midiLearn && 'active'), type: 'button' }, midiLabel),
         mappedCount ? h('button#djClearMidi', { type: 'button' }, `Clear MIDI (${mappedCount})`) : null,
@@ -209,18 +214,21 @@
 
         h('div.dj-panel', null,
           h('h3', null, h('span', null, 'Entrancer Performance Macros (11)'), h('span', { style: { fontSize: '10px', opacity: '0.7' } }, 'Double-click any fader to reset')),
-          h('div.dj-knobs', null, KNOBS.map(k =>
-            h('div', { class: cls('dj-knob', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
+          h('div.dj-knobs', null, KNOBS.map(k => {
+            const norm = (state[k.id] - k.min) / (k.max - k.min);
+            return h('div', { class: cls('dj-knob', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
               h('div.dj-knob-head', null,
                 h('span', null, k.label),
                 ccBadge(k.id),
                 h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id]))),
+              h('div.dj-rotary', { 'data-rotary': k.id, style: { '--norm': String(norm.toFixed(3)) }, title: 'Drag up/down to turn · Double-click to reset' }),
               range(k.min, k.max, k.step, state[k.id], k.id),
               k.hasDriftOpts ? h('div.dj-knob-sub', null,
                 [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b) }, `${b}b`))) : null,
               k.hasDelayOpts ? h('div.dj-knob-sub', null,
                 ['pingpong', 'tape', 'dub'].map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m }, m)),
-                ['1/8', '3/16', '1/4'].map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d }, d))) : null)))),
+                ['1/8', '3/16', '1/4'].map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d }, d))) : null);
+          }))),
 
         h('div.dj-panel', null,
           h('h3', null, 'Master Faders'),
@@ -245,6 +253,11 @@
       state.preset = e.target.value;
       Object.assign(state, PRESETS[state.preset]);
       render(); pushState();
+    };
+    root.querySelector('#djTheme').onchange = e => {
+      state.theme = e.target.value;
+      root.dataset.djTheme = state.theme;
+      if (HX.prefs) HX.prefs.set('djTheme', state.theme);
     };
     root.querySelector('#djLatch').onclick = () => { state.latch = !state.latch; render(); };
     root.querySelector('#djMidi').onclick = () => {
@@ -273,12 +286,42 @@
         state[id] = parseFloat(el.value);
         const vEl = root.querySelector('#val_' + id);
         if (vEl) vEl.textContent = spec ? spec.fmt(state[id]) : `${Math.round(state[id] * 100)}%`;
+        const rot = root.querySelector(`[data-rotary="${id}"]`);
+        if (rot && spec) rot.style.setProperty('--norm', ((state[id] - spec.min) / (spec.max - spec.min)).toFixed(3));
         pushState();
       };
       el.ondblclick = () => {
         state[id] = spec ? spec.def : 0.0;
         render(); pushState();
       };
+    });
+
+    root.querySelectorAll('[data-rotary]').forEach(rot => {
+      const id = rot.dataset.rotary;
+      const spec = ALL_PARAMS.find(x => x.id === id);
+      if (!spec) return;
+      rot.onpointerdown = e => {
+        if (state.midiLearn) return;
+        e.preventDefault();
+        const startY = e.clientY;
+        const startV = state[id];
+        const span = spec.max - spec.min;
+        const move = ev => {
+          const dv = ((startY - ev.clientY) / 140) * span;
+          const nv = Math.max(spec.min, Math.min(spec.max, +(startV + dv).toFixed(spec.step >= 1 ? 0 : 2)));
+          state[id] = nv;
+          rot.style.setProperty('--norm', ((nv - spec.min) / span).toFixed(3));
+          const vEl = root.querySelector('#val_' + id);
+          if (vEl) vEl.textContent = spec.fmt(nv);
+          const inp = root.querySelector(`input[data-param="${id}"]`);
+          if (inp) inp.value = String(nv);
+          pushState();
+        };
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      };
+      rot.ondblclick = () => { state[id] = spec.def; render(); pushState(); };
     });
 
     root.querySelectorAll('[data-learn]').forEach(el => {
