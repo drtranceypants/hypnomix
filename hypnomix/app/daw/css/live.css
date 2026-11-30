@@ -108,7 +108,7 @@ button.pg-h:hover { color: var(--tx0); }
 .br-item .what + small { margin-left: auto; }
 /* a strip's name may run to two lines (the whole name is in its tooltip); the send slot keeps its short text */
 .strip .s-name { height: auto; min-height: 26px; padding-top: 2px; padding-bottom: 2px; box-sizing: border-box; }
-.strip .s-name span { white-space: normal; line-height: 1.15; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.strip .s-name span { white-space: normal; line-height: 1.15; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* the device rack: an opened plug-in grows downwards and the rack scrolls (nothing is cut off), a device's name stays in view
    while the rack scrolls sideways, and a control's name may use two lines (the whole name is in its tooltip) */
 .dev-chain { overflow-y: auto; }

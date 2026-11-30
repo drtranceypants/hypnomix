@@ -18,7 +18,8 @@ class Layout(unittest.TestCase):
     def test_the_header_does_not_wrap_the_free_space(self):
         self.assertIn("header .live{margin-left:auto;font-size:.82rem;color:var(--mute);white-space:nowrap;flex-shrink:0}", UI)
         self.assertIn("#dc{background:none;border:0;color:var(--mute);font:inherit;font-size:.8rem;cursor:pointer;padding:4px 8px;white-space:nowrap}", DISK)
-        self.assertIn("header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:none}", UI)
+        self.assertIn("header nav{display:flex;gap:4px;flex-wrap:wrap;row-gap:4px;min-width:0;flex:1 0 auto;max-width:100%}", UI)          # tabs wrap to a 2nd row; never a hidden sideways scroll
+        self.assertNotIn("header nav{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto", UI)
 
     def test_links_use_the_accent_not_browser_blue(self):
         self.assertIn("\na{color:var(--accent)}\n", UI)

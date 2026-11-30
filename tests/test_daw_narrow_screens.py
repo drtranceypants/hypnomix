@@ -252,3 +252,15 @@ class TourOfferNarrowC19(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArrangeToolsNeverClipped(unittest.TestCase):
+    """0.4.6 check: the Arrange tools column (track-header width) must grow to fit its rows; a max-height with
+    overflow hidden clipped Add track, Group and Import at every width and size."""
+
+    def test_arr_tools_has_no_height_cap(self):
+        css = read("css/app.css")
+        rule = re.search(r"^\.arr-top \.arr-tools \{([^}]*)\}", css, re.M)
+        self.assertIsNotNone(rule)
+        self.assertNotIn("max-height", rule.group(1))
+        self.assertNotIn("overflow: hidden", rule.group(1))

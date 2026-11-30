@@ -511,8 +511,8 @@ button { cursor: default; }
 /* ───────────── arrangement ───────────── */
 .view-arrange { flex-direction: column; }
 .arr-top { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); border-bottom: 1px solid var(--line); background: var(--bg1); flex: none; }
-.arr-top canvas { display: block; width: 100%; }
-.arr-top .arr-tools { border-left: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: var(--s1) var(--s1); padding: 0 var(--s2); min-width: 0; max-height: 76px; overflow: hidden; }
+.arr-top canvas { display: block; width: 100%; align-self: end; }   /* the ruler meets the lanes when the tools column is taller */
+.arr-top .arr-tools { border-left: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: var(--s1) var(--s1); padding: var(--s1) var(--s2); min-width: 0; }   /* grows to fit: a cap here clipped Add track, Group and Import */
 /* two rows: zoom in time and track height (each a small labelled pair of buttons), then Follow, Tempo, Group, Import */
 .arr-tools .arr-zoom { display: flex; align-items: center; gap: 1px; flex-shrink: 0; white-space: nowrap; }
 .arr-tools .arr-zoom + .arr-zoom { margin-left: auto; }
