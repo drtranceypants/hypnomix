@@ -758,7 +758,11 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
                 if duck > 0.0:
                     tail = _duck_tail(tail, L, sr, cx.step, duck)
                 out[a:a + M] += (mix * chain_mix) * tail
-    return (_safety_clip(out) if p["safety_clip"] else out), plans
+    if p["safety_clip"]:
+        touched = out != x2                    # only the fills and their tails: untouched song audio stays bit-identical
+        if touched.any():
+            out = np.where(touched, _safety_clip(out), out)
+    return out, plans
 
 
 def _shape(x):

@@ -294,7 +294,10 @@ class TurnaroundFx(unittest.TestCase):
             assert np.isfinite(y).all(), name
             pk = float(np.abs(y).max())
             assert pk <= dry_pk * 10 ** (1 / 20), (name, pk)
-            assert pk <= ceil + 1e-9, (name, pk)
+            touched = y != x                                   # untouched song audio passes bit-identical
+            if touched.any():
+                assert float(np.abs(y[touched]).max()) <= ceil + 1e-9, name
+            assert np.array_equal(y[~touched], x[~touched]), name
 
     def test_safety_clip_is_identity_below_the_knee(self):
         v = np.linspace(-T.SAFE_KNEE, T.SAFE_KNEE, 1001)
