@@ -145,7 +145,7 @@ class Catalogue(unittest.TestCase):
             self.assertTrue(it.get("daws"), it["id"])
         # Organized by category/type
         groups = C.by_category(its)
-        for cat in ("synth", "instrument", "effect", "mixing", "mastering", "drum kit", "sample pack", "loops", "clips", "sfz instrument"):
+        for cat in ("synth", "instrument", "effect", "mixing", "mastering", "drum kit", "sample pack", "sfz instrument"):
             self.assertIn(cat, groups)
             self.assertTrue(groups[cat])
         self.assertEqual(sum(len(v) for v in groups.values()), len(its))
@@ -153,20 +153,45 @@ class Catalogue(unittest.TestCase):
         self.assertIn("tal-noisemaker", [i["id"] for i in C.search(its, category="synths")])
         self.assertIn("youlean-loudness-meter", [i["id"] for i in C.search(its, category="mastering")])
         self.assertIn("ott", [i["id"] for i in C.search(its, category="mixing")])
-        self.assertIn("sampleradar-free-packs", [i["id"] for i in C.search(its, category="loops")])
-        self.assertIn("ableton-free-packs", [i["id"] for i in C.search(its, category="clips")])
-        self.assertIn("freesound-cc0-packs", [i["id"] for i in C.search(its, category="soundpacks")])
+        self.assertIn("vcsl", [i["id"] for i in C.search(its, category="soundpacks")])
+        # Loops and clips category aliases work even when no shipped items use them yet
+        synth_loops = dict(KIT, id="test-loops", category="loops", tags=["loops"], daws=["Ableton Live"])
+        synth_clips = dict(KIT, id="test-clips", category="clips", tags=["clips"], daws=["Ableton Live"])
+        self.assertEqual([i["id"] for i in C.search([synth_loops, synth_clips], category="loop")], ["test-loops"])
+        self.assertEqual([i["id"] for i in C.search([synth_loops, synth_clips], category="clip")], ["test-clips"])
         # Search/filter by tag and DAW compatibility
-        self.assertIn("orilriver", [i["id"] for i in C.search(its, tag="reverb")])
+        self.assertIn("dragonfly-reverb", [i["id"] for i in C.search(its, tag="reverb")])
         ableton_ids = [i["id"] for i in C.search(its, daw="Ableton Live")]
         reaper_ids = [i["id"] for i in C.search(its, daw="REAPER")]
         hypnomix_ids = [i["id"] for i in C.search(its, daw="HypnoMix Studio")]
-        self.assertIn("ableton-free-packs", ableton_ids)
-        self.assertNotIn("reaper-stash-jsfx", ableton_ids)
-        self.assertIn("reaper-stash-jsfx", reaper_ids)
-        self.assertIn("avl-drumkits", hypnomix_ids)
+        self.assertIn("tal-noisemaker", ableton_ids)
+        self.assertNotIn("zam-plugins", ableton_ids)
+        self.assertIn("zam-plugins", reaper_ids)
+        self.assertIn("zam-plugins", hypnomix_ids)
         # Free-text query matches category/tags/daws too
         self.assertIn("youlean-loudness-meter", [i["id"] for i in C.search(its, "mastering lufs")])
+
+    def test_page_items_with_oss_licence_require_a_note(self):
+        """A page-only item claiming CC0-1.0 or any open-source licence must carry a note explaining what the licence covers."""
+        def check_page_oss(items):
+            return [
+                it["id"] for it in items
+                if it.get("source", {}).get("type") == "page"
+                and (it.get("open_source") or it.get("licence") in C.OPEN)
+                and not str(it.get("note", "")).strip()
+            ]
+        data = C.load()
+        self.assertEqual(check_page_oss(data["items"]), [])
+        # Sanity check: a page item claiming CC0-1.0 or GPL-3.0 with no note is caught; with a note it passes
+        bad_cc0 = dict(KIT, id="bad-cc0", licence="CC0-1.0", open_source=True, method="page",
+                       source={"type": "page", "note": "site"})
+        bad_gpl = dict(ITEM, id="bad-gpl", licence="GPL-3.0", open_source=True, method="page",
+                       source={"type": "page", "note": "site"})
+        good_cc0 = dict(bad_cc0, id="good-cc0", note="The WAV pack on this page is CC0-1.0.")
+        self.assertEqual(check_page_oss([bad_cc0, bad_gpl, good_cc0]), ["bad-cc0", "bad-gpl"])
+        # No shipped item may duplicate an entry already listed in left_out
+        left_out_names = {x["name"].strip().lower() for x in data.get("left_out", [])}
+        self.assertEqual([it["id"] for it in data["items"] if it["name"].strip().lower() in left_out_names], [])
 
     def test_category_tags_daws_validation(self):
         good = C.load()
