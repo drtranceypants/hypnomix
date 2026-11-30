@@ -423,3 +423,6 @@ Bug reports, ideas and pull requests are welcome, and so is building with your o
 ## Licence
 
 MIT. Bundles AbletonOSC (MIT, © its contributors) with small patches marked `hypnomix patch`; see [THIRD_PARTY.md](THIRD_PARTY.md). Not affiliated with Ableton. The HypnoMix engine that DAW mode runs (an add-on fetched from Setup, for Apple-silicon Macs only so far) is a separate program, a rebranded fork of Ardour, the free open-source DAW that HypnoMix Studio is built on, under the GNU General Public License (version 2 or later): HypnoMix contains none of its code and starts it as its own process. Its source is at https://github.com/drtranceypants/hypnomix-daw.
+
+### Tempo Follower (`hypnomix tempofollower`)
+`hypnomix tempofollower IN.wav [--min-bpm 60] [--max-bpm 180] [--smooth 0.35] [--json] [--out MAP.json]` tracks a live drummer or audio stem's human tempo drift smoothly and exports a `(time_s, bpm)` tempo map. Also ships as a REAPER JSFX (`hypnomix_tempofollower.jsfx`).

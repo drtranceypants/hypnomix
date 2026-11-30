@@ -771,7 +771,7 @@
       Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => {
         const it = asItem(n);
         const hit = it.id ? (it.name + ' ' + (it.group || '')).toLowerCase().includes(query)
-          : (it.name + ' ' + (it.cat || '') + ' ' + (it.type || '') + ' ' + (it.sub || '') + ' ' + (it.group || '') + ' ' + what(it.name)).toLowerCase().includes(query);      // a plug-in or built-in is found by its tags/description too
+          : ((n + ' ' + what(n)).toLowerCase().includes(query) || ((it.cat || '') + ' ' + (it.type || '') + ' ' + (it.sub || '') + ' ' + (it.group || '')).toLowerCase().includes(query));      // a plug-in or built-in is found by its tags/description too
         if (!hit || (it.id && seen.has(it.id))) return;
         if (it.id) seen.add(it.id);
         arr.push(Object.assign({}, it, { _cat: k }));
