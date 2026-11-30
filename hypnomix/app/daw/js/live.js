@@ -956,8 +956,18 @@
 
   /* ── 7. the browser's plug-in lists from the engine ── */
   let mockItems = null, mockCounts = null;
-  const MOCK_ONLY = ['sounds', 'drums', 'mfx', 'clips', 'samples', 'proj', 'user', 'other'];
+  const MOCK_ONLY = ['proj', 'user', 'other'];
   const isHx = (p) => /^HypnoMix\b/i.test(p.name) || /hypnomix/i.test(p.creator || '');
+  const itemName = (x) => (typeof x === 'string' ? x : (x && x.name) || '');
+  function mergeBuiltin(builtins, engineNames) {
+    const base = Array.isArray(builtins) ? builtins.slice() : [];
+    const seen = new Set(base.map((x) => itemName(x).toLowerCase()));
+    (engineNames || []).forEach((n) => {
+      const key = String(n || '').toLowerCase();
+      if (key && !seen.has(key)) { seen.add(key); base.push(n); }
+    });
+    return base;
+  }
   async function loadPlugins() {
     try {
       const r = await quiet('plugin_list_available', {});
@@ -969,17 +979,19 @@
       L.plugins = all;
       const B = HX.BROWSER;
       if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...B.cats, ...B.places].map((c) => c.n); }
-      /* the lists of the practice song (sounds, drums, clips, samples, project files, user library) are not the engine's:
-         empty here, never shown as if they were */
+      /* project/user/other-app places are populated from disk, never from mock placeholders */
       MOCK_ONLY.forEach((k) => { B.items[k] = []; });
       const name = (p) => p.name;
       const fx = all.filter((p) => p.isEffect && !p.isInstrument && !isHx(p)).map(name).sort();
       const inst = all.filter((p) => p.isInstrument).map(name).sort();
       const hx = all.filter(isHx).map(name).sort();
-      B.items.afx = fx;
+      B.items.afx = mergeBuiltin(mockItems.afx, fx);
+      if (HX.midiFx && Array.isArray(HX.midiFx.CATALOG)) {
+        B.items.mfx = HX.midiFx.CATALOG.map((d) => ({ name: d.name, midiFxType: d.type, cat: 'MIDI FX', type: 'Built-in', sub: 'MIDI FX' }));
+      }
       B.items.plug = all.filter((p) => !isHx(p)).map((p) => p.name + ' (' + (p.typeLabel || p.type) + ')').sort();
       B.items.hx = [...hx, 'Scan session…', 'Vocal level check'];
-      if (inst.length) B.items.inst = inst;
+      B.items.inst = mergeBuiltin(mockItems.inst, inst);
       [...B.cats, ...B.places].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
       if (HX.sounds) HX.sounds.fill();          // the app's real Sounds, Drums, Clips, Samples and places (js/browser.js)
       HX.emit('browser');

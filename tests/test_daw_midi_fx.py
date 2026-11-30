@@ -47,11 +47,11 @@ console.log(JSON.stringify({
 """)
         self.assertEqual(
             out["types"],
-            ["arpeggiator", "chord", "scale", "velocity", "note_length", "pitch"],
+            ["arpeggiator", "chord", "scale", "velocity", "note_length", "pitch", "humanize"],
         )
         self.assertEqual(
             out["names"],
-            ["Arpeggiator", "Chord", "Scale", "Velocity", "Note Length", "Pitch"],
+            ["Arpeggiator", "Chord", "Scale", "Velocity", "Note Length", "Pitch", "Humanize"],
         )
 
     def test_arpeggiator_styles_and_octaves(self):
