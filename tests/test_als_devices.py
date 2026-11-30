@@ -182,7 +182,7 @@ class Converted(unittest.TestCase):
         from hypnomix.project import als2ardour as A
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
-            devs = (eq8([band(0, 1, 90), band(1, 4, 1000)]) + '<Reverb Id="5">' + m("On", "true") + '</Reverb>'
+            devs = (eq8([band(0, 1, 90), band(1, 4, 1000)]) + '<Corpus Id="5">' + m("On", "true") + '</Corpus>'
                     + GLUE_ON_LEAD + sat_xml(typ=1, drive=4))
             extra = A_TRACK.format(devs=devs, path=d / "vox.wav")
             als = make_set(d, extra=extra)
@@ -210,8 +210,308 @@ class Converted(unittest.TestCase):
             self.assertIn("notch at 1000 Hz, is not carried", rep)
             self.assertIn("Glue Compressor -> ACE Compressor (stereo)", rep)
             self.assertIn("Saturator -> Hypnomix Saturator (Soft Sine", rep)
-            self.assertIn("Reverb", rep)                                         # still listed, not carried
-            self.assertIn("EQ Eight -> ACE EQ, Reverb, Glue Compressor", rep)
+            self.assertIn("Corpus", rep)                                         # still listed, not carried
+            self.assertIn("EQ Eight -> ACE EQ, Corpus, Glue Compressor", rep)
+
+
+def comp_xml(thr=0.1, ratio=4.0, attack=2.0, release=50.0, auto_rel="false", knee=6.0, gain=0.0,
+             gain_comp="false", dry_wet=1.0, model=0, exp_ratio=1.5, lookahead=0, sc="false", sceq="false", on="true"):
+    return (f'<Compressor2 Id="30">{m("On", on)}{m("Threshold", thr)}{m("Ratio", ratio)}'
+            f'{m("ExpansionRatio", exp_ratio)}{m("Attack", attack)}{m("Release", release)}'
+            f'{m("AutoReleaseControlOnOff", auto_rel)}{m("Knee", knee)}{m("Gain", gain)}'
+            f'{m("GainCompensation", gain_comp)}{m("DryWet", dry_wet)}{m("Model", model)}'
+            f'{m("LookAhead", lookahead)}{m("SideChainEq_On", sceq)}'
+            f'<SideChain>{m("OnOff", sc)}<RoutedInput><UpperDisplayString Value="Kick"/></RoutedInput></SideChain>'
+            f'</Compressor2>')
+
+
+def delay_xml(sync_l="true", sync_r="true", link="true", s16_l=2, s16_r=2, time_l=0.25, time_r=0.25,
+              fb=0.4, dw=0.35, filt_on="false", fc=1000.0, bw=4.0, pp="false", on="true"):
+    return (f'<Delay Id="31">{m("On", on)}{m("DelayLine_Link", link)}{m("DelayLine_PingPong", pp)}'
+            f'{m("DelayLine_SyncL", sync_l)}{m("DelayLine_SyncR", sync_r)}'
+            f'{m("DelayLine_SyncedSixteenthL", s16_l)}{m("DelayLine_SyncedSixteenthR", s16_r)}'
+            f'{m("DelayLine_TimeL", time_l)}{m("DelayLine_TimeR", time_r)}{m("DelayLine_OffsetL", 0)}'
+            f'{m("Feedback", fb)}{m("Freeze", "false")}{m("Filter_On", filt_on)}'
+            f'{m("Filter_Frequency", fc)}{m("Filter_Bandwidth", bw)}'
+            f'{m("Modulation_AmountTime", 0)}{m("Modulation_AmountFilter", 0)}{m("DryWet", dw)}</Delay>')
+
+
+def echo_xml(sync_l="true", mode_l=0, div_l=-3, s16_l=3, time_l=0.125, link="true", fb=0.5, fb_inv="false",
+             out_gain=1.0, dw=0.5, filt_on="true", hpf=20.0, lpf=4000.0, ch_mode=0, rev=0.0, on="true"):
+    return (f'<Echo Id="32">{m("On", on)}{m("Delay_SyncL", sync_l)}{m("Delay_SyncR", sync_l)}'
+            f'{m("Delay_SyncModeL", mode_l)}{m("Delay_SyncModeR", mode_l)}'
+            f'{m("Delay_SyncedDivisionL", div_l)}{m("Delay_SyncedDivisionR", div_l)}'
+            f'{m("Delay_SyncedSixteenthL", s16_l)}{m("Delay_TimeL", time_l)}{m("Delay_TimeR", time_l)}'
+            f'{m("Delay_TimeLink", link)}{m("Feedback", fb)}{m("FeedbackInvert", fb_inv)}'
+            f'{m("ChannelMode", ch_mode)}{m("InputGain", 0)}{m("OutputGain", out_gain)}'
+            f'{m("Filter_On", filt_on)}{m("Filter_HighPassFrequency", hpf)}{m("Filter_LowPassFrequency", lpf)}'
+            f'{m("Reverb_Level", rev)}{m("Noise_On", "false")}{m("Wobble_On", "false")}'
+            f'{m("Ducking_On", "false")}{m("Gate_On", "false")}'
+            f'{m("Modulation_AmountDelay", 0)}{m("Modulation_AmountFilter", 0)}{m("DryWet", dw)}</Echo>')
+
+
+def reverb_xml(predelay=20.0, decay_ms=2500.0, room=100.0, band_lo="true", band_hi="true", fc=1000.0, bw=4.0,
+               hi_on="true", hi_f=4500.0, hi_g=0.6, mix=0.4, width=100.0, freeze="false", on="true"):
+    return (f'<Reverb Id="33">{m("On", on)}{m("PreDelay", predelay)}{m("DecayTime", decay_ms)}'
+            f'{m("RoomSize", room)}{m("BandLowOn", band_lo)}{m("BandHighOn", band_hi)}'
+            f'{m("BandFreq", fc)}{m("BandWidth", bw)}{m("ShelfHighOn", hi_on)}{m("ShelfHiFreq", hi_f)}'
+            f'{m("ShelfHiGain", hi_g)}{m("ShelfLowOn", "false")}{m("AllPassGain", 0.7)}{m("MixReflect", 0.8)}'
+            f'{m("StereoSeparation", width)}{m("FreezeOn", freeze)}{m("MixDirect", mix)}</Reverb>')
+
+
+def channel_eq_xml(hp="true", low=2.0, mid=0.5, mid_hz=1200.0, high=1.4125, gain=1.0, on="true"):
+    return (f'<ChannelEq Id="34">{m("On", on)}{m("HighpassOn", hp)}{m("LowShelfGain", low)}'
+            f'{m("MidGain", mid)}{m("MidFrequency", mid_hz)}{m("HighShelfGain", high)}{m("Gain", gain)}</ChannelEq>')
+
+
+def gate_xml(thr=0.01, att=1.5, rel=120.0, hold=20.0, floor=-40.0, ret=4.0, flip=0, sc="false", on="true"):
+    return (f'<Gate Id="35">{m("On", on)}{m("Threshold", thr)}{m("Attack", att)}{m("Release", rel)}'
+            f'{m("Hold", hold)}{m("Gain", floor)}{m("Return", ret)}{m("FlipMode", flip)}'
+            f'<SideChain>{m("OnOff", sc)}</SideChain></Gate>')
+
+
+def multiband_xml(xlo=100.0, xhi=2500.0, amt=1.0, tscale=1.0, out=1.5, peak="false",
+                  abv_r=-0.75, bel_r=0.75, sc="false", on="true"):
+    bands = "".join(
+        f'{m(f"AboveThreshold{b}", -14.0)}{m(f"AboveRatio{b}", abv_r)}'
+        f'{m(f"BelowThreshold{b}", -40.0)}{m(f"BelowRatio{b}", bel_r)}'
+        f'{m(f"Attack{b}", 15.0)}{m(f"Release{b}", 150.0)}{m(f"Gain{b}", 2.0)}'
+        f'{m(f"InputGain{b}", 0.0)}{m(f"Active{b}", "true")}<Solo{b} Value="false"/>'
+        for b in ("Low", "Mid", "High")
+    )
+    return (f'<MultibandDynamics Id="36">{m("On", on)}{m("SplitLowMid", xlo)}{m("SplitMidHigh", xhi)}'
+            f'<SplitLowMidOn Value="true"/><SplitMidHighOn Value="true"/>'
+            f'{m("GlobalAmount", amt)}{m("GlobalTime", tscale)}{m("OutputGain", out)}'
+            f'{m("EnvelopeIsPeak", peak)}{bands}<SideChain>{m("OnOff", sc)}</SideChain></MultibandDynamics>')
+
+
+def autofilter2_xml(ftype=0, slope=1, freq=1200.0, res=0.5, drive=0.25, mix=0.8, on="true"):
+    return (f'<AutoFilter2 Id="37">{m("On", on)}{m("Filter_Type", ftype)}{m("Filter_Slope", slope)}'
+            f'{m("Filter_Frequency", freq)}{m("Filter_Resonance", res)}{m("Filter_Drive", drive)}'
+            f'{m("Lfo_Amount", 0.25)}{m("Lfo_Frequency", 2.0)}{m("Lfo_Waveform", 1)}{m("Lfo_PhaseOffset", 90)}'
+            f'{m("Lfo_TimeMode", 0)}{m("Envelope_Amount", 0.5)}{m("Envelope_Attack", 0.01)}'
+            f'{m("Envelope_Release", 0.2)}{m("DryWet", mix)}</AutoFilter2>')
+
+
+def chorus2_xml(mode=1, rate=1.2, amt=0.6, fb=0.25, inv="false", width=1.2, warmth=0.3, dw=0.5, on="true"):
+    return (f'<Chorus2 Id="38">{m("On", on)}{m("Mode", mode)}{m("Rate", rate)}{m("Amount", amt)}'
+            f'{m("Feedback", fb)}{m("InvertFeedback", inv)}{m("Width", width)}{m("Warmth", warmth)}'
+            f'{m("HighpassEnabled", "false")}{m("OutputGain", 1.0)}{m("DryWet", dw)}</Chorus2>')
+
+
+class LiveCompressor(unittest.TestCase):
+    def test_peak_mode_maps_all_controls(self):
+        ps, summary, notes = AD.compressor(el(comp_xml(thr=0.1, ratio=4.0, attack=5.0, release=80.0,
+                                                       auto_rel="true", knee=6.0, gain=3.0, dry_wet=0.5, model=0)))
+        self.assertEqual(ps[0].name, "ACE Compressor (stereo)")
+        v = ps[0].values
+        self.assertAlmostEqual(v["Threshold"], -20.0, places=2)
+        self.assertEqual((v["Ratio"], v["Attack"], v["Auto Release"], v["Makeup"], v["Mix"]), (4.0, 5.0, 1, 3.0, 50.0))
+        self.assertAlmostEqual(v["Knee"], 1.0, places=3)
+        self.assertIn("release Auto", summary)
+        self.assertFalse(notes, notes)
+
+    def test_rms_mode_adds_crest_offset_and_notes_extras(self):
+        ps, _, notes = AD.compressor(el(comp_xml(thr=0.0388835, ratio=4.2, attack=0.91, release=30.0,
+                                                 model=1, gain_comp="true", lookahead=1, sceq="true")))
+        self.assertAlmostEqual(ps[0].values["Threshold"], -28.2047 + AD.RMS_TO_PEAK_DB, places=2)
+        text = "\n".join(notes)
+        self.assertIn("RMS detection is approximated", text)
+        self.assertIn("Gain Compensation", text)
+        self.assertIn("Lookahead (1 ms)", text)
+        self.assertIn("sidechain EQ", text)
+
+    def test_expand_mode_maps_to_expander_and_external_sc_is_not_carried(self):
+        ps, summary, _ = AD.compressor(el(comp_xml(model=2, exp_ratio=2.5, thr=0.1)))
+        self.assertEqual(ps[0].name, "ACE Expander (stereo)")
+        self.assertEqual(ps[0].values["Ratio"], 2.5)
+        self.assertIn("expand", summary)
+        ps_sc, _, why = AD.compressor(el(comp_xml(sc="true")))
+        self.assertIsNone(ps_sc)
+        self.assertIn("Kick", why[0])
+
+
+class DelayAndEcho(unittest.TestCase):
+    def test_delay_synced_and_free_modes(self):
+        ps, summary, notes = AD.delay(el(delay_xml(sync_l="true", s16_l=2, fb=0.45, dw=0.3, filt_on="true", fc=1000, bw=4, pp="true")))
+        v = ps[0].values
+        self.assertEqual((v["Sync BPM"], v["Divisor"], v["Dotted"], v["Feedback"], v["Dry/Wet"]), (1, 8, 1, 45.0, 30.0))
+        self.assertAlmostEqual(v["LPF"], 4000.0, places=1)
+        self.assertIn("synced 1/8D", summary)
+        self.assertTrue(any("Ping Pong" in x for x in notes))
+        self.assertTrue(any("high-pass side" in x for x in notes))
+        ps_free, _, _ = AD.delay(el(delay_xml(sync_l="false", time_l=0.32)))
+        self.assertEqual((ps_free[0].values["Sync BPM"], ps_free[0].values["Time"]), (0, 320.0))
+
+    def test_echo_sync_modes_invert_lpf_and_output_gain(self):
+        # Dotted 1/8 (mode 2, div -3), inverted feedback, -1 dB output gain (0.89125)
+        ps, summary, notes = AD.echo(el(echo_xml(mode_l=2, div_l=-3, fb=0.7, fb_inv="true", out_gain=0.89125,
+                                                 lpf=2700.0, hpf=80.0, dw=0.5, ch_mode=1, rev=0.2)))
+        v = ps[0].values
+        self.assertEqual((v["Sync BPM"], v["Divisor"], v["Dotted"], v["Invert"]), (1, 8, 1, 1))
+        self.assertEqual((v["Feedback"], v["Dry/Wet"], v["LPF"]), (70.0, 50.0, 2700.0))
+        self.assertAlmostEqual(v["Output Gain"], -1.0, places=1)
+        self.assertIn("1/8D", summary)
+        text = "\n".join(notes)
+        self.assertIn("high-pass filter", text)
+        self.assertIn("Ping Pong", text)
+        self.assertIn("built-in reverb", text)
+        # Triplet 1/8T (mode 1, div -3) -> Divisor 12
+        ps_t, _, _ = AD.echo(el(echo_xml(mode_l=1, div_l=-3)))
+        self.assertEqual((ps_t[0].values["Divisor"], ps_t[0].values["Dotted"]), (12, 0))
+
+
+class CommonLiveDevices(unittest.TestCase):
+    def test_reverb(self):
+        ps, summary, notes = AD.reverb(el(reverb_xml(predelay=25.0, decay_ms=3000.0, room=100.0, fc=1000.0, bw=4.0, mix=0.4)))
+        self.assertEqual(ps[0].name, "HypnoMix Reverb")
+        v = ps[0].values
+        self.assertEqual((v["Pre-delay"], v["Decay Time"], v["Size"], v["Dry/Wet"]), (25.0, 3.0, 1.0, 40.0))
+        self.assertAlmostEqual(v["Low Cut"], 250.0, places=1)
+        self.assertAlmostEqual(v["High Cut"], 4000.0, places=1)
+        self.assertIn("decay 3.00 s", summary)
+        self.assertTrue(any("check by ear" in x for x in notes))
+
+    def test_channel_eq(self):
+        ps, summary, _ = AD.channel_eq(el(channel_eq_xml(hp="true", low=2.0, mid=0.5, mid_hz=1200.0, high=1.4125)))
+        v = ps[0].values
+        self.assertEqual((v["High Pass"], v["High Pass Frequency"], v["High Pass Slope"]), (1, 80.0, 12))
+        self.assertAlmostEqual(v["Gain L"], 6.02, places=1)
+        self.assertAlmostEqual(v["Gain 1"], -6.02, places=1)
+        self.assertEqual(v["Frequency 1"], 1200.0)
+        self.assertAlmostEqual(v["Gain H"], 3.0, places=1)
+        self.assertIn("high pass 80 Hz", summary)
+
+    def test_gate_and_flip_mode(self):
+        ps, _, notes = AD.gate(el(gate_xml(thr=0.01, att=2.0, rel=150.0, hold=25.0, floor=-30.0)))
+        self.assertEqual(ps[0].name, "ACE Expander (stereo)")
+        self.assertAlmostEqual(ps[0].values["Threshold"], -40.0, places=1)
+        self.assertEqual(ps[0].values["Ratio"], 20.0)
+        self.assertIn("Floor -30.0 dB", "\n".join(notes))
+        ps_flip, _, why = AD.gate(el(gate_xml(flip=1)))
+        self.assertIsNone(ps_flip)
+        self.assertIn("Flip mode", why[0])
+
+    def test_multiband_dynamics(self):
+        ps, summary, _ = AD.multiband(el(multiband_xml(xlo=88.0, xhi=2500.0, abv_r=-0.75, bel_r=0.75)))
+        self.assertEqual(ps[0].name, "HypnoMix Multiband")
+        v = ps[0].values
+        self.assertEqual((v["Low/Mid Crossover"], v["Mid/High Crossover"], v["RMS Detection"]), (88.0, 2500.0, 1))
+        self.assertAlmostEqual(v["Low Above Ratio"], 4.0, places=2)
+        self.assertAlmostEqual(v["Low Below Ratio"], 0.25, places=2)
+        self.assertIn("88/2500 Hz", summary)
+
+    def test_auto_filter2_and_legacy(self):
+        ps, summary, _ = AD.auto_filter2(el(autofilter2_xml(ftype=1, slope=1, freq=600.0, res=0.5, drive=0.25, mix=0.75)))
+        self.assertEqual(ps[0].name, "HypnoMix Filter")
+        self.assertEqual((ps[0].values["Mode"], ps[0].values["Slope"], ps[0].values["Frequency"], ps[0].values["Mix"]),
+                         (1, 1, 600.0, 75.0))
+        self.assertEqual(ps[0].values["Drive"], 6.0)
+        self.assertIn("High Pass 24 dB/oct", summary)
+        ps_comb, _, why = AD.auto_filter2(el(autofilter2_xml(ftype=6)))
+        self.assertIsNone(ps_comb)
+        self.assertIn("Comb", why[0])
+        leg = f'<AutoFilter Id="39">{m("On", "true")}{m("FilterType", 0)}{m("Slope", "true")}{m("Cutoff", 84)}{m("Resonance", 0.2)}{m("Drive", 4)}{m("LfoAmount", 0)}{m("Attack", 10)}{m("Release", 100)}</AutoFilter>'
+        ps_l, _, _ = AD.auto_filter(el(leg))
+        self.assertEqual(ps_l[0].name, "HypnoMix Filter")
+        self.assertAlmostEqual(ps_l[0].values["Frequency"], 1046.5, places=0)
+
+    def test_chorus2_and_legacy(self):
+        ps, summary, _ = AD.chorus2(el(chorus2_xml(mode=1, rate=1.5, amt=0.6, fb=0.2, inv="true", width=1.5, warmth=0.4, dw=0.5)))
+        self.assertEqual(ps[0].name, "HypnoMix Chorus")
+        v = ps[0].values
+        self.assertEqual((v["Mode"], v["Rate"], v["Amount"], v["Feedback"], v["Width"], v["Warmth"], v["Dry/Wet"]),
+                         (1, 1.5, 60.0, -20.0, 150.0, 40.0, 50.0))
+        self.assertIn("Ensemble", summary)
+        leg = f'<Chorus Id="40">{m("On", "true")}{m("DelayTime1", 5.0)}{m("ModFreq", 1.0)}{m("ModAmount", 4.0)}{m("Feedback", 0.1)}{m("FeedbackSign", 1)}{m("DryWet", 0.4)}</Chorus>'
+        ps_l, _, _ = AD.chorus(el(leg))
+        self.assertEqual((ps_l[0].values["Delay"], ps_l[0].values["Dry/Wet"]), (5.0, 40.0))
+
+
+class EffectRack(unittest.TestCase):
+    def test_dub_echo_dry_wet_rack_resolves_macro_chain_selector(self):
+        rack_xml = (
+            '<AudioEffectGroupDevice Id="50"><UserName Value="Dub Echo"/>'
+            f'{m("On", "true")}{m("MacroControls.6", 39)}<MacroDefaults.6 Value="62"/>'
+            '<ChainSelector><KeyMidi><Channel Value="16"/><NoteOrController Value="6"/></KeyMidi>'
+            '<Manual Value="0"/><MidiControllerRange><Min Value="0"/><Max Value="127"/></MidiControllerRange></ChainSelector>'
+            '<Branches>'
+            '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+            '<CrossfadeMin Value="127"/><CrossfadeMax Value="127"/></BranchSelectorRange>'
+            f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            f'<DeviceChain><AudioToAudioDeviceChain><Devices>{chorus2_xml()}'
+            f'{echo_xml(mode_l=0, div_l=-3, fb=0.5, out_gain=1.4938, dw=0.7, lpf=3085.0)}'
+            '</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+            '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+            '<CrossfadeMin Value="0"/><CrossfadeMax Value="0"/></BranchSelectorRange>'
+            f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            '<DeviceChain><AudioToAudioDeviceChain><Devices/></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+            '</Branches></AudioEffectGroupDevice>'
+        )
+        ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
+        self.assertEqual(len(ps), 1)
+        self.assertEqual(ps[0].name, "ACE Delay")
+        self.assertAlmostEqual(ps[0].values["Dry/Wet"], 34.9, places=0)
+        self.assertAlmostEqual(ps[0].values["Output Gain"], 4.4, places=0)
+        self.assertIn("dry/wet rack via Echo", summary)
+        self.assertTrue(any("Chorus-Ensemble" in x for x in notes))
+
+    def test_single_chain_rack_unpacks_and_multi_parallel_is_refused(self):
+        serial = (
+            f'<AudioEffectGroupDevice Id="51">{m("On", "true")}<ChainSelector><Manual Value="0"/></ChainSelector>'
+            '<Branches><AudioEffectBranch>'
+            f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            f'<DeviceChain><AudioToAudioDeviceChain><Devices>{comp_xml(model=0)}{delay_xml()}</Devices>'
+            '</AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch></Branches></AudioEffectGroupDevice>'
+        )
+        ps, _, _ = AD.effect_rack(el(serial), 12)
+        self.assertEqual([p.name for p in ps], ["ACE Compressor (stereo)", "ACE Delay"])
+        parallel = (
+            f'<AudioEffectGroupDevice Id="52">{m("On", "true")}<ChainSelector><Manual Value="0"/></ChainSelector><Branches>'
+            f'<AudioEffectBranch><MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            f'<DeviceChain><AudioToAudioDeviceChain><Devices>{delay_xml()}</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+            f'<AudioEffectBranch><MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            f'<DeviceChain><AudioToAudioDeviceChain><Devices>{reverb_xml()}</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+            '</Branches></AudioEffectGroupDevice>'
+        )
+        ps_p, _, why = AD.effect_rack(el(parallel), 12)
+        self.assertIsNone(ps_p)
+        self.assertIn("parallel Audio Effect Rack", why[0])
+
+
+class ConvertedNewDevices(unittest.TestCase):
+    def test_roundtrip_all_new_devices_through_als2ardour_and_reader(self):
+        from hypnomix import project
+        from hypnomix.project import als2ardour as A
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            devs = (comp_xml(model=0) + delay_xml() + echo_xml() + reverb_xml()
+                    + channel_eq_xml() + gate_xml() + multiband_xml() + autofilter2_xml() + chorus2_xml())
+            als = make_set(d, extra=A_TRACK.format(devs=devs, path=d / "vox.wav"))
+            out = d / "DemoNew (HypnoMix)"
+            A.convert(als, out, log=lambda *x: None)
+            p = project.load(next(out.glob("*.ardour")))
+            t = p.track("Extra")
+            self.assertEqual(
+                [x.name for x in t.devices],
+                ["ACE Compressor (stereo)", "ACE Delay", "ACE Delay", "HypnoMix Reverb",
+                 "ACE EQ", "ACE Expander (stereo)", "HypnoMix Multiband", "HypnoMix Filter", "HypnoMix Chorus"],
+            )
+            self.assertEqual(
+                [x.uid for x in t.devices],
+                ["urn:ardour:a-comp#stereo", "urn:ardour:a-delay", "urn:ardour:a-delay", "urn:hypnomix:reverb",
+                 "urn:ardour:a-eq", "urn:ardour:a-exp#stereo", "urn:hypnomix:multiband", "urn:hypnomix:filter", "urn:hypnomix:chorus"],
+            )
+            rep = (out / "IMPORT-REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("Compressor -> ACE Compressor (stereo)", rep)
+            self.assertIn("Delay -> ACE Delay", rep)
+            self.assertIn("Echo -> ACE Delay", rep)
+            self.assertIn("Reverb -> HypnoMix Reverb", rep)
+            self.assertIn("Channel EQ -> ACE EQ", rep)
+            self.assertIn("Gate -> ACE Expander (stereo)", rep)
+            self.assertIn("Multiband Dynamics -> HypnoMix Multiband", rep)
+            self.assertIn("AutoFilter2 -> HypnoMix Filter", rep)
+            self.assertIn("Chorus-Ensemble -> HypnoMix Chorus", rep)
 
 
 A_TRACK = ('<AudioTrack Id="15"><Name><EffectiveName Value="Extra"/></Name><Color Value="2"/>'
