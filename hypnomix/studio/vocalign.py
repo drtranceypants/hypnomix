@@ -373,18 +373,155 @@ def grid_lag(env, n, bpm, max_ms=60.0, grid=None):
     return np.interp(np.arange(n), centres, lags)
 
 
+def _resolve_groove(groove=None, groove_from=None, bpm=None):
+    """Load a groove dict from a saved name/JSON path (`groove`) or extract one from a drum audio file (`groove_from`)."""
+    from hypnomix.session import groove as GR
+    if groove_from is not None:
+        if not bpm or float(bpm) <= 0:
+            raise ValueError("--bpm is required when using --groove-from")
+        return GR.extract_from_audio(groove_from, bpm=float(bpm))
+    if groove is not None:
+        return groove if isinstance(groove, dict) else GR.load_groove(groove)
+    return None
+
+
+def _groove_bar_positions(groove, bar_idx):
+    """Return sorted target beat positions within one bar (0..bpb) for `groove`, preserving triplets."""
+    bpb = float(groove.get("bpb", 4))
+    grid = int(groove.get("grid", 16))
+    bars = int(groove.get("bars", 1))
+    b_mod = bar_idx % max(1, bars)
+    g_timing = groove["timing"]
+    step = bpb / grid
+
+    straight_pos = []
+    for s in range(grid):
+        idx = (b_mod * grid + s) % len(g_timing)
+        straight_pos.append(s * step + float(g_timing[idx]))
+
+    if groove.get("has_triplets") and groove.get("triplet_timing"):
+        t_timing = groove["triplet_timing"]
+        t_grid = int(groove.get("triplet_grid", 12))
+        t_step = bpb / t_grid
+        triplet_pos = []
+        for s in range(t_grid):
+            idx = (b_mod * t_grid + s) % len(t_timing)
+            triplet_pos.append(s * t_step + float(t_timing[idx]))
+        feel = groove.get("feel", "triplet8")
+        if feel in ("triplet8", "triplet16"):
+            return np.array(sorted(set(triplet_pos + [bpb])), float)
+        return np.array(sorted(set(straight_pos + triplet_pos + [bpb])), float)
+
+    return np.array(sorted(set(straight_pos + [bpb])), float)
+
+
+def groove_lag(env, n, bpm, groove, max_ms=60.0):
+    """Per bar: how many 10 ms frames the audio's onsets sit late (+) or early (-) against a human drum groove
+    (instead of a rigid machine grid), preserving swing/micro-timing and triplet feel."""
+    bpb = float(groove.get("bpb", 4))
+    spb = 60.0 / float(bpm)
+    W = int(bpb * spb / FR_S)
+    M = int(max_ms / 1000 / FR_S)
+    if W <= 0 or n < W:
+        return np.zeros(n)
+    lags = []
+    for s0 in range(0, n - W, W):
+        seg = env[s0:s0 + W]
+        if seg.sum() < 1e-3:
+            lags.append(np.nan)
+            continue
+        bar = s0 // W
+        lines = _groove_bar_positions(groove, bar)
+        k = np.arange(s0, s0 + W)
+        best, bl = -1.0, 0
+        for L in range(-M, M + 1):
+            in_bar = ((k - L) * FR_S / spb) % bpb
+            d = np.min(np.abs(in_bar[:, None] - lines[None, :]), axis=1) * spb / FR_S
+            sc = float((seg * np.exp(-0.5 * (d / 1.5) ** 2)).sum())
+            if sc > best:
+                best, bl = sc, L
+        lags.append(bl)
+    lags = np.array(lags, float)
+    if not np.isfinite(lags).any():
+        return np.zeros(n)
+    idx = np.flatnonzero(np.isfinite(lags))
+    lags = np.interp(np.arange(len(lags)), idx, lags[idx])
+    from scipy.ndimage import uniform_filter1d
+    lags = uniform_filter1d(lags, 5, mode="nearest")
+    centres = np.arange(len(lags)) * W + W / 2
+    return np.interp(np.arange(n), centres, lags)
+
+
+def groove_offset_curve(y, sr, bpm, groove, amount=0.5, max_ms=60.0):
+    """Build a per-10ms-frame offset curve (in frames) nudging onsets in `y` toward `groove`'s micro-timing.
+
+    Follows `wsola_warp` convention: `y_out[t] ≈ y_in[t + off(t) * FR_S]`.
+    When a hit should move later by `+dt` seconds (e.g. swung offbeat), `off = -dt / FR_S`.
+    """
+    import librosa
+    from scipy.ndimage import uniform_filter1d
+    from hypnomix.session import groove as GR
+
+    amount = max(0.0, min(1.0, float(amount)))
+    n_frames = int(len(y) / sr / FR_S) + 1
+    if amount <= 0.0 or n_frames <= 1:
+        return np.zeros(n_frames)
+    spb = 60.0 / float(bpm)
+    mono = (y.mean(axis=1) if y.ndim > 1 else y).astype(np.float32)
+    if sr != GR.SR_O:
+        mono = librosa.resample(mono, orig_sr=sr, target_sr=GR.SR_O)
+    env = librosa.onset.onset_strength(y=mono, sr=GR.SR_O, hop_length=GR.HOP_O)
+    frames = librosa.onset.onset_detect(onset_envelope=env, sr=GR.SR_O, hop_length=GR.HOP_O,
+                                        backtrack=True, units="frames")
+    if len(frames) == 0:
+        return np.zeros(n_frames)
+    secs = frames * GR.HOP_O / GR.SR_O
+    beats = secs / spb
+    cap_s = max_ms / 1000.0
+    anchor_t = []
+    anchor_off = []
+    for t_s, b in zip(secs, beats):
+        target_b, _ = GR.groove_target_beat(groove, float(b))
+        delta_s = float(np.clip((target_b - float(b)) * spb, -cap_s, cap_s))
+        # Target time in output is t_s + amount * delta_s; wsola reads input at t + off_s => off_s = -amount * delta_s
+        anchor_t.append(t_s + amount * delta_s)
+        anchor_off.append(-amount * delta_s / FR_S)
+    t_grid = np.arange(n_frames) * FR_S
+    off = np.interp(t_grid, anchor_t, anchor_off)
+    off = uniform_filter1d(off, 3, mode="nearest")
+    return off
+
+
+def align_to_groove(audio_path, bpm, groove=None, groove_from=None, groove_amount=0.5, max_ms=60.0, outdir=None):
+    """Nudge an audio track's timing toward a detected human drum groove instead of a rigid machine grid."""
+    g = _resolve_groove(groove=groove, groove_from=groove_from, bpm=bpm)
+    if g is None:
+        raise ValueError("pass either groove or groove_from")
+    y, sr = dsp.load(audio_path)
+    off = groove_offset_curve(y, sr, bpm, g, amount=groove_amount, max_ms=max_ms)
+    t_frames = np.arange(len(off)) * FR_S
+    fn = lambda t: float(np.interp(t / sr, t_frames, off * FR_S))
+    warped = wsola_warp(y, sr, fn)
+    out_path = None
+    if outdir is not None:
+        od = out_at(outdir, "vocalign")
+        out_path = dsp.save(od / f"{Path(audio_path).stem} (grooved).wav", warped, sr, 24)
+    return dict(audio=warped, sr=sr, plan=off, groove=g, out=out_path)
+
+
 def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.0, same_words=0.6,
                 fix_over_ms=30.0, fix_strength=0.8, protect=(), sync=(), keep_ms=8.0, max_stretch=0.25,
-                lead_weight=1.0, ends=True):
+                lead_weight=1.0, ends=True, groove=None, groove_from=None, groove_amount=0.5):
     """Gentle group alignment, syllable by syllable: nobody is forced onto one lead (studio/stacktime.py).
 
     Every syllable two or more parts sing together gets a target: the group's middle (weighted median; the first
-    part can weigh more with lead_weight; with --bpm the target leans `grid` of the way to the grid, never by more
-    than keep_ms). A part within keep_ms of it is not touched. Past that it moves a share of the rest, growing
-    smoothly from `strength` to `fix_strength` as the error reaches fix_over_ms (or the song's own looseness),
-    scaled down where the onset is unsure, capped at max_ms. Each part gets one smooth warp: consonants and attacks
-    are copied, the stretch is taken in the vowels and the gaps (speed within 1 +- max_stretch), cut-offs are lined
-    up too (ends), pitch untouched. Every part is checked afterwards and kept only if it ends up closer."""
+    part can weigh more with lead_weight; with --bpm the target leans `grid` of the way to the grid, or with
+    --groove / --groove-from toward the detected human drum groove, never by more than keep_ms). A part within
+    keep_ms of it is not touched. Past that it moves a share of the rest, growing smoothly from `strength` to
+    `fix_strength` as the error reaches fix_over_ms (or the song's own looseness), scaled down where the onset is
+    unsure, capped at max_ms. Each part gets one smooth warp: consonants and attacks are copied, the stretch is
+    taken in the vowels and the gaps (speed within 1 +- max_stretch), cut-offs are lined up too (ends), pitch
+    untouched. Every part is checked afterwards and kept only if it ends up closer."""
     from hypnomix.studio import stacktime as ST
     audio = {}
     sr = None
@@ -398,14 +535,23 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
     an = ST.analyse(audio, sr, weights={ref: lead_weight})
     n = int(n_s / sr / FR_S) + 1
     cap = max_ms / 1000 / FR_S
+    loaded_groove = _resolve_groove(groove=groove, groove_from=groove_from, bpm=bpm)
     gshift = np.zeros(n)
-    if grid > 0 and bpm:
+    g_weight = 0.0
+    if loaded_groove is not None and bpm and groove_amount > 0:
+        env = np.zeros(n)
+        for p_ in paths:
+            env += onset_env(audio[p_], sr, n)
+        gshift = groove_lag(env, n, bpm, loaded_groove, max_ms=max_ms)
+        g_weight = max(0.0, min(1.0, float(groove_amount)))
+    elif grid > 0 and bpm:
         env = np.zeros(n)
         for p_ in paths:
             env += onset_env(audio[p_], sr, n)
         gshift = grid_lag(env, n, bpm)
+        g_weight = float(grid)
     t_frames = np.arange(n) * FR_S
-    gfn = (lambda t: grid * float(np.interp(t, t_frames, gshift)) * FR_S) if (grid > 0 and bpm) else None
+    gfn = (lambda t: g_weight * float(np.interp(t, t_frames, gshift)) * FR_S) if (g_weight > 0 and bpm) else None
     pmasks, synced = {}, {}
 
     def edit(p_, o):
@@ -487,6 +633,9 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
     for r, p_ in zip(rows, paths):
         r["src"], r["plan"] = str(p_), plans.get(p_)
     return rows, dict(grid_offset_ms=round(float(np.median(gshift)) * FR_S * 1000, 1), grid=grid, strength=strength,
+                      groove_name=loaded_groove.get("name") if loaded_groove else None,
+                      groove_feel=loaded_groove.get("feel") if loaded_groove else None,
+                      groove_amount=g_weight if loaded_groove else 0.0,
                       fix_over_ms=round(fix_over * 1000), worst=worst, syllables=len(sb),
                       spread_before_ms=round(float(np.median(sb)) * 1000, 1) if sb else 0.0,
                       spread_after_ms=round(float(np.median(sa)) * 1000, 1) if sa else 0.0,
@@ -522,7 +671,13 @@ def build_parser():
                          "everyone else; 3 leans the stack toward it)")
     ap.add_argument("--no-ends", action="store_true", help="stack mode: leave the cut-offs (ends of held notes) alone")
     ap.add_argument("--grid", type=float, default=0.3, help="stack mode: share of the stack's lag to the 8th-note grid (needs --bpm)")
-    ap.add_argument("--bpm", type=_cli_args.number(20, 400), help="stack mode: the song's tempo, for the grid pull (20 to 400)")
+    ap.add_argument("--bpm", type=_cli_args.number(20, 400), help="stack mode: the song's tempo, for the grid or groove pull (20 to 400)")
+    ap.add_argument("--groove", metavar="NAME_OR_JSON",
+                    help="nudge timing toward a saved human groove (name or JSON path) instead of a rigid machine grid (needs --bpm)")
+    ap.add_argument("--groove-from", metavar="DRUM.wav",
+                    help="scan a drum audio file and nudge timing toward its detected human groove instead of a rigid machine grid (needs --bpm)")
+    ap.add_argument("--groove-amount", type=_cli_args.number(0, 1), default=0.5,
+                    help="0 to 1: how strongly to pull timing toward --groove / --groove-from (default 0.5)")
     ap.add_argument("--cap-ms", type=float, default=60.0, help="stack mode: never move anything more than this")
     ap.add_argument("--same-words", type=float, default=0.6,
                     help="stack mode: only syllables two or more parts clearly sing together are moved; 0 also moves "
@@ -584,19 +739,28 @@ def timing_stage(a, od):
     if ref == "average":
         rows, meta = stack_align([a.lead] + a.overdubs, a.out, a.stack_strength, a.grid if a.bpm else 0.0, a.bpm, a.cap_ms,
                                  a.same_words, a.fix_over_ms, a.fix_strength, a._protect, a._sync, a.keep_ms,
-                                 a.max_stretch, a.lead_weight, not a.no_ends)
+                                 a.max_stretch, a.lead_weight, not a.no_ends,
+                                 groove=getattr(a, "groove", None),
+                                 groove_from=getattr(a, "groove_from", None),
+                                 groove_amount=getattr(a, "groove_amount", 0.5))
         for r in rows:
             outs[r["src"]] = r.get("out")
             if r.get("out"):
                 _last_plans[r["src"]] = r["plan"]
+        groove_note = (
+            f"; the whole stack leans {meta['groove_amount']:.0%} of the way toward the human drum groove "
+            f"'{meta['groove_name']}' ({meta['groove_feel']}, {a.bpm:g} BPM; sat {meta['grid_offset_ms']:+.0f} ms off it)"
+            if meta.get("groove_name") and a.bpm
+            else (f"; the whole stack leans {a.grid:.0%} of the way toward the grid at {a.bpm:g} BPM (it sat "
+                  f"{meta['grid_offset_ms']:+.0f} ms off it)" if a.bpm else " (no --bpm: no grid pull)")
+        )
         md = [f"# Gentle stack alignment ({len(rows)} parts)", "",
               f"Syllable by syllable ({meta['syllables']} shared syllables, {meta['cutoffs']} shared cut-offs): the target "
               f"is the group's middle, not one part. Within {a.keep_ms:g} ms of it nothing is touched; past that a syllable "
               f"moves {a.stack_strength:.0%} of the rest, growing smoothly to {a.fix_strength:.0%} once it is "
               f"{meta['fix_over_ms']} ms off (the song's own looseness or {a.fix_over_ms:g} ms, whichever is more); less "
               "where the onset is unsure"
-              + (f"; the whole stack leans {a.grid:.0%} of the way toward the grid at {a.bpm:g} BPM (it sat "
-                 f"{meta['grid_offset_ms']:+.0f} ms off it)" if a.bpm else " (no --bpm: no grid pull)")
+              + groove_note
               + f"; never more than {a.cap_ms:g} ms.", "",
               f"**Spread per syllable (how far a part sits from the group's middle, typical): {meta['spread_before_ms']:g} ms "
               f"→ {meta['spread_after_ms']:g} ms. Syllables more than 40 ms wide: {meta['wide_before_pct']}% → "

@@ -147,13 +147,39 @@ def _note_vel(item):
     return 100.0
 
 
-def extract(notes_or_onsets, grid=DEFAULT_GRID, bars=1, bpb=BPB, name="groove", source=None):
+def _detect_feel(beats, strengths, bpb=BPB):
+    """Run hypnomix.core.grid.detect on hit beats/strengths and summarise straight vs triplet feel."""
+    from hypnomix.core import grid as G
+
+    if not len(beats):
+        return "straight", False, []
+    g = G.detect(beats, strengths, bpb=int(bpb))
+    has_triplets = bool(g.has_triplets())
+    if not has_triplets:
+        return "straight", False, g.summary()
+    vals = list(g.per_bar.values())
+    n_t16 = sum(1 for p in vals if p == G.TRIPLET16)
+    n_t8 = sum(1 for p in vals if p == G.TRIPLET8)
+    n_mix = sum(1 for p in vals if (4 in p and 3 in p))
+    if n_t16 >= max(n_t8, n_mix) and n_t16 > 0:
+        feel = "triplet16"
+    elif n_t8 >= n_mix and n_t8 > 0:
+        feel = "triplet8"
+    else:
+        feel = "mixed"
+    return feel, True, g.summary()
+
+
+def extract(notes_or_onsets, grid=DEFAULT_GRID, bars=1, bpb=BPB, name="groove", source=None, detect_triplets=True):
     """Extract a 1- or 2-bar groove from MIDI notes or onset times (in beats).
 
     `notes_or_onsets`: sequence of note dicts (with `beat` and optional `velocity`/`strength`),
     `(beat, velocity)` tuples, or bare beat floats.
     `grid`: slots per bar (default 16 for 16th notes).
     `bars`: 1 or 2 bars (default 1).
+    `detect_triplets`: when True (default), runs `hypnomix.core.grid.detect` so triplet / shuffle
+    feels are detected and preserved (`feel`, `has_triplets`, `triplet_timing`, `triplet_velocity`)
+    instead of being crushed onto straight 16ths.
     Returns a groove dict with `timing` (per-slot beat offsets) and `velocity` (per-slot accent
     multipliers around 1.0).
     """
@@ -168,11 +194,14 @@ def extract(notes_or_onsets, grid=DEFAULT_GRID, bars=1, bpb=BPB, name="groove", 
 
     slot_offsets = [[] for _ in range(n_slots)]
     slot_vels = [[] for _ in range(n_slots)]
+    all_beats = []
     all_vels = []
 
     for item in notes_or_onsets:
         beat = _note_beat(item)
         vel = _note_vel(item)
+        all_beats.append(beat)
+        all_vels.append(vel)
         slot_abs = int(round(beat / step))
         offset = beat - slot_abs * step
         # Ignore hits further than half a slot away (already bounded by round, guard float edge)
@@ -180,11 +209,14 @@ def extract(notes_or_onsets, grid=DEFAULT_GRID, bars=1, bpb=BPB, name="groove", 
             idx = slot_abs % n_slots
             slot_offsets[idx].append(offset)
             slot_vels[idx].append(vel)
-            all_vels.append(vel)
 
     mean_vel = float(np.mean(all_vels)) if all_vels and float(np.mean(all_vels)) > 0 else 100.0
     timing = [round(float(np.median(offs)), 6) if offs else 0.0 for offs in slot_offsets]
     velocity = [round(float(np.median(vels)) / mean_vel, 6) if vels else 1.0 for vels in slot_vels]
+
+    # Estimate swing ratio from offbeat 16th slots (odd indices) vs straight 0.5
+    odd_offs = [timing[i] for i in range(1, n_slots, 2) if slot_offsets[i]]
+    swing_ratio = round(0.5 + (float(np.median(odd_offs)) / (2.0 * step)), 4) if odd_offs else 0.5
 
     out = {
         "name": str(name),
@@ -193,13 +225,71 @@ def extract(notes_or_onsets, grid=DEFAULT_GRID, bars=1, bpb=BPB, name="groove", 
         "bpb": int(bpb),
         "timing": timing,
         "velocity": velocity,
+        "feel": "straight",
+        "has_triplets": False,
+        "swing_ratio": swing_ratio,
     }
+    if detect_triplets and all_beats:
+        feel, has_triplets, _summary = _detect_feel(all_beats, all_vels, bpb=bpb)
+        out["feel"] = feel
+        out["has_triplets"] = has_triplets
+        if has_triplets:
+            t_grid = 12  # 8th-note triplets: 3 per beat * 4 beats = 12 slots/bar
+            n_tslots = bars * t_grid
+            t_step = float(bpb) / t_grid
+            t_offsets = [[] for _ in range(n_tslots)]
+            t_vels = [[] for _ in range(n_tslots)]
+            for beat, vel in zip(all_beats, all_vels):
+                tslot_abs = int(round(beat / t_step))
+                toff = beat - tslot_abs * t_step
+                straight_off = beat - int(round(beat / step)) * step
+                if abs(toff) <= 0.5 * t_step + 1e-9 and abs(toff) <= abs(straight_off) + 1e-9:
+                    tidx = tslot_abs % n_tslots
+                    t_offsets[tidx].append(toff)
+                    t_vels[tidx].append(vel)
+            out["triplet_grid"] = t_grid
+            out["triplet_timing"] = [round(float(np.median(o)), 6) if o else 0.0 for o in t_offsets]
+            out["triplet_velocity"] = [round(float(np.median(v)) / mean_vel, 6) if v else 1.0 for v in t_vels]
     if source:
         out["source"] = str(source)
     return out
 
 
-def extract_from_audio(path, bpm, grid=DEFAULT_GRID, bars=1, bpb=BPB, name=None):
+def groove_target_beat(groove, beat):
+    """Return `(target_beat, accent_multiplier)` for `beat` under `groove`, preserving triplets when detected."""
+    g_timing = groove["timing"]
+    g_vel = groove["velocity"]
+    n_slots = len(g_timing)
+    grid = int(groove.get("grid", DEFAULT_GRID))
+    bpb = float(groove.get("bpb", BPB))
+    step = bpb / grid
+
+    slot_abs = int(round(beat / step))
+    grid_beat = slot_abs * step
+    idx = slot_abs % n_slots
+    straight_target = grid_beat + float(g_timing[idx])
+    straight_vel = float(g_vel[idx])
+
+    if groove.get("has_triplets") and groove.get("triplet_timing"):
+        t_timing = groove["triplet_timing"]
+        t_vel = groove.get("triplet_velocity") or [1.0] * len(t_timing)
+        t_grid = int(groove.get("triplet_grid", 12))
+        n_tslots = len(t_timing)
+        t_step = bpb / t_grid
+        tslot_abs = int(round(beat / t_step))
+        t_grid_beat = tslot_abs * t_step
+        tidx = tslot_abs % n_tslots
+        triplet_target = t_grid_beat + float(t_timing[tidx])
+        triplet_vel = float(t_vel[tidx])
+
+        # Preserve triplet hits (closer to 1/3 or 2/3 of a beat than to a straight 16th)
+        if abs(beat - t_grid_beat) < abs(beat - grid_beat):
+            return triplet_target, triplet_vel
+
+    return straight_target, straight_vel
+
+
+def extract_from_audio(path, bpm, grid=DEFAULT_GRID, bars=1, bpb=BPB, name=None, detect_triplets=True):
     """Extract a groove from an audio file's onsets using librosa (same resolution as timing.py)."""
     import librosa
     import soundfile as sf
@@ -228,7 +318,8 @@ def extract_from_audio(path, bpm, grid=DEFAULT_GRID, bars=1, bpb=BPB, name=None)
     if len(strengths) < len(beats):
         strengths += [1.0] * (len(beats) - len(strengths))
     onsets = [{"beat": float(b), "velocity": float(s)} for b, s in zip(beats, strengths)]
-    return extract(onsets, grid=grid, bars=bars, bpb=bpb, name=name or path.stem, source=path.name)
+    return extract(onsets, grid=grid, bars=bars, bpb=bpb, name=name or path.stem, source=path.name,
+                   detect_triplets=detect_triplets)
 
 
 def apply(notes, groove, timing=0.5, velocity=0.5, random=0.0, seed=None):
@@ -237,6 +328,8 @@ def apply(notes, groove, timing=0.5, velocity=0.5, random=0.0, seed=None):
     - `timing` (0..1, default 0.5): how far to pull each note toward `grid + groove_offset`.
       At 0.0, timing is unchanged. At 1.0, each note lands on `grid + groove_offset`.
       At 0.5, each note moves halfway, keeping half of the player's own feel.
+      When `groove` has detected triplets (`has_triplets=True`), triplet hits snap to the
+      triplet groove grid rather than being crushed onto straight 16ths.
     - `velocity` (0..1, default 0.5): how strongly to scale each note's velocity by the slot's
       accent multiplier. At 0.0, velocity is unchanged.
     - `random` (0..1, default 0.0): small random timing humanisation (up to +/- 0.04 beats).
@@ -245,23 +338,12 @@ def apply(notes, groove, timing=0.5, velocity=0.5, random=0.0, seed=None):
     velocity = max(0.0, min(1.0, float(velocity)))
     random = max(0.0, min(1.0, float(random)))
 
-    g_timing = groove["timing"]
-    g_vel = groove["velocity"]
-    n_slots = len(g_timing)
-    grid = int(groove.get("grid", DEFAULT_GRID))
-    bpb = float(groove.get("bpb", BPB))
-    step = bpb / grid
-
     rng = _random.Random(seed) if random > 0.0 else None
     out = []
     for note in notes:
         n = dict(note)
         beat = _note_beat(n)
-        slot_abs = int(round(beat / step))
-        grid_beat = slot_abs * step
-        idx = slot_abs % n_slots
-
-        target_beat = grid_beat + float(g_timing[idx])
+        target_beat, accent = groove_target_beat(groove, beat)
         new_beat = beat + timing * (target_beat - beat)
         if rng is not None:
             new_beat += rng.uniform(-random * MAX_RANDOM_BEATS, random * MAX_RANDOM_BEATS)
@@ -277,7 +359,6 @@ def apply(notes, groove, timing=0.5, velocity=0.5, random=0.0, seed=None):
 
         if "velocity" in n and n["velocity"] is not None:
             orig_vel = float(n["velocity"])
-            accent = float(g_vel[idx])
             scaled = orig_vel * (1.0 + velocity * (accent - 1.0))
             scaled = max(1.0, min(127.0, scaled))
             n["velocity"] = int(round(scaled)) if isinstance(note["velocity"], int) else round(scaled, 4)
@@ -458,7 +539,9 @@ def apply_to_studio(engine, region_id, groove, timing=0.5, velocity=0.5, random=
 
 # ---------------------------------------------------------------- CLI
 def _format_groove(g):
-    lines = [f"{g.get('name', 'groove')} ({g.get('bars', 1)} bar(s), {g.get('grid', 16)}th grid)"]
+    feel = g.get("feel", "straight")
+    extra = f", feel: {feel}" if feel and feel != "straight" else ""
+    lines = [f"{g.get('name', 'groove')} ({g.get('bars', 1)} bar(s), {g.get('grid', 16)}th grid{extra})"]
     for i, (t, v) in enumerate(zip(g["timing"], g["velocity"])):
         bar = i // g.get("grid", 16) + 1
         step = i % g.get("grid", 16) + 1
