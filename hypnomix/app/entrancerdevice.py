@@ -16,7 +16,15 @@ master track. Parameters match `hypnomix/session/entrancer_fx.py`:
   Width        slow M/S stereo width breathing (0..100%)
   Pump         1/4-note trance sidechain pump on the reverb + delay sends (0..100%)
   Warmth       unity-gain soft saturation that rounds peaks without boosting quiet material (0..100%)
+  Washout      one-knob DJ transition macro: lifts HP filter, swells reverb & delay, fades dry past 50% (0..100%)
+  Keep Lows    splits bass below 120 Hz around the processor so kick and sub stay solid (on/off)
   Mix          overall dry/wet blend (0..100%)
+
+Fixed internals (exposed in the REAPER JSFX and HypnoMix Studio Lua ports, fixed here to keep the Live bar compact):
+  - Trance Amount = 1.0 (each effect's dial controls its own depth directly)
+  - Filter Resonance = 0.25, Filter Drift = 0 (automate Filter in Live for multi-bar sweeps)
+  - Reverb Size = 0.7 (swells up to 0.95 with Washout)
+  - Delay Feedback = 0.45 (swells up to 0.70 with Washout)
 
 Differences from offline Python (`hypnomix/session/entrancer_fx.py`):
   - Real-time `gen~` runs sample-by-sample IIR filters (2-pole Butterworth 120 Hz low-keep, TPT SVF bipolar
@@ -26,9 +34,6 @@ Differences from offline Python (`hypnomix/session/entrancer_fx.py`):
     than a fixed `--bpm` / `--downbeat` argument.
   - Section presets and offline automation curves (`--preset`, `--sections-json`) are replaced by Live's
     native parameter automation with 20 ms one-pole smoothing inside `gen~`.
-
-Assumes 4/4. Not yet verified by loading in Live: if it shows an error, the Max window (right-click the
-title -> Open Max Window) says which line.
 """
 import argparse, os, sys
 from pathlib import Path
@@ -55,10 +60,12 @@ Param phaser_mix(0.1, min=0, max=1);
 Param width_mod(0.15, min=0, max=1);
 Param pump_depth(0, min=0, max=1);
 Param warmth(0, min=0, max=1);
+Param washout(0, min=0, max=1);
+Param keep_lows(1, min=0, max=1);
 Param wet(1, min=0, max=1);
 Param playing(0);
 
-// Delay line (up to ~5.9s at 44.1k) and 4-comb reverb buffers
+// Delay line (up to ~5.9s at 44.1k, ~2.7s at 96k) and 4-comb reverb buffers
 Data dbuf(262144, 2);
 Data cbuf1(8192, 2);
 Data cbuf2(8192, 2);
@@ -68,7 +75,7 @@ Data cbuf4(8192, 2);
 // Transport & LFO phase
 History ph_prev(0), spb(22050), ph_lfo(0), w_lfo(0);
 // Smoothed parameters (20 ms one-pole)
-History s_fpos(0), s_rmix(0.2), s_dmix(0.15), s_pmix(0.1), s_wmod(0.15), s_pdep(0), s_warm(0), s_wet(1);
+History s_fpos(0), s_rmix(0.2), s_dmix(0.15), s_pmix(0.1), s_wmod(0.15), s_pdep(0), s_warm(0), s_wash(0), s_wet(1);
 // Keep-lows 120 Hz 2-pole Butterworth state
 History lx1(0), lx2(0), ly1(0), ly2(0), rx1(0), rx2(0), ry1(0), ry2(0);
 // Bipolar TPT SVF state
@@ -101,12 +108,14 @@ s_pmix = s_pmix + (phaser_mix - s_pmix) * sm;
 s_wmod = s_wmod + (width_mod - s_wmod) * sm;
 s_pdep = s_pdep + (pump_depth - s_pdep) * sm;
 s_warm = s_warm + (warmth - s_warm) * sm;
+s_wash = s_wash + (washout - s_wash) * sm;
 s_wet  = s_wet  + (wet - s_wet) * sm;
 
 // --- idle bypass: bit-identical dry when wet == 0 or all FX are at rest
 idle = (s_wet <= 0.000001) || (
     abs(s_fpos) < 0.0001 && s_rmix < 0.0001 && s_dmix < 0.0001 &&
-    s_pmix < 0.0001 && s_wmod < 0.0001 && s_pdep < 0.0001 && s_warm < 0.0001
+    s_pmix < 0.0001 && s_wmod < 0.0001 && s_pdep < 0.0001 && s_warm < 0.0001 &&
+    s_wash < 0.0001
 );
 
 if (idle) {
@@ -126,17 +135,22 @@ if (idle) {
     lx2 = lx1; lx1 = in1; ly2 = ly1; ly1 = lol;
     lor = b0 * in2 + b1 * rx1 + b0 * rx2 - a1 * ry1 - a2 * ry2;
     rx2 = rx1; rx1 = in2; ry2 = ry1; ry1 = lor;
+    if (keep_lows < 0.5) {
+        lol = 0;
+        lor = 0;
+    }
     hil = in1 - lol;
     hir = in2 - lor;
 
-    // --- DJ Bipolar TPT SVF Filter (pos in [-1, 1], res=0.25)
+    // --- DJ Bipolar TPT SVF Filter (pos in [-1, 1], res=0.25, + washout HP lift)
+    eff_fpos = clamp(s_fpos + 0.65 * s_wash, -1, 1);
     pl = hil;
     pr = hir;
-    if (abs(s_fpos) >= 0.0001) {
+    if (abs(eff_fpos) >= 0.0001) {
         Q = 0.707 + 2.2 * 0.25;
         kf = 1 / Q;
-        fc = 25 * pow(3500 / 25, max(0, s_fpos));
-        if (s_fpos < 0) fc = 18000 * pow(180 / 18000, -s_fpos);
+        fc = 25 * pow(3500 / 25, max(0, eff_fpos));
+        if (eff_fpos < 0) fc = 18000 * pow(180 / 18000, -eff_fpos);
         fc = min(fc, 0.45 * samplerate);
         gf = tan(pi * fc / samplerate);
         a1f = 1 / (1 + gf * (gf + kf));
@@ -149,7 +163,7 @@ if (idle) {
         ic1_l = 2 * v1l - ic1_l;
         ic2_l = 2 * v2l - ic2_l;
         fl = v2l;
-        if (s_fpos > 0) fl = hil - kf * v1l - v2l;
+        if (eff_fpos > 0) fl = hil - kf * v1l - v2l;
 
         v3r = hir - ic2_r;
         v1r = a1f * ic1_r + a2f * v3r;
@@ -157,9 +171,9 @@ if (idle) {
         ic1_r = 2 * v1r - ic1_r;
         ic2_r = 2 * v2r - ic2_r;
         fr = v2r;
-        if (s_fpos > 0) fr = hir - kf * v1r - v2r;
+        if (eff_fpos > 0) fr = hir - kf * v1r - v2r;
 
-        fw = clamp(abs(s_fpos) / 0.05, 0, 1);
+        fw = clamp(abs(eff_fpos) / 0.05, 0, 1);
         pl = hil * (1 - fw) + fl * fw;
         pr = hir * (1 - fw) + fr * fw;
     }
@@ -190,11 +204,13 @@ if (idle) {
         pr = mid - side;
     }
 
-    // --- Lush 4-comb space reverb wash (size=0.7 -> scale=1.12, fb=0.788)
+    // --- Lush 4-comb space reverb wash (base size=0.7, swells with washout)
+    eff_rmix = min(1, s_rmix + 0.75 * s_wash);
+    eff_rsize = clamp(0.7 + 0.25 * s_wash, 0.1, 1);
     rv_l = 0; rv_r = 0;
-    if (s_rmix > 0.0001) {
-        rscale = 1.12;
-        rfb = 0.788;
+    if (eff_rmix > 0.0001) {
+        rscale = 0.7 + 0.6 * eff_rsize;
+        rfb = 0.62 + 0.24 * eff_rsize;
         d1 = clamp(floor(0.0313 * samplerate * rscale + 0.5), 32, CBUFN - 2);
         d2 = clamp(floor(0.0397 * samplerate * rscale + 0.5), 32, CBUFN - 2);
         d3 = clamp(floor(0.0479 * samplerate * rscale + 0.5), 32, CBUFN - 2);
@@ -226,15 +242,16 @@ if (idle) {
         rlp_r = rlp_r + (acc_r - rlp_r) * ral;
         if (abs(rlp_l) < 1e-30) rlp_l = 0;
         if (abs(rlp_r) < 1e-30) rlp_r = 0;
-        rv_l = rlp_l * s_rmix;
-        rv_r = rlp_r * s_rmix;
+        rv_l = rlp_l * eff_rmix;
+        rv_r = rlp_r * eff_rmix;
     }
 
     // --- Tempo-synced delay (pingpong=0, tape=1, dub=2; div in 16ths: 2, 3, 4)
+    eff_dmix = min(1, s_dmix + 0.55 * s_wash);
     dl_l = 0; dl_r = 0;
-    if (s_dmix > 0.0001) {
+    if (eff_dmix > 0.0001) {
         dt = clamp(delay_div * stp, 32, DBUFN - 2);
-        dfb = 0.45;
+        dfb = min(0.85, 0.45 + 0.25 * s_wash);
         rd_l = peek(dbuf, didx - dt, 0, interp="linear", boundmode="wrap");
         rd_r = peek(dbuf, didx - dt, 1, interp="linear", boundmode="wrap");
         dmode = floor(delay_mode + 0.5);
@@ -260,18 +277,24 @@ if (idle) {
         dlp_r = dlp_r + (out_dr - dlp_r) * dal;
         if (abs(dlp_l) < 1e-30) dlp_l = 0;
         if (abs(dlp_r) < 1e-30) dlp_r = 0;
-        dl_l = dlp_l * s_dmix;
-        dl_r = dlp_r * s_dmix;
+        dl_l = dlp_l * eff_dmix;
+        dl_r = dlp_r * eff_dmix;
         didx = (didx + 1) % DBUFN;
     }
 
-    // --- 1/4-note trance pump on parallel sends
+    // --- 1/4-note trance pump on parallel sends + washout dry fade-out past 0.5
     pump = 1;
     if (s_pdep > 0.0001) {
         pump = (1 - s_pdep) + s_pdep * pow(clamp(ph, 0, 1), 0.65);
     }
-    pl = pl + (rv_l + dl_l) * pump;
-    pr = pr + (rv_r + dl_r) * pump;
+    dry_gain = 1;
+    if (s_wash > 0.5) {
+        dry_gain = max(0, 1 - (s_wash - 0.5) * 2);
+    }
+    pl = pl * dry_gain + (rv_l + dl_l) * pump;
+    pr = pr * dry_gain + (rv_r + dl_r) * pump;
+    lo_l_out = lol * dry_gain;
+    lo_r_out = lor * dry_gain;
 
     // --- Warmth: unity-gain soft saturation
     if (s_warm > 0.0001) {
@@ -281,8 +304,8 @@ if (idle) {
     }
 
     // --- Recombine lows + wet/dry mix + denormal flush
-    ol = in1 * (1 - s_wet) + (lol + pl) * s_wet;
-    orr = in2 * (1 - s_wet) + (lor + pr) * s_wet;
+    ol = in1 * (1 - s_wet) + (lo_l_out + pl) * s_wet;
+    orr = in2 * (1 - s_wet) + (lo_r_out + pr) * s_wet;
     if (abs(ol) < 1e-30) ol = 0;
     if (abs(orr) < 1e-30) orr = 0;
     out1 = ol;
@@ -313,7 +336,7 @@ def controls():
     def add(param, cls, label, rect, sat, mapping=None, **kw):
         c.append(dict(param=param, cls=cls, label=label, rect=rect, sat=sat, mapping=mapping, kw=kw))
     y1, y2 = 16.0, 92.0
-    # Row 1: Filter, Reverb, Delay mode, Delay div, Delay mix
+    # Row 1: Filter, Reverb, Delay mode, Delay div, Delay mix, Washout
     add("filter_pos", "live.dial", "Filter", [16, y1, 56, 48], _p("Filter", "Filter", 0, -1.0, 1.0, 0.0, unit=1), None)
     add("reverb_mix", "live.dial", "Reverb", [92, y1, 56, 48], _p("Reverb", "Reverb", 0, 0.0, 100.0, 20.0, unit=5), "pct")
     add("delay_mode", "live.menu", "Delay Mode", [176, y1 + 16, 84, 15],
@@ -321,12 +344,15 @@ def controls():
     add("delay_div", "live.menu", "Delay Div", [276, y1 + 16, 62, 15],
         _p("Delay Div", "Dly Div", 2, 0, 2, 1, ["1/8", "3/16", "1/4"]), "2 3 4")
     add("delay_mix", "live.dial", "Delay", [360, y1, 56, 48], _p("Delay", "Delay", 0, 0.0, 100.0, 15.0, unit=5), "pct")
-    # Row 2: Phaser, Width, Pump, Warmth, Mix
+    add("washout", "live.dial", "Washout", [444, y1, 56, 48], _p("Washout", "Washout", 0, 0.0, 100.0, 0.0, unit=5), "pct")
+    # Row 2: Phaser, Width, Pump, Warmth, Mix, Keep Lows
     add("phaser_mix", "live.dial", "Phaser", [16, y2, 56, 48], _p("Phaser", "Phaser", 0, 0.0, 100.0, 10.0, unit=5), "pct")
     add("width_mod", "live.dial", "Width", [92, y2, 56, 48], _p("Width", "Width", 0, 0.0, 100.0, 15.0, unit=5), "pct")
     add("pump_depth", "live.dial", "Pump", [176, y2, 56, 48], _p("Pump", "Pump", 0, 0.0, 100.0, 0.0, unit=5), "pct")
     add("warmth", "live.dial", "Warmth", [268, y2, 56, 48], _p("Warmth", "Warmth", 0, 0.0, 100.0, 0.0, unit=5), "pct")
     add("wet", "live.dial", "Mix", [360, y2, 56, 48], _p("Mix", "Mix", 0, 0.0, 100.0, 100.0, unit=5), "pct")
+    add("keep_lows", "live.text", "Keep Lows", [444, y2 + 16, 66, 15],
+        _p("Keep Lows", "Lows", 2, 0, 1, 1, ["off", "on"]), None, mode=1, text="Lows", texton="Keep Lows")
     return c
 
 
@@ -379,8 +405,8 @@ def build_patch(patch):
 
     # Controls: live.* -> (value map) -> prepend <param> -> gen~
     for n, c in enumerate(controls()):
-        bid, x = f"c-{c['param']}", 560.0 + (n % 5) * 150
-        yy = 20.0 + (n // 5) * 140
+        bid, x = f"c-{c['param']}", 560.0 + (n % 6) * 150
+        yy = 20.0 + (n // 6) * 140
         b = {"id": bid, "maxclass": c["cls"], "numinlets": 1, "numoutlets": 2, "outlettype": ["", ""], "parameter_enable": 1,
              "patching_rect": [x, yy, c["rect"][2], c["rect"][3]], "presentation": 1, "presentation_rect": [float(v) for v in c["rect"]],
              "saved_attribute_attributes": c["sat"], "varname": c["sat"]["valueof"]["parameter_longname"]}

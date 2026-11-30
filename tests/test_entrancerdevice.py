@@ -48,10 +48,10 @@ class EntrancerDeviceTests(unittest.TestCase):
             boxes = patch["patcher"]["boxes"]
             by_id = {b["box"]["id"]: b["box"] for b in boxes}
 
-            # All 10 controls present with expected gen~ parameter names
+            # All 12 controls present with expected gen~ parameter names (including Washout & Keep Lows)
             expected_params = [
-                "filter_pos", "reverb_mix", "delay_mode", "delay_div", "delay_mix",
-                "phaser_mix", "width_mod", "pump_depth", "warmth", "wet",
+                "filter_pos", "reverb_mix", "delay_mode", "delay_div", "delay_mix", "washout",
+                "phaser_mix", "width_mod", "pump_depth", "warmth", "wet", "keep_lows",
             ]
             for param in expected_params:
                 self.assertIn(f"c-{param}", by_id)
