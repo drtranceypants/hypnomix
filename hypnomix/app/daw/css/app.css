@@ -803,18 +803,23 @@ button { cursor: default; }
 
 /* ───────────── mixer ───────────── */
 .view-mixer { overflow-x: auto; overflow-y: hidden; background: var(--bg0); }
-.mx { display: flex; height: 100%; min-width: max-content; padding: 0; }
-.strip { width: 84px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; }
+.mx { display: flex; height: 100%; width: 100%; min-width: max-content; padding: 0; }
+.strip { flex: 1 1 132px; min-width: 118px; max-width: 240px; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; }
+.strip.master { flex: 0 0 160px; min-width: 148px; margin-left: auto; border-left: 2px solid var(--line2); }
 .strip.sel { background: var(--bg2); }
 .strip.sel::before { content: ""; position: absolute; inset: 0; border: 1px solid var(--acc); opacity: .45; pointer-events: none; }
-.strip .s-name { height: 26px; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3); font-weight: 600; color: var(--tx0); border-bottom: 1px solid var(--line); border-top: 3px solid var(--c); white-space: nowrap; overflow: hidden; }
+.strip .s-name { height: 30px; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3); font-weight: 600; font-size: var(--fs-s); color: var(--tx0); border-bottom: 1px solid var(--line); border-top: 3px solid var(--c); white-space: nowrap; overflow: hidden; }
 .strip .s-name span { overflow: hidden; text-overflow: ellipsis; }
-.strip .s-sec { padding: var(--s3); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s2); }
-.strip .ins { font-size: var(--fs-xs); height: 16px; line-height: 14px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r1); background: var(--bg0); color: var(--tx1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: var(--s2); align-items: center; }
-.strip .ins i { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); flex: none; }
+.strip .s-sec { padding: 6px 8px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.strip .ins { font-size: 11px; height: 21px; line-height: 19px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg0); color: var(--tx1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 5px; align-items: center; cursor: pointer; }
+.strip .ins i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
 .strip .ins.off { color: var(--tx3); }
 .strip .ins.off i { background: var(--tx3); }
 .strip .ins.empty { border-style: dashed; color: var(--tx3); }
+.strip .s-eq { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px 6px; border-bottom: 1px solid var(--line); background: var(--bg0); }
+.strip .eq-col { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.strip .eq-col .label { font-size: 9px; letter-spacing: .04em; }
+.strip .eq-col .val { font: 500 9.5px/1 var(--mono); color: var(--tx2); }
 .strip .sendrow { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-width: 0; }
 .strip .sendrow .label { font-size: 8.5px; }
 .strip .send-pos { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx2); font-size: 8.5px; line-height: 1; padding: 1px 4px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }

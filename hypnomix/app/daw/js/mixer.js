@@ -253,7 +253,7 @@
       k.ondblclick = (e) => { e.stopPropagation(); t.eq[band] = 0; k.style.setProperty('--v', '0.5'); vEl.textContent = '+0.0'; };
       eqSec.append(h('div.eq-col', null, h('span.label', null, lbl), k, vEl));
     });
-    ins.after ? null : null;
+    el.append(ins, eqSec);
     el.append(ins);
     // sends + pan
     const sp = h('div.s-sec');
