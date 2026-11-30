@@ -1030,10 +1030,11 @@ button { cursor: default; }
 .as-input input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--tx0); height: 100%; }
 .as-input input::placeholder { color: var(--tx3); }
 .as-input .box .mode { font: 700 var(--fs-xs)/1 var(--mono); color: var(--ai); flex-shrink: 0; white-space: nowrap; }
-.palette { position: absolute; left: var(--s3); right: var(--s3); bottom: calc(100% - 1px); background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3) var(--r3) 0 0; box-shadow: var(--shadow); max-height: 300px; overflow-y: auto; padding: var(--s2) 0; z-index: 10; }
-.pal-item { height: 24px; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s4); color: var(--tx1); min-width: 0; overflow: hidden; }
-.pal-item .k { font-size: var(--fs-xs); color: var(--tx3); width: 52px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; flex: none; }
-.pal-item .kb { margin-left: auto; font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx3); flex-shrink: 0; white-space: nowrap; }
+.palette { position: absolute; left: var(--s2); right: var(--s2); bottom: calc(100% + 4px); background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); max-height: 220px; overflow-y: auto; padding: var(--s2) 0; z-index: 50; }
+.pal-item { min-height: 28px; display: flex; align-items: center; gap: var(--s3); padding: 4px var(--s4); color: var(--tx1); min-width: 0; overflow: hidden; line-height: 1.3; }
+.pal-item > span:not(.k):not(.kb) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-item .k { font-size: var(--fs-xs); color: var(--tx3); min-width: 48px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; flex: none; }
+.pal-item .kb { margin-left: auto; font: 500 var(--fs-xs)/1 var(--mono); color: var(--tx3); flex-shrink: 0; white-space: nowrap; padding-left: var(--s2); }
 .pal-item mark { background: none; color: var(--acc); font-weight: 600; }
 .pal-item.on { background: var(--bg4); color: var(--tx0); }
 .pal-item.ask .k { color: var(--ai); }

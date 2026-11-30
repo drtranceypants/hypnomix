@@ -567,7 +567,8 @@
   }
   function bindInput() {
     let palMoved = false;
-    input.addEventListener('focus', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
+    input.addEventListener('focus', () => { if (input.value.trim()) { palOpen = true; palIdx = 0; palMoved = false; renderPal(); } });
+    input.addEventListener('input', () => { palOpen = !!input.value.trim(); palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('blur', () => { palOpen = false; pal.hidden = true; palMoved = false; });
     input.addEventListener('input', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('keydown', (e) => {
