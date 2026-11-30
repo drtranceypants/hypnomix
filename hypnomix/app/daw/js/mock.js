@@ -453,7 +453,7 @@
   HX.BROWSER = {
     cats: [
       { id: 'sounds', name: 'Sounds', n: 214 }, { id: 'drums', name: 'Drums', n: 86 }, { id: 'inst', name: 'Instruments', n: 31 },
-      { id: 'afx', name: 'Audio Effects', n: 24 }, { id: 'mfx', name: 'MIDI Effects', n: 9 }, { id: 'plug', name: 'Plug-ins', n: 147 },
+      { id: 'afx', name: 'Audio Effects', n: 24 }, { id: 'mfx', name: 'MIDI Effects', n: 7 }, { id: 'plug', name: 'Plug-ins', n: 147 },
       { id: 'clips', name: 'Clips', n: 58 }, { id: 'samples', name: 'Samples', n: 1320 },
     ],
     places: [{ id: 'hx', name: 'HypnoMix Tools', n: 6 }, { id: 'proj', name: 'This Project', n: 12 }, { id: 'snaps', name: 'Snapshots', n: 3 }, { id: 'user', name: 'User Library', n: 40 }],
@@ -462,7 +462,7 @@
       drums: ['Brushed Kit', 'Dry 70s Kit', 'Lo-fi Breaks', 'Room Kit · Tight', 'Studio Kit · Big', 'Sub Boom Kit', 'Tambourine Loops'],
       inst: ['Electric Piano', 'Mono Synth', 'Poly Synth', 'Sampler', 'Simple Drum Machine', 'String Machine'],
       afx: ['ACE Compressor', 'ACE Delay', 'ACE EQ', 'ACE Expander', 'ACE High/Low Pass', 'ACE Reverb', 'Chorus', 'De-esser', 'Bus Comp', 'Limiter', 'Saturator', 'Tape Wobble', 'Utility'],
-      mfx: ['Arpeggiator', 'Chord', 'Note Echo', 'Scale', 'Velocity'],
+      mfx: ['Arpeggiator', 'Chord', 'Scale', 'Velocity', 'Note Length', 'Pitch', 'Humanize'],
       plug: ['LSP Compressor Stereo', 'LSP Graphic EQ x32', 'x42 Dynamic EQ', 'x42 dpl Digital Peak Limiter', 'Dragonfly Hall Reverb', 'Calf Vintage Delay', 'Stereo Chorus LX'],
       clips: ['Chorus lift · 8 bars', 'Drum fill · 1 bar', 'Riser · 2 bars', 'Stop-time hit'],
       samples: ['clap_room_03.wav', 'kick_round_A.wav', 'riser_tape_4bar.wav', 'room_tone_studioB.wav', 'snare_brush_02.wav', 'vinyl_crackle.wav'],

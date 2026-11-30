@@ -103,6 +103,14 @@
         { key: 'semitones', label: 'Pitch', kind: 'range', min: -48, max: 48, step: 1, def: 0, unit: 'st' },
       ],
     },
+    {
+      type: 'humanize',
+      name: 'Humanize',
+      params: [
+        { key: 'timing', label: 'Timing', kind: 'range', min: 0, max: 0.1, step: 0.005, def: 0.02, unit: 'bt' },
+        { key: 'velocity', label: 'Velocity', kind: 'range', min: 0, max: 40, step: 1, def: 10, unit: '' },
+      ],
+    },
   ];
 
   const BY_TYPE = Object.create(null);
@@ -321,6 +329,24 @@
     });
   }
 
+  /* ── 7. Humanize ── */
+  function applyHumanize(notes, params, opts) {
+    const timing = clamp(Number(params && params.timing) || 0, 0, 0.25);
+    const velocity = clamp(Math.round(Number(params && params.velocity) || 0), 0, 64);
+    const rng = (opts && typeof opts.rng === 'function') ? opts.rng : Math.random;
+    return cloneNotes(notes).map((n) => {
+      if (timing > 0) {
+        const dt = (rng() * 2 - 1) * timing;
+        n.t = Math.max(0, Number((n.t + dt).toFixed(6)));
+      }
+      if (velocity > 0) {
+        const dv = Math.round((rng() * 2 - 1) * velocity);
+        n.vel = clamp(n.vel + dv, 1, 127);
+      }
+      return n;
+    });
+  }
+
   const PROCESSORS = {
     arpeggiator: applyArpeggiator,
     chord: applyChord,
@@ -328,6 +354,7 @@
     velocity: applyVelocity,
     note_length: applyNoteLength,
     pitch: applyPitch,
+    humanize: applyHumanize,
   };
 
   function processNoteChain(notes, chain, opts) {
@@ -467,6 +494,7 @@
     applyVelocity,
     applyNoteLength,
     applyPitch,
+    applyHumanize,
     processNoteChain,
     getTrackChain,
     addEffect,

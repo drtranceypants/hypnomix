@@ -956,7 +956,7 @@
 
   /* ── 7. the browser's plug-in lists from the engine ── */
   let mockItems = null, mockCounts = null;
-  const MOCK_ONLY = ['sounds', 'drums', 'mfx', 'clips', 'samples', 'proj', 'user', 'other'];
+  const MOCK_ONLY = ['sounds', 'drums', 'clips', 'samples', 'proj', 'user', 'other'];
   const isHx = (p) => /^HypnoMix\b/i.test(p.name) || /hypnomix/i.test(p.creator || '');
   async function loadPlugins() {
     try {
@@ -977,6 +977,9 @@
       const inst = all.filter((p) => p.isInstrument).map(name).sort();
       const hx = all.filter(isHx).map(name).sort();
       B.items.afx = fx;
+      if (HX.midiFx && Array.isArray(HX.midiFx.CATALOG)) {
+        B.items.mfx = HX.midiFx.CATALOG.map((d) => ({ name: d.name, midiFxType: d.type, sub: 'MIDI FX' }));
+      }
       B.items.plug = all.filter((p) => !isHx(p)).map((p) => p.name + ' (' + (p.typeLabel || p.type) + ')').sort();
       B.items.hx = [...hx, 'Scan session…', 'Vocal level check'];
       if (inst.length) B.items.inst = inst;

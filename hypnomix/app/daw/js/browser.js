@@ -719,7 +719,7 @@
       }
       if (!it.cat && it.group && it.group !== lastGroup) { lastGroup = it.group; list.append(h('div.br-item.folder', { title: it.group }, it.group)); }
       const k = it.cat || cat, snd = isSound(it), key = it.id || it.name;
-      const ico = h('i.ico' + (k === 'afx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
+      const ico = h('i.ico' + (k === 'afx' || k === 'mfx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
       const sub = snd ? fmtMeta(it) : it.sub;
       const w = snd || it.snap || it.off ? '' : what(it.name);   /* a plug-in's 1 to 3 words; never for a sound or a snapshot that shares a name */
       const playBtn = snd ? h('button.br-play', {
@@ -807,6 +807,7 @@
       + (it.kind === 'loop' && it.src === 'built-in' ? ' · made at ' + S.session.tempo + ' bpm' : '') + (it.kind === 'kit' ? ' · this is the kit’s demo: its loops are listed under it, its hits under Samples' : '') + (it.note ? ' · ' + it.note : '');
     const w = it.snap ? '' : what(it.name);
     if (w) return it.name + ' · ' + w + ' · double-click to add to the selected track';
+    if (k === 'mfx') return it.name + ' · double-click to add to the selected MIDI track';
     if (k === 'afx' || k === 'plug' && HX.mcp.connected || k === 'hx' && /^(hx|hypnomix) /i.test(it.name)) return it.name + ' · double-click to add to the selected track';
     if (it.name === 'Scan session…') return 'Run a HypnoMix scan and open Review';
     if (it.name === 'Vocal level check') return 'Ask the Assistant to check vocal levels';
@@ -820,6 +821,20 @@
     if (it.snap && it.raw) return HX.switchSnapshot && HX.switchSnapshot(it.raw);
     if (it.name === 'Scan session…') return HX.runScan();
     if (it.name === 'Vocal level check') return HX.assistantAsk('Check the vocal levels line to line');
+    if (k === 'mfx' && HX.midiFx) {
+      const t = HX.track && HX.track(S.ui.trackId);
+      if (!t || t.kind !== 'midi') {
+        HX.toast('Select a MIDI track to add ' + it.name, 3200);
+        return;
+      }
+      const def = (it.midiFxType && HX.midiFx.BY_TYPE[it.midiFxType])
+        || (HX.midiFx.CATALOG || []).find((d) => d.name === it.name || d.type === it.name);
+      if (!def) return;
+      const fx = HX.midiFx.addEffect(t, def.type);
+      HX.toast('Added ' + fx.name + ' to ' + t.name);
+      S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
+      return;
+    }
     if (HX.liveEngine && HX.liveEngine.browserActivate(k, it)) return;
     if (k === 'afx' || (k === 'hx' && /^hx /.test(it.name))) {
       const t = HX.track(S.ui.trackId);
