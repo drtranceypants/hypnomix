@@ -356,25 +356,44 @@
   HX.refreshBrowserPlugins = refreshPlugins;
   HX.rescanBrowserPlugins = rescanPlugins;
 
-  let sidebarMode = 'files', popoutEl = null;
-  function closePopout() { if (popoutEl) { popoutEl.remove(); popoutEl = null; } }
+  let sidebarMode = 'files', popoutEl = null, popoutTimer = null;
+  function closePopout() {
+    clearTimeout(popoutTimer);
+    if (popoutEl) { popoutEl.remove(); popoutEl = null; }
+  }
   document.addEventListener('pointerdown', (e) => {
     if (popoutEl && !popoutEl.contains(e.target) && !e.target.closest('.br-cat')) closePopout();
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!popoutEl || !root) return;
+    const br = root.getBoundingClientRect();
+    const pr = popoutEl.getBoundingClientRect();
+    const inUnion = e.clientX >= br.left && e.clientX <= pr.right + 8 && e.clientY >= Math.min(br.top, pr.top) && e.clientY <= Math.max(br.bottom, pr.bottom);
+    if (inUnion) { clearTimeout(popoutTimer); popoutTimer = null; }
+    else if (!popoutTimer) { popoutTimer = setTimeout(closePopout, 140); }
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopout(); });
 
   function openCategoryPopout(id, anchorEl) {
     closePopout();
     const listItems = items();
-    if (!anchorEl) return;
-    const r = anchorEl.getBoundingClientRect();
+    if (!anchorEl || !root) return;
+    const br = root.getBoundingClientRect();
     const title = (HX.BROWSER.cats.concat(HX.BROWSER.places).find((c) => c.id === id) || { name: id }).name;
-    const pop = h('div.br-popout', { style: { left: Math.min(window.innerWidth - 295, r.right + 6) + 'px', top: Math.max(56, Math.min(window.innerHeight - 360, r.top)) + 'px' } },
+    const pop = h('div.br-popout', {
+      style: {
+        left: Math.min(window.innerWidth - 290, Math.round(br.right)) + 'px',
+        top: Math.round(br.top) + 'px',
+        height: Math.round(br.height) + 'px',
+        maxHeight: Math.round(br.height) + 'px',
+        borderRadius: '0 10px 10px 0',
+      },
+    },
       h('div.br-popout-head', null, h('span', null, title), h('button', { type: 'button', onclick: closePopout, style: { background: 'none', border: 0, color: 'var(--tx2)', cursor: 'pointer', fontSize: '15px' } }, '×')));
     if (!listItems.length) {
       pop.append(h('div', { style: { padding: '10px', color: 'var(--tx2)', fontSize: 'var(--fs-xs)' } }, 'No items in this folder'));
     } else {
-      listItems.slice(0, 40).forEach((it) => {
+      listItems.slice(0, 60).forEach((it) => {
         pop.append(h('button.br-popout-item', {
           type: 'button',
           onclick: () => { activate(id, it); closePopout(); },
