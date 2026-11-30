@@ -268,20 +268,24 @@ button { cursor: default; }
   background: var(--line);
 }
 .app.dock-short { grid-template-areas: "appbar appbar" "top top" "browser main" "dock dev" "status status"; }
-.app.top-min { --top-h: 0px; }
+.app.top-min { --top-h: 0px; grid-template-rows: var(--app-h) 0px minmax(0, 1fr) var(--bottom-h) var(--status-h); }
 .app.top-min .topbar { display: none; }
 .app.dock-min { --dock-w: 0px; grid-template-areas: "appbar appbar" "top top" "browser main" "browser dev" "status status"; }
 .app.dock-min .assistant { display: none; }
 .app:not(.dock-min) #btnShowDock { display: none; }
-.app.browser-min.dock-min { --browser-w: 0px; }
+.app.browser-min.dock-min { --browser-w: 0px; grid-template-columns: 0px minmax(0, 1fr); }
 .app.browser-min:not(.dock-min) { grid-template-areas: "appbar appbar" "top top" "dock main" "dock dev" "status status"; }
 .app.browser-min .browser { display: none; }
 .app.bottom-min { --bottom-h: 0px; }                       /* the Devices / Clip panel folded away (the button at the top right, ⌘⌥P) */
 .app.bottom-min .devices { display: none; }
+.app.bottom-min.dock-min { grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 0px var(--status-h); }
+.app.top-min.bottom-min.dock-min { grid-template-rows: var(--app-h) 0px minmax(0, 1fr) 0px var(--status-h); }
 .app.bottom-min:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "browser main" "dock main" "status status"; }
 .app.browser-min.bottom-min:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "dock main" "dock main" "status status"; }
 .app[data-view="review"] { --bottom-h: 0px; }               /* the Review view has no use for the panel: its row goes to the findings */
 .app[data-view="review"] .devices { display: none; }
+.app[data-view="review"].dock-min { grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 0px var(--status-h); }
+.app[data-view="review"]:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "browser main" "dock main" "status status"; }
 .app:not(.bottom-min) #btnShowBottom { display: none; }
 .app[data-layout="simple"] { --browser-w: 0px; }
 .app[data-layout="simple"] .browser { display: none; }
@@ -524,12 +528,12 @@ button { cursor: default; }
 .devices { min-height: 140px; overflow: hidden; }
 .main { min-width: 360px; min-height: 180px; }
 .br-resize {
-  position: absolute; top: 0; right: -3px; width: 6px; bottom: 0; cursor: col-resize; z-index: 25;
+  position: absolute; top: 0; right: 0; width: 7px; bottom: 0; cursor: col-resize; z-index: 25;
   background: transparent; transition: background 120ms ease;
 }
 .br-resize:hover, .br-resize.dragging { background: color-mix(in srgb, var(--acc) 55%, transparent); }
 .as-resize {
-  position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 25;
+  position: absolute; top: 0; left: 0; right: 0; height: 7px; cursor: row-resize; z-index: 25;
   background: transparent; transition: background 120ms ease;
 }
 .as-resize:hover, .as-resize.dragging { background: color-mix(in srgb, var(--ai) 65%, transparent); }
