@@ -205,6 +205,7 @@
           opt('club', 'Modern Club', state.theme), opt('neon', 'Neon Rack', state.theme),
           opt('studio', 'System Default', state.theme))),
         h('button#djLatch', { class: cls(state.latch && 'active'), type: 'button' }, 'Latch Pads'),
+        h('button#djChain', { class: cls(app && !app.classList.contains('bottom-min') && 'active'), type: 'button', title: 'Show or hide the skinny Device Chain bar below DJ Mode' }, 'Device Chain'),
         h('button#djMidi', { class: cls(state.midiLearn && 'active'), type: 'button' }, midiLabel),
         mappedCount ? h('button#djClearMidi', { type: 'button' }, `Clear MIDI (${mappedCount})`) : null,
         h('button#djReset', { type: 'button' }, 'Reset')),
@@ -267,6 +268,7 @@
       if (HX.prefs) HX.prefs.set('djTheme', state.theme);
     };
     root.querySelector('#djLatch').onclick = () => { state.latch = !state.latch; render(); };
+    root.querySelector('#djChain').onclick = () => { if (HX.toggleBottom) HX.toggleBottom(); render(); };
     root.querySelector('#djMidi').onclick = () => {
       state.midiLearn = !state.midiLearn;
       state.learningParam = null;

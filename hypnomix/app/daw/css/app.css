@@ -651,10 +651,16 @@ button { cursor: default; }
 .app[data-view="dj"].top-min.bottom-min.dock-min { grid-template-rows: var(--app-h) 0px minmax(0, 1fr) 0px var(--status-h) !important; }
 .app[data-view="dj"] .main { display: flex; flex-direction: column; overflow: hidden; }
 .app[data-view="dj"] .main > .view { position: relative; inset: auto; }
-.app[data-view="dj"][data-dj-peek="arrange"] .view-arrange,
-.app[data-view="dj"][data-dj-peek="session"] .view-session {
+.app[data-view="dj"][data-dj-peek="arrange"] .view-arrange {
   display: flex; flex: none; height: 165px; min-height: 110px; max-height: 28vh;
   border-bottom: 2px solid var(--line); overflow: hidden;
+}
+.app[data-view="dj"][data-dj-peek="session"] .view-session {
+  display: flex; flex: none; height: 250px; min-height: 180px; max-height: 38vh;
+  border-bottom: 2px solid var(--line); overflow: hidden;
+}
+.app[data-view="dj"]:not(.bottom-min) {
+  grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 170px var(--status-h) !important;
 }
 .app[data-view="dj"] .view-dj { flex: 1; min-height: 0; }
 
