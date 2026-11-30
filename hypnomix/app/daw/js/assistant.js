@@ -276,7 +276,7 @@
     const lead = T('Lead Vocal'), h1 = T('Harmony 1'), h2 = T('Harmony 2');
     const num = q.match(/(-?\d+(?:\.\d+)?)\s*(db|decibel)?/);
 
-    if (/^(help|what can you do|\?)/.test(q)) return { say: 'In this demo I understand a few requests, and I always show the change before making it:', chips: ['Make the lead vocal sit forward', 'More space on the harmonies', 'Tighten the drums', 'Clean up the low end', 'Widen the harmonies', 'Mute the guitar', 'Undo that'] };
+    if (/^(help|what can you do|\?)/.test(q)) return { say: 'In this demo I understand a few requests, and I always show the change before making it:', chips: ['Make the lead vocal sit forward', 'More space on the harmonies', 'Tighten the drums', 'Clean up the low end', 'Find my best loops and put them in Session view', 'Widen the harmonies', 'Mute the guitar', 'Undo that'] };
 
     if (/undo/.test(q)) {
       const hst = S.history[S.history.length - 1];
@@ -285,6 +285,25 @@
     }
     if (/^(play|start)\b/.test(q)) { HX.play(); return { say: 'Playing from ' + HX.bbtStr(HX.pos()).replace(/ /g, '') + '. (Transport is not a session change, so no card.)' }; }
     if (/^(stop|pause)\b/.test(q)) { HX.stop(); return { say: 'Stopped.' }; }
+
+    if (/\b(arrange\s+loops?|arranger|find\s+(my\s+)?best\s+loops?|best\s+loops?.*session|put\s+(them|loops?).*session|takes?\s+to\s+session|loops?\s+(into|in|to)\s+session|scan\s+takes)\b/i.test(q)) {
+      const tool = HX.assistantTools && HX.assistantTools['arrange loops'];
+      const longCount = HX.arranger ? HX.arranger.defaultTrackIds().length : 0;
+      return {
+        say: 'I can scan ' + (longCount ? '<b>' + longCount + '</b> track' + (longCount === 1 ? '' : 's') + ' with long takes' : 'your tracks') + ' using the <b>Arranger</b> (2/4/8-bar loops grouped by Verse, Chorus, Bridge…), then fill 8 Session rows in one undo step.',
+        card: {
+          title: 'Arrange loops → Session view',
+          ops: [],
+          note: 'Runs the same Arranger scan + Send to Session path (one undo step via ⌘Z).',
+          action: async () => {
+            if (!tool) return 'Arranger unavailable';
+            const res = await tool.run({ switchView: true });
+            return res && res.ok ? 'Sent ' + res.clipCount + ' loops into ' + res.sceneCount + ' Session scenes · one undo step (⌘Z)' : 'No loops found to send';
+          },
+        },
+        after: 'Your loops are now in <b>Session</b> view (⌘2). Open the <b>Arranger</b> button on the Arrangement toolbar any time to audition or adjust rows.',
+      };
+    }
 
     if (/scan|review|what.*(wrong|fix)|check the mix|mix check/.test(q)) {
       return { say: 'A scan saves the session first, then checks vocal level line to line, harmony balance, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC. It changes nothing by itself.', card: { title: 'Save the session and scan', ops: [], note: HX.mcp.connected ? 'Saves the session, then runs the HypnoMix scan. Opens Review.' : 'Saves the session, then runs the HypnoMix scan (a demo here: nothing is really saved). Opens Review.', action: async () => { HX.runScan(true); return 'Scanning · see Review'; } }, after: 'Findings are in <b>Review</b> (⌘4). Each one has A/B, Approve, Skip and Change; approved fixes go into one new snapshot.' };
@@ -343,10 +362,23 @@
     return { say: 'This is the scripted demo, so I only understand a few requests. In the real app this goes to the Assistant’s model, which sees the session through MCP. Try:', chips: ['Make the lead vocal sit forward', 'More space on the harmonies', 'Clean up the low end', 'Scan the mix'] };
   }
 
+  /* ── registered studio tools callable by the Assistant & command palette ── */
+  HX.assistantTools = HX.assistantTools || {};
+  const arrangeLoopsTool = {
+    name: 'arrange loops',
+    description: 'Scan long takes for the best bar-aligned loops grouped by song part and send them to Session view in one undo step',
+    run: async (opts) => {
+      if (!HX.arranger || !HX.arranger.runAndSend) return { ok: false, error: 'Arranger not loaded' };
+      return HX.arranger.runAndSend(opts || { switchView: true });
+    },
+  };
+  HX.assistantTools['arrange loops'] = arrangeLoopsTool;
+  HX.assistantTools.arrange_loops = arrangeLoopsTool;
+
   /* ── the real Assistant: the app's (chat.py), with the engine's tools; every change is an Approve / Cancel card ── */
   const R = { on: false, total: 0, items: [], pending: null, busy: false, label: '', why: '', ranDaw: false, ranTools: [] };
   HX.realAssistant = R;
-  HX._assistant = { realCard, realAnswer, propose, audition, approve, cancel, cards };      /* a seam for the tests (tests/test_daw_assistant.py runs this file with stand-ins) */
+  HX._assistant = { realCard, realAnswer, propose, audition, approve, cancel, cards, brain, commands };      /* a seam for the tests (tests/test_daw_assistant.py runs this file with stand-ins) */
   function setTag() {
     if (!tagEl) return;
     tagEl.textContent = R.on ? 'LIVE' : 'DEMO';
@@ -544,6 +576,7 @@
       { k: 'Edit', n: 'Undo', kb: '⌘Z', run: HX.undo },
       { k: 'Edit', n: 'Redo', kb: '⇧⌘Z', run: HX.redo },
       { k: 'HypnoMix', n: 'Scan session', kb: '', run: () => HX.runScan() },
+      { k: 'HypnoMix', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
       { k: 'Engine', n: HX.mcp.connected ? 'Disconnect from engine' : 'Connect to engine (MCP)', kb: '', run: () => HX.$('#btnConnect').click() },
     ];
     HX.allTracks().forEach((t) => {

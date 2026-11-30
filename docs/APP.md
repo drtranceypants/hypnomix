@@ -110,6 +110,8 @@ can't touch your real ones.
 
 **Mixer and Arrange.** The mixer strips fill the screen. Each channel has 6 device slots, a 3-band channel EQ (HI, MID, LO) and Reverb and Delay sends. In Arrange, the Reverb and Delay return tracks are collapsed, and Master is pinned at the bottom.
 
+**Arranger (takes to Session loops).** The **Arranger** button at the right end of the Arrangement toolbar (`js/arranger.js`) opens a resizable slide-out panel (260–520 px, keeping the main view at least 360 px wide) backed by `POST /api/daw/arranger` (invoking `hypnomix.session.loopset --json`, with a deterministic Studio stub and Demo mode mock fallback). Pick tracks (long-take tracks selected by default), bar lengths (`2/4/8`), loops per track (default `6`) and Session rows (default `8`, `+ Row` to add more), scan with progress, audition any loop window by looping it on the timeline, toggle checkboxes grouped by song part (`Intro`, `Verse`, `Chorus`, `Bridge`, `Outro`), and click **Send to Session** to populate named Session scenes in one undo step (`HX.commit`). The Assistant registers an `arrange loops` tool (`js/assistant.js`) so requests such as *"find my best loops and put them in Session view"* run the exact same path.
+
 **Turnaround v2 and The Entrancer.** Turnaround v2 adds effects 19–24, banks, chaining, intensity, downbeat ducking and keep-lows. The Entrancer effects are offline (Python) processing only in 0.4.6. The Ableton Live Turnaround device is still v1.
 
 What HypnoMix Studio is, and where it comes from: the wiki article "HypnoMix Studio".
