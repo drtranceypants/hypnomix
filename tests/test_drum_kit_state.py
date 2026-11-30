@@ -1,5 +1,9 @@
 """Tests for LV2 state restoration (`plugins/<id>/state1/state.ttl`) of the bundled default drum kit on import,
-plus opt-in live engine and headless export (`hypnomix9-export`) verification."""
+plus opt-in live engine and headless export (`hypnomix9-export`) verification.
+
+To run the opt-in tests, set `HYPNOMIX_EXPORT_RUN=~/hypnomix-daw/hypnomix-daw/session_utils/run` and
+`HYPNOMIX_LIVE_ENGINE=~/hypnomix-daw/dist-full/Hypnomix.app/Contents/Resources/engine/bin/hypnomix-engine`.
+"""
 import gzip
 import json
 import os
