@@ -132,3 +132,4 @@ button.pg-h:hover { color: var(--tx0); }
 .mpe-fields input, .mpe-fields select { height: 26px; padding: 0 6px; border-radius: var(--r2); border: 1px solid var(--line2); background: var(--bg0); color: var(--tx0); font: inherit; }
 .mpe-refusal { display: flex; flex-direction: column; gap: var(--s3); padding: 8px 10px; border-radius: var(--r2); border: 1px solid var(--bad); background: rgba(220, 60, 60, .08); color: var(--tx0); }
 .mpe-refusal p { margin: 0; color: var(--tx1); font-size: var(--fs-xs); }
+.ptog:disabled { opacity: .45; cursor: not-allowed; }

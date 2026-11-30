@@ -18,10 +18,13 @@
       b.setAttribute('aria-pressed', String(shown));
     };
     set('togTopbar', !app.classList.contains('top-min'));
-    set('togBrowser', !app.classList.contains('browser-min') && !HX.isSimple());
+    const narrow = window.matchMedia && window.matchMedia('(max-width: 1100px)').matches;   /* the layout hides the Library below 1101 px */
+    set('togBrowser', !narrow && !app.classList.contains('browser-min') && !HX.isSimple());
+    { const tb = HX.$('#togBrowser'); if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Left Sidebar (Library & Mini FX) · ⌘⌥B'; } }
     set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
     set('togAssistant', !app.classList.contains('dock-min'));
   };
+  if (window.matchMedia) { const mq = window.matchMedia('(max-width: 1100px)'); if (mq.addEventListener) mq.addEventListener('change', () => HX.syncPanelToggles()); }
   HX.toggleTopbar = function () {
     const on = app.classList.toggle('top-min');
     HX.prefs.set('topMin', !!on);
