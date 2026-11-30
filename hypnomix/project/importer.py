@@ -546,6 +546,7 @@ class Writer(A.Writer):
               modified_with="hypnomix import")
         cfg = A.sub(root, "Config")
         A.sub(cfg, "Option", name="use-region-fades", value=1)
+        A.sub(cfg, "Option", name="native-file-data-format", value="FormatFloat")
         A.sub(cfg, "Option", name="native-file-header-format", value="WAVE")
         A.sub(root, "Metadata")
         sources_el = A.sub(root, "Sources")
