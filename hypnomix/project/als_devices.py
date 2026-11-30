@@ -347,6 +347,15 @@ def chain(track_el, live_major=None, automated=()):
     automated = set(automated or ())
     for d in (list(devs) if devs is not None else []):
         label = device_label(d)
+        if d.tag in ("PluginDevice", "AuPluginDevice"):          # third-party VST3 / AU: `als_plugins.py`
+            from hypnomix.project import als_plugins as AP
+            p, summary, notes = AP.plan(d, automated)
+            if p is None:
+                entries.append(dict(label=label, carried=False, to="", summary="", notes=notes, why=True, kind="plugin"))
+            else:
+                plans.append(p)
+                entries.append(dict(label=label, carried=True, to=p.name, summary=summary, notes=notes, kind="plugin"))
+            continue
         if d.tag not in CARRIERS:
             entries.append(dict(label=label, carried=False, to="", summary="", notes=[]))
             continue
@@ -380,6 +389,9 @@ def chain(track_el, live_major=None, automated=()):
 def write(rt, plan, ids, channels=2):
     """The plug-in as a session Processor under route element `rt` (appended). The engine configures its inputs and
     outputs when it loads the session (no saved port maps), as it does for a plug-in added from the menu."""
+    if hasattr(plan, "fmt"):                                     # a third-party plug-in
+        from hypnomix.project import als_plugins as AP
+        return AP.write(rt, plan, ids)
     uri, ports, width = PLUGINS[plan.name]
     p = ET.SubElement(rt, "Processor", {"id": str(ids()), "name": plan.name, "active": "1" if plan.active else "0",
                                         "user-latency": "0", "use-user-latency": "0", "type": "lv2", "unique-id": uri,

@@ -169,23 +169,35 @@ def device_section(song):
     left out, and the stock devices that could not be carried and why."""
     rows = [("Master (Main track)", song.get("main_entries") or [])] + \
         [(tr["name"], tr.get("device_entries") or []) for tr in song["tracks"]]
-    out = []
+    out, plug = [], []
     for name, ents in rows:
         for e in ents:
-            if e["carried"]:
+            if e.get("kind") == "plugin":
+                plug.append(f"- **{name}**: {e['label']} -> " + (f"carried: {e['summary']}" if e["carried"]
+                            else "NOT carried, rebuild by hand: " + "; ".join(e["notes"])))
+                plug += [f"  - {x}" for x in e["notes"]] if e["carried"] else []
+            elif e["carried"]:
                 out.append(f"- **{name}**: {e['label']} -> {e['to']} ({e['summary']})")
                 out += [f"  - {x}" for x in e["notes"]]
             elif e.get("why"):
                 out.append(f"- **{name}**: {e['label']} NOT carried: " + "; ".join(e["notes"]))
-    if not out:
-        return []
-    from hypnomix.project import als_devices as AD
-    live = _join_names(_carried_device_names())
-    studio = _join_names(AD.PLUGINS.keys())
-    return ["## Devices carried", "",
-            f"{live} come across as HypnoMix Studio's {studio}, in the same place in the chain, with their settings. "
-            "Close to Live, not the same sound: compare by ear. What a plug-in could not take is listed under it.",
-            "", *out, ""]
+    res = []
+    if out:
+        from hypnomix.project import als_devices as AD
+        live = _join_names(_carried_device_names())
+        studio = _join_names(AD.PLUGINS.keys())
+        res += ["## Devices carried", "",
+                f"{live} come across as HypnoMix Studio's {studio}, in the same place in the chain, with their settings. "
+                "Close to Live, not the same sound: compare by ear. What a plug-in could not take is listed under it.",
+                "", *out, ""]
+    if plug:
+        res += ["## Plug-ins carried", "",
+                "Each third-party VST3 or AU plug-in that is installed on this computer is loaded as the same plug-in "
+                "on the same track, in the same place in the chain, with the state Live saved in the set (switched off "
+                "stays switched off). One that is not installed here, or whose saved state could not be read, is "
+                "listed as not carried. VST2 plug-ins are not loaded. A plug-in's parameter automation is not carried.",
+                "", *plug, ""]
+    return res
 
 
 def devices(t):
@@ -1186,7 +1198,7 @@ class Writer:
         dtype = "midi" if kind == "midi" else "audio"
         if kind == "midi":
             self.io(rt, name, "Input", 1, "midi")
-            if tr.get("_default_kit"):
+            if tr.get("_default_kit") or tr.get("_inst"):
                 con = {0: [f"{out_to}/audio_in 1"], 1: [f"{out_to}/audio_in 2"]} if out_to else None
                 self.io(rt, name, "Output", 2, "audio", con)
             else:
@@ -1220,11 +1232,11 @@ class Writer:
                      type="trim")
             alist(sub(tp, "Automation"), self.ids, "trim", None, "Logarithmic")
             sub(tp, "Controllable", name="trimcontrol", id=self.ids(), flags="GainLike", value=1)
-        if kind != "midi":                  # EQ Eight, Glue Compressor, Saturator: where Live has them, before the sends
+        if kind != "midi" or tr.get("_inst"):   # carried devices and plug-ins: where Live has them, before the sends
             from hypnomix.project import als_devices as AD
             for plan in tr.get("plans", []):
                 AD.write(rt, plan, self.ids, channels=2)
-        sends = tr.get("aux", []) if kind != "midi" else []      # no instrument here: nothing to send yet
+        sends = tr.get("aux", []) if kind != "midi" or tr.get("_inst") else []   # no instrument: nothing to send yet
         for s in [s for s in sends if s["pre"]]:
             self.send(rt, s)
         amp = sub(rt, "Processor", id=self.ids(), name="Amp", active=1, user_latency=0, use_user_latency=0, type="amp")
@@ -1655,13 +1667,32 @@ class Writer:
             return p
 
         master = dict(song["main"], ardour_name="Master", colour=None, rid=self.ids(), inputs={}, devices=[])
+        # devices HypnoMix Studio's own plug-ins can take (`als_devices.py`) and the installed VST3 / AU plug-ins
+        # (`als_plugins.py`): planned per route, listed in the report. A MIDI track gets its chain only when it holds a
+        # plug-in instrument (the rest of a MIDI track's devices are not carried).
+        from hypnomix.project import als_devices as AD
+        main_el = song["root"].find(".//MainTrack")
+        if main_el is None:
+            main_el = song["root"].find(".//MasterTrack")
+        for tr, el in [(master, main_el)] + [(x, x["el"]) for x in tracks]:
+            if (tr.get("kind") == "group" and not tr.get("bus")) or el is None:
+                tr["plans"], tr["device_entries"] = [], []
+                continue
+            tr["plans"], tr["device_entries"] = AD.chain(el, song.get("live_major"), tr.get("other_auto"))
+            if tr.get("kind") == "midi":
+                if any(getattr(p, "instrument", False) for p in tr["plans"]):
+                    tr["_inst"] = True
+                else:
+                    tr["plans"], tr["device_entries"] = [], []
+        song["main_entries"] = master["device_entries"]
+
         master_ins = {0: [], 1: []}
         bus_ins = {}
         out_of = {}
         for tr in tracks:
             if tr["kind"] == "group" and not tr["bus"]:
                 continue
-            if tr["kind"] == "midi":
+            if tr["kind"] == "midi" and not tr.get("_inst"):
                 from hypnomix.project import drum_kit as DK
                 if DK.is_drum_track(tr):
                     try:
@@ -1726,18 +1757,6 @@ class Writer:
             tr["rg_id"] = self.ids()
             for k in kids:
                 k["route_group"] = tr["ardour_name"]
-
-        # devices HypnoMix Studio's own plug-ins can take (`als_devices.py`): planned per route, listed in the report
-        from hypnomix.project import als_devices as AD
-        main_el = song["root"].find(".//MainTrack")
-        if main_el is None:
-            main_el = song["root"].find(".//MasterTrack")
-        for tr, el in [(master, main_el)] + [(x, x["el"]) for x in tracks]:
-            if tr.get("kind") == "midi" or (tr.get("kind") == "group" and not tr.get("bus")) or el is None:
-                tr["plans"], tr["device_entries"] = [], []
-                continue
-            tr["plans"], tr["device_entries"] = AD.chain(el, song.get("live_major"), tr.get("other_auto"))
-        song["main_entries"] = master["device_entries"]
 
         # routes, in Live's order (master first)
         self.route(routes, master, "master", 0, None)
@@ -1842,13 +1861,14 @@ def report_md(song, w, f, sr):
         L += [""]
     L += device_section(song)
     L += ["## Not carried: rebuild by hand", "",
-          f"- **Devices and plug-ins are not carried**, except {_join_names(_carried_device_names())} (above). "
-          "Each track's Live devices are listed below; no equivalent was guessed. Until the rest is rebuilt the "
+          f"- **Devices are not carried**, except {_join_names(_carried_device_names())} and the installed VST3 and "
+          "AU plug-ins (above). Each track's Live devices are listed below; no equivalent was guessed. Until the rest is rebuilt the "
           "session will not sound like the Live mix.",
           "- **Pan law:** Live's pan and HypnoMix Studio's stereo panner differ off-centre; positions are carried as they "
           "are (centred tracks are identical).",
           "- Take lanes, Session-view clips and device automation are not carried (counts below).",
-          "- **MIDI tracks** carry their notes but no instrument (and so no sends yet): load one and add the sends.",
+          "- **MIDI tracks** carry their notes but no instrument (and so no sends yet): load one and add the sends. "
+          "Only a track whose instrument is an installed VST3 or AU plug-in (above) has it, and its sends.",
           "- **Automation** keeps every point; between points HypnoMix Studio's curve can differ a little from Live's.",
           "- **Clip volume envelopes** become region gain envelopes (Live's value read as a gain factor); this has "
           "not been checked against Live's own playback yet.",
@@ -1912,7 +1932,7 @@ def report_md(song, w, f, sr):
     L += ["## Tracks", "", "| # | Track | Kind | Here | Fader | Regions | Live devices (carried ones say what as) | Other |",
           "|---|---|---|---|---|---|---|---|"]
     for i, tr in enumerate(song["tracks"], 1):
-        here = {"audio": "audio track", "midi": "MIDI track (no instrument)", "return": "bus + aux sends",
+        here = {"audio": "audio track", "midi": "MIDI track (plug-in instrument)" if tr.get("_inst") else "MIDI track (no instrument)", "return": "bus + aux sends",
                 "group": "route group + bus" if tr.get("bus") else "route group only"}[tr["kind"]]
         if tr.get("parent"):
             here += f", in {tr['parent']['name']}"
@@ -2097,8 +2117,8 @@ def main(argv=None):
             print(f"  ! {n} {label} (listed in the report)")
     carried = sum(1 for tr in w.song["tracks"] for e in tr.get("device_entries", []) if e["carried"]) + \
         sum(1 for e in w.song.get("main_entries", []) if e["carried"])
-    print(f"  {carried} device(s) carried as HypnoMix Studio plug-ins ({', '.join(_carried_device_names())}); every "
-          "other device is listed in the report, not carried")
+    print(f"  {carried} device(s) carried as HypnoMix Studio plug-ins ({', '.join(_carried_device_names())}) or "
+          "as the same installed VST3 / AU plug-in; every other device is listed in the report, not carried")
 
 
 if __name__ == "__main__":
