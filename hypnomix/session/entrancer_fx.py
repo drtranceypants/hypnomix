@@ -194,16 +194,60 @@ def _pump_env(n, sr, bpm, downbeat_s, depth):
     return env[:, None]
 
 
+def _butter2(x, sr, fc, kind):
+    """2-pole Butterworth (Q 0.707) low- or high-pass, run as a truncated impulse response through an FFT
+    (the same method as turnaround_fx._lowpass; a real-time port runs the biquad itself)."""
+    fc = min(max(float(fc), 20.0), 0.45 * sr)
+    w0 = 2 * math.pi * fc / sr
+    al = math.sin(w0) / (2 * (1 / math.sqrt(2)))
+    c = math.cos(w0)
+    if kind == "lp":
+        b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0
+    else:
+        b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0
+    a0 = 1 + al; a1 = -2 * c; a2 = 1 - al
+    b0, b1, b2, a1, a2 = b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    h = np.zeros(16384)
+    x1 = x2 = y1 = y2 = 0.0
+    for i in range(len(h)):
+        xi = 1.0 if i == 0 else 0.0
+        y = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        h[i] = y
+        x2, x1, y2, y1 = x1, xi, y1, y
+    n = len(x)
+    nfft = 1 << int(math.ceil(math.log2(n + len(h))))
+    H = np.fft.rfft(h, nfft)
+    out = np.empty_like(x)
+    for ch in range(x.shape[1]):
+        out[:, ch] = np.fft.irfft(np.fft.rfft(x[:, ch], nfft) * H, nfft)[:n]
+    return out
+
+
+def _lr4(x, sr, fc):
+    """Linkwitz-Riley 24 dB/oct crossover: (low, high). low + high is an allpass of x (flat level)."""
+    return (_butter2(_butter2(x, sr, fc, "lp"), sr, fc, "lp"),
+            _butter2(_butter2(x, sr, fc, "hp"), sr, fc, "hp"))
+
+
+def _isolator_bands(x, sr, f_lo=250.0, f_hi=2500.0):
+    """Low, mid and high bands of a 3-band LR4 isolator. The low band goes through the f_hi crossover's allpass
+    too, so all three are phase-aligned and low + mid + high has a flat level (an allpass of x)."""
+    lo, rest = _lr4(x, sr, f_lo)
+    mid, hi = _lr4(rest, sr, f_hi)
+    lo_l, lo_h = _lr4(lo, sr, f_hi)
+    return lo_l + lo_h, mid, hi
+
+
 def _isolator_eq(x, sr, low=1.0, mid=1.0, high=1.0, f_lo=250.0, f_hi=2500.0):
-    """3-band DJ Isolator EQ (full kill at 0.0, unity at 1.0, +6 dB at 2.0)."""
+    """3-band DJ Isolator EQ (full kill at 0.0, unity at 1.0, +6 dB at 2.0). Returns (eq'd, aligned dry): the
+    aligned dry is the same allpass the bands sum to, so a dry/wet mix with it does not comb. Unity on all three
+    bands returns x itself for both (exact dry)."""
     low, mid, high = float(low), float(mid), float(high)
     if abs(low - 1.0) < 1e-4 and abs(mid - 1.0) < 1e-4 and abs(high - 1.0) < 1e-4:
-        return x
-    lo_band = _lowpass(x, sr, f_lo)
-    lo_mid = _lowpass(x, sr, f_hi)
-    mid_band = lo_mid - lo_band
-    hi_band = x - lo_mid
-    return lo_band * max(0.0, low) + mid_band * max(0.0, mid) + hi_band * max(0.0, high)
+        return x, x
+    lo_band, mid_band, hi_band = _isolator_bands(x, sr, f_lo, f_hi)
+    aligned = lo_band + mid_band + hi_band
+    return lo_band * max(0.0, low) + mid_band * max(0.0, mid) + hi_band * max(0.0, high), aligned
 
 
 def _params(**kw):
@@ -296,7 +340,7 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
         return x.copy()
 
     # 3-Band DJ Isolator EQ (applied pre-crossover so full bass kill works even when keep_lows=True)
-    x_eq = _isolator_eq(x2, sr, p["iso_low"], p["iso_mid"], p["iso_high"])
+    x_eq, x_dry = _isolator_eq(x2, sr, p["iso_low"], p["iso_mid"], p["iso_high"])
 
     if p["keep_lows"]:
         lo = _lowpass(x_eq, sr, p["keep_lows_hz"])
@@ -334,11 +378,13 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
 
     warmth = float(p["warmth"]) * tr
     if warmth > 1e-4:
+        # Saturation, not a level change: divide by the drive so quiet material passes at unity gain and only the
+        # peaks are rounded off. (Dividing by tanh(drive) instead turned warmth 1.0 into about +8 dB of gain.)
         drive = 1.0 + 1.5 * warmth
-        proc = np.tanh(proc * drive) / math.tanh(drive)
+        proc = np.tanh(proc * drive) / drive
 
     wet_full = lo + proc
-    out = x2 * (1.0 - mix) + wet_full * mix
+    out = x_dry * (1.0 - mix) + wet_full * mix
     return out[:, 0] if mono else out
 
 

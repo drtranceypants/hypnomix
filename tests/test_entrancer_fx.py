@@ -76,6 +76,52 @@ class EntrancerFxTests(unittest.TestCase):
         assert np.isfinite(y_w).all() and np.abs(y_w).max() < 5.0
         assert np.abs(y_w - x).max() > 0.1
 
+    # Found on a real vocal stem (0.4.6 real-song try): the first isolator subtracted 2-pole low-passes, so a
+    # "kill" left most of the band (low kill: the low band did not drop at all) and warmth 1.0 was +8 dB of gain.
+    @staticmethod
+    def _band_db(y, lo, hi):
+        m = y if y.ndim == 1 else y.mean(axis=1)
+        spec = np.abs(np.fft.rfft(m)) ** 2
+        f = np.fft.rfftfreq(len(m), 1.0 / SR)
+        k = (f >= lo) & (f < hi)
+        return 10 * np.log10(spec[k].sum() + 1e-30)
+
+    def _noise(self, sec=3.0):
+        rng = np.random.default_rng(46)
+        s = rng.standard_normal(int(SR * sec)) * 0.1
+        return np.stack([s, s], axis=1)
+
+    def test_isolator_kills_the_whole_band(self):
+        x = self._noise()
+        cut = int(0.5 * SR)                                   # skip the filters' start-up
+        for kw, (lo, hi), other in (({"iso_low": 0.0}, (40, 120), (700, 1200)),
+                                    ({"iso_mid": 0.0}, (700, 1200), (6000, 12000)),
+                                    ({"iso_high": 0.0}, (6000, 12000), (40, 120))):
+            y = E.render(x, SR, BPM, trance=0.0, **kw)
+            drop = self._band_db(x[cut:], lo, hi) - self._band_db(y[cut:], lo, hi)
+            kept = self._band_db(x[cut:], *other) - self._band_db(y[cut:], *other)
+            assert drop > 20.0, (kw, drop)
+            assert abs(kept) < 1.0, (kw, kept)
+
+    def test_isolator_near_unity_keeps_a_flat_level(self):
+        x = self._noise()
+        cut = int(0.5 * SR)
+        y = E.render(x, SR, BPM, trance=0.0, iso_high=0.999)
+        for band in ((40, 120), (300, 600), (1500, 3500), (6000, 12000)):
+            assert abs(self._band_db(y[cut:], *band) - self._band_db(x[cut:], *band)) < 0.5, band
+
+    def test_warmth_saturates_without_a_level_jump(self):
+        off = dict(trance=1.0, filter_drift=0.0, reverb_mix=0.0, delay_mix=0.0, phaser_mix=0.0, width_mod=0.0,
+                   keep_lows=False)
+        quiet = rich_signal(2.0) * 0.03                       # about -30 dBFS
+        yq = E.render(quiet, SR, BPM, warmth=1.0, **off)
+        rms = lambda v: 20 * np.log10(np.sqrt((v ** 2).mean()))
+        assert abs(rms(yq) - rms(quiet)) < 0.5, rms(yq) - rms(quiet)
+        loud = rich_signal(2.0)
+        yl = E.render(loud, SR, BPM, warmth=1.0, **off)
+        assert np.abs(yl).max() < np.abs(loud).max()        # the peaks are rounded off, not raised
+        assert self._band_db(yl, 230, 250) > self._band_db(loud, 230, 250) + 20   # 3rd harmonic of the 80 Hz tone
+
 
 if __name__ == "__main__":
     unittest.main()
