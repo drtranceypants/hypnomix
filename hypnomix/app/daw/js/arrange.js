@@ -408,9 +408,10 @@
         tool('.zb#locPrevBtn', '◀', 'Jump to previous locator', () => { if (HX.locators) HX.locators.jumpPrev(); }, { 'aria-label': 'Previous locator' }),
         tool('#locSetBtn', 'Set', 'Add a locator at the playhead', () => { if (HX.locators) HX.locators.add(); }, { 'aria-label': 'Set locator at playhead' }),
         tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })),
-      tool('#addTrackBtn', 'Add track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
-      tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes (onto a track, or below the tracks for new ones)', openImport, { style: { marginLeft: 'auto' } }));
-    root.append(h('div.arr-top', null, tools, topLeft));
+    const cornerTools = h('div.arr-corner', null,
+      tool('#addTrackBtn', '+ Track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
+      tool('#importBtn', 'Import…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes', openImport));
+    root.append(h('div.arr-top', null, tools, topLeft, cornerTools));
     lanesCv = h('canvas');
     ph = h('div.playhead');
     emptyHint = h('div.arr-empty', { role: 'status' }, 'No tracks yet: Add track, or drop audio files here');
