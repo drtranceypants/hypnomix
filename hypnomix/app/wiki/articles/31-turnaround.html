@@ -44,7 +44,20 @@ teaser: HypnoMix Turnaround adds turnarounds, glitches and fills to a repeating 
 <p>Every cut gets a short fade, so fills never click, and the timing follows Live's transport.</p>
 
 <h3>Hear it offline: turnaround</h3>
-<p><code>hypnomix turnaround LOOP.wav --bpm 124</code> renders the same fills onto a loop file without opening Live, with the same controls as flags (<code>--cycle</code>, <code>--where</code>, <code>--level</code>, <code>--chance</code>, <code>--evolve</code>, <code>--weights repeat=3,echo=0</code>, <code>--seed</code>, <code>--mix</code>). The same seed gives the same fills as the device. <code>--json</code> writes the pattern it chose.</p>
+<p><code>hypnomix turnaround fx LOOP.wav --bpm 124</code> renders the same fills onto a loop file without opening Live, with the same controls as flags (<code>--cycle</code>, <code>--where</code>, <code>--level</code>, <code>--chance</code>, <code>--evolve</code>, <code>--weights repeat=3,echo=0</code>, <code>--seed</code>, <code>--mix</code>). The same seed gives the same fills as the device. <code>--json</code> writes the pattern it chose.</p>
+
+<h3>Built-in presets</h3>
+<p>Use <code>--preset NAME</code> (or <code>--list-presets</code>) on the CLI, or pick a template from the <b>Preset</b> slider (<code>0 = Custom</code>, <code>1..7</code>) in the REAPER JSFX plugin. Any flag you pass alongside <code>--preset</code> overrides just that parameter.</p>
+<div class="tablewrap"><table>
+<tr><th>Preset</th><th>JSFX</th><th>Character</th></tr>
+<tr><td><code>subtle_groove</code></td><td>1 · Subtle Groove</td><td>8-bar cycle, short 4-step fills, gentle repeats, filters, and echoes at 75% wet</td></tr>
+<tr><td><code>club_build</code></td><td>2 · Club Build</td><td>4-bar club turnaround with snare rolls, filter sweeps, drops, and risers</td></tr>
+<tr><td><code>dub_throw</code></td><td>3 · Dub Throw</td><td>Spacious dub and tape echo throws ringing across the downbeat</td></tr>
+<tr><td><code>glitch_hop</code></td><td>4 · Glitch Hop</td><td>Choppy, syncopated stutters, reverses, gates, bit-crush, and rearranged steps</td></tr>
+<tr><td><code>trance_lift</code></td><td>5 · Trance Lift</td><td>Long 8-bar euphoric lifts with rolls, filter sweeps, gates, and diffuse washes</td></tr>
+<tr><td><code>vinyl_dj</code></td><td>6 · Vinyl DJ</td><td>Turntable tricks: tape stops, half-time, backspins, scratches, and jet flanger</td></tr>
+<tr><td><code>wild_break</code></td><td>7 · Wild Break</td><td>High-energy, dense multi-effect chaos across the final bar of every 4-bar phrase</td></tr>
+</table></div>
 
 <h3>Clean loop edges: loopedges</h3>
 <p><code>hypnomix loopedges FILE --bpm 124 --bar 9 --bars 4</code> cuts a loop so its first downbeat sits exactly at the clip start and nothing of the next bar's first hit leaks onto the end. It works on audio (WAV, FLAC, AIFF) and on MIDI files. Use <code>--downbeat</code> for where bar 1 starts in seconds, <code>--bpb</code> for beats per bar and <code>--fade-ms</code> for the edge fades.</p>

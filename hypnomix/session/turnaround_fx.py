@@ -8,8 +8,9 @@ you give them a weight) tape echo, ping-pong, dub throw, spiral delay, backspin,
 ends exactly at the next downbeat, which is never touched. Constant tempo only.
 
 Usage:
-  hypnomix turnaround fx IN.wav --bpm 120 [--downbeat 0.0] [--cycle 4] [--where 8] [--level 1]
-                         [--seed 1] [--chance 0.75] [--evolve 1] [--no-grow] [--beats-per-bar 4]
+  hypnomix turnaround fx IN.wav --bpm 120 [--preset NAME] [--list-presets] [--downbeat 0.0]
+                         [--cycle 4] [--where 8] [--level 1] [--seed 1] [--chance 0.75]
+                         [--evolve 1] [--no-grow] [--beats-per-bar 4]
                          [--weights repeat=3,roll=2,crush=0 ...] [--no-keep-lows] [--mix 1]
                          [--humanise-ms 1.5] [--out OUT.wav] [--json PATTERNS.json]
 
@@ -43,6 +44,55 @@ FADE_MS = 3.0                   # spec: click safety, segment fade in/out
 RESTART_MS = 2.0                # spec: click safety, repeat restart fade
 MAXW = 32                       # spec: grow cap (steps)
 MAXLEVEL = 3
+
+
+def _preset_weights(**active):
+    w = {name: 0 for name in IDS}
+    for name, val in active.items():
+        if name not in IDS:
+            raise ValueError(f"unknown effect in preset: {name!r}")
+        w[name] = val
+    return w
+
+
+PRESETS = {
+    "subtle_groove": dict(
+        description="Light, tasteful phrase-end movement with gentle repeats, filters, and echoes",
+        cycle=8, where=4, grow=True, chance=0.55, level=1, evolve=2, mix=0.75,
+        weights=_preset_weights(repeat=3, filter=3, echo=2, drop=1, reverse=1),
+    ),
+    "club_build": dict(
+        description="Classic 4-bar club turnaround with snare rolls, filter sweeps, drops, and risers",
+        cycle=4, where=8, grow=True, chance=0.80, level=2, evolve=1, mix=1.0,
+        weights=_preset_weights(roll=4, repeat=3, filter=3, drop=2, echo=2, riser_noise=2, reverse=1),
+    ),
+    "dub_throw": dict(
+        description="Spacious dub and tape echo throws ringing across the downbeat",
+        cycle=8, where=8, grow=False, chance=0.70, level=1, evolve=1, mix=0.90,
+        weights=_preset_weights(echo=4, dub=4, tape=3, pingpong=2, filter=2, drop=1, reverb_wash=2),
+    ),
+    "glitch_hop": dict(
+        description="Choppy, syncopated stutters, reverses, gates, bit-crush, and rearranged steps",
+        cycle=4, where=8, grow=True, chance=0.85, level=2, evolve=1, mix=1.0,
+        weights=_preset_weights(repeat=3, reverse=3, gate=3, crush=2, rearrange=3, pitch_stutter=2, gran_freeze=2),
+    ),
+    "trance_lift": dict(
+        description="Long 8-bar euphoric lifts with rolls, filter sweeps, gates, and diffuse washes",
+        cycle=8, where=16, grow=True, chance=0.80, level=2, evolve=2, mix=0.95,
+        weights=_preset_weights(roll=3, filter=4, gate=3, echo=2, reverb_wash=3, riser_noise=3, reverse_delay=2),
+    ),
+    "vinyl_dj": dict(
+        description="Classic turntable moves: tape stops, half-time, backspins, scratches, and jet flanger",
+        cycle=4, where=8, grow=True, chance=0.75, level=2, evolve=1, mix=1.0,
+        weights=_preset_weights(tapestop=4, halftime=3, backspin=3, scratch=3, jet=2, drop=2, filter=2, reverse=1),
+    ),
+    "wild_break": dict(
+        description="High-energy, dense multi-effect chaos across the final bar of every 4-bar phrase",
+        cycle=4, where=16, grow=True, chance=0.95, level=3, evolve=1, mix=1.0,
+        weights=_preset_weights(repeat=3, roll=3, reverse=2, tapestop=2, halftime=2, drop=2,
+                                filter=2, gate=2, crush=2, echo=2, rearrange=3, spiral=2, comb_buzz=2),
+    ),
+}
 
 _M = 2147483647
 _A = 16807
@@ -662,11 +712,29 @@ def _params(**kw):
              weights=None, keep_lows=True, keep_lows_hz=150.0, mix=1.0, humanise_ms=1.5,
              bank_weights=None, locked_effect=None, excluded_effects=None,
              chain_delay=False, chain_delay_mix=0.45, chain_delay_effect=None,
-             intensity=None, duck_downbeat=0.0, safety_clip=True)
+             intensity=None, duck_downbeat=0.0, safety_clip=True, preset=None)
     bad = set(kw) - set(p)
     if bad:
         raise TypeError("unknown parameter: " + ", ".join(sorted(bad)))
-    p.update(kw)
+    preset_name = kw.get("preset")
+    if preset_name is not None:
+        if preset_name not in PRESETS:
+            raise ValueError(f"unknown preset {preset_name!r} (one of: {', '.join(PRESETS)})")
+        preset_cfg = {k: v for k, v in PRESETS[preset_name].items() if k != "description"}
+        p.update(preset_cfg)
+        if "weights" in preset_cfg and preset_cfg["weights"] is not None:
+            p["weights"] = dict(preset_cfg["weights"])
+    for k, v in kw.items():
+        if k == "weights" and v is not None and p["weights"] is not None:
+            merged = dict(p["weights"])
+            if hasattr(v, "items"):
+                merged.update(v)
+            else:
+                for idx, val in enumerate(v, 1):
+                    merged[EFFECTS[idx]] = val
+            p["weights"] = merged
+        elif v is not None or k not in ("cycle", "where", "level", "chance", "evolve", "grow", "mix", "weights"):
+            p[k] = v
     if p["intensity"] is not None:
         inten = min(max(float(p["intensity"]), 0.0), 1.0)
         p["chance"] = 0.25 + 0.75 * inten
@@ -808,6 +876,11 @@ def plan(n, sr, bpm, downbeat_s=0.0, **params):
     return out
 
 
+def _print_presets():
+    for name, cfg in PRESETS.items():
+        print(f"  {name:<15} {cfg['description']}")
+
+
 # ---------------------------------------------------------------- CLI
 def main():
     import soundfile as sf
@@ -815,20 +888,25 @@ def main():
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
+    if argv[0] == "--list-presets":
+        _print_presets()
+        return 0
     if argv[0] != "fx":
         print("hypnomix turnaround: unknown subcommand %r (try: fx)" % argv[0], file=sys.stderr)
         return 2
     ap = argparse.ArgumentParser(prog="hypnomix turnaround fx", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("infile")
-    ap.add_argument("--bpm", type=float, required=True)
+    ap.add_argument("infile", nargs="?")
+    ap.add_argument("--bpm", type=float, default=None)
+    ap.add_argument("--preset", choices=list(PRESETS), default=None, help="apply a built-in turnaround preset")
+    ap.add_argument("--list-presets", action="store_true", help="list built-in presets and exit")
     ap.add_argument("--downbeat", type=float, default=0.0, help="seconds to the first downbeat")
-    ap.add_argument("--cycle", type=int, default=4, choices=(4, 8, 16))
-    ap.add_argument("--where", type=int, default=8, help="window in steps: 4, 8, 16 or 32")
-    ap.add_argument("--level", type=int, default=1, choices=(1, 2, 3))
+    ap.add_argument("--cycle", type=int, default=None, choices=(4, 8, 16))
+    ap.add_argument("--where", type=int, default=None, help="window in steps: 4, 8, 16 or 32")
+    ap.add_argument("--level", type=int, default=None, choices=(1, 2, 3))
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--chance", type=float, default=0.75)
-    ap.add_argument("--evolve", type=int, default=1, help="new pattern every N fills; 0 = never")
+    ap.add_argument("--chance", type=float, default=None)
+    ap.add_argument("--evolve", type=int, default=None, help="new pattern every N fills; 0 = never")
     ap.add_argument("--no-grow", action="store_true")
     ap.add_argument("--beats-per-bar", type=int, default=4)
     ap.add_argument("--weights", default="", help="e.g. repeat=3,crush=1,echo=0 (0 = off)")
@@ -842,11 +920,18 @@ def main():
     ap.add_argument("--no-keep-lows", action="store_true")
     ap.add_argument("--keep-lows-hz", type=float, default=150.0)
     ap.add_argument("--duck-downbeat", type=float, default=0.0, help="0..1 tail ducking depth on next downbeat")
-    ap.add_argument("--mix", type=float, default=1.0)
+    ap.add_argument("--mix", type=float, default=None)
     ap.add_argument("--humanise-ms", type=float, default=1.5)
     ap.add_argument("--out")
     ap.add_argument("--json")
     a = ap.parse_args(argv[1:])
+    if a.list_presets:
+        _print_presets()
+        return 0
+    if not a.infile:
+        ap.error("the following arguments are required: infile")
+    if a.bpm is None:
+        ap.error("the following arguments are required: --bpm")
     wts = {}
     for part in filter(None, a.weights.split(",")):
         k, _, v = part.partition("=")
@@ -863,8 +948,9 @@ def main():
         bwts[k] = float(v)
     excl = [k.strip() for k in filter(None, a.exclude.split(","))] or None
     x, sr = sf.read(a.infile, dtype="float64", always_2d=False)
-    prm = dict(cycle=a.cycle, where=a.where, level=a.level, seed=a.seed, chance=a.chance, evolve=a.evolve,
-               grow=not a.no_grow, beats_per_bar=a.beats_per_bar, weights=wts or None,
+    prm = dict(preset=a.preset, cycle=a.cycle, where=a.where, level=a.level, seed=a.seed,
+               chance=a.chance, evolve=a.evolve, grow=False if a.no_grow else None,
+               beats_per_bar=a.beats_per_bar, weights=wts or None,
                bank_weights=bwts or None, locked_effect=a.lock, excluded_effects=excl,
                chain_delay=a.chain_delay, chain_delay_mix=a.chain_delay_mix,
                chain_delay_effect=a.chain_delay_effect, intensity=a.intensity,

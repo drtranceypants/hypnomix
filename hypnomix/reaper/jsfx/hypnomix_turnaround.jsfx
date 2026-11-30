@@ -29,6 +29,7 @@ slider19:w_gate=1<0,10,1>Weight: Gate
 slider20:w_crush=0<0,10,1>Weight: Crush
 slider21:w_echo=1<0,10,1>Weight: Echo
 slider22:w_rearrange=2<0,10,1>Weight: Rearrange
+slider23:preset=0<0,7,1{Custom,Subtle Groove,Club Build,Dub Throw,Glitch Hop,Trance Lift,Vinyl DJ,Wild Break}>Preset
 
 in_pin:left input
 in_pin:right input
@@ -77,6 +78,8 @@ hl = 0; hr = 0; hcount = 0;
 // Echo 4 kHz low-pass state
 elp_l = 0; elp_r = 0;
 
+last_preset = 0;
+
 function clamp(v, lo, hi) (
   v < lo ? lo : v > hi ? hi : v;
 );
@@ -114,6 +117,45 @@ function sync_weights() (
   wts_mem[11] = w_rearrange;
 );
 
+function apply_preset(p) (
+  p == 1 ? (
+    // Subtle Groove
+    phrase = 8; where = 4; grow = 1; chance = 0.55; level = 1; evolve = 2; wet = 0.75;
+    w_repeat = 3; w_roll = 0; w_reverse = 1; w_tapestop = 0; w_halftime = 0;
+    w_drop = 1; w_filter = 3; w_gate = 0; w_crush = 0; w_echo = 2; w_rearrange = 0;
+  ) : p == 2 ? (
+    // Club Build
+    phrase = 4; where = 8; grow = 1; chance = 0.80; level = 2; evolve = 1; wet = 1.0;
+    w_repeat = 3; w_roll = 4; w_reverse = 1; w_tapestop = 0; w_halftime = 0;
+    w_drop = 2; w_filter = 3; w_gate = 0; w_crush = 0; w_echo = 2; w_rearrange = 0;
+  ) : p == 3 ? (
+    // Dub Throw
+    phrase = 8; where = 8; grow = 0; chance = 0.70; level = 1; evolve = 1; wet = 0.90;
+    w_repeat = 0; w_roll = 0; w_reverse = 0; w_tapestop = 0; w_halftime = 0;
+    w_drop = 1; w_filter = 2; w_gate = 0; w_crush = 0; w_echo = 5; w_rearrange = 0;
+  ) : p == 4 ? (
+    // Glitch Hop
+    phrase = 4; where = 8; grow = 1; chance = 0.85; level = 2; evolve = 1; wet = 1.0;
+    w_repeat = 3; w_roll = 0; w_reverse = 3; w_tapestop = 0; w_halftime = 0;
+    w_drop = 0; w_filter = 0; w_gate = 3; w_crush = 2; w_echo = 0; w_rearrange = 3;
+  ) : p == 5 ? (
+    // Trance Lift
+    phrase = 8; where = 16; grow = 1; chance = 0.80; level = 2; evolve = 2; wet = 0.95;
+    w_repeat = 0; w_roll = 3; w_reverse = 0; w_tapestop = 0; w_halftime = 0;
+    w_drop = 0; w_filter = 4; w_gate = 3; w_crush = 0; w_echo = 3; w_rearrange = 0;
+  ) : p == 6 ? (
+    // Vinyl DJ
+    phrase = 4; where = 8; grow = 1; chance = 0.75; level = 2; evolve = 1; wet = 1.0;
+    w_repeat = 0; w_roll = 0; w_reverse = 1; w_tapestop = 4; w_halftime = 3;
+    w_drop = 2; w_filter = 2; w_gate = 0; w_crush = 0; w_echo = 0; w_rearrange = 0;
+  ) : p == 7 ? (
+    // Wild Break
+    phrase = 4; where = 16; grow = 1; chance = 0.95; level = 3; evolve = 1; wet = 1.0;
+    w_repeat = 3; w_roll = 3; w_reverse = 2; w_tapestop = 2; w_halftime = 2;
+    w_drop = 2; w_filter = 2; w_gate = 2; w_crush = 2; w_echo = 2; w_rearrange = 3;
+  );
+);
+
 function update_lp150() local(w0, cs, al, a0) (
   w0 = 2 * $pi * 150 / srate;
   cs = cos(w0);
@@ -129,6 +171,10 @@ update_lp150();
 sync_weights();
 
 @slider
+preset != last_preset ? (
+  last_preset = preset;
+  preset > 0 ? apply_preset(preset);
+);
 sync_weights();
 update_lp150();
 

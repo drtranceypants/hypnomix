@@ -317,6 +317,64 @@ class TurnaroundFx(unittest.TestCase):
             tail = y[-SR:]
             assert tail.size and (np.abs(tail).max() == 0.0 or 20 * np.log10(np.sqrt((tail ** 2).mean())) < -90), e
 
+    def test_presets_catalog_and_render(self):
+        expected = ("subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break")
+        self.assertEqual(tuple(T.PRESETS.keys()), expected)
+        x = tone(SR * 18)  # 9 bars at 120 BPM (covers both 4-bar and 8-bar cycles)
+        for name, cfg in T.PRESETS.items():
+            self.assertTrue(cfg.get("description"), name)
+            self.assertIn(cfg["cycle"], (4, 8, 16))
+            self.assertTrue(1 <= cfg["where"] <= 32)
+            self.assertIn(cfg["level"], (1, 2, 3))
+            self.assertTrue(0.0 < cfg["chance"] <= 1.0)
+            self.assertTrue(0.0 < cfg["mix"] <= 1.0)
+            self.assertTrue(any(v > 0 for v in cfg["weights"].values()), name)
+            fills = T.plan(len(x), SR, BPM, 0.0, preset=name, seed=2)
+            self.assertTrue(len(fills) >= 1, name)
+            y = T.render(x, SR, BPM, 0.0, preset=name, seed=2, humanise_ms=0.0)
+            self.assertEqual(y.shape, x.shape)
+            self.assertTrue(np.isfinite(y).all(), name)
+
+    def test_preset_unknown_and_overrides(self):
+        with self.assertRaises(ValueError):
+            T._params(preset="nonexistent_preset")
+        p = T._params(preset="dub_throw", cycle=4, mix=0.5, weights={"repeat": 5})
+        self.assertEqual(p["cycle"], 4)
+        self.assertEqual(p["mix"], 0.5)
+        self.assertEqual(p["weights"]["repeat"], 5)
+        self.assertGreater(p["weights"]["dub"], 0)
+        self.assertEqual(p["grow"], False)
+
+    def test_cli_list_presets_and_preset_flag(self):
+        import contextlib, io, sys, tempfile
+        from pathlib import Path
+        import soundfile as sf
+
+        buf = io.StringIO()
+        orig_argv = sys.argv
+        try:
+            sys.argv = ["hypnomix-turnaround", "fx", "--list-presets"]
+            with contextlib.redirect_stdout(buf):
+                rc = T.main()
+            self.assertEqual(rc, 0)
+            out = buf.getvalue()
+            for name in T.PRESETS:
+                self.assertIn(name, out)
+
+            with tempfile.TemporaryDirectory() as td:
+                in_wav = Path(td) / "loop.wav"
+                out_wav = Path(td) / "out.wav"
+                sf.write(in_wav, tone(SR * 10), SR)
+                sys.argv = ["hypnomix-turnaround", "fx", str(in_wav), "--bpm", "120",
+                            "--preset", "club_build", "--out", str(out_wav)]
+                buf2 = io.StringIO()
+                with contextlib.redirect_stdout(buf2):
+                    rc2 = T.main()
+                self.assertEqual(rc2, 0)
+                self.assertTrue(out_wav.is_file())
+        finally:
+            sys.argv = orig_argv
+
 
 if __name__ == "__main__":
     unittest.main()

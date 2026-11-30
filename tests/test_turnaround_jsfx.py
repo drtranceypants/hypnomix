@@ -33,6 +33,7 @@ REQUIRED_SLIDERS = [
     "w_crush",
     "w_echo",
     "w_rearrange",
+    "preset",
 ]
 
 
@@ -123,8 +124,28 @@ class TurnaroundJSFXTests(unittest.TestCase):
             "hypnomix reaper probes install",
             "HypnoMix Studio",
             "hypnomix turnaround",
+            "Built-in presets",
+            "--preset",
+            "--list-presets",
+            "subtle_groove",
+            "club_build",
+            "dub_throw",
+            "glitch_hop",
+            "trance_lift",
+            "vinyl_dj",
+            "wild_break",
         ):
             self.assertIn(expected, text)
+
+    def test_preset_slider_and_apply_preset(self):
+        self.assertIn(
+            "slider23:preset=0<0,7,1{Custom,Subtle Groove,Club Build,Dub Throw,Glitch Hop,Trance Lift,Vinyl DJ,Wild Break}>Preset",
+            self.lines,
+        )
+        self.assertIn("function apply_preset(p)", self.src)
+        for idx in range(1, 8):
+            self.assertRegex(self.src, rf"\bp\s*==\s*{idx}\b", f"missing preset branch p == {idx}")
+        self.assertIn("preset != last_preset", self.src)
 
 
 if __name__ == "__main__":
