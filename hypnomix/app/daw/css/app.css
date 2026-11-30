@@ -610,7 +610,7 @@ button { cursor: default; }
 .dj-peek-seg button { border: 0; padding: 3px 8px; font-size: 11px; border-radius: 5px; background: transparent; color: var(--tx2); }
 .dj-peek-seg button.active { background: var(--acc); color: var(--bg0); font-weight: 600; }
 
-.dj-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr) 230px; gap: 12px; align-items: stretch; flex: 1; min-height: 0; }
+.dj-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr) 230px; gap: 12px; align-items: stretch; flex: 0 0 auto; }
 @media (max-width: 1100px) { .dj-grid { grid-template-columns: 220px minmax(0, 1fr) 190px; } }
 @media (max-width: 900px) { .dj-grid { grid-template-columns: 1fr; } }
 .dj-panel { background: var(--bg1); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
