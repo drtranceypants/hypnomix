@@ -21,7 +21,7 @@
 
   const ICON = {
     sounds: 'M2 9c2-6 4 6 6 0s4 6 6 0', drums: 'M3 6h10v5H3zM3 6l2-3h6l2 3', inst: 'M2 4h12v8H2zM5 4v5M8 4v5M11 4v5', afx: 'M3 12V4M8 12V4M13 12V4M1.5 9h3M6.5 6h3M11.5 10h3',
-    mfx: 'M4 12V5l8-2v7M4 12a1.5 1.5 0 1 1-1.5-1.5M12 10a1.5 1.5 0 1 1-1.5-1.5', plug: 'M5 2v4M11 2v4M3 6h10v3a5 5 0 0 1-10 0zM8 14v-1', clips: 'M2 4h12v8H2zM2 7h12',
+    mfx: 'M4 12V5l8-2v7M4 12a1.5 1.5 0 1 1-1.5-1.5M12 10a1.5 1.5 0 1 1-1.5-1.5', plug: 'M5 2v4M11 2v4M3 6h10v3a5 5 0 0 1-10 0zM8 14v-1', grooves: 'M2 11c2-6 4 0 6-6s4 6 6 0', clips: 'M2 4h12v8H2zM2 7h12',
     samples: 'M2 8h1l1-3 2 7 2-9 2 8 1-3h3', hx: 'M8 2a6 6 0 1 0 0 12A6 6 0 1 0 8 2zm0 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6z', proj: 'M2 4h5l1 1.5h6V13H2z', snaps: 'M3 3h10v10H3zM6 3v10', user: 'M8 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 14c0-3 2.5-4.5 5-4.5s5 1.5 5 4.5',
     folder: 'M2 4h5l1 1.5h6V13H2z', other: 'M2 5h12v8H2zM5 5V3h6v2M2 9h12',
   };
@@ -59,8 +59,8 @@
     SN.byId = new Map();
     Object.keys(d.cats).forEach((k) => {
       if (!placeKey(k) && !HX.mcp.connected) return;
-      B.items[k] = d.cats[k];
-      d.cats[k].forEach((it) => SN.byId.set(it.id, it));
+      if (placeKey(k) || (Array.isArray(d.cats[k]) && d.cats[k].length)) B.items[k] = d.cats[k];
+      (d.cats[k] || []).forEach((it) => SN.byId.set(it.id, it));
     });
     /* plug-ins found on the disk that the engine does not offer: listed greyed, never as if they could be added */
     const L = HX.liveEngine, on = HX.mcp.connected && L && L.plugins;
@@ -695,15 +695,15 @@
       Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => {
         const it = asItem(n);
         const hit = it.id ? (it.name + ' ' + (it.group || '')).toLowerCase().includes(query)
-          : (n + ' ' + what(n)).toLowerCase().includes(query);      // a plug-in is found by its description too
+          : (it.name + ' ' + (it.cat || '') + ' ' + (it.type || '') + ' ' + (it.sub || '') + ' ' + (it.group || '') + ' ' + what(it.name)).toLowerCase().includes(query);      // a plug-in or built-in is found by its tags/description too
         if (!hit || (it.id && seen.has(it.id))) return;
         if (it.id) seen.add(it.id);
-        arr.push(Object.assign({}, it, { cat: k }));
+        arr.push(Object.assign({}, it, { _cat: k }));
       }));
       if (pluginsFeatureEnabled()) {
         scannedPlugins.forEach((p) => {
           if (!((p.name || '') + ' ' + (p.format || '') + ' ' + (p.category || '')).toLowerCase().includes(query)) return;
-          arr.push({ name: p.name, cat: 'plug', plugin: p, sub: p.status === 'failed' || p.status === 'blocklisted' ? (p.reason || p.status) : p.format });
+          arr.push({ name: p.name, _cat: 'plug', plugin: p, sub: p.status === 'failed' || p.status === 'blocklisted' ? (p.reason || p.status) : p.format });
         });
       }
     }
@@ -712,13 +712,14 @@
     if (!arr.length) emptyState();
     let lastCat = null, lastGroup = null;
     arr.forEach((it) => {
-      if (it.cat && it.cat !== lastCat) {
-        lastCat = it.cat;
-        const c = [...HX.BROWSER.cats, ...HX.BROWSER.places].find((c) => c.id === it.cat);
-        list.append(h('div.br-item.folder', null, placeName(it.cat) || (c ? c.name : it.cat)));
+      const hdr = query ? it._cat : it.cat;
+      if (hdr && hdr !== lastCat) {
+        lastCat = hdr;
+        const c = [...HX.BROWSER.cats, ...HX.BROWSER.places].find((c) => c.id === hdr);
+        list.append(h('div.br-item.folder', null, placeName(hdr) || (c ? c.name : hdr)));
       }
-      if (!it.cat && it.group && it.group !== lastGroup) { lastGroup = it.group; list.append(h('div.br-item.folder', { title: it.group }, it.group)); }
-      const k = it.cat || cat, snd = isSound(it), key = it.id || it.name;
+      if (!hdr && it.group && it.group !== lastGroup) { lastGroup = it.group; list.append(h('div.br-item.folder', { title: it.group }, it.group)); }
+      const k = it._cat || cat, snd = isSound(it), key = it.id || it.name;
       const ico = h('i.ico' + (k === 'afx' || k === 'mfx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
       const sub = snd ? fmtMeta(it) : it.sub;
       const w = snd || it.snap || it.off ? '' : what(it.name);   /* a plug-in's 1 to 3 words; never for a sound or a snapshot that shares a name */
