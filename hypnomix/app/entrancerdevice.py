@@ -41,8 +41,10 @@ from pathlib import Path
 from hypnomix.app import device as D
 
 DEVICE_NAME = "HypnoMix Entrancer"
+OLD_DEVICE_NAME = None
 DEVICE_NAMES = (DEVICE_NAME,)
 DEVICE_FILE = f"{DEVICE_NAME}.amxd"
+OLD_DEVICE_FILE = None
 
 W, H = 560, 169
 
@@ -257,6 +259,8 @@ if (idle) {
         if (dmode == 1) lp_hz = 3400;
         else if (dmode == 2) lp_hz = 2600;
         dal = 1 - exp(-2 * pi * lp_hz / samplerate);
+        out_dl = 0;
+        out_dr = 0;
         if (dmode == 0) {
             mono_in = 0.5 * (pl + pr);
             poke(dbuf, mono_in + dfb * rd_r, didx, 0);
@@ -506,24 +510,26 @@ def _legacy_copy(out):
     so the new casing is used while saved Live sets still resolve it.
     On a case-sensitive filesystem, leave the old copy untouched and return its path.
     """
-    if out.name == DEVICE_NAME:
+    if OLD_DEVICE_NAME and out.name == DEVICE_NAME:
         old_dir = out.parent / OLD_DEVICE_NAME
         if old_dir.exists():
             if _same_path(old_dir, out):
                 _rename_case_in_place(old_dir, out)
-                old_file = out / OLD_DEVICE_FILE
-                new_file = out / DEVICE_FILE
-                if _same_path(old_file, new_file):
-                    _rename_case_in_place(old_file, new_file)
+                if OLD_DEVICE_FILE:
+                    old_file = out / OLD_DEVICE_FILE
+                    new_file = out / DEVICE_FILE
+                    if _same_path(old_file, new_file):
+                        _rename_case_in_place(old_file, new_file)
                 return None
             return old_dir
-    old_file = out / OLD_DEVICE_FILE
-    new_file = out / DEVICE_FILE
-    if old_file.exists():
-        if _same_path(old_file, new_file):
-            _rename_case_in_place(old_file, new_file)
-            return None
-        return old_file
+    if OLD_DEVICE_FILE:
+        old_file = out / OLD_DEVICE_FILE
+        new_file = out / DEVICE_FILE
+        if old_file.exists():
+            if _same_path(old_file, new_file):
+                _rename_case_in_place(old_file, new_file)
+                return None
+            return old_file
     return None
 
 
