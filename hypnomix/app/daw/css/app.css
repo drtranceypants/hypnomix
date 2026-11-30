@@ -1673,3 +1673,6 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 }
 .dj-bar .dj-title { color: var(--tx0); }
 .dj-preview-badge { color: var(--tx0); background: color-mix(in srgb, var(--warn, #d8b456) 28%, var(--bg1)); }
+/* DJ Mode: the engine's Keep Lows toggle in the Master Faders header */
+.dj-keeplows { white-space: nowrap; font-size: var(--fs-2xs); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; text-transform: none; letter-spacing: .02em; }
+.dj-keeplows.on { background: var(--acc); color: var(--bg0); border-color: transparent; font-weight: 700; }

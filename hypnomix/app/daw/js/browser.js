@@ -353,6 +353,59 @@
     }
   }
   HX.insertPlugin = insertPlugin;
+
+  /* ── HypnoMix Turnaround in Studio is the real Lua plug-in (hypnomix/ardour/lua/hypnomix_turnaround.lua):
+     its Preset control (index 22) picks one of the 7 built-in presets inside the DSP, and Fill Now (index 10) arms a
+     fill on the next beat each time its value changes, so a press adds 1 and wraps 1000 → 0 (it never gets stuck). */
+  const TA = (HX.turnaround = {
+    NAME: 'HypnoMix Turnaround', PRESET_INDEX: 22, FILL_INDEX: 10, FILL_MAX: 1000,
+    PRESETS: ['Custom', 'Subtle Groove', 'Club Build', 'Dub Throw', 'Glitch Hop', 'Trance Lift', 'Vinyl DJ', 'Wild Break'],
+  });
+  TA.nextFill = (v) => { const n = Math.round(+v || 0); return n >= TA.FILL_MAX || n < 0 ? 0 : n + 1; };
+  TA.real = () => !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.pluginByName && HX.liveEngine.pluginByName(TA.NAME));
+  /* the plug-in index of the last Turnaround on a track, from the engine (null when the track has none) */
+  TA.find = async function (t) {
+    const info = await HX.mcp.call('track_get_info', { id: t.id });
+    const hit = ((info && info.plugins) || []).filter((x) => (x.displayName || x.name) === TA.NAME).pop();
+    return hit ? hit.index : null;
+  };
+  TA.setPreset = (t, pluginIndex, n) => HX.mcp.call('plugin_set_parameter_by_index_value', { id: t.id, pluginIndex, parameterIndex: TA.PRESET_INDEX, value: n });
+  TA.fillNow = async function (t, pluginIndex) {
+    if (pluginIndex == null) pluginIndex = await TA.find(t);
+    if (pluginIndex == null) return false;
+    let cur = 0;
+    try {
+      const desc = await HX.mcp.call('plugin_get_description', { id: t.id, pluginIndex });
+      const q = ((desc && desc.parameters) || []).find((x) => x.index === TA.FILL_INDEX);
+      if (q && q.currentValue != null) cur = q.currentValue;
+    } catch (e) {}
+    await HX.mcp.call('plugin_set_parameter_by_index_value', { id: t.id, pluginIndex, parameterIndex: TA.FILL_INDEX, value: TA.nextFill(cur) });
+    return true;
+  };
+  /* a preset row of the Browser: add Turnaround to the selected track, then pick the preset inside the plug-in */
+  TA.addWithPreset = async function (n) {
+    const t = HX.track(S.ui.trackId);
+    if (!t || !t.real) return HX.toast('Pick a track of the engine’s session first');
+    const p = HX.liveEngine.pluginByName(TA.NAME);
+    if (!p) return HX.toast(TA.NAME + ' is not in this engine yet: restart Studio so it copies the HypnoMix scripts', 4200);
+    await HX.liveEngine.addPlugin(t, p);
+    const ix = await TA.find(t);
+    if (ix == null) return;
+    try { await TA.setPreset(t, ix, n); HX.toast('Turnaround preset: ' + TA.PRESETS[n], 2200); HX.emit('devices', t.id); }
+    catch (e) { HX.toast('Preset not set: ' + e.message, 3600); }
+  };
+  /* the Turnaround row is followed by its 7 presets (as Live lists a device's presets under it), only beside a real one */
+  function withTurnaroundPresets(rows) {
+    if (cat !== 'hx' || !TA.real()) return rows;
+    const out = [];
+    rows.forEach((r) => {
+      out.push(r);
+      if (r && r.name === TA.NAME && r.taPreset == null) {
+        TA.PRESETS.forEach((pn, n) => { if (n) out.push({ name: 'Turnaround · ' + pn, sub: 'Preset', taPreset: n, _type: r._type, group: r.group }); });
+      }
+    });
+    return out;
+  }
   HX.refreshBrowserPlugins = refreshPlugins;
   HX.rescanBrowserPlugins = rescanPlugins;
 
@@ -764,7 +817,7 @@
       list.append(bar);
     }
     let arr = items();
-    if (!query) arr = sortRows(arr, cat);
+    if (!query) arr = withTurnaroundPresets(sortRows(arr, cat));   /* after the sort, so the presets stay under it */
     if (query) {
       arr = [];
       const seen = new Set();                 // a file is listed in its category and in its place: once is enough
@@ -877,6 +930,7 @@
   /* what a plug-in of the engine's list is, in 1 to 3 words ("room reverb"): shown next to its name, and searched */
   const what = (n) => (HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.whatFor(n)) || '';
   function hint(k, it) {
+    if (it.taPreset != null) return it.name + ' · double-click: add HypnoMix Turnaround to the selected track with this preset';
     if (it.plugin) {
       const bad = it.plugin.status === 'failed' || it.plugin.status === 'blocklisted';
       return bad ? it.plugin.name + ' · ' + (it.plugin.reason || it.plugin.status) : it.plugin.name + ' · double-click to add to the selected track';
@@ -914,7 +968,12 @@
       S.ui.bottom = 'devices'; HX.emit('devices', t.id); HX.emit('session-light');
       return;
     }
+    if (it.taPreset != null) return TA.addWithPreset(it.taPreset);
     if (HX.liveEngine && HX.liveEngine.browserActivate(k, it)) return;
+    /* beside the engine, Entrancer and Turnaround are its real Lua plug-ins: never a stand-in device that makes no sound */
+    if (HX.mcp.connected && k === 'hx' && /entrancer|turnaround/i.test(it.name)) {
+      return HX.toast(it.name + ' is not in this engine yet: restart Studio so it copies the HypnoMix scripts', 4200);
+    }
     if (k === 'afx' || (k === 'hx' && (/^(hx|hypnomix) /i.test(it.name) || /entrancer|turnaround|tempo follower/i.test(it.name)))) {
       const t = HX.track(S.ui.trackId);
       if (!t) return HX.toast && HX.toast('Pick a track first');

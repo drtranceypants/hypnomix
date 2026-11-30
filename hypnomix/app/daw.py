@@ -1843,6 +1843,7 @@ _ENTRANCER_STATE = {
     "iso_mid": 1.0,
     "iso_high": 1.0,
     "keep_lows_hz": 120.0,
+    "keep_lows": True,
     "kill_low": False,
     "kill_mid": False,
     "kill_high": False,
@@ -1865,8 +1866,21 @@ _ENTRANCER_STATE = {
 }
 
 
+# Who owns the live DJ Mode values. "engine": the HypnoMix Entrancer Lua plug-in on a bus takes every knob (DJ Mode
+# sends them straight to the engine with plugin_set_parameter_by_index_value), so _ENTRANCER_STATE is only a mirror
+# for the offline render below and never pushes anything back. "app": no engine plug-in, the offline render is all.
+_ENTRANCER_LINK = {"owner": "app", "track": None, "plugin_index": None}
+
+
+def _entrancer_reply():
+    eng = _ENTRANCER_LINK["owner"] == "engine"
+    return {"ok": True, "connected": eng, "owner": _ENTRANCER_LINK["owner"],
+            "engine": {"track": _ENTRANCER_LINK["track"], "plugin_index": _ENTRANCER_LINK["plugin_index"]} if eng else None,
+            "state": dict(_ENTRANCER_STATE)}
+
+
 def entrancer_get():
-    return {"ok": True, "connected": False, "state": dict(_ENTRANCER_STATE)}
+    return _entrancer_reply()
 
 
 def entrancer_post(body):
@@ -1891,8 +1905,17 @@ def entrancer_post(body):
         except (TypeError, ValueError):
             raise ValueError(f"{k}: bad value")
 
-    # state only: no engine plug-in runs this yet (the Studio engine update bundles the Lua DSP), so never claim audio
-    out = {"ok": True, "connected": False, "state": dict(_ENTRANCER_STATE)}
+    owner = body.get("owner")
+    if owner is not None:                             # only DJ Mode's own engine link says who owns the live values
+        if owner not in ("engine", "app"):
+            raise ValueError("owner: 'engine' or 'app'")
+        track, pix = body.get("engine_track"), body.get("engine_plugin_index")
+        if owner == "engine" and (track in (None, "") or isinstance(pix, bool) or not isinstance(pix, int) or pix < 0):
+            raise ValueError("owner 'engine' needs engine_track and a plug-in index")
+        _ENTRANCER_LINK.update(owner=owner, track=str(track)[:64] if owner == "engine" else None,
+                               plugin_index=pix if owner == "engine" else None)
+    # the reply never pushes values back to DJ Mode: while the engine owns them this is a mirror for the offline render
+    out = _entrancer_reply()
     samples = body.get("samples")
     if samples is not None:
         import numpy as np
@@ -1908,6 +1931,7 @@ def entrancer_post(body):
         render_kw = {
             "trance": float(_ENTRANCER_STATE["trance"]),
             "mix": float(_ENTRANCER_STATE["mix"]),
+            "keep_lows": bool(_ENTRANCER_STATE["keep_lows"]),
             "keep_lows_hz": float(_ENTRANCER_STATE["keep_lows_hz"]),
             "filter_pos": float(_ENTRANCER_STATE["filter_pos"]),
             "filter_res": float(_ENTRANCER_STATE["filter_res"]),

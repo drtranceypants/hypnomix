@@ -72,6 +72,7 @@
     mix: 1.0,
     iso_low: 1.0, iso_mid: 1.0, iso_high: 1.0,
     keep_lows_hz: 120,
+    keep_lows: true, // the engine's fixed 120 Hz Keep Lows (Lua index 16); keep_lows_hz is the offline isolator's variable crossover
     kill_low: false, kill_mid: false, kill_high: false,
     filter_pos: 0.0, filter_res: 0.25, filter_drift: 0.20, drift_bars: 16,
     washout: 0.0, reverb_mix: 0.2, reverb_size: 0.7,
@@ -83,7 +84,7 @@
     learningParam: null,
     midiMap: loadMidiMap(), // "ch:cc" -> paramId (persisted in localStorage)
     dropArmed: false,
-    connected: false, // true only once a real HypnoMix Entrancer plug-in processes the bus (engine update pending)
+    connected: false, // true while a real HypnoMix Entrancer plug-in on the bus takes the knobs (see attach)
   };
 
   function ccFor(paramId) {
@@ -93,13 +94,156 @@
     return null;
   }
 
+  /* ── the engine link: DJ Mode drives the real HypnoMix Entrancer Lua plug-in (hypnomix/ardour/lua/hypnomix_entrancer.lua)
+     on the chosen bus. The plug-in is found by name + type in plugin_list_available (its uniqueId is the SHA-1 of the
+     script, so it changes with every script edit and is never hard-coded), inserted on the bus when missing, and then
+     every knob goes to plugin_set_parameter_by_index_value. One owner: while linked, the engine plug-in holds the live
+     values (they are read back from it on attach); /api/daw/entrancer only mirrors them for the offline render.
+     The 3-band isolator, its kills, the variable Sub Hz and the Release FX pads are not in the Lua DSP: they stay on
+     the app's offline isolator path (POST /api/daw/entrancer with samples) and the UI says so. */
+  const ENTRANCER_NAME = 'HypnoMix Entrancer';
+  const DELAY_MODES = ['pingpong', 'tape', 'dub'];
+  const DELAY_DIVS = ['1/8', '3/16', '1/4'];
+  /* djState key → [Lua parameter index, to engine value, from engine value] (the table in neon-studio-lua-dsp-report.md) */
+  const ENGINE_MAP = [
+    ['trance', 0], ['filter_pos', 1], ['filter_res', 2], ['filter_drift', 3],
+    ['drift_bars', 4, (v) => Math.round(v), (v) => Math.round(v)],
+    ['reverb_mix', 5], ['reverb_size', 6], ['delay_mix', 7],
+    ['delay_mode', 8, (v) => Math.max(0, DELAY_MODES.indexOf(v)), (v) => DELAY_MODES[Math.round(v)] || 'pingpong'],
+    ['delay_div', 9, (v) => Math.max(0, DELAY_DIVS.indexOf(v)), (v) => DELAY_DIVS[Math.round(v)] || '3/16'],
+    ['delay_fb', 10], ['phaser_mix', 11], ['width_mod', 12], ['pump_depth', 13], ['warmth', 14], ['washout', 15],
+    ['keep_lows', 16, (v) => (v ? 1 : 0), (v) => v >= 0.5],
+    ['mix', 17],
+  ];
+  const BUS_NAMES = { master: 'Master', drums: 'Drums Group', music: 'Music Group', vocals: 'Vocals Group' };
+  const BUS_MATCH = { drums: /drum|perc|beat|kit/i, music: /music|inst|band|keys|synth|guitar/i, vocals: /vox|vocal|voice/i };
+  const link = HX.djEngine = { trackId: null, pluginIndex: null, pluginId: null, uniqueId: null, sent: {}, busy: null, reason: '' };
+
+  const mcpOn = () => !!(HX.mcp && HX.mcp.connected);
+  const mcpHas = (n) => mcpOn() && HX.mcp.has(n);
+  const toEngine = (key) => { const m = ENGINE_MAP.find((x) => x[0] === key); return m && m[2] ? m[2](state[key]) : +state[key]; };
+
+  /* the track a bus name means: the session's master, or a group track (its bus) whose name says drums / music / vocals */
+  function busTrack(bus) {
+    const sess = HX.state && HX.state.session;
+    if (!sess) return null;
+    if (bus === 'master' || !BUS_MATCH[bus]) return sess.master || null;
+    const all = HX.allTracks ? HX.allTracks() : [];
+    return all.find((t) => t && t.real && t.isGroup && BUS_MATCH[bus].test(t.name || '')) || null;
+  }
+  HX.djBusTrack = busTrack;
+
+  function unlink(reason) {
+    link.trackId = null; link.pluginIndex = null; link.sent = {};
+    link.reason = reason || '';
+    state.connected = false;
+  }
+
+  /* find the plug-in, put it on the bus when it is not there yet, read its values back (the engine owns them) */
+  async function attach() {
+    if (!mcpHas('plugin_list_available') || !mcpHas('plugin_set_parameter_by_index_value')) { unlink('Start the Studio engine to hear DJ Mode'); return false; }
+    const t = busTrack(state.bus);
+    if (!t) { unlink('No ' + (BUS_NAMES[state.bus] || state.bus) + ' in this session: make a group named ' + state.bus); return false; }
+    const r = await HX.mcp.call('plugin_list_available', {});
+    const p = ((r && r.plugins) || []).find((x) => x.name === ENTRANCER_NAME && String(x.type).toLowerCase() === 'lua');
+    if (!p) { unlink('The engine has no ' + ENTRANCER_NAME + ' plug-in: restart Studio so it copies the HypnoMix scripts'); return false; }
+    link.pluginId = p.pluginId || ('lua:' + p.uniqueId); link.uniqueId = p.uniqueId;
+    const info = await HX.mcp.call('track_get_info', { id: t.id });
+    let here = ((info && info.plugins) || []).find((x) => (x.displayName || x.name) === ENTRANCER_NAME || x.name === ENTRANCER_NAME);
+    let ix = here ? here.index : null;
+    let fresh = false;
+    if (ix == null) {
+      if (HX.editBlocked && HX.editBlocked()) { unlink(HX.editBlocked()); return false; }
+      let a;
+      try { a = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: link.pluginId }); }
+      catch (e) { a = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: 'lua' }); }
+      ix = a && typeof a.pluginIndex === 'number' ? a.pluginIndex : null;
+      if (ix == null) {
+        const again = await HX.mcp.call('track_get_info', { id: t.id });
+        here = ((again && again.plugins) || []).filter((x) => (x.displayName || x.name) === ENTRANCER_NAME).pop();
+        ix = here ? here.index : null;
+      }
+      if (ix == null) { unlink('The engine did not add ' + ENTRANCER_NAME + ' to ' + t.name); return false; }
+      fresh = true;
+      if (HX.toast) HX.toast('DJ Mode: added ' + ENTRANCER_NAME + ' to ' + t.name, 2600);
+      if (HX.emit) { HX.emit('devices', t.id); HX.emit('session-light'); }
+    }
+    link.trackId = t.id; link.pluginIndex = ix; link.sent = {}; link.reason = '';
+    state.connected = true;
+    if (!fresh && mcpHas('plugin_get_description')) {
+      /* already on the bus (a saved session, or DJ Mode was open before): its values win, the knobs follow them */
+      try {
+        const desc = await HX.mcp.call('plugin_get_description', { id: t.id, pluginIndex: ix });
+        const byIx = new Map(((desc && desc.parameters) || []).map((q) => [q.index, q.currentValue]));
+        ENGINE_MAP.forEach(([key, pi, , from]) => {
+          if (!byIx.has(pi) || byIx.get(pi) == null) return;
+          const v = +byIx.get(pi);
+          state[key] = from ? from(v) : v;
+          link.sent[pi] = v;
+        });
+      } catch (e) { if (HX.log) HX.log('err', 'DJ Mode read-back · ' + e.message); }
+    }
+    return true;
+  }
+
+  /* send every engine value that differs from what the engine last got (all of them on a fresh link) */
+  async function sendEngine() {
+    if (!state.connected || link.trackId == null) return;
+    for (const [key, pi] of ENGINE_MAP) {
+      const v = toEngine(key);
+      if (link.sent[pi] !== undefined && Math.abs(link.sent[pi] - v) < 1e-6) continue;
+      try {
+        await HX.mcp.call('plugin_set_parameter_by_index_value', { id: link.trackId, pluginIndex: link.pluginIndex, parameterIndex: pi, value: v });
+        link.sent[pi] = v;
+      } catch (e) {
+        /* the plug-in moved or went (removed, chain reordered): find it again once, then give up quietly */
+        if (HX.log) HX.log('err', 'DJ Mode → ' + ENTRANCER_NAME + ' #' + pi + ' · ' + e.message);
+        unlink('Lost ' + ENTRANCER_NAME + ' on the bus');
+        render();
+        return;
+      }
+    }
+  }
+
+  /* one queue: attach, then the sends, never two at once (a fast knob turn coalesces into the latest values) */
+  let _engineQueued = false, lastTry = 0;   // a failed attach is tried again at most every 4 s, not on every knob move
+  function syncEngine(reattach) {
+    if (reattach) { unlink(''); lastTry = 0; }
+    if (link.busy) { _engineQueued = true; return link.busy; }
+    link.busy = (async () => {
+      try {
+        do {
+          _engineQueued = false;
+          if (!state.connected && Date.now() - lastTry > 4000) {
+            lastTry = Date.now();
+            const before = link.reason;
+            await attach();
+            if (state.connected || link.reason !== before) render();
+          }
+          await sendEngine();
+        } while (_engineQueued);
+      } catch (e) {
+        unlink(e.message || String(e));
+        if (HX.log) HX.log('err', 'DJ Mode engine · ' + (e.message || e));
+        render();
+      } finally { link.busy = null; }
+    })();
+    return link.busy;
+  }
+  HX.djSyncEngine = syncEngine;
+
   let _pushTimer = null;
   function pushState(immediate) {
     const send = () => {
       _pushTimer = null;
-      if (!HX.api || !HX.api.post) return;
       const bpm = (HX.state && HX.state.session && HX.state.session.tempo) || 124;
+      syncEngine();
       const payload = {
+        /* one owner: 'engine' while the Lua plug-in takes the knobs, so the app's copy is a mirror for the offline render */
+        owner: state.connected ? 'engine' : 'app',
+        engine_track: state.connected ? link.trackId : null,
+        engine_plugin_index: state.connected ? link.pluginIndex : null,
+        keep_lows: state.keep_lows,
         bus: state.bus,
         bpm,
         preset: state.preset,
@@ -129,9 +273,9 @@
         warmth: state.warmth,
         drop_armed: state.dropArmed,
       };
-      HX.api.post('/api/daw/entrancer', payload).then((r) => {
-        if (r && r.connected !== undefined) state.connected = !!r.connected;
-      }).catch(() => {});
+      if (!HX.api || !HX.api.post) return;
+      /* the app never decides whether the engine is connected (that would fight the link): it only mirrors */
+      HX.api.post('/api/daw/entrancer', payload).catch(() => {});
     };
     if (immediate) {
       if (_pushTimer) clearTimeout(_pushTimer);
@@ -142,6 +286,7 @@
     }
   }
 
+  /* Drop: Washout (engine index 15) jumps to full now and falls back to 0 on the next downbeat (stopped: back to 0 at once) */
   let _dropTimer = null;
   function armDrop() {
     if (_dropTimer) { clearTimeout(_dropTimer); _dropTimer = null; }
@@ -153,13 +298,15 @@
       pushState(true);
       return;
     }
+    state.washout = 1;
     state.dropArmed = true;
     render();
     pushState(true);
     const bpm = (HX.state && HX.state.session && HX.state.session.tempo) || 124;
     const beatsPerBar = (HX.state && HX.state.session && HX.state.session.meter && HX.state.session.meter[0]) || 4;
     const pos = typeof HX.pos === 'function' ? HX.pos() : 0;
-    const remBeats = beatsPerBar - (pos % beatsPerBar);
+    let remBeats = beatsPerBar - (pos % beatsPerBar);
+    if (remBeats < 0.05) remBeats += beatsPerBar;   // pressed right on a downbeat: the wash gets the next one, not 0 ms
     const ms = Math.max(20, Math.round((remBeats * 60 / bpm) * 1000));
     _dropTimer = setTimeout(() => {
       _dropTimer = null;
@@ -241,8 +388,8 @@
       h('div.dj-bar', null,
         h('span.dj-title', null, 'DJ Mode'),
         state.connected
-          ? h('span.dj-live-badge', { 'data-info': 'DJ Mode drives the HypnoMix Entrancer plug-in on this bus' }, 'Audio engine connected')
-          : h('span.dj-preview-badge', { 'data-info': 'DJ Mode UI preview: the HypnoMix Entrancer plug-in is not in the Studio engine yet, so the knobs do not change the sound' }, 'Preview only: audio not connected yet'),
+          ? h('span.dj-live-badge', { 'data-info': 'The 11 Performance Macros, the 3 Master Faders, Drift bars, Delay mode/division, Keep Lows and Drop drive the HypnoMix Entrancer plug-in on ' + (BUS_NAMES[state.bus] || state.bus) + '. The Isolator, its kills, Sub Hz and the Release FX pads are not in the plug-in yet' }, 'Engine: Entrancer on ' + (BUS_NAMES[state.bus] || state.bus))
+          : h('span.dj-preview-badge', { 'data-info': 'Preview only: ' + (link.reason || 'the Studio engine is not running') + '. The knobs do not change the sound until the HypnoMix Entrancer plug-in is on the bus' }, 'Preview only: ' + (link.reason ? 'not connected' : 'engine not running')),
         h('div.dj-peek-seg', { role: 'group', 'aria-label': 'Top strip view' },
           ['arrange', 'session', 'off'].map(m => h('button', {
             type: 'button',
@@ -266,7 +413,7 @@
 
       h('div.dj-grid', null,
         h('div.dj-panel', null,
-          h('h3', null, '3-Band Isolator & Sub'),
+          h('h3', { 'data-info': 'Isolator, kills and Sub Hz are not in the HypnoMix Entrancer engine plug-in: they shape the offline render (Bounce) only, not what you hear live' }, '3-Band Isolator & Sub', h('span.dj-hint', null, 'offline only')),
           h('div.dj-fader-bank', null, ISO_FADERS.map(f =>
             h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id },
               h('span.dj-fader-lbl', null, f.label),
@@ -276,7 +423,7 @@
               f.kill ? h('button', { class: cls('dj-kill', state['kill_' + f.kill] && 'killed'), 'data-kill': f.kill, type: 'button' }, 'KILL') : null)))),
 
         h('div.dj-panel', null,
-          h('h3', null, h('span', null, 'Performance Macros (11)'), h('span.dj-hint', null, 'Double-click any control to reset')),
+          h('h3', { 'data-info': state.connected ? 'These drive the HypnoMix Entrancer plug-in on the bus' : 'These drive the HypnoMix Entrancer plug-in once it is on the bus' }, h('span', null, 'Performance Macros (11)'), h('span.dj-hint', null, 'Double-click any control to reset')),
           h('div.dj-knobs', null, KNOBS.map(k => {
             const norm = (state[k.id] - k.min) / (k.max - k.min);
             return h('div', { class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
@@ -295,7 +442,8 @@
           }))),
 
         h('div.dj-panel', null,
-          h('h3', null, 'Master Faders'),
+          h('h3', { 'data-info': 'Warmth, Dry/Wet, Trance and Keep Lows drive the HypnoMix Entrancer plug-in' }, 'Master Faders',
+            h('button#djKeepLows', { type: 'button', class: cls('dj-keeplows', state.keep_lows && 'on'), 'aria-pressed': String(!!state.keep_lows), 'data-info': 'Keep Lows: the engine plug-in keeps everything under 120 Hz dry (fixed crossover). Sub Hz in the Isolator only moves the offline render' }, 'Keep Lows')),
           h('div.dj-master-bank', null, MASTER_FADERS.map(f =>
             h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id },
               h('span.dj-fader-lbl', null, f.label),
@@ -304,7 +452,8 @@
               h('span.dj-knob-val', { id: 'val_' + f.id }, f.fmt(state[f.id]))))))),
 
       h('div.dj-panel', null,
-        h('h3', null, `Release FX Pads (${state.latch ? 'Latch' : 'Hold to Engage'})`),
+        h('h3', { 'data-info': 'The Release FX pads are not in the HypnoMix Entrancer engine plug-in yet: they do not change the live sound' }, h('span', null, `Release FX Pads (${state.latch ? 'Latch' : 'Hold to Engage'})`, ' ', h('span.dj-hint', null, '· not in the engine yet')),
+          h('button#djFill.dj-keeplows', { type: 'button', 'data-info': 'Fill Now: fire a HypnoMix Turnaround fill on the next beat (needs Turnaround on this bus; add it from Browser → HypnoMix)' }, 'Turnaround Fill')),
         h('div.dj-pads', null, PADS.map(p =>
           h('button', { class: cls('dj-pad', state.activePads[p.id] && 'held', state.learningParam === 'pad:' + p.id && 'learning'), 'data-pad': p.id, 'data-learn': 'pad:' + p.id, type: 'button' },
             p.label, ccBadge('pad:' + p.id), h('small', null, `Key ${p.key}`))))));
@@ -314,7 +463,15 @@
     });
     const dropBtn = root.querySelector('#djDrop');
     if (dropBtn) dropBtn.onclick = () => armDrop();
-    root.querySelector('#djBus').onchange = e => { state.bus = e.target.value; pushState(); };
+    root.querySelector('#djBus').onchange = e => { state.bus = e.target.value; syncEngine(true); render(); pushState(); };
+    root.querySelector('#djFill').onclick = async e => {
+      e.stopPropagation();
+      const t = busTrack(state.bus);
+      if (!t || !mcpOn() || !HX.turnaround) return HX.toast && HX.toast('Turnaround Fill needs the Studio engine and a bus', 3200);
+      try { if (!(await HX.turnaround.fillNow(t))) HX.toast && HX.toast('No HypnoMix Turnaround on ' + t.name + ': add it from Browser → HypnoMix', 3600); }
+      catch (err) { HX.toast && HX.toast('Fill not sent: ' + err.message, 3600); }
+    };
+    root.querySelector('#djKeepLows').onclick = e => { e.stopPropagation(); state.keep_lows = !state.keep_lows; render(); pushState(); };
     root.querySelector('#djPreset').onchange = e => {
       state.preset = e.target.value;
       Object.assign(state, PRESETS[state.preset]);
@@ -338,7 +495,7 @@
     root.querySelector('#djReset').onclick = () => {
       Object.assign(state, PRESETS.trance_drift, {
         preset: 'trance_drift',
-        iso_low: 1, iso_mid: 1, iso_high: 1, keep_lows_hz: 120,
+        iso_low: 1, iso_mid: 1, iso_high: 1, keep_lows_hz: 120, keep_lows: true,
         kill_low: false, kill_mid: false, kill_high: false,
         delay_mode: 'pingpong', delay_div: '3/16', drift_bars: 16,
         activePads: {},
@@ -448,4 +605,16 @@
 
   HX.renderDj = render;
   document.addEventListener('DOMContentLoaded', render);
+  /* "on enable": opening DJ Mode links the bus (adding the plug-in when it is missing); a new session or engine re-links */
+  const inDj = () => !!(HX.state && HX.state.ui && HX.state.ui.view === 'dj');
+  if (HX.on) {
+    HX.on('view', (v) => { if (v === 'dj') syncEngine(true).then(() => { render(); pushState(true); }); });
+    /* 'session' also comes with refreshes: re-link only when the linked bus is gone or the bus name now means another track */
+    HX.on('session', () => {
+      if (!inDj()) { if (state.connected) unlink(''); return; }
+      const t = busTrack(state.bus);
+      if (state.connected && t && t.id === link.trackId) return;
+      syncEngine(true).then(() => render());
+    });
+  }
 })();
