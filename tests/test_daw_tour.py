@@ -247,7 +247,7 @@ out.lastLabel = last().m.nextLabel; TR.next();
 out.finished = { open: TR.isOpen(), done: TR.state().done, at: TR.state().at['edit-region'], toast: toasts[toasts.length - 1] };
 print(JSON.stringify(out));
 """)
-        self.assertEqual(r["first"], {"i": 0, "n": 12, "back": False, "label": "I’ll do it later"})
+        self.assertEqual(r["first"], {"i": 0, "n": 11, "back": False, "label": "I’ll do it later"})
         self.assertEqual((r["third"]["i"], r["third"]["title"]), (2, "The timeline and its regions"))
         self.assertEqual(r["backTo"], 1)
         self.assertEqual(r["at"], 1)
@@ -597,7 +597,7 @@ print(JSON.stringify(out));
         self.assertNotIn("Click a region", r["texts"][i])
         self.assertEqual(r["waits"][i], "ready")                       # nothing to wait for
         self.assertIn("engine", r["targets"][r["ids"].index("engine")])  # the engine step still points at the engine button
-        self.assertEqual(r["ids"][-2:], ["engine", "layout"])          # the Simple / Full layouts step closes the first look
+        self.assertEqual(r["ids"][-2:], ["save", "engine"])            # the engine panel step closes the first look
 
     def test_the_demo_song_keeps_its_own_words(self):
         r = run_js(r"""

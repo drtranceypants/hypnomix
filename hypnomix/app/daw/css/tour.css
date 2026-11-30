@@ -80,7 +80,6 @@
   .topbar .brand-name { display: none; }
   .topbar .cpu, .topbar .field.pos + .field.pos, .topbar .field[data-info="Time signature"], .topbar #btnTap { display: none; }
   .topbar .views.seg button { padding: 0 var(--s3); }
-  .topbar .layout-seg button { padding: 0 var(--s3); }
 }
 @media (max-width: 1500px) {
   .topbar .field.pos { display: none; }                  /* Comfortable (1.15) sizes need the room */
@@ -100,7 +99,6 @@
   .topbar .tour-btn { display: none; }
   .topbar .brand { max-width: 64px; }
   .topbar .views.seg button { padding: 0 var(--s2); font-size: var(--fs-xs); }
-  .topbar .layout-seg button { padding: 0 var(--s2); font-size: var(--fs-xs); }
   .topbar #btnStart, .topbar #btnStop { display: none; }
 }
 @media (max-width: 1040px) {

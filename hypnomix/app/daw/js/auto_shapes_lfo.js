@@ -321,6 +321,8 @@
 
   function add(trackId, opts) {
     if (!trackId) return null;
+    const tr = HX.track && HX.track(trackId);
+    if (trackId === 'master' || (tr && tr.isMaster)) return null;
     const list = forTrack(trackId);
     const mod = create(opts);
     list.push(mod);

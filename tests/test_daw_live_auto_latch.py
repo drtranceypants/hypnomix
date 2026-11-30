@@ -116,7 +116,6 @@ const HX = {{
   fmtPan: (p) => String(p),
   allTracks: () => tracks,
   track: (id) => tracks.find((t) => t.id === id) || null,
-  isSimple: () => false,
   modalOpen: () => modal,
   noEngineScreen: () => false,
   renderArrangeHeaders: () => {{}},

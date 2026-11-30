@@ -274,7 +274,7 @@
       chain.append(device(t, d, di));
     });
     const live = HX.mcp.connected && t.real && HX.liveEngine.plugins;
-    if (HX.lfo) {
+    if (HX.lfo && !t.isMaster) {
       HX.lfo.forTrack(t.id).forEach((mod) => chain.append(lfoCard(t, mod)));
       const addLfo = h('button.btn.lfo-add-btn', {
         type: 'button',

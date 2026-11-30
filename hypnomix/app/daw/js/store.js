@@ -10,7 +10,7 @@
     scenes: [],
     findings: [],
     scanned: false,
-    ui: { view: 'arrange', trackId: 't1', clipId: null, zoom: 7, scrollX: 0, follow: true, followPaused: false, theme: 'dark', bottom: 'devices', layout: 'full', trackSel: [], selAnchor: null, grid: 'adaptive', triplet: false, snap: true },
+    ui: { view: 'arrange', trackId: 't1', clipId: null, zoom: 7, scrollX: 0, follow: true, followPaused: false, theme: 'dark', bottom: 'devices', trackSel: [], selAnchor: null, grid: 'adaptive', triplet: false, snap: true },
     history: [],
     future: [],
     log: [],
@@ -19,15 +19,6 @@
   });
 
   HX.allTracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
-  HX.isSimple = () => S.ui.layout === 'simple';
-  HX.defaultLayout = () => (window.HX_TEACHER === true ? 'simple' : 'full');
-  HX.readLayout = function () {
-    try { const v = localStorage.getItem('hx.layout'); if (v === 'simple' || v === 'full') return v; } catch (e) {}
-    return HX.defaultLayout();
-  };
-  HX.saveLayout = function (mode) {
-    try { localStorage.setItem('hx.layout', mode); } catch (e) {}
-  };
   /* id → position in tracks / returns: the answer is always read from the arrays themselves, so a track that was
      moved, removed or replaced is never handed out stale; when the position no longer holds that id, it is rebuilt */
   let trackIdxMap = new Map();

@@ -363,7 +363,6 @@ HX.toggle = function () { pageActions.push('toggle'); };
 HX.edit = function (op) { pageActions.push('edit:' + op.param); };
 HX.select = function (id) { pageActions.push('select:' + id); };
 HX.cardKey = function () { return false; };
-HX.isSimple = function () { return false; }; HX.readLayout = function () { return 'full'; }; HX.saveLayout = function () {};
 HX.prefs = HX.prefs || { get: function () { return null; }, set: function () {} };
 """
 

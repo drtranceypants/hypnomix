@@ -258,11 +258,11 @@
   A.rows = function (t, y) {
     const d = A.data[t.id];
     if (!d) return [];
-    return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c) && !(HX.isSimple && HX.isSimple() && c !== 'gain')).map((c, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, autoLane: true, control: c }));
+    return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c)).map((c, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, autoLane: true, control: c }));
   };
 
   A.toggle = function (t) {
-    if ((HX.isSimple && HX.isSimple()) || !available() || (HX.mcp.connected && !t.real)) return null;
+    if (!available() || (HX.mcp.connected && !t.real)) return null;
     const n = shownOf(t).length;
     const b = h('button.tog.au', { type: 'button', 'data-info': 'Automation lanes of ' + t.name + (n ? ' (' + n + ' shown)' : '') + ': choose which controls show a lane',
       title: 'Automation lanes', 'aria-label': 'Automation lanes', onclick: (e) => { e.stopPropagation(); A.choose(t); } }, 'A');
@@ -332,9 +332,9 @@
 
   /* the tempo track: a row above the tracks */
   const TEMPO_T = { id: '__tempo', name: 'Tempo', clips: [], devices: [], sends: [], color: '#888' };
-  A.tempoRows = () => (A.tempo.shown && !(HX.isSimple && HX.isSimple()) ? [{ t: TEMPO_T, y: 0, hgt: TEMPO_H, tempoLane: true }] : []);   /* Simple hides it */
+  A.tempoRows = () => (A.tempo.shown ? [{ t: TEMPO_T, y: 0, hgt: TEMPO_H, tempoLane: true }] : []);
   A.tempoHeader = function () {
-    if (!A.tempo.shown || (HX.isSimple && HX.isSimple())) return [];
+    if (!A.tempo.shown) return [];
     const pts = A.tempo.points, ramps = pts.filter((p) => p.ramped).length;
     const sub = pts.length ? pts.length + ' tempo' + (pts.length === 1 ? '' : 's') + (ramps ? ' · ' + ramps + ' ramp' + (ramps === 1 ? '' : 's') : '') : A.tempo.loaded ? 'no tempo map' : 'reading…';
     return [h('div.th.tempo', { style: { height: TEMPO_H + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'tempo',
@@ -361,7 +361,7 @@
     if (tb) { tb.classList.toggle('on', on); tb.setAttribute('aria-pressed', String(on)); }
     const ab = HX.$('#autoModeBtn');
     if (ab) {
-      const hide = (HX.isSimple && HX.isSimple()) || !available();
+      const hide = !available();
       ab.hidden = hide;
       ab.toggleAttribute('inert', hide);
       ab.classList.toggle('on', on);

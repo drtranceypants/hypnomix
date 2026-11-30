@@ -293,22 +293,6 @@ button { cursor: default; }
 .app[data-view="review"].dock-min { grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) 0px var(--status-h); }
 .app[data-view="review"]:not(.dock-min) { --bottom-h: 240px; grid-template-areas: "appbar appbar" "top top" "browser main" "dock main" "status status"; }
 .app:not(.bottom-min) #btnShowBottom { display: none; }
-.app[data-layout="simple"] { --browser-w: 0px; }
-.app[data-layout="simple"] .browser { display: none; }
-.app[data-layout="simple"] .sc-row { display: none; }
-.app[data-layout="simple"] .tog.tk, .app[data-layout="simple"] #tempoBtn, .app[data-layout="simple"] #groupBtn { display: none; }
-.layout-seg button { padding: 0 var(--s4); }
-/* the views fill .main (absolute, inset 0): in Simple the one-line notice sits above them, not under them */
-.simple-notice {
-  position: absolute; top: 0; left: 0; right: 0; height: 30px; box-sizing: border-box; z-index: 2;
-  display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s5); white-space: nowrap; overflow: hidden;
-  background: var(--bg2); border-bottom: 1px solid var(--line); color: var(--tx2); font-size: var(--fs-s);
-}
-.app[data-layout="simple"] .main > .view { top: 30px; }
-.simple-notice .link-btn {
-  background: none; border: 0; padding: 0; color: var(--acc); font-weight: 500; text-decoration: underline; cursor: pointer;
-}
-.simple-notice .link-btn:hover { color: var(--tx0); }
 .engine-notice {
   position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
   padding: var(--s3) var(--s5); background: color-mix(in srgb, var(--warn, #d97706) 14%, var(--bg2));
@@ -409,7 +393,6 @@ button { cursor: default; }
   gap: 5px var(--s3); padding: 4px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
 }
 .brand { display: flex; align-items: center; gap: var(--s2); min-width: 0; flex: 0 1 auto; max-width: 240px; overflow: hidden; }
-.app[data-layout="simple"] .brand { max-width: 260px; }
 .brand-mark { width: 18px; height: 18px; color: var(--acc); flex: none; }
 .brand-name { font-weight: 650; color: var(--tx0); letter-spacing: .01em; font-size: var(--fs-m); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-name { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-s); flex: 0 0 auto; min-width: 6ch; max-width: 18ch; }

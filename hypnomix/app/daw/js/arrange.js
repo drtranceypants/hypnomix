@@ -431,7 +431,7 @@
   function syncTempo() {
     const b = HX.$('#tempoBtn'); if (!b) return;
     const on = !!(HX.auto && HX.auto.tempo.shown);
-    const hide = (HX.isSimple && HX.isSimple()) || !(HX.auto && HX.auto.tempoAvailable());
+    const hide = !(HX.auto && HX.auto.tempoAvailable());
     b.hidden = hide;
     b.toggleAttribute('inert', hide);
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.style.color = '';

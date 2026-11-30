@@ -157,6 +157,30 @@ console.log(JSON.stringify({
         self.assertTrue(r["removed"])
         self.assertEqual(r["remaining"], 0)
 
+    def test_master_track_omits_lfo_button_and_refuses_add(self):
+        dev_js = (DAW / "js" / "devices.js").read_text(encoding="utf-8")
+        self.assertIn("if (HX.lfo && !t.isMaster)", dev_js)
+        r = run_js(self, r"""
+HX.track = function (id) { return id === 'master' ? { id: 'master', isMaster: true } : tr; };
+var blockedId = HX.lfo.add('master', { shape: 'sine' });
+var blockedMasterFlag = (function () {
+  HX.track = function (id) { return { id: id, isMaster: true }; };
+  return HX.lfo.add('m_bus', { shape: 'sine' });
+})();
+HX.track = function () { return tr; };
+var okTrack = HX.lfo.add('t1', { shape: 'sine' });
+console.log(JSON.stringify({
+  blockedId: blockedId,
+  blockedMasterFlag: blockedMasterFlag,
+  masterCount: HX.lfo.forTrack('master').length,
+  trackAdded: !!(okTrack && okTrack.id)
+}));
+""")
+        self.assertIsNone(r["blockedId"])
+        self.assertIsNone(r["blockedMasterFlag"])
+        self.assertEqual(r["masterCount"], 0)
+        self.assertTrue(r["trackAdded"])
+
 
 if __name__ == "__main__":
     unittest.main()

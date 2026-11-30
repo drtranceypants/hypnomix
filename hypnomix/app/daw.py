@@ -1394,21 +1394,11 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png"}
 
 
-def _teacher_on():
-    """True when teacher mode is on in Setup (new installs with teacher mode start the DAW in Simple layout)."""
-    try:
-        from hypnomix.app import teacher as TE
-        return bool(TE.choice()[1])
-    except Exception:
-        return False
-
-
 def page(token, nonce):
     """The DAW view's page: the token in, and the nonce on each of its inline scripts (the CSP lets nothing else
     inline run; its other scripts are files of this folder)."""
     from hypnomix.app import update as UP
     html = (ROOT / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", UP.current())
-    html = html.replace("__TEACHER__", "true" if _teacher_on() else "false")
     html = html.replace("<script>", f'<script nonce="{nonce}">')
     if _personal("personal.css"):
         html = html.replace("</head>", '<link rel="stylesheet" href="personal/personal.css">\n</head>', 1)

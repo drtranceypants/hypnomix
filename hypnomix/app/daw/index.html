@@ -13,7 +13,6 @@
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
   window.HX_VERSION = "__VERSION__";           /* the app's own version (the MCP handshake names this client with it) */
-  window.HX_TEACHER = "__TEACHER__" === "true"; /* true when teacher mode is on: new installs start in Simple layout */
 </script>
 <script>
   /* theme, color scheme & UI text scale before first paint: saved choice, else original Studio Dark + Amber */
@@ -194,10 +193,6 @@
       <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
         <i class="dot"></i><span id="connectLabel">Engine</span>
       </button>
-      <div class="seg layout-seg" id="layoutSwitch" role="group" aria-label="Layout" data-info="Simple hides advanced panels (browser, groups, cues, sidechain, takes, automation beyond volume); Full shows everything">
-        <button type="button" id="btnLayoutSimple" data-layout="simple" aria-pressed="false">Simple</button>
-        <button type="button" id="btnLayoutFull" data-layout="full" aria-pressed="true" class="on">Full</button>
-      </div>
       <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
       <button class="tbtn with-label" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
@@ -212,7 +207,6 @@
 
   <!-- ───────────── main view ───────────── -->
   <main class="main" id="main">
-    <div class="simple-notice" id="simpleNotice" role="status" hidden></div>
     <div class="engine-notice" id="engineNotice" role="alert" hidden></div>
     <section class="view view-arrange" id="viewArrange"></section>
     <section class="view view-session" id="viewSession"></section>

@@ -104,7 +104,6 @@
 
   /* ── views ── */
   HX.setView = function (v) {
-    if (HX.isSimple() && v === 'session') v = 'arrange';
     const prev = S.ui.view;
     if (v === 'dj' && prev !== 'dj') {
       djSavedPanels = {
@@ -131,80 +130,6 @@
     return HX.setView(S.ui.view === 'session' ? 'arrange' : 'session');
   };
   HX.$$('#viewTabs button').forEach((b) => b.addEventListener('click', () => HX.setView(b.dataset.view)));
-
-  /* ── layout (Simple / Full) ── */
-  HX.simpleHiddenFeatures = function () {
-    const used = [];
-    if (HX.groups && HX.groups.list && HX.groups.list.length) used.push('groups');
-    if (HX.sidechain && HX.sidechain.info) {
-      for (const e of HX.sidechain.info.values()) {
-        if (e && e.sources && e.sources.length) { used.push('sidechains'); break; }
-      }
-    }
-    if (HX.takes && HX.takes.data) {
-      for (const id in HX.takes.data) {
-        const d = HX.takes.data[id];
-        if (d && d.takes && d.takes.length) { used.push('takes'); break; }
-      }
-    }
-    if (HX.cues && HX.cues.tracks) {
-      for (const id in HX.cues.tracks) {
-        const ct = HX.cues.tracks[id];   /* cues.js: { playingSlot, slots: { n: slot }, name, dataType } */
-        if (ct && ct.slots && Object.keys(ct.slots).length) { used.push('cues'); break; }
-      }
-    }
-    if (HX.auto && HX.auto.data) {
-      for (const id in HX.auto.data) {
-        const lanes = (HX.auto.data[id] || {}).lanes || {};
-        if (Object.keys(lanes).some((c) => c !== 'gain' && lanes[c] && lanes[c].points && lanes[c].points.length)) { used.push('automation'); break; }
-      }
-    }
-    return used;
-  };
-  function joinWords(arr) {
-    if (arr.length <= 1) return arr[0] || '';
-    return arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
-  }
-  HX.syncSimpleNotice = function () {
-    const bar = HX.$('#simpleNotice');
-    if (!bar) return;
-    const simple = HX.isSimple();
-    bar.hidden = !simple;
-    bar.toggleAttribute('inert', !simple);
-    if (!simple) { bar.replaceChildren(); return; }
-    const used = HX.simpleHiddenFeatures();
-    const btn = h('button.link-btn#btnShowEverything', { type: 'button', onclick: () => HX.setLayout('full') }, 'Show everything');
-    if (used.length) bar.replaceChildren('This session uses ' + joinWords(used) + ': ', btn, ' to see them.');
-    else bar.replaceChildren('Simple layout: ', btn, ' for browser, groups, cues, sidechains, takes and full automation.');
-  };
-  HX.setLayout = function (mode, opts) {
-    mode = mode === 'simple' ? 'simple' : 'full';
-    S.ui.layout = mode;
-    app.dataset.layout = mode;
-    if (!opts || opts.persist !== false) HX.saveLayout(mode);
-    const simple = mode === 'simple';
-    HX.$$('#layoutSwitch button').forEach((b) => {
-      const on = b.dataset.layout === mode;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-    const browser = HX.$('#browser');
-    if (browser) { browser.hidden = simple; browser.toggleAttribute('inert', simple || HX.mode === 'noengine'); }
-    const sessTab = HX.$('#viewTabs [data-view="session"]');
-    if (sessTab) { sessTab.hidden = simple; sessTab.toggleAttribute('inert', simple); }
-    const tempoBtn = HX.$('#tempoBtn');
-    if (tempoBtn) { tempoBtn.hidden = simple || !(HX.auto && HX.auto.tempoAvailable()); tempoBtn.toggleAttribute('inert', simple); }
-    const groupBtn = HX.$('#groupBtn');
-    if (groupBtn) { groupBtn.hidden = simple; groupBtn.toggleAttribute('inert', simple); }
-    if (simple && S.ui.view === 'session') HX.setView('arrange');
-    HX.syncSimpleNotice();
-    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
-    if (HX.mountMixer) HX.mountMixer();
-    if (HX.renderDevices) HX.renderDevices();
-    if (HX.arrange) HX.arrange.dirty = true;
-    HX.emit('layout', mode);
-  };
-  HX.$$('#layoutSwitch button').forEach((b) => b.addEventListener('click', () => HX.setLayout(b.dataset.layout)));
 
   /* ── theme & color scheme ── */
   if (!HX.setTheme) {
@@ -577,7 +502,7 @@
     HX.mode = m; app.dataset.mode = m;
     HX.$('#demoBadge').hidden = m !== 'demo';
     HX.$('#noEngine').hidden = m !== 'noengine';
-    ['#browser', '#main', '#devices', '#assistant', '#transport', '#viewTabs'].forEach((s) => { const el = HX.$(s); if (el) el.toggleAttribute('inert', m === 'noengine' || (s === '#browser' && HX.isSimple())); });
+    ['#browser', '#main', '#devices', '#assistant', '#transport', '#viewTabs'].forEach((s) => { const el = HX.$(s); if (el) el.toggleAttribute('inert', m === 'noengine'); });
     syncSave();
     HX.emit('mode', m);                            // 'noengine' | 'demo' | 'engine' (the guided tours wait for a session)
   }
@@ -1190,11 +1115,9 @@
     if (st === 'lost') { HX.freezeTransport(); es.classList.remove('on'); es.textContent = 'MCP · the engine is not answering (retrying)'; }   // the playhead stops; the next answer puts it right
     else setConn('on', 'Engine');
   });
-  HX.on('session-light', () => { HX.renderArrangeHeaders(); HX.mountMixer(); HX.syncSimpleNotice(); });
-  HX.on('live', () => { if (HX.mcp.connected) setConn('on', 'Engine'); HX.syncSimpleNotice(); });
-  HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); HX.syncSimpleNotice(); });
-  HX.on('select', () => { if (HX.isSimple() && HX.mountMixer) HX.mountMixer(); });
-  HX.on('cues-structure', () => HX.syncSimpleNotice());   /* cues, takes and sidechains are read after the session: name them once they arrive */
+  HX.on('session-light', () => { HX.renderArrangeHeaders(); HX.mountMixer(); });
+  HX.on('live', () => { if (HX.mcp.connected) setConn('on', 'Engine'); });
+  HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); });
 
   /* ── boot ── */
   /* the theme was set before first paint in index.html */
@@ -1207,7 +1130,6 @@
   if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */
   if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */
   HX.emit('theme');
-  HX.setLayout(HX.readLayout(), { persist: false });
   let v = 'arrange'; try { v = localStorage.getItem('hx.view') || 'arrange'; } catch (e) {}
   HX.setView(v);
   /* the page starts on nothing: inside the app it looks for the engine (and says so if there is none); opened on its own
