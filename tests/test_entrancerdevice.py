@@ -68,87 +68,28 @@ class EntrancerDeviceTests(unittest.TestCase):
             self.assertIn("if (idle)", code)
             self.assertIn("1e-30", code)
 
-    def test_both_name_lookup(self):
+    def test_name_lookup(self):
         self.assertTrue(ED.is_entrancer_device("HypnoMix Entrancer"))
-        self.assertTrue(ED.is_entrancer_device("Hypnomix Entrancer"))
         self.assertTrue(ED.is_entrancer_device("HypnoMix Entrancer.amxd"))
-        self.assertTrue(ED.is_entrancer_device("Hypnomix Entrancer.amxd"))
         self.assertFalse(ED.is_entrancer_device("Entrancer"))
         self.assertFalse(ED.is_entrancer_device("Other Device"))
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            lib_old = root / "lib_old"
-            old_amxd = lib_old / "Presets" / "Audio Effects" / "Max Audio Effect" / ED.OLD_DEVICE_NAME / ED.OLD_DEVICE_FILE
-            old_amxd.parent.mkdir(parents=True)
-            old_amxd.write_bytes(b"old")
-            self.assertTrue(os.path.samefile(ED.find_entrancer_device(lib_old), old_amxd))
-
             lib_new = root / "lib_new"
             new_amxd = lib_new / "Presets" / "Audio Effects" / "Max Audio Effect" / ED.DEVICE_NAME / ED.DEVICE_FILE
             new_amxd.parent.mkdir(parents=True)
             new_amxd.write_bytes(b"new")
             self.assertTrue(os.path.samefile(ED.find_entrancer_device(lib_new), new_amxd))
 
-    def test_case_insensitive_folder_renames_in_place_safely(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tpl = _write_fake_template(root / "Max Audio Effect.amxd")
-            parent = root / "Max Audio Effect"
-            old_dir = parent / ED.OLD_DEVICE_NAME
-            old_dir.mkdir(parents=True)
-            old_amxd = old_dir / ED.OLD_DEVICE_FILE
-            old_amxd.write_bytes(b"legacy")
-
-            new_dir = parent / ED.DEVICE_NAME
-            fs_case_insensitive = new_dir.exists() and os.path.samefile(old_dir, new_dir)
-            if not fs_case_insensitive:
-                with mock.patch.object(ED, "_same_path", return_value=True):
-                    ED.build(new_dir, tpl)
-                self.assertTrue((new_dir / ED.DEVICE_FILE).is_file())
-                return
-
-            ED.build(new_dir, tpl)
-            entries = os.listdir(parent)
-            self.assertIn(ED.DEVICE_NAME, entries)
-            file_entries = os.listdir(new_dir)
-            self.assertIn(ED.DEVICE_FILE, file_entries)
-
-    def test_case_sensitive_keeps_old_copy_and_prints_notice(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tpl = _write_fake_template(root / "Max Audio Effect.amxd")
-            lib = root / "User Library"
-            mae = lib / "Presets" / "Audio Effects" / "Max Audio Effect"
-            old_dir = mae / ED.OLD_DEVICE_NAME
-            old_dir.mkdir(parents=True)
-            old_amxd = old_dir / ED.OLD_DEVICE_FILE
-            old_amxd.write_bytes(b"legacy-set-device")
-
-            with mock.patch.object(ED, "_same_path", return_value=False), \
-                 mock.patch("hypnomix.install.user_library", return_value=lib), \
-                 mock.patch.object(sys, "argv", ["hypnomix entrancerdevice", "--template", str(tpl)]):
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    ED.main()
-            out = buf.getvalue()
-            self.assertIn("HypnoMix Entrancer.amxd", out)
-            self.assertIn("so saved Live sets still open", out)
-            self.assertTrue(old_dir.exists())
-            self.assertTrue(old_amxd.exists())
-
-    def test_missing_template_does_not_mutate_legacy_dir(self):
+    def test_missing_template_exits(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             lib = root / "User Library"
-            mae = lib / "Presets" / "Audio Effects" / "Max Audio Effect"
-            old_dir = mae / ED.OLD_DEVICE_NAME
-            old_dir.mkdir(parents=True)
             with mock.patch("hypnomix.install.user_library", return_value=lib), \
                  mock.patch.object(sys, "argv", ["hypnomix entrancerdevice", "--template", str(root / "missing.amxd")]):
                 with self.assertRaises(SystemExit):
                     ED.main()
-            self.assertIn(ED.OLD_DEVICE_NAME, os.listdir(mae))
 
     def test_cli_registers_entrancerdevice(self):
         from hypnomix import cli

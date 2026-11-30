@@ -1,4 +1,4 @@
-"""Tests for The Entrancer REAPER JSFX, Ardour Lua DSP, installers, and wiki article."""
+"""Tests for The Entrancer REAPER JSFX, HypnoMix Studio Lua DSP, installers, and wiki article."""
 import os
 import re
 import shutil
@@ -15,7 +15,7 @@ from hypnomix.reaper import probes
 ROOT = Path(__file__).resolve().parents[1]
 JSFX_FILE = probes.JSFX / "hypnomix_entrancer.jsfx"
 LUA_FILE = LUA_DSP_DIR / "hypnomix_entrancer.lua"
-WIKI_FILE = ROOT / "hypnomix" / "app" / "wiki" / "articles" / "33-entrancer.html"
+WIKI_FILE = ROOT / "hypnomix" / "app" / "wiki" / "articles" / "31-z-entrancer.html"
 
 
 class TestEntrancerJSFX(unittest.TestCase):
@@ -82,7 +82,7 @@ class TestEntrancerArdourLua(unittest.TestCase):
         luac = shutil.which("luac")
         if not luac:
             self.skipTest("luac not installed")
-        res = subprocess.run([luac, "-p", str(LUA_FILE)], capture_output=True, text=True)
+        res = subprocess.run([luac, "-p", str(LUA_FILE)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(res.returncode, 0, res.stderr)
 
 

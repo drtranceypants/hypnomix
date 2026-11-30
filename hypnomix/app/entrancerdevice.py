@@ -41,10 +41,8 @@ from pathlib import Path
 from hypnomix.app import device as D
 
 DEVICE_NAME = "HypnoMix Entrancer"
-OLD_DEVICE_NAME = "Hypnomix Entrancer"
-DEVICE_NAMES = (DEVICE_NAME, OLD_DEVICE_NAME)
+DEVICE_NAMES = (DEVICE_NAME,)
 DEVICE_FILE = f"{DEVICE_NAME}.amxd"
-OLD_DEVICE_FILE = f"{OLD_DEVICE_NAME}.amxd"
 
 W, H = 560, 169
 
@@ -466,18 +464,18 @@ def is_entrancer_device(name):
 def find_entrancer_device(base):
     """Find the Entrancer .amxd under *base* (a Max Audio Effect folder, User Library, or direct folder).
 
-    Accepts both the current name ("HypnoMix Entrancer") and the legacy name ("Hypnomix Entrancer").
+    Matches the HypnoMix Entrancer device name.
     Returns the Path to the .amxd file, or None if not found.
     """
     base = Path(base).expanduser()
     roots = [base, base / "Presets" / "Audio Effects" / "Max Audio Effect"]
     for root in roots:
         for dname in DEVICE_NAMES:
-            for fname in (f"{dname}.amxd", DEVICE_FILE, OLD_DEVICE_FILE):
+            for fname in (f"{dname}.amxd", DEVICE_FILE):
                 cand = root / dname / fname
                 if cand.is_file():
                     return cand
-        for fname in (DEVICE_FILE, OLD_DEVICE_FILE):
+        for fname in (DEVICE_FILE,):
             cand = root / fname
             if cand.is_file():
                 return cand
@@ -536,7 +534,6 @@ def build(out, tpl=None):
                                 "pass --template PATH to a 'Max Audio Effect.amxd'")
     head, patch = D.read_amxd(tpl)
     out = Path(out).expanduser()
-    _legacy_copy(out)
     out.mkdir(parents=True, exist_ok=True)
     D.write_amxd(out / DEVICE_FILE, head, build_patch(patch))
     return out
