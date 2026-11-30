@@ -1,0 +1,341 @@
+desc:HypnoMix Entrancer
+//tags: filter reverb delay phaser stereo master bus hypnomix
+//author: HypnoMix
+// Master & group-bus song-evolution processor matching hypnomix/session/entrancer_fx.py:
+//   - Bipolar TPT SVF DJ Filter (-1.0 warm LP <- 0.0 bypass -> +1.0 airy HP) with slow multi-bar drift
+//   - Lush 4-comb diffuse Space Reverb Wash (4.5 kHz damped, stereo decorrelated)
+//   - Tempo-Synced Delay (Ping-Pong, Tape, Dub; 1/8, 3/16, 1/4)
+//   - Slow 2-stage Allpass Phaser, M/S Stereo Width Breathing, 1/4-Note Trance Pump
+//   - Warmth saturation (unity-gain normalized), One-Knob Washout, Keep Lows (120 Hz), Wet/Dry Mix
+
+slider1:trance=0.5<0,1,0.01>Trance Amount
+slider2:filter_pos=0<-1,1,0.01>Filter Pos (-LP / +HP)
+slider3:filter_res=0.25<0,0.85,0.01>Filter Resonance
+slider4:filter_drift=0.2<0,1,0.01>Filter Drift
+slider5:drift_bars=16<2,64,2>Drift Bars
+slider6:reverb_mix=0.2<0,1,0.01>Reverb Wash
+slider7:reverb_size=0.7<0.1,1,0.01>Reverb Size
+slider8:delay_mix=0.15<0,1,0.01>Delay Mix
+slider9:delay_mode=0<0,2,1{Ping-Pong,Tape,Dub}>Delay Mode
+slider10:delay_div=1<0,2,1{1/8,3/16,1/4}>Delay Division
+slider11:delay_fb=0.45<0,0.85,0.01>Delay Feedback
+slider12:phaser_mix=0.1<0,1,0.01>Slow Phaser
+slider13:width_mod=0.15<0,1,0.01>Width Breathe
+slider14:pump_depth=0<0,1,0.01>Trance Pump
+slider15:warmth=0<0,1,0.01>Warmth
+slider16:washout=0<0,1,0.01>Washout (Fade-to-Grey)
+slider17:keep_lows=1<0,1,1{Off,On}>Keep Lows (120 Hz)
+slider18:mix=1<0,1,0.01>Wet/Dry Mix
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+PI = 3.14159265358979323846;
+TWO_PI = 6.28318530717958647692;
+DENORM = 1e-30;
+
+// One-pole parameter smoothing (~20 ms, matching entrancer_fx.SMOOTH_MS)
+smooth_a = 1.0 - exp(-1.0 / max(0.020 * srate, 1.0));
+
+// Smoothed parameter states
+s_trance = trance;
+s_fpos = filter_pos;
+s_fres = filter_res;
+s_fdrift = filter_drift;
+s_rmix = reverb_mix;
+s_rsize = reverb_size;
+s_dmix = delay_mix;
+s_dfb = delay_fb;
+s_phmix = phaser_mix;
+s_wmod = width_mod;
+s_pdep = pump_depth;
+s_warm = warmth;
+s_wash = washout;
+s_mix = mix;
+
+// Filter, phaser, crossover, and damping states
+lo_l = 0; lo_r = 0;
+svf_ic1_l = 0; svf_ic2_l = 0;
+svf_ic1_r = 0; svf_ic2_r = 0;
+ph_z1_l = 0; ph_z2_l = 0;
+ph_z1_r = 0; ph_z2_r = 0;
+rev_lp_l = 0; rev_lp_r = 0;
+dly_lp_l = 0; dly_lp_r = 0;
+
+// LFO and beat phases
+drift_phase = 0;
+phaser_phase = 0;
+width_phase = 0;
+pump_phase = 0;
+
+// Memory layout: 4 stereo comb buffers (max 16384 samples each) + 2 delay buffers (max 131072 samples each)
+COMB_MAX = 16384;
+DLY_MAX = 131072;
+
+c0_l = 0;                c0_r = c0_l + COMB_MAX;
+c1_l = c0_r + COMB_MAX;  c1_r = c1_l + COMB_MAX;
+c2_l = c1_r + COMB_MAX;  c2_r = c2_l + COMB_MAX;
+c3_l = c2_r + COMB_MAX;  c3_r = c3_l + COMB_MAX;
+dly_l = c3_r + COMB_MAX; dly_r = dly_l + DLY_MAX;
+
+c0_idx = 0; c1_idx = 0; c2_idx = 0; c3_idx = 0;
+dly_idx = 0;
+
+function flush_denorm(v) (
+  abs(v) < DENORM ? 0.0 : v;
+);
+
+function soft_tanh(v) local(e) (
+  v = max(-6.0, min(6.0, v));
+  e = exp(2.0 * v);
+  (e - 1.0) / (e + 1.0);
+);
+
+@slider
+// Targets are read directly in @sample via one-pole smoothing
+
+@block
+bpm = tempo > 0 ? tempo : 120.0;
+bar_s = (60.0 / bpm) * 4.0;
+beat_s = 60.0 / bpm;
+
+// LFO phase increments per sample
+drift_inc = TWO_PI / max(drift_bars * bar_s * srate, srate);
+phaser_inc = TWO_PI / max(drift_bars * bar_s * 0.5 * srate, 0.5 * srate);
+width_inc = drift_inc;
+pump_inc = 1.0 / max(beat_s * srate, 1.0);
+
+// Sync pump phase to host beat_position when transport is playing
+play_state & 1 ? (
+  pump_phase = beat_position - floor(beat_position);
+);
+
+// Keep-lows 1-pole LP at 120 Hz
+lo_a = 1.0 - exp(-TWO_PI * 120.0 / srate);
+
+// Reverb 1-pole LP damping at 4500 Hz
+rev_lp_a = 1.0 - exp(-TWO_PI * 4500.0 / srate);
+
+// Delay 1-pole LP damping by mode (Ping-Pong 5500 Hz, Tape 3400 Hz, Dub 2600 Hz)
+dly_lp_hz = delay_mode == 2 ? 2600.0 : (delay_mode == 1 ? 3400.0 : 5500.0);
+dly_lp_a = 1.0 - exp(-TWO_PI * dly_lp_hz / srate);
+
+// Delay length in samples (1/8 = 2 steps, 3/16 = 3 steps, 1/4 = 4 steps)
+step_samps = srate * (60.0 / bpm) / 4.0;
+div_steps = delay_div == 0 ? 2.0 : (delay_div == 1 ? 3.0 : 4.0);
+dly_len = max(32, min(DLY_MAX - 1, floor(div_steps * step_samps + 0.5)));
+
+@sample
+// Parameter smoothing
+s_trance += smooth_a * (trance - s_trance);
+s_fpos   += smooth_a * (filter_pos - s_fpos);
+s_fres   += smooth_a * (filter_res - s_fres);
+s_fdrift += smooth_a * (filter_drift - s_fdrift);
+s_rmix   += smooth_a * (reverb_mix - s_rmix);
+s_rsize  += smooth_a * (reverb_size - s_rsize);
+s_dmix   += smooth_a * (delay_mix - s_dmix);
+s_dfb    += smooth_a * (delay_fb - s_dfb);
+s_phmix  += smooth_a * (phaser_mix - s_phmix);
+s_wmod   += smooth_a * (width_mod - s_wmod);
+s_pdep   += smooth_a * (pump_depth - s_pdep);
+s_warm   += smooth_a * (warmth - s_warm);
+s_wash   += smooth_a * (washout - s_wash);
+s_mix    += smooth_a * (mix - s_mix);
+
+dry_l = spl0;
+dry_r = spl1;
+
+// Keep-lows split (120 Hz)
+keep_lows >= 0.5 ? (
+  lo_l += lo_a * (dry_l - lo_l);
+  lo_r += lo_a * (dry_r - lo_r);
+  hi_l = dry_l - lo_l;
+  hi_r = dry_r - lo_r;
+) : (
+  lo_l = 0; lo_r = 0;
+  hi_l = dry_l; hi_r = dry_r;
+);
+
+// Effective filter position with slow drift + washout HP lift
+drift_lfo = sin(drift_phase);
+drift_phase += drift_inc;
+drift_phase >= TWO_PI ? drift_phase -= TWO_PI;
+
+eff_fpos = max(-1.0, min(1.0, (s_fpos + 0.25 * s_fdrift * s_trance * drift_lfo) * s_trance + 0.65 * s_wash));
+
+// Bipolar TPT SVF DJ filter
+abs_fpos = abs(eff_fpos);
+abs_fpos > 0.0001 ? (
+  svf_Q = 0.707 + 2.2 * min(max(s_fres, 0.0), 0.85);
+  svf_k = 1.0 / svf_Q;
+  eff_fpos < 0.0 ? (
+    svf_fc = 18000.0 * pow(180.0 / 18000.0, -eff_fpos);
+  ) : (
+    svf_fc = 25.0 * pow(3500.0 / 25.0, eff_fpos);
+  );
+  svf_fc = min(svf_fc, 0.45 * srate);
+  svf_g = tan(PI * svf_fc / srate);
+  svf_a1 = 1.0 / (1.0 + svf_g * (svf_g + svf_k));
+
+  // Left channel SVF
+  v3_l = hi_l - svf_ic2_l;
+  v1_l = svf_a1 * svf_ic1_l + svf_g * svf_a1 * v3_l;
+  v2_l = svf_ic2_l + svf_g * svf_a1 * svf_ic1_l + svf_g * svf_g * svf_a1 * v3_l;
+  svf_ic1_l = flush_denorm(2.0 * v1_l - svf_ic1_l);
+  svf_ic2_l = flush_denorm(2.0 * v2_l - svf_ic2_l);
+  filt_l = eff_fpos > 0.0 ? (hi_l - svf_k * v1_l - v2_l) : v2_l;
+
+  // Right channel SVF
+  v3_r = hi_r - svf_ic2_r;
+  v1_r = svf_a1 * svf_ic1_r + svf_g * svf_a1 * v3_r;
+  v2_r = svf_ic2_r + svf_g * svf_a1 * svf_ic1_r + svf_g * svf_g * svf_a1 * v3_r;
+  svf_ic1_r = flush_denorm(2.0 * v1_r - svf_ic1_r);
+  svf_ic2_r = flush_denorm(2.0 * v2_r - svf_ic2_r);
+  filt_r = eff_fpos > 0.0 ? (hi_r - svf_k * v1_r - v2_r) : v2_r;
+
+  f_wet = min(1.0, abs_fpos / 0.05);
+  proc_l = hi_l * (1.0 - f_wet) + filt_l * f_wet;
+  proc_r = hi_r * (1.0 - f_wet) + filt_r * f_wet;
+) : (
+  proc_l = hi_l;
+  proc_r = hi_r;
+);
+
+// Slow 2-stage allpass phaser
+eff_phmix = min(1.0, s_phmix * s_trance);
+ph_lfo = 0.5 + 0.5 * sin(phaser_phase);
+phaser_phase += phaser_inc;
+phaser_phase >= TWO_PI ? phaser_phase -= TWO_PI;
+
+eff_phmix > 0.0001 ? (
+  ph_fc = 300.0 * pow(8.0, ph_lfo);
+  ph_t = tan(PI * min(ph_fc, 0.45 * srate) / srate);
+  ph_a = (ph_t - 1.0) / (ph_t + 1.0);
+
+  y1_l = ph_a * proc_l + ph_z1_l;
+  ph_z1_l = flush_denorm(proc_l - ph_a * y1_l);
+  y2_l = ph_a * y1_l + ph_z2_l;
+  ph_z2_l = flush_denorm(y1_l - ph_a * y2_l);
+
+  y1_r = ph_a * proc_r + ph_z1_r;
+  ph_z1_r = flush_denorm(proc_r - ph_a * y1_r);
+  y2_r = ph_a * y1_r + ph_z2_r;
+  ph_z2_r = flush_denorm(y1_r - ph_a * y2_r);
+
+  proc_l = proc_l * (1.0 - eff_phmix) + 0.5 * (proc_l + y2_l) * eff_phmix;
+  proc_r = proc_r * (1.0 - eff_phmix) + 0.5 * (proc_r + y2_r) * eff_phmix;
+);
+
+// Stereo M/S width breathing
+eff_wmod = s_wmod * s_trance;
+w_lfo = 0.5 + 0.5 * sin(width_phase);
+width_phase += width_inc;
+width_phase >= TWO_PI ? width_phase -= TWO_PI;
+
+eff_wmod > 0.0001 ? (
+  side_gain = 1.0 + 0.65 * eff_wmod * w_lfo;
+  mid = 0.5 * (proc_l + proc_r);
+  side = 0.5 * (proc_l - proc_r) * side_gain;
+  proc_l = mid + side;
+  proc_r = mid - side;
+);
+
+// Parallel Space Reverb Wash (4-comb diffuse wash with L/R decorrelation)
+eff_rmix = min(1.0, s_rmix * s_trance + 0.75 * s_wash);
+eff_rsize = min(1.0, max(0.1, s_rsize + 0.25 * s_wash));
+r_scale = 0.7 + 0.6 * eff_rsize;
+r_fb = 0.62 + 0.24 * eff_rsize;
+
+d0 = max(32, min(COMB_MAX - 1, floor(0.0313 * srate * r_scale + 0.5)));
+d1 = max(32, min(COMB_MAX - 1, floor(0.0397 * srate * r_scale + 0.5)));
+d2 = max(32, min(COMB_MAX - 1, floor(0.0479 * srate * r_scale + 0.5)));
+d3 = max(32, min(COMB_MAX - 1, floor(0.0581 * srate * r_scale + 0.5)));
+
+// Comb 0 (direct)
+o0_l = c0_l[c0_idx]; o0_r = c0_r[c0_idx];
+c0_l[c0_idx] = flush_denorm(proc_l + r_fb * o0_l);
+c0_r[c0_idx] = flush_denorm(proc_r + r_fb * o0_r);
+c0_idx += 1; c0_idx >= d0 ? c0_idx = 0;
+
+// Comb 1 (cross-coupled for stereo width)
+o1_l = c1_l[c1_idx]; o1_r = c1_r[c1_idx];
+c1_l[c1_idx] = flush_denorm(proc_l + r_fb * o1_l);
+c1_r[c1_idx] = flush_denorm(proc_r + r_fb * o1_r);
+c1_idx += 1; c1_idx >= d1 ? c1_idx = 0;
+
+// Comb 2 (direct)
+o2_l = c2_l[c2_idx]; o2_r = c2_r[c2_idx];
+c2_l[c2_idx] = flush_denorm(proc_l + r_fb * o2_l);
+c2_r[c2_idx] = flush_denorm(proc_r + r_fb * o2_r);
+c2_idx += 1; c2_idx >= d2 ? c2_idx = 0;
+
+// Comb 3 (cross-coupled)
+o3_l = c3_l[c3_idx]; o3_r = c3_r[c3_idx];
+c3_l[c3_idx] = flush_denorm(proc_l + r_fb * o3_l);
+c3_r[c3_idx] = flush_denorm(proc_r + r_fb * o3_r);
+c3_idx += 1; c3_idx >= d3 ? c3_idx = 0;
+
+rev_raw_l = 0.25 * (o0_l + o1_r + o2_l + o3_r);
+rev_raw_r = 0.25 * (o0_r + o1_l + o2_r + o3_l);
+rev_lp_l = flush_denorm(rev_lp_l + rev_lp_a * (rev_raw_l - rev_lp_l));
+rev_lp_r = flush_denorm(rev_lp_r + rev_lp_a * (rev_raw_r - rev_lp_r));
+
+// Parallel Tempo-Synced Delay (Ping-Pong, Tape, Dub)
+eff_dmix = min(1.0, s_dmix * s_trance + 0.55 * s_wash);
+eff_dfb = min(0.85, s_dfb + 0.25 * s_wash);
+
+rd_l = dly_l[dly_idx];
+rd_r = dly_r[dly_idx];
+
+delay_mode == 0 ? (
+  // Ping-Pong
+  mono_in = 0.5 * (proc_l + proc_r);
+  dly_l[dly_idx] = flush_denorm(mono_in + eff_dfb * rd_r);
+  dly_r[dly_idx] = flush_denorm(eff_dfb * rd_l);
+  dly_out_l = rd_l;
+  dly_out_r = rd_r;
+) : (
+  // Tape or Dub (saturated feedback)
+  dly_l[dly_idx] = flush_denorm(proc_l + eff_dfb * rd_l);
+  dly_r[dly_idx] = flush_denorm(proc_r + eff_dfb * rd_r);
+  dly_out_l = soft_tanh(rd_l * 1.15) / 1.15;
+  dly_out_r = soft_tanh(rd_r * 1.15) / 1.15;
+);
+dly_idx += 1; dly_idx >= dly_len ? dly_idx = 0;
+
+dly_lp_l = flush_denorm(dly_lp_l + dly_lp_a * (dly_out_l - dly_lp_l));
+dly_lp_r = flush_denorm(dly_lp_r + dly_lp_a * (dly_out_r - dly_lp_r));
+
+// 1/4-Note Trance Pump envelope on wet sends
+eff_pdep = min(1.0, s_pdep * s_trance);
+pump_env = eff_pdep > 0.0001 ? ((1.0 - eff_pdep) + eff_pdep * pow(pump_phase, 0.65)) : 1.0;
+pump_phase += pump_inc;
+pump_phase >= 1.0 ? pump_phase -= 1.0;
+
+send_l = (rev_lp_l * eff_rmix + dly_lp_l * eff_dmix) * pump_env;
+send_r = (rev_lp_r * eff_rmix + dly_lp_r * eff_dmix) * pump_env;
+
+// Dry fade-out when washout > 0.5
+dry_gain = s_wash <= 0.5 ? 1.0 : max(0.0, 1.0 - (s_wash - 0.5) * 2.0);
+proc_l = proc_l * dry_gain + send_l;
+proc_r = proc_r * dry_gain + send_r;
+lo_l_out = lo_l * dry_gain;
+lo_r_out = lo_r * dry_gain;
+
+// Warmth (unity-gain normalized tanh saturation)
+eff_warm = s_warm * s_trance;
+eff_warm > 0.0001 ? (
+  drive = 1.0 + 1.5 * eff_warm;
+  proc_l = soft_tanh(proc_l * drive) / drive;
+  proc_r = soft_tanh(proc_r * drive) / drive;
+);
+
+// Combine with kept lows, wet/dry blend, and denormal flush
+wet_l = lo_l_out + proc_l;
+wet_r = lo_r_out + proc_r;
+
+spl0 = flush_denorm(dry_l * (1.0 - s_mix) + wet_l * s_mix);
+spl1 = flush_denorm(dry_r * (1.0 - s_mix) + wet_r * s_mix);

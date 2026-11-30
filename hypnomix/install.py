@@ -157,6 +157,18 @@ def install(argv):
     print("\n" + ("That was a dry run: nothing was changed." if dry else "Then run: hypnomix doctor"))
 
 
+def install_reaper_jsfx(dest=None):
+    """Install HypnoMix REAPER JSFX effects (Probe, Main, Entrancer) into REAPER's Effects/hypnomix folder."""
+    from hypnomix.reaper import probes
+    return probes.install(dest=dest)
+
+
+def install_ardour_lua_dsp(dest=None):
+    """Install HypnoMix Ardour Lua DSP plug-ins (Entrancer) into Ardour's user scripts folder."""
+    from hypnomix.ardour import install_lua_dsp
+    return install_lua_dsp(dest=dest)
+
+
 def _port_open(port):
     s = socket.socket(); s.settimeout(0.3)
     try:
