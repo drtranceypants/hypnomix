@@ -389,19 +389,28 @@
     box.replaceChildren();
     const dj = HX.djState;
     if (!dj) { box.append(h('div', { style: { padding: '8px', color: 'var(--tx2)' } }, 'FX strip ready')); return; }
-    const MINI = [
+    const busLabel = { master: 'Master', drums: 'Drums', music: 'Music', vocals: 'Vocals' }[dj.bus] || 'Master';
+    const ccOf = (id) => {
+      for (const [k, v] of Object.entries(dj.midiMap || {})) if (v === id) return 'CC' + k.split(':')[1];
+      return null;
+    };
+    const MINI_KNOBS = [
       { id: 'filter_pos', label: 'DJ Filter', min: -1, max: 1, step: 0.01, fmt: v => v === 0 ? 'OFF' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
       { id: 'washout',    label: 'Washout',   min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'reverb_mix', label: 'Reverb',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'delay_mix',  label: 'Delay',     min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'phaser_mix', label: 'Phaser',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'width_mod',  label: 'Width',     min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'pump_depth', label: 'Pump 1/4',  min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'trance',     label: 'Trance',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'warmth',     label: 'Warmth',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+    ];
+    const MINI_FADERS = [
+      { id: 'reverb_mix', label: 'Reverb Bus', target: 'Reverb Bus', min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'delay_mix',  label: 'Delay Bus',  target: 'Delay Bus',  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'trance',     label: 'Master',     target: 'Master',     min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
     ];
     const grid = h('div.br-fx-grid');
-    MINI.forEach((k) => {
+    MINI_KNOBS.forEach((k) => {
       const valEl = h('span.dj-knob-val', null, k.fmt(dj[k.id] || 0));
+      const cc = ccOf(k.id);
       const inp = h('input', {
         type: 'range', min: k.min, max: k.max, step: k.step, value: dj[k.id] || 0,
         oninput: (e) => {
@@ -410,13 +419,36 @@
           if (HX.renderDj) HX.renderDj();
         },
       });
-      grid.append(h('div.br-fx-card', null, h('div.dj-knob-head', null, h('span', null, k.label), valEl), inp));
+      grid.append(h('div.br-fx-card', null,
+        h('div.dj-knob-head', null, h('span', null, k.label), cc ? h('span.dj-cc', null, cc) : null, valEl),
+        h('div.dj-map-tag', null, `${busLabel} · ${k.label}`),
+        inp));
+    });
+    const faders = h('div.br-fx-faders');
+    MINI_FADERS.forEach((f) => {
+      const valEl = h('span.dj-knob-val', null, f.fmt(dj[f.id] || 0));
+      const cc = ccOf(f.id);
+      const inp = h('input', {
+        type: 'range', min: f.min, max: f.max, step: f.step, value: dj[f.id] || 0,
+        oninput: (e) => {
+          dj[f.id] = parseFloat(e.target.value);
+          valEl.textContent = f.fmt(dj[f.id]);
+          if (HX.renderDj) HX.renderDj();
+        },
+      });
+      faders.append(h('div.br-fx-fader', null,
+        h('span.dj-fader-lbl', null, f.label),
+        cc ? h('span.dj-cc', null, cc) : null,
+        inp,
+        valEl,
+        h('div.dj-map-tag', null, `${f.target} · Level`)));
     });
     box.append(
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
         h('span.label', null, 'Mini FX Rack'),
         h('button.btn', { type: 'button', onclick: () => HX.setView && HX.setView('dj') }, 'Full DJ ↗')),
-      grid
+      grid,
+      faders
     );
   }
 
@@ -447,16 +479,21 @@
     const fxWrap = h('div.br-fx', { hidden: true });
 
     const btnFiles = h('button.on', { type: 'button', onclick: () => setMode('files') }, 'Files');
+    const btnPlugins = h('button', { type: 'button', onclick: () => setMode('plugins') }, 'Plugins');
     const btnFx = h('button', { type: 'button', onclick: () => setMode('fx') }, 'FX Knobs');
     function setMode(m) {
       sidebarMode = m;
       btnFiles.classList.toggle('on', m === 'files');
+      btnPlugins.classList.toggle('on', m === 'plugins');
       btnFx.classList.toggle('on', m === 'fx');
-      searchWrap.hidden = m !== 'files';
-      colsWrap.hidden = m !== 'files';
-      prevWrap.hidden = m !== 'files';
+      const showBrowser = m !== 'fx';
+      searchWrap.hidden = !showBrowser;
+      colsWrap.hidden = !showBrowser;
+      prevWrap.hidden = !showBrowser;
       fxWrap.hidden = m !== 'fx';
-      if (m === 'fx') renderMiniFx(fxWrap);
+      if (m === 'plugins') { cat = 'plug'; renderCats(); renderItems(); }
+      else if (m === 'files' && cat === 'plug') { cat = 'afx'; renderCats(); renderItems(); }
+      else if (m === 'fx') renderMiniFx(fxWrap);
     }
 
     const resizer = h('div.br-resize', { title: 'Drag to resize sidebar' });
@@ -482,7 +519,7 @@
     };
 
     root.append(
-      h('div.br-mode-bar', null, btnFiles, btnFx),
+      h('div.br-mode-bar', null, btnFiles, btnPlugins, btnFx),
       searchWrap,
       colsWrap,
       prevWrap,

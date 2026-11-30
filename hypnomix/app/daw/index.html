@@ -220,8 +220,9 @@
     </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>
     <span class="status-loud" id="loudStatus" hidden data-info="The master from the engine's meter stream: momentary loudness (M, the last 0.4 seconds, LUFS), true peak (TP, dBTP, estimated) and stereo correlation (C: 1 mono-like, 0 wide, below 0 out of phase). The short-term LUFS is in the transport bar"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>
-    <span class="status-engine" id="engineStatus">Looking for the engine…</span>
+    <span class="status-engine" id="engineStatus" hidden>Looking for the engine…</span>
     <span class="status-sel" id="selStatus"></span>
+    <button type="button" class="ai-fab" id="aiFab" aria-pressed="false" data-info="Ask AI · open or close the floating AI chat popup in the bottom-right corner">✦ Ask AI</button>
   </footer>
 </div>
 
@@ -237,7 +238,6 @@
 
 <div class="overlay" id="helpOverlay" hidden></div>
 <div class="overlay" id="exportOverlay" hidden></div>
-<button type="button" class="ai-fab" id="aiFab" aria-pressed="false" data-info="Ask AI · open or close the floating AI chat popup in the bottom-right corner">✦ Ask AI</button>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="js/util.js"></script>

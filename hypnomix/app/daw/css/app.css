@@ -495,22 +495,28 @@ button { cursor: default; }
 .ptog.ai-pill { border-color: color-mix(in srgb, var(--ai) 45%, var(--line)); padding: 2px 6px; font-size: 10.5px; }
 .ptog.ai-pill.on { background: color-mix(in srgb, var(--ai) 26%, var(--bg2)); border-color: var(--ai); }
 
-/* ───────────── floating bottom-right Ask AI bubble & popup ───────────── */
+/* ───────────── bottom-right Ask AI bubble (in-line with status bar) & popup ───────────── */
 .ai-fab {
-  position: fixed; right: 16px; bottom: calc(var(--status-h) + 12px); z-index: 65;
-  padding: 8px 14px; border-radius: 999px; border: 1px solid var(--ai);
-  background: color-mix(in srgb, var(--ai) 22%, var(--bg2)); color: var(--tx0);
-  font: 600 var(--fs-s)/1 var(--ui); cursor: pointer; box-shadow: var(--shadow);
-  transition: transform 100ms ease, background 120ms ease;
+  margin-left: auto; flex: none; padding: 2px 10px; height: 22px; border-radius: 999px;
+  border: 1px solid var(--ai); background: color-mix(in srgb, var(--ai) 22%, var(--bg2));
+  color: var(--tx0); font: 600 11px/1 var(--ui); cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
 }
-.ai-fab:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--ai) 35%, var(--bg2)); }
+.ai-fab:hover { background: color-mix(in srgb, var(--ai) 38%, var(--bg2)); }
 .ai-fab.on { background: var(--ai); color: var(--ai-ink); }
 .app.ai-float .assistant {
-  display: flex !important; position: fixed; right: 16px; bottom: calc(var(--status-h) + 56px);
-  width: min(380px, calc(100vw - 32px)); height: min(480px, calc(100vh - 140px));
+  display: flex !important; position: fixed; right: 10px; bottom: calc(var(--status-h) + 8px);
+  width: min(380px, calc(100vw - 24px)); height: min(480px, calc(100vh - 110px));
   z-index: 64; border-radius: 12px; border: 1px solid var(--ai); box-shadow: var(--shadow);
   overflow: hidden;
 }
+.br-fx-faders { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; }
+.br-fx-fader {
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 7px; padding: 7px 4px;
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+}
+.br-fx-fader input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 96px; accent-color: var(--acc); cursor: pointer; }
+.dj-map-tag { font-size: 9.5px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 /* ───────────── resizable left sidebar, popout menu & mini FX strip ───────────── */
 .browser { position: relative; }

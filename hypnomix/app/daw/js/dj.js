@@ -173,7 +173,14 @@
     const opt = (v, label, cur) => h('option', { value: v, selected: cur === v }, label);
     const cls = (...c) => c.filter(Boolean).join(' ') || null;
     const range = (min, max, step, value, param) => h('input', { type: 'range', min, max, step, value, 'data-param': param });
-    const ccBadge = id => { const c = ccFor(id); return c ? h('span.dj-cc', null, c) : null; };
+    const ccBadge = id => {
+      const c = ccFor(id);
+      if (!c) return null;
+      const busName = { master: 'Master', drums: 'Drums', music: 'Music', vocals: 'Vocals' }[state.bus] || 'Master';
+      const spec = ALL_PARAMS.find(x => x.id === id);
+      const pName = spec ? spec.label : id.replace(/^pad:/, '');
+      return h('span.dj-cc', { title: `${c} → ${busName} · ${pName}` }, `${c} · ${busName}: ${pName}`);
+    };
     const midiLabel = state.midiLearn
       ? (state.learningParam ? `Twist MIDI CC for ${state.learningParam}…` : 'MIDI Learn: click any fader/knob/pad')
       : 'MIDI Learn';
