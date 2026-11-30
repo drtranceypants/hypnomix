@@ -3,16 +3,16 @@
    Violet = the Assistant (anything it proposes is drawn in violet until you approve it). */
 
 :root {
-  /* UI size: comfortable (1.22, default — crisp & readable) or compact (1.05) */
-  --ui-scale: 1.22;
+  /* UI size: comfortable (1.12, default — crisp & readable without crowding) or compact (1.0) */
+  --ui-scale: 1.12;
   /* spacing scale (px): 2 4 6 8 12 16 24 */
   --s1: 2px; --s2: 4px; --s3: 6px; --s4: 8px; --s5: 12px; --s6: 16px; --s7: 24px;
-  /* type scale (readable base >= 13px-15px, scaled by --ui-scale) */
-  --fs-xs: calc(12.5px * var(--ui-scale));
-  --fs-s: calc(13.5px * var(--ui-scale));
-  --fs-m: calc(15px * var(--ui-scale));
-  --fs-l: calc(17px * var(--ui-scale));
-  --fs-xl: calc(21px * var(--ui-scale));
+  /* type scale */
+  --fs-xs: calc(11.5px * var(--ui-scale));
+  --fs-s: calc(12.5px * var(--ui-scale));
+  --fs-m: calc(14px * var(--ui-scale));
+  --fs-l: calc(16px * var(--ui-scale));
+  --fs-xl: calc(20px * var(--ui-scale));
   --ui: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --serif: "Iowan Old Style", "New York", "Charter", "Palatino Linotype", ui-serif, Georgia, serif; /* titles and the Assistant's voice */
@@ -27,8 +27,8 @@
   --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
   --ease: cubic-bezier(.2,.7,.2,1);
 }
-:root[data-scale="comfortable"] { --ui-scale: 1.22; }
-:root[data-scale="compact"] { --ui-scale: 1.05; }
+:root[data-scale="comfortable"] { --ui-scale: 1.12; }
+:root[data-scale="compact"] { --ui-scale: 1; }
 
 /* Colour: warm paper neutrals in light, warm charcoal in dark (from the calm-studio prototype).
    Clay = you and the transport. Muted violet = the Assistant. Nothing else is coloured except
@@ -653,14 +653,18 @@ button { cursor: default; }
 
 /* ───────────── arrangement ───────────── */
 .view-arrange { flex-direction: column; }
-.arr-top { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); border-bottom: 1px solid var(--line); background: var(--bg1); flex: none; }
-.arr-top canvas { display: block; width: 100%; align-self: end; }   /* the ruler meets the lanes when the tools column is taller */
-.arr-top .arr-tools { border-left: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: var(--s1) var(--s1); padding: var(--s1) var(--s2); min-width: 0; }   /* grows to fit: a cap here clipped Add track, Group and Import */
-/* two rows: zoom in time and track height (each a small labelled pair of buttons), then Follow, Tempo, Group, Import */
-.arr-tools .arr-zoom { display: flex; align-items: center; gap: 1px; flex-shrink: 0; white-space: nowrap; }
-.arr-tools .arr-zoom + .arr-zoom { margin-left: auto; }
-.arr-tools .arr-zoom .label { margin-right: var(--s1); letter-spacing: .04em; white-space: nowrap; }
-.arr-tools .arr-break { flex: 0 0 100%; height: 0; }
+.arr-top { display: grid; grid-template-columns: minmax(0,1fr) var(--hdr-w); grid-template-rows: auto auto; border-bottom: 1px solid var(--line); background: var(--bg1); flex: none; }
+.arr-top canvas { grid-row: 2; grid-column: 1; display: block; width: 100%; align-self: end; }
+.arr-top .arr-tools {
+  grid-row: 1; grid-column: 1 / -1; border-bottom: 1px solid var(--line); border-left: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px;
+  min-width: 0; font-size: 12px; background: var(--bg2);
+}
+.arr-tools .arr-zoom { display: flex; align-items: center; gap: 2px; flex-shrink: 0; white-space: nowrap; }
+.arr-tools .arr-zoom + .arr-zoom { margin-left: 4px; }
+.arr-tools .arr-zoom .label { margin-right: var(--s1); letter-spacing: .04em; white-space: nowrap; font-size: 10.5px; }
+.arr-tools .arr-break { display: none; }
+.arr-tools .tbtn, .arr-tools .btn { height: 24px; min-width: 24px; padding: 0 6px; font-size: 11.5px; }
 .arr-tools .arr-grid-ctl { display: flex; align-items: center; gap: 2px; }
 .arr-tools .grid-div { height: 20px; padding: 0 3px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font: 500 10px/1 var(--mono); }
 .arr-tools .grid-div:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
