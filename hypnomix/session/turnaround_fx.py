@@ -435,6 +435,11 @@ def _reverse_delay(seg, M, p, st, sr):
     f = min(int(0.05 * sr), M - L)
     if f > 0:
         y[M - f:] *= np.linspace(1, 0, f)[:, None]
+    # Keep reverse_delay wet level controlled so adding it to a hot dry stem does not clip (+6.6 dBFS bug)
+    seg_pk = float(np.abs(seg).max())
+    y_pk = float(np.abs(y).max())
+    if seg_pk > 1e-6 and y_pk > 0.45 * seg_pk:
+        y *= (0.45 * seg_pk) / y_pk
     return y
 
 
@@ -477,6 +482,11 @@ def _render_delay_seg(seg, max_M, kind, p, cx):
     f = min(int(0.05 * sr), M - L)
     if f > 0:
         y[M - f:] *= np.linspace(1, 0, f)[:, None]
+    # Keep reverse_delay wet level controlled so adding it to a hot dry stem does not clip (+6.6 dBFS bug)
+    seg_pk = float(np.abs(seg).max())
+    y_pk = float(np.abs(y).max())
+    if seg_pk > 1e-6 and y_pk > 0.45 * seg_pk:
+        y *= (0.45 * seg_pk) / y_pk
     return y, M
 
 
@@ -714,6 +724,19 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
                     wet, M = _render_delay_seg(hi[a:a + L], n - a, s["effect"], s["p"], cx)
                 if duck > 0.0:
                     wet = _duck_tail(wet, L, sr, cx.step, duck)
+                if s["effect"] == 23:
+                    dry_pk = float(np.abs(out[a:a + M]).max())
+                    cand_pk = float(np.abs(out[a:a + M] + mix * wet).max())
+                    if dry_pk > 1e-6 and cand_pk > dry_pk:
+                        # Binary-search / linear scale wet so output peak stays <= dry peak
+                        wet = wet * max(0.0, (dry_pk - float(np.abs(out[a:a + M]).max()) * 0.0) / cand_pk)
+                        # Exact scale: ensure |out + scale*mix*wet| <= dry_pk everywhere
+                        excess = np.abs(out[a:a + M] + mix * wet)
+                        if float(excess.max()) > dry_pk:
+                            over = excess > dry_pk
+                            room = np.maximum(0.0, dry_pk - np.abs(out[a:a + M][over]))
+                            wmag = np.maximum(1e-12, np.abs((mix * wet)[over]))
+                            wet = wet * float(np.min(room / wmag))
                 out[a:a + M] += mix * wet                                  # tail rings on after the window
                 continue
             wet = _effect(s["effect"], hi, a, L, s["p"], cx, rng2)
