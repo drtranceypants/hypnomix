@@ -620,6 +620,12 @@ class Engine:
                 argv += ["--", str(sp.parent), sp.stem]
             self._say("$ " + " ".join(shlex.quote(a) for a in argv))
             try:
+                # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).
+                from hypnomix.ardour import sync_studio_scripts
+                sync_studio_scripts(b, ignore_errors=True)
+            except Exception:
+                pass
+            try:
                 self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                              encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
                                              start_new_session=True, env=engine_env(), cwd=self._cwd())

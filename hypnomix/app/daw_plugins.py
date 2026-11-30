@@ -41,7 +41,7 @@ STOCK = {
     "ACE Notch Bank": "notch filters", "ACE Slow-Mute": "soft mute", "ACE Stereo Routing": "channel routing",
     "Arpeggiator": "arpeggiator", "Arpeggiator (Barlow)": "rhythmic arpeggiator", "Arpeggiator (Raptor)": "pattern arpeggiator",
     "AVL Drumkit MIDI Map": "drum note map", "DM10-mkII-Studio HiHat": "hi-hat note map",
-    "Hypnomix Bass Mono": "bass mono-maker", "Hypnomix Main": "mastering meter", "Hypnomix Probe": "track meter",
+    "Hypnomix Bass Mono": "bass mono-maker", "HypnoMix Entrancer": "hypnotic bus FX", "HypnoMix Turnaround": "phrase-end fills", "Hypnomix Main": "mastering meter", "Hypnomix Probe": "track meter",
     "Hypnomix Limiter": "peak limiter", "Hypnomix Saturator": "saturation", "Hypnomix Utility": "gain and width",
     "LTC Reader": "timecode reader", "Lua IR Capture": "impulse capture", "MIDI Note Mapper": "note remapper",
     "SinGen": "sine tone", "Voice/Level Activate": "level-triggered record",

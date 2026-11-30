@@ -1,16 +1,16 @@
 <!--
 title: HypnoMix Turnaround and loops
-sub: Fills on a running loop, clean loop edges, and loop sets made from your stems or long takes · Ableton Live, REAPER, and offline
+sub: Fills on a running loop, clean loop edges, and loop sets made from your stems or long takes · Ableton Live, REAPER, HypnoMix Studio, and offline
 group: Tools
-teaser: HypnoMix Turnaround adds turnarounds, glitches and fills to a repeating loop while Live or REAPER plays, or offline for HypnoMix Studio and any DAW. loopset finds the best sections of a song or a long take to loop, lines their edges up on the downbeat, makes variations and puts them all in Session scenes of a new set.
+teaser: HypnoMix Turnaround adds turnarounds, glitches and fills to a repeating loop while Live, REAPER or HypnoMix Studio plays, or offline for any DAW. loopset finds the best sections of a song or a long take to loop, lines their edges up on the downbeat, makes variations and puts them all in Session scenes of a new set.
 -->
 <div class="prose paper">
-<p>Four tools work together here. HypnoMix Turnaround runs live in Ableton Live (Max for Live) and REAPER (JSFX), <code>hypnomix turnaround</code> renders the same fills offline for HypnoMix Studio or any DAW, and <code>loopedges</code> and <code>loopset</code> prepare loop material (with Live Session set building).</p>
+<p>Four tools work together here. HypnoMix Turnaround runs live in Ableton Live (Max for Live), REAPER (JSFX) and HypnoMix Studio (a bundled plug-in), <code>hypnomix turnaround</code> renders the same fills offline for any DAW, and <code>loopedges</code> and <code>loopset</code> prepare loop material (with Live Session set building).</p>
 
 <h3>Where it runs</h3>
 <div class="tablewrap"><table>
 <tr><th>Platform</th><th>Format</th><th>Install / Usage</th></tr>
-<tr><td>HypnoMix Studio</td><td>Offline renderer (<code>hypnomix turnaround</code>)</td><td><code>hypnomix turnaround LOOP.wav --bpm 124</code> renders phrase-end fills offline with the same seeded patterns — Studio's Lua DSP engine cannot safely hold multi-bar capture buffers without real-time GC stalls (a native LV2/CLAP port is post-1.0)</td></tr>
+<tr><td>HypnoMix Studio</td><td>Bundled plug-in (<code>hypnomix_turnaround.lua</code>) + offline renderer (<code>hypnomix turnaround</code>)</td><td>Ships bundled with HypnoMix Studio: open <b>Plug-ins → HypnoMix Turnaround</b> (11 core fill effects and 7 presets, synced to Studio's transport with the same seeded patterns), or render offline with <code>hypnomix turnaround LOOP.wav --bpm 124</code></td></tr>
 <tr><td>Ableton Live</td><td>Max for Live audio effect (<code>HypnoMix Turnaround.amxd</code>)</td><td><code>hypnomix turnarounddevice</code> builds and installs into Live's User Library (all 18 fill effects)</td></tr>
 <tr><td>REAPER</td><td>JSFX (<code>hypnomix_turnaround.jsfx</code>)</td><td><code>hypnomix reaper probes install</code> (or <b>Setup → Extras</b>) copies it into REAPER's <code>Effects/hypnomix/</code> folder (11 core fill effects synced to REAPER's transport)</td></tr>
 </table></div>
