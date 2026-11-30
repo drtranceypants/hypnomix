@@ -28,9 +28,10 @@ import uuid
 from pathlib import Path
 
 JSFX = Path(__file__).with_name("jsfx")
-FILES = ("hypnomix_probe.jsfx", "hypnomix_main.jsfx", "hypnomix_meter.jsfx-inc", "hypnomix_ui.jsfx-inc")
+FILES = ("hypnomix_probe.jsfx", "hypnomix_main.jsfx", "hypnomix_turnaround.jsfx", "hypnomix_meter.jsfx-inc", "hypnomix_ui.jsfx-inc")
 INTERNAL = {"slot", "abgain", "guide"}               # set by hypnomix or by the window, not part of the card
 PROBE_PATH, MAIN_PATH = "hypnomix/hypnomix_probe.jsfx", "hypnomix/hypnomix_main.jsfx"
+TURNAROUND_PATH = "hypnomix/hypnomix_turnaround.jsfx"
 TRACK_KEYS = ["role", "priority", "protect"]
 MAIN_KEYS = ["genre", "key", "scale", "mode", "target", "ceiling", "amount"]
 
