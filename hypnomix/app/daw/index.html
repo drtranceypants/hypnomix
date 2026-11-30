@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HypnoMix Studio</title>
-<link rel="stylesheet" href="css/app.css?v=046h">
+<link rel="stylesheet" href="css/app.css?v=046i">
 <link rel="stylesheet" href="css/live.css">
 <link rel="stylesheet" href="css/tour.css">
 <link rel="stylesheet" href="css/groups.css">
@@ -50,46 +50,6 @@
     <a href="/#live" data-info="Live: measure every track while it plays">Live</a>
     <a href="/#tools" data-info="Tools: every other HypnoMix tool, each with a form">Tools</a>
     <a href="/#setup" data-info="Setup: how you work with HypnoMix, your DAW, and adding or removing HypnoMix Studio">Setup</a>
-    <div class="top-right">
-      <button class="tbtn" id="btnShowDock" data-info="Show the Assistant · ⌥⌘A" aria-label="Show the Assistant">
-        <svg viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg>
-      </button>
-      <button class="tbtn" id="btnShowBottom" data-info="Show the Devices / Clip panel · ⌘⌥P" aria-label="Show the Devices and Clip panel">
-        <svg viewBox="0 0 16 16"><path d="M2 3.5h12v9H2zM2 9h12" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
-      </button>
-      <span class="ver" id="verLabel" data-info="The HypnoMix app's version, and the engine's once it is connected"></span>
-      <div class="cpu cpu-meter" id="cpuMeter" data-level="normal" data-info="Live DSP CPU load &amp; disk overload indicator (click D to clear)">
-        <span class="cpu-label">CPU</span>
-        <div class="cpu-bar" aria-hidden="true"><i id="cpuBar"></i></div>
-        <span class="cpu-pct" id="cpuPct" aria-live="off">0%</span>
-        <button type="button" class="cpu-disk" id="cpuDisk" aria-label="Disk overload indicator" aria-pressed="false" title="Disk / xrun overload indicator (normal)">D</button>
-      </div>
-      <div class="top-menu" id="fileMenuWrap">
-        <button class="btn top-menu-btn" id="btnFileMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="filePop" data-info="File menu: Save, Save As, Templates, Collect All and Export">File ▾</button>
-        <div class="top-pop" id="filePop" role="menu" aria-label="File menu" hidden>
-          <button class="top-pop-item save" id="btnSave" type="button" role="menuitem" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)"><span>Save</span><kbd>⌘S</kbd></button>
-          <button class="top-pop-item save-as" id="btnSaveAs" type="button" role="menuitem" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S"><span>Save As…</span><kbd>⇧⌘S</kbd></button>
-          <div class="top-pop-sep" role="separator"></div>
-          <button class="top-pop-item" id="btnTemplates" type="button" role="menuitem" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template"><span>New from Template…</span></button>
-          <button class="top-pop-item" id="btnCollectAll" type="button" role="menuitem" aria-label="Collect All and Save" data-info="Collect All and Save: copy external audio and SF2 files into the session folder"><span>Collect All &amp; Save</span></button>
-          <div class="top-pop-sep" role="separator"></div>
-          <button class="top-pop-item export-btn" id="btnExport" type="button" role="menuitem" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R"><span>Export Audio…</span><kbd>⇧⌘R</kbd></button>
-        </div>
-      </div>
-      <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
-        <i class="dot"></i><span id="connectLabel">Engine</span>
-      </button>
-      <div class="seg layout-seg" id="layoutSwitch" role="group" aria-label="Layout" data-info="Simple hides advanced panels (browser, groups, cues, sidechain, takes, automation beyond volume); Full shows everything">
-        <button type="button" id="btnLayoutSimple" data-layout="simple" aria-pressed="false">Simple</button>
-        <button type="button" id="btnLayoutFull" data-layout="full" aria-pressed="true" class="on">Full</button>
-      </div>
-      <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
-      <button class="tbtn" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false" style="display:inline-flex;align-items:center;gap:5px;padding:0 9px;">
-        <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-        <span>Themes</span>
-      </button>
-      <button class="tbtn" id="btnHelp" data-info="Keyboard shortcuts · ?" aria-label="Shortcuts">?</button>
-    </div>
   </nav>
 
   <!-- ───────────── top bar ───────────── -->
@@ -187,6 +147,46 @@
           </div>
         </div>
       </div>
+    </div>
+    <div class="top-right">
+      <button class="tbtn" id="btnShowDock" data-info="Show the Assistant · ⌥⌘A" aria-label="Show the Assistant">
+        <svg viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg>
+      </button>
+      <button class="tbtn" id="btnShowBottom" data-info="Show the Devices / Clip panel · ⌘⌥P" aria-label="Show the Devices and Clip panel">
+        <svg viewBox="0 0 16 16"><path d="M2 3.5h12v9H2zM2 9h12" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+      <span class="ver" id="verLabel" data-info="The HypnoMix app's version, and the engine's once it is connected"></span>
+      <div class="cpu cpu-meter" id="cpuMeter" data-level="normal" data-info="Live DSP CPU load &amp; disk overload indicator (click D to clear)">
+        <span class="cpu-label">CPU</span>
+        <div class="cpu-bar" aria-hidden="true"><i id="cpuBar"></i></div>
+        <span class="cpu-pct" id="cpuPct" aria-live="off">0%</span>
+        <button type="button" class="cpu-disk" id="cpuDisk" aria-label="Disk overload indicator" aria-pressed="false" title="Disk / xrun overload indicator (normal)">D</button>
+      </div>
+      <div class="top-menu" id="fileMenuWrap">
+        <button class="btn top-menu-btn" id="btnFileMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="filePop" data-info="File menu: Save, Save As, Templates, Collect All and Export">File ▾</button>
+        <div class="top-pop" id="filePop" role="menu" aria-label="File menu" hidden>
+          <button class="top-pop-item save" id="btnSave" type="button" role="menuitem" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)"><span>Save</span><kbd>⌘S</kbd></button>
+          <button class="top-pop-item save-as" id="btnSaveAs" type="button" role="menuitem" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S"><span>Save As…</span><kbd>⇧⌘S</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnTemplates" type="button" role="menuitem" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template"><span>New from Template…</span></button>
+          <button class="top-pop-item" id="btnCollectAll" type="button" role="menuitem" aria-label="Collect All and Save" data-info="Collect All and Save: copy external audio and SF2 files into the session folder"><span>Collect All &amp; Save</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item export-btn" id="btnExport" type="button" role="menuitem" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R"><span>Export Audio…</span><kbd>⇧⌘R</kbd></button>
+        </div>
+      </div>
+      <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
+        <i class="dot"></i><span id="connectLabel">Engine</span>
+      </button>
+      <div class="seg layout-seg" id="layoutSwitch" role="group" aria-label="Layout" data-info="Simple hides advanced panels (browser, groups, cues, sidechain, takes, automation beyond volume); Full shows everything">
+        <button type="button" id="btnLayoutSimple" data-layout="simple" aria-pressed="false">Simple</button>
+        <button type="button" id="btnLayoutFull" data-layout="full" aria-pressed="true" class="on">Full</button>
+      </div>
+      <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
+      <button class="tbtn" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false" style="display:inline-flex;align-items:center;gap:5px;padding:0 9px;">
+        <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        <span>Themes</span>
+      </button>
+      <button class="tbtn" id="btnHelp" data-info="Keyboard shortcuts · ?" aria-label="Shortcuts">?</button>
     </div>
   </header>
 
