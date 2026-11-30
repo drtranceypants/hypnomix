@@ -19,7 +19,7 @@ def _run_node(script: str) -> dict:
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node not installed")
-    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(res.stdout.strip())
 
 

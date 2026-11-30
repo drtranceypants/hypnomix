@@ -11,8 +11,8 @@ There is one app and one installer for everyone. It carries every HypnoMix tool,
 exported tracks. **HypnoMix Studio** is HypnoMix's own DAW. It is an **add-on**, not a second download: you choose it in Setup (Your DAW) and press **Add
 HypnoMix Studio**, and only then is anything fetched (a download of about 30 MB (about 105 MB once unpacked), once, from the project's release page, checked against a
 SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open, and **Setup → Extras** removes it). The
-engine is for **Apple-silicon Macs, Intel Macs and Windows**. On Linux it is **not available yet**: no
-archive is published for it, so there Setup says so and remembers your choice, and nothing is downloaded. Its engine is a separate program under the GNU General Public License (version 2 or later), a rebranded fork
+engine is for **Apple-silicon Macs only**. On an Intel Mac or on Windows it is **not available yet**: no
+archive is published for them, so there Setup says so and remembers your choice, and nothing is downloaded. Its engine is a separate program under the GNU General Public License (version 2 or later), a rebranded fork
 of the free open-source DAW it is built on (the wiki article "HypnoMix Studio" says what that is); HypnoMix itself stays MIT and contains none of its code. The engine's source is public at
 https://github.com/drtranceypants/hypnomix-daw. Not tried yet: playback and recording through a real sound card, the native
 File menu clicked in the installed app, a signed and notarised engine, an Intel Mac, and real MPE controllers.
@@ -80,7 +80,7 @@ on a Mac. On Windows that folder sits in your own user folder, which Windows kee
 | step | what it asks |
 |---|---|
 | How you work | just the app, an AI key, a model on your computer, or a desktop AI app (compared below) |
-| Your DAW | Ableton Live, REAPER, HypnoMix Studio or something else (the Wiki puts your DAW's pages first; choosing HypnoMix Studio shows what it is and an **Add HypnoMix Studio** button on a Mac or Windows PC), and **teacher mode**: no thanks, the tour of HypnoMix in your DAW (for engineers), the 101 crash course, or the complete course, A to Z (for people new to audio). The wiki's Teacher mode page has all three |
+| Your DAW | Ableton Live, REAPER, HypnoMix Studio or something else (the Wiki puts your DAW's pages first; choosing HypnoMix Studio shows what it is and an **Add HypnoMix Studio** button on an Apple-silicon Mac, or says it is not available there yet), and **teacher mode**: no thanks, the tour of HypnoMix in your DAW (for engineers), the 101 crash course, or the complete course, A to Z (for people new to audio). The wiki's Teacher mode page has all three |
 | Connect | for an AI key: which company, your key, a test. For a local model: Ollama or LM Studio, and a test. For a desktop app: a `hypnomix` command and an agent folder |
 | your DAW's step | Live: copies the AbletonOSC remote script into Live's User Library, on your click (and offers to update an older copy for teacher mode). REAPER: starts the bridge. HypnoMix Studio: the **Add HypnoMix Studio** button, when it is available. Another DAW: nothing to install |
 | Extras | the optional extras, each on a click, and a card for HypnoMix Studio with its state, an add button when an archive is published, and Remove |

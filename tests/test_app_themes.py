@@ -82,8 +82,9 @@ class TestAppThemesCSS(unittest.TestCase):
         for name, pat in patterns.items():
             v = _extract_vars(APP_CSS, pat)
             self.assertTrue(v, f"no vars found for {name}")
-            for tx in ("--tx0", "--tx1", "--tx2", "--tx3"):
-                for bg in ("--bg1", "--bg2"):
+            # the accent is used as text too (selected items, values): it is held to AA like the text colours
+            for tx in ("--tx0", "--tx1", "--tx2", "--tx3", "--acc"):
+                for bg in ("--bg0", "--bg1", "--bg2", "--bg3"):
                     ratio = _contrast(v[tx], v[bg])
                     self.assertGreaterEqual(
                         ratio,
@@ -237,7 +238,7 @@ results.syncScheme = document.documentElement.dataset.scheme;
 
 console.log(JSON.stringify(results));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
         res = json.loads(proc.stdout.strip())
         self.assertEqual(res["combos"], 30)
         self.assertEqual(res["compatSet"], "midnight")

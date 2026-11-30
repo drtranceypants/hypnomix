@@ -67,10 +67,10 @@
   .tour-acts { justify-content: flex-start; }
   .tour-title { font-size: var(--fs-l); }
 }
-/* Responsive top bar: stays crisp single-row at 1440px, 1280px, and 1024px by shedding secondary readouts
+/* Responsive top bar (breakpoints sized for the Comfortable default): stays crisp single-row at 1440px, 1280px, and 1024px by shedding secondary readouts
    (version, CPU meter, secondary clock, brand words) while keeping File ▾, Studio ▾, Engine, Scale, Theme, ? visible.
    Only wraps at <= 960px (and never scrolls horizontally). */
-@media (max-width: 1520px) {
+@media (max-width: 2280px) {                             /* the whole bar needs ~2250 px at Comfortable (1.15) */
   .topbar { gap: var(--s1); padding: 0 var(--s2); }
   .topbar .transport, .topbar .top-right { gap: var(--s1); }
   .topbar .views { margin-left: 0; }
@@ -82,14 +82,21 @@
   .topbar .views.seg button { padding: 0 var(--s3); }
   .topbar .layout-seg button { padding: 0 var(--s3); }
 }
-@media (max-width: 1280px) {
+@media (max-width: 1500px) {
+  .topbar .field.pos { display: none; }                  /* Comfortable (1.15) sizes need the room */
+}
+@media (max-width: 1440px) {
+  /* the top bar alone falls back to Compact sizes here (the window keeps Comfortable), so every control still fits */
+  .topbar { --ui-scale: 1; --fs-xs: 12px; --fs-s: 13px; --fs-m: 14px; --fs-l: 16px; --row: 24px; }
+}
+@media (max-width: 1340px) {
   .topbar .brand { max-width: 96px; }
   .topbar .field.pos { display: none; }
   .topbar .tbtn { min-width: calc(26px * var(--ui-scale)); }
   .topbar .btn, .topbar .connect { padding: 0 var(--s2); }
   .topbar .field { padding: 0 var(--s2); }
 }
-@media (max-width: 1220px) {
+@media (max-width: 1260px) {
   .topbar .tour-btn { display: none; }
   .topbar .brand { max-width: 64px; }
   .topbar .views.seg button { padding: 0 var(--s2); font-size: var(--fs-xs); }

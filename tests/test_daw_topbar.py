@@ -98,7 +98,7 @@ class TopBarLoudness(unittest.TestCase):
         self.assertIn('id="btnFileMenu"', self.html)
         self.assertIn('id="btnTransportMore"', self.html)
         # below the full width the less used readouts give way first, and the name block may shrink to the mark
-        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar .cpu" in b and "max-width: 1520px" in b]
+        narrow = [b for b in media_blocks(read("css/tour.css")) if ".topbar .cpu" in b and "max-width: 2280px" in b]
         self.assertEqual(len(narrow), 1)
         self.assertIn(".topbar .brand { min-width: 24px;", narrow[0])
         self.assertIn(".topbar .cpu", narrow[0])

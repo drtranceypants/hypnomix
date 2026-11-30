@@ -39,6 +39,13 @@ class TestUiTextScale(unittest.TestCase):
         self.assertIn("hx_ui_scale", js)
         self.assertIn("addEventListener('storage'", js)
 
+    def test_shortcuts_list_no_cmd_plus_minus_ui_size_keys(self):
+        js = (DAW / "js" / "shortcuts.js").read_text(encoding="utf-8")
+        self.assertNotIn("'Mod+0'", js)
+        self.assertNotIn("'Mod+-'", js)
+        self.assertNotIn("Increase UI text", js)
+        self.assertIn("'UI size: Comfortable or Compact', keys: 'Preferences'", js)
+
     def test_main_app_ui_has_preferences_scale_and_no_header_zoom(self):
         self.assertIn("--ui-scale:1.15", PAGE)
         self.assertIn(":root[data-scale=comfortable]{--ui-scale:1.15}", PAGE)

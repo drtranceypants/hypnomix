@@ -134,7 +134,7 @@ hypnomix chain strips "hypnomix-out/automix/Song/recipe.json"      # a channel s
 (stem "Bass" finds the track "3-Detuned Lowpass Bass"). A stem with no matching track is listed, never
 guessed: name the track after the stem and run it again.
 
-**The same chain in HypnoMix Studio, over MCP** (this needs the HypnoMix Studio add-on, which is for Macs and Windows; the
+**The same chain in HypnoMix Studio, over MCP** (this needs the HypnoMix Studio add-on, which is for Apple-silicon Macs only so far; the
 stock DAW it is built on has no such MCP surface):
 
 ```bash

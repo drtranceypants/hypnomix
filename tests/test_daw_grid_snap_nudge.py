@@ -187,7 +187,7 @@ function fireKey(opts) {{
 
 {body}
 """
-    p = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    p = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
     if p.returncode != 0:
         raise AssertionError(f"node failed ({p.returncode}):\nSTDOUT: {p.stdout}\nSTDERR: {p.stderr}")
     return json.loads(p.stdout)

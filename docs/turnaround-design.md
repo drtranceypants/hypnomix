@@ -162,7 +162,7 @@ Loops tab (jsui, talks to the HypnoMix app like Align): tracks (+ Track from the
 (brace / song), Lengths, Find → list (score, bars, label) → Audition (writes nothing) → Write set / Open set.
 
 ---------------------------------------------------------------------------------------------------------
-## 5. Turnaround v2 (Cross-DAW: Live M4L, Ardour/Studio LV2, REAPER JSFX)
+## 5. Turnaround v2 (Cross-DAW: Live M4L, HypnoMix Studio LV2, REAPER JSFX)
 
 Backward-compatible extension of the Fills engine (all v1 seeds, weights, and effects 1–18 remain bit-identical when v2 options are at their defaults).
 
@@ -186,4 +186,4 @@ Backward-compatible extension of the Fills engine (all v1 seeds, weights, and ef
 - **Intensity Macro (`intensity`, 0..1, default 1.0):** scales effective wet mix, glitch density, filter depth, and delay feedback together.
 - **Adjustable Low-End Protection (`keep_lows_hz`, 60–300 Hz, default 150.0):** Butterworth crossover protecting kick/sub.
 - **Downbeat Ducking (`duck_downbeat`, 0..1, default 0.0):** ducks delay/reverb tails for 1/8 note starting on bar 1 beat 1 so the downbeat hits clean.
-- **Cross-DAW targets:** `turnaround_fx.py` (reference + offline), Live M4L (`gen~`), Ardour/HypnoMix Studio (LV2), REAPER (JSFX).
+- **Cross-DAW targets:** `turnaround_fx.py` (reference + offline), Live M4L (`gen~`), HypnoMix Studio (LV2), REAPER (JSFX).

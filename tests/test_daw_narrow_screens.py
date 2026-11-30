@@ -65,13 +65,13 @@ class NarrowScreenLayoutM13(unittest.TestCase):
 
 
 class TopBar1101To1520m24(unittest.TestCase):
-    """m24 / QA follow-up: from 1101 to 1520 px (covering 1200, 1280, 1366 and 1440 px) the top bar wraps onto two rows,
+    """m24 / QA follow-up (breakpoint raised to 2280 px for the Comfortable default in 0.4.6): from 1101 to 1520 px (covering 1200, 1280, 1366 and 1440 px) the top bar wraps onto two rows,
     and from 1100 px down onto three, so Tour, Theme and ? stay on screen."""
 
     def test_topbar_wraps_up_to_1520px(self):
         tour_css = read("css/tour.css")
-        blocks = [b for b in media_blocks(tour_css) if "max-width: 1520px" in b]
-        self.assertEqual(len(blocks), 1, "missing @media (max-width: 1520px) rule in tour.css")
+        blocks = [b for b in media_blocks(tour_css) if "max-width: 2280px" in b]
+        self.assertEqual(len(blocks), 1, "missing @media (max-width: 2280px) rule in tour.css")
         self.assertIn(".topbar .ver { display: none; }", blocks[0])
         narrow = [b for b in media_blocks(tour_css) if "max-width: 960px" in b and "flex-wrap: wrap" in b]
         self.assertEqual(len(narrow), 1, "missing narrow wrap @media (max-width: 960px) rule in tour.css")
@@ -79,7 +79,7 @@ class TopBar1101To1520m24(unittest.TestCase):
 
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-WIDTHS = [390, 1001, 1050, 1100, 1200, 1280, 1366, 1401, 1440]
+WIDTHS = [390, 1001, 1050, 1100, 1200, 1280, 1300, 1366, 1401, 1440, 1480, 1600, 1920]
 HARNESS = """<!doctype html><meta charset="utf-8"><body style="margin:0"><script>
 var W = %s, SRC = %s, out = {}, left = W.length;
 function measure(f, w) {

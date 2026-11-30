@@ -14,7 +14,7 @@ def run_node(js_code: str) -> dict:
     proc = subprocess.run(
         ["node", "-e", js_code],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=True,
     )
     return json.loads(proc.stdout.strip())

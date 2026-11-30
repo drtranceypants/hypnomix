@@ -118,67 +118,45 @@
   function render() {
     const root = document.getElementById('viewDj');
     if (!root) return;
-    root.innerHTML = `
-      <div class="dj-bar">
-        <span class="dj-title">The Entrancer · DJ Mode</span>
-        <label>Bus:
-          <select id="djBus">
-            <option value="master"${state.bus === 'master' ? ' selected' : ''}>Master</option>
-            <option value="drums"${state.bus === 'drums' ? ' selected' : ''}>Drums Group</option>
-            <option value="music"${state.bus === 'music' ? ' selected' : ''}>Music Group</option>
-            <option value="vocals"${state.bus === 'vocals' ? ' selected' : ''}>Vocals Group</option>
-          </select>
-        </label>
-        <label>Preset:
-          <select id="djPreset">
-            ${Object.keys(PRESETS).map(k => `<option value="${k}"${state.preset === k ? ' selected' : ''}>${k.replace('_', ' ')}</option>`).join('')}
-          </select>
-        </label>
-        <button id="djLatch" class="${state.latch ? 'active' : ''}" type="button">Latch Pads</button>
-        <button id="djMidi" class="${state.midiLearn ? 'active' : ''}" type="button">${state.midiLearn ? (state.learningParam ? `Twist MIDI CC for ${state.learningParam}…` : 'MIDI Learn: click a knob') : 'MIDI Learn'}</button>
-        <button id="djReset" type="button">Reset</button>
-      </div>
-      <div class="dj-grid">
-        <div class="dj-panel">
-          <h3>3-Band Isolator EQ</h3>
-          <div class="dj-iso">
-            ${['low', 'mid', 'high'].map(b => `
-              <div class="dj-iso-band">
-                <span style="font-size:11px;text-transform:uppercase">${b}</span>
-                <input type="range" min="0" max="2" step="0.01" value="${state['iso_' + b]}" data-param="iso_${b}">
-                <button class="dj-kill ${state['kill_' + b] ? 'killed' : ''}" data-kill="${b}" type="button">KILL</button>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-        <div class="dj-panel">
-          <h3>Entrancer Performance Macros</h3>
-          <div class="dj-knobs">
-            ${KNOBS.map(k => `
-              <div class="dj-knob ${state.learningParam === k.id ? 'learning' : ''}" data-learn="${k.id}">
-                <div class="dj-knob-head"><span>${k.label}</span><span class="dj-knob-val" id="val_${k.id}">${k.fmt(state[k.id])}</span></div>
-                <input type="range" min="${k.min}" max="${k.max}" step="${k.step}" value="${state[k.id]}" data-param="${k.id}">
-                ${k.hasDelayOpts ? `<div class="dj-knob-sub">
-                  ${['pingpong', 'tape', 'dub'].map(m => `<button type="button" class="${state.delay_mode === m ? 'on' : ''}" data-dmode="${m}">${m}</button>`).join('')}
-                  ${['1/8', '3/16', '1/4'].map(d => `<button type="button" class="${state.delay_div === d ? 'on' : ''}" data-ddiv="${d}">${d}</button>`).join('')}
-                </div>` : ''}
-              </div>
-            `).join('')}
-          </div>
-        </div>
-        <div class="dj-panel dj-master">
-          <h3>Trance Fader</h3>
-          <input type="range" min="0" max="1" step="0.01" value="${state.trance}" data-param="trance">
-          <span class="dj-knob-val" id="val_trance">${Math.round(state.trance * 100)}%</span>
-        </div>
-      </div>
-      <div class="dj-panel">
-        <h3>Release FX Pads (${state.latch ? 'Latch' : 'Hold to Engage'})</h3>
-        <div class="dj-pads">
-          ${PADS.map(p => `<button class="dj-pad ${state.activePads[p.id] ? 'held' : ''}" data-pad="${p.id}" type="button">${p.label}<small>Key ${p.key}</small></button>`).join('')}
-        </div>
-      </div>
-    `;
+    const h = HX.h;
+    const opt = (v, label, cur) => h('option', { value: v, selected: cur === v }, label);
+    const cls = (...c) => c.filter(Boolean).join(' ') || null;
+    const range = (min, max, step, value, param) => h('input', { type: 'range', min, max, step, value, 'data-param': param });
+    const midiLabel = state.midiLearn ? (state.learningParam ? `Twist MIDI CC for ${state.learningParam}…` : 'MIDI Learn: click a knob') : 'MIDI Learn';
+    root.replaceChildren(
+      h('div.dj-bar', null,
+        h('span.dj-title', null, 'The Entrancer · DJ Mode'),
+        h('label', null, 'Bus: ', h('select#djBus', null,
+          opt('master', 'Master', state.bus), opt('drums', 'Drums Group', state.bus),
+          opt('music', 'Music Group', state.bus), opt('vocals', 'Vocals Group', state.bus))),
+        h('label', null, 'Preset: ', h('select#djPreset', null,
+          Object.keys(PRESETS).map(k => opt(k, k.replace('_', ' '), state.preset)))),
+        h('button#djLatch', { class: cls(state.latch && 'active'), type: 'button' }, 'Latch Pads'),
+        h('button#djMidi', { class: cls(state.midiLearn && 'active'), type: 'button' }, midiLabel),
+        h('button#djReset', { type: 'button' }, 'Reset')),
+      h('div.dj-grid', null,
+        h('div.dj-panel', null,
+          h('h3', null, '3-Band Isolator EQ'),
+          h('div.dj-iso', null, ['low', 'mid', 'high'].map(b => h('div.dj-iso-band', null,
+            h('span', { style: { fontSize: '11px', textTransform: 'uppercase' } }, b),
+            range(0, 2, 0.01, state['iso_' + b], 'iso_' + b),
+            h('button', { class: cls('dj-kill', state['kill_' + b] && 'killed'), 'data-kill': b, type: 'button' }, 'KILL'))))),
+        h('div.dj-panel', null,
+          h('h3', null, 'Entrancer Performance Macros'),
+          h('div.dj-knobs', null, KNOBS.map(k => h('div', { class: cls('dj-knob', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
+            h('div.dj-knob-head', null, h('span', null, k.label), h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id]))),
+            range(k.min, k.max, k.step, state[k.id], k.id),
+            k.hasDelayOpts ? h('div.dj-knob-sub', null,
+              ['pingpong', 'tape', 'dub'].map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m }, m)),
+              ['1/8', '3/16', '1/4'].map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d }, d))) : null)))),
+        h('div.dj-panel.dj-master', null,
+          h('h3', null, 'Trance Fader'),
+          range(0, 1, 0.01, state.trance, 'trance'),
+          h('span.dj-knob-val#val_trance', null, `${Math.round(state.trance * 100)}%`))),
+      h('div.dj-panel', null,
+        h('h3', null, `Release FX Pads (${state.latch ? 'Latch' : 'Hold to Engage'})`),
+        h('div.dj-pads', null, PADS.map(p => h('button', { class: cls('dj-pad', state.activePads[p.id] && 'held'), 'data-pad': p.id, type: 'button' },
+          p.label, h('small', null, `Key ${p.key}`))))));
 
     root.querySelector('#djBus').onchange = e => { state.bus = e.target.value; pushState(); };
     root.querySelector('#djPreset').onchange = e => {

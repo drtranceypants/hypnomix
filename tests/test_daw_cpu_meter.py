@@ -188,7 +188,7 @@ const cm = sandbox.HX.cpuMeter;
             ["node", "-e", harness, str(js_path)],
             check=True,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
         )
         data = json.loads(proc.stdout)
         self.assertEqual(

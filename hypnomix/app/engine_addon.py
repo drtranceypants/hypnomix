@@ -210,7 +210,7 @@ def verify_signature(arc, digest, signature, public_key=None):
     except Exception:
         return False
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(prefix="hypnomix-verify-") as td:
             key_path = Path(td) / "pub.pem"
             sig_path = Path(td) / "archive.sig"
             key_path.write_text(pem + "\n", encoding="utf-8")

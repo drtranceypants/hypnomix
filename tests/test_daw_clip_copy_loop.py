@@ -90,7 +90,7 @@ def run_js(body: str) -> dict:
         f.write(src)
         path = f.name
     try:
-        r = subprocess.run(["node", path], capture_output=True, text=True, check=False)
+        r = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8", check=False)
         if r.returncode != 0:
             raise AssertionError(f"node failed ({r.returncode}): {r.stderr}\n{r.stdout}")
         return json.loads(r.stdout.strip())

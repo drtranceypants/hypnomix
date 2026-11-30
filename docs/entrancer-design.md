@@ -62,5 +62,5 @@ Pass a list of `sections=[{"name": "intro", "start_bar": 0, "end_bar": 8}, ...]`
 
 ## 4. Live Plugin Targets (Roadmap)
 - **Max for Live**: `HypnoMix Entrancer.amxd` (Master / Group bus device)
-- **Ardour (LV2)**: `entrancer.lv2` (C++ DSP matching `entrancer_fx.py`)
+- **HypnoMix Studio (LV2)**: `entrancer.lv2` (C++ DSP matching `entrancer_fx.py`)
 - **REAPER (JSFX)**: `hypnomix_entrancer.jsfx` (portable EEL2 bus plugin)
