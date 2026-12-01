@@ -2068,7 +2068,7 @@ def _stems_loopset_to_arranger(raw, stem_tracks, *, origin_bar, bpb, bars, per_t
 
 def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, tempo_given, bpb_given):
     """Read ENGINE.session read-only, bounce selected audio tracks under HypnoMix/arranger/<ts>/stems,
-    run loopset --out .../loops --json, and map rendered loop files back to session bars.
+    run loopset --out .../loops --json, remove intermediate stems/, and map rendered loop files back to session bars.
     Returns (raw_dict_or_None, warnings_list). Never writes the session and never raises."""
     import math
     import soundfile as sf
@@ -2089,6 +2089,9 @@ def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, 
     except (Exception, SystemExit) as e:
         warnings.append(f"could not read Studio session ({e}); showing preview windows")
         return None, warnings
+
+    if ENGINE.dirty or ENGINE.edirty:
+        warnings.append("Scanned the last saved version; save to include recent edits.")
 
     eff_tempo = tempo if tempo_given else (float(proj.tempo) if 20.0 <= float(proj.tempo or 0) <= 400.0 else tempo)
     proj_bpb = int(round(float(proj.beats_per_bar or 0))) if proj.beats_per_bar else 0
@@ -2265,6 +2268,7 @@ def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, 
         per_track=per_track,
         warnings=warnings,
     )
+    shutil.rmtree(stems_dir, ignore_errors=True)
     _arranger_prune_runs(arranger_root, keep=ARRANGER_KEEP_RUNS)
     return converted, warnings
 

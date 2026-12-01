@@ -180,10 +180,16 @@ class ArrangerStudioSourceTests(unittest.TestCase):
     def setUp(self):
         self._orig_session = DW.ENGINE.session
         self._orig_new = DW.ENGINE.new
+        self._orig_dirty = DW.ENGINE.dirty
+        self._orig_edirty = DW.ENGINE.edirty
+        DW.ENGINE.dirty = False
+        DW.ENGINE.edirty = False
 
     def tearDown(self):
         DW.ENGINE.session = self._orig_session
         DW.ENGINE.new = self._orig_new
+        DW.ENGINE.dirty = self._orig_dirty
+        DW.ENGINE.edirty = self._orig_edirty
 
     def test_studio_session_two_audio_tracks_returns_real_loopset_and_files(self):
         sr = 44100
@@ -267,6 +273,15 @@ class ArrangerStudioSourceTests(unittest.TestCase):
 
             arranger_dir = (sdir / "HypnoMix" / "arranger").resolve()
             self.assertTrue(arranger_dir.is_dir())
+            run_dirs = [p for p in arranger_dir.iterdir() if p.is_dir()]
+            self.assertEqual(len(run_dirs), 1)
+            # Intermediate full-span stems/ must be removed after render; loops/ stays
+            self.assertFalse((run_dirs[0] / "stems").exists(), "stems/ should be deleted after successful render")
+            self.assertTrue((run_dirs[0] / "loops").is_dir())
+            self.assertFalse(
+                any("last saved version" in w for w in res.get("warnings") or []),
+                res.get("warnings"),
+            )
 
             for tr in res["tracks"]:
                 self.assertGreaterEqual(len(tr["picks"]), 1)
@@ -554,6 +569,61 @@ class ArrangerStudioSourceTests(unittest.TestCase):
             self.assertEqual(seg.shape, (sr, 1))
             rms = float(np.sqrt(np.mean(seg.astype(np.float64) ** 2)))
             self.assertGreater(rms, 0.30)
+
+    def test_unsaved_engine_dirty_flag_adds_warning(self):
+        sr = 44100
+        bpm = 120.0
+        bpb = 4
+        with tempfile.TemporaryDirectory(prefix="hx-arranger-dirty-") as td:
+            sdir = Path(td) / "DirtySession"
+            audio_dir = sdir / "interchange" / "DirtySession" / "audiofiles"
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            _make_drums_wav(audio_dir / "drums.wav", sr, 12, bpm=bpm, bpb=bpb)
+            snap = _write_studio_session(
+                sdir,
+                "DirtySession",
+                sr=sr,
+                bpm=bpm,
+                bpb=bpb,
+                sources=[{"id": "s1", "name": "drums.wav", "type": "audio"}],
+                tracks=[{
+                    "id": "601",
+                    "name": "Drums",
+                    "kind": "audio",
+                    "regions": [{"name": "D", "start": 0.0, "length": 24.0, "offset": 0.0, "sources": ["s1"]}],
+                }],
+            )
+            DW.ENGINE.session = str(snap)
+            DW.ENGINE.new = None
+            expected = "Scanned the last saved version; save to include recent edits."
+
+            # App-tracked dirty flag
+            with mock.patch.object(DW.ENGINE, "dirty", True), mock.patch.object(DW.ENGINE, "edirty", False):
+                code, res = DW.handle_post("/api/daw/arranger", {
+                    "demo": False,
+                    "tracks": [{"id": "601", "name": "Drums", "kind": "audio"}],
+                    "bars": [2, 4],
+                    "per_track": 2,
+                    "tempo": bpm,
+                    "bpb": bpb,
+                })
+            self.assertEqual(code, 200)
+            self.assertEqual(res["source"], "loopset")
+            self.assertIn(expected, res["warnings"])
+
+            # Engine-owned edirty flag
+            with mock.patch.object(DW.ENGINE, "dirty", False), mock.patch.object(DW.ENGINE, "edirty", True):
+                code2, res2 = DW.handle_post("/api/daw/arranger", {
+                    "demo": False,
+                    "tracks": [{"id": "601", "name": "Drums", "kind": "audio"}],
+                    "bars": [2, 4],
+                    "per_track": 2,
+                    "tempo": bpm,
+                    "bpb": bpb,
+                })
+            self.assertEqual(code2, 200)
+            self.assertEqual(res2["source"], "loopset")
+            self.assertIn(expected, res2["warnings"])
 
 
 if __name__ == "__main__":
