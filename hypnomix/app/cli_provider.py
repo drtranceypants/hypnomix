@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Callable
@@ -226,6 +227,17 @@ def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "
 def _terminate_process(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
     try:
         proc.terminate()
     except OSError:
@@ -242,6 +254,30 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         proc.wait(timeout=1.0)
     except Exception:
         pass
+
+
+def _prepare_windows_invocation(
+    cli_id: str, exe: str, prompt: str, system_prompt: str, argv: list[str]
+) -> tuple[list[str], str | None, Path | None]:
+    """Keep Windows command lines under CreateProcess/cmd.exe limits and free of shell metacharacters."""
+    too_long = sum(len(a) for a in argv) > 6000
+    multiline = any("\n" in a or "\r" in a for a in argv[1:])
+    if not (too_long or multiline):
+        return argv, None, None
+    if cli_id == "claude":
+        new_argv = [exe, "-p"]
+        tmp_path: Path | None = None
+        if system_prompt:
+            fd, name = tempfile.mkstemp(prefix="hx-sys-", suffix=".txt")
+            os.close(fd)
+            tmp_path = Path(name)
+            tmp_path.write_text(system_prompt, encoding="utf-8")
+            new_argv.extend(["--system-prompt-file", str(tmp_path)])
+        return new_argv, prompt, tmp_path
+    full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+    if cli_id == "codex":
+        return [exe, "exec", "-"], full, None
+    return [exe], full, None
 
 
 def run_cli(
@@ -273,20 +309,40 @@ def run_cli(
         )
 
     argv = build_argv(cli_id, exe, prompt, system_prompt=system_prompt)
+    stdin_text: str | None = None
+    tmp_sys_path: Path | None = None
+    if os.name == "nt":
+        argv, stdin_text, tmp_sys_path = _prepare_windows_invocation(
+            cli_id, exe, prompt, system_prompt, argv
+        )
     proc_env = dict(os.environ if env is None else env)
 
-    proc = subprocess.Popen(
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        shell=False,
-        env=proc_env,
-    )
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            shell=False,
+            env=proc_env,
+        )
+    except BaseException:
+        if tmp_sys_path is not None:
+            try:
+                tmp_sys_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    if stdin_text is not None and proc.stdin is not None:
+        try:
+            proc.stdin.write(stdin_text)
+            proc.stdin.close()
+        except OSError:
+            pass
     if on_process is not None:
         on_process(proc)
 
@@ -372,3 +428,8 @@ def run_cli(
                     s.close()
                 except Exception:
                     pass
+        if tmp_sys_path is not None:
+            try:
+                tmp_sys_path.unlink(missing_ok=True)
+            except OSError:
+                pass

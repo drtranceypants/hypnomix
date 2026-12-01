@@ -26,7 +26,7 @@ def _make_shim(directory: Path, name: str, body: str) -> Path:
         py = directory / f"_{name}_shim.py"
         py.write_text(f"{body}\n", encoding="utf-8")
         cmd = directory / f"{name}.cmd"
-        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{py}" %*\r\n', encoding="utf-8")
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{py}"\r\n', encoding="utf-8")
         return cmd
     p = directory / name
     p.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
