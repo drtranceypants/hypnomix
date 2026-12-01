@@ -926,7 +926,8 @@ button { cursor: default; }
 .strip .ins-pager { display: flex; align-items: center; gap: 3px; height: calc(20px * var(--ui-scale)); margin-top: auto; flex: none; }
 .strip .ins-pg-btn, .strip .ins-pg-ind { height: 100%; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg0); color: var(--tx2); font-size: var(--fs-2xs); font-family: var(--mono); padding: 0 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 .strip .ins-pg-ind { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.strip .ins-pg-btn { flex: none; min-width: calc(18px * var(--ui-scale)); font-weight: 700; }
+.strip .ins-pg-btn { flex: none; min-width: calc(18px * var(--ui-scale)); font-weight: 700; white-space: nowrap; }
+.strip .ins-pg-add { padding: 0 5px; font-family: var(--ui); font-weight: 600; border-style: dashed; }
 .strip .ins-pg-btn:hover, .strip .ins-pg-ind:hover { border-color: var(--acc); color: var(--tx0); }
 .strip .s-eq { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 5px 3px; border-bottom: 1px solid var(--line); background: var(--bg0); }
 .strip .eq-col { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }

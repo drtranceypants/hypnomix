@@ -26,7 +26,9 @@
     insPages[t.id] = page;
     const slice = t.devices.slice(page * perPage, (page + 1) * perPage);
     slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
+    const addSlot = () => h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin');
     if (needPager) {
+      for (let i = slice.length; i < perPage; i++) ins.append(addSlot());
       const goPage = (delta) => (e) => {
         e.stopPropagation();
         insPages[t.id] = (page + delta + pages) % pages;
@@ -36,9 +38,10 @@
         h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Previous plugins page', 'data-info': 'Previous plugins page', onclick: goPage(-1) }, '‹'),
         h('button.ins-pg-ind', { type: 'button', 'aria-label': 'Plugins page ' + (page + 1) + ' of ' + pages, 'data-info': 'Page ' + (page + 1) + ' of ' + pages + ' (' + totalDevs + ' plugins) · click for next page', onclick: goPage(1) }, (page + 1) + '/' + pages),
         h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›'),
-        h('button.ins-pg-btn.ins-pg-add', { type: 'button', 'aria-label': 'Add plugin', 'data-info': 'Add plugin · open device chain', onclick: (e) => { e.stopPropagation(); show(); } }, '+')));
+        h('button.ins-pg-btn.ins-pg-add', { type: 'button', 'aria-label': 'Add plugin', 'data-info': 'Add plugin · open device chain', onclick: (e) => { e.stopPropagation(); show(); } }, '+ Add')));
     } else {
-      ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin'));
+      const empties = Math.max(1, cap - slice.length);
+      for (let i = 0; i < empties; i++) ins.append(addSlot());
     }
   }
 
