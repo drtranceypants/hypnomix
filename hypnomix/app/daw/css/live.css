@@ -14,7 +14,7 @@
 .strip .sv { font-size: var(--fs-2xs); color: var(--tx2); white-space: nowrap; flex-shrink: 0; }
 .strip .sendrow .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* the strip is wide enough for "A · Reverb": use it */
 .strip .ins.more { color: var(--tx2); justify-content: center; cursor: pointer; }
-#viewMixer { position: relative; }
+#viewMixer { position: absolute; inset: 0; height: 100%; }
 .mx-drop, .dev-drop { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--acc); pointer-events: none; z-index: 5; }
 .dev-chain { position: relative; }
 

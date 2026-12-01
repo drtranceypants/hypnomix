@@ -4,7 +4,14 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, refs = {}, showDelay = false;
+  const INS_PAGE_SIZE = 5;
+  let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false;
+
+  function scrollToFaders() {
+    const mx = root && root.querySelector('.mx');
+    if (!mx) return;
+    mx.scrollTop = Math.max(0, mx.scrollHeight - mx.clientHeight);
+  }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
   HX.toggleTrackDelay = function (force) {
@@ -85,6 +92,7 @@
     if (!root) return;
     const prevMx = root.querySelector('.mx');
     const sx = prevMx ? prevMx.scrollLeft : root.scrollLeft;
+    const sy = prevMx ? prevMx.scrollTop : null;
     const hadFilterFocus = document.activeElement && document.activeElement.id === 'mixTrackFilter';
     const selStart = hadFilterFocus ? document.activeElement.selectionStart : null;
     for (const id in refs) HX.unwatchVisible(refs[id].el);
@@ -107,22 +115,23 @@
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
     const mxBar = h('div.mx-bar', null, filterInp, resetPkBtn);
-    const mx = h('div.mx');
+    const mxRow = h('div.mx-row');
+    const mx = h('div.mx', null, mxRow);
     S.session.tracks.forEach((t, i) => {
       if (HX.groups && HX.groups.hidden(t)) return;
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
       const el = strip(t, i + 1, null, 'tracks');
       if (HX.groups) HX.groups.decorateStrip(t, el);
-      mx.append(el);
+      mxRow.append(el);
     });
-    mx.append(h('div.mx-gap'));
+    mxRow.append(h('div.mx-gap'));
     S.session.returns.forEach((t, i) => {
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
-      mx.append(strip(t, String.fromCharCode(65 + i), 'return', 'returns'));
+      mxRow.append(strip(t, String.fromCharCode(65 + i), 'return', 'returns'));
     });
-    mx.append(h('div.mx-gap'));
-    mx.append(strip(S.session.master, 'M', 'master'));
-    if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
+    mxRow.append(h('div.mx-gap'));
+    mxRow.append(strip(S.session.master, 'M', 'master'));
+    if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mxRow.append(HX.streamOut.renderAddButton());
     const dBtn = h('button.tbtn.mx-delay-tog' + (showDelay ? '.on' : ''), {
       id: 'btnTrackDelay',
       type: 'button',
@@ -131,10 +140,15 @@
       'data-info': 'Track delay (D) · show/hide per-track -500 to +500 ms delay offset',
       onclick: () => HX.toggleTrackDelay(),
     }, 'D');
-    mx.append(h('div.mx-toggles', null, dBtn));
-    if (HX.ioRouting) mx.append(h('div.mx-tools', null, HX.ioRouting.renderToggleButton()));
+    mxRow.append(h('div.mx-toggles', null, dBtn));
+    if (HX.ioRouting) mxRow.append(h('div.mx-tools', null, HX.ioRouting.renderToggleButton()));
     root.append(mxBar, mx);
     mx.scrollLeft = sx;
+    if (sy != null && hasAutoScrolled) {
+      mx.scrollTop = sy;
+    } else if (S.ui.view === 'mixer') {
+      requestAnimationFrame(() => { scrollToFaders(); hasAutoScrolled = true; });
+    }
     if (hadFilterFocus && filterInp.focus) {
       filterInp.focus();
       if (selStart != null && filterInp.setSelectionRange) {
@@ -171,7 +185,12 @@
       btns[i < 0 ? (e.shiftKey ? btns.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus();
     }
   });
-  HX.on('view', closePop);
+  HX.on('view', (v) => {
+    closePop();
+    if (v === 'mixer') {
+      requestAnimationFrame(() => { scrollToFaders(); hasAutoScrolled = true; });
+    }
+  });
   HX.assignTrackColorToClips = function (t) {
     if (!t || !Array.isArray(t.clips)) return Promise.resolve(0);
     const ops = t.clips
@@ -254,12 +273,29 @@
       t.isMaster ? null : h('button.s-del', { 'data-info': 'Delete ' + t.name + ' (asks first)', 'aria-label': 'Delete ' + t.name, onclick: (e) => { e.stopPropagation(); HX.deleteTrack(t); } }, '×'));
     el.append(name);
     bindReorder(name, el, t, group);
-    // inserts: show active devices + at most one empty add-plugin slot so strips stay compact
+    // inserts: max 5 plugins visible per page + page switcher when > 5, or 1 empty add-plugin slot
     const ins = h('div.s-sec.s-ins');
     const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
-    t.devices.slice(0, 6).forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
-    if (t.devices.length > 6) ins.append(h('div.ins.more', { onclick: show, 'data-info': 'Show every device' }, '+' + (t.devices.length - 6) + ' more'));
-    else ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin'));
+    const totalDevs = t.devices.length;
+    const pages = Math.max(1, Math.ceil(totalDevs / INS_PAGE_SIZE));
+    const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
+    insPages[t.id] = page;
+    const slice = t.devices.slice(page * INS_PAGE_SIZE, (page + 1) * INS_PAGE_SIZE);
+    slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
+    if (pages > 1) {
+      const goPage = (delta) => (e) => {
+        e.stopPropagation();
+        insPages[t.id] = (page + delta + pages) % pages;
+        render();
+      };
+      ins.append(h('div.ins-pager', null,
+        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Previous plugins page', 'data-info': 'Previous plugins page', onclick: goPage(-1) }, '‹'),
+        h('button.ins-pg-ind', { type: 'button', 'aria-label': 'Plugins page ' + (page + 1) + ' of ' + pages, 'data-info': 'Page ' + (page + 1) + ' of ' + pages + ' (' + totalDevs + ' plugins) · click for next page', onclick: goPage(1) }, 'Page ' + (page + 1) + '/' + pages),
+        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›'),
+        h('button.ins-pg-btn.ins-pg-add', { type: 'button', 'aria-label': 'Add plugin', 'data-info': 'Add plugin · open device chain', onclick: (e) => { e.stopPropagation(); show(); } }, '+')));
+    } else {
+      ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin'));
+    }
 
     // 3-band channel EQ knobs (HI / MID / LO, Ableton-style)
     t.eq = t.eq || { hi: 0, mid: 0, lo: 0 };
