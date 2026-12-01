@@ -244,7 +244,14 @@
       const n = (g.members || []).length;
       const tog = h('button.grp-fold', { 'aria-label': (g.folded ? 'Unfold ' : 'Fold ') + g.name, 'aria-expanded': String(!g.folded), 'data-info': (g.folded ? 'Unfold ' : 'Fold ') + g.name + ' (' + n + ' track' + (n === 1 ? '' : 's') + ')',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.fold(g, !g.folded); } }, g.folded ? '▸' : '▾');
-      (nameEl.querySelector('b') || nameEl).prepend(tog);
+      const nameRow = nameEl.querySelector('.th-name-row');
+      if (nameRow) {
+        const arrFold = nameRow.querySelector('.arr-fold-btn');
+        if (arrFold) arrFold.replaceWith(tog);
+        else nameRow.prepend(tog);
+      } else {
+        (nameEl.querySelector('b') || nameEl).prepend(tog);
+      }
       const small = nameEl.querySelector('small');
       if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's');
       const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
