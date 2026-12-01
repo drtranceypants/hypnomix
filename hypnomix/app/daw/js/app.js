@@ -754,10 +754,24 @@
     return 'HypnoMix engine' + (v ? ' ' + v : '');
   };
   const idleLabel = () => (HX.mode === 'demo' ? 'Demo' : 'No engine');
+  function syncNoEngineTop() {
+    const tb = HX.$('.topbar');
+    if (tb && tb.getBoundingClientRect && document.documentElement.style) {
+      const b = Math.ceil(tb.getBoundingClientRect().bottom);
+      if (b > 0) document.documentElement.style.setProperty('--noeng-top', (b + 1) + 'px');
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    const tbEl = HX.$('.topbar');
+    if (tbEl) new ResizeObserver(syncNoEngineTop).observe(tbEl);
+  }
+  window.addEventListener('resize', syncNoEngineTop);
+  HX.on('theme', () => requestAnimationFrame(syncNoEngineTop));
   function setMode(m) {
     HX.mode = m; app.dataset.mode = m;
     HX.$('#demoBadge').hidden = m !== 'demo';
     HX.$('#noEngine').hidden = m !== 'noengine';
+    if (m === 'noengine') { syncNoEngineTop(); requestAnimationFrame(syncNoEngineTop); }
     ['#browser', '#main', '#devices', '#assistant', '#transport', '#viewTabs'].forEach((s) => { const el = HX.$(s); if (el) el.toggleAttribute('inert', m === 'noengine'); });
     syncSave();
     HX.emit('mode', m);                            // 'noengine' | 'demo' | 'engine' (the guided tours wait for a session)

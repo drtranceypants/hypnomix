@@ -73,7 +73,7 @@
 .demo-badge { flex: none; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--warn, var(--acc)); border: 1px solid currentColor; border-radius: 10px; padding: 1px var(--s4); white-space: nowrap; }
 .demo-badge[hidden] { display: none; }
 .field.tempo.locked { cursor: default; }
-.noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: calc(var(--app-h) + max(var(--top-h), 74px) + 1px); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
+.noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: var(--noeng-top, calc(var(--app-h) + max(var(--top-h), calc(74px * var(--ui-scale, 1))) + 2px)); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
 .noeng[hidden] { display: none; }
 .noeng-box { max-width: 560px; display: flex; flex-direction: column; gap: var(--s5); }
 .noeng-box h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
