@@ -1260,7 +1260,7 @@ class Writer:
         if kind == "midi":
             from hypnomix.project import drum_kit as DK
             if tr.get("_default_kit"):
-                DK.attach_default_kit(rt, self.ids, tr["_default_kit"], session_dir=self.out)
+                DK.attach_default_kit(rt, self.ids, tr["_default_kit"], label=tr.get("_default_kit_label") or DK.DEFAULT_KIT_LABEL, session_dir=self.out)
             elif tr.get("_default_kit_fallback"):
                 DK.attach_silent_label(rt, tr["_default_kit_fallback"])
         return rt
@@ -1789,11 +1789,20 @@ class Writer:
                 continue
             if tr["kind"] == "midi" and not tr.get("_inst"):
                 from hypnomix.project import drum_kit as DK
-                if DK.is_drum_track(tr):
+                pads = DK.extract_ableton_drum_pads(tr.get("el"))
+                if pads or DK.is_drum_track(tr):
                     try:
-                        DK.ensure_session_kit(out)
-                        tr["_default_kit"] = DK.DEFAULT_KIT_REL
-                        self.report["drum_kits"].append(tr["ardour_name"])
+                        als_dir = song.get("project") or (Path(song["als"]).parent if song.get("als") else None)
+                        built = DK.build_ableton_drum_kit(out, tr["ardour_name"], pads, als_dir=als_dir) if pads else None
+                        if built:
+                            kit_rel, n_ok, n_tot = built
+                            tr["_default_kit"] = kit_rel
+                            tr["_default_kit_label"] = f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton kit samples)"
+                            self.report["drum_kits"].append(f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton samples)")
+                        else:
+                            DK.ensure_session_kit(out)
+                            tr["_default_kit"] = DK.DEFAULT_KIT_REL
+                            self.report["drum_kits"].append(tr["ardour_name"])
                     except RuntimeError as e:
                         tr["_default_kit_fallback"] = str(e)
                         self.report["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
@@ -1882,7 +1891,7 @@ class Writer:
                 rgba = (LIVE_COLOURS[tr["colour"]] << 8 | 0xFF) if tr.get("colour") is not None and \
                     0 <= tr["colour"] < len(LIVE_COLOURS) else 0
                 g = sub(groups_el, "RouteGroup", id=tr["rg_id"], rgba=rgba, used_to_share_gain=0, name=tr["ardour_name"],
-                        relative=1, active=1, hidden=0, gain=0, mute=0, solo=0, recenable=1, select=1,
+                        relative=1, active=1, hidden=1, gain=0, mute=0, solo=0, recenable=1, select=1,
                         route_active=1, color=0, monitoring=1, group_master_number=-1,
                         routes=" ".join(k["rid"] for k in kids) + " ")
                 g.set("sursend_enable", "1")

@@ -749,6 +749,8 @@ cut). On the demo song, Review's findings are scripted.
 | variable | what it does |
 |---|---|
 | `HYPNOMIX_PORT`, `HYPNOMIX_PROBE_PORT` | the port the app listens on (default 8791) and the UDP port the probes report to (default 8792); a test copy sets both, and so do the devices made for it |
+| `HYPNOMIX_INSPECT` | set to `1` to enable Safari Web Inspector on the macOS app's `WKWebView` |
+| `HYPNOMIX_TEST_DIR` | opt-in directory path for the macOS app's local `WKWebView` automated test harness (`tools/test_mac_app.py`); inactive when unset |
 | `HYPNOMIX_DAW` | `1` is the same as `--daw`: open the DAW view first (a developer's switch; it does not find an engine) |
 | `HYPNOMIX_ENGINE` | the `hypnomix-engine` program to run (also `"engine"` in `daw.json`) |
 | `HYPNOMIX_ENGINE_ARGS` | extra arguments for the engine (also `"args"` in `daw.json`), such as `-b "None (Dummy)"` |

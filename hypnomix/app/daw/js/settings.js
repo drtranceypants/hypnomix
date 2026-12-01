@@ -136,7 +136,7 @@
     { key: 'compact',     pct: 100, label: '100%' },
     { key: 'comfortable', pct: 115, label: '115%' },
     { key: 'large',       pct: 130, label: '130%' },
-    { key: 'xlarge',      pct: 145, label: '145%' },
+    { key: 'xlarge',      pct: 150, label: '150%' },
   ];
   const FALLBACK_KEYMAPS = [
     { id: 'ableton',  name: 'Ableton Live' },
@@ -2099,7 +2099,7 @@
 
   function currentZoomPct() {
     if (typeof HX.getUiScaleValue === 'function') return Math.round(HX.getUiScaleValue() * 100);
-    return 145;
+    return 150;
   }
 
   function currentKeymapId() {
@@ -2168,7 +2168,7 @@
       type: 'range', min: '85', max: '150', step: '1',
       'aria-label': 'UI Zoom percentage',
       oninput: (e) => {
-        const pct = Math.max(85, Math.min(150, Number(e.target.value) || 145));
+        const pct = Math.max(85, Math.min(185, Number(e.target.value) || 150));
         zoomLbl.textContent = pct + '%';
         if (typeof HX.setUiScaleValue === 'function') HX.setUiScaleValue(pct / 100);
       },
@@ -2229,8 +2229,8 @@
         makeRow({
           tabLabel: 'Look & Feel', sectionTitle: 'Display, Shortcuts & Workspace',
           title: 'UI Zoom',
-          desc: 'Scale interface text and controls (85%–150%, default 145%)',
-          keywords: 'ui zoom scale 100 115 130 145',
+          desc: 'Scale interface text and controls (85%–185%, default 150%)',
+          keywords: 'ui zoom scale 100 115 130 150',
           control: [h('div.st-range-wrap', null, zoomRange, zoomLbl), zoomPresetBtns],
         }),
         makeRow({

@@ -33,8 +33,8 @@ STYLE = """<style>
 .wiki aside input{width:100%;font:inherit;padding:.5rem .7rem;border:1px solid var(--line,#d9d2c4);background:var(--card,#fff);color:inherit}
 .wiki aside h4{margin:1.1rem 0 .3rem;font:600 .72rem var(--futura,Jost,sans-serif);letter-spacing:.2em;text-transform:uppercase;color:var(--sea,#4f7c8a)}
 .wiki aside a{display:block;padding:.28rem .55rem;color:inherit;text-decoration:none;font-size:.98rem;line-height:1.35}
-.wiki aside a:hover,.wiki aside a.on{background:var(--card,#fff);box-shadow:inset 3px 0 0 var(--wine,#8e3f3f)}
-.wiki aside a small{color:var(--wine,#8e3f3f);margin-right:.4rem}.wiki aside .none{opacity:.7;padding:.5rem}
+.wiki aside a:hover,.wiki aside a.on{background:var(--card,#1c1916);box-shadow:inset 3px 0 0 var(--acc,#d98a52)}
+.wiki aside a small{color:var(--acc,#d98a52);margin-right:.4rem}.wiki aside .none{opacity:.7;padding:.5rem}
 .wiki aside [hidden]{display:none!important}.wiki aside .hit{display:block;font-size:.8rem;opacity:.7}
 .wiki .wa{background:var(--card,#fff);padding:1.6rem 1.8rem;box-shadow:0 0 0 1px var(--line,#d9d2c4),5px 7px 0 rgba(59,47,43,.1);margin-bottom:2rem;min-width:0}
 .wiki .wa .no{font:600 .74rem var(--futura,Jost,sans-serif);letter-spacing:.2em;text-transform:uppercase;color:var(--wine,#8e3f3f)}

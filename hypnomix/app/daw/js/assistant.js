@@ -83,7 +83,7 @@
         const raw = parseFloat(getComputedStyle(app).getPropertyValue('--bottom-h'));
         if (Number.isFinite(raw) && raw >= 150) return Math.round(raw);
       }
-      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50;
       return Math.round(Math.max(248, Math.min(340, 210 * sc)));
     };
     const fitDefaultHeight = () => {

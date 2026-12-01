@@ -31,8 +31,12 @@ class _IndexDomParser(HTMLParser):
 
     def _region(self):
         for tag, attrs in reversed(self.stack):
+            if attrs.get("id") == "topbarLeft":
+                return "topbar-left"
             if attrs.get("id") == "viewTabs":
                 return "viewTabs"
+            if attrs.get("id") == "topbarRight":
+                return "topbar-right"
             if attrs.get("id") == "transport":
                 return "transport"
             if attrs.get("id") == "topbarRow1":
@@ -86,8 +90,8 @@ class TestDawA11y(unittest.TestCase):
         self.assertIn("viewTabs", regions)
         self.assertIn("topbar-right", regions)
         self.assertIn("transport", regions)
-        # 2-row top bar visual order: row 1 viewTabs -> row 1 right utilities -> row 2 transport
-        order = {"viewTabs": 0, "topbar-right": 1, "transport": 2}
+        # 2-row top bar visual order: row 1 left tools -> centered viewTabs -> row 1 right utilities -> row 2 transport
+        order = {"topbar-left": 0, "viewTabs": 1, "topbar-right": 2, "transport": 3}
         indices = [order[r] for r in regions]
         self.assertEqual(indices, sorted(indices), f"top-bar Tab order out of visual order: {self.dom.topbar_focusables}")
 

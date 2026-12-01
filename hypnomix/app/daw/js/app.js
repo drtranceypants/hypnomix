@@ -501,15 +501,15 @@
     { key: 'compact',     name: 'Compact',                val: 1.00 },
     { key: 'comfortable', name: 'Comfortable',            val: 1.15 },
     { key: 'large',       name: 'Large',                  val: 1.30 },
-    { key: 'xlarge',      name: 'Extra Large (Default)',  val: 1.45 },
+    { key: 'xlarge',      name: 'Extra Large (Default)',  val: 1.50 },
   ];
   HX.getUiScaleValue = function () {
     const docEl = document.documentElement;
     const st = docEl && docEl.style;
     const raw = st && st.getPropertyValue ? parseFloat(st.getPropertyValue('--ui-scale')) : NaN;
-    if (isFinite(raw) && raw >= 0.85 && raw <= 1.85) return Math.round(raw * 100) / 100;
+    if (Number.isFinite(raw) && raw >= 0.85 && raw <= 1.85) return Math.round(raw * 100) / 100;
     const hit = UI_SCALES.find((x) => x.key === (docEl && docEl.dataset && docEl.dataset.scale));
-    return hit ? hit.val : 1.45;
+    return hit ? hit.val : 1.50;
   };
   HX.setScale = function (scale) {
     const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'xlarge';
@@ -522,7 +522,7 @@
     HX.emit('scale', s);
   };
   HX.setUiScaleValue = function (val) {
-    const clamped = Math.round(Math.max(0.85, Math.min(1.85, Number(val) || 1.45)) * 100) / 100;
+    const clamped = Math.round(Math.max(0.85, Math.min(1.85, Number(val) || 1.50)) * 100) / 100;
     const preset = UI_SCALES.find((x) => Math.abs(x.val - clamped) < 0.005);
     if (preset) {
       HX.setScale(preset.key);
@@ -547,7 +547,7 @@
       HX.emit('scale', s);
     } else if (ev.key === 'hx_ui_zoom') {
       const zn = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
-      if (isFinite(zn) && zn >= 0.85 && zn <= 1.5) {
+      if (Number.isFinite(zn) && zn >= 0.85 && zn <= 1.85) {
         document.documentElement.style.setProperty('--ui-scale', String(zn));
         document.documentElement.dataset.customScale = '1';
       } else {
@@ -1714,10 +1714,10 @@
         if (valEl && now - lastValT > 140) {
           lastValT = now;
           const liveM = HX.liveEngine && HX.liveEngine.master;
-          if (liveM && isFinite(liveM.s)) {
+          if (liveM && typeof liveM.s === 'number' && Number.isFinite(liveM.s)) {
             valEl.textContent = liveM.s.toFixed(1) + ' LU';
           } else {
-            const pk = Math.max(ms.meter.l, ms.meter.r);
+            const pk = Math.max(Number.isFinite(ms.meter.l) ? ms.meter.l : -100, Number.isFinite(ms.meter.r) ? ms.meter.r : -100);
             valEl.textContent = pk <= -68 ? '–' : (pk >= 0 ? '+' + pk.toFixed(1) : pk.toFixed(1)) + ' dB';
           }
         }
@@ -1811,18 +1811,19 @@
     return menu;
   };
 
-  /* ── Single-row Top Bar Row 1 overflow folder (never splits into 2 rows when window is skinny) ── */
+  /* ── Single-row Top Bar Row 1 overflow folders (keeps #viewTabs dead-center in the 3-column grid) ── */
   {
-    const row1 = HX.$('#topbarRow1');
-    if (row1 && HX.bindToolbarOverflow) {
-      const ov = HX.bindToolbarOverflow(row1, { keepFirst: 3, label: 'More' });
-      const reflowRow1 = () => { if (ov && ov.reflow) ov.reflow(true); };
-      if (HX.on) {
-        HX.on('low-latency', reflowRow1);
-        HX.on('scale', reflowRow1);
-        HX.on('session', reflowRow1);
-        HX.on('live', reflowRow1);
-      }
+    const topLeft = HX.$('#topbarLeft');
+    const topRight = HX.$('#topbarRight');
+    const ovs = [];
+    if (topLeft && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topLeft, { keepFirst: 1, label: 'Mix' }));
+    if (topRight && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topRight, { keepFirst: 1, label: 'More' }));
+    const reflowRow1 = () => ovs.forEach((ov) => ov && ov.reflow && ov.reflow(true));
+    if (HX.on && ovs.length) {
+      HX.on('low-latency', reflowRow1);
+      HX.on('scale', reflowRow1);
+      HX.on('session', reflowRow1);
+      HX.on('live', reflowRow1);
     }
   }
 

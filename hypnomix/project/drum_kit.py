@@ -12,6 +12,7 @@ record why in the track comment and `IMPORT-REPORT.md`.
 import os
 import re
 import shutil
+import subprocess
 import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -64,6 +65,125 @@ def is_drum_track(tr):
     if any(DRUM_RE.search(n) for n in _device_names(tr)):
         return True
     return _uses_drum_channel(tr)
+
+
+def _decode_sample_mono_f32(path, target_sr):
+    """Decode any audio file (.aif/.wav/.flac/etc.) to mono float32 at `target_sr` Hz (max 8 s)."""
+    import numpy as np
+    max_frames = int(target_sr * 8)
+    # 1. Try soundfile (fastest, pure library when installed)
+    try:
+        import soundfile as sf
+        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        mono = data.mean(axis=1)
+        if sr != target_sr and len(mono) > 1:
+            n_out = max(1, int(round(len(mono) * float(target_sr) / float(sr))))
+            xp = np.linspace(0.0, len(mono) - 1, len(mono), dtype=np.float64)
+            xq = np.linspace(0.0, len(mono) - 1, n_out, dtype=np.float64)
+            mono = np.interp(xq, xp, mono).astype(np.float32)
+        return np.clip(mono[:max_frames], -1.0, 1.0)
+    except Exception:
+        pass
+    # 2. Fallback to ffmpeg if available on PATH
+    ff = shutil.which("ffmpeg")
+    if ff:
+        try:
+            proc = subprocess.run(
+                [ff, "-v", "error", "-i", str(path), "-t", "8", "-ac", "1", "-ar", str(target_sr), "-f", "f32le", "pipe:1"],
+                check=True, capture_output=True, timeout=15,
+            )
+            if proc.stdout:
+                arr = np.frombuffer(proc.stdout, dtype="<f4").copy()
+                return np.clip(arr[:max_frames], -1.0, 1.0)
+        except Exception:
+            pass
+    return None
+
+
+def extract_ableton_drum_pads(track_el):
+    """Extract [(midi_note, abs_path, rel_path, name)] from an Ableton MidiTrack's DrumGroupDevice, if any."""
+    if track_el is None:
+        return []
+    dg = track_el.find(".//DrumGroupDevice")
+    if dg is None:
+        return []
+    pads = []
+    seen = set()
+    for br in dg.findall("./Branches/DrumBranch"):
+        rec = br.find("./BranchInfo/ReceivingNote")
+        if rec is None or rec.get("Value") is None:
+            continue
+        try:
+            midi_note = 128 - int(rec.get("Value"))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= midi_note <= 127) or midi_note in seen:
+            continue
+        fr = br.find(".//SampleRef/FileRef")
+        if fr is None:
+            continue
+        p_el = fr.find("./Path")
+        r_el = fr.find("./RelativePath")
+        abs_p = (p_el.get("Value") or "").strip() if p_el is not None else ""
+        rel_p = (r_el.get("Value") or "").strip() if r_el is not None else ""
+        if not abs_p and not rel_p:
+            continue
+        nm_el = br.find("./Name")
+        nm = (nm_el.get("Value") or "").strip() if nm_el is not None else ""
+        if not nm:
+            nm = Path(abs_p or rel_p).stem
+        seen.add(midi_note)
+        pads.append((midi_note, abs_p, rel_p, nm))
+    return pads
+
+
+def _resolve_pad_path(abs_p, rel_p, als_dir=None):
+    cands = []
+    if abs_p:
+        cands.append(Path(abs_p))
+        # Handle ~ or alternate macOS user prefix gracefully
+        if "/Music/Ableton/" in abs_p:
+            tail = abs_p.split("/Music/Ableton/", 1)[1]
+            cands.append(Path.home() / "Music" / "Ableton" / tail)
+    if rel_p and als_dir is not None:
+        cands.append(Path(als_dir) / rel_p)
+    for c in cands:
+        try:
+            if c.is_file():
+                return c
+        except OSError:
+            continue
+    return None
+
+
+def build_ableton_drum_kit(out_dir, track_name, drum_pads, als_dir=None):
+    """Pack real Ableton Drum Rack pad samples found on disk into `externals/<slug>-kit.sf2`.
+    Returns `(kit_rel, loaded_count, total_count)` or `None` if no pad samples could be decoded."""
+    if not drum_pads:
+        return None
+    from hypnomix.app import daw_sounds
+    voices = []
+    for midi_note, abs_p, rel_p, label in sorted(drum_pads, key=lambda x: x[0]):
+        resolved = _resolve_pad_path(abs_p, rel_p, als_dir)
+        if resolved is None:
+            continue
+        y = _decode_sample_mono_f32(resolved, daw_sounds.SR)
+        if y is None or len(y) < 32:
+            continue
+        # Mark closed/open hi-hat pads so _sf2 puts them in exclusive choke group 1
+        low = (label + " " + resolved.stem).lower()
+        is_hat = bool(re.search(r"hi-?hat|\bhat\b|\bhh\b", low)) or midi_note in (42, 44, 46)
+        sf_label = ("ohat" if ("open" in low or midi_note == 46) else "hat") if is_hat else re.sub(r"[^A-Za-z0-9 _-]", "", label)[:18] or f"pad{midi_note}"
+        voices.append((sf_label, y, (midi_note,), 0.0))
+    if not voices:
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "-", str(track_name or "drum-rack").lower()).strip("-") or "drum-rack"
+    kit_rel = f"externals/{slug}-kit.sf2"
+    dest = Path(out_dir) / kit_rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    sf2_bytes = daw_sounds._sf2(str(track_name or "Drum Rack")[:30], voices)
+    dest.write_bytes(sf2_bytes)
+    return kit_rel, len(voices), len(drum_pads)
 
 
 def ensure_session_kit(out_dir, kit_id=DEFAULT_KIT_ID):

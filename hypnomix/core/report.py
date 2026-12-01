@@ -826,6 +826,9 @@ def home_short(p):
 
 def page_error(message, source="", line=0, stack="", page=""):
     """A script error from the app's page: recorded like a crash, at most PAGE_PER_MINUTE a minute (None when over)."""
+    msg_s = str(message or "")
+    if "ResizeObserver loop" in msg_s:
+        return None
     now = time.time()
     with _LOCK:
         _PAGE_TIMES[:] = [t for t in _PAGE_TIMES if now - t < 60]

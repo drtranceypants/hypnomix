@@ -6,17 +6,43 @@ import WebKit
 let port = Int(ProcessInfo.processInfo.environment["HYPNOMIX_PORT"] ?? "") ?? 8791   // a test copy can run beside the real one
 let home = URL(string: "http://127.0.0.1:\(port)/")!
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     var server: Process?
     var tries = 0
     var quitting = false       // a quit is under way (the question asked, the server being stopped)
     var forceQuit = false      // SIGTERM: the updater's helper (it refused while the session was unsaved), a logout, `kill`
+    var testDir: String?
+    var testTimer: Timer?
+    var testErrors: [String] = []
+    var testBusy = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
-        web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let cfg = WKWebViewConfiguration()
+        let env = ProcessInfo.processInfo.environment
+        if let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
+            testDir = td
+            cfg.userContentController.add(self, name: "hxTestLog")
+            let hook = """
+            (function(){
+              var send = function(m){ try { window.webkit.messageHandlers.hxTestLog.postMessage(String(m)); } catch(e){} };
+              window.addEventListener('error', function(e){
+                if (e && e.message && String(e.message).indexOf('ResizeObserver loop') >= 0) return;
+                send('onerror: ' + (e && e.message ? e.message : e) + ' @ ' + (e && e.filename || '') + ':' + (e && e.lineno || 0));
+              });
+              window.addEventListener('unhandledrejection', function(e){
+                send('unhandledrejection: ' + (e && e.reason ? (e.reason.stack || e.reason.message || e.reason) : e));
+              });
+            })();
+            """
+            cfg.userContentController.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        web = WKWebView(frame: .zero, configuration: cfg)
+        if #available(macOS 13.3, *), (env["HYPNOMIX_INSPECT"] == "1" || testDir != nil) {
+            web.isInspectable = true
+        }
         web.uiDelegate = self
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 800),
@@ -28,8 +54,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         message("Starting HypnoMix…")
+        if testDir != nil { startTestBridge() }
         isUp { up in
             if up { self.web.load(self.authorizedRequest(home)) } else { self.startServer() }
+        }
+    }
+
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hxTestLog" { testErrors.append(String(describing: message.body)) }
+    }
+
+    func startTestBridge() {
+        testTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            self?.pollTestCommand()
+        }
+    }
+
+    func writeTestResult(_ dict: [String: Any]) {
+        guard let dir = testDir else { return }
+        let tmp = "\(dir)/res.tmp.json"
+        let dst = "\(dir)/res.json"
+        if let data = try? JSONSerialization.data(withJSONObject: dict, options: []) {
+            try? data.write(to: URL(fileURLWithPath: tmp))
+            try? FileManager.default.removeItem(atPath: dst)
+            try? FileManager.default.moveItem(atPath: tmp, toPath: dst)
+        }
+        testBusy = false
+    }
+
+    func pollTestCommand() {
+        guard let dir = testDir, !testBusy else { return }
+        let cmdPath = "\(dir)/cmd.json"
+        guard FileManager.default.fileExists(atPath: cmdPath),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: cmdPath)),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let op = obj["op"] as? String else { return }
+        try? FileManager.default.removeItem(atPath: cmdPath)
+        testBusy = true
+        let id = obj["id"] as? String ?? ""
+        switch op {
+        case "ping":
+            writeTestResult(["id": id, "ok": true, "url": web.url?.absoluteString ?? ""])
+        case "errors":
+            let errs = testErrors
+            if (obj["clear"] as? Bool) == true { testErrors.removeAll() }
+            writeTestResult(["id": id, "ok": true, "errors": errs, "url": web.url?.absoluteString ?? ""])
+        case "resize":
+            let w = (obj["width"] as? NSNumber)?.doubleValue ?? 1440
+            let h = (obj["height"] as? NSNumber)?.doubleValue ?? 900
+            window.setContentSize(NSSize(width: w, height: h))
+            window.center()
+            writeTestResult(["id": id, "ok": true, "width": w, "height": h])
+        case "navigate":
+            let path = obj["path"] as? String ?? "/"
+            let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
+            let target = URL(string: "http://127.0.0.1:\(port)/\(trimmed)") ?? home
+            web.load(authorizedRequest(target))
+            writeTestResult(["id": id, "ok": true, "url": target.absoluteString])
+        case "snapshot":
+            let outPath = obj["path"] as? String ?? "\(dir)/shot.png"
+            web.takeSnapshot(with: nil) { img, err in
+                if let err = err {
+                    self.writeTestResult(["id": id, "ok": false, "error": err.localizedDescription])
+                    return
+                }
+                guard let img = img,
+                      let tiff = img.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let png = rep.representation(using: .png, properties: [:]) else {
+                    self.writeTestResult(["id": id, "ok": false, "error": "PNG encode failed"])
+                    return
+                }
+                do {
+                    try png.write(to: URL(fileURLWithPath: outPath))
+                    self.writeTestResult(["id": id, "ok": true, "path": outPath, "width": rep.pixelsWide, "height": rep.pixelsHigh])
+                } catch {
+                    self.writeTestResult(["id": id, "ok": false, "error": error.localizedDescription])
+                }
+            }
+        case "eval":
+            let js = obj["js"] as? String ?? "null"
+            web.evaluateJavaScript(js) { val, err in
+                if let err = err {
+                    self.writeTestResult(["id": id, "ok": false, "error": err.localizedDescription])
+                } else {
+                    var safe: Any = NSNull()
+                    if let v = val {
+                        if JSONSerialization.isValidJSONObject(["v": v]) { safe = v }
+                        else { safe = String(describing: v) }
+                    }
+                    self.writeTestResult(["id": id, "ok": true, "value": safe])
+                }
+            }
+        default:
+            writeTestResult(["id": id, "ok": false, "error": "unknown op: \(op)"])
         }
     }
 

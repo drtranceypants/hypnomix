@@ -291,9 +291,21 @@ def plan(d, automated=()):
         if scanned_au and uid not in scanned_au:
             fb_cid = _vst3_cid_for_name(name)
             if fb_cid:
-                p = PluginPlan(name, "VST3", fb_cid, None, on, codes["type"] == "aumu", 0)
+                fb_state = None
+                fb_bytes = 0
+                if raw:
+                    try:
+                        pl_obj = plistlib.loads(raw)
+                        jstate = pl_obj.get("jucePluginState") if isinstance(pl_obj, dict) else None
+                        if isinstance(jstate, (bytes, bytearray)) and len(jstate) > 0:
+                            fb_state = vst3_chunk(fb_cid, bytes(jstate))
+                            fb_bytes = len(jstate)
+                    except Exception:
+                        pass
+                p = PluginPlan(name, "VST3", fb_cid, fb_state, on, codes["type"] == "aumu", fb_bytes)
                 fmt = "VST3"
-                pre_notes = [f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin at defaults instead"]
+                how = f"with carried JUCE patch ({fb_bytes} bytes)" if fb_bytes else "at defaults"
+                pre_notes = [f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin {how}"]
             else:
                 p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
                 fmt = "AU"

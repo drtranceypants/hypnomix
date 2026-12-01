@@ -1099,7 +1099,7 @@ def place(item_id, bpm=120.0, bars=None, session=None, rate=None):
 KIT_PLAYER = {"uri": "urn:ardour:a-fluidsynth", "name": "a-fluidsynth"}       # the soundfont player the engine ships
 KIT_KEYS = {"kick": (35, 36), "rim": (37,), "snare": (38, 40), "clap": (39,), "hat": (42, 44), "ohat": (46,),
             "toml": (41, 43, 45), "tomh": (47, 48, 50), "crash": (49, 51, 53, 57, 59), "shaker": (69, 70, 82)}
-KIT_FORMAT = 2                 # in the file's name: a change to what is written makes a new file
+KIT_FORMAT = 3                 # in the file's name: a change to what is written makes a new file
 
 
 def _sf2(name, voices):
@@ -1121,7 +1121,7 @@ def _sf2(name, voices):
             zone = [(43, key | key << 8),                      # this key only
                     (17, int(pan * 500) & 0xFFFF),             # pan, in tenths of a percent
                     (38, 2400),                                # release 4 s: a short note still plays the whole hit
-                    (58, 60),                                  # root key: played at its own pitch
+                    (58, key),                                 # root key: played at its own pitch (1.0x original pitch)
                     (57, 1 if label in ("hat", "ohat") else 0),   # a closed hat cuts the open one
                     (54, 0),                                   # no loop
                     (53, len(shdr) // 46 - 1)]                 # the sample (must be last)

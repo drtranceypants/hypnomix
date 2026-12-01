@@ -82,7 +82,7 @@
 
   function syncZoomPopover() {
     if (!zoomPopEl) return;
-    const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
+    const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50;
     if (zoomPopEl.querySelector) {
       const valEl = zoomPopEl.querySelector('[data-scale-val]');
       if (valEl) valEl.textContent = Math.round(curVal * 100) + '%';
@@ -235,7 +235,7 @@
       b.setAttribute('aria-label', aria);
       b.textContent = label;
       b.addEventListener('click', () => {
-        const cur = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
+        const cur = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50;
         if (HX.setUiScaleValue) HX.setUiScaleValue(cur + delta);
         syncZoomPopover();
       });
@@ -245,7 +245,7 @@
     valBtn.type = 'button';
     valBtn.className = 'scale-val';
     valBtn.dataset.scaleVal = '1';
-    valBtn.title = 'Click to reset to Default (145%)';
+    valBtn.title = 'Click to reset to Default (150%)';
     valBtn.addEventListener('click', () => {
       if (HX.setScale) HX.setScale('xlarge');
       syncZoomPopover();
@@ -276,7 +276,7 @@
       { id: 'compact', label: '100%' },
       { id: 'comfortable', label: '115%' },
       { id: 'large', label: '130%' },
-      { id: 'xlarge', label: '145%' },
+      { id: 'xlarge', label: '150%' },
     ].forEach((p) => {
       const b = document.createElement('button');
       b.type = 'button';

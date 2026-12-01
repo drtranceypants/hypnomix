@@ -10,6 +10,7 @@
   const G = (HX.groups = { list: [], byBus: new Map(), byMember: new Map() });
   const POLL_MS = 3000;
   let sig = '', timer = null, busy = false;
+  let userToggled = new Set();
 
   G.ofMember = (t) => (t && G.byMember.get(t.id)) || null;
   G.ofBus = (t) => (t && G.byBus.get(t.id)) || null;
@@ -56,6 +57,13 @@
     try {
       const r = await HX.liveEngine.quiet('group_list');
       const groups = ((r && r.groups) || []).map(G.norm);
+      /* Collapse grouped tracks under their main group bus by default on session load/import
+         unless the user has explicitly unfolded that group in this session. */
+      for (const g of groups) {
+        if (g.busId && (g.members || []).length > 0 && !userToggled.has(g.groupId)) {
+          g.folded = true;
+        }
+      }
       const s2 = signature(groups);
       if (s2 === sig && groups.every((g) => !g.busId || (HX.track(g.busId) || {}).isGroup)) return false;
       sig = s2;
@@ -66,12 +74,13 @@
     } catch (e) { return false; } finally { busy = false; }
   };
   function poll() { clearTimeout(timer); timer = setTimeout(async () => { await G.read(); if (HX.mcp.connected) poll(); }, POLL_MS); }
-  HX.on('session', () => { sig = ''; G.list = []; G.byBus = new Map(); G.byMember = new Map(); if (G.available()) { G.read(); poll(); } addTool(); });
+  HX.on('session', () => { sig = ''; userToggled = new Set(); G.list = []; G.byBus = new Map(); G.byMember = new Map(); if (G.available()) { G.read(); poll(); } addTool(); });
   HX.on('live', () => { if (G.available()) { G.read(); poll(); } else clearTimeout(timer); addTool(); });
 
   /* ── fold / unfold: the route group's hidden flag, so it is saved with the session ── */
   G.fold = async function (g, folded) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    userToggled.add(g.groupId);
     const was = g.folded; g.folded = folded;
     if (folded) G.keepVisible();
     HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;

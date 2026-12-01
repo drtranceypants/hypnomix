@@ -599,32 +599,52 @@
 
   /* ── 3. Audio Activity / Live Meter Readers ── */
   function readTrackLevel(track) {
-    if (!track || !track.meter) return { rmsDb: -72, pkDb: -72, lDb: -72, rDb: -72, active: false };
+    const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
+    if (!track || !track.meter) return { rmsDb: -72, pkDb: -72, lDb: -72, rDb: -72, active: playing, playing };
     const m = track.meter;
     const lDb = Number.isFinite(m.l) ? m.l : -72;
     const rDb = Number.isFinite(m.r) ? m.r : lDb;
     const pkDb = Number.isFinite(m.pk) ? m.pk : Math.max(lDb, rDb);
-    const rmsDb = Number.isFinite(m.rms) ? m.rms : (lDb + rDb) * 0.5;
-    const playing = !!(HX.S && HX.S.transport && HX.S.transport.playing);
+    const rmsFromLR = (Number.isFinite(m.rmsL) || Number.isFinite(m.rmsR))
+      ? ((Number.isFinite(m.rmsL) ? m.rmsL : lDb) + (Number.isFinite(m.rmsR) ? m.rmsR : rDb)) * 0.5
+      : null;
+    const rmsDb = Number.isFinite(m.rms) ? m.rms : (rmsFromLR !== null ? rmsFromLR : (lDb + rDb) * 0.5);
     const active = Math.max(rmsDb, pkDb, lDb, rDb) > -66 || playing;
     return { rmsDb, pkDb, lDb, rDb, active, playing };
   }
 
-  function readLiveSpectrum(track, device) {
-    if (device && Array.isArray(device._spectrum) && device._spectrum.length) {
-      return device._spectrum;
+  function hasSpectrumSignal(arr) {
+    if (!arr || arr.length < 3) return false;
+    for (let i = 0; i < arr.length; i++) {
+      if (Number.isFinite(arr[i]) && arr[i] > -88) return true;
     }
+    return false;
+  }
+
+  function readLiveSpectrumPair(track, device) {
     if (HX.liveDevices && HX.liveDevices.tapState && track && device) {
       const key = track.id + '/' + (device.real ? device.index : device.id);
       const st = HX.liveDevices.tapState.get(key);
-      if (st && st.kind === 'spectrum' && Array.isArray(st.post) && st.post.length) {
-        return st.post;
+      if (st && st.kind === 'spectrum') {
+        const preOk = hasSpectrumSignal(st.pre);
+        const postOk = hasSpectrumSignal(st.post);
+        if (preOk || postOk) {
+          return { pre: preOk ? st.pre : st.post, post: postOk ? st.post : st.pre };
+        }
       }
     }
-    if (HX.liveMeters && track && HX.liveMeters[track.id] && Array.isArray(HX.liveMeters[track.id].spectrum)) {
-      return HX.liveMeters[track.id].spectrum;
+    if (device && Array.isArray(device._spectrum) && hasSpectrumSignal(device._spectrum)) {
+      return { pre: device._spectrum, post: null };
+    }
+    if (HX.liveMeters && track && HX.liveMeters[track.id] && hasSpectrumSignal(HX.liveMeters[track.id].spectrum)) {
+      return { pre: HX.liveMeters[track.id].spectrum, post: null };
     }
     return null;
+  }
+
+  function readLiveSpectrum(track, device) {
+    const pair = readLiveSpectrumPair(track, device);
+    return pair ? (pair.post || pair.pre) : null;
   }
 
   function readLiveDynamics(track, device) {
@@ -1607,22 +1627,35 @@
       });
 
       /* 2. Real-time Pre vs Post-EQ Spectrum Analyzer & Frozen Peak-Hold Reference */
-      const liveSpec = readLiveSpectrum(track, device);
+      const livePair = readLiveSpectrumPair(track, device);
+      const liveSpec = livePair ? livePair.pre : null;
       const bypassed = device.on === false;
       let preData = null;
       let specData = null;
-      if (liveSpec && liveSpec.length > 2) {
-        preData = liveSpec;
+      if (livePair && livePair.pre && livePair.pre.length > 2) {
+        preData = livePair.pre;
         if (bypassed) {
-          specData = liveSpec;
+          specData = livePair.pre;
         } else {
-          const ln = liveSpec.length;
-          specData = new Float32Array(ln);
-          for (let i = 0; i < ln; i++) {
-            const f = 20 * Math.pow(1000, i / (ln - 1));
-            const raw = Number.isFinite(liveSpec[i]) ? liveSpec[i] : -96;
-            const eqDb = clamp(sumEqDb(f, bands, outDb, eqState.scale, eqOpts), -42, 24);
-            specData[i] = clamp(raw + eqDb, -96, 0);
+          /* Check whether engine's post tap already differs from pre tap; if identical or missing, shape pre with EQ curve */
+          const rawPost = livePair.post;
+          let postDiffers = false;
+          if (rawPost && rawPost.length === livePair.pre.length) {
+            for (let i = 0; i < rawPost.length; i++) {
+              if (Math.abs((rawPost[i] || -96) - (livePair.pre[i] || -96)) > 0.35) { postDiffers = true; break; }
+            }
+          }
+          if (postDiffers) {
+            specData = rawPost;
+          } else {
+            const ln = livePair.pre.length;
+            specData = new Float32Array(ln);
+            for (let i = 0; i < ln; i++) {
+              const f = 20 * Math.pow(1000, i / (ln - 1));
+              const raw = Number.isFinite(livePair.pre[i]) ? livePair.pre[i] : -96;
+              const eqDb = clamp(sumEqDb(f, bands, outDb, eqState.scale, eqOpts), -42, 24);
+              specData[i] = clamp(raw + eqDb, -96, 0);
+            }
           }
         }
       } else {
@@ -1826,6 +1859,33 @@
         ctx.moveTo(pt.x, 0); ctx.lineTo(pt.x, h);
         ctx.moveTo(0, pt.y); ctx.lineTo(w, pt.y);
         ctx.stroke();
+        ctx.restore();
+      }
+
+      /* 7b. Live Output Stereo Level Meter Strip on Right Edge */
+      const lvl = readTrackLevel(track);
+      if (w >= 140) {
+        const mw = expanded ? 12 : 8;
+        const mx0 = w - mw - 3;
+        const mh = h - 8;
+        const my0 = 4;
+        const avgEqDb = bypassed ? 0 : clamp((sumEqDb(120, bands, outDb, eqState.scale, eqOpts) + sumEqDb(1000, bands, outDb, eqState.scale, eqOpts) + sumEqDb(6000, bands, outDb, eqState.scale, eqOpts)) / 3, -18, 12);
+        const lEff = lvl.active ? clamp(lvl.lDb + avgEqDb * 0.45, -66, 3) : -66;
+        const rEff = lvl.active ? clamp(lvl.rDb + avgEqDb * 0.45, -66, 3) : -66;
+        const barW = Math.max(2, Math.floor((mw - 2) / 2));
+        ctx.save();
+        ctx.fillStyle = light ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.42)';
+        ctx.fillRect(mx0 - 1, my0 - 1, mw + 2, mh + 2);
+        [lEff, rEff].forEach((db, ch) => {
+          const norm = clamp((db + 60) / 63, 0, 1);
+          const bh = Math.round(norm * mh);
+          if (bh > 0) {
+            const bx = mx0 + ch * (barW + 2);
+            const col = db > -1 ? '#e85d5d' : db > -9 ? '#e0a030' : '#4ec978';
+            ctx.fillStyle = col;
+            ctx.fillRect(bx, my0 + mh - bh, barW, bh);
+          }
+        });
         ctx.restore();
       }
 

@@ -4,7 +4,8 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  const INS_DEFAULT_SLOTS = 5;
+  const INS_MAX_SLOTS = 4;
+  const INS_DEFAULT_SLOTS = 4;
   const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : fn());
   let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
 
@@ -14,14 +15,37 @@
     mx.scrollTop = Math.max(0, mx.scrollHeight - mx.clientHeight);
   }
 
+  function formatSendLabels(rawName, letter) {
+    const clean = String(rawName || '').trim().replace(/^[A-Z]\s*[-·:._]\s*/i, '').trim() || String(rawName || 'Send');
+    let abbr = '';
+    if (/reverb|verb|hall|room|plate|chamber/i.test(clean)) abbr = 'Rev';
+    else if (/delay|echo|ping|slap|dly/i.test(clean)) abbr = 'Dly';
+    else if (/chorus/i.test(clean)) abbr = 'Chr';
+    else if (/flang/i.test(clean)) abbr = 'Flg';
+    else if (/phas/i.test(clean)) abbr = 'Phs';
+    else if (/comp|parallel|crush/i.test(clean)) abbr = 'Cmp';
+    else if (/sat|dist|drive/i.test(clean)) abbr = 'Sat';
+    else if (/drum/i.test(clean)) abbr = 'Drm';
+    else if (/vox|vocal/i.test(clean)) abbr = 'Vox';
+    else if (/sub|bass/i.test(clean)) abbr = 'Sub';
+    else abbr = clean.slice(0, 4);
+    const pfx = letter ? letter + ' · ' : '';
+    return {
+      clean,
+      tiny: abbr,
+      short: letter ? (letter + ' ' + abbr) : abbr,
+      full: pfx + clean,
+    };
+  }
+
   function fillInserts(ins, t, maxSlots) {
     if (!ins || !t) return;
     ins.innerHTML = '';
     const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
     const totalDevs = t.devices.length;
-    const cap = Math.max(2, maxSlots || INS_DEFAULT_SLOTS);
+    const cap = Math.min(INS_MAX_SLOTS, Math.max(2, maxSlots || INS_DEFAULT_SLOTS));
     const needPager = totalDevs >= cap;
-    const perPage = needPager ? Math.max(1, cap - 2) : cap;
+    const perPage = needPager ? Math.max(1, cap - 2) : cap - 1;
     const pages = Math.max(1, Math.ceil(totalDevs / perPage));
     const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
     insPages[t.id] = page;
@@ -34,9 +58,8 @@
       if (HX.openDevicePicker) HX.openDevicePicker(t, anchor);
     };
     const addSlot = () => h('div.ins.empty', { onclick: addPluginHere, 'data-info': 'Add plugin to ' + t.name }, h('span.ins-lbl', null, '+ Add plugin'));
+    ins.append(addSlot());
     if (needPager) {
-      for (let i = slice.length; i < perPage; i++) ins.append(addSlot());
-      ins.append(addSlot());
       const goPage = (delta) => (e) => {
         e.stopPropagation();
         insPages[t.id] = (page + delta + pages) % pages;
@@ -46,9 +69,6 @@
         h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Previous plugins page', 'data-info': 'Previous plugins page', onclick: goPage(-1) }, '‹'),
         h('button.ins-pg-ind', { type: 'button', 'aria-label': 'Plugins page ' + (page + 1) + ' of ' + pages, 'data-info': 'Page ' + (page + 1) + ' of ' + pages + ' (' + totalDevs + ' plugins) · click for next page', onclick: goPage(1) }, (page + 1) + '/' + pages),
         h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›')));
-    } else {
-      const empties = Math.max(1, cap - slice.length);
-      for (let i = 0; i < empties; i++) ins.append(addSlot());
     }
   }
 
@@ -56,30 +76,20 @@
     const mxRow = root && root.querySelector('.mx-row');
     if (!mxRow || !mxRow.style || !mxRow.style.setProperty) return;
     if (mxRow.style.removeProperty) {
+      mxRow.style.removeProperty('--ins-h');
       mxRow.style.removeProperty('--sends-h');
       mxRow.style.removeProperty('--foot-h');
     }
+    const insEls = mxRow.querySelectorAll('.s-ins');
     const sendsEls = mxRow.querySelectorAll('.s-sends');
     const footEls = mxRow.querySelectorAll('.s-foot');
-    let maxSp = 0, maxFt = 0;
+    let maxIn = 0, maxSp = 0, maxFt = 0;
+    insEls.forEach((el) => { if (el.offsetHeight > maxIn) maxIn = el.offsetHeight; });
     sendsEls.forEach((el) => { if (el.offsetHeight > maxSp) maxSp = el.offsetHeight; });
     footEls.forEach((el) => { if (el.offsetHeight > maxFt) maxFt = el.offsetHeight; });
+    if (maxIn > 0) mxRow.style.setProperty('--ins-h', maxIn + 'px');
     if (maxSp > 0) mxRow.style.setProperty('--sends-h', maxSp + 'px');
     if (maxFt > 0) mxRow.style.setProperty('--foot-h', maxFt + 'px');
-    const firstIns = mxRow.querySelector('.s-ins');
-    if (firstIns && firstIns.clientHeight > 0) {
-      const sc = typeof getComputedStyle === 'function' ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) : 1;
-      const avail = Math.max(0, firstIns.clientHeight - 12);
-      const slotH = Math.max(22, Math.round(20 * sc) + 4);
-      const slots = Math.max(2, Math.floor((avail + 4) / slotH));
-      if (slots !== currentInsSlots) {
-        currentInsSlots = slots;
-        for (const id in refs) {
-          const t = HX.track(id);
-          if (t && refs[id].ins) fillInserts(refs[id].ins, t, currentInsSlots);
-        }
-      }
-    }
   }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
@@ -292,51 +302,88 @@
       },
     });
     const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;
-    let fixedStripW = !!(savedW && savedW >= 80 && savedW <= 320);
+    let fixedStripW = !!(savedW && savedW >= 48 && savedW <= 320);
     const defaultStripW = Math.round(Math.max(108, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
-    const curStripW = fixedStripW ? Math.round(savedW) : defaultStripW;
+    let curStripW = fixedStripW ? Math.round(savedW) : defaultStripW;
     root.classList.toggle('fixed-w', fixedStripW);
+    root.classList.remove('mx-fit');
     if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
     const widthVal = h('span.hx-width-val', null, curStripW + 'px');
-    const resetMixWidth = () => {
+    const applyStripWidth = (rawW, persist) => {
+      const w = Math.max(48, Math.min(320, Math.round(rawW)));
+      curStripW = w;
+      fixedStripW = true;
+      root.classList.add('fixed-w');
+      root.classList.toggle('mx-compact', w < 86);
+      root.classList.remove('mx-fit');
+      if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
+      widthSlider.value = String(w);
+      widthVal.textContent = w + 'px';
+      if (persist !== false && HX.prefs) HX.prefs.set('mixStripW', w);
+      raf(syncStripGrid);
+    };
+    const fitMixWidth = () => {
+      const mxEl = root && root.querySelector('.mx');
+      const strips = root ? root.querySelectorAll('.strip') : [];
+      const n = strips.length;
+      const avail = mxEl && mxEl.clientWidth > 60 ? (mxEl.clientWidth - 18) : 0;
+      if (avail > 0 && n > 0) {
+        const ideal = Math.floor(avail / n);
+        if (ideal >= 48) {
+          fixedStripW = false;
+          root.classList.remove('fixed-w');
+          root.classList.add('mx-fit');
+          root.classList.toggle('mx-compact', ideal < 86);
+          if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', Math.min(220, ideal) + 'px');
+          if (HX.prefs) HX.prefs.set('mixStripW', null);
+          widthSlider.value = String(Math.max(48, Math.min(320, ideal)));
+          widthVal.textContent = ideal + 'px';
+          raf(() => { syncFitWidth(); syncStripGrid(); });
+          return;
+        }
+        /* Many tracks (e.g. 40+): fit as tightly as usable (52px compact) so maximum channels appear at once */
+        applyStripWidth(52, true);
+        if (mxEl) mxEl.scrollLeft = 0;
+        HX.toast && HX.toast('Fitted ' + n + ' channels at compact 52px width', 2200);
+        return;
+      }
       fixedStripW = false;
-      root.classList.remove('fixed-w');
+      root.classList.remove('fixed-w', 'mx-compact');
+      root.classList.add('mx-fit');
       if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
       if (HX.prefs) HX.prefs.set('mixStripW', null);
       raf(syncFitWidth);
     };
     const widthSlider = h('input.hx-width-slider#mixWidthSlider', {
-      type: 'range', min: '80', max: '320', step: '2', value: String(curStripW),
+      type: 'range', min: '48', max: '320', step: '2', value: String(curStripW),
       'aria-label': 'Mixer track width',
-      title: 'Drag to narrow or widen mixer tracks (80px–320px) · double-click or click Fit to fill window',
-      'data-info': 'Narrow or widen mixer channel strips (80px–320px) · double-click or click Fit to fill window',
+      title: 'Drag to narrow or widen mixer tracks (48px–320px) · double-click or click Fit to fill window',
+      'data-info': 'Narrow or widen mixer channel strips (48px–320px) · double-click or click Fit to fill window',
       oninput: (e) => {
-        const w = Math.max(80, Math.min(320, parseInt(e.target.value, 10) || defaultStripW));
-        fixedStripW = true;
-        root.classList.add('fixed-w');
-        if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
-        widthVal.textContent = w + 'px';
-        if (HX.prefs) HX.prefs.set('mixStripW', w);
+        const w = Math.max(48, Math.min(320, parseInt(e.target.value, 10) || defaultStripW));
+        applyStripWidth(w, true);
       },
-      ondblclick: resetMixWidth,
+      ondblclick: fitMixWidth,
     });
     const widthFitBtn = h('button.hx-width-fit#mixWidthFitBtn', {
       type: 'button',
       'aria-label': 'Fit all mixer channels to window width',
       'data-info': 'Fit all mixer channels evenly across the viewer width',
-      onclick: (e) => { e.preventDefault(); e.stopPropagation(); resetMixWidth(); },
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); fitMixWidth(); },
     }, 'Fit');
     const syncFitWidth = () => {
       if (fixedStripW) return;
       const first = root && root.querySelector('.strip:not(.master)');
       const w = first ? Math.round(first.getBoundingClientRect().width) : 0;
-      if (w >= 60) {
-        const clamped = Math.max(80, Math.min(320, w));
+      if (w >= 40) {
+        const clamped = Math.max(48, Math.min(320, w));
         widthSlider.value = String(clamped);
         widthVal.textContent = w + 'px';
+        root.classList.toggle('mx-compact', w < 86);
       }
     };
+    if (fixedStripW) root.classList.toggle('mx-compact', curStripW < 86);
     const widthCtl = h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Mixer track width' }, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal, widthFitBtn);
     root.classList.toggle('mx-hide-ins', !showIns);
     root.classList.toggle('mx-hide-sends', !showSends);
@@ -410,20 +457,33 @@
     const mxRow = h('div.mx-row');
     const mx = h('div.mx', null, mxRow);
     mx.addEventListener('wheel', (e) => {
-      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const isPinch = !!(e.ctrlKey || e.metaKey);
+      if (!isPinch && !(e.shiftKey && !e.altKey)) return;
       const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
       if (Math.abs(raw) < 0.01) return;
       e.preventDefault();
       const cur = parseInt(widthSlider.value, 10) || curStripW;
-      const step = HX.clamp(Math.round(-raw * 0.22), -24, 24) || (raw < 0 ? 4 : -4);
-      const w = Math.max(80, Math.min(320, cur + step));
-      fixedStripW = true;
-      root.classList.add('fixed-w');
-      if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
-      widthSlider.value = String(w);
-      widthVal.textContent = w + 'px';
-      if (HX.prefs) HX.prefs.set('mixStripW', w);
+      const gain = isPinch ? 0.55 : 0.22;
+      const step = HX.clamp(Math.round(-raw * gain), -28, 28) || (raw < 0 ? 4 : -4);
+      applyStripWidth(cur + step, true);
     }, { passive: false });
+    /* Safari / macOS WKWebView: two-finger trackpad pinch fires gesturestart / gesturechange / gestureend */
+    let pinchLast = 1;
+    mx.addEventListener('gesturestart', (e) => {
+      e.preventDefault();
+      pinchLast = e.scale || 1;
+    });
+    mx.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      const sc = e.scale || 1;
+      if (pinchLast > 0 && Math.abs(sc - pinchLast) > 0.004) {
+        const cur = parseInt(widthSlider.value, 10) || curStripW;
+        const next = Math.round(cur * (sc / pinchLast));
+        if (next !== cur) applyStripWidth(next, true);
+        pinchLast = sc;
+      }
+    });
+    mx.addEventListener('gestureend', (e) => { e.preventDefault(); });
     S.session.tracks.forEach((t, i) => {
       if (HX.groups && HX.groups.hidden(t)) return;
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
@@ -623,16 +683,141 @@
     // sends + pan (fixed-position block pinned right above the fader across all strips)
     const sp = h('div.s-sec.s-sends');
     r.sends = [];
-    if (t.sends.length) {
-      t.sends.forEach((s, si) => {
-        const k = knob('', 'Send to ' + s.name + ' · drag, double-click = off');
-        const v = h('span.mono.sv');
-        const pos = sendPosButton(t, s);
-        HX.bindDrag(k, () => ({ trackId: t.id, param: 'send', key: s.index }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + s.name + ' ' + HX.fmtDb(val) + ' dB' });
-        sp.append(h('div.sendrow', null, h('span.label', { title: s.name }, String.fromCharCode(65 + si) + ' · ' + s.name), k), h('div.sendrow', null, pos, v));
-        r.sends.push({ k, v, pos, index: s.index });
+    const sessionReturns = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+    const buildSendRow = (s, letter, retBus) => {
+      const lbls = formatSendLabels(s ? s.name : retBus.name, letter);
+      const isVirtual = !s;
+      const sendName = s ? s.name : retBus.name;
+      const k = knob(isVirtual ? '.virtual' : '', 'Send to ' + lbls.clean + ' · drag, double-click = off');
+      const v = h('span.mono.sv', null, isVirtual ? '-∞' : (HX.fmtDb(s.db) + ' dB'));
+      let activeSend = s || null;
+      let addingPromise = null;
+      const ensureRealSend = async (targetDb, wantPost) => {
+        if (activeSend) return activeSend;
+        if (addingPromise) return addingPromise;
+        const nextIdx = t.sends.reduce((m, x) => Math.max(m, Number(x.index) || 0), -1) + 1;
+        const post = wantPost !== false;
+        const placeholder = { index: nextIdx, name: retBus.name, targetId: retBus.id, db: targetDb, postFader: post };
+        t.sends.push(placeholder);
+        activeSend = placeholder;
+        k.classList.remove('virtual');
+        rowTop.classList.remove('unassigned');
+        rowBot.classList.remove('unassigned');
+        if (HX.mcp && HX.mcp.connected && t.real && retBus.real && (!HX.mcp.has || HX.mcp.has('track_add_send'))) {
+          addingPromise = HX.mcp.call('track_add_send', { id: t.id, targetId: retBus.id, db: targetDb, postFader: post, enabled: true })
+            .then((res) => {
+              if (res && typeof res.sendIndex === 'number') placeholder.index = res.sendIndex;
+              else if (res && typeof res.index === 'number') placeholder.index = res.index;
+              if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(t.id, 180);
+              return placeholder;
+            })
+            .catch((err) => {
+              const i = t.sends.indexOf(placeholder);
+              if (i >= 0) t.sends.splice(i, 1);
+              activeSend = null;
+              k.classList.add('virtual');
+              rowTop.classList.add('unassigned');
+              rowBot.classList.add('unassigned');
+              HX.toast && HX.toast('Could not add send to ' + lbls.clean + ': ' + err.message, 3200);
+              return null;
+            })
+            .finally(() => { addingPromise = null; });
+          return addingPromise;
+        }
+        return placeholder;
+      };
+      const pos = h('button.send-pos' + ((activeSend && activeSend.postFader === false) ? '.pre' : ''), {
+        'aria-pressed': String(!!(activeSend && activeSend.postFader === false)),
+        'aria-label': 'Send to ' + lbls.clean + ': ' + ((activeSend && activeSend.postFader === false) ? 'pre-fader' : 'post-fader'),
+        'data-info': 'Pre / post fader send to ' + lbls.clean + ' · click to toggle',
+        onclick: async (e) => {
+          e.stopPropagation();
+          if (!activeSend && retBus) {
+            const created = await ensureRealSend(-193, false);
+            if (created) sync(t);
+            return;
+          }
+          const cur = t.sends.find((x) => x.index === activeSend.index);
+          const nextPost = !(cur && cur.postFader !== false);
+          HX.edit({ trackId: t.id, param: 'sendPos', key: activeSend.index }, nextPost, t.name + ' → ' + sendName + (nextPost ? ' post-fader' : ' pre-fader'));
+        },
+      }, (activeSend && activeSend.postFader === false) ? 'Pre' : 'Post');
+      const lblEl = h('span.label.send-lbl', { title: lbls.full },
+        h('span.sl-tiny', null, lbls.tiny),
+        h('span.sl-short', null, lbls.short),
+        h('span.sl-full', null, lbls.full));
+      const rowTop = h('div.sendrow.send-top' + (isVirtual ? '.unassigned' : ''), null, lblEl, k);
+      const rowBot = h('div.sendrow.send-bot' + (isVirtual ? '.unassigned' : ''), null, pos, v);
+      if (activeSend) {
+        HX.bindDrag(k, () => ({ trackId: t.id, param: 'send', key: activeSend.index }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + lbls.clean + ' ' + HX.fmtDb(val) + ' dB' });
+      } else if (retBus) {
+        /* Unassigned return slot: dragging up lazily creates the send in the engine and adjusts it seamlessly */
+        k._set(0);
+        k.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault(); e.stopPropagation();
+          const y0 = e.clientY;
+          const startPos = activeSend ? HX.dbToPos(activeSend.db) : 0;
+          let curDb = activeSend ? activeSend.db : -193;
+          let moved = false;
+          const onMove = (ev) => {
+            const p = HX.clamp(startPos + (y0 - ev.clientY) * (ev.shiftKey ? 0.0015 : 0.005), 0, 1);
+            const db = Math.round(HX.posToDb(p) * 10) / 10;
+            if (Math.abs(db - curDb) < 0.05) return;
+            moved = true; curDb = db;
+            k._set(p);
+            v.textContent = db <= -192 ? '-∞' : (HX.fmtDb(db) + ' dB');
+            if (activeSend) {
+              HX.live({ trackId: t.id, param: 'send', key: activeSend.index }, db);
+            } else if (db > -190) {
+              ensureRealSend(db, true);
+            }
+          };
+          const onUp = async () => {
+            removeEventListener('pointermove', onMove);
+            removeEventListener('pointerup', onUp);
+            removeEventListener('pointercancel', onUp);
+            if (!moved) return;
+            if (!activeSend && curDb > -190) await ensureRealSend(curDb, true);
+            if (activeSend) {
+              HX.edit({ trackId: t.id, param: 'send', key: activeSend.index, before: -193 }, curDb, t.name + ' → ' + lbls.clean + ' ' + HX.fmtDb(curDb) + ' dB');
+            }
+          };
+          addEventListener('pointermove', onMove);
+          addEventListener('pointerup', onUp);
+          addEventListener('pointercancel', onUp);
+        });
+        k.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          if (activeSend) HX.edit({ trackId: t.id, param: 'send', key: activeSend.index }, -193, t.name + ' → ' + lbls.clean + ' off');
+        });
+      }
+      sp.append(rowTop, rowBot);
+      r.sends.push({ k, v, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
+    };
+    if (!t.isMaster && !t.isReturn && sessionReturns.length) {
+      const used = new Set();
+      sessionReturns.forEach((ret, ri) => {
+        const letter = String.fromCharCode(65 + ri);
+        const retNorm = String(ret.name || '').trim().toLowerCase();
+        const match = t.sends.find((s) => !used.has(s.index) && (
+          (s.targetId && s.targetId === ret.id) ||
+          String(s.name || '').trim().toLowerCase() === retNorm ||
+          String(s.name || '').trim().toLowerCase().endsWith(retNorm) ||
+          retNorm.endsWith(String(s.name || '').trim().toLowerCase())
+        ));
+        if (match) used.add(match.index);
+        buildSendRow(match || null, letter, ret);
       });
-    } else { const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends'; sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—'))); }
+      t.sends.forEach((s, si) => {
+        if (!used.has(s.index)) buildSendRow(s, String.fromCharCode(65 + sessionReturns.length + si), null);
+      });
+    } else if (t.sends.length) {
+      t.sends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
+    } else {
+      const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
+      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
+    }
     if (!t.isMaster) {
       r.pan = knob('.bi', 'Pan · drag, double-click = centre');
       r.panV = h('span.mono.sv');
@@ -750,9 +935,19 @@
     r.fader.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
     r.vol.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
     r.sends.forEach((x) => {
-      const s = t.sends.find((s) => s.index === x.index); if (!s) return;
+      const s = x.index != null ? t.sends.find((s) => s.index === x.index) : null;
+      if (!s) {
+        x.k._set(0);
+        x.v.textContent = '-∞';
+        if (x.rowTop) x.rowTop.classList.add('unassigned');
+        if (x.rowBot) x.rowBot.classList.add('unassigned');
+        return;
+      }
+      if (x.rowTop) x.rowTop.classList.remove('unassigned');
+      if (x.rowBot) x.rowBot.classList.remove('unassigned');
       HX.markHeld(x.k, { trackId: t.id, param: 'send', key: s.index });
-      x.k._set(HX.dbToPos(s.db)); x.v.textContent = HX.fmtDb(s.db) + ' dB';
+      x.k._set(HX.dbToPos(s.db));
+      x.v.textContent = s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB');
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
       if (x.pos) {
         const post = s.postFader !== false;

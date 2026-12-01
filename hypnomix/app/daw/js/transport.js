@@ -163,20 +163,24 @@
   HX.onFrame = (fn) => frameFns.push(fn);
   let lastT = performance.now();
   function frame(now) {
+    requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
     if (S.session) {
       const t0 = performance.now();
       const beat = HX.pos();
       quantizeLaunches(beat);
-      if (HX.liveEngine && HX.liveEngine.on && HX.liveEngine.metersLive) HX.liveEngine.frameMeters(dt, now);
-      else simulateMeters(beat, dt, now);
-      metronome(beat);
-      for (const fn of frameFns) fn(beat, dt, now);
+      try {
+        if (HX.liveEngine && HX.liveEngine.on && HX.liveEngine.metersLive) HX.liveEngine.frameMeters(dt, now);
+        else simulateMeters(beat, dt, now);
+      } catch (e) {}
+      try { metronome(beat); } catch (e) {}
+      for (const fn of frameFns) {
+        try { fn(beat, dt, now); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('HX frame error:', e); }
+      }
       const ms = performance.now() - t0;
       T.frameMs = T.frameMs == null ? ms : T.frameMs * 0.95 + ms * 0.05; // UI cost per frame (EMA), for the budget check
       T.frameMax = Math.max(T.frameMax || 0, ms);
     }
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 

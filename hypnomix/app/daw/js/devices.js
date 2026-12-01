@@ -229,16 +229,20 @@
       if (!chain || !chain.style || !chain.style.setProperty) return;
       const ch = chain.clientHeight || 195;
       const uiSc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-      const headH = Math.round(22 * uiSc);
-      const bodyH = Math.max(82, ch - headH - 18);
-      /* Compute knob size so 2 rows of knobs + labels + values always fit inside .dev-b without touching .dev-t,
-         while expanding proportionally when the user drags the Devices bar taller. */
-      const labelAndValOverhead = Math.round(64 * uiSc);
-      const availForKnobs = Math.max(40, bodyH - labelAndValOverhead);
-      const knobPx = HX.clamp(availForKnobs / 2, 20, 56);
-      const sc = HX.clamp(bodyH / (168 * Math.min(1.25, uiSc)), 0.78, 1.85);
+      const headH = Math.round(20 * uiSc);
+      const bodyH = Math.max(76, ch - headH - 14);
+      /* Adapt row count & knob sizing cleanly to available height at ANY UI zoom (100%..185%)
+         so every plugin card and internal component grows & shrinks evenly with zero clipping. */
+      const rows = bodyH >= 230 ? 3 : 2;
+      const labelAndValPerRow = Math.round(28 * Math.min(1.25, uiSc));
+      const availForKnobs = Math.max(36, bodyH - rows * labelAndValPerRow - 12);
+      const knobPx = HX.clamp(availForKnobs / rows, 18, 48);
+      const sc = HX.clamp(bodyH / 168, 0.72, 1.65);
+      const colW = Math.round(HX.clamp(68 * Math.min(1.22, uiSc) * Math.min(1.15, Math.max(0.86, sc)), 64, 120));
       chain.style.setProperty('--dev-scale', sc.toFixed(3));
       chain.style.setProperty('--dev-knob', knobPx.toFixed(1) + 'px');
+      chain.style.setProperty('--dev-rows', String(rows));
+      chain.style.setProperty('--dev-col-w', colW + 'px');
       if (!vizRaf && typeof requestAnimationFrame === 'function') {
         vizRaf = requestAnimationFrame(() => {
           vizRaf = 0;
@@ -590,6 +594,24 @@
     if (d.kind === 'hx') return true;
     const n = (d.name || '').trim();
     return /^(hx|hypnomix)\b/i.test(n) || !!(d.maker && /hypnomix/i.test(d.maker));   // the engine's own: 'Hypnomix Probe' (live.js isHx)
+  }
+  function pluginCatalogMeta(d) {
+    if (!d || !d.real || !HX.liveEngine || !Array.isArray(HX.liveEngine.plugins)) return null;
+    const nm = String(d.name || '').trim().toLowerCase();
+    return HX.liveEngine.plugins.find((p) => p && (
+      (d.uri && (p.uniqueId === d.uri || p.id === d.uri)) ||
+      String(p.name || '').trim().toLowerCase() === nm
+    )) || null;
+  }
+  function isExternalPlugin(d) {
+    if (!d || !d.real) return false;
+    if (isHxDevice(d)) return false;
+    const nm = String(d.name || '').trim();
+    if (/^(ACE\b|a-|Reasonable|General MIDI|FluidSynth|Clean Kit|HypnoMix|HX\b|Dragonfly|LSP\b|Calf\b|x42\b|Zita\b|MDA\b)/i.test(nm)) return false;
+    const meta = pluginCatalogMeta(d);
+    const ptype = String((meta && (meta.type || meta.typeLabel)) || d.pluginType || '').toLowerCase();
+    if (/vst|audiounit|\bau\b/.test(ptype)) return true;
+    return false;
   }
   function loadEditorState(t, d, di) {
     if (!hasEditorTools() || d._editorLoading || (d._editor && d._editor.loaded)) return Promise.resolve(d._editor || null);
@@ -1235,6 +1257,41 @@
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
+    const extPlugin = isExternalPlugin(d);
+    if (extPlugin && !d._showRawParams) {
+      el.classList.add('dev-ext');
+      const meta = pluginCatalogMeta(d);
+      const fmtLabel = (meta && (meta.typeLabel || meta.type)) || 'Plug-in';
+      const maker = (meta && meta.creator) || d.maker || '';
+      const isOpen = !!(d._editor && d._editor.open);
+      const openBtn = h('button.dev-ext-open' + (isOpen ? '.open' : ''), {
+        type: 'button',
+        'aria-pressed': String(isOpen),
+        'data-info': (isOpen ? 'Close ' : 'Open ') + d.name + ' native plug-in window',
+        onclick: (e) => {
+          e.stopPropagation();
+          if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true };
+          else d._editor.hasEditor = true;
+          toggleEditor(t, d, di);
+        },
+      }, h('span.dev-ext-ico', { 'aria-hidden': 'true' }, '⊞'), h('span', null, isOpen ? 'Close Window' : 'Open Window'));
+      const subTxt = [maker, fmtLabel].filter(Boolean).join(' · ') || 'External Plug-in';
+      const rawTog = d.params && d.params.length
+        ? h('button.dev-ext-raw', {
+          type: 'button',
+          'data-info': 'Show raw parameter controls for automation',
+          onclick: (e) => { e.stopPropagation(); d._showRawParams = true; render(); },
+        }, 'Parameters (' + d.params.length + ')')
+        : null;
+      body.classList.add('dev-ext-body');
+      body.append(h('div.dev-ext-card', null,
+        h('div.dev-ext-meta', null, subTxt),
+        openBtn,
+        rawTog));
+      if (HX.sidechain) HX.sidechain.decorate(t, d, body);
+      el.append(body);
+      return el;
+    }
     const vk = vizKind(d);
     const tk = tapsAvailable() ? tapKind(d) : null;
     const sv = HX.stockVis && HX.stockVis.mount ? HX.stockVis.mount(body, t, d, { deviceIndex: di }) : null;
@@ -1505,7 +1562,18 @@
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = HX.clamp(sel + (e.key === 'ArrowDown' ? 1 : -1), 0, shown.length - 1); draw(); }
       else if (e.key === 'Enter' && shown[sel]) { const p = shown[sel]; closePick(); choose(p); }
     });
-    pick = h('div.hx-pick', { style: { left: Math.min(r.left, innerWidth - 300) + 'px', bottom: (innerHeight - r.top + 6) + 'px' } }, q, ul);
+    const margin = 8;
+    const sc = Math.max(1, Math.min(1.35, HX.getUiScaleValue ? HX.getUiScaleValue() : 1));
+    const popW = Math.min(Math.round(290 * sc), Math.max(220, innerWidth - margin * 2));
+    const spaceAbove = r.top - margin;
+    const spaceBelow = innerHeight - r.bottom - margin;
+    const openBelow = spaceBelow >= 240 || spaceBelow >= spaceAbove;
+    const availH = Math.max(140, Math.min(360, (openBelow ? spaceBelow : spaceAbove) - 6));
+    const left = Math.max(margin, Math.min(r.left, innerWidth - popW - margin));
+    const posStyle = openBelow
+      ? { left: left + 'px', top: Math.min(innerHeight - availH - margin, Math.max(margin, r.bottom + 6)) + 'px', width: popW + 'px', maxHeight: availH + 'px' }
+      : { left: left + 'px', bottom: Math.max(margin, innerHeight - r.top + 6) + 'px', width: popW + 'px', maxHeight: availH + 'px' };
+    pick = h('div.hx-pick', { style: posStyle }, q, ul);
     document.body.append(pick); draw(); q.focus();
   }
   const kindLabel = (k) => ({ eq: 'EQ', comp: 'Dynamics', deess: 'Dynamics', sat: 'Drive', delay: 'Delay', reverb: 'Reverb', limiter: 'Dynamics', instrument: 'Instrument', hx: 'HypnoMix', plugin: 'Plug-in' }[k] || '');

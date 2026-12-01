@@ -88,11 +88,11 @@
 .dev-what { color: var(--tx3); font-size: var(--fs-xs); white-space: nowrap; }
 .dev-t .dev-pre { height: 14px; padding: 0 5px; border: 1px solid var(--line2); border-radius: var(--r1); background: transparent; color: var(--tx2); font-size: var(--fs-2xs); cursor: pointer; flex: none; }
 .dev-t .dev-pre:hover { color: var(--tx0); border-color: var(--acc); }
-.dev-b > .params, .pgroup > .params { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: clamp(70px, calc(74px * var(--ui-scale)), 96px); grid-template-rows: repeat(var(--rows, 3), auto); }
-.pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(70px, calc(74px * var(--ui-scale)), 96px); letter-spacing: 0; }
-.pgroup { display: flex; flex-direction: column; justify-content: center; gap: var(--s2); flex: none; align-self: center; }
-.pgroup + .pgroup { border-left: 1px solid var(--line); padding-left: var(--s4); }
-.pg-h { display: flex; gap: var(--s2); align-items: center; height: 12px; padding: 0; border: 0; background: transparent; color: var(--tx3); font-size: var(--fs-2xs); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-align: left; }
+.dev-b > .params, .pgroup > .params { flex: 1 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(var(--dev-col-w, 68px), 1fr); grid-template-rows: repeat(var(--dev-rows, var(--rows, 2)), minmax(0, 1fr)); height: 100%; min-height: 0; align-content: space-evenly; }
+.pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(64px, calc(82px * var(--dev-scale, 1)), 120px); letter-spacing: 0; }
+.pgroup { display: flex; flex-direction: column; justify-content: center; gap: var(--s1); flex: 1 1 auto; align-self: stretch; min-height: 0; height: 100%; }
+.pgroup + .pgroup { border-left: 1px solid var(--line); padding-left: var(--s3); }
+.pg-h { display: flex; gap: var(--s2); align-items: center; height: 13px; flex: none; padding: 0; border: 0; background: transparent; color: var(--tx3); font-size: var(--fs-2xs); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-align: left; }
 button.pg-h { cursor: pointer; }
 button.pg-h:hover { color: var(--tx0); }
 .pg-h i { font-style: normal; color: var(--tx2); border: 1px solid var(--line2); border-radius: var(--r1); padding: 0 3px; }
@@ -100,7 +100,7 @@ button.pg-h:hover { color: var(--tx0); }
 .param.wide .label { cursor: default; }
 .psel { width: 60px; height: 18px; margin-top: 4px; padding: 0 1px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: var(--fs-2xs); }
 .psel:focus { outline: 1px solid var(--acc); }
-.dev-b .viz.real { width: 190px; flex: none; }
+.dev-b .viz.real { flex: 1 1 clamp(160px, calc(190px * var(--dev-scale, 1)), 300px); min-width: 148px; width: auto; height: 100%; min-height: 0; }
 .hx-pick .pick-item.none { cursor: default; }
 .hx-pick > .label { color: var(--tx3); font-size: var(--fs-xs); }
 .dev-b > .pmore { align-self: flex-start; white-space: nowrap; }
@@ -110,8 +110,7 @@ button.pg-h:hover { color: var(--tx0); }
 /* keep every mixer strip header on one clean aligned line (full name stays in tooltip) */
 .strip .s-name { height: calc(30px * var(--ui-scale)); min-height: calc(30px * var(--ui-scale)); box-sizing: border-box; }
 .strip .s-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* the device rack: an opened plug-in grows downwards and the rack scrolls (nothing is cut off), a device's name stays in view
-   while the rack scrolls sideways, and a control's name may use two lines (the whole name is in its tooltip) */
+/* the device rack: cards flex cleanly to fill height at 100%-185% zoom while still allowing vertical scroll if expanded */
 .dev-chain { overflow-y: auto; }
 .dev { min-height: min-content; }
 .dev-t b { position: sticky; left: 4px; background: var(--bg2); }
