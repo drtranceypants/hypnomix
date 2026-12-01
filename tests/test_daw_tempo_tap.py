@@ -63,7 +63,7 @@ HX.mcp = {{
   {snippet}
 }})().catch((e) => {{ console.error(e && e.stack || e); process.exit(1); }});
 """
-    p = subprocess.run([node, "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=15)
+    p = subprocess.run([node], input=harness, capture_output=True, text=True, encoding="utf-8", timeout=15)
     tc.assertEqual(p.returncode, 0, p.stderr or p.stdout)
     return json.loads(p.stdout.strip().splitlines()[-1])
 

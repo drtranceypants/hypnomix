@@ -22,10 +22,25 @@ from hypnomix.app import setup as SU
 
 
 def _make_shim(directory: Path, name: str, body: str) -> Path:
+    if sys.platform == "win32":
+        py = directory / f"_{name}_shim.py"
+        py.write_text(f"{body}\n", encoding="utf-8")
+        cmd = directory / f"{name}.cmd"
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{py}" %*\r\n', encoding="utf-8")
+        return cmd
     p = directory / name
     p.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
     p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return p
+
+
+def _shim_env(bin_dir: Path) -> dict[str, str]:
+    env = {"PATH": str(bin_dir)}
+    if sys.platform == "win32":
+        for k in ("SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR"):
+            if k in os.environ:
+                env[k] = os.environ[k]
+    return env
 
 
 class TestCLIDetection(unittest.TestCase):
@@ -37,9 +52,9 @@ class TestCLIDetection(unittest.TestCase):
             home_dir.mkdir()
             claude_path = _make_shim(bin_dir, "claude", "print('ok')")
 
-            env = {"PATH": str(bin_dir)}
+            env = _shim_env(bin_dir)
             with mock.patch.object(CP, "_extra_bin_dirs", return_value=[]):
-                clis = {c["id"]: c for c in CP.detect_clis(env=env, home=home_dir, platform="darwin")}
+                clis = {c["id"]: c for c in CP.detect_clis(env=env, home=home_dir, platform=sys.platform)}
             self.assertTrue(clis["claude"]["available"])
             self.assertEqual(Path(clis["claude"]["path"]).resolve(), claude_path.resolve())
             self.assertFalse(clis["codex"]["available"])
@@ -101,9 +116,9 @@ class TestCLISubprocess(unittest.TestCase):
                 "claude",
                 "hello",
                 on_chunk=chunks.append,
-                env={"PATH": str(bin_dir)},
+                env=_shim_env(bin_dir),
                 home=home_dir,
-                platform="darwin",
+                platform=sys.platform,
                 timeout=5.0,
             )
             self.assertEqual(out, "part one\npart two\n")
@@ -137,9 +152,9 @@ class TestCLISubprocess(unittest.TestCase):
                     "codex",
                     "long task",
                     should_stop=lambda: stop_flag,
-                    env={"PATH": str(bin_dir)},
+                    env=_shim_env(bin_dir),
                     home=home_dir,
-                    platform="darwin",
+                    platform=sys.platform,
                     timeout=10.0,
                 )
             self.assertLess(time.monotonic() - t0, 3.0)
@@ -160,9 +175,9 @@ class TestCLISubprocess(unittest.TestCase):
                 CP.run_cli(
                     "gemini",
                     "hang",
-                    env={"PATH": str(bin_dir)},
+                    env=_shim_env(bin_dir),
                     home=home_dir,
-                    platform="darwin",
+                    platform=sys.platform,
                     timeout=0.25,
                 )
             self.assertLess(time.monotonic() - t0, 3.0)
@@ -182,9 +197,9 @@ class TestCLISubprocess(unittest.TestCase):
                 CP.run_cli(
                     "codex",
                     "hi",
-                    env={"PATH": str(bin_dir)},
+                    env=_shim_env(bin_dir),
                     home=home_dir,
-                    platform="darwin",
+                    platform=sys.platform,
                     timeout=5.0,
                 )
             self.assertEqual(
