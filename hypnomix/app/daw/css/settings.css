@@ -3318,3 +3318,10 @@ footer.status #togAssistant {
   .app,
   .app.as-bottom-dock:not(.bottom-min):not([data-view="review"]):not(.as-view-hide) { --bottom-h: 180px; }
 }
+
+/* Prevent long plugin IDs / paths from overflowing confirm/alert dialogs */
+.confirm h3, .confirm-body, .confirm-body p {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}

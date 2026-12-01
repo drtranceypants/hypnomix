@@ -316,6 +316,8 @@ def run_cli(
             cli_id, exe, prompt, system_prompt, argv
         )
     proc_env = dict(os.environ if env is None else env)
+    if cli_id == "gemini":
+        proc_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
 
     try:
         proc = subprocess.Popen(

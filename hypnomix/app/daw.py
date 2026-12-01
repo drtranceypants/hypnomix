@@ -1018,6 +1018,7 @@ class Engine:
                     except Exception:
                         pass
                     threading.Thread(target=self.restore_click, daemon=True).start()
+                    threading.Thread(target=self._ensure_macos_au_scanned, daemon=True).start()
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
             self._say(f"(reading the engine's output stopped: {ex})")
             try:
@@ -1186,6 +1187,26 @@ class Engine:
             return True
         except Exception:
             return False
+
+    def _ensure_macos_au_scanned(self):
+        """On macOS with a real audio backend, auto-scan AU/VST3/LV2 once if the engine's AU cache is still empty."""
+        if sys.platform != "darwin" or not self.connected() or self.dummy or getattr(self, "_au_scan_checked", False):
+            return False
+        self._au_scan_checked = True
+        try:
+            url = self.url()
+            if not url:
+                return False
+            st = self._read_tool(url, "plugin_scan_status", {}) or {}
+            scanners = st.get("scanners") or {}
+            counts = st.get("counts") or {}
+            if not st.get("scanning") and scanners.get("au") and int(counts.get("au") or 0) == 0:
+                self._say("AU plug-in cache is empty; starting background plug-in scan (VST3, AU, LV2)…")
+                self._read_tool(url, "plugin_rescan", {"formats": ["vst3", "au", "lv2"], "timeoutSec": 30})
+                return True
+        except Exception:
+            pass
+        return False
 
     def _read_tool(self, url, tool, args):
         """One read sent straight to the engine (no unsaved tracking: it only reads) -> its structured reply, or None."""

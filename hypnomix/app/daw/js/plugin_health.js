@@ -37,6 +37,21 @@
     const parts = String(p).replace(/[\\/]+$/, '').split(/[\\/]/);
     return parts[parts.length - 1] || String(p);
   }
+  function friendlyName(item) {
+    const raw = String((item && (item.name || item.id)) || 'Plug-in').trim();
+    if (/^[0-9a-fA-F]{32}$/.test(raw)) {
+      try {
+        let ascii = '';
+        for (let i = 0; i < raw.length; i += 2) {
+          const code = parseInt(raw.slice(i, i + 2), 16);
+          if (code >= 32 && code <= 126) ascii += String.fromCharCode(code);
+        }
+        const cleaned = ascii.replace(/^VST.{4}/, '').replace(/[^A-Za-z0-9 ._\-+()]/g, '').trim();
+        if (cleaned.length >= 3) return cleaned;
+      } catch (e) {}
+    }
+    return raw;
+  }
   function seenKey(item) {
     const kind = (item && (item.kind || item.status)) || 'failed';
     const id = (item && (item.id || item.name)) || '';
@@ -70,7 +85,7 @@
       return Promise.reject(new Error('Tool unavailable: ' + name));
     },
     describeIssue(item) {
-      const name = item.name || item.id || 'A plug-in';
+      const name = friendlyName(item);
       const st = item.kind || item.status || 'failed';
       let what = name + ' could not be loaded.';
       if (st === 'bypassed') what = name + ' was bypassed by the watchdog to keep audio running.';
@@ -116,7 +131,7 @@
     async _notify(item, key) {
       const kind = item.kind || item.status;
       const body = PH.describeIssue(item);
-      const title = 'Plug-in turned off: ' + (item.name || item.id || 'Plug-in');
+      const title = 'Plug-in turned off: ' + friendlyName(item);
       const buttons = [{ label: 'Keep it off', value: 'keep', focus: true }];
       if (kind === 'blocklisted' || kind === 'failed') {
         buttons.push({ label: 'Try again', value: 'retry' });

@@ -120,6 +120,43 @@ def _vst3_scanned(dirs=tuple(VST3_CACHES)):
 
 
 @functools.lru_cache(maxsize=None)
+def _au_scanned(dirs=tuple(VST3_CACHES)):
+    """Set of AU unique-ids (`<type>-<subtype>-<manufacturer>`) present in the engine's AUv2 scan cache."""
+    out = set()
+    for base in _dirs(dirs):
+        for f in sorted(base.glob("auv2-*/*.a2i")):
+            try:
+                root = ET.parse(f).getroot()
+            except Exception:
+                continue
+            for i in root.iter("AUv2Info"):
+                uid = i.get("id")
+                if uid:
+                    out.add(uid)
+    return frozenset(out)
+
+
+def _vst3_cid_for_name(name):
+    """Find a VST3 class id by plugin name (from moduleinfo.json or the engine's VST3 cache), else None."""
+    if not name:
+        return None
+    want = name.strip().lower()
+    by_cid, by_name = _vst3_index()
+    for bname, bpath in by_name.items():
+        if bname.strip().lower() == want:
+            for cid, p in by_cid.items():
+                if p == bpath:
+                    return cid
+            for cid, p in _vst3_scanned().items():
+                if p == bpath or Path(p).stem.strip().lower() == want:
+                    return cid
+    for cid, p in _vst3_scanned().items():
+        if Path(p).stem.strip().lower() == want:
+            return cid
+    return None
+
+
+@functools.lru_cache(maxsize=None)
 def _vst3_unindexed(dirs=tuple(VST3_DIRS)):
     """Installed bundles with no moduleinfo.json (their class ids cannot be read without loading them)."""
     out = []
@@ -250,8 +287,19 @@ def plan(d, automated=()):
         if raw and pl is None:
             return None, "", [f"{name}: its saved state is not a property list the engine can load"]
         uid = f"{codes['type']}-{codes['subtype']}-{codes['manufacturer']}"
-        p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
-        fmt = "AU"
+        scanned_au = _au_scanned()
+        if scanned_au and uid not in scanned_au:
+            fb_cid = _vst3_cid_for_name(name)
+            if fb_cid:
+                p = PluginPlan(name, "VST3", fb_cid, None, on, codes["type"] == "aumu", 0)
+                fmt = "VST3"
+                pre_notes = [f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin at defaults instead"]
+            else:
+                p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
+                fmt = "AU"
+        else:
+            p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
+            fmt = "AU"
     else:
         v3 = d.find("./PluginDesc/Vst3PluginInfo")
         if v3 is None:
