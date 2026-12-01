@@ -174,16 +174,16 @@
     });
     const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;
     const defaultStripW = Math.round(Math.max(120, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
-    const curStripW = (savedW && savedW >= 104 && savedW <= 260) ? Math.round(savedW) : defaultStripW;
+    const curStripW = (savedW && savedW >= 80 && savedW <= 260) ? Math.round(savedW) : defaultStripW;
     if (savedW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     const widthVal = h('span.hx-width-val', null, curStripW + 'px');
     const widthSlider = h('input.hx-width-slider#mixWidthSlider', {
-      type: 'range', min: '104', max: '260', step: '2', value: String(curStripW),
+      type: 'range', min: '80', max: '260', step: '2', value: String(curStripW),
       'aria-label': 'Mixer track width',
-      title: 'Drag to widen or narrow mixer tracks · double-click to reset',
-      'data-info': 'Widen or narrow mixer channel strips · double-click to reset',
+      title: 'Drag to narrow or widen mixer tracks (80px–260px) · double-click to reset',
+      'data-info': 'Narrow or widen mixer channel strips (80px–260px) · double-click to reset',
       oninput: (e) => {
-        const w = Math.max(104, Math.min(260, parseInt(e.target.value, 10) || defaultStripW));
+        const w = Math.max(80, Math.min(260, parseInt(e.target.value, 10) || defaultStripW));
         if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
         widthVal.textContent = w + 'px';
         if (HX.prefs) HX.prefs.set('mixStripW', w);

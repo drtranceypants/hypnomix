@@ -7,7 +7,7 @@
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 176;
   let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
-  let colMinW = COL;
+  let colMinW = COL, fixedColW = false;
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -114,24 +114,31 @@
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
     const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
-    colMinW = (savedColW && savedColW >= 104 && savedColW <= 260) ? Math.round(savedColW) : COL;
+    fixedColW = !!(savedColW && savedColW >= 68 && savedColW <= 260);
+    colMinW = fixedColW ? Math.round(savedColW) : COL;
     if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
+    root.classList.toggle('fixed-w', fixedColW);
     const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
-    const applyColW = (w, save) => {
-      colMinW = Math.max(104, Math.min(260, Math.round(w) || COL));
+    const colTemplate = (n) => (fixedColW
+      ? ('repeat(' + n + ', ' + colMinW + 'px) ' + SCN + 'px')
+      : ('repeat(' + n + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px'));
+    const applyColW = (w, save, useFixed) => {
+      colMinW = Math.max(68, Math.min(260, Math.round(w) || COL));
+      fixedColW = !!useFixed;
+      root.classList.toggle('fixed-w', fixedColW);
       if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
       const tracks = engine ? C().columns() : S.session.tracks;
-      if (grid && tracks) grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px';
+      if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
       sesWidthVal.textContent = colMinW + 'px';
       if (save && HX.prefs) HX.prefs.set('sesColW', colMinW);
     };
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
-      type: 'range', min: '104', max: '260', step: '2', value: String(colMinW),
+      type: 'range', min: '68', max: '260', step: '2', value: String(colMinW),
       'aria-label': 'Session track width',
-      title: 'Drag to widen or narrow Session track columns · double-click to reset',
-      'data-info': 'Widen or narrow Session View columns · double-click to reset',
-      oninput: (e) => applyColW(parseInt(e.target.value, 10), true),
-      ondblclick: () => { sesWidthSlider.value = String(COL); applyColW(COL, false); if (HX.prefs) HX.prefs.set('sesColW', null); },
+      title: 'Drag to narrow or widen Session track columns (down to 68px) · double-click to auto-fit',
+      'data-info': 'Narrow or widen Session View columns (68px–260px) · double-click to auto-fit',
+      oninput: (e) => applyColW(parseInt(e.target.value, 10), true, true),
+      ondblclick: () => { sesWidthSlider.value = String(COL); applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); },
     });
     const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Insert a new empty scene row at the bottom of Session View',
@@ -174,7 +181,9 @@
     if (!engine && propsPanel) propsPanel.hidden = true;
     if (engine) return renderEngine();
     const tracks = S.session.tracks;
-    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px';
+    grid.style.gridTemplateColumns = fixedColW
+      ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
+      : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => {
       const colH = h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select (shift-click a range, ⌘-click one more)' }, h('i', { style: { background: t.color } }), t.name);
@@ -271,7 +280,9 @@
   const C = () => HX.cues;
   function renderEngine() {
     const tracks = C().columns(), rows = C().rows;
-    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px';
+    grid.style.gridTemplateColumns = fixedColW
+      ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
+      : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)' }, h('i', { style: { background: t.color } }), t.name)));
     grid.append(scenesHeaderCell());
