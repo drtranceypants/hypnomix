@@ -155,7 +155,7 @@ def doc_files(root=None):
     first = [repo / n for n in ROOT_FILES if (repo / n).exists() and (repo / "pyproject.toml").exists()]
     if not first and d is not None:
         first = [d / n for n in ROOT_FILES if (d / n).exists()]               # an installed hypnomix
-    rest = sorted(f for f in d.glob("[A-Z]*.md") if f.name not in ROOT_FILES) if d else []
+    rest = sorted(f for f in d.glob("[A-Z]*.md") if f.name[0].isupper() and f.name not in ROOT_FILES) if d else []
     return first + rest
 
 

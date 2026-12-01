@@ -202,14 +202,14 @@ class Vst3InstallCheck(unittest.TestCase):
     def test_engine_scan_cache(self):
         (self.cache / "vst-arm64" / "x.v3i").write_text(
             f'<VST3Cache version="3" bundle="{self.plug / "Big.vst3"}"><VST3Info uid="{CID}" name="Big Verb"/>'
-            '</VST3Cache>')
+            '</VST3Cache>', encoding="utf-8")
         self.assertEqual(self.check(), (str(self.plug / "Big.vst3"), "engine scan"))
 
     def test_unverified_when_a_bundle_has_no_moduleinfo(self):
         self.assertEqual(self.check(), (None, "unverified"))
 
     def test_missing_when_every_bundle_is_indexed(self):
-        (self.plug / "Big.vst3" / "Contents" / "moduleinfo.json").write_text('{"Classes": [{"CID": "00"}]}')
+        (self.plug / "Big.vst3" / "Contents" / "moduleinfo.json").write_text('{"Classes": [{"CID": "00"}]}', encoding="utf-8")
         self.assertIsNone(self.check())
 
     def test_unverified_plugin_is_carried_with_a_note(self):

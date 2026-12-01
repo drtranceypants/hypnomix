@@ -177,9 +177,9 @@ def unavailable_message():
     key = platform_key()
     if key in ("darwin-x86_64", "mac-intel"):
         return "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
-    if key.startswith("windows") or platform.system().lower() == "windows":
+    if key.startswith("windows") or (not key and platform.system().lower() == "windows"):
         return "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW."
-    if key.startswith("linux") or platform.system().lower() == "linux":
+    if key.startswith("linux") or (not key and platform.system().lower() == "linux"):
         return "HypnoMix Studio is coming later for Linux; HypnoMix Standalone works with Live, REAPER or another DAW."
     if key in ("darwin-arm64", "mac-arm64"):
         return "HypnoMix Studio is coming later for Apple-silicon Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
@@ -237,7 +237,9 @@ def root():
 
 
 def program(ver):
-    exe = NAME + ".exe" if (os.name == "nt" or platform_key().startswith("windows")) else NAME
+    key = platform_key()
+    is_win = key.startswith("windows") if key else (os.name == "nt")
+    exe = NAME + ".exe" if is_win else NAME
     return root() / ver / "bin" / exe
 
 

@@ -1329,7 +1329,7 @@ def _expand_import_paths(payload):
         if isinstance(paths, list):
             for i, p in enumerate(paths):
                 if isinstance(p, str) and (p == "~" or p.startswith("~/")):
-                    paths[i], hit = os.path.expanduser(p), True
+                    paths[i], hit = str(Path(p).expanduser()), True
     if not hit:
         return payload
     return json.dumps(msg).encode() if isinstance(payload, (bytes, bytearray, str)) else msg

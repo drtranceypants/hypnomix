@@ -13,6 +13,7 @@ import soundfile as sf
 
 from hypnomix.core import dsp
 from hypnomix.session import stemcheck as SC
+from tests import _isolate
 
 SR = 44100
 SECONDS = 8.0
@@ -249,6 +250,7 @@ class StemCheckTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("JSON object", err)
 
+    @_isolate.POSIX_MODES
     def test_read_only_folder_still_reports(self):
         st = _make_stems(seconds=2.0)
         st_dir = _write_wavs(self.root / "stems", st)
