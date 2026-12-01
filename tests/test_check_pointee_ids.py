@@ -11,6 +11,7 @@ from pathlib import Path
 from hypnomix.app import probe as P
 from hypnomix.session import borrow as BR
 from hypnomix.session import check as C
+from hypnomix.session import colour as CL
 from hypnomix.session import variations as V
 from hypnomix.studio import comp as CM
 from hypnomix.workflow import abset as AB
@@ -256,6 +257,27 @@ class ClonerPointeeRenumbering(unittest.TestCase):
                 self.assertNotEqual(ct12, "403")
                 self.assertEqual(d.find("./EnvelopeTarget/PointeeId").get("Value"), ct12)
             self._assert_set_pointees_clean(root, expected_min_count=26)
+
+    def test_colour_build_device_renumbers_controller_targets(self):
+        root = ET.fromstring(_set_xml(_midi_track_xml(1, "Pad", base=100), next_pointee_id=500))
+        tpl = ET.fromstring(
+            '<Saturator Id="0"><UserName Value=""/>'
+            '<On><Manual Value="false"/><AutomationTarget Id="100"/></On>'
+            '<Pointee Id="101"/>'
+            '<ControllerTargets.0 Id="110"/>'
+            '<ControllerTargets.12 Id="112"/>'
+            '<EnvelopeTarget><PointeeId Value="112"/></EnvelopeTarget>'
+            '</Saturator>'
+        )
+        d, missing = CL.build_device(root, {"set": {}}, tpl, dev_id=0, label="colour: grit")
+        self.assertEqual(missing, [])
+        root.find(".//Tracks/MidiTrack/DeviceChain/DeviceChain/Devices").append(d)
+        cloned_ct = {e.get("Id") for e in d.iter() if e.tag.startswith("ControllerTargets.")}
+        self.assertEqual(len(cloned_ct), 2)
+        self.assertTrue({"110", "112"}.isdisjoint(cloned_ct), f"ControllerTargets ids were reused: {cloned_ct}")
+        new_ct12 = d.find("./ControllerTargets.12").get("Id")
+        self.assertEqual(d.find("./EnvelopeTarget/PointeeId").get("Value"), new_ct12)
+        self._assert_set_pointees_clean(root, expected_min_count=13)
 
 
 if __name__ == "__main__":
