@@ -1748,7 +1748,7 @@ ARRANGER_ALLOWED_BARS = (1, 2, 4, 8, 16)
 _ARRANGER_PART_RULES = (
     ("Chorus", re.compile(r"\b(?:chorus|hook|drop)\b", re.I)),
     ("Verse", re.compile(r"\bverse\b", re.I)),
-    ("Bridge", re.compile(r"\b(?:bridge|break|solo)\b", re.I)),
+    ("Bridge", re.compile(r"\b(?:bridge|break(?:down)?|solo)\b", re.I)),
     ("Intro", re.compile(r"\bintro\b", re.I)),
     ("Outro", re.compile(r"\b(?:outro|end)\b", re.I)),
 )
@@ -1808,7 +1808,24 @@ def _arranger_build_scenes(tracks_out, rows):
     return scenes
 
 
-def _run_loopset_json(*, set_path=None, stems_dir=None, track_names=None, bars=(2, 4, 8), per_track=6, rows=8, seed=1, bpb=4):
+ARRANGER_KEEP_RUNS = 3
+
+
+def _run_loopset_json(
+    *,
+    set_path=None,
+    stems_dir=None,
+    track_names=None,
+    bars=(2, 4, 8),
+    per_track=6,
+    rows=8,
+    seed=1,
+    bpb=4,
+    out_dir=None,
+    bpm=None,
+    downbeat=None,
+    variations=None,
+):
     """Invoke `hypnomix.session.loopset --json`. Returns parsed JSON dict, or None if `--json` is not yet supported."""
     argv = [sys.executable, "-m", "hypnomix.session.loopset"]
     if set_path:
@@ -1823,15 +1840,28 @@ def _run_loopset_json(*, set_path=None, stems_dir=None, track_names=None, bars=(
         ]
         if track_names:
             argv += ["--tracks", ",".join(str(t) for t in track_names)]
+        if out_dir:
+            argv += ["--out", str(out_dir)]
+        if variations is not None:
+            argv += ["--variations", str(variations)]
     elif stems_dir:
         argv += [
             str(stems_dir),
             "--bars", *[str(b) for b in bars],
             "--top", str(per_track),
+            "--rows", str(rows),
             "--seed", str(seed),
             "--bpb", str(bpb),
             "--json",
         ]
+        if out_dir:
+            argv += ["--out", str(out_dir)]
+        if bpm is not None:
+            argv += ["--bpm", str(bpm)]
+        if downbeat is not None:
+            argv += ["--downbeat", str(downbeat)]
+        if variations is not None:
+            argv += ["--variations", str(variations)]
     else:
         return None
     proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -1845,6 +1875,402 @@ def _run_loopset_json(*, set_path=None, stems_dir=None, track_names=None, bars=(
     if not out:
         return None
     return json.loads(out)
+
+
+def _arranger_safe_stem(name, idx):
+    """Filename-safe unique stem key preserving drum keywords for loopset."""
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(name or "")).strip("_") or f"track_{idx + 1}"
+    return f"{idx + 1:02d}_{slug[:48]}"
+
+
+def _arranger_prune_runs(arranger_root, keep=ARRANGER_KEEP_RUNS):
+    """Keep only the newest `keep` timestamped arranger run directories."""
+    root = Path(arranger_root)
+    if not root.is_dir():
+        return
+    dirs = []
+    for entry in root.iterdir():
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        try:
+            mt = entry.stat().st_mtime_ns
+        except OSError:
+            mt = 0
+        dirs.append((mt, entry.name, entry))
+    dirs.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    for _, _, old in dirs[max(0, int(keep)):]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _arranger_read_region_audio(clip, sr, warn, track_name):
+    """Read an audio region with source offset, length, gain, envelope and fades into (N, ch) float32."""
+    import math
+    from fractions import Fraction
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    from hypnomix.project.model import fade_window
+
+    tk = clip.take
+    clip_n = int(round(float(clip.length or 0.0) * sr))
+    if tk is None or tk.kind != "audio" or tk.path is None or clip.muted or clip_n <= 0:
+        return None, None
+    paths = [Path(tk.path)] + [Path(p) for p in (tk.extra_paths or [])]
+    missing = [p for p in paths if not p.is_file()]
+    if missing:
+        warn.append(f"{track_name}: missing audio source {missing[0].name}")
+        return None, None
+
+    offset_s = max(0.0, float(tk.offset or 0.0))
+    ch_arrays = []
+    for p in paths:
+        try:
+            with sf.SoundFile(str(p), "r") as f:
+                file_sr = int(f.samplerate)
+                src_start = int(round(offset_s * file_sr))
+                src_need = max(1, int(math.ceil(float(clip.length) * file_sr)) + (16 if file_sr != sr else 0))
+                if src_start >= f.frames:
+                    data = np.zeros((0, f.channels), dtype=np.float32)
+                else:
+                    f.seek(src_start)
+                    data = f.read(src_need, always_2d=True, dtype="float32")
+        except Exception as e:
+            warn.append(f"{track_name}: could not read {p.name} ({type(e).__name__})")
+            return None, None
+        if file_sr != sr and len(data) > 0:
+            frac = Fraction(int(sr), file_sr).limit_denominator(1000)
+            data = resample_poly(data, frac.numerator, frac.denominator, axis=0).astype(np.float32, copy=False)
+        if len(data) < clip_n:
+            pad = np.zeros((clip_n - len(data), data.shape[1]), dtype=np.float32)
+            data = np.vstack((data, pad)) if len(data) else pad
+        elif len(data) > clip_n:
+            data = data[:clip_n]
+        ch_arrays.append(data)
+
+    if len(ch_arrays) == 1:
+        seg = ch_arrays[0][:, :2].copy()
+    else:
+        seg = np.column_stack((ch_arrays[0][:, 0], ch_arrays[1][:, 0])).astype(np.float32, copy=False)
+
+    seg *= float(clip.level)
+    if clip.envelope:
+        t = np.arange(clip_n, dtype=np.float64) / sr
+        env = np.interp(t, [pt[0] for pt in clip.envelope], [pt[1] for pt in clip.envelope]).astype(np.float32)
+        seg *= env[:, None]
+    fw = fade_window(clip, clip_n, sr).astype(np.float32, copy=False)
+    seg *= fw[:, None]
+    return seg, (fw if clip.opaque else None)
+
+
+def _arranger_bounce_track(track, origin_s, n_frames, sr, warn):
+    """Bounce all unmuted audio regions of `track` onto [origin_s, origin_s + n_frames/sr)."""
+    import numpy as np
+
+    buf = None
+    bounced = 0
+    for c in sorted(track.clips, key=lambda c: (c.layer, c.start)):
+        seg, cover = _arranger_read_region_audio(c, sr, warn, track.name)
+        if seg is None:
+            continue
+        i = int(round((float(c.start) - origin_s) * sr))
+        if i < 0:
+            cut = -i
+            if cut >= len(seg):
+                continue
+            seg = seg[cut:]
+            cover = cover[cut:] if cover is not None else None
+            i = 0
+        if i >= n_frames:
+            continue
+        L = min(len(seg), n_frames - i)
+        if L <= 0:
+            continue
+        if buf is None:
+            buf = np.zeros((n_frames, seg.shape[1]), dtype=np.float32)
+        elif buf.shape[1] == 1 and seg.shape[1] == 2:
+            buf = np.repeat(buf, 2, axis=1)
+        elif buf.shape[1] == 2 and seg.shape[1] == 1:
+            seg = np.repeat(seg, 2, axis=1)
+        if cover is not None:
+            buf[i:i + L] *= (1.0 - cover[:L, None])
+        buf[i:i + L] += seg[:L]
+        bounced += 1
+    return buf, bounced
+
+
+def _stems_loopset_to_arranger(raw, stem_tracks, *, origin_bar, bpb, bars, per_track, warnings):
+    """Convert `loopset` stems-mode JSON (`picks` + `files`) into the Arranger per-track contract."""
+    res_tempo = float(raw.get("tempo") or raw.get("bpm") or 120.0)
+    res_bpb = int(raw.get("bpb") or bpb)
+    raw_picks = list(raw.get("picks") or [])[:per_track]
+    tracks_out = []
+    for meta in stem_tracks:
+        stem_key = meta["stem"]
+        tid = meta["id"]
+        tname = meta["name"]
+        clips = meta.get("clips") or []
+        picks_out = []
+        for pi, c in enumerate(raw_picks):
+            rank = int(c.get("rank") or (pi + 1))
+            part = str(c.get("part") or _arranger_part_family(c.get("section") or c.get("name") or "Verse"))
+            abs_bar = int(c.get("bar") or 1) + int(origin_bar)
+            pbars = int(c.get("bars") or bars[0])
+            start_beat = float((abs_bar - 1) * res_bpb)
+            len_beats = float(pbars * res_bpb)
+            files_map = c.get("files") or {}
+            fpath = files_map.get(stem_key)
+            abs_file = None
+            if fpath:
+                fp = Path(str(fpath)).expanduser().resolve()
+                if fp.is_file():
+                    abs_file = str(fp)
+            hit_clip = next(
+                (cl for cl in clips
+                 if float(cl.get("start") or 0) < start_beat + len_beats
+                 and float(cl.get("start") or 0) + float(cl.get("len") or 0) > start_beat),
+                clips[0] if clips else None,
+            )
+            picks_out.append({
+                "id": f"{tid}:{rank}",
+                "trackId": tid,
+                "track": tname,
+                "rank": rank,
+                "part": part,
+                "bar": abs_bar,
+                "abs_bar": abs_bar,
+                "startBeat": start_beat,
+                "bars": pbars,
+                "lenBeats": len_beats,
+                "take": 1,
+                "score": c.get("score"),
+                "seam": c.get("seam"),
+                "tune_score": c.get("tune_score"),
+                "timing_score": c.get("timing_score"),
+                "clipId": hit_clip.get("id") if isinstance(hit_clip, dict) else None,
+                "name": _arranger_scene_name(part, rank, pbars),
+                "file": abs_file,
+                "flags": list(c.get("flags") or []),
+            })
+        tracks_out.append({
+            "id": tid,
+            "name": tname,
+            "kind": "audio",
+            "takes": int(meta.get("takes") or 1),
+            "picks": picks_out,
+        })
+    return {
+        "tempo": res_tempo,
+        "bpb": res_bpb,
+        "tracks": tracks_out,
+        "warnings": list(warnings),
+    }
+
+
+def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, tempo_given, bpb_given):
+    """Read ENGINE.session read-only, bounce selected audio tracks under HypnoMix/arranger/<ts>/stems,
+    run loopset --out .../loops --json, remove intermediate stems/, and map rendered loop files back to session bars.
+    Returns (raw_dict_or_None, warnings_list). Never writes the session and never raises."""
+    import math
+    import soundfile as sf
+    from hypnomix.project import ardour as AR
+
+    warnings = []
+    ref = session_ref()
+    if not ref:
+        warnings.append("no Studio session open; showing preview windows")
+        return None, warnings
+    try:
+        snap = snapshot(ref)
+    except ValueError as e:
+        warnings.append(f"could not locate Studio session ({e}); showing preview windows")
+        return None, warnings
+    try:
+        proj = AR.read(snap)
+    except (Exception, SystemExit) as e:
+        warnings.append(f"could not read Studio session ({e}); showing preview windows")
+        return None, warnings
+
+    if ENGINE.dirty or ENGINE.edirty:
+        warnings.append("Scanned the last saved version; save to include recent edits.")
+
+    eff_tempo = tempo if tempo_given else (float(proj.tempo) if 20.0 <= float(proj.tempo or 0) <= 400.0 else tempo)
+    proj_bpb = int(round(float(proj.beats_per_bar or 0))) if proj.beats_per_bar else 0
+    eff_bpb = bpb if bpb_given else (proj_bpb if 1 <= proj_bpb <= 16 else bpb)
+    sr = int(proj.sample_rate or 48000)
+    bar_s = (60.0 / eff_tempo) * eff_bpb
+
+    candidates = [t for t in proj.tracks if t.kind in ("audio", "midi")]
+    by_id = {str(t.route_id): t for t in candidates if t.route_id}
+    by_name = {}
+    by_low = {}
+    for t in candidates:
+        by_name.setdefault(t.name, []).append(t)
+        by_low.setdefault(t.name.lower(), []).append(t)
+
+    selected_audio = []
+    midi_skipped = []
+    used = set()
+
+    if tracks_in:
+        for idx, raw_t in enumerate(tracks_in):
+            if isinstance(raw_t, dict):
+                req_id = str(raw_t.get("id") or "").strip()
+                req_name = str(raw_t.get("name") or "").strip()
+                req_kind = str(raw_t.get("kind") or "").strip().lower()
+                req_clips = [c for c in (raw_t.get("clips") or []) if isinstance(c, dict)]
+            else:
+                req_id = str(raw_t).strip()
+                req_name = req_id
+                req_kind = ""
+                req_clips = []
+            pt = None
+            if req_id and req_id in by_id and id(by_id[req_id]) not in used:
+                pt = by_id[req_id]
+            if pt is None and req_name:
+                pt = next((t for t in by_name.get(req_name, ()) if id(t) not in used), None)
+            if pt is None and req_name:
+                pt = next((t for t in by_low.get(req_name.lower(), ()) if id(t) not in used), None)
+            if pt is None and req_id:
+                pt = next((t for t in by_low.get(req_id.lower(), ()) if id(t) not in used), None)
+            if pt is None:
+                if req_kind == "midi":
+                    midi_skipped.append(req_name or req_id or f"Track {idx + 1}")
+                else:
+                    warnings.append(f"{req_name or req_id or f'Track {idx + 1}'}: not found in saved session")
+                continue
+            used.add(id(pt))
+            if pt.kind == "midi":
+                midi_skipped.append(pt.name)
+                continue
+            selected_audio.append({
+                "id": req_id or str(pt.route_id or f"t{pt.index + 1}"),
+                "name": req_name or pt.name,
+                "track": pt,
+                "clips": req_clips,
+                "takes": max(1, len(pt.take_lanes) or len(pt.clips) or 1),
+            })
+    else:
+        for pt in candidates:
+            if pt.kind == "midi":
+                midi_skipped.append(pt.name)
+                continue
+            selected_audio.append({
+                "id": str(pt.route_id or f"t{pt.index + 1}"),
+                "name": pt.name,
+                "track": pt,
+                "clips": [],
+                "takes": max(1, len(pt.take_lanes) or len(pt.clips) or 1),
+            })
+
+    if midi_skipped:
+        warnings.append(f"MIDI tracks aren't scanned yet (skipped: {', '.join(midi_skipped)})")
+
+    if not selected_audio:
+        warnings.append("no audio tracks available to scan; showing preview windows")
+        return None, warnings
+
+    # Compute shared session-bar-aligned span across all unmuted audio regions on selected tracks
+    min_start = None
+    max_end = None
+    for item in selected_audio:
+        for c in item["track"].clips:
+            tk = c.take
+            if c.muted or tk is None or tk.kind != "audio" or tk.path is None or float(c.length or 0.0) <= 0.0:
+                continue
+            s0 = max(0.0, float(c.start or 0.0))
+            s1 = float(c.start or 0.0) + float(c.length or 0.0)
+            if s1 <= s0:
+                continue
+            min_start = s0 if min_start is None else min(min_start, s0)
+            max_end = s1 if max_end is None else max(max_end, s1)
+
+    if min_start is None or max_end is None or max_end <= min_start:
+        warnings.append("selected tracks have no audio regions in the saved session; showing preview windows")
+        return None, warnings
+
+    origin_bar = max(0, int(math.floor(min_start / bar_s + 1e-6)))
+    origin_s = origin_bar * bar_s
+    span_s = max_end - origin_s
+    n_frames = max(1, int(math.ceil(span_s * sr)) + 2)
+
+    arranger_root = snap.parent / "HypnoMix" / "arranger"
+    base_ts = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    run_dir = arranger_root / base_ts
+    suffix = 1
+    while run_dir.exists():
+        run_dir = arranger_root / f"{base_ts}-{suffix}"
+        suffix += 1
+    stems_dir = run_dir / "stems"
+    loops_dir = run_dir / "loops"
+    try:
+        stems_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        warnings.append(f"could not create arranger folder ({e}); showing preview windows")
+        return None, warnings
+
+    stem_tracks = []
+    for idx, item in enumerate(selected_audio):
+        buf, count = _arranger_bounce_track(item["track"], origin_s, n_frames, sr, warnings)
+        if buf is None or count == 0:
+            continue
+        stem_key = _arranger_safe_stem(item["name"], idx)
+        wav_path = stems_dir / f"{stem_key}.wav"
+        try:
+            sf.write(str(wav_path), buf, sr, subtype="FLOAT")
+        except Exception as e:
+            warnings.append(f"{item['name']}: could not bounce stem ({e})")
+            continue
+        stem_tracks.append({
+            "stem": stem_key,
+            "id": item["id"],
+            "name": item["name"],
+            "clips": item["clips"],
+            "takes": item["takes"],
+        })
+
+    if not stem_tracks:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        _arranger_prune_runs(arranger_root, keep=ARRANGER_KEEP_RUNS)
+        warnings.append("no readable audio takes found in Studio session; showing preview windows")
+        return None, warnings
+
+    try:
+        ls_raw = _run_loopset_json(
+            stems_dir=stems_dir,
+            out_dir=loops_dir,
+            bars=bars,
+            per_track=per_track,
+            rows=rows,
+            seed=seed,
+            bpb=eff_bpb,
+            bpm=eff_tempo,
+            downbeat=0.0,
+            variations=0,
+        )
+    except Exception as e:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        _arranger_prune_runs(arranger_root, keep=ARRANGER_KEEP_RUNS)
+        warnings.append(f"loopset take scan failed ({e}); showing preview windows")
+        return None, warnings
+
+    if not isinstance(ls_raw, dict) or not (ls_raw.get("picks") or []):
+        shutil.rmtree(run_dir, ignore_errors=True)
+        _arranger_prune_runs(arranger_root, keep=ARRANGER_KEEP_RUNS)
+        warnings.append("loopset returned no loop picks for these takes; showing preview windows")
+        return None, warnings
+
+    converted = _stems_loopset_to_arranger(
+        ls_raw,
+        stem_tracks,
+        origin_bar=origin_bar,
+        bpb=eff_bpb,
+        bars=bars,
+        per_track=per_track,
+        warnings=warnings,
+    )
+    shutil.rmtree(stems_dir, ignore_errors=True)
+    _arranger_prune_runs(arranger_root, keep=ARRANGER_KEEP_RUNS)
+    return converted, warnings
 
 
 def _normalize_arranger_result(raw, *, tempo, bpb, bars, per_track, rows, source):
@@ -2065,6 +2491,8 @@ def arranger_post(body):
     if not (1 <= rows <= 32):
         return 400, {"error": "rows must be between 1 and 32"}
 
+    tempo_given = ("tempo" in body and body["tempo"] is not None) or ("bpm" in body and body["bpm"] is not None)
+    bpb_given = "bpb" in body and body["bpb"] is not None
     try:
         seed = int(body.get("seed", 1))
         tempo = float(body.get("tempo", body.get("bpm", 120.0)))
@@ -2091,7 +2519,6 @@ def arranger_post(body):
     raw = None
     source = "studio-stub"
     warnings = []
-    # TODO(arranger-r5): resolve selected tracks' region source files from ENGINE.session and render loop windows via loopset --out so picks include `file`.
     if not demo and (set_path or stems_dir):
         if set_path and not Path(str(set_path)).is_file():
             return 404, {"error": f"set not found: {set_path}"}
@@ -2109,11 +2536,44 @@ def arranger_post(body):
                 bpb=bpb,
             )
             if raw is not None:
+                if stems_dir and not raw.get("tracks") and raw.get("picks"):
+                    stem_metas = [
+                        {"stem": s, "id": f"t{i + 1}", "name": str(s), "clips": [], "takes": 1}
+                        for i, s in enumerate(raw.get("stems") or [])
+                    ]
+                    raw = _stems_loopset_to_arranger(
+                        raw,
+                        stem_metas,
+                        origin_bar=0,
+                        bpb=bpb,
+                        bars=bars,
+                        per_track=per_track,
+                        warnings=raw.get("warnings") or [],
+                    )
                 source = "loopset"
             else:
                 warnings.append("loopset --json mode not available yet; using Studio Arranger stub schema")
         except Exception as e:
             return 500, {"error": f"arranger scan failed: {e}"}
+    elif not demo:
+        try:
+            raw, sess_warnings = _scan_studio_session(
+                tracks_in,
+                bars=bars,
+                per_track=per_track,
+                rows=rows,
+                tempo=tempo,
+                bpb=bpb,
+                seed=seed,
+                tempo_given=tempo_given,
+                bpb_given=bpb_given,
+            )
+            warnings.extend(sess_warnings)
+            if raw is not None:
+                source = "loopset"
+        except Exception as e:
+            warnings.append(f"Studio take scan failed ({e}); showing preview windows")
+            raw = None
 
     if raw is None:
         raw = _arranger_stub(
