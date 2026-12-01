@@ -417,8 +417,14 @@ button { cursor: default; }
 .as-w-resize:hover, .as-w-resize.dragging { background: color-mix(in srgb, #b098f0 24%, transparent); }
 .as-w-resize:hover::after, .as-w-resize.dragging::after { background: #b098f0; opacity: 1; height: 46px; }
 #asDockBottom.on { background: color-mix(in srgb, #b098f0 22%, var(--bg3)); color: #b098f0; border-color: color-mix(in srgb, #b098f0 55%, var(--line2)); }
+.as-title-btn {
+  border: 0; background: transparent; padding: 2px 5px; margin-left: -4px; border-radius: 5px;
+  cursor: pointer; transition: background 120ms ease, color 120ms ease;
+}
+.as-title-btn:hover { background: var(--bg3); color: var(--tx0); }
 .as-menu-btn {
-  height: calc(20px * var(--ui-scale)); padding: 0 calc(7px * var(--ui-scale));
+  margin-left: auto;
+  height: calc(20px * var(--ui-scale)); padding: 0 calc(8px * var(--ui-scale));
   border: 1px solid color-mix(in srgb, #b098f0 42%, var(--line2)); border-radius: 5px;
   background: color-mix(in srgb, #b098f0 10%, var(--bg2)); color: var(--tx0);
   font-size: var(--fs-2xs); font-weight: 650; line-height: 1; cursor: pointer;

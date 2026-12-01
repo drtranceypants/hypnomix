@@ -26,21 +26,19 @@
   HX.mountAssistant = function () {
     root = HX.$('#assistant');
     root.innerHTML = '';
-    const min = h('button.tbtn', { 'data-info': 'Hide the Assistant panel · ⌥⌘A brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
-    const dockBottomBtn = h('button.tbtn#asDockBottom', {
-      type: 'button',
-      'aria-label': 'Align AI Chat alongside Devices bar',
-      'aria-pressed': 'false',
-      title: 'Line up AI Chat with the bottom Devices bar (wide reading mode — drag right edge to widen)',
-      'data-info': 'Dock AI Chat alongside the bottom Devices / Plugin bar so you can widen it horizontally',
-      onclick: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(),
-    }, svg('M2 3h12v10H2zM7 3v10'));
     modeEl = h('span.as-mode', { hidden: true });
     tagEl = h('span.demo-tag', { hidden: true, 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO');
+    const titleBtn = h('button.t.as-title-btn', {
+      type: 'button',
+      title: 'Click to minimize Assistant · ⌥⌘A brings it back',
+      'aria-label': 'Minimize Assistant',
+      'data-info': 'Click Assistant to minimize · ⌥⌘A brings it back',
+      onclick: () => HX.toggleDock && HX.toggleDock(),
+    }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
     const menuBtn = h('button.as-menu-btn#asMenuBtn', {
       type: 'button', 'aria-haspopup': 'menu',
-      title: 'Assistant menu: Chat, Undo History, Engine Log & Layout',
-      'data-info': 'Switch between AI Chat, Undo History, and Engine Log',
+      title: 'Assistant menu: Chat, Undo History, Engine Log, Align with Bottom Bar & Minimize',
+      'data-info': 'Switch between AI Chat, Undo History, Engine Log, or change Assistant layout',
       onclick: (e) => {
         e.stopPropagation();
         if (!HX.openContextMenu) return;
@@ -53,12 +51,12 @@
           { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
-          { label: 'Align with Devices Bar', checked: isBot, run: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock() },
-          { label: 'Hide Assistant', kbd: '⌥⌘A', run: () => HX.toggleDock && HX.toggleDock() },
+          { label: 'Align with Bottom Bar', checked: isBot, run: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock() },
+          { label: 'Minimize Assistant', kbd: '⌥⌘A', run: () => HX.toggleDock && HX.toggleDock() },
         ], 'Assistant menu');
       },
     }, 'Menu ▾');
-    const headEl = h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), menuBtn, modeEl, tagEl, dockBottomBtn, min);
+    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, menuBtn);
     root.append(headEl);
     body = h('div.as-body');
     root.append(body);
@@ -166,8 +164,6 @@
         }
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight);
       }
-      dockBottomBtn.classList.toggle('on', want);
-      dockBottomBtn.setAttribute('aria-pressed', String(want));
       if (!skipSave && HX.prefs) HX.prefs.set('asBottomDock', want);
       if (HX.arrange) HX.arrange.dirty = true;
     };
