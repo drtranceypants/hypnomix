@@ -425,6 +425,92 @@
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
 
+  /* ── shared Ableton-style right-click context menu (used by Arrange, Session, Mixer & Devices) ── */
+  HX.STUDIO_COLORS = ['#d9967a', '#d4a373', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4', '#b098f0', '#c88c9e', '#88a69e', '#9aa3ad'];
+  let activeCtxMenu = null;
+  HX.closeContextMenu = function () {
+    if (!activeCtxMenu) return;
+    const prev = activeCtxMenu._prev;
+    activeCtxMenu.remove();
+    document.removeEventListener('pointerdown', activeCtxMenu._down, true);
+    document.removeEventListener('keydown', activeCtxMenu._key, true);
+    window.removeEventListener('scroll', activeCtxMenu._scroll, true);
+    activeCtxMenu = null;
+    try { prev && prev.focus && prev.focus(); } catch (e) {}
+  };
+  HX.openContextMenu = function (x, y, items, ariaLabel) {
+    HX.closeContextMenu();
+    closeAllTopMenus(null);
+    const clean = (items || []).filter(Boolean);
+    /* Trim leading, trailing, and consecutive separators */
+    const trimmed = [];
+    clean.forEach((it) => {
+      if (it.sep) {
+        if (trimmed.length && !trimmed[trimmed.length - 1].sep) trimmed.push(it);
+      } else trimmed.push(it);
+    });
+    if (trimmed.length && trimmed[trimmed.length - 1].sep) trimmed.pop();
+    if (!trimmed.length) return null;
+
+    const prev = document.activeElement;
+    const btns = [];
+    const nodes = trimmed.map((it) => {
+      if (it.sep) return HX.h('div.clip-menu-sep', { role: 'separator' });
+      if (it.header) return HX.h('div.clip-menu-hdr', null, it.header);
+      if (it.swatches) {
+        return HX.h('div.clip-menu-swatches', { role: 'group', 'aria-label': it.label || 'Color' },
+          it.swatches.map((col) => {
+            const b = HX.h('button.clip-menu-swatch' + (it.active === col ? '.on' : ''), {
+              type: 'button', title: col, 'aria-label': 'Set color ' + col,
+              style: { background: col },
+              onclick: () => { HX.closeContextMenu(); it.onPick && it.onPick(col); },
+            });
+            return b;
+          }));
+      }
+      const b = HX.h('button.clip-menu-item' + (it.danger ? '.danger' : ''), {
+        type: 'button', role: 'menuitem', disabled: !!it.disabled,
+        onclick: () => { HX.closeContextMenu(); it.run && it.run(); },
+      },
+        HX.h('span.cm-lbl', null, (it.checked ? '✓ ' : '') + it.label),
+        it.kbd ? HX.h('span.cm-kbd', null, it.kbd) : null);
+      if (!it.disabled) btns.push(b);
+      return b;
+    });
+
+    const menu = HX.h('div.clip-menu.hx-ctx-menu', {
+      role: 'menu', 'aria-label': ariaLabel || 'Context menu',
+      style: { left: Math.max(8, x) + 'px', top: Math.max(8, y) + 'px' },
+    }, nodes);
+    menu._prev = prev;
+    menu._down = (ev) => { if (!menu.contains(ev.target)) HX.closeContextMenu(); };
+    menu._scroll = () => HX.closeContextMenu();
+    menu._key = (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); HX.closeContextMenu(); return; }
+      if (ev.key === 'Tab') { HX.closeContextMenu(); return; }
+      if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && btns.length) {
+        ev.preventDefault(); ev.stopPropagation();
+        const i = btns.indexOf(document.activeElement);
+        btns[(i + (ev.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length].focus();
+      }
+    };
+    activeCtxMenu = menu;
+    document.body.append(menu);
+    if (menu.getBoundingClientRect) {
+      const r = menu.getBoundingClientRect();
+      const vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
+      const left = Math.max(8, Math.min(x, vw - r.width - 8));
+      const top = Math.max(8, Math.min(y, vh - r.height - 8));
+      menu.style.left = left + 'px';
+      menu.style.top = top + 'px';
+    }
+    document.addEventListener('pointerdown', menu._down, true);
+    document.addEventListener('keydown', menu._key, true);
+    window.addEventListener('scroll', menu._scroll, true);
+    if (btns[0] && btns[0].focus) btns[0].focus();
+    return menu;
+  };
+
   /* ── adaptive topbar overflow: promote as many Studio ▾ controls onto the centered transport row as fit ── */
   {
     const transportEl = HX.$('#transport');
@@ -1579,7 +1665,11 @@
      300 px, so the lanes and the transport always keep their text); double-click puts the default back */
   {
     const app = HX.$('#app'), dev = HX.$('#devices');
-    const clampDev = (v) => Math.round(Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v)));
+    const minDevFit = () => Math.round(Math.max(192, 186 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1)));
+    const clampDev = (v) => {
+      const base = Math.round(Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v)));
+      return Math.max(Math.min(minDevFit(), Math.max(150, window.innerHeight - 300)), base);
+    };
     const saved = HX.prefs.get('bottomH', null);
     if (saved && saved >= 150 && saved <= 1200) app.style.setProperty('--bottom-h', clampDev(saved) + 'px');
     const hd = HX.h('div.dev-resize', { title: 'Drag up or down to resize the Devices / Clip panel · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
@@ -1587,9 +1677,9 @@
     hd.onpointerdown = (e) => {
       if (e.button !== 0) return;
       e.preventDefault(); hd.classList.add('dragging');
-      const y0 = e.clientY, h0 = dev.getBoundingClientRect().height;
+      const y0 = e.clientY, h0 = (HX.$('#bottomRow') || dev).getBoundingClientRect().height;
       const mv = (ev) => { app.style.setProperty('--bottom-h', clampDev(h0 + (y0 - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
-      const up = () => { hd.classList.remove('dragging'); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); HX.prefs.set('bottomH', Math.round(dev.getBoundingClientRect().height)); };
+      const up = () => { hd.classList.remove('dragging'); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); HX.prefs.set('bottomH', Math.round((HX.$('#bottomRow') || dev).getBoundingClientRect().height)); };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     };
     dev.style.position = dev.style.position || 'relative';

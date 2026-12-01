@@ -604,47 +604,98 @@
     tracks: (op) => [op.trackId],
   };
   HX.copyClip = function (clipId) {
-    const f = HX.findClip(clipId || S.ui.clipId);
-    if (!f) { HX.toast('Select a clip to copy'); return false; }
-    S.clipboard = { clip: cloneClip(f.clip), sourceTrackId: f.track.id, sourceClipId: f.clip.id };
-    HX.toast('Copied ' + f.clip.name);
+    const ids = clipId ? [clipId] : (HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []));
+    const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
+    if (!found.length) { HX.toast('Select a clip to copy'); return false; }
+    const minStart = Math.min(...found.map((f) => f.clip.start));
+    const entries = found.map((f) => ({
+      clip: cloneClip(f.clip),
+      sourceTrackId: f.track.id,
+      sourceClipId: f.clip.id,
+      offset: f.clip.start - minStart,
+    }));
+    S.clipboard = {
+      clip: entries[0].clip,
+      sourceTrackId: entries[0].sourceTrackId,
+      sourceClipId: entries[0].sourceClipId,
+      clips: entries,
+    };
+    HX.toast(entries.length > 1 ? ('Copied ' + entries.length + ' clips') : ('Copied ' + entries[0].clip.name));
     return true;
   };
   HX.cutClip = function (clipId) {
-    const f = HX.findClip(clipId || S.ui.clipId);
-    if (!f) { HX.toast('Select a clip to cut'); return false; }
+    const ids = clipId ? [clipId] : (HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []));
+    const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
+    if (!found.length) { HX.toast('Select a clip to cut'); return false; }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
-    S.clipboard = { clip: cloneClip(f.clip), sourceTrackId: f.track.id, sourceClipId: f.clip.id };
-    HX.commit('Cut ' + f.clip.name, [{
+    const minStart = Math.min(...found.map((f) => f.clip.start));
+    const entries = found.map((f) => ({
+      clip: cloneClip(f.clip),
+      sourceTrackId: f.track.id,
+      sourceClipId: f.clip.id,
+      offset: f.clip.start - minStart,
+    }));
+    S.clipboard = {
+      clip: entries[0].clip,
+      sourceTrackId: entries[0].sourceTrackId,
+      sourceClipId: entries[0].sourceClipId,
+      clips: entries,
+    };
+    const ops = found.map((f) => ({
       trackId: f.track.id,
       param: 'regionRemove',
       key: f.clip.id,
       before: { clip: cloneClip(f.clip), index: f.track.clips.indexOf(f.clip) },
       after: null,
-    }]);
-    HX.toast('Cut ' + f.clip.name);
+    }));
+    HX.commit(found.length > 1 ? ('Cut ' + found.length + ' clips') : ('Cut ' + found[0].clip.name), ops);
+    if (HX.setSelectedClips) HX.setSelectedClips([]);
+    HX.toast(found.length > 1 ? ('Cut ' + found.length + ' clips') : ('Cut ' + found[0].clip.name));
     return true;
   };
   HX.pasteClip = function (trackId, atBeat) {
     const cb = S.clipboard;
-    if (!cb || !cb.clip) { HX.toast('Nothing to paste — copy a clip first (⌘C)'); return false; }
+    if (!cb || (!cb.clip && !(cb.clips && cb.clips.length))) { HX.toast('Nothing to paste — copy a clip first (⌘C)'); return false; }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
-    const src = cb.clip;
-    const t = HX.track(trackId || S.ui.trackId) || HX.track(cb.sourceTrackId);
-    if (!t || t.isReturn || t.isMaster || (src.kind === 'midi' ? t.kind !== 'midi' : t.kind !== 'audio')) {
-      HX.toast('Select an ' + (src.kind === 'midi' ? 'MIDI' : 'audio') + ' track to paste ' + src.name);
-      return false;
-    }
+    const entries = (cb.clips && cb.clips.length)
+      ? cb.clips
+      : [{ clip: cb.clip, sourceTrackId: cb.sourceTrackId, sourceClipId: cb.sourceClipId, offset: 0 }];
     const at = Math.max(0, atBeat != null ? atBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)));
-    const newId = src.id + '.paste.' + (++pasteSeq);
-    const pasted = Object.assign(cloneClip(src), { id: newId, start: at });
-    HX.commit('Paste ' + src.name + ' at ' + (HX.bbtStr ? HX.bbtStr(at) : at.toFixed(2)), [{
-      trackId: t.id,
-      param: 'regionPaste',
-      key: newId,
-      before: null,
-      after: { clip: pasted, sourceRegionId: cb.sourceClipId, targetTrackId: t.id, start: at },
-    }]);
+    const multiTrack = new Set(entries.map((e) => e.sourceTrackId)).size > 1;
+    const ops = [];
+    const newIds = [];
+    for (const entry of entries) {
+      const src = entry.clip;
+      const t = multiTrack
+        ? (HX.track(entry.sourceTrackId) || HX.track(trackId || S.ui.trackId))
+        : (HX.track(trackId || S.ui.trackId) || HX.track(entry.sourceTrackId));
+      if (!t || t.isReturn || t.isMaster || (src.kind === 'midi' ? t.kind !== 'midi' : t.kind !== 'audio')) {
+        if (entries.length === 1) {
+          HX.toast('Select an ' + (src.kind === 'midi' ? 'MIDI' : 'audio') + ' track to paste ' + src.name);
+          return false;
+        }
+        continue;
+      }
+      const start = Math.max(0, at + (entry.offset || 0));
+      const newId = src.id + '.paste.' + (++pasteSeq);
+      const pasted = Object.assign(cloneClip(src), { id: newId, start });
+      newIds.push(newId);
+      ops.push({
+        trackId: t.id,
+        param: 'regionPaste',
+        key: newId,
+        before: null,
+        after: { clip: pasted, sourceRegionId: entry.sourceClipId, targetTrackId: t.id, start },
+      });
+    }
+    if (!ops.length) { HX.toast('No compatible track to paste into'); return false; }
+    HX.commit(
+      ops.length > 1
+        ? ('Paste ' + ops.length + ' clips at ' + (HX.bbtStr ? HX.bbtStr(at) : at.toFixed(2)))
+        : ('Paste ' + entries[0].clip.name + ' at ' + (HX.bbtStr ? HX.bbtStr(at) : at.toFixed(2))),
+      ops
+    );
+    if (HX.setSelectedClips && newIds.length) HX.setSelectedClips(newIds);
     return true;
   };
   HX.setClipLoop = function (clipId, on, repeats) {

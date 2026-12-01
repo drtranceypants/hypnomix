@@ -687,10 +687,20 @@
     setTimeout(() => document.addEventListener('pointerdown', onOutside), 0);
   }
 
-  /* Open the bottom Device view for the track & device that a DJ / Mini-FX control drives */
-  function openDeviceForControl(paramId) {
+  /* Open or toggle-close the bottom Device view for the track & device that a DJ / Mini-FX control drives */
+  let lastOpenedControl = null;
+  function openDeviceForControl(paramId, opts) {
     const s = sess();
     if (!s) return;
+    const app = document.getElementById('app');
+    const isBottomOpen = !!(app && !app.classList.contains('bottom-min'));
+    if ((!opts || opts.allowToggle !== false) && isBottomOpen && lastOpenedControl === paramId && HX.S && HX.S.ui && HX.S.ui.bottom === 'devices') {
+      lastOpenedControl = null;
+      if (HX.toggleBottom) HX.toggleBottom();
+      const djChainBtn = document.getElementById('djChain');
+      if (djChainBtn) djChainBtn.classList.remove('active');
+      return;
+    }
     const all = HX.allTracks ? HX.allTracks() : [];
     let targetTrack = null;
     let targetDevIdx = null;
@@ -727,7 +737,7 @@
       }
     }
     if (!targetTrack) return;
-    const app = document.getElementById('app');
+    lastOpenedControl = paramId;
     if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
     if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
     if (HX.select) HX.select(targetTrack.id);
@@ -832,7 +842,7 @@
       let moved = false;
       dial.classList.add('dragging');
       const move = (ev) => {
-        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 4) moved = true;
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 6) moved = true;
         if (!moved) return;
         const sens = ev.shiftKey ? 480 : 140;
         commitVal(startV + ((startY - ev.clientY) / sens) * span);
@@ -1031,7 +1041,16 @@
               style: { '--prism-delay': (-idx * 1.1) + 's' },
               oncontextmenu: (e) => { e.preventDefault(); openKnobEditor(k, e.currentTarget); },
             },
-              h('div.dj-knob-head', null,
+              h('div.dj-knob-head', {
+                title: 'Click to open or close this effect in Device View',
+                onclick: (e) => {
+                  if (state.midiLearn) return;
+                  if (e.target && e.target.closest && e.target.closest('.dj-knob-edit')) return;
+                  e.stopPropagation();
+                  if (state.mapMode) { state.mappingKnob = k.id; render(); return; }
+                  openDeviceForControl(k.id);
+                },
+              },
                 h('span.dj-knob-name', null, knobLabel(k)),
                 ccBadge(k.id),
                 h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id])),
@@ -1040,8 +1059,8 @@
               mapSummary ? h('span.dj-map-chip', { title: 'Click to edit mappings', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } }, mapSummary) : null,
               k.id === 'washout' ? h('div.dj-knob-sub', null,
                 h('button#djDrop', { type: 'button', class: cls(state.dropArmed && 'on'), 'data-action': 'drop', title: 'Return Washout to 0 on the next downbeat' }, state.dropArmed ? 'Drop Armed…' : 'Drop')) : null,
-              k.hasDriftOpts ? h('div.dj-knob-sub', null,
-                [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b) }, `${b}b`))) : null,
+              k.hasDriftOpts ? h('div.dj-knob-sub.drift-grid', null,
+                [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b), title: `LFO Drift cycle: ${b} bars` }, `${b}b`))) : null,
               k.hasDelayOpts ? h('div.dj-knob-sub.delay-grid', null,
                 DELAY_MODES.map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m, title: `Delay type: ${m}` }, m)),
                 DELAY_DIVS.map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d, title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}` }, d))) : null);
@@ -1176,8 +1195,23 @@
     });
   }
 
+  let djScaleObs = null;
+  function syncDjScale() {
+    const root = document.getElementById('viewDj');
+    if (!root || !root.clientHeight) return;
+    const sc = Math.max(0.76, Math.min(1.18, root.clientHeight / 580));
+    if (root.style && root.style.setProperty) root.style.setProperty('--dj-scale', sc.toFixed(3));
+  }
   HX.renderDj = render;
-  document.addEventListener('DOMContentLoaded', render);
+  document.addEventListener('DOMContentLoaded', () => {
+    render();
+    const root = document.getElementById('viewDj');
+    if (root && typeof ResizeObserver === 'function' && !djScaleObs) {
+      djScaleObs = new ResizeObserver(syncDjScale);
+      djScaleObs.observe(root);
+      syncDjScale();
+    }
+  });
   /* "on enable": opening DJ Mode links the bus (adding the plug-in when it is missing); a new session or engine re-links */
   const inDj = () => !!(HX.S && HX.S.ui && HX.S.ui.view === 'dj');
   if (HX.on) {

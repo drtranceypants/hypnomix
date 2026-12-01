@@ -6,7 +6,8 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 176;
-  let root, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let colMinW = COL;
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -112,9 +113,45 @@
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
+    const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
+    colMinW = (savedColW && savedColW >= 104 && savedColW <= 260) ? Math.round(savedColW) : COL;
+    if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
+    const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
+    const applyColW = (w, save) => {
+      colMinW = Math.max(104, Math.min(260, Math.round(w) || COL));
+      if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
+      const tracks = engine ? C().columns() : S.session.tracks;
+      if (grid && tracks) grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px';
+      sesWidthVal.textContent = colMinW + 'px';
+      if (save && HX.prefs) HX.prefs.set('sesColW', colMinW);
+    };
+    const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
+      type: 'range', min: '104', max: '260', step: '2', value: String(colMinW),
+      'aria-label': 'Session track width',
+      title: 'Drag to widen or narrow Session track columns · double-click to reset',
+      'data-info': 'Widen or narrow Session View columns · double-click to reset',
+      oninput: (e) => applyColW(parseInt(e.target.value, 10), true),
+      ondblclick: () => { sesWidthSlider.value = String(COL); applyColW(COL, false); if (HX.prefs) HX.prefs.set('sesColW', null); },
+    });
+    const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
+      type: 'button', 'data-info': 'Insert a new empty scene row at the bottom of Session View',
+      onclick: () => {
+        if (!S.scenes || engine) return;
+        S.scenes.push({ name: 'Scene ' + (S.scenes.length + 1), len: 16, slots: S.session.tracks.map(() => null) });
+        render();
+      },
+    }, '+ Scene');
+    const stopAllBtn = h('button.btn.ghost.sg-bar-btn', {
+      type: 'button', 'data-info': 'Stop all playing clips',
+      onclick: () => { if (engine) HX.stopAllClips && HX.stopAllClips(); else Object.keys(S.launched).forEach(HX.stopTrackClip); },
+    }, '■ Stop All');
+    sgBar = h('div.sg-bar', null,
+      h('label.hx-width-ctl', null, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal),
+      h('span', { style: { marginLeft: 'auto' } }),
+      addSceneBtn, stopAllBtn);
     scrollBox = h('div.sg-scroll', null, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
-    root.append(scrollBox, propsPanel, strip, mix);
+    root.append(sgBar, scrollBox, propsPanel, strip, mix);
     render();
   };
 
@@ -137,9 +174,29 @@
     if (!engine && propsPanel) propsPanel.hidden = true;
     if (engine) return renderEngine();
     const tracks = S.session.tracks;
-    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(118px, 1fr)) ' + SCN + 'px';
+    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px';
     grid.innerHTML = ''; slotEls = {}; navEls = {};
-    tracks.forEach((t) => grid.append(h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select (shift-click a range, ⌘-click one more)' }, h('i', { style: { background: t.color } }), t.name)));
+    tracks.forEach((t) => {
+      const colH = h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select (shift-click a range, ⌘-click one more)' }, h('i', { style: { background: t.color } }), t.name);
+      colH.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        if (!HX.openContextMenu) return;
+        HX.select(t.id);
+        HX.openContextMenu(e.clientX, e.clientY, [
+          { header: t.name },
+          { label: 'Stop Track Clips', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+          { label: t.mute ? 'Unmute Track' : 'Mute Track', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
+          { label: t.solo ? 'Unsolo Track' : 'Solo Track', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
+          { sep: true },
+          { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
+          { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
+          { sep: true },
+          { swatches: HX.STUDIO_COLORS, active: t.color, onPick: (col) => HX.edit({ trackId: t.id, param: 'color' }, col, t.name + ' color') },
+          { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
+        ], t.name + ' options');
+      });
+      grid.append(colH);
+    });
     grid.append(scenesHeaderCell());
     S.scenes.forEach((sc, si) => {
       tracks.forEach((t, ti) => {
@@ -149,9 +206,35 @@
           el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click or Enter to launch (quantised to the next bar) · ' + sc.name },
             h('i.tri'), h('span', null, s.name), h('i.prog'));
           el.addEventListener('click', () => { HX.select(t.id, s.clipId); HX.launch(t.id, si); });
+          el.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (!HX.openContextMenu) return;
+            HX.select(t.id, s.clipId);
+            HX.openContextMenu(e.clientX, e.clientY, [
+              { header: s.name },
+              { label: 'Launch Clip', run: () => HX.launch(t.id, si) },
+              { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+              { sep: true },
+              { label: 'Show Clip in Bottom Bar', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); S.ui.bottom = 'clip'; HX.emit('bottom'); } },
+              { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
+              { label: 'Duplicate to Next Scene', run: () => { if (S.scenes[si + 1]) { S.scenes[si + 1].slots[ti] = Object.assign({}, s); render(); HX.toast('Duplicated ' + s.name); } else HX.toast('No scene below'); } },
+              { sep: true },
+              { label: 'Remove Clip from Slot', danger: true, run: () => { sc.slots[ti] = null; render(); HX.toast('Removed ' + s.name); } },
+            ], s.name + ' slot actions');
+          });
         } else {
           el = h('div.slot.empty', { 'data-info': 'Empty slot · click to stop this track\'s clip' });
           el.addEventListener('click', () => { HX.select(t.id); HX.stopTrackClip(t.id); });
+          el.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (!HX.openContextMenu) return;
+            HX.select(t.id);
+            HX.openContextMenu(e.clientX, e.clientY, [
+              { header: t.name + ' · ' + sc.name },
+              { label: 'Insert Clip Here', run: () => { sc.slots[ti] = { name: t.name + ' ' + sc.name, clipId: t.id + '_s' + si + '_' + Date.now() }; render(); } },
+              { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+            ], 'Empty slot actions');
+          });
         }
         cell(el, t, si, ti, t.name + ', slot ' + (si + 1) + ' (' + sc.name + '), ' + (s ? s.name : 'empty'));
         slotEls[t.id + ':' + si] = el;
@@ -163,6 +246,19 @@
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, si, sc.name); },
         'data-info': 'Launch scene “' + sc.name + '” (' + n + ' clips) · double-click to edit name/tempo/meter · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sc.name), h('small', null, (sc.len / 4) + ' bars'));
+      scn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        if (!HX.openContextMenu) return;
+        HX.openContextMenu(e.clientX, e.clientY, [
+          { header: sc.name },
+          { label: 'Launch Scene', run: () => HX.launchScene(si) },
+          { label: 'Rename Scene…', run: () => editSceneName(scn, si, sc.name) },
+          { label: 'Duplicate Scene', kbd: '⌘D', run: () => { S.scenes.splice(si + 1, 0, { name: sc.name + ' (Copy)', len: sc.len, slots: sc.slots.map((x) => (x ? Object.assign({}, x) : null)) }); render(); HX.toast('Duplicated scene ' + sc.name); } },
+          { label: 'Insert Empty Scene', run: () => { S.scenes.splice(si + 1, 0, { name: 'Scene ' + (S.scenes.length + 1), len: 16, slots: tracks.map(() => null) }); render(); } },
+          { sep: true },
+          S.scenes.length > 1 && { label: 'Delete Scene', danger: true, run: () => { S.scenes.splice(si, 1); render(); HX.toast('Deleted scene ' + sc.name); } },
+        ], sc.name + ' scene options');
+      });
       cell(scn, null, si, tracks.length, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
       grid.append(scn);
     });
@@ -175,7 +271,7 @@
   const C = () => HX.cues;
   function renderEngine() {
     const tracks = C().columns(), rows = C().rows;
-    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(118px, 1fr)) ' + SCN + 'px';
+    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px';
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)' }, h('i', { style: { background: t.color } }), t.name)));
     grid.append(scenesHeaderCell());
@@ -524,32 +620,146 @@
     if (C().error) strip.append(h('span.hint.err', null, 'cue slots: ' + C().error));
   }
 
+  function findSend(t, re, fallbackIdx) {
+    const list = Array.isArray(t && t.sends) ? t.sends : [];
+    const byName = list.find((s) => s && re.test(s.name || ''));
+    if (byName) return byName;
+    if (list[fallbackIdx]) return list[fallbackIdx];
+    return null;
+  }
+
+  function makeMiniFader(t, labelPrefix) {
+    const cap = h('div.cap');
+    const fill = h('div.fill');
+    const fader = h('div.sg-fader', {
+      style: { '--c': t.color || 'var(--acc)' },
+      'data-info': labelPrefix + ' volume · drag up/down, shift = fine, double-click = 0 dB',
+      title: labelPrefix + ' volume (drag up/down · double-click 0 dB)',
+    }, h('div.track'), fill, cap);
+    HX.bindDrag(fader, () => ({ trackId: t.id, param: 'fader' }), {
+      toPos: HX.dbToPos,
+      fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10,
+      get sens() { return 1 / Math.max(40, (fader.clientHeight || 64) - 8); },
+      reset: 0,
+      label: (o, v) => labelPrefix + ' volume ' + HX.fmtDb(v) + ' dB',
+    });
+    return { fader, cap, fill };
+  }
+
   function renderMix(tracks) {
     mix.innerHTML = ''; mixRefs = {};
     tracks.forEach((t) => {
       const r = {};
-      r.meter = h('canvas', { style: { width: '6px', height: '22px' } });
-      r.vol = h('span.val'); r.pan = h('span.val', { style: { minWidth: '32px' } });
-      r.m = h('button.tog.m', { 'aria-label': 'Mute ' + t.name, onclick: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) }, 'M');
-      r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => HX.soloTrack(t, !!e.altKey) }, 'S');
+      const revSend = findSend(t, /reverb|hall|room|plate|verb/i, 0);
+      const dlySend = findSend(t, /delay|echo|dub|tape/i, 1);
+
+      /* 3 mini knobs: Reverb send, Delay send, Pan */
+      r.revK = h('div.knob.sm', {
+        style: { '--c': '#8eaab8' },
+        'data-info': t.name + ' Reverb send · drag up/down, double-click = off',
+        title: 'Reverb Send',
+      });
+      r.dlyK = h('div.knob.sm', {
+        style: { '--c': '#b098f0' },
+        'data-info': t.name + ' Delay send · drag up/down, double-click = off',
+        title: 'Delay Send',
+      });
+      r.panK = h('div.knob.sm.bi', {
+        style: { '--c': 'var(--acc)' },
+        'data-info': t.name + ' Pan · drag up/down, double-click = centre',
+        title: 'Pan',
+      });
+      if (revSend) {
+        r.revIdx = revSend.index;
+        HX.bindDrag(r.revK, () => ({ trackId: t.id, param: 'send', key: revSend.index }), {
+          toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10,
+          sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + revSend.name + ' ' + HX.fmtDb(val) + ' dB',
+        });
+      }
+      if (dlySend) {
+        r.dlyIdx = dlySend.index;
+        HX.bindDrag(r.dlyK, () => ({ trackId: t.id, param: 'send', key: dlySend.index }), {
+          toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10,
+          sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + dlySend.name + ' ' + HX.fmtDb(val) + ' dB',
+        });
+      }
+      HX.bindDrag(r.panK, () => ({ trackId: t.id, param: 'pan' }), {
+        min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v),
+      });
+
+      const knobsRow = h('div.sg-knobs', null,
+        h('div.sg-kitem', null, h('span.sg-klbl', null, 'Rev'), r.revK),
+        h('div.sg-kitem', null, h('span.sg-klbl', null, 'Dly'), r.dlyK),
+        h('div.sg-kitem', null, h('span.sg-klbl', null, 'Pan'), r.panK));
+
+      /* Mini vertical fader + live meter + readouts + M/S */
+      const mf = makeMiniFader(t, t.name);
+      r.fader = mf.fader; r.cap = mf.cap; r.fill = mf.fill;
+      r.meter = h('canvas.sg-meter');
+      r.vol = h('span.val');
+      r.pan = h('span.val.sg-pan-read');
+      r.m = h('button.tog.m', { 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
+      r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey); } }, 'S');
       HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
-      mix.append(h('div.cell.trk-cell', null, r.meter, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 } }, r.vol, r.pan), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', marginLeft: 'auto' } }, r.m, r.s)));
+
+      const faderRow = h('div.sg-fader-row', null,
+        h('div.sg-fader-stage', null, r.fader, r.meter),
+        h('div.sg-ctl-col', null, r.vol, r.pan, h('div.sg-togs', null, r.m, r.s)));
+
+      const cellEl = h('div.cell.trk-cell' + (HX.isTrackSelected(t.id) ? '.sel' : ''), {
+        'data-tid': t.id,
+        onpointerdown: (e) => { if (!e.target.closest || !e.target.closest('button')) HX.selectPress(e, t.id); },
+      }, knobsRow, faderRow);
+      r.cell = cellEl;
+      mix.append(cellEl);
       mixRefs[t.id] = r; sync(t);
     });
-    const m = S.session.master, r = { meter: h('canvas', { style: { width: '6px', height: '22px' } }), vol: h('span.val.sg-master-vol') };
+    const m = S.session.master;
+    const mf = makeMiniFader(m, 'Master');
+    const r = {
+      fader: mf.fader, cap: mf.cap, fill: mf.fill,
+      meter: h('canvas.sg-meter', { style: { width: '9px' } }),
+      vol: h('span.val.sg-master-vol'),
+    };
     HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
-    mix.append(h('div.cell.master-cell', { style: { width: SCN + 'px', flexBasis: SCN + 'px' } }, r.meter, h('span.label', null, 'Master'), r.vol));
+    mix.append(h('div.cell.master-cell', { style: { width: SCN + 'px', flexBasis: SCN + 'px' } },
+      h('div.sg-m-head', null, h('span.label', null, 'Master'), r.vol),
+      h('div.sg-fader-row', null,
+        h('div.sg-fader-stage', null, r.fader, r.meter),
+        h('div.sg-m-meta', null,
+          h('span.sg-m-sub', null, 'Out 1/2'),
+          h('span.sg-m-sub', null, 'Double-click 0 dB')))));
     mixRefs[m.id] = r; sync(m);
     if (scrollBox) mix.scrollLeft = scrollBox.scrollLeft;
   }
   function sync(t) {
     const r = mixRefs[t.id]; if (!r) return;
     r.vol.textContent = HX.fmtDb(t.faderDb);
+    const pos = HX.dbToPos ? HX.dbToPos(t.faderDb) : 0.75;
+    if (r.cap) r.cap.style.top = ((1 - pos) * 100).toFixed(2) + '%';
+    if (r.fill) r.fill.style.height = (pos * 100).toFixed(2) + '%';
     HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
-    r.pan && (r.pan.textContent = HX.fmtPan(t.pan));
+    if (r.pan) r.pan.textContent = HX.fmtPan(t.pan);
+    if (r.panK) {
+      r.panK.style.setProperty('--v', (((t.pan || 0) + 1) / 2).toFixed(3));
+      r.panK.title = 'Pan: ' + HX.fmtPan(t.pan);
+    }
+    if (r.revK && r.revIdx !== undefined) {
+      const sv = (t.sends || []).find((x) => x.index === r.revIdx);
+      const db = sv ? sv.db : -193;
+      r.revK.style.setProperty('--v', (HX.dbToPos ? HX.dbToPos(db) : 0).toFixed(3));
+      r.revK.title = 'Reverb: ' + HX.fmtDb(db) + ' dB';
+    }
+    if (r.dlyK && r.dlyIdx !== undefined) {
+      const sv = (t.sends || []).find((x) => x.index === r.dlyIdx);
+      const db = sv ? sv.db : -193;
+      r.dlyK.style.setProperty('--v', (HX.dbToPos ? HX.dbToPos(db) : 0).toFixed(3));
+      r.dlyK.title = 'Delay: ' + HX.fmtDb(db) + ' dB';
+    }
     r.m && r.m.classList.toggle('on', t.mute);
     r.s && r.s.classList.toggle('on', t.solo);
+    r.cell && r.cell.classList.toggle('sel', HX.isTrackSelected(t.id));
   }
 
   function syncLaunch() {
@@ -562,6 +772,7 @@
     S.scenes.forEach((sc, si) => S.session.tracks.forEach((t, ti) => { if (sc.slots[ti] && sc.slots[ti].clipId === S.ui.clipId) slotEls[t.id + ':' + si].classList.add('sel'); }));
     Object.values(slotEls).forEach(speak);
     HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
+    HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
   }
 
   function syncEngine() {
@@ -575,6 +786,7 @@
       speak(el);
     }
     HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
+    HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
   }
 
   HX.on('launch', () => grid && syncLaunch());
@@ -606,9 +818,18 @@
     }
     for (const id in mixRefs) {
       const cv = mixRefs[id].meter, t = HX.track(id);
-      if (!t) continue;
-      let c = mctx.get(cv); if (!c) { c = HX.fitCanvas(cv, 6, 22); mctx.set(cv, c); HX.watchVisible(cv); cv._ep = -1; }
-      HX.drawMeterIfChanged(cv, c, 6, 22, t.meter, { noTicks: true });
+      if (!t || !cv) continue;
+      const mw = Math.max(6, Math.round(cv.clientWidth || 7));
+      const mh = Math.max(22, Math.round(cv.clientHeight || 64));
+      let c = mctx.get(cv);
+      if (!c || cv._mw !== mw || cv._mh !== mh) {
+        cv.style.width = ''; cv.style.height = '';
+        c = HX.fitCanvas(cv, mw, mh);
+        cv.style.width = ''; cv.style.height = '';
+        cv._mw = mw; cv._mh = mh;
+        mctx.set(cv, c); HX.watchVisible(cv); cv._ep = -1;
+      }
+      HX.drawMeterIfChanged(cv, c, mw, mh, t.meter, { noTicks: true });
     }
   });
 })();

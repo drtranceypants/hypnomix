@@ -107,7 +107,7 @@
     S.ui.followPaused = false;
     syncFollow();
   };
-  let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, body, hdrRefs = {}, colors = {};
+  let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, body, zoomSliderEl = null, hScrollEl = null, hdrRefs = {}, colors = {};
 
   HX.on('theme', readColors);
   function readColors() {
@@ -387,10 +387,26 @@
     const topLeft = h('div', { style: { position: 'relative', overflow: 'hidden' } }, topCv, phTop);
     /* a button of the tools: its words in the status line (data-info) and as a tooltip (title), so it explains itself on hover */
     const tool = (sel, label, info, fn, attrs) => h('button.btn.ghost' + sel, Object.assign({ type: 'button', title: info, 'data-info': info, onclick: fn }, attrs || {}), label);
+    const ZOOM_MIN = 4, ZOOM_MAX = 120;
+    const zoomToSlider = (z) => Math.round(HX.clamp(Math.log(HX.clamp(z || 18, ZOOM_MIN, ZOOM_MAX) / ZOOM_MIN) / Math.log(ZOOM_MAX / ZOOM_MIN), 0, 1) * 100);
+    const sliderToZoom = (v) => ZOOM_MIN * Math.pow(ZOOM_MAX / ZOOM_MIN, HX.clamp(v / 100, 0, 1));
+    zoomSliderEl = h('input.hx-width-slider#arrWidthSlider', {
+      type: 'range', min: '0', max: '100', step: '1', value: String(zoomToSlider(S.ui.zoom)),
+      'aria-label': 'Arrangement track width (horizontal zoom)',
+      title: 'Drag to widen or narrow Arrangement tracks · double-click to Fit',
+      'data-info': 'Widen or narrow Arrangement tracks horizontally · double-click to fit the whole song',
+      oninput: (e) => {
+        const target = sliderToZoom(parseFloat(e.target.value) || 0);
+        const cur = S.ui.zoom || 18;
+        if (cur > 0) zoomBy(target / cur);
+      },
+      ondblclick: () => HX.zoomFit(),
+    });
     const tools = h('div.arr-tools', null,
       h('div.arr-zoom', { role: 'group', 'aria-label': 'Zoom in time' },
         h('span.label', { 'aria-hidden': 'true' }, 'Zoom'),
         tool('.zb#zoomOutBtn', '−', 'Zoom out: more of the song · key −, or pinch, or ⌘-scroll over the lanes', () => zoomBy(1 / TV.ZOOM_STEP), { 'aria-label': 'Zoom out' }),
+        zoomSliderEl,
         tool('.zb#zoomInBtn', '+', 'Zoom in: more detail · key +, or pinch, or ⌘-scroll over the lanes', () => zoomBy(TV.ZOOM_STEP), { 'aria-label': 'Zoom in' }),
         tool('#zoomFitBtn', 'Fit', 'Zoom to fit the whole song · key Z', () => HX.zoomFit(), { 'aria-label': 'Zoom to fit the whole song' })),
       h('div.arr-zoom', { role: 'group', 'aria-label': 'Track height' },
@@ -440,7 +456,22 @@
     lanesWrap = h('div.arr-lanes', null, lanesCv, ph, emptyHint);
     headers = h('div.arr-headers');
     body = h('div.arr-body', null, h('div.arr-grid', null, lanesWrap, headers));
-    root.append(body);
+    hScrollEl = h('input.arr-hscroll#arrHScroll', {
+      type: 'range', min: '0', max: '1000', step: '1', value: '0',
+      'aria-label': 'Scroll arrangement timeline horizontally',
+      title: 'Drag to scroll horizontally across the Arrangement timeline',
+      oninput: (e) => {
+        const w = (lanesWrap && lanesWrap.clientWidth) || 800;
+        const maxScroll = Math.max(0, (S.session.lengthBeats || 64) - w / Math.max(1, S.ui.zoom) + 8);
+        S.ui.scrollX = (parseFloat(e.target.value) / 1000) * maxScroll;
+        A.pauseFollow();
+        A.dirty = true;
+      },
+    });
+    const arrFoot = h('div.arr-foot', null,
+      h('div.arr-hscroll-wrap', null, hScrollEl),
+      h('div.hint', null, 'Drag slider to pan · Drag empty lane to select'));
+    root.append(body, arrFoot);
     bindLanes(); bindTop();
     body.addEventListener('scroll', () => { A.dirty = true; }, { passive: true });   // only the rows in view are drawn: the ones scrolled in need drawing
     new ResizeObserver(() => { A.dirty = true; if (!A.fitted && lanesWrap.clientWidth > 0) { A.fitted = true; HX.zoomFit(); } }).observe(lanesWrap);
@@ -611,6 +642,52 @@
     }
     el.append(h('i.chip', { style: { background: t.color } }), name, ctl, r.meter);
     if (HX.groups) HX.groups.decorateHeader(t, el, name);   /* group bus header / member indent: js/groups.js */
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!HX.isTrackSelected || !HX.isTrackSelected(t.id)) HX.select(t.id);
+      if (!HX.openContextMenu) return;
+      const items = [
+        { header: t.name },
+        !t.isMaster && { label: 'Rename', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
+        !t.isMaster && !t.isReturn && {
+          label: 'Duplicate Track',
+          run: () => {
+            if (!S.session) return;
+            const copy = JSON.parse(JSON.stringify(t));
+            copy.id = 't_' + Date.now();
+            copy.name = t.name + ' (Copy)';
+            copy.real = false;
+            (copy.clips || []).forEach((c, idx) => { c.id = copy.id + '_c' + idx; c.real = false; });
+            const ix = S.session.tracks.indexOf(t);
+            S.session.tracks.splice(ix >= 0 ? ix + 1 : S.session.tracks.length, 0, copy);
+            HX.select(copy.id);
+            HX.emit('session-light');
+            renderHeaders();
+            HX.toast('Duplicated ' + t.name);
+          },
+        },
+        !t.isMaster && { label: 'Delete Track', kbd: '⌫', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
+        { sep: true },
+        { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
+        { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
+        { label: 'Insert Return / Bus', kbd: '⌥⌘T', run: () => HX.addTrack && HX.addTrack('bus') },
+        { sep: true },
+        !t.isMaster && { label: t.mute ? 'Unmute Track' : 'Mute Track', kbd: 'M', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
+        !t.isMaster && { label: t.solo ? 'Unsolo Track' : 'Solo Track', kbd: 'S', checked: !!t.solo, run: () => HX.soloTrack(t, false) },
+        !t.isMaster && !t.isReturn && { label: t.arm ? 'Disarm Recording' : 'Arm for Recording', checked: !!t.arm, run: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name) },
+        { label: t.height <= TV.MIN ? 'Unfold Track Height' : 'Fold Track Height', run: () => { TV.set(t, t.height <= TV.MIN ? TV.DEF : TV.MIN); TV.save(); syncHeights(); } },
+        HX.auto && HX.auto.setMode && { label: 'Show Automation', kbd: 'A', run: () => HX.auto.setMode(true) },
+        !t.isMaster && { sep: true },
+        !t.isMaster && {
+          swatches: HX.STUDIO_COLORS, active: t.color, label: 'Track Color',
+          onPick: (col) => HX.edit({ trackId: t.id, param: 'color' }, col, t.name + ' color'),
+        },
+        !t.isMaster && !t.isReturn && HX.assignTrackColorToClips && { label: 'Assign Track Color to Clips', run: () => HX.assignTrackColorToClips(t) },
+        { sep: true },
+        { label: 'Add Device / Plug-in…', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); if (HX.openDevicePicker) HX.openDevicePicker(t, el); } },
+      ];
+      HX.openContextMenu(e.clientX, e.clientY, items, t.name + ' track options');
+    });
     el.append(ctl2, sizer(t, r));       /* the volume / pan row is hidden by the header's tier (css: .th-s) when the row is short */
     hdrRefs[t.id] = r;
     syncHeader(t);
@@ -796,7 +873,7 @@
   }
 
   function drawClip(ctx, t, c, x, y, w, hgt) {
-    const sel = S.ui.clipId === c.id;
+    const sel = HX.isClipSelected ? HX.isClipSelected(c.id) : S.ui.clipId === c.id;
     const head = hgt > 34 ? 12 : 0;
     const muted = c.muted || t.mute;
     const col = muted ? colors['--tx3'] : (c.color || t.color);
@@ -1094,6 +1171,8 @@
   /* ── interaction ── */
   function bindLanes() {
     bindZoom(lanesWrap);
+    const marqueeEl = h('div.arr-marquee', { hidden: true, 'aria-hidden': 'true' });
+    lanesWrap.append(marqueeEl);
     lanesWrap.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const rect = lanesWrap.getBoundingClientRect();
@@ -1104,13 +1183,98 @@
       if (hit.row.autoLane || hit.row.tempoLane) return HX.auto.pointerDown(e, hit, { rect, B, X, snap, lanesWrap });   // an automation point, or the tempo track
       if (hit.zone === 'xfade') return HX.xfade.pointerDown(e, hit, { rect, B, X, lanesWrap });
       const { row, c, zone } = hit;
-      HX.select(row.t.id, c && c.id);
-      if (!c) { HX.locate(snap(hit.beat)); return; }
-      lanesWrap.setPointerCapture(e.pointerId);
+      const mod = !!(e.metaKey || e.ctrlKey || e.shiftKey);
+      if (!c) {
+        /* Empty lane: click places playhead; click-and-drag draws Ableton-style rubber-band marquee selection across tracks & clips */
+        const baseIds = mod && HX.selectedClipIds ? HX.selectedClipIds() : [];
+        if (!mod) HX.select(row.t.id, null);
+        if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }
+        const startX = x, startY = y;
+        let draggingMarquee = false;
+        const updateMarquee = (cx, cy) => {
+          const x0 = Math.max(0, Math.min(startX, cx)), x1 = Math.max(0, Math.max(startX, cx));
+          const y0 = Math.max(0, Math.min(startY, cy)), y1 = Math.max(0, Math.max(startY, cy));
+          marqueeEl.hidden = false;
+          marqueeEl.style.left = x0 + 'px';
+          marqueeEl.style.top = y0 + 'px';
+          marqueeEl.style.width = Math.max(1, x1 - x0) + 'px';
+          marqueeEl.style.height = Math.max(1, y1 - y0) + 'px';
+          const b0 = Math.max(0, B(x0)), b1 = Math.max(0, B(x1));
+          const picked = baseIds.slice();
+          let firstTrack = row.t.id;
+          rows().forEach((r) => {
+            if (r.lane || r.autoLane || r.tempoLane || !r.t || !r.t.clips) return;
+            if (r.y + r.hgt < y0 || r.y > y1) return;
+            r.t.clips.forEach((cl) => {
+              if (cl.start + cl.len > b0 && cl.start < b1) {
+                if (!picked.includes(cl.id)) picked.push(cl.id);
+                if (!firstTrack) firstTrack = r.t.id;
+              }
+            });
+          });
+          if (HX.setSelectedClips) HX.setSelectedClips(picked, firstTrack);
+          S.ui.timeSel = { start: b0, end: b1 };
+          A.dirty = true;
+          HX.info(picked.length ? ('Selected ' + picked.length + (picked.length === 1 ? ' clip' : ' clips') + ' · ⌘C copy · ⌘D duplicate · ⌘L loop · 0 mute · ⌫ delete') : 'Drag across clips to select');
+        };
+        const mvM = (ev) => {
+          const cx = ev.clientX - rect.left, cy = ev.clientY - rect.top;
+          if (!draggingMarquee && Math.hypot(cx - startX, cy - startY) >= 4) draggingMarquee = true;
+          if (draggingMarquee) updateMarquee(cx, cy);
+        };
+        const upM = () => {
+          marqueeEl.hidden = true;
+          lanesWrap.removeEventListener('pointermove', mvM);
+          lanesWrap.removeEventListener('pointerup', upM);
+          lanesWrap.removeEventListener('pointercancel', upM);
+          if (!draggingMarquee) {
+            S.ui.timeSel = null;
+            HX.locate(snap(hit.beat));
+          }
+        };
+        lanesWrap.addEventListener('pointermove', mvM);
+        lanesWrap.addEventListener('pointerup', upM);
+        lanesWrap.addEventListener('pointercancel', upM);
+        return;
+      }
+      if (mod && zone === 'move' && HX.toggleClipSelection) {
+        HX.toggleClipSelection(row.t.id, c.id);
+        return;
+      }
+      const alreadyInMulti = HX.isClipSelected && HX.isClipSelected(c.id) && (HX.selectedClipIds ? HX.selectedClipIds().length > 1 : false);
+      if (!alreadyInMulti) HX.select(row.t.id, c.id);
+      if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }
       const sn = (b, ev) => HX.snapBeat(b, ev);                  // hold ⌘ (or ⌥) while dragging, or turn Snap off: no snapping
       const bx = (ev) => B(ev.clientX - rect.left);
       let moved = false, mv, up;
       if (zone === 'move') {
+        const selIds = alreadyInMulti && HX.selectedClipIds ? HX.selectedClipIds() : [c.id];
+        if (selIds.length > 1) {
+          const group = selIds.map((id) => HX.findClip(id)).filter(Boolean).map((f) => ({
+            c: f.clip, from: f.track, beforeStart: f.clip.start, beforeTrackId: f.track.id,
+          }));
+          const minStart = Math.min(...group.map((g) => g.beforeStart));
+          const anchorEntry = group.find((g) => g.c.id === c.id) || group[0];
+          const grabOff = hit.beat - anchorEntry.beforeStart;
+          mv = (ev) => {
+            if (Math.abs(ev.clientX - e.clientX) > 3 || Math.abs(ev.clientY - e.clientY) > 6) moved = true;
+            if (!moved) return;
+            const targetAnchor = Math.max(0, sn(bx(ev) - grabOff, ev));
+            const delta = Math.max(-minStart, targetAnchor - anchorEntry.beforeStart);
+            group.forEach((g) => {
+              HX.setLocal({ trackId: g.from.id, param: 'regionMove', key: g.c.id }, { trackId: g.from.id, start: Math.max(0, g.beforeStart + delta) });
+            });
+          };
+          up = () => {
+            if (!moved) { HX.select(row.t.id, c.id); HX.locate(snap(hit.beat)); return; }
+            const ops = group.filter((g) => Math.abs(g.c.start - g.beforeStart) > 1e-9).map((g) => ({
+              trackId: g.from.id, param: 'regionMove', key: g.c.id,
+              before: { trackId: g.beforeTrackId, start: g.beforeStart },
+              after: { trackId: g.from.id, start: g.c.start },
+            }));
+            if (ops.length) HX.commit('Move ' + ops.length + ' clips', ops);
+          };
+        } else {
         const grabOff = hit.beat - c.start, from = row.t, before = { trackId: from.id, start: c.start };
         const op = { trackId: from.id, param: 'regionMove', key: c.id };
         mv = (ev) => {
@@ -1128,6 +1292,7 @@
           if (after && (after.trackId !== before.trackId || Math.abs(after.start - before.start) > 1e-9))
             HX.commit('Move ' + c.name + (after.trackId !== before.trackId ? ' to ' + HX.track(after.trackId).name : ''), [Object.assign({}, op, { before, after })]);
         };
+        }
       } else if (zone === 'trimL' || zone === 'trimR') {
         const before = { start: c.start, len: c.len }, end = c.start + c.len, minLen = 1 / 16;
         const srcStart = c.real ? 0 : c.start - (c.offs || 0);                     // a mock clip cannot reach before its audio
@@ -1182,27 +1347,87 @@
       if (hit && hit.c && (hit.zone === 'fadeIn' || hit.zone === 'fadeOut')) { A.fades.resetFade(hit.row.t.id, hit.c, hit.zone); return; }
       if (S.ui.clipId) { S.ui.bottom = 'clip'; HX.emit('bottom'); }
     });
-    let clipMenu = null;
-    function closeClipMenu() {
-      if (!clipMenu) return;
-      const prev = clipMenu._prev;
-      clipMenu.remove();
-      document.removeEventListener('pointerdown', clipMenu._down, true);
-      document.removeEventListener('keydown', clipMenu._key, true);
-      clipMenu = null;
-      try { prev && prev.focus && prev.focus(); } catch (e) {}
+    function loopSelectionToClips(found) {
+      if (!found || !found.length || !S.session || !S.session.loop) return;
+      const start = Math.min(...found.map((f) => f.clip.start));
+      const end = Math.max(...found.map((f) => f.clip.start + f.clip.len));
+      if (end <= start) return;
+      S.session.loop.start = start;
+      S.session.loop.end = end;
+      S.session.loop.on = true;
+      HX.locate(start);
+      HX.emit('transport');
+      A.dirty = true;
+      HX.toast('Loop set to ' + HX.bbtStr(start) + ' – ' + HX.bbtStr(end));
     }
-    function openClipMenu(x, y, row, c) {
-      closeClipMenu();
-      const prev = document.activeElement;
-      const items = [];
-      if (c.kind === 'audio') {
+    HX.loopSelectedClips = () => {
+      const ids = HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []);
+      const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
+      if (found.length) loopSelectionToClips(found);
+      else HX.toast('Select one or more clips to loop');
+    };
+
+    function openClipMenu(x, y, row, c, clickBeat) {
+      if (!HX.openContextMenu) return;
+      const ids = HX.selectedClipIds && HX.isClipSelected && HX.isClipSelected(c.id) ? HX.selectedClipIds() : [c.id];
+      const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
+      const multi = found.length > 1;
+      const allMuted = found.every((f) => !!f.clip.muted);
+      const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length)));
+      const atBeat = snap(clickBeat != null ? clickBeat : HX.pos());
+      const canSplitHere = !multi && atBeat > c.start + 1e-6 && atBeat < c.start + c.len - 1e-6;
+
+      const items = [
+        { header: multi ? (found.length + ' Clips Selected') : c.name },
+        { label: multi ? ('Cut ' + found.length + ' Clips') : 'Cut', kbd: '⌘X', run: () => HX.cutClip && HX.cutClip(multi ? null : c.id) },
+        { label: multi ? ('Copy ' + found.length + ' Clips') : 'Copy', kbd: '⌘C', run: () => HX.copyClip && HX.copyClip(multi ? null : c.id) },
+        hasClipboard && { label: 'Paste at Playhead', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(row.t.id) },
+        { label: multi ? ('Duplicate ' + found.length + ' Clips') : 'Duplicate', kbd: '⌘D', run: () => HX.duplicateClip && HX.duplicateClip(multi ? null : c.id) },
+        { label: multi ? ('Delete ' + found.length + ' Clips') : 'Delete', kbd: '⌫', danger: true, run: () => {
+          const ops = found.map((f) => ({
+            trackId: f.track.id, param: 'regionRemove', key: f.clip.id,
+            before: { clip: Object.assign({}, f.clip), index: f.track.clips.indexOf(f.clip) }, after: null,
+          }));
+          HX.commit(multi ? ('Delete ' + found.length + ' clips') : ('Delete ' + c.name), ops);
+          if (HX.setSelectedClips) HX.setSelectedClips([]);
+        } },
+        { sep: true },
+        canSplitHere && { label: 'Split at ' + HX.bbtStr(atBeat), kbd: '⌘E', run: () => HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(atBeat), [{ trackId: row.t.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: atBeat }]) },
+        { label: 'Consolidate', kbd: '⌘J', run: () => HX.consolidateClip && HX.consolidateClip(c.id) },
+        { label: 'Loop Selection', kbd: '⌘L', run: () => loopSelectionToClips(found) },
+        !multi && { label: c.loop ? 'Unloop Clip' : 'Loop Clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) },
+        { sep: true },
+        { label: allMuted ? (multi ? 'Activate Clips' : 'Activate Clip') : (multi ? 'Deactivate Clips' : 'Deactivate Clip'), kbd: '0', run: () => {
+          const nextMute = !allMuted;
+          const ops = found.map((f) => ({ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: nextMute }));
+          HX.commit((nextMute ? 'Mute ' : 'Unmute ') + (multi ? found.length + ' clips' : c.name), ops);
+        } },
+        !multi && { label: 'Rename Clip…', run: () => {
+          const next = typeof prompt === 'function' ? prompt('Rename clip:', c.name) : null;
+          if (next && next.trim()) { c.name = next.trim(); A.dirty = true; HX.emit('session-light'); }
+        } },
+        !multi && { label: 'Show Clip in Bottom Bar', run: () => {
+          const app = HX.$('#app');
+          if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+          S.ui.bottom = 'clip'; HX.emit('bottom');
+        } },
+        {
+          swatches: HX.STUDIO_COLORS, active: c.color || row.t.color, label: 'Clip Color',
+          onPick: (col) => {
+            found.forEach((f) => { f.clip.color = col; });
+            A.dirty = true;
+            HX.toast(multi ? ('Colored ' + found.length + ' clips') : ('Colored ' + c.name));
+          },
+        },
+      ];
+      if (!multi && c.kind === 'audio') {
+        items.push({ sep: true });
         items.push({ label: 'Normalize…', run: () => HX.normalizeClip && HX.normalizeClip(c.id) });
         if (HX.batchd && HX.batchd.canReverse()) {
-          items.push({ label: 'Reverse region', run: () => HX.batchd.reverseRegion(row.t, c) });
+          items.push({ label: 'Reverse Clip', run: () => HX.batchd.reverseRegion(row.t, c) });
         }
         if (HX.batchd && HX.batchd.canSlip()) {
-          items.push({ label: 'Slip audio…', run: () => {
+          items.push({ label: 'Slip Audio…', run: () => {
             const ans = typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null;
             if (ans == null) return;
             const beats = Number(ans);
@@ -1211,45 +1436,67 @@
           } });
         }
         if (HX.sliceMidi && HX.sliceMidi.menuItems) {
-          items.push(...HX.sliceMidi.menuItems(row.t, c));
+          HX.sliceMidi.menuItems(row.t, c).forEach((si) => items.push(si));
         }
       }
-      items.push({ label: 'Duplicate', run: () => HX.duplicateClip && HX.duplicateClip(c.id) });
-      items.push({ label: 'Consolidate', run: () => HX.consolidateClip && HX.consolidateClip(c.id) });
-      items.push({ label: 'Copy (⌘C)', run: () => HX.copyClip && HX.copyClip(c.id) });
-      items.push({ label: 'Cut (⌘X)', run: () => HX.cutClip && HX.cutClip(c.id) });
-      if (S.clipboard && S.clipboard.clip) {
-        items.push({ label: 'Paste at playhead (⌘V)', run: () => HX.pasteClip && HX.pasteClip(row.t.id) });
-      }
-      items.push({ label: c.loop ? 'Unloop clip' : 'Loop clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) });
-      items.push({ label: c.muted ? 'Unmute' : 'Mute', run: () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: row.t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]) });
-      items.push({ label: 'Delete', run: () => HX.commit('Delete ' + c.name, [{ trackId: row.t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: row.t.clips.indexOf(c) }, after: null }]) });
-      const btns = items.map((it) => h('button.clip-menu-item', { type: 'button', role: 'menuitem', onclick: () => { closeClipMenu(); it.run(); } }, it.label));
-      const menu = h('div.clip-menu', { role: 'menu', 'aria-label': c.name + ' actions', style: { left: Math.min(x, Math.max(8, innerWidth - 180)) + 'px', top: Math.min(y, Math.max(8, innerHeight - 140)) + 'px' } }, btns);
-      menu._prev = prev;
-      menu._down = (ev) => { if (!menu.contains(ev.target)) closeClipMenu(); };
-      menu._key = (ev) => {
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeClipMenu(); return; }
-        if (ev.key === 'Tab') { closeClipMenu(); return; }
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-          ev.preventDefault(); ev.stopPropagation();
-          const i = btns.indexOf(document.activeElement);
-          btns[(i + (ev.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length].focus();
-        }
-      };
-      clipMenu = menu;
-      document.body.append(menu);
-      document.addEventListener('pointerdown', menu._down, true);
-      document.addEventListener('keydown', menu._key, true);
-      if (btns[0]) btns[0].focus();
+      HX.openContextMenu(x, y, items, c.name + ' actions');
     }
+
+    function openEmptyLaneMenu(x, y, row, beat) {
+      if (!HX.openContextMenu) return;
+      const at = Math.max(0, snap(beat));
+      const t = row.t;
+      const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length)));
+      const items = [
+        { header: t.name + ' · ' + HX.bbtStr(at) },
+        hasClipboard && !t.isReturn && !t.isMaster && { label: 'Paste Here', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(t.id, at) },
+        t.kind === 'midi' && !t.isReturn && !t.isMaster && {
+          label: 'Insert Empty MIDI Clip', kbd: '⇧⌘M',
+          run: () => {
+            const id = t.id + '_midi_' + Date.now();
+            const len = Math.max(4, snapBeats() * 4);
+            const clipObj = { id, name: t.name + ' MIDI', kind: 'midi', start: at, len, color: t.color, notes: [] };
+            t.clips = t.clips || [];
+            t.clips.push(clipObj);
+            HX.select(t.id, id);
+            S.ui.bottom = 'clip';
+            HX.emit('bottom');
+            A.dirty = true;
+            HX.toast('Inserted MIDI clip at ' + HX.bbtStr(at));
+          },
+        },
+        t.kind === 'audio' && !t.isReturn && !t.isMaster && { label: 'Import Audio Here…', run: () => openImport && openImport() },
+        { sep: true },
+        { label: 'Set Playhead Here', run: () => HX.locate(at) },
+        HX.locators && HX.locators.add && { label: 'Add Locator Here', run: () => HX.locators.add(at) },
+        { label: 'Select All Clips', kbd: '⌘A', run: () => {
+          const allIds = [];
+          (S.session.tracks || []).forEach((tr) => (tr.clips || []).forEach((cl) => allIds.push(cl.id)));
+          if (HX.setSelectedClips) HX.setSelectedClips(allIds);
+          A.dirty = true;
+          HX.toast('Selected ' + allIds.length + ' clips');
+        } },
+        { sep: true },
+        { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
+        { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
+        { label: 'Insert Return / Bus', kbd: '⌥⌘T', run: () => HX.addTrack && HX.addTrack('bus') },
+        { sep: true },
+        { label: 'Grid & Snap Options…', run: () => openGridMenu(x, y) },
+      ];
+      HX.openContextMenu(x, y, items, t.name + ' lane actions');
+    }
+
     lanesWrap.addEventListener('contextmenu', (e) => {
       const rect = lanesWrap.getBoundingClientRect();
       const hit = hitAt(e.clientX - rect.left, e.clientY - rect.top);
-      if (!hit || !hit.c) return;
+      if (!hit || !hit.row || !hit.row.t) return;
       e.preventDefault();
-      HX.select(hit.row.t.id, hit.c.id);
-      openClipMenu(e.clientX, e.clientY, hit.row, hit.c);
+      if (hit.c) {
+        if (!HX.isClipSelected || !HX.isClipSelected(hit.c.id)) HX.select(hit.row.t.id, hit.c.id);
+        openClipMenu(e.clientX, e.clientY, hit.row, hit.c, hit.beat);
+      } else {
+        openEmptyLaneMenu(e.clientX, e.clientY, hit.row, hit.beat);
+      }
     });
     const CURSOR = { move: 'default', trimL: 'w-resize', trimR: 'e-resize', fadeIn: 'col-resize', fadeOut: 'col-resize', gain: 'ns-resize', xfade: 'ew-resize' };
     const INFO = {
@@ -1318,18 +1565,39 @@
 
   let dupSeq = 0, consSeq = 0;
   HX.duplicateClip = function (clipId) {
-    const f = HX.findClip(clipId || S.ui.clipId);
-    if (!f) { HX.toast('Select a clip to duplicate'); return false; }
-    const c = f.clip, t = f.track;
-    const newId = c.id + '.dup' + (++dupSeq);
-    const start = c.start + c.len;
-    return HX.commit('Duplicate ' + c.name, [{
-      trackId: t.id,
-      param: 'regionDuplicate',
-      key: c.id,
-      before: null,
-      after: { id: newId, start, len: c.len, clip: Object.assign({}, c) },
-    }]);
+    const ids = clipId ? [clipId] : (HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []));
+    const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
+    if (!found.length) { HX.toast('Select a clip to duplicate'); return false; }
+    if (found.length === 1) {
+      const c = found[0].clip, t = found[0].track;
+      const newId = c.id + '.dup' + (++dupSeq);
+      const start = c.start + c.len;
+      return HX.commit('Duplicate ' + c.name, [{
+        trackId: t.id,
+        param: 'regionDuplicate',
+        key: c.id,
+        before: null,
+        after: { id: newId, start, len: c.len, clip: Object.assign({}, c) },
+      }]);
+    }
+    const minStart = Math.min(...found.map((f) => f.clip.start));
+    const maxEnd = Math.max(...found.map((f) => f.clip.start + f.clip.len));
+    const shift = Math.max(0.25, maxEnd - minStart);
+    const newIds = [];
+    const ops = found.map((f) => {
+      const c = f.clip, newId = c.id + '.dup' + (++dupSeq);
+      newIds.push(newId);
+      return {
+        trackId: f.track.id,
+        param: 'regionDuplicate',
+        key: c.id,
+        before: null,
+        after: { id: newId, start: c.start + shift, len: c.len, clip: Object.assign({}, c) },
+      };
+    });
+    const res = HX.commit('Duplicate ' + found.length + ' clips', ops);
+    if (HX.setSelectedClips && newIds.length) HX.setSelectedClips(newIds);
+    return res;
   };
   HX.consolidateClip = function (clipId) {
     const f = HX.findClip(clipId || S.ui.clipId);
@@ -1384,7 +1652,18 @@
     if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+      if (hasTextSel()) return;
+      e.preventDefault();
+      const allIds = [];
+      (S.session.tracks || []).forEach((tr) => (tr.clips || []).forEach((cl) => allIds.push(cl.id)));
+      if (HX.setSelectedClips) HX.setSelectedClips(allIds);
+      A.dirty = true;
+      HX.toast('Selected ' + allIds.length + ' clips');
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      if (HX.loopSelectedClips) HX.loopSelectedClips();
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
       if (hasTextSel()) return;
       e.preventDefault();
       if (HX.copyClip) HX.copyClip();
@@ -1417,7 +1696,11 @@
       nudgeSelectedClip(e.key === 'ArrowLeft' ? -1 : 1, e.altKey);
     } else if (f && (HX.matchAction ? HX.matchAction(e, 'deleteClip') : (!mod && (e.key === 'Delete' || e.key === 'Backspace')))) {
       e.preventDefault();
-      HX.commit('Delete ' + f.clip.name, [{ trackId: f.track.id, param: 'regionRemove', key: f.clip.id, before: { clip: Object.assign({}, f.clip), index: f.track.clips.indexOf(f.clip) }, after: null }]);
+      const selIds = HX.selectedClipIds ? HX.selectedClipIds() : [f.clip.id];
+      const found = selIds.map((id) => HX.findClip(id)).filter(Boolean);
+      const ops = found.map((x) => ({ trackId: x.track.id, param: 'regionRemove', key: x.clip.id, before: { clip: Object.assign({}, x.clip), index: x.track.clips.indexOf(x.clip) }, after: null }));
+      HX.commit(found.length > 1 ? ('Delete ' + found.length + ' clips') : ('Delete ' + f.clip.name), ops);
+      if (HX.setSelectedClips) HX.setSelectedClips([]);
     } else if (!mod && e.altKey && !e.shiftKey) {
       if (e.code === 'Digit1' || e.key === '1') { e.preventDefault(); stepGrid(1); }
       else if (e.code === 'Digit2' || e.key === '2') { e.preventDefault(); stepGrid(-1); }
@@ -1425,7 +1708,14 @@
       else if (e.code === 'Digit4' || e.key === '4') { e.preventDefault(); toggleSnap(); }
     } else if (!mod && f && e.key === '0') {
       e.preventDefault();
-      HX.commit((f.clip.muted ? 'Unmute ' : 'Mute ') + f.clip.name, [{ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: !f.clip.muted }]);
+      const selIds = HX.selectedClipIds ? HX.selectedClipIds() : [f.clip.id];
+      const found = selIds.map((id) => HX.findClip(id)).filter(Boolean);
+      const nextMute = !found.every((x) => !!x.clip.muted);
+      const ops = found.map((x) => ({ trackId: x.track.id, param: 'regionMute', key: x.clip.id, before: !!x.clip.muted, after: nextMute }));
+      HX.commit((nextMute ? 'Mute ' : 'Unmute ') + (found.length > 1 ? found.length + ' clips' : f.clip.name), ops);
+    } else if (e.key === 'Escape' && S.ui.clipSel && S.ui.clipSel.length > 1) {
+      if (HX.setSelectedClips) HX.setSelectedClips(S.ui.clipId ? [S.ui.clipId] : []);
+      A.dirty = true;
     }
   });
 
@@ -1718,7 +2008,19 @@
       const next = A.pageScroll(beat, S.ui.scrollX, S.ui.zoom, w, S.session.lengthBeats);
       if (next !== S.ui.scrollX) { S.ui.scrollX = next; A.dirty = true; }
     }
-    if (A.dirty) { A.dirty = false; draw(); }
+    if (A.dirty) {
+      A.dirty = false;
+      draw();
+      if (zoomSliderEl && document.activeElement !== zoomSliderEl) {
+        const z = HX.clamp(S.ui.zoom || 18, 4, 120);
+        zoomSliderEl.value = String(Math.round(Math.log(z / 4) / Math.log(120 / 4) * 100));
+      }
+      if (hScrollEl && document.activeElement !== hScrollEl) {
+        const maxScroll = Math.max(0, (S.session.lengthBeats || 64) - w / Math.max(1, S.ui.zoom) + 8);
+        hScrollEl.disabled = maxScroll <= 0.01;
+        hScrollEl.value = maxScroll > 0.01 ? String(Math.round(HX.clamp(S.ui.scrollX / maxScroll, 0, 1) * 1000)) : '0';
+      }
+    }
     const x = X(beat);
     const vis = x >= 0 && x <= w;
     ph.style.display = phTop.style.display = vis ? '' : 'none';

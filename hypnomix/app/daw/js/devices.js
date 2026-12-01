@@ -224,6 +224,35 @@
     root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), chainsBtn, tabs));
     chain = h('div.dev-chain');
     root.append(chain);
+    let vizRaf = 0;
+    const syncDevScale = () => {
+      if (!chain || !chain.style || !chain.style.setProperty) return;
+      const ch = chain.clientHeight || 195;
+      const uiSc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+      const headH = Math.round(22 * uiSc);
+      const bodyH = Math.max(82, ch - headH - 18);
+      /* Compute knob size so 2 rows of knobs + labels + values always fit inside .dev-b without touching .dev-t,
+         while expanding proportionally when the user drags the Devices bar taller. */
+      const labelAndValOverhead = Math.round(64 * uiSc);
+      const availForKnobs = Math.max(40, bodyH - labelAndValOverhead);
+      const knobPx = HX.clamp(availForKnobs / 2, 20, 56);
+      const sc = HX.clamp(bodyH / (168 * Math.min(1.25, uiSc)), 0.78, 1.85);
+      chain.style.setProperty('--dev-scale', sc.toFixed(3));
+      chain.style.setProperty('--dev-knob', knobPx.toFixed(1) + 'px');
+      if (!vizRaf && typeof requestAnimationFrame === 'function') {
+        vizRaf = requestAnimationFrame(() => {
+          vizRaf = 0;
+          chain.querySelectorAll('.dev').forEach((card) => {
+            if (card._viz) drawViz(card._viz.cv, card._viz.d, card._viz.t);
+          });
+        });
+      }
+    };
+    root._syncDevScale = syncDevScale;
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncDevScale).observe(chain);
+    }
+    if (HX.on) HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncDevScale); });
     render();
   };
 
@@ -300,6 +329,7 @@
       'data-info': live ? ('Add a plug-in from the engine\'s list to ' + t.name) : ('Add a device to ' + t.name + ' (or double-click one in the browser)'),
     }, h('b', null, '+'), 'Add a plug-in', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
     chain.append(add);
+    if (root && root._syncDevScale) root._syncDevScale();
   }
   HX.renderDevices = render;
   HX.openDevicePicker = (t, anchor) => {
@@ -641,6 +671,49 @@
       ? h('button.dev-pre', { 'aria-label': 'Presets of ' + d.name, 'data-info': d.name + ' · its own presets' + (hasDef ? ' and default settings' : ''), onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); } }, 'Presets')
       : null;
     const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, edBtn, del);
+    title.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!HX.openContextMenu) return;
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: d.name },
+        { label: d.on ? 'Deactivate / Bypass Device' : 'Activate Device', checked: !!d.on, run: flip },
+        { label: 'Duplicate Device', kbd: '⌘D', run: () => {
+          if (d.real && HX.liveEngine && HX.liveEngine.addPlugin) {
+            HX.toast('Add another ' + d.name + ' from the plug-in picker');
+            if (HX.openDevicePicker) HX.openDevicePicker(t, title);
+          } else {
+            const copy = JSON.parse(JSON.stringify(d));
+            copy.id = 'dev_' + Date.now();
+            t.devices.splice(di + 1, 0, copy);
+            if (HX.emit) HX.emit('devices', t.id);
+            render();
+            HX.toast('Duplicated ' + d.name);
+          }
+        } },
+        { label: 'Reset Parameters to Default', run: () => {
+          let changed = 0;
+          (d.params || []).forEach((p, pi) => {
+            if (p.def !== undefined && Math.abs(p.v - p.def) > 1e-6) {
+              HX.edit(Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null), p.def, d.name + ' ' + p.n + ' default');
+              changed++;
+            }
+          });
+          HX.toast(changed ? ('Reset ' + d.name + ' to defaults') : (d.name + ' is already at defaults'));
+        } },
+        pre && { label: 'Presets…', run: () => presetMenu(t, d, title) },
+        { sep: true },
+        { label: 'Add Device After…', run: () => HX.openDevicePicker && HX.openDevicePicker(t, title) },
+        { label: 'Map to DJ Macro…', run: () => {
+          if (HX.setView) HX.setView('dj');
+          setTimeout(() => { const b = document.getElementById('djMapMode'); if (b && !b.classList.contains('active')) b.click(); }, 80);
+        } },
+        { sep: true },
+        { label: 'Delete Device', kbd: '⌫', danger: true, run: () => {
+          if (d.real && HX.liveEngine && HX.liveEngine.removePlugin) HX.liveEngine.removePlugin(t, d);
+          else { t.devices.splice(di, 1); if (HX.emit) HX.emit('devices', t.id); render(); HX.toast('Removed ' + d.name); }
+        } },
+      ], d.name + ' device options');
+    });
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
@@ -985,8 +1058,12 @@
 
   function drawViz(cv, d, t) {
     if (!cv.isConnected) return;
-    const w = cv.clientWidth || 200, hh = cv.clientHeight || 110;
+    cv.style.width = '';
+    cv.style.height = '';
+    const w = Math.max(120, Math.round(cv.clientWidth || 200)), hh = Math.max(84, Math.round(cv.clientHeight || 110));
     const ctx = HX.fitCanvas(cv, w, hh);
+    cv.style.width = '';
+    cv.style.height = '';
     const grid = HX.css('--grid2'), tx3 = HX.css('--tx3'), acc = d.on ? HX.css('--acc') : HX.css('--tx3');
     ctx.clearRect(0, 0, w, hh);
     ctx.strokeStyle = grid; ctx.lineWidth = 1;

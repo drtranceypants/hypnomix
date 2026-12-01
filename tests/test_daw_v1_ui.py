@@ -92,16 +92,18 @@ class HeadersMatchLanes(unittest.TestCase):
 
 
 class GuiAuditPolish(unittest.TestCase):
-    def test_history_and_log_live_in_bottom_bar_not_chat_header(self):
+    def test_history_and_log_live_in_assistant_menu_not_chat_header_tabs(self):
         html = read("index.html")
         toggles = html[html.index('id="panelToggles"'):html.index('</div>', html.index('id="panelToggles"'))]
-        i_ai = toggles.index('id="togAssistant"')
-        i_hist = toggles.index('id="togHistory"')
-        i_log = toggles.index('id="togLog"')
-        self.assertTrue(i_ai < i_hist < i_log)
+        self.assertIn('id="togAssistant"', toggles)
+        self.assertNotIn('id="togHistory"', toggles)
+        self.assertNotIn('id="togLog"', toggles)
         as_js = read("js/assistant.js")
         mount = as_js[as_js.index("HX.mountAssistant = function"):as_js.index("function svg(")]
         self.assertNotIn("h('div.seg'", mount)
+        self.assertIn("asMenuBtn", mount)
+        self.assertIn("Undo History", mount)
+        self.assertIn("Engine Log", mount)
 
     def test_live_css_ptog_is_scoped_to_device_params_and_status_bar_has_min_height(self):
         live = read("css/live.css")

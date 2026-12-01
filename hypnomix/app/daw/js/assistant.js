@@ -27,22 +27,67 @@
     root = HX.$('#assistant');
     root.innerHTML = '';
     const min = h('button.tbtn', { 'data-info': 'Hide the Assistant panel · ⌥⌘A brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
+    const dockBottomBtn = h('button.tbtn#asDockBottom', {
+      type: 'button',
+      'aria-label': 'Align AI Chat alongside Devices bar',
+      'aria-pressed': 'false',
+      title: 'Line up AI Chat with the bottom Devices bar (wide reading mode — drag right edge to widen)',
+      'data-info': 'Dock AI Chat alongside the bottom Devices / Plugin bar so you can widen it horizontally',
+      onclick: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(),
+    }, svg('M2 3h12v10H2zM7 3v10'));
     modeEl = h('span.as-mode', { hidden: true });
-    tagEl = h('span.demo-tag', { 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO');
-    root.append(h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), modeEl, tagEl, min));
+    tagEl = h('span.demo-tag', { hidden: true, 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO');
+    const menuBtn = h('button.as-menu-btn#asMenuBtn', {
+      type: 'button', 'aria-haspopup': 'menu',
+      title: 'Assistant menu: Chat, Undo History, Engine Log & Layout',
+      'data-info': 'Switch between AI Chat, Undo History, and Engine Log',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (!HX.openContextMenu) return;
+        const r = menuBtn.getBoundingClientRect ? menuBtn.getBoundingClientRect() : { left: e.clientX, bottom: e.clientY };
+        const curTab = tab || 'chat';
+        const isBot = !!(HX.$('#app') && HX.$('#app').classList.contains('as-bottom-dock'));
+        HX.openContextMenu(r.left, r.bottom + 4, [
+          { header: R.on ? 'Assistant · Live' : 'Assistant · Demo' },
+          { label: 'AI Chat', checked: curTab === 'chat', run: () => setTab('chat') },
+          { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
+          { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
+          { sep: true },
+          { label: 'Align with Devices Bar', checked: isBot, run: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock() },
+          { label: 'Hide Assistant', kbd: '⌥⌘A', run: () => HX.toggleDock && HX.toggleDock() },
+        ], 'Assistant menu');
+      },
+    }, 'Menu ▾');
+    const headEl = h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), menuBtn, modeEl, tagEl, dockBottomBtn, min);
+    root.append(headEl);
     body = h('div.as-body');
     root.append(body);
     pal = h('div.palette', { hidden: true });
     input = h('input', { placeholder: 'Ask, or type a command…', spellcheck: 'false', 'data-info': 'Command palette + chat · ⌘K · ↑↓ choose · ⏎ run · Esc close' });
-    root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
+    const inputWrap = h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K')));
+    root.append(inputWrap);
     bindInput();
     setTag();
-    /* the splitter between Library (above) and AI Chat (below): AI Chat defaults to its compact minimal height unless
-       the user drags the divider further up (sets --as-h, persisted in prefs); double-click snaps back to minimal height */
+    /* the splitter between Library (above) and AI Chat (below): AI Chat auto-fits its initial text without scrolling unless
+       the user drags the divider further up (sets --as-h, persisted in prefs); double-click snaps back to fit height */
     const app = HX.$('#app'), col = HX.$('#sidecol') || root.parentElement;
+    const fitDefaultHeight = () => {
+      if (!col || !app || app.classList.contains('as-bottom-dock')) return;
+      const ch = (col.getBoundingClientRect && col.getBoundingClientRect().height) || window.innerHeight || 720;
+      const headH = (headEl.getBoundingClientRect && headEl.getBoundingClientRect().height) || 32;
+      const inH = (inputWrap.getBoundingClientRect && inputWrap.getBoundingClientRect().height) || 44;
+      const bodyNeed = body.scrollHeight || 160;
+      const ideal = Math.ceil(headH + bodyNeed + inH + 14);
+      const maxDefault = Math.max(210, Math.round(ch * 0.72));
+      const fitted = Math.max(210, Math.min(maxDefault, ideal));
+      if (col.style && col.style.setProperty) col.style.setProperty('--as-default-h', fitted + 'px');
+      return fitted;
+    };
     const minAsH = () => {
+      const fitted = fitDefaultHeight();
+      if (fitted) return fitted;
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-      return Math.round(Math.max(210, Math.min(320, 232 * sc)));
+      return Math.round(Math.max(210, Math.min(340, 240 * sc)));
     };
     const clampAs = (v) => {
       const ch = (col && col.getBoundingClientRect().height) || window.innerHeight;
@@ -51,10 +96,10 @@
     };
     const savedAs = HX.prefs ? HX.prefs.get('assistantH', null) : null;
     if (savedAs && savedAs >= 160 && savedAs <= 1600) app.style.setProperty('--as-h', clampAs(savedAs) + 'px');
-    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: default compact height', role: 'separator', 'aria-orientation': 'horizontal' });
-    vResizer.ondblclick = () => { app.style.removeProperty('--as-h'); HX.prefs && HX.prefs.set('assistantH', null); };
+    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: default fit height', role: 'separator', 'aria-orientation': 'horizontal' });
+    vResizer.ondblclick = () => { app.style.removeProperty('--as-h'); HX.prefs && HX.prefs.set('assistantH', null); fitDefaultHeight(); };
     vResizer.onpointerdown = (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || app.classList.contains('as-bottom-dock')) return;
       e.preventDefault();
       vResizer.classList.add('dragging');
       const startY = e.clientY, startH = root.getBoundingClientRect().height;
@@ -69,6 +114,65 @@
       window.addEventListener('pointerup', up);
     };
     root.append(vResizer);
+
+    /* Right-edge horizontal resize handle used when AI Chat is aligned with the bottom Devices bar */
+    const wResizer = h('div.as-w-resize', { title: 'Drag right or left to widen AI Chat across the bottom bar · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
+    wResizer.ondblclick = () => { app.style.removeProperty('--as-bot-w'); HX.prefs && HX.prefs.set('assistantBotW', null); };
+    wResizer.onpointerdown = (e) => {
+      if (e.button !== 0 || !app.classList.contains('as-bottom-dock')) return;
+      e.preventDefault();
+      wResizer.classList.add('dragging');
+      const startX = e.clientX, startW = root.getBoundingClientRect().width;
+      const clampW = (w) => Math.round(Math.max(240, Math.min(Math.max(320, window.innerWidth - 260), w)));
+      const move = (ev) => { app.style.setProperty('--as-bot-w', clampW(startW + (ev.clientX - startX)) + 'px'); };
+      const up = () => {
+        wResizer.classList.remove('dragging');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        if (HX.prefs) HX.prefs.set('assistantBotW', Math.round(root.getBoundingClientRect().width));
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    root.append(wResizer);
+
+    let bottomRow = null;
+    const setBottomDock = (on, skipSave) => {
+      const want = !!on;
+      const dev = HX.$('#devices');
+      if (!dev || !col) return;
+      if (want) {
+        if (!bottomRow) {
+          bottomRow = h('div.bottom-row#bottomRow');
+          app.insertBefore(bottomRow, dev);
+        }
+        if (app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+        if (app.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
+        const hd = dev.querySelector('.dev-resize');
+        bottomRow.append(root, dev);
+        if (hd) bottomRow.append(hd);
+        app.classList.add('as-bottom-dock');
+        const savedW = HX.prefs ? HX.prefs.get('assistantBotW', null) : null;
+        if (savedW && savedW >= 240 && savedW <= 1400) app.style.setProperty('--as-bot-w', savedW + 'px');
+      } else {
+        app.classList.remove('as-bottom-dock');
+        if (bottomRow) {
+          const hd = bottomRow.querySelector('.dev-resize');
+          if (hd) dev.append(hd);
+          app.insertBefore(dev, bottomRow);
+          col.append(root);
+          bottomRow.remove();
+          bottomRow = null;
+        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight);
+      }
+      dockBottomBtn.classList.toggle('on', want);
+      dockBottomBtn.setAttribute('aria-pressed', String(want));
+      if (!skipSave && HX.prefs) HX.prefs.set('asBottomDock', want);
+      if (HX.arrange) HX.arrange.dirty = true;
+    };
+    HX.toggleAssistantBottomDock = (force) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'));
+    if (HX.on) HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight); });
     const sb = HX.$('#btnShowBottom'); if (sb) sb.onclick = () => HX.toggleBottom();
     const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌥⌘A does the same) */
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
@@ -76,6 +180,11 @@
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
     ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. Try one:', ['Make the lead vocal sit forward', 'More space on the harmonies', 'Check the vocal levels line to line', 'Turn the keys down 2 dB', 'Scan the mix']);
     greeting = msgs[msgs.length - 1];
+    const rafFit = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    rafFit(() => {
+      fitDefaultHeight();
+      if (HX.prefs && HX.prefs.get('asBottomDock', false)) setBottomDock(true, true);
+    });
     renderBody();
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }

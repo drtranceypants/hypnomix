@@ -297,6 +297,45 @@
   HX.select = function (trackId, clipId) {
     if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
     S.ui.clipId = clipId || null;
+    S.ui.clipSel = clipId ? [clipId] : [];
+    HX.emit('select');
+  };
+  HX.selectedClipIds = function () {
+    const out = [];
+    const seen = new Set();
+    const add = (id) => {
+      if (!id || seen.has(id)) return;
+      if (HX.findClip && !HX.findClip(id)) return;
+      seen.add(id); out.push(id);
+    };
+    (S.ui.clipSel || []).forEach(add);
+    if (S.ui.clipId) add(S.ui.clipId);
+    return out;
+  };
+  HX.isClipSelected = (id) => !!id && (id === S.ui.clipId || (S.ui.clipSel || []).includes(id));
+  HX.setSelectedClips = function (ids, focusTrackId) {
+    const clean = [];
+    const seen = new Set();
+    (ids || []).forEach((id) => { if (id && !seen.has(id)) { seen.add(id); clean.push(id); } });
+    if (focusTrackId) { S.ui.trackId = focusTrackId; S.ui.trackSel = [focusTrackId]; S.ui.selAnchor = focusTrackId; }
+    S.ui.clipSel = clean;
+    S.ui.clipId = clean[0] || null;
+    HX.emit('select');
+  };
+  HX.toggleClipSelection = function (trackId, clipId) {
+    if (!clipId) return;
+    const cur = HX.selectedClipIds();
+    const idx = cur.indexOf(clipId);
+    if (idx >= 0) {
+      cur.splice(idx, 1);
+      S.ui.clipSel = cur;
+      S.ui.clipId = cur[0] || null;
+    } else {
+      cur.push(clipId);
+      S.ui.clipSel = cur;
+      S.ui.clipId = clipId;
+    }
+    if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
     HX.emit('select');
   };
   /* more than one track selected, as in the app's other lists: shift-click picks the range from the last plain click

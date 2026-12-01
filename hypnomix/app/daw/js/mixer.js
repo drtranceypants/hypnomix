@@ -26,8 +26,8 @@
     const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
     insPages[t.id] = page;
     const slice = t.devices.slice(page * perPage, (page + 1) * perPage);
-    slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
-    const addSlot = () => h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin');
+    slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { title: d.name, 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), h('span.ins-lbl', null, d.name))));
+    const addSlot = () => h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, h('span.ins-lbl', null, '+ Add plugin'));
     if (needPager) {
       for (let i = slice.length; i < perPage; i++) ins.append(addSlot());
       const goPage = (delta) => (e) => {
@@ -172,12 +172,36 @@
         if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; HX.setTrackFilter && HX.setTrackFilter(''); e.target.blur(); }
       },
     });
+    const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;
+    const defaultStripW = Math.round(Math.max(120, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
+    const curStripW = (savedW && savedW >= 104 && savedW <= 260) ? Math.round(savedW) : defaultStripW;
+    if (savedW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
+    const widthVal = h('span.hx-width-val', null, curStripW + 'px');
+    const widthSlider = h('input.hx-width-slider#mixWidthSlider', {
+      type: 'range', min: '104', max: '260', step: '2', value: String(curStripW),
+      'aria-label': 'Mixer track width',
+      title: 'Drag to widen or narrow mixer tracks · double-click to reset',
+      'data-info': 'Widen or narrow mixer channel strips · double-click to reset',
+      oninput: (e) => {
+        const w = Math.max(104, Math.min(260, parseInt(e.target.value, 10) || defaultStripW));
+        if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
+        widthVal.textContent = w + 'px';
+        if (HX.prefs) HX.prefs.set('mixStripW', w);
+      },
+      ondblclick: () => {
+        if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
+        widthSlider.value = String(defaultStripW);
+        widthVal.textContent = defaultStripW + 'px';
+        if (HX.prefs) HX.prefs.set('mixStripW', null);
+      },
+    });
+    const widthCtl = h('label.hx-width-ctl', null, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal);
     const resetPkBtn = h('button.btn.ghost.mx-bar-btn', {
       type: 'button',
       'data-info': 'Reset peak holds on all mixer strips and Master',
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
-    const mxBar = h('div.mx-bar', null, filterInp, resetPkBtn);
+    const mxBar = h('div.mx-bar', null, filterInp, widthCtl, resetPkBtn);
     const mxRow = h('div.mx-row');
     const mx = h('div.mx', null, mxRow);
     S.session.tracks.forEach((t, i) => {
@@ -342,34 +366,37 @@
       r.freezeBadge,
       t.isMaster ? null : h('button.s-del', { 'data-info': 'Delete ' + t.name + ' (asks first)', 'aria-label': 'Delete ' + t.name, onclick: (e) => { e.stopPropagation(); HX.deleteTrack(t); } }, '×'));
     el.append(name);
+    el.addEventListener('contextmenu', (e) => {
+      if (e.target && e.target.closest && e.target.closest('input, select')) return;
+      e.preventDefault();
+      if (!HX.openContextMenu) return;
+      HX.select(t.id);
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: t.name },
+        !t.isMaster && { label: 'Rename Track', kbd: '⌘R', run: () => { const next = typeof prompt === 'function' ? prompt('Rename track:', t.name) : null; if (next && next.trim()) HX.edit({ trackId: t.id, param: 'name' }, next.trim(), 'Rename ' + t.name); } },
+        { label: 'Add Plug-in / Device…', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); if (HX.openDevicePicker) HX.openDevicePicker(t, name); } },
+        { sep: true },
+        { label: 'Reset Volume to 0.0 dB', run: () => HX.edit({ trackId: t.id, param: 'fader' }, 0, t.name + ' volume 0.0 dB') },
+        !t.isMaster && { label: 'Reset Pan to Center', run: () => HX.edit({ trackId: t.id, param: 'pan' }, 0, t.name + ' pan C') },
+        !t.isMaster && { label: t.mute ? 'Unmute' : 'Mute', kbd: 'M', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
+        !t.isMaster && { label: t.solo ? 'Unsolo' : 'Solo', kbd: 'S', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
+        { sep: true },
+        { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
+        { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
+        { label: 'Insert Return / Bus', kbd: '⌥⌘T', run: () => HX.addTrack && HX.addTrack('bus') },
+        !t.isMaster && { sep: true },
+        !t.isMaster && { swatches: HX.STUDIO_COLORS, active: t.color, onPick: (col) => HX.edit({ trackId: t.id, param: 'color' }, col, t.name + ' color') },
+        !t.isMaster && !t.isReturn && { label: 'Assign Track Color to Clips', run: () => HX.assignTrackColorToClips(t) },
+        !t.isMaster && { sep: true },
+        !t.isMaster && { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
+      ], t.name + ' channel options');
+    });
     bindReorder(name, el, t, group);
-    // inserts: flexes to fill available space between EQ and Sends/Pan with dynamic paging
+    // inserts: flexes to fill available space above Sends/Pan with dynamic paging
     const ins = h('div.s-sec.s-ins');
     r.ins = ins;
     fillInserts(ins, t, currentInsSlots);
-
-    // 3-band channel EQ knobs (HI / MID / LO, Ableton-style)
-    t.eq = t.eq || { hi: 0, mid: 0, lo: 0 };
-    const eqSec = h('div.s-eq');
-    [['hi', 'HI'], ['mid', 'MID'], ['lo', 'LO']].forEach(([band, lbl]) => {
-      const k = h('div.knob.bi.sm', { style: { '--v': ((t.eq[band] + 12) / 24).toFixed(3), '--c': 'var(--acc)' }, title: lbl + ' EQ · drag up/down · double-click to reset' });
-      const vEl = h('span.val', null, (t.eq[band] >= 0 ? '+' : '') + t.eq[band].toFixed(1));
-      k.onpointerdown = (e) => {
-        e.preventDefault(); e.stopPropagation();
-        const sy = e.clientY, sv = t.eq[band];
-        const mv = (ev) => {
-          t.eq[band] = Math.max(-12, Math.min(12, +(sv + (sy - ev.clientY) * 0.15).toFixed(1)));
-          k.style.setProperty('--v', ((t.eq[band] + 12) / 24).toFixed(3));
-          vEl.textContent = (t.eq[band] >= 0 ? '+' : '') + t.eq[band].toFixed(1);
-          if (HX.recordAutomationPoint) HX.recordAutomationPoint(`${t.name}:EQ_${lbl}`, t.eq[band]);
-        };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
-        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
-      };
-      k.ondblclick = (e) => { e.stopPropagation(); t.eq[band] = 0; k.style.setProperty('--v', '0.5'); vEl.textContent = '+0.0'; };
-      eqSec.append(h('div.eq-col', null, h('span.label', null, lbl), k, vEl));
-    });
-    el.append(eqSec, ins);
+    el.append(ins);
     // sends + pan (fixed-position block pinned right above the fader across all strips)
     const sp = h('div.s-sec.s-sends');
     r.sends = [];
