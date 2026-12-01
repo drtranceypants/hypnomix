@@ -1182,6 +1182,7 @@ def insert(set_path, out=None, include_returns=True, main=False, review=False, l
     import copy, gzip
     import xml.etree.ElementTree as ET
     from hypnomix.session import automation as A
+    from hypnomix.session.check import is_pointee
     src = Path(set_path)
     tree = A.load(src)
     root = tree.getroot()
@@ -1224,14 +1225,20 @@ def insert(set_path, out=None, include_returns=True, main=False, review=False, l
         if "main" in made and not any(is_ours(d) for d in mdevs):
             extra.append((mdevs, made["main"]))
     npi = root.find(".//NextPointeeId")
-    nxt = int(npi.get("Value"))
+    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and (e.get("Id") or "").isdigit()), default=-1)
+    nxt = max(int(npi.get("Value")), mx + 1)
 
     def renumber(new, devs):
         nonlocal nxt
+        remap = {}
         for e in new.iter():
-            if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+            if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
+                remap[e.get("Id")] = str(nxt)
                 e.set("Id", str(nxt))
                 nxt += 1
+        for e in new.iter("PointeeId"):
+            if e.get("Value") in remap:
+                e.set("Value", remap[e.get("Value")])
         used = [int(d.get("Id")) for d in devs if (d.get("Id") or "").isdigit()]
         new.set("Id", str(max(used) + 1 if used else 0))
         devs.append(new)

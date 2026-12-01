@@ -29,6 +29,7 @@ return track other than its devices (a copy of a return would not get the sends)
 """
 import argparse, copy, difflib, gzip, json, os, shutil, subprocess, sys, tempfile, time
 from hypnomix.core.gz import read_gz
+from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -126,14 +127,14 @@ class Ids:
     def __init__(self, root):
         self.npi = root.find(".//NextPointeeId")
         self.next = int(self.npi.get("Value")) if self.npi is not None else 1_000_000
-        mx = max([int(e.get("Id")) for e in root.iter() if (e.tag.endswith("Target") or e.tag == "Pointee")
+        mx = max([int(e.get("Id")) for e in root.iter() if is_pointee(e.tag)
                   and (e.get("Id") or "").isdigit()] or [0])
         self.next = max(self.next, mx + 1)
 
     def fresh(self, elem):
         remap = {}
         for e in elem.iter():
-            if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+            if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
                 remap[e.get("Id")] = str(self.next)
                 e.set("Id", str(self.next))
                 self.next += 1
