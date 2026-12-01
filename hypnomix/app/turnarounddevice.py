@@ -36,12 +36,16 @@ import argparse, json, os, sys
 from pathlib import Path
 
 from hypnomix.app import device as D
+from hypnomix.session import turnaround_fx as TFX
 
 DEVICE_NAME = "HypnoMix Turnaround"
 OLD_DEVICE_NAME = "Hypnomix Turnaround"
 DEVICE_NAMES = (DEVICE_NAME, OLD_DEVICE_NAME)
 DEVICE_FILE = f"{DEVICE_NAME}.amxd"
 OLD_DEVICE_FILE = f"{OLD_DEVICE_NAME}.amxd"
+PRESET_NAMES = ("subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break")
+PRESET_LABELS = ("Subtle Groove", "Club Build", "Dub Throw", "Glitch Hop", "Trance Lift", "Vinyl DJ", "Wild Break")
+PRESET_MENU_ITEMS = ("Custom",) + PRESET_LABELS
 JS_FILE = "hypnomix_turnaround.js"
 
 W, H = 876, 169
@@ -57,6 +61,42 @@ EFFECTS = [  # id, parameter name, short label, default weight (docs/turnaround-
 NE = len(EFFECTS) + 1
 NAMES_LONG = {"w_tapestop": "Tape stop", "w_halftime": "Half-time", "w_rearrange": "Rearrange"}
 MAIN = 11                     # the first row of dials; the rest sit in a panel on the right
+
+_CYCLE_TO_INDEX = {4: 0, 8: 1, 16: 2}
+_WHERE_TO_INDEX = {4: 0, 8: 1, 16: 2, 32: 3}
+PRESET_TARGET_PARAMS = ("phrase", "where", "grow", "level", "chance", "wet", "evolve") + tuple(
+    name for _, name, _, _ in EFFECTS
+)
+PRESET_FLOAT_PARAMS = frozenset({"chance", "wet"})
+
+
+def preset_control_values(name):
+    """Map a preset from turnaround_fx.PRESETS to Live UI control values for every preset-controlled dial/menu."""
+    spec = TFX.PRESETS[name]
+    vals = {
+        "phrase": _CYCLE_TO_INDEX[int(spec["cycle"])],
+        "where": _WHERE_TO_INDEX[int(spec["where"])],
+        "grow": 1 if spec["grow"] else 0,
+        "level": int(spec["level"]) - 1,
+        "chance": round(float(spec["chance"]) * 100.0, 2),
+        "wet": round(float(spec["mix"]) * 100.0, 2),
+        "evolve": int(spec["evolve"]),
+    }
+    weights = spec["weights"]
+    for _, param_name, _, _ in EFFECTS:
+        fx_key = param_name[2:]  # strip "w_"
+        vals[param_name] = int(weights.get(fx_key, 0))
+    return vals
+
+
+def _fmt_max_val(param, value):
+    if param in PRESET_FLOAT_PARAMS:
+        s = f"{float(value):.2f}".rstrip("0")
+        return s if "." in s else s + "."
+    return str(int(value))
+
+
+PRESET_TABLE = {name: preset_control_values(name) for name in PRESET_NAMES}
 
 # ------------------------------------------------------------------------------------------------ gen~ engine
 # A line-by-line twin of hypnomix/session/turnaround_fx.py (the pattern generator must give the same fills).
@@ -443,8 +483,8 @@ def _p(name, short, typ, lo, hi, init, enum=None, unit=None):
 def controls():
     """(gen~ param, live.* box fields, value map to send) for every control, in presentation order."""
     c = []
-    def add(param, cls, label, rect, sat, mapping=None, **kw):
-        c.append(dict(param=param, cls=cls, label=label, rect=rect, sat=sat, mapping=mapping, kw=kw))
+    def add(param, cls, label, rect, sat, mapping=None, label_rect=None, **kw):
+        c.append(dict(param=param, cls=cls, label=label, rect=rect, sat=sat, mapping=mapping, label_rect=label_rect, kw=kw))
     y1, y2 = 4.0, 66.0
     add("phrase", "live.menu", "Cycle", [4, y1 + 14, 52, 15], _p("Cycle", "Cycle", 2, 0, 2, 0, ["4 bars", "8 bars", "16 bars"]), "4 8 16")
     add("where", "live.menu", "Where", [60, y1 + 14, 58, 15], _p("Where", "Where", 2, 0, 3, 2, ["1 beat", "2 beats", "1 bar", "2 bars"]), "4 8 16 32")
@@ -457,6 +497,9 @@ def controls():
     add("offset", "live.numbox", "Offset", [490, y1 + 14, 40, 15], _p("Offset", "Offset", 1, 0, 64, 0, unit=0), None)
     add("keeplows", "live.text", "Keep lows", [534, y1 + 14, 52, 15], _p("Keep lows", "Lows", 2, 0, 1, 1, ["off", "on"]), None, mode=1, text="Lows", texton="Keep lows")
     add("fillnow", "live.text", "Fill now", [590, y1 + 14, 46, 15], _p("Fill now", "Fill", 2, 0, 1, 0, ["off", "on"]), "count", mode=0, text="Fill now", texton="Fill now")
+    add("preset", "live.menu", "Preset", [44, y1 + 38, 118, 15],
+        _p("Preset", "Preset", 2, 0, len(PRESET_MENU_ITEMS) - 1, 0, list(PRESET_MENU_ITEMS)),
+        "preset", label_rect=[4, y1 + 38, 38, 15])
     for i, (eid, name, label, w) in enumerate(EFFECTS):
         if i < MAIN:
             rect = [4 + i * 57.5, y2, 44, 48]
@@ -528,32 +571,76 @@ def build_patch(patch):
             b.update(numoutlets=2, outlettype=["", "float"])
         b.update(c["kw"])
         boxes.append({"box": b})
-        src = bid
         m = c["mapping"]
-        if m == "pct":
-            boxes.append(box(bid + "-m", "/ 100.", [x, yy + 60, 40.0, 22.0], 2, ["float"])); line(src, 0, bid + "-m", 0); src = bid + "-m"
-        elif m == "count":
-            boxes.append(box(bid + "-m", "counter", [x, yy + 60, 60.0, 22.0], 3, ["int", "", "", "int"]))
-            boxes.append(box(bid + "-s", "sel 1", [x, yy + 30, 36.0, 22.0], 2, ["bang", ""]))
-            line(src, 0, bid + "-s", 0); line(bid + "-s", 0, bid + "-m", 0); src = bid + "-m"
-        elif m:
-            boxes.append(box(bid + "-m", f"sel {' '.join(str(i) for i in range(len(m.split())))}", [x, yy + 30, 80.0, 22.0], 1, ["bang"] * len(m.split()) + [""]))
-            for i, val in enumerate(m.split()):
-                boxes.append({"box": {"id": f"{bid}-v{i}", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                                      "patching_rect": [x + 30 * i, yy + 60, 28.0, 22.0], "text": val}})
-                line(bid + "-m", i, f"{bid}-v{i}", 0)
-            src = None
-        boxes.append(box(bid + "-p", f"prepend {c['param']}", [x, yy + 90, 110.0, 22.0], 1, [""]))
-        if src:
-            line(src, 0, bid + "-p", 0)
-        else:
-            for i in range(len(m.split())):
-                line(f"{bid}-v{i}", 0, bid + "-p", 0)
-        line(bid + "-p", 0, "t-gen", 0); line(bid + "-p", 0, "t-ui", 0)
-        boxes.append({"box": {"id": bid + "-lab", "maxclass": "live.comment", "text": c["label"], "numinlets": 1, "numoutlets": 0,
-                              "fontsize": 9.0, "patching_rect": [x, yy - 16, 60.0, 15.0], "presentation": 1,
-                              "presentation_rect": [float(c["rect"][0]), float(c["rect"][1]) - (0 if c["cls"] == "live.dial" else 13), 60.0, 15.0]}}
-                     ) if c["cls"] != "live.dial" else None
+        if m != "preset":
+            src = bid
+            if m == "pct":
+                boxes.append(box(bid + "-m", "/ 100.", [x, yy + 60, 40.0, 22.0], 2, ["float"])); line(src, 0, bid + "-m", 0); src = bid + "-m"
+            elif m == "count":
+                boxes.append(box(bid + "-m", "counter", [x, yy + 60, 60.0, 22.0], 3, ["int", "", "", "int"]))
+                boxes.append(box(bid + "-s", "sel 1", [x, yy + 30, 36.0, 22.0], 2, ["bang", ""]))
+                line(src, 0, bid + "-s", 0); line(bid + "-s", 0, bid + "-m", 0); src = bid + "-m"
+            elif m:
+                boxes.append(box(bid + "-m", f"sel {' '.join(str(i) for i in range(len(m.split())))}", [x, yy + 30, 80.0, 22.0], 1, ["bang"] * len(m.split()) + [""]))
+                for i, val in enumerate(m.split()):
+                    boxes.append({"box": {"id": f"{bid}-v{i}", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                                          "patching_rect": [x + 30 * i, yy + 60, 28.0, 22.0], "text": val}})
+                    line(bid + "-m", i, f"{bid}-v{i}", 0)
+                src = None
+            boxes.append(box(bid + "-p", f"prepend {c['param']}", [x, yy + 90, 110.0, 22.0], 1, [""]))
+            if src:
+                line(src, 0, bid + "-p", 0)
+            else:
+                for i in range(len(m.split())):
+                    line(f"{bid}-v{i}", 0, bid + "-p", 0)
+            line(bid + "-p", 0, "t-gen", 0); line(bid + "-p", 0, "t-ui", 0)
+        if c["cls"] != "live.dial":
+            lrect = [float(v) for v in c["label_rect"]] if c["label_rect"] else [
+                float(c["rect"][0]), float(c["rect"][1]) - 13.0, float(c["rect"][2]), 13.0
+            ]
+            boxes.append({"box": {"id": bid + "-lab", "maxclass": "live.comment", "text": c["label"], "numinlets": 1, "numoutlets": 0,
+                                  "fontsize": 9.0, "patching_rect": [x, yy - 16, lrect[2], 15.0], "presentation": 1,
+                                  "presentation_rect": lrect}})
+    # Preset recall (indices 1..7 from turnaround_fx.PRESETS) + revert to Custom (0) on manual dial edits.
+    # Both p-in-gate and p-gate start closed (gate 1 0) until live.thisdevice -> deferlow opens them, so
+    # reopening a saved set never re-applies the preset or opens p-gate early during Live's parameter restore.
+    # t 1 i 0 runs right-to-left: close p-gate -> fire sel 1..7 -> message -> unpack -> dials -> re-open p-gate.
+    px, py = 20.0, 450.0
+    boxes.append(box("p-in-gate", "gate 1 0", [px, py - 24.0, 60.0, 22.0], 2, [""]))
+    boxes.append(box("p-trig", "t 1 i 0", [px, py, 60.0, 22.0], 1, ["int", "int", "int"]))
+    boxes.append(box("p-sel", f"sel {' '.join(str(i) for i in range(1, len(PRESET_NAMES) + 1))}",
+                     [px + 80.0, py, 140.0, 22.0], 1, ["bang"] * len(PRESET_NAMES) + [""]))
+    unpack_args = " ".join("0." if nm in PRESET_FLOAT_PARAMS else "0" for nm in PRESET_TARGET_PARAMS)
+    unpack_outs = ["float" if nm in PRESET_FLOAT_PARAMS else "int" for nm in PRESET_TARGET_PARAMS]
+    boxes.append(box("p-unpack", f"unpack {unpack_args}", [px + 80.0, py + 100.0, 520.0, 22.0], 1, unpack_outs))
+    boxes.append(box("p-gate", "gate 1 0", [px, py + 60.0, 60.0, 22.0], 2, [""]))
+    boxes.append(box("p-init-defer", "deferlow", [px, py - 52.0, 60.0, 22.0], 1, [""]))
+    boxes.append({"box": {"id": "p-init-open", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                          "patching_rect": [px + 70.0, py - 52.0, 28.0, 22.0], "text": "1"}})
+    boxes.append({"box": {"id": "p-custom", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                          "patching_rect": [px, py + 95.0, 42.0, 22.0], "text": "set 0"}})
+    line("t-dev", 0, "p-init-defer", 0)
+    line("p-init-defer", 0, "p-init-open", 0)
+    line("p-init-open", 0, "p-in-gate", 0)
+    line("p-init-open", 0, "p-gate", 0)
+    line("c-preset", 0, "p-in-gate", 1)
+    line("p-in-gate", 0, "p-trig", 0)
+    line("p-trig", 2, "p-gate", 0)
+    line("p-trig", 1, "p-sel", 0)
+    line("p-trig", 0, "p-gate", 0)
+    for k, pname in enumerate(PRESET_NAMES, 1):
+        vals = preset_control_values(pname)
+        msg = " ".join(_fmt_max_val(nm, vals[nm]) for nm in PRESET_TARGET_PARAMS)
+        mid = f"p-msg-{k}"
+        boxes.append({"box": {"id": mid, "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                              "patching_rect": [px + 80.0, py + 26.0 + (k - 1) * 10.0, 320.0, 22.0], "text": msg}})
+        line("p-sel", k - 1, mid, 0)
+        line(mid, 0, "p-unpack", 0)
+    for j, nm in enumerate(PRESET_TARGET_PARAMS):
+        line("p-unpack", j, f"c-{nm}", 0)
+        line(f"c-{nm}", 0, "p-gate", 1)
+    line("p-gate", 0, "p-custom", 0)
+    line("p-custom", 0, "c-preset", 0)
     p["boxes"] = boxes
     p["lines"] = lines
     p["openinpresentation"] = 1

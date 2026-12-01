@@ -128,18 +128,11 @@ The release also gets stable names (`Hypnomix-mac-arm64.dmg`, `Hypnomix-mac-inte
 so `https://github.com/drtranceypants/hypnomix/releases/latest/download/<name>` always points at the newest one. The
 Windows job installs the result silently, checks that the app answers, and uninstalls it.
 
-A tagged release starts as a **draft**, so nobody gets it yet. `.github/workflows/scan-release.yml` then scans the
-three installers with Microsoft Defender, ClamAV and VirusTotal (it waits for every engine's verdict), attaches
-`SECURITY-SCAN.md`, and only if nothing is flagged publishes the draft as the latest release, the one the download
-page and the app's updater follow. If anything is flagged, the release stays a draft and the run fails, naming the
-engine. Tags can't be moved, so cut the next version: machine-learning engines sometimes flag one particular build of
-unchanged code (v0.1.4's Apple silicon image got Microsoft's `Wacatac.B!ml`; two rebuilds of the same tag were clean).
-To publish a draft by hand after reading the report: `gh release edit vX.Y.Z --draft=false --latest`.
-
-VirusTotal is required for publishing: it needs a free API key stored as the repository secret `VT_API_KEY`. Without
-it the scan run fails with a message saying so, the report is still attached, and the release stays a draft. Add the
-secret, then run scan-release again from the Actions tab with the tag and "publish" ticked. The tag you give it must
-look like `v0.1.1` (an optional `-suffix` is allowed); anything else is refused.
+A tagged release starts as a **draft**, so nobody gets it yet. Once `SHA256SUMS.txt` is signed offline and
+`SHA256SUMS.txt.sig` is uploaded to the draft (see below), `.github/workflows/publish-release.yml` verifies the
+publisher key and signature and publishes the draft as the latest release, the one the download page and the app's
+updater follow. The tag you give it must look like `v1.0.0` (an optional `-suffix` is allowed); anything else is
+refused. To publish a verified draft by hand: `gh release edit vX.Y.Z --draft=false --latest`.
 
 The workflows are locked down because they build and publish what people install: the build jobs get a read-only
 token, only the release job can write, and every action is pinned to an exact commit (the version is in the comment
@@ -163,10 +156,9 @@ shipped in `hypnomix/app/update.py` (`PUBLISHER_PUBLIC_KEY`). Never store the pr
    python tools/sign_sums.py --verify SHA256SUMS.txt --sig SHA256SUMS.txt.sig
    gh release upload vX.Y.Z SHA256SUMS.txt.sig
    ```
-4. scan-release only publishes the draft when the tagged source's key is not the placeholder and the draft's
-   `SHA256SUMS.txt.sig` verifies against it (it runs `tools/sign_sums.py --check-release-key` and `--verify`). The run
-   that follows the tagged build usually comes before the signature is uploaded, so it stays a draft: upload the
-   signature, then run scan-release again for the tag with publish ticked. A release without a signature would break
+4. `publish-release.yml` only publishes the draft when the tagged source's key is not the placeholder and the draft's
+   `SHA256SUMS.txt.sig` verifies against it (it runs `tools/sign_sums.py --check-release-key` and `--verify`). Upload
+   the signature, then run `publish-release` from the Actions tab for the tag. A release without a signature would break
    one-click updates for every signed copy of the app, so it is never published.
 
 ## Signing

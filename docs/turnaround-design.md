@@ -134,17 +134,19 @@ CLI: `hypnomix loopedges FILE.wav --bpm B --downbeat S --bar N --bars 4 [--fade-
 and `hypnomix loopedges FILE.mid --bar N --bars 4 [--out CUT.mid]`; prints the report, writes the cut.
 
 ---------------------------------------------------------------------------------------------------------
-## 3. Loop set: best sections from stems (`hypnomix/session/loopset.py`, phase 2)
+## 3. Loop set & Arranger engine (`hypnomix/session/loopset.py`, `hypnomix/session/songparts.py`)
 
-`hypnomix loopset SET.als [--tracks A B …] [--bars 1 2 4 8] [--top 6] [--variations 4] --apply NEW.als`.
-Shared grid from the set's tempo + the song's downbeat (beats.py on the drums or the mix). Candidates on
-bar lines; score per window = steady (beat evenness) + seam (cross-correlation + level match across the join,
-on every stem, weighted by stem energy) + section quality (energy stable, few silent stems, high bar-to-bar
-self-similarity). Common bounds from `align_group`; each stem cut with its own edges applied; MIDI tracks via
-`align_midi`. Variations per loop (Loopmix-style, anchor stem + complexity Subtle/Normal/Complex, locked stems
-untouched): slice rearrange / reverse / density (repeat) / volume on the anchor, plus fill-end variants
-rendered by `turnaround_fx.render_window`. Placed in Session slots of a NEW set: per track, the loop in one
-scene row and its variations in the rows under it, named ("Loop B 4 bars", "Loop B v2 fill"). Report LOOPSET.md.
+`hypnomix loopset STEMS_DIR [--bars 1 2 4 8] [--top 6] [--rows 8] [--variations 4] [--set SET.als --apply NEW.als] [--json]`
+`hypnomix loopset --takes SET.als [--tracks A,B] [--per-track 6] [--rows 8] [--bars 2,4,8] [--variations 3] [--combos 16] [--apply NEW.als] [--json]`
+
+- **Song-part detection (`songparts.py`):** Per-bar chroma + MFCC self-similarity (audio) or pitch-class + register profile (MIDI) combined with bar energy clusters phrase blocks and labels sections `Intro`, `Verse`, `Chorus`, `Bridge`, and `Outro` (most repeated high-energy block = Chorus; repeated lower-energy block = Verse; one-off between later choruses = Bridge; quiet/short opening or closing one-offs = Intro/Outro; strictly periodic looped sequences ABAB… with ≥ 3 repeats collapse into one section). Every loop pick gets a `part` field.
+- **Tune & groove-timing scoring (`songparts.py`):**
+  - *Tune score* (`tune_score`, `tune_dev_cents`): parabolic-interpolated STFT peak deviation from the **track's own** circular-median tuning reference (55–2000 Hz) for pitched audio stems (so tracks tuned off A440 or detuned synths aren't penalized uniformly; drums skipped; pitched MIDI = 1.0).
+  - *Timing score* (`timing_score`, `timing_dev_ms`): median onset/note deviation against the **track's own** 16th / 8th-triplet groove template (not the rigid grid), so consistent human swing or lay-back stays high-scoring while sloppy windows rank lower.
+  - Folded into candidate ranking (`0.30 * seam + 0.45 * quality + 0.25 * performance`) and printed in `LOOPSET.md`; identical windows (matching MIDI relative note lists or audio correlation > 0.99) are deduplicated before ranking.
+- **MIDI takes mode (`loopset --takes`):** Reads long clips (≥ 8 bars, main lane and take lanes) from both `AudioTrack` and `MidiTrack`. Audio edges use `loopedges.align_group`; MIDI edges use `fix_midi_edges` (choose the onset group nearest to clip start within 1/16 = 0.25 beats — nudging nothing if one already sits on the grid — never quantise interior notes, drop other pre-start notes, trim/shorten any note crossing the loop end cleanly before pass 2). Writes `.mid` cuts and clones `MidiTrack` (renumbering all Pointee/Target/`ControllerTargets.N` IDs) with looping `MidiClip`s on `--apply`, carrying over MPE `PerNoteEventStore` curves for kept notes and updating `NoteIdGenerator/NextId`.
+- **Session scene rows:** 8 scene rows by default (`--rows N` to add more), ordered by song part (`Intro → Verse → Chorus → Bridge → Outro`) then rank, named e.g. `Chorus 1 · 4b` (no accidental `BPM` text so scene-header tempo parsing stays clean). `_grow_scenes` writes any extra scenes and `ClipSlotList` / `GroupTrack/Slots` entries directly into the NEW set automatically.
+- **JSON summary (`--json [OUT.json]`):** Emits structured JSON (`mode`, `tempo`, `bpb`, `rows`, `parts`, `tracks`, `scenes`, `combos`, `warnings`, `applied`) to stdout (or file) for the HypnoMix Studio Arranger panel (`POST /api/daw/arranger`) and assistant tool.
 
 ---------------------------------------------------------------------------------------------------------
 ## 4. The device (`hypnomix/app/turnarounddevice.py` → `hypnomix turnarounddevice`)

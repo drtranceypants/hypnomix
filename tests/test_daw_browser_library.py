@@ -27,7 +27,7 @@ REQUIRED_AFX = [
     "ACE Inline Scope",
     "The Entrancer",
     "HypnoMix Turnaround",
-    "Tempo Follower",
+    "HypnoMix Tempo Follower",
     "Utility",
     "Saturator",
     "Chorus",

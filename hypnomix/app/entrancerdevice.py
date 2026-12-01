@@ -41,8 +41,10 @@ from pathlib import Path
 from hypnomix.app import device as D
 
 DEVICE_NAME = "HypnoMix Entrancer"
+OLD_DEVICE_NAME = None
 DEVICE_NAMES = (DEVICE_NAME,)
 DEVICE_FILE = f"{DEVICE_NAME}.amxd"
+OLD_DEVICE_FILE = None
 
 W, H = 560, 169
 
@@ -257,6 +259,8 @@ if (idle) {
         if (dmode == 1) lp_hz = 3400;
         else if (dmode == 2) lp_hz = 2600;
         dal = 1 - exp(-2 * pi * lp_hz / samplerate);
+        out_dl = 0;
+        out_dr = 0;
         if (dmode == 0) {
             mono_in = 0.5 * (pl + pr);
             poke(dbuf, mono_in + dfb * rd_r, didx, 0);
@@ -343,6 +347,8 @@ def controls():
         _p("Delay Div", "Dly Div", 2, 0, 2, 1, ["1/8", "3/16", "1/4"]), "2 3 4")
     add("delay_mix", "live.dial", "Delay", [360, y1, 56, 48], _p("Delay", "Delay", 0, 0.0, 100.0, 15.0, unit=5), "pct")
     add("washout", "live.dial", "Washout", [444, y1, 56, 48], _p("Washout", "Washout", 0, 0.0, 100.0, 0.0, unit=5), "pct")
+    add("drop", "live.text", "Drop", [506, y1 + 16, 46, 15],
+        _p("Drop", "Drop", 2, 0, 1, 0, ["off", "on"]), "drop", mode=0, text="Drop", texton="Drop")
     # Row 2: Phaser, Width, Pump, Warmth, Mix, Keep Lows
     add("phaser_mix", "live.dial", "Phaser", [16, y2, 56, 48], _p("Phaser", "Phaser", 0, 0.0, 100.0, 10.0, unit=5), "pct")
     add("width_mod", "live.dial", "Width", [92, y2, 56, 48], _p("Width", "Width", 0, 0.0, 100.0, 15.0, unit=5), "pct")
@@ -384,7 +390,7 @@ def build_patch(patch):
     boxes.append(box("e-gen", "gen~", [20.0, 300.0, 120.0, 22.0], 3, ["signal", "signal"], patcher=gen_patcher))
     boxes.append(box("e-ph", "phasor~ 4n @lock 1", [160.0, 230.0, 112.0, 22.0], 2, ["signal"]))
     boxes.append(box("e-dev", SEL, [300.0, 20.0, 83.0, 22.0], 1, ["bang", "int", "int"]))
-    boxes.append(box("e-metro", "qmetro 15 @active 1", [300.0, 50.0, 120.0, 22.0], 2, ["bang"]))
+    boxes.append(box("e-metro", "qmetro 10 @active 1", [300.0, 50.0, 120.0, 22.0], 2, ["bang"]))
     boxes.append(box("e-sync", "plugsync~", [300.0, 80.0, 120.0, 22.0], 1, ["int", "int", "int", "float", "list", "float", "float", "int", "int"]))
     boxes.append(box("e-pp", "prepend playing", [300.0, 110.0, 100.0, 22.0], 1, [""]))
 
@@ -415,35 +421,88 @@ def build_patch(patch):
         b.update(c["kw"])
         boxes.append({"box": b})
 
-        src = bid
         m = c["mapping"]
-        if m == "pct":
-            boxes.append(box(bid + "-m", "/ 100.", [x, yy + 60, 40.0, 22.0], 2, ["float"]))
-            line(src, 0, bid + "-m", 0)
-            src = bid + "-m"
-        elif m:
-            vals = m.split()
-            boxes.append(box(bid + "-m", f"sel {' '.join(str(i) for i in range(len(vals)))}", [x, yy + 30, 80.0, 22.0],
-                             1, ["bang"] * len(vals) + [""]))
-            line(src, 0, bid + "-m", 0)
-            for i, val in enumerate(vals):
-                boxes.append({"box": {"id": f"{bid}-v{i}", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                                      "patching_rect": [x + 30 * i, yy + 60, 28.0, 22.0], "text": val}})
-                line(bid + "-m", i, f"{bid}-v{i}", 0)
-            src = None
+        if m != "drop":
+            src = bid
+            if m == "pct":
+                boxes.append(box(bid + "-m", "/ 100.", [x, yy + 60, 40.0, 22.0], 2, ["float"]))
+                line(src, 0, bid + "-m", 0)
+                src = bid + "-m"
+            elif m:
+                vals = m.split()
+                boxes.append(box(bid + "-m", f"sel {' '.join(str(i) for i in range(len(vals)))}", [x, yy + 30, 80.0, 22.0],
+                                 1, ["bang"] * len(vals) + [""]))
+                line(src, 0, bid + "-m", 0)
+                for i, val in enumerate(vals):
+                    boxes.append({"box": {"id": f"{bid}-v{i}", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                                          "patching_rect": [x + 30 * i, yy + 60, 28.0, 22.0], "text": val}})
+                    line(bid + "-m", i, f"{bid}-v{i}", 0)
+                src = None
 
-        boxes.append(box(bid + "-p", f"prepend {c['param']}", [x, yy + 90, 110.0, 22.0], 1, [""]))
-        if src:
-            line(src, 0, bid + "-p", 0)
-        else:
-            for i in range(len(m.split())):
-                line(f"{bid}-v{i}", 0, bid + "-p", 0)
-        line(bid + "-p", 0, "e-gen", 0)
+            boxes.append(box(bid + "-p", f"prepend {c['param']}", [x, yy + 90, 110.0, 22.0], 1, [""]))
+            if src:
+                line(src, 0, bid + "-p", 0)
+            else:
+                for i in range(len(m.split())):
+                    line(f"{bid}-v{i}", 0, bid + "-p", 0)
+            line(bid + "-p", 0, "e-gen", 0)
 
         if c["cls"] != "live.dial":
             boxes.append({"box": {"id": bid + "-lab", "maxclass": "live.comment", "text": c["label"], "numinlets": 1, "numoutlets": 0,
-                                  "fontsize": 9.0, "patching_rect": [x, yy - 16, 80.0, 15.0], "presentation": 1,
-                                  "presentation_rect": [float(c["rect"][0]), float(c["rect"][1]) - 14.0, 80.0, 15.0]}})
+                                  "fontsize": 9.0, "patching_rect": [x, yy - 16, float(c["rect"][2]), 13.0], "presentation": 1,
+                                  "presentation_rect": [float(c["rect"][0]), float(c["rect"][1]) - 14.0, float(c["rect"][2]), 13.0]}})
+
+    # Drop button wiring: resets c-washout live.dial to 0 immediately when stopped, or on the next bar downbeat while playing.
+    dx, dy = 200.0, 380.0
+    boxes.append(box("d-trig", "route bang", [dx, dy, 68.0, 22.0], 1, ["", ""]))
+    boxes.append(box("d-trig-one", "sel 1", [dx + 38.0, dy + 28.0, 36.0, 22.0], 2, ["bang", ""]))
+    boxes.append(box("d-go", "t b", [dx, dy + 56.0, 28.0, 22.0], 1, ["bang"]))
+    boxes.append(box("d-play-idx", "+ 1", [dx + 80.0, dy, 32.0, 22.0], 2, ["int"]))
+    boxes.append(box("d-play-gate", "gate 2 1", [dx, dy + 86.0, 56.0, 22.0], 2, ["", ""]))
+    boxes.append({"box": {"id": "d-arm-msg", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                          "patching_rect": [dx + 70.0, dy + 116.0, 28.0, 22.0], "text": "1"}})
+    boxes.append(box("d-arm-gate", "gate 1 0", [dx + 70.0, dy + 150.0, 56.0, 22.0], 2, [""]))
+    boxes.append(box("d-beat-chg", "change -1", [dx + 160.0, dy + 30.0, 62.0, 22.0], 1, ["", "int", "int"]))
+    boxes.append(box("d-beat-one", "sel 1", [dx + 160.0, dy + 60.0, 36.0, 22.0], 2, ["bang", ""]))
+    boxes.append(box("d-bar-chg", "change -1", [dx + 235.0, dy + 30.0, 62.0, 22.0], 1, ["", "int", "int"]))
+    boxes.append(box("d-bar-bang", "t b", [dx + 235.0, dy + 60.0, 28.0, 22.0], 1, ["bang"]))
+    boxes.append(box("d-play-chg", "change 0", [dx + 310.0, dy + 30.0, 58.0, 22.0], 1, ["", "int", "int"]))
+    boxes.append({"box": {"id": "d-disarm-msg", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                          "patching_rect": [dx + 310.0, dy + 60.0, 28.0, 22.0], "text": "0"}})
+    boxes.append(box("d-fire", "t b 0", [dx, dy + 185.0, 38.0, 22.0], 1, ["bang", "int"]))
+    boxes.append({"box": {"id": "d-zero", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                          "patching_rect": [dx, dy + 220.0, 32.0, 22.0], "text": "0."}})
+    boxes.append(box("d-reset-delay", "delay 20", [dx + 45.0, dy + 220.0, 56.0, 22.0], 2, ["bang"]))
+    boxes.append(box("d-reset-defer", "deferlow", [dx + 110.0, dy + 220.0, 56.0, 22.0], 1, [""]))
+    boxes.append({"box": {"id": "d-reset-btn", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
+                          "patching_rect": [dx + 175.0, dy + 220.0, 42.0, 22.0], "text": "set 0"}})
+    line("c-drop", 0, "d-trig", 0)
+    line("d-trig", 0, "d-go", 0)
+    line("d-trig", 1, "d-trig-one", 0)
+    line("d-trig-one", 0, "d-go", 0)
+    line("d-go", 0, "d-play-gate", 1)
+    line("e-sync", 0, "d-play-idx", 0)
+    line("d-play-idx", 0, "d-play-gate", 0)
+    line("d-play-gate", 0, "d-fire", 0)
+    line("d-play-gate", 1, "d-arm-msg", 0)
+    line("d-arm-msg", 0, "d-arm-gate", 0)
+    line("e-sync", 2, "d-beat-chg", 0)
+    line("d-beat-chg", 0, "d-beat-one", 0)
+    line("d-beat-one", 0, "d-arm-gate", 1)
+    line("e-sync", 1, "d-bar-chg", 0)
+    line("d-bar-chg", 0, "d-bar-bang", 0)
+    line("d-bar-bang", 0, "d-arm-gate", 1)
+    line("e-sync", 0, "d-play-chg", 0)
+    line("d-play-chg", 2, "d-disarm-msg", 0)
+    line("d-disarm-msg", 0, "d-arm-gate", 0)
+    line("d-arm-gate", 0, "d-fire", 0)
+    line("d-fire", 1, "d-arm-gate", 0)
+    line("d-fire", 0, "d-zero", 0)
+    line("d-zero", 0, "c-washout", 0)
+    line("d-fire", 0, "d-reset-delay", 0)
+    line("d-reset-delay", 0, "d-reset-defer", 0)
+    line("d-reset-defer", 0, "d-reset-btn", 0)
+    line("d-reset-btn", 0, "c-drop", 0)
 
     p["boxes"] = boxes
     p["lines"] = lines
@@ -506,24 +565,26 @@ def _legacy_copy(out):
     so the new casing is used while saved Live sets still resolve it.
     On a case-sensitive filesystem, leave the old copy untouched and return its path.
     """
-    if out.name == DEVICE_NAME:
+    if OLD_DEVICE_NAME and out.name == DEVICE_NAME:
         old_dir = out.parent / OLD_DEVICE_NAME
         if old_dir.exists():
             if _same_path(old_dir, out):
                 _rename_case_in_place(old_dir, out)
-                old_file = out / OLD_DEVICE_FILE
-                new_file = out / DEVICE_FILE
-                if _same_path(old_file, new_file):
-                    _rename_case_in_place(old_file, new_file)
+                if OLD_DEVICE_FILE:
+                    old_file = out / OLD_DEVICE_FILE
+                    new_file = out / DEVICE_FILE
+                    if _same_path(old_file, new_file):
+                        _rename_case_in_place(old_file, new_file)
                 return None
             return old_dir
-    old_file = out / OLD_DEVICE_FILE
-    new_file = out / DEVICE_FILE
-    if old_file.exists():
-        if _same_path(old_file, new_file):
-            _rename_case_in_place(old_file, new_file)
-            return None
-        return old_file
+    if OLD_DEVICE_FILE:
+        old_file = out / OLD_DEVICE_FILE
+        new_file = out / DEVICE_FILE
+        if old_file.exists():
+            if _same_path(old_file, new_file):
+                _rename_case_in_place(old_file, new_file)
+                return None
+            return old_file
     return None
 
 

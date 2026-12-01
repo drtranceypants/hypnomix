@@ -1,10 +1,11 @@
-"""Install HypnoMix Studio Lua DSP scripts into HypnoMix Studio's scripts folder."""
+"""Bundle HypnoMix Studio's Lua DSP plug-ins into the Studio engine kit's scripts folder."""
 import os
+import secrets
 import shutil
 from pathlib import Path
 
 LUA_DSP_DIR = Path(__file__).with_name("lua")
-LUA_FILES = ("hypnomix_entrancer.lua",)
+LUA_FILES = ("hypnomix_entrancer.lua", "hypnomix_turnaround.lua")
 
 
 def ardour_scripts_dir():
@@ -17,9 +18,60 @@ def ardour_scripts_dir():
 
 
 def install_lua_dsp(dest=None):
-    """Copy bundled HypnoMix Studio Lua DSP plug-ins into HypnoMix Studio's scripts folder. Returns the target directory."""
+    """Copy bundled HypnoMix Studio Lua DSP plug-ins into a scripts folder. Returns the target directory."""
     d = Path(dest) if dest else ardour_scripts_dir()
     d.mkdir(parents=True, exist_ok=True)
     for f in LUA_FILES:
         shutil.copyfile(LUA_DSP_DIR / f, d / f)
     return d
+
+
+def studio_scripts_dir(kit_or_binary):
+    """Resolve a HypnoMix Studio engine kit folder (or its bin/hypnomix-engine binary) to `<kit>/share/scripts`.
+    Requires the engine binary and kit markers (`ADDON.json`, or `COPYING` + `SOURCE.txt`) so a dev build tree
+    or generic `bin/` prefix is never written into. Returns None when the path is not a Studio engine kit."""
+    if not kit_or_binary:
+        return None
+    p = Path(kit_or_binary)
+    if p.is_dir():
+        kit = p
+    elif p.parent.name in ("bin", "lib") and p.name in ("hypnomix-engine", "hypnomix-engine.exe"):
+        kit = p.parent.parent
+    else:
+        return None
+    has_engine = (kit / "bin" / "hypnomix-engine").exists() or (kit / "bin" / "hypnomix-engine.exe").exists()
+    has_kit_marker = (kit / "ADDON.json").is_file() or (
+        (kit / "COPYING").is_file() and (kit / "SOURCE.txt").is_file()
+    )
+    if has_engine and has_kit_marker:
+        return kit / "share" / "scripts"
+    return None
+
+
+def sync_studio_scripts(kit_or_binary, *, ignore_errors=False):
+    """Copy bundled Studio Lua DSP plug-ins into `<kit>/share/scripts/` when missing or changed.
+    The app's copy deliberately wins over the copy CI bundled in the kit (the app and Lua ship together).
+    Returns the target scripts directory, or None when `kit_or_binary` is not a Studio engine kit (or read-only with ignore_errors)."""
+    d = studio_scripts_dir(kit_or_binary)
+    if d is None:
+        return None
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        for name in LUA_FILES:
+            src = LUA_DSP_DIR / name
+            data = src.read_bytes()
+            dst = d / name
+            if dst.is_file():
+                try:
+                    if dst.read_bytes() == data:
+                        continue
+                except OSError:
+                    pass
+            tmp = d / f".{name}.{secrets.token_hex(4)}.tmp"
+            tmp.write_bytes(data)
+            os.replace(tmp, dst)
+        return d
+    except OSError:
+        if ignore_errors:
+            return None
+        raise
