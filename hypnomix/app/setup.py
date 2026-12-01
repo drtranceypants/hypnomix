@@ -79,12 +79,12 @@ def modes():
              pros=["Free, nothing to sign up for", "Nothing leaves your computer", "Every tool works: the AI options only explain and drive them"],
              cons=["You read the reports and decide on your own", "No one to ask \"what does this mean?\" in plain words"]),
         dict(id="cli", title="Use an installed AI CLI (subscription, no API key)", tag="existing CLI login",
-             cost="Included in your Claude, OpenAI Codex, or Google Gemini CLI subscription",
-             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), or Google Gemini CLI (gemini) directly inside HypnoMix's Assistant tab and Studio dock using your existing terminal login — no API key needed.",
+             cost="Included in your Claude, OpenAI Codex, Google Gemini, or Antigravity (Neon) CLI subscription",
+             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), Google Gemini CLI (gemini), or Antigravity / Neon CLI (agy) directly inside HypnoMix's Assistant tab and Studio dock using your existing terminal login — no API key needed.",
              pros=["Works right inside HypnoMix with no API key",
                    "Uses your existing CLI login (HypnoMix never reads or stores CLI credentials)",
                    "All HypnoMix safety gates stay active: mutating changes still wait for your click"],
-             cons=["Requires claude, codex, or gemini installed and signed in on this computer",
+             cons=["Requires claude, codex, gemini, or agy installed and signed in on this computer",
                    "Subject to your CLI subscription's usage limits"]),
         dict(id="key", title="Assistant with an API key", tag="recommended to start: Gemini free tier",
              cost=f"Gemini free tier $0 (daily limits) · Gemini paid {c['gemini-flash']} per song · Claude Haiku {c['claude-haiku-5-5']} ({longhaiku} on a very long song), Sonnet {c['claude-sonnet-5-5']}, Opus {c['claude-opus-5-5']} per song",
@@ -391,7 +391,7 @@ def connect(body):
         from hypnomix.app import cli_provider as CP
         chosen_cli = CH.active("cli")[2]
         if chosen_cli not in CP.CLIS:
-            return 400, dict(ok=False, error="Choose claude, codex, or gemini first.", settings=CH.settings_view())
+            return 400, dict(ok=False, error="Choose claude, codex, gemini, or agy first.", settings=CH.settings_view())
         resolved = CP.resolve_cli(chosen_cli)
         if not resolved:
             spec = CP.CLIS[chosen_cli]

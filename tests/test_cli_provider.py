@@ -94,6 +94,10 @@ class TestCLIDetection(unittest.TestCase):
             CP.build_argv("gemini", "/bin/gemini", "hello", ""),
             ["/bin/gemini", "-p", "hello"],
         )
+        self.assertEqual(
+            CP.build_argv("agy", "/bin/agy", "hello", "sys"),
+            ["/bin/agy", "--disable-slash-commands", "--output-format", "text", "-p", "sys\n\nhello"],
+        )
 
 
 class TestCLISubprocess(unittest.TestCase):

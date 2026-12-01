@@ -2334,7 +2334,7 @@ def send(text, view=None):
     if p == "cli":
         from hypnomix.app import cli_provider as CP
         if model not in CP.CLIS:
-            raise ValueError("choose claude, codex, or gemini in the settings")
+            raise ValueError("choose claude, codex, gemini, or agy in the settings")
     else:
         if not key:
             raise ValueError(f"add a {d['label']} key in the settings first")
