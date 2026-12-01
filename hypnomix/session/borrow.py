@@ -28,6 +28,7 @@ Usage:
 """
 import argparse, copy, gzip, hashlib, json, math, os, re, sys
 from hypnomix.core.gz import read_gz
+from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -287,10 +288,11 @@ def import_track(root, src_track, name, returns_n):
     new = copy.deepcopy(src_track)
     new.set("Id", str(max(int(t.get("Id")) for t in tracks) + 1))
     npi = root.find(".//NextPointeeId")
-    nxt = int(npi.get("Value"))
+    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and (e.get("Id") or "").isdigit()), default=-1)
+    nxt = max(int(npi.get("Value")), mx + 1)
     remap = {}
     for e in new.iter():
-        if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+        if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
             remap[e.get("Id")] = str(nxt); e.set("Id", str(nxt)); nxt += 1
     for e in new.iter("PointeeId"):
         if e.get("Value") in remap:
@@ -323,9 +325,16 @@ def import_track(root, src_track, name, returns_n):
         sends.remove(holders.pop())
     while len(holders) < returns_n and holders:
         h = copy.deepcopy(holders[-1])
+        if h.get("Id") is not None:
+            used_h = [int(x.get("Id")) for x in holders if (x.get("Id") or "").isdigit()]
+            h.set("Id", str(max(used_h) + 1 if used_h else len(holders)))
+        h_remap = {}
         for e in h.iter():
-            if e.tag.endswith("Target") and (e.get("Id") or "").isdigit():
-                e.set("Id", str(nxt)); nxt += 1
+            if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
+                h_remap[e.get("Id")] = str(nxt); e.set("Id", str(nxt)); nxt += 1
+        for e in h.iter("PointeeId"):
+            if e.get("Value") in h_remap:
+                e.set("Value", h_remap[e.get("Value")])
         sends.append(h); holders.append(h)
     for h in holders:
         s = h.find("./Send")
