@@ -168,7 +168,7 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), #helpOverlay:not([hidden]), #exportOverlay:not([hidden])');
+  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), #helpOverlay:not([hidden]), #exportOverlay:not([hidden])');
 
   /* ── Universal single-row button toolbar with right-end "More ▾" overflow folder ──
      Enforces single-row layout (never jumps to a 2nd row): any trailing controls that would

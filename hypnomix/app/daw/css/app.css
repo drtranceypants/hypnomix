@@ -589,10 +589,56 @@ button { cursor: default; }
 .zoom-pop { width: 214px; }
 .zoom-pop-slider { width: 100% !important; margin: 6px 0 8px !important; }
 .rv-listener-bar {
-  display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s3);
+  display: flex; flex-direction: column; gap: 6px;
   padding: var(--s2) var(--s5); border-bottom: 1px solid var(--line); min-width: 0;
   background: linear-gradient(90deg, color-mix(in srgb, #6fa3f5 11%, var(--bg1)), color-mix(in srgb, #b098f0 10%, var(--bg1)));
 }
+.rv-listener-top { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s3); min-width: 0; }
+.rv-model-picks { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; min-width: 0; }
+.rv-mchip {
+  display: inline-flex; align-items: center; gap: 5px; height: calc(22px * var(--ui-scale)); padding: 0 8px;
+  border-radius: 99px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx2);
+  font-size: var(--fs-xs); font-weight: 500; cursor: pointer; user-select: none; white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.rv-mchip:hover:not(.muted) { border-color: #9bc2ff; color: var(--tx0); }
+.rv-mchip.on {
+  background: color-mix(in srgb, #6fa3f5 20%, var(--bg3));
+  border-color: color-mix(in srgb, #6fa3f5 58%, var(--line2));
+  color: var(--tx0); font-weight: 600;
+}
+.rv-mchip.needs-key { border-color: color-mix(in srgb, var(--warn, #d8b456) 65%, var(--line2)); }
+.rv-mchip.muted { opacity: .45; cursor: not-allowed; }
+.rv-mchip input { accent-color: #9bc2ff; margin: 0; cursor: pointer; }
+.rv-mchip-tag {
+  font: 600 10.5px/1 var(--mono); padding: 1px 5px; border-radius: 99px;
+  background: rgba(255,255,255,.07); color: var(--tx2); text-transform: uppercase;
+}
+.rv-mchip.needs-key .rv-mchip-tag { background: color-mix(in srgb, var(--warn, #d8b456) 24%, transparent); color: var(--warn, #d8b456); }
+
+/* Per-model reports + combined summary strip */
+.rv-reports {
+  flex: none; display: flex; flex-direction: column;
+  background: var(--bg1); border-bottom: 1px solid var(--line2);
+}
+.rv-rep-tabs {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; padding: 5px var(--s5);
+  background: var(--bg2); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none;
+}
+.rv-rep-tabs::-webkit-scrollbar { display: none; }
+.rv-rep-tab {
+  flex: none; height: calc(22px * var(--ui-scale)); padding: 0 9px; border-radius: var(--r2);
+  border: 1px solid var(--line2); background: var(--bg1); color: var(--tx2);
+  font-size: var(--fs-xs); font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.rv-rep-tab:hover { color: var(--tx0); border-color: var(--acc); }
+.rv-rep-tab.on { background: color-mix(in srgb, #6fa3f5 22%, var(--bg3)); color: #9bc2ff; border-color: #6fa3f5; }
+.rv-rep-arr { color: var(--ok) !important; border-color: color-mix(in srgb, var(--ok) 45%, var(--line2)) !important; white-space: nowrap; flex: none; }
+.rv-rep-body { padding: 8px var(--s5) 10px; display: flex; flex-direction: column; gap: 5px; max-height: 156px; overflow-y: auto; }
+.rv-rep-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-s); color: var(--tx0); }
+.rv-rep-sub { font-size: var(--fs-xs); color: var(--tx2); }
+.rv-rep-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); color: var(--tx1); line-height: 1.45; }
+.rv-rep-prio { font-size: var(--fs-xs); color: var(--tx0); padding-top: 2px; }
 .rv-listener-info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; }
 .rv-listener-info b { color: var(--tx0); font-size: var(--fs-s); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-listener-info small { color: var(--tx2); font-size: var(--fs-xs); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -618,7 +664,64 @@ button { cursor: default; }
   border-color: color-mix(in srgb, #6fa3f5 55%, var(--line2)); color: var(--tx0); font-weight: 600; white-space: nowrap;
 }
 .rv-listener-btn:hover { filter: brightness(1.1); border-color: #9bc2ff; }
+.rv-listener-connect {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;
+  padding: 0 10px; height: calc(24px * var(--ui-scale)); opacity: .72;
+}
+.rv-listener-connect.on { opacity: 1; border-color: #9bc2ff; box-shadow: 0 0 0 1px color-mix(in srgb, #6fa3f5 30%, transparent); }
+.rv-listener-connect input { accent-color: #9bc2ff; margin: 0; cursor: pointer; }
 .rv-listener-key { text-decoration: none; white-space: nowrap; font-size: var(--fs-xs); }
+.rv-listener-key-warn {
+  display: inline-flex; align-items: center; height: calc(24px * var(--ui-scale)); padding: 0 9px;
+  border-radius: var(--r2); font-size: var(--fs-xs); font-weight: 600; text-decoration: none; white-space: nowrap;
+  background: color-mix(in srgb, var(--warn, #d8b456) 20%, var(--bg2));
+  border: 1px solid color-mix(in srgb, var(--warn, #d8b456) 55%, var(--line2));
+  color: var(--warn, #d8b456);
+}
+.rv-listener-key-warn:hover { filter: brightness(1.1); }
+.rv-listener-wiki { white-space: nowrap; font-size: var(--fs-xs); }
+
+/* In-app AI Listener Setup Wiki Modal */
+.rv-wiki-ov {
+  position: fixed; inset: 0; z-index: 950; background: rgba(0,0,0,.62); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.rv-wiki-box {
+  width: min(740px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px));
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg1); border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow);
+}
+.rv-wiki-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; background: var(--bg2); border-bottom: 1px solid var(--line);
+}
+.rv-wiki-title { display: flex; flex-direction: column; gap: 2px; }
+.rv-wiki-title b { font-size: var(--fs-m); color: var(--tx0); }
+.rv-wiki-title span { font-size: var(--fs-xs); color: var(--tx2); }
+.rv-wiki-tabs {
+  display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 16px;
+  background: var(--bg0); border-bottom: 1px solid var(--line);
+}
+.rv-wiki-tab {
+  padding: 4px 9px; border-radius: 99px; border: 1px solid var(--line2);
+  background: var(--bg2); color: var(--tx2); font-size: var(--fs-xs); font-weight: 600; cursor: pointer;
+}
+.rv-wiki-tab:hover { color: var(--tx0); border-color: var(--acc); }
+.rv-wiki-tab.on { background: color-mix(in srgb, #6fa3f5 22%, var(--bg3)); color: #9bc2ff; border-color: #6fa3f5; }
+.rv-wiki-content { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+.rv-wiki-mhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rv-wiki-mhead h3 { margin: 0; font-size: var(--fs-l); color: var(--tx0); }
+.rv-wiki-status { font: 600 var(--fs-xs)/1 var(--mono); padding: 4px 8px; border-radius: 99px; border: 1px solid var(--line2); }
+.rv-wiki-status.ok { background: color-mix(in srgb, var(--ok) 16%, var(--bg2)); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line2)); }
+.rv-wiki-status.warn { background: color-mix(in srgb, var(--warn) 16%, var(--bg2)); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line2)); }
+.rv-wiki-sum { margin: 0; font-size: var(--fs-s); color: var(--tx1); line-height: 1.5; }
+.rv-wiki-req { padding: 8px 10px; border-radius: var(--r2); background: var(--bg2); border: 1px solid var(--line); font-size: var(--fs-xs); color: var(--tx1); }
+.rv-wiki-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; font-size: var(--fs-s); color: var(--tx0); line-height: 1.45; }
+.rv-wiki-tip { padding: 8px 10px; border-radius: var(--r2); background: color-mix(in srgb, #6fa3f5 10%, var(--bg2)); border: 1px solid color-mix(in srgb, #6fa3f5 32%, var(--line)); font-size: var(--fs-xs); color: var(--tx1); }
+.rv-wiki-foot {
+  display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  background: var(--bg2); border-top: 1px solid var(--line);
+}
 @media (max-width: 1440px) { .tbtn.with-label span { display: none; } .tbtn.with-label { padding: 0 7px; } }
 
 /* ───────────── Universal single-row toolbar overflow ("More ▾" folder at right edge) ───────────── */

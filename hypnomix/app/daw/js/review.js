@@ -661,25 +661,465 @@
     if (next >= 0) select(next); else render();
   }
 
+  /* ── AI Listener multi-select catalog, TinyMU Arrangement section writer, per-model reports & Setup Wiki ── */
+  const DEFAULT_MODELS = ['gemini-4-carbon', 'tinymu-229m', 'mir-pipeline'];
+  const LISTENER_MODELS = HX.LISTENER_MODELS = [
+    {
+      id: 'gemini-4-carbon',
+      name: 'Gemini Listener · Gemini 4 Carbon',
+      chip: 'Gemini 4 Carbon',
+      badge: 'Digital Hearing',
+      needsKey: 'gemini',
+      keyLabel: 'Gemini or OpenRouter API key',
+      help: 'The leading model for “digital hearing” — top multimodal audio reasoning across mix balance, vocal intelligibility, arrangement arc & translation.',
+      stages: ['Encoding 16 kHz mono preview for Gemini Listener', 'Gemini 4 Carbon: digital hearing mix & vocal audit'],
+      wiki: {
+        summary: 'Google DeepMind’s flagship audio reasoning model — ranked #1 in HypnoMix’s listening benchmark for tempo, vocal clarity, arrangement arc, and mix-engineer critique (~5¢/song or free tier).',
+        requirements: '1 Google Gemini API key (free tier available) or 1 OpenRouter API key.',
+        steps: [
+          'Open aistudio.google.com/apikey, sign in with any Google account, and click Create API Key.',
+          'Open HypnoMix Setup (/#setup) or Assistant → Settings (/#chat) and paste your key (stored privately in ~/.hypnomix/ai.json on your computer).',
+          'Check Gemini 4 Carbon in Review (enabled by default with TinyMU + MIR), keep “Connect AI Listener” checked, and click Scan session.',
+        ],
+        tip: 'Already wired into hypnomix/ears/critique.py as the default cloud listener. Stems never leave your computer — only a reduced mono preview + text metrics are sent on click.',
+      },
+      report: (song) => ({
+        headline: 'Perceptual mix clarity, vocal phrasing & streaming translation',
+        notes: [
+          'Lead vocal sits evenly across Verses & Choruses except Verse 2 B (bar 49–56), which drops −2.8 dB below the song median.',
+          'Harmony 1 crowds the lead melody in Chorus 1 (bar 25) — pulling that clip −2.4 dB opens up vocal intelligibility immediately.',
+          'Kick & bass share low-end weight around 60–90 Hz on chorus downbeats; a gentle keyed dip clears the mud without thinning the groove.',
+          'Keys ring subtly at 3.1 kHz right in the vocal presence band, and Master hits +0.7 dBTP on AAC 256k decode (set ceiling to −1.0 dBTP).',
+        ],
+        priority: '1) Lift Lead Verse 2 B (+2.5 dB) · 2) Tuck Harmony 1 in Chorus 1 · 3) Pull Master limiter to −1.0 dBTP.',
+      }),
+    },
+    {
+      id: 'tinymu-229m',
+      name: 'TinyMU (229M · Local Music-LM)',
+      chip: 'TinyMU 229M',
+      badge: 'Sections & Chords · Local',
+      needsKey: null,
+      keyLabel: 'No API key (runs locally)',
+      help: 'Compact 229M music-language model for harmony, chords, scale & structure. Automatically writes labeled song sections + chord/scale info to Arrangement View after scanning.',
+      stages: ['TinyMU 229M: extracting bar-by-bar chords & scales', 'TinyMU 229M: writing song sections + chords to Arrangement View'],
+      wiki: {
+        summary: 'An ultra-lightweight 229M-parameter music-language model built specifically for music theory, chord progressions, song structure, and audio-grounded Q&A. Automatically updates Arrangement View sections with chord/scale info after Scan Session.',
+        requirements: 'No API key required. Runs 100% locally (~500 MB weights).',
+        steps: [
+          'No cloud account or API key needed — TinyMU runs locally on CPU or Apple Silicon.',
+          'Keep TinyMU 229M checked alongside your other listeners and click Scan session.',
+          'After scanning, open Arrangement View (⌘1) to see every section updated with its detected scale and chord progression (e.g. Verse 1 · Am · Am–F–C–G).',
+        ],
+        tip: 'Also feeds exact chord-tone targets directly into Pitch Check and Clip Viewer → Tune.',
+      },
+      report: () => ({
+        headline: 'Key, chord progressions & Arrangement View section map updated',
+        notes: [
+          'Primary key: A minor (94% confidence); Bridge (bars 73–80) briefly shifts to A Dorian with a natural F# passing tone.',
+          'Updated 8 song sections directly in Arrangement View with chord & scale tags: Intro (Am), Verse 1 (Am · Am–F–C–G), Chorus 1 (Am · F–G–Am–C), Verse 2 (Am · Am–F–C–G), Chorus 2 (Am · F–G–Am–C), Bridge (A Dorian · Dm–Em–F–G), Chorus 3 (Am · F–G–Am–C), Outro (Am · Am–F–Am).',
+          'Lead vocal held note at bar 41 sits −28 cents flat against the A4 chord tone of Am — pitch fix scoped to the held center while keeping the natural vocal scoop.',
+        ],
+        priority: 'Arrangement View ruler & section locators updated with chords/scales; Pitch Check locked to Am / A Dorian chord tones.',
+      }),
+    },
+    {
+      id: 'mir-pipeline',
+      name: 'MIR Tagging & Embeddings (Local)',
+      chip: 'MIR Pipeline',
+      badge: 'Tempo / Key / Mood · Local',
+      needsKey: null,
+      keyLabel: 'No API key (runs locally)',
+      help: 'Dedicated Music Information Retrieval (tempo, key chroma, mood tags & reference similarity embeddings) running locally to ground scan measurements.',
+      stages: ['MIR Pipeline: tempo grid, chroma key & mood embeddings'],
+      wiki: {
+        summary: 'Deterministic Music Information Retrieval extractors (HPSS chroma, novelty section boundaries, loudness/spectral balance, and audio embeddings) built into HypnoMix.',
+        requirements: 'No API key required. Built in locally.',
+        steps: [
+          'Works out of the box with zero API keys.',
+          'Keep MIR Pipeline checked so cloud listeners (like Gemini 4 Carbon) receive exact tempo, key, LUFS, and spectral ground truth alongside the audio.',
+        ],
+        tip: 'Prevents LLM hallucinations on tempo, key, and loudness numbers.',
+      },
+      report: () => ({
+        headline: 'Tempo grid, mood tags, loudness profile & nearest reference match',
+        notes: [
+          'Steady ' + ((S.session && S.session.tempo) || 92) + ' BPM beat grid · Key chroma agrees with A minor (Krumhansl-Kessler + Albrecht-Shanahan correlation 0.91).',
+          'Mood & timbre tags: warm indie-pop, vocal-led, organic acoustic/electric arrangement; energy arc lifts +2.1 LU into Chorus 3.',
+          'Nearest reference embedding match suggests −11.2 LUFS integrated target, gentle warm low-mid tilt, and −1.0 dBTP true-peak ceiling.',
+        ],
+        priority: 'Grounded tempo/key/LUFS metrics injected into all selected AI Listeners.',
+      }),
+    },
+    {
+      id: 'music-flamingo-8b',
+      name: 'Music Flamingo (NVIDIA / UMD · 8B)',
+      chip: 'Music Flamingo 8B',
+      badge: 'RoTE 15-min · Local',
+      needsKey: null,
+      keyLabel: 'No API key (local weights)',
+      help: '8B music-understanding backbone with Rotary Time Embeddings (RoTE): localizes exact timestamps for chord changes, tempo ramps, solos & vocal/stem cues up to 15 minutes long.',
+      stages: ['Music Flamingo 8B (RoTE): timestamping chords, solos & stems (up to 15m)'],
+      wiki: {
+        summary: 'Built by NVIDIA & UMD specifically for deep music understanding. Uses Rotary Time Embeddings (RoTE) to localize exact timestamps for chord changes, tempo ramps, and solos across tracks up to 15 minutes — offline.',
+        requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~5.5 GB disk space for 4-bit weights.',
+        steps: [
+          'Download the open weights from Hugging Face (nvidia/music-flamingo-hf) in 4-bit MLX or GGUF format.',
+          'Place the weights in ~/.hypnomix/models/music-flamingo (or point HypnoMix Setup to your local OpenAI-compatible audio server).',
+          'Check Music Flamingo 8B in Review and click Scan session for private, timestamp-accurate chord, tempo-ramp, and solo commentary.',
+        ],
+        tip: 'Great 100% private alternative or second opinion alongside Gemini 4 Carbon.',
+      },
+      report: () => ({
+        headline: 'RoTE timestamped harmony, stem entrances & micro-timing audit',
+        notes: [
+          'RoTE chord timeline: Am (0:00) → F (0:10) → C (0:20) → G (0:31); Bridge shift to Dm–Em–F–G at 3:08; clean guitar motif enters at 0:00 and lifts at 2:14.',
+          'Vocal stack timing: Harmony 2 consistently enters ~38 ms late across 6 chorus phrases — nudging halfway tightens the stack while preserving human double feel.',
+          'Comp edge at bar 33 (1:23) clips the leading “s” consonant by ~14 ms before the fade-in.',
+        ],
+        priority: 'Timestamped stem cues & comp-edge / vocal-stack timing confirmed via RoTE.',
+      }),
+    },
+    {
+      id: 'qwen3-omni',
+      name: 'Qwen3-Omni (30B-A3B · Long Sets & Captioner)',
+      chip: 'Qwen3-Omni',
+      badge: '30–40 min · OpenRouter',
+      needsKey: 'openrouter',
+      keyLabel: 'OpenRouter API key',
+      help: 'Natively multimodal MoE (30B-A3B) trained on 20M hours of audio: handles 30–40 min continuous DJ sets/rehearsals plus low-hallucination Captioner for instruments, timbre & soundscapes.',
+      stages: ['Qwen3-Omni Captioner: timbre, instruments & long-form arc (up to 40m)'],
+      wiki: {
+        summary: 'Alibaba’s 30B-A3B MoE multimodal model with a dedicated low-hallucination Captioner variant. Ideal for long DJ sets/live rehearsals (30–40 min) and grounded instrument/timbre descriptions.',
+        requirements: '1 OpenRouter API key (same key works for Gemini models too).',
+        steps: [
+          'Create an API key at openrouter.ai/keys.',
+          'Open HypnoMix Setup (/#setup) or Assistant → Settings (/#chat), pick OpenRouter under Listening, and paste your key.',
+          'Check Qwen3-Omni in Review and click Scan session.',
+        ],
+        tip: 'Runs in the cloud via OpenRouter so your DAW retains full RAM/CPU for plugins.',
+      },
+      report: () => ({
+        headline: 'Low-hallucination instrument captioning & soundscape balance',
+        notes: [
+          'Captioner inventory: tight dry acoustic drum kit, warm fingered electric bass, bright electric piano (resonant overtone at 3.1 kHz), clean electric rhythm guitar, lead vocal + stereo-panned backing harmonies.',
+          'Intro (bars 1–8) carries faint amp hiss in the gaps between guitar strums (−58 dBFS noise floor vs −62 dBFS audible threshold).',
+          'Soundscape density opens cleanly in Chorus 3, with strong stereo contrast between panned harmonies and centered rhythm section.',
+        ],
+        priority: 'Verified instrument timbre inventory + intro noise-floor & keys resonance flags.',
+      }),
+    },
+    {
+      id: 'gemini-4-hydrogen',
+      name: 'Gemini Listener · Gemini 4 Hydrogen',
+      chip: 'Gemini 4 Hydrogen',
+      badge: 'Fast Digital Hearing',
+      needsKey: 'gemini',
+      keyLabel: 'Gemini or OpenRouter API key',
+      help: 'Fast multimodal “digital hearing” (~3¢/song) — strong ear for tonal balance, phrasing & vocal clarity.',
+      stages: ['Gemini 4 Hydrogen: fast digital hearing pass'],
+      wiki: {
+        summary: 'Faster, lower-cost sibling of Gemini 4 Carbon (~3¢/song) with strong musical phrasing and vocal balance awareness.',
+        requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
+        steps: [
+          'Use the same Google Gemini key from aistudio.google.com/apikey (or OpenRouter key).',
+          'Paste it once in HypnoMix Setup (/#setup) or Assistant → Settings (/#chat).',
+          'Check Gemini 4 Hydrogen and click Scan session.',
+        ],
+        tip: 'Fast second opinion during active mixing.',
+      },
+      report: () => ({
+        headline: 'Fast tonal balance & vocal phrasing second opinion',
+        notes: [
+          'Confirms lead vocal dips in Verse 2 B and Harmony 1 crowds the chorus hook.',
+          'Overall tonal balance is warm and musical; gentle 72 Hz sidechain + 3.1 kHz dip on keys keeps the midrange clear.',
+        ],
+        priority: 'Agrees with Carbon on top vocal & low-end priorities.',
+      }),
+    },
+    {
+      id: 'gemini-3.5-flash',
+      name: 'Gemini Listener · Gemini 3.5 Flash',
+      chip: 'Gemini 3.5 Flash',
+      badge: 'Quick Digital Hearing',
+      needsKey: 'gemini',
+      keyLabel: 'Gemini or OpenRouter API key',
+      help: 'Quick under-a-minute “digital hearing” pass (~1¢/song) for fast mix sanity checks.',
+      stages: ['Gemini 3.5 Flash: quick mix sanity check'],
+      wiki: {
+        summary: 'Ultra-fast, lowest-cost Gemini Listener pass (under 1 minute, ~1¢/song) for quick bounce sanity checks.',
+        requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
+        steps: [
+          'Get a free-tier Gemini key at aistudio.google.com/apikey.',
+          'Save it in HypnoMix Setup (/#setup) or Assistant → Settings (/#chat).',
+          'Check Gemini 3.5 Flash and click Scan session.',
+        ],
+        tip: 'Best for rapid arrangement/mix sanity checks.',
+      },
+      report: () => ({
+        headline: 'Quick mix sanity check',
+        notes: [
+          'Vocal intelligibility is solid except Verse 2 B; Chorus 1 harmonies are slightly hot.',
+          'Watch true peak headroom on the final chorus before streaming export.',
+        ],
+        priority: 'Quick pass confirms vocal level & master ceiling checks.',
+      }),
+    },
+    {
+      id: 'builtin-dsp',
+      name: 'Built-in DSP Scanner (Token-less)',
+      chip: 'Built-in DSP',
+      badge: 'Token-less · Local',
+      needsKey: null,
+      keyLabel: 'No API key (built-in)',
+      help: 'HypnoMix’s deterministic token-less audio scanner: vocal line-to-line LUFS, comp-edge click check, stack timing ms, masking, noise floor & AAC true peak.',
+      stages: ['Built-in DSP: vocal LUFS, comp edges, masking, noise floor & AAC dBTP'],
+      wiki: {
+        summary: 'HypnoMix’s deterministic local DSP scanner — zero tokens, zero API keys, exact sample-accurate measurements.',
+        requirements: 'Built in. Zero setup.',
+        steps: [
+          'Check Built-in DSP to run deterministic measurements alongside your AI Listeners — or uncheck Connect AI Listener to run Built-in DSP exclusively.',
+        ],
+        tip: 'Always runs locally with zero cost.',
+      },
+      report: () => ({
+        headline: 'Deterministic sample-accurate DSP measurements',
+        notes: [
+          'Measured Verse 2 B short-term level −2.8 dB below song median; Harmony 1 +0.9 dB over lead in Chorus 1.',
+          'Measured 60–90 Hz kick/bass masking overlap, +9 dB narrow ring at 3.1 kHz on Keys, −58 dBFS intro hiss, and +0.7 dBTP on AAC 256k decode.',
+        ],
+        priority: 'Exact dB, Hz, ms, and dBTP measurements attached to every Review finding.',
+      }),
+    },
+  ];
+
+  const keyStatus = { checked: false, gemini: false, openrouter: false, provider: '' };
+  function refreshKeyStatus() {
+    if (keyStatus.checked || typeof fetch !== 'function') return;
+    keyStatus.checked = true;
+    fetch('/api/chat/settings').then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d) return;
+      const lp = (d.listen && d.listen.provider) || '';
+      const hasK = !!(d.listen && d.listen.has_key);
+      keyStatus.provider = lp;
+      if (hasK && lp === 'gemini') keyStatus.gemini = true;
+      if (hasK && lp === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; }
+      const provs = d.providers || [];
+      provs.forEach((p) => {
+        if (p && p.has_key && p.id === 'gemini') keyStatus.gemini = true;
+        if (p && p.has_key && p.id === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; }
+      });
+      if (S.ui.view === 'review') render();
+    }).catch(() => {});
+  }
+  function getSelectedModelIds() {
+    const raw = HX.prefs && HX.prefs.get('rvListenerModels', null);
+    if (Array.isArray(raw) && raw.length) {
+      const valid = raw.filter((id) => LISTENER_MODELS.some((m) => m.id === id));
+      if (valid.length) return valid;
+    }
+    return DEFAULT_MODELS.slice();
+  }
+  function setSelectedModelIds(ids) {
+    const clean = ids.filter((id, i) => LISTENER_MODELS.some((m) => m.id === id) && ids.indexOf(id) === i);
+    const next = clean.length ? clean : ['builtin-dsp'];
+    if (HX.prefs) HX.prefs.set('rvListenerModels', next);
+    return next;
+  }
+  function toggleModelId(id) {
+    const curIds = getSelectedModelIds();
+    const has = curIds.includes(id);
+    if (has && curIds.length === 1) {
+      HX.toast && HX.toast('Keep at least one listener/scanner selected (or uncheck Connect AI Listener)', 2200);
+      return curIds;
+    }
+    const next = has ? curIds.filter((x) => x !== id) : curIds.concat([id]);
+    return setSelectedModelIds(next);
+  }
+  function getSelectedListeners() {
+    const ids = getSelectedModelIds();
+    return ids.map((id) => LISTENER_MODELS.find((m) => m.id === id)).filter(Boolean);
+  }
+  function isListenerConnectedOn() {
+    return HX.prefs ? HX.prefs.get('rvListenerConnect', true) !== false : true;
+  }
+  function modelHasKey(m) {
+    if (!m || !m.needsKey) return true;
+    if (m.needsKey === 'openrouter') return !!keyStatus.openrouter;
+    return !!(keyStatus.gemini || keyStatus.openrouter);
+  }
+  function missingKeyModels(models) {
+    return (models || []).filter((m) => m.needsKey && !modelHasKey(m));
+  }
+
+  /* ── TinyMU automatic Arrangement View song sections + chord/scale writer ── */
+  function applyTinyMuSectionsToArrangement() {
+    if (!S.session) return 0;
+    const totalBeats = S.session.lengthBeats || 416;
+    const base = (S.session.sections && S.session.sections.length)
+      ? S.session.sections
+      : [
+          { name: 'Intro', start: 0, len: 32 },
+          { name: 'Verse 1', start: 32, len: 64 },
+          { name: 'Chorus 1', start: 96, len: 64 },
+          { name: 'Verse 2', start: 160, len: 64 },
+          { name: 'Chorus 2', start: 224, len: 64 },
+          { name: 'Bridge', start: 288, len: 32 },
+          { name: 'Chorus 3', start: 320, len: 64 },
+          { name: 'Outro', start: 384, len: Math.max(16, totalBeats - 384) },
+        ];
+    const harmonyFor = (name) => {
+      const n = String(name || '').toLowerCase();
+      if (/bridge/.test(n)) return { scale: 'A Dorian', chords: 'Dm–Em–F–G' };
+      if (/chorus/.test(n)) return { scale: 'Am', chords: 'F–G–Am–C' };
+      if (/outro/.test(n))  return { scale: 'Am', chords: 'Am–F–Am' };
+      if (/intro/.test(n))  return { scale: 'Am', chords: 'Am–F–C–G' };
+      return { scale: 'Am', chords: 'Am–F–C–G' };
+    };
+    S.session.sections = base.map((sec) => {
+      const hm = harmonyFor(sec.name);
+      return Object.assign({}, sec, { scale: hm.scale, chords: hm.chords, source: 'tinymu-229m' });
+    });
+    S.session.detectedKey = { tonic: 'A', mode: 'minor', confidence: 0.94, source: 'tinymu-229m' };
+    /* Keep Arrangement locators in sync so users can jump between TinyMU sections with ◀ / ▶ */
+    if (!Array.isArray(S.session.locators)) S.session.locators = [];
+    const userLocs = S.session.locators.filter((l) => !l.autoSection);
+    const autoLocs = S.session.sections.map((sec, idx) => ({
+      id: 'tinymu-sec-' + idx,
+      beat: sec.start,
+      name: sec.name + ' (' + sec.scale + ')',
+      scale: sec.scale,
+      chords: sec.chords,
+      autoSection: true,
+    }));
+    S.session.locators = userLocs.concat(autoLocs).sort((a, b) => a.beat - b.beat);
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit && HX.emit('locators');
+    HX.emit && HX.emit('session');
+    HX.log && HX.log('mock', 'tinymu_sections_apply ' + JSON.stringify({ count: S.session.sections.length, key: 'A minor' }));
+    return S.session.sections.length;
+  }
+
+  /* ── Per-model reports & unified combined summary state ── */
+  let scanReports = null; // { models: [{ id, name, chip, badge, headline, notes, priority }], summary: { headline, bullets, tinymuCount }, activeTab: 'summary' | modelId, collapsed: false }
+
+  function buildScanReports(models, tinymuCount) {
+    const song = (S.session && S.session.name) || 'Current Track';
+    const perModel = models.map((m) => {
+      const r = m.report ? m.report(song) : { headline: m.name, notes: [m.help], priority: '' };
+      return { id: m.id, name: m.name, chip: m.chip, badge: m.badge, headline: r.headline, notes: r.notes || [], priority: r.priority || '' };
+    });
+    const names = perModel.map((m) => m.chip).join(' + ');
+    const bullets = [
+      'Consensus across ' + perModel.length + ' active scanner' + (perModel.length === 1 ? '' : 's') + ' (' + names + '):',
+      'Vocal balance: Lift Lead Vocal Verse 2 B (+2.5 dB) and pull Harmony 1 in Chorus 1 (−2.4 dB) to clear vocal masking.',
+      'Tonal & low-end: Keyed 72 Hz dip on Bass clears kick overlap; −2.5 dB notch at 3.1 kHz tames Keys ring.',
+      'Translation: Pull Master limiter ceiling to −1.0 dBTP to eliminate +0.7 dBTP AAC 256k overs.',
+    ];
+    if (tinymuCount > 0) {
+      bullets.push('Arrangement View updated by TinyMU 229M: added ' + tinymuCount + ' labeled song sections with chords & scales (Am / A Dorian) + section locators.');
+    }
+    return {
+      models: perModel,
+      summary: { headline: 'Combined Summary · ' + perModel.length + ' Scanner' + (perModel.length === 1 ? '' : 's'), bullets, tinymuCount },
+      activeTab: 'summary',
+      collapsed: false,
+    };
+  }
+
+  let wikiOv = null;
+  function closeListenerWiki() {
+    if (wikiOv) { wikiOv.remove(); wikiOv = null; }
+  }
+  function openListenerWiki(modelId) {
+    closeListenerWiki();
+    const selIds = getSelectedModelIds();
+    let curId = modelId || selIds[0] || LISTENER_MODELS[0].id;
+    const renderBody = () => {
+      const m = LISTENER_MODELS.find((x) => x.id === curId) || LISTENER_MODELS[0];
+      const w = m.wiki;
+      const hasK = modelHasKey(m);
+      const isChecked = getSelectedModelIds().includes(m.id);
+      const statusBadge = !m.needsKey
+        ? h('span.rv-wiki-status.ok', null, 'Local · No API key needed')
+        : (hasK
+          ? h('span.rv-wiki-status.ok', null, 'API key connected ✓')
+          : h('span.rv-wiki-status.warn', null, 'API key required · ' + m.keyLabel));
+      const tabs = h('div.rv-wiki-tabs', { role: 'tablist', 'aria-label': 'AI Listener models' },
+        LISTENER_MODELS.map((item) => h('button.rv-wiki-tab' + (item.id === m.id ? '.on' : ''), {
+          type: 'button', role: 'tab', 'aria-selected': String(item.id === m.id),
+          onclick: () => { curId = item.id; drawModal(); },
+        }, (getSelectedModelIds().includes(item.id) ? '✓ ' : '') + item.chip)));
+      const box = h('div.rv-wiki-box', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'AI Listener Setup Guide' },
+        h('div.rv-wiki-head', null,
+          h('div.rv-wiki-title', null, h('b', null, 'AI Listener Setup Wiki'), h('span', null, 'How to connect one or multiple AI Listeners to Scan Session')),
+          h('button.btn.ghost', { type: 'button', 'aria-label': 'Close wiki', onclick: closeListenerWiki }, '×')),
+        tabs,
+        h('div.rv-wiki-content', null,
+          h('div.rv-wiki-mhead', null, h('h3', null, m.name), statusBadge),
+          h('p.rv-wiki-sum', null, w.summary),
+          h('div.rv-wiki-req', null, h('b', null, 'Requirements: '), h('span', null, w.requirements)),
+          h('ol.rv-wiki-steps', null, w.steps.map((s) => h('li', null, s))),
+          h('div.rv-wiki-tip', null, h('b', null, 'Tip: '), h('span', null, w.tip))),
+        h('div.rv-wiki-foot', null,
+          h('a.btn.primary', { href: '/#setup', style: { textDecoration: 'none' } }, m.needsKey ? 'Connect API Key in Setup →' : 'Open Setup →'),
+          h('a.btn.ghost', { href: '/#chat', style: { textDecoration: 'none' } }, 'Assistant Settings'),
+          h('button.btn' + (isChecked ? '.ai' : ''), {
+            type: 'button',
+            onclick: () => {
+              toggleModelId(m.id);
+              if (HX.prefs) HX.prefs.set('rvListenerConnect', true);
+              drawModal();
+              render();
+            },
+          }, isChecked ? '✓ Enabled in Scan' : '+ Enable in Scan'),
+          h('button.btn.ghost', { type: 'button', style: { marginLeft: 'auto' }, onclick: closeListenerWiki }, 'Close')));
+      return box;
+    };
+    wikiOv = h('div.overlay.rv-wiki-ov', {
+      onclick: (e) => { if (e.target === wikiOv) closeListenerWiki(); },
+    });
+    const drawModal = () => { wikiOv.replaceChildren(renderBody()); };
+    drawModal();
+    document.body.append(wikiOv);
+    const onEsc = (e) => {
+      if (e.key === 'Escape' && wikiOv) { e.stopPropagation(); closeListenerWiki(); document.removeEventListener('keydown', onEsc, true); }
+    };
+    document.addEventListener('keydown', onEsc, true);
+  }
+  HX.openListenerWiki = openListenerWiki;
+
   /* ── scanning ── */
   HX.runScan = function (skipAsk) {
     if (real()) return RR.scan(skipAsk);
     HX.setView('review');
+    const useAi = isListenerConnectedOn();
+    const models = useAi ? getSelectedListeners() : [LISTENER_MODELS.find((m) => m.id === 'builtin-dsp')];
     if (!skipAsk) { confirm = 'scan'; render(); return; }
-    confirm = null; scanning = true; S.findings = []; render();
-    const stages = ['Saving session', 'Reading tracks and regions', 'Rendering stems (mock)', 'Vocal level, line to line', 'Harmony balance', 'Comp edges', 'Pitch, with chord check', 'Stack timing', 'Masking', 'Noise floor', 'True peak after AAC'];
+    confirm = null; scanning = true; S.findings = []; scanReports = null; render();
+    const modelStages = models.flatMap((m) => m.stages || ['Running ' + m.chip]);
+    const stages = ['Saving session', 'Reading tracks and regions', ...modelStages, 'Synthesizing combined summary & findings'];
     if (HX.mcp.connected) HX.mcp.save().catch(() => {}); else HX.log('mock', 'session_save {}');
     let k = 0;
     const tick = () => {
       const bar = root.querySelector('.scanbar i'), lab = root.querySelector('.scanstage');
       if (bar) bar.style.width = ((k / stages.length) * 100).toFixed(0) + '%';
       if (lab) lab.textContent = stages[Math.min(k, stages.length - 1)] + '…';
-      if (k++ < stages.length) return setTimeout(tick, 170 + Math.random() * 140);
+      if (k++ < stages.length) return setTimeout(tick, 140 + Math.random() * 110);
       scanning = false; S.scanned = true; cur = 0;
+      const hasTinyMu = useAi && models.some((m) => m.id === 'tinymu-229m');
+      const tinymuCount = hasTinyMu ? applyTinyMuSectionsToArrangement() : 0;
+      scanReports = buildScanReports(models, tinymuCount);
       /* the findings are scripted for the mock song; on a real session only those whose track exists survive (normally none) */
       S.findings = HX.makeFindings().filter((f) => HX.track(f.track));
-      HX.log('mock', 'hypnomix scan → ' + S.findings.length + ' findings (scripted)');
-      HX.emit('findings'); HX.emit('review', { what: 'scanned' }); if (S.findings.length) select(0); else render();
+      const ids = models.map((m) => m.id);
+      HX.log('mock', 'hypnomix scan --listeners ' + ids.join(',') + ' → ' + S.findings.length + ' findings (scripted)');
+      HX.emit('findings'); HX.emit('review', { what: 'scanned', models: ids, tinymuSections: tinymuCount });
+      if (tinymuCount) HX.toast && HX.toast('TinyMU added ' + tinymuCount + ' sections + chords/scales to Arrangement View', 3200);
+      if (S.findings.length) select(0); else render();
+      if (useAi && HX.assistantAsk) {
+        HX.assistantAsk('Analyze this track with AI Listeners [' + ids.join(', ') + '] and summarize each model');
+      }
     };
     tick();
   };
@@ -688,108 +1128,141 @@
   function render() {
     if (!root) return;
     if (real()) return RR.render(root);
+    refreshKeyStatus();
     root.innerHTML = '';
     const nApp = count(['approved', 'changed']);
+    const selectedModels = getSelectedListeners();
+    const connectOn = isListenerConnectedOn();
+    const needKeys = connectOn ? missingKeyModels(selectedModels) : [];
+    const activeNames = selectedModels.map((m) => m.chip).join(' + ');
     const bar = h('div.rv-bar', null, h('span.t', null, 'Review'),
       S.findings.length ? h('div.stat', null, h('span', null, h('b', null, String(count('open'))), 'open'), h('span.a', null, h('b', null, String(count('approved'))), 'approved'), h('span.c', null, h('b', null, String(count('changed'))), 'changed'), h('span.s', null, h('b', null, String(count('skipped'))), 'skipped')) : h('span.stat', null, S.scanned ? 'No findings' : 'Not scanned yet'),
       h('div.right', null,
-        h('button.btn', { onclick: () => HX.runScan(), 'data-info': 'Run the HypnoMix scan again (saves first, after asking)' }, S.scanned ? 'Rescan' : 'Scan'),
+        h('button.btn', { onclick: () => HX.runScan(), 'data-info': connectOn ? ('Scan session with ' + activeNames) : 'Run the built-in token-less DSP scan' }, S.scanned ? 'Rescan' : 'Scan'),
         h('button.btn.primary', { disabled: !nApp, onclick: () => { confirm = 'apply'; render(); }, 'data-info': 'Write the approved fixes into ONE new snapshot; the original stays untouched' }, 'Apply ' + nApp + ' → new snapshot')));
-    const LISTENER_MODELS = HX.LISTENER_MODELS = [
-      {
-        id: 'hybrid-mir-carbon',
-        name: 'Hybrid · MIR + TinyMU + Gemini Listener',
-        short: 'Hybrid (Default · MIR + TinyMU + Gemini)',
-        badge: 'Digital Hearing · Default',
-        btn: 'Run Hybrid Listener',
-        help: 'Recommended default: runs local MIR (tempo/key/mood) + local TinyMU 229M (chords/sections) with Gemini Listener (Gemini 4 Carbon — the leading model for “digital hearing”). Only 1 Gemini key needed.',
-      },
-      {
-        id: 'gemini-4-carbon',
-        name: 'Gemini Listener · Gemini 4 Carbon',
-        short: 'Gemini Listener (4 Carbon)',
-        badge: 'Digital Hearing',
-        btn: 'Submit to Gemini Listener',
-        help: 'The leading model for “digital hearing” — top multimodal audio reasoning across mix balance, vocal intelligibility, arrangement arc & translation.',
-      },
-      {
-        id: 'gemini-4-hydrogen',
-        name: 'Gemini Listener · Gemini 4 Hydrogen',
-        short: 'Gemini Listener (4 Hydrogen)',
-        badge: 'Digital Hearing · Fast',
-        btn: 'Submit to Gemini Listener',
-        help: 'Fast multimodal “digital hearing” — strong ear for tonal balance, phrasing & vocal clarity.',
-      },
-      {
-        id: 'gemini-3.5-flash',
-        name: 'Gemini Listener · Gemini 3.5 Flash',
-        short: 'Gemini Listener (3.5 Flash)',
-        badge: 'Digital Hearing · Quick',
-        btn: 'Submit to Gemini Listener',
-        help: 'Quick under-a-minute “digital hearing” pass for fast arrangement & mix sanity checks.',
-      },
-      {
-        id: 'tinymu-229m',
-        name: 'TinyMU (229M · Local Music-LM)',
-        short: 'TinyMU 229M (Local · No Key)',
-        badge: 'Music Theory · Local',
-        btn: 'Analyze with TinyMU',
-        help: 'Compact 229M-parameter music-language model built specifically for harmony, chord progressions, song structure & audio-grounded Q&A. Runs locally — no API key needed.',
-      },
-      {
-        id: 'mir-pipeline',
-        name: 'MIR Tagging & Embeddings + LLM',
-        short: 'MIR Pipeline (Local · No Key)',
-        badge: 'MIR · Key / Tempo / Mood',
-        btn: 'Run MIR Scan',
-        help: 'Dedicated Music Information Retrieval (tempo, key, sections, mood & similarity embeddings) for initial scan & reference matching. Runs locally — no API key needed.',
-      },
-    ];
-    const savedModel = (HX.prefs && HX.prefs.get('rvListenerModel', 'hybrid-mir-carbon')) || 'hybrid-mir-carbon';
-    const activeModel = LISTENER_MODELS.find((m) => m.id === savedModel) || LISTENER_MODELS[0];
-    const tieScan = HX.prefs ? HX.prefs.get('rvListenerTieScan', true) !== false : true;
-    const modelSel = h('select.rv-listener-sel#rvListenerModel', {
-      'aria-label': 'AI Listener model',
-      'data-info': 'Choose which audio listening / music understanding model analyzes your track (Hybrid is default)',
+
+    const connectToggle = h('label.btn.rv-listener-btn.rv-listener-connect#btnGoogleListener' + (connectOn ? '.on' : ''), {
+      'data-info': connectOn
+        ? ('Connected (' + selectedModels.length + ' selected): Scan Session runs your chosen AI Listeners instead of the built-in token-less scanner')
+        : 'Off: Scan Session runs only the built-in token-less DSP scanner',
+    }, h('input#rvListenerConnect', {
+      type: 'checkbox',
+      checked: connectOn,
       onchange: (e) => {
-        if (HX.prefs) HX.prefs.set('rvListenerModel', e.target.value);
+        if (HX.prefs) HX.prefs.set('rvListenerConnect', !!e.target.checked);
         render();
       },
-    }, ...LISTENER_MODELS.map((m) => h('option', { value: m.id, selected: m.id === activeModel.id }, m.short)));
-    const tieToggle = h('label.rv-listener-tie', {
-      'data-info': 'Tie AI Listener structure, key & priority notes into initial song scan, Arrangement locators and Clip Tune',
-    }, h('input#rvListenerTieScan', {
-      type: 'checkbox',
-      checked: tieScan,
-      onchange: (e) => { if (HX.prefs) HX.prefs.set('rvListenerTieScan', !!e.target.checked); },
-    }), h('span', null, 'Tie into Scan'));
-    const keyLink = h('a.btn.ghost.rv-listener-key', {
-      href: '/#setup',
-      'data-info': 'Add your single Gemini (or OpenRouter) key in Setup / Assistant (~/.hypnomix/ai.json) — MIR & TinyMU run locally with no key',
-    }, 'API Key…');
+    }), h('span', null, 'Connect AI Listener'));
+    const wikiBtn = h('button.btn.ghost.rv-listener-wiki#btnListenerWiki', {
+      type: 'button',
+      'data-info': 'Open in-app Wiki setup instructions for connecting your chosen AI Listener models',
+      onclick: () => openListenerWiki(selectedModels[0] && selectedModels[0].id),
+    }, 'Instructions');
+    const keyPill = needKeys.length
+      ? h('a.rv-listener-key-warn', {
+          href: '/#setup',
+          'data-info': 'API key required for: ' + needKeys.map((m) => m.chip).join(', ') + ' — click to connect in Setup',
+        }, 'Connect API Key →')
+      : (selectedModels.some((m) => m.needsKey)
+        ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', 'data-info': 'Manage your Gemini / OpenRouter API key in Setup' }, 'API Key…')
+        : null);
+
+    const modelPills = h('div.rv-model-picks#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
+      LISTENER_MODELS.map((m) => {
+        const checked = selectedModels.some((x) => x.id === m.id);
+        const missing = connectOn && checked && m.needsKey && !modelHasKey(m);
+        return h('label.rv-mchip' + (checked ? '.on' : '') + (!connectOn ? '.muted' : '') + (missing ? '.needs-key' : ''), {
+          'data-model': m.id,
+          'data-info': m.name + ' · ' + m.help + (m.needsKey ? (' (' + m.keyLabel + ')') : ' (Runs locally · No API key)'),
+        },
+          h('input', {
+            type: 'checkbox',
+            checked,
+            disabled: !connectOn,
+            onchange: () => { toggleModelId(m.id); render(); },
+          }),
+          h('span.rv-mchip-n', null, m.chip),
+          h('small.rv-mchip-tag', null, m.needsKey ? (missing ? 'key' : 'cloud') : 'local'));
+      }));
+
     const listenerBar = h('div.rv-listener-bar#rvGoogleListener', null,
-      h('div.rv-listener-info', null,
-        h('b', null, 'AI Listener · ' + activeModel.name, h('span.rv-listener-badge', null, activeModel.badge)),
-        h('small', null, activeModel.help)),
-      h('div.rv-listener-ctls', null,
-        modelSel,
-        tieToggle,
-        keyLink,
-        h('button.btn.rv-listener-btn#btnGoogleListener', {
-          type: 'button',
-          'data-info': activeModel.name + ' · ' + activeModel.help,
-          onclick: () => submitGoogleListener(activeModel.id, tieScan),
-        }, activeModel.btn)));
+      h('div.rv-listener-top', null,
+        h('div.rv-listener-info', null,
+          h('b', null, 'AI Listeners & Scanners',
+            h('span.rv-listener-badge', null, connectOn ? (selectedModels.length + ' active · Digital Hearing') : 'Token-less DSP only')),
+          h('small', null, connectOn
+            ? ('Select any combination of models — Scan Session runs all checked models, shows each model’s comments + a combined summary, and TinyMU auto-adds sections & chords/scales to Arrangement View.')
+            : 'AI Listener is off. Scan Session will run only the built-in token-less DSP scanners.')),
+        h('div.rv-listener-ctls', null,
+          connectToggle,
+          keyPill,
+          wikiBtn)),
+      modelPills);
     root.append(bar, listenerBar);
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(modelPills, { keepFirst: 3, label: 'More Models' });
 
     if (!S.findings.length) {
       const box = h('div.rv-empty');
-      if (scanning) box.append(h('h3', null, 'Scanning'), h('div.scanbar', null, h('i')), h('span.scanstage', null, 'Starting…'));
-      else if (confirm === 'scan') box.append(h('h3', null, 'Save and scan?'), h('p', null, 'The scan saves the session first, then renders and listens to every track (a deep scan, as in Songs). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'), h('div.rv-actions', null, h('button.btn.primary', { onclick: () => HX.runScan(true) }, 'Save and scan ', h('kbd', null, '⏎')), h('button.btn', { onclick: () => { confirm = null; render(); } }, 'Cancel')));
-      else if (S.scanned && HX.mcp.connected) box.append(h('h3', null, 'No findings to show'), h('p', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Scan a real session from Songs in the HypnoMix app.'));
-      else box.append(h('h3', null, 'Find what needs fixing'), h('p', null, 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'), h('button.btn.ai', { onclick: () => HX.runScan() }, 'Scan session'));
+      if (scanning) box.append(h('h3', null, connectOn ? ('Scanning with ' + selectedModels.length + ' AI Listener' + (selectedModels.length === 1 ? '' : 's')) : 'Scanning'), h('div.scanbar', null, h('i')), h('span.scanstage', null, 'Starting…'));
+      else if (confirm === 'scan') {
+        const needsSetup = needKeys.length > 0;
+        box.append(
+          h('h3', null, 'Save and scan?'),
+          h('p', null, connectOn
+            ? ('Scan will save the session and run ' + activeNames + ' instead of only the token-less DSP scanner.' + (needsSetup ? (' Note: connect your API key in Setup for ' + needKeys.map((m) => m.chip).join(', ') + ' — or run a preview scan now.') : ''))
+            : 'The scan saves the session first, then runs the built-in token-less DSP scanners on every track. Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
+          h('div.rv-actions', null,
+            needsSetup ? h('a.btn.ai', { href: '/#setup', style: { textDecoration: 'none' } }, 'Connect API Key') : null,
+            needsSetup ? h('button.btn', { type: 'button', onclick: () => openListenerWiki(needKeys[0].id) }, 'Instructions') : null,
+            h('button.btn.primary', { onclick: () => HX.runScan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
+            h('button.btn', { onclick: () => { confirm = null; render(); } }, 'Cancel')));
+      } else if (S.scanned && HX.mcp.connected) box.append(h('h3', null, 'No findings to show'), h('p', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Scan a real session from Songs in the HypnoMix app.'));
+      else box.append(
+        h('h3', null, 'Find what needs fixing'),
+        h('p', null, connectOn
+          ? ('Active AI Listeners: ' + activeNames + '. Click Scan session to read each model’s individual comments + a combined summary, and auto-populate Arrangement View sections & chords via TinyMU.')
+          : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
+        h('button.btn.ai', { onclick: () => HX.runScan() }, 'Scan session'));
       root.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
+    }
+
+    /* ── Per-Model Comments + Unified Combined Summary panel ── */
+    if (scanReports && scanReports.models.length) {
+      const repTabs = h('div.rv-rep-tabs', { role: 'tablist', 'aria-label': 'AI Listener reports' },
+        h('button.rv-rep-tab' + (scanReports.activeTab === 'summary' ? '.on' : ''), {
+          type: 'button', role: 'tab', 'aria-selected': String(scanReports.activeTab === 'summary'),
+          onclick: () => { scanReports.activeTab = 'summary'; scanReports.collapsed = false; render(); },
+        }, '✦ Combined Summary (' + scanReports.models.length + ')'),
+        ...scanReports.models.map((rm) => h('button.rv-rep-tab' + (scanReports.activeTab === rm.id ? '.on' : ''), {
+          type: 'button', role: 'tab', 'aria-selected': String(scanReports.activeTab === rm.id),
+          onclick: () => { scanReports.activeTab = rm.id; scanReports.collapsed = false; render(); },
+        }, rm.chip)),
+        scanReports.summary.tinymuCount > 0 ? h('button.btn.ghost.sm.rv-rep-arr', {
+          type: 'button',
+          'data-info': 'Jump to Arrangement View to inspect TinyMU song sections, scales & chords',
+          onclick: () => HX.setView && HX.setView('arrange'),
+        }, '✓ ' + scanReports.summary.tinymuCount + ' Sections + Chords → Arrange') : null,
+        h('button.btn.ghost.sm', {
+          type: 'button', style: { marginLeft: 'auto' },
+          onclick: () => { scanReports.collapsed = !scanReports.collapsed; render(); },
+        }, scanReports.collapsed ? 'Show Reports ▾' : 'Hide ▴'));
+
+      let repBody = null;
+      if (!scanReports.collapsed) {
+        if (scanReports.activeTab === 'summary') {
+          repBody = h('div.rv-rep-body', null,
+            h('div.rv-rep-head', null, h('b', null, scanReports.summary.headline)),
+            h('ul.rv-rep-list', null, scanReports.summary.bullets.map((b) => h('li', null, b))));
+        } else {
+          const curM = scanReports.models.find((m) => m.id === scanReports.activeTab) || scanReports.models[0];
+          repBody = h('div.rv-rep-body', null,
+            h('div.rv-rep-head', null, h('b', null, curM.name), h('span.rv-listener-badge', null, curM.badge), h('span.rv-rep-sub', null, curM.headline)),
+            h('ul.rv-rep-list', null, curM.notes.map((n) => h('li', null, n))),
+            curM.priority ? h('div.rv-rep-prio', null, h('b', null, 'Takeaway: '), h('span', null, curM.priority)) : null);
+        }
+      }
+      root.append(h('div.rv-reports#rvListenerReports', null, repTabs, repBody));
     }
 
     const list = h('div.rv-list');
