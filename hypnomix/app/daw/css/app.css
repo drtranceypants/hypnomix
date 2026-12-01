@@ -1239,6 +1239,9 @@ button { cursor: default; }
 .dj-knob-sub.drop-row .dj-drop-btn:hover { background: color-mix(in srgb, var(--acc) 26%, var(--bg1)); }
 .dj-knob-sub.drift-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
 .dj-knob-sub.drift-grid button { padding: 2px 1px; letter-spacing: -0.02em; }
+.dj-delay-body { width: 100%; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; }
+.dj-knob-sub.delay-side { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; margin-top: 0; }
+.dj-knob-sub.delay-side button { font-size: 10.5px; padding: 2px 2px; }
 .dj-knob-sub.delay-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
 .dj-knob-sub.quick-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
 .dj-knob-sub button { font-size: 10.5px; padding: 2px 3px; line-height: 1.15; border-radius: 4px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx1); cursor: pointer; text-align: center; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1256,8 +1259,8 @@ button { cursor: default; }
 .dj-knob:hover .dj-knob-edit, .dj-knob.mapped .dj-knob-edit, .dj-knob.mapping .dj-knob-edit { opacity: 1; }
 .dj-knob-edit:hover { background: var(--bg3); color: var(--tx0); border-color: var(--line2); }
 .dj-map-chip {
-  max-width: 100%; padding: 1px 6px; border-radius: 99px; font-size: 10.5px; font-weight: 600;
-  color: var(--tx0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  max-width: 100%; padding: 1px 4px 1px 6px; border-radius: 99px; font-size: 10.5px; font-weight: 600;
+  color: var(--tx0); display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
   border: 1px solid transparent;
   background:
     linear-gradient(color-mix(in srgb, #b098f0 16%, var(--bg1)), color-mix(in srgb, #b098f0 16%, var(--bg1))) padding-box,
@@ -1265,6 +1268,13 @@ button { cursor: default; }
   background-size: 100% 100%, 240% 240%;
   animation: hx-prism-shift 8s ease-in-out infinite;
 }
+.dj-map-chip-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dj-map-chip-x {
+  flex: none; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(255,255,255,.12); color: var(--tx0); font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.dj-map-chip-x:hover { background: var(--bad); color: #fff; }
 .dj-knob.mapping {
   border-color: transparent !important;
   background:

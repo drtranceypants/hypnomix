@@ -7,17 +7,73 @@
   'use strict';
   const HX = window.HX = window.HX || {};
 
-  const PRESETS = {
-    trance_drift: { filter_pos: 0.0, filter_res: 0.25, filter_drift: 0.20, washout: 0.0, reverb_mix: 0.25, reverb_size: 0.70, delay_mix: 0.20, delay_fb: 0.45, phaser_mix: 0.18, width_mod: 0.28, pump_depth: 0.20, warmth: 0.10, mix: 1.0, trance: 0.6 },
-    intro:        { filter_pos: -0.65, filter_res: 0.25, filter_drift: 0.15, washout: 0.15, reverb_mix: 0.40, reverb_size: 0.75, delay_mix: 0.15, delay_fb: 0.40, phaser_mix: 0.08, width_mod: 0.12, pump_depth: 0.0, warmth: 0.05, mix: 1.0, trance: 0.7 },
-    verse:        { filter_pos: -0.05, filter_res: 0.20, filter_drift: 0.20, washout: 0.0, reverb_mix: 0.12, reverb_size: 0.60, delay_mix: 0.10, delay_fb: 0.35, phaser_mix: 0.12, width_mod: 0.18, pump_depth: 0.0, warmth: 0.05, mix: 1.0, trance: 0.45 },
-    chorus:       { filter_pos: 0.0, filter_res: 0.25, filter_drift: 0.15, washout: 0.0, reverb_mix: 0.20, reverb_size: 0.70, delay_mix: 0.22, delay_fb: 0.45, phaser_mix: 0.10, width_mod: 0.35, pump_depth: 0.25, warmth: 0.18, mix: 1.0, trance: 0.65 },
-    bridge:       { filter_pos: 0.45, filter_res: 0.35, filter_drift: 0.30, washout: 0.35, reverb_mix: 0.50, reverb_size: 0.85, delay_mix: 0.32, delay_fb: 0.55, phaser_mix: 0.22, width_mod: 0.30, pump_depth: 0.15, warmth: 0.05, mix: 1.0, trance: 0.8 },
-    outro:        { filter_pos: -0.75, filter_res: 0.30, filter_drift: 0.25, washout: 0.55, reverb_mix: 0.60, reverb_size: 0.90, delay_mix: 0.30, delay_fb: 0.60, phaser_mix: 0.15, width_mod: 0.20, pump_depth: 0.0, warmth: 0.10, mix: 1.0, trance: 0.85 },
-  };
+  const PRESET_GROUPS = HX.DJ_PRESET_GROUPS = [
+    {
+      genre: 'Trance & Hypnotic',
+      items: [
+        { id: 'trance_drift',    label: 'Trance Drift',         cfg: { filter_pos: 0.0,   filter_res: 0.25, filter_drift: 0.20, drift_bars: 16, washout: 0.0,  reverb_mix: 0.25, reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.20, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.18, phaser_stages: 4, width_mod: 0.28, pump_depth: 0.20, pump_rate: '1/4', saturation: 0.15, sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', warmth: 0.10, mix: 1.0, trance: 0.60 } },
+        { id: 'acid_tunnel',     label: 'Acid Tunnel',          cfg: { filter_pos: -0.25, filter_res: 0.68, filter_drift: 0.55, drift_bars: 8,  washout: 0.10, reverb_mix: 0.22, reverb_size: 0.65, reverb_mode: 'plate',   delay_mix: 0.30, delay_fb: 0.58, delay_mode: 'pingpong', delay_div: '1/8',  phaser_mix: 0.35, phaser_stages: 8, width_mod: 0.32, pump_depth: 0.45, pump_rate: '1/4', saturation: 0.38, sat_mode: 'tube', distortion: 0.24, dist_mode: 'hard', warmth: 0.22, mix: 1.0, trance: 0.78 } },
+        { id: 'euphoric_riser',  label: 'Euphoric Riser',       cfg: { filter_pos: 0.38,  filter_res: 0.42, filter_drift: 0.40, drift_bars: 4,  washout: 0.48, reverb_mix: 0.58, reverb_size: 0.92, reverb_mode: 'shimmer', delay_mix: 0.36, delay_fb: 0.62, delay_mode: 'shimmer',  delay_div: '3/16', phaser_mix: 0.25, phaser_stages: 4, width_mod: 0.65, pump_depth: 0.55, pump_rate: '1/4', saturation: 0.20, sat_mode: 'warm', distortion: 0.05, dist_mode: 'soft', warmth: 0.15, mix: 1.0, trance: 0.88 } },
+        { id: 'hypnotic_dub',    label: 'Hypnotic Dub',         cfg: { filter_pos: -0.18, filter_res: 0.35, filter_drift: 0.35, drift_bars: 32, washout: 0.18, reverb_mix: 0.42, reverb_size: 0.82, reverb_mode: 'hall',    delay_mix: 0.45, delay_fb: 0.68, delay_mode: 'dub',      delay_div: '3/16', phaser_mix: 0.28, phaser_stages: 4, width_mod: 0.40, pump_depth: 0.25, pump_rate: '1/4', saturation: 0.28, sat_mode: 'tape', distortion: 0.06, dist_mode: 'soft', warmth: 0.28, mix: 1.0, trance: 0.72 } },
+      ],
+    },
+    {
+      genre: 'House & Techno',
+      items: [
+        { id: 'deep_house_warm',   label: 'Deep House Warm',      cfg: { filter_pos: -0.12, filter_res: 0.20, filter_drift: 0.15, drift_bars: 16, washout: 0.05, reverb_mix: 0.22, reverb_size: 0.55, reverb_mode: 'plate',   delay_mix: 0.18, delay_fb: 0.38, delay_mode: 'tape',     delay_div: '3/16', phaser_mix: 0.12, phaser_stages: 2, width_mod: 0.24, pump_depth: 0.38, pump_rate: '1/4', saturation: 0.32, sat_mode: 'warm', distortion: 0.0,  dist_mode: 'soft', warmth: 0.35, mix: 1.0, trance: 0.48 } },
+        { id: 'berlin_warehouse',  label: 'Berlin Warehouse',     cfg: { filter_pos: 0.12,  filter_res: 0.48, filter_drift: 0.25, drift_bars: 8,  washout: 0.15, reverb_mix: 0.34, reverb_size: 0.88, reverb_mode: 'hall',    delay_mix: 0.26, delay_fb: 0.52, delay_mode: 'dub',      delay_div: '1/8',  phaser_mix: 0.15, phaser_stages: 8, width_mod: 0.20, pump_depth: 0.65, pump_rate: '1/4', saturation: 0.45, sat_mode: 'tube', distortion: 0.32, dist_mode: 'hard', warmth: 0.30, mix: 1.0, trance: 0.62 } },
+        { id: 'tech_house_pump',   label: 'Tech House Pump',      cfg: { filter_pos: 0.0,   filter_res: 0.30, filter_drift: 0.12, drift_bars: 4,  washout: 0.0,  reverb_mix: 0.14, reverb_size: 0.45, reverb_mode: 'plate',   delay_mix: 0.16, delay_fb: 0.32, delay_mode: 'slap',     delay_div: '1/8',  phaser_mix: 0.08, phaser_stages: 2, width_mod: 0.30, pump_depth: 0.72, pump_rate: '1/4', saturation: 0.28, sat_mode: 'tape', distortion: 0.10, dist_mode: 'soft', warmth: 0.22, mix: 1.0, trance: 0.45 } },
+        { id: 'minimal_filter',    label: 'Minimal Filter Sweep', cfg: { filter_pos: -0.40, filter_res: 0.52, filter_drift: 0.48, drift_bars: 16, washout: 0.08, reverb_mix: 0.18, reverb_size: 0.60, reverb_mode: 'plate',   delay_mix: 0.24, delay_fb: 0.48, delay_mode: 'pingpong', delay_div: '1/8T', phaser_mix: 0.20, phaser_stages: 4, width_mod: 0.35, pump_depth: 0.30, pump_rate: '1/4', saturation: 0.18, sat_mode: 'tape', distortion: 0.04, dist_mode: 'soft', warmth: 0.12, mix: 1.0, trance: 0.55 } },
+      ],
+    },
+    {
+      genre: 'Drum & Bass / Jungle',
+      items: [
+        { id: 'liquid_roller',   label: 'Liquid Roller',        cfg: { filter_pos: 0.0,   filter_res: 0.22, filter_drift: 0.24, drift_bars: 16, washout: 0.12, reverb_mix: 0.36, reverb_size: 0.80, reverb_mode: 'shimmer', delay_mix: 0.25, delay_fb: 0.46, delay_mode: 'stereo',   delay_div: '1/4',  phaser_mix: 0.16, phaser_stages: 4, width_mod: 0.52, pump_depth: 0.18, pump_rate: '1/8', saturation: 0.22, sat_mode: 'warm', distortion: 0.05, dist_mode: 'soft', warmth: 0.24, mix: 1.0, trance: 0.64 } },
+        { id: 'neuro_grit',      label: 'Neuro Grit',           cfg: { filter_pos: 0.15,  filter_res: 0.62, filter_drift: 0.35, drift_bars: 4,  washout: 0.05, reverb_mix: 0.14, reverb_size: 0.42, reverb_mode: 'plate',   delay_mix: 0.15, delay_fb: 0.35, delay_mode: 'slap',     delay_div: '1/8',  phaser_mix: 0.42, phaser_stages: 8, width_mod: 0.45, pump_depth: 0.35, pump_rate: '1/8', saturation: 0.58, sat_mode: 'tube', distortion: 0.46, dist_mode: 'hard', warmth: 0.32, mix: 1.0, trance: 0.50 } },
+        { id: 'jungle_dub_echo', label: 'Jungle Dub Echo',      cfg: { filter_pos: -0.22, filter_res: 0.38, filter_drift: 0.18, drift_bars: 8,  washout: 0.20, reverb_mix: 0.32, reverb_size: 0.72, reverb_mode: 'hall',    delay_mix: 0.44, delay_fb: 0.70, delay_mode: 'dub',      delay_div: '3/16', phaser_mix: 0.22, phaser_stages: 4, width_mod: 0.30, pump_depth: 0.12, pump_rate: '1/4', saturation: 0.40, sat_mode: 'tape', distortion: 0.18, dist_mode: 'soft', warmth: 0.36, mix: 1.0, trance: 0.58 } },
+      ],
+    },
+    {
+      genre: 'Hip-Hop & Trap',
+      items: [
+        { id: 'lofi_tape_haze',  label: 'Lo-Fi Tape Haze',      cfg: { filter_pos: -0.35, filter_res: 0.18, filter_drift: 0.28, drift_bars: 8,  washout: 0.12, reverb_mix: 0.28, reverb_size: 0.58, reverb_mode: 'plate',   delay_mix: 0.22, delay_fb: 0.42, delay_mode: 'tape',     delay_div: '1/4',  phaser_mix: 0.14, phaser_stages: 2, width_mod: 0.38, pump_depth: 0.22, pump_rate: '1/4', saturation: 0.52, sat_mode: 'tape', distortion: 0.14, dist_mode: 'soft', warmth: 0.55, mix: 1.0, trance: 0.42 } },
+        { id: 'trap_dark_wash',  label: 'Trap Dark Wash',       cfg: { filter_pos: -0.45, filter_res: 0.28, filter_drift: 0.20, drift_bars: 16, washout: 0.32, reverb_mix: 0.45, reverb_size: 0.86, reverb_mode: 'hall',    delay_mix: 0.28, delay_fb: 0.50, delay_mode: 'pingpong', delay_div: '1/8T', phaser_mix: 0.18, phaser_stages: 4, width_mod: 0.48, pump_depth: 0.15, pump_rate: '1/2', saturation: 0.35, sat_mode: 'tube', distortion: 0.22, dist_mode: 'soft', warmth: 0.28, mix: 1.0, trance: 0.68 } },
+        { id: 'boom_bap_crunch', label: 'Boom Bap Crunch',      cfg: { filter_pos: -0.15, filter_res: 0.15, filter_drift: 0.08, drift_bars: 16, washout: 0.0,  reverb_mix: 0.12, reverb_size: 0.36, reverb_mode: 'plate',   delay_mix: 0.12, delay_fb: 0.25, delay_mode: 'slap',     delay_div: '1/8',  phaser_mix: 0.05, phaser_stages: 2, width_mod: 0.15, pump_depth: 0.10, pump_rate: '1/4', saturation: 0.62, sat_mode: 'tape', distortion: 0.28, dist_mode: 'hard', warmth: 0.48, mix: 1.0, trance: 0.25 } },
+      ],
+    },
+    {
+      genre: 'Dubstep & Bass',
+      items: [
+        { id: 'sub_cavern',      label: 'Sub Cavern',           cfg: { filter_pos: -0.30, filter_res: 0.45, filter_drift: 0.30, drift_bars: 8,  washout: 0.25, reverb_mix: 0.48, reverb_size: 0.90, reverb_mode: 'hall',    delay_mix: 0.34, delay_fb: 0.60, delay_mode: 'dub',      delay_div: '3/16', phaser_mix: 0.24, phaser_stages: 4, width_mod: 0.42, pump_depth: 0.30, pump_rate: '1/2', saturation: 0.42, sat_mode: 'warm', distortion: 0.25, dist_mode: 'soft', warmth: 0.38, mix: 1.0, trance: 0.65 } },
+        { id: 'wobble_phaser',   label: 'Wobble Phaser',        cfg: { filter_pos: 0.08,  filter_res: 0.72, filter_drift: 0.65, drift_bars: 4,  washout: 0.08, reverb_mix: 0.18, reverb_size: 0.50, reverb_mode: 'plate',   delay_mix: 0.20, delay_fb: 0.40, delay_mode: 'pingpong', delay_div: '1/8T', phaser_mix: 0.68, phaser_stages: 8, width_mod: 0.58, pump_depth: 0.45, pump_rate: '1/8', saturation: 0.50, sat_mode: 'tube', distortion: 0.38, dist_mode: 'hard', warmth: 0.25, mix: 1.0, trance: 0.58 } },
+        { id: 'riddim_crush',    label: 'Riddim Crush',         cfg: { filter_pos: 0.22,  filter_res: 0.60, filter_drift: 0.25, drift_bars: 4,  washout: 0.0,  reverb_mix: 0.16, reverb_size: 0.38, reverb_mode: 'plate',   delay_mix: 0.18, delay_fb: 0.45, delay_mode: 'slap',     delay_div: '1/8',  phaser_mix: 0.48, phaser_stages: 8, width_mod: 0.50, pump_depth: 0.60, pump_rate: '1/4', saturation: 0.65, sat_mode: 'tube', distortion: 0.62, dist_mode: 'fuzz', warmth: 0.35, mix: 1.0, trance: 0.48 } },
+      ],
+    },
+    {
+      genre: 'Ambient & Indie / Shoegaze',
+      items: [
+        { id: 'shoegaze_wall',   label: 'Shoegaze Wall',        cfg: { filter_pos: -0.08, filter_res: 0.28, filter_drift: 0.32, drift_bars: 16, washout: 0.42, reverb_mix: 0.68, reverb_size: 0.94, reverb_mode: 'shimmer', delay_mix: 0.40, delay_fb: 0.64, delay_mode: 'stereo',   delay_div: '1/4',  phaser_mix: 0.36, phaser_stages: 4, width_mod: 0.72, pump_depth: 0.0,  pump_rate: '1/4', saturation: 0.48, sat_mode: 'warm', distortion: 0.34, dist_mode: 'fuzz', warmth: 0.42, mix: 1.0, trance: 0.82 } },
+        { id: 'ambient_shimmer', label: 'Ambient Shimmer',      cfg: { filter_pos: 0.05,  filter_res: 0.18, filter_drift: 0.45, drift_bars: 32, washout: 0.62, reverb_mix: 0.78, reverb_size: 0.98, reverb_mode: 'shimmer', delay_mix: 0.48, delay_fb: 0.72, delay_mode: 'shimmer',  delay_div: '1/2',  phaser_mix: 0.26, phaser_stages: 4, width_mod: 0.82, pump_depth: 0.0,  pump_rate: '1/2', saturation: 0.16, sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', warmth: 0.24, mix: 1.0, trance: 0.92 } },
+        { id: 'dream_pop_drift', label: 'Dream Pop Drift',      cfg: { filter_pos: -0.10, filter_res: 0.22, filter_drift: 0.30, drift_bars: 16, washout: 0.22, reverb_mix: 0.48, reverb_size: 0.80, reverb_mode: 'hall',    delay_mix: 0.32, delay_fb: 0.50, delay_mode: 'tape',     delay_div: '3/16', phaser_mix: 0.32, phaser_stages: 4, width_mod: 0.58, pump_depth: 0.08, pump_rate: '1/4', saturation: 0.26, sat_mode: 'tape', distortion: 0.04, dist_mode: 'soft', warmth: 0.30, mix: 1.0, trance: 0.70 } },
+      ],
+    },
+    {
+      genre: 'Song Sections',
+      items: [
+        { id: 'intro',  label: 'Intro',  cfg: { filter_pos: -0.65, filter_res: 0.25, filter_drift: 0.15, washout: 0.15, reverb_mix: 0.40, reverb_size: 0.75, delay_mix: 0.15, delay_fb: 0.40, phaser_mix: 0.08, width_mod: 0.12, pump_depth: 0.0,  warmth: 0.05, mix: 1.0, trance: 0.70 } },
+        { id: 'verse',  label: 'Verse',  cfg: { filter_pos: -0.05, filter_res: 0.20, filter_drift: 0.20, washout: 0.0,  reverb_mix: 0.12, reverb_size: 0.60, delay_mix: 0.10, delay_fb: 0.35, phaser_mix: 0.12, width_mod: 0.18, pump_depth: 0.0,  warmth: 0.05, mix: 1.0, trance: 0.45 } },
+        { id: 'chorus', label: 'Chorus', cfg: { filter_pos: 0.0,   filter_res: 0.25, filter_drift: 0.15, washout: 0.0,  reverb_mix: 0.20, reverb_size: 0.70, delay_mix: 0.22, delay_fb: 0.45, phaser_mix: 0.10, width_mod: 0.35, pump_depth: 0.25, warmth: 0.18, mix: 1.0, trance: 0.65 } },
+        { id: 'bridge', label: 'Bridge', cfg: { filter_pos: 0.45,  filter_res: 0.35, filter_drift: 0.30, washout: 0.35, reverb_mix: 0.50, reverb_size: 0.85, delay_mix: 0.32, delay_fb: 0.55, phaser_mix: 0.22, width_mod: 0.30, pump_depth: 0.15, warmth: 0.05, mix: 1.0, trance: 0.80 } },
+        { id: 'outro',  label: 'Outro',  cfg: { filter_pos: -0.75, filter_res: 0.30, filter_drift: 0.25, washout: 0.55, reverb_mix: 0.60, reverb_size: 0.90, delay_mix: 0.30, delay_fb: 0.60, phaser_mix: 0.15, width_mod: 0.20, pump_depth: 0.0,  warmth: 0.10, mix: 1.0, trance: 0.85 } },
+      ],
+    },
+  ];
+  const PRESETS = HX.DJ_PRESETS = {};
+  PRESET_GROUPS.forEach((g) => g.items.forEach((it) => { PRESETS[it.id] = it.cfg; }));
 
   const KNOBS = [
-    { id: 'filter_pos',   label: 'DJ Filter',    min: -1,  max: 1,   step: 0.01, def: 0.0,  fmt: v => v === 0 ? 'BYPASS' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
+    { id: 'filter_pos',   label: 'DJ Filter',    min: -1,  max: 1,   step: 0.01, def: 0.0,  fmt: v => v === 0 ? 'Flat' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
     { id: 'filter_res',   label: 'Resonance',    min: 0,   max: 0.85, step: 0.01, def: 0.25, fmt: v => `${Math.round(v * 100)}%` },
     { id: 'filter_drift', label: 'LFO Drift',    min: 0,   max: 1,   step: 0.01, def: 0.20, fmt: v => `${Math.round(v * 100)}%`, hasDriftOpts: true },
     { id: 'washout',      label: 'Washout',      min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
@@ -30,7 +86,12 @@
     { id: 'pump_depth',   label: 'Pump 1/4',     min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
     { id: 'saturation',   label: 'Saturation',   min: 0,   max: 1,   step: 0.01, def: 0.15, fmt: v => `${Math.round(v * 100)}%` },
     { id: 'distortion',   label: 'Distortion',   min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'macro_1',      label: 'Custom Macro', min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'macro_1',      label: 'Custom',       min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%`, isCustom: true },
+    { id: 'macro_2',      label: 'Custom',       min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%`, isCustom: true },
+    { id: 'macro_3',      label: 'Custom',       min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%`, isCustom: true },
+    { id: 'macro_4',      label: 'Custom',       min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%`, isCustom: true },
+    { id: 'macro_5',      label: 'Custom',       min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%`, isCustom: true, extraFill: true },
+    { id: 'macro_6',      label: 'Custom',       min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%`, isCustom: true, extraFill: true },
   ];
 
   const MASTER_FADERS = [
@@ -94,7 +155,8 @@
     delay_mix: 0.15, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16',
     reverb_mode: 'hall', phaser_stages: 4, pump_rate: '1/4', sat_mode: 'tape', dist_mode: 'soft',
     phaser_mix: 0.1, width_mod: 0.15, pump_depth: 0.0, warmth: 0.0,
-    saturation: 0.15, distortion: 0.0, macro_1: 0.0,
+    saturation: 0.15, distortion: 0.0,
+    macro_1: 0.0, macro_2: 0.0, macro_3: 0.0, macro_4: 0.0, macro_5: 0.0, macro_6: 0.0,
     latch: false,
     activePads: {},
     midiLearn: false,
@@ -996,7 +1058,8 @@
           opt('master', 'Master', state.bus), opt('drums', 'Drums Group', state.bus),
           opt('music', 'Music Group', state.bus), opt('vocals', 'Vocals Group', state.bus))),
         h('label', null, 'Preset: ', h('select#djPreset', null,
-          Object.keys(PRESETS).map(k => opt(k, k.replace('_', ' '), state.preset)))),
+          PRESET_GROUPS.map(g => h('optgroup', { label: g.genre },
+            g.items.map(it => opt(it.id, it.label, state.preset)))))),
         h('label', null, 'Gear Theme: ', h('select#djTheme', null,
           opt('analog', 'Classic Analog', state.theme), opt('retro', 'Retro Console', state.theme),
           opt('club', 'Modern Club', state.theme), opt('neon', 'Neon Rack', state.theme),
@@ -1033,9 +1096,9 @@
 
         h('div.dj-panel', null,
           h('h3', { 'data-info': state.connected ? 'These drive the HypnoMix Entrancer plug-in and any custom-mapped device parameters' : 'Double-click any knob or card to open its device · ✎ to map/rename · ⌥-click to reset' },
-            h('span', null, `Performance Macros (${KNOBS.length})`),
+            h('span#djMacrosCount', null, `Performance Macros (${KNOBS.filter(k => !k.extraFill).length})`),
             h('span.dj-hint', null, state.mapMode ? `Mapping "${knobLabel(KNOBS.find(x => x.id === state.mappingKnob) || KNOBS[0])}" → click any parameter in Device View` : 'Double-click knob/card → open device · ✎ → map/rename · ⌥-click → reset')),
-          h('div.dj-knobs', null, KNOBS.map((k, idx) => {
+          h('div.dj-knobs#djKnobsGrid', null, KNOBS.map((k, idx) => {
             const maps = state.macroMap[k.id] || [];
             const mapSummary = maps.length === 1 ? `${maps[0].devName} · ${maps[0].paramName}` : maps.length > 1 ? `${maps.length} params mapped` : null;
             const editBtn = h('button.dj-knob-edit', {
@@ -1043,8 +1106,10 @@
               onclick: (e) => { e.stopPropagation(); openKnobEditor(k, editBtn); },
             }, '✎');
             return h('div', {
-              class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning', state.mapMode && state.mappingKnob === k.id && 'mapping', maps.length && 'mapped'),
+              class: cls('dj-knob', k.hasDelayOpts && 'wide', k.isCustom && 'custom-slot', state.learningParam === k.id && 'learning', state.mapMode && state.mappingKnob === k.id && 'mapping', maps.length && 'mapped'),
               'data-learn': k.id,
+              'data-extra-fill': k.extraFill ? '1' : null,
+              hidden: !!(k.extraFill && !maps.length && !(state.customLabels && state.customLabels[k.id])),
               title: `${knobLabel(k)} · double-click knob or card to open device`,
               style: { '--prism-delay': (-idx * 1.1) + 's' },
               ondblclick: (e) => {
@@ -1067,15 +1132,24 @@
                 ccBadge(k.id),
                 h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id])),
                 editBtn),
-              makeDjKnobEl(k, idx, root),
-              mapSummary ? h('span.dj-map-chip', { title: 'Click to edit mappings', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } }, mapSummary) : null,
+              k.hasDelayOpts
+                ? h('div.dj-delay-body', null,
+                    h('div.dj-knob-sub.delay-side', { role: 'group', 'aria-label': 'Delay mode' },
+                      DELAY_MODES.map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m, title: `Delay type: ${m}` }, m === 'pingpong' ? 'ping' : m === 'shimmer' ? 'shim' : m))),
+                    makeDjKnobEl(k, idx, root),
+                    h('div.dj-knob-sub.delay-side', { role: 'group', 'aria-label': 'Delay time' },
+                      DELAY_DIVS.map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d, title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}` }, d))))
+                : makeDjKnobEl(k, idx, root),
+              mapSummary ? h('span.dj-map-chip', { title: 'Custom macro mapping · click to edit, × to unmap', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } },
+                h('span.dj-map-chip-txt', null, mapSummary),
+                h('button.dj-map-chip-x', {
+                  type: 'button', title: 'Remove mapping', 'aria-label': `Unmap ${knobLabel(k)}`,
+                  onclick: (e) => { e.stopPropagation(); delete state.macroMap[k.id]; saveMacroMap(); render(); if (HX.renderDevices) HX.renderDevices(); },
+                }, '×')) : null,
               k.id === 'washout' ? h('div.dj-knob-sub.drop-row', null,
                 h('button#djDrop.dj-drop-btn', { type: 'button', class: cls('dj-drop-btn', state.dropArmed && 'on'), 'data-action': 'drop', title: 'Return Washout to 0 on the next downbeat' }, state.dropArmed ? 'Drop Armed…' : 'Drop on Beat')) : null,
               k.hasDriftOpts ? h('div.dj-knob-sub.drift-grid', null,
                 [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b), title: `LFO Drift cycle: ${b} bars` }, `${b}b`))) : null,
-              k.hasDelayOpts ? h('div.dj-knob-sub.delay-grid', null,
-                DELAY_MODES.map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m, title: `Delay type: ${m}` }, m === 'pingpong' ? 'ping' : m === 'shimmer' ? 'shim' : m)),
-                DELAY_DIVS.map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d, title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}` }, d))) : null,
               (() => {
                 const Q = {
                   filter_pos:  [{ l: 'LP', v: -0.45 }, { l: 'Flat', v: 0 }, { l: 'HP', v: 0.45 }],
@@ -1103,11 +1177,11 @@
                     }, opt.l);
                   }));
                 }
-                if (k.id === 'macro_1') {
+                if (k.isCustom) {
                   return h('div.dj-knob-sub.quick-row', null,
-                    h('button', { type: 'button', class: cls(state.mapMode && state.mappingKnob === k.id && 'on'), title: 'Map Custom Macro to any Device parameter', onclick: (e) => { e.stopPropagation(); setMapMode(!(state.mapMode && state.mappingKnob === k.id), k.id); } }, 'Map'),
+                    h('button', { type: 'button', class: cls(state.mapMode && state.mappingKnob === k.id && 'on'), title: 'Map Custom macro to any Device parameter', onclick: (e) => { e.stopPropagation(); setMapMode(!(state.mapMode && state.mappingKnob === k.id), k.id); } }, 'Map'),
                     h('button', { type: 'button', title: 'Edit macro mappings & range', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } }, 'Edit'),
-                    h('button', { type: 'button', title: 'Reset Custom Macro to 0%', onclick: (e) => { e.stopPropagation(); state.macro_1 = 0; applyMacroMappings(k, 0); render(); pushState(); } }, '0%'));
+                    h('button', { type: 'button', title: 'Reset Custom macro to 0%', onclick: (e) => { e.stopPropagation(); state[k.id] = 0; applyMacroMappings(k, 0); render(); pushState(); } }, '0%'));
                 }
                 return null;
               })());
@@ -1201,6 +1275,8 @@
     };
     const djBarEl = root.querySelector('.dj-bar');
     if (djBarEl && HX.bindToolbarOverflow) HX.bindToolbarOverflow(djBarEl, { keepFirst: 2, label: 'More' });
+    const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    rafFn(syncMacroGridFill);
 
     root.querySelectorAll('[data-learn]').forEach(el => {
       el.onclick = e => {
@@ -1271,11 +1347,34 @@
   }
 
   let djScaleObs = null;
+  function syncMacroGridFill() {
+    const grid = document.getElementById('djKnobsGrid');
+    if (!grid || !grid.isConnected || !grid.clientWidth || typeof getComputedStyle !== 'function') return;
+    const tpl = getComputedStyle(grid).gridTemplateColumns || '';
+    const cols = tpl.split(/\s+/).filter(Boolean).length;
+    if (cols < 2) return;
+    const extras = Array.from(grid.querySelectorAll('[data-extra-fill="1"]'));
+    /* Base cards (13 regular + 1 wide Delay Mix = 15 cells + 4 base Custom = 19? Wait: Delay Mix is ONE of the 13, so 12 regular + 2-col Delay Mix + 4 base Custom = 18 cells) */
+    const baseCells = 18;
+    const rem = baseCells % cols;
+    const needExtra = rem === 0 ? 0 : (cols - rem);
+    let shownExtras = 0;
+    extras.forEach((el, idx) => {
+      const id = el.dataset.learn;
+      const locked = !!((state.macroMap && state.macroMap[id] && state.macroMap[id].length) || (state.customLabels && state.customLabels[id]));
+      const show = locked || idx < needExtra;
+      el.hidden = !show;
+      if (show) shownExtras++;
+    });
+    const cnt = document.getElementById('djMacrosCount');
+    if (cnt) cnt.textContent = `Performance Macros (${17 + shownExtras})`;
+  }
   function syncDjScale() {
     const root = document.getElementById('viewDj');
     if (!root || !root.clientHeight) return;
     const sc = Math.max(0.76, Math.min(1.18, root.clientHeight / 580));
     if (root.style && root.style.setProperty) root.style.setProperty('--dj-scale', sc.toFixed(3));
+    syncMacroGridFill();
   }
   HX.renderDj = render;
   document.addEventListener('DOMContentLoaded', () => {
