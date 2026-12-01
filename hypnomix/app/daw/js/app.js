@@ -111,6 +111,163 @@
   { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => toggleAssistantTab('chat'); }
   { const th = HX.$('#togHistory'); if (th) th.onclick = () => toggleAssistantTab('history'); }
   { const tl = HX.$('#togLog'); if (tl) tl.onclick = () => toggleAssistantTab('log'); }
+
+  /* ── workspace layout presets & Reset Layout (bottom bar popover) ── */
+  const layoutBtn = HX.$('#btnLayoutMenu'), layoutPop = HX.$('#layoutPop');
+  function closeLayoutMenu() {
+    if (!layoutPop || layoutPop.hidden) return;
+    layoutPop.hidden = true;
+    if (layoutBtn) layoutBtn.setAttribute('aria-expanded', 'false');
+  }
+  HX.applyLayoutPreset = function (preset) {
+    closeLayoutMenu();
+    const setClass = (cls, on, prefKey) => {
+      app.classList.toggle(cls, !!on);
+      if (prefKey && HX.prefs) HX.prefs.set(prefKey, !!on);
+    };
+    if (preset === 'reset') {
+      app.style.removeProperty('--browser-w');
+      app.style.removeProperty('--br-h');
+      app.style.removeProperty('--bottom-h');
+      app.style.removeProperty('--arrg-w');
+      if (HX.prefs) {
+        ['browserW', 'browserH', 'bottomH', 'topMin', 'browserMin', 'bottomMin', 'dockMin'].forEach((k) => HX.prefs.set(k, null));
+      }
+      ['top-min', 'browser-min', 'bottom-min', 'dock-min', 'ai-float'].forEach((c) => app.classList.remove(c));
+      if (HX.browserPopout) HX.browserPopout.close();
+      HX.syncPanelToggles();
+      HX.arrange.dirty = true;
+      HX.toast && HX.toast('Layout reset to default');
+      return;
+    }
+    if (preset === 'edit') {
+      setClass('top-min', false, 'topMin');
+      setClass('browser-min', false, 'browserMin');
+      setClass('bottom-min', false, 'bottomMin');
+      setClass('dock-min', false, 'dockMin');
+      if (HX.setView) HX.setView('arrange');
+      HX.toast && HX.toast('Layout: Edit');
+    } else if (preset === 'mix') {
+      setClass('top-min', false, 'topMin');
+      setClass('browser-min', true, 'browserMin');
+      setClass('bottom-min', false, 'bottomMin');
+      setClass('dock-min', true, 'dockMin');
+      if (HX.browserPopout) HX.browserPopout.close();
+      if (HX.setView) HX.setView('mixer');
+      HX.toast && HX.toast('Layout: Mix');
+    } else if (preset === 'focus') {
+      setClass('top-min', false, 'topMin');
+      setClass('browser-min', true, 'browserMin');
+      setClass('bottom-min', true, 'bottomMin');
+      setClass('dock-min', true, 'dockMin');
+      if (HX.browserPopout) HX.browserPopout.close();
+      HX.toast && HX.toast('Layout: Focus');
+    }
+    HX.syncPanelToggles();
+    HX.arrange.dirty = true;
+  };
+  if (layoutBtn && layoutPop) {
+    layoutBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const willOpen = layoutPop.hidden;
+      if (!willOpen) { closeLayoutMenu(); return; }
+      const r = layoutBtn.getBoundingClientRect();
+      layoutPop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 210)) + 'px';
+      layoutPop.style.bottom = Math.max(36, window.innerHeight - r.top + 6) + 'px';
+      layoutPop.hidden = false;
+      layoutBtn.setAttribute('aria-expanded', 'true');
+    });
+    layoutPop.addEventListener('click', (ev) => {
+      const item = ev.target.closest('[data-layout-preset]');
+      if (item) HX.applyLayoutPreset(item.dataset.layoutPreset);
+    });
+    document.addEventListener('click', (ev) => {
+      if (!layoutPop.hidden && !layoutPop.contains(ev.target) && ev.target !== layoutBtn) closeLayoutMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && !layoutPop.hidden) closeLayoutMenu();
+    });
+  }
+
+  /* ── monitor controls (Mono check, Dim -12 dB) & Reset Peaks in status bar ── */
+  HX.resetPeaks = function () {
+    for (const t of HX.allTracks()) {
+      if (t.meter) { t.meter.pk = -120; t.meter.clip = false; t.meter.pkT = 0; }
+    }
+    const tp = HX.$('#loudTP');
+    if (tp && tp.textContent !== '–') tp.textContent = '–';
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.toast && HX.toast('Peaks reset');
+  };
+  {
+    const ls = HX.$('#loudStatus');
+    if (ls) {
+      ls.addEventListener('click', () => HX.resetPeaks());
+      ls.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); HX.resetPeaks(); } });
+    }
+  }
+  HX.toggleMonitorDim = function (force) {
+    const m = S.session && S.session.master;
+    if (!m) return false;
+    const next = typeof force === 'boolean' ? force : !S.ui.monDim;
+    if (next === !!S.ui.monDim) return next;
+    S.ui.monDim = next;
+    if (next) {
+      S.ui.monDimPrev = m.faderDb;
+      const dimmed = HX.clamp(Math.round((m.faderDb - 12) * 10) / 10, -60, 6);
+      HX.live({ trackId: m.id, param: 'fader' }, dimmed);
+    } else if (S.ui.monDimPrev != null) {
+      const prev = S.ui.monDimPrev;
+      S.ui.monDimPrev = null;
+      HX.live({ trackId: m.id, param: 'fader' }, prev);
+    }
+    const b = HX.$('#btnMonDim');
+    if (b) { b.classList.toggle('on', next); b.setAttribute('aria-pressed', String(next)); }
+    HX.info(next ? 'Monitor DIM ON (−12 dB on Master)' : 'Monitor DIM OFF');
+    return next;
+  };
+  HX.toggleMonitorMono = function (force) {
+    const next = typeof force === 'boolean' ? force : !S.ui.monMono;
+    if (next === !!S.ui.monMono) return next;
+    S.ui.monMono = next;
+    if (HX.djState) {
+      if (next) {
+        S.ui.monMonoPrevWidth = HX.djState.width;
+        HX.djState.width = 0;
+      } else if (S.ui.monMonoPrevWidth != null) {
+        HX.djState.width = S.ui.monMonoPrevWidth;
+        S.ui.monMonoPrevWidth = null;
+      }
+      if (HX.applyDjFx) HX.applyDjFx();
+      if (HX.renderDj) HX.renderDj();
+    }
+    const b = HX.$('#btnMonMono');
+    if (b) { b.classList.toggle('on', next); b.setAttribute('aria-pressed', String(next)); }
+    HX.info(next ? 'Monitor MONO ON — checking mono compatibility' : 'Monitor STEREO');
+    return next;
+  };
+  { const bm = HX.$('#btnMonMono'); if (bm) bm.onclick = () => HX.toggleMonitorMono(); }
+  { const bd = HX.$('#btnMonDim'); if (bd) bd.onclick = () => HX.toggleMonitorDim(); }
+
+  /* ── shared Track Search / Filter (Arrange + Mixer) ── */
+  S.ui.trackFilter = '';
+  HX.trackMatchesFilter = function (t) {
+    const q = (S.ui.trackFilter || '').trim().toLowerCase();
+    if (!q || !t || t.isMaster) return true;
+    return String(t.name || '').toLowerCase().includes(q);
+  };
+  HX.setTrackFilter = function (q) {
+    const next = String(q || '');
+    if (S.ui.trackFilter === next) return;
+    S.ui.trackFilter = next;
+    ['#trackFilter', '#mixTrackFilter'].forEach((sel) => {
+      const el = HX.$(sel);
+      if (el && el.value !== next) el.value = next;
+    });
+    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    if (HX.mountMixer && S.ui.view === 'mixer') HX.mountMixer();
+    HX.emit('track-filter', next);
+  };
   {
     const fab = HX.$('#aiFab');
     if (fab) {
@@ -359,7 +516,26 @@
     const t = HX.track(S.ui.trackId), c = S.ui.clipId && HX.findClip(S.ui.clipId);
     HX.$('#selStatus').textContent = (t ? t.name : '') + (c ? ' › ' + c.clip.name : '');
   });
-  HX.on('history', () => { const l = S.history[S.history.length - 1]; HX.$('#selStatus').textContent = l ? 'Last: ' + l.label : ''; });
+  HX.on('history', () => { const l = S.history[S.history.length - 1]; HX.$('#selStatus').textContent = l ? 'Last: ' + l.label : ''; syncUndoRedo(); });
+
+  /* ── topbar Undo / Redo buttons ── */
+  const btnUndo = HX.$('#btnUndo'), btnRedo = HX.$('#btnRedo');
+  function syncUndoRedo() {
+    const u = S.history && S.history[S.history.length - 1];
+    const r = S.future && S.future[S.future.length - 1];
+    if (btnUndo) {
+      btnUndo.disabled = !u;
+      const tip = u ? 'Undo: ' + u.label + ' · ⌘Z' : 'Nothing to undo · ⌘Z';
+      btnUndo.dataset.info = tip; btnUndo.title = tip;
+    }
+    if (btnRedo) {
+      btnRedo.disabled = !r;
+      const tip = r ? 'Redo: ' + r.label + ' · ⇧⌘Z' : 'Nothing to redo · ⇧⌘Z';
+      btnRedo.dataset.info = tip; btnRedo.title = tip;
+    }
+  }
+  if (btnUndo) btnUndo.addEventListener('click', () => HX.undo && HX.undo());
+  if (btnRedo) btnRedo.addEventListener('click', () => HX.redo && HX.redo());
 
   /* ── unsaved work: the app keeps the true count (GET /api/daw/state "dirty", set by any change that reached the engine,
      from this page or the Assistant; cleared by a save); this page shows it at once and asks before anything loses it ── */
@@ -367,12 +543,19 @@
   let dirtyAt = 0, saving = false, markT = 0;
   const btnSave = HX.$('#btnSave');
   const btnSaveAs = HX.$('#btnSaveAs');
+  const btnQuickSave = HX.$('#btnQuickSave');
   function syncSave() {
     const on = HX.mcp.connected, dirty = on && HX.dirty;
     btnSave.disabled = !on || saving;
     btnSave.classList.toggle('dirty', dirty);
     btnSave.setAttribute('aria-label', dirty ? 'Save (there are unsaved changes)' : 'Save');
     btnSave.dataset.info = !on ? 'Save needs a session open in the engine' : dirty ? 'Save the session: it has changes that are not saved · ⌘S' : 'Save the session · ⌘S (nothing has changed since the last save)';
+    if (btnQuickSave) {
+      btnQuickSave.disabled = !on || saving;
+      btnQuickSave.classList.toggle('dirty', dirty);
+      btnQuickSave.setAttribute('aria-label', dirty ? 'Save (unsaved changes)' : 'Save');
+      btnQuickSave.dataset.info = btnSave.dataset.info;
+    }
     if (btnSaveAs) {
       btnSaveAs.disabled = !on || saving;
       btnSaveAs.dataset.info = !on ? 'Save As needs a session open in the engine' : 'Save the session under a new snapshot name · ⇧⌘S';
@@ -395,6 +578,7 @@
     if (saving) return false;
     saving = true; syncSave();
     try {
+      if (S.ui.monDim) HX.toggleMonitorDim(false);                /* never save a temporary -12 dB monitor dim into the session */
       if (HX.endAuditions) await HX.endAuditions('saving');       /* a tried value (Hear it) is put back first: it is never written into the file */
       if (HX.api.inApp) await HX.api.post('/api/daw/save', {}); else await HX.mcp.save();
       HX.dirty = false; dirtyAt = performance.now();
@@ -449,6 +633,7 @@
   };
   HX.on('live', syncSave);
   btnSave.addEventListener('click', () => HX.saveSession());
+  if (btnQuickSave) btnQuickSave.addEventListener('click', () => HX.saveSession());
   if (btnSaveAs) btnSaveAs.addEventListener('click', () => HX.saveAsSession());
   /* Save / Don't save / Cancel, before anything that would lose what is not saved. `what` finishes the sentence "It has
      changes that are not saved. …". Resolves {} when there is nothing to lose (or `force` is not needed), { save: true },
@@ -1152,7 +1337,7 @@
   });
   HX.on('session-light', () => { HX.renderArrangeHeaders(); HX.mountMixer(); });
   HX.on('live', () => { if (HX.mcp.connected) setConn('on', 'Engine'); });
-  HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); });
+  HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); syncUndoRedo(); });
 
   /* ── boot ── */
   /* the theme was set before first paint in index.html */

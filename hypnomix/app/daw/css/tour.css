@@ -94,10 +94,19 @@
   .topbar .btn, .topbar .connect { padding: 0 var(--s2); }
   .topbar .field { padding: 0 var(--s2); }
 }
+@media (min-width: 1180px) {
+  .topbar .field.pos-bbt, .topbar #btnTap { display: inline-flex; }
+}
+@media (min-width: 1340px) {
+  .topbar #cpuMeter { display: inline-flex; }
+}
 @media (max-width: 1260px) {
   .topbar .tour-btn { display: none; }
   .topbar .views.seg button { padding: 0 var(--s2); font-size: var(--fs-xs); }
   .topbar #btnStart, .topbar #btnStop { display: none; }
+}
+@media (max-width: 1120px) {
+  .topbar .top-undo-grp, .topbar .quick-save { display: none; }
 }
 @media (max-width: 1040px) {
   .topbar .session-name { max-width: 14ch; }

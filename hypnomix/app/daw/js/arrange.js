@@ -124,12 +124,16 @@
     if (HX.auto) HX.auto.tempoRows().forEach((r) => { out.push(r); y += r.hgt; });                          // the tempo track
     S.session.tracks.forEach((t) => {
       if (HX.groups && HX.groups.hidden(t)) return;      /* folded group members: js/groups.js */
+      if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
       out.push({ t, y, hgt: t.height }); y += t.height;
       if (HX.takes) HX.takes.rows(t, y).forEach((r) => { out.push(r); y += r.hgt; });   // take lanes (js/takes.js)
       lanes(t);
     });
     y += GAP;
-    S.session.returns.forEach((t) => { out.push({ t, y, hgt: t.height }); y += t.height; lanes(t); });
+    S.session.returns.forEach((t) => {
+      if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
+      out.push({ t, y, hgt: t.height }); y += t.height; lanes(t);
+    });
     out.push({ t: S.session.master, y, hgt: S.session.master.height }); y += S.session.master.height;
     out.total = y;
     return out;
@@ -387,7 +391,8 @@
       h('div.arr-zoom', { role: 'group', 'aria-label': 'Track height' },
         h('span.label', { 'aria-hidden': 'true' }, 'Height'),
         tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
-        tool('.zb#tracksTallerBtn', '+', 'All tracks taller · ⌥+ , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(1), { 'aria-label': 'All tracks taller' })),
+        tool('.zb#tracksTallerBtn', '+', 'All tracks taller · ⌥+ , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(1), { 'aria-label': 'All tracks taller' }),
+        tool('#tracksFoldBtn', 'Fold', 'Collapse all tracks to compact height, or expand back', () => HX.toggleFoldTracks(), { 'aria-label': 'Collapse or expand all tracks', 'aria-pressed': 'false' })),
       h('span.arr-break', { 'aria-hidden': 'true' }),
       h('div.arr-grid-ctl', { role: 'group', 'aria-label': 'Grid and snap' },
         h('select.grid-div#gridDivSel', {
@@ -407,7 +412,19 @@
       h('div.arr-zoom.arr-loc', { role: 'group', 'aria-label': 'Locators' },
         tool('.zb#locPrevBtn', '◀', 'Jump to previous locator', () => { if (HX.locators) HX.locators.jumpPrev(); }, { 'aria-label': 'Previous locator' }),
         tool('#locSetBtn', 'Set', 'Add a locator at the playhead', () => { if (HX.locators) HX.locators.add(); }, { 'aria-label': 'Set locator at playhead' }),
-        tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })));
+        tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })),
+      h('input.arr-filter#trackFilter', {
+        type: 'search',
+        placeholder: 'Filter tracks…',
+        value: S.ui.trackFilter || '',
+        'aria-label': 'Filter tracks by name',
+        'data-info': 'Filter visible tracks in Arrangement and Mixer · Escape clears',
+        oninput: (e) => HX.setTrackFilter && HX.setTrackFilter(e.target.value),
+        onkeydown: (e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; HX.setTrackFilter && HX.setTrackFilter(''); e.target.blur(); }
+        },
+      }));
     const cornerTools = h('div.arr-corner', null,
       tool('#addTrackBtn', '+ Track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes', openImport));
@@ -456,10 +473,38 @@
   }
   HX.zoomBy = zoomBy;
   HX.zoomFit = function () { const w = lanesWrap.clientWidth || 800; S.ui.zoom = TV.fit(w, S.session.lengthBeats); S.ui.scrollX = 0; A.dirty = true; };
+  let savedFoldHeights = null;
+  function syncFoldBtn() {
+    const b = HX.$('#tracksFoldBtn');
+    if (!b || !S.session) return;
+    const trks = TV.tracks().filter((t) => !t.isMaster);
+    const folded = trks.length > 0 && trks.every((t) => t.height <= TV.MIN + 4);
+    b.classList.toggle('on', folded);
+    b.setAttribute('aria-pressed', String(folded));
+    b.textContent = folded ? 'Expand' : 'Fold';
+  }
+  HX.toggleFoldTracks = function () {
+    const trks = TV.tracks();
+    if (!trks.length) return;
+    const nonMaster = trks.filter((t) => !t.isMaster);
+    const isFolded = nonMaster.length > 0 && nonMaster.every((t) => t.height <= TV.MIN + 4);
+    if (!isFolded) {
+      savedFoldHeights = new Map(trks.map((t) => [t.id, t.height]));
+      TV.setAll(TV.MIN);
+    } else {
+      trks.forEach((t) => {
+        const prev = savedFoldHeights && savedFoldHeights.get(t.id);
+        TV.set(t, prev && prev > TV.MIN + 4 ? prev : TV.DEF);
+      });
+    }
+    TV.save();
+    syncHeights();
+    syncFoldBtn();
+  };
   /* every track taller (1) or shorter (-1) by one step; remembered for this session */
   HX.trackHeights = function (dir) {
     if (!TV.nudgeAll(dir)) return HX.toast(dir > 0 ? 'The tracks are as tall as they go' : 'The tracks are as short as they go');
-    TV.save(); syncHeights();
+    TV.save(); syncHeights(); syncFoldBtn();
   };
   function clampScroll() { const w = lanesWrap.clientWidth || 800; S.ui.scrollX = HX.clamp(S.ui.scrollX, 0, Math.max(0, S.session.lengthBeats - w / S.ui.zoom + 8)); }
   HX.scrollToBeat = function (beat) {
@@ -501,15 +546,20 @@
     if (HX.auto) headers.append(...HX.auto.tempoHeader());
     S.session.tracks.forEach((t) => {
       if (HX.groups && HX.groups.hidden(t)) return;      /* folded group members: js/groups.js */
+      if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
       headers.append(header(t)); if (HX.takes) headers.append(...HX.takes.headers(t));
       lanes(t);
     });
     headers.append(h('div.lane-gap'));
-    S.session.returns.forEach((t) => { headers.append(header(t, 'return')); lanes(t); });
+    S.session.returns.forEach((t) => {
+      if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
+      headers.append(header(t, 'return')); lanes(t);
+    });
     headers.append(header(S.session.master, 'master'));
     restoreHeaderFocus(hadFocus);
     if (emptyHint) emptyHint.hidden = S.session.tracks.length > 0;
     syncTempo();
+    syncFoldBtn();
     A.dirty = true;
   }
   HX.renderArrangeHeaders = renderHeaders;

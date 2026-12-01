@@ -117,7 +117,7 @@
         <svg viewBox="0 0 16 16"><path d="M3 9.5V7a2 2 0 0 1 2-2h7m-2-2 2 2-2 2M13 6.5V9a2 2 0 0 1-2 2H4m2 2-2-2 2-2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       </button>
       <span class="sep"></span>
-      <div class="field pos" data-info="Song position (bars . beats . sixteenths) · ←/→ move by bar">
+      <div class="field pos pos-bbt" data-info="Song position (bars . beats . sixteenths) · ←/→ move by bar">
         <span class="num big" id="posBBT">1. 1. 1</span>
       </div>
       <div class="field pos" data-info="Song position (minutes:seconds)"><span class="num" id="posTime">0:00.000</span></div>
@@ -176,6 +176,10 @@
         <span class="cpu-pct" id="cpuPct" aria-live="off">0%</span>
         <button type="button" class="cpu-disk" id="cpuDisk" aria-label="Disk overload indicator" aria-pressed="false" title="Disk / xrun overload indicator (normal)">D</button>
       </div>
+      <div class="top-undo-grp" role="group" aria-label="Undo and redo">
+        <button class="tbtn" id="btnUndo" type="button" disabled aria-label="Undo" data-info="Nothing to undo · ⌘Z">↶</button>
+        <button class="tbtn" id="btnRedo" type="button" disabled aria-label="Redo" data-info="Nothing to redo · ⇧⌘Z">↷</button>
+      </div>
       <div class="top-menu" id="fileMenuWrap">
         <button class="btn top-menu-btn" id="btnFileMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="filePop" data-info="File menu: Save, Save As, Templates, Collect All and Export">File ▾</button>
         <div class="top-pop" id="filePop" role="menu" aria-label="File menu" hidden>
@@ -188,6 +192,7 @@
           <button class="top-pop-item export-btn" id="btnExport" type="button" role="menuitem" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R"><span>Export Audio…</span><kbd>⇧⌘R</kbd></button>
         </div>
       </div>
+      <button class="btn quick-save" id="btnQuickSave" type="button" disabled aria-label="Save" data-info="Save the session · ⌘S">Save</button>
       <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
         <i class="dot"></i><span id="connectLabel">Engine</span>
       </button>
@@ -229,13 +234,18 @@
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Controls: the mini FX rack (filter, washout, phaser, width, pump, warmth and the bus levels) in a small floating panel">Controls</button>
+      <button type="button" class="ptog" id="btnLayoutMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutPop" data-info="Workspace layout presets (Edit, Mix, Focus) and Reset Layout">Layout ▾</button>
       <span class="ptog-sep" aria-hidden="true"></span>
       <button type="button" class="ptog ai-pill on" id="togAssistant" aria-pressed="true" data-info="Show or hide AI Chat in the bottom-left corner · ⌥⌘A">AI</button>
       <button type="button" class="ptog ai-sub" id="togHistory" aria-pressed="false" data-info="Undo history: open the History panel to jump back or forward">History</button>
       <button type="button" class="ptog ai-sub" id="togLog" aria-pressed="false" data-info="Engine log: every engine call the UI makes (mock or MCP), newest last">Log</button>
     </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>
-    <span class="status-loud" id="loudStatus" hidden data-info="The master from the engine's meter stream: momentary loudness (M, the last 0.4 seconds, LUFS), true peak (TP, dBTP, estimated) and stereo correlation (C: 1 mono-like, 0 wide, below 0 out of phase). The short-term LUFS is in the transport bar"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>
+    <div class="mon-ctls" id="monCtls" role="group" aria-label="Monitor controls">
+      <button type="button" class="mtog" id="btnMonMono" aria-pressed="false" data-info="Mono check: audition mix in mono to spot phase cancellation">Mono</button>
+      <button type="button" class="mtog" id="btnMonDim" aria-pressed="false" data-info="Dim monitor (−12 dB): lower Master temporarily without touching undo history">Dim</button>
+    </div>
+    <span class="status-loud" id="loudStatus" role="button" tabindex="0" hidden data-info="Master momentary (M), true peak (TP) and stereo correlation (C) · click to reset peak holds"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>
     <span class="status-engine" id="engineStatus" hidden>Looking for the engine…</span>
     <span class="status-sel" id="selStatus"></span>
     <button type="button" class="ai-fab" id="aiFab" aria-pressed="false" data-info="Ask AI · open or close the floating AI chat popup in the bottom-right corner">✦ Ask AI</button>
@@ -252,6 +262,13 @@
   </div>
 </section>
 
+<div class="layout-pop" id="layoutPop" role="menu" aria-label="Workspace layout presets" hidden>
+  <button type="button" class="top-pop-item" data-layout-preset="edit" role="menuitem"><span>Edit (Balanced)</span><kbd>Arrange</kbd></button>
+  <button type="button" class="top-pop-item" data-layout-preset="mix" role="menuitem"><span>Mix (Full Mixer)</span><kbd>Mixer</kbd></button>
+  <button type="button" class="top-pop-item" data-layout-preset="focus" role="menuitem"><span>Focus (Canvas)</span><kbd>Clean</kbd></button>
+  <div class="top-pop-sep" role="separator"></div>
+  <button type="button" class="top-pop-item" data-layout-preset="reset" role="menuitem"><span>Reset Layout</span><kbd>↺</kbd></button>
+</div>
 <div class="overlay" id="helpOverlay" hidden></div>
 <div class="overlay" id="exportOverlay" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

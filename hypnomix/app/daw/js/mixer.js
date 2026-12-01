@@ -83,13 +83,43 @@
 
   function render() {
     if (!root) return;
-    const sx = root.scrollLeft;
+    const prevMx = root.querySelector('.mx');
+    const sx = prevMx ? prevMx.scrollLeft : root.scrollLeft;
+    const hadFilterFocus = document.activeElement && document.activeElement.id === 'mixTrackFilter';
+    const selStart = hadFilterFocus ? document.activeElement.selectionStart : null;
     for (const id in refs) HX.unwatchVisible(refs[id].el);
     root.innerHTML = ''; refs = {};
+    const filterInp = h('input.arr-filter#mixTrackFilter', {
+      type: 'search',
+      placeholder: 'Filter mixer tracks…',
+      value: S.ui.trackFilter || '',
+      'aria-label': 'Filter mixer tracks by name',
+      'data-info': 'Filter visible mixer strips · Escape clears',
+      oninput: (e) => HX.setTrackFilter && HX.setTrackFilter(e.target.value),
+      onkeydown: (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; HX.setTrackFilter && HX.setTrackFilter(''); e.target.blur(); }
+      },
+    });
+    const resetPkBtn = h('button.btn.ghost.mx-bar-btn', {
+      type: 'button',
+      'data-info': 'Reset peak holds on all mixer strips and Master',
+      onclick: () => HX.resetPeaks && HX.resetPeaks(),
+    }, 'Reset peaks');
+    const mxBar = h('div.mx-bar', null, filterInp, resetPkBtn);
     const mx = h('div.mx');
-    S.session.tracks.forEach((t, i) => { if (HX.groups && HX.groups.hidden(t)) return; const el = strip(t, i + 1, null, 'tracks'); if (HX.groups) HX.groups.decorateStrip(t, el); mx.append(el); });
+    S.session.tracks.forEach((t, i) => {
+      if (HX.groups && HX.groups.hidden(t)) return;
+      if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
+      const el = strip(t, i + 1, null, 'tracks');
+      if (HX.groups) HX.groups.decorateStrip(t, el);
+      mx.append(el);
+    });
     mx.append(h('div.mx-gap'));
-    S.session.returns.forEach((t, i) => mx.append(strip(t, String.fromCharCode(65 + i), 'return', 'returns')));
+    S.session.returns.forEach((t, i) => {
+      if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
+      mx.append(strip(t, String.fromCharCode(65 + i), 'return', 'returns'));
+    });
     mx.append(h('div.mx-gap'));
     mx.append(strip(S.session.master, 'M', 'master'));
     if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mx.append(HX.streamOut.renderAddButton());
@@ -103,8 +133,14 @@
     }, 'D');
     mx.append(h('div.mx-toggles', null, dBtn));
     if (HX.ioRouting) mx.append(h('div.mx-tools', null, HX.ioRouting.renderToggleButton()));
-    root.append(mx);
-    root.scrollLeft = sx;
+    root.append(mxBar, mx);
+    mx.scrollLeft = sx;
+    if (hadFilterFocus && filterInp.focus) {
+      filterInp.focus();
+      if (selStart != null && filterInp.setSelectionRange) {
+        try { filterInp.setSelectionRange(selStart, selStart); } catch (e) {}
+      }
+    }
   }
 
   function knob(cls, info) {

@@ -118,6 +118,23 @@ class GuiAuditPolish(unittest.TestCase):
         self.assertRegex(app, r"\.views \{[^}]*margin: 0 auto;")
         self.assertRegex(app, r"\.transport \{[^}]*justify-content: center;")
 
+    def test_v1_polish_additions_exist_and_are_wired(self):
+        html = read("index.html")
+        for el_id in ("btnUndo", "btnRedo", "btnQuickSave", "btnLayoutMenu", "layoutPop", "btnMonMono", "btnMonDim"):
+            self.assertIn(f'id="{el_id}"', html)
+        self.assertIn('class="field pos pos-bbt"', html)
+        app_js = read("js/app.js")
+        for sym in ("syncUndoRedo", "applyLayoutPreset", "resetPeaks", "toggleMonitorDim", "toggleMonitorMono", "setTrackFilter"):
+            self.assertIn(sym, app_js)
+        arr_js = read("js/arrange.js")
+        self.assertIn("tracksFoldBtn", arr_js)
+        self.assertIn("trackFilter", arr_js)
+        mix_js = read("js/mixer.js")
+        self.assertIn("mixTrackFilter", mix_js)
+        css = read("css/app.css")
+        self.assertIn(".br-resize::after", css)
+        self.assertIn(".as-resize::after", css)
+
 
 if __name__ == "__main__":
     unittest.main()
