@@ -289,8 +289,9 @@
     if (/\b(arrange\s+loops?|arranger|find\s+(my\s+)?best\s+loops?|best\s+loops?.*session|put\s+(them|loops?).*session|takes?\s+to\s+session|loops?\s+(into|in|to)\s+session|scan\s+takes)\b/i.test(q)) {
       const tool = HX.assistantTools && HX.assistantTools['arrange loops'];
       const longCount = HX.arranger ? HX.arranger.defaultTrackIds().length : 0;
+      const rowCount = (HX.arranger && HX.arranger.state && HX.arranger.state.rows) || 8;
       return {
-        say: 'I can scan ' + (longCount ? '<b>' + longCount + '</b> track' + (longCount === 1 ? '' : 's') + ' with long takes' : 'your tracks') + ' using the <b>Arranger</b> (2/4/8-bar loops grouped by Verse, Chorus, Bridge…), then fill 8 Session rows in one undo step.',
+        say: 'I can scan ' + (longCount ? '<b>' + longCount + '</b> track' + (longCount === 1 ? '' : 's') + ' with long takes' : 'your tracks') + ' using the <b>Arranger</b> (2/4/8-bar loops grouped by Verse, Chorus, Bridge…), then fill ' + rowCount + ' Session row' + (rowCount === 1 ? '' : 's') + ' in one undo step.',
         card: {
           title: 'Arrange loops → Session view',
           ops: [],
@@ -298,7 +299,7 @@
           action: async () => {
             if (!tool) return 'Arranger unavailable';
             const res = await tool.run({ switchView: true });
-            return res && res.ok ? 'Sent ' + res.clipCount + ' loops into ' + res.sceneCount + ' Session scenes · one undo step (⌘Z)' : 'No loops found to send';
+            return res && res.ok ? 'Sent ' + res.clipCount + ' loops into ' + res.sceneCount + ' Session scenes · one undo step (⌘Z)' : ((res && res.reason) || 'No loops found to send');
           },
         },
         after: 'Your loops are now in <b>Session</b> view (⌘2). Open the <b>Arranger</b> button on the Arrangement toolbar any time to audition or adjust rows.',

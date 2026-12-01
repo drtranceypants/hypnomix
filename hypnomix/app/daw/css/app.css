@@ -1673,18 +1673,26 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .dj-bar .dj-title { color: var(--tx0); }
 .dj-preview-badge { color: var(--tx0); background: color-mix(in srgb, var(--warn, #d8b456) 28%, var(--bg1)); }
 
-/* ───────────── Arranger toolbar button + slide-out side panel ───────────── */
+/* ───────────── Arranger toolbar button + docked slide-out side panel ───────────── */
 .arr-tools .arr-arranger-btn { margin-left: auto; }
+.main.arrg-open > .view { right: var(--arrg-w, 340px); }
+.main.arrg-open > .engine-notice { margin-right: var(--arrg-w, 340px); }
+.app[data-view="dj"] .main.arrg-open { padding-right: var(--arrg-w, 340px); }
+.app[data-view="dj"] .main.arrg-open > .view { right: auto; }
 .arrg-panel {
-  position: fixed; top: 82px; right: 0; bottom: 28px; z-index: 75;
-  width: 340px; min-width: 260px; max-width: min(520px, calc(100vw - 360px));
-  background: var(--bg1); border-left: 1px solid var(--line2); border-top: 1px solid var(--line);
-  box-shadow: -10px 0 28px rgba(0, 0, 0, .38);
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 25;
+  width: var(--arrg-w, 340px); min-width: 260px; max-width: min(520px, calc(100% - 360px));
+  background: var(--bg1); border-left: 1px solid var(--line2);
   display: flex; flex-direction: column; overflow: hidden;
-  transform: translateX(100%); transition: transform 160ms ease;
+  visibility: hidden; pointer-events: none; opacity: 0;
+  transform: translateX(100%);
+  transition: transform 160ms var(--ease), opacity 140ms ease, visibility 0s linear 160ms;
 }
-.arrg-panel.open { transform: translateX(0); }
-.arrg-panel[hidden] { display: none; }
+.arrg-panel.open {
+  visibility: visible; pointer-events: auto; opacity: 1;
+  transform: translateX(0);
+  transition: transform 160ms var(--ease), opacity 140ms ease, visibility 0s linear 0s;
+}
 .arrg-resize {
   position: absolute; top: 0; left: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 4;
   background: transparent; transition: background 120ms ease;
@@ -1756,6 +1764,15 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .arrg-prog-fill { display: block; height: 100%; background: var(--acc); transition: width 160ms ease; }
 .arrg-prog-lbl { font-size: var(--fs-xs); color: var(--tx2); }
 .arrg-results { gap: 8px; }
+.arrg-banner {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 10px;
+  border-radius: var(--r2); font-size: var(--fs-xs); line-height: 1.4; color: var(--tx0);
+  background: color-mix(in srgb, var(--warn, #d8b456) 15%, var(--bg2));
+  border: 1px solid color-mix(in srgb, var(--warn, #d8b456) 45%, var(--line));
+}
+.arrg-banner-title { font-weight: 600; color: var(--tx0); }
+.arrg-banner-warns { margin: 0; padding-left: 16px; color: var(--tx1); }
+.arrg-banner-warns li { margin: 2px 0; }
 .arrg-empty {
   padding: 12px; font-size: var(--fs-s); color: var(--tx2); text-align: center;
   background: var(--bg0); border: 1px dashed var(--line); border-radius: var(--r2);
@@ -1794,4 +1811,4 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px var(--s4); background: var(--bg2); border-top: 1px solid var(--line);
 }
-.arrg-foot-sum { font-size: var(--fs-xs); color: var(--tx2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arrg-foot-sum { font-size: var(--fs-xs); color: var(--tx2); min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }

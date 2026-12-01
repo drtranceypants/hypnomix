@@ -1737,19 +1737,21 @@ ARRANGER_PART_ORDER = ("Intro", "Verse", "Chorus", "Bridge", "Outro")
 ARRANGER_ALLOWED_BARS = (1, 2, 4, 8, 16)
 
 
+_ARRANGER_PART_RULES = (
+    ("Chorus", re.compile(r"\b(?:chorus|hook|drop)\b", re.I)),
+    ("Verse", re.compile(r"\bverse\b", re.I)),
+    ("Bridge", re.compile(r"\b(?:bridge|break|solo)\b", re.I)),
+    ("Intro", re.compile(r"\bintro\b", re.I)),
+    ("Outro", re.compile(r"\b(?:outro|end)\b", re.I)),
+)
+
+
 def _arranger_part_family(label):
     """Map a section label like 'Chorus 2' or 'Verse 1 B' to a canonical song-part name."""
-    s = str(label or "").strip().lower()
-    if "chorus" in s or "hook" in s or "drop" in s:
-        return "Chorus"
-    if "verse" in s:
-        return "Verse"
-    if "bridge" in s or "break" in s or "solo" in s:
-        return "Bridge"
-    if "intro" in s:
-        return "Intro"
-    if "outro" in s or "end" in s:
-        return "Outro"
+    s = re.sub(r"[_-]+", " ", str(label or "")).strip()
+    for family, pat in _ARRANGER_PART_RULES:
+        if pat.search(s):
+            return family
     return "Section"
 
 
@@ -1913,7 +1915,9 @@ def _normalize_arranger_result(raw, *, tempo, bpb, bars, per_track, rows, source
 
 
 def _arranger_stub(tracks_in, sections_in, *, bars, per_track, rows, tempo, bpb, seed):
-    """Deterministic stub matching loopset's documented `--json` song-part schema for Studio sessions and Demo mode."""
+    """Deterministic stub matching loopset's documented `--json` song-part schema for Studio sessions and Demo mode.
+    Keep in step with `mockScan` in `hypnomix/app/daw/js/arranger.js` until the real take scan replaces both.
+    """
     default_sections = [
         {"name": "Intro", "start": 0, "len": 8 * bpb},
         {"name": "Verse 1", "start": 8 * bpb, "len": 16 * bpb},
@@ -2079,6 +2083,7 @@ def arranger_post(body):
     raw = None
     source = "studio-stub"
     warnings = []
+    # TODO(arranger-r5): resolve selected tracks' region source files from ENGINE.session and render loop windows via loopset --out so picks include `file`.
     if not demo and (set_path or stems_dir):
         if set_path and not Path(str(set_path)).is_file():
             return 404, {"error": f"set not found: {set_path}"}

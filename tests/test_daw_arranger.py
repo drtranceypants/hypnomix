@@ -112,7 +112,7 @@ function makeEl(tag) {
     },
     addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
     dispatch(ev, e) {
-      e = Object.assign({ type: ev, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} }, e || {});
+      e = Object.assign({ type: ev, target: this, defaultPrevented: false, propagationStopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.propagationStopped = true; } }, e || {});
       for (const fn of (this._listeners[ev] || []).slice()) fn(e);
       if (ev === 'click' && typeof this.onclick === 'function') this.onclick(e);
       if (ev === 'change' && typeof this.onchange === 'function') this.onchange(e);
@@ -158,11 +158,14 @@ function makeEl(tag) {
 
 const body = makeEl('body');
 const appEl = makeEl('div'); appEl.id = 'app';
+const mainEl = makeEl('main'); mainEl.id = 'main'; mainEl.classList.add('main');
+mainEl.getBoundingClientRect = () => ({ left: 280, top: 82, bottom: 760, right: 1280, width: 1000, height: 678 });
 const toolsEl = makeEl('div'); toolsEl.classList.add('arr-tools');
 const dummyTool = makeEl('button'); dummyTool.id = 'followBtn';
 toolsEl.append(dummyTool);
 const assistantEl = makeEl('section'); assistantEl.id = 'assistant';
-appEl.append(toolsEl, assistantEl);
+mainEl.append(toolsEl);
+appEl.append(mainEl, assistantEl);
 body.append(appEl);
 
 const docListeners = {};
@@ -323,6 +326,24 @@ class ArrangerBackendTests(unittest.TestCase):
             self.assertEqual(res2["source"], "studio-stub")
             self.assertTrue(any("--json" in w for w in res2["warnings"]))
 
+    def test_part_family_word_boundaries_python(self):
+        # True positives
+        self.assertEqual(DW._arranger_part_family("Chorus 2"), "Chorus")
+        self.assertEqual(DW._arranger_part_family("Pre-Chorus"), "Chorus")
+        self.assertEqual(DW._arranger_part_family("chorus_1"), "Chorus")
+        self.assertEqual(DW._arranger_part_family("Main Drop"), "Chorus")
+        self.assertEqual(DW._arranger_part_family("Hook A"), "Chorus")
+        self.assertEqual(DW._arranger_part_family("Verse 1 B"), "Verse")
+        self.assertEqual(DW._arranger_part_family("Bridge"), "Bridge")
+        self.assertEqual(DW._arranger_part_family("Break 1"), "Bridge")
+        self.assertEqual(DW._arranger_part_family("Guitar Solo"), "Bridge")
+        self.assertEqual(DW._arranger_part_family("Intro"), "Intro")
+        self.assertEqual(DW._arranger_part_family("Outro"), "Outro")
+        self.assertEqual(DW._arranger_part_family("The End"), "Outro")
+        # False positives rejected by word boundaries
+        for label in ("Weekend", "Legend", "Daybreak", "Backdrop", "Raindrop", "Reverse", "Universe"):
+            self.assertEqual(DW._arranger_part_family(label), "Section", label)
+
 
 class ArrangerFrontendTests(unittest.TestCase):
     def test_toolbar_button_panel_controls_audition_and_one_undo_send(self):
@@ -343,10 +364,13 @@ class ArrangerFrontendTests(unittest.TestCase):
   document.querySelector('#arrgAddRow').click();
   const rowsAfter = HX.arranger.state.rows;
 
-  // 4. Scan in Demo mode (mock results grouped by song part)
+  // 4. Scan in Demo mode (mock results grouped by song part, banner shown, no % scores)
   const scanRes = await HX.arranger.scan({ forceMock: true });
   const parts = scanRes.parts;
   const firstPick = scanRes.tracks[0].picks[0];
+  const demoBanner = document.querySelector('#arrgBanner');
+  const demoResultsText = document.querySelector('.arrg-results').textContent;
+  const demoPickTitles = document.querySelectorAll('.arrg-pick').map((el) => el.getAttribute('title'));
 
   // 5. Audition loop-plays window and restores prior loop on stop
   const prevLoop = Object.assign({}, HX.S.session.loop);
@@ -356,7 +380,7 @@ class ArrangerFrontendTests(unittest.TestCase):
   HX.arranger.stopAudition(true);
   const loopAfterStop = Object.assign({}, HX.S.session.loop);
 
-  // 6. Send to Session fills rows in ONE undo step via HX.commit
+  // 6. Send to Session fills rows in ONE undo step via HX.commit (mock/demo local-only behaviour)
   const scenesBefore = HX.S.scenes.map((s) => s.name);
   const histBefore = HX.S.history.length;
   const sent = await HX.arranger.sendToSession({ switchView: true });
@@ -373,7 +397,9 @@ class ArrangerFrontendTests(unittest.TestCase):
   console.log(JSON.stringify({
     btnText: btn && btn.textContent,
     isLastTool: btn === lastTool,
-    panelOpen: !panel.hidden,
+    panelDockedInMain: panel.parentNode === mainEl,
+    mainHasArrgOpen: mainEl.classList.contains('arrg-open'),
+    panelOpen: panel.classList.contains('open') && panel.getAttribute('aria-hidden') === 'false',
     panelMin: HX.arranger.PANEL_MIN,
     panelMax: HX.arranger.PANEL_MAX,
     shortSkipped: !defaultSelected.includes('t_short'),
@@ -381,6 +407,9 @@ class ArrangerFrontendTests(unittest.TestCase):
     rowsBefore,
     rowsAfter,
     parts,
+    demoBannerText: demoBanner && demoBanner.textContent,
+    demoHasPercent: demoResultsText.includes('%'),
+    demoHasTooltip: demoPickTitles.some((t) => !!t),
     loopStartMatch: loopWhileAud.start === firstPick.startBeat && loopWhileAud.end === firstPick.startBeat + firstPick.lenBeats && loopWhileAud.on === true,
     playingWhileAud,
     loopRestored: loopAfterStop.start === prevLoop.start && loopAfterStop.end === prevLoop.end && loopAfterStop.on === prevLoop.on,
@@ -397,6 +426,8 @@ class ArrangerFrontendTests(unittest.TestCase):
         out = _run_node(script)
         self.assertEqual(out["btnText"], "Arranger")
         self.assertTrue(out["isLastTool"])
+        self.assertTrue(out["panelDockedInMain"])
+        self.assertTrue(out["mainHasArrgOpen"])
         self.assertTrue(out["panelOpen"])
         self.assertEqual(out["panelMin"], 260)
         self.assertEqual(out["panelMax"], 520)
@@ -406,6 +437,9 @@ class ArrangerFrontendTests(unittest.TestCase):
         self.assertEqual(out["rowsAfter"], 9)
         self.assertIn("Chorus", out["parts"])
         self.assertIn("Verse", out["parts"])
+        self.assertEqual(out["demoBannerText"], "Demo results: placeholder loops")
+        self.assertFalse(out["demoHasPercent"])
+        self.assertFalse(out["demoHasTooltip"])
         self.assertTrue(out["loopStartMatch"])
         self.assertTrue(out["playingWhileAud"])
         self.assertTrue(out["loopRestored"])
@@ -417,11 +451,287 @@ class ArrangerFrontendTests(unittest.TestCase):
         self.assertTrue(out["undoExact"])
         self.assertTrue(out["redoExact"])
 
+    def test_in_app_studio_stub_banner_no_fake_scores_and_real_loopset_scores(self):
+        script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
+(async () => {
+  HX.mcp.connected = true;
+  HX.api = {
+    inApp: true,
+    async post(path, payload) {
+      if (payload && payload._mode === 'real') return null;
+      return {
+        ok: true,
+        source: 'studio-stub',
+        tempo: 120,
+        bpb: 4,
+        bars: [4],
+        per_track: 1,
+        rows: 8,
+        parts: ['Chorus'],
+        tracks: [{
+          id: HX.S.session.tracks[0].id,
+          name: HX.S.session.tracks[0].name,
+          kind: 'audio',
+          takes: 1,
+          picks: [{
+            id: HX.S.session.tracks[0].id + ':1',
+            trackId: HX.S.session.tracks[0].id,
+            track: HX.S.session.tracks[0].name,
+            rank: 1,
+            part: 'Chorus',
+            bar: 9,
+            abs_bar: 9,
+            startBeat: 32,
+            bars: 4,
+            lenBeats: 16,
+            take: 1,
+            score: 0.96,
+            seam: 0.98,
+            tune_score: 0.95,
+            timing_score: 0.97,
+            clipId: 'c1',
+            name: 'Chorus 1 · 4b',
+            file: null,
+            flags: [],
+          }],
+        }],
+        scenes: [{ index: 0, name: 'Chorus 1 · 4b', part: 'Chorus', rank: 1, bars: 4, slots: {} }],
+        warnings: ['loopset --json mode not available yet; using Studio Arranger stub schema'],
+      };
+    },
+  };
+  HX.arranger.open();
+  await HX.arranger.scan();
+  const stubBanner = document.querySelector('#arrgBanner');
+  const stubBannerText = stubBanner && stubBanner.textContent;
+  const stubResultsText = document.querySelector('.arrg-results').textContent;
+  const stubPickTitle = document.querySelector('.arrg-pick').getAttribute('title');
+
+  // Now simulate a real loopset scan: no preview banner, score % and Seam/Tune/Timing tooltip shown
+  HX.api.post = async () => ({
+    ok: true,
+    source: 'loopset',
+    tempo: 120,
+    bpb: 4,
+    bars: [4],
+    per_track: 1,
+    rows: 8,
+    parts: ['Chorus'],
+    tracks: [{
+      id: HX.S.session.tracks[0].id,
+      name: HX.S.session.tracks[0].name,
+      kind: 'audio',
+      takes: 1,
+      picks: [{
+        id: HX.S.session.tracks[0].id + ':1',
+        trackId: HX.S.session.tracks[0].id,
+        track: HX.S.session.tracks[0].name,
+        rank: 1,
+        part: 'Chorus',
+        bar: 9,
+        abs_bar: 9,
+        startBeat: 32,
+        bars: 4,
+        lenBeats: 16,
+        take: 1,
+        score: 0.94,
+        seam: 0.96,
+        tune_score: 0.93,
+        timing_score: 0.92,
+        clipId: 'c1',
+        name: 'Chorus 1 · 4b',
+        file: '/tmp/loop_chorus.wav',
+        flags: [],
+      }],
+    }],
+    scenes: [{ index: 0, name: 'Chorus 1 · 4b', part: 'Chorus', rank: 1, bars: 4, slots: {} }],
+    warnings: [],
+  });
+  await HX.arranger.scan();
+  const realBanner = document.querySelector('#arrgBanner');
+  const realScoreEl = document.querySelector('.arrg-pick-score');
+  const realPickTitle = document.querySelector('.arrg-pick').getAttribute('title');
+
+  console.log(JSON.stringify({
+    stubBannerText,
+    stubHasPercent: stubResultsText.includes('%'),
+    stubPickTitle,
+    realHasBanner: !!realBanner,
+    realScoreText: realScoreEl && realScoreEl.textContent,
+    realPickTitle,
+  }));
+})();
+"""
+        out = _run_node(script)
+        self.assertIn("Preview only: the real take scan isn't wired yet; these are placeholder windows", out["stubBannerText"])
+        self.assertIn("loopset --json mode not available yet", out["stubBannerText"])
+        self.assertFalse(out["stubHasPercent"])
+        self.assertIsNone(out["stubPickTitle"])
+        self.assertFalse(out["realHasBanner"])
+        self.assertEqual(out["realScoreText"], "#1 · 94%")
+        self.assertIn("Seam 96%", out["realPickTitle"])
+        self.assertIn("Tune 93%", out["realPickTitle"])
+        self.assertIn("Timing 92%", out["realPickTitle"])
+
+    def test_engine_send_to_session_requires_loop_files_and_skips_unrendered_picks(self):
+        script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
+(async () => {
+  const cueCalls = [];
+  const renamed = [];
+  HX.cues = {
+    available: () => true,
+    slot: () => ({ empty: true }),
+    kick: () => {},
+  };
+  HX.cueSetClip = async (trackId, slot, spec) => { cueCalls.push({ trackId, slot, spec }); };
+  HX.renameScene = (idx, name) => { renamed.push({ idx, name }); };
+  HX.mcp.connected = true;
+
+  const t0 = HX.S.session.tracks[0];
+  const t1 = HX.S.session.tracks[1];
+
+  // Case A: all picks lack `file` -> must NOT send cue_set_clip, must NOT commit history, must toast & show footer note
+  HX.api = {
+    inApp: true,
+    async post() {
+      return {
+        ok: true, source: 'studio-stub', tempo: 120, bpb: 4, bars: [4], per_track: 1, rows: 8, parts: ['Chorus'],
+        tracks: [
+          { id: t0.id, name: t0.name, kind: 'audio', takes: 1, picks: [{ id: t0.id + ':1', trackId: t0.id, track: t0.name, rank: 1, part: 'Chorus', bar: 9, startBeat: 32, bars: 4, lenBeats: 16, clipId: 'whole_take_0', file: null }] },
+          { id: t1.id, name: t1.name, kind: 'audio', takes: 1, picks: [{ id: t1.id + ':1', trackId: t1.id, track: t1.name, rank: 1, part: 'Chorus', bar: 9, startBeat: 32, bars: 4, lenBeats: 16, clipId: 'whole_take_1', file: null }] },
+        ],
+        scenes: [], warnings: [],
+      };
+    },
+  };
+  HX.arranger.open();
+  await HX.arranger.scan();
+  const footAllMissing = document.querySelector('.arrg-foot-sum').textContent;
+  const sendDisabledAllMissing = document.querySelector('#arrgSendBtn').disabled;
+  const histBeforeA = HX.S.history.length;
+  const scenesBeforeA = JSON.stringify(HX.S.scenes);
+  const resA = await HX.arranger.sendToSession({ switchView: true });
+  const histAfterA = HX.S.history.length;
+  const scenesUnchangedA = JSON.stringify(HX.S.scenes) === scenesBeforeA;
+  const cueCallsAfterA = cueCalls.length;
+  const toastA = toasts[toasts.length - 1];
+
+  // Case B: mixed picks (1 with file, 2 without file) -> sends ONLY the pick with file, never regionId
+  HX.api.post = async () => ({
+    ok: true, source: 'loopset', tempo: 120, bpb: 4, bars: [4], per_track: 2, rows: 8, parts: ['Chorus', 'Verse'],
+    tracks: [
+      {
+        id: t0.id, name: t0.name, kind: 'audio', takes: 1,
+        picks: [
+          { id: t0.id + ':1', trackId: t0.id, track: t0.name, rank: 1, part: 'Chorus', bar: 9, startBeat: 32, bars: 4, lenBeats: 16, clipId: 'whole_take_0', file: '/tmp/t0_chorus.wav' },
+          { id: t0.id + ':2', trackId: t0.id, track: t0.name, rank: 2, part: 'Verse', bar: 1, startBeat: 0, bars: 4, lenBeats: 16, clipId: 'whole_take_0', file: null },
+        ],
+      },
+      {
+        id: t1.id, name: t1.name, kind: 'audio', takes: 1,
+        picks: [
+          { id: t1.id + ':1', trackId: t1.id, track: t1.name, rank: 1, part: 'Chorus', bar: 9, startBeat: 32, bars: 4, lenBeats: 16, clipId: 'whole_take_1', file: null },
+        ],
+      },
+    ],
+    scenes: [], warnings: [],
+  });
+  await HX.arranger.scan();
+  const footMixed = document.querySelector('.arrg-foot-sum').textContent;
+  const sendDisabledMixed = document.querySelector('#arrgSendBtn').disabled;
+  const histBeforeB = HX.S.history.length;
+  const resB = await HX.arranger.sendToSession({ switchView: true });
+  const histAfterB = HX.S.history.length;
+  const toastB = toasts[toasts.length - 1];
+
+  console.log(JSON.stringify({
+    footAllMissing,
+    sendDisabledAllMissing,
+    resAOk: resA.ok,
+    resASkipped: resA.skippedCount,
+    histDeltaA: histAfterA - histBeforeA,
+    scenesUnchangedA,
+    cueCallsAfterA,
+    toastA,
+    footMixed,
+    sendDisabledMixed,
+    resBOk: resB.ok,
+    resBClipCount: resB.clipCount,
+    resBSkipped: resB.skippedCount,
+    histDeltaB: histAfterB - histBeforeB,
+    toastB,
+    cueCalls,
+  }));
+})();
+"""
+        out = _run_node(script)
+        self.assertIn("2 loops need loop files from a real scan: not sent", out["footAllMissing"])
+        self.assertTrue(out["sendDisabledAllMissing"])
+        self.assertFalse(out["resAOk"])
+        self.assertEqual(out["resASkipped"], 2)
+        self.assertEqual(out["histDeltaA"], 0)
+        self.assertTrue(out["scenesUnchangedA"])
+        self.assertEqual(out["cueCallsAfterA"], 0)
+        self.assertIn("2 loops need loop files from a real scan: not sent", out["toastA"])
+
+        self.assertIn("2 loops need loop files from a real scan: not sent", out["footMixed"])
+        self.assertFalse(out["sendDisabledMixed"])
+        self.assertTrue(out["resBOk"])
+        self.assertEqual(out["resBClipCount"], 1)
+        self.assertEqual(out["resBSkipped"], 2)
+        self.assertEqual(out["histDeltaB"], 1)
+        self.assertIn("2 loops need loop files from a real scan: not sent", out["toastB"])
+        self.assertEqual(len(out["cueCalls"]), 1)
+        self.assertEqual(out["cueCalls"][0]["spec"], {"file": "/tmp/t0_chorus.wav"})
+
+    def test_keydown_propagation_and_js_part_family_word_boundaries(self):
+        script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
+(() => {
+  HX.arranger.open();
+  const panel = document.querySelector('#arrangerPanel');
+  const btn = document.querySelector('#arrgScanBtn');
+  const input = document.querySelector('#arrgRows');
+
+  const btnEv = panel.dispatch('keydown', { key: ' ', target: btn, metaKey: false, ctrlKey: false });
+  const inputEv = panel.dispatch('keydown', { key: '9', target: input, metaKey: false, ctrlKey: false });
+  const escEv = panel.dispatch('keydown', { key: 'Escape', target: btn, metaKey: false, ctrlKey: false });
+
+  const labels = ['Weekend', 'Legend', 'Daybreak', 'Backdrop', 'Raindrop', 'Reverse', 'Universe', 'Outro', 'The End', 'Chorus 2', 'Pre-Chorus', 'Main Drop', 'Break 1', 'Guitar Solo', 'Verse 1', 'Intro'];
+  const parts = {};
+  for (const l of labels) parts[l] = HX.arranger.partFamily(l);
+
+  console.log(JSON.stringify({
+    btnStopped: btnEv.propagationStopped,
+    inputStopped: inputEv.propagationStopped,
+    escStopped: escEv.propagationStopped,
+    panelClosedAfterEsc: !panel.classList.contains('open') && !mainEl.classList.contains('arrg-open'),
+    parts,
+  }));
+})();
+"""
+        out = _run_node(script)
+        self.assertFalse(out["btnStopped"])
+        self.assertTrue(out["inputStopped"])
+        self.assertTrue(out["escStopped"])
+        self.assertTrue(out["panelClosedAfterEsc"])
+        for bad in ("Weekend", "Legend", "Daybreak", "Backdrop", "Raindrop", "Reverse", "Universe"):
+            self.assertEqual(out["parts"][bad], "Section", bad)
+        self.assertEqual(out["parts"]["Outro"], "Outro")
+        self.assertEqual(out["parts"]["The End"], "Outro")
+        self.assertEqual(out["parts"]["Chorus 2"], "Chorus")
+        self.assertEqual(out["parts"]["Pre-Chorus"], "Chorus")
+        self.assertEqual(out["parts"]["Main Drop"], "Chorus")
+        self.assertEqual(out["parts"]["Break 1"], "Bridge")
+        self.assertEqual(out["parts"]["Guitar Solo"], "Bridge")
+        self.assertEqual(out["parts"]["Verse 1"], "Verse")
+        self.assertEqual(out["parts"]["Intro"], "Intro")
+
     def test_assistant_arrange_loops_tool_and_chat_intent(self):
         script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
 (async () => {
   const hasTool = !!(HX.assistantTools && HX.assistantTools['arrange loops']);
   const palNames = HX._assistant.commands().map((c) => c.n);
+  HX.arranger.addRow(); // 8 -> 9 rows: Assistant reply should reflect HX.arranger.state.rows
   const reply = HX._assistant.brain('find my best loops and put them in Session view');
   const histBefore = HX.S.history.length;
   const actionRes = await reply.card.action();
@@ -430,6 +740,7 @@ class ArrangerFrontendTests(unittest.TestCase):
     hasTool,
     hasPaletteCmd: palNames.includes('Arrange loops'),
     hasCard: !!reply.card,
+    replySay: reply.say,
     cardTitle: reply.card && reply.card.title,
     actionRes,
     histDelta: histAfter - histBefore,
@@ -443,10 +754,11 @@ class ArrangerFrontendTests(unittest.TestCase):
         self.assertTrue(out["hasTool"])
         self.assertTrue(out["hasPaletteCmd"])
         self.assertTrue(out["hasCard"])
+        self.assertIn("fill 9 Session rows", out["replySay"])
         self.assertIn("Arrange loops", out["cardTitle"])
         self.assertIn("Session scenes", out["actionRes"])
         self.assertEqual(out["histDelta"], 1)
-        self.assertEqual(out["sceneCount"], 8)
+        self.assertEqual(out["sceneCount"], 9)
         self.assertIn("·", out["firstSceneName"])
         self.assertEqual(out["view"], "session")
 
@@ -457,12 +769,22 @@ class ArrangerStaticWiringTests(unittest.TestCase):
         self.assertIn('src="js/arranger.js"', html)
         self.assertLess(html.index('src="js/arranger.js"'), html.index('src="js/assistant.js"'))
 
-    def test_css_respects_sidebar_min_max_and_right_end_placement(self):
+    def test_css_docks_panel_inside_main_and_respects_min_max(self):
         css = (ROOT / "css" / "app.css").read_text(encoding="utf-8")
         self.assertIn(".arr-tools .arr-arranger-btn { margin-left: auto; }", css)
+        self.assertIn(".main.arrg-open > .view { right: var(--arrg-w, 340px); }", css)
         self.assertIn("min-width: 260px;", css)
-        self.assertIn("max-width: min(520px, calc(100vw - 360px));", css)
-        self.assertRegex(css, r"\.arrg-panel")
+        self.assertIn("max-width: min(520px, calc(100% - 360px));", css)
+        self.assertNotIn("position: fixed; top: 82px;", css)
+        self.assertNotIn(".arrg-panel[hidden]", css)
+        self.assertIn("visibility: visible;", css)
+
+    def test_backend_todo_and_stub_cross_references(self):
+        daw_src = (ROOT.parent / "daw.py").read_text(encoding="utf-8")
+        arr_src = (JS_DIR / "arranger.js").read_text(encoding="utf-8")
+        self.assertIn("TODO(arranger-r5)", daw_src)
+        self.assertIn("mockScan", daw_src)
+        self.assertIn("_arranger_stub", arr_src)
 
 
 if __name__ == "__main__":

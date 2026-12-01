@@ -82,13 +82,21 @@
   }
 
   function partFamily(name) {
-    const s = String(name || '').toLowerCase();
-    if (/chorus|hook|drop/.test(s)) return 'Chorus';
-    if (/verse/.test(s)) return 'Verse';
-    if (/bridge|break|solo/.test(s)) return 'Bridge';
-    if (/intro/.test(s)) return 'Intro';
-    if (/outro|end/.test(s)) return 'Outro';
+    const s = String(name || '').replace(/[_-]+/g, ' ').trim();
+    if (/\b(?:chorus|hook|drop)\b/i.test(s)) return 'Chorus';
+    if (/\bverse\b/i.test(s)) return 'Verse';
+    if (/\b(?:bridge|break|solo)\b/i.test(s)) return 'Bridge';
+    if (/\bintro\b/i.test(s)) return 'Intro';
+    if (/\b(?:outro|end)\b/i.test(s)) return 'Outro';
     return 'Section';
+  }
+
+  function isRealScan(res) {
+    return !!(res && res.source === 'loopset');
+  }
+
+  function unrenderedNote(n) {
+    return n + ' ' + (n === 1 ? 'loop needs a loop file' : 'loops need loop files') + ' from a real scan: not sent';
   }
 
   function partOrderIndex(part) {
@@ -101,10 +109,25 @@
     return clean + ' ' + rank + ' · ' + bars + 'b';
   }
 
+  function hostWidth() {
+    const main = HX.$('#main');
+    const mw = main && main.getBoundingClientRect ? main.getBoundingClientRect().width : 0;
+    if (mw > 0) return mw;
+    return (typeof window !== 'undefined' && window.innerWidth) || 1280;
+  }
+
   function clampPanelWidth(w) {
-    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
-    const maxW = Math.max(PANEL_MIN, Math.min(PANEL_MAX, vw - MAIN_MIN));
+    const maxW = Math.max(PANEL_MIN, Math.min(PANEL_MAX, hostWidth() - MAIN_MIN));
     return Math.round(HX.clamp(w, PANEL_MIN, maxW));
+  }
+
+  function applyPanelWidth(w) {
+    state.width = clampPanelWidth(w);
+    if (panel) panel.style.width = state.width + 'px';
+    const main = HX.$('#main');
+    if (main && main.style && main.style.setProperty) {
+      main.style.setProperty('--arrg-w', state.width + 'px');
+    }
   }
 
   function cloneScenes(scenes) {
@@ -125,7 +148,8 @@
     return out;
   }
 
-  /* ── local Demo / offline mock scan (mirrors POST /api/daw/arranger schema) ── */
+  /* ── local Demo / offline mock scan (mirrors POST /api/daw/arranger schema) ──
+     Keep in step with `_arranger_stub` in `hypnomix/app/daw.py` until the real take scan replaces both. */
   function mockScan(opts) {
     const o = opts || {};
     const bpb = sessionBpb();
@@ -437,7 +461,11 @@
         if (!inScenes.size || inScenes.has(p.id)) state.checkedPickIds.add(p.id);
       }
       const partCount = (data.parts || []).length;
-      setProgress(100, 'Found ' + picks.length + ' loop' + (picks.length === 1 ? '' : 's') + ' across ' + partCount + ' part' + (partCount === 1 ? '' : 's'), true);
+      if (isRealScan(data)) {
+        setProgress(100, 'Found ' + picks.length + ' loop' + (picks.length === 1 ? '' : 's') + ' across ' + partCount + ' part' + (partCount === 1 ? '' : 's'), true);
+      } else {
+        setProgress(100, 'Preview: ' + picks.length + ' placeholder window' + (picks.length === 1 ? '' : 's') + ' across ' + partCount + ' part' + (partCount === 1 ? '' : 's'), true);
+      }
       renderPanel();
       HX.emit('arranger-scan', data);
       return data;
@@ -451,13 +479,26 @@
   async function sendToSession(opts) {
     const o = opts || {};
     stopAudition(true);
-    const picks = allPicks().filter((p) => state.checkedPickIds.has(p.id));
-    if (!picks.length) {
+    const checked = allPicks().filter((p) => state.checkedPickIds.has(p.id));
+    if (!checked.length) {
       HX.toast && HX.toast('Check at least one loop before sending to Session', 2600);
-      return { ok: false, sceneCount: 0, clipCount: 0 };
+      return { ok: false, sceneCount: 0, clipCount: 0, skippedCount: 0 };
+    }
+    const liveCues = !!(HX.cues && HX.cues.available && HX.cues.available());
+    let sendable = checked;
+    let skippedCount = 0;
+    if (liveCues) {
+      sendable = checked.filter((p) => !!(p && p.file));
+      skippedCount = checked.length - sendable.length;
+      if (!sendable.length) {
+        const msg = unrenderedNote(skippedCount);
+        HX.toast && HX.toast(msg, 3600);
+        updateFooter();
+        return { ok: false, sceneCount: 0, clipCount: 0, skippedCount, reason: msg };
+      }
     }
     const rows = HX.clamp(Number(o.rows != null ? o.rows : state.rows) || 8, 1, 32);
-    const built = buildSceneRows(picks, rows);
+    const built = buildSceneRows(sendable, rows);
     const nextScenes = built.map((sc) => ({ name: sc.name, start: sc.start, len: sc.len, slots: sc.slots }));
     const filledScenes = built.filter((sc) => sc.slots.some(Boolean)).length;
     const clipCount = built.reduce((acc, sc) => acc + sc.slots.filter(Boolean).length, 0);
@@ -465,7 +506,6 @@
     const beforeScenes = cloneScenes(S.scenes || []);
     const beforeCueCells = [];
     const afterCueCells = [];
-    const liveCues = !!(HX.cues && HX.cues.available && HX.cues.available());
     if (liveCues) {
       const tracks = (S.session && S.session.tracks) || [];
       built.forEach((sc, rowIdx) => {
@@ -473,9 +513,9 @@
           const p = sc.byTrack.get(t.id);
           const cur = HX.cues.slot(t.id, rowIdx);
           const prevRegion = cur && !cur.empty && cur.regionId ? cur.regionId : null;
-          if (p && (p.file || p.clipId)) {
+          if (p && p.file) {
             beforeCueCells.push(prevRegion ? { trackId: t.id, slot: rowIdx, regionId: prevRegion } : { trackId: t.id, slot: rowIdx, clear: true });
-            afterCueCells.push(p.file ? { trackId: t.id, slot: rowIdx, file: p.file } : { trackId: t.id, slot: rowIdx, regionId: p.clipId });
+            afterCueCells.push({ trackId: t.id, slot: rowIdx, file: p.file });
           }
         });
       });
@@ -489,10 +529,11 @@
       after: { scenes: nextScenes, cueCells: afterCueCells, clipCount },
     };
     await HX.commit('Arranger: send ' + clipCount + ' loops to Session', [op], o.source || 'you');
-    HX.toast && HX.toast('Sent ' + clipCount + ' loops into ' + filledScenes + ' Session scene' + (filledScenes === 1 ? '' : 's') + ' (' + nextScenes.length + ' rows) · ⌘Z to undo', 3400);
+    const skipSuffix = skippedCount > 0 ? ' (' + unrenderedNote(skippedCount) + ')' : ' (' + nextScenes.length + ' rows)';
+    HX.toast && HX.toast('Sent ' + clipCount + ' loop' + (clipCount === 1 ? '' : 's') + ' into ' + filledScenes + ' Session scene' + (filledScenes === 1 ? '' : 's') + skipSuffix + ' · ⌘Z to undo', 3600);
     if (o.switchView !== false && HX.setView) HX.setView('session');
-    HX.emit('arranger-sent', { sceneCount: filledScenes, rows: nextScenes.length, clipCount });
-    return { ok: true, sceneCount: filledScenes, rows: nextScenes.length, clipCount, scenes: nextScenes };
+    HX.emit('arranger-sent', { sceneCount: filledScenes, rows: nextScenes.length, clipCount, skippedCount });
+    return { ok: true, sceneCount: filledScenes, rows: nextScenes.length, clipCount, skippedCount, scenes: nextScenes };
   }
 
   async function runAndSend(opts) {
@@ -545,8 +586,7 @@
       title: 'Drag left or right to resize Arranger · double-click: default width',
     });
     resizer.ondblclick = () => {
-      state.width = PANEL_DEFAULT;
-      panel.style.width = state.width + 'px';
+      applyPanelWidth(PANEL_DEFAULT);
       HX.prefs && HX.prefs.set && HX.prefs.set('arrangerW', null);
     };
     resizer.onpointerdown = (e) => {
@@ -555,8 +595,7 @@
       resizer.classList.add('dragging');
       const x0 = e.clientX, w0 = panel.getBoundingClientRect().width || state.width;
       const move = (ev) => {
-        state.width = clampPanelWidth(w0 + (x0 - ev.clientX));
-        panel.style.width = state.width + 'px';
+        applyPanelWidth(w0 + (x0 - ev.clientX));
       };
       const up = () => {
         resizer.classList.remove('dragging');
@@ -569,19 +608,30 @@
     };
 
     panel = h('aside.arrg-panel#arrangerPanel', {
-      role: 'complementary', 'aria-label': 'Arranger', hidden: true,
+      role: 'complementary', 'aria-label': 'Arranger', 'aria-hidden': 'true',
       style: { width: state.width + 'px' },
     }, resizer, head, bodyEl, foot);
+    panel.inert = true;
     panel.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault(); e.stopPropagation();
         close();
         const b = HX.$('#arrangerBtn'); if (b && b.focus) b.focus();
       } else if (!e.metaKey && !e.ctrlKey) {
-        e.stopPropagation();
+        const t = e.target;
+        const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) {
+          e.stopPropagation();
+        }
       }
     });
-    document.body.append(panel);
+    const host = HX.$('#main') || document.body;
+    host.append(panel);
+    if (host.id === 'main' && typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (panel && state.open) applyPanelWidth(state.width);
+      }).observe(host);
+    }
     return panel;
   }
 
@@ -591,6 +641,23 @@
     if (!state.result) {
       footSummary.textContent = state.rows + ' Session rows ready · click Scan';
       sendBtn.disabled = true;
+      return;
+    }
+    const liveCues = !!(HX.cues && HX.cues.available && HX.cues.available());
+    if (liveCues) {
+      const sendable = picks.filter((p) => !!(p && p.file));
+      const skipped = picks.length - sendable.length;
+      if (!sendable.length && skipped > 0) {
+        footSummary.textContent = unrenderedNote(skipped);
+        sendBtn.disabled = true;
+        return;
+      }
+      const built = buildSceneRows(sendable, state.rows);
+      const filled = built.filter((sc) => sc.slots.some(Boolean)).length;
+      let txt = sendable.length + ' loop' + (sendable.length === 1 ? '' : 's') + ' → ' + filled + '/' + state.rows + ' rows';
+      if (skipped > 0) txt += ' · ' + unrenderedNote(skipped);
+      footSummary.textContent = txt;
+      sendBtn.disabled = !sendable.length;
       return;
     }
     const built = buildSceneRows(picks, state.rows);
@@ -683,6 +750,22 @@
     if (!state.result) {
       resSec.append(h('div.arrg-empty', null, 'Click Scan takes to find the best loops grouped by song part (Verse, Chorus, Bridge…).'));
     } else {
+      const real = isRealScan(state.result);
+      const warns = Array.isArray(state.result.warnings) ? state.result.warnings.filter(Boolean) : [];
+      if (!real) {
+        const bannerText = state.result.source === 'demo-mock'
+          ? 'Demo results: placeholder loops'
+          : "Preview only: the real take scan isn't wired yet; these are placeholder windows";
+        const banner = h('div.arrg-banner#arrgBanner', { role: 'status', 'data-source': String(state.result.source || 'stub') },
+          h('strong.arrg-banner-title', null, bannerText));
+        if (warns.length) {
+          banner.append(h('ul.arrg-banner-warns', null, ...warns.map((w) => h('li', null, String(w)))));
+        }
+        resSec.append(banner);
+      } else if (warns.length) {
+        resSec.append(h('div.arrg-banner#arrgBanner', { role: 'status', 'data-source': 'loopset' },
+          h('ul.arrg-banner-warns', null, ...warns.map((w) => h('li', null, String(w))))));
+      }
       const picks = allPicks();
       if (!picks.length) {
         resSec.append(h('div.arrg-empty', null, 'No loop windows found for the selected tracks and bar lengths.'));
@@ -723,16 +806,20 @@
               title: 'Loop-play bars ' + p.bar + '–' + (p.bar + p.bars - 1),
               onclick: () => toggleAudition(p),
             }, audOn ? '■' : '▶');
-            const pct = Math.round((Number(p.score) || 0) * 100);
-            const detail = 'Seam ' + Math.round((p.seam || 0) * 100) + '% · Tune ' + Math.round((p.tune_score || 0) * 100) + '% · Timing ' + Math.round((p.timing_score || 0) * 100) + '%';
-            grpEl.append(h('div.arrg-pick', { title: detail },
+            const pickAttrs = real ? {
+              title: 'Seam ' + Math.round((p.seam || 0) * 100) + '% · Tune ' + Math.round((p.tune_score || 0) * 100) + '% · Timing ' + Math.round((p.timing_score || 0) * 100) + '%',
+            } : null;
+            const scoreEl = real
+              ? h('span.arrg-pick-score', null, '#' + p.rank + ' · ' + Math.round((Number(p.score) || 0) * 100) + '%')
+              : null;
+            grpEl.append(h('div.arrg-pick', pickAttrs,
               cb,
               audBtn,
               h('i.arrg-dot', { style: { background: (tr && tr.color) || 'var(--acc)' } }),
               h('span.arrg-pick-main', null,
                 h('b', null, p.track),
-                h('small', null, 'bar ' + p.bar + ' · ' + p.bars + 'b')),
-              h('span.arrg-pick-score', null, '#' + p.rank + ' · ' + pct + '%')));
+                h('small', null, 'bars ' + p.bar + '–' + (p.bar + p.bars - 1) + ' · ' + p.bars + 'b')),
+              scoreEl));
           });
           resSec.append(grpEl);
         });
@@ -745,10 +832,12 @@
   function open() {
     ensurePanel();
     state.open = true;
-    panel.hidden = false;
+    applyPanelWidth(state.width);
+    panel.inert = false;
+    panel.setAttribute('aria-hidden', 'false');
     panel.classList.add('open');
-    state.width = clampPanelWidth(state.width);
-    panel.style.width = state.width + 'px';
+    const main = HX.$('#main');
+    if (main) main.classList.add('arrg-open');
     renderPanel();
     syncButton();
     return true;
@@ -757,7 +846,13 @@
   function close() {
     stopAudition(true);
     state.open = false;
-    if (panel) { panel.classList.remove('open'); panel.hidden = true; }
+    if (panel) {
+      panel.classList.remove('open');
+      panel.setAttribute('aria-hidden', 'true');
+      panel.inert = true;
+    }
+    const main = HX.$('#main');
+    if (main) main.classList.remove('arrg-open');
     syncButton();
     return false;
   }
@@ -786,7 +881,7 @@
     open, close, toggle,
     addRow, scan, mockScan, sendToSession, runAndSend,
     toggleAudition, stopAudition,
-    isLongTakeTrack, defaultTrackIds, buildSceneRows,
+    partFamily, isLongTakeTrack, defaultTrackIds, buildSceneRows,
     mountButton: addToolbarButton,
   };
 
@@ -802,10 +897,7 @@
   HX.on('session-light', () => { if (state.open) renderPanel(); });
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('resize', () => {
-      if (panel && state.open) {
-        state.width = clampPanelWidth(state.width);
-        panel.style.width = state.width + 'px';
-      }
+      if (panel && state.open) applyPanelWidth(state.width);
     });
   }
   addToolbarButton();
