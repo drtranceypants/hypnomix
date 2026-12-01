@@ -195,7 +195,7 @@ class DrumKitHeadlessExportLiveTest(unittest.TestCase):
             wav1 = td / "out.wav"
             r1 = subprocess.run(
                 [EXPORT_RUN, "hypnomix9-export", "-o", str(wav1), str(sess), "DrumExport"],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r1.returncode, 0, r1.stderr)
             self.assertGreater(_peak_db(wav1), -30.0)
@@ -206,7 +206,7 @@ class DrumKitHeadlessExportLiveTest(unittest.TestCase):
             wav2 = td / "moved.wav"
             r2 = subprocess.run(
                 [EXPORT_RUN, "hypnomix9-export", "-o", str(wav2), str(moved), "DrumExport"],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r2.returncode, 0, r2.stderr)
             self.assertGreater(_peak_db(wav2), -30.0)

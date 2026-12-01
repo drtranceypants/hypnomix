@@ -121,6 +121,7 @@ class ImporterHeadlessExportLiveTest(unittest.TestCase):
                 [EXPORT_RUN, "hypnomix9-export", "-o", str(wav), str(sess), ard_file.stem],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             self.assertEqual(res.returncode, 0, f"stderr:\n{res.stderr}\nstdout:\n{res.stdout}")
