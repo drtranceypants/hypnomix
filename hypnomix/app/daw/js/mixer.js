@@ -4,13 +4,72 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  const INS_PAGE_SIZE = 5;
-  let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false;
+  const INS_DEFAULT_SLOTS = 5;
+  let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
 
   function scrollToFaders() {
     const mx = root && root.querySelector('.mx');
     if (!mx) return;
     mx.scrollTop = Math.max(0, mx.scrollHeight - mx.clientHeight);
+  }
+
+  function fillInserts(ins, t, maxSlots) {
+    if (!ins || !t) return;
+    ins.innerHTML = '';
+    const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
+    const totalDevs = t.devices.length;
+    const cap = Math.max(2, maxSlots || INS_DEFAULT_SLOTS);
+    const needPager = totalDevs >= cap;
+    const perPage = needPager ? Math.max(1, cap - 1) : cap;
+    const pages = Math.max(1, Math.ceil(totalDevs / perPage));
+    const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
+    insPages[t.id] = page;
+    const slice = t.devices.slice(page * perPage, (page + 1) * perPage);
+    slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
+    if (needPager) {
+      const goPage = (delta) => (e) => {
+        e.stopPropagation();
+        insPages[t.id] = (page + delta + pages) % pages;
+        fillInserts(ins, t, currentInsSlots);
+      };
+      ins.append(h('div.ins-pager', null,
+        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Previous plugins page', 'data-info': 'Previous plugins page', onclick: goPage(-1) }, '‹'),
+        h('button.ins-pg-ind', { type: 'button', 'aria-label': 'Plugins page ' + (page + 1) + ' of ' + pages, 'data-info': 'Page ' + (page + 1) + ' of ' + pages + ' (' + totalDevs + ' plugins) · click for next page', onclick: goPage(1) }, (page + 1) + '/' + pages),
+        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›'),
+        h('button.ins-pg-btn.ins-pg-add', { type: 'button', 'aria-label': 'Add plugin', 'data-info': 'Add plugin · open device chain', onclick: (e) => { e.stopPropagation(); show(); } }, '+')));
+    } else {
+      ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin'));
+    }
+  }
+
+  function syncStripGrid() {
+    const mxRow = root && root.querySelector('.mx-row');
+    if (!mxRow || !mxRow.style || !mxRow.style.setProperty) return;
+    if (mxRow.style.removeProperty) {
+      mxRow.style.removeProperty('--sends-h');
+      mxRow.style.removeProperty('--foot-h');
+    }
+    const sendsEls = mxRow.querySelectorAll('.s-sends');
+    const footEls = mxRow.querySelectorAll('.s-foot');
+    let maxSp = 0, maxFt = 0;
+    sendsEls.forEach((el) => { if (el.offsetHeight > maxSp) maxSp = el.offsetHeight; });
+    footEls.forEach((el) => { if (el.offsetHeight > maxFt) maxFt = el.offsetHeight; });
+    if (maxSp > 0) mxRow.style.setProperty('--sends-h', maxSp + 'px');
+    if (maxFt > 0) mxRow.style.setProperty('--foot-h', maxFt + 'px');
+    const firstIns = mxRow.querySelector('.s-ins');
+    if (firstIns && firstIns.clientHeight > 0) {
+      const sc = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const avail = Math.max(0, firstIns.clientHeight - 12);
+      const slotH = Math.max(22, Math.round(20 * sc) + 4);
+      const slots = Math.max(2, Math.floor((avail + 4) / slotH));
+      if (slots !== currentInsSlots) {
+        currentInsSlots = slots;
+        for (const id in refs) {
+          const t = HX.track(id);
+          if (t && refs[id].ins) fillInserts(refs[id].ins, t, currentInsSlots);
+        }
+      }
+    }
   }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
@@ -143,11 +202,17 @@
     mxRow.append(h('div.mx-toggles', null, dBtn));
     if (HX.ioRouting) mxRow.append(h('div.mx-tools', null, HX.ioRouting.renderToggleButton()));
     root.append(mxBar, mx);
+    if (mxRO) { mxRO.disconnect(); mxRO = null; }
+    if (typeof ResizeObserver !== 'undefined') {
+      mxRO = new ResizeObserver(() => syncStripGrid());
+      mxRO.observe(mx);
+    }
+    syncStripGrid();
     mx.scrollLeft = sx;
     if (sy != null && hasAutoScrolled) {
       mx.scrollTop = sy;
     } else if (S.ui.view === 'mixer') {
-      requestAnimationFrame(() => { scrollToFaders(); hasAutoScrolled = true; });
+      requestAnimationFrame(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
     }
     if (hadFilterFocus && filterInp.focus) {
       filterInp.focus();
@@ -188,9 +253,10 @@
   HX.on('view', (v) => {
     closePop();
     if (v === 'mixer') {
-      requestAnimationFrame(() => { scrollToFaders(); hasAutoScrolled = true; });
+      requestAnimationFrame(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
     }
   });
+  HX.on('theme', () => { if (S.ui.view === 'mixer') requestAnimationFrame(syncStripGrid); });
   HX.assignTrackColorToClips = function (t) {
     if (!t || !Array.isArray(t.clips)) return Promise.resolve(0);
     const ops = t.clips
@@ -273,29 +339,10 @@
       t.isMaster ? null : h('button.s-del', { 'data-info': 'Delete ' + t.name + ' (asks first)', 'aria-label': 'Delete ' + t.name, onclick: (e) => { e.stopPropagation(); HX.deleteTrack(t); } }, '×'));
     el.append(name);
     bindReorder(name, el, t, group);
-    // inserts: max 5 plugins visible per page + page switcher when > 5, or 1 empty add-plugin slot
+    // inserts: flexes to fill available space between EQ and Sends/Pan with dynamic paging
     const ins = h('div.s-sec.s-ins');
-    const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
-    const totalDevs = t.devices.length;
-    const pages = Math.max(1, Math.ceil(totalDevs / INS_PAGE_SIZE));
-    const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
-    insPages[t.id] = page;
-    const slice = t.devices.slice(page * INS_PAGE_SIZE, (page + 1) * INS_PAGE_SIZE);
-    slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
-    if (pages > 1) {
-      const goPage = (delta) => (e) => {
-        e.stopPropagation();
-        insPages[t.id] = (page + delta + pages) % pages;
-        render();
-      };
-      ins.append(h('div.ins-pager', null,
-        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Previous plugins page', 'data-info': 'Previous plugins page', onclick: goPage(-1) }, '‹'),
-        h('button.ins-pg-ind', { type: 'button', 'aria-label': 'Plugins page ' + (page + 1) + ' of ' + pages, 'data-info': 'Page ' + (page + 1) + ' of ' + pages + ' (' + totalDevs + ' plugins) · click for next page', onclick: goPage(1) }, 'Page ' + (page + 1) + '/' + pages),
-        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›'),
-        h('button.ins-pg-btn.ins-pg-add', { type: 'button', 'aria-label': 'Add plugin', 'data-info': 'Add plugin · open device chain', onclick: (e) => { e.stopPropagation(); show(); } }, '+')));
-    } else {
-      ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin'));
-    }
+    r.ins = ins;
+    fillInserts(ins, t, currentInsSlots);
 
     // 3-band channel EQ knobs (HI / MID / LO, Ableton-style)
     t.eq = t.eq || { hi: 0, mid: 0, lo: 0 };
@@ -319,8 +366,8 @@
       eqSec.append(h('div.eq-col', null, h('span.label', null, lbl), k, vEl));
     });
     el.append(eqSec, ins);
-    // sends + pan
-    const sp = h('div.s-sec');
+    // sends + pan (fixed-position block pinned right above the fader across all strips)
+    const sp = h('div.s-sec.s-sends');
     r.sends = [];
     if (t.sends.length) {
       t.sends.forEach((s, si) => {
