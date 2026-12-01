@@ -859,19 +859,26 @@
 
   function toggle() { return state.open ? close() : open(); }
 
-  /* ── Arrangement toolbar button (right end of .arr-top .arr-tools) ── */
+  /* ── Arrangement toolbar button (prominent in .arr-top .arr-tools, never hidden in More ▾) ── */
   function addToolbarButton() {
     const tools = HX.$('.arr-tools');
     if (!tools || HX.$('#arrangerBtn')) return;
     const btn = h('button.btn.ghost.arr-arranger-btn#arrangerBtn', {
       type: 'button',
+      'data-pin': '1',
       'aria-expanded': String(state.open),
       'aria-controls': 'arrangerPanel',
       title: 'Arranger: scan long takes for the best loops grouped by song part and send them to Session view',
       'data-info': 'Arranger: scan long takes for the best loops grouped by song part and send them to Session view',
       onclick: () => toggle(),
     }, 'Arranger');
-    tools.append(btn);
+    const afterEl = HX.$('#autoModeBtn', tools);
+    if (afterEl && afterEl.parentNode === tools) {
+      tools.insertBefore(btn, afterEl.nextSibling);
+    } else {
+      tools.append(btn);
+    }
+    if (tools._hxOverflow && tools._hxOverflow.reflow) tools._hxOverflow.reflow(true);
     syncButton();
   }
 

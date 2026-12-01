@@ -10,15 +10,23 @@
   const EPS_BEAT = 1e-4;
 
   /* ── Automation Shapes ── */
-  const SHAPE_IDS = ['sine', 'triangle', 'saw_up', 'saw_down', 'square', 'ramp_up', 'ramp_down', 's_curve'];
+  const SHAPE_IDS = [
+    's_curve_rise', 's_curve_fall', 'ramp_up', 'ramp_down',
+    'sine', 'triangle', 'square', 'saw_up', 'saw_down',
+    'duck_pump', 'random_steps', 's_curve',
+  ];
   const SHAPE_LABELS = {
-    sine: 'Sine',
+    s_curve_rise: 'S-Curve Rise',
+    s_curve_fall: 'S-Curve Fall',
+    ramp_up: 'Linear Ramp Up',
+    ramp_down: 'Linear Ramp Down',
+    sine: 'Sine Wave',
     triangle: 'Triangle',
-    saw_up: 'Saw Up',
-    saw_down: 'Saw Down',
     square: 'Square',
-    ramp_up: 'Ramp Up',
-    ramp_down: 'Ramp Down',
+    saw_up: 'Sawtooth Up',
+    saw_down: 'Sawtooth Down',
+    duck_pump: 'Duck 1/4 Pump',
+    random_steps: 'Random Steps',
     s_curve: 'S-Curve',
   };
 
@@ -49,7 +57,8 @@
       return pts;
     }
 
-    if (kind === 's_curve') {
+    if (kind === 's_curve' || kind === 's_curve_rise' || kind === 's_curve_fall') {
+      const falling = kind === 's_curve_fall';
       const nCyc = Math.max(1, Math.round(cyc));
       const stepsPer = 16;
       const cSpan = span / nCyc;
@@ -57,10 +66,46 @@
         const cs = s + c * cSpan;
         for (let i = 0; i <= stepsPer; i++) {
           const u = i / stepsPer;
-          const norm = 0.5 * (1 - Math.cos(Math.PI * u));
+          const ease = 0.5 * (1 - Math.cos(Math.PI * u));
+          const norm = falling ? (1 - ease) : ease;
           const b = c > 0 && i === 0 ? cs + EPS_BEAT : cs + u * cSpan;
           push(b, lo + (hi - lo) * norm);
         }
+      }
+      return pts;
+    }
+
+    if (kind === 'duck_pump') {
+      /* Quarter-note sidechain pump: sharp dip at each beat, smooth recovery to hi */
+      const nCyc = Math.max(1, Math.round(span >= 1 ? span : cyc));
+      const cSpan = span / nCyc;
+      const stepsPer = 8;
+      for (let c = 0; c < nCyc; c++) {
+        const cs = s + c * cSpan;
+        const ce = c === nCyc - 1 ? e : cs + cSpan;
+        push(c > 0 ? cs + EPS_BEAT : cs, lo);
+        for (let i = 1; i <= stepsPer; i++) {
+          const u = i / stepsPer;
+          const norm = Math.pow(u, 0.55);
+          const b = i === stepsPer ? (c < nCyc - 1 ? ce - EPS_BEAT : ce) : cs + u * cSpan;
+          push(b, lo + (hi - lo) * norm);
+        }
+      }
+      return pts;
+    }
+
+    if (kind === 'random_steps') {
+      /* Stepped sample-and-hold random automation (deterministic per step index) */
+      const nSteps = clamp(Math.round(cyc * 4), 2, 64);
+      const stepSpan = span / nSteps;
+      for (let c = 0; c < nSteps; c++) {
+        const cs = s + c * stepSpan;
+        const ce = c === nSteps - 1 ? e : cs + stepSpan;
+        const h = Math.sin((c + 1) * 12.9898 + s * 78.233) * 43758.5453;
+        const norm = h - Math.floor(h);
+        const val = lo + (hi - lo) * norm;
+        push(c > 0 ? cs + EPS_BEAT : cs, val);
+        push(c < nSteps - 1 ? ce - EPS_BEAT : ce, val);
       }
       return pts;
     }
@@ -119,7 +164,17 @@
     return pts;
   }
 
-  function activeRange() {
+  const MENU_SHAPES = [
+    's_curve_rise', 's_curve_fall', 'ramp_up', 'ramp_down',
+    'sine', 'triangle', 'square', 'saw_up', 'duck_pump', 'random_steps',
+  ];
+
+  function activeRange(track, control) {
+    const s2b = typeof HX.secToBeats === 'function' ? HX.secToBeats : (s) => s * 2;
+    const rs = HX.auto && HX.auto.rangeSel;
+    if (rs && track && rs.trackId === track.id && (!control || rs.control === control) && rs.endSec > rs.startSec) {
+      return { startBeat: round4(s2b(rs.startSec)), endBeat: round4(s2b(rs.endSec)) };
+    }
     const S = HX.S || {};
     const sess = S.session;
     if (sess && sess.loop && typeof sess.loop.start === 'number' && typeof sess.loop.end === 'number' && sess.loop.end > sess.loop.start) {
@@ -129,8 +184,9 @@
       for (let i = 0; i < sess.tracks.length; i++) {
         const clips = sess.tracks[i].clips || [];
         for (let j = 0; j < clips.length; j++) {
-          if (clips[j].id === S.ui.clipId && clips[j].length > 0) {
-            return { startBeat: clips[j].start, endBeat: clips[j].start + clips[j].length };
+          if (clips[j].id === S.ui.clipId && (clips[j].length > 0 || clips[j].len > 0)) {
+            const len = clips[j].length || clips[j].len;
+            return { startBeat: clips[j].start, endBeat: clips[j].start + len };
           }
         }
       }
@@ -145,7 +201,7 @@
     const o = opts || {};
     const rng = (typeof o.startBeat === 'number' && typeof o.endBeat === 'number')
       ? { startBeat: o.startBeat, endBeat: o.endBeat }
-      : activeRange();
+      : activeRange(track, control);
     const d = HX.auto.data && HX.auto.data[track.id];
     const info = d && d.controls ? d.controls.find((c) => c.control === control) : null;
     const isLevel = HX.auto.rules && HX.auto.rules.isLevel ? HX.auto.rules.isLevel(control) : false;
@@ -155,8 +211,14 @@
     if (minVal == null || maxVal == null) {
       if (isLevel) {
         const cur = info && typeof info.current === 'number' ? info.current : 0;
-        minVal = minVal == null ? cur - 2.0 : minVal;
-        maxVal = maxVal == null ? cur + 2.0 : maxVal;
+        if (shape === 'duck_pump') {
+          const depth = (HX.auto.mode || HX.auto.fullRange || o.freeRange) ? 8.0 : 2.5;
+          minVal = minVal == null ? Math.max(-60, cur - depth) : minVal;
+          maxVal = maxVal == null ? cur : maxVal;
+        } else {
+          minVal = minVal == null ? cur - 2.0 : minVal;
+          maxVal = maxVal == null ? cur + 2.0 : maxVal;
+        }
       } else if (control === 'pan_azimuth' || control === 'pan_width') {
         minVal = minVal == null ? -0.8 : minVal;
         maxVal = maxVal == null ? 0.8 : maxVal;
@@ -169,7 +231,8 @@
       }
     }
 
-    const cycles = typeof o.cycles === 'number' ? o.cycles : (shape === 'ramp_up' || shape === 'ramp_down' || shape === 's_curve' ? 1 : 2);
+    const singleCycle = shape === 'ramp_up' || shape === 'ramp_down' || shape === 's_curve' || shape === 's_curve_rise' || shape === 's_curve_fall';
+    const cycles = typeof o.cycles === 'number' ? o.cycles : (singleCycle ? 1 : 2);
     const rawPts = generate(shape, rng.startBeat, rng.endBeat, minVal, maxVal, cycles);
     if (!rawPts.length) return Promise.resolve(null);
 
@@ -192,11 +255,12 @@
     };
     const name = SHAPE_LABELS[shape] || shape;
     const ctrlName = info ? info.name : control;
-    return HX.auto.write(track, control, call, 'Insert ' + name + ' shape on ' + ctrlName + ' of ' + track.name);
+    return HX.auto.write(track, control, call, 'Insert ' + name + ' shape on ' + ctrlName + ' of ' + track.name, { freeRange: true });
   }
 
   HX.autoShapes = {
     SHAPES: SHAPE_IDS,
+    MENU_SHAPES,
     LABELS: SHAPE_LABELS,
     generate,
     activeRange,

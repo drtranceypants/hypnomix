@@ -19,20 +19,28 @@ teaser: Rather talk than click? The app's Assistant tab is a chat with the AI of
       <p>The conversation is saved as it goes, so closing the app in the middle of a message loses nothing: when you come back, a step that had not finished is closed as "not run" and you can carry on. A step that fails for any reason comes back to the AI as an error line, never as a broken conversation, and a saved conversation that cannot be read is kept beside it as conversation.json.bad while the chat starts empty.</p>
     </div>
 
-    <h3 class="sub-h">2 · Set up the Listener (optional)</h3>
+    <h3 class="sub-h">2 · Set up the Listener (multi-choice, local or cloud)</h3>
     <div class="prose paper">
-      <p>Under the chat settings, click <b>Set up a listener</b>. Choose the service, paste that service's key, pick a model and Save. The Listener's key is kept apart from the Assistant's, so the two can be different companies.</p>
+      <p>In the Assistant tab's chat settings (<b>Set up a listener</b>) or in HypnoMix Studio's <b>Review</b> view via the merged <b>Connect AI Listener</b> toggle, pick one or more listeners to hear your bounce. Click <b>Instructions</b> inside the listener controls at any time to open the in-app Setup Wiki modal with API-key steps, local model downloads, and privacy notes. The Listener's key is kept apart from the Assistant's, so the two can be different companies.</p>
       <ul>
-        <li><b>Google Gemini</b>: a key from <a target="_blank" rel="noopener" href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>. There is a free tier, enough for occasional listens; on the free tier Google may use what you send to improve its models, the paid tier does not.</li>
-        <li><b>OpenRouter</b>: one key from <a target="_blank" rel="noopener" href="https://openrouter.ai/keys">openrouter.ai/keys</a> for the same Gemini models and others, pay as you go.</li>
+        <li><b>Packaged local listeners (built in, free, offline)</b>: <b>MIR Pipeline</b> and <b>Built-in DSP</b> ship inside HypnoMix and run locally with no API key or upload.</li>
+        <li><b>Cloud audio models (your own key)</b>:
+          <ul>
+            <li><b>Google Gemini</b>: a key from <a target="_blank" rel="noopener" href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>. There is a free tier, enough for occasional listens; on the free tier Google may use what you send to improve its models, the paid tier does not.</li>
+            <li><b>OpenRouter</b>: one key from <a target="_blank" rel="noopener" href="https://openrouter.ai/keys">openrouter.ai/keys</a> for Gemini models, <b>Qwen3-Omni</b>, and others, pay as you go.</li>
+          </ul>
+        </li>
+        <li><b>Optional downloadable local LLMs (free, offline)</b>: <b>TinyMU 229M</b> (lightweight) and <b>Music Flamingo 8B</b> (deeper musical analysis) can be downloaded once and run locally on your own computer so no audio leaves your machine.</li>
       </ul>
-      <p><b>List models</b> shows only the models your key can send audio to, best first. The three suggested ones:</p>
+      <p><b>List models</b> shows only the cloud models your key can send audio to, best first. The suggested cloud models:</p>
       <ul>
-        <li><code>gemini-4-carbon</code> (the default): the best ear in our test; slowest, a few minutes a song, about 5 cents.</li>
-        <li><code>gemini-4-hydrogen</code>: nearly as good and faster, about 3 cents.</li>
-        <li><code>gemini-3.5-flash</code>: under a minute and the cheapest, about a cent.</li>
+        <li><code>gemini-4-carbon</code> (<b>Gemini 4 Carbon</b>, the default): the best ear in our test; slowest, a few minutes a song, about 5 cents.</li>
+        <li><code>gemini-4-hydrogen</code> (<b>Gemini 4 Hydrogen</b>): nearly as good and faster, about 3 cents.</li>
+        <li><code>gemini-3.5-flash</code> (<b>Gemini 3.5 Flash</b>): under a minute and the cheapest, about a cent.</li>
+        <li><b>Qwen3-Omni</b>: an optional cloud multimodal audio model available as a second perspective alongside Gemini.</li>
       </ul>
-      <p>How we chose: eight Gemini models listened to the same 7½-minute song whose answers we knew (its tempo, when a line is first sung, when the guitars fade). Only Gemini 4 Carbon got all three; three others got the tempo wrong. Every model undercounted a big stack of harmonies, so don't trust a listener to count your vocal parts.</p>
+      <p>How we chose the default: eight Gemini models listened to the same 7½-minute song whose answers we knew (its tempo, when a line is first sung, when the guitars fade). Only Gemini 4 Carbon got all three; three others got the tempo wrong. Every model undercounted a big stack of harmonies, so don't trust a listener to count your vocal parts.</p>
+      <p><b>Per-model reports, combined summary and Arrangement sync.</b> When you select multiple listeners in Studio's Review mode, each model writes its own separate timestamped report alongside a <b>combined summary</b> that highlights where listeners agree or disagree. Detected song <b>sections</b> and <b>chords / scales</b> also auto-populate the Arrangement View markers and song card.</p>
     </div>
 
     <h3 class="sub-h">3 · Ask it to listen</h3>

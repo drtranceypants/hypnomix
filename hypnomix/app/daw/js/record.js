@@ -128,8 +128,16 @@
   };
 
   R.setMonitoring = async function (trackId, mode) {
-    const res = await callTool('track_set_monitoring', { track_id: trackId, mode });
+    if (!R.ioReady('track_set_monitoring')) {
+      throw new Error('This engine has no track_set_monitoring yet');
+    }
     const t = HX.track(trackId);
+    if (HX.cueMon && typeof HX.cueMon.setTrackMonitor === 'function') {
+      const res = await HX.cueMon.setTrackMonitor(t || trackId, mode);
+      render();
+      return res;
+    }
+    const res = await callTool('track_set_monitoring', { track_id: trackId, mode });
     if (t) t.monitor = mode;
     render();
     return res;
@@ -264,12 +272,77 @@
       diskTimeEl);
     clockBox.append(clockEl, clockControls);
 
+    let llBtn = null;
+    if (HX.lowLatency && typeof HX.lowLatency.getSummary === 'function') {
+      const sum = HX.lowLatency.getSummary();
+      const llOn = !!sum.enabled;
+      const bypassed = Number(sum.bypassedCount) || 0;
+      const savedMs = Number(sum.savedMs) || 0;
+      const llLbl = llOn
+        ? (bypassed > 0
+            ? 'Low-Latency ON · -' + savedMs.toFixed(1) + ' ms (' + bypassed + ')'
+            : 'Low-Latency ON')
+        : 'Low-Latency';
+      const llTip = llOn
+        ? 'Low-Latency Mode ON · ' + (bypassed > 0
+            ? 'bypassed ' + bypassed + ' plug-in' + (bypassed === 1 ? '' : 's') + ' (saved ' + savedMs.toFixed(1) + ' ms)'
+            : 'all active plug-ins under ' + sum.thresholdMs + ' ms') + ' · right-click for options'
+        : 'Low-Latency Monitoring Mode · bypass high-latency plug-ins (≥ ' + sum.thresholdMs + ' ms) while recording · right-click for options';
+      llBtn = h('button.btn.rec-ll-btn' + (llOn ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(llOn),
+        title: llTip,
+        'data-info': llTip,
+        onclick: () => said(HX.lowLatency.toggle()),
+        oncontextmenu: (e) => {
+          if (e && e.preventDefault) e.preventDefault();
+          if (HX.lowLatency.openMenu) HX.lowLatency.openMenu(llBtn);
+        },
+      }, llLbl);
+    }
+
+    let cueCtl = null;
+    if (HX.cueMon && typeof HX.cueMon.getState === 'function') {
+      const cs = HX.cueMon.getState();
+      const isCue = cs.soloMode === 'cue';
+      const soloCueBtn = h('button.btn.sm.rec-cue-mode' + (isCue ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(isCue),
+        'aria-label': 'Toggle Solo vs Headphone Cue mode',
+        title: isCue ? 'Headphone Cue / PFL active — click for Solo-in-Place' : 'Solo-in-Place active — click for Headphone Cue (PFL)',
+        'data-info': 'Switch between Solo-in-Place (Solo) and Headphone Cue (🎧 Cue)',
+        onclick: () => said(HX.cueMon.toggleSoloMode()),
+      }, isCue ? '🎧 Cue' : 'Solo');
+
+      const outs = Array.isArray(cs.hardwareOutputs) ? cs.hardwareOutputs : [];
+      const cueOutSel = h('select.rec-mon.rec-cue-out', {
+        'aria-label': 'Cue headphone output pair',
+        'data-info': 'Hardware stereo output pair for Headphone Cue monitoring',
+        onchange: () => said(HX.cueMon.setCueOutPair(cueOutSel.value)),
+      }, outs.map((p) => h('option', { value: p.id, selected: p.id === cs.cueOutPair }, p.shortLabel || p.label)));
+
+      const cueSettingsBtn = h('button.btn.sm.ghost.rec-cue-settings', {
+        type: 'button',
+        'aria-label': 'Open Monitoring & Cue Settings',
+        'data-info': 'Open Monitoring & Low-Latency Settings',
+        onclick: () => { if (HX.settings && typeof HX.settings.open === 'function') HX.settings.open('monitoring'); },
+      }, 'Settings…');
+
+      cueCtl = h('div.rec-cue-ctl', {
+        role: 'group',
+        'aria-label': 'Headphone Cue monitoring',
+        style: { display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: '0' },
+      }, soloCueBtn, cueOutSel, cueSettingsBtn);
+    }
+
     const actions = h('div.rec-actions', null,
       h('button.btn.primary', { type: 'button', disabled: !R.ioReady('io_list_hardware', 'tracks_from_inputs'), 'data-info': R.ioReady('io_list_hardware', 'tracks_from_inputs') ? 'One armed track per chosen hardware input' : NO_IO, onclick: () => said(R.openInputs()) }, 'Set up from inputs'),
       h('button.btn' + (R.vscOn ? '.on' : ''), {
         type: 'button', 'aria-pressed': String(R.vscOn), disabled: !R.vscOn && !R.ioReady('track_set_monitoring'),
         onclick: () => said(R.toggleVirtualSoundcheck()),
       }, 'Play the recording through the inputs\u2019 strips'),
+      llBtn,
+      cueCtl,
       h('button.btn', { type: 'button', onclick: () => R.clearAllClips() }, 'Clear clips'));
     const defaultsNote = h('div.rec-defaults', null,
       'Recording defaults: non-layered · 24-bit broadcast WAV · large buffering · numbered tracks (your settings are unchanged)');
@@ -370,6 +443,8 @@
   });
   HX.on('session', () => root && render());
   HX.on('param', (op) => { if (root && (op.param === 'arm' || op.param === 'monitor')) render(); });
+  HX.on('cue-monitor', () => { if (root) render(); });
+  HX.on('low-latency', () => { if (root) render(); });
 
   HX.onFrame((beat, dt, now) => {
     if (S.ui.view !== 'record' || !root) return;

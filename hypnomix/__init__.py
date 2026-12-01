@@ -1,6 +1,8 @@
 """HypnoMix: mixing and mastering help for Ableton Live, REAPER and HypnoMix Studio."""
 import os
 
+__version__ = "1.0.0"
+
 # OpenBLAS (numpy's and scipy's maths library) keeps a thread pool and a fork handler that waits for it.
 # Tools such as Rubber Band run from our worker threads (subprocess forks), and a fork landing while that
 # pool is busy can hang the handler forever while it holds Python's lock: a scan froze for hours in the

@@ -392,8 +392,14 @@ console.log(JSON.stringify(window.HX.SHORTCUTS));
                 expected.add("Mod+" + m.group(1).upper())
             for m in re.finditer(r"mod\s*&&\s*e\.altKey\s*&&\s*e\.code\s*===\s*'Key([A-Z])'", src):
                 expected.add("Mod+Alt+" + m.group(1))
-            key_pat = r"(?:e\.key|k)\s*===\s*'([^']+)'" if fname in ("app.js", "clips.js") else r"e\.key\s*===\s*'([^']+)'"
+            mod_key_spans = []
+            for m in re.finditer(r"(?<!\!)\bmod\s*&&\s*(?:![^&]+&&\s*)*e\.key\s*===\s*'([^']+)'", src):
+                expected.add("Mod+" + m.group(1))
+                mod_key_spans.append((m.start(), m.end()))
+            key_pat = r"\b(?:e\.key|k)\s*===\s*'([^']+)'" if fname in ("app.js", "clips.js") else r"\be\.key\s*===\s*'([^']+)'"
             for m in re.finditer(key_pat, src):
+                if any(s <= m.start() and m.end() <= e for s, e in mod_key_spans):
+                    continue
                 val = m.group(1)
                 if val == " ":
                     expected.add("Space")

@@ -3,7 +3,27 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h, TV = HX.tv;
-  const GAP = 6, TOP_OVW = 14, TOP_SEC = 18, TOP_BAR = 20, TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
+  const GAP = 6, TOP_SEC = 18, TOP_BAR = 20;
+  let showOverview = false;
+  try { showOverview = localStorage.getItem('hx.arrange.overview') === '1'; } catch (_) {}
+  let TOP_OVW = showOverview ? 14 : 0;
+  let TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
+  const syncOverviewClass = () => {
+    if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
+      document.documentElement.classList.toggle('show-arr-overview', showOverview);
+    }
+  };
+  syncOverviewClass();
+  HX.getArrangeOverview = () => showOverview;
+  HX.setArrangeOverview = (on) => {
+    showOverview = !!on;
+    TOP_OVW = showOverview ? 14 : 0;
+    TOP_H = TOP_OVW + TOP_SEC + TOP_BAR;
+    try { localStorage.setItem('hx.arrange.overview', showOverview ? '1' : '0'); } catch (_) {}
+    syncOverviewClass();
+    A.dirty = true;
+    return showOverview;
+  };
   const A = (HX.arrange = { dirty: true });
   let fadeDrag = null;
   /* On-clip Ableton-style fade-in / fade-out handle math, hit-testing, clamping, and double-click reset. */
@@ -422,7 +442,7 @@
         tool('.zb#zoomOutBtn', '−', 'Zoom out: more of the song · key −, or pinch, or ⌘-scroll over the lanes', () => zoomBy(1 / TV.ZOOM_STEP), { 'aria-label': 'Zoom out' }),
         zoomSliderEl,
         tool('.zb#zoomInBtn', '+', 'Zoom in: more detail · key +, or pinch, or ⌘-scroll over the lanes', () => zoomBy(TV.ZOOM_STEP), { 'aria-label': 'Zoom in' }),
-        tool('#zoomFitBtn', 'Fit', 'Zoom to fit the whole song · key Z', () => HX.zoomFit(), { 'aria-label': 'Zoom to fit the whole song' })),
+        tool('#zoomFitBtn', 'Fit', 'Zoom to fit the whole song horizontally and vertically · key Z', () => HX.zoomFit({ vertical: true }), { 'aria-label': 'Zoom to fit the whole song' })),
       h('div.arr-zoom', { role: 'group', 'aria-label': 'Track height' },
         h('span.label', { 'aria-hidden': 'true' }, 'Height'),
         tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
@@ -440,28 +460,18 @@
           ...FIXED_GRID.map((g) => h('option', { value: g.id }, g.label))),
         tool('#gridTripletBtn', 'T', 'Triplet grid · ⌥3', () => toggleTriplet(), { 'aria-label': 'Triplet grid', 'aria-pressed': 'false' }),
         tool('#gridSnapBtn', 'Snap', 'Snap to grid · ⌥4 (hold ⌘ or ⌥ while dragging to bypass)', () => toggleSnap(), { 'aria-label': 'Snap to grid', 'aria-pressed': 'true' })),
-      tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()),
-      tool('#autoModeBtn', 'Automation', 'Toggle global Arrangement automation mode · key A (hold ≥ 500 ms to peek)', () => { if (HX.auto) HX.auto.toggleMode(); }, { 'aria-pressed': 'false' }),
-      tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
+      tool('#autoModeBtn', 'Automation', 'Toggle global Arrangement automation mode · key A (hold ≥ 500 ms to peek)', () => { if (HX.auto) HX.auto.toggleMode(); }, { 'aria-pressed': 'false', 'data-pin': '1' }),
       tool('#timeBtn', 'Time…', 'Arrangement time editing: Insert Silence (⌘I), Duplicate Time (⇧⌘D), Delete Time (⇧⌘⌫), Cut Time (⇧⌘X), Paste Time (⇧⌘V)', () => { if (HX.timeOps) HX.timeOps.openMenu(HX.$('#timeBtn')); }, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       h('div.arr-zoom.arr-loc', { role: 'group', 'aria-label': 'Locators' },
         tool('.zb#locPrevBtn', '◀', 'Jump to previous locator', () => { if (HX.locators) HX.locators.jumpPrev(); }, { 'aria-label': 'Previous locator' }),
         tool('#locSetBtn', 'Set', 'Add a locator at the playhead', () => { if (HX.locators) HX.locators.add(); }, { 'aria-label': 'Set locator at playhead' }),
         tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })),
-      h('input.arr-filter#trackFilter', {
-        type: 'search',
-        placeholder: 'Filter tracks…',
-        value: S.ui.trackFilter || '',
-        'aria-label': 'Filter tracks by name',
-        'data-info': 'Filter visible tracks in Arrangement and Mixer · Escape clears',
-        oninput: (e) => HX.setTrackFilter && HX.setTrackFilter(e.target.value),
-        onkeydown: (e) => {
-          e.stopPropagation();
-          if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; HX.setTrackFilter && HX.setTrackFilter(''); e.target.blur(); }
-        },
-      }));
+      tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
+      /* trackFilter is applied from Mixer (#mixTrackFilter) via HX.trackMatchesFilter; Arrange toolbar stays uncluttered */
+      tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()));
     const cornerTools = h('div.arr-corner', null,
       tool('#addTrackBtn', '+ Track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
+      tool('#aiPartBtn', '✦ AI Part', 'Generate a key- and tempo-locked instrument part onto a new track (Generative Music Mode)', () => { if (HX.openAiPartModal) HX.openAiPartModal(); }, { hidden: !(HX.getGenerativeMode && HX.getGenerativeMode()) }),
       tool('#importBtn', 'Import audio…', 'Import audio: choose files, type or paste file paths, or drop files from the Finder onto the lanes', openImport));
     root.append(h('div.arr-top', null, topLeft, tools, cornerTools));   /* topLeft first: code and tests find the ruler canvas by position; CSS grid puts the tools on row 1 */
     lanesCv = h('canvas');
@@ -509,8 +519,36 @@
     clampScroll(); A.dirty = true; HX.peaks.hold();
   }
   HX.zoomBy = zoomBy;
-  HX.zoomFit = function () { const w = lanesWrap.clientWidth || 800; S.ui.zoom = TV.fit(w, S.session.lengthBeats); S.ui.scrollX = 0; A.dirty = true; };
+  HX.zoomFit = function (opts) {
+    const w = lanesWrap.clientWidth || 800;
+    S.ui.zoom = TV.fit(w, S.session.lengthBeats);
+    S.ui.scrollX = 0;
+    const appEl = HX.$('#app');
+    const bottomClosed = !!(appEl && appEl.classList.contains('bottom-min'));
+    if ((opts && opts.vertical) || bottomClosed) {
+      const availH = (body && body.clientHeight) || 0;
+      if (availH > 120 && S.session) {
+        const all = TV.tracks().filter((t) => !(HX.groups && HX.groups.hidden(t)));
+        const fixedH = all.reduce((sum, t) => {
+          if (t.isMaster) return sum + masterRowHeight(t);
+          if (t.isReturn && t.height <= TV.MIN + 6) return sum + t.height;
+          return sum;
+        }, 0);
+        const subH = (HX.auto && HX.auto.extraHeight) ? HX.auto.extraHeight() : 0;
+        const growTracks = all.filter((t) => !t.isMaster && !(t.isReturn && t.height <= TV.MIN + 6));
+        if (growTracks.length) {
+          const per = HX.clamp(Math.floor((availH - fixedH - subH - 4) / growTracks.length), TV.MIN, TV.MAX);
+          growTracks.forEach((t) => TV.set(t, per));
+          TV.save();
+          syncHeights();
+          syncFoldBtn();
+        }
+      }
+    }
+    A.dirty = true;
+  };
   let savedFoldHeights = null;
+  const trackExpandHeights = new Map();
   function syncFoldBtn() {
     const b = HX.$('#tracksFoldBtn');
     if (!b || !S.session) return;
@@ -520,6 +558,72 @@
     b.setAttribute('aria-pressed', String(folded));
     b.textContent = folded ? 'Expand' : 'Fold';
   }
+  function toggleFoldTrack(t) {
+    if (!t || t.isMaster) return;
+    const folded = t.height <= TV.MIN + 4;
+    if (folded) {
+      const prev = trackExpandHeights.get(t.id);
+      TV.set(t, prev && prev > TV.MIN + 4 ? prev : TV.DEF);
+    } else {
+      trackExpandHeights.set(t.id, t.height);
+      TV.set(t, TV.MIN);
+    }
+    TV.save();
+    syncHeights();
+    syncFoldBtn();
+  }
+  function syncFoldTriangle(r, t) {
+    if (!r || !r.foldBtn || !t) return;
+    const folded = t.height <= TV.MIN + 4;
+    r.foldBtn.textContent = folded ? '▸' : '▾';
+    r.foldBtn.setAttribute('aria-expanded', String(!folded));
+    r.foldBtn.setAttribute('aria-label', (folded ? 'Expand ' : 'Minimize ') + t.name);
+    r.foldBtn.title = (folded ? 'Expand ' : 'Minimize ') + t.name + ' track';
+    r.foldBtn.setAttribute('data-folded', String(folded));
+  }
+  function syncLatencyBadge(r, t) {
+    if (!r || !r.latSlot || !t) return;
+    r.latSlot.innerHTML = '';
+    if (HX.lowLatency && typeof HX.lowLatency.trackBadge === 'function') {
+      const badge = HX.lowLatency.trackBadge(t);
+      if (badge) r.latSlot.append(badge);
+    }
+  }
+  async function bounceTrack(t) {
+    if (!t || t.isMaster || t.isReturn) return false;
+    const why = HX.editBlocked && HX.editBlocked();
+    if (why) { HX.toast && HX.toast(why, 3600); return false; }
+    const clips = (t.clips || []).filter((c) => c && c.len > 0);
+    const startBeat = clips.length ? Math.min(...clips.map((c) => Math.max(0, c.start || 0))) : 0;
+    const endBeat = clips.length
+      ? Math.max(...clips.map((c) => (c.start || 0) + (c.len || 0)))
+      : Math.max(4, (S.session && S.session.lengthBeats) || 32);
+    const sr = (S.session && S.session.sampleRate) || 48000;
+    const bpm = (S.session && S.session.tempo) || 120;
+    const startSamples = Math.max(0, Math.round((startBeat * 60 / bpm) * sr));
+    const endSamples = Math.max(startSamples + sr, Math.round((endBeat * 60 / bpm) * sr));
+    const safeName = String(t.name || t.id || 'track').replace(/[^\w.-]+/g, '_');
+    const args = { track_id: t.id, start_samples: startSamples, end_samples: endSamples, bit_depth: 24, wait_ms: 60000 };
+    const dir = S.session && (S.session.dir || (S.session.path && String(S.session.path).replace(/[\\/][^\\/]+$/, '')));
+    if (dir) args.path = dir.replace(/[\\/]+$/, '') + '/export/' + safeName + '-bounce-' + Date.now() + '.wav';
+    if (!HX.mcp || !HX.mcp.connected || !t.real) {
+      HX.log && HX.log('mock', 'track_bounce ' + JSON.stringify(args));
+      HX.toast && HX.toast('Flattened / Bounced ' + t.name + ' (demo)');
+      return true;
+    }
+    HX.toast && HX.toast('Bouncing ' + t.name + '…', 60000);
+    try {
+      const res = await HX.mcp.call('track_bounce', args);
+      HX.toast && HX.toast('Bounced ' + t.name + (res && res.path ? ' → ' + res.path.split(/[\\/]/).pop() : ''), 3600);
+      await rereadTracks(t.id);
+      return res || true;
+    } catch (err) {
+      HX.toast && HX.toast('Bounce failed: ' + (HX.cleanEngineError ? HX.cleanEngineError(err.message) : err.message), 4200);
+      HX.log && HX.log('err', 'track_bounce · ' + err.message);
+      return false;
+    }
+  }
+  HX.bounceTrack = bounceTrack;
   HX.toggleFoldTracks = function () {
     const trks = TV.tracks();
     if (!trks.length) return;
@@ -553,7 +657,7 @@
   /* the headers are drawn again on every structural change (a T or fold button, a poll, an edit): a control that had the
      focus gets it back afterwards, found by its header (data-hk: the track, or the take lane) and its kind (its class),
      never by its name, which changes with its state. A track folded away hands it to its group's header. */
-  const CTL_KINDS = ['tk', 'au', 'mpe', 'auto-state', 'auto-hide', 'grp-fold', 'grp-x', 'take-comp', 'm', 's', 'r', 'th-size'];
+  const CTL_KINDS = ['arr-fold-btn', 'tk', 'au', 'mpe', 'auto-state', 'auto-hide', 'grp-fold', 'grp-x', 'take-comp', 'mon-cycle', 'm', 's', 'r', 'th-size'];
   function focusedHeaderKey() {
     const a = document.activeElement;
     if (!a || !headers || !headers.contains(a)) return null;
@@ -604,7 +708,9 @@
   function header(t, cls) {
     const r = {};
     const rowH = t.isMaster ? masterRowHeight(t) : t.height;
-    const el = h('div.th.th-' + TV.tier(rowH) + (cls ? '.' + cls : ''), { style: { height: rowH + 'px' }, role: 'group', 'aria-label': t.name, tabindex: '0', 'data-hk': t.id, onpointerdown: (e) => HX.selectPress(e, t.id),
+    const tier = TV.tier(rowH);
+    const compactCls = (rowH < 76 ? '.th-compact-sub' : '') + (rowH < 52 ? '.th-compact-ctl' : '');
+    const el = h('div.th.th-' + tier + compactCls + (cls ? '.' + cls : '') + (t.frozen ? '.frozen' : ''), { style: { height: rowH + 'px' }, role: 'group', 'aria-label': t.name, tabindex: '0', 'data-hk': t.id, onpointerdown: (e) => HX.selectPress(e, t.id),
       onkeydown: (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); HX.selectClick(e, t.id); } } });
     r.el = el;
     r.meter = h('canvas.meter-v');
@@ -615,9 +721,32 @@
     const subEl = kitHere ? h('small.th-kit', { role: 'button', tabindex: '0', 'aria-label': 'Give ' + t.name + ' the default drum kit', 'data-info': t.name + ' has no instrument, so it is silent · click to give it the default drum kit',
       onclick: (e) => { e.stopPropagation(); HX.drumKit.giveAndShow(t); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); HX.drumKit.giveAndShow(t); } } }, 'MIDI · no instrument: add drum kit')
       : h('small', null, sub);
-    r.nameEl = h('b', null, t.name);
-    const name = h('div.th-name', { ondblclick: () => { TV.set(t, t.height >= TV.T_M ? TV.MIN : TV.DEF); TV.save(); syncHeights(); }, 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' + (kitHere ? ', or click the line under its name for a drum kit' : '') : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height · ⌘R to rename' }, r.nameEl, subEl);
-    r.nameWrap = name;    const ctl = h('div.th-ctl');
+    if (!t.isMaster) {
+      r.foldBtn = h('button.arr-fold-btn', {
+        type: 'button',
+        style: { width: '14px', height: '14px' },
+        'data-info': 'Minimize or expand ' + t.name + ' track height',
+        onpointerdown: (e) => e.stopPropagation(),
+        ondblclick: (e) => e.stopPropagation(),
+        onclick: (e) => { e.stopPropagation(); toggleFoldTrack(t); },
+      });
+      syncFoldTriangle(r, t);
+    }
+    r.freezeBadge = !t.isMaster && !t.isReturn
+      ? h('span.freeze-badge', {
+          title: 'Frozen track',
+          'aria-label': 'Frozen',
+          hidden: !t.frozen,
+          style: { color: '#64d2ff', fontSize: '10px', lineHeight: '1', flexShrink: 0 },
+        }, '❄')
+      : null;
+    r.latSlot = h('span.th-lat-slot', { style: { display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginLeft: '4px' } });
+    r.nameEl = h('b', { style: { minWidth: 0, flex: '1 1 auto' } }, t.name);
+    const nameRow = h('div.th-name-row', { style: { display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 } }, r.foldBtn || null, r.nameEl, r.freezeBadge || null);
+    const subRow = h('div.th-sub-row', { style: { display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 } }, subEl, r.latSlot);
+    const name = h('div.th-name', { ondblclick: () => toggleFoldTrack(t), 'data-info': t.name + (t.kind === 'midi' && t.real && !t.devices.length ? ' · its notes are here but it has no instrument, so it makes no sound: add one in Devices below (+)' + (kitHere ? ', or click the line under its name for a drum kit' : '') : '') + ' · double-click: small, or back to the usual height · drag the lower edge of this header for any height · ⌘R to rename' }, nameRow, subRow);
+    r.nameWrap = nameRow;
+    const ctl = h('div.th-ctl');
     if (!t.isMaster) {
       r.m = h('button.tog.m', { 'data-info': 'Mute ' + t.name + ' · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
       r.s = h('button.tog.s', { 'data-info': 'Solo ' + t.name + ' · Alt-click for exclusive solo · S on the selected track', 'aria-label': 'Solo ' + t.name, onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey); } }, 'S');
@@ -641,12 +770,34 @@
       HX.bindDrag(r.send, () => ({ trackId: t.id, param: 'send', key: t.sends[0].index }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: -193, label: (op, v) => t.name + ' → ' + t.sends[0].name + ' ' + HX.fmtDb(v) + ' dB' });
       ctl2.append(h('span.label', null, 'A'), r.send);
     }
+    if (!t.isMaster && !t.isReturn && HX.cueMon && typeof HX.cueMon.renderMonitorCycleBtn === 'function') {
+      const monBtn = HX.cueMon.renderMonitorCycleBtn(t);
+      if (monBtn) {
+        monBtn.hidden = (tier === 's');
+        r.monBtn = monBtn;
+        ctl2.append(monBtn);
+      }
+    }
     el.append(h('i.chip', { style: { background: t.color } }), name, ctl, r.meter);
     if (HX.groups) HX.groups.decorateHeader(t, el, name);   /* group bus header / member indent: js/groups.js */
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (!HX.isTrackSelected || !HX.isTrackSelected(t.id)) HX.select(t.id);
       if (!HX.openContextMenu) return;
+      const curMon = String(t.monitor || 'auto').toLowerCase();
+      const monNorm = (curMon === 'in' || curMon === 'input') ? 'input' : (curMon === 'off' || curMon === 'disk') ? 'disk' : 'auto';
+      const monLabel = monNorm === 'input' ? 'In' : monNorm === 'disk' ? 'Off' : 'Auto';
+      const setMon = (mode) => {
+        if (HX.cueMon && typeof HX.cueMon.setTrackMonitor === 'function') {
+          HX.cueMon.setTrackMonitor(t, mode).then(() => syncHeader(t)).catch((err) => {
+            if (HX.toast) HX.toast('Monitor: ' + err.message, 3000);
+          });
+        } else {
+          t.monitor = mode;
+          HX.emit('param', { trackId: t.id, param: 'monitor', value: mode });
+          syncHeader(t);
+        }
+      };
       const items = [
         { header: t.name },
         !t.isMaster && { label: 'Rename', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
@@ -676,7 +827,29 @@
         !t.isMaster && { label: t.mute ? 'Unmute Track' : 'Mute Track', kbd: 'M', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
         !t.isMaster && { label: t.solo ? 'Unsolo Track' : 'Solo Track', kbd: 'S', checked: !!t.solo, run: () => HX.soloTrack(t, false) },
         !t.isMaster && !t.isReturn && { label: t.arm ? 'Disarm Recording' : 'Arm for Recording', checked: !!t.arm, run: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name) },
-        { label: t.height <= TV.MIN ? 'Unfold Track Height' : 'Fold Track Height', run: () => { TV.set(t, t.height <= TV.MIN ? TV.DEF : TV.MIN); TV.save(); syncHeights(); } },
+        !t.isMaster && !t.isReturn && {
+          label: 'Input Monitoring: ' + monLabel + ' ▸',
+          run: () => {
+            HX.openContextMenu(e.clientX, e.clientY, [
+              { header: t.name + ' · Input Monitoring' },
+              { label: 'Auto', checked: monNorm === 'auto', run: () => setMon('auto') },
+              { label: 'In', checked: monNorm === 'input', run: () => setMon('input') },
+              { label: 'Off', checked: monNorm === 'disk', run: () => setMon('disk') },
+            ], t.name + ' input monitoring');
+          },
+        },
+        !t.isMaster && !t.isReturn && { sep: true },
+        !t.isMaster && !t.isReturn && {
+          label: t.frozen ? 'Unfreeze Track' : 'Freeze Track',
+          checked: !!t.frozen,
+          run: () => (HX.toggleFreeze ? HX.toggleFreeze(t) : HX.edit({ trackId: t.id, param: 'frozen' }, !t.frozen, (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name)),
+        },
+        !t.isMaster && !t.isReturn && {
+          label: 'Flatten Track / Bounce in Place',
+          run: () => bounceTrack(t),
+        },
+        !t.isMaster && { sep: true },
+        !t.isMaster && { label: t.height <= TV.MIN + 4 ? 'Unfold Track Height' : 'Fold Track Height', run: () => toggleFoldTrack(t) },
         HX.auto && HX.auto.setMode && { label: 'Show Automation', kbd: 'A', run: () => HX.auto.setMode(true) },
         !t.isMaster && { sep: true },
         !t.isMaster && {
@@ -714,17 +887,17 @@
         if ((ev.altKey ? TV.setAll(v) : TV.set(t, v))) { moved = true; syncHeights(); }
       };
       /* on the window, not on the handle: a header drawn again mid-drag removes the handle, and the drag still ends and saves */
-      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); el.classList.remove('drag'); if (moved) TV.save(); };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); el.classList.remove('drag'); if (moved) { TV.save(); syncFoldBtn(); } };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     });
-    el.addEventListener('dblclick', (e) => { e.stopPropagation(); if (TV.reset(t)) { TV.save(); syncHeights(); } });
+    el.addEventListener('dblclick', (e) => { e.stopPropagation(); if (TV.reset(t)) { TV.save(); syncHeights(); syncFoldBtn(); } });
     el.addEventListener('click', (e) => e.stopPropagation());
     el.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const v = TV.keyHeight(e.key, t.height, e.shiftKey);
       if (v == null) return;
       e.preventDefault(); e.stopPropagation();
-      if (TV.set(t, v)) { TV.save(); syncHeights(); }
+      if (TV.set(t, v)) { TV.save(); syncHeights(); syncFoldBtn(); }
     });
     return el;
   }
@@ -732,10 +905,15 @@
   function syncHeights() {
     for (const id in hdrRefs) {
       const r = hdrRefs[id], t = HX.track(id); if (!t) continue;
-      r.el.style.height = t.height + 'px';
-      const tier = TV.tier(t.height);
+      const rowH = t.isMaster ? masterRowHeight(t) : t.height;
+      r.el.style.height = rowH + 'px';
+      const tier = TV.tier(rowH);
       ['s', 'm', 'l'].forEach((k) => r.el.classList.toggle('th-' + k, k === tier));
+      r.el.classList.toggle('th-compact-sub', rowH < 76);
+      r.el.classList.toggle('th-compact-ctl', rowH < 52);
       if (r.size) r.size.setAttribute('aria-valuenow', String(t.height));
+      syncFoldTriangle(r, t);
+      if (r.monBtn) r.monBtn.hidden = (tier === 's');
     }
     A.dirty = true;
   }
@@ -743,7 +921,9 @@
   function syncHeader(t) {
     const r = hdrRefs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
+    r.el.classList.toggle('frozen', !!t.frozen);
     if (r.nameEl && r.nameEl.textContent !== t.name) r.nameEl.textContent = t.name;
+    if (r.freezeBadge) r.freezeBadge.hidden = !t.frozen;
     r.el.setAttribute('aria-label', t.name);
     r.vol.textContent = HX.fmtDb(t.faderDb);
     HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
@@ -753,6 +933,8 @@
     r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
     r.s && (r.s.classList.toggle('on', t.solo), r.s.setAttribute('aria-pressed', String(!!t.solo)));
     r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
+    if (r.monBtn && typeof r.monBtn._sync === 'function') r.monBtn._sync(t);
+    syncLatencyBadge(r, t);
     ['vol', 'pan', 'send'].forEach((k) => r[k] && r[k].classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, k))));
   }
   HX.renameSelectedTrack = function () {
@@ -795,10 +977,18 @@
     inp.select();
     return true;
   };
-  HX.on('param', (op) => { const t = HX.track(op.trackId); if (t) syncHeader(t); if (op.param === 'name') { HX.emit('session-light'); HX.emit('select'); A.dirty = true; } if (/^(clip|mute|solo)/.test(op.param)) A.dirty = true; });
+  HX.on('param', (op) => {
+    const t = HX.track(op.trackId);
+    if (t) syncHeader(t);
+    if (op.param === 'name') { HX.emit('session-light'); HX.emit('select'); A.dirty = true; }
+    if (/^(clip|mute|solo|fader|frozen)/.test(op.param)) A.dirty = true;
+  });
   HX.on('select', () => { HX.allTracks().forEach(syncHeader); A.dirty = true; });
   HX.on('preview', () => { HX.allTracks().forEach(syncHeader); A.dirty = true; });
   HX.on('findings', () => (A.dirty = true));
+  HX.on('peaks', () => (A.dirty = true));
+  HX.on('low-latency', () => { HX.allTracks().forEach((t) => syncLatencyBadge(hdrRefs[t.id], t)); });
+  HX.on('cue-monitor', () => { HX.allTracks().forEach(syncHeader); });
 
   /* ── drawing ── */
   function draw() {
@@ -855,6 +1045,7 @@
       if (r.autoLane) return HX.auto.drawLane(ctx, r, { X, w, colors });
       if (r.tempoLane) return HX.auto.drawTempo(ctx, r, { X, w, colors });
       if (r.lane) return HX.takes.drawLane(ctx, r, { X, w, colors, drawClip });
+      if (r.t && r.t.isMaster) { drawMasterWave(ctx, r, w); return; }
       r.t.clips.forEach((c) => {
         const x0 = X(c.start), x1 = X(c.start + c.len);
         if (x1 < 0 || x0 > w) return;
@@ -872,6 +1063,278 @@
     });
     drawTop(w);
   }
+
+  /* Reusable typed buffers for 60 fps zero-GC composite Master waveform rendering */
+  let mwCap = 0;
+  let mwPosSq = null, mwNegSq = null, mwPosMax = null, mwNegMax = null, mwRmsSq = null, mwHas = null;
+  let mwPosPk = null, mwNegPk = null, mwRms = null, mwSort = null;
+  function ensureMasterBufs(n) {
+    if (n <= mwCap) return;
+    mwCap = Math.max(n, mwCap * 2, 1024);
+    mwPosSq = new Float32Array(mwCap);
+    mwNegSq = new Float32Array(mwCap);
+    mwPosMax = new Float32Array(mwCap);
+    mwNegMax = new Float32Array(mwCap);
+    mwRmsSq = new Float32Array(mwCap);
+    mwHas = new Uint8Array(mwCap);
+    mwPosPk = new Float32Array(mwCap);
+    mwNegPk = new Float32Array(mwCap);
+    mwRms = new Float32Array(mwCap);
+    mwSort = new Float32Array(mwCap);
+  }
+
+  /* Real, auto-normalized high-detail summed Master waveform (shown in Arrange Mode and DJ Mode peek strip) */
+  function drawMasterWave(ctx, r, w) {
+    const iw = Math.ceil(w);
+    if (iw <= 0 || !S.session || !Array.isArray(S.session.tracks)) return;
+    const trks = S.session.tracks;
+    const anySolo = trks.some((t) => t && !t.isMaster && !t.isReturn && t.solo);
+    const dbToGain = HX.dbToGain || ((db) => (db <= -190 ? 0 : Math.pow(10, db / 20)));
+    const z = S.ui.zoom;
+    const visB0 = B(0), visB1 = B(iw);
+    const sr = S.session.sampleRate || 48000;
+    const bpm = S.session.tempo || 120;
+    const spbv = (sr * 60) / bpm;
+    const sppA = spbv / z;
+    const spp = HX.peaks ? HX.peaks.level(sppA) : 256;
+    const TILE = HX.peaks ? HX.peaks.TILE : 256;
+
+    let songStart = Infinity, songEnd = -Infinity;
+    const activeClips = [];
+    for (let ti = 0; ti < trks.length; ti++) {
+      const t = trks[ti];
+      if (!t || t.isMaster || t.isReturn) continue;
+      if (anySolo ? !t.solo : t.mute) continue;
+      const tg = dbToGain(t.faderDb || 0);
+      if (tg <= 1e-5) continue;
+      const clips = t.clips;
+      if (!clips || !clips.length) continue;
+      for (let ci = 0; ci < clips.length; ci++) {
+        const c = clips[ci];
+        if (!c || c.muted || c.kind !== 'audio' || !(c.len > 0)) continue;
+        const cStart = c.start || 0, cEnd = cStart + c.len;
+        if (cStart < songStart) songStart = cStart;
+        if (cEnd > songEnd) songEnd = cEnd;
+        if (cEnd <= visB0 || cStart >= visB1) continue;
+        const prevDb = HX.preview && HX.preview.clipGain ? HX.preview.clipGain(c.id) : null;
+        const cg = tg * dbToGain(prevDb != null ? prevDb : (c.gainDb || 0));
+        if (cg <= 1e-5) continue;
+        const x0 = X(cStart);
+        const xa = Math.max(0, Math.floor(x0));
+        const xb = Math.min(iw, Math.ceil(X(cEnd)));
+        if (xa >= xb) continue;
+        const shift = c.real && HX.peaks ? ((c.offS || 0) - HX.peaks.origin(c.id)) : 0;
+        if (c.real && HX.peaks && HX.peaks.want) {
+          const s0 = (xa - x0) * sppA + shift, s1 = (xb - x0) * sppA + shift;
+          HX.peaks.want(c, spp, Math.max(0, s0), Math.min(c.lenS || s1, s1));
+        }
+        activeClips.push({ c, x0, xa, xb, gain: cg, shift });
+      }
+    }
+
+    if (!(songEnd > songStart)) return;
+    const y = r.y + 1, hgt = Math.max(1, r.hgt - 2);
+    const bodyX0 = Math.max(0, X(songStart)), bodyX1 = Math.min(w, X(songEnd));
+    if (bodyX1 <= bodyX0) return;
+    const bodyW = bodyX1 - bodyX0;
+
+    ensureMasterBufs(iw);
+    mwPosSq.fill(0, 0, iw);
+    mwNegSq.fill(0, 0, iw);
+    mwPosMax.fill(0, 0, iw);
+    mwNegMax.fill(0, 0, iw);
+    mwRmsSq.fill(0, 0, iw);
+    mwHas.fill(0, 0, iw);
+
+    for (let ai = 0; ai < activeClips.length; ai++) {
+      const item = activeClips[ai];
+      const c = item.c, x0 = item.x0, xa = item.xa, xb = item.xb, gain = item.gain, shift = item.shift;
+      const fin = c.fadeIn || 0, fout = c.fadeOut || 0, cStart = c.start || 0, cLen = c.len;
+      const res = c.pres || HX.PEAK_RES || 48;
+      const P = c.peaks;
+
+      if (c.real && HX.peaks) {
+        let tile = null, tIdx = -1;
+        for (let px = xa; px < xb; px++) {
+          const a = (px - x0) * sppA + shift, b = a + sppA;
+          if (a < 0) continue;
+          const i0 = Math.floor(a / spp), i1 = Math.max(i0 + 1, Math.floor(b / spp));
+          let lo = 0, hi = 0, sq = 0, cnt = 0, got = false;
+          for (let i = i0; i < i1; i++) {
+            const ti = (i / TILE) | 0;
+            if (ti !== tIdx) { tIdx = ti; tile = HX.peaks.tile(c.id, spp, ti); }
+            if (!tile) { got = false; break; }
+            const j = i - ti * TILE;
+            if (j >= tile.n) break;
+            const lv = tile.lo[j], hv = tile.hi[j];
+            if (!got || lv < lo) lo = lv;
+            if (!got || hv > hi) hi = hv;
+            const avg = 0.5 * (Math.abs(lv) + Math.abs(hv));
+            sq += avg * avg;
+            cnt++;
+            got = true;
+          }
+          let pHi = 0, pLo = 0, pRms = 0;
+          if (got) {
+            pHi = hi > 0 ? hi : 0;
+            pLo = lo < 0 ? -lo : 0;
+            pRms = cnt > 0 ? Math.sqrt(sq / cnt) : 0.5 * (pHi + pLo);
+          } else if (P && P.length) {
+            const k0 = Math.floor((a / spbv) * res), k1 = Math.max(k0 + 1, Math.floor((b / spbv) * res));
+            let m = 0, cs = 0, cn = 0;
+            for (let k = k0; k < k1 && k < P.length; k++) {
+              const v = Math.abs(P[k]);
+              if (v > m) m = v;
+              cs += v * v;
+              cn++;
+            }
+            pHi = m; pLo = m; pRms = cn > 0 ? Math.sqrt(cs / cn) : m * 0.7;
+          } else {
+            continue;
+          }
+          let fade = 1;
+          if (fin > 1e-6 || fout > 1e-6) {
+            const rel = (px + 0.5 - x0) / z;
+            if (fin > 1e-6 && rel < fin) fade *= Math.max(0, rel / fin);
+            if (fout > 1e-6 && cLen - rel < fout) fade *= Math.max(0, (cLen - rel) / fout);
+          }
+          const eff = gain * fade;
+          pHi *= eff; pLo *= eff; pRms *= eff;
+          mwPosSq[px] += pHi * pHi;
+          mwNegSq[px] += pLo * pLo;
+          if (pHi > mwPosMax[px]) mwPosMax[px] = pHi;
+          if (pLo > mwNegMax[px]) mwNegMax[px] = pLo;
+          mwRmsSq[px] += pRms * pRms;
+          mwHas[px] = 1;
+        }
+      } else if (P && P.length) {
+        const perPx = res / z;
+        const off = Math.round((c.offs || 0) * res);
+        const pLen = P.length;
+        const looped = !!(c.loop && pLen > 0);
+        for (let px = xa; px < xb; px++) {
+          const i0 = off + Math.floor((px - x0) * perPx);
+          const i1 = Math.max(i0 + 1, off + Math.floor((px + 1 - x0) * perPx));
+          let m = 0, sum = 0, n = 0;
+          for (let i = i0; i < i1; i++) {
+            const idx = looped ? ((i % pLen) + pLen) % pLen : i;
+            if (idx < 0 || idx >= pLen) continue;
+            const v = Math.abs(P[idx]);
+            if (v > m) m = v;
+            sum += v * v;
+            n++;
+          }
+          if (!n) continue;
+          let fade = 1;
+          if (fin > 1e-6 || fout > 1e-6) {
+            const rel = (px + 0.5 - x0) / z;
+            if (fin > 1e-6 && rel < fin) fade *= Math.max(0, rel / fin);
+            if (fout > 1e-6 && cLen - rel < fout) fade *= Math.max(0, (cLen - rel) / fout);
+          }
+          const eff = gain * fade;
+          const pPk = m * eff;
+          const pRms = Math.sqrt(sum / n) * eff;
+          mwPosSq[px] += pPk * pPk;
+          mwNegSq[px] += pPk * pPk;
+          if (pPk > mwPosMax[px]) mwPosMax[px] = pPk;
+          if (pPk > mwNegMax[px]) mwNegMax[px] = pPk;
+          mwRmsSq[px] += pRms * pRms;
+          mwHas[px] = 1;
+        }
+      }
+    }
+
+    // Energy + peak blend across overlapping stems, then compute 98th percentile & max for auto-normalization
+    let absMax = 0, nzCount = 0;
+    for (let px = 0; px < iw; px++) {
+      if (!mwHas[px]) continue;
+      const pPos = 0.65 * Math.sqrt(mwPosSq[px]) + 0.35 * mwPosMax[px];
+      const pNeg = 0.65 * Math.sqrt(mwNegSq[px]) + 0.35 * mwNegMax[px];
+      const pk = pPos > pNeg ? pPos : pNeg;
+      const rVal = Math.min(Math.sqrt(mwRmsSq[px]) * 0.72, pk * 0.92);
+      mwPosPk[px] = pPos;
+      mwNegPk[px] = pNeg;
+      mwRms[px] = rVal;
+      if (pk > absMax) absMax = pk;
+      if (pk > 1e-5) mwSort[nzCount++] = pk;
+    }
+
+    let p98 = absMax;
+    if (nzCount > 4) {
+      const slice = mwSort.subarray(0, nzCount);
+      slice.sort();
+      p98 = slice[Math.min(nzCount - 1, Math.floor(nzCount * 0.98))];
+    }
+    const maxPk = p98 > 1e-4 ? Math.max(p98, absMax * 0.72) : absMax;
+    const scale = maxPk > 1e-4 ? (0.86 / maxPk) : 0;
+    const softKnee = (v) => {
+      const x = v * scale;
+      if (x <= 0.88) return x;
+      return 0.88 + 0.10 * Math.tanh((x - 0.88) / 0.18);
+    };
+
+    const acc = colors['--acc'] || '#f5a623';
+    const isHex6 = acc && acc.startsWith('#') && acc.length === 7;
+    const headPad = hgt >= 42 ? 12 : (hgt >= 36 ? 10 : 2);
+    const wy = y + headPad, wh = Math.max(6, hgt - headPad - 2);
+    const mid = wy + wh / 2, half = Math.max(2, wh / 2 - 1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, y, w, hgt);
+    ctx.clip();
+
+    // 1. Subtle tinted Master waveform clip body across [songStart, songEnd]
+    ctx.fillStyle = acc;
+    ctx.globalAlpha = colors.light ? 0.11 : 0.09;
+    ctx.fillRect(bodyX0, y, bodyW, hgt);
+    ctx.globalAlpha = colors.light ? 0.34 : 0.28;
+    ctx.strokeStyle = acc;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(bodyX0) + 0.5, y + 0.5, Math.max(1, Math.round(bodyW) - 1), hgt - 1);
+
+    if (hgt >= 36) {
+      ctx.globalAlpha = colors.light ? 0.82 : 0.78;
+      ctx.fillStyle = colors.light ? (isHex6 ? shade(acc, 0.35) : colors['--tx1']) : colors['--tx1'];
+      ctx.font = colors.clipFont || ('600 9.5px ' + (colors['--ui'] || 'sans-serif'));
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Master Mix · Auto-Detail', Math.max(bodyX0, 0) + 6, y + 6.5);
+    }
+
+    // 2. Outer peak envelope (translucent warm amber/accent fill) + denser inner RMS core
+    if (scale > 0) {
+      ctx.fillStyle = colors.light ? (isHex6 ? shade(acc, 0.18) : acc) : acc;
+      ctx.globalAlpha = colors.light ? 0.40 : 0.36;
+      ctx.beginPath();
+      for (let px = 0; px < iw; px++) {
+        if (!mwHas[px]) continue;
+        const hi = softKnee(mwPosPk[px]) * half;
+        const lo = softKnee(mwNegPk[px]) * half;
+        if (hi + lo < 0.2) continue;
+        ctx.rect(px, mid - hi, 1, Math.max(1, hi + lo));
+      }
+      ctx.fill();
+
+      ctx.fillStyle = colors.light ? (isHex6 ? shade(acc, 0.34) : acc) : '#ffc46b';
+      ctx.globalAlpha = colors.light ? 0.84 : 0.86;
+      ctx.beginPath();
+      for (let px = 0; px < iw; px++) {
+        if (!mwHas[px]) continue;
+        const rh = softKnee(mwRms[px]) * half;
+        if (rh < 0.2) continue;
+        ctx.rect(px, mid - rh, 1, Math.max(1, rh * 2));
+      }
+      ctx.fill();
+    }
+
+    // 3. Hairline center zero-crossing line
+    ctx.fillStyle = colors['--tx0'] || '#fff';
+    ctx.globalAlpha = colors.light ? 0.22 : 0.24;
+    ctx.fillRect(bodyX0, Math.round(mid), bodyW, 1);
+
+    ctx.restore();
+  }
+  A.drawMasterWave = drawMasterWave;
 
   function drawClip(ctx, t, c, x, y, w, hgt) {
     const sel = HX.isClipSelected ? HX.isClipSelected(c.id) : S.ui.clipId === c.id;
@@ -921,6 +1384,23 @@
         ctx.fillStyle = '#fff';
         ctx.textBaseline = 'middle';
         ctx.fillText(revBadge, rbx + 3, rby + rbh / 2 + 0.5);
+        badgeRight = rbx - 3;
+      }
+    }
+    if (t && t.frozen) {
+      const frzBadge = '❄';
+      ctx.font = '700 9.5px ' + HX.css('--mono');
+      const fbw = Math.ceil(ctx.measureText(frzBadge).width) + 6;
+      const fbh = Math.min(13, Math.max(10, head || hgt - 2));
+      const fbx = badgeRight - fbw;
+      const fby = y + (head ? (head - fbh) / 2 : 1);
+      if (fbx > x + 2) {
+        ctx.fillStyle = 'rgba(20, 60, 95, 0.72)';
+        ctx.fillRect(fbx, fby, fbw, fbh);
+        ctx.fillStyle = '#bfe8ff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(frzBadge, fbx + 3, fby + fbh / 2 + 0.5);
+        badgeRight = fbx - 3;
       }
     }
     const by = y + head, bh = hgt - head;
@@ -1006,6 +1486,10 @@
         ctx.textBaseline = 'middle';
         ctx.fillText(badge, bx + 4, by0 + bh0 / 2 + 0.5);
       }
+    }
+    if (t && t.frozen) {
+      ctx.fillStyle = 'rgba(110, 200, 255, 0.14)';
+      ctx.fillRect(x, y, w, hgt);
     }
     ctx.restore();
     // outline
@@ -1114,14 +1598,16 @@
     const ctx = HX.fitCanvas(topCv, w, TOP_H);
     const z = S.ui.zoom, L = S.session.lengthBeats;
     ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, 0, w, TOP_H);
-    // overview: every track as a 1px row of its clips
-    ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, 0, w, TOP_OVW);
-    const ow = w / L, tr = S.session.tracks, rh = Math.max(1, (TOP_OVW - 3) / tr.length);
-    tr.forEach((t, i) => { ctx.globalAlpha = 0.75; t.clips.forEach((c) => { ctx.fillStyle = c.color || t.color; ctx.fillRect(c.start * ow, 1.5 + i * rh, Math.max(1, c.len * ow), Math.max(1, rh - 0.5)); }); });
-    ctx.globalAlpha = 1;
-    const vx = S.ui.scrollX * ow, vw = (w / z) * ow;
-    ctx.strokeStyle = colors['--tx1']; ctx.lineWidth = 1; ctx.strokeRect(Math.round(vx) + 0.5, 0.5, Math.max(4, Math.round(vw) - 1), TOP_OVW - 1);
-    ctx.fillStyle = colors['--line']; ctx.fillRect(0, TOP_OVW, w, 1);
+    // overview: every track as a 1px row of its clips (optional, off by default in Settings → Look & Feel)
+    if (TOP_OVW > 0) {
+      ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, 0, w, TOP_OVW);
+      const ow = w / L, tr = S.session.tracks, rh = Math.max(1, (TOP_OVW - 3) / Math.max(1, tr.length));
+      tr.forEach((t, i) => { ctx.globalAlpha = 0.75; t.clips.forEach((c) => { ctx.fillStyle = c.color || t.color; ctx.fillRect(c.start * ow, 1.5 + i * rh, Math.max(1, c.len * ow), Math.max(1, rh - 0.5)); }); });
+      ctx.globalAlpha = 1;
+      const vx = S.ui.scrollX * ow, vw = (w / z) * ow;
+      ctx.strokeStyle = colors['--tx1']; ctx.lineWidth = 1; ctx.strokeRect(Math.round(vx) + 0.5, 0.5, Math.max(4, Math.round(vw) - 1), TOP_OVW - 1);
+      ctx.fillStyle = colors['--line']; ctx.fillRect(0, TOP_OVW, w, 1);
+    }
     // sections (with optional TinyMU chord/scale annotations)
     const uiFont = HX.css('--ui'), monoFont = HX.css('--mono');
     ctx.textBaseline = 'middle';
@@ -1522,7 +2008,7 @@
       const hv = c ? c.id : null;
       if (A.hover !== hv) { A.hover = hv; A.dirty = true; }
       lanesWrap.style.cursor = c ? CURSOR[hit.zone] : '';
-      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch or ⌘-scroll to zoom · shift-scroll to move in time · ⌥-scroll: track height · drop audio files here to import');
+      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch or ⌘-scroll to zoom · shift-scroll or ⌥-scroll: track height · drop audio files here to import');
     });
     lanesWrap.addEventListener('mouseleave', () => { if (A.hover) { A.hover = null; A.dirty = true; } });
     bindDrop();
@@ -1534,6 +2020,19 @@
     const ax = (e) => { const r = lanesWrap.getBoundingClientRect(); return HX.clamp(e.clientX - r.left, 0, r.width); };
     let hAcc = 0, hSave = 0;
     el.addEventListener('wheel', (e) => {
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
+        if (Math.abs(raw) > 0.01) {
+          e.preventDefault();
+          hAcc += Math.abs(raw);
+          if (hAcc >= 24) {
+            hAcc = 0;
+            const dir = raw < 0 ? 1 : -1;
+            if (TV.nudgeAll(dir, 8)) { syncHeights(); syncFoldBtn(); clearTimeout(hSave); hSave = setTimeout(TV.save, 300); }
+          }
+        }
+        return;
+      }
       const a = TV.wheel(e);
       if (!a || (noTime && a.kind !== 'height')) return;
       e.preventDefault();
@@ -1619,9 +2118,9 @@
       end = f.clip.start + f.clip.len;
       anchorId = f.clip.id;
       label = f.clip.name;
-    } else if (t && S.transport && S.transport.loop && S.transport.loopEnd > S.transport.loopStart) {
-      start = S.transport.loopStart;
-      end = S.transport.loopEnd;
+    } else if (t && S.session && S.session.loop && S.session.loop.on && S.session.loop.end > S.session.loop.start) {
+      start = S.session.loop.start;
+      end = S.session.loop.end;
       anchorId = null;
       label = t.name;
     } else {

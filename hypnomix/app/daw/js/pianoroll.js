@@ -29,8 +29,14 @@
     grid: 'auto',
     scaleRoot: 0,
     scaleId: 'none',
+    lastScaleId: 'major',
+    scaleHighlight: true,
     scaleTouched: false,
     foldToScale: false,
+    foldUsed: false,
+    audition: true,
+    quantStrength: 1,
+    activeKeyPitch: -1,
     focused: false,
     dirty: true,
     root: null,
@@ -47,6 +53,42 @@
     expressionLane: 'velocity',
     lanesCtl: null,
   };
+
+  /* ── Headphone Note Preview (crisp WebAudio synth tone when audition is ON) ── */
+  let previewCtx = null;
+  function auditionPitch(pitch, vel) {
+    if (!state.audition) return;
+    const p = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(pitch)));
+    try {
+      const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+      if (!AC) return;
+      if (!previewCtx) previewCtx = new AC();
+      if (previewCtx.state === 'suspended' && previewCtx.resume) previewCtx.resume().catch(() => {});
+      const now = previewCtx.currentTime;
+      const freq = 440 * Math.pow(2, (p - 69) / 12);
+      const amp = Math.max(0.03, Math.min(0.22, ((vel != null ? vel : 100) / 127) * 0.18));
+      const osc1 = previewCtx.createOscillator();
+      const osc2 = previewCtx.createOscillator();
+      const gain = previewCtx.createGain();
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2, now);
+      const g2 = previewCtx.createGain();
+      g2.gain.setValueAtTime(0.25, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(amp, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      osc1.connect(gain);
+      osc2.connect(g2);
+      g2.connect(gain);
+      gain.connect(previewCtx.destination);
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.25);
+      osc2.stop(now + 0.25);
+    } catch (_) {}
+  }
 
   /* ── MPE helpers (read once on mount via track_get_mpe, never polled) ── */
   function activeMpe(mpe) {
@@ -362,7 +404,7 @@
     const sel = selectedNotes(c);
     const targetIds = new Set((sel.length ? sel : all).map((n) => n.noteId));
     const g = (opts && typeof opts.grid === 'number' && opts.grid > 0) ? opts.grid : (pageGridBeats() || 0.25);
-    const rawStrength = opts && typeof opts.strength === 'number' ? opts.strength : 1;
+    const rawStrength = opts && typeof opts.strength === 'number' ? opts.strength : (typeof state.quantStrength === 'number' ? state.quantStrength : 1);
     const strength = Math.max(0, Math.min(1, rawStrength));
     const before = cloneNotes(all);
     const next = cloneNotes(all);
@@ -406,7 +448,18 @@
       }
     });
     if (!edits.length) return null;
+    if (edits.length) auditionPitch(edits[0].note, sel[0].vel);
     return commitGesture(f.track, c, 'Transpose notes', before, { edits, afterNotes: next });
+  }
+
+  function duplicateLoopOrSelected() {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    if (!selectedNotes(c).length && c.notes && c.notes.length) {
+      state.selected = new Set(c.notes.map((n) => n.noteId));
+    }
+    return duplicateSelected();
   }
 
   function deleteSelected() {
@@ -561,16 +614,51 @@
   }
 
   function visiblePitches() {
+    if (state.foldUsed) {
+      const f = currentPair();
+      const notes = f && f.clip && Array.isArray(f.clip.notes) ? f.clip.notes : [];
+      if (notes.length) {
+        const uniq = Array.from(new Set(notes.map((n) => Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch)))))).sort((a, b) => a - b);
+        if (uniq.length) return uniq;
+      }
+    }
     if (state.foldToScale && state.scaleId && state.scaleId !== 'none' && HX.midiTools) {
       return HX.midiTools.scalePitches(state.scaleRoot, state.scaleId, MIN_PITCH, MAX_PITCH);
     }
     return null;
   }
 
+  function fitView() {
+    const f = currentPair();
+    if (!f || !state.gridCv) return;
+    const c = f.clip;
+    const gw = state.gridCv.clientWidth || 400;
+    const gh = state.gridCv.clientHeight || 140;
+    const notes = c.notes || [];
+    const maxEnd = Math.max(c.len || 4, notes.reduce((m, n) => Math.max(m, n.t + n.len), 0));
+    state.zoom = Math.max(16, Math.min(240, (gw - 16) / Math.max(1, maxEnd)));
+    state.scrollX = 0;
+    if (notes.length) {
+      const avg = notes.reduce((a, n) => a + n.pitch, 0) / notes.length;
+      const vp = visiblePitches();
+      if (vp && vp.length) {
+        let best = vp[0];
+        vp.forEach((p) => { if (Math.abs(p - avg) < Math.abs(best - avg)) best = p; });
+        const row = vp.length - 1 - vp.indexOf(best);
+        state.scrollY = row * ROW_H + ROW_H / 2 - gh / 2;
+      } else {
+        state.scrollY = (MAX_PITCH - Math.round(avg)) * ROW_H + ROW_H / 2 - gh / 2;
+      }
+      clampScrollY();
+    }
+    state.dirty = true;
+    draw();
+  }
+
   /* engine tools each MIDI tool needs (gated on the engine's tools/list; the menu hides a tool whose engine tool is missing) */
   const EDIT_TOOL = 'midi_note_edit', IMPORT_TOOL = 'midi_note_import_json_into_region';
   const MIDI_TOOL_NEEDS = {
-    strum: [EDIT_TOOL], velocityRamp: [EDIT_TOOL], velocityRandomize: [EDIT_TOOL], humanizeTiming: [EDIT_TOOL],
+    strum: [EDIT_TOOL], velocityRamp: [EDIT_TOOL], velocityRandomize: [EDIT_TOOL], humanizeTiming: [EDIT_TOOL], humanize: [EDIT_TOOL],
     transposeScale: [EDIT_TOOL], chords: [IMPORT_TOOL], generateRhythm: [IMPORT_TOOL], generateSeed: [IMPORT_TOOL],
     arpeggiate: [EDIT_TOOL, IMPORT_TOOL], chop: [EDIT_TOOL, IMPORT_TOOL],
     swing: [EDIT_TOOL], legato: [EDIT_TOOL], invert: [EDIT_TOOL], reverse: [EDIT_TOOL],
@@ -640,6 +728,7 @@
     else if (toolName === 'velocityRamp') res = MT.velocityRamp(target, o);
     else if (toolName === 'velocityRandomize') res = MT.velocityRandomize(target, o);
     else if (toolName === 'humanizeTiming') res = MT.humanizeTiming(target, o);
+    else if (toolName === 'humanize') res = MT.humanize(target, o);
     else if (toolName === 'chords') res = MT.chords(target, o);
     else if (toolName === 'transposeScale') res = MT.transposeScale(target, o);
     else if (toolName === 'generateRhythm') res = MT.generateRhythm(o);
@@ -844,22 +933,35 @@
       for (let p = pBot; p <= pTop; p++) arr.push(p);
       return arr;
     })();
-    const hasScale = state.scaleId && state.scaleId !== 'none' && HX.midiTools;
+    const hasScale = state.scaleHighlight && state.scaleId && state.scaleId !== 'none' && HX.midiTools;
+    const acc = HX.css('--acc') || '#e0895d';
     for (let i = 0; i < rowPitches.length; i++) {
       const p = rowPitches[i];
       const y = yOfPitch(p);
       if (y < -ROW_H || y > gh + ROW_H) continue;
       const isBlack = BLACK.has(p % 12);
+      const isRoot = hasScale && (p % 12 === state.scaleRoot);
       const outOfScale = hasScale && !HX.midiTools.inScale(p, state.scaleRoot, state.scaleId);
-      kctx.fillStyle = outOfScale ? bg0 : (isBlack ? bg0 : bg2);
+      const isPressedKey = p === state.activeKeyPitch;
+      kctx.fillStyle = isPressedKey ? acc : (outOfScale ? bg0 : (isBlack ? bg0 : bg2));
       kctx.fillRect(0, y, KEY_W - 1, ROW_H - 1);
-      if (p % 12 === 0 || (vp && p % 12 === state.scaleRoot)) {
-        kctx.fillStyle = tx2;
+      if (isRoot && !isPressedKey) {
+        kctx.fillStyle = acc;
+        kctx.fillRect(KEY_W - 4, y + 1, 3, ROW_H - 3);
+      }
+      if (p % 12 === 0 || vp || isRoot || isPressedKey) {
+        kctx.fillStyle = isPressedKey ? bg0 : (isRoot ? tx0 : tx2);
         kctx.font = '9px ' + mono;
         kctx.fillText(pitchName(p), 4, y + ROW_H - 2);
       }
       ctx.fillStyle = outOfScale ? '#121216' : (isBlack ? bg0 : bg1);
       ctx.fillRect(0, y, gw, ROW_H);
+      if (isRoot) {
+        ctx.fillStyle = acc;
+        ctx.globalAlpha = 0.07;
+        ctx.fillRect(0, y, gw, ROW_H);
+        ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = grid1;
       ctx.fillRect(0, y + ROW_H - 1, gw, 1);
     }
@@ -875,6 +977,12 @@
       ctx.fillStyle = isBar ? grid2 : grid1;
       ctx.globalAlpha = isBar ? 1 : (isBeat ? 0.7 : 0.4);
       ctx.fillRect(x, 0, 1, gh);
+      if (isBar && b >= 0) {
+        ctx.globalAlpha = 0.75;
+        ctx.fillStyle = tx2;
+        ctx.font = '600 9px ' + mono;
+        ctx.fillText(String(Math.round(b / 4) + 1) + '.1', x + 3, 10);
+      }
     }
     ctx.globalAlpha = 1;
 
@@ -956,6 +1064,7 @@
           drawing = true;
           c.notes.push(draft);
           state.selected.add(tempId);
+          auditionPitch(pitch, 100);
           state.dirty = true;
         }
         if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
@@ -966,6 +1075,7 @@
             drawing = true;
             c.notes.push(draft);
             state.selected.add(tempId);
+            auditionPitch(pitch, 100);
           }
           const endBeat = snapBeat(beatOfX(mx), ev);
           draft.len = Math.max(MIN_LEN, endBeat - startBeat || defLen);
@@ -1004,11 +1114,12 @@
       }
       state.dirty = true;
       updateReadout(c);
+      auditionPitch(hit.note.pitch, hit.note.vel);
 
       const before = cloneNotes(c.notes);
       const startX = x, startY = y;
       const mode = hit.edge === 'right' ? 'resize' : (e.altKey ? 'vel' : 'move');
-      let moved = false, last = null;
+      let moved = false, last = null, lastAudPitch = hit.note.pitch;
       const anchor = before.find((o) => o.noteId === hit.note.noteId) || hit.note;
       if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
 
@@ -1034,6 +1145,13 @@
             n.vel = Math.max(1, Math.min(127, n.vel + dv));
           }
         });
+        if (mode === 'move') {
+          const newAnchorP = Math.max(MIN_PITCH, Math.min(MAX_PITCH, anchor.pitch + dyPitch));
+          if (newAnchorP !== lastAudPitch) {
+            lastAudPitch = newAnchorP;
+            auditionPitch(newAnchorP, anchor.vel);
+          }
+        }
         c.notes = next;
         last = next;
         state.dirty = true;
@@ -1080,8 +1198,13 @@
 
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        state.zoom = Math.max(16, Math.min(240, state.zoom * Math.exp(-e.deltaY * 0.005)));
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        const rect = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0 };
+        const px = Math.max(0, (e.clientX || 0) - rect.left);
+        const beatAtCursor = beatOfX(px);
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        state.zoom = Math.max(16, Math.min(240, state.zoom * Math.exp(-delta * 0.004)));
+        state.scrollX = Math.max(0, beatAtCursor * state.zoom - px);
       } else {
         state.scrollX = Math.max(0, state.scrollX + e.deltaX);
         state.scrollY = state.scrollY + e.deltaY;
@@ -1089,6 +1212,38 @@
       }
       state.dirty = true;
     }, { passive: false });
+  }
+
+  function bindKeysPointer(kcv) {
+    if (!kcv || !kcv.addEventListener) return;
+    let pressing = false;
+    const playAt = (e) => {
+      const rect = kcv.getBoundingClientRect ? kcv.getBoundingClientRect() : { top: 0 };
+      const y = (e.clientY || 0) - rect.top;
+      const p = pitchOfY(y);
+      if (p !== state.activeKeyPitch) {
+        state.activeKeyPitch = p;
+        auditionPitch(p, 104);
+        state.dirty = true;
+        draw();
+      }
+    };
+    kcv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      pressing = true;
+      if (kcv.setPointerCapture) try { kcv.setPointerCapture(e.pointerId); } catch (_) {}
+      playAt(e);
+    });
+    kcv.addEventListener('pointermove', (e) => { if (pressing) playAt(e); });
+    const stopKey = () => {
+      if (!pressing) return;
+      pressing = false;
+      state.activeKeyPitch = -1;
+      state.dirty = true;
+      draw();
+    };
+    kcv.addEventListener('pointerup', stopKey);
+    kcv.addEventListener('pointercancel', stopKey);
   }
 
   /* ── keyboard shortcuts (must check HX.modalOpen(), HX.noEngineScreen(), typingNow(); never capture Tab) ── */
@@ -1116,8 +1271,25 @@
     const take = () => { e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); };
     if (k === 'ArrowUp' && !mod) { take(); transposeSelected(e.shiftKey ? 12 : 1); return; }
     if (k === 'ArrowDown' && !mod) { take(); transposeSelected(e.shiftKey ? -12 : -1); return; }
+    if (k === 'ArrowLeft' && !mod) {
+      take();
+      const step = pageGridBeats() || 0.25;
+      moveSelected(-(e.shiftKey ? step / 4 : step), 0, { altKey: true });
+      return;
+    }
+    if (k === 'ArrowRight' && !mod) {
+      take();
+      const step = pageGridBeats() || 0.25;
+      moveSelected(e.shiftKey ? step / 4 : step, 0, { altKey: true });
+      return;
+    }
     if ((k === 'Delete' || k === 'Backspace') && !mod) { take(); deleteSelected(); return; }
-    if (mod && !e.shiftKey && k.toLowerCase() === 'd') { take(); duplicateSelected(); return; }
+    if (!mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'b') {
+      take();
+      if (HX.toggleDrawMode) HX.toggleDrawMode();
+      return;
+    }
+    if (mod && !e.shiftKey && k.toLowerCase() === 'd') { take(); duplicateLoopOrSelected(); return; }
     if (mod && !e.shiftKey && !e.altKey && k.toLowerCase() === 'u') { take(); quantiseNotes(); return; }
     if (mod && !e.shiftKey && k.toLowerCase() === 'a') {
       const f = currentPair();
@@ -1144,31 +1316,49 @@
 
     const gridSel = h('select.pr-grid-sel', {
       'aria-label': 'Piano roll grid',
-      onchange: (e) => { state.grid = e.target.value; state.dirty = true; },
+      onchange: (e) => { state.grid = e.target.value; state.dirty = true; draw(); },
     },
       h('option', { value: 'auto' }, 'Grid: Auto'),
       h('option', { value: '1' }, '1/4'),
       h('option', { value: '0.5' }, '1/8'),
+      h('option', { value: String(1 / 3) }, '1/8T'),
       h('option', { value: '0.25' }, '1/16'),
+      h('option', { value: String(1 / 6) }, '1/16T'),
       h('option', { value: '0.125' }, '1/32'),
       h('option', { value: 'off' }, 'Off'));
     gridSel.value = state.grid;
 
+    const quantStrSel = h('select.pr-qstr-sel', {
+      'aria-label': 'Quantize strength',
+      'data-info': 'Quantize pull strength (100% hard snap to 25% gentle groove tighten)',
+      onchange: (e) => { state.quantStrength = parseFloat(e.target.value) || 1; },
+    },
+      h('option', { value: '1' }, '100%'),
+      h('option', { value: '0.85' }, '85%'),
+      h('option', { value: '0.75' }, '75%'),
+      h('option', { value: '0.5' }, '50%'),
+      h('option', { value: '0.25' }, '25%'));
+    quantStrSel.value = String(state.quantStrength);
+
     const velEl = h('span.pr-vel', null, 'Vel: —');
     const velDown = h('button.btn', { type: 'button', 'aria-label': 'Decrease velocity', onclick: () => adjustVelocitySelected(-10) }, '−');
     const velUp = h('button.btn', { type: 'button', 'aria-label': 'Increase velocity', onclick: () => adjustVelocitySelected(10) }, '+');
-    const infoEl = h('span.pr-info', null, (c.notes ? c.notes.length : 0) + ' notes · ⌘/⌥ no snap · ⌘D duplicate');
+    const infoEl = h('span.pr-info', null, (c.notes ? c.notes.length : 0) + ' notes');
     const mpeEl = h('span.pr-mpe', null, '');
     mpeEl.style.display = 'none';
 
     if (!state.scaleTouched && HX.midiTools) {
       const parsed = HX.midiTools.parseSongKeyScale(S && S.session);
-      if (parsed) { state.scaleRoot = parsed.root; state.scaleId = parsed.scaleId; }
+      if (parsed) { state.scaleRoot = parsed.root; state.scaleId = parsed.scaleId; state.lastScaleId = parsed.scaleId; }
     }
 
     const keySel = h('select.pr-key-sel', {
       'aria-label': 'Scale root key',
-      onchange: (e) => { relayoutRows(() => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; }); state.dirty = true; draw(); },
+      onchange: (e) => {
+        relayoutRows(() => { state.scaleRoot = parseInt(e.target.value, 10) || 0; state.scaleTouched = true; });
+        state.dirty = true; draw();
+        if (HX.emit) HX.emit('song-key', { root: state.scaleRoot, scaleId: state.scaleId, source: 'pianoroll' });
+      },
     }, ...NOTE_NAMES.map((nm, idx) => h('option', { value: String(idx) }, nm)));
     keySel.value = String(state.scaleRoot);
 
@@ -1180,21 +1370,93 @@
     }
     const scaleSel = h('select.pr-scale-sel', {
       'aria-label': 'Piano roll scale',
-      onchange: (e) => { relayoutRows(() => { state.scaleId = e.target.value; state.scaleTouched = true; }); state.dirty = true; draw(); },
+      onchange: (e) => {
+        relayoutRows(() => {
+          state.scaleId = e.target.value;
+          if (state.scaleId !== 'none') { state.lastScaleId = state.scaleId; state.scaleHighlight = true; }
+          state.scaleTouched = true;
+        });
+        syncScaleBtns();
+        state.dirty = true;
+        draw();
+        if (HX.emit) HX.emit('song-key', { root: state.scaleRoot, scaleId: state.scaleId, source: 'pianoroll' });
+      },
     }, ...scaleOpts);
     scaleSel.value = state.scaleId;
+    state._syncKeySel = () => {
+      if (keySel) keySel.value = String(state.scaleRoot);
+      if (scaleSel) scaleSel.value = state.scaleId;
+    };
+
+    const scaleHiBtn = h('button.btn.pr-scale-btn', {
+      type: 'button',
+      'aria-label': 'Highlight scale notes',
+      'aria-pressed': String(!!(state.scaleHighlight && state.scaleId !== 'none')),
+      'data-info': 'Toggle Ableton-style scale highlight on the Piano Roll grid',
+      onclick: () => {
+        relayoutRows(() => {
+          if (state.scaleId === 'none') {
+            state.scaleId = state.lastScaleId || 'major';
+            scaleSel.value = state.scaleId;
+            state.scaleHighlight = true;
+          } else {
+            state.scaleHighlight = !state.scaleHighlight;
+          }
+          state.scaleTouched = true;
+        });
+        syncScaleBtns();
+        state.dirty = true;
+        draw();
+      },
+    }, 'Scale');
+
+    const foldUsedBtn = h('button.btn.pr-fold-used-btn', {
+      type: 'button',
+      'aria-label': 'Fold to used notes',
+      'aria-pressed': String(state.foldUsed),
+      'data-info': 'Fold Piano Roll rows to only the pitches used in this clip',
+      onclick: () => {
+        relayoutRows(() => {
+          state.foldUsed = !state.foldUsed;
+          if (state.foldUsed) state.foldToScale = false;
+        });
+        syncScaleBtns();
+        state.dirty = true;
+        draw();
+      },
+    }, 'Fold');
 
     const foldBtn = h('button.btn.pr-fold-btn', {
       type: 'button',
       'aria-label': 'Fold to scale',
       'aria-pressed': String(state.foldToScale),
+      'data-info': 'Fold Piano Roll rows to only pitches in the selected scale',
       onclick: () => {
-        relayoutRows(() => { state.foldToScale = !state.foldToScale; });
-        foldBtn.setAttribute && foldBtn.setAttribute('aria-pressed', String(state.foldToScale));
+        relayoutRows(() => {
+          if (!state.foldToScale && state.scaleId === 'none') {
+            state.scaleId = state.lastScaleId || 'major';
+            scaleSel.value = state.scaleId;
+            state.scaleHighlight = true;
+          }
+          state.foldToScale = !state.foldToScale;
+          if (state.foldToScale) state.foldUsed = false;
+        });
+        syncScaleBtns();
         state.dirty = true;
         draw();
       },
-    }, 'Fold');
+    }, 'Fold Scale');
+
+    const syncScaleBtns = () => {
+      const hiOn = !!(state.scaleHighlight && state.scaleId !== 'none');
+      if (scaleHiBtn.setAttribute) scaleHiBtn.setAttribute('aria-pressed', String(hiOn));
+      if (scaleHiBtn.classList) scaleHiBtn.classList.toggle('on', hiOn);
+      if (foldUsedBtn.setAttribute) foldUsedBtn.setAttribute('aria-pressed', String(state.foldUsed));
+      if (foldUsedBtn.classList) foldUsedBtn.classList.toggle('on', state.foldUsed);
+      if (foldBtn.setAttribute) foldBtn.setAttribute('aria-pressed', String(state.foldToScale));
+      if (foldBtn.classList) foldBtn.classList.toggle('on', state.foldToScale);
+    };
+    syncScaleBtns();
 
     /* Chop and Arpeggiate replace notes, which needs one-step delete+add in the engine;
        hide them from the menu until that engine route exists. */
@@ -1378,20 +1640,55 @@
 
     const quantBtn = h('button.btn.pr-quant-btn', {
       type: 'button',
-      'aria-label': 'Quantise notes',
-      'data-info': 'Quantise selected notes (or all notes) to the active grid · ⌘U',
-      onclick: () => quantiseNotes(),
-    }, 'Quantise');
+      'aria-label': 'Quantize notes',
+      'data-info': 'Quantize selected notes (or all notes) to the active grid · ⌘U',
+      onclick: () => quantiseNotes({ strength: state.quantStrength }),
+    }, 'Quantize');
+
     const opBtns = [];
     if (HX.midiOps && midiToolAvailable('legato')) {
       opBtns.push(
         h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Legato notes', title: 'Extend each note to the next note start', onclick: () => applyMidiTool('legato') }, 'Legato'),
-        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Invert notes', title: 'Mirror note pitches around selection center', onclick: () => applyMidiTool('invert') }, 'Inv'),
-        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Reverse notes', title: 'Reverse note positions in selection span', onclick: () => applyMidiTool('reverse') }, 'Rev'),
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Halve note timing (÷2)', title: 'Halve note offsets and lengths', onclick: () => applyMidiTool('halfTime') }, '÷2'),
         h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Double note timing (×2)', title: 'Double note offsets and lengths', onclick: () => applyMidiTool('doubleTime') }, '×2'),
-        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Halve note timing (÷2)', title: 'Halve note offsets and lengths', onclick: () => applyMidiTool('halfTime') }, '÷2')
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Reverse notes', title: 'Reverse note positions in selection span', onclick: () => applyMidiTool('reverse') }, 'Rev'),
+        h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Invert notes', title: 'Mirror note pitches around selection center', onclick: () => applyMidiTool('invert') }, 'Inv')
       );
     }
+    const opBtns2 = [];
+    if (midiToolAvailable('humanize')) {
+      opBtns2.push(h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Humanize timing and velocity', title: 'Add subtle timing & velocity human feel', onclick: () => applyMidiTool('humanize', { ms: 6, velAmt: 8 }) }, 'Humanize'));
+    }
+    if (midiToolAvailable('strum')) {
+      opBtns2.push(h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Strum chords', title: 'Spread chord notes into a natural strum', onclick: () => openToolPanel('strum') }, 'Strum'));
+    }
+    opBtns2.push(h('button.btn.pr-op-btn', { type: 'button', 'aria-label': 'Duplicate notes or loop', title: 'Duplicate selected notes or full clip loop · ⌘D', onclick: () => duplicateLoopOrSelected() }, 'Dup'));
+
+    const auditionBtn = h('button.btn.sm.pr-aud-btn' + (state.audition ? '.on' : ''), {
+      type: 'button',
+      'aria-label': 'Note preview audition',
+      'aria-pressed': String(!!state.audition),
+      'data-info': 'Toggle headphone note preview when clicking piano keys or editing notes',
+      onclick: () => {
+        state.audition = !state.audition;
+        if (auditionBtn.classList) auditionBtn.classList.toggle('on', state.audition);
+        if (auditionBtn.setAttribute) auditionBtn.setAttribute('aria-pressed', String(state.audition));
+        if (state.audition) auditionPitch(60, 90);
+      },
+    }, '🎧');
+
+    const zoomOutBtn = h('button.btn.sm.pr-zoom-btn', {
+      type: 'button', 'aria-label': 'Zoom out horizontally', 'data-info': 'Zoom out Piano Roll (Shift+Scroll)',
+      onclick: () => { state.zoom = Math.max(16, state.zoom / 1.3); state.dirty = true; draw(); },
+    }, '−');
+    const zoomInBtn = h('button.btn.sm.pr-zoom-btn', {
+      type: 'button', 'aria-label': 'Zoom in horizontally', 'data-info': 'Zoom in Piano Roll (Shift+Scroll)',
+      onclick: () => { state.zoom = Math.min(240, state.zoom * 1.3); state.dirty = true; draw(); },
+    }, '+');
+    const zoomFitBtn = h('button.btn.sm.pr-zoom-btn', {
+      type: 'button', 'aria-label': 'Fit notes in view', 'data-info': 'Fit all clip notes horizontally and center vertically',
+      onclick: () => fitView(),
+    }, 'Fit');
 
     const keysCv = h('canvas.pr-keys');
     const gridCv = h('canvas.pr-grid');
@@ -1411,9 +1708,11 @@
       }, '▶'));
 
     const prBar = h('div.pr-bar.pr-side-box', null,
-      h('div.pr-side-row', null, gridSel, drawBtn, quantBtn),
-      h('div.pr-side-row', null, keySel, scaleSel, foldBtn),
+      h('div.pr-side-row', null, gridSel, drawBtn),
+      h('div.pr-side-row', null, quantBtn, quantStrSel),
+      h('div.pr-side-row', null, keySel, scaleSel),
       h('div.pr-side-row.pr-ops-row', null, ...opBtns),
+      h('div.pr-side-row.pr-ops-row', null, ...opBtns2),
       h('div.pr-side-row', null, toolsSel, velEl, velDown, velUp, mpeEl));
 
     let prSideTab = 'notes';
@@ -1444,14 +1743,29 @@
       HX.clipEnv ? mkTab('env', 'Envelopes') : null);
     const side = h('div.pr-side', null, clipHdr, sideTabs, h('div.clip-panes', null, notesPane, HX.clipEnv ? envPane : null));
 
-    const prMain = h('div.pr-main', null, toolPanel, body);
+    const prTopBar = h('div.pr-top-bar', { role: 'toolbar', 'aria-label': 'Piano roll view controls' },
+      auditionBtn,
+      scaleHiBtn,
+      foldUsedBtn,
+      foldBtn,
+      h('span.pr-top-spacer'),
+      zoomOutBtn,
+      zoomInBtn,
+      zoomFitBtn);
+
+    const prMain = h('div.pr-main', null, prTopBar, toolPanel, body);
     const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, side, prMain);
 
     root.addEventListener('focusin', () => { state.focused = true; });
     root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) state.focused = false; });
 
     bindGridPointer(gridCv);
+    bindKeysPointer(keysCv);
     container.append(root);
+
+    if (HX.bindToolbarOverflow && typeof prTopBar.getBoundingClientRect === 'function') {
+      HX.bindToolbarOverflow(prTopBar, { keepFirst: 3, label: 'More' });
+    }
 
     state.root = root;
     state.keysCv = keysCv;
@@ -1465,8 +1779,8 @@
     state.quantBtn = quantBtn;
 
     if (HX.prMpeMulti && HX.prMpeMulti.mountExpressionLanes) {
-      state.lanesCtl = HX.prMpeMulti.mountExpressionLanes(prMain, {
-        initialLane: state.expressionLane,
+      const baseLanes = HX.prMpeMulti.mountExpressionLanes(prMain, {
+        initialLane: state.expressionLane === 'chance' ? 'velocity' : state.expressionLane,
         onLaneChange: (id) => { state.expressionLane = id; },
         getContextData: () => {
           const pair = currentPair();
@@ -1493,21 +1807,251 @@
         },
         onMpeChange: () => { state.dirty = true; draw(); },
       });
-      /* Collapsible Velocity / MPE drawer (Ableton-style): starts collapsed when compact so Piano Roll keeps maximum vertical height */
-      const lanesEl = prMain.querySelector('.pr-lanes');
-      const lanesTabs = lanesEl && lanesEl.querySelector('.pr-lane-tabs');
-      if (lanesEl && lanesTabs) {
-        let collapsed = HX.prefs ? HX.prefs.get('prLanesCollapsed', true) !== false : true;
+      state.lanesCtl = baseLanes;
+
+      /* Ableton Live 11/12 bottom expression drawer polish:
+         add Chance (0-100% probability) tab, drag/ramp velocity & chance drawing, and collapsible toggle (safe in mock DOM). */
+      const lanesEl = (baseLanes && baseLanes.el) || (prMain.querySelector && prMain.querySelector('.pr-lanes'));
+      const lanesTabs = lanesEl && lanesEl.querySelector && lanesEl.querySelector('.pr-lane-tabs');
+      const laneCv = lanesEl && lanesEl.querySelector && lanesEl.querySelector('.pr-lane-cv');
+      if (lanesEl && lanesTabs && laneCv && baseLanes) {
+        let rampLine = null;
+        let isChance = state.expressionLane === 'chance';
+
+        const drawChanceOrOverlay = () => {
+          const pair = currentPair();
+          if (!pair) return;
+          const w = laneCv.clientWidth || 400;
+          const ch = laneCv.clientHeight || 56;
+          if (isChance) {
+            const ctx = HX.fitCanvas ? HX.fitCanvas(laneCv, w, ch) : (laneCv.getContext && laneCv.getContext('2d'));
+            if (!ctx) return;
+            const bg0 = (HX.css && HX.css('--bg0')) || '#18181b';
+            const grid1 = (HX.css && HX.css('--grid1')) || '#2c2c34';
+            const acc = pair.track.color || '#8eaab8';
+            const tx0 = (HX.css && HX.css('--tx0')) || '#f4f4f5';
+            const mono = (HX.css && HX.css('--mono')) || 'monospace';
+            const pad = 6;
+            const plotH = Math.max(8, ch - pad * 2);
+            ctx.fillStyle = bg0;
+            ctx.fillRect(0, 0, w, ch);
+            ctx.fillStyle = grid1;
+            ctx.fillRect(0, Math.round(pad + plotH * 0.5), w, 1);
+            const notes = pair.clip.notes || [];
+            for (let i = 0; i < notes.length; i++) {
+              const n = notes[i];
+              const nx = xOfBeat(n.t);
+              if (nx < -8 || nx > w + 8) continue;
+              const prob = typeof n.probability === 'number' ? Math.max(0, Math.min(100, Math.round(n.probability))) : 100;
+              const yv = pad + (1 - prob / 100) * plotH;
+              const sel = state.selected.has(n.noteId);
+              ctx.fillStyle = acc;
+              ctx.globalAlpha = sel ? 1 : 0.78;
+              ctx.fillRect(nx, yv, 2.5, ch - pad - yv);
+              ctx.fillRect(nx - 2.5, yv - 2.5, 7, 5);
+              if (sel) {
+                ctx.fillStyle = tx0;
+                ctx.font = '9px ' + mono;
+                ctx.fillText(prob + '%', nx + 5, Math.max(10, yv + 3));
+              }
+              ctx.globalAlpha = 1;
+            }
+          } else {
+            baseLanes.draw();
+          }
+          if (rampLine && laneCv.getContext) {
+            const ctx = laneCv.getContext('2d');
+            if (ctx) {
+              ctx.save();
+              ctx.strokeStyle = (HX.css && HX.css('--acc')) || '#e0895d';
+              ctx.lineWidth = 1.5;
+              if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+              ctx.beginPath();
+              ctx.moveTo(rampLine.x0, rampLine.y0);
+              ctx.lineTo(rampLine.x1, rampLine.y1);
+              ctx.stroke();
+              if (ctx.setLineDash) ctx.setLineDash([]);
+              ctx.restore();
+            }
+          }
+        };
+
+        const chanceBtn = h('button.pr-lane-tab', {
+          type: 'button',
+          role: 'tab',
+          'data-lane': 'chance',
+          'aria-selected': String(isChance),
+          'data-info': 'Per-note Chance / Probability (0–100%) · drag bars or ⌘/⌥-drag linear ramp',
+          onclick: () => setLaneWithChance('chance'),
+        }, 'Chance');
+
+        const setLaneWithChance = (id) => {
+          if (id === 'chance') {
+            isChance = true;
+            state.expressionLane = 'chance';
+            lanesTabs.querySelectorAll('.pr-lane-tab[data-lane]').forEach((btn) => {
+              btn.setAttribute('aria-selected', btn === chanceBtn ? 'true' : 'false');
+            });
+            drawChanceOrOverlay();
+          } else {
+            isChance = false;
+            chanceBtn.setAttribute('aria-selected', 'false');
+            baseLanes.setLane(id);
+            state.expressionLane = id;
+            drawChanceOrOverlay();
+          }
+        };
+
+        /* Insert Chance right after Velocity tab */
+        const velTab = lanesTabs.querySelector('.pr-lane-tab[data-lane="velocity"]');
+        if (velTab && velTab.nextSibling) lanesTabs.insertBefore(chanceBtn, velTab.nextSibling);
+        else lanesTabs.append(chanceBtn);
+
+        /* Ensure clicking other tabs clears Chance active state */
+        lanesTabs.querySelectorAll('.pr-lane-tab[data-lane]').forEach((btn) => {
+          if (btn === chanceBtn) return;
+          btn.addEventListener('click', () => {
+            isChance = false;
+            chanceBtn.setAttribute('aria-selected', 'false');
+          });
+        });
+
+        /* Smooth drag + Cmd/Alt linear ramp drawing in Velocity & Chance lanes */
+        let laneDrag = null;
+        laneCv.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          const active = isChance ? 'chance' : baseLanes.getLane();
+          if (active !== 'velocity' && active !== 'chance') return;
+          const pair = currentPair();
+          if (!pair) return;
+          e.stopImmediatePropagation();
+          const rect = laneCv.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          const isRamp = !!(e.metaKey || e.altKey);
+          const before = cloneNotes(pair.clip.notes);
+          laneDrag = { mode: active, isRamp, x0: x, y0: y, before, changed: false };
+          if (laneCv.setPointerCapture) try { laneCv.setPointerCapture(e.pointerId); } catch (_) {}
+
+          const applyPointOrRamp = (cx, cy) => {
+            const ch = laneCv.clientHeight || 56;
+            const pad = 6;
+            const plotH = Math.max(8, ch - pad * 2);
+            const normOf = (py) => Math.max(0, Math.min(1, 1 - (py - pad) / plotH));
+            const valOf = (py) => active === 'chance'
+              ? Math.round(normOf(py) * 100)
+              : Math.max(1, Math.min(127, Math.round(1 + normOf(py) * 126)));
+
+            const notes = pair.clip.notes || [];
+            if (laneDrag.isRamp) {
+              rampLine = { x0: laneDrag.x0, y0: laneDrag.y0, x1: cx, y1: cy };
+              const b0 = beatOfX(laneDrag.x0), b1 = beatOfX(cx);
+              const loB = Math.min(b0, b1), hiB = Math.max(b0, b1);
+              const v0 = valOf(laneDrag.y0), v1 = valOf(cy);
+              const span = Math.max(1e-6, b1 - b0);
+              const hasSel = state.selected.size > 0;
+              notes.forEach((n) => {
+                if (hasSel && !state.selected.has(n.noteId)) return;
+                if (n.t >= loB - 0.05 && n.t <= hiB + 0.05) {
+                  const frac = Math.max(0, Math.min(1, (n.t - b0) / span));
+                  const v = Math.round(v0 + (v1 - v0) * frac);
+                  if (active === 'chance') n.probability = Math.max(0, Math.min(100, v));
+                  else n.vel = Math.max(1, Math.min(127, v));
+                  laneDrag.changed = true;
+                }
+              });
+            } else {
+              const beat = beatOfX(cx);
+              const v = valOf(cy);
+              const tolBeats = Math.max(0.08, 10 / Math.max(16, state.zoom));
+              let hit = null, bestD = tolBeats;
+              for (let i = notes.length - 1; i >= 0; i--) {
+                const d = Math.abs(notes[i].t - beat);
+                if (d <= bestD) { bestD = d; hit = notes[i]; }
+              }
+              if (!hit) {
+                for (let i = notes.length - 1; i >= 0; i--) {
+                  if (beat >= notes[i].t && beat <= notes[i].t + notes[i].len) { hit = notes[i]; break; }
+                }
+              }
+              if (hit) {
+                if (active === 'chance') hit.probability = v;
+                else hit.vel = v;
+                laneDrag.changed = true;
+              }
+            }
+            state.dirty = true;
+            draw();
+            drawChanceOrOverlay();
+          };
+          applyPointOrRamp(x, y);
+
+          const onMove = (ev) => {
+            if (!laneDrag) return;
+            const r = laneCv.getBoundingClientRect();
+            applyPointOrRamp(ev.clientX - r.left, ev.clientY - r.top);
+          };
+          const onUp = () => {
+            laneCv.removeEventListener('pointermove', onMove);
+            laneCv.removeEventListener('pointerup', onUp);
+            laneCv.removeEventListener('pointercancel', onCancel);
+            rampLine = null;
+            if (!laneDrag) return;
+            const d = laneDrag;
+            laneDrag = null;
+            if (!d.changed) { drawChanceOrOverlay(); return; }
+            const after = cloneNotes(pair.clip.notes);
+            const edits = [];
+            after.forEach((n) => {
+              const b = d.before.find((o) => o.noteId === n.noteId);
+              if (!b || !n.noteId) return;
+              if (d.mode === 'chance' && n.probability !== b.probability) {
+                edits.push({ noteId: n.noteId, probability: n.probability });
+              } else if (d.mode === 'velocity' && n.vel !== b.vel) {
+                edits.push({ noteId: n.noteId, velocity: n.vel });
+              }
+            });
+            pair.clip.notes = cloneNotes(d.before);
+            if (edits.length) {
+              const lbl = d.mode === 'chance'
+                ? (d.isRamp ? 'Chance ramp' : 'Edit note probability')
+                : (d.isRamp ? 'Velocity ramp' : 'Edit note velocity');
+              commitGesture(pair.track, pair.clip, lbl, d.before, { edits, afterNotes: after });
+            }
+            drawChanceOrOverlay();
+          };
+          const onCancel = () => {
+            laneCv.removeEventListener('pointermove', onMove);
+            laneCv.removeEventListener('pointerup', onUp);
+            laneCv.removeEventListener('pointercancel', onCancel);
+            rampLine = null;
+            if (laneDrag) { pair.clip.notes = cloneNotes(laneDrag.before); laneDrag = null; }
+            state.dirty = true;
+            draw();
+          };
+          laneCv.addEventListener('pointermove', onMove);
+          laneCv.addEventListener('pointerup', onUp);
+          laneCv.addEventListener('pointercancel', onCancel);
+        }, true);
+
+        state.lanesCtl = {
+          el: lanesEl,
+          getLane: () => (isChance ? 'chance' : baseLanes.getLane()),
+          setLane: setLaneWithChance,
+          draw: drawChanceOrOverlay,
+        };
+
+        let collapsed = HX.prefs ? HX.prefs.get('prLanesCollapsed', false) === true : false;
         const syncCollapse = () => {
-          lanesEl.classList.toggle('collapsed', collapsed);
+          if (lanesEl.classList) lanesEl.classList.toggle('collapsed', collapsed);
           togBtn.textContent = collapsed ? '▴ Show' : '▾ Hide';
-          togBtn.setAttribute('aria-expanded', String(!collapsed));
+          if (togBtn.setAttribute) togBtn.setAttribute('aria-expanded', String(!collapsed));
           state.dirty = true;
           requestAnimationFrame(draw);
         };
         const togBtn = h('button.pr-lane-tab.pr-lane-tog', {
           type: 'button',
-          'data-info': 'Show or hide the Velocity & MPE expression lane below the Piano Roll',
+          'data-info': 'Show or hide the Velocity, Chance & MPE expression lane below the Piano Roll',
           onclick: () => {
             collapsed = !collapsed;
             if (HX.prefs) HX.prefs.set('prLanesCollapsed', collapsed);
@@ -1560,6 +2104,21 @@
     }
   });
 
+  if (HX.on) {
+    HX.on('song-key', (ev) => {
+      if (!ev || ev.source === 'pianoroll') return;
+      relayoutRows(() => {
+        state.scaleRoot = ((parseInt(ev.root, 10) || 0) % 12 + 12) % 12;
+        state.scaleId = ev.scaleId || 'none';
+        if (state.scaleId !== 'none') { state.lastScaleId = state.scaleId; state.scaleHighlight = true; }
+        state.scaleTouched = true;
+      });
+      if (state._syncKeySel) state._syncKeySel();
+      state.dirty = true;
+      draw();
+    });
+  }
+
   HX.pianoRoll = {
     mount,
     draw,
@@ -1571,12 +2130,15 @@
     transposeSelected,
     deleteSelected,
     duplicateSelected,
+    duplicateLoopOrSelected,
     adjustVelocitySelected,
     drawNewNote,
     moveSelected,
     resizeSelected,
     snapPitch,
     visiblePitches,
+    fitView,
+    auditionPitch,
     maxScrollY,
     clampScrollY,
     relayoutRows,

@@ -27,7 +27,13 @@
     insPages[t.id] = page;
     const slice = t.devices.slice(page * perPage, (page + 1) * perPage);
     slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { title: d.name, 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), h('span.ins-lbl', null, d.name))));
-    const addSlot = () => h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, h('span.ins-lbl', null, '+ Add plugin'));
+    const addPluginHere = (e) => {
+      e.stopPropagation();
+      show();
+      const anchor = e.currentTarget;
+      if (HX.openDevicePicker) HX.openDevicePicker(t, anchor);
+    };
+    const addSlot = () => h('div.ins.empty', { onclick: addPluginHere, 'data-info': 'Add plugin to ' + t.name }, h('span.ins-lbl', null, '+ Add plugin'));
     if (needPager) {
       for (let i = slice.length; i < perPage; i++) ins.append(addSlot());
       ins.append(addSlot());
@@ -108,12 +114,100 @@
     return (x < 0 ? 'A ' : 'B ') + Math.round(Math.abs(x) * 100) + '%';
   }
 
-  /* ── track freeze / unfreeze ── */
+  /* ── track freeze / unfreeze & bounce in place ── */
   HX.toggleFreeze = function (t) {
     if (!t || t.isMaster || t.isReturn) return;
     const next = !t.frozen;
     return HX.edit({ trackId: t.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + t.name);
   };
+
+  HX.bounceTrackInPlace = async function (t, opts) {
+    if (!t || t.isMaster || t.isReturn) return null;
+    const sess = S.session;
+    const sr = (sess && Number(sess.sampleRate)) || 48000;
+    const bpm = (sess && Number(sess.bpm)) || 120;
+    const toSec = (beats) => (typeof HX.beatsToSec === 'function' ? HX.beatsToSec(beats) : (beats * 60) / bpm);
+    const clips = Array.isArray(t.clips) ? t.clips : [];
+    let startBeats = 0;
+    let endBeats = 0;
+    if (clips.length) {
+      startBeats = Math.min(...clips.map((c) => Math.max(0, Number(c && c.start) || 0)));
+      endBeats = Math.max(...clips.map((c) => (Number(c && c.start) || 0) + Math.max(0.25, Number(c && c.len) || 0)));
+    }
+    const startSamples = Math.max(0, Math.round(toSec(startBeats) * sr));
+    const fallbackSec = (sess && Number(sess.lengthSec)) || 8;
+    const endSamples = Math.max(startSamples + 1, Math.round((endBeats > startBeats ? toSec(endBeats) : fallbackSec) * sr));
+    const safeName = String(t.name || t.id || 'track').trim().replace(/[^\w.-]+/g, '_') || 'track';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const baseDir = (sess && (sess.exportDir || sess.dir))
+      ? String(sess.exportDir || sess.dir).replace(/\/+$/, '')
+      : '~/Music/HypnoMix Exports';
+    const suffix = opts && opts.flatten ? '_flat_' : '_bounce_';
+    const outPath = baseDir + '/' + safeName + suffix + stamp + '.wav';
+    const args = {
+      track_id: String(t.id),
+      path: outPath,
+      start_samples: startSamples,
+      end_samples: endSamples,
+      bit_depth: 24,
+      wait_ms: 60000,
+    };
+
+    if (HX.mcp && HX.mcp.connected && t.real) {
+      if (HX.mcp.has && !HX.mcp.has('track_bounce')) {
+        HX.toast && HX.toast('This engine does not support track_bounce yet', 3200);
+        return null;
+      }
+      HX.toast && HX.toast((opts && opts.flatten ? 'Flattening ' : 'Bouncing ') + t.name + '…', 2400);
+      try {
+        const res = await HX.mcp.call('track_bounce', args);
+        if (HX.liveEngine && typeof HX.liveEngine.refresh === 'function') {
+          await HX.liveEngine.refresh().catch(() => {});
+        }
+        HX.toast && HX.toast((opts && opts.flatten ? 'Flattened ' : 'Bounced ') + t.name + ' → ' + outPath, 3200);
+        return res;
+      } catch (e) {
+        HX.toast && HX.toast('Bounce failed: ' + e.message, 4000);
+        throw e;
+      }
+    }
+
+    HX.log && HX.log('mock', 'track_bounce ' + JSON.stringify(args));
+    HX.toast && HX.toast((opts && opts.flatten ? 'Flattened ' : 'Bounced ') + t.name + ' in place (Demo)', 2400);
+    return { ok: true, demo: true, track_id: String(t.id), path: outPath };
+  };
+
+  function syncTrackLatencyBadge(t, r) {
+    if (!r || !r.latSlot) return;
+    r.latSlot.innerHTML = '';
+    const badge = (HX.lowLatency && typeof HX.lowLatency.trackBadge === 'function')
+      ? HX.lowLatency.trackBadge(t)
+      : null;
+    if (badge) {
+      r.latSlot.append(badge);
+      r.latSlot.hidden = false;
+    } else {
+      r.latSlot.hidden = true;
+    }
+  }
+
+  function setTrackMonitorMode(t, mode) {
+    if (!t || t.isMaster || t.isReturn) return Promise.resolve();
+    if (HX.cueMon && typeof HX.cueMon.setTrackMonitor === 'function') {
+      return HX.cueMon.setTrackMonitor(t, mode).catch((err) => {
+        HX.toast && HX.toast('Monitor: ' + err.message, 3000);
+      });
+    }
+    t.monitor = mode;
+    if (HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('track_set_monitoring'))) {
+      return HX.mcp.call('track_set_monitoring', { track_id: String(t.id), mode })
+        .then(() => HX.emit('param', { trackId: t.id, param: 'monitor', value: mode }))
+        .catch((err) => { HX.toast && HX.toast('Monitor: ' + err.message, 3000); });
+    }
+    HX.log && HX.log('mock', 'track_set_monitoring ' + JSON.stringify({ track_id: String(t.id), mode }));
+    HX.emit('param', { trackId: t.id, param: 'monitor', value: mode });
+    return Promise.resolve({ trackId: t.id, mode });
+  }
 
   /* ── pre/post fader send toggle (separate helper for clean merges) ── */
   function sendPosButton(t, s) {
@@ -315,6 +409,21 @@
       addGrp, streamAddEl, resetPkBtn);
     const mxRow = h('div.mx-row');
     const mx = h('div.mx', null, mxRow);
+    mx.addEventListener('wheel', (e) => {
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
+      if (Math.abs(raw) < 0.01) return;
+      e.preventDefault();
+      const cur = parseInt(widthSlider.value, 10) || curStripW;
+      const step = HX.clamp(Math.round(-raw * 0.22), -24, 24) || (raw < 0 ? 4 : -4);
+      const w = Math.max(80, Math.min(320, cur + step));
+      fixedStripW = true;
+      root.classList.add('fixed-w');
+      if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
+      widthSlider.value = String(w);
+      widthVal.textContent = w + 'px';
+      if (HX.prefs) HX.prefs.set('mixStripW', w);
+    }, { passive: false });
     S.session.tracks.forEach((t, i) => {
       if (HX.groups && HX.groups.hidden(t)) return;
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
@@ -475,6 +584,7 @@
       e.preventDefault();
       if (!HX.openContextMenu) return;
       HX.select(t.id);
+      const curMon = String(t.monitor || 'auto').toLowerCase();
       HX.openContextMenu(e.clientX, e.clientY, [
         { header: t.name },
         !t.isMaster && { label: 'Rename Track', kbd: '⌘R', run: () => { const next = typeof prompt === 'function' ? prompt('Rename track:', t.name) : null; if (next && next.trim()) HX.edit({ trackId: t.id, param: 'name' }, next.trim(), 'Rename ' + t.name); } },
@@ -484,6 +594,15 @@
         !t.isMaster && { label: 'Reset Pan to Center', run: () => HX.edit({ trackId: t.id, param: 'pan' }, 0, t.name + ' pan C') },
         !t.isMaster && { label: t.mute ? 'Unmute' : 'Mute', kbd: 'M', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
         !t.isMaster && { label: t.solo ? 'Unsolo' : 'Solo', kbd: 'S', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
+        !t.isMaster && !t.isReturn && { sep: true },
+        !t.isMaster && !t.isReturn && { label: t.frozen ? 'Unfreeze Track' : 'Freeze Track', checked: !!t.frozen, run: () => HX.toggleFreeze(t) },
+        !t.isMaster && !t.isReturn && t.frozen && { label: 'Flatten Frozen Track', run: () => HX.bounceTrackInPlace(t, { flatten: true }) },
+        !t.isMaster && !t.isReturn && { label: 'Bounce Track in Place', run: () => HX.bounceTrackInPlace(t) },
+        !t.isMaster && !t.isReturn && { sep: true },
+        !t.isMaster && !t.isReturn && { header: 'Input Monitoring' },
+        !t.isMaster && !t.isReturn && { label: 'Input Monitoring: In', checked: curMon === 'input' || curMon === 'in', run: () => setTrackMonitorMode(t, 'input') },
+        !t.isMaster && !t.isReturn && { label: 'Input Monitoring: Auto', checked: curMon === 'auto', run: () => setTrackMonitorMode(t, 'auto') },
+        !t.isMaster && !t.isReturn && { label: 'Input Monitoring: Off', checked: curMon === 'disk' || curMon === 'off', run: () => setTrackMonitorMode(t, 'disk') },
         { sep: true },
         { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
         { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
@@ -525,6 +644,9 @@
     if (HX.ioRouting && !t.isMaster) {
       const ioSec = HX.ioRouting.renderSection(t);
       if (ioSec) el.append(ioSec);
+    } else if (t.isMaster && HX.cueMon && typeof HX.cueMon.renderMasterSection === 'function') {
+      r.cueSec = HX.cueMon.renderMasterSection(t);
+      if (r.cueSec) el.append(r.cueSec);
     }
     // fader + meter
     const scale = h('div.scale');
@@ -595,7 +717,17 @@
       r.delayRow = h('div.s-delay', null, delayInp, h('span.unit', null, 'ms'));
       r.delayRow.hidden = !showDelay;
     }
-    el.append(h('div.s-foot', null, r.peak, r.vol, row, xfRow, r.delayRow || null, h('div.num-id', null, String(num))));
+    if (!t.isMaster && !t.isReturn && HX.cueMon && typeof HX.cueMon.renderMonitorPills === 'function') {
+      r.monPills = HX.cueMon.renderMonitorPills(t);
+      if (r.monPills && r.monPills.style) {
+        r.monPills.style.width = '100%';
+        r.monPills.style.maxWidth = '100%';
+      }
+    }
+    if (!t.isReturn) {
+      r.latSlot = h('div.s-lat', { hidden: true, style: { display: 'flex', justifyContent: 'center', minWidth: '0' } });
+    }
+    el.append(h('div.s-foot', null, r.peak, r.vol, r.latSlot || null, row, r.monPills || null, xfRow, r.delayRow || null, h('div.num-id', null, String(num))));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
@@ -632,8 +764,23 @@
     });
     if (r.pan) { r.pan._set((t.pan + 1) / 2); r.panV.textContent = HX.fmtPan(t.pan); }
     r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
-    r.s && (r.s.classList.toggle('on', t.solo), r.s.setAttribute('aria-pressed', String(!!t.solo)));
+    if (r.s) {
+      const isCueMode = !!(HX.cueMon && typeof HX.cueMon.getState === 'function' && HX.cueMon.getState().soloMode === 'cue');
+      r.s.classList.toggle('on', !!t.solo);
+      r.s.classList.toggle('cue-mode', isCueMode);
+      r.s.setAttribute('aria-pressed', String(!!t.solo));
+      r.s.textContent = isCueMode ? '🎧' : 'S';
+      const soloTip = isCueMode
+        ? 'Headphone Cue / PFL preview · click to audition in headphones · Alt-click for exclusive cue'
+        : 'Solo · Alt-click for exclusive solo';
+      r.s.setAttribute('data-info', soloTip);
+      r.s.setAttribute('title', soloTip);
+      r.s.setAttribute('aria-label', (isCueMode ? 'Headphone Cue ' : 'Solo ') + t.name);
+    }
     r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
+    if (r.monPills && typeof r.monPills._sync === 'function') r.monPills._sync(t);
+    if (r.cueSec && typeof r.cueSec._sync === 'function') r.cueSec._sync();
+    syncTrackLatencyBadge(t, r);
     r.el.classList.toggle('frozen', !!t.frozen);
     if (r.frz) {
       r.frz.classList.toggle('on', !!t.frozen);
@@ -665,6 +812,19 @@
   HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
   HX.on('io-routing-vis', () => { root && render(); });
   HX.on('io-routing', () => { root && render(); });
+  HX.on('cue-monitor', () => {
+    if (!S.session) return;
+    HX.allTracks().forEach(sync);
+  });
+  HX.on('low-latency', () => {
+    if (!S.session) return;
+    for (const id in refs) {
+      const t = HX.track(id);
+      if (t && refs[id].ins) fillInserts(refs[id].ins, t, currentInsSlots);
+    }
+    HX.allTracks().forEach(sync);
+    raf(syncStripGrid);
+  });
 
   /* a WeakMap: a strip that is re-built (every structural change) takes its canvas context with it */
   const ctxs = new WeakMap();

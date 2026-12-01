@@ -99,21 +99,21 @@
   function snapshotCurrentAsDefault() {
     const S = HX.S || {};
     const sess = S.session || {};
-    const tracks = Array.isArray(S.tracks)
-      ? S.tracks
-          .filter((t) => t && !t.isMaster && t.kind !== 'master')
-          .map((t) => ({
-            name: t.name || 'Track',
-            kind: t.kind || 'audio',
-            color: t.color || '#61afef',
-          }))
-      : [];
+    const rawTracks = Array.isArray(sess.tracks) ? sess.tracks : (Array.isArray(S.tracks) ? S.tracks : []);
+    const tracks = rawTracks
+      .filter((t) => t && !t.isMaster && t.kind !== 'master')
+      .map((t) => ({
+        name: t.name || 'Track',
+        kind: t.kind || 'audio',
+        color: t.color || '#61afef',
+      }));
+    const sig = Array.isArray(sess.sig) ? sess.sig : (Array.isArray(sess.timeSig) ? sess.timeSig : [4, 4]);
     const tpl = {
       id: 'default',
       name: (sess.name ? sess.name + ' (Default)' : 'Default Template'),
       description: 'Saved default template (' + tracks.length + ' tracks).',
       tempo: Number(sess.tempo) || 120,
-      timeSig: Array.isArray(sess.timeSig) ? sess.timeSig.slice(0, 2) : [4, 4],
+      timeSig: sig.slice(0, 2),
       tracks,
       savedAt: new Date().toISOString(),
     };
@@ -131,25 +131,36 @@
     if (tpl.tempo) S.session.tempo = tpl.tempo;
     if (Array.isArray(tpl.timeSig) && tpl.timeSig.length === 2) {
       S.session.timeSig = tpl.timeSig.slice(0, 2);
+      S.session.sig = tpl.timeSig.slice(0, 2);
+    }
+    const built = (tpl.tracks || []).map((t, idx) => ({
+      id: 'tpl-' + tpl.id + '-' + (idx + 1),
+      name: t.name,
+      kind: t.kind || 'audio',
+      color: t.color || '#61afef',
+      volume: 0,
+      faderDb: 0,
+      pan: 0,
+      mute: false,
+      solo: false,
+      arm: false,
+      regions: [],
+      clips: [],
+      sends: (S.session.returns || []).map((r) => ({ id: r.id, db: -60 })),
+      devices: [],
+      meter: { rms: -60, pk: -60, clip: false, pkT: 0 },
+    }));
+    if (Array.isArray(S.session.tracks)) {
+      S.session.tracks = built;
+      if (S.ui && built.length) S.ui.trackId = built[0].id;
     }
     if (Array.isArray(S.tracks)) {
       const master = S.tracks.find((t) => t && (t.isMaster || t.kind === 'master'));
-      const built = (tpl.tracks || []).map((t, idx) => ({
-        id: 'tpl-' + tpl.id + '-' + (idx + 1),
-        name: t.name,
-        kind: t.kind || 'audio',
-        color: t.color || '#61afef',
-        volume: 0,
-        pan: 0,
-        mute: false,
-        solo: false,
-        arm: false,
-        regions: [],
-        devices: [],
-      }));
-      if (master) built.push(master);
-      S.tracks = built;
+      const copy = built.slice();
+      if (master) copy.push(master);
+      S.tracks = copy;
     }
+    if (HX.arrange) HX.arrange.dirty = true;
     if (HX.emit) {
       HX.emit('session');
       HX.emit('tracks');
@@ -197,7 +208,9 @@
         return { ok: false, error: e.message, copied: [], already_local: [], missing: [] };
       }
     }
-    const tracks = (HX.S && Array.isArray(HX.S.tracks)) ? HX.S.tracks : [];
+    const tracks = (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks))
+      ? HX.S.session.tracks
+      : ((HX.S && Array.isArray(HX.S.tracks)) ? HX.S.tracks : []);
     const localFiles = tracks
       .filter((t) => t && !t.isMaster && t.kind !== 'master')
       .map((t) => 'interchange/demo/audiofiles/' + (t.name || 'track').toLowerCase().replace(/\s+/g, '_') + '.wav');

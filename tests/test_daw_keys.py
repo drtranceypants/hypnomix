@@ -107,7 +107,7 @@ def run_js(case, body, files):
 
 
 GRID = r"""
-var grid = viewSession.kids[0].kids[0];
+var grid = viewSession.all(function (k) { return k.cls && k.cls.indexOf('sg') >= 0; })[0];
 function slots_() { return grid.all(function (k) { return k.cls.indexOf('slot') >= 0; }); }
 function slot(key) { return slots_().filter(function (s) { return s.dataset.key === key; })[0]; }
 function stops() { return slots_().filter(function (s) { return s.tabIndex === 0; }).map(function (s) { return s.dataset.key; }); }
@@ -147,7 +147,7 @@ keyboard = false; calls = []; slot('a:0').focus(); var sp = key(' '); out.mouseS
 keyboard = true;
 /* a poll that changes the grid draws it again: the focus and the Tab stop stay on the same slot */
 slot('b:1').focus(); slots.c = { 1: { slot: 1, name: 'Chords', state: 'stopped' } }; HX.emit('cues-structure');
-out.afterRedraw = { focus: document.activeElement.dataset.key, stops: stops(), inGrid: viewSession.kids[0].kids[0].contains(document.activeElement) };
+out.afterRedraw = { focus: document.activeElement.dataset.key, stops: stops(), inGrid: grid.contains(document.activeElement) };
 print(JSON.stringify(out));
 """, self.FILES)
         self.assertEqual(r["n"], 9)

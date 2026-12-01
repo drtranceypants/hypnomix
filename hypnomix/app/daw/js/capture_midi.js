@@ -75,11 +75,14 @@
     return NOTE_NAMES[((p % 12) + 12) % 12] + (Math.floor(p / 12) - 1);
   }
 
+  const getS = () => HX.S || HX.state;
+  const getTracks = (st) => (st && st.session && Array.isArray(st.session.tracks) ? st.session.tracks : ((st && st.tracks) || []));
+
   function selectedMidiTrack(explicitTrackId) {
-    const st = HX.state;
+    const st = getS();
     if (!st) return null;
     const tid = explicitTrackId != null ? explicitTrackId : (st.ui && st.ui.trackId);
-    const t = HX.track ? HX.track(tid) : (st.tracks || []).find((x) => x.id === tid);
+    const t = HX.track ? HX.track(tid) : getTracks(st).find((x) => x.id === tid);
     if (t && t.kind === 'midi') return t;
     return null;
   }
@@ -87,9 +90,9 @@
   function previewTrackId() {
     const t = selectedMidiTrack();
     if (t) return t.id;
-    const st = HX.state;
+    const st = getS();
     if (st && st.ui && st.ui.trackId) return st.ui.trackId;
-    const firstMidi = st && (st.tracks || []).find((x) => x.kind === 'midi');
+    const firstMidi = getTracks(st).find((x) => x.kind === 'midi');
     return firstMidi ? firstMidi.id : 't1';
   }
 
@@ -219,14 +222,15 @@
   H.midiClipCapture = {
     undo: 'capture midi',
     get: (op) => {
-      const t = HX.track ? HX.track(op.trackId) : (HX.state && (HX.state.tracks || []).find((x) => x.id === op.trackId));
+      const st = getS();
+      const t = HX.track ? HX.track(op.trackId) : getTracks(st).find((x) => x.id === op.trackId);
       if (!t || !t.clips) return null;
       const c = t.clips.find((x) => x.id === op.key);
       return c ? { clip: cloneClip(c) } : null;
     },
     apply(op, v) {
-      const st = HX.state;
-      const t = HX.track ? HX.track(op.trackId) : (st && (st.tracks || []).find((x) => x.id === op.trackId));
+      const st = getS();
+      const t = HX.track ? HX.track(op.trackId) : getTracks(st).find((x) => x.id === op.trackId);
       if (!t) return;
       t.clips = t.clips || [];
       if (v && v.clip) {
@@ -255,7 +259,7 @@
       if (HX.toast) HX.toast('No recent MIDI notes to capture', 2200);
       return null;
     }
-    const st = HX.state;
+    const st = getS();
     const tempo = (opts && opts.tempo) || (st && st.session && st.session.tempo) || 120;
     const beatsPerMs = tempo / 60000;
     const t0 = events[0].startMs;

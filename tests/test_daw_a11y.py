@@ -35,8 +35,8 @@ class _IndexDomParser(HTMLParser):
                 return "viewTabs"
             if attrs.get("id") == "transport":
                 return "transport"
-            if "top-right" in attrs.get("class", "").split():
-                return "top-right"
+            if attrs.get("id") == "topbarRow1":
+                return "topbar-right"
         return None
 
     def handle_starttag(self, tag, attrs_list):
@@ -84,10 +84,10 @@ class TestDawA11y(unittest.TestCase):
         self.assertEqual(self.dom.positive_tabindex, [], "positive tabindex breaks natural Tab order")
         regions = [r for r, _, _ in self.dom.topbar_focusables]
         self.assertIn("viewTabs", regions)
+        self.assertIn("topbar-right", regions)
         self.assertIn("transport", regions)
-        self.assertIn("top-right", regions)
-        # All viewTabs controls appear before all transport controls, which appear before all top-right controls
-        order = {"viewTabs": 0, "transport": 1, "top-right": 2}
+        # 2-row top bar visual order: row 1 viewTabs -> row 1 right utilities -> row 2 transport
+        order = {"viewTabs": 0, "topbar-right": 1, "transport": 2}
         indices = [order[r] for r in regions]
         self.assertEqual(indices, sorted(indices), f"top-bar Tab order out of visual order: {self.dom.topbar_focusables}")
 

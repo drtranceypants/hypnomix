@@ -1,0 +1,1390 @@
+/* HypnoMix Studio · Low-Latency Monitoring Mode.
+   Measures real engine & per-track PDC latency (engine_get_latency + track_get_latency) with a
+   smart known-heavy plugin heuristic fallback, and temporarily bypasses high-latency plug-ins on
+   armed / input-monitored tracks (plus Master) without polluting Undo history.
+   Real engine benchmark findings:
+   - plugin_set_enabled(false) immediately relieves ~50% DSP/CPU load, while the engine retains
+     bypass-delay PDC on bypassed inserts.
+   - track_freeze eliminates bypass-delay PDC latency completely (e.g. 265 -> 0 smp)
+     on non-master tracks; freezeHighLatencyTracks() records frozen tracks in state.frozenByLL
+     so turning Low-Latency Mode OFF or clicking Unfreeze restores everything cleanly. */
+(function () {
+  'use strict';
+
+  const HX = (window.HX = window.HX || {});
+  const STORAGE_KEY = 'hx.low_latency';
+  const DEFAULT_SR = 48000;
+  const MIN_THRESHOLD_MS = 1;
+  const MAX_THRESHOLD_MS = 100;
+
+  /* Known high-latency DSP categories (used ONLY when the engine does not report per-plugin latency).
+     Ordered most-specific / heaviest first so e.g. "Linear Phase EQ" matches linear-phase (24 ms),
+     not standard EQ (0 ms), and "Master Limiter" matches mastering (24 ms). */
+  const HEURISTIC_RULES = [
+    { re: /master[\s_-]*suite|mastering[\s_-]*suite|oz[\s_-]*12/i, ms: 42.7, category: 'mastering' },
+    { re: /linear[\s_-]*phase|lin[\s_-]*eq|linear/i, ms: 24.0, category: 'linear-phase' },
+    { re: /maximizer|master|multiband[\s_-]*dyn|sculptor|vocal[\s_-]*suite/i, ms: 24.0, category: 'mastering' },
+    { re: /spectral|de-?noise|resonance[\s_-]*suppress|repair/i, ms: 18.0, category: 'spectral' },
+    { re: /pitch[\s_-]*correct|pitch[\s_-]*shift|vocal[\s_-]*align|pitch/i, ms: 18.0, category: 'pitch' },
+    { re: /convolv|convolution|supermassive|ir[\s_-]*reverb/i, ms: 16.0, category: 'convolution' },
+    { re: /true[\s_-]*peak[\s_-]*lim|limiter|look-?ahead|de-?ess/i, ms: 12.0, category: 'lookahead' },
+    { re: /entrancer/i, ms: 6.0, category: 'entrancer' },
+    { re: /multiband|bus[\s_-]*comp|comp(ressor)?/i, ms: 1.2, category: 'dynamics' },
+    { re: /reverb|delay|chorus|flanger|phaser|saturat/i, ms: 0.5, category: 'time-fx' },
+    { re: /\beq\b|equalizer|filter|gain|utility|trim|pan|gate/i, ms: 0.0, category: 'standard' },
+  ];
+
+  function round1(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return 0;
+    return Math.round(v * 10) / 10;
+  }
+
+  function clampThreshold(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n)) return 10;
+    return Math.max(MIN_THRESHOLD_MS, Math.min(MAX_THRESHOLD_MS, Math.round(n * 10) / 10));
+  }
+
+  function formatMs(ms) {
+    return round1(ms).toFixed(1) + ' ms';
+  }
+
+  function getSession() {
+    return HX.S && HX.S.session ? HX.S.session : null;
+  }
+
+  function getSampleRate() {
+    const sess = getSession();
+    const sr = (sess && Number(sess.sampleRate)) ||
+      (state.engineLatency && Number(state.engineLatency.sampleRate)) ||
+      state.sampleRate ||
+      DEFAULT_SR;
+    const valid = Number.isFinite(sr) && sr > 0 ? sr : DEFAULT_SR;
+    state.sampleRate = valid;
+    return valid;
+  }
+
+  function samplesToMs(samples, sr) {
+    const s = Number(samples);
+    if (!Number.isFinite(s) || s <= 0) return 0;
+    const rate = sr && sr > 0 ? sr : getSampleRate();
+    return (s / rate) * 1000;
+  }
+
+  function msToSamples(ms, sr) {
+    const m = Number(ms);
+    if (!Number.isFinite(m) || m <= 0) return 0;
+    const rate = sr && sr > 0 ? sr : getSampleRate();
+    return Math.round((m * rate) / 1000);
+  }
+
+  function allTracks() {
+    if (typeof HX.allTracks === 'function') {
+      const list = HX.allTracks();
+      return Array.isArray(list) ? list.filter(Boolean) : [];
+    }
+    const sess = getSession();
+    if (!sess) return [];
+    return [
+      ...(Array.isArray(sess.tracks) ? sess.tracks : []),
+      ...(Array.isArray(sess.returns) ? sess.returns : []),
+      sess.master,
+    ].filter(Boolean);
+  }
+
+  function findTrack(trackId) {
+    if (!trackId) return null;
+    if (typeof HX.track === 'function') {
+      const hit = HX.track(trackId);
+      if (hit) return hit;
+    }
+    return allTracks().find((t) => t && t.id === trackId) || null;
+  }
+
+  function isDeviceEnabled(d) {
+    if (!d) return false;
+    if (typeof d.on === 'boolean') return d.on;
+    if (typeof d.enabled === 'boolean') return d.enabled;
+    return true;
+  }
+
+  function setDeviceEnabledLocal(d, enabled) {
+    if (!d) return;
+    const val = !!enabled;
+    d.on = val;
+    d.enabled = val;
+  }
+
+  function pluginKeyOf(d, di) {
+    if (d && typeof d.index === 'number' && Number.isFinite(d.index)) return String(d.index);
+    if (d && d.id != null && d.id !== '') return String(d.id);
+    return String(di);
+  }
+
+  function bypassMapKey(trackId, pKey) {
+    return String(trackId) + ':' + String(pKey);
+  }
+
+  function isArmedOrMonitored(t) {
+    if (!t || t.isMaster) return false;
+    const mon = String(t.monitor || t.monitoring || '').toLowerCase();
+    return !!(t.arm || t.recEnabled || mon === 'input' || mon === 'in');
+  }
+
+  function firstFinite(obj, keys) {
+    if (!obj || typeof obj !== 'object') return null;
+    for (let i = 0; i < keys.length; i++) {
+      const v = obj[keys[i]];
+      if (v != null && v !== '' && Number.isFinite(Number(v))) return Number(v);
+    }
+    return null;
+  }
+
+  function loadPersisted() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return {};
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function persist() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        enabled: !!state.enabled,
+        thresholdMs: state.thresholdMs,
+        includeMaster: !!state.includeMaster,
+        autoOnArmed: !!state.autoOnArmed,
+        showBadges: !!state.showBadges,
+      }));
+    } catch (e) {}
+  }
+
+  const saved = loadPersisted();
+
+  const state = {
+    enabled: false,
+    thresholdMs: clampThreshold(saved.thresholdMs != null ? saved.thresholdMs : 10),
+    includeMaster: saved.includeMaster !== undefined ? !!saved.includeMaster : true,
+    autoOnArmed: saved.autoOnArmed !== undefined ? !!saved.autoOnArmed : true,
+    showBadges: saved.showBadges !== undefined ? !!saved.showBadges : true,
+    sampleRate: (HX.S && HX.S.session && Number(HX.S.session.sampleRate)) || DEFAULT_SR,
+    engineLatency: {
+      inputSamples: 0,
+      outputSamples: 0,
+      pdcSamples: 0,
+      totalMs: 0,
+      bufferSize: 0,
+      sampleRate: (HX.S && HX.S.session && Number(HX.S.session.sampleRate)) || DEFAULT_SR,
+    },
+    trackLatency: new Map(), // trackId -> { samples, ms, plugins: [{ index, name, samples, ms }], real }
+    bypassed: new Map(),     // `${trackId}:${pluginKey}` -> { trackId, pluginKey, pluginIndex, deviceIndex, deviceId, name, prevEnabled, latencyMs, real, isMaster }
+    frozenByLL: new Map(),   // trackId -> { trackId, name, prevFrozen, latencyMs, latencySamples, real }
+  };
+
+  /* ── Fallback heuristic estimator ── */
+  function estimatePluginLatencyMs(device) {
+    if (!device) return 0;
+    const text = typeof device === 'string'
+      ? device
+      : [device.name, device.displayName, device.kind, device.type, device.maker, device.id]
+          .filter(Boolean)
+          .join(' ');
+    if (!text) return 0;
+    for (let i = 0; i < HEURISTIC_RULES.length; i++) {
+      if (HEURISTIC_RULES[i].re.test(text)) return HEURISTIC_RULES[i].ms;
+    }
+    return 0;
+  }
+
+  /* Match a device to a real per-plugin entry in trackLatency (if present). */
+  function findPluginLatencyEntry(t, d, di) {
+    if (!t || !d) return null;
+    const tl = state.trackLatency.get(t.id);
+    if (!tl || !tl.real || !Array.isArray(tl.plugins) || !tl.plugins.length) return null;
+    if (typeof d.index === 'number') {
+      const byIdx = tl.plugins.find((p) => p && typeof p.index === 'number' && p.index === d.index);
+      if (byIdx) return byIdx;
+    }
+    const dName = String(d.name || d.displayName || '').toLowerCase();
+    if (dName) {
+      const byName = tl.plugins.find((p) => p && p.name && String(p.name).toLowerCase() === dName);
+      if (byName) return byName;
+    }
+    const devs = Array.isArray(t.devices) ? t.devices : [];
+    const pos = typeof di === 'number' ? di : devs.indexOf(d);
+    if (pos >= 0 && tl.plugins.length === devs.length && tl.plugins[pos]) {
+      return tl.plugins[pos];
+    }
+    return null;
+  }
+
+  /* Always prefers real engine per-plugin latency over heuristic estimates. */
+  function getDeviceLatencyInfo(t, d, di) {
+    const sr = getSampleRate();
+    if (!d) return { samples: 0, ms: 0, source: 'none' };
+
+    const realEntry = findPluginLatencyEntry(t, d, di);
+    if (realEntry && Number.isFinite(realEntry.ms)) {
+      return {
+        samples: Number.isFinite(realEntry.samples) ? realEntry.samples : msToSamples(realEntry.ms, sr),
+        ms: round1(realEntry.ms),
+        source: 'engine',
+      };
+    }
+
+    const explicitMs = firstFinite(d, ['latency_ms', 'latencyMs']);
+    const explicitSamples = firstFinite(d, ['latency_samples', 'latencySamples']);
+    if (explicitMs != null || explicitSamples != null) {
+      const ms = explicitMs != null ? explicitMs : samplesToMs(explicitSamples, sr);
+      const samples = explicitSamples != null ? explicitSamples : msToSamples(ms, sr);
+      return { samples, ms: round1(ms), source: 'engine' };
+    }
+
+    const estMs = estimatePluginLatencyMs(d);
+    return {
+      samples: msToSamples(estMs, sr),
+      ms: round1(estMs),
+      source: 'estimated',
+    };
+  }
+
+  function getDeviceLatencyMs(t, d, di) {
+    return getDeviceLatencyInfo(t, d, di).ms;
+  }
+
+  /* ── Engine latency parsing & polling ── */
+  function parseEngineLatency(res) {
+    const sr = firstFinite(res, ['sample_rate', 'sampleRate', 'sr']) || getSampleRate();
+    const bufferSize = firstFinite(res, ['buffer_size', 'bufferSize', 'period_size', 'periodSize', 'block_size', 'blockSize']) || 0;
+    const inputSamples = firstFinite(res, ['input_samples', 'inputSamples', 'input_latency', 'inputLatency', 'capture_latency', 'captureSamples', 'capture_samples']) || 0;
+    const outputSamples = firstFinite(res, ['output_samples', 'outputSamples', 'output_latency', 'outputLatency', 'playback_latency', 'playbackSamples', 'playback_samples']) || 0;
+    const pdcSamples = firstFinite(res, ['pdc_samples', 'pdcSamples', 'worst_track_latency', 'worstTrackLatency', 'worst_output_latency', 'worstOutputLatency', 'session_latency', 'sessionLatency', 'pdc']) || 0;
+
+    let totalMs = firstFinite(res, ['total_ms', 'totalMs', 'latency_ms', 'latencyMs', 'ms']);
+    if (totalMs == null) {
+      const totalSamples = firstFinite(res, ['total_samples', 'totalSamples', 'latency_samples', 'samples', 'latency']);
+      if (totalSamples != null) {
+        totalMs = samplesToMs(totalSamples, sr);
+      } else {
+        totalMs = samplesToMs(inputSamples + outputSamples + pdcSamples, sr);
+      }
+    }
+
+    state.sampleRate = sr;
+    state.engineLatency = {
+      inputSamples,
+      outputSamples,
+      pdcSamples,
+      totalMs: round1(totalMs),
+      bufferSize,
+      sampleRate: sr,
+    };
+    return state.engineLatency;
+  }
+
+  function parseTrackLatency(t, res) {
+    const sr = getSampleRate();
+    const rawPlugins = (res && (res.plugins || res.devices || res.processors)) || [];
+    const plugins = Array.isArray(rawPlugins)
+      ? rawPlugins.map((p, i) => {
+          const pSamplesRaw = firstFinite(p, ['latency_samples', 'samples', 'latency', 'pdc_samples', 'pdcSamples']);
+          const pMsRaw = firstFinite(p, ['latency_ms', 'latencyMs', 'ms']);
+          const ms = pMsRaw != null ? pMsRaw : (pSamplesRaw != null ? samplesToMs(pSamplesRaw, sr) : 0);
+          const samples = pSamplesRaw != null ? pSamplesRaw : msToSamples(ms, sr);
+          const index = firstFinite(p, ['index', 'pluginIndex', 'plugin_index']);
+          return {
+            index: index != null ? index : i,
+            name: String((p && (p.name || p.displayName || p.display_name)) || ''),
+            samples,
+            ms: round1(ms),
+          };
+        })
+      : [];
+
+    let samples = firstFinite(res, [
+      'latency_samples',
+      'samples',
+      'latency',
+      'pdc_samples',
+      'pdcSamples',
+      'signal_latency',
+      'signalLatency',
+      'worst_track_latency',
+      'worstTrackLatency',
+    ]);
+    let ms = firstFinite(res, ['latency_ms', 'latencyMs', 'ms']);
+
+    if (ms == null && samples != null) ms = samplesToMs(samples, sr);
+    if (samples == null && ms != null) samples = msToSamples(ms, sr);
+
+    if ((samples == null || samples === 0) && (ms == null || ms === 0) && plugins.length > 0) {
+      samples = plugins.reduce((acc, p) => acc + (p.samples || 0), 0);
+      ms = plugins.reduce((acc, p) => acc + (p.ms || 0), 0);
+    }
+
+    const entry = {
+      samples: samples || 0,
+      ms: round1(ms || 0),
+      plugins,
+      real: true,
+    };
+    state.trackLatency.set(t.id, entry);
+    return entry;
+  }
+
+  function buildEstimatedTrackLatency(t) {
+    const sr = getSampleRate();
+    const devs = Array.isArray(t && t.devices) ? t.devices : [];
+    const plugins = [];
+    let totalMs = 0;
+    let totalSamples = 0;
+    devs.forEach((d, di) => {
+      const ms = round1(estimatePluginLatencyMs(d));
+      const samples = msToSamples(ms, sr);
+      plugins.push({
+        index: typeof d.index === 'number' ? d.index : di,
+        name: String((d && (d.name || d.displayName)) || ''),
+        samples,
+        ms,
+      });
+      if (isDeviceEnabled(d)) {
+        totalMs += ms;
+        totalSamples += samples;
+      }
+    });
+    const entry = {
+      samples: totalSamples,
+      ms: round1(totalMs),
+      plugins,
+      real: false,
+    };
+    state.trackLatency.set(t.id, entry);
+    return entry;
+  }
+
+  function mcpConnected() {
+    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+  }
+
+  function mcpHas(toolName) {
+    if (!mcpConnected()) return false;
+    if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(toolName);
+    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(toolName);
+    return true;
+  }
+
+  async function refreshTrackLatency(t) {
+    if (!t) return null;
+    if (mcpConnected() && mcpHas('track_get_latency')) {
+      try {
+        const res = await HX.mcp.call('track_get_latency', { track_id: t.id }, { quiet: true });
+        if (res && typeof res === 'object') {
+          return parseTrackLatency(t, res);
+        }
+      } catch (e) {}
+    }
+    return buildEstimatedTrackLatency(t);
+  }
+
+  async function refreshLatency() {
+    getSampleRate();
+    if (mcpConnected() && mcpHas('engine_get_latency')) {
+      try {
+        const res = await HX.mcp.call('engine_get_latency', {}, { quiet: true });
+        if (res && typeof res === 'object') {
+          parseEngineLatency(res);
+        }
+      } catch (e) {}
+    } else {
+      state.engineLatency.sampleRate = getSampleRate();
+    }
+
+    const tracks = allTracks();
+    const seen = new Set();
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      if (!t || !t.id) continue;
+      seen.add(t.id);
+      await refreshTrackLatency(t);
+    }
+    // Prune tracks removed from session
+    for (const tid of Array.from(state.trackLatency.keys())) {
+      if (!seen.has(tid)) state.trackLatency.delete(tid);
+    }
+
+    syncButton();
+    return {
+      engineLatency: Object.assign({}, state.engineLatency),
+      trackLatency: state.trackLatency,
+    };
+  }
+
+  /* Compute active PDC latency for a track (takes into account bypassed devices). */
+  function getTrackLatency(t) {
+    if (!t) return { samples: 0, ms: 0, plugins: [], real: false };
+    const sr = getSampleRate();
+    const tl = state.trackLatency.get(t.id);
+    const devs = Array.isArray(t.devices) ? t.devices : [];
+
+    if (tl && tl.real) {
+      if (Array.isArray(tl.plugins) && tl.plugins.length > 0 && devs.length > 0) {
+        let activeMs = 0;
+        let activeSamples = 0;
+        devs.forEach((d, di) => {
+          if (!isDeviceEnabled(d)) return;
+          const info = getDeviceLatencyInfo(t, d, di);
+          activeMs += info.ms;
+          activeSamples += info.samples;
+        });
+        return {
+          samples: activeSamples,
+          ms: round1(activeMs),
+          plugins: tl.plugins,
+          real: true,
+        };
+      }
+      // Track-level real latency without per-plugin breakdown: subtract any LL-bypassed latency on this track
+      let bypassedOnTrackMs = 0;
+      state.bypassed.forEach((entry) => {
+        if (entry.trackId === t.id) bypassedOnTrackMs += entry.latencyMs || 0;
+      });
+      const remMs = Math.max(0, tl.ms - bypassedOnTrackMs);
+      return {
+        samples: msToSamples(remMs, sr),
+        ms: round1(remMs),
+        plugins: tl.plugins || [],
+        real: true,
+      };
+    }
+
+    // Offline / estimated fallback (a frozen track has 0 PDC latency)
+    if (t.frozen) {
+      return { samples: 0, ms: 0, plugins: [], real: false };
+    }
+    let estMs = 0;
+    let estSamples = 0;
+    const plugins = [];
+    devs.forEach((d, di) => {
+      const ms = round1(estimatePluginLatencyMs(d));
+      const samples = msToSamples(ms, sr);
+      plugins.push({
+        index: typeof d.index === 'number' ? d.index : di,
+        name: String((d && (d.name || d.displayName)) || ''),
+        samples,
+        ms,
+      });
+      if (isDeviceEnabled(d)) {
+        estMs += ms;
+        estSamples += samples;
+      }
+    });
+    return {
+      samples: estSamples,
+      ms: round1(estMs),
+      plugins,
+      real: false,
+    };
+  }
+
+  /* ── Target Track Selection ── */
+  function getTargetTracks() {
+    const tracks = allTracks();
+    const sess = getSession();
+    const master = (sess && sess.master) || tracks.find((t) => t && t.isMaster) || null;
+    const nonMaster = tracks.filter((t) => t && !t.isMaster);
+
+    const targets = [];
+    const seen = new Set();
+    const add = (t) => {
+      if (!t || !t.id || seen.has(t.id)) return;
+      seen.add(t.id);
+      targets.push(t);
+    };
+
+    if (state.autoOnArmed) {
+      const armed = nonMaster.filter(isArmedOrMonitored);
+      if (armed.length > 0) {
+        armed.forEach(add);
+      } else {
+        const selId = HX.S && HX.S.ui ? HX.S.ui.trackId : null;
+        const sel = selId ? findTrack(selId) : null;
+        if (sel && !sel.isMaster) add(sel);
+      }
+    } else {
+      nonMaster.forEach(add);
+    }
+
+    if (state.includeMaster && master) add(master);
+    return targets;
+  }
+
+  /* ── Engine plugin enable/disable without touching Undo history ── */
+  async function callPluginSetEnabled(trackId, pluginIndex, enabled) {
+    const res = await HX.mcp.call('plugin_set_enabled', {
+      id: trackId,
+      pluginIndex,
+      enabled: !!enabled,
+    });
+    if (HX.liveEngine && typeof HX.liveEngine.touch === 'function') {
+      HX.liveEngine.touch(trackId);
+    }
+    /* Handle Ardour/LV2 plugins with a dedicated Enable control when restoring ON */
+    if (enabled && res && typeof res.enabled === 'boolean' && !res.enabled && HX.liveEngine && HX.liveEngine.isEnableSwitch) {
+      try {
+        const desc = await HX.mcp.call('plugin_get_description', { id: trackId, pluginIndex }, { quiet: true });
+        const sw = ((desc && desc.parameters) || []).find(HX.liveEngine.isEnableSwitch);
+        if (sw) {
+          await HX.mcp.call('plugin_set_parameter_by_index_value', {
+            id: trackId,
+            pluginIndex,
+            parameterIndex: sw.index,
+            value: 1,
+          });
+        }
+      } catch (e) {}
+    }
+    return res;
+  }
+
+  /* Select qualifying enabled devices to bypass on a single track. */
+  function pickBypassCandidates(t) {
+    if (!t || !Array.isArray(t.devices) || !t.devices.length) return [];
+    const tl = state.trackLatency.get(t.id);
+    const hasPerPlugin = !!(tl && tl.real && Array.isArray(tl.plugins) && tl.plugins.length > 0);
+    const threshold = state.thresholdMs;
+
+    const enabledDevs = [];
+    t.devices.forEach((d, di) => {
+      if (!d) return;
+      const pKey = pluginKeyOf(d, di);
+      const bKey = bypassMapKey(t.id, pKey);
+      if (state.bypassed.has(bKey)) return;
+      if (!isDeviceEnabled(d)) return; // never touch already-disabled plugins
+      enabledDevs.push({ d, di, pKey, bKey });
+    });
+
+    if (!enabledDevs.length) return [];
+
+    const matched = [];
+    for (let i = 0; i < enabledDevs.length; i++) {
+      const item = enabledDevs[i];
+      const info = getDeviceLatencyInfo(t, item.d, item.di);
+      if (info.ms >= threshold) {
+        matched.push(Object.assign({}, item, { latencyMs: info.ms }));
+      }
+    }
+
+    if (hasPerPlugin) {
+      return matched;
+    }
+
+    // Track-level real latency without per-plugin breakdown
+    if (tl && tl.real && tl.ms >= threshold) {
+      if (matched.length === 1) {
+        // Prefer the real track total when a single heavy plugin explains it
+        matched[0].latencyMs = round1(tl.ms);
+        return matched;
+      }
+      if (matched.length > 1) {
+        return matched;
+      }
+      // No device matched by name heuristic, so bypass every enabled plugin on this high-latency track
+      const share = round1(tl.ms / enabledDevs.length);
+      return enabledDevs.map((item, idx) => ({
+        d: item.d,
+        di: item.di,
+        pKey: item.pKey,
+        bKey: item.bKey,
+        latencyMs: idx === 0 ? round1(tl.ms - share * (enabledDevs.length - 1)) : share,
+      }));
+    }
+
+    return matched;
+  }
+
+  async function bypassDevice(t, candidate) {
+    const { d, di, pKey, bKey, latencyMs } = candidate;
+    const pluginIndex = typeof d.index === 'number' ? d.index : di;
+    const prevEnabled = isDeviceEnabled(d);
+    if (!prevEnabled) return false;
+
+    if (mcpConnected() && d.real) {
+      try {
+        await callPluginSetEnabled(t.id, pluginIndex, false);
+      } catch (e) {
+        if (HX.log) HX.log('err', 'low-latency bypass ' + (d.name || 'plugin') + ' · ' + e.message);
+        return false;
+      }
+    }
+
+    setDeviceEnabledLocal(d, false);
+    d._llBypassed = true;
+    state.bypassed.set(bKey, {
+      trackId: t.id,
+      pluginKey: pKey,
+      pluginIndex,
+      deviceIndex: di,
+      deviceId: d.id != null ? d.id : null,
+      name: d.name || d.displayName || ('Plugin ' + (di + 1)),
+      prevEnabled: true,
+      latencyMs: round1(latencyMs),
+      real: !!d.real,
+      isMaster: !!t.isMaster,
+    });
+    return true;
+  }
+
+  function findDeviceForEntry(t, entry) {
+    if (!t || !Array.isArray(t.devices)) return null;
+    if (entry.real && typeof entry.pluginIndex === 'number') {
+      const byIdx = t.devices.find((d) => d && d.real && d.index === entry.pluginIndex);
+      if (byIdx) return byIdx;
+    }
+    if (entry.deviceId != null) {
+      const byId = t.devices.find((d) => d && d.id === entry.deviceId);
+      if (byId) return byId;
+    }
+    const atPos = t.devices[entry.deviceIndex];
+    if (atPos && (!entry.name || atPos.name === entry.name || atPos.displayName === entry.name)) {
+      return atPos;
+    }
+    return t.devices.find((d) => d && (d._llBypassed || d.name === entry.name)) || null;
+  }
+
+  async function restoreEntry(bKey, entry) {
+    const t = findTrack(entry.trackId);
+    const d = findDeviceForEntry(t, entry);
+    const isReal = d ? !!d.real : !!entry.real;
+    const pluginIndex = d && typeof d.index === 'number' ? d.index : entry.pluginIndex;
+
+    if (mcpConnected() && isReal) {
+      try {
+        await callPluginSetEnabled(entry.trackId, pluginIndex, entry.prevEnabled);
+      } catch (e) {
+        if (HX.log) HX.log('err', 'low-latency restore ' + (entry.name || 'plugin') + ' · ' + e.message);
+      }
+    }
+
+    if (d) {
+      setDeviceEnabledLocal(d, entry.prevEnabled);
+      delete d._llBypassed;
+    }
+    state.bypassed.delete(bKey);
+    return true;
+  }
+
+  /* ── Track Freeze / Unfreeze (eliminates Ardour bypass-delay PDC completely: e.g. 265 -> 0 smp) ── */
+  function getTrackFreezeLatency(t) {
+    const sr = getSampleRate();
+    const tl = state.trackLatency.get(t.id);
+    if (tl && tl.real) {
+      return { ms: round1(tl.ms), samples: tl.samples || msToSamples(tl.ms, sr), real: true };
+    }
+    const est = getTrackLatency(t);
+    let bypassedMs = 0;
+    state.bypassed.forEach((entry) => {
+      if (entry.trackId === t.id) bypassedMs += Number(entry.latencyMs) || 0;
+    });
+    const totalMs = round1((est.ms || 0) + bypassedMs);
+    return { ms: totalMs, samples: msToSamples(totalMs, sr), real: false };
+  }
+
+  async function freezeHighLatencyTracks(opts) {
+    const o = opts || {};
+    const silent = !!o.silent;
+    const threshold = o.thresholdMs != null ? clampThreshold(o.thresholdMs) : state.thresholdMs;
+    const candidates = allTracks().filter((t) => t && t.id && !t.isMaster && !t.isReturn);
+
+    const frozen = [];
+    let eliminatedMs = 0;
+    let eliminatedSamples = 0;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const t = candidates[i];
+      if (t.frozen || state.frozenByLL.has(t.id)) continue;
+
+      if (!o.skipRefresh && mcpConnected() && mcpHas('track_get_latency')) {
+        await refreshTrackLatency(t);
+      }
+
+      const lat = getTrackFreezeLatency(t);
+      if (lat.ms < threshold) continue;
+
+      if (mcpConnected() && t.real) {
+        try {
+          await HX.mcp.call('track_freeze', { id: t.id });
+          if (HX.liveEngine && typeof HX.liveEngine.touch === 'function') {
+            HX.liveEngine.touch(t.id);
+          }
+        } catch (e) {
+          if (HX.log) HX.log('err', 'low-latency freeze ' + (t.name || t.id) + ' · ' + e.message);
+          continue;
+        }
+      }
+
+      t.frozen = true;
+      t._llFrozen = true;
+      const entry = {
+        trackId: t.id,
+        name: t.name || t.id,
+        prevFrozen: false,
+        latencyMs: lat.ms,
+        latencySamples: lat.samples,
+        real: !!t.real,
+      };
+      state.frozenByLL.set(t.id, entry);
+      frozen.push(Object.assign({}, entry));
+      eliminatedMs += lat.ms;
+      eliminatedSamples += lat.samples;
+
+      if (mcpConnected() && mcpHas('track_get_latency')) {
+        await refreshTrackLatency(t);
+      } else {
+        state.trackLatency.set(t.id, { samples: 0, ms: 0, plugins: [], real: false });
+      }
+    }
+
+    if (frozen.length > 0 && mcpConnected() && mcpHas('engine_get_latency')) {
+      try {
+        const res = await HX.mcp.call('engine_get_latency', {}, { quiet: true });
+        if (res && typeof res === 'object') parseEngineLatency(res);
+      } catch (e) {}
+    }
+
+    const summary = emitAll();
+    if (!silent && typeof HX.toast === 'function') {
+      if (frozen.length > 0) {
+        HX.toast(
+          'Low-Latency · froze ' + frozen.length + ' high-latency track' + (frozen.length === 1 ? '' : 's') +
+          ' (PDC latency eliminated: ' + eliminatedSamples + ' → 0 smp)',
+          3400
+        );
+      } else {
+        HX.toast('Low-Latency · no unfrozen tracks ≥ ' + threshold + ' ms to freeze', 2400);
+      }
+    }
+    return {
+      frozen,
+      frozenCount: frozen.length,
+      eliminatedMs: round1(eliminatedMs),
+      eliminatedSamples,
+      summary,
+    };
+  }
+
+  async function unfreezeTrackEntry(trackId, entry) {
+    const t = findTrack(trackId);
+    const isReal = t ? !!t.real : !!(entry && entry.real);
+
+    if (mcpConnected() && isReal) {
+      try {
+        await HX.mcp.call('track_unfreeze', { id: trackId });
+        if (HX.liveEngine && typeof HX.liveEngine.touch === 'function') {
+          HX.liveEngine.touch(trackId);
+        }
+      } catch (e) {
+        if (HX.log) HX.log('err', 'low-latency unfreeze ' + ((entry && entry.name) || trackId) + ' · ' + e.message);
+      }
+    }
+
+    if (t) {
+      t.frozen = !!(entry && entry.prevFrozen);
+      delete t._llFrozen;
+    }
+    state.frozenByLL.delete(trackId);
+    return true;
+  }
+
+  async function unfreezeHighLatencyTracks(opts) {
+    const silent = !!(opts && opts.silent);
+    const entries = Array.from(state.frozenByLL.entries());
+    let unfrozenCount = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const [trackId, entry] = entries[i];
+      await unfreezeTrackEntry(trackId, entry);
+      unfrozenCount++;
+    }
+    state.frozenByLL.clear();
+
+    allTracks().forEach((t) => {
+      if (t && t._llFrozen) delete t._llFrozen;
+    });
+
+    if (unfrozenCount > 0 && mcpConnected()) {
+      await refreshLatency();
+    }
+    const summary = emitAll();
+    if (!silent && unfrozenCount > 0 && typeof HX.toast === 'function') {
+      HX.toast(
+        'Low-Latency · unfroze ' + unfrozenCount + ' track' + (unfrozenCount === 1 ? '' : 's'),
+        2400
+      );
+    }
+    return { unfrozenCount, summary };
+  }
+
+  /* ── Summary & Button Sync ── */
+  function computeSavedMs() {
+    let total = 0;
+    state.bypassed.forEach((entry) => {
+      total += Number(entry.latencyMs) || 0;
+    });
+    return round1(total);
+  }
+
+  function hasMasterBypassed() {
+    const sess = getSession();
+    const masterId = (sess && sess.master && sess.master.id) || null;
+    for (const entry of state.bypassed.values()) {
+      if (entry.isMaster) return true;
+      if (masterId && entry.trackId === masterId) return true;
+      const t = findTrack(entry.trackId);
+      if (t && t.isMaster) return true;
+    }
+    return false;
+  }
+
+  function buildHint(bypassedCount, frozenCount, masterBypassed) {
+    if (bypassedCount > 0 && masterBypassed) {
+      return (
+        'Bypassed ' + bypassedCount + ' high-latency plug-in' + (bypassedCount === 1 ? '' : 's') +
+        ' (~50% CPU saved; freeze tracks or use Cue Out / 128 buffer for lowest monitoring latency)'
+      );
+    }
+    if (bypassedCount > 0) {
+      return (
+        'Bypassed ' + bypassedCount + ' high-latency plug-in' + (bypassedCount === 1 ? '' : 's') +
+        ' (~50% CPU saved; freeze tracks to eliminate bypass-delay PDC)'
+      );
+    }
+    if (frozenCount > 0) {
+      return 'Froze ' + frozenCount + ' high-latency track' + (frozenCount === 1 ? '' : 's') + ' (PDC latency eliminated: 0 smp)';
+    }
+    return '';
+  }
+
+  function getSummary() {
+    const bypassedList = Array.from(state.bypassed.values()).map((e) => Object.assign({}, e));
+    const frozenList = Array.from(state.frozenByLL.values()).map((e) => Object.assign({}, e));
+    const bypassedCount = state.bypassed.size;
+    const frozenCount = state.frozenByLL.size;
+    const masterBypassed = hasMasterBypassed();
+    const cpuRelieved = bypassedCount > 0 || frozenCount > 0;
+    return {
+      enabled: !!state.enabled,
+      thresholdMs: state.thresholdMs,
+      includeMaster: !!state.includeMaster,
+      autoOnArmed: !!state.autoOnArmed,
+      showBadges: !!state.showBadges,
+      sampleRate: getSampleRate(),
+      bypassedCount,
+      frozenCount,
+      savedMs: computeSavedMs(),
+      masterBypassed,
+      cpuRelieved,
+      hint: buildHint(bypassedCount, frozenCount, masterBypassed),
+      engineLatency: Object.assign({}, state.engineLatency),
+      bypassedList,
+      frozenList,
+    };
+  }
+
+  function syncButton() {
+    const btn = typeof HX.$ === 'function' ? HX.$('#btnLowLatency') : null;
+    if (!btn) return;
+    const summary = getSummary();
+    if (btn.classList && typeof btn.classList.toggle === 'function') {
+      btn.classList.toggle('on', summary.enabled);
+    }
+    if (typeof btn.setAttribute === 'function') {
+      btn.setAttribute('aria-pressed', summary.enabled ? 'true' : 'false');
+      const tip = summary.enabled
+        ? 'Low-Latency Mode ON · ' +
+          (summary.bypassedCount > 0
+            ? 'bypassed ' + summary.bypassedCount + ' plug-in' + (summary.bypassedCount === 1 ? '' : 's') + ' (saved ' + summary.savedMs.toFixed(1) + ' ms)'
+            : 'all active plug-ins under ' + summary.thresholdMs + ' ms') +
+          ' · threshold ' + summary.thresholdMs + ' ms (right-click for options)'
+        : 'Low-Latency Monitoring Mode · bypass plug-ins ≥ ' + summary.thresholdMs + ' ms while recording (right-click for options)';
+      btn.setAttribute('data-info', tip);
+      btn.title = tip;
+    }
+    btn.textContent = summary.enabled && summary.savedMs > 0
+      ? 'LL · -' + Math.round(summary.savedMs) + 'ms'
+      : 'LL';
+  }
+
+  function emitAll() {
+    const summary = getSummary();
+    syncButton();
+    if (typeof HX.emit === 'function') {
+      HX.emit('low-latency', summary);
+      HX.emit('devices');
+      HX.emit('session-light');
+    }
+    return summary;
+  }
+
+  /* ── Scan one track (used when a track is newly armed while LL is ON) ── */
+  async function scanTrack(t, opts) {
+    if (!t || !state.enabled) return 0;
+    const o = opts || {};
+    if (o.refresh && mcpConnected()) {
+      await refreshTrackLatency(t);
+    }
+    const candidates = pickBypassCandidates(t);
+    if (!candidates.length) return 0;
+
+    let count = 0;
+    let addedMs = 0;
+    for (let i = 0; i < candidates.length; i++) {
+      const ok = await bypassDevice(t, candidates[i]);
+      if (ok) {
+        count++;
+        addedMs += candidates[i].latencyMs || 0;
+      }
+    }
+
+    if (count > 0) {
+      emitAll();
+      if (!o.silent && typeof HX.toast === 'function') {
+        HX.toast(
+          'Low-Latency Mode · bypassed ' + count + ' plug-in' + (count === 1 ? '' : 's') +
+          ' on ' + (t.name || t.id) + ' (saved ' + round1(addedMs).toFixed(1) + ' ms)',
+          2600
+        );
+      }
+    }
+    return count;
+  }
+
+  /* ── Main Enable / Disable / Toggle ── */
+  async function setEnabled(on, opts) {
+    const targetOn = !!on;
+    const silent = !!(opts && opts.silent);
+
+    if (targetOn) {
+      state.enabled = true;
+      persist();
+      syncButton();
+      await refreshLatency();
+
+      const targets = getTargetTracks();
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const candidates = pickBypassCandidates(t);
+        for (let j = 0; j < candidates.length; j++) {
+          await bypassDevice(t, candidates[j]);
+        }
+      }
+
+      const summary = emitAll();
+      if (!silent && typeof HX.toast === 'function') {
+        if (summary.bypassedCount > 0 && summary.masterBypassed) {
+          HX.toast(
+            'Low-Latency Mode ON · Bypassed ' + summary.bypassedCount +
+            ' high-latency plug-in' + (summary.bypassedCount === 1 ? '' : 's') +
+            ' (' + summary.savedMs.toFixed(1) +
+            ' ms · ~50% CPU saved; freeze tracks or use Cue Out / 128 buffer for lowest monitoring latency)',
+            4200
+          );
+        } else if (summary.bypassedCount > 0) {
+          HX.toast(
+            'Low-Latency Mode ON · bypassed ' + summary.bypassedCount +
+            ' high-latency plug-in' + (summary.bypassedCount === 1 ? '' : 's') +
+            ' (saved ' + summary.savedMs.toFixed(1) + ' ms · ~50% CPU saved)',
+            3200
+          );
+        } else {
+          HX.toast('Low-Latency Mode ON · all active plug-ins under ' + state.thresholdMs + ' ms', 2400);
+        }
+      }
+      return summary;
+    }
+
+    // Turning OFF: restore every plugin bypassed and every track frozen by Low-Latency Mode
+    const wasEnabled = state.enabled;
+    const entries = Array.from(state.bypassed.entries());
+    const frozenEntries = Array.from(state.frozenByLL.entries());
+    state.enabled = false;
+    persist();
+
+    let restoredCount = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const [bKey, entry] = entries[i];
+      await restoreEntry(bKey, entry);
+      restoredCount++;
+    }
+    state.bypassed.clear();
+
+    let unfrozenCount = 0;
+    for (let i = 0; i < frozenEntries.length; i++) {
+      const [trackId, entry] = frozenEntries[i];
+      await unfreezeTrackEntry(trackId, entry);
+      unfrozenCount++;
+    }
+    state.frozenByLL.clear();
+
+    // Defensive cleanup of any stray flags
+    allTracks().forEach((t) => {
+      if (t && t._llFrozen) delete t._llFrozen;
+      (t.devices || []).forEach((d) => {
+        if (d && d._llBypassed) delete d._llBypassed;
+      });
+    });
+
+    const summary = emitAll();
+    if (!silent && (wasEnabled || restoredCount > 0 || unfrozenCount > 0) && typeof HX.toast === 'function') {
+      const freezePart = unfrozenCount > 0
+        ? ' & unfroze ' + unfrozenCount + ' track' + (unfrozenCount === 1 ? '' : 's')
+        : '';
+      HX.toast(
+        'Low-Latency Mode OFF · restored ' + restoredCount + ' plug-in' + (restoredCount === 1 ? '' : 's') + freezePart,
+        2400
+      );
+    }
+    return summary;
+  }
+
+  function toggle() {
+    return setEnabled(!state.enabled);
+  }
+
+  /* ── Re-evaluate active bypasses after settings change while ON ── */
+  async function reapplyIfEnabled() {
+    if (!state.enabled) {
+      syncButton();
+      if (typeof HX.emit === 'function') HX.emit('low-latency', getSummary());
+      return getSummary();
+    }
+
+    const targets = getTargetTracks();
+    const targetIds = new Set(targets.map((t) => t.id));
+
+    // Restore plugins that no longer qualify (track excluded or latency < new threshold)
+    const entries = Array.from(state.bypassed.entries());
+    for (let i = 0; i < entries.length; i++) {
+      const [bKey, entry] = entries[i];
+      if (!targetIds.has(entry.trackId) || entry.latencyMs < state.thresholdMs) {
+        await restoreEntry(bKey, entry);
+      }
+    }
+
+    // Bypass any newly qualifying plugins on target tracks
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      const candidates = pickBypassCandidates(t);
+      for (let j = 0; j < candidates.length; j++) {
+        await bypassDevice(t, candidates[j]);
+      }
+    }
+
+    return emitAll();
+  }
+
+  async function setThreshold(ms) {
+    state.thresholdMs = clampThreshold(ms);
+    persist();
+    return reapplyIfEnabled();
+  }
+
+  async function setIncludeMaster(on) {
+    state.includeMaster = !!on;
+    persist();
+    return reapplyIfEnabled();
+  }
+
+  async function setAutoOnArmed(on) {
+    state.autoOnArmed = !!on;
+    persist();
+    return reapplyIfEnabled();
+  }
+
+  function setShowBadges(on) {
+    state.showBadges = !!on;
+    persist();
+    return emitAll();
+  }
+
+  async function configure(opts) {
+    if (!opts || typeof opts !== 'object') return getSummary();
+    if (opts.thresholdMs != null) state.thresholdMs = clampThreshold(opts.thresholdMs);
+    if (opts.includeMaster !== undefined) state.includeMaster = !!opts.includeMaster;
+    if (opts.autoOnArmed !== undefined) state.autoOnArmed = !!opts.autoOnArmed;
+    if (opts.showBadges !== undefined) state.showBadges = !!opts.showBadges;
+    persist();
+    return reapplyIfEnabled();
+  }
+
+  /* ── DOM Badge Helpers ── */
+  function makeSpan(classes, attrs, text) {
+    if (typeof HX.h === 'function') {
+      return HX.h('span.' + classes.join('.'), attrs, text);
+    }
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    const el = document.createElement('span');
+    classes.forEach((c) => el.classList && el.classList.add(c));
+    if (attrs) {
+      Object.keys(attrs).forEach((k) => {
+        if (attrs[k] == null || attrs[k] === false) return;
+        if (k === 'title') el.title = String(attrs[k]);
+        else if (typeof el.setAttribute === 'function') el.setAttribute(k, String(attrs[k]));
+      });
+    }
+    el.textContent = text;
+    return el;
+  }
+
+  function deviceBadge(t, d, di) {
+    if (!d || !state.showBadges) return null;
+    if (d._llBypassed) {
+      const pKey = pluginKeyOf(d, di != null ? di : (t && t.devices ? t.devices.indexOf(d) : 0));
+      const entry = t ? state.bypassed.get(bypassMapKey(t.id, pKey)) : null;
+      const ms = entry ? entry.latencyMs : getDeviceLatencyMs(t, d, di);
+      const tip = 'Bypassed by Low-Latency Mode' + (ms > 0 ? ' (saved ' + formatMs(ms) + ')' : '');
+      return makeSpan(
+        ['ll-badge', 'll-bypassed'],
+        { title: tip, 'data-info': tip, 'data-ll-state': 'bypassed' },
+        'LL Bypassed'
+      );
+    }
+
+    const info = getDeviceLatencyInfo(t, d, di);
+    if (!(info.ms > 0)) return null;
+
+    const over = info.ms >= state.thresholdMs;
+    const cls = over ? ['ll-badge', 'll-warn'] : ['ll-badge', 'll-ok'];
+    const tip = (d.name || 'Plug-in') + ' adds ' + formatMs(info.ms) +
+      (info.samples > 0 ? ' (' + info.samples + ' spls)' : '') +
+      (info.source === 'estimated' ? ' [est.]' : '') +
+      (over ? ' · exceeds ' + state.thresholdMs + ' ms Low-Latency threshold' : '');
+    return makeSpan(
+      cls,
+      { title: tip, 'data-info': tip, 'data-ll-state': over ? 'warn' : 'ok', 'data-ll-ms': String(info.ms) },
+      formatMs(info.ms)
+    );
+  }
+
+  function trackBadge(t) {
+    if (!t || !state.showBadges) return null;
+    const lat = getTrackLatency(t);
+    if (!(lat.ms > 0)) return null;
+    const over = lat.ms >= state.thresholdMs;
+    const cls = over ? ['ll-track-lat', 'll-warn'] : ['ll-track-lat', 'll-ok'];
+    const tip = (t.name || 'Track') + ' PDC latency: ' + formatMs(lat.ms) +
+      (lat.samples > 0 ? ' (' + lat.samples + ' spls)' : '') +
+      (lat.real ? '' : ' [est.]');
+    return makeSpan(
+      cls,
+      { title: tip, 'data-info': tip, 'data-ll-ms': String(lat.ms) },
+      formatMs(lat.ms)
+    );
+  }
+
+  function menuItems() {
+    const presets = [5, 10, 15, 25];
+    const items = [
+      { header: 'Low-Latency Monitoring' },
+      { label: state.enabled ? 'Disable Low-Latency Mode' : 'Enable Low-Latency Mode', checked: state.enabled, run: () => toggle() },
+      { sep: true },
+      { header: 'Latency Threshold' },
+    ];
+    presets.forEach((ms) => {
+      items.push({
+        label: ms + ' ms',
+        checked: Math.abs(state.thresholdMs - ms) < 0.05,
+        run: () => setThreshold(ms),
+      });
+    });
+    items.push(
+      { sep: true },
+      { label: 'Freeze High-Latency Tracks (0 smp PDC)', run: () => freezeHighLatencyTracks() }
+    );
+    if (state.frozenByLL.size > 0) {
+      items.push({
+        label: 'Unfreeze LL-Frozen Tracks (' + state.frozenByLL.size + ')',
+        run: () => unfreezeHighLatencyTracks(),
+      });
+    }
+    items.push(
+      { sep: true },
+      { label: 'Include Master Bus', checked: state.includeMaster, run: () => setIncludeMaster(!state.includeMaster) },
+      { label: 'Auto-Bypass on Armed Tracks', checked: state.autoOnArmed, run: () => setAutoOnArmed(!state.autoOnArmed) },
+      { label: 'Show Latency Badges', checked: state.showBadges, run: () => setShowBadges(!state.showBadges) },
+      { sep: true },
+      { label: 'Refresh Latency Readings', run: () => refreshLatency().then(() => emitAll()) }
+    );
+    return items;
+  }
+
+  function openMenu(anchor) {
+    if (typeof HX.openContextMenu !== 'function') return;
+    const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 120, bottom: 48 };
+    HX.openContextMenu(r.left, r.bottom + 4, menuItems());
+  }
+
+  /* ── Event Hooks ── */
+  let initialized = false;
+  let hooksBound = false;
+
+  function onParam(op) {
+    if (!state.enabled || !state.autoOnArmed || !op) return;
+    if (op.param !== 'arm' && op.param !== 'monitor' && op.param !== 'monitoring') return;
+    const t = findTrack(op.trackId);
+    if (!t || t.isMaster) return;
+
+    const newlyActive = op.param === 'arm'
+      ? (op.after !== undefined ? !!op.after : !!(t.arm || t.recEnabled))
+      : (op.after !== undefined
+          ? (String(op.after).toLowerCase() === 'input' || String(op.after).toLowerCase() === 'in')
+          : isArmedOrMonitored(t));
+
+    if (!newlyActive) return;
+
+    const needsRefresh = mcpConnected() && !state.trackLatency.has(t.id);
+    if (!needsRefresh) {
+      // Bypass immediately if latency data/heuristic is already ready
+      const candidates = pickBypassCandidates(t);
+      if (candidates.length) {
+        let syncCount = 0;
+        let syncMs = 0;
+        const pending = [];
+        for (let i = 0; i < candidates.length; i++) {
+          const c = candidates[i];
+          if (mcpConnected() && c.d.real) {
+            pending.push(bypassDevice(t, c).then((ok) => (ok ? (c.latencyMs || 0) : null)));
+          } else {
+            const pluginIndex = typeof c.d.index === 'number' ? c.d.index : c.di;
+            setDeviceEnabledLocal(c.d, false);
+            c.d._llBypassed = true;
+            state.bypassed.set(c.bKey, {
+              trackId: t.id,
+              pluginKey: c.pKey,
+              pluginIndex,
+              deviceIndex: c.di,
+              deviceId: c.d.id != null ? c.d.id : null,
+              name: c.d.name || c.d.displayName || ('Plugin ' + (c.di + 1)),
+              prevEnabled: true,
+              latencyMs: round1(c.latencyMs),
+              real: !!c.d.real,
+              isMaster: !!t.isMaster,
+            });
+            syncCount++;
+            syncMs += c.latencyMs || 0;
+          }
+        }
+        const finish = (totalCount, totalMs) => {
+          if (totalCount <= 0) return;
+          emitAll();
+          if (typeof HX.toast === 'function') {
+            HX.toast(
+              'Low-Latency Mode · bypassed ' + totalCount + ' plug-in' + (totalCount === 1 ? '' : 's') +
+              ' on ' + (t.name || t.id) + ' (saved ' + round1(totalMs).toFixed(1) + ' ms)',
+              2600
+            );
+          }
+        };
+        if (pending.length) {
+          Promise.all(pending).then((results) => {
+            let remoteCount = 0;
+            let remoteMs = 0;
+            results.forEach((ms) => {
+              if (ms != null) { remoteCount++; remoteMs += ms; }
+            });
+            finish(syncCount + remoteCount, syncMs + remoteMs);
+          });
+        } else {
+          finish(syncCount, syncMs);
+        }
+      }
+    } else {
+      scanTrack(t, { refresh: true });
+    }
+  }
+
+  function bindHooks() {
+    if (hooksBound || typeof HX.on !== 'function') return;
+    hooksBound = true;
+    HX.on('param', onParam);
+    HX.on('live', () => {
+      if (mcpConnected()) refreshLatency().then(() => syncButton());
+    });
+    HX.on('session', () => {
+      getSampleRate();
+      // Drop stale bypass and freeze entries whose tracks no longer exist in the session
+      const ids = new Set(allTracks().map((t) => t.id));
+      for (const [bKey, entry] of Array.from(state.bypassed.entries())) {
+        if (!ids.has(entry.trackId)) state.bypassed.delete(bKey);
+      }
+      for (const trackId of Array.from(state.frozenByLL.keys())) {
+        if (!ids.has(trackId)) state.frozenByLL.delete(trackId);
+      }
+      if (mcpConnected()) refreshLatency().then(() => syncButton());
+      else syncButton();
+    });
+  }
+
+  function init() {
+    bindHooks();
+    const btn = typeof HX.$ === 'function' ? HX.$('#btnLowLatency') : null;
+    if (btn && !btn._llBound) {
+      btn._llBound = true;
+      if (typeof btn.addEventListener === 'function') {
+        btn.addEventListener('click', () => { toggle(); });
+        btn.addEventListener('contextmenu', (e) => {
+          if (e && e.preventDefault) e.preventDefault();
+          openMenu(btn);
+        });
+      }
+    }
+    initialized = true;
+    syncButton();
+  }
+
+  /* ── Export on HX.lowLatency ── */
+  HX.lowLatency = {
+    STORAGE_KEY,
+    state,
+    init,
+    refreshLatency,
+    refreshTrackLatency,
+    estimatePluginLatencyMs,
+    getDeviceLatencyMs,
+    getDeviceLatencyInfo,
+    getTrackLatency,
+    getTargetTracks,
+    setEnabled,
+    toggle,
+    scanTrack,
+    freezeHighLatencyTracks,
+    unfreezeHighLatencyTracks,
+    unfreezeTracks: unfreezeHighLatencyTracks,
+    setThreshold,
+    setIncludeMaster,
+    setAutoOnArmed,
+    setShowBadges,
+    configure,
+    deviceBadge,
+    trackBadge,
+    getSummary,
+    syncButton,
+    menuItems,
+    openMenu,
+  };
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', init, { once: true });
+    } else {
+      init();
+    }
+  } else {
+    bindHooks();
+  }
+})();

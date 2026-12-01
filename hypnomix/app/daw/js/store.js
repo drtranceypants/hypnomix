@@ -281,6 +281,14 @@
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const h = S.history.pop();
     if (!h) return HX.toast('Nothing to undo');
+    if (typeof h.undo === 'function') {
+      await h.undo();
+      S.future.push(h);
+      HX.emit('history');
+      HX.emit('undone', h);
+      HX.toast('Undo: ' + h.label);
+      return;
+    }
     if (h.ops.some(viaEngine) && !(await HX.engineUndo(h, 'undo'))) { S.history.push(h); HX.emit('history'); return; }
     await step(h, 'undo');
     if (S.future.includes(h)) HX.emit('undone', h);    // taken back (the guided tours listen for it)
@@ -289,6 +297,14 @@
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const h = S.future.pop();
     if (!h) return HX.toast('Nothing to redo');
+    if (typeof h.redo === 'function') {
+      await h.redo();
+      S.history.push(h);
+      HX.emit('history');
+      HX.emit('redone', h);
+      HX.toast('Redo: ' + h.label);
+      return;
+    }
     if (h.ops.some(viaEngine) && !(await HX.engineUndo(h, 'redo'))) { S.future.push(h); HX.emit('history'); return; }
     await step(h, 'redo');
     if (S.history.includes(h)) HX.emit('redone', h);

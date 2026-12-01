@@ -26,8 +26,10 @@ class ToolRowFits(unittest.TestCase):
 
     def test_the_tools_wrap_and_shrink_inside_their_cell(self):
         rule = [l for l in css().splitlines() if l.startswith(".arr-top .arr-tools")][0]
-        for part in ("flex-wrap: wrap", "min-width: 0"):
+        for part in ("flex-wrap: nowrap", "min-width: 0"):
             self.assertIn(part, rule)
+        arr = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
+        self.assertIn("HX.bindToolbarOverflow", arr)
 
     def test_main_is_not_a_scroll_container(self):
         self.assertRegex(css(), r"\.main \{ position: relative; overflow: clip;")

@@ -466,10 +466,18 @@ eval(fs.readFileSync({json.dumps(str(ROOT / 'js/midi_tools.js'))}, 'utf8'));
 eval(fs.readFileSync({json.dumps(str(ROOT / 'js/pianoroll.js'))}, 'utf8'));
 const container = mkEl('div');
 HX.pianoRoll.mount(container, {{ id: 't1', color: '#888' }}, clip);
+function findByClass(node, cls) {{
+  if (!node || typeof node !== 'object') return null;
+  if (node.className && String(node.className).split(/\\s+/).includes(cls)) return node;
+  for (const ch of (node.children || [])) {{
+    const hit = findByClass(ch, cls);
+    if (hit) return hit;
+  }}
+  return null;
+}}
 const root = container.children[0];
-const bar = root.children[0];
-const toolPanel = root.children[1];
-const toolsSel = bar.children.find((c) => c.className === 'pr-tools-sel');
+const toolPanel = findByClass(root, 'pr-tool-panel');
+const toolsSel = findByClass(root, 'pr-tools-sel');
 const toolValues = toolsSel.children.map((o) => o.value).filter(Boolean);
 
 toolsSel.onchange({{ target: {{ value: 'generateRhythm' }} }});

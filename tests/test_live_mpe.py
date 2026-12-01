@@ -256,7 +256,7 @@ class DrumTrack(unittest.TestCase):
             chans = {m[0] & 15 for _, m in T.events_of(f) if m[0] & 0xF0 == 0x90}
             self.assertEqual(len(chans), 1)
             self.assertFalse(any(m[0] & 0xF0 == 0xE0 for _, m in T.events_of(f)))
-            rep = (out / "IMPORT-REPORT.md").read_text()
+            rep = (out / "IMPORT-REPORT.md").read_text(encoding="utf-8")
             self.assertIn("a drum track, so its per-note", rep)
             self.assertIn("MIDI track (default drum kit)", rep)
             kit_proc = next(p for p in rt.findall("Processor") if p.get("unique-id") == "urn:ardour:a-fluidsynth")

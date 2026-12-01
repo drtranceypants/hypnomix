@@ -14,6 +14,7 @@
 
   TV.clampH = (v) => clamp(v == null || v === '' || !isFinite(+v) ? TV.DEF : Math.round(+v), TV.MIN, TV.MAX);   // 0 is a height (the smallest), not a missing one
   TV.tier = (v) => (v >= TV.T_L ? 'l' : v >= TV.T_M ? 'm' : 's');
+  TV.defaultH = (t) => (t && t.isReturn ? TV.MIN : TV.DEF);
 
   /* ── remembered heights ── */
   const KEY = 'hx.track.heights';
@@ -30,14 +31,14 @@
   TV.tracks = tracks;
   TV.save = function () {
     const m = dict();
-    tracks().forEach((t) => { if (t.height !== TV.DEF) m[t.id] = t.height; });
+    tracks().forEach((t) => { if (t.height !== TV.defaultH(t)) m[t.id] = t.height; });
     if (Object.keys(m).length) memo[sessKey()] = m; else delete memo[sessKey()];
     try { localStorage.setItem(KEY, JSON.stringify(memo)); } catch (e) { /* private window or blocked storage: this visit still works */ }
   };
-  /* a session arrived (or was read again): every track gets the height it was left at, or the default */
+  /* a session arrived (or was read again): every track gets the height it was left at, or its default (returns start minimized) */
   TV.restore = function () {
     const m = memo[sessKey()] || dict();
-    tracks().forEach((t) => { t.height = TV.clampH(own(m, t.id) && m[t.id] != null ? m[t.id] : TV.DEF); });
+    tracks().forEach((t) => { t.height = TV.clampH(own(m, t.id) && m[t.id] != null ? m[t.id] : TV.defaultH(t)); });
   };
   HX.on('session', TV.restore);      /* this file loads before js/arrange.js, so the headers are drawn at these heights */
 
@@ -46,7 +47,7 @@
   TV.setAll = function (v) { let ch = false; tracks().forEach((t) => { ch = TV.set(t, v) || ch; }); return ch; };
   /* every track one step taller (dir 1) or shorter (-1): each keeps its difference from the others until it meets the limit */
   TV.nudgeAll = function (dir, step) { let ch = false; tracks().forEach((t) => { ch = TV.set(t, t.height + dir * (step || TV.STEP)) || ch; }); return ch; };
-  TV.reset = (t) => TV.set(t, TV.DEF);
+  TV.reset = (t) => TV.set(t, TV.defaultH(t));
   /* the keys of a focused resize handle: what height they ask for, or null when the key is not one of them */
   TV.keyHeight = function (key, cur, fine) {
     const st = fine ? 2 : TV.STEP;

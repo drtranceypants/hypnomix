@@ -311,6 +311,14 @@ KITS = {
     "clean": dict(name="Clean Kit", kick=(150, 48, 0.030, 0.28, 1.2), snare=(185, 0.14, 0.75), hat=7000, tone=None, drive=1.0),
     "punchy": dict(name="Punchy Kit", kick=(230, 55, 0.022, 0.20, 3.0), snare=(210, 0.17, 0.95), hat=8500, tone=None, drive=1.6),
     "dusty": dict(name="Dusty Kit", kick=(120, 44, 0.045, 0.36, 1.6), snare=(165, 0.20, 0.65), hat=5500, tone=5200, drive=2.2),
+    "trance": dict(name="Trance Kit", kick=(260, 52, 0.018, 0.22, 2.0), snare=(225, 0.13, 0.90), hat=9500, tone=None, drive=1.35),
+    "house": dict(name="House Kit", kick=(190, 50, 0.026, 0.26, 1.5), snare=(195, 0.15, 0.80), hat=8200, tone=None, drive=1.2),
+    "trap": dict(name="Trap Kit", kick=(145, 38, 0.032, 0.52, 2.4), snare=(245, 0.12, 0.95), hat=10200, tone=None, drive=1.5),
+    "dnb": dict(name="DnB Kit", kick=(250, 62, 0.016, 0.15, 2.6), snare=(235, 0.11, 1.00), hat=9200, tone=None, drive=1.8),
+    "lofi": dict(name="Lo-Fi Kit", kick=(115, 45, 0.048, 0.34, 1.8), snare=(155, 0.19, 0.55), hat=4600, tone=4200, drive=2.4),
+    "techno": dict(name="Techno Kit", kick=(240, 46, 0.025, 0.30, 3.4), snare=(200, 0.14, 0.85), hat=9000, tone=None, drive=2.3),
+    "electro": dict(name="Electro Kit", kick=(210, 48, 0.024, 0.24, 2.1), snare=(220, 0.16, 0.88), hat=8800, tone=None, drive=1.7),
+    "dub": dict(name="Dub Kit", kick=(130, 40, 0.040, 0.42, 1.5), snare=(172, 0.22, 0.70), hat=6000, tone=5800, drive=1.4),
 }
 VOICES = [("kick", "Kick"), ("snare", "Snare"), ("clap", "Clap"), ("hat", "Hat closed"), ("ohat", "Hat open"),
           ("rim", "Rim"), ("toml", "Tom low"), ("tomh", "Tom high"), ("shaker", "Shaker"), ("crash", "Crash")]
@@ -390,6 +398,35 @@ PATTERNS = {
                                        "shaker": "--o---o---o---o-"}),
     "rolls": ("Slow with hat rolls", 16, 0.0, {"kick": "X------x--X-----", "clap": "--------X-------", "hat": "x-x-x-xxx-x-xxxx"}),
     "perc": ("Shaker and rim", 16, 0.0, {"shaker": "x-oxx-oxx-oxx-ox", "rim": "--x--x----x--x--"}),
+    "trance_drive": ("Trance drive", 16, 0.0, {"kick": "X---X---X---X---", "clap": "----X-------X---",
+                                               "ohat": "--X---X---X---X-", "hat": "oxoxoxoxoxoxoxox"}),
+    "dnb_roller": ("DnB roller", 16, 0.0, {"kick": "X---------x-----X---------x---o-",
+                                           "snare": "----X--o-o--X--o----X--o-o--X---",
+                                           "hat": "x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-",
+                                           "ohat": "--------------x---------------x-"}),
+    "trap_triplet": ("Trap triplet", 16, 0.0, {"kick": "X--x------x---o-", "clap": "--------X-------",
+                                               "snare": "--------x-----o-", "hat": "x-x-xxx-x-x-xxxx",
+                                               "rim": "----o-------o---"}),
+    "house_shuffle": ("House shuffle", 16, 0.16, {"kick": "X---X---X---X---", "clap": "----X-------X---",
+                                                  "ohat": "--x---x---x---x-", "shaker": "x-oxx-oxx-oxx-ox",
+                                                  "rim": "------o-------o-"}),
+    "techno_rumble": ("Techno rumble", 16, 0.0, {"kick": "X---X---X---X---", "toml": "-oo--oo--oo--oo-",
+                                                 "ohat": "--X---X---X---X-", "hat": "x-x-x-x-x-x-x-x-",
+                                                 "rim": "----o------o----"}),
+    "afrobeat": ("Afrobeat", 16, 0.08, {"kick": "X-----x---x-----", "rim": "---x--x---x--x--",
+                                        "shaker": "x-oxx-oxx-oxx-ox", "toml": "----------o---x-",
+                                        "tomh": "------o-----x---"}),
+    "reggaeton": ("Dembow bounce", 16, 0.0, {"kick": "X---X---X---X---", "snare": "---X--x----X--x-",
+                                             "hat": "x-x-x-x-x-x-x-x-"}),
+    "garage_skip": ("UK garage skip", 16, 0.24, {"kick": "X---------x---o-", "snare": "----X-------X---",
+                                                 "hat": "x-ox-xoxx-ox-xox", "rim": "--o----o--o-----"}),
+    "jungle_chop": ("Jungle chop", 16, 0.0, {"kick": "X-x-------x-----X-----x---x-----",
+                                             "snare": "----X--o-o--X--o----X--o-o-xX-xo",
+                                             "hat": "x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-",
+                                             "crash": "X-------------------------------"}),
+    "electro_funk": ("Electro funk", 16, 0.0, {"kick": "X-----x---x--o--", "snare": "----X-------X---",
+                                               "clap": "----x-------x---", "hat": "x-x-x-x-x-x-x-xo",
+                                               "tomh": "------------o-x-"}),
 }
 FILL = ("Drum fill", 16, 0.0, {"snare": "x-x-xx-xo-------", "tomh": "--------x-xx----", "toml": "------------x-xx", "kick": "X-------X---X---"})
 VEL = {"X": 1.0, "x": 0.78, "o": 0.42}
@@ -467,7 +504,8 @@ def _hz(midi):
 def _note(voice, midi, seconds):
     """One note of a built-in instrument, stereo float. Additive (a few sine partials), so nothing aliases."""
     f = _hz(midi)
-    rel = {"sub": 0.06, "bass": 0.08, "pad": 0.5, "pluck": 0.25, "keys": 0.5}[voice]
+    rel = {"sub": 0.06, "bass": 0.08, "pad": 0.5, "pluck": 0.25, "keys": 0.5,
+           "reese": 0.14, "acid": 0.06, "organ": 0.12, "strings": 0.45, "bell": 0.55, "lead": 0.18}[voice]
     t = _t(seconds + rel)
     n = len(t)
 
@@ -485,11 +523,41 @@ def _note(voice, midi, seconds):
     elif voice == "bass":
         l = r = partials(f, 14, lambda h: np.exp(-t * (1.5 + h * 1.6)) / h + (0.5 if h == 1 else 0.0))
         att = 0.004
+    elif voice == "reese":
+        w = lambda h: (1.0 / (h ** 1.15)) * (0.7 + 0.3 * np.exp(-t * (0.8 + h * 0.4)))
+        l = partials(f * 0.992, 10, w) + partials(f * 1.007, 10, w)
+        r = partials(f * 1.008, 10, w) + partials(f * 0.993, 10, w)
+        att = 0.012
+    elif voice == "acid":
+        l = r = partials(f, 18, lambda h: np.exp(-t * (3.5 + h * 1.9)) / (h ** 0.85) + (0.45 if h == 1 else 0.0))
+        att = 0.002
     elif voice == "pad":
         w = lambda h: 1.0 / h ** 1.6
         l = partials(f * 0.996, 9, w) + partials(f * 1.003, 9, w)
         r = partials(f * 1.004, 9, w) + partials(f * 0.997, 9, w)
         att = min(0.35, seconds * 0.4)
+    elif voice == "strings":
+        w = lambda h: (1.0 / (h ** 1.25)) * (1.0 if h % 2 else 0.75)
+        l = partials(f * 0.995, 11, w) + partials(f * 1.004, 11, w)
+        r = partials(f * 1.005, 11, w) + partials(f * 0.996, 11, w)
+        att = min(0.40, seconds * 0.45)
+    elif voice == "organ":
+        bars = {1: 1.0, 2: 0.75, 3: 0.5, 4: 0.35, 6: 0.2, 8: 0.12}
+        base = partials(f, 8, lambda h: bars.get(h, 0.0))
+        l = base * (0.88 + 0.12 * np.sin(2 * np.pi * 5.2 * t))
+        r = base * (0.88 - 0.12 * np.sin(2 * np.pi * 5.2 * t))
+        att = 0.005
+    elif voice == "bell":
+        l = (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 2.756 * t) * np.exp(-t * 3.2)
+             + 0.25 * np.sin(2 * np.pi * f * 5.404 * t) * np.exp(-t * 6.0)) * np.exp(-t * 2.1)
+        r = (np.sin(2 * np.pi * f * 1.002 * t) + 0.5 * np.sin(2 * np.pi * f * 2.762 * t) * np.exp(-t * 3.2)
+             + 0.25 * np.sin(2 * np.pi * f * 5.398 * t) * np.exp(-t * 6.0)) * np.exp(-t * 2.1)
+        att = 0.002
+    elif voice == "lead":
+        w = lambda h: 1.0 / (h ** 1.05)
+        l = partials(f * 0.994, 12, w) + partials(f * 1.005, 12, w)
+        r = partials(f * 1.006, 12, w) + partials(f * 0.995, 12, w)
+        att = 0.006
     elif voice == "pluck":
         l = r = partials(f, 16, lambda h: np.exp(-t * (2.5 + h * 2.2)) / h)
         att = 0.002
@@ -534,6 +602,71 @@ def _sub():
     return [(b * 16, 15, r + 12, 0.9) for b, r in enumerate(ROOTS)]
 
 
+def _trance_arp():
+    out = []
+    for b, ch in enumerate(CHORDS):
+        seq = [ch[0], ch[2], ch[1], ch[2], ch[0] + 12, ch[2], ch[1], ch[2],
+               ch[0], ch[1], ch[2], ch[0] + 12, ch[1] + 12, ch[2], ch[1], ch[0]]
+        out += [(b * 16 + i, 1, n + 12, 0.8 if i % 4 == 0 else 0.55) for i, n in enumerate(seq)]
+    return out
+
+
+def _reese_bass():
+    return [(b * 16, 16, r + 12, 0.85) for b, r in enumerate(ROOTS)]
+
+
+def _acid_line():
+    pat = [(0, 2, 45, 0.9), (2, 1, 45, 0.65), (3, 1, 57, 0.85), (5, 1, 48, 0.7), (6, 2, 45, 0.85),
+           (8, 2, 45, 0.9), (10, 1, 52, 0.75), (11, 1, 55, 0.85), (13, 1, 48, 0.7), (14, 2, 43, 0.85),
+           (16, 2, 45, 0.9), (18, 1, 57, 0.8), (20, 2, 52, 0.8), (22, 2, 48, 0.75),
+           (24, 2, 43, 0.9), (26, 1, 55, 0.8), (28, 2, 48, 0.85), (30, 2, 47, 0.8)]
+    return pat
+
+
+def _lofi_chords():
+    sevenths = [(57, 60, 64, 67), (53, 57, 60, 64), (60, 64, 67, 71), (55, 59, 62, 64)]
+    return [(b * 16 + s, 7, n, 0.55 if s == 0 else 0.42) for b, ch in enumerate(sevenths) for s in (0, 8) for n in ch]
+
+
+def _house_organ():
+    hits = [(0, 2), (3, 2), (6, 2), (10, 2), (14, 2), (16, 2), (19, 2), (22, 2), (26, 2), (30, 2)]
+    out = []
+    for s, d in hits:
+        ch = CHORDS[0] if s < 16 else CHORDS[1]
+        out += [(s, d, n, 0.6) for n in ch]
+    return out
+
+
+def _ambient_drone():
+    fifths = [(45, 52, 57, 64), (41, 48, 53, 60), (48, 55, 60, 67), (43, 50, 55, 62)]
+    return [(b * 16, 16, n, 0.45) for b, ch in enumerate(fifths) for n in ch]
+
+
+def _strings_swell():
+    return [(b * 16, 16, n + 12, 0.48) for b, ch in enumerate(CHORDS) for n in ch]
+
+
+def _bell_melody():
+    motif = [(0, 4, 69), (4, 2, 72), (6, 4, 76), (12, 4, 74),
+             (16, 4, 69), (20, 2, 72), (22, 4, 77), (28, 4, 76),
+             (32, 4, 72), (36, 2, 76), (38, 4, 79), (44, 4, 76),
+             (48, 4, 74), (52, 2, 71), (54, 6, 67), (60, 4, 71)]
+    return [(at, d, m, 0.7) for at, d, m in motif]
+
+
+def _lead_anthem():
+    hook = [(0, 3, 69), (3, 3, 72), (6, 2, 74), (8, 4, 76), (12, 4, 72),
+            (16, 3, 69), (19, 3, 72), (22, 2, 76), (24, 6, 77), (30, 2, 76),
+            (32, 3, 72), (35, 3, 76), (38, 2, 79), (40, 4, 81), (44, 4, 79),
+            (48, 3, 74), (51, 3, 76), (54, 4, 74), (58, 6, 71)]
+    return [(at, d, m, 0.65) for at, d, m in hook]
+
+
+def _sub_pulse():
+    return [(b * 16 + s, 2, ROOTS[b % 2] + 12, 0.9 if s % 4 == 2 else 0.72)
+            for b in range(2) for s in (2, 6, 10, 14)]
+
+
 SYNTHS = {     # id: (name, voice, bars, notes())  ·  a note: (step of 16 a bar, length in steps, MIDI note, level)
     "pad-chords": ("Pad · four chords", "pad", 4, _pad),
     "keys-stabs": ("Keys · chord stabs", "keys", 4, _stabs),
@@ -541,6 +674,16 @@ SYNTHS = {     # id: (name, voice, bars, notes())  ·  a note: (step of 16 a bar
     "bass-roots": ("Bass · steady eighths", "bass", 4, _bass_roots),
     "bass-bounce": ("Bass · octave bounce", "bass", 4, _bass_bounce),
     "sub-long": ("Sub · long notes", "sub", 4, _sub),
+    "trance-arp": ("Trance · rolling arp", "pluck", 4, _trance_arp),
+    "reese-bass": ("Reese · dark glide", "reese", 4, _reese_bass),
+    "acid-303": ("Acid · resonant line", "acid", 2, _acid_line),
+    "lofi-chords": ("Lo-Fi · warm seventh chords", "keys", 4, _lofi_chords),
+    "house-organ": ("House · organ stab", "organ", 2, _house_organ),
+    "ambient-drone": ("Ambient · fifths drone", "pad", 4, _ambient_drone),
+    "strings-swell": ("Strings · slow ensemble", "strings", 4, _strings_swell),
+    "bell-melody": ("Bell · crystalline motif", "bell", 4, _bell_melody),
+    "lead-anthem": ("Lead · euphoric hook", "lead", 4, _lead_anthem),
+    "sub-pulse": ("Sub · pulsing eighths", "sub", 2, _sub_pulse),
 }
 
 
@@ -613,11 +756,53 @@ def clip(which, bpm, kit="clean"):
         y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.5) + _filt(_noise(len(t), 3), "lowpass", 3500) * np.exp(-t / 0.25) * 0.5
         y[-256:] *= np.linspace(1, 0, 256)
         return _finish(np.stack([y, y], axis=1))
+    if which == "tomfill":
+        buf = _mix(int(bar * SR))
+        seq = [(0, "snare", 0.75), (2, "snare", 0.8), (4, "tomh", 0.85), (6, "tomh", 0.9),
+               (8, "tomh", 0.85), (10, "toml", 0.9), (12, "toml", 0.95), (14, "toml", 1.0)]
+        for s, v, g in seq:
+            _add(buf, hit(kit, v), s / 16.0 * bar * SR, g * LEVEL[v], PAN.get(v, 0.0), wrap=False)
+        return _finish(buf)
+    if which == "subdrop":
+        t = _t(min(2 * bar, 4.5))
+        f = 28.0 + 78.0 * np.exp(-t / 0.35)
+        y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 1.1)
+        y[-512:] *= np.linspace(1, 0, 512)
+        return _finish(np.stack([y, y], axis=1))
+    if which == "noise_sweep":
+        y = _sweep(min(4 * bar, MAX_RENDER_S), True, seed=19)
+        return _finish(np.stack([y, np.roll(y, 53)], axis=1))
+    if which == "tapestop":
+        dur = min(bar, 3.0)
+        t = _t(dur)
+        rate = np.maximum(0.05, 1.0 - (t / dur) ** 1.6)
+        phase = np.cumsum(rate) / SR
+        y = sum(np.sin(2 * np.pi * _hz(m) * phase) for m in (57, 60, 64, 69)) * 0.25
+        y *= np.where(t < dur * 0.88, 1.0, np.maximum(0.0, 1.0 - (t - dur * 0.88) / (dur * 0.12)))
+        return _finish(np.stack([y, np.roll(y, 17)], axis=1))
+    if which == "uplifter":
+        dur = min(2 * bar, MAX_RENDER_S)
+        t = _t(dur)
+        f = 180.0 * (1200.0 / 180.0) ** (t / dur)
+        ph = 2 * np.pi * np.cumsum(f) / SR
+        y = (np.sin(ph) + 0.45 * np.sin(ph * 1.5) + 0.25 * np.sin(ph * 2.0)) * ((t / dur) ** 1.5)
+        y[-256:] *= np.linspace(1, 0, 256)
+        return _finish(np.stack([y, np.roll(y, 29)], axis=1))
+    if which == "stophit":
+        buf = _mix(int(min(bar, 2.5) * SR))
+        _add(buf, hit(kit, "kick"), 0, 1.0, 0.0, wrap=False)
+        _add(buf, hit(kit, "crash"), 0, 0.75, 0.2, wrap=False)
+        _add(buf, hit(kit, "snare"), 0, 0.65, -0.1, wrap=False)
+        return _finish(buf)
     raise ValueError("unknown sound")
 
 
 CLIPS = [("fill", "Drum fill · 1 bar"), ("roll", "Snare roll · 1 bar"), ("riser", "Riser · 2 bars"),
-         ("downlifter", "Downlifter · 2 bars"), ("reverse", "Reverse cymbal · 1 bar"), ("impact", "Impact")]
+         ("downlifter", "Downlifter · 2 bars"), ("reverse", "Reverse cymbal · 1 bar"), ("impact", "Impact"),
+         ("tomfill", "Tom cascade · 1 bar"), ("subdrop", "Sub drop · 2 bars"),
+         ("noise_sweep", "White noise sweep · 4 bars"), ("tapestop", "Tape stop · 1 bar"),
+         ("uplifter", "Pitch uplifter · 2 bars"), ("stophit", "Stop-time hit")]
+ONESHOT_CLIPS = {"impact", "subdrop", "stophit"}
 
 
 def kit_demo(kit):
@@ -645,7 +830,7 @@ def render(item_id, bpm=120.0, bars=None):
         if p[:2] == ["gen", "synth"] and len(p) == 3 and p[2] in SYNTHS:
             return synth_loop(p[2], bpm, bars), "%s %gbpm" % (SYNTHS[p[2]][0].replace(" · ", " "), bpm), True
         if p[:2] == ["gen", "clip"] and len(p) == 3 and p[2] in dict(CLIPS):
-            return clip(p[2], bpm), "%s %gbpm" % (dict(CLIPS)[p[2]].split(" · ")[0], bpm), p[2] not in ("impact",)
+            return clip(p[2], bpm), "%s %gbpm" % (dict(CLIPS)[p[2]].split(" · ")[0], bpm), p[2] not in ONESHOT_CLIPS
     except KeyError:
         pass
     raise ValueError("unknown sound")
@@ -666,7 +851,7 @@ def built_in():
         for vid, vname in VOICES:
             cats["samples"].append(dict(id="gen:hit:%s:%s" % (kid, vid), name=vname, kind="oneshot", sub="hit", group=k["name"]))
     for cid, name in CLIPS:
-        cats["clips"].append(dict(id="gen:clip:" + cid, name=name, kind="oneshot" if cid == "impact" else "loop", sub="", group="Built-in fills and transitions"))
+        cats["clips"].append(dict(id="gen:clip:" + cid, name=name, kind="oneshot" if cid in ONESHOT_CLIPS else "loop", sub="", group="Built-in fills and transitions"))
     for arr in cats.values():
         for it in arr:
             it["src"] = "built-in"

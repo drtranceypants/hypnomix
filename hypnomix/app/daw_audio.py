@@ -1,0 +1,809 @@
+"""DAW Studio audio device discovery, persistent preferences, latency calculation, and engine flags.
+
+Persists Studio preferences under ``~/.hypnomix/daw.json`` (or ``$HYPNOMIX_HOME/daw.json``)
+under the ``"studio_settings"`` key while preserving unrelated keys (``"args"``, ``"last"``,
+``"engine"``, ``"sessions"``, etc.) via atomic writes.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from hypnomix.core import atomic
+
+DEVICE_CACHE_TTL = 5.0
+DUMMY_BACKEND = "None (Dummy)"
+
+SUPPORTED_SAMPLE_RATES = (44100, 48000, 88200, 96000, 176400, 192000)
+SUPPORTED_BUFFER_SIZES = (32, 64, 128, 256, 512, 1024, 2048)
+SUPPORTED_BIT_DEPTHS = (16, 24, 32)
+SUPPORTED_FILE_TYPES = ("wav", "aiff", "flac")
+SUPPORTED_SOLO_MODES = ("sip", "cue")
+SUPPORTED_METRONOME_OUTPUTS = ("master", "cue", "both")
+SUPPORTED_TAKEOVER_MODES = ("none", "pickup", "scale")
+SUPPORTED_INPUT_MONITORING = ("auto", "in", "off")
+SUPPORTED_COUNT_INS = ("none", "0", "1", "2", "4")
+SUPPORTED_WARP_MODES = ("beats", "tones", "texture", "repitch", "complex", "complex_pro")
+SUPPORTED_LAUNCH_MODES = ("trigger", "gate", "toggle", "repeat")
+SUPPORTED_METER_MODES = ("peak_rms", "peak", "rms", "lufs", "k14", "k20")
+
+_KNOWN_BACKENDS = (
+    "CoreAudio",
+    "JACK",
+    "ALSA",
+    "PulseAudio",
+    "PipeWire",
+    "PortAudio",
+    "WASAPI",
+    "ASIO",
+    DUMMY_BACKEND,
+)
+_KNOWN_BACKENDS_BY_LOWER = {b.lower(): b for b in _KNOWN_BACKENDS}
+
+_HEADPHONE_KEYWORDS = (
+    "headphone",
+    "airpods",
+    "phones",
+    "interface",
+    "dac",
+    "usb audio",
+    "apollo",
+    "motu",
+    "rme",
+    "multi-output",
+    "built-in",
+    "external",
+)
+
+_TRANSPORT_LABELS = {
+    "coreaudio_device_type_builtin": "Built-in",
+    "coreaudio_device_type_usb": "USB",
+    "coreaudio_device_type_virtual": "Virtual",
+    "coreaudio_device_type_bluetooth": "Bluetooth",
+    "coreaudio_device_type_aggregate": "Aggregate",
+    "coreaudio_device_type_displayport": "DisplayPort",
+    "coreaudio_device_type_hdmi": "HDMI",
+    "coreaudio_device_type_thunderbolt": "Thunderbolt",
+    "coreaudio_device_type_firewire": "FireWire",
+    "coreaudio_device_type_airplay": "AirPlay",
+    "coreaudio_device_type_pci": "PCI",
+    "coreaudio_device_type_avb": "AVB",
+    "coreaudio_device_type_continuity": "Continuity",
+    "coreaudio_device_type_unknown": "Unknown",
+}
+
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+_DEVICE_CACHE_LOCK = threading.Lock()
+_DEVICE_CACHE_AT: float = 0.0
+_DEVICE_CACHE_DATA: list[dict[str, Any]] | None = None
+
+_SETTINGS_LOCK = threading.RLock()
+
+
+def default_backend(platform: str | None = None) -> str:
+    """Default audio backend name for the given platform (defaults to ``sys.platform``)."""
+    plat = sys.platform if platform is None else str(platform)
+    if plat == "darwin":
+        return "CoreAudio"
+    if plat.startswith("linux"):
+        return "JACK"
+    return "PortAudio"
+
+
+def supported_backends(platform: str | None = None) -> list[str]:
+    """Audio backends selectable on the given platform (defaults to ``sys.platform``)."""
+    plat = sys.platform if platform is None else str(platform)
+    if plat == "darwin":
+        return ["CoreAudio", "JACK", DUMMY_BACKEND]
+    if plat.startswith("linux"):
+        return ["JACK", "ALSA", "PulseAudio", "PipeWire", DUMMY_BACKEND]
+    return ["PortAudio", "WASAPI", "ASIO", DUMMY_BACKEND]
+
+
+def _build_default_settings(platform: str | None = None) -> dict[str, Any]:
+    return {
+        "audio": {
+            "backend": default_backend(platform),
+            "input_device": "None",
+            "output_device": "Default",
+            "headphone_device": "Default",
+            "cue_out_pair": "3-4",
+            "sample_rate": 48000,
+            "buffer_size": 256,
+            "driver_error_comp_ms": 0.0,
+            "test_tone_hz": 440,
+            "test_tone_db": -12,
+        },
+        "monitoring": {
+            "low_latency_mode": False,
+            "low_latency_threshold_ms": 10.0,
+            "low_latency_auto_armed": True,
+            "low_latency_include_master": True,
+            "solo_mode": "sip",
+            "cue_volume": 0.85,
+            "cue_mix": 1.0,
+            "metronome_output": "master",
+            "dim_db": -12,
+            "input_monitoring_default": "auto",
+        },
+        "midi": {
+            "link_enabled": False,
+            "link_start_stop": False,
+            "send_midi_clock": False,
+            "midi_clock_delay_ms": 0.0,
+            "takeover_mode": "none",
+            "control_surfaces": [],
+            "ports": {},
+        },
+        "plugins": {
+            "use_au": True,
+            "use_vst3": True,
+            "use_vst2": False,
+            "use_lv2": True,
+            "custom_vst3_dir": "",
+            "custom_vst2_dir": "",
+            "pdc_enabled": True,
+            "reduced_latency_monitoring": True,
+            "show_latency_badges": True,
+        },
+        "record_warp_launch": {
+            "file_type": "wav",
+            "bit_depth": 24,
+            "count_in": "0",
+            "exclusive_arm": False,
+            "exclusive_solo": False,
+            "auto_warp_long": True,
+            "default_warp_mode": "beats",
+            "create_fades": True,
+            "default_launch_mode": "trigger",
+            "default_launch_quant": "1 Bar",
+            "start_playback_with_rec": True,
+        },
+        "library": {
+            "collect_on_export": True,
+            "autosave_minutes": 5,
+            "max_undo_steps": 100,
+            "create_analysis_files": True,
+        },
+        "performance": {
+            "dsp_threads": "auto",
+            "meter_mode": "peak_rms",
+            "high_cpu_warn_pct": 80,
+        },
+    }
+
+
+DEFAULT_SETTINGS: dict[str, Any] = _build_default_settings()
+
+
+def conf_path(path: str | os.PathLike[str] | None = None) -> Path:
+    """Resolve ``daw.json`` in ``HYPNOMIX_HOME`` (default ``~/.hypnomix``), or an explicit path."""
+    if path is not None:
+        return Path(path).expanduser()
+    return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "daw.json"
+
+
+# ---------------------------------------------------------------- sanitization & validation helpers
+
+
+def _clean_str(value: Any, *, max_len: int = 256) -> str | None:
+    """Strip unsafe control characters and surrounding whitespace; return None if not a string."""
+    if not isinstance(value, str):
+        return None
+    cleaned = _CTRL_RE.sub("", value).strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].strip()
+    return cleaned
+
+
+def _clean_device_name(value: Any, fallback: str) -> str:
+    cleaned = _clean_str(value, max_len=256)
+    return cleaned if cleaned else fallback
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def _coerce_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return int(round(value))
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return None
+        try:
+            f = float(s)
+        except ValueError:
+            return None
+        if math.isfinite(f):
+            return int(round(f))
+    return None
+
+
+def _coerce_float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        f = float(value)
+        return f if math.isfinite(f) else None
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return None
+        try:
+            f = float(s)
+        except ValueError:
+            return None
+        return f if math.isfinite(f) else None
+    return None
+
+
+def _snap_int(value: Any, allowed: tuple[int, ...], fallback: int) -> int:
+    n = _coerce_int(value)
+    if n is None:
+        return fallback
+    return min(allowed, key=lambda candidate: (abs(candidate - n), candidate))
+
+
+def _clamp_int(value: Any, lo: int, hi: int, fallback: int) -> int:
+    n = _coerce_int(value)
+    if n is None:
+        return fallback
+    return max(lo, min(hi, n))
+
+
+def _clamp_float(value: Any, lo: float, hi: float, fallback: float) -> float:
+    f = _coerce_float(value)
+    if f is None:
+        return fallback
+    return max(lo, min(hi, f))
+
+
+def _coerce_bool(value: Any, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    return fallback
+
+
+def _validate_enum(value: Any, allowed: tuple[str, ...], fallback: str) -> str:
+    cleaned = _clean_str(value, max_len=64)
+    if cleaned is None:
+        return fallback
+    lower = cleaned.lower()
+    return lower if lower in allowed else fallback
+
+
+def _sanitize_json_value(value: Any, *, depth: int = 0) -> Any:
+    """Recursively sanitize untrusted nested dict/list values for safe JSON persistence."""
+    if depth > 4:
+        return None
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else 0.0
+    if isinstance(value, str):
+        return _clean_str(value, max_len=256) or ""
+    if isinstance(value, list):
+        return [_sanitize_json_value(item, depth=depth + 1) for item in value[:64]]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in list(value.items())[:128]:
+            ck = _clean_str(str(k), max_len=128)
+            if ck:
+                out[ck] = _sanitize_json_value(v, depth=depth + 1)
+        return out
+    return _clean_str(str(value), max_len=256) or ""
+
+
+def _validate_section_audio(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cur)
+    if "backend" in patch:
+        cleaned = _clean_str(patch["backend"], max_len=64)
+        if cleaned and cleaned.lower() in _KNOWN_BACKENDS_BY_LOWER:
+            out["backend"] = _KNOWN_BACKENDS_BY_LOWER[cleaned.lower()]
+    if "input_device" in patch:
+        out["input_device"] = _clean_device_name(patch["input_device"], "None")
+    if "output_device" in patch:
+        out["output_device"] = _clean_device_name(patch["output_device"], "Default")
+    if "headphone_device" in patch:
+        out["headphone_device"] = _clean_device_name(patch["headphone_device"], "Default")
+    if "cue_out_pair" in patch:
+        cleaned = _clean_str(patch["cue_out_pair"], max_len=32)
+        if cleaned:
+            out["cue_out_pair"] = cleaned
+    if "sample_rate" in patch:
+        out["sample_rate"] = _snap_int(patch["sample_rate"], SUPPORTED_SAMPLE_RATES, out["sample_rate"])
+    if "buffer_size" in patch:
+        out["buffer_size"] = _snap_int(patch["buffer_size"], SUPPORTED_BUFFER_SIZES, out["buffer_size"])
+    if "driver_error_comp_ms" in patch:
+        out["driver_error_comp_ms"] = _clamp_float(
+            patch["driver_error_comp_ms"], -500.0, 500.0, out["driver_error_comp_ms"]
+        )
+    if "test_tone_hz" in patch:
+        out["test_tone_hz"] = _clamp_int(patch["test_tone_hz"], 20, 20000, out["test_tone_hz"])
+    if "test_tone_db" in patch:
+        out["test_tone_db"] = _clamp_int(patch["test_tone_db"], -60, 0, out["test_tone_db"])
+    return out
+
+
+def _validate_section_monitoring(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cur)
+    if "low_latency_mode" in patch:
+        out["low_latency_mode"] = _coerce_bool(patch["low_latency_mode"], out["low_latency_mode"])
+    if "low_latency_threshold_ms" in patch:
+        out["low_latency_threshold_ms"] = _clamp_float(
+            patch["low_latency_threshold_ms"], 1.0, 100.0, out["low_latency_threshold_ms"]
+        )
+    if "low_latency_auto_armed" in patch:
+        out["low_latency_auto_armed"] = _coerce_bool(patch["low_latency_auto_armed"], out["low_latency_auto_armed"])
+    if "low_latency_include_master" in patch:
+        out["low_latency_include_master"] = _coerce_bool(
+            patch["low_latency_include_master"], out["low_latency_include_master"]
+        )
+    if "solo_mode" in patch:
+        out["solo_mode"] = _validate_enum(patch["solo_mode"], SUPPORTED_SOLO_MODES, out["solo_mode"])
+    if "cue_volume" in patch:
+        out["cue_volume"] = _clamp_float(patch["cue_volume"], 0.0, 1.0, out["cue_volume"])
+    if "cue_mix" in patch:
+        out["cue_mix"] = _clamp_float(patch["cue_mix"], 0.0, 1.0, out["cue_mix"])
+    if "metronome_output" in patch:
+        out["metronome_output"] = _validate_enum(
+            patch["metronome_output"], SUPPORTED_METRONOME_OUTPUTS, out["metronome_output"]
+        )
+    if "dim_db" in patch:
+        out["dim_db"] = _clamp_int(patch["dim_db"], -60, 0, out["dim_db"])
+    if "input_monitoring_default" in patch:
+        out["input_monitoring_default"] = _validate_enum(
+            patch["input_monitoring_default"], SUPPORTED_INPUT_MONITORING, out["input_monitoring_default"]
+        )
+    return out
+
+
+def _validate_section_midi(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(cur)
+    if "link_enabled" in patch:
+        out["link_enabled"] = _coerce_bool(patch["link_enabled"], out["link_enabled"])
+    if "link_start_stop" in patch:
+        out["link_start_stop"] = _coerce_bool(patch["link_start_stop"], out["link_start_stop"])
+    if "send_midi_clock" in patch:
+        out["send_midi_clock"] = _coerce_bool(patch["send_midi_clock"], out["send_midi_clock"])
+    if "midi_clock_delay_ms" in patch:
+        out["midi_clock_delay_ms"] = _clamp_float(
+            patch["midi_clock_delay_ms"], -500.0, 500.0, out["midi_clock_delay_ms"]
+        )
+    if "takeover_mode" in patch:
+        out["takeover_mode"] = _validate_enum(patch["takeover_mode"], SUPPORTED_TAKEOVER_MODES, out["takeover_mode"])
+    if "control_surfaces" in patch and isinstance(patch["control_surfaces"], list):
+        out["control_surfaces"] = _sanitize_json_value(patch["control_surfaces"])
+    if "ports" in patch and isinstance(patch["ports"], dict):
+        out["ports"] = _sanitize_json_value(patch["ports"])
+    return out
+
+
+def _validate_section_plugins(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cur)
+    for key in (
+        "use_au",
+        "use_vst3",
+        "use_vst2",
+        "use_lv2",
+        "pdc_enabled",
+        "reduced_latency_monitoring",
+        "show_latency_badges",
+    ):
+        if key in patch:
+            out[key] = _coerce_bool(patch[key], out[key])
+    for key in ("custom_vst3_dir", "custom_vst2_dir"):
+        if key in patch:
+            cleaned = _clean_str(patch[key], max_len=1024)
+            if cleaned is not None:
+                out[key] = cleaned
+    return out
+
+
+def _validate_section_record_warp_launch(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cur)
+    if "file_type" in patch:
+        out["file_type"] = _validate_enum(patch["file_type"], SUPPORTED_FILE_TYPES, out["file_type"])
+    if "bit_depth" in patch:
+        out["bit_depth"] = _snap_int(patch["bit_depth"], SUPPORTED_BIT_DEPTHS, out["bit_depth"])
+    if "count_in" in patch:
+        raw_ci = str(patch["count_in"]) if isinstance(patch["count_in"], int) and not isinstance(patch["count_in"], bool) else patch["count_in"]
+        out["count_in"] = _validate_enum(raw_ci, SUPPORTED_COUNT_INS, out["count_in"])
+    for key in ("exclusive_arm", "exclusive_solo", "auto_warp_long", "create_fades", "start_playback_with_rec"):
+        if key in patch:
+            out[key] = _coerce_bool(patch[key], out[key])
+    if "default_warp_mode" in patch:
+        out["default_warp_mode"] = _validate_enum(
+            patch["default_warp_mode"], SUPPORTED_WARP_MODES, out["default_warp_mode"]
+        )
+    if "default_launch_mode" in patch:
+        out["default_launch_mode"] = _validate_enum(
+            patch["default_launch_mode"], SUPPORTED_LAUNCH_MODES, out["default_launch_mode"]
+        )
+    if "default_launch_quant" in patch:
+        cleaned = _clean_str(patch["default_launch_quant"], max_len=32)
+        if cleaned:
+            out["default_launch_quant"] = cleaned
+    return out
+
+
+def _validate_section_library(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cur)
+    for key in ("collect_on_export", "create_analysis_files"):
+        if key in patch:
+            out[key] = _coerce_bool(patch[key], out[key])
+    if "autosave_minutes" in patch:
+        out["autosave_minutes"] = _clamp_int(patch["autosave_minutes"], 0, 120, out["autosave_minutes"])
+    if "max_undo_steps" in patch:
+        out["max_undo_steps"] = _clamp_int(patch["max_undo_steps"], 10, 1000, out["max_undo_steps"])
+    return out
+
+
+def _validate_section_performance(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cur)
+    if "dsp_threads" in patch:
+        val = patch["dsp_threads"]
+        if isinstance(val, str) and val.strip().lower() == "auto":
+            out["dsp_threads"] = "auto"
+        else:
+            n = _coerce_int(val)
+            if n is not None:
+                out["dsp_threads"] = max(1, min(64, n))
+    if "meter_mode" in patch:
+        out["meter_mode"] = _validate_enum(patch["meter_mode"], SUPPORTED_METER_MODES, out["meter_mode"])
+    if "high_cpu_warn_pct" in patch:
+        out["high_cpu_warn_pct"] = _clamp_int(patch["high_cpu_warn_pct"], 50, 100, out["high_cpu_warn_pct"])
+    return out
+
+
+_SECTION_VALIDATORS = {
+    "audio": _validate_section_audio,
+    "monitoring": _validate_section_monitoring,
+    "midi": _validate_section_midi,
+    "plugins": _validate_section_plugins,
+    "record_warp_launch": _validate_section_record_warp_launch,
+    "library": _validate_section_library,
+    "performance": _validate_section_performance,
+}
+
+
+def _merge_and_validate(base: dict[str, Any], patch: Any) -> dict[str, Any]:
+    merged = copy.deepcopy(base)
+    if not isinstance(patch, dict):
+        return merged
+    for section, validator in _SECTION_VALIDATORS.items():
+        sub = patch.get(section)
+        if isinstance(sub, dict):
+            merged[section] = validator(merged[section], sub)
+    return merged
+
+
+# ---------------------------------------------------------------- system audio devices
+
+
+def _normalize_transport(raw: Any) -> str:
+    cleaned = _clean_str(raw, max_len=64)
+    if not cleaned:
+        return ""
+    low = cleaned.lower()
+    if low in _TRANSPORT_LABELS:
+        return _TRANSPORT_LABELS[low]
+    prefix = "coreaudio_device_type_"
+    if low.startswith(prefix):
+        rest = low[len(prefix):].replace("_", " ").strip()
+        return rest.title() if rest else "Unknown"
+    return cleaned
+
+
+def _is_headphone_candidate(name: str, outputs: int) -> bool:
+    if outputs < 2:
+        return False
+    low = name.lower()
+    return any(tok in low for tok in _HEADPHONE_KEYWORDS)
+
+
+def _parse_system_profiler_audio(raw_json: str) -> list[dict[str, Any]]:
+    data = json.loads(raw_json or "{}")
+    if not isinstance(data, dict):
+        return []
+    groups = data.get("SPAudioDataType")
+    if not isinstance(groups, list):
+        return []
+    devices: list[dict[str, Any]] = []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        items = group.get("_items")
+        if not isinstance(items, list):
+            continue
+        for dev in items:
+            if not isinstance(dev, dict):
+                continue
+            name = _clean_str(dev.get("_name"), max_len=256)
+            if not name:
+                continue
+            raw_in = _coerce_int(dev.get("coreaudio_device_input"))
+            raw_out = _coerce_int(dev.get("coreaudio_device_output"))
+            raw_sr = _coerce_int(dev.get("coreaudio_device_srate"))
+            inputs = max(0, raw_in) if raw_in is not None else 0
+            outputs = max(0, raw_out) if raw_out is not None else 0
+            sample_rate = raw_sr if (raw_sr is not None and raw_sr > 0) else 48000
+            devices.append(
+                {
+                    "name": name,
+                    "inputs": inputs,
+                    "outputs": outputs,
+                    "sample_rate": sample_rate,
+                    "default_input": dev.get("coreaudio_default_audio_input_device") == "spaudio_yes",
+                    "default_output": dev.get("coreaudio_default_audio_output_device") == "spaudio_yes",
+                    "transport": _normalize_transport(dev.get("coreaudio_device_transport")),
+                    "is_headphone_candidate": _is_headphone_candidate(name, outputs),
+                }
+            )
+    return devices
+
+
+def clear_device_cache() -> None:
+    """Clear the cached macOS audio device listing."""
+    global _DEVICE_CACHE_AT, _DEVICE_CACHE_DATA
+    with _DEVICE_CACHE_LOCK:
+        _DEVICE_CACHE_AT = 0.0
+        _DEVICE_CACHE_DATA = None
+
+
+def list_system_audio_devices(refresh: bool = False) -> list[dict[str, Any]]:
+    """Enumerate system audio devices on macOS via ``system_profiler SPAudioDataType -json``.
+
+    Results are cached for ``DEVICE_CACHE_TTL`` (5 seconds) unless ``refresh=True``.
+    Returns ``[]`` cleanly on non-macOS platforms or if ``system_profiler`` fails.
+    """
+    global _DEVICE_CACHE_AT, _DEVICE_CACHE_DATA
+
+    if sys.platform != "darwin":
+        return []
+
+    now = time.monotonic()
+    if not refresh:
+        with _DEVICE_CACHE_LOCK:
+            if _DEVICE_CACHE_DATA is not None and (now - _DEVICE_CACHE_AT) < DEVICE_CACHE_TTL:
+                return [dict(d) for d in _DEVICE_CACHE_DATA]
+
+    try:
+        res = subprocess.run(
+            ["/usr/sbin/system_profiler", "SPAudioDataType", "-json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            stdin=subprocess.DEVNULL,
+        )
+        if res.returncode != 0:
+            return []
+        devices = _parse_system_profiler_audio(res.stdout)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        return []
+
+    with _DEVICE_CACHE_LOCK:
+        _DEVICE_CACHE_AT = time.monotonic()
+        _DEVICE_CACHE_DATA = [dict(d) for d in devices]
+
+    return [dict(d) for d in devices]
+
+
+# ---------------------------------------------------------------- settings persistence
+
+
+def _read_daw_conf(p: Path) -> dict[str, Any]:
+    raw = atomic.load_json(p, {}, warn=False)
+    return raw if isinstance(raw, dict) else {}
+
+
+def load_studio_settings(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Load validated Studio preferences from ``daw.json`` (merged onto platform defaults)."""
+    p = conf_path(path)
+    conf = _read_daw_conf(p)
+    defaults = _build_default_settings()
+    return _merge_and_validate(defaults, conf.get("studio_settings"))
+
+
+def save_studio_settings(patch: dict[str, Any], path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Deep-merge validated ``patch`` into ``daw.json["studio_settings"]`` atomically.
+
+    Preserves all unrelated keys in ``daw.json`` (such as ``"args"``, ``"last"``, ``"sessions"``).
+    Returns the complete validated settings dict after saving.
+    """
+    if not isinstance(patch, dict):
+        raise ValueError("studio settings patch must be a dict")
+
+    p = conf_path(path)
+    with _SETTINGS_LOCK:
+        conf = _read_daw_conf(p)
+        defaults = _build_default_settings()
+        current = _merge_and_validate(defaults, conf.get("studio_settings"))
+        updated = _merge_and_validate(current, patch)
+        conf["studio_settings"] = updated
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write_json(p, conf)
+        return copy.deepcopy(updated)
+
+
+# ---------------------------------------------------------------- latency calculation
+
+
+def compute_io_latency(
+    sample_rate: int,
+    buffer_size: int,
+    driver_error_comp_ms: float = 0.0,
+    extra_pdc_samples: int = 0,
+) -> dict[str, Any]:
+    """Compute audio I/O and PDC latency breakdown in milliseconds (rounded to 2 decimals)."""
+    sr = _coerce_int(sample_rate)
+    if sr is None or sr <= 0:
+        sr = 48000
+    buf = _coerce_int(buffer_size)
+    if buf is None or buf <= 0:
+        buf = 256
+    comp = _coerce_float(driver_error_comp_ms)
+    if comp is None:
+        comp = 0.0
+    pdc_samples = _coerce_int(extra_pdc_samples)
+    if pdc_samples is None or pdc_samples < 0:
+        pdc_samples = 0
+
+    input_ms = (buf / sr) * 1000.0
+    output_ms = (buf / sr) * 1000.0
+    roundtrip_ms = input_ms + output_ms + comp
+    pdc_ms = (pdc_samples / sr) * 1000.0
+    total_ms = roundtrip_ms + pdc_ms
+
+    return {
+        "sample_rate": sr,
+        "buffer_size": buf,
+        "input_ms": round(input_ms, 2),
+        "output_ms": round(output_ms, 2),
+        "roundtrip_ms": round(roundtrip_ms, 2),
+        "pdc_ms": round(pdc_ms, 2),
+        "total_ms": round(total_ms, 2),
+    }
+
+
+# ---------------------------------------------------------------- engine CLI flag builder
+
+
+def _has_opt(args: list[str], *opts: str) -> bool:
+    """True if any flag in ``opts`` is already present in ``args`` (supports ``--opt=val`` and ``-xVal``)."""
+    for a in args:
+        if a in opts:
+            return True
+        for o in opts:
+            if o.startswith("--") and a.startswith(o + "="):
+                return True
+            if len(o) == 2 and o.startswith("-") and a.startswith(o) and len(a) > 2:
+                return True
+    return False
+
+
+def _extract_backend(args: list[str]) -> str | None:
+    """Return the backend explicitly selected in ``args``, or None."""
+    for i, a in enumerate(args):
+        if a in ("-b", "--backend"):
+            return args[i + 1] if i + 1 < len(args) else ""
+        if a.startswith("--backend="):
+            return a.split("=", 1)[1]
+        if a.startswith("-b") and len(a) > 2:
+            return a[2:]
+    return None
+
+
+def engine_audio_args(
+    settings: dict[str, Any] | None = None,
+    existing_args: list[str] | None = None,
+) -> list[str]:
+    """Build ``hypnomix-engine`` audio CLI flags from saved Studio settings without duplicating ``existing_args``.
+
+    Matches exact ``hypnomix-engine`` flags (verified against ``hypnomix-engine --help``):
+      - ``-b <backend>`` (``-b`` / ``--backend``)
+      - ``--output-device <name>`` (omitted when ``"Default"`` or Dummy backend)
+      - ``--input-device <name>`` (omitted when ``"Default"`` or Dummy backend; ``"None"`` is passed explicitly)
+      - ``-r <sample_rate>`` (``-r`` / ``--rate``)
+      - ``-B <buffer_size>`` (``-B`` / ``--buffer``; e.g. ``-B 256`` cuts CoreAudio default 1024-sample / 21.67 ms
+        latency down to 5.67 ms, and ``-B 128`` drops it to 3.00 ms)
+    """
+    base = _build_default_settings()
+    if settings is None:
+        resolved = load_studio_settings()
+    elif isinstance(settings, dict):
+        if "audio" in settings and isinstance(settings["audio"], dict):
+            resolved = _merge_and_validate(base, settings)
+        else:
+            # Allow passing just the audio sub-dict as a convenience.
+            resolved = _merge_and_validate(base, {"audio": settings})
+    else:
+        resolved = base
+
+    audio = resolved["audio"]
+    existing = [str(a) for a in (existing_args or ())]
+    out: list[str] = []
+
+    chosen_backend = _extract_backend(existing)
+    effective_backend = chosen_backend if chosen_backend is not None else audio["backend"]
+    if chosen_backend is None and audio["backend"]:
+        out += ["-b", audio["backend"]]
+
+    is_dummy = effective_backend.strip().lower() == DUMMY_BACKEND.lower()
+    has_unified_device = _has_opt(existing, "-d", "--device")
+
+    if not is_dummy and not has_unified_device:
+        out_dev = _clean_device_name(audio.get("output_device"), "Default")
+        if out_dev.lower() != "default" and not _has_opt(existing, "--output-device"):
+            out += ["--output-device", out_dev]
+
+        in_dev = _clean_device_name(audio.get("input_device"), "None")
+        if in_dev.lower() != "default" and not _has_opt(existing, "--input-device"):
+            out += ["--input-device", in_dev]
+
+    if not _has_opt(existing, "-r", "--rate", "--sample-rate"):
+        out += ["-r", str(audio["sample_rate"])]
+
+    if not _has_opt(existing, "-B", "--buffer", "--buffer-size"):
+        out += ["-B", str(audio["buffer_size"])]
+
+    return out
+
+
+# ---------------------------------------------------------------- HTTP endpoint state
+
+
+def get_audio_state(
+    engine: Any = None,
+    refresh_devices: bool = False,
+    *,
+    path: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Assemble the payload for ``GET /api/daw/audio``."""
+    devices = list_system_audio_devices(refresh=refresh_devices)
+    settings = load_studio_settings(path=path)
+    audio = settings["audio"]
+    latency = compute_io_latency(
+        audio["sample_rate"],
+        audio["buffer_size"],
+        audio["driver_error_comp_ms"],
+    )
+
+    restart_required = False
+    if engine is not None and getattr(engine, "state", None) == "running":
+        active_backend = _clean_str(getattr(engine, "backend", ""), max_len=64) or ""
+        desired_backend = audio.get("backend") or ""
+        if active_backend and desired_backend and active_backend.lower() != desired_backend.lower():
+            restart_required = True
+
+    return {
+        "devices": devices,
+        "settings": settings,
+        "latency": latency,
+        "platform": sys.platform,
+        "supported_backends": supported_backends(),
+        "supported_sample_rates": list(SUPPORTED_SAMPLE_RATES),
+        "supported_buffer_sizes": list(SUPPORTED_BUFFER_SIZES),
+        "restart_required": restart_required,
+    }

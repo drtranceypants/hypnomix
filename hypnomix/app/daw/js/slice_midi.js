@@ -113,6 +113,9 @@
       real: false,
       notes,
       notesLoaded: true,
+      sourceTrackId: srcTrack ? srcTrack.id : null,
+      sourceClipId: clip ? clip.id : null,
+      sourceClipName: baseName,
     };
     return {
       id,
@@ -129,6 +132,8 @@
       mute: false,
       solo: false,
       arm: false,
+      height: 64,
+      meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
     };
   }
 

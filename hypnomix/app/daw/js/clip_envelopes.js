@@ -1,8 +1,9 @@
 /* HypnoMix Studio · Ableton Live 12 style Clip Envelopes / Per-Clip Modulation.
    Per-clip envelope data model:
-     clip.envelopes[target] = { linked: true, lengthBeats: 4, points: [{ beat, value }] }
-   Supports built-in targets (gain, pan, transpose) and track device parameters
-   (dev:<deviceIndex>:<paramIndex>), Linked vs. Unlinked independent loop length,
+     clip.envelopes[target] = { linked: true, lengthBeats: 4, shape: 's_curve'|'linear', points: [{ beat, value }] }
+   Supports built-in targets (gain, pan, transpose), extra clip targets (filter, modulation),
+   and track device parameters (dev:<deviceIndex>:<paramIndex>), Linked vs. Unlinked independent loop length,
+   S-curve default interpolation for Gain/Volume (Linear selectable), full Ableton range (-48 to +12 dB),
    breakpoint add/move/delete/clear, evalAt(env, beat), and single-step undo via HX.commit
    (wiring gain envelopes to region_set_envelope when the engine is connected). */
 (function () {
@@ -11,13 +12,19 @@
   if (!HX) return;
 
   const BUILTIN_TARGETS = [
-    { id: 'gain',      label: 'Clip Gain',  min: -24, max: 12,  def: 0, unit: 'dB', step: 0.1 },
-    { id: 'pan',       label: 'Clip Pan',   min: -1,  max: 1,   def: 0, unit: '',   step: 0.01 },
-    { id: 'transpose', label: 'Transpose',  min: -24, max: 24,  def: 0, unit: 'st', step: 1 },
+    { id: 'gain',      label: 'Clip Gain',  short: 'Gain',  min: -48, max: 12,  def: 0, unit: 'dB', step: 0.1 },
+    { id: 'pan',       label: 'Clip Pan',   short: 'Pan',   min: -1,  max: 1,   def: 0, unit: '',   step: 0.01 },
+    { id: 'transpose', label: 'Transpose',  short: 'Trans', min: -24, max: 24,  def: 0, unit: 'st', step: 1 },
+  ];
+
+  const EXTRA_TARGETS = [
+    { id: 'filter',     label: 'Filter Cutoff', short: 'Filter', min: 20, max: 20000, def: 12000, unit: 'Hz', step: 10 },
+    { id: 'modulation', label: 'Modulation',    short: 'Mod',    min: 0,  max: 100,   def: 0,     unit: '%',  step: 1 },
   ];
 
   const MIN_LEN = 0.25;
   const MAX_LEN = 256;
+  const SILENCE_DB = -47.9;
 
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
@@ -28,6 +35,10 @@
     return Number.isFinite(n) && n >= MIN_LEN ? n : 4;
   }
 
+  function defaultShapeFor(targetId) {
+    return targetId === 'gain' ? 's_curve' : 'linear';
+  }
+
   function clonePoints(pts) {
     return Array.isArray(pts)
       ? pts.map((p) => ({ beat: Number(p.beat) || 0, value: Number(p.value) || 0 }))
@@ -36,11 +47,13 @@
 
   function cloneEnv(env) {
     if (!env) return null;
-    return {
+    const out = {
       linked: env.linked !== false,
       lengthBeats: clamp(Number(env.lengthBeats) || 4, MIN_LEN, MAX_LEN),
       points: clonePoints(env.points),
     };
+    if (env.shape === 's_curve' || env.shape === 'linear') out.shape = env.shape;
+    return out;
   }
 
   function sortPoints(pts) {
@@ -70,8 +83,15 @@
     return out;
   }
 
+  function uiTargetsFor(track, clip) {
+    const base = BUILTIN_TARGETS.map((t) => Object.assign({}, t));
+    const extra = EXTRA_TARGETS.map((t) => Object.assign({}, t));
+    const devs = targetsFor(track, clip).slice(BUILTIN_TARGETS.length);
+    return base.concat(extra, devs);
+  }
+
   function targetSpec(track, clip, targetId) {
-    const all = targetsFor(track, clip);
+    const all = uiTargetsFor(track, clip);
     return all.find((x) => x.id === targetId) || BUILTIN_TARGETS[0];
   }
 
@@ -81,16 +101,22 @@
   }
 
   function ensure(clip, targetId) {
-    if (!clip) return { linked: true, lengthBeats: 4, points: [] };
+    if (!clip) return { linked: true, lengthBeats: 4, shape: defaultShapeFor(targetId), points: [] };
     if (!clip.envelopes || typeof clip.envelopes !== 'object') clip.envelopes = {};
     if (!clip.envelopes[targetId]) {
       clip.envelopes[targetId] = {
         linked: true,
         lengthBeats: clipLenBeats(clip),
+        shape: defaultShapeFor(targetId),
         points: [],
       };
     }
     return clip.envelopes[targetId];
+  }
+
+  function effectiveShape(env, targetId) {
+    if (env && (env.shape === 's_curve' || env.shape === 'linear')) return env.shape;
+    return defaultShapeFor(targetId);
   }
 
   function effectiveLength(env, clip) {
@@ -107,6 +133,12 @@
     if (!next.linked && (!Number.isFinite(next.lengthBeats) || next.lengthBeats < MIN_LEN)) {
       next.lengthBeats = clipLenBeats(clip);
     }
+    return next;
+  }
+
+  function setShape(env, shape, clip) {
+    const next = cloneEnv(env) || { linked: true, lengthBeats: clipLenBeats(clip), points: [] };
+    next.shape = shape === 'linear' ? 'linear' : 's_curve';
     return next;
   }
 
@@ -161,7 +193,8 @@
     return next;
   }
 
-  /* Evaluate envelope at beat. Unlinked envelopes wrap beat modulo lengthBeats. */
+  /* Evaluate envelope at beat. Unlinked envelopes wrap beat modulo lengthBeats.
+     Uses smooth raised-cosine S-curve when env.shape === 's_curve', linear otherwise. */
   function evalAt(env, beat, defaultVal) {
     const def = defaultVal !== undefined ? defaultVal : 0;
     if (!env || !Array.isArray(env.points) || !env.points.length) return def;
@@ -174,13 +207,15 @@
     if (pts.length === 1 || b <= pts[0].beat) return pts[0].value;
     const last = pts[pts.length - 1];
     if (b >= last.beat) return last.value;
+    const useSCurve = env.shape === 's_curve';
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], c = pts[i + 1];
       if (b >= a.beat && b <= c.beat) {
         const span = c.beat - a.beat;
         if (span <= 1e-9) return c.value;
         const frac = (b - a.beat) / span;
-        return a.value + (c.value - a.value) * frac;
+        const shaped = useSCurve ? (1 - Math.cos(Math.PI * frac)) / 2 : frac;
+        return a.value + (c.value - a.value) * shaped;
       }
     }
     return last.value;
@@ -192,12 +227,13 @@
     const sr = (HX.S && HX.S.session && HX.S.session.sampleRate) || 48000;
     const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
     const dbToGain = HX.dbToGain || ((db) => Math.pow(10, db / 20));
+    const gainOf = (db) => (db <= SILENCE_DB ? 0 : Math.round(dbToGain(db) * 1000000) / 1000000);
     const len = clipLenBeats(clip);
     const pts = sortPoints(env.points);
     if (env.linked !== false) {
       return pts.map((p) => [
         Math.max(0, Math.round(beatsToSec(clamp(p.beat, 0, len)) * sr)),
-        Math.round(dbToGain(p.value) * 1000000) / 1000000,
+        gainOf(p.value),
       ]);
     }
     /* Unlinked: tile the independent loop across the clip's duration for the engine */
@@ -211,7 +247,7 @@
         if (b > len + 1e-6) break;
         out.push([
           Math.max(0, Math.round(beatsToSec(clamp(b, 0, len)) * sr)),
-          Math.round(dbToGain(pts[i].value) * 1000000) / 1000000,
+          gainOf(pts[i].value),
         ]);
       }
     }
@@ -244,7 +280,7 @@
         if (HX.log) HX.log('mock', 'region_set_envelope ' + JSON.stringify({ region_id: op.key, target: op.target, points: toEnginePoints(v, clip) }));
         return Promise.resolve();
       }
-      if (HX.mcp.hasTool && !HX.mcp.hasTool('region_set_envelope')) return Promise.resolve();
+      if (HX.mcp.has && !HX.mcp.has('region_set_envelope')) return Promise.resolve();
       return HX.mcp.call('region_set_envelope', {
         region_id: op.key,
         points: toEnginePoints(v, clip),
@@ -275,34 +311,118 @@
 
   function fmtVal(v, spec) {
     const n = Number(v) || 0;
-    const s = Math.abs(spec.step) >= 1 ? String(Math.round(n)) : n.toFixed(2);
-    return spec.unit ? (s + ' ' + spec.unit) : s;
+    if (spec && spec.id === 'gain' && n <= SILENCE_DB) return '-∞ dB';
+    const s = Math.abs(spec.step) >= 1 ? String(Math.round(n)) : n.toFixed(1);
+    const signed = (spec && spec.id === 'gain' && n > 0) ? ('+' + s) : s;
+    return spec.unit ? (signed + ' ' + spec.unit) : signed;
   }
 
-  /* ── Compact Clip Envelope UI section in Clip Inspector ── */
+  function fmtBeatBbt(b) {
+    const beats = Math.max(0, Number(b) || 0);
+    const bar = Math.floor(beats / 4) + 1;
+    const rem = beats - Math.floor(beats / 4) * 4;
+    const beat = Math.floor(rem) + 1;
+    const sixt = Math.floor((rem - Math.floor(rem)) * 4) + 1;
+    return bar + '.' + beat + '.' + sixt;
+  }
+
+  function presetPoints(kind, spec, len) {
+    const lo = spec.id === 'gain' ? spec.min : spec.min;
+    const mid = spec.def;
+    const hi = spec.id === 'gain' ? 0 : spec.max;
+    if (kind === 'fade_in') {
+      const end = clamp(Math.min(2, len * 0.35), 0.25, Math.max(0.25, len * 0.8));
+      return [{ beat: 0, value: lo }, { beat: Math.round(end * 100) / 100, value: hi }, { beat: len, value: hi }];
+    }
+    if (kind === 'fade_out') {
+      const start = clamp(len - Math.min(2, len * 0.35), 0.1, Math.max(0.1, len - 0.25));
+      return [{ beat: 0, value: hi }, { beat: Math.round(start * 100) / 100, value: hi }, { beat: len, value: lo }];
+    }
+    if (kind === 'pump') {
+      const dip = spec.id === 'gain' ? -18 : spec.min;
+      const top = spec.id === 'gain' ? 0 : spec.max;
+      const pts = [];
+      const beats = Math.min(16, Math.max(1, Math.ceil(len)));
+      for (let i = 0; i < beats; i++) {
+        if (i >= len - 0.05) break;
+        pts.push({ beat: i, value: dip });
+        const rise = Math.min(len, i + 0.65);
+        if (rise > i + 0.05) pts.push({ beat: Math.round(rise * 100) / 100, value: top });
+      }
+      if (!pts.length || pts[pts.length - 1].beat < len - 0.02) pts.push({ beat: len, value: top });
+      return pts;
+    }
+    return [{ beat: 0, value: mid }, { beat: len, value: mid }];
+  }
+
+  /* ── Ableton-style Clip Envelope UI section in Clip Inspector Env tab ── */
   function mount(container, track, clip) {
     if (!container || !clip || typeof document === 'undefined') return null;
     const h = HX.h;
-    const targets = targetsFor(track, clip);
+    const targets = uiTargetsFor(track, clip);
     let activeTarget = selectedTargetByClip[clip.id] || 'gain';
     if (!targets.some((x) => x.id === activeTarget)) activeTarget = targets[0].id;
     selectedTargetByClip[clip.id] = activeTarget;
+    let snapBeatOn = false;
 
     const SVG_NS = 'http://www.w3.org/2000/svg';
-    const W = 280, H = 76, PAD_X = 8, PAD_Y = 8;
+    const W = 280, H = 96, PAD_X = 8, PAD_Y = 8;
 
     const sec = h('div.clip-env-sec', { 'aria-label': 'Clip envelopes', 'data-clip-id': clip.id });
-    const head = h('div.clip-env-head', null, h('b', null, 'Clip Envelopes'));
+
+    /* Quick Ableton-style target pills: Gain / Pan / Trans / Filter / Mod */
+    const quickIds = ['gain', 'pan', 'transpose', 'filter', 'modulation'];
+    const pillBtns = [];
+    const pillRow = h('div.clip-env-pills', { role: 'tablist', 'aria-label': 'Clip envelope target quick buttons' },
+      ...quickIds.map((id) => {
+        const tg = targets.find((x) => x.id === id);
+        if (!tg) return null;
+        const b = h('button.btn.sm.clip-env-pill' + (activeTarget === id ? '.on' : ''), {
+          type: 'button',
+          role: 'tab',
+          'data-env-target': id,
+          'aria-selected': String(activeTarget === id),
+          onclick: () => {
+            activeTarget = id;
+            selectedTargetByClip[clip.id] = id;
+            sel.value = id;
+            renderEditor();
+          },
+        }, tg.short || tg.label);
+        pillBtns.push(b);
+        return b;
+      }));
 
     const sel = h('select.clip-env-target', {
       'aria-label': 'Clip envelope target',
-      'data-info': 'Choose which parameter this clip envelope modulates (gain, pan, transpose, or device parameter)',
+      'data-info': 'Choose which parameter this clip envelope modulates (Gain, Pan, Transpose, Filter, Modulation, or device parameter)',
       onchange: (e) => {
         activeTarget = e.target.value;
         selectedTargetByClip[clip.id] = activeTarget;
         renderEditor();
       },
     }, ...targets.map((tg) => h('option', { value: tg.id, selected: tg.id === activeTarget }, tg.label)));
+
+    const setCurveShape = (sh) => {
+      const cur = ensure(clip, activeTarget);
+      const next = setShape(cur, sh, clip);
+      commit(track, clip, activeTarget, next, 'Set clip envelope curve (' + (sh === 's_curve' ? 'S-curve' : 'Linear') + ') · ' + clip.name);
+      renderEditor();
+    };
+
+    const sCurveBtn = h('button.btn.sm.clip-env-shape.on', {
+      type: 'button',
+      'aria-pressed': 'true',
+      'data-info': 'Smooth S-curve interpolation (default for musical Volume/Gain transitions)',
+      onclick: () => setCurveShape('s_curve'),
+    }, 'S-curve');
+
+    const linBtn = h('button.btn.sm.clip-env-linear', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'data-info': 'Linear straight-line interpolation between breakpoints',
+      onclick: () => setCurveShape('linear'),
+    }, 'Linear');
 
     const linkBtn = h('button.btn.sm.clip-env-link', {
       type: 'button',
@@ -314,6 +434,17 @@
         renderEditor();
       },
     }, 'Linked');
+
+    const snapBtn = h('button.btn.sm.clip-env-snap', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'data-info': 'Snap envelope breakpoints to 1/4-beat grid',
+      onclick: () => {
+        snapBeatOn = !snapBeatOn;
+        snapBtn.classList.toggle('on', snapBeatOn);
+        snapBtn.setAttribute('aria-pressed', String(snapBeatOn));
+      },
+    }, 'Snap');
 
     const lenInput = h('input.clip-env-len', {
       type: 'number',
@@ -331,6 +462,17 @@
     });
     const lenWrap = h('label.clip-env-len-wrap', null, 'Len ', lenInput, ' bt');
 
+    const applyPreset = (kind, label) => {
+      const spec = targetSpec(track, clip, activeTarget);
+      const cur = ensure(clip, activeTarget);
+      const len = effectiveLength(cur, clip);
+      const next = cloneEnv(cur);
+      next.shape = effectiveShape(cur, activeTarget);
+      next.points = presetPoints(kind, spec, len);
+      commit(track, clip, activeTarget, next, label + ' · ' + clip.name);
+      renderEditor();
+    };
+
     const clearBtn = h('button.btn.sm.clip-env-clear', {
       type: 'button',
       'data-info': 'Clear all breakpoints on this clip envelope',
@@ -343,7 +485,12 @@
       },
     }, 'Clear');
 
-    const controls = h('div.clip-env-ctrls', null, sel, linkBtn, lenWrap, clearBtn);
+    const controls = h('div.clip-env-ctrls', null, sel, sCurveBtn, linBtn, snapBtn, linkBtn, lenWrap);
+    const presetRow = h('div.clip-env-ctrls.clip-env-presets', null,
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('fade_in', 'Fade In envelope') }, 'Fade In'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('fade_out', 'Fade Out envelope') }, 'Fade Out'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('pump', 'Pump 1/4 envelope') }, 'Pump 1/4'),
+      clearBtn);
 
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'clip-env-svg');
@@ -351,10 +498,10 @@
     svg.setAttribute('width', String(W));
     svg.setAttribute('height', String(H));
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Clip envelope editor (click to add breakpoint, drag to move, double-click to delete)');
+    svg.setAttribute('aria-label', 'Clip envelope editor (click or double-click to add breakpoint, drag to move, Shift-drag for fine precision, double-click a point to delete)');
 
-    const readout = h('div.clip-env-readout', null, '');
-    sec.append(head, controls, svg, readout);
+    const readout = h('div.clip-env-readout.mono', null, '');
+    sec.append(pillRow, controls, svg, presetRow, readout);
     container.append(sec);
 
     let dragState = null;
@@ -362,8 +509,10 @@
     function beatToX(b, len) {
       return PAD_X + (clamp(b, 0, len) / len) * (W - PAD_X * 2);
     }
-    function xToBeat(x, len) {
-      return clamp((x - PAD_X) / (W - PAD_X * 2), 0, 1) * len;
+    function xToBeat(x, len, bypassSnap) {
+      const raw = clamp((x - PAD_X) / (W - PAD_X * 2), 0, 1) * len;
+      if (!snapBeatOn || bypassSnap) return raw;
+      return clamp(Math.round(raw / 0.25) * 0.25, 0, len);
     }
     function valToY(v, spec) {
       const norm = (clamp(v, spec.min, spec.max) - spec.min) / (spec.max - spec.min);
@@ -387,11 +536,46 @@
       return el;
     }
 
-    function renderEditor(previewEnv) {
+    function buildCurveCoords(pts, len, spec, useSCurve) {
+      const coords = [];
+      if (!pts.length) return coords;
+      coords.push([beatToX(0, len), valToY(pts[0].value, spec)]);
+      coords.push([beatToX(pts[0].beat, len), valToY(pts[0].value, spec)]);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (useSCurve && Math.abs(b.value - a.value) > 1e-6 && b.beat > a.beat + 1e-6) {
+          const steps = 14;
+          for (let k = 1; k <= steps; k++) {
+            const f = k / steps;
+            const beat = a.beat + (b.beat - a.beat) * f;
+            const val = a.value + (b.value - a.value) * (1 - Math.cos(Math.PI * f)) / 2;
+            coords.push([beatToX(beat, len), valToY(val, spec)]);
+          }
+        } else {
+          coords.push([beatToX(b.beat, len), valToY(b.value, spec)]);
+        }
+      }
+      coords.push([beatToX(len, len), valToY(pts[pts.length - 1].value, spec)]);
+      return coords;
+    }
+
+    function renderEditor(previewEnv, activePt) {
       const spec = targetSpec(track, clip, activeTarget);
-      const env = previewEnv || get(clip, activeTarget) || { linked: true, lengthBeats: clipLenBeats(clip), points: [] };
+      const env = previewEnv || get(clip, activeTarget) || { linked: true, lengthBeats: clipLenBeats(clip), shape: defaultShapeFor(activeTarget), points: [] };
+      const shape = effectiveShape(env, activeTarget);
+      const isSCurve = shape === 's_curve';
       const len = effectiveLength(env, clip);
       const pts = sortPoints(env.points);
+
+      pillBtns.forEach((b) => {
+        const on = b.dataset.envTarget === activeTarget;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      sCurveBtn.classList.toggle('on', isSCurve);
+      sCurveBtn.setAttribute('aria-pressed', String(isSCurve));
+      linBtn.classList.toggle('on', !isSCurve);
+      linBtn.setAttribute('aria-pressed', String(!isSCurve));
 
       linkBtn.textContent = env.linked !== false ? 'Linked' : 'Unlinked';
       linkBtn.classList.toggle('on', env.linked === false);
@@ -400,9 +584,13 @@
       lenInput.disabled = env.linked !== false;
       lenWrap.style.opacity = env.linked !== false ? '0.55' : '1';
       clearBtn.disabled = !pts.length;
-      readout.textContent = pts.length
-        ? (pts.length + ' pt' + (pts.length === 1 ? '' : 's') + ' · ' + (env.linked !== false ? 'Linked' : ('Loop ' + len + ' bt')))
-        : 'Click graph to add breakpoints · double-click a point to delete';
+      if (activePt) {
+        readout.textContent = fmtVal(activePt.value, spec) + ' · ' + fmtBeatBbt(activePt.beat);
+      } else {
+        readout.textContent = pts.length
+          ? (pts.length + ' pt' + (pts.length === 1 ? '' : 's') + ' · ' + (isSCurve ? 'S-curve' : 'Linear') + ' · ' + (env.linked !== false ? 'Linked' : ('Loop ' + len + ' bt')))
+          : 'Click graph to add points · Shift-drag fine · dbl-click point to delete';
+      }
 
       while (svg.firstChild) svg.removeChild(svg.firstChild);
 
@@ -420,13 +608,13 @@
       const defY = valToY(spec.def, spec);
       svg.appendChild(elSvg('line', { x1: PAD_X, y1: defY, x2: W - PAD_X, y2: defY, class: 'clip-env-ref' }));
 
-      /* Polyline curve */
+      /* Curve + subtle fill */
       if (pts.length) {
-        const polyPts = [];
-        polyPts.push(beatToX(0, len) + ',' + valToY(pts[0].value, spec));
-        pts.forEach((p) => polyPts.push(beatToX(p.beat, len) + ',' + valToY(p.value, spec)));
-        polyPts.push(beatToX(len, len) + ',' + valToY(pts[pts.length - 1].value, spec));
-        svg.appendChild(elSvg('polyline', { points: polyPts.join(' '), class: 'clip-env-line', fill: 'none' }));
+        const coords = buildCurveCoords(pts, len, spec, isSCurve);
+        const polyStr = coords.map((c) => c[0].toFixed(1) + ',' + c[1].toFixed(1)).join(' ');
+        const fillPts = (PAD_X + ',' + (H - PAD_Y) + ' ') + polyStr + (' ' + (W - PAD_X) + ',' + (H - PAD_Y));
+        svg.appendChild(elSvg('polygon', { points: fillPts, class: 'clip-env-fill' }));
+        svg.appendChild(elSvg('polyline', { points: polyStr, class: 'clip-env-line', fill: 'none' }));
       }
 
       /* Breakpoint handles */
@@ -439,12 +627,20 @@
           'data-idx': idx,
         });
         const title = elSvg('title');
-        title.textContent = 'Beat ' + p.beat.toFixed(2) + ' · ' + fmtVal(p.value, spec);
+        title.textContent = fmtBeatBbt(p.beat) + ' · ' + fmtVal(p.value, spec);
         dot.appendChild(title);
 
         dot.addEventListener('pointerdown', (e) => {
           e.stopPropagation();
-          dragState = { idx, env: cloneEnv(env), preview: cloneEnv(env) };
+          const baseEnv = cloneEnv(env);
+          baseEnv.shape = shape;
+          dragState = {
+            idx,
+            env: baseEnv,
+            preview: cloneEnv(baseEnv),
+            startY: svgCoords(e).y,
+            startVal: p.value,
+          };
           if (dot.setPointerCapture && e.pointerId !== undefined) {
             try { dot.setPointerCapture(e.pointerId); } catch (_) {}
           }
@@ -453,10 +649,17 @@
           if (!dragState) return;
           e.stopPropagation();
           const pt = svgCoords(e);
-          const nb = xToBeat(pt.x, len);
-          const nv = yToVal(pt.y, spec);
+          const nb = xToBeat(pt.x, len, e.metaKey || e.altKey);
+          let nv;
+          if (e.shiftKey) {
+            const dy = dragState.startY - pt.y;
+            const range = spec.max - spec.min;
+            nv = clamp(dragState.startVal + (dy / ((H - PAD_Y * 2) * 5)) * range, spec.min, spec.max);
+          } else {
+            nv = yToVal(pt.y, spec);
+          }
           dragState.preview = movePoint(dragState.env, dragState.idx, nb, nv, spec, clip);
-          renderEditor(dragState.preview);
+          renderEditor(dragState.preview, { beat: nb, value: nv });
         });
         dot.addEventListener('pointerup', (e) => {
           if (!dragState) return;
@@ -491,7 +694,7 @@
       const cur = ensure(clip, activeTarget);
       const len = effectiveLength(cur, clip);
       const pt = svgCoords(e);
-      const b = xToBeat(pt.x, len);
+      const b = xToBeat(pt.x, len, e.metaKey || e.altKey);
       const v = yToVal(pt.y, spec);
       const next = addPoint(cur, b, v, spec, clip);
       commit(track, clip, activeTarget, next, 'Add clip envelope point · ' + clip.name);
@@ -505,13 +708,17 @@
 
   HX.clipEnv = {
     TARGETS: BUILTIN_TARGETS,
+    EXTRA_TARGETS,
     targetsFor,
+    uiTargetsFor,
     targetSpec,
     get,
     ensure,
     cloneEnv,
     effectiveLength,
+    effectiveShape,
     setLinked,
+    setShape,
     setLengthBeats,
     addPoint,
     movePoint,

@@ -75,7 +75,7 @@ var HX = window.HX = {
 class ClipEnvelopesWiringTests(unittest.TestCase):
     def test_script_loaded_in_index_and_mounted_in_devices(self):
         self.assertIn('<script src="js/clip_envelopes.js"></script>', INDEX_HTML)
-        self.assertIn("HX.clipEnv.mount(chain, t, c)", DEVICES_JS)
+        self.assertIn("HX.clipEnv.mount(envPane, t, c)", DEVICES_JS)
         self.assertIn("op.param === 'clipEnvelope'", DEVICES_JS)
 
 

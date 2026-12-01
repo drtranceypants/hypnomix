@@ -78,7 +78,15 @@ def modes():
              what="You click through it yourself: scan a song, read each finding, hear the before and after, approve or skip, then apply. The Wiki tab teaches every step.",
              pros=["Free, nothing to sign up for", "Nothing leaves your computer", "Every tool works: the AI options only explain and drive them"],
              cons=["You read the reports and decide on your own", "No one to ask \"what does this mean?\" in plain words"]),
-        dict(id="key", title="Assistant with an AI key", tag="recommended to start: Gemini free tier",
+        dict(id="cli", title="Use an installed AI CLI (subscription, no API key)", tag="existing CLI login",
+             cost="Included in your Claude, OpenAI Codex, or Google Gemini CLI subscription",
+             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), or Google Gemini CLI (gemini) directly inside HypnoMix's Assistant tab and Studio dock using your existing terminal login — no API key needed.",
+             pros=["Works right inside HypnoMix with no API key",
+                   "Uses your existing CLI login (HypnoMix never reads or stores CLI credentials)",
+                   "All HypnoMix safety gates stay active: mutating changes still wait for your click"],
+             cons=["Requires claude, codex, or gemini installed and signed in on this computer",
+                   "Subject to your CLI subscription's usage limits"]),
+        dict(id="key", title="Assistant with an API key", tag="recommended to start: Gemini free tier",
              cost=f"Gemini free tier $0 (daily limits) · Gemini paid {c['gemini-flash']} per song · Claude Haiku {c['claude-haiku-5-5']} ({longhaiku} on a very long song), Sonnet {c['claude-sonnet-5-5']}, Opus {c['claude-opus-5-5']} per song",
              what="The Assistant tab explains each finding, answers questions, runs the scans and checks for you, and asks before anything changes a set. You paste a key from the AI company; you pay them per use (or not at all on Gemini's free tier).",
              pros=["Works right inside the app, no other program", "Pay only for what you use; Gemini's free tier costs nothing",
@@ -92,14 +100,6 @@ def modes():
              pros=["Free and fully private, works offline", "No account, no key, no usage limits"],
              cons=["Needs a recent computer: 16 GB of memory for a good model (8 GB for a small one)", "Slower, and small models make more mistakes when running tools",
                    "A few GB download per model"]),
-        dict(id="cli", title="Use an installed AI CLI (subscription, no API key)", tag="existing CLI login",
-             cost="Included in your Claude, OpenAI Codex, or Google Gemini CLI subscription",
-             what="Connect Claude Code (claude), OpenAI Codex CLI (codex), or Google Gemini CLI (gemini) directly inside HypnoMix's Assistant tab and Studio dock using your existing terminal login — no API key needed.",
-             pros=["Works right inside HypnoMix with no API key",
-                   "Uses your existing CLI login (HypnoMix never reads or stores CLI credentials)",
-                   "All HypnoMix safety gates stay active: mutating changes still wait for your click"],
-             cons=["Requires claude, codex, or gemini installed and signed in on this computer",
-                   "Subject to your CLI subscription's usage limits"]),
         dict(id="desktop", title="A desktop AI app drives HypnoMix", tag="most capable · subscription",
              cost="Recommended to start ($20 / month): Claude Pro (Claude Code Opus 5.5) or Google AI Pro (Antigravity Neon 4). Higher tiers for heavy use; other agents have their own plans",
              what="Claude Code (Opus 5.5) or Google Antigravity (Neon 4) — plus other agents like Codex or Cursor — runs HypnoMix commands, reads the reports and works through a whole song with you. This sets up a `hypnomix` command and a folder with the instructions the agent reads.",
@@ -186,9 +186,9 @@ def live_status():
 
 
 DAWS = [
+    dict(id="hypnomix", title="HypnoMix Studio", note="the DAW built in: an optional add-on (the next step says whether it can be added on this computer)"),
     dict(id="live", title="Ableton Live", note="the most depth: HypnoMix reads, fixes and drives Live 11 and 12"),
     dict(id="reaper", title="REAPER", note="reads and writes projects, and drives the open REAPER through its bridge"),
-    dict(id="hypnomix", title="HypnoMix Studio", note="the DAW built in: an optional add-on (the next step says whether it can be added on this computer)"),
     dict(id="other", title="Something else", note="any other DAW: export your tracks and scan the folder"),
 ]
 

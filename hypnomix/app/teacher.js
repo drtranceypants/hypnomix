@@ -62,7 +62,7 @@ async function teachView() {
   const all = tsteps(), i = Math.max(0, all.findIndex(s => s.id === T.at)), s = all[i];
   const nav = st.chapters.map((c, ci) => `<h4>${ci + 1} · ${esc(c.title)}</h4>` + c.steps.map(x =>
     `<a href="#" data-tstep="${esc(x.id)}"${x.id === s.id ? ' aria-current="step"' : ''} class="${x.id === s.id ? 'on' : ''} ${st.done.includes(x.id) ? 'done' : ''}"><i aria-hidden="true">${st.done.includes(x.id) ? '✓' : '○'}</i>${st.done.includes(x.id) ? '<span class="sr">done: </span>' : ''}${esc(x.title)}</a>`).join('')).join('');
-  const ai = st.mode === 'key' || st.mode === 'local';
+  const ai = st.mode === 'key' || st.mode === 'local' || st.mode === 'cli';
   return `<div class="teach"><aside>${pick}${lv}${dawTour}
     <label class="note" style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="tmode" ${st.teach ? 'checked' : ''}> Teacher mode: open on this tab, and the Assistant teaches this course</label>
     <p class="note">${st.done.length} of ${all.length} steps done</p><nav>${nav}</nav></aside>
@@ -76,7 +76,7 @@ async function teachView() {
 // the same test as the Studio tab's (a DAW-mode app, or an engine found, attached or connected).
 async function dawTourCard() {
   if (T.dawOk === undefined) {
-    try { const d = await get('/api/daw/state'); T.dawOk = !!(d.daw_mode || d.binary || d.mode || d.connected); } catch (e) { T.dawOk = false; }
+    try { const d = await get('/api/daw/state'); T.dawOk = d.studio_supported !== false && !!(d.daw_mode || d.binary || d.mode || d.connected); } catch (e) { T.dawOk = false; }
   }
   if (!T.dawOk) return '';
   let n = '';

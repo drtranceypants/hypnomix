@@ -506,34 +506,31 @@
     return typed.sort((a, b) => rank(a._type) - rank(b._type) || String(a._type).localeCompare(String(b._type)) || byName(a, b));
   }
 
-  /* the Controls popup (the mini FX rack that was a sidebar tab): a small floating panel, opened from the bar at the
-     bottom (Controls) or ⌥⌘K; drag its title to move it, Esc or × closes it */
+  /* the Knobs bottom strip: a full-width single row of performance knobs covering the bottom bar (no faders, just knobs);
+     opened from the bottom bar (Knobs), Esc or × closes it */
   let ctlPop = null;
   HX.toggleControls = function (force) {
     const show = force != null ? !!force : !(ctlPop && !ctlPop.hidden);
-    if (!show) { if (ctlPop) ctlPop.hidden = true; HX.syncPanelToggles && HX.syncPanelToggles(); return; }
+    const appEl = HX.$('#app');
+    if (!show) {
+      if (ctlPop) ctlPop.hidden = true;
+      if (appEl) appEl.classList.remove('knobs-open');
+      HX.syncPanelToggles && HX.syncPanelToggles();
+      return;
+    }
     if (!ctlPop) {
-      const body = h('div.ctl-body');
-      const head = h('div.ctl-head', null, h('span', null, 'Controls'), h('small', null, 'Mini FX rack'),
-        h('button.tbtn', { type: 'button', 'aria-label': 'Close Controls', onclick: () => HX.toggleControls(false) }, '×'));
-      ctlPop = h('div.ctl-pop', { role: 'dialog', 'aria-label': 'Controls' }, head, body);
+      const body = h('div.ctl-body.knobs-row-body');
+      const head = h('div.ctl-head', null, h('span', null, 'Knobs'), h('small', null, 'Performance rack'),
+        h('button.btn', { type: 'button', onclick: () => { HX.toggleControls(false); HX.setView && HX.setView('dj'); }, 'data-info': 'Open DJ Mode, the full rack' }, 'Full DJ ↗'),
+        h('button.tbtn', { type: 'button', 'aria-label': 'Close Knobs', onclick: () => HX.toggleControls(false) }, '×'));
+      ctlPop = h('div.ctl-pop.knobs-dock', { role: 'dialog', 'aria-label': 'Knobs' }, head, body);
       ctlPop.hidden = true;
-      head.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button')) return;
-        const r = ctlPop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-        const mv = (ev) => {
-          ctlPop.style.left = HX.clamp(ev.clientX - dx, 0, window.innerWidth - r.width) + 'px';
-          ctlPop.style.top = HX.clamp(ev.clientY - dy, 0, window.innerHeight - 40) + 'px';
-          ctlPop.style.right = 'auto'; ctlPop.style.bottom = 'auto';
-        };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
-        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
-      });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ctlPop && !ctlPop.hidden && !(HX.modalOpen && HX.modalOpen())) HX.toggleControls(false); });
       document.body.append(ctlPop);
     }
     renderMiniFx(ctlPop.querySelector('.ctl-body'));
     ctlPop.hidden = false;
+    if (appEl) appEl.classList.add('knobs-open');
     HX.syncPanelToggles && HX.syncPanelToggles();
   };
   HX.controlsOpen = () => !!(ctlPop && !ctlPop.hidden);
@@ -541,25 +538,31 @@
   function renderMiniFx(box) {
     box.replaceChildren();
     const dj = HX.djState;
-    if (!dj) { box.append(h('div', { style: { padding: '8px', color: 'var(--tx2)' } }, 'FX strip ready')); return; }
+    if (!dj) { box.append(h('div', { style: { padding: '8px', color: 'var(--tx2)' } }, 'Knobs strip ready')); return; }
     const busLabel = { master: 'Master', drums: 'Drums', music: 'Music', vocals: 'Vocals' }[dj.bus] || 'Master';
     const ccOf = (id) => {
       for (const [k, v] of Object.entries(dj.midiMap || {})) if (v === id) return 'CC' + k.split(':')[1];
       return null;
     };
     const MINI_KNOBS = [
-      { id: 'filter_pos', label: 'DJ Filter', min: -1, max: 1, def: 0, step: 0.01, bi: true,  fmt: v => Math.abs(v) < 0.015 ? 'OFF' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
-      { id: 'washout',    label: 'Washout',   min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'phaser_mix', label: 'Phaser',    min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'width_mod',  label: 'Width',     min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'pump_depth', label: 'Pump 1/4',  min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'warmth',     label: 'Warmth',    min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'filter_pos',   label: 'DJ Filter',  min: -1,  max: 1,    def: 0,    step: 0.01, bi: true,  fmt: v => Math.abs(v) < 0.015 ? 'Flat' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
+      { id: 'filter_res',   label: 'Resonance',  min: 0,   max: 0.85, def: 0.25, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'filter_drift', label: 'LFO Drift',  min: 0,   max: 1,    def: 0.20, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'washout',      label: 'Washout',    min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'reverb_mix',   label: 'Reverb Mix', min: 0,   max: 1,    def: 0.2,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'reverb_size',  label: 'Rev Size',   min: 0.1, max: 1,    def: 0.7,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'delay_mix',    label: 'Delay Mix',  min: 0,   max: 1,    def: 0.15, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'delay_fb',     label: 'Delay FB',   min: 0,   max: 0.85, def: 0.45, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'phaser_mix',   label: 'Phaser',     min: 0,   max: 1,    def: 0.1,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'width_mod',    label: 'Width',      min: 0,   max: 1,    def: 0.15, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'pump_depth',   label: 'Pump 1/4',   min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'saturation',   label: 'Saturation', min: 0,   max: 1,    def: 0.15, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'distortion',   label: 'Distortion', min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'warmth',       label: 'Warmth',     min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'mix',          label: 'Dry/Wet',    min: 0,   max: 1,    def: 1.0,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'trance',       label: 'Trance',     min: 0,   max: 1,    def: 0.5,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
     ];
-    const MINI_FADERS = [
-      { id: 'reverb_mix', label: 'Reverb', target: 'Reverb Bus', min: 0, max: 1, def: 0.2,  step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'delay_mix',  label: 'Delay',  target: 'Delay Bus',  min: 0, max: 1, def: 0.15, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'trance',     label: 'Master', target: 'Master',     min: 0, max: 1, def: 0.5,  step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-    ];
+    const MINI_FADERS = [];
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const polar = (cx, cy, r, deg) => {
@@ -579,23 +582,30 @@
       const valEl = h('span.dj-knob-val', null, k.fmt(dj[k.id] || 0));
       const cc = ccOf(k.id);
       const gid = 'fxPrismG' + idx;
-      const svg = document.createElementNS ? document.createElementNS(svgNS, 'svg') : document.createElement('svg');
-      svg.setAttribute('viewBox', '0 0 80 80');
-      svg.setAttribute('class', 'fx-knob-svg');
-      svg.setAttribute('aria-hidden', 'true');
-      const ticks = [];
+      const mkSvg = (tag, attrs) => {
+        const el = document.createElementNS ? document.createElementNS(svgNS, tag) : document.createElement(tag);
+        if (attrs) Object.keys(attrs).forEach((ak) => el.setAttribute(ak, attrs[ak]));
+        return el;
+      };
+      const svg = mkSvg('svg', { viewBox: '0 0 80 80', class: 'fx-knob-svg', 'aria-hidden': 'true' });
+      const defs = mkSvg('defs');
+      const grad = mkSvg('linearGradient', { id: gid, x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+      [['0%', '#b098f0'], ['25%', '#d9967a'], ['50%', '#c8b37c'], ['75%', '#93b39a'], ['100%', '#8eaab8']].forEach(([off, col]) => {
+        grad.appendChild(mkSvg('stop', { offset: off, 'stop-color': col }));
+      });
+      defs.appendChild(grad);
+      svg.appendChild(defs);
       for (let i = 0; i <= 10; i++) {
         const a = -135 + i * 27;
         const [x0, y0] = polar(40, 40, 35.5, a), [x1, y1] = polar(40, 40, i % 5 === 0 ? 39 : 37.8, a);
-        ticks.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="fx-tick${i % 5 === 0 ? ' maj' : ''}"/>`);
+        svg.appendChild(mkSvg('line', {
+          x1: x0.toFixed(1), y1: y0.toFixed(1), x2: x1.toFixed(1), y2: y1.toFixed(1),
+          class: 'fx-tick' + (i % 5 === 0 ? ' maj' : ''),
+        }));
       }
-      svg.innerHTML = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#b098f0"/><stop offset="25%" stop-color="#d9967a"/><stop offset="50%" stop-color="#c8b37c"/><stop offset="75%" stop-color="#93b39a"/><stop offset="100%" stop-color="#8eaab8"/>
-      </linearGradient></defs>
-      ${ticks.join('')}
-      <path class="fx-arc-bg" d="${arcPath(40, 40, 31, -135, 135)}"/>
-      <path class="fx-arc-fg" stroke="url(#${gid})" d=""/>`;
-      const fgPath = svg.querySelector ? svg.querySelector('.fx-arc-fg') : null;
+      svg.appendChild(mkSvg('path', { class: 'fx-arc-bg', d: arcPath(40, 40, 31, -135, 135) }));
+      const fgPath = mkSvg('path', { class: 'fx-arc-fg', stroke: 'url(#' + gid + ')', d: '' });
+      svg.appendChild(fgPath);
       const cap = h('div.fx-cap', null, h('div.fx-cap-inner', null, h('span.fx-needle')));
       const dial = h('div.fx-knob', {
         role: 'slider', tabindex: '0',
@@ -618,7 +628,10 @@
         valEl.textContent = k.fmt(clean);
         dial.setAttribute('aria-valuenow', String(clean));
         dial.setAttribute('aria-valuetext', k.fmt(clean));
-        if (notify && HX.renderDj) HX.renderDj();
+        if (notify) {
+          if (HX.djPushState) HX.djPushState();
+          if (HX.renderDj) HX.renderDj();
+        }
       };
       applyVal(dj[k.id] || 0, false);
 
@@ -697,7 +710,10 @@
         valEl.textContent = f.fmt(clean);
         track.setAttribute('aria-valuenow', String(clean));
         track.setAttribute('aria-valuetext', f.fmt(clean));
-        if (notify && HX.renderDj) HX.renderDj();
+        if (notify) {
+          if (HX.djPushState) HX.djPushState();
+          if (HX.renderDj) HX.renderDj();
+        }
       };
       applyFader(dj[f.id] || 0, false);
 
@@ -749,13 +765,7 @@
         valEl));
     });
 
-    box.append(
-      h('div.fx-bus-bar', null,
-        h('span.label', null, busLabel + ' bus'),
-        h('button.btn', { type: 'button', onclick: () => { HX.toggleControls(false); HX.setView && HX.setView('dj'); }, 'data-info': 'Open DJ Mode, the full rack' }, 'Full DJ ↗')),
-      grid,
-      faders
-    );
+    box.append(grid);
   }
 
   HX.mountBrowser = function () {

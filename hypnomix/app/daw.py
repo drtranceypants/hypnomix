@@ -56,6 +56,7 @@ import contextlib, json, os, re, secrets, shlex, shutil, signal, socket, subproc
 from pathlib import Path
 
 from hypnomix.core import loopback
+from . import daw_audio
 
 READY = re.compile(r"^HYPNOMIX-ENGINE READY port=(\d+)(?: .*)?$")       # whole lines only, from the engine's stdout
 ERROR = re.compile(r"^HYPNOMIX-ENGINE ERROR (.*)$")
@@ -211,10 +212,14 @@ NO_SESSION = "no session is open yet: click New session or Open session (or use 
 
 
 def extra_args():
-    raw = os.environ.get("HYPNOMIX_ENGINE_ARGS")
-    if raw is None:
-        raw = _conf().get("args") or ""
-    return shlex.split(raw) if isinstance(raw, str) else [str(x) for x in raw]
+    env_raw = os.environ.get("HYPNOMIX_ENGINE_ARGS")
+    conf = _conf()
+    raw = env_raw if env_raw is not None else (conf.get("args") or "")
+    args = shlex.split(raw) if isinstance(raw, str) else [str(x) for x in raw]
+    studio = conf.get("studio_settings")
+    if isinstance(studio, dict) and studio:
+        args = args + daw_audio.engine_audio_args(settings=studio, existing_args=args)
+    return args
 
 
 def _fits(path):
@@ -1485,6 +1490,15 @@ def handle_get(path, q, token):
         return mpe_get(q.get("track_id"))
     if path == "/api/daw/entrancer":
         return 200, entrancer_get()
+    if path == "/api/daw/audio":
+        raw_refresh = q.get("refresh") if isinstance(q, dict) else None
+        if isinstance(raw_refresh, (list, tuple)):
+            raw_refresh = raw_refresh[0] if raw_refresh else None
+        refresh = str(raw_refresh or "").strip().lower() in ("1", "true", "yes")
+        return 200, daw_audio.get_audio_state(ENGINE, refresh_devices=refresh)
+    if path == "/api/daw/generate/status":
+        from hypnomix.app import daw_generate as DG
+        return 200, DG.get_status()
     return None
 
 
@@ -2680,6 +2694,23 @@ def handle_post(path, body):
         if action == "remove":
             return 200, place_remove(_text(body, "id"))
         raise ValueError("action must be \"add\" or \"remove\"")
+    if path == "/api/daw/audio":
+        if not isinstance(body, dict):
+            raise ValueError("body must be a JSON object")
+        patch = body["settings"] if "settings" in body else body
+        daw_audio.save_studio_settings(patch)
+        restarted = False
+        if body.get("restart") is True and ENGINE.state == "running":
+            guard = _unsaved(body)
+            if guard is not None:
+                return guard
+            ENGINE.restart()
+            restarted = True
+        st = daw_audio.get_audio_state(ENGINE)
+        return 200, {**st, "ok": True, "state": st, "restarted": restarted}
+    if path == "/api/daw/generate":
+        from hypnomix.app import daw_generate as DG
+        return 200, DG.generate(body)
     return None
 
 

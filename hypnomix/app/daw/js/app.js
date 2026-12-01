@@ -82,7 +82,7 @@
     set('togBrowser', !narrow && !app.classList.contains('browser-min'));
     { const tb = HX.$('#togBrowser'); if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B'; } }
     set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
-    const dockOpen = !app.classList.contains('dock-min');
+    const dockOpen = !app.classList.contains('dock-min') && !app.classList.contains('as-clip-hide') && !app.classList.contains('as-view-hide');
     const asTab = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
     set('togAssistant', dockOpen && asTab === 'chat');
     set('togHistory', dockOpen && asTab === 'history');
@@ -91,15 +91,18 @@
   };
   if (window.matchMedia) { const mq = window.matchMedia('(max-width: 1100px)'); if (mq.addEventListener) mq.addEventListener('change', () => HX.syncPanelToggles()); }
   HX.toggleTopbar = function () {
-    const on = app.classList.toggle('top-min');
-    HX.prefs.set('topMin', !!on);
+    /* Top bar is always visible */
+    app.classList.remove('top-min');
+    HX.prefs.set('topMin', false);
     HX.arrange.dirty = true;
     HX.syncPanelToggles();
-    if (on && HX.toast) HX.toast('Top bar hidden · ⌥⌘T to show', 3200);
   };
   HX.toggleBrowser = function () {
     const on = app.classList.toggle('browser-min');
     if (on && HX.browserPopout) HX.browserPopout.close();
+    if (!on && !app.classList.contains('as-bottom-dock') && !app.classList.contains('dock-min') && HX.toggleAssistantBottomDock) {
+      HX.toggleAssistantBottomDock(true);
+    }
     HX.prefs.set('browserMin', !!on);
     HX.arrange.dirty = true;
     HX.syncPanelToggles();
@@ -128,14 +131,19 @@
     const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
     S.ui.recordedAuto = S.ui.recordedAuto || [];
     S.ui.recordedAuto.push({ beat: +beat.toFixed(3), param, value });
+    if (HX.auto && HX.auto.recordPoint && S.ui.trackId) HX.auto.recordPoint(S.ui.trackId, param, value, beat);
     HX.info(`Rec auto: ${param} = ${value} @ beat ${beat.toFixed(2)}`);
   };
   { const aa = HX.$('#btnAutoArm'); if (aa) aa.onclick = () => HX.toggleAutoArm(); }
   /* ── Ableton Live transport extras (C1-C7): Session Rec, Overdub, Back to Arr, Re-enable Auto, MIDI/Key Map ── */
-  const bindToggle = (id, key, onMsg, offMsg) => {
+  const bindToggle = (id, key, onMsg, offMsg, onAction) => {
     const el = HX.$('#' + id);
     if (!el) return;
     el.onclick = () => {
+      if (onAction) {
+        onAction(el);
+        return;
+      }
       const on = !S.ui[key];
       S.ui[key] = on;
       el.classList.toggle('on', on);
@@ -146,15 +154,66 @@
   };
   bindToggle('btnSessionRec', 'sessionRec', 'Session Record ON — overdub into Session clips', 'Session Record OFF');
   bindToggle('btnOverdub', 'overdub', 'MIDI Arrangement Overdub ON', 'MIDI Arrangement Overdub OFF');
-  bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement');
-  bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation');
-  bindToggle('btnMidiMap', 'midiMap', 'MIDI Map Mode ON (⌘M) — click any control to map MIDI CC', 'MIDI Map Mode OFF');
-  bindToggle('btnKeyMap', 'keyMap', 'Key Map Mode ON (⌥⌘K) — click any control to map a key', 'Key Map Mode OFF');
-  { const gq = HX.$('#globalQuant'); if (gq) gq.onchange = (e) => { S.ui.globalQuant = e.target.value; HX.info('Global Launch Quantisation: ' + e.target.value); }; }
-  { const ci = HX.$('#topCountIn'); if (ci) ci.onchange = (e) => { S.ui.countIn = e.target.value; HX.info('Count-in: ' + e.target.value); }; }
+  bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement', (el) => {
+    S.ui.backToArr = false;
+    el.classList.remove('on');
+    el.setAttribute('aria-pressed', 'false');
+    if (HX.stopAllClips) HX.stopAllClips();
+    HX.info('Back to Arrangement — stopped Session clip overrides');
+    HX.toast && HX.toast('Back to Arrangement');
+  });
+  bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation', (el) => {
+    S.ui.reenableAuto = false;
+    el.classList.remove('on');
+    el.setAttribute('aria-pressed', 'false');
+    if (HX.auto && HX.auto.reenableAll) HX.auto.reenableAll();
+    else HX.info('Re-enabled overridden automation lanes');
+  });
+  bindToggle('btnMidiMap', 'midiMap', 'MIDI Map Mode ON (⌘M) — click any control to map MIDI CC', 'MIDI Map Mode OFF', (el) => {
+    if (HX.midiMap && HX.midiMap.toggleMapMode) {
+      const on = HX.midiMap.toggleMapMode();
+      S.ui.midiMap = !!on;
+      el.classList.toggle('on', !!on);
+      el.setAttribute('aria-pressed', String(!!on));
+      if (HX.djState) { HX.djState.midiLearn = !!on; HX.djState.learningParam = null; HX.renderDj && HX.renderDj(); }
+    } else {
+      const on = !S.ui.midiMap;
+      S.ui.midiMap = on;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', String(on));
+      if (HX.djState) { HX.djState.midiLearn = on; HX.djState.learningParam = null; HX.renderDj && HX.renderDj(); }
+      HX.info(on ? 'MIDI Map Mode ON (⌘M) — click any control to map MIDI CC' : 'MIDI Map Mode OFF');
+    }
+  });
+  bindToggle('btnKeyMap', 'keyMap', 'Key Map Mode ON (⌥⌘K) — click any control to map a key', 'Key Map Mode OFF', (el) => {
+    if (HX.keyMap && HX.keyMap.toggleMode) {
+      const on = HX.keyMap.toggleMode();
+      S.ui.keyMap = !!on;
+      el.classList.toggle('on', !!on);
+      el.setAttribute('aria-pressed', String(!!on));
+    } else {
+      const on = !S.ui.keyMap;
+      S.ui.keyMap = on;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', String(on));
+      HX.info(on ? 'Key Map Mode ON (⌥⌘K) — click any control to map a key' : 'Key Map Mode OFF');
+    }
+  });
+  { const gq = HX.$('#globalQuant'); if (gq) gq.onchange = (e) => { S.ui.globalQuant = e.target.value; if (HX.launch && HX.launch.setGlobalQuantize) HX.launch.setGlobalQuantize(e.target.value); HX.info('Global Launch Quantisation: ' + e.target.value); }; }
+  { const ci = HX.$('#topCountIn'); if (ci) ci.onchange = (e) => { S.ui.countIn = e.target.value; if (HX.batchd && HX.batchd.setCountIn) HX.batchd.setCountIn(e.target.value); HX.info('Count-in: ' + e.target.value); }; }
+  { const bSt = HX.$('#btnSettings'); if (bSt) bSt.onclick = () => { if (HX.settings) HX.settings.toggle(); }; }
+  { const bEx = HX.$('#btnQuickExport'); if (bEx) bEx.onclick = () => { if (HX.exportDialog) HX.exportDialog.open(); }; }
+  { const bLL = HX.$('#btnLowLatency'); if (bLL) bLL.onclick = () => { if (HX.lowLatency) HX.lowLatency.toggle(); }; }
+  { const bSC = HX.$('#btnSoloCueMode'); if (bSC) bSC.onclick = () => { if (HX.cueMon) HX.cueMon.toggleSoloMode(); }; }
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
   const toggleAssistantTab = (mode) => {
     app.classList.remove('ai-float');
+    if (app.classList.contains('as-clip-hide') || app.classList.contains('as-view-hide')) {
+      if (HX.showAssistantInClip) HX.showAssistantInClip();
+      if (app.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
+      HX.setAssistantTab && HX.setAssistantTab(mode);
+      return;
+    }
     const hidden = app.classList.contains('dock-min');
     const cur = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
     if (hidden) {
@@ -286,26 +345,36 @@
     return next;
   };
   HX.toggleMonitorMono = function (force) {
+    if (HX.cueMon && HX.cueMon.setMono) {
+      const cur = !!(HX.cueMon.getState && HX.cueMon.getState().mono);
+      const next = typeof force === 'boolean' ? force : !cur;
+      S.ui.monMono = next;
+      HX.cueMon.setMono(next);
+      return next;
+    }
     const next = typeof force === 'boolean' ? force : !S.ui.monMono;
     if (next === !!S.ui.monMono) return next;
     S.ui.monMono = next;
     if (HX.djState) {
       if (next) {
-        S.ui.monMonoPrevWidth = HX.djState.width;
-        HX.djState.width = 0;
+        S.ui.monMonoPrevWidth = HX.djState.width_mod;
+        HX.djState.width_mod = 0;
       } else if (S.ui.monMonoPrevWidth != null) {
-        HX.djState.width = S.ui.monMonoPrevWidth;
+        HX.djState.width_mod = S.ui.monMonoPrevWidth;
         S.ui.monMonoPrevWidth = null;
       }
-      if (HX.applyDjFx) HX.applyDjFx();
+      if (HX.djPushState) HX.djPushState();
       if (HX.renderDj) HX.renderDj();
     }
     const b = HX.$('#btnMonMono');
     if (b) { b.classList.toggle('on', next); b.setAttribute('aria-pressed', String(next)); }
+    const bt = HX.$('#btnTopMono');
+    if (bt) { bt.classList.toggle('on', next); bt.setAttribute('aria-pressed', String(next)); }
     HX.info(next ? 'Monitor MONO ON — checking mono compatibility' : 'Monitor STEREO');
     return next;
   };
   { const bm = HX.$('#btnMonMono'); if (bm) bm.onclick = () => HX.toggleMonitorMono(); }
+  { const btm = HX.$('#btnTopMono'); if (btm) btm.onclick = () => HX.toggleMonitorMono(); }
   { const bd = HX.$('#btnMonDim'); if (bd) bd.onclick = () => HX.toggleMonitorDim(); }
 
   /* ── shared Track Search / Filter (Arrange + Mixer) ── */
@@ -328,10 +397,33 @@
     HX.emit('track-filter', next);
   };
 
+  /* ── Discrete opt-in Generative Music Mode (off by default, toggled in Settings → Look & Feel) ── */
+  HX.getGenerativeMode = function () {
+    return !!(HX.prefs && HX.prefs.get('generativeMusicMode', false));
+  };
+  HX.setGenerativeMode = function (on) {
+    const val = !!on;
+    if (HX.prefs) HX.prefs.set('generativeMusicMode', val);
+    if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
+      document.documentElement.classList.toggle('gen-music-on', val);
+    }
+    const tab = HX.$('#tabCreate');
+    if (tab) tab.hidden = !val;
+    const aiBtn = HX.$('#aiPartBtn');
+    if (aiBtn) aiBtn.hidden = !val;
+    if (!val && S.ui.view === 'create' && HX.setView) HX.setView('arrange');
+    HX.emit('generative-mode', val);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+      window.dispatchEvent(new Event('resize'));
+    }
+    return val;
+  };
+
   /* ── views ── */
   let recordSavedBottom = null;
   let reviewSavedDock = null;
   HX.setView = function (v) {
+    if (v === 'create' && !(HX.getGenerativeMode && HX.getGenerativeMode())) v = 'arrange';
     const prev = S.ui.view;
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
@@ -415,7 +507,7 @@
     const docEl = document.documentElement;
     const st = docEl && docEl.style;
     const raw = st && st.getPropertyValue ? parseFloat(st.getPropertyValue('--ui-scale')) : NaN;
-    if (isFinite(raw) && raw >= 0.85 && raw <= 1.5) return Math.round(raw * 100) / 100;
+    if (isFinite(raw) && raw >= 0.85 && raw <= 1.85) return Math.round(raw * 100) / 100;
     const hit = UI_SCALES.find((x) => x.key === (docEl && docEl.dataset && docEl.dataset.scale));
     return hit ? hit.val : 1.45;
   };
@@ -430,7 +522,7 @@
     HX.emit('scale', s);
   };
   HX.setUiScaleValue = function (val) {
-    const clamped = Math.round(Math.max(0.85, Math.min(1.5, Number(val) || 1.45)) * 100) / 100;
+    const clamped = Math.round(Math.max(0.85, Math.min(1.85, Number(val) || 1.45)) * 100) / 100;
     const preset = UI_SCALES.find((x) => Math.abs(x.val - clamped) < 0.005);
     if (preset) {
       HX.setScale(preset.key);
@@ -467,9 +559,11 @@
     }
   });
 
-  /* ── topbar popovers (File ▾ and Studio ▾) ── */
+  /* ── topbar popovers (File ▾, Assistant ▾, Song Key ▾ and More ▾) ── */
   const topMenus = [
     { btn: HX.$('#btnFileMenu'), pop: HX.$('#filePop'), closeOnItemClick: true },
+    { btn: HX.$('#btnAssistantMenu'), pop: HX.$('#assistantPop'), closeOnItemClick: false },
+    { btn: HX.$('#btnSongKey'), pop: HX.$('#songKeyPop'), closeOnItemClick: false },
     { btn: HX.$('#btnTransportMore'), pop: HX.$('#transportPop'), closeOnItemClick: false },
   ].filter((m) => m.btn && m.pop);
   const closeAllTopMenus = (exceptPop) => {
@@ -487,6 +581,19 @@
       closeAllTopMenus(willOpen ? m.pop : null);
       m.pop.hidden = !willOpen;
       m.btn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen && m.btn.getBoundingClientRect) {
+        const r = m.btn.getBoundingClientRect();
+        m.pop.style.position = 'fixed';
+        m.pop.style.top = Math.round(r.bottom + 4) + 'px';
+        m.pop.style.left = Math.round(r.left) + 'px';
+        m.pop.style.right = 'auto';
+        m.pop.style.zIndex = '80';
+        const pr = m.pop.getBoundingClientRect();
+        const vw = window.innerWidth || 1280;
+        if (pr.right > vw - 8) {
+          m.pop.style.left = Math.max(8, Math.round(vw - pr.width - 8)) + 'px';
+        }
+      }
     });
     if (m.closeOnItemClick) {
       m.pop.addEventListener('click', (ev) => {
@@ -500,6 +607,1123 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
+
+  /* ── Song Key / Scale pill + Mini Stereo Master Meter (topbar Row 1) ── */
+  {
+    const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const SHORT_SCALE = {
+      major: 'Major', minor: 'Minor', dorian: 'Dorian', phrygian: 'Phrygian',
+      lydian: 'Lydian', mixolydian: 'Mixolydian', locrian: 'Locrian',
+      minor_pentatonic: 'Min Pent', major_pentatonic: 'Maj Pent',
+      blues: 'Blues', harmonic_minor: 'Harm Min', chromatic: 'Chromatic', none: 'Off',
+    };
+    const keyLbl = HX.$('#songKeyLabel');
+    const rootsBox = HX.$('#songKeyRoots');
+    const scalesBox = HX.$('#songKeyScales');
+    const songKey = { root: 9, scaleId: 'minor' }; /* default A Minor */
+    try {
+      const saved = JSON.parse(localStorage.getItem('hx_song_key_scale') || 'null');
+      if (saved && typeof saved.root === 'number' && saved.root >= 0 && saved.root < 12) songKey.root = saved.root;
+      if (saved && typeof saved.scaleId === 'string') songKey.scaleId = saved.scaleId;
+    } catch (e) {}
+
+    function renderSongKeyUI() {
+      const noteName = ROOTS[songKey.root] || 'C';
+      const scLabel = SHORT_SCALE[songKey.scaleId] || songKey.scaleId;
+      if (keyLbl) keyLbl.textContent = songKey.scaleId === 'none' ? 'Scale: Off' : (noteName + ' ' + scLabel);
+      if (rootsBox) {
+        rootsBox.replaceChildren();
+        ROOTS.forEach((rn, idx) => {
+          rootsBox.append(HX.h('button.sk-root-btn' + (idx === songKey.root ? '.on' : ''), {
+            type: 'button',
+            onclick: () => setSongKey(idx, songKey.scaleId === 'none' ? 'minor' : songKey.scaleId, true),
+          }, rn));
+        });
+      }
+      if (scalesBox) {
+        scalesBox.replaceChildren();
+        const scaleIds = (HX.midiTools && HX.midiTools.SCALES) ? Object.keys(HX.midiTools.SCALES) : ['major', 'minor', 'dorian', 'mixolydian', 'harmonic_minor', 'minor_pentatonic', 'major_pentatonic', 'blues', 'chromatic'];
+        scaleIds.concat(['none']).forEach((sid) => {
+          const lbl = sid === 'none' ? 'Scale Off' : (SHORT_SCALE[sid] || sid);
+          scalesBox.append(HX.h('button.sk-scale-btn' + (sid === songKey.scaleId ? '.on' : ''), {
+            type: 'button',
+            onclick: () => setSongKey(songKey.root, sid, true),
+          }, lbl));
+        });
+      }
+    }
+
+    function setSongKey(root, scaleId, broadcast) {
+      songKey.root = ((parseInt(root, 10) || 0) % 12 + 12) % 12;
+      songKey.scaleId = scaleId || 'minor';
+      try { localStorage.setItem('hx_song_key_scale', JSON.stringify(songKey)); } catch (e) {}
+      if (S.session) {
+        S.session.key = ROOTS[songKey.root];
+        S.session.scale = songKey.scaleId === 'none' ? '' : songKey.scaleId;
+      }
+      renderSongKeyUI();
+      if (broadcast) HX.emit('song-key', { root: songKey.root, scaleId: songKey.scaleId, source: 'topbar' });
+    }
+    HX.getSongKey = () => ({ root: songKey.root, scaleId: songKey.scaleId, label: ROOTS[songKey.root] + ' ' + (SHORT_SCALE[songKey.scaleId] || songKey.scaleId) });
+    HX.setSongKey = (root, scaleId) => setSongKey(root, scaleId, true);
+    HX.on('song-key', (ev) => {
+      if (!ev || ev.source === 'topbar') return;
+      setSongKey(ev.root, ev.scaleId, false);
+    });
+    HX.on('session', () => {
+      if (S.session && HX.midiTools && HX.midiTools.parseSongKeyScale) {
+        const parsed = HX.midiTools.parseSongKeyScale(S.session);
+        if (parsed) { setSongKey(parsed.root, parsed.scaleId, false); return; }
+      }
+      if (S.session) { S.session.key = ROOTS[songKey.root]; S.session.scale = songKey.scaleId === 'none' ? '' : songKey.scaleId; }
+      renderSongKeyUI();
+    });
+    renderSongKeyUI();
+
+    /* ── Native DAW-styled Modal Overlay for Top App Bar tabs (Songs, Preferences, Assistant, Wiki, Teacher, Live, Tools, Store, Setup) ── */
+    {
+      const APP_TABS = [
+        { hash: 'home',  label: 'Songs',       sub: 'Recent scans, open projects & quick mix review' },
+        { hash: 'prefs', label: 'Preferences', sub: 'Personal mixing preferences & workflow defaults (saved live)' },
+        { hash: 'wiki',  label: 'Wiki',        sub: 'Guides, lessons, commands & troubleshooting' },
+        { hash: 'teach', label: 'Teacher',     sub: 'Step-by-step guided songwriting & production course' },
+        { hash: 'store', label: 'Store',       sub: 'Free & open-source plug-ins, instruments, soundpacks & samples' },
+        { hash: 'setup', label: 'Setup',       sub: 'Studio engine, API keys, audio settings & updates' },
+      ];
+      let appOv = null, appPane = null, appTitleEl = null, appSubEl = null, appFullLink = null, activeHash = 'home';
+      const navBtns = new Map();
+      const cache = Object.create(null);
+
+      async function fetchJson(url) {
+        if (HX.api && typeof HX.api.get === 'function') return HX.api.get(url);
+        const r = await fetch(url, { headers: window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {} });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }
+      async function postJson(url, body) {
+        if (HX.api && typeof HX.api.post === 'function') return HX.api.post(url, body);
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, window.HX_TOKEN ? { 'X-Hypnomix': window.HX_TOKEN } : {}),
+          body: JSON.stringify(body || {}),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }
+
+      function renderSongsTab(pane, data) {
+        const scans = (data && data.scans) || [];
+        const head = HX.h('div.hx-ov-toolbar', null,
+          HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.setView) HX.setView('review'); } }, '✦ Open Studio Review'),
+          HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('audio'); } }, '⚙ Audio & Engine Settings'),
+          HX.h('span.hx-ov-meta', null, scans.length + ' recent song scan' + (scans.length === 1 ? '' : 's')));
+        const grid = HX.h('div.hx-ov-grid');
+        if (!scans.length) {
+          grid.append(HX.h('div.hx-ov-card', null,
+            HX.h('b', null, (S.session && S.session.name) || 'Current Studio Session'),
+            HX.h('p', null, 'No saved song scans yet. Click "✦ Open Studio Review" to scan your current mix or open the full Songs view to scan a folder of stems.')));
+        } else {
+          scans.slice(0, 24).forEach((sc) => {
+            const title = sc.name || sc.title || sc.dir || 'Song';
+            const sub = [sc.when || sc.updated || '', sc.findings != null ? (sc.findings + ' findings') : '', sc.dir || ''].filter(Boolean).join(' · ');
+            grid.append(HX.h('div.hx-ov-card', null,
+              HX.h('b', null, title),
+              HX.h('small', null, sub || 'Scanned project'),
+              HX.h('div.hx-ov-card-acts', null,
+                HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.setView) HX.setView('review'); } }, 'Review in Studio'))));
+          });
+        }
+        pane.replaceChildren(head, grid);
+      }
+
+      function renderPrefsTab(pane, list) {
+        const rows = Array.isArray(list) ? list : [];
+        const wrap = HX.h('div.hx-ov-list');
+        if (!rows.length) {
+          wrap.append(HX.h('div.hx-ov-card', null, HX.h('b', null, 'Preferences'), HX.h('p', null, 'No preferences loaded from server.')));
+        }
+        rows.forEach((item) => {
+          const curVal = item.value != null ? String(item.value) : String(item.default != null ? item.default : '');
+          let ctrl;
+          if (Array.isArray(item.options) && item.options.length) {
+            ctrl = HX.h('select.hx-ov-sel', {
+              'aria-label': item.key,
+              onchange: async (e) => {
+                const nv = e.target.value;
+                try {
+                  const payload = {};
+                  payload[item.key] = nv;
+                  await postJson('/api/prefs', payload);
+                  item.value = nv;
+                  if (HX.toast) HX.toast('Saved ' + item.key + ' = ' + nv, 1600);
+                } catch (err) {
+                  if (HX.toast) HX.toast('Could not save preference: ' + err.message, 2400);
+                }
+              },
+            }, ...item.options.map((opt) => HX.h('option', { value: String(opt), selected: String(opt) === curVal }, String(opt))));
+            ctrl.value = curVal;
+          } else {
+            ctrl = HX.h('input.hx-ov-in', {
+              type: 'text',
+              value: curVal,
+              'aria-label': item.key,
+              onchange: async (e) => {
+                const nv = e.target.value;
+                try {
+                  const payload = {};
+                  payload[item.key] = nv;
+                  await postJson('/api/prefs', payload);
+                  item.value = nv;
+                  if (HX.toast) HX.toast('Saved ' + item.key, 1600);
+                } catch (err) {
+                  if (HX.toast) HX.toast('Could not save preference: ' + err.message, 2400);
+                }
+              },
+            });
+          }
+          wrap.append(HX.h('div.hx-ov-row', null,
+            HX.h('div.hx-ov-row-info', null,
+              HX.h('b', null, item.key),
+              HX.h('p', null, item.ask || ''),
+              item.why ? HX.h('small', null, item.why) : null),
+            HX.h('div.hx-ov-row-ctl', null, ctrl)));
+        });
+        pane.replaceChildren(wrap);
+      }
+
+      function renderAssistantTab(pane, data) {
+        const st = (data && data.settings) || {};
+        const items = (data && data.items) || [];
+        const topCard = HX.h('div.hx-ov-card', null,
+          HX.h('div.hx-ov-card-h', null,
+            HX.h('b', null, 'AI Assistant Status'),
+            HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.focusAssistant) HX.focusAssistant(); } }, 'Focus Studio AI Chat')),
+          HX.h('div.hx-ov-kv', null,
+            HX.h('span', null, 'Provider: ' + (st.provider || 'auto')),
+            HX.h('span', null, 'Model: ' + (st.model || 'default')),
+            HX.h('span', null, 'Messages: ' + items.length)));
+        const hist = HX.h('div.hx-ov-list');
+        if (!items.length) {
+          hist.append(HX.h('div.hx-ov-card', null, HX.h('p', null, 'No conversation messages yet. Use the Studio AI Chat dock or click "Focus Studio AI Chat" above to start mixing with AI.')));
+        } else {
+          items.slice(-20).forEach((m) => {
+            const role = m.role || m.kind || 'assistant';
+            const text = m.text || m.content || m.body || '';
+            if (!text) return;
+            hist.append(HX.h('div.hx-ov-card', null,
+              HX.h('small', null, role.toUpperCase()),
+              HX.h('p', null, String(text).slice(0, 600))));
+          });
+        }
+        pane.replaceChildren(topCard, hist);
+      }
+
+      function renderWikiTab(pane, data) {
+        const arts = (data && data.articles) || [];
+        const artCache = (cache._wikiArticles = cache._wikiArticles || Object.create(null));
+        let query = '';
+        let selected = arts[0] || null;
+        let loadSeq = 0;
+        const searchIn = HX.h('input.hx-ov-search', {
+          type: 'search', placeholder: 'Search ' + arts.length + ' wiki articles, guides & commands…', 'aria-label': 'Search Wiki',
+          oninput: (e) => { query = e.target.value.trim().toLowerCase(); draw(); },
+        });
+        const listEl = HX.h('aside.hx-wiki-nav', { 'aria-label': 'Wiki navigation' });
+        const readEl = HX.h('article.hx-wiki-article');
+
+        /* Auto-split dense wall-of-text paragraphs (> 300 chars or inline <strong>Heading:</strong> chains) into crisp scannable paragraphs */
+        function breakLongParagraphs(container) {
+          Array.from(container.querySelectorAll('p')).forEach((p) => {
+            if (p.classList.contains('sub') || p.closest('blockquote, td, li, figcaption')) return;
+            const strongs = Array.from(p.children).filter((ch) => ch.tagName === 'STRONG' && ch.previousSibling);
+            /* Split paragraphs that pack multiple bold lead-ins ("First pass: ... Engineer mode: ... Hands-on mode: ...") */
+            if (strongs.length >= 2 && (p.textContent || '').length > 220) {
+              const chunks = [];
+              let cur = document.createElement('p');
+              Array.from(p.childNodes).forEach((node) => {
+                if (node.nodeType === 1 && node.tagName === 'STRONG' && cur.childNodes.length > 0 && (cur.textContent || '').trim().length > 24) {
+                  chunks.push(cur);
+                  cur = document.createElement('p');
+                }
+                cur.appendChild(node.cloneNode(true));
+              });
+              if ((cur.textContent || '').trim()) chunks.push(cur);
+              if (chunks.length > 1) {
+                chunks.forEach((c) => p.parentNode.insertBefore(c, p));
+                p.remove();
+                return;
+              }
+            }
+            /* Split plain long paragraphs (> 340 chars) cleanly on sentence boundaries (~2 sentences per paragraph) */
+            const txt = (p.textContent || '').trim();
+            if (txt.length > 340 && p.children.length <= 2) {
+              const htmlNodes = Array.from(p.childNodes);
+              if (htmlNodes.every((n) => n.nodeType === 3 || n.tagName === 'A' || n.tagName === 'CODE' || n.tagName === 'EM' || n.tagName === 'STRONG')) {
+                const sentences = [];
+                let buf = [];
+                let bufLen = 0;
+                const flush = () => {
+                  if (!buf.length) return;
+                  const np = document.createElement('p');
+                  buf.forEach((n) => np.appendChild(n));
+                  if ((np.textContent || '').trim()) sentences.push(np);
+                  buf = []; bufLen = 0;
+                };
+                htmlNodes.forEach((node) => {
+                  if (node.nodeType === 3) {
+                    const parts = node.textContent.split(/(?<=[.!?])\s+(?=[A-Z0-9"'])/);
+                    parts.forEach((part, pi) => {
+                      if (!part) return;
+                      buf.push(document.createTextNode((pi > 0 ? '' : '') + part + (pi < parts.length - 1 ? ' ' : '')));
+                      bufLen += part.length;
+                      if (pi < parts.length - 1 && bufLen >= 190) flush();
+                    });
+                  } else {
+                    buf.push(node.cloneNode(true));
+                    bufLen += (node.textContent || '').length;
+                  }
+                });
+                flush();
+                if (sentences.length > 1) {
+                  sentences.forEach((np) => p.parentNode.insertBefore(np, p));
+                  p.remove();
+                }
+              }
+            }
+          });
+        }
+
+        function appendSafeHtml(target, htmlStr) {
+          if (!htmlStr || typeof DOMParser === 'undefined') {
+            target.append(HX.h('div.hx-ov-prose.wa', null, String(htmlStr || '')));
+            return;
+          }
+          const parsed = new DOMParser().parseFromString(String(htmlStr), 'text/html');
+          parsed.querySelectorAll('script, iframe, object, embed, style, base, meta, link, form').forEach((n) => n.remove());
+          parsed.querySelectorAll('*').forEach((el) => {
+            Array.from(el.attributes || []).forEach((at) => {
+              const nm = at.name.toLowerCase();
+              if (/^on/i.test(nm) || nm === 'srcdoc' || nm === 'formaction') el.removeAttribute(at.name);
+              if ((nm === 'href' || nm === 'src' || nm === 'xlink:href') && /^\s*(javascript|data|vbscript):/i.test(at.value)) el.removeAttribute(at.name);
+            });
+          });
+          const host = HX.h('div.hx-ov-prose.wa');
+          Array.from(parsed.body.childNodes).forEach((node) => {
+            host.append(document.importNode(node, true));
+          });
+          breakLongParagraphs(host);
+
+          /* Ensure every video plays cleanly in wide format with full controls & offline fallback link */
+          host.querySelectorAll('video').forEach((v) => {
+            v.setAttribute('controls', '');
+            v.setAttribute('playsinline', '');
+            if (!v.getAttribute('preload')) v.setAttribute('preload', 'metadata');
+            const src = v.getAttribute('src') || v.getAttribute('data-src') || '';
+            if (!v.getAttribute('src') && src) v.setAttribute('src', src);
+            if (/^https?:/.test(src)) {
+              const note = HX.h('div.wnet', null, 'Video stream · ', HX.h('a', { href: src, target: '_blank', rel: 'noopener' }, 'Open direct video ↗'));
+              (v.closest('.frame-paper') || v).after(note);
+            }
+          });
+
+          /* Add Copy button to terminal code blocks (.term pre) */
+          host.querySelectorAll('.term pre').forEach((pre) => {
+            const copyBtn = HX.h('button.wcopy', {
+              type: 'button',
+              onclick: () => {
+                const raw = (pre.textContent || '').replace(/^\s*\$\s?/gm, '').trim();
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(raw).then(() => {
+                    copyBtn.textContent = 'Copied ✓';
+                    setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1300);
+                  }).catch(() => {});
+                }
+              },
+            }, 'Copy');
+            pre.parentNode.insertBefore(copyBtn, pre);
+          });
+
+          /* Build quick in-article Table of Contents pills from h2/h3 headings */
+          const headings = Array.from(host.querySelectorAll('h2, h3')).filter((hd) => (hd.textContent || '').trim().length > 1);
+          if (headings.length >= 2) {
+            const toc = HX.h('nav.hx-wiki-toc', { 'aria-label': 'On this page' },
+              HX.h('span.hx-wiki-toc-lbl', null, 'On this page'));
+            headings.forEach((hd, idx) => {
+              if (!hd.id) hd.id = 'hx-wsec-' + idx;
+              toc.append(HX.h('button.hx-wiki-toc-btn', {
+                type: 'button',
+                onclick: () => hd.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+              }, hd.textContent.trim()));
+            });
+            target.append(toc);
+          }
+
+          /* Wire internal wiki cross-links (a[data-wiki] & a[data-jump]) */
+          host.addEventListener('click', (ev) => {
+            const a = ev.target && ev.target.closest ? ev.target.closest('a[data-wiki], a[data-jump]') : null;
+            if (!a) return;
+            ev.preventDefault();
+            const jumpId = a.getAttribute('data-jump');
+            if (jumpId) {
+              const sec = (typeof CSS !== 'undefined' && CSS.escape)
+                ? host.querySelector('#' + CSS.escape(jumpId))
+                : Array.from(host.querySelectorAll('[id]')).find((n) => n.id === jumpId);
+              if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              return;
+            }
+            const targetId = a.getAttribute('data-wiki');
+            const hit = arts.find((x) => x.id === targetId);
+            if (hit) { selected = hit; draw(); readEl.scrollTop = 0; }
+          });
+          target.append(host);
+        }
+
+        async function drawReader() {
+          if (!selected) { readEl.replaceChildren(HX.h('p.hx-ov-meta', null, 'Select an article on the left.')); return; }
+          const mySeq = ++loadSeq;
+          const artId = selected.id;
+          const idx = arts.indexOf(selected);
+          const prevArt = idx > 0 ? arts[idx - 1] : null;
+          const nextArt = idx >= 0 && idx < arts.length - 1 ? arts[idx + 1] : null;
+
+          const crumb = HX.h('div.hx-wiki-crumb', null,
+            HX.h('span', null, 'Wiki'),
+            HX.h('span.sep-ch', null, '/'),
+            HX.h('span', null, selected.group || 'Guide'),
+            selected.no ? HX.h('span.hx-wiki-no', null, selected.no) : null);
+
+          readEl.replaceChildren(
+            crumb,
+            HX.h('h1.hx-wiki-h1', null, selected.title || ''),
+            selected.sub ? HX.h('p.hx-wiki-sub', null, selected.sub) : null,
+            HX.h('div.hx-ov-loading', null, 'Loading article…'));
+
+          try {
+            const full = artCache[artId] || await fetchJson('/api/wiki/article?id=' + encodeURIComponent(artId));
+            artCache[artId] = full;
+            if (mySeq !== loadSeq) return;
+            readEl.replaceChildren(
+              crumb,
+              HX.h('h1.hx-wiki-h1', null, full.title || selected.title || ''),
+              (full.sub || selected.sub) ? HX.h('p.hx-wiki-sub', null, full.sub || selected.sub) : null);
+            if (full && full.html) appendSafeHtml(readEl, full.html);
+            else readEl.append(HX.h('div.hx-ov-prose.wa', null, (full && full.text) || selected.text || ''));
+
+            /* Prev / Next standard Wiki footer */
+            const navFoot = HX.h('div.hx-wiki-next', null,
+              prevArt ? HX.h('button.btn.sm', { type: 'button', onclick: () => { selected = prevArt; draw(); readEl.scrollTop = 0; } }, '← ' + prevArt.title) : HX.h('span'),
+              nextArt ? HX.h('button.btn.sm', { type: 'button', onclick: () => { selected = nextArt; draw(); readEl.scrollTop = 0; } }, nextArt.title + ' →') : HX.h('span'));
+            readEl.append(navFoot);
+          } catch (err) {
+            if (mySeq !== loadSeq) return;
+            readEl.replaceChildren(crumb, HX.h('h1.hx-wiki-h1', null, selected.title || ''), HX.h('div.hx-ov-prose.wa', null, selected.text || ''));
+          }
+        }
+
+        function draw() {
+          listEl.replaceChildren(HX.h('div.hx-wiki-search-wrap', null, searchIn));
+          const filtered = arts.filter((a) => !query || (String(a.title || '') + ' ' + String(a.sub || '') + ' ' + String(a.group || '') + ' ' + String(a.text || '')).toLowerCase().includes(query));
+          if (!filtered.includes(selected)) selected = filtered[0] || null;
+          let curGroup = null;
+          const navList = HX.h('div.hx-wiki-nav-list');
+          filtered.forEach((a) => {
+            const grp = a.group || 'General';
+            if (grp !== curGroup) {
+              curGroup = grp;
+              navList.append(HX.h('div.hx-wiki-grp-h', null, grp));
+            }
+            const btn = HX.h('button.hx-wiki-link' + (a === selected ? '.on' : ''), {
+              type: 'button',
+              onclick: () => { selected = a; draw(); readEl.scrollTop = 0; },
+            },
+              a.no ? HX.h('small.hx-wiki-num', null, a.no) : null,
+              HX.h('span', null, a.title || a.id));
+            navList.append(btn);
+          });
+          if (!filtered.length) navList.append(HX.h('p.hx-ov-meta', null, 'No matching articles.'));
+          listEl.append(navList);
+          drawReader();
+        }
+        draw();
+        pane.replaceChildren(HX.h('div.hx-wiki-shell', null, listEl, readEl));
+      }
+
+      function renderTeacherTab(pane, data) {
+        const chapters = (data && data.chapters) || [];
+        const rawLevels = (data && data.levels) || {};
+        const levels = Array.isArray(rawLevels)
+          ? rawLevels.map((lv) => (typeof lv === 'string' ? [lv, lv] : [lv.id || '', lv.title || lv.name || '']))
+          : Object.keys(rawLevels).map((k) => [k, rawLevels[k]]);
+        const doneSet = new Set((data && data.done) || []);
+        let activeCh = chapters[0] || null;
+        let activeStep = (activeCh && activeCh.steps && activeCh.steps[0]) || null;
+
+        const levelPills = HX.h('div.hx-ov-pills');
+        levels.forEach(([lvId, lvTitle]) => {
+          levelPills.append(HX.h('button.hx-ov-pill' + (lvId === (data && data.level) ? '.on' : ''), {
+            type: 'button',
+            onclick: async () => {
+              try {
+                const fresh = await fetchJson('/api/teach/state?daw=' + encodeURIComponent((data && data.daw) || 'hypnomix') + '&level=' + encodeURIComponent(lvId));
+                cache.teach = fresh;
+                renderTeacherTab(pane, fresh);
+              } catch (_) {}
+            },
+          }, String(lvTitle || lvId)));
+        });
+
+        const listEl = HX.h('div.hx-ov-split-list');
+        const readEl = HX.h('div.hx-ov-split-read');
+
+        function drawStep() {
+          if (!activeStep) { readEl.replaceChildren(HX.h('p.hx-ov-meta', null, 'Choose a lesson on the left.')); return; }
+          const isDone = doneSet.has(activeStep.id);
+          const doneBtn = HX.h('button.btn.sm' + (isDone ? '.primary' : ''), {
+            type: 'button',
+            onclick: async () => {
+              const next = !doneSet.has(activeStep.id);
+              try {
+                const res = await postJson('/api/teach/mark', { daw: (data && data.daw) || 'hypnomix', step: activeStep.id, done: next, level: (data && data.level) || '' });
+                if (res && Array.isArray(res.done)) { doneSet.clear(); res.done.forEach((id) => doneSet.add(id)); }
+                else if (next) doneSet.add(activeStep.id); else doneSet.delete(activeStep.id);
+                drawList();
+                drawStep();
+              } catch (err) {
+                if (HX.toast) HX.toast('Could not save progress: ' + err.message, 2000);
+              }
+            },
+          }, isDone ? '✓ Completed' : 'Mark Lesson Complete');
+
+          const parts = [
+            HX.h('div.hx-ov-card-h', null,
+              HX.h('span.hx-ov-tag', null, (activeCh && activeCh.title) || 'Lesson'),
+              doneBtn),
+            HX.h('h2.hx-ov-h2', null, activeStep.title || activeStep.id),
+          ];
+          const sayList = Array.isArray(activeStep.say) ? activeStep.say : (activeStep.say ? [activeStep.say] : []);
+          if (sayList.length) {
+            parts.push(HX.h('div.hx-ov-prose', null, ...sayList.map((para) => HX.h('p', null, String(para).replace(/\*\*/g, '')))));
+          }
+          if (activeStep.how) {
+            const howText = typeof activeStep.how === 'string' ? activeStep.how : (Array.isArray(activeStep.how) ? activeStep.how.join('\n') : JSON.stringify(activeStep.how));
+            parts.push(HX.h('div.hx-ov-card', null,
+              HX.h('span.hx-ov-tag', null, 'In HypnoMix Studio'),
+              HX.h('p', null, howText)));
+          }
+          if (Array.isArray(activeStep.mistakes) && activeStep.mistakes.length) {
+            parts.push(HX.h('div.hx-ov-card', null,
+              HX.h('span.hx-ov-tag', null, 'Common Mistakes'),
+              HX.h('ul.hx-ov-ul', null, ...activeStep.mistakes.map((m) => HX.h('li', null, Array.isArray(m) ? m.join(' — ') : (typeof m === 'string' ? m : (m.title || m.text || '')))))));
+          }
+          if (Array.isArray(activeStep.terms) && activeStep.terms.length) {
+            parts.push(HX.h('div.hx-ov-card', null,
+              HX.h('span.hx-ov-tag', null, 'Key Terms'),
+              HX.h('ul.hx-ov-ul', null, ...activeStep.terms.map((tm) => HX.h('li', null, Array.isArray(tm) ? (tm[0] + ': ' + tm[1]) : (typeof tm === 'string' ? tm : ((tm.term || tm.name || '') + ': ' + (tm.mean || tm.def || tm.text || ''))))))));
+          }
+          readEl.replaceChildren(...parts);
+        }
+
+        function drawList() {
+          listEl.replaceChildren();
+          chapters.forEach((ch, ci) => {
+            listEl.append(HX.h('div.hx-wiki-grp-h', null, (ci + 1) + '. ' + (ch.title || ch.id)));
+            (ch.steps || []).forEach((st) => {
+              const isDone = doneSet.has(st.id);
+              listEl.append(HX.h('button.hx-wiki-link' + (st === activeStep ? '.on' : ''), {
+                type: 'button',
+                onclick: () => { activeCh = ch; activeStep = st; drawList(); drawStep(); readEl.scrollTop = 0; },
+              }, HX.h('span', null, (isDone ? '✓ ' : '') + (st.title || st.id))));
+            });
+          });
+        }
+        drawList();
+        drawStep();
+        pane.replaceChildren(
+          HX.h('div.hx-ov-toolbar', null, levelPills, HX.h('span.hx-ov-meta', null, doneSet.size + ' completed · ' + chapters.length + ' chapters')),
+          HX.h('div.hx-ov-split', null, listEl, readEl));
+      }
+
+      function renderLiveTab(pane) {
+        const tracks = (HX.allTracks ? HX.allTracks() : (S.session ? S.session.tracks : [])) || [];
+        const head = HX.h('div.hx-ov-toolbar', null,
+          HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.setView) HX.setView('mixer'); } }, 'Open Full Mixer'),
+          HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.setView) HX.setView('record'); } }, 'Open Record Bridge'),
+          HX.h('span.hx-ov-meta', null, tracks.length + ' active studio tracks'));
+        const list = HX.h('div.hx-ov-list');
+        tracks.forEach((t) => {
+          const pk = t.meter ? Math.max(t.meter.l, t.meter.r) : -100;
+          const pct = HX.meterPos ? Math.round(HX.meterPos(pk) * 100) : 0;
+          list.append(HX.h('div.hx-ov-row', null,
+            HX.h('div.hx-ov-row-info', null,
+              HX.h('b', null, t.name || t.id),
+              HX.h('small', null, (t.kind || 'audio') + ' · ' + (t.devices ? t.devices.length : 0) + ' devices · Fader ' + (t.faderDb != null ? t.faderDb.toFixed(1) : '0.0') + ' dB')),
+            HX.h('div.hx-ov-meter-wrap', null,
+              HX.h('div.hx-ov-mbar', null, HX.h('i', { style: { width: pct + '%' } })),
+              HX.h('span.mono', null, pk <= -70 ? '–∞' : pk.toFixed(1) + ' dB'))));
+        });
+        pane.replaceChildren(head, list);
+      }
+
+      function renderToolsTab(pane, data) {
+        const cmds = (data && data.commands) || [];
+        let query = '';
+        const searchIn = HX.h('input.hx-ov-search', {
+          type: 'search', placeholder: 'Filter ' + cmds.length + ' HypnoMix tools & commands…', 'aria-label': 'Filter tools',
+          oninput: (e) => { query = e.target.value.trim().toLowerCase(); draw(); },
+        });
+        const grid = HX.h('div.hx-ov-grid');
+        function draw() {
+          grid.replaceChildren();
+          const filtered = cmds.filter((c) => !query || (String(c.name || '') + ' ' + String(c.about || '') + ' ' + String(c.group || '')).toLowerCase().includes(query));
+          filtered.slice(0, 60).forEach((c) => {
+            grid.append(HX.h('div.hx-ov-card', null,
+              HX.h('span.hx-ov-badge', null, c.group || 'Tool'),
+              HX.h('b.mono', null, c.name || ''),
+              HX.h('p', null, c.about || '')));
+          });
+        }
+        draw();
+        pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn, HX.h('span.hx-ov-meta', null, cmds.length + ' tools')), grid);
+      }
+
+      function renderStoreTab(pane, data) {
+        const items = (data && data.items) || [];
+        const status = (data && data.status) || {};
+        let query = '', kindFilter = 'all';
+        const kinds = ['all'].concat(Array.from(new Set(items.map((it) => it.kind).filter(Boolean))));
+        const searchIn = HX.h('input.hx-ov-search', {
+          type: 'search', placeholder: 'Search ' + items.length + ' free & open-source plug-ins, instruments & packs…', 'aria-label': 'Search Store',
+          oninput: (e) => { query = e.target.value.trim().toLowerCase(); draw(); },
+        });
+        const pills = HX.h('div.hx-ov-pills');
+        const grid = HX.h('div.hx-ov-grid');
+
+        function drawPills() {
+          pills.replaceChildren();
+          kinds.forEach((kind) => {
+            pills.append(HX.h('button.hx-ov-pill' + (kind === kindFilter ? '.on' : ''), {
+              type: 'button',
+              onclick: () => { kindFilter = kind; drawPills(); draw(); },
+            }, kind === 'all' ? 'All (' + items.length + ')' : kind));
+          });
+        }
+        function draw() {
+          grid.replaceChildren();
+          const filtered = items.filter((it) => {
+            if (kindFilter !== 'all' && it.kind !== kindFilter) return false;
+            if (!query) return true;
+            return (String(it.name || '') + ' ' + String(it.kind || '') + ' ' + String(it.about || it.what || it.summary || '') + ' ' + String(it.vendor || it.creator || '') + ' ' + (Array.isArray(it.tags) ? it.tags.join(' ') : '')).toLowerCase().includes(query);
+          });
+          filtered.slice(0, 100).forEach((it) => {
+            const st = status[it.id] || {};
+            const installed = !!(st.installed || it.installed);
+            const actBtn = HX.h('button.btn.sm' + (installed ? '' : '.primary'), {
+              type: 'button',
+              onclick: async () => {
+                if (installed) {
+                  HX.closeAppOverlay();
+                  if (HX.toast) HX.toast(it.name + ' is installed — find it in the Studio Browser', 2200);
+                  return;
+                }
+                actBtn.disabled = true;
+                actBtn.textContent = 'Installing…';
+                try {
+                  await postJson('/api/store/install', { id: it.id });
+                  actBtn.textContent = 'Queued ✓';
+                  if (HX.toast) HX.toast('Installing ' + it.name + '…', 2400);
+                } catch (err) {
+                  actBtn.disabled = false;
+                  actBtn.textContent = 'Install Free';
+                  if (HX.toast) HX.toast('Store install: ' + err.message, 2600);
+                }
+              },
+            }, installed ? 'Installed ✓' : 'Install Free');
+            const fmts = Array.isArray(it.formats) && it.formats.length ? it.formats.join('/') : '';
+            const metaLine = [it.vendor || it.creator, fmts, it.size, it.licence || it.license].filter(Boolean).join(' · ');
+            grid.append(HX.h('div.hx-ov-card', null,
+              HX.h('div.hx-ov-card-h', null,
+                HX.h('b', null, it.name || it.id),
+                HX.h('div.hx-ov-badges', null,
+                  it.mpe ? HX.h('span.hx-ov-active-dot', null, 'MPE') : null,
+                  HX.h('span.hx-ov-badge', null, it.kind || 'plugin'))),
+              HX.h('p', null, it.about || it.what || it.summary || it.description || 'Free & open-source studio tool.'),
+              HX.h('div.hx-ov-card-acts', null,
+                HX.h('small', null, metaLine),
+                actBtn)));
+          });
+        }
+        drawPills();
+        draw();
+        pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn), pills, grid);
+      }
+
+      function renderSetupTab(pane, data) {
+        const st = Object.assign({ daw: 'hypnomix', mode: 'app', teach_level: '' }, data || {});
+        const eng = st.engine || {};
+        const cli = st.cli || {};
+        const daws = Array.isArray(st.daws) ? st.daws : [];
+        const modes = Array.isArray(st.modes) ? st.modes : [];
+        const providers = st.providers || {};
+        const providerKeys = Object.keys(providers);
+        let selProv = (st.settings && st.settings.provider) || providerKeys[0] || 'gemini';
+        const statusMsg = HX.h('div.hx-ov-meta');
+
+        /* 1. DAW Selector Cards (4 across) */
+        const dawGrid = HX.h('div.hx-ov-grid.hx-ov-grid-4');
+        function drawDaws() {
+          dawGrid.replaceChildren();
+          daws.forEach((dItem) => {
+            const active = st.daw === dItem.id;
+            dawGrid.append(HX.h('button.hx-ov-pick' + (active ? '.on' : ''), {
+              type: 'button',
+              onclick: async () => {
+                st.daw = dItem.id;
+                drawDaws();
+                try {
+                  await postJson('/api/setup/daw', { daw: st.daw, teach_level: st.teach_level || '' });
+                  cache.setup = st;
+                  if (HX.toast) HX.toast('Saved DAW: ' + dItem.title, 1800);
+                } catch (err) {
+                  if (HX.toast) HX.toast('Setup save failed: ' + err.message, 2400);
+                }
+              },
+            },
+              HX.h('div.hx-ov-pick-head', null,
+                HX.h('b', null, dItem.title || dItem.id),
+                active ? HX.h('span.hx-ov-active-dot', null, '✓ Active') : null),
+              HX.h('p', null, dItem.note || '')));
+          });
+        }
+        drawDaws();
+
+        /* 2. AI Workflow Mode Cards (5 in a row on wide screens) */
+        const modeGrid = HX.h('div.hx-ov-grid.hx-ov-grid-5');
+        function drawModes() {
+          modeGrid.replaceChildren();
+          modes.forEach((mItem) => {
+            const active = st.mode === mItem.id;
+            modeGrid.append(HX.h('button.hx-ov-pick' + (active ? '.on' : ''), {
+              type: 'button',
+              onclick: async () => {
+                st.mode = mItem.id;
+                drawModes();
+                try {
+                  await postJson('/api/setup/finish', { done: true, mode: st.mode, daw: st.daw, teach_level: st.teach_level || '' });
+                  cache.setup = st;
+                  if (HX.toast) HX.toast('Workflow mode saved: ' + mItem.title, 1800);
+                } catch (err) {
+                  if (HX.toast) HX.toast('Mode save failed: ' + err.message, 2400);
+                }
+              },
+            },
+              HX.h('div.hx-ov-pick-head', null,
+                HX.h('b', null, mItem.title || mItem.id),
+                active ? HX.h('span.hx-ov-active-dot', null, '✓ Active') : null),
+              mItem.tag ? HX.h('span.hx-ov-tag', null, mItem.tag) : null,
+              HX.h('p', null, mItem.what || '')));
+          });
+        }
+        drawModes();
+
+        /* 3. Multi-Provider API Keys (2x2 grid for all providers used for Scanning, Audio Listening & AI Chat) */
+        const provList = (st.settings && Array.isArray(st.settings.providers)) ? st.settings.providers : [];
+        const listenOpts = (st.settings && st.settings.listen && Array.isArray(st.settings.listen.options)) ? st.settings.listen.options : [];
+        const keyRows = HX.h('div.hx-ov-grid.hx-ov-grid-2');
+        (providerKeys.length ? providerKeys : ['gemini', 'anthropic', 'openrouter', 'openai']).forEach((pk) => {
+          const info = providers[pk] || {};
+          const label = info.label || pk;
+          const capText = info.listen ? 'Audio Listening + Mix Scanning + AI Chat' : 'Mix Scanning + AI Chat';
+          const pEntry = provList.find((x) => x && x.id === pk);
+          const lEntry = listenOpts.find((x) => x && x.id === pk);
+          const hint = (pEntry && pEntry.key_hint) || (lEntry && lEntry.key_hint) || '';
+          const isSaved = !!(hint || (lEntry && lEntry.has_key));
+          const rowStatus = HX.h('span.hx-ov-meta', { style: { marginLeft: '0' } }, isSaved ? ('✓ Key saved' + (hint ? ' (' + hint + ')' : '')) : '');
+          const kIn = HX.h('input.hx-ov-in', {
+            type: 'password',
+            placeholder: isSaved ? 'Key saved · paste new key to replace…' : ('Paste ' + label + ' API key…'),
+            'aria-label': label + ' API key',
+            style: { flex: '1 1 240px', minWidth: '180px' },
+          });
+          const badgesWrap = HX.h('div.hx-ov-badges', null,
+            isSaved ? HX.h('span.hx-ov-active-dot', null, '✓ Connected') : null,
+            info.url ? HX.h('a.btn.sm.ghost', { href: info.url, target: '_blank', rel: 'noopener' }, 'Get key ↗') : null);
+          const kBtn = HX.h('button.btn.sm.primary', {
+            type: 'button',
+            onclick: async () => {
+              const key = (kIn.value || '').trim();
+              if (!key) { rowStatus.textContent = 'Paste a key first.'; return; }
+              kBtn.disabled = true; kBtn.textContent = 'Testing…';
+              try {
+                const r = await postJson('/api/setup/connect', { provider: pk, key });
+                const ok = !!(r && r.ok);
+                if (r && r.settings && cache.setup) cache.setup.settings = r.settings;
+                const detail = (r && r.model) ? ('✓ Connected · ' + r.model + (r.count ? ' (' + r.count + ' models)' : '')) : (ok ? '✓ Saved & verified' : 'Could not verify key');
+                rowStatus.textContent = (r && (r.message || r.note)) || detail;
+                if (ok) {
+                  kIn.value = '';
+                  kIn.placeholder = 'Key saved · paste new key to replace…';
+                  if (!badgesWrap.querySelector('.hx-ov-active-dot')) {
+                    badgesWrap.prepend(HX.h('span.hx-ov-active-dot', null, '✓ Connected'));
+                  }
+                }
+              } catch (err) {
+                rowStatus.textContent = 'Error: ' + err.message;
+              } finally {
+                kBtn.disabled = false; kBtn.textContent = 'Save & Test';
+              }
+            },
+          }, 'Save & Test');
+          keyRows.append(HX.h('div.hx-ov-key-row', null,
+            HX.h('div.hx-ov-key-head', null,
+              HX.h('div.hx-ov-key-id', null,
+                HX.h('b', null, label),
+                HX.h('span.hx-ov-tag', null, capText)),
+              badgesWrap),
+            HX.h('div.hx-ov-toolbar', null, kIn, kBtn),
+            rowStatus));
+        });
+
+        const aiCard = HX.h('div.hx-ov-card', null,
+          HX.h('div.hx-ov-card-h', null,
+            HX.h('b', null, 'API Keys (Mix Listening, Scanning & AI Chat)'),
+            HX.h('span.hx-ov-badge', null, 'Add all providers you use')),
+          HX.h('p', null, 'Add keys for every AI provider you use — Gemini & OpenRouter power audio Mix Listening in Review mode, and any saved provider powers Studio AI Chat.'),
+          keyRows);
+
+        /* 4. Studio Engine, Audio/MIDI & CLI Tools */
+        const cliBtn = HX.h('button.btn.sm', {
+          type: 'button',
+          onclick: async () => {
+            cliBtn.disabled = true;
+            try {
+              const r = await postJson('/api/setup/cli', {});
+              if (HX.toast) HX.toast((r && r.note) || 'CLI command verified ✓', 2200);
+            } catch (err) {
+              if (HX.toast) HX.toast('CLI setup: ' + err.message, 2400);
+            } finally { cliBtn.disabled = false; }
+          },
+        }, cli.shim_exists ? 'CLI Ready ✓' : 'Install CLI Command');
+
+        const sysGrid = HX.h('div.hx-ov-grid', null,
+          HX.h('div.hx-ov-card', null,
+            HX.h('div.hx-ov-card-h', null,
+              HX.h('b', null, 'HypnoMix Studio Engine'),
+              HX.h('span.hx-ov-badge', null, eng.installed ? ('v' + eng.installed) : 'Ready')),
+            HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.0.0') + ' · ' + (st.platform || 'macOS') + '.'),
+            HX.h('div.hx-ov-card-acts', null,
+              HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('audio'); } }, '⚙ Audio & Buffer Settings'),
+              HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('plugins'); } }, 'Plug-In Scanner'))),
+          HX.h('div.hx-ov-card', null,
+            HX.h('div.hx-ov-card-h', null,
+              HX.h('b', null, 'Command-Line & Agent Skills'),
+              HX.h('span.hx-ov-badge', null, cli.on_path ? 'On PATH' : 'Local')),
+            HX.h('p', null, (cli.command || 'hypnomix') + (Array.isArray(cli.skills) ? (' · ' + cli.skills.length + ' agent skills installed') : '')),
+            HX.h('div.hx-ov-card-acts', null,
+              cliBtn,
+              HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('midi'); } }, 'MIDI & Control Surfaces'))));
+
+        pane.replaceChildren(
+          HX.h('div.hx-ov-sec-h', null, '1 · Choose Your DAW'),
+          dawGrid,
+          HX.h('div.hx-ov-sec-h', null, '2 · Choose How You Work With AI'),
+          modeGrid,
+          aiCard,
+          HX.h('div.hx-ov-sec-h', null, '3 · Studio Engine, Audio & CLI'),
+          sysGrid);
+      }
+
+      async function loadTabContent(hash) {
+        if (!appPane) return;
+        appPane.replaceChildren(HX.h('div.hx-ov-loading', null, 'Loading ' + hash + '…'));
+        try {
+          if (hash === 'live') { renderLiveTab(appPane); return; }
+          const epMap = {
+            home: '/api/state',
+            prefs: '/api/prefs',
+            chat: '/api/chat/state',
+            wiki: '/api/wiki',
+            teach: '/api/teach/state',
+            tools: '/api/commands',
+            store: '/api/store/state',
+            setup: '/api/setup/state',
+          };
+          const ep = epMap[hash];
+          const data = cache[hash] || (ep ? await fetchJson(ep) : null);
+          if (data && hash !== 'chat' && hash !== 'home') cache[hash] = data;
+          if (activeHash !== hash) return;
+          switch (hash) {
+            case 'home': renderSongsTab(appPane, data); break;
+            case 'prefs': renderPrefsTab(appPane, data); break;
+            case 'chat': renderAssistantTab(appPane, data); break;
+            case 'wiki': renderWikiTab(appPane, data); break;
+            case 'teach': renderTeacherTab(appPane, data); break;
+            case 'tools': renderToolsTab(appPane, data); break;
+            case 'store': renderStoreTab(appPane, data); break;
+            case 'setup': renderSetupTab(appPane, data); break;
+            default: renderSongsTab(appPane, data);
+          }
+        } catch (err) {
+          if (activeHash !== hash) return;
+          appPane.replaceChildren(HX.h('div.hx-ov-card', null,
+            HX.h('b', null, 'Could not load ' + hash),
+            HX.h('p', null, String((err && err.message) || err)),
+            HX.h('a.btn.sm.primary', { href: '/#' + hash, target: '_blank', rel: 'noopener' }, 'Open Full Page ↗')));
+        }
+      }
+
+      function setActiveTab(hash) {
+        const tab = APP_TABS.find((t) => t.hash === hash) || APP_TABS[0];
+        activeHash = tab.hash;
+        if (appTitleEl) appTitleEl.textContent = tab.label;
+        if (appSubEl) appSubEl.textContent = tab.sub;
+        if (appFullLink) appFullLink.href = '/#' + tab.hash;
+        navBtns.forEach((btn, hKey) => {
+          const on = hKey === tab.hash;
+          btn.classList.toggle('on', on);
+          btn.setAttribute('aria-current', on ? 'page' : 'false');
+        });
+        HX.$$('#appNav a[href^="/#"]').forEach((a) => {
+          const hKey = (a.getAttribute('href') || '').replace(/^\/#/, '');
+          a.classList.toggle('ov-on', hKey === tab.hash);
+        });
+        loadTabContent(tab.hash);
+      }
+
+      function ensureAppOverlay() {
+        if (appOv) return appOv;
+        appTitleEl = HX.h('b', null, 'HypnoMix');
+        appSubEl = HX.h('small', null, 'Studio');
+        appFullLink = HX.h('a.btn.sm.ghost', {
+          href: '/#home', target: '_blank', rel: 'noopener',
+          title: 'Open this screen in a separate browser tab',
+        }, '↗ Full tab');
+        const closeBtn = HX.h('button.btn.sm', {
+          type: 'button', 'aria-label': 'Close overlay',
+          onclick: () => HX.closeAppOverlay(),
+        }, 'Close ×');
+
+        const sidebar = HX.h('nav.hx-app-nav', { 'aria-label': 'HypnoMix sections' });
+        APP_TABS.forEach((tab) => {
+          const btn = HX.h('button.hx-app-tab', {
+            type: 'button',
+            onclick: () => setActiveTab(tab.hash),
+          }, tab.label);
+          navBtns.set(tab.hash, btn);
+          sidebar.append(btn);
+        });
+
+        appPane = HX.h('div.hx-app-pane.hx-ov-scroll');
+        const modal = HX.h('div.hx-app-modal', null,
+          HX.h('div.hx-app-head', null,
+            HX.h('div.hx-app-title', null, appTitleEl, appSubEl),
+            HX.h('div.hx-app-acts', null, appFullLink, closeBtn)),
+          HX.h('div.hx-app-body', null, sidebar, appPane));
+
+        appOv = HX.h('div.hx-app-ov#appOverlay', {
+          role: 'dialog', 'aria-modal': 'true', 'aria-label': 'HypnoMix Studio overlay',
+          hidden: true,
+          onclick: (e) => { if (e.target === appOv) HX.closeAppOverlay(); },
+        }, modal);
+        document.body.append(appOv);
+        return appOv;
+      }
+
+      HX.openAppOverlay = (hash) => {
+        ensureAppOverlay();
+        closeAllTopMenus(null);
+        appOv.hidden = false;
+        setActiveTab(String(hash || 'home').replace(/^#/, ''));
+      };
+      HX.closeAppOverlay = () => {
+        if (!appOv) return;
+        appOv.hidden = true;
+        HX.$$('#appNav a.ov-on').forEach((a) => a.classList.remove('ov-on'));
+      };
+
+      const appNav = HX.$('#appNav');
+      if (appNav) {
+        appNav.addEventListener('click', (ev) => {
+          const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/#"]') : null;
+          if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          const hash = (a.getAttribute('href') || '').replace(/^\/#/, '');
+          HX.openAppOverlay(hash);
+        });
+      }
+
+      /* ── Assistant ▾ LLM Picker Dropdown in DAW top app bar ── */
+      const asMenuBtn = HX.$('#btnAssistantMenu');
+      const asPop = HX.$('#assistantPop');
+      if (asMenuBtn && asPop) {
+        const pickLlm = async (provider, model, label) => {
+          try {
+            const res = await postJson('/api/chat/settings', { provider, model });
+            cache._chatSettings = res;
+            closeAllTopMenus(null);
+            if (HX.toast) HX.toast('Studio AI Assistant → ' + label + (model ? ' (' + model + ')' : ''), 2200);
+            if (HX.emit) HX.emit('chat-settings', res);
+          } catch (err) {
+            if (HX.toast) HX.toast('Could not switch LLM: ' + err.message, 2400);
+          }
+        };
+
+        const renderAsMenu = (st) => {
+          const curProv = (st && st.provider) || '';
+          const provs = (st && Array.isArray(st.providers)) ? st.providers : [];
+          const clis = (st && Array.isArray(st.clis)) ? st.clis : [];
+          const curCliModel = (provs.find((p) => p.id === 'cli') || {}).model || '';
+          asPop.replaceChildren();
+
+          const availClis = clis.filter((c) => c.available);
+          if (availClis.length) {
+            asPop.append(HX.h('div.top-pop-h', null, 'Installed AI CLIs (Subscription)'));
+            availClis.forEach((cli) => {
+              const active = curProv === 'cli' && curCliModel === cli.id;
+              asPop.append(HX.h('button.top-pop-item.as-llm-item' + (active ? '.on' : ''), {
+                type: 'button', role: 'menuitem',
+                onclick: () => pickLlm('cli', cli.id, cli.name || cli.id),
+              },
+                HX.h('span.as-llm-name', null, (active ? '✓ ' : '') + (cli.name || cli.id)),
+                HX.h('span.as-llm-meta', null, 'CLI · Ready')));
+            });
+            asPop.append(HX.h('div.top-pop-sep', { role: 'separator' }));
+          }
+
+          asPop.append(HX.h('div.top-pop-h', null, 'API & Local LLMs'));
+          provs.filter((p) => p.id !== 'cli' && p.id !== 'custom').forEach((p) => {
+            const active = curProv === p.id;
+            const ready = !!(p.no_key || p.key_hint);
+            const shortLbl = String(p.label || p.id).replace(/\s*\([^)]*\)\s*/g, '');
+            asPop.append(HX.h('button.top-pop-item.as-llm-item' + (active ? '.on' : ''), {
+              type: 'button', role: 'menuitem',
+              onclick: () => pickLlm(p.id, p.model || p.default_model || '', shortLbl),
+            },
+              HX.h('span.as-llm-name', null, (active ? '✓ ' : '') + shortLbl),
+              HX.h('span.as-llm-meta' + (ready ? '.ready' : ''), null, (p.model || p.default_model || '') + (ready ? ' · ✓' : ' · key needed'))));
+          });
+
+          asPop.append(
+            HX.h('div.top-pop-sep', { role: 'separator' }),
+            HX.h('button.top-pop-item', {
+              type: 'button', role: 'menuitem',
+              onclick: () => { closeAllTopMenus(null); HX.openAppOverlay('setup'); },
+            }, HX.h('span', null, '⚙ Configure API Keys…')));
+        };
+
+        asMenuBtn.addEventListener('click', async () => {
+          if (asPop.hidden) return;
+          asPop.replaceChildren(HX.h('div.top-pop-h', null, 'Loading LLMs…'));
+          try {
+            const d = await fetchJson('/api/chat/state');
+            renderAsMenu(d && d.settings ? d.settings : d);
+          } catch (err) {
+            asPop.replaceChildren(HX.h('div.top-pop-h', null, 'Could not load LLMs'));
+          }
+        });
+      }
+    }
+
+    /* ✦ Scan Mix + Mix A/B Compare buttons in topbar Row 1 */
+    const scanBtn = HX.$('#btnTopScan');
+    if (scanBtn) {
+      scanBtn.addEventListener('click', () => {
+        if (HX.setView) HX.setView('review');
+        if (typeof HX.runScan === 'function') {
+          try { HX.runScan(); } catch (_) {}
+        }
+        if (HX.toast) HX.toast('Review · Mix Scan', 1400);
+      });
+    }
+    const abBtn = HX.$('#btnTopMixAB');
+    let mixBypassSnap = null;
+    function restoreMixAB(silent) {
+      if (!mixBypassSnap) return;
+      mixBypassSnap.forEach(({ tr, dev, di, wasOn }) => {
+        const op = Object.assign({ trackId: tr.id, param: 'devOn', key: di }, dev.real ? { pluginIndex: dev.index } : null);
+        if (HX.live) HX.live(op, wasOn); else dev.on = wasOn;
+      });
+      mixBypassSnap = null;
+      if (abBtn) {
+        abBtn.classList.remove('on');
+        abBtn.setAttribute('aria-pressed', 'false');
+        abBtn.textContent = 'A/B';
+      }
+      if (!silent && HX.toast) HX.toast('Mix A/B: A (processed mix restored)', 1600);
+      if (HX.emit) HX.emit('param');
+    }
+    if (HX.onEnd) HX.onEnd(() => restoreMixAB(true));
+    HX.on('session', () => {
+      mixBypassSnap = null;
+      if (abBtn) {
+        abBtn.classList.remove('on');
+        abBtn.setAttribute('aria-pressed', 'false');
+        abBtn.textContent = 'A/B';
+      }
+    });
+    if (abBtn) {
+      abBtn.addEventListener('click', () => {
+        const all = (HX.allTracks ? HX.allTracks() : (S.session ? S.session.tracks : [])) || [];
+        if (!mixBypassSnap) {
+          mixBypassSnap = [];
+          all.forEach((tr) => {
+            (tr.devices || []).forEach((dev, di) => {
+              if (dev.kind === 'instrument') return;
+              mixBypassSnap.push({ tr, dev, di, wasOn: !!dev.on });
+              if (dev.on) {
+                const op = Object.assign({ trackId: tr.id, param: 'devOn', key: di }, dev.real ? { pluginIndex: dev.index } : null);
+                if (HX.live) HX.live(op, false); else dev.on = false;
+              }
+            });
+          });
+          abBtn.classList.add('on');
+          abBtn.setAttribute('aria-pressed', 'true');
+          abBtn.textContent = 'B · Dry';
+          if (HX.toast) HX.toast('Mix A/B: B (insert FX bypassed)', 1600);
+          if (HX.emit) HX.emit('param');
+        } else {
+          restoreMixAB(false);
+        }
+      });
+    }
+
+    /* Mini Stereo Master Meter in topbar */
+    const meterBtn = HX.$('#topMasterMeter');
+    const fillL = HX.$('#topMeterL');
+    const fillR = HX.$('#topMeterR');
+    const clipDot = HX.$('#topMeterClip');
+    const valEl = HX.$('#topMeterVal');
+    if (meterBtn) {
+      meterBtn.addEventListener('click', () => {
+        const ms = S.session && S.session.master;
+        if (ms && ms.meter) { ms.meter.clip = false; ms.meter.pk = -100; }
+        if (clipDot) clipDot.classList.remove('on');
+        if (HX.toast) HX.toast('Master peak & clip reset', 1400);
+      });
+    }
+    let lastValT = 0;
+    if (HX.onFrame && fillL && fillR) {
+      HX.onFrame((beat, dt, now) => {
+        const ms = S.session && S.session.master;
+        if (!ms || !ms.meter) return;
+        const pL = HX.meterPos ? HX.meterPos(ms.meter.l) : 0;
+        const pR = HX.meterPos ? HX.meterPos(ms.meter.r) : 0;
+        fillL.style.width = Math.round(pL * 100) + '%';
+        fillR.style.width = Math.round(pR * 100) + '%';
+        if (clipDot) clipDot.classList.toggle('on', !!(ms.meter.clip || ms.meter.pk > -0.1));
+        if (valEl && now - lastValT > 140) {
+          lastValT = now;
+          const liveM = HX.liveEngine && HX.liveEngine.master;
+          if (liveM && isFinite(liveM.s)) {
+            valEl.textContent = liveM.s.toFixed(1) + ' LU';
+          } else {
+            const pk = Math.max(ms.meter.l, ms.meter.r);
+            valEl.textContent = pk <= -68 ? '–' : (pk >= 0 ? '+' + pk.toFixed(1) : pk.toFixed(1)) + ' dB';
+          }
+        }
+      });
+    }
+  }
 
   /* ── shared Ableton-style right-click context menu (used by Arrange, Session, Mixer & Devices) ── */
   HX.STUDIO_COLORS = ['#d9967a', '#d4a373', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4', '#b098f0', '#c88c9e', '#88a69e', '#9aa3ad'];
@@ -587,6 +1811,21 @@
     return menu;
   };
 
+  /* ── Single-row Top Bar Row 1 overflow folder (never splits into 2 rows when window is skinny) ── */
+  {
+    const row1 = HX.$('#topbarRow1');
+    if (row1 && HX.bindToolbarOverflow) {
+      const ov = HX.bindToolbarOverflow(row1, { keepFirst: 3, label: 'More' });
+      const reflowRow1 = () => { if (ov && ov.reflow) ov.reflow(true); };
+      if (HX.on) {
+        HX.on('low-latency', reflowRow1);
+        HX.on('scale', reflowRow1);
+        HX.on('session', reflowRow1);
+        HX.on('live', reflowRow1);
+      }
+    }
+  }
+
   /* ── adaptive topbar overflow: promote as many Studio ▾ controls onto the centered transport row as fit ── */
   {
     const transportEl = HX.$('#transport');
@@ -594,8 +1833,8 @@
     const popEl = HX.$('#transportPop');
     const moreBtn = HX.$('#btnTransportMore');
     const PROMOTE_IDS = [
-      'btnFollow', 'btnDraw', 'btnAutoMode', 'btnClearSolo',
-      'btnPunchIn', 'btnPunchOut', 'btnClickOpts',
+      'btnFollow', 'btnDraw', 'btnClearSolo',
+      'btnPunchIn', 'btnPunchOut',
       'btnMidiKbd', 'btnCaptureMidi', 'btnLink', 'btnLinkStartStop', 'btnSyncOpts',
     ];
     if (transportEl && menuWrap && popEl && moreBtn && transportEl.insertBefore) {
@@ -1067,6 +2306,7 @@
   };
   window.addEventListener('beforeunload', (e) => { if (!HX.leaving && HX.hasUnsaved()) { e.preventDefault(); e.returnValue = ''; } });
   HX.$('#appNav').addEventListener('click', (e) => {
+    if (e.defaultPrevented) return;
     const a = e.target.closest('a[href]'); if (!a) return;
     e.preventDefault(); HX.leavePage(a.getAttribute('href'));
   });
@@ -1262,6 +2502,15 @@
     HX.userMock = true; HX.engineLost = false; HX.dirty = false;
     HX.loadMock(); setMode('demo'); setConn(null, idleLabel());
     HX.$('#sessionName').textContent = S.session.name;
+    /* Load demo song with AI Chat + Devices visible in the bottom bar by default */
+    S.ui.bottom = 'devices';
+    if (S.ui.view !== 'record' && S.ui.view !== 'dj') {
+      app.classList.remove('dock-min', 'bottom-min', 'as-clip-hide', 'as-view-hide');
+      HX.prefs.set('dockMin', false);
+      HX.prefs.set('bottomMin', false);
+    }
+    HX.emit('bottom');
+    HX.syncPanelToggles();
     HX.toast('The demo song: made up, plays no sound, saves nothing', 3600);
   };
   /* the engine session is left (stopped, or the person went to the demo): the page drops it and says there is no engine */
@@ -1613,40 +2862,60 @@
       if (!HX.modalOpen() && !HX.noEngineScreen() && HX.exportDialog) HX.exportDialog.open();
       return;
     }
-    if (HX.noEngineScreen()) return;
-    if (HX.modalOpen()) {
-      const o = HX.$('#helpOverlay');
-      const eo = HX.$('#exportOverlay');
-      if (e.key === 'Tab') {
-        if (eo && !eo.hidden) trapTab(eo, e);
-        else if (o && !o.hidden) trapTab(o, e);      // a Tab inside the list stops at shortcuts.js's own handler; this one is for the rest
-        else if (pop) trapTab(pop, e);
-      } else if (e.key === 'Escape') {
-        if (eo && !eo.hidden) { e.preventDefault(); if (HX.exportDialog) HX.exportDialog.close(); }
-        else if (o && !o.hidden) { e.preventDefault(); HX.hideHelp(); }
-        else if (pop) closePop(true);
-      } else if (e.key === '?' && o && !o.hidden && !typing()) { e.preventDefault(); HX.hideHelp(); }
+    if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')) {
+      e.preventDefault();
+      if (e.key === '0') {
+        if (HX.setScale) HX.setScale('xlarge');
+      } else if (HX.setUiScaleValue && HX.getUiScaleValue) {
+        const step = (e.key === '-' || e.key === '_') ? -0.10 : 0.10;
+        const nv = HX.setUiScaleValue(HX.getUiScaleValue() + step);
+        if (HX.toast) HX.toast('UI Zoom: ' + Math.round(nv * 100) + '%', 1400);
+      }
       return;
     }
+    if (HX.noEngineScreen()) return;
+    if (HX.modalOpen()) {
+      const openOverlay = (id) => {
+        const el = typeof document.querySelector === 'function' ? document.querySelector('#' + id + ':not([hidden])') : HX.$('#' + id);
+        return (el && !el.hidden) ? el : null;
+      };
+      const o = openOverlay('helpOverlay');
+      const eo = openOverlay('exportOverlay');
+      const so = openOverlay('settingsOverlay');
+      const ao = openOverlay('appOverlay');
+      if (e.key === 'Tab') {
+        if (ao) trapTab(ao, e);
+        else if (so) trapTab(so, e);
+        else if (eo) trapTab(eo, e);
+        else if (o) trapTab(o, e);      // a Tab inside the list stops at shortcuts.js's own handler; this one is for the rest
+        else if (pop) trapTab(pop, e);
+      } else if (e.key === 'Escape') {
+        const crOv = HX.$('.cr-part-ov');
+        const devOv = HX.$('.dev-win-ov');
+        if (crOv) { e.preventDefault(); if (HX.closeAiPartModal) HX.closeAiPartModal(); else crOv.remove(); }
+        else if (devOv) { e.preventDefault(); if (HX.closeDeviceWindow) HX.closeDeviceWindow(); else devOv.remove(); }
+        else if (ao) { e.preventDefault(); if (HX.closeAppOverlay) HX.closeAppOverlay(); }
+        else if (so) { e.preventDefault(); if (HX.settings) HX.settings.close(); }
+        else if (eo) { e.preventDefault(); if (HX.exportDialog) HX.exportDialog.close(); }
+        else if (o) { e.preventDefault(); HX.hideHelp(); }
+        else if (pop) closePop(true);
+      } else if (e.key === '?' && o && !typing()) { e.preventDefault(); HX.hideHelp(); }
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && e.key === ',') { e.preventDefault(); if (HX.settings) HX.settings.toggle(); return; }
+    if (!mod && e.altKey && !e.shiftKey && e.code === 'KeyL' && !typing()) { e.preventDefault(); if (HX.lowLatency) HX.lowLatency.toggle(); return; }
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); const b = HX.$('#btnKeyMap'); if (b) b.click(); return; }   /* Key Map mode (⌘K stays the Assistant palette) */
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
     if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
-    if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
+    if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
+    if (mod && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
-      const order = ['compact', 'comfortable', 'large'];
-      const cur = document.documentElement.dataset.scale || 'comfortable';
-      let next = 'comfortable';
-      if (e.key === '0') next = 'comfortable';
-      else if (e.key === '=' || e.key === '+') next = order[Math.min(order.length - 1, order.indexOf(cur) + 1)];
-      else if (e.key === '-') next = order[Math.max(0, order.indexOf(cur) - 1)];
-      document.documentElement.dataset.scale = next;
-      try { localStorage.setItem('hx_ui_scale', next); } catch (_) {}
-      HX.info('Text size: ' + next);
-      return;
+      if (app.classList.contains('browser-min') && HX.toggleBrowser) HX.toggleBrowser();
+      else app.classList.remove('browser-min');
+      return HX.browserSearch.focus();
     }
-    if (mod && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); app.classList.remove('browser-min'); return HX.browserSearch.focus(); }
     if (typing()) return;
     if (!mod && !e.shiftKey && e.key === 'Tab') {
       e.preventDefault();
@@ -1699,7 +2968,7 @@
       case k === 'ArrowUp' || k === 'ArrowDown': { e.preventDefault(); const i = list.indexOf(sel0) + (k === 'ArrowUp' ? -1 : 1); if (list[i]) HX.select(list[i].id); break; }
       case k === 't' && !e.shiftKey: if (!e.repeat) HX.tempo.tap(); break;   // a held key is one tap, not a burst
       case k === 'T' && e.shiftKey: HX.toggleTheme(); break;
-      case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;
+      case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit({ vertical: true }); break;
       case k === 'f' || k === 'F': { const on = HX.arrange.toggleFollow(); HX.toast('Follow ' + (on ? 'on' : 'off')); break; }
       case (k === 'b' || k === 'B') && !e.altKey && !e.shiftKey && S.ui.view !== 'review': HX.toggleDrawMode(); break;
       /* ⌥ with + or − : every track taller or shorter (by the key's place: ⌥ changes the character it types) */
@@ -1735,19 +3004,20 @@
   /* the theme was set before first paint in index.html */
   HX.loadMock();
   { const b = HX.prefs.get('bottom', 'devices'); if (b === 'devices' || b === 'clip') HX.S.ui.bottom = b; }
-  HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountRecord && HX.mountRecord(); HX.mountAssistant();
+  HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountRecord && HX.mountRecord(); HX.mountCreate && HX.mountCreate(); HX.mountAssistant();
+  HX.setGenerativeMode(HX.getGenerativeMode());
   HX.emit('session');
   /* the Devices / Clip panel's top edge: drag to give the lanes or the devices more room (150 px up to the window less
      300 px, so the lanes and the transport always keep their text); double-click puts the default back */
   {
     const app = HX.$('#app'), dev = HX.$('#devices');
-    const minDevFit = () => Math.round(Math.max(192, 186 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1)));
+    const minDevFit = () => Math.round(Math.max(264, 206 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1)));
     const clampDev = (v) => {
-      const base = Math.round(Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v)));
-      return Math.max(Math.min(minDevFit(), Math.max(150, window.innerHeight - 300)), base);
+      const base = Math.round(Math.max(180, Math.min(Math.max(220, window.innerHeight - 260), v)));
+      return Math.max(Math.min(minDevFit(), Math.max(220, window.innerHeight - 260)), base);
     };
     const saved = HX.prefs.get('bottomH', null);
-    if (saved && saved >= 150 && saved <= 1200) app.style.setProperty('--bottom-h', clampDev(saved) + 'px');
+    if (saved && saved >= 240 && saved <= 1200) app.style.setProperty('--bottom-h', clampDev(saved) + 'px');
     const hd = HX.h('div.dev-resize', { title: 'Drag up or down to resize the Devices / Clip panel · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
     hd.ondblclick = () => { app.style.removeProperty('--bottom-h'); HX.prefs.set('bottomH', null); HX.arrange.dirty = true; };
     hd.onpointerdown = (e) => {
@@ -1761,7 +3031,10 @@
     dev.style.position = dev.style.position || 'relative';
     dev.append(hd);
   }
-  if (HX.prefs.get('topMin', false) === true) HX.$('#app').classList.add('top-min');
+  HX.$('#app').classList.remove('top-min');
+  if (HX.lowLatency && HX.lowLatency.init) HX.lowLatency.init();
+  if (HX.cueMon && HX.cueMon.init) HX.cueMon.init();
+  if (HX.midiMap && HX.midiMap.init) HX.midiMap.init();
   if (HX.prefs.get('browserMin', false) === true) HX.$('#app').classList.add('browser-min');
   if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */
   if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */

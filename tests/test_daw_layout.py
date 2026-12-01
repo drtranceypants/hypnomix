@@ -1,5 +1,5 @@
 """Tests ensuring Simple mode is retired and HypnoMix Studio always runs in Full layout."""
-import json, shutil, subprocess, unittest
+import json, re, shutil, subprocess, unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
@@ -29,7 +29,7 @@ class FullLayoutOnlyTests(unittest.TestCase):
         for p in sorted((DAW / "js").glob("*.js")):
             src = p.read_text(encoding="utf-8")
             for retired in ("isSimple", "setLayout", "readLayout", "saveLayout", "simpleHiddenFeatures", "syncSimpleNotice", "layoutSwitch"):
-                self.assertNotIn(retired, src, f"{retired} still present in {p.name}")
+                self.assertIsNone(re.search(rf"\b{retired}\b", src), f"{retired} still present in {p.name}")
 
     @unittest.skipUnless(NODE, "node is needed to run the JS state check")
     def test_store_and_session_view_always_open_full_capabilities(self):

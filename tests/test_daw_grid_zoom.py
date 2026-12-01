@@ -220,37 +220,41 @@ HX.S.ui.scrollX = 0;
 HX.S.ui.grid = '1/4';
 HX.S.ui.snap = true;
 HX.S.session.loop = { on: true, start: 8, end: 24 };
-// Loop brace sits at y = TOP_OVW(14) + TOP_SEC(18) = 32..42; x = 80..240
-const hitL = HX.arrange.loopHit(80, 34);
-const hitR = HX.arrange.loopHit(240, 34);
-const hitBody = HX.arrange.loopHit(160, 34);
+// Loop brace sits at y = TOP_OVW(0) + TOP_SEC(18) = 18..28 by default; x = 80..240
+const hitL = HX.arrange.loopHit(80, 20);
+const hitR = HX.arrange.loopHit(240, 20);
+const hitBody = HX.arrange.loopHit(160, 20);
 // Drag body right by 40px (4 beats) across multiple pointermoves: only 1 call on release
-topCv.dispatch('pointerdown', { button: 0, clientX: 160, clientY: 34, pointerId: 1 });
-topCv.dispatch('pointermove', { clientX: 180, clientY: 34 });
-topCv.dispatch('pointermove', { clientX: 200, clientY: 34 });
+topCv.dispatch('pointerdown', { button: 0, clientX: 160, clientY: 20, pointerId: 1 });
+topCv.dispatch('pointermove', { clientX: 180, clientY: 20 });
+topCv.dispatch('pointermove', { clientX: 200, clientY: 20 });
 const midCount = loopCalls.length;
-topCv.dispatch('pointerup', { clientX: 200, clientY: 34 });
+topCv.dispatch('pointerup', { clientX: 200, clientY: 20 });
 const afterBody = { count: loopCalls.length, call: loopCalls[0], loop: Object.assign({}, HX.S.session.loop) };
 // Drag right end from 280 (beat 28) to 320 (beat 32)
-topCv.dispatch('pointerdown', { button: 0, clientX: 280, clientY: 34, pointerId: 2 });
-topCv.dispatch('pointermove', { clientX: 300, clientY: 34 });
-topCv.dispatch('pointermove', { clientX: 320, clientY: 34 });
-topCv.dispatch('pointerup', { clientX: 320, clientY: 34 });
+topCv.dispatch('pointerdown', { button: 0, clientX: 280, clientY: 20, pointerId: 2 });
+topCv.dispatch('pointermove', { clientX: 300, clientY: 20 });
+topCv.dispatch('pointermove', { clientX: 320, clientY: 20 });
+topCv.dispatch('pointerup', { clientX: 320, clientY: 20 });
 const afterEnd = { count: loopCalls.length, call: loopCalls[1], loop: Object.assign({}, HX.S.session.loop) };
 const located = [];
 HX.locate = (b) => located.push(b);
-topCv.dispatch('pointerdown', { button: 0, clientX: 200, clientY: 34, pointerId: 3 });
-topCv.dispatch('pointerup', { clientX: 200, clientY: 34 });
+topCv.dispatch('pointerdown', { button: 0, clientX: 200, clientY: 20, pointerId: 3 });
+topCv.dispatch('pointerup', { clientX: 200, clientY: 20 });
 // a click with a pixel of hand shake is still a click
-topCv.dispatch('pointerdown', { button: 0, clientX: 200, clientY: 34, pointerId: 4 });
-topCv.dispatch('pointermove', { clientX: 201, clientY: 34 });
-topCv.dispatch('pointerup', { clientX: 201, clientY: 34 });
+topCv.dispatch('pointerdown', { button: 0, clientX: 200, clientY: 20, pointerId: 4 });
+topCv.dispatch('pointermove', { clientX: 201, clientY: 20 });
+topCv.dispatch('pointerup', { clientX: 201, clientY: 20 });
 const click = { count: loopCalls.length, located };
-console.log(JSON.stringify({ hitL, hitR, hitBody, midCount, afterBody, afterEnd, click }));
+HX.setArrangeOverview(true);
+const hitLWithOverview = HX.arrange.loopHit(120, 34);
+HX.setArrangeOverview(false);
+console.log(JSON.stringify({ hitL, hitR, hitBody, midCount, afterBody, afterEnd, click, hitLWithOverview }));
 """)
         self.assertEqual(res["hitL"], "loopL")
         self.assertEqual(res["hitR"], "loopR")
         self.assertEqual(res["hitBody"], "loopBody")
+        self.assertEqual(res["hitLWithOverview"], "loopL")
         self.assertEqual(res["midCount"], 0)
         self.assertEqual(res["afterBody"]["count"], 1)
         self.assertEqual(res["afterBody"]["call"], [12, 28])

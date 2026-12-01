@@ -180,7 +180,13 @@ def main(argv=None):
     except Exception as e:
         msg = None if os.environ.get("HYPNOMIX_DEBUG") else _audio_read_message(e)
         if msg is None:
-            if os.environ.get("HYPNOMIX_DEBUG") or _quiet_error(e):
+            if _quiet_error(e):
+                try:
+                    sys.stdout.close()
+                except Exception:
+                    pass
+                sys.exit(0)
+            if os.environ.get("HYPNOMIX_DEBUG"):
                 raise
             _crashed(argv, e)
         _remember_exit(argv, SystemExit(2), msg)
@@ -284,6 +290,9 @@ def _main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(usage()); return
+    if argv[0] in ("-V", "--version", "version"):
+        from hypnomix import __version__
+        print(f"hypnomix {__version__}"); return
     cmd, rest = argv[0], argv[1:]
     if cmd not in COMMANDS:
         sys.exit(f"unknown command {cmd!r}\n\n{usage()}")

@@ -1,4 +1,4 @@
-"""Third-party plug-ins carried from a Live set into a HypnoMix Studio (Ardour-fork) session by `als2ardour`.
+"""Third-party plug-ins carried from a Live set into a HypnoMix Studio session by `als2ardour`.
 
 A VST3 (`PluginDevice` with a `Vst3PluginInfo`) or AU (`AuPluginDevice`) that is INSTALLED on this machine is written as
 the same plug-in on the same route at the same place in the chain, with its saved state, so it loads as it was. The
@@ -104,7 +104,7 @@ VST3_CACHES = ["~/Library/Caches/Hypnomix9", "~/Library/Caches/Ardour9", "~/Libr
 @functools.lru_cache(maxsize=None)
 def _vst3_scanned(dirs=tuple(VST3_CACHES)):
     """{class id: bundle} from the engine's own VST3 scan cache (`<cache>/vst-*/*.v3i`): it covers bundles
-    that ship no moduleinfo.json, once HypnoMix Studio (or Ardour) has scanned them."""
+    that ship no moduleinfo.json, once HypnoMix Studio has scanned them."""
     out = {}
     for base in _dirs(dirs):
         for f in sorted(base.glob("vst-*/*.v3i")):

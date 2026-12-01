@@ -239,6 +239,30 @@
     return { notes: out, edits, label: 'Humanize timing' };
   }
 
+  /* Combined subtle timing + velocity humanize (Ableton-style feel, one undo step). */
+  function humanize(notes, opts) {
+    const o = opts || {};
+    const ms = clamp(Number(o.ms != null ? o.ms : 6), 0, 20);
+    const velAmt = clamp(Math.round(Number(o.velAmt != null ? o.velAmt : 8)), 0, 32);
+    const tempo = Number(o.tempo) || 120;
+    const rng = typeof o.rng === 'function' ? o.rng : Math.random;
+    const maxBeats = (ms / 1000) * (tempo / 60);
+    const out = notes.map(cloneNote);
+    const edits = [];
+    for (const n of out) {
+      const jitter = (rng() * 2 - 1) * maxBeats;
+      const nt = Math.max(0, Number((n.t + jitter).toFixed(6)));
+      const dv = Math.round((rng() * 2 - 1) * velAmt);
+      const nv = clamp(Math.round((n.vel != null ? n.vel : 100) + dv), 1, 127);
+      const ed = { noteId: n.noteId };
+      let ch = false;
+      if (Math.abs(nt - n.t) > 1e-6) { n.t = nt; ed.start = nt; ch = true; }
+      if (nv !== n.vel) { n.vel = nv; ed.velocity = nv; ch = true; }
+      if (ch) edits.push(ed);
+    }
+    return { notes: out, edits, label: 'Humanize notes' };
+  }
+
   function chords(notes, opts) {
     const o = opts || {};
     const mode = o.mode || 'triad';
@@ -391,6 +415,7 @@
     velocityRamp,
     velocityRandomize,
     humanizeTiming,
+    humanize,
     chords,
     transposeScale,
     generateRhythm,

@@ -29,7 +29,10 @@ class TestDaw046Fixes(unittest.TestCase):
         self.assertIn("xl: 'large'", html)
         self.assertIn(':root[data-scale="comfortable"] { --ui-scale: 1.15; }', css)
         self.assertIn(':root[data-scale="large"] { --ui-scale: 1.3; }', css)
-        self.assertIn("const order = ['compact', 'comfortable', 'large']", js)
+        for key in ("compact", "comfortable", "large", "xlarge"):
+            self.assertIn(f"key: '{key}'", js)
+        self.assertIn("HX.setUiScaleValue", js)
+        self.assertIn("HX.setScale('xlarge')", js)
 
     def test_a8_consistent_version_query_and_b_no_inline_theme_style(self):
         html = (DAW / "index.html").read_text(encoding="utf-8")

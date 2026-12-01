@@ -37,7 +37,7 @@
     }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
     const menuBtn = h('button.as-menu-btn#asMenuBtn', {
       type: 'button', 'aria-haspopup': 'menu',
-      title: 'Assistant menu: Chat, Undo History, Engine Log, Align with Bottom Bar & Minimize',
+      title: 'Assistant menu: Chat, Undo History, Engine Log, Move to bottom bar / sidebar & Minimize',
       'data-info': 'Switch between AI Chat, Undo History, Engine Log, or change Assistant layout',
       onclick: (e) => {
         e.stopPropagation();
@@ -51,12 +51,18 @@
           { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
-          { label: 'Align with Bottom Bar', checked: isBot, run: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock() },
-          { label: 'Minimize Assistant', kbd: '⌥⌘A', run: () => HX.toggleDock && HX.toggleDock() },
+          { label: isBot ? 'Move to sidebar' : 'Move to bottom bar', run: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock() },
         ], 'Assistant menu');
       },
     }, 'Menu ▾');
-    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, menuBtn);
+    const minBtn = h('button.as-min-btn#asMinBtn', {
+      type: 'button',
+      title: 'Minimize Assistant (⌥⌘A)',
+      'aria-label': 'Minimize Assistant',
+      'data-info': 'Minimize AI Chat · ⌥⌘A brings it back',
+      onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
+    }, '−');
+    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, menuBtn, minBtn);
     root.append(headEl);
     body = h('div.as-body');
     root.append(body);
@@ -66,62 +72,68 @@
     root.append(inputWrap);
     bindInput();
     setTag();
-    /* the splitter between Library (above) and AI Chat (below): AI Chat auto-fits its initial text without scrolling unless
-       the user drags the divider further up (sets --as-h, persisted in prefs); double-click snaps back to fit height */
+    /* the splitter between Library (above) and AI Chat (below): AI Chat ALWAYS defaults to the exact height of the
+       bottom Devices/Clip bar unless the user explicitly resizes it (persisted in assistantUserH); double-click snaps back */
     const app = HX.$('#app'), col = HX.$('#sidecol') || root.parentElement;
-    const naturalBodyHeight = () => {
-      if (!body) return 140;
-      const kids = Array.from(body.children || []);
-      if (!kids.length) return 96;
-      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(body) : null;
-      const padY = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 16;
-      const gap = cs ? (parseFloat(cs.rowGap || cs.gap) || 8) : 8;
-      let sum = padY;
-      kids.forEach((el, idx) => { sum += (el.offsetHeight || 0) + (idx > 0 ? gap : 0); });
-      return Math.ceil(sum);
+    const measureBottomBarHeight = () => {
+      const dev = HX.$('#devices');
+      const devH = dev && dev.getBoundingClientRect ? Math.round(dev.getBoundingClientRect().height) : 0;
+      if (devH >= 150) return devH;
+      if (app && typeof getComputedStyle === 'function') {
+        const raw = parseFloat(getComputedStyle(app).getPropertyValue('--bottom-h'));
+        if (Number.isFinite(raw) && raw >= 150) return Math.round(raw);
+      }
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
+      return Math.round(Math.max(248, Math.min(340, 210 * sc)));
     };
     const fitDefaultHeight = () => {
       if (!col || !app || app.classList.contains('as-bottom-dock')) return 0;
       const ch = (col.getBoundingClientRect && col.getBoundingClientRect().height) || window.innerHeight || 720;
-      const headH = (headEl.getBoundingClientRect && headEl.getBoundingClientRect().height) || 32;
-      const inH = (inputWrap.getBoundingClientRect && inputWrap.getBoundingClientRect().height) || 44;
-      const bodyNeed = naturalBodyHeight();
-      const ideal = Math.ceil(headH + bodyNeed + inH + 8);
-      const maxDefault = Math.max(180, Math.round(ch * 0.65));
-      const fitted = Math.max(170, Math.min(maxDefault, ideal));
+      const target = measureBottomBarHeight();
+      const maxDefault = Math.max(180, Math.round(ch - 120));
+      const fitted = Math.max(180, Math.min(maxDefault, target));
       if (col.style && col.style.setProperty) col.style.setProperty('--as-default-h', fitted + 'px');
       return fitted;
     };
-    const minAsH = () => {
-      const ch = (col && col.getBoundingClientRect().height) || window.innerHeight || 720;
-      const fitted = fitDefaultHeight();
-      if (fitted) return Math.min(fitted, Math.max(150, Math.round(ch * 0.60)));
-      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
-      return Math.round(Math.max(150, Math.min(240, 160 * sc)));
-    };
-    if (typeof ResizeObserver === 'function' && col) {
-      new ResizeObserver(() => fitDefaultHeight()).observe(col);
-    }
     const clampAs = (v) => {
-      const ch = (col && col.getBoundingClientRect().height) || window.innerHeight;
-      const lo = minAsH();
-      return Math.round(Math.max(lo, Math.min(Math.max(lo, ch - 120), v)));
+      const ch = (col && col.getBoundingClientRect().height) || window.innerHeight || 720;
+      return Math.round(Math.max(150, Math.min(Math.max(180, ch - 120), v)));
     };
-    const savedAs = HX.prefs ? HX.prefs.get('assistantH', null) : null;
-    if (savedAs && savedAs >= 160 && savedAs <= 1600) app.style.setProperty('--as-h', clampAs(savedAs) + 'px');
-    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: default fit height', role: 'separator', 'aria-orientation': 'horizontal' });
-    vResizer.ondblclick = () => { app.style.removeProperty('--as-h'); HX.prefs && HX.prefs.set('assistantH', null); fitDefaultHeight(); };
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => fitDefaultHeight());
+      if (col) ro.observe(col);
+      const dev = HX.$('#devices');
+      if (dev) ro.observe(dev);
+    }
+    const setAppVar = (name, val) => {
+      if (!app || !app.style) return;
+      if (typeof app.style.setProperty === 'function') app.style.setProperty(name, val);
+      else app.style[name] = val;
+    };
+    const rmAppVar = (name) => {
+      if (!app || !app.style) return;
+      if (typeof app.style.removeProperty === 'function') app.style.removeProperty(name);
+      else delete app.style[name];
+    };
+    const savedAs = HX.prefs ? HX.prefs.get('assistantUserH', null) : null;
+    if (savedAs && savedAs >= 150 && savedAs <= 1600) {
+      setAppVar('--as-h', clampAs(savedAs) + 'px');
+    } else {
+      rmAppVar('--as-h');
+    }
+    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: match bottom bar height', role: 'separator', 'aria-orientation': 'horizontal' });
+    vResizer.ondblclick = () => { rmAppVar('--as-h'); HX.prefs && HX.prefs.set('assistantUserH', null); fitDefaultHeight(); };
     vResizer.onpointerdown = (e) => {
       if (e.button !== 0 || app.classList.contains('as-bottom-dock')) return;
       e.preventDefault();
       vResizer.classList.add('dragging');
       const startY = e.clientY, startH = root.getBoundingClientRect().height;
-      const move = (ev) => { app.style.setProperty('--as-h', clampAs(startH + (startY - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
+      const move = (ev) => { setAppVar('--as-h', clampAs(startH + (startY - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
       const up = () => {
         vResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        if (HX.prefs) HX.prefs.set('assistantH', Math.round(root.getBoundingClientRect().height));
+        if (HX.prefs) HX.prefs.set('assistantUserH', Math.round(root.getBoundingClientRect().height));
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -130,14 +142,14 @@
 
     /* Right-edge horizontal resize handle used when AI Chat is aligned with the bottom Devices bar */
     const wResizer = h('div.as-w-resize', { title: 'Drag right or left to widen AI Chat across the bottom bar · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
-    wResizer.ondblclick = () => { app.style.removeProperty('--as-bot-w'); HX.prefs && HX.prefs.set('assistantBotW', null); };
+    wResizer.ondblclick = () => { rmAppVar('--as-bot-w'); HX.prefs && HX.prefs.set('assistantBotW', null); };
     wResizer.onpointerdown = (e) => {
       if (e.button !== 0 || !app.classList.contains('as-bottom-dock')) return;
       e.preventDefault();
       wResizer.classList.add('dragging');
       const startX = e.clientX, startW = root.getBoundingClientRect().width;
       const clampW = (w) => Math.round(Math.max(240, Math.min(Math.max(320, window.innerWidth - 260), w)));
-      const move = (ev) => { app.style.setProperty('--as-bot-w', clampW(startW + (ev.clientX - startX)) + 'px'); };
+      const move = (ev) => { setAppVar('--as-bot-w', clampW(startW + (ev.clientX - startX)) + 'px'); };
       const up = () => {
         wResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
@@ -184,7 +196,32 @@
       if (HX.arrange) HX.arrange.dirty = true;
     };
     HX.toggleAssistantBottomDock = (force, skipSave) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'), !!skipSave);
-    if (HX.on) HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight); });
+    let userForcedChatInClip = false;
+    let userForcedChatInView = false;
+    const syncClipChatVisibility = () => {
+      const view = (S.ui && S.ui.view) || '';
+      const hideForView = view === 'record' || view === 'dj';
+      if (!hideForView) userForcedChatInView = false;
+      app.classList.toggle('as-view-hide', hideForView && !userForcedChatInView);
+
+      const inClip = !!(S.ui && S.ui.bottom === 'clip');
+      if (!inClip) userForcedChatInClip = false;
+      const shouldHideClip = inClip && app.classList.contains('as-bottom-dock') && !userForcedChatInClip;
+      app.classList.toggle('as-clip-hide', shouldHideClip);
+      if (HX.syncPanelToggles) HX.syncPanelToggles();
+    };
+    HX.showAssistantInClip = () => {
+      userForcedChatInClip = true;
+      userForcedChatInView = true;
+      app.classList.remove('as-clip-hide');
+      app.classList.remove('as-view-hide');
+      if (HX.syncPanelToggles) HX.syncPanelToggles();
+    };
+    if (HX.on) {
+      HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight); });
+      HX.on('bottom', syncClipChatVisibility);
+      HX.on('view', syncClipChatVisibility);
+    }
     const sb = HX.$('#btnShowBottom'); if (sb) sb.onclick = () => HX.toggleBottom();
     const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌥⌘A does the same) */
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
@@ -196,7 +233,9 @@
     const rafFit = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
     rafFit(() => {
       fitDefaultHeight();
-      if (HX.prefs && HX.prefs.get('asBottomDock', false)) setBottomDock(true, true);
+      const wantBot = HX.prefs ? HX.prefs.get('asBottomDock', true) : true;
+      if (wantBot !== false) setBottomDock(true, true);
+      syncClipChatVisibility();
     });
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
@@ -221,8 +260,15 @@
     setTab('history');
   };
   HX.on('history', () => { if (tab === 'history') renderBody(); });
-  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); };   /* the Devices / Clip panel at the bottom */
-  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); };
+  function fitAfterBottomChange() {
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    raf(() => {
+      if (S.ui && S.ui.view === 'arrange' && HX.zoomFit) HX.zoomFit({ vertical: true });
+      HX.arrange && (HX.arrange.dirty = true);
+    });
+  }
+  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };   /* the Devices / Clip panel at the bottom */
+  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };
 
   /* ── messages ── */
   function sys(text) { msgs.push({ role: 'sys', html: HX.esc(text) }); }
@@ -803,7 +849,7 @@
       { k: 'View', n: 'Toggle theme (light / dark)', kb: '⇧T', run: HX.toggleTheme },
       { k: 'View', n: 'Toggle Assistant', kb: '⌥⌘A', run: HX.toggleDock },
       { k: 'View', n: 'Toggle Devices / Clip panel', kb: '⌘⌥P', run: () => HX.toggleBottom() },
-      { k: 'View', n: 'Toggle browser', kb: '⌘⌥B', run: () => { HX.$('#app').classList.toggle('browser-min'); HX.arrange.dirty = true; } },
+      { k: 'View', n: 'Toggle browser', kb: '⌘⌥B', run: () => { if (HX.toggleBrowser) HX.toggleBrowser(); else { HX.$('#app').classList.toggle('browser-min'); HX.arrange.dirty = true; } } },
       { k: 'View', n: 'Show keyboard shortcuts', kb: '?', run: HX.showHelp },
       { k: 'Edit', n: 'Undo', kb: '⌘Z', run: HX.undo },
       { k: 'Edit', n: 'Redo', kb: '⇧⌘Z', run: HX.redo },
@@ -867,7 +913,26 @@
       e.stopPropagation();
     });
   }
-  HX.focusAssistant = () => { if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock(); input.focus(); input.select(); };
+  HX.focusAssistant = () => {
+    const appEl = HX.$('#app');
+    if (appEl && appEl.classList.contains('knobs-open')) {
+      const kb = HX.$('#togControls');
+      if (kb) kb.click();
+    }
+    if (appEl && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
+    if (HX.showAssistantInClip) HX.showAssistantInClip();
+    const doFocus = () => {
+      if (input) { input.focus(); input.select(); }
+      const asEl = HX.$('#assistant');
+      if (asEl) {
+        asEl.style.outline = '2px solid var(--ai, #aa9ee0)';
+        asEl.style.outlineOffset = '-2px';
+        setTimeout(() => { asEl.style.outline = ''; asEl.style.outlineOffset = ''; }, 900);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(doFocus);
+    else doFocus();
+  };
   /* Esc cancels the newest pending card when focus is not in a text field. Enter approves nothing from here: a card is
      approved by clicking its Approve button, or by Enter while that button has the focus (the button's own behaviour,
      with a held key ignored): never by an Enter that was meant for something else. */

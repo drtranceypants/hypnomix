@@ -1,9 +1,11 @@
-/* HypnoMix · Clip gain envelope editor in the Clip view (over the selected audio clip's waveform).
+/* HypnoMix · Ableton-style Clip Gain Envelope editor in the Clip view (over the selected audio clip's waveform).
    Points are stored in clip-relative seconds and dB ({ t, db }). There is no engine read tool for
    region envelope points (region_get_info only reports envelopeActive), so a page-side copy is kept
    per session and region after each write. Every gesture commits once on release via region_set_envelope
-   with [sample_offset, linear_gain] pairs, shaped by a gentle raised-cosine S-curve by default, and
-   checked against HypnoMix's smooth-automation rules (<= 3 dB from the clip's original line, < 7 dB/s). */
+   with [sample_offset, linear_gain] pairs, shaped by a smooth raised-cosine S-curve by default.
+   Manual producer edits allow the full Ableton range (-48 dB / -inf to +12 dB) with zero 3 dB refusals;
+   the smooth-automation guardrail (<= 3 dB from original, < 7 dB/s) remains available for automated AI rides
+   via checkEnvelope / programmatic API options. */
 (function () {
   'use strict';
   const HX = (window.HX = window.HX || {});
@@ -12,9 +14,10 @@
   const LINE_DB = 3.0;
   const MAX_SLOPE = 7.0;
   const S_PEAK = Math.PI / 2;
-  const DB_MIN = -12.0;
-  const DB_MAX = 6.0;
-  const HIT_R = 8;
+  const DB_MIN = -48.0;
+  const DB_MAX = 12.0;
+  const SILENCE_DB = -47.9;
+  const HIT_R = 9;
   const MEMO_KEY = 'hx.envelope';
 
   const memo = (() => {
@@ -23,6 +26,7 @@
   const originals = {};
   let selectedIdx = -1;
   let selectedClipId = null;
+  let snapOn = false;
 
   function sessionName() {
     return HX.S && HX.S.session ? HX.S.session.name || '' : '';
@@ -42,6 +46,38 @@
   }
   function sampleRate() {
     return (HX.S && HX.S.session && HX.S.session.sampleRate) || 48000;
+  }
+  function tempoBpm() {
+    return (HX.S && HX.S.session && HX.S.session.tempo) || 120;
+  }
+  function secToBeats(sec) {
+    if (HX.secToBeats) return HX.secToBeats(sec);
+    return (sec * tempoBpm()) / 60;
+  }
+  function beatsToSec(beats) {
+    if (HX.beatsToSec) return HX.beatsToSec(beats);
+    return (beats * 60) / tempoBpm();
+  }
+  function formatBbt(sec) {
+    const beats = Math.max(0, secToBeats(sec));
+    const bar = Math.floor(beats / 4) + 1;
+    const remBeats = beats - Math.floor(beats / 4) * 4;
+    const beat = Math.floor(remBeats) + 1;
+    const sixt = Math.floor((remBeats - Math.floor(remBeats)) * 4) + 1;
+    return bar + '.' + beat + '.' + sixt;
+  }
+  function formatDb(db) {
+    if (db <= SILENCE_DB) return '-∞ dB';
+    if (HX.fmtDb) return HX.fmtDb(db, true) + ' dB';
+    return (db > 0 ? '+' : '') + db.toFixed(1) + ' dB';
+  }
+  function snapSec(sec, dur, bypass) {
+    if (!snapOn || bypass) return HX.clamp(Math.round(sec * 1000) / 1000, 0, dur);
+    const gridB = (HX.arrange && HX.arrange.snapBeats && HX.arrange.snapBeats()) || 0.25;
+    const stepB = HX.clamp(gridB, 0.125, 1);
+    const b = secToBeats(sec);
+    const snappedB = Math.round(b / stepB) * stepB;
+    return HX.clamp(Math.round(beatsToSec(snappedB) * 1000) / 1000, 0, dur);
   }
   function clonePts(pts) {
     return (pts || []).map((p) => ({ t: Number(p.t), db: Number(p.db) }));
@@ -118,23 +154,31 @@
     }
     return best;
   }
-  function checkEnvelope(pts, orig, shape) {
+  function checkEnvelope(pts, orig, shape, opts) {
     const sh = shape || 's_curve';
+    const o = opts || {};
+    const useGuardrail = o.guardrail !== false;
+    const limitDb = o.limitDb != null ? Number(o.limitDb) : LINE_DB;
+    const maxSlope = o.maxSlope != null ? Number(o.maxSlope) : MAX_SLOPE;
     if (!pts || pts.length < 2) return 'A clip gain envelope needs at least two points.';
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i];
       if (b.t <= a.t + 1e-6) {
         return 'Points must stay in time order without two values at the same instant.';
       }
-      const r = rate(a.t, b.t, b.db - a.db, sh);
-      if (r >= MAX_SLOPE) {
-        const need = (shortest(b.db - a.db, sh) + 0.01).toFixed(2);
-        return 'Move refused: ' + r.toFixed(1) + ' dB/s is too steep (stay under ' + MAX_SLOPE + ' dB/s; needs at least ' + need + ' s).';
+      if (useGuardrail) {
+        const r = rate(a.t, b.t, b.db - a.db, sh);
+        if (r >= maxSlope) {
+          const need = (shortest(b.db - a.db, sh) + 0.01).toFixed(2);
+          return 'Move refused: ' + r.toFixed(1) + ' dB/s is too steep (stay under ' + maxSlope + ' dB/s; needs at least ' + need + ' s).';
+        }
       }
     }
-    const f = farthest(pts, orig, sh);
-    if (f && f.d > LINE_DB + 1e-6) {
-      return 'Move refused: ' + (Math.round(f.d * 10) / 10).toFixed(1) + ' dB from the original line exceeds the ' + LINE_DB + ' dB limit.';
+    if (useGuardrail) {
+      const f = farthest(pts, orig, sh);
+      if (f && f.d > limitDb + 1e-6) {
+        return 'Move refused: ' + (Math.round(f.d * 10) / 10).toFixed(1) + ' dB from the original line exceeds the ' + limitDb + ' dB limit.';
+      }
     }
     return '';
   }
@@ -146,7 +190,7 @@
     const sr = sampleRate();
     return dense.map((p) => [
       Math.max(0, Math.round(p.t * sr)),
-      Math.round(HX.dbToGain(p.db) * 1000000) / 1000000,
+      p.db <= SILENCE_DB ? 0 : Math.round(HX.dbToGain(p.db) * 1000000) / 1000000,
     ]);
   }
 
@@ -170,7 +214,7 @@
     const k = memoKey(c.id);
     if (!originals[k]) {
       /* the line the clip had before its first edit here, kept with the page-side copy so a reload
-         does not let the 3 dB limit drift from the line last saved */
+         does not let the guardrail drift from the line last saved */
       const kept = memo[k] && Array.isArray(memo[k].orig) && memo[k].orig.length >= 2 ? memo[k].orig : null;
       originals[k] = clonePts(kept || getPoints(c));
     }
@@ -229,6 +273,35 @@
     return op;
   }
 
+  /* ── shape preset generators (Ableton-style quick automation shapes) ── */
+  function buildPresetPoints(kind, dur) {
+    if (kind === 'fade_in') {
+      const fadeEnd = HX.clamp(Math.min(beatsToSec(2), dur * 0.35), 0.05, Math.max(0.06, dur - 0.02));
+      return [{ t: 0, db: DB_MIN }, { t: Math.round(fadeEnd * 1000) / 1000, db: 0 }, { t: dur, db: 0 }];
+    }
+    if (kind === 'fade_out') {
+      const fadeStart = HX.clamp(dur - Math.min(beatsToSec(2), dur * 0.35), 0.02, Math.max(0.03, dur - 0.05));
+      return [{ t: 0, db: 0 }, { t: Math.round(fadeStart * 1000) / 1000, db: 0 }, { t: dur, db: DB_MIN }];
+    }
+    if (kind === 'pump_4') {
+      const beatSec = Math.max(0.12, beatsToSec(1));
+      const pts = [];
+      const maxBeats = Math.min(32, Math.max(1, Math.ceil(dur / beatSec)));
+      for (let i = 0; i < maxBeats; i++) {
+        const t0 = i * beatSec;
+        if (t0 >= dur - 0.02) break;
+        const tRise = Math.min(dur - 0.005, t0 + beatSec * 0.65);
+        const tHold = Math.min(dur - 0.002, t0 + beatSec * 0.94);
+        pts.push({ t: Math.round(t0 * 1000) / 1000, db: -18 });
+        if (tRise > t0 + 0.01) pts.push({ t: Math.round(tRise * 1000) / 1000, db: 0 });
+        if (tHold > tRise + 0.01 && tHold < dur - 0.01) pts.push({ t: Math.round(tHold * 1000) / 1000, db: 0 });
+      }
+      if (!pts.length || pts[pts.length - 1].t < dur - 0.005) pts.push({ t: dur, db: 0 });
+      return normalizePts(pts, dur);
+    }
+    return flatLine(dur);
+  }
+
   /* ── draw envelope over clip detail canvas ── */
   function draw(ctx, w, hh, t, c) {
     if (!c || c.kind === 'midi' || !ctx || w <= 0 || hh <= 0) return;
@@ -239,6 +312,7 @@
     const acc = HX.css ? HX.css('--acc') : '#e0895d';
     const bg0 = HX.css ? HX.css('--bg0') : '#121110';
     const tx0 = HX.css ? HX.css('--tx0') : '#ede6da';
+    const tx3 = HX.css ? HX.css('--tx3') : '#8f877b';
     const line2 = HX.css ? HX.css('--line2') : '#3b3530';
     const mono = HX.css ? HX.css('--mono') : 'monospace';
 
@@ -253,6 +327,35 @@
     ctx.lineTo(w, y0);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    /* subtle dB scale ticks along left edge */
+    if (hh >= 70 && w >= 120) {
+      ctx.font = '9px ' + mono;
+      ctx.fillStyle = tx3;
+      const ticks = [[12, '+12'], [0, '0dB'], [-12, '-12'], [-24, '-24'], [-48, '-∞']];
+      for (let i = 0; i < ticks.length; i++) {
+        const ty = dbToY(ticks[i][0], hh);
+        if (ty >= PAD_TOP - 4 && ty <= hh - 2) {
+          ctx.fillText(ticks[i][1], 4, Math.min(hh - 3, ty + 3));
+        }
+      }
+    }
+
+    /* translucent fill beneath envelope curve */
+    const yBottom = dbToY(DB_MIN, hh);
+    if (path.length >= 2 && typeof ctx.closePath === 'function') {
+      ctx.beginPath();
+      ctx.moveTo(tToX(path[0].t, dur, w), yBottom);
+      for (let i = 0; i < path.length; i++) {
+        ctx.lineTo(tToX(path[i].t, dur, w), dbToY(path[i].db, hh));
+      }
+      ctx.lineTo(tToX(path[path.length - 1].t, dur, w), yBottom);
+      ctx.closePath();
+      ctx.fillStyle = acc;
+      ctx.globalAlpha = 0.08;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
 
     /* envelope curve */
     ctx.strokeStyle = acc;
@@ -286,13 +389,13 @@
       const p = pts[activeIdx];
       const px = tToX(p.t, dur, w);
       const py = dbToY(p.db, hh);
-      const label = (HX.fmtDb ? HX.fmtDb(p.db, true) : p.db.toFixed(1)) + ' dB · ' + p.t.toFixed(2) + ' s';
+      const label = formatDb(p.db) + ' · ' + p.t.toFixed(2) + ' s · ' + formatBbt(p.t);
       ctx.font = '10px ' + mono;
       const tw = ctx.measureText(label).width + 10;
       const bx = HX.clamp(px + 8, 4, Math.max(4, w - tw - 4));
       const by = py > 22 ? py - 20 : py + 8;
       ctx.fillStyle = bg0;
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.92;
       ctx.fillRect(bx, by, tw, 16);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = acc;
@@ -310,34 +413,89 @@
     const dur = clipDurSec(c);
     getPoints(c);
     getOriginal(c);
+    if (!c.envelopeShape) c.envelopeShape = 's_curve';
     if (selectedClipId !== c.id) {
       selectedClipId = c.id;
       selectedIdx = -1;
     }
 
     const readout = h('span.clipd-env-readout.mono', { 'aria-live': 'polite' }, '0.0 dB');
-    const shapeSel = h('button.btn.clipd-env-shape', {
+
+    const setShape = (nextShape) => {
+      const sh = nextShape === 'linear' ? 'linear' : 's_curve';
+      if ((c.envelopeShape || 's_curve') === sh) return;
+      const before = clonePts(getPoints(c));
+      commitEnvelope(t, c, before, before, sh, 'Clip envelope shape ' + c.name);
+      syncBar();
+      redraw();
+    };
+
+    const shapeSel = h('button.btn.sm.clipd-env-shape.on', {
       type: 'button',
-      'data-info': 'Clip gain envelope curve shape: S-curve (default) or Linear',
+      'aria-pressed': 'true',
+      'data-info': 'Smooth S-curve interpolation (default for natural musical volume rides)',
+      onclick: () => setShape('s_curve'),
+    }, 'S-curve');
+
+    const linearBtn = h('button.btn.sm.clipd-env-linear', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'data-info': 'Linear straight-line interpolation between envelope breakpoints',
+      onclick: () => setShape('linear'),
+    }, 'Linear');
+
+    const snapBtn = h('button.btn.sm.clipd-env-snap' + (snapOn ? '.on' : ''), {
+      type: 'button',
+      'aria-pressed': String(!!snapOn),
+      'data-info': 'Snap envelope points to the beat grid (hold ⌘/⌥ while dragging to bypass)',
       onclick: () => {
-        const before = clonePts(getPoints(c));
-        const nextShape = (c.envelopeShape || 's_curve') === 's_curve' ? 'linear' : 's_curve';
-        const why = checkEnvelope(before, getOriginal(c), nextShape);
-        if (why) { showRefusal(why); return; }
-        commitEnvelope(t, c, before, before, nextShape, 'Clip envelope shape ' + c.name);
+        snapOn = !snapOn;
         syncBar();
-        redraw();
       },
-    }, '');
-    const resetBtn = h('button.btn.clipd-env-reset', {
+    }, 'Snap');
+
+    const applyPreset = (kind, label) => {
+      const before = clonePts(getPoints(c));
+      const next = buildPresetPoints(kind, dur);
+      selectedClipId = c.id;
+      selectedIdx = -1;
+      commitEnvelope(t, c, before, next, c.envelopeShape || 's_curve', label + ' ' + c.name);
+      syncBar();
+      redraw();
+    };
+
+    const fadeInBtn = h('button.btn.sm.clipd-env-preset', {
+      type: 'button',
+      'data-info': 'Apply smooth Fade In gain envelope (-∞ to 0 dB)',
+      onclick: () => applyPreset('fade_in', 'Fade In envelope'),
+    }, 'Fade In');
+
+    const fadeOutBtn = h('button.btn.sm.clipd-env-preset', {
+      type: 'button',
+      'data-info': 'Apply smooth Fade Out gain envelope (0 dB to -∞)',
+      onclick: () => applyPreset('fade_out', 'Fade Out envelope'),
+    }, 'Fade Out');
+
+    const pumpBtn = h('button.btn.sm.clipd-env-preset', {
+      type: 'button',
+      'data-info': 'Apply 1/4-note sidechain pump volume automation across clip',
+      onclick: () => applyPreset('pump_4', 'Pump 1/4 envelope'),
+    }, 'Pump 1/4');
+
+    const resetBtn = h('button.btn.sm.clipd-env-reset', {
       type: 'button',
       'data-info': 'Reset clip gain envelope to a flat 0 dB line',
       onclick: () => resetEnvelope(t, c, redraw, syncBar),
     }, 'Reset');
 
     const bar = h('div.clipd-env-bar', null,
-      h('span.clipd-env-title', null, 'Gain Envelope'),
+      h('span.clipd-env-title', null, 'Gain Env'),
       shapeSel,
+      linearBtn,
+      snapBtn,
+      fadeInBtn,
+      fadeOutBtn,
+      pumpBtn,
       resetBtn,
       readout
     );
@@ -351,26 +509,36 @@
       wrap.append(col);
     }
 
+    if (HX.bindToolbarOverflow && typeof bar.getBoundingClientRect === 'function') {
+      HX.bindToolbarOverflow(bar, { keepFirst: 3, label: 'More' });
+    }
+
     cv.tabIndex = 0;
     cv.setAttribute('role', 'application');
-    cv.setAttribute('aria-label', 'Clip gain envelope for ' + c.name + ': click to add a point, drag to move, Delete to remove selected point');
-    cv.dataset.info = 'Clip gain envelope · click to add a point, drag to move (<= 3 dB from original, < 7 dB/s), Delete removes selected point';
+    cv.setAttribute('aria-label', 'Clip gain envelope for ' + c.name + ': double-click to add or delete a point, drag to move (-48 to +12 dB), Shift-drag for 0.1 dB fine precision');
+    cv.dataset.info = 'Clip gain envelope (-48 to +12 dB) · double-click empty to add, double-click point to delete, drag to shape, Shift-drag for 0.1 dB fine precision';
 
-    function showRefusal(why) {
-      readout.textContent = why;
-      readout.classList.add('err');
-      if (HX.toast) HX.toast(why, 4200);
+    function showNotice(msg) {
+      readout.textContent = msg;
+      readout.classList.remove('err');
+      if (HX.toast) HX.toast(msg, 2600);
     }
     function syncBar() {
       const sh = c.envelopeShape || 's_curve';
-      shapeSel.textContent = sh === 's_curve' ? 'S-curve' : 'Linear';
+      const isSCurve = sh !== 'linear';
+      shapeSel.classList.toggle('on', isSCurve);
+      if (shapeSel.setAttribute) shapeSel.setAttribute('aria-pressed', String(isSCurve));
+      linearBtn.classList.toggle('on', !isSCurve);
+      if (linearBtn.setAttribute) linearBtn.setAttribute('aria-pressed', String(!isSCurve));
+      snapBtn.classList.toggle('on', !!snapOn);
+      if (snapBtn.setAttribute) snapBtn.setAttribute('aria-pressed', String(!!snapOn));
       readout.classList.remove('err');
       const pts = getPoints(c);
       if (selectedIdx >= 0 && selectedIdx < pts.length) {
         const p = pts[selectedIdx];
-        readout.textContent = (HX.fmtDb ? HX.fmtDb(p.db, true) : p.db.toFixed(1)) + ' dB @ ' + p.t.toFixed(2) + ' s';
+        readout.textContent = formatDb(p.db) + ' · ' + formatBbt(p.t);
       } else {
-        readout.textContent = pts.length + ' pts · ' + (sh === 's_curve' ? 'S-curve' : 'Linear');
+        readout.textContent = pts.length + ' pts · ' + (isSCurve ? 'S-curve' : 'Linear');
       }
     }
     syncBar();
@@ -387,6 +555,28 @@
       return best;
     }
 
+    function insertPointAt(x, y, w, hh, bypassSnap) {
+      const pts = getPoints(c);
+      const before = clonePts(pts);
+      const nt = HX.clamp(snapSec(xToT(x, dur, w), dur, bypassSnap), 0.005, Math.max(0.006, dur - 0.005));
+      const ndb = yToDb(y, hh);
+      const cand = clonePts(pts);
+      /* avoid exact duplicate timestamp */
+      let safeT = nt;
+      for (let i = 0; i < cand.length; i++) {
+        if (Math.abs(cand[i].t - safeT) < 0.004) {
+          safeT = HX.clamp(safeT + 0.005, 0.005, Math.max(0.006, dur - 0.005));
+        }
+      }
+      cand.push({ t: safeT, db: ndb });
+      cand.sort((a, b) => a.t - b.t);
+      const idx = cand.findIndex((p) => p.t === safeT && p.db === ndb);
+      c.envelope = cand;
+      selectedClipId = c.id;
+      selectedIdx = idx;
+      return { before, cand, idx };
+    }
+
     let drag = null;
     cv.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -395,6 +585,7 @@
       const hh = rect.height || cv.clientHeight || 1;
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
+      if (y < 16) return; /* leave top warp strip clear */
       cv.focus();
       const pts = getPoints(c);
       const before = clonePts(pts);
@@ -403,23 +594,35 @@
       if (hit >= 0) {
         selectedClipId = c.id;
         selectedIdx = hit;
-        drag = { idx: hit, before, moved: false, added: false };
+        drag = {
+          idx: hit,
+          before,
+          moved: false,
+          added: false,
+          startX: x,
+          startY: y,
+          startDb: pts[hit].db,
+          fineAnchorY: y,
+          fineAnchorDb: pts[hit].db,
+          wasShift: !!e.shiftKey,
+        };
       } else {
-        const nt = Math.round(xToT(x, dur, w) * 1000) / 1000;
-        const ndb = yToDb(y, hh);
-        const cand = clonePts(pts);
-        cand.push({ t: nt, db: ndb });
-        cand.sort((a, b) => a.t - b.t);
-        const idx = cand.findIndex((p) => p.t === nt && p.db === ndb);
-        const why = checkEnvelope(cand, getOriginal(c), c.envelopeShape);
-        if (why) {
-          showRefusal(why);
-          return;
-        }
-        c.envelope = cand;
+        /* wait for a small drag to create+drag, keeping plain click clean so dblclick adds cleanly */
         selectedClipId = c.id;
-        selectedIdx = idx;
-        drag = { idx, before, moved: true, added: true };
+        selectedIdx = -1;
+        drag = {
+          idx: -1,
+          before,
+          moved: false,
+          added: false,
+          pendingAdd: true,
+          startX: x,
+          startY: y,
+          startDb: yToDb(y, hh),
+          fineAnchorY: y,
+          fineAnchorDb: yToDb(y, hh),
+          wasShift: !!e.shiftKey,
+        };
       }
       if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
       syncBar();
@@ -433,12 +636,41 @@
       const hh = rect.height || cv.clientHeight || 1;
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
+
+      if (drag.pendingAdd) {
+        if (Math.hypot(x - drag.startX, y - drag.startY) < 4) return;
+        const ins = insertPointAt(drag.startX, drag.startY, w, hh, e.metaKey || e.altKey);
+        drag.pendingAdd = false;
+        drag.added = true;
+        drag.idx = ins.idx;
+        drag.startDb = ins.cand[ins.idx].db;
+        drag.fineAnchorY = y;
+        drag.fineAnchorDb = drag.startDb;
+        drag.wasShift = !!e.shiftKey;
+      }
+
       const pts = getPoints(c);
       const idx = drag.idx;
-      const prevT = idx > 0 ? pts[idx - 1].t + 0.01 : 0;
-      const nextT = idx < pts.length - 1 ? pts[idx + 1].t - 0.01 : dur;
-      const nt = (idx === 0) ? 0 : (idx === pts.length - 1) ? dur : HX.clamp(Math.round(xToT(x, dur, w) * 1000) / 1000, prevT, nextT);
-      const ndb = yToDb(y, hh);
+      if (idx < 0 || idx >= pts.length) return;
+      const prevT = idx > 0 ? pts[idx - 1].t + 0.005 : 0;
+      const nextT = idx < pts.length - 1 ? pts[idx + 1].t - 0.005 : dur;
+      const rawT = snapSec(xToT(x, dur, w), dur, e.metaKey || e.altKey);
+      const nt = (idx === 0) ? 0 : (idx === pts.length - 1) ? dur : HX.clamp(rawT, prevT, nextT);
+
+      let ndb;
+      if (e.shiftKey) {
+        if (!drag.wasShift) {
+          drag.fineAnchorY = y;
+          drag.fineAnchorDb = pts[idx].db;
+          drag.wasShift = true;
+        }
+        const span = Math.max(1, hh - PAD_TOP - PAD_BOT);
+        const dbPerPx = (DB_MAX - DB_MIN) / (span * 6);
+        ndb = HX.clamp(Math.round((drag.fineAnchorDb - (y - drag.fineAnchorY) * dbPerPx) * 10) / 10, DB_MIN, DB_MAX);
+      } else {
+        drag.wasShift = false;
+        ndb = yToDb(y, hh);
+      }
       pts[idx] = { t: nt, db: ndb };
       drag.moved = true;
       syncBar();
@@ -449,13 +681,13 @@
       if (!drag) return;
       const d = drag;
       drag = null;
+      if (d.pendingAdd || !d.moved) return;
       const after = clonePts(getPoints(c));
-      if (!d.moved) return;
-      const why = checkEnvelope(after, getOriginal(c), c.envelopeShape);
+      const why = checkEnvelope(after, getOriginal(c), c.envelopeShape, { guardrail: false });
       if (why) {
         c.envelope = clonePts(d.before);
         if (d.added) selectedIdx = -1;
-        showRefusal(why);
+        showNotice(why);
         redraw();
         return;
       }
@@ -472,12 +704,43 @@
       redraw();
     });
 
+    cv.addEventListener('dblclick', (e) => {
+      const rect = cv.getBoundingClientRect();
+      const w = rect.width || cv.clientWidth || 1;
+      const hh = rect.height || cv.clientHeight || 1;
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (y < 16) return;
+      const pts = getPoints(c);
+      const hit = hitPoint(x, y, w, hh);
+      if (hit >= 0) {
+        selectedClipId = c.id;
+        selectedIdx = hit;
+        if (pts.length > 2 && hit > 0 && hit < pts.length - 1) {
+          deleteSelected(t, c, redraw, syncBar, showNotice);
+        } else {
+          /* double-clicking an endpoint resets it to 0 dB */
+          const before = clonePts(pts);
+          const cand = clonePts(pts);
+          cand[hit].db = 0;
+          commitEnvelope(t, c, before, cand, c.envelopeShape, 'Reset envelope point ' + c.name);
+          syncBar();
+          redraw();
+        }
+      } else {
+        const ins = insertPointAt(x, y, w, hh, e.metaKey || e.altKey);
+        commitEnvelope(t, c, ins.before, ins.cand, c.envelopeShape, 'Add envelope point ' + c.name);
+        syncBar();
+        redraw();
+      }
+    });
+
     cv.addEventListener('keydown', (e) => {
       const pts = getPoints(c);
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         e.stopPropagation();
-        deleteSelected(t, c, redraw, syncBar, showRefusal);
+        deleteSelected(t, c, redraw, syncBar, showNotice);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         e.stopPropagation();
@@ -495,37 +758,30 @@
       } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && selectedIdx >= 0 && selectedIdx < pts.length) {
         e.preventDefault();
         e.stopPropagation();
-        const step = e.shiftKey ? 0.1 : 0.5;
+        const step = e.shiftKey ? 0.1 : 1.0;
         const delta = e.key === 'ArrowUp' ? step : -step;
         const before = clonePts(pts);
         const cand = clonePts(pts);
         cand[selectedIdx].db = HX.clamp(Math.round((cand[selectedIdx].db + delta) * 10) / 10, DB_MIN, DB_MAX);
-        const why = checkEnvelope(cand, getOriginal(c), c.envelopeShape);
-        if (why) { showRefusal(why); return; }
         commitEnvelope(t, c, before, cand, c.envelopeShape, 'Nudge envelope point ' + c.name);
         syncBar();
         redraw();
       }
     });
 
-    return { bar, readout, shapeSel, resetBtn, syncBar };
+    return { bar, readout, shapeSel, linearBtn, snapBtn, resetBtn, syncBar };
   }
 
-  function deleteSelected(t, c, redraw, syncBar, showRefusal) {
+  function deleteSelected(t, c, redraw, syncBar, showNotice) {
     const pts = getPoints(c);
     if (selectedClipId !== c.id || selectedIdx < 0 || selectedIdx >= pts.length) return false;
     if (pts.length <= 2) {
-      if (showRefusal) showRefusal('Cannot remove the last two endpoints; use Reset to return to 0 dB.');
+      if (showNotice) showNotice('Endpoints stay pinned; double-click to reset to 0 dB or click Reset.');
       return false;
     }
     const before = clonePts(pts);
     const cand = clonePts(pts);
     cand.splice(selectedIdx, 1);
-    const why = checkEnvelope(cand, getOriginal(c), c.envelopeShape);
-    if (why) {
-      if (showRefusal) showRefusal(why);
-      return false;
-    }
     selectedIdx = Math.min(selectedIdx, cand.length - 1);
     commitEnvelope(t, c, before, cand, c.envelopeShape, 'Delete envelope point ' + c.name);
     if (syncBar) syncBar();
@@ -545,11 +801,26 @@
     return flat;
   }
 
+  function parseApiOpts(shapeOrOpts, c) {
+    if (shapeOrOpts && typeof shapeOrOpts === 'object') {
+      return {
+        shape: shapeOrOpts.shape || (c && c.envelopeShape) || 's_curve',
+        opts: shapeOrOpts,
+      };
+    }
+    return {
+      shape: shapeOrOpts || (c && c.envelopeShape) || 's_curve',
+      opts: { guardrail: true },
+    };
+  }
+
   /* ── programmatic API for tests and regions.js ── */
   HX.envelope = {
     LINE_DB,
     MAX_SLOPE,
     S_PEAK,
+    DB_MIN,
+    DB_MAX,
     rate,
     shortest,
     sCurve,
@@ -563,45 +834,46 @@
     commitEnvelope,
     deleteSelected,
     resetEnvelope,
+    buildPresetPoints,
     draw,
     mount,
     setOriginal(c, pts) { originals[memoKey(c.id)] = clonePts(pts); },
     setSelected(clipId, idx) { selectedClipId = clipId; selectedIdx = idx; },
     getSelected() { return { clipId: selectedClipId, idx: selectedIdx }; },
-    addPoint(t, c, pt, shape) {
+    addPoint(t, c, pt, shapeOrOpts) {
       const dur = clipDurSec(c);
       const before = clonePts(getPoints(c));
-      const sh = shape || c.envelopeShape || 's_curve';
+      const cfg = parseApiOpts(shapeOrOpts, c);
       const cand = clonePts(before);
       cand.push({ t: HX.clamp(pt.t, 0, dur), db: pt.db });
       cand.sort((a, b) => a.t - b.t);
-      const why = checkEnvelope(cand, getOriginal(c), sh);
+      const why = checkEnvelope(cand, getOriginal(c), cfg.shape, cfg.opts);
       if (why) return { ok: false, error: why };
-      const op = commitEnvelope(t, c, before, cand, sh, 'Add envelope point ' + c.name);
+      const op = commitEnvelope(t, c, before, cand, cfg.shape, 'Add envelope point ' + c.name);
       return { ok: true, op, points: c.envelope };
     },
-    movePoint(t, c, idx, pt, shape) {
+    movePoint(t, c, idx, pt, shapeOrOpts) {
       const dur = clipDurSec(c);
       const before = clonePts(getPoints(c));
       if (idx < 0 || idx >= before.length) return { ok: false, error: 'Invalid point index.' };
-      const sh = shape || c.envelopeShape || 's_curve';
+      const cfg = parseApiOpts(shapeOrOpts, c);
       const cand = clonePts(before);
       cand[idx] = { t: HX.clamp(pt.t, 0, dur), db: pt.db };
-      const why = checkEnvelope(cand, getOriginal(c), sh);
+      const why = checkEnvelope(cand, getOriginal(c), cfg.shape, cfg.opts);
       if (why) return { ok: false, error: why };
-      const op = commitEnvelope(t, c, before, cand, sh, 'Move envelope point ' + c.name);
+      const op = commitEnvelope(t, c, before, cand, cfg.shape, 'Move envelope point ' + c.name);
       return { ok: true, op, points: c.envelope };
     },
-    deletePoint(t, c, idx, shape) {
+    deletePoint(t, c, idx, shapeOrOpts) {
       const before = clonePts(getPoints(c));
       if (before.length <= 2) return { ok: false, error: 'Cannot remove the last two endpoints; use Reset to return to 0 dB.' };
       if (idx < 0 || idx >= before.length) return { ok: false, error: 'Invalid point index.' };
-      const sh = shape || c.envelopeShape || 's_curve';
+      const cfg = parseApiOpts(shapeOrOpts, c);
       const cand = clonePts(before);
       cand.splice(idx, 1);
-      const why = checkEnvelope(cand, getOriginal(c), sh);
+      const why = checkEnvelope(cand, getOriginal(c), cfg.shape, cfg.opts);
       if (why) return { ok: false, error: why };
-      const op = commitEnvelope(t, c, before, cand, sh, 'Delete envelope point ' + c.name);
+      const op = commitEnvelope(t, c, before, cand, cfg.shape, 'Delete envelope point ' + c.name);
       return { ok: true, op, points: c.envelope };
     },
   };

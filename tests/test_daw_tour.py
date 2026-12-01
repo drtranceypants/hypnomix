@@ -665,7 +665,7 @@ print(JSON.stringify(out));
         self.assertTrue(edit.get("needsRegions"))
         self.assertTrue(all(st.get("emptySay") for st in edit["steps"] if st["id"] in ("select", "move", "trim", "split", "fades")))
         export = next(st for t in d["tours"] if t["id"] == "save-export" for st in t["steps"] if st["id"] == "export")
-        self.assertIn("coming soon", " ".join(export["say"]))
+        self.assertIn("Export", " ".join(export["say"]))
 
 
 class TheRules(unittest.TestCase):

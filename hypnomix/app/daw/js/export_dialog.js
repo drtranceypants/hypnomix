@@ -33,7 +33,7 @@
 
   function beatsPerBar() {
     const s = HX.S && HX.S.session;
-    const ts = s && s.timeSig;
+    const ts = s && (s.sig || s.timeSig);
     return (ts && ts[0] > 0) ? ts[0] : 4;
   }
 
@@ -45,7 +45,7 @@
     const s = (HX.S && HX.S.session) || {};
     const bpb = beatsPerBar();
     const lp = s.loop;
-    if (lp && lp.enabled && Number.isFinite(lp.start) && Number.isFinite(lp.end) && lp.end > lp.start) {
+    if (lp && (lp.on || lp.enabled) && Number.isFinite(lp.start) && Number.isFinite(lp.end) && lp.end > lp.start) {
       return { startBeat: Math.max(0, lp.start), lengthBeats: lp.end - lp.start, source: 'loop' };
     }
     const len = Number.isFinite(s.lengthBeats) && s.lengthBeats > 0 ? s.lengthBeats : bpb * 8;
@@ -56,6 +56,9 @@
     const S = HX.S || {};
     const all = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter((t) => t && !t.isMaster);
     const ids = new Set();
+    if (HX.selectedTrackIds) {
+      (HX.selectedTrackIds() || []).forEach((id) => ids.add(id));
+    }
     if (S.ui && Array.isArray(S.ui.selectedTracks)) {
       S.ui.selectedTracks.forEach((id) => ids.add(id));
     }
@@ -82,7 +85,7 @@
   }
 
   function isLive() {
-    return !!(HX.mcp && HX.mcp.connected && HX.live && HX.live.on);
+    return !!(HX.mcp && HX.mcp.connected && ((HX.liveEngine && HX.liveEngine.on !== false) || (HX.live && HX.live.on)));
   }
 
   function ensureOverlay() {
@@ -285,7 +288,8 @@
     try {
       const res = await HX.mcp.call(payload.tool, payload.args);
       const jobId = res && (res.jobId || res.job_id);
-      if (HX.live && HX.live.readExport) HX.live.readExport();
+      if (HX.liveEngine && HX.liveEngine.readExport) HX.liveEngine.readExport();
+      else if (HX.live && HX.live.readExport) HX.live.readExport();
 
       if (jobId && HX.mcp.has && HX.mcp.has('export_status')) {
         await new Promise((resolve, reject) => {

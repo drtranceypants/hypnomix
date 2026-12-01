@@ -37,7 +37,7 @@ Promise.resolve().then(function () {}).then(function () {}).then(function () { o
 
     def test_both_plugin_calls_run_inside_it(self):
         live = read("js/live.js")
-        self.assertIn("L.addPlugin = (t, p) => (HX.serial ? HX.serial(() => addBody(t, p)) : addBody(t, p));", live)
+        self.assertIn("L.addPlugin = (t, p, opts) => (HX.serial ? HX.serial(() => addBody(t, p, opts)) : addBody(t, p, opts));", live)
         self.assertIn("L.removePlugin = (t, d) => (HX.serial ? HX.serial(() => removeBody(t, d)) : removeBody(t, d));", live)
         self.assertIn("HX.serial = serial;", read("js/store.js"))
 

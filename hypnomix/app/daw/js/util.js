@@ -168,7 +168,7 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), #helpOverlay:not([hidden]), #exportOverlay:not([hidden])');
+  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden])');
 
   /* ── Universal single-row button toolbar with right-end "More ▾" overflow folder ──
      Enforces single-row layout (never jumps to a 2nd row): any trailing controls that would
@@ -203,6 +203,7 @@
       });
     }, true);
     document.addEventListener('keydown', (e) => {
+      if ((HX.modalOpen() && e.key !== 'Escape') || (HX.noEngineScreen && HX.noEngineScreen())) return;
       if (e.key === 'Escape') closeAllOverflowPops(null);
     });
     if (typeof window !== 'undefined' && window.addEventListener) {
@@ -247,7 +248,7 @@
     let st = null;
 
     const adoptChildren = () => {
-      Array.from(barEl.children).forEach((ch) => {
+      Array.from(barEl.children || []).forEach((ch) => {
         if (ch === moreWrap) return;
         if (!items.includes(ch)) items.push(ch);
       });
@@ -295,7 +296,7 @@
     });
 
     const reflow = (force) => {
-      if (inReflow || !barEl.isConnected) return;
+      if (inReflow || !barEl.isConnected || !barEl.children || typeof barEl.insertBefore !== 'function') return;
       const cw = barEl.clientWidth;
       if (cw < 40) return; /* hidden view or headless mock */
       if (!force && Math.abs(cw - lastW) < 2) return;
@@ -305,20 +306,30 @@
       try {
         const wasOpen = !morePop.hidden;
         adoptChildren();
-        /* Restore every item back to barEl before moreWrap in original order */
+        /* Restore non-secondary items back to barEl before moreWrap in original order;
+           items tagged data-hx-more="1" stay cleanly inside the More ▾ popdown */
+        let moved = 0;
+        const primary = [];
         items.forEach((el) => {
-          barEl.insertBefore(el, moreWrap);
+          if (el && el.dataset && el.dataset.hxMore === '1') {
+            morePop.appendChild(el);
+            moved++;
+          } else {
+            barEl.insertBefore(el, moreWrap);
+            primary.push(el);
+          }
         });
-        moreWrap.hidden = true;
+        moreWrap.hidden = moved === 0;
         if (barEl.scrollWidth <= barEl.clientWidth + 1) {
-          close();
+          moreBtn.textContent = moved > 0 ? (labelText + ' (' + moved + ') ▾') : (labelText + ' ▾');
+          if (moved === 0) close();
+          else if (wasOpen) positionPop();
           return;
         }
-        /* Overflowing: reveal right-end More ▾ folder and move trailing items in right-to-left */
+        /* Overflowing: reveal right-end More ▾ folder and move trailing primary items right-to-left */
         moreWrap.hidden = false;
-        let moved = 0;
-        for (let i = items.length - 1; i >= keepFirst; i--) {
-          const el = items[i];
+        for (let i = primary.length - 1; i >= keepFirst; i--) {
+          const el = primary[i];
           if (!el || el.hidden) continue;
           if (el.dataset && el.dataset.pin === '1') continue;
           if (el.classList && (el.classList.contains('hx-bar-spacer') || el.classList.contains('arr-break'))) continue;

@@ -121,8 +121,8 @@ class TopBarNarrowAndVersion(unittest.TestCase):
 
     def test_the_versions_are_in_the_top_bar(self):
         html = read("index.html")
-        right = html[html.index('<div class="top-right">'):html.index("</header>")]
-        self.assertIn('id="verLabel"', right)
+        bar = html[html.index('<div class="topbar-row1"'):html.index("</header>")]
+        self.assertIn('id="verLabel"', bar)
         js = read("js/app.js")
         body = js[js.index("function syncVersion"):js.index("function setConn")]
         self.assertIn("'v' + window.HX_VERSION", body)

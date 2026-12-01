@@ -909,7 +909,7 @@
     } catch (e) { HX.toast('Could not add ' + p.name + ': ' + e.message, 3600); }
   };
   const addBody = L.addPlugin;
-  L.addPlugin = (t, p) => (HX.serial ? HX.serial(() => addBody(t, p)) : addBody(t, p));   // one step in the edit queue: an early ⌘Z finds its history entry
+  L.addPlugin = (t, p, opts) => (HX.serial ? HX.serial(() => addBody(t, p, opts)) : addBody(t, p, opts));   // one step in the edit queue: an early ⌘Z finds its history entry
   L.removePlugin = async function (t, d) {
     if (!d.real) { t.devices = t.devices.filter((x) => x !== d); HX.emit('devices'); HX.emit('session-light'); HX.toast('Removed ' + d.name + ' (demo devices cannot be undone)'); return; }
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);

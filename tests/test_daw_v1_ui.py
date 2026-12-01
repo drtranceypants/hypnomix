@@ -79,9 +79,9 @@ class LeftColumn(unittest.TestCase):
         js = read("js/browser.js")
         self.assertIn("Math.max(240, Math.min(420,", js)          # column width
         a = read("js/assistant.js")
-        self.assertIn("Math.max(lo, Math.min(Math.max(lo, ch - 120), v))", a)  # Library / AI Chat split
+        self.assertIn("Math.max(150, Math.min(Math.max(180, ch - 120), v))", a)  # Library / AI Chat split
         app = read("js/app.js")
-        self.assertIn("Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v))", app)   # Devices height
+        self.assertIn("Math.max(180, Math.min(Math.max(220, window.innerHeight - 260), v))", app)   # Devices height
         self.assertIn("dev-resize", read("css/app.css"))
 
 
@@ -115,10 +115,9 @@ class GuiAuditPolish(unittest.TestCase):
 
     def test_topbar_centers_view_tabs_without_cramping_song_title(self):
         app = read("css/app.css")
-        self.assertRegex(app, r"\.brand \{[^}]*flex: 1 1 0;")
-        self.assertRegex(app, r"\.top-right \{[^}]*flex: 1 1 0;")
-        self.assertRegex(app, r"\.views \{[^}]*margin: 0 auto;")
-        self.assertRegex(app, r"\.transport \{[^}]*justify-content: center;")
+        self.assertIn(".topbar-row1", app)
+        self.assertRegex(app, r"\.topbar-row1 \{[^}]*justify-content: space-between;")
+        self.assertRegex(app, r"\.transport \{[^}]*justify-content: space-between;")
 
     def test_v1_polish_additions_exist_and_are_wired(self):
         html = read("index.html")

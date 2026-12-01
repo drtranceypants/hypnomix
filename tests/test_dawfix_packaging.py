@@ -205,7 +205,7 @@ class DownloadWording(unittest.TestCase):
     def test_setup_has_no_download_step_and_asks_which_daw(self):
         from hypnomix.app import setup as SU
         self.assertFalse(hasattr(SU, "DOWNLOADS") or hasattr(SU, "downloads"))
-        self.assertEqual([d["id"] for d in SU.DAWS], ["live", "reaper", "hypnomix", "other"])
+        self.assertEqual([d["id"] for d in SU.DAWS], ["hypnomix", "live", "reaper", "other"])
         js = (ROOT / "hypnomix/app/setup.js").read_text(encoding="utf-8")
         for gone in ("pickDownload", "Which Hypnomix do you want", "data-edition"):
             self.assertNotIn(gone, js)

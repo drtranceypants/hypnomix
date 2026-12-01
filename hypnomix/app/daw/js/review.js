@@ -662,7 +662,12 @@
   }
 
   /* ── AI Listener multi-select catalog, TinyMU Arrangement section writer, per-model reports & Setup Wiki ── */
-  const DEFAULT_MODELS = ['gemini-4-carbon', 'tinymu-229m', 'mir-pipeline'];
+  /* Default: packaged local analyzers (Built-in DSP + MIR Pipeline) + Gemini Free (3.5 Flash).
+     When the user has connected a CLI login or paid API key (and hasn't customized their selection),
+     automatically prefer flagship Gemini 4 Carbon alongside the local analyzers. */
+  const REQUIRED_MODELS = ['builtin-dsp', 'mir-pipeline'];
+  const DEFAULT_MODELS = ['builtin-dsp', 'mir-pipeline', 'gemini-3.5-flash'];
+  const PREMIUM_DEFAULT_MODELS = ['builtin-dsp', 'mir-pipeline', 'gemini-4-carbon'];
   const LISTENER_MODELS = HX.LISTENER_MODELS = [
     {
       id: 'gemini-4-carbon',
@@ -781,6 +786,34 @@
       }),
     },
     {
+      id: 'claude-opus-5-5',
+      name: 'Claude Opus 5.5 (Anthropic · Mix Critique & Strategy)',
+      chip: 'Claude Opus 5.5',
+      badge: 'Mix Engineer Reasoning · Cloud',
+      needsKey: 'anthropic',
+      keyLabel: 'Anthropic API key, Claude Code CLI, or OpenRouter key',
+      help: 'Anthropic’s flagship reasoning model — deep mix-engineering critique, arrangement strategy, and fix synthesis grounded on MIR Pipeline & Built-in DSP measurements (uses Claude Code CLI or Anthropic/OpenRouter key).',
+      stages: ['Claude Opus 5.5: mix strategy, arrangement & fix synthesis'],
+      wiki: {
+        summary: 'Anthropic’s flagship Claude Opus 5.5 reasoning model — excels at synthesizing DSP/MIR measurements into prioritized, musical mix-engineer decisions and fix plans.',
+        requirements: 'Claude Code CLI login (subscription, no API key), Anthropic API key, or OpenRouter API key.',
+        steps: [
+          'Sign in with Claude Code (`claude`), or paste an Anthropic / OpenRouter API key in HypnoMix Setup (/#setup).',
+          'Check Claude Opus 5.5 in Review alongside MIR Pipeline / Built-in DSP (or Gemini 4 Carbon for audio-first hearing) and click Scan session.',
+        ],
+        tip: 'Pairs brilliantly with Gemini 4 Carbon + MIR Pipeline: Gemini hears the audio directly while Claude Opus 5.5 synthesizes the surgical fix plan.',
+      },
+      report: () => ({
+        headline: 'Surgical mix-engineer fix prioritization & headroom strategy',
+        notes: [
+          'Fix order matters: level Lead Vocal Verse 2 B (+2.5 dB clip gain) and tuck Harmony 1 (−2.4 dB) BEFORE touching vocal bus compression so the compressor responds evenly across sections.',
+          'Resolve the 60–90 Hz kick/bass masking with a dynamic keyed dip rather than a static low-shelf cut, preserving bass sustain between kicks.',
+          'Notch the narrow 3.1 kHz resonance on Keys (−3.5 dB, Q 4.5) instead of darkening the entire electric piano, then set Master true-peak ceiling to −1.0 dBTP for clean AAC 256k translation.',
+        ],
+        priority: 'Sequenced 4-step mix plan: clip gain → vocal stack pocket → keyed low-end carve → −1.0 dBTP master ceiling.',
+      }),
+    },
+    {
       id: 'qwen3-omni',
       name: 'Qwen3-Omni (30B-A3B · Long Sets & Captioner)',
       chip: 'Qwen3-Omni',
@@ -839,13 +872,14 @@
     },
     {
       id: 'gemini-3.5-flash',
-      name: 'Gemini Listener · Gemini 3.5 Flash',
-      chip: 'Gemini 3.5 Flash',
-      badge: 'Quick Digital Hearing',
+      name: 'Gemini Free · Gemini 3.5 Flash',
+      chip: 'Gemini Free',
+      badge: 'Free Tier · Cloud',
+      freeTier: true,
       needsKey: 'gemini',
-      keyLabel: 'Gemini or OpenRouter API key',
-      help: 'Quick under-a-minute “digital hearing” pass (~1¢/song) for fast mix sanity checks.',
-      stages: ['Gemini 3.5 Flash: quick mix sanity check'],
+      keyLabel: 'Gemini free-tier key (no card needed)',
+      help: 'Default cloud listener on Gemini’s free tier (under 1 min) for fast mix, vocal & arrangement sanity checks — auto-upgrades to Gemini 4 Carbon if you add a paid key or AI CLI.',
+      stages: ['Gemini Free (3.5 Flash): quick mix sanity check'],
       wiki: {
         summary: 'Ultra-fast, lowest-cost Gemini Listener pass (under 1 minute, ~1¢/song) for quick bounce sanity checks.',
         requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
@@ -893,46 +927,67 @@
     },
   ];
 
-  const keyStatus = { checked: false, gemini: false, openrouter: false, provider: '' };
+  const keyStatus = { checked: false, gemini: false, openrouter: false, anthropic: false, claudeCli: false, hasPremium: false, provider: '' };
   function refreshKeyStatus() {
     if (keyStatus.checked || typeof fetch !== 'function') return;
     keyStatus.checked = true;
-    fetch('/api/chat/settings').then((r) => (r.ok ? r.json() : null)).then((d) => {
-      if (!d) return;
-      const lp = (d.listen && d.listen.provider) || '';
-      const hasK = !!(d.listen && d.listen.has_key);
+    fetch('/api/chat/state').then((r) => (r.ok ? r.json() : null)).then((d) => {
+      const s = d && (d.settings || d);
+      if (!s) return;
+      const lp = (s.listen && s.listen.provider) || '';
       keyStatus.provider = lp;
-      if (hasK && lp === 'gemini') keyStatus.gemini = true;
-      if (hasK && lp === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; }
-      const provs = d.providers || [];
-      provs.forEach((p) => {
-        if (p && p.has_key && p.id === 'gemini') keyStatus.gemini = true;
-        if (p && p.has_key && p.id === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; }
+      const lopts = (s.listen && s.listen.options) || [];
+      let paidKey = false;
+      lopts.forEach((o) => {
+        if (!o || !o.has_key) return;
+        if (o.id === 'gemini') keyStatus.gemini = true;
+        if (o.id === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; paidKey = true; }
       });
+      const provs = s.providers || [];
+      provs.forEach((p) => {
+        if (!p || !(p.has_key || p.key_hint)) return;
+        if (p.id === 'gemini') keyStatus.gemini = true;
+        if (p.id === 'anthropic') { keyStatus.anthropic = true; paidKey = true; }
+        if (p.id === 'openrouter') { keyStatus.openrouter = true; keyStatus.gemini = true; keyStatus.anthropic = true; paidKey = true; }
+        if (p.id === 'openai' || p.id === 'mistral' || p.id === 'groq') paidKey = true;
+      });
+      const clis = s.clis || [];
+      const hasCli = clis.some((c) => c && (c.available || c.installed));
+      keyStatus.claudeCli = clis.some((c) => c && c.id === 'claude' && (c.available || c.installed));
+      keyStatus.hasPremium = !!(paidKey || hasCli || s.provider === 'cli');
       if (S.ui.view === 'review') render();
     }).catch(() => {});
   }
+  function ensureRequired(ids) {
+    const out = REQUIRED_MODELS.slice();
+    (ids || []).forEach((id) => {
+      if (LISTENER_MODELS.some((m) => m.id === id) && !out.includes(id)) out.push(id);
+    });
+    return out;
+  }
   function getSelectedModelIds() {
-    const raw = HX.prefs && HX.prefs.get('rvListenerModels', null);
+    const custom = HX.prefs && HX.prefs.get('rvListenerModelsCustom', false);
+    const raw = custom ? (HX.prefs && HX.prefs.get('rvListenerModels', null)) : null;
     if (Array.isArray(raw) && raw.length) {
-      const valid = raw.filter((id) => LISTENER_MODELS.some((m) => m.id === id));
-      if (valid.length) return valid;
+      return ensureRequired(raw);
     }
-    return DEFAULT_MODELS.slice();
+    return ensureRequired(keyStatus.hasPremium ? PREMIUM_DEFAULT_MODELS : DEFAULT_MODELS);
   }
   function setSelectedModelIds(ids) {
-    const clean = ids.filter((id, i) => LISTENER_MODELS.some((m) => m.id === id) && ids.indexOf(id) === i);
-    const next = clean.length ? clean : ['builtin-dsp'];
-    if (HX.prefs) HX.prefs.set('rvListenerModels', next);
+    const next = ensureRequired(ids);
+    if (HX.prefs) {
+      HX.prefs.set('rvListenerModels', next);
+      HX.prefs.set('rvListenerModelsCustom', true);
+    }
     return next;
   }
   function toggleModelId(id) {
+    if (REQUIRED_MODELS.includes(id)) {
+      HX.toast && HX.toast('Built-in DSP and MIR Pipeline are always on to ground AI scans', 2200);
+      return getSelectedModelIds();
+    }
     const curIds = getSelectedModelIds();
     const has = curIds.includes(id);
-    if (has && curIds.length === 1) {
-      HX.toast && HX.toast('Keep at least one listener/scanner selected (or uncheck Connect AI Listener)', 2200);
-      return curIds;
-    }
     const next = has ? curIds.filter((x) => x !== id) : curIds.concat([id]);
     return setSelectedModelIds(next);
   }
@@ -941,11 +996,12 @@
     return ids.map((id) => LISTENER_MODELS.find((m) => m.id === id)).filter(Boolean);
   }
   function isListenerConnectedOn() {
-    return HX.prefs ? HX.prefs.get('rvListenerConnect', true) !== false : true;
+    return true;
   }
   function modelHasKey(m) {
     if (!m || !m.needsKey) return true;
     if (m.needsKey === 'openrouter') return !!keyStatus.openrouter;
+    if (m.needsKey === 'anthropic') return !!(keyStatus.anthropic || keyStatus.claudeCli || keyStatus.openrouter);
     return !!(keyStatus.gemini || keyStatus.openrouter);
   }
   function missingKeyModels(models) {
@@ -1028,7 +1084,12 @@
   }
 
   let wikiOv = null;
+  let wikiEscHandler = null;
   function closeListenerWiki() {
+    if (wikiEscHandler) {
+      document.removeEventListener('keydown', wikiEscHandler, true);
+      wikiEscHandler = null;
+    }
     if (wikiOv) { wikiOv.remove(); wikiOv = null; }
   }
   function openListenerWiki(modelId) {
@@ -1062,13 +1123,14 @@
           h('ol.rv-wiki-steps', null, w.steps.map((s) => h('li', null, s))),
           h('div.rv-wiki-tip', null, h('b', null, 'Tip: '), h('span', null, w.tip))),
         h('div.rv-wiki-foot', null,
-          h('a.btn.primary', { href: '/#setup', style: { textDecoration: 'none' } }, m.needsKey ? 'Connect API Key in Setup →' : 'Open Setup →'),
-          h('a.btn.ghost', { href: '/#chat', style: { textDecoration: 'none' } }, 'Assistant Settings'),
+          h('a.btn.primary', {
+            href: '/#setup', style: { textDecoration: 'none' },
+            onclick: (e) => { if (HX.openAppOverlay) { e.preventDefault(); closeListenerWiki(); HX.openAppOverlay('setup'); } },
+          }, m.needsKey ? 'Connect API Key in Setup →' : 'Open Setup →'),
           h('button.btn' + (isChecked ? '.ai' : ''), {
             type: 'button',
             onclick: () => {
               toggleModelId(m.id);
-              if (HX.prefs) HX.prefs.set('rvListenerConnect', true);
               drawModal();
               render();
             },
@@ -1082,10 +1144,10 @@
     const drawModal = () => { wikiOv.replaceChildren(renderBody()); };
     drawModal();
     document.body.append(wikiOv);
-    const onEsc = (e) => {
-      if (e.key === 'Escape' && wikiOv) { e.stopPropagation(); closeListenerWiki(); document.removeEventListener('keydown', onEsc, true); }
+    wikiEscHandler = (e) => {
+      if (e.key === 'Escape' && wikiOv) { e.stopPropagation(); closeListenerWiki(); }
     };
-    document.addEventListener('keydown', onEsc, true);
+    document.addEventListener('keydown', wikiEscHandler, true);
   }
   HX.openListenerWiki = openListenerWiki;
 
@@ -1108,7 +1170,8 @@
       if (k++ < stages.length) return setTimeout(tick, 140 + Math.random() * 110);
       scanning = false; S.scanned = true; cur = 0;
       const hasTinyMu = useAi && models.some((m) => m.id === 'tinymu-229m');
-      const tinymuCount = hasTinyMu ? applyTinyMuSectionsToArrangement() : 0;
+      const hasMir = useAi && models.some((m) => m.id === 'mir-pipeline');
+      const tinymuCount = (hasTinyMu || hasMir) ? applyTinyMuSectionsToArrangement(hasTinyMu ? 'tinymu-229m' : 'mir-pipeline') : 0;
       scanReports = buildScanReports(models, tinymuCount);
       /* the findings are scripted for the mock song; on a real session only those whose track exists survive (normally none) */
       S.findings = HX.makeFindings().filter((f) => HX.track(f.track));
@@ -1141,65 +1204,73 @@
         h('button.btn', { onclick: () => HX.runScan(), 'data-info': connectOn ? ('Scan session with ' + activeNames) : 'Run the built-in token-less DSP scan' }, S.scanned ? 'Rescan' : 'Scan'),
         h('button.btn.primary', { disabled: !nApp, onclick: () => { confirm = 'apply'; render(); }, 'data-info': 'Write the approved fixes into ONE new snapshot; the original stays untouched' }, 'Apply ' + nApp + ' → new snapshot')));
 
-    const connectToggle = h('label.btn.rv-listener-btn.rv-listener-connect#btnGoogleListener' + (connectOn ? '.on' : ''), {
-      'data-info': connectOn
-        ? ('Connected (' + selectedModels.length + ' selected): Scan Session runs your chosen AI Listeners instead of the built-in token-less scanner')
-        : 'Off: Scan Session runs only the built-in token-less DSP scanner',
-    }, h('input#rvListenerConnect', {
-      type: 'checkbox',
-      checked: connectOn,
-      onchange: (e) => {
-        if (HX.prefs) HX.prefs.set('rvListenerConnect', !!e.target.checked);
-        render();
-      },
-    }), h('span', null, 'Connect AI Listener'));
     const wikiBtn = h('button.btn.ghost.rv-listener-wiki#btnListenerWiki', {
       type: 'button',
       'data-info': 'Open in-app Wiki setup instructions for connecting your chosen AI Listener models',
       onclick: () => openListenerWiki(selectedModels[0] && selectedModels[0].id),
     }, 'Instructions');
+    const openSetupKeys = (e) => {
+      if (HX.openAppOverlay) { e.preventDefault(); HX.openAppOverlay('setup'); }
+    };
     const keyPill = needKeys.length
       ? h('a.rv-listener-key-warn', {
           href: '/#setup',
+          onclick: openSetupKeys,
           'data-info': 'API key required for: ' + needKeys.map((m) => m.chip).join(', ') + ' — click to connect in Setup',
         }, 'Connect API Key →')
       : (selectedModels.some((m) => m.needsKey)
-        ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', 'data-info': 'Manage your Gemini / OpenRouter API key in Setup' }, 'API Key…')
+        ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', onclick: openSetupKeys, 'data-info': 'Manage your Gemini / OpenRouter API key in Setup' }, 'API Key…')
         : null);
 
-    const modelPills = h('div.rv-model-picks#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
-      LISTENER_MODELS.map((m) => {
-        const checked = selectedModels.some((x) => x.id === m.id);
-        const missing = connectOn && checked && m.needsKey && !modelHasKey(m);
-        return h('label.rv-mchip' + (checked ? '.on' : '') + (!connectOn ? '.muted' : '') + (missing ? '.needs-key' : ''), {
-          'data-model': m.id,
-          'data-info': m.name + ' · ' + m.help + (m.needsKey ? (' (' + m.keyLabel + ')') : ' (Runs locally · No API key)'),
-        },
-          h('input', {
-            type: 'checkbox',
-            checked,
-            disabled: !connectOn,
-            onchange: () => { toggleModelId(m.id); render(); },
-          }),
-          h('span.rv-mchip-n', null, m.chip),
-          h('small.rv-mchip-tag', null, m.needsKey ? (missing ? 'key' : 'cloud') : 'local'));
-      }));
+    const LOCAL_ORDER = ['builtin-dsp', 'mir-pipeline', 'tinymu-229m', 'music-flamingo-8b'];
+    const CLOUD_ORDER = ['gemini-3.5-flash', 'gemini-4-carbon', 'claude-opus-5-5', 'gemini-4-hydrogen', 'qwen3-omni'];
+    const byId = new Map(LISTENER_MODELS.map((m) => [m.id, m]));
+    const localModels = LOCAL_ORDER.map((id) => byId.get(id)).filter(Boolean);
+    const cloudModels = CLOUD_ORDER.map((id) => byId.get(id)).filter(Boolean);
+    const makeChip = (m) => {
+      const required = REQUIRED_MODELS.includes(m.id);
+      const checked = required || selectedModels.some((x) => x.id === m.id);
+      const missing = checked && m.needsKey && !modelHasKey(m);
+      const tag = required
+        ? 'required'
+        : m.needsKey
+          ? (m.freeTier ? (missing ? 'free · key' : 'free')
+            : (m.needsKey === 'anthropic' && keyStatus.claudeCli && !keyStatus.anthropic ? 'cli'
+              : (missing ? 'key' : 'cloud')))
+          : 'local · dl';
+      return h('label.rv-mchip' + (checked ? '.on' : '') + (required ? '.required' : '') + (missing ? '.needs-key' : ''), {
+        'data-model': m.id,
+        'data-info': m.name + ' · ' + m.help + (required ? ' (Always on — required to ground AI mode)' : (m.needsKey ? (' (' + m.keyLabel + ')') : ' (Local LLM — separate weight download; see Instructions)')),
+      },
+        h('input', {
+          type: 'checkbox',
+          checked,
+          disabled: required,
+          onchange: () => { if (!required) { toggleModelId(m.id); render(); } },
+        }),
+        h('span.rv-mchip-n', null, m.chip),
+        h('small.rv-mchip-tag', null, tag));
+    };
+    const modelPills = h('div.rv-model-groups#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
+      h('div.rv-model-row', null,
+        h('span.rv-model-lbl', null, 'Local'),
+        h('div.rv-model-row-chips', null, localModels.map(makeChip))),
+      h('div.rv-model-row', null,
+        h('span.rv-model-lbl', null, 'Cloud LLMs'),
+        h('div.rv-model-row-chips', null, cloudModels.map(makeChip))));
 
     const listenerBar = h('div.rv-listener-bar#rvGoogleListener', null,
       h('div.rv-listener-top', null,
         h('div.rv-listener-info', null,
           h('b', null, 'AI Listeners & Scanners',
-            h('span.rv-listener-badge', null, connectOn ? (selectedModels.length + ' active · Digital Hearing') : 'Token-less DSP only')),
-          h('small', null, connectOn
-            ? ('Select any combination of models — Scan Session runs all checked models, shows each model’s comments + a combined summary, and TinyMU auto-adds sections & chords/scales to Arrangement View.')
-            : 'AI Listener is off. Scan Session will run only the built-in token-less DSP scanners.')),
+            h('span.rv-listener-badge', null,
+              selectedModels.length + ' selected · ' + (keyStatus.hasPremium ? 'CLI / API Ready' : 'Local + Gemini Free'))),
+          h('small', null, 'Check any combination of local and cloud models — Scan Session runs every checked model, shows per-model notes + a combined summary, and TinyMU adds sections & chords to Arrangement.')),
         h('div.rv-listener-ctls', null,
-          connectToggle,
           keyPill,
           wikiBtn)),
       modelPills);
     root.append(bar, listenerBar);
-    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(modelPills, { keepFirst: 3, label: 'More Models' });
 
     if (!S.findings.length) {
       const box = h('div.rv-empty');
@@ -1210,7 +1281,7 @@
           h('h3', null, 'Save and scan?'),
           h('p', null, connectOn
             ? ('Scan will save the session and run ' + activeNames + ' instead of only the token-less DSP scanner.' + (needsSetup ? (' Note: connect your API key in Setup for ' + needKeys.map((m) => m.chip).join(', ') + ' — or run a preview scan now.') : ''))
-            : 'The scan saves the session first, then runs the built-in token-less DSP scanners on every track. Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
+            : 'The scan saves the session first, then runs the built-in token-less DSP scanners on every track (a deep scan, as in Songs). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
           h('div.rv-actions', null,
             needsSetup ? h('a.btn.ai', { href: '/#setup', style: { textDecoration: 'none' } }, 'Connect API Key') : null,
             needsSetup ? h('button.btn', { type: 'button', onclick: () => openListenerWiki(needKeys[0].id) }, 'Instructions') : null,

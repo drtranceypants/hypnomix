@@ -20,15 +20,26 @@ teaser: The Entrancer adds slow, hypnotic evolution to a master or group bus: a 
 <tr><td>Width Breathe</td><td>Slow Mid/Side stereo width modulation</td></tr>
 <tr><td>Trance Pump</td><td>1/4-note sidechain pump envelope applied to the parallel reverb and delay sends</td></tr>
 <tr><td>Warmth</td><td>Unity-gain-normalized tanh saturation that rounds peaks without boosting quiet passages</td></tr>
-<tr><td>Washout (Fade-to-Grey) &amp; Drop</td><td>One-knob transition macro: lifts high-pass filter, swells reverb and delay, and fades out the dry signal past 0.5. Click <b>Drop</b> to return Washout to 0 on the next bar downbeat while playing (or immediately when stopped; stopping cancels a waiting Drop).</td></tr>
+<tr><td>Washout (Fade-to-Grey) &amp; Drop on Beat</td><td>One-knob transition macro: lifts high-pass filter, swells reverb and delay, and fades out the dry signal past 0.5. Click the full-width <b>Drop on Beat</b> (or <b>Drop</b>) button to return Washout to 0 on the next bar downbeat while playing (or immediately when stopped; stopping cancels a waiting Drop).</td></tr>
 <tr><td>Keep Lows (120 Hz)</td><td>Splits the bass below 120 Hz around the processor so kick and sub stay solid</td></tr>
 <tr><td>Wet/Dry Mix</td><td>Blends the processed bus against the dry signal</td></tr>
 </table></div>
 
+<h3>DJ Mode performance rack (HypnoMix Studio)</h3>
+<ul>
+<li><b>Compact performance rack</b> (<code>⌘6</code>): mounts The Entrancer live on Master or a Drums / Music / Vocals group bus with a compact grid layout.</li>
+<li><b>25 genre-organized presets</b>: pick from 25 built-in presets grouped by genre for instant transitions, builds, and hypnotic bus movement.</li>
+<li><b>Full-width Washout <code>Drop on Beat</code></b>: a dedicated full-width drop bar below Washout returns the wash cleanly on the next bar downbeat.</li>
+<li><b>Inline quick-setting buttons on knobs</b>: switch Drift Bars, Delay Mode (Ping-Pong / Tape / Dub), Delay Division (1/8, 3/16, 1/4), and Keep Lows right on the knob cards without opening a submenu.</li>
+<li><b>Double-click to open associated device</b>: double-click any control or card to open its underlying device in the bottom Device Chain.</li>
+<li><b>Custom macros auto-filling grid rows</b>: custom performance macros automatically fill available grid rows as you add them.</li>
+<li><b>MIDI Learn</b>: map any knob, fader, kill, pad, or Drop button to a hardware controller; mappings are saved automatically.</li>
+</ul>
+
 <h3>Where it runs</h3>
 <div class="tablewrap"><table>
 <tr><th>Platform</th><th>Format</th><th>Install / Usage</th></tr>
-<tr><td>HypnoMix Studio</td><td>Bundled plug-in (<code>hypnomix_entrancer.lua</code>) + DJ Mode + offline CLI (<code>hypnomix entrancer</code>)</td><td>Ships bundled with HypnoMix Studio: open <b>Plug-ins → HypnoMix Entrancer</b> to insert all 19 controls on any bus or track, synced to Studio's transport. <b>DJ Mode</b> (⌘6) puts it on the bus you pick (Master or a Drums/Music/Vocals group) and its 11 macros, 3 master faders, Drift bars, Delay mode/division, Keep Lows (120 Hz) and Drop drive the plug-in live; the 3-band Isolator, its kills, Sub Hz and the Release FX pads shape the offline render only for now. Offline CLI: <code>hypnomix entrancer IN.wav --bpm 120 --preset trance_drift</code>.</td></tr>
+<tr><td>HypnoMix Studio</td><td>Bundled plug-in (<code>hypnomix_entrancer.lua</code>) + DJ Mode + offline CLI (<code>hypnomix entrancer</code>)</td><td>Ships bundled with HypnoMix Studio: open <b>Plug-ins → HypnoMix Entrancer</b> to insert all 19 controls on any bus or track, synced to Studio's transport. <b>DJ Mode</b> (<code>⌘6</code>) puts it on the bus you pick (Master or a Drums/Music/Vocals group) inside a compact performance rack with 25 genre-organized presets, full-width Washout <b>Drop on Beat</b>, inline quick-setting buttons on knobs, double-click to open the associated device, auto-filling custom macro rows, and MIDI Learn. Its 11 macros, 3 master faders, Drift bars, Delay mode/division, Keep Lows (120 Hz) and Drop drive the plug-in live; the 3-band Isolator, its kills, Sub Hz and the Release FX pads shape the offline render only for now. Offline CLI: <code>hypnomix entrancer IN.wav --bpm 120 --preset trance_drift</code>.</td></tr>
 <tr><td>Ableton Live</td><td>Max for Live audio effect (<code>HypnoMix Entrancer.amxd</code>)</td><td>Verified in Live 12 (2026-11-30). <code>hypnomix entrancerdevice</code> builds and installs into Live's User Library. Exposes 13 controls (Filter, Reverb, Delay Mode/Div/Mix, Washout, Drop, Phaser, Width, Pump, Warmth, Mix, Keep Lows); Trance Amount (1.0), Filter Resonance (0.25), Filter Drift (0), base Reverb Size (0.7), and base Delay Feedback (0.45) are fixed internals to keep the Live bar compact.</td></tr>
 <tr><td>REAPER</td><td>JSFX (<code>hypnomix_entrancer.jsfx</code>)</td><td>Verified in REAPER 7.86 (2026-11-30). <code>hypnomix reaper probes install</code> (or <b>Setup → Extras</b>) copies it into REAPER's <code>Effects/hypnomix/</code> folder.</td></tr>
 </table></div>

@@ -193,7 +193,7 @@
   function stepDemo(now) {
     if (now - lastDemoAt < DEMO_MS) return;
     lastDemoAt = now;
-    const playing = !!(HX.store && HX.store.transport && HX.store.transport.playing);
+    const playing = !!(HX.T && HX.T.playing);
     const target = playing ? 12 : 3;
     const jitter = (Math.random() - 0.5) * 3.5;
     demoPct = clampPct(demoPct + jitter + (target - demoPct) * 0.3);

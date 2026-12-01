@@ -224,6 +224,7 @@
   }
   const releaseDbPerSec = 28;
   function ballistics(m, l, r, dt, now) {
+    if (!m) return;
     m.l = l > m.l ? l : Math.max(l, m.l - releaseDbPerSec * dt);
     m.r = r > m.r ? r : Math.max(r, m.r - releaseDbPerSec * dt);
     const pk = Math.max(l, r);
@@ -239,6 +240,7 @@
     const anySolo = sess.tracks.some((t) => t.solo);
     let mL = 0, mR = 0, rvIn = 0;
     for (const t of sess.tracks) {
+      if (!t.meter) t.meter = { l: -100, r: -100, pk: -100, pkT: 0, clip: false };
       let l = -120, r = -120;
       if (T.playing && !t.mute && (!anySolo || t.solo)) {
         const a = ampAt(t, beat);

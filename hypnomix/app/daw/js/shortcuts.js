@@ -257,6 +257,7 @@
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', action: 'rename', keys: '⌘R', binds: ['Mod+R'] },
     { group: 'Editing', label: 'Copy / cut / paste clip', keys: '⌘C  ⌘X  ⌘V', binds: ['Mod+C', 'Mod+X', 'Mod+V'] },
+    { group: 'Editing', label: 'Select all clips', keys: '⌘A', binds: ['Mod+A'] },
     { group: 'Editing', label: 'Split clip at playhead', action: 'split', keys: '⌘E', binds: ['Mod+E'] },
     { group: 'Editing', label: 'Duplicate clip', keys: '⌘D', binds: ['Mod+D'] },
     { group: 'Editing', label: 'Consolidate clip / range', keys: '⌘J', binds: ['Mod+J'] },
@@ -280,7 +281,7 @@
     { group: 'Editing', label: 'Import audio', keys: 'drop files', binds: [] },
 
     /* Views */
-    { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'] },
+    { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record · DJ · Create', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7'] },
     { group: 'Views', label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },
@@ -355,6 +356,8 @@
     { group: 'Review', label: 'Play from finding', keys: 'P', binds: ['P'] },
 
     /* Interface */
+    { group: 'Interface', label: 'Studio Settings / Preferences', keys: '⌘,', binds: ['Mod+,'] },
+    { group: 'Interface', label: 'Low-Latency Monitoring Mode', keys: '⌥L', binds: ['Alt+L'] },
     { group: 'Interface', label: 'UI size: Comfortable or Compact', keys: 'Preferences', binds: [] },
   ];
 

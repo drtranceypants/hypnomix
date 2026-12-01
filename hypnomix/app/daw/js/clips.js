@@ -238,6 +238,15 @@
       sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
     scrollBox = h('div.sg-scroll', null, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
+    if (root && root.addEventListener) root.addEventListener('wheel', (e) => {
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
+      if (Math.abs(raw) < 0.01) return;
+      e.preventDefault();
+      const baseW = fixedColW ? colMinW : fitTrackWidth();
+      const step = HX.clamp(Math.round(-raw * 0.22), -24, 24) || (raw < 0 ? 4 : -4);
+      applyColW(baseW + step, true, true);
+    }, { passive: false });
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(syncFitSlider).observe(scrollBox);
     }

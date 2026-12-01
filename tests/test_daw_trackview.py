@@ -274,7 +274,7 @@ class PageWiring(unittest.TestCase):
         self.assertIn("case e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(1); break;", app)
         self.assertIn("case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;", app)
         self.assertLess(app.index("case e.altKey && (e.code === 'Equal'"), app.index("case k === '+' || k === '=':"), "⌥+ is the height key before + is the zoom key")
-        for old in ("case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit(); break;", "case k === '+' || k === '=': HX.zoomBy(", "case k === '-' || k === '_': HX.zoomBy(", "case k === 'f' || k === 'F':"):
+        for old in ("case k === 'z' || k === 'Z': HX.setView('arrange'); HX.zoomFit({ vertical: true }); break;", "case k === '+' || k === '=': HX.zoomBy(", "case k === '-' || k === '_': HX.zoomBy(", "case k === 'f' || k === 'F':"):
             self.assertIn(old, app, "an existing key keeps its meaning")
         keys = (ROOT / "hypnomix" / "app" / "daw" / "js" / "shortcuts.js").read_text(encoding="utf-8")   # the '?' overlay's list lives in shortcuts.js
         for row in ("label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)'", "label: 'Zoom to fit the song', keys: 'Z'", "label: 'All tracks taller / shorter', keys: '⌥+ ⌥−  (⌥-scroll)'", "label: 'One track taller / shorter',"):

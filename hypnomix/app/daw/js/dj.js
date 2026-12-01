@@ -212,7 +212,54 @@
   /* HX.pos() counts quarter notes: one bar is num × 4/den of them (6/8 → 3) */
   const barBeats = () => { const g = sess() && sess().sig; return g && g[0] && g[1] ? g[0] * (4 / g[1]) : 4; };
   const mcpHas = (n) => mcpOn() && HX.mcp.has(n);
-  const toEngine = (key) => { const m = ENGINE_MAP.find((x) => x[0] === key); return m && m[2] ? m[2](state[key]) : +state[key]; };
+
+  /* Live Release FX pad DSP macros — modulates the real HypnoMix Entrancer Lua plug-in parameters
+     while held/latched without overwriting the user's knob positions, snapping cleanly back on release. */
+  const PAD_ENGAGE_AT = {};
+  let _padAnimTimer = null;
+  const PAD_OVERRIDES = {
+    roll_4:   () => ({ delay_mix: 0.78, delay_div: '1/4', delay_fb: 0.78, delay_mode: 'pingpong', pump_depth: 0.55 }),
+    roll_8:   () => ({ delay_mix: 0.84, delay_div: '1/8', delay_fb: 0.82, delay_mode: 'pingpong', pump_depth: 0.65 }),
+    roll_16:  () => ({ delay_mix: 0.90, delay_div: '1/8', delay_fb: 0.85, delay_mode: 'tape', filter_pos: 0.28, pump_depth: 0.78 }),
+    roll_32:  () => ({ delay_mix: 0.94, delay_div: '1/8', delay_fb: 0.85, delay_mode: 'tape', filter_pos: 0.48, filter_res: 0.55, phaser_mix: 0.45, pump_depth: 0.90 }),
+    brake:    (t) => ({ filter_pos: -0.20 - 0.78 * t, filter_res: 0.42, warmth: 0.72, trance: Math.max(0.05, 0.55 * (1 - t)) }),
+    backspin: (t) => ({ filter_pos: 0.35 + 0.42 * t, filter_res: 0.72, phaser_mix: 0.88, delay_mix: 0.76, delay_fb: 0.78, delay_mode: 'dub', width_mod: 0.90 }),
+    echo_out: () => ({ delay_mix: 0.92, delay_fb: 0.84, delay_mode: 'dub', delay_div: '3/16', reverb_mix: 0.72, reverb_size: 0.95, washout: 0.76, filter_pos: 0.52 }),
+    riser:    (t) => ({ washout: 0.25 + 0.70 * t, filter_pos: 0.15 + 0.68 * t, filter_res: 0.35 + 0.30 * t, reverb_mix: 0.45 + 0.40 * t, reverb_size: 0.96, width_mod: 0.40 + 0.55 * t, trance: 0.70 + 0.30 * t }),
+  };
+  function activePadOverrides() {
+    const out = {};
+    const now = Date.now();
+    let animated = false;
+    Object.keys(state.activePads || {}).forEach((id) => {
+      if (!state.activePads[id]) { delete PAD_ENGAGE_AT[id]; return; }
+      const fn = PAD_OVERRIDES[id];
+      if (!fn) return;
+      if (!PAD_ENGAGE_AT[id]) PAD_ENGAGE_AT[id] = now;
+      const elapsed = (now - PAD_ENGAGE_AT[id]) / 1000;
+      const dur = id === 'brake' ? 1.2 : id === 'backspin' ? 0.65 : 2.5;
+      const prog = Math.min(1, Math.max(0, elapsed / dur));
+      if ((id === 'brake' || id === 'backspin' || id === 'riser') && prog < 1) animated = true;
+      Object.assign(out, fn(prog));
+    });
+    if (animated && !_padAnimTimer) {
+      _padAnimTimer = setInterval(() => {
+        const still = ['brake', 'backspin', 'riser'].some((id) => state.activePads && state.activePads[id]);
+        if (!still) { clearInterval(_padAnimTimer); _padAnimTimer = null; return; }
+        syncEngine();
+      }, 65);
+    } else if (!animated && _padAnimTimer) {
+      clearInterval(_padAnimTimer);
+      _padAnimTimer = null;
+    }
+    return out;
+  }
+  const toEngine = (key) => {
+    const ov = activePadOverrides();
+    const raw = Object.prototype.hasOwnProperty.call(ov, key) ? ov[key] : state[key];
+    const m = ENGINE_MAP.find((x) => x[0] === key);
+    return m && m[2] ? m[2](raw) : +raw;
+  };
 
   /* the track a bus name means: the session's master, or a group track (its bus) whose name says drums / music / vocals */
   function busTrack(bus) {
@@ -573,33 +620,154 @@
     if (HX.renderDevices) HX.renderDevices();
   }
 
+  let _syncingDjToDevice = false;
+
+  /* Map built-in DJ controls directly to matching device parameters in the bottom Device Chain
+     so moving any DJ knob/fader visibly turns its linked device knob(s) live (both on Entrancer and stock devices). */
+  const BUILTIN_DEV_PARAM_RULES = {
+    reverb_mix:   [{ dev: /entrancer/i, param: /reverb.*mix|rev.*mix/i }, { dev: /reverb/i, param: /mix|wet|level/i }],
+    reverb_size:  [{ dev: /entrancer/i, param: /reverb.*size|rev.*size/i }, { dev: /reverb/i, param: /decay|size|room|time/i }],
+    washout:      [{ dev: /entrancer/i, param: /washout/i }, { dev: /reverb/i, param: /mix|wet/i }, { dev: /reverb/i, param: /decay|size/i }],
+    delay_mix:    [{ dev: /entrancer/i, param: /delay.*mix/i }, { dev: /delay/i, param: /mix|wet|level/i }],
+    delay_fb:     [{ dev: /entrancer/i, param: /delay.*fb|feedback/i }, { dev: /delay/i, param: /fb|feedback|regen/i }],
+    filter_pos:   [{ dev: /entrancer/i, param: /filter.*pos|filter/i }, { dev: /eq|filter/i, param: /high|hi|freq|cutoff|low|lo/i }],
+    filter_res:   [{ dev: /entrancer/i, param: /res/i }, { dev: /eq|filter/i, param: /\bq\b|res|peak/i }],
+    filter_drift: [{ dev: /entrancer/i, param: /drift/i }, { dev: /eq|filter/i, param: /mid|freq|mod/i }],
+    phaser_mix:   [{ dev: /entrancer/i, param: /phaser/i }, { dev: /phaser|chorus|flang|mod/i, param: /mix|depth|wet/i }],
+    width_mod:    [{ dev: /entrancer/i, param: /width/i }, { dev: /utility|stereo|chorus|entrancer/i, param: /width|spread|stereo/i }],
+    pump_depth:   [{ dev: /entrancer/i, param: /pump/i }, { dev: /sidechain|comp|dyn/i, param: /depth|ratio|thresh|duck|mix/i }],
+    saturation:   [{ dev: /entrancer/i, param: /warmth|sat/i }, { dev: /sat|drive|tape|dist|warm|comp/i, param: /drive|sat|warm|gain|makeup/i }],
+    distortion:   [{ dev: /entrancer/i, param: /warmth|dist/i }, { dev: /dist|sat|drive|tape/i, param: /drive|dist|amount|gain/i }],
+    warmth:       [{ dev: /entrancer/i, param: /warmth/i }, { dev: /sat|tape|warm|comp|limiter/i, param: /drive|warm|makeup|ceiling|gain/i }],
+    mix:          [{ dev: /entrancer/i, param: /^mix$|dry.*wet/i }, { dev: /limiter|comp|eq/i, param: /mix|wet|ceiling|out/i }],
+    trance:       [{ dev: /entrancer/i, param: /trance/i }, { dev: /limiter|comp|reverb|eq/i, param: /ceiling|thresh|mix|gain/i }],
+    iso_low:      [{ dev: /eq/i, param: /low|lo|bass|sub/i }],
+    iso_mid:      [{ dev: /eq/i, param: /mid/i }],
+    iso_high:     [{ dev: /eq/i, param: /high|hi|air|treble/i }],
+    keep_lows_hz: [{ dev: /eq|filter/i, param: /low.*cut|hpf|hp|sub|freq/i }],
+  };
+
+  function resolveDefaultTarget(paramId) {
+    const s = sess();
+    if (!s) return { targetTrack: null, matchRe: null };
+    const all = HX.allTracks ? HX.allTracks() : [];
+    let targetTrack = null, matchRe = null;
+    if (state.connected && link.trackId != null) {
+      targetTrack = HX.track ? HX.track(link.trackId) : all.find(t => t && t.id === link.trackId);
+      matchRe = /entrancer/i;
+    }
+    if (!targetTrack) {
+      if (/^(reverb_mix|reverb_size|washout)$/.test(paramId)) {
+        targetTrack = (s.returns || []).find(t => /reverb/i.test(t.name)) || s.master;
+        matchRe = /reverb|entrancer/i;
+      } else if (/^(delay_mix|delay_fb)$/.test(paramId)) {
+        targetTrack = (s.returns || []).find(t => /delay/i.test(t.name)) || all.find(t => (t.devices || []).some(d => /delay/i.test(d.name))) || s.master;
+        matchRe = /delay|entrancer/i;
+      } else if (/^(warmth|saturation|distortion)$/.test(paramId)) {
+        targetTrack = all.find(t => (t.devices || []).some(d => /dist|sat|warm|drive|tape/i.test(d.name))) || s.master;
+        matchRe = /dist|sat|warm|drive|tape|comp|entrancer/i;
+      } else if (paramId === 'pump_depth') {
+        targetTrack = all.find(t => (t.devices || []).some(d => /sidechain/i.test(d.name))) || s.master;
+        matchRe = /sidechain|comp|entrancer/i;
+      } else if (/^(filter_pos|filter_res|filter_drift|iso_low|iso_mid|iso_high|keep_lows_hz)$/.test(paramId)) {
+        targetTrack = busTrack(state.bus) || (state.bus === 'master' ? s.master : all.find(t => BUS_MATCH[state.bus] && BUS_MATCH[state.bus].test(t.name || ''))) || s.master;
+        matchRe = /entrancer|eq|filter|limiter/i;
+      } else {
+        targetTrack = busTrack(state.bus) || s.master;
+        matchRe = /entrancer|phaser|chorus|limiter|comp|eq/i;
+      }
+    }
+    return { targetTrack, matchRe };
+  }
+
+  function setDeviceParamNorm(tr, dev, devIdx, p, paramIdx, pNorm, skipEngineIfEntrancer) {
+    if (!tr || !dev || !p) return;
+    const clampedN = Math.max(0, Math.min(1, pNorm));
+    let targetVal;
+    if (p.log && p.min > 0 && p.max > p.min) {
+      targetVal = p.min * Math.pow(p.max / p.min, clampedN);
+    } else {
+      targetVal = p.min + clampedN * (p.max - p.min);
+    }
+    targetVal = p.labels || p.step ? Math.round(targetVal) : Math.round(targetVal * 1000) / 1000;
+    const op = Object.assign(
+      { trackId: tr.id, param: 'devParam', key: [devIdx, paramIdx], realIndex: p.realIndex },
+      dev.real ? { pluginIndex: dev.index } : null
+    );
+    _syncingDjToDevice = true;
+    try {
+      if (skipEngineIfEntrancer && dev.real && /entrancer/i.test(dev.name || '')) {
+        /* Entrancer already receives its live MCP call via syncEngine(); mirror immediately to UI device knobs */
+        p.v = targetVal;
+        if (HX.emit) HX.emit('param', op);
+      } else if (HX.live) {
+        HX.live(op, targetVal);
+      } else {
+        p.v = targetVal;
+        if (HX.emit) HX.emit('param', op);
+      }
+    } finally {
+      _syncingDjToDevice = false;
+    }
+  }
+
   function applyMacroMappings(knobSpec, val) {
-    const list = state.macroMap && state.macroMap[knobSpec.id];
-    if (!list || !list.length) return;
+    if (!knobSpec) return;
     const span = knobSpec.max - knobSpec.min || 1;
     const norm = Math.max(0, Math.min(1, (val - knobSpec.min) / span));
-    list.forEach((m) => {
-      const tr = HX.track ? HX.track(m.trackId) : null;
-      const dev = tr && tr.devices && tr.devices[m.devIdx];
-      const p = dev && dev.params && dev.params[m.paramIdx];
-      if (!p) return;
-      const lo = (Number.isFinite(m.minPct) ? m.minPct : 0) / 100;
-      const hi = (Number.isFinite(m.maxPct) ? m.maxPct : 100) / 100;
-      const pNorm = Math.max(0, Math.min(1, lo + norm * (hi - lo)));
-      let targetVal;
-      if (p.log && p.min > 0 && p.max > p.min) {
-        targetVal = p.min * Math.pow(p.max / p.min, pNorm);
-      } else {
-        targetVal = p.min + pNorm * (p.max - p.min);
+    const list = state.macroMap && state.macroMap[knobSpec.id];
+    let updatedAny = false;
+    if (list && list.length) {
+      list.forEach((m) => {
+        const tr = HX.track ? HX.track(m.trackId) : null;
+        const dev = tr && tr.devices && tr.devices[m.devIdx];
+        const p = dev && dev.params && dev.params[m.paramIdx];
+        if (!p) return;
+        const lo = (Number.isFinite(m.minPct) ? m.minPct : 0) / 100;
+        const hi = (Number.isFinite(m.maxPct) ? m.maxPct : 100) / 100;
+        setDeviceParamNorm(tr, dev, m.devIdx, p, m.paramIdx, lo + norm * (hi - lo), false);
+        updatedAny = true;
+      });
+    }
+    /* Also mirror built-in DJ controls directly to their linked device parameters (Entrancer or matched stock device) */
+    const { targetTrack, matchRe } = resolveDefaultTarget(knobSpec.id);
+    const rules = BUILTIN_DEV_PARAM_RULES[knobSpec.id];
+    if (targetTrack && targetTrack.devices && targetTrack.devices.length) {
+      /* 1. Exact Entrancer engine param mirror if Entrancer is on the track */
+      const entIdx = targetTrack.devices.findIndex((d) => /entrancer/i.test(d.name || ''));
+      const engEntry = ENGINE_MAP.find((x) => x[0] === knobSpec.id);
+      if (entIdx >= 0 && engEntry) {
+        const entDev = targetTrack.devices[entIdx];
+        const pi = (entDev.params || []).findIndex((pp, idx) => (pp.realIndex != null ? pp.realIndex : idx) === engEntry[1]);
+        if (pi >= 0) {
+          const p = entDev.params[pi];
+          const rawV = engEntry[2] ? engEntry[2](val) : val;
+          const pSpan = (p.max - p.min) || 1;
+          setDeviceParamNorm(targetTrack, entDev, entIdx, p, pi, (rawV - p.min) / pSpan, true);
+          updatedAny = true;
+        }
       }
-      targetVal = p.labels || p.step ? Math.round(targetVal) : Math.round(targetVal * 1000) / 1000;
-      const op = Object.assign(
-        { trackId: tr.id, param: 'devParam', key: [m.devIdx, m.paramIdx], realIndex: p.realIndex },
-        dev.real ? { pluginIndex: dev.index } : null
-      );
-      if (HX.live) HX.live(op, targetVal);
-      else p.v = targetVal;
-    });
+      /* 2. Stock / demo device parameter link (e.g. Reverb, Delay, EQ, Compressor, Saturator) */
+      if (rules && !updatedAny) {
+        for (const rule of rules) {
+          const di = targetTrack.devices.findIndex((d) => rule.dev.test(d.name || '') || (matchRe && matchRe.test(d.name || '')));
+          if (di < 0) continue;
+          const dev = targetTrack.devices[di];
+          const pi = (dev.params || []).findIndex((pp) => rule.param.test(pp.n || pp.l || pp.k || ''));
+          if (pi >= 0) {
+            setDeviceParamNorm(targetTrack, dev, di, dev.params[pi], pi, norm, true);
+            updatedAny = true;
+          }
+        }
+      }
+      /* 3. Fallback: if the currently selected track in Device View is targetTrack and still no param matched, link first param of matched device */
+      if (!updatedAny && matchRe) {
+        const di = targetTrack.devices.findIndex((d) => matchRe.test(d.name || ''));
+        if (di >= 0 && targetTrack.devices[di].params && targetTrack.devices[di].params[0]) {
+          setDeviceParamNorm(targetTrack, targetTrack.devices[di], di, targetTrack.devices[di].params[0], 0, norm, true);
+        }
+      }
+    }
   }
 
   HX.djMacroMap = {
@@ -843,20 +1011,30 @@
     const h = HX.h;
     const gid = 'djPrismG' + idx;
     const bi = k.min < 0 && k.max > 0;
-    const svg = document.createElementNS ? document.createElementNS(_svgNS, 'svg') : document.createElement('svg');
-    svg.setAttribute('viewBox', '0 0 80 80');
-    svg.setAttribute('class', 'fx-knob-svg');
-    svg.setAttribute('aria-hidden', 'true');
-    const ticks = [];
+    const mkSvg = (tag, attrs) => {
+      const el = document.createElementNS ? document.createElementNS(_svgNS, tag) : document.createElement(tag);
+      if (attrs) Object.keys(attrs).forEach((ak) => el.setAttribute(ak, attrs[ak]));
+      return el;
+    };
+    const svg = mkSvg('svg', { viewBox: '0 0 80 80', class: 'fx-knob-svg', 'aria-hidden': 'true' });
+    const defs = mkSvg('defs');
+    const grad = mkSvg('linearGradient', { id: gid, x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+    [['0%', '#b098f0'], ['25%', '#d9967a'], ['50%', '#c8b37c'], ['75%', '#93b39a'], ['100%', '#8eaab8']].forEach(([off, col]) => {
+      grad.appendChild(mkSvg('stop', { offset: off, 'stop-color': col }));
+    });
+    defs.appendChild(grad);
+    svg.appendChild(defs);
     for (let i = 0; i <= 10; i++) {
       const a = -135 + i * 27;
       const [x0, y0] = _polar(40, 40, 35.5, a), [x1, y1] = _polar(40, 40, i % 5 === 0 ? 39 : 37.8, a);
-      ticks.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="fx-tick${i % 5 === 0 ? ' maj' : ''}"/>`);
+      svg.appendChild(mkSvg('line', {
+        x1: x0.toFixed(1), y1: y0.toFixed(1), x2: x1.toFixed(1), y2: y1.toFixed(1),
+        class: 'fx-tick' + (i % 5 === 0 ? ' maj' : ''),
+      }));
     }
-    svg.innerHTML = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#b098f0"/><stop offset="25%" stop-color="#d9967a"/><stop offset="50%" stop-color="#c8b37c"/><stop offset="75%" stop-color="#93b39a"/><stop offset="100%" stop-color="#8eaab8"/>
-    </linearGradient></defs>${ticks.join('')}<path class="fx-arc-bg" d="${_arcPath(40, 40, 31, -135, 135)}"/><path class="fx-arc-fg" stroke="url(#${gid})" d=""/>`;
-    const fgPath = svg.querySelector ? svg.querySelector('.fx-arc-fg') : null;
+    svg.appendChild(mkSvg('path', { class: 'fx-arc-bg', d: _arcPath(40, 40, 31, -135, 135) }));
+    const fgPath = mkSvg('path', { class: 'fx-arc-fg', stroke: 'url(#' + gid + ')', d: '' });
+    svg.appendChild(fgPath);
     const cap = h('div.fx-cap', null, h('div.fx-cap-inner', null, h('span.fx-needle')));
     const dial = h('div.fx-knob.dj-rotary', {
       role: 'slider', tabindex: '0', 'data-rotary': k.id,
@@ -966,6 +1144,7 @@
       const clamped = Math.max(f.min, Math.min(f.max, +(nv).toFixed(f.step >= 1 ? 0 : 2)));
       state[f.id] = clamped;
       syncFader(clamped);
+      applyMacroMappings(f, clamped);
       if (HX.recordAutomationPoint) HX.recordAutomationPoint(f.id, clamped);
       pushState();
     };
@@ -1209,7 +1388,7 @@
               h('span.dj-knob-val', { id: 'val_' + f.id }, f.fmt(state[f.id]))))))),
 
       h('div.dj-panel', null,
-        h('h3', { 'data-info': 'The Release FX pads are not in the HypnoMix Entrancer engine plug-in yet: they do not change the live sound' }, h('span', null, `Release FX Pads (${state.latch ? 'Latch' : 'Hold to Engage'})`, ' ', h('span.dj-hint', null, '· not in the engine yet')),
+        h('h3', { 'data-info': 'Live Release FX Pads: hold (or Latch) to drive real-time beat rolls, vinyl brake, backspin, dub echo-out, and riser sweeps through the HypnoMix Entrancer DSP. Releasing snaps back to your knob values.' }, h('span', null, `Release FX Pads (${state.latch ? 'Latch' : 'Hold to Engage'})`),
           h('button#djFill.dj-keeplows', { type: 'button', 'data-info': 'Fill Now: fire a HypnoMix Turnaround fill on the next beat (needs Turnaround on this bus; add it from Browser → HypnoMix)' }, 'Turnaround Fill')),
         h('div.dj-pads', null, PADS.map(p =>
           h('button', { class: cls('dj-pad', state.activePads[p.id] && 'held', state.learningParam === 'pad:' + p.id && 'learning'), 'data-pad': p.id, 'data-learn': 'pad:' + p.id, type: 'button' },
@@ -1377,6 +1556,7 @@
     syncMacroGridFill();
   }
   HX.renderDj = render;
+  HX.djPushState = pushState;
   document.addEventListener('DOMContentLoaded', () => {
     render();
     const root = document.getElementById('viewDj');
@@ -1395,6 +1575,41 @@
         focusMasterInArrangePeek();
         syncEngine(true).then(() => { render(); pushState(true); });
       }
+    });
+    /* Bidirectional link: turning a mapped or Entrancer knob in Device View updates DJ Mode live */
+    HX.on('param', (op) => {
+      if (_syncingDjToDevice || !op || op.param !== 'devParam' || !Array.isArray(op.key)) return;
+      const [di, pi] = op.key;
+      const tr = HX.track ? HX.track(op.trackId) : null;
+      const dev = tr && tr.devices && tr.devices[di];
+      const p = dev && dev.params && dev.params[pi];
+      if (!p) return;
+      let changed = false;
+      /* Check custom macro maps */
+      for (const spec of ALL_PARAMS) {
+        const list = state.macroMap && state.macroMap[spec.id];
+        if (!list || !list.length) continue;
+        const m = list.find((x) => x.trackId === op.trackId && x.devIdx === di && x.paramIdx === pi);
+        if (!m) continue;
+        const pNorm = (p.log && p.min > 0 && p.max > p.min)
+          ? Math.log(Math.max(p.min, p.v) / p.min) / Math.log(p.max / p.min)
+          : (p.v - p.min) / ((p.max - p.min) || 1);
+        const lo = (Number.isFinite(m.minPct) ? m.minPct : 0) / 100;
+        const hi = (Number.isFinite(m.maxPct) ? m.maxPct : 100) / 100;
+        const kNorm = Math.abs(hi - lo) > 1e-6 ? Math.max(0, Math.min(1, (pNorm - lo) / (hi - lo))) : pNorm;
+        const nextV = +(spec.min + kNorm * (spec.max - spec.min)).toFixed(spec.step >= 1 ? 0 : 2);
+        if (Math.abs(state[spec.id] - nextV) > 1e-4) { state[spec.id] = nextV; changed = true; }
+      }
+      /* Check Entrancer direct params */
+      if (/entrancer/i.test((dev && dev.name) || '')) {
+        const realIx = p.realIndex != null ? p.realIndex : pi;
+        const entry = ENGINE_MAP.find((x) => x[1] === realIx);
+        if (entry) {
+          const nextV = entry[3] ? entry[3](p.v) : +p.v;
+          if (state[entry[0]] !== nextV) { state[entry[0]] = nextV; changed = true; }
+        }
+      }
+      if (changed && inDj()) render();
     });
     HX.on('scale', () => { if (inDj() && state.peek === 'arrange') focusMasterInArrangePeek(); });
     /* 'session' also comes with refreshes: re-link only when the linked bus is gone or the bus name now means another track */
