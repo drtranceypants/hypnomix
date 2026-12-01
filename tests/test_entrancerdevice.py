@@ -105,6 +105,108 @@ class EntrancerDeviceTests(unittest.TestCase):
             self.assertIsNone(ED.OLD_DEVICE_NAME)
             self.assertIsNone(ED.OLD_DEVICE_FILE)
 
+    def test_drop_button_wired_to_washout_dial_and_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tpl = _write_fake_template(root / "Max Audio Effect.amxd")
+            out = root / "Max Audio Effect" / ED.DEVICE_NAME
+            ED.build(out, tpl)
+            _, patch = D.read_amxd(out / ED.DEVICE_FILE)
+            boxes = {b["box"]["id"]: b["box"] for b in patch["patcher"]["boxes"]}
+            edges = {
+                (l["patchline"]["source"][0], l["patchline"]["source"][1],
+                 l["patchline"]["destination"][0], l["patchline"]["destination"][1])
+                for l in patch["patcher"]["lines"]
+            }
+
+            # Unused Param drop removed from gen~; gen~ delay scope vars declared before branch
+            gen_code = [b["box"]["code"] for b in boxes["e-gen"]["patcher"]["boxes"]
+                        if b["box"].get("maxclass") == "codebox"][0]
+            self.assertNotIn("Param drop(", gen_code)
+            self.assertIn("out_dl = 0;", gen_code)
+            self.assertIn("out_dr = 0;", gen_code)
+            self.assertNotIn("c-drop-p", boxes)
+
+            # Follow c-drop -> d-trig (route bang) -> [0: d-go | 1: d-trig-one (sel 1) -> d-go] -> d-play-gate (gate 2 1)
+            self.assertIn(("c-drop", 0, "d-trig", 0), edges)
+            self.assertEqual(boxes["d-trig"]["text"], "route bang")
+            self.assertIn(("d-trig", 0, "d-go", 0), edges)
+            self.assertIn(("d-trig", 1, "d-trig-one", 0), edges)
+            self.assertEqual(boxes["d-trig-one"]["text"], "sel 1")
+            self.assertIn(("d-trig-one", 0, "d-go", 0), edges)
+            self.assertIn(("d-go", 0, "d-play-gate", 1), edges)
+            self.assertEqual(boxes["d-play-gate"]["text"], "gate 2 1")
+
+            # Transport playing state (plugsync~ outlet 0) routes stopped (1) vs playing (2)
+            self.assertIn(("e-sync", 0, "d-play-idx", 0), edges)
+            self.assertEqual(boxes["d-play-idx"]["text"], "+ 1")
+            self.assertIn(("d-play-idx", 0, "d-play-gate", 0), edges)
+
+            # Stopped path: immediate reset via d-fire -> d-zero (0.) -> c-washout
+            self.assertIn(("d-play-gate", 0, "d-fire", 0), edges)
+
+            # Playing path: arm d-arm-gate, wait for plugsync~ beat-1 or bar change, then fire
+            self.assertIn(("d-play-gate", 1, "d-arm-msg", 0), edges)
+            self.assertEqual(boxes["d-arm-msg"]["text"], "1")
+            self.assertIn(("d-arm-msg", 0, "d-arm-gate", 0), edges)
+            self.assertEqual(boxes["d-arm-gate"]["text"], "gate 1 0")
+            self.assertIn(("e-sync", 2, "d-beat-chg", 0), edges)
+            self.assertIn(("d-beat-chg", 0, "d-beat-one", 0), edges)
+            self.assertEqual(boxes["d-beat-one"]["text"], "sel 1")
+            self.assertIn(("d-beat-one", 0, "d-arm-gate", 1), edges)
+            self.assertIn(("e-sync", 1, "d-bar-chg", 0), edges)
+            self.assertIn(("d-bar-chg", 0, "d-bar-bang", 0), edges)
+            self.assertIn(("d-bar-bang", 0, "d-arm-gate", 1), edges)
+            self.assertIn(("d-arm-gate", 0, "d-fire", 0), edges)
+
+            # Disarm on stop transition (plugsync~ outlet 0 -> change 0 outlet 2 -> 0 -> d-arm-gate)
+            self.assertIn(("e-sync", 0, "d-play-chg", 0), edges)
+            self.assertIn(("d-play-chg", 2, "d-disarm-msg", 0), edges)
+            self.assertEqual(boxes["d-disarm-msg"]["text"], "0")
+            self.assertIn(("d-disarm-msg", 0, "d-arm-gate", 0), edges)
+
+            # Fire path: disarms gate, drives c-washout live.dial to 0., resets c-drop silently, and flows to gen~
+            self.assertEqual(boxes["d-fire"]["text"], "t b 0")
+            self.assertIn(("d-fire", 1, "d-arm-gate", 0), edges)
+            self.assertIn(("d-fire", 0, "d-zero", 0), edges)
+            self.assertEqual(boxes["d-zero"]["text"], "0.")
+            self.assertIn(("d-zero", 0, "c-washout", 0), edges)
+            self.assertIn(("d-fire", 0, "d-reset-delay", 0), edges)
+            self.assertEqual(boxes["d-reset-delay"]["text"], "delay 20")
+            self.assertIn(("d-reset-delay", 0, "d-reset-defer", 0), edges)
+            self.assertEqual(boxes["d-reset-defer"]["text"], "deferlow")
+            self.assertIn(("d-reset-defer", 0, "d-reset-btn", 0), edges)
+            self.assertEqual(boxes["d-reset-btn"]["text"], "set 0")
+            self.assertIn(("d-reset-btn", 0, "c-drop", 0), edges)
+            self.assertIn(("c-washout", 0, "c-washout-m", 0), edges)
+            self.assertIn(("c-washout-m", 0, "c-washout-p", 0), edges)
+            self.assertIn(("c-washout-p", 0, "e-gen", 0), edges)
+
+    def test_presentation_rects_do_not_overlap_and_fit_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tpl = _write_fake_template(root / "Max Audio Effect.amxd")
+            out = root / "Max Audio Effect" / ED.DEVICE_NAME
+            ED.build(out, tpl)
+            _, patch = D.read_amxd(out / ED.DEVICE_FILE)
+            pres = [
+                (b["box"]["id"], b["box"]["presentation_rect"])
+                for b in patch["patcher"]["boxes"]
+                if b["box"].get("presentation") == 1 and "presentation_rect" in b["box"]
+            ]
+            self.assertGreater(len(pres), 12)
+            for bid, (x, y, w, h) in pres:
+                self.assertGreaterEqual(x, 0.0, f"{bid} x<0")
+                self.assertGreaterEqual(y, 0.0, f"{bid} y<0")
+                self.assertLessEqual(x + w, ED.W, f"{bid} exceeds width {ED.W}")
+                self.assertLessEqual(y + h, ED.H, f"{bid} exceeds height {ED.H}")
+            for i in range(len(pres)):
+                id1, (x1, y1, w1, h1) = pres[i]
+                for j in range(i + 1, len(pres)):
+                    id2, (x2, y2, w2, h2) = pres[j]
+                    overlaps = (x1 < x2 + w2) and (x2 < x1 + w1) and (y1 < y2 + h2) and (y2 < y1 + h1)
+                    self.assertFalse(overlaps, f"presentation rects overlap: {id1} {pres[i][1]} vs {id2} {pres[j][1]}")
+
 
 if __name__ == "__main__":
     unittest.main()

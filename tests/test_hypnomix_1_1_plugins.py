@@ -21,7 +21,17 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         self.assertIsNone(ED.OLD_DEVICE_FILE)
         params = [c["param"] for c in ED.controls()]
         self.assertIn("drop", params)
-        self.assertIn("Param drop(0, min=0, max=1);", ED.GEN)
+        self.assertNotIn("Param drop(", ED.GEN)
+        patch = ED.build_patch({"patcher": {
+            "boxes": [
+                {"box": {"id": "obj-1", "maxclass": "newobj", "text": "plugin~", "numinlets": 2, "numoutlets": 2}},
+                {"box": {"id": "obj-2", "maxclass": "newobj", "text": "plugout~", "numinlets": 2, "numoutlets": 2}},
+            ],
+            "lines": [],
+        }})
+        edges = {(l["patchline"]["source"][0], l["patchline"]["destination"][0]) for l in patch["patcher"]["lines"]}
+        self.assertIn(("c-drop", "d-trig"), edges)
+        self.assertIn(("d-zero", "c-washout"), edges)
 
     def test_3_dj_mode_connected_to_entrancer_fx(self):
         dj_js = (ROOT / "hypnomix/app/daw/js/dj.js").read_text()
@@ -67,8 +77,23 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         preset_ctrls = [c for c in TD.controls() if c["param"] == "preset"]
         self.assertEqual(len(preset_ctrls), 1)
         self.assertEqual(preset_ctrls[0]["cls"], "live.menu")
-        self.assertEqual(len(preset_ctrls[0]["sat"]["valueof"]["parameter_enum"]), 7)
-        self.assertIn("Param preset(0, min=0, max=6);", TD.GEN)
+        enum = preset_ctrls[0]["sat"]["valueof"]["parameter_enum"]
+        self.assertEqual(enum[0], "Custom")
+        self.assertEqual(len(enum), 8)
+        self.assertNotIn("Param preset(", TD.GEN)
+        patch = TD.build_patch({"patcher": {
+            "boxes": [
+                {"box": {"id": "obj-1", "maxclass": "newobj", "text": "plugin~", "numinlets": 2, "numoutlets": 2}},
+                {"box": {"id": "obj-2", "maxclass": "newobj", "text": "plugout~", "numinlets": 2, "numoutlets": 2}},
+            ],
+            "lines": [],
+        }})
+        edges = {(l["patchline"]["source"][0], l["patchline"]["destination"][0]) for l in patch["patcher"]["lines"]}
+        self.assertIn(("c-preset", "p-in-gate"), edges)
+        self.assertIn(("p-in-gate", "p-trig"), edges)
+        self.assertIn(("p-unpack", "c-phrase"), edges)
+        self.assertIn(("p-unpack", "c-w_repeat"), edges)
+        self.assertIn(("p-custom", "c-preset"), edges)
 
     def test_7_tempo_follower_renamed_in_studio(self):
         mock_js = (ROOT / "hypnomix/app/daw/js/mock.js").read_text()
