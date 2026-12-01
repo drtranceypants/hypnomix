@@ -296,12 +296,12 @@ button { cursor: default; }
 .app[data-view="review"]:not(.dock-min) { --bottom-h: 0px; grid-template-areas: "appbar appbar" "top top" "side main" "side main" "status status"; }
 @media (max-height: 980px), (max-width: 1500px) {
   .app[data-view="mixer"]:not(.bottom-min) {
-    grid-template-rows: var(--app-h) minmax(var(--top-h), auto) minmax(0, 1fr) min(var(--bottom-h), clamp(192px, 25vh, 260px)) max(30px, var(--status-h));
+    --bottom-h: clamp(192px, 25vh, 260px);
   }
 }
 @media (max-height: 760px), (max-width: 1180px) {
   .app[data-view="mixer"]:not(.bottom-min) {
-    grid-template-rows: var(--app-h) minmax(var(--top-h), auto) minmax(0, 1fr) min(var(--bottom-h), clamp(160px, 21vh, 210px)) max(30px, var(--status-h));
+    --bottom-h: clamp(172px, 22vh, 216px);
   }
 }
 .app:not(.bottom-min) #btnShowBottom { display: none; }

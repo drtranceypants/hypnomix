@@ -285,8 +285,16 @@
   }
 
   /* ── views ── */
+  let recordSavedBottom = null;
   HX.setView = function (v) {
     const prev = S.ui.view;
+    if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
+      app.classList.toggle('bottom-min', djSavedPanels.bottom);
+      djSavedPanels = null;
+    } else if (prev === 'record' && v !== 'record' && recordSavedBottom !== null) {
+      app.classList.toggle('bottom-min', recordSavedBottom);
+      recordSavedBottom = null;
+    }
     if (v === 'dj' && prev !== 'dj') {
       djSavedPanels = {
         bottom: app.classList.contains('bottom-min'),
@@ -294,12 +302,17 @@
       app.classList.add('bottom-min');
       if (!app.dataset.djPeek) app.dataset.djPeek = 'arrange';
       HX.arrange.dirty = true;
-    } else if (v !== 'dj' && prev === 'dj' && djSavedPanels) {
-      app.classList.toggle('bottom-min', djSavedPanels.bottom);
-      djSavedPanels = null;
+    } else if (v === 'record' && prev !== 'record') {
+      recordSavedBottom = app.classList.contains('bottom-min');
+      app.classList.add('bottom-min');
+      HX.arrange.dirty = true;
+    } else if (v === 'record' && prev === 'record' && !app.dataset.view) {
+      recordSavedBottom = app.classList.contains('bottom-min');
+      app.classList.add('bottom-min');
     }
     S.ui.view = v; app.dataset.view = v;
     HX.$$('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    HX.syncPanelToggles && HX.syncPanelToggles();
     try { localStorage.setItem('hx.view', v); } catch (e) {}
     HX.syncPanelToggles();
     HX.emit('view', v);

@@ -144,8 +144,8 @@
           bottomRow = h('div.bottom-row#bottomRow');
           app.insertBefore(bottomRow, dev);
         }
-        if (app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
-        if (app.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
+        if (!skipSave && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+        if (!skipSave && app.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
         const hd = dev.querySelector('.dev-resize');
         bottomRow.append(root, dev);
         if (hd) bottomRow.append(hd);
