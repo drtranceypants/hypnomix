@@ -4,9 +4,69 @@
   const HX = window.HX, S = HX.S, h = HX.h, T = HX.T;
   const app = HX.$('#app');
 
-  /* ── info line (Live's Info View): whatever is under the pointer explains itself ── */
-  HX.info = (txt) => { const el = HX.$('#infoLine'); if (el.textContent !== txt) el.textContent = txt; };
-  document.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-info]'); if (el) { HX.info(el.dataset.info); if (!el.title) el.title = el.dataset.info; } });
+  /* ── unified hover tooltips (replaces bottom status-bar info text so every control explains itself on hover) ── */
+  HX.info = (txt) => { const el = HX.$('#infoLine'); if (el && el.textContent !== txt) el.textContent = txt; };
+  {
+    let tipEl = null, tipTimer = 0, tipTarget = null;
+    const ensureTip = () => {
+      if (!tipEl && document.body) {
+        tipEl = h('div.hx-tooltip', { role: 'tooltip', hidden: true });
+        document.body.append(tipEl);
+      }
+      return tipEl;
+    };
+    const hideTip = () => {
+      if (tipTimer) { clearTimeout(tipTimer); tipTimer = 0; }
+      tipTarget = null;
+      if (tipEl) { tipEl.hidden = true; tipEl.classList.remove('show'); }
+    };
+    const showTip = (el, txt) => {
+      const box = ensureTip();
+      if (!box || !txt || !el || !el.isConnected) return;
+      box.textContent = txt;
+      box.hidden = false;
+      const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 12, top: 40, bottom: 60, width: 40 };
+      const bw = box.offsetWidth || 200;
+      const bh = box.offsetHeight || 28;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      let left = Math.round(r.left + r.width / 2 - bw / 2);
+      left = Math.max(8, Math.min(vw - bw - 8, left));
+      let top = Math.round(r.top - bh - 8);
+      if (top < 8) top = Math.round(r.bottom + 8);
+      if (top + bh > vh - 8) top = Math.max(8, vh - bh - 8);
+      box.style.left = left + 'px';
+      box.style.top = top + 'px';
+      box.classList.add('show');
+    };
+    document.addEventListener('mouseover', (e) => {
+      const el = e.target && e.target.closest ? e.target.closest('[data-info],[title],[data-hx-tip]') : null;
+      if (!el) { hideTip(); return; }
+      if (el.dataset && el.dataset.info) {
+        if (!el.title) el.title = el.dataset.info;
+      }
+      const txt = (el.dataset && (el.dataset.info || el.dataset.hxTip)) || el.getAttribute('title') || '';
+      if (el.hasAttribute && el.hasAttribute('title')) {
+        if (el.dataset && !el.dataset.hxTip) el.dataset.hxTip = el.getAttribute('title');
+        el.removeAttribute('title');
+      }
+      if (!txt) { hideTip(); return; }
+      if (el === tipTarget) return;
+      hideTip();
+      tipTarget = el;
+      tipTimer = setTimeout(() => { tipTimer = 0; showTip(el, txt); }, 320);
+    });
+    document.addEventListener('mouseout', (e) => {
+      if (!tipTarget) return;
+      const rel = e.relatedTarget;
+      if (rel && tipTarget.contains && tipTarget.contains(rel)) return;
+      hideTip();
+    });
+    document.addEventListener('pointerdown', hideTip, true);
+    document.addEventListener('keydown', hideTip, true);
+    window.addEventListener('scroll', hideTip, true);
+    window.addEventListener('blur', hideTip);
+  }
 
   /* ── section show/hide toggles (Ableton-style) ── */
   let djSavedPanels = null;

@@ -509,9 +509,10 @@
     cats: [
       { id: 'sounds', name: 'Sounds', n: 12 }, { id: 'drums', name: 'Drums', n: 8 }, { id: 'inst', name: 'Instruments', n: 9 },
       { id: 'afx', name: 'Audio Effects', n: 16 }, { id: 'mfx', name: 'MIDI Effects', n: 7 }, { id: 'plug', name: 'Plug-ins', n: 7 },
+      { id: 'hx', name: 'HypnoMix Tools', n: 6 },
       { id: 'grooves', name: 'Grooves', n: 7 }, { id: 'clips', name: 'Clips', n: 8 }, { id: 'samples', name: 'Samples', n: 10 },
     ],
-    places: [{ id: 'hx', name: 'HypnoMix Tools', n: 6 }, { id: 'proj', name: 'This Project', n: 7 }, { id: 'snaps', name: 'Snapshots', n: 3 }, { id: 'user', name: 'User Library', n: 3 }],
+    places: [{ id: 'proj', name: 'This Project', n: 7 }, { id: 'snaps', name: 'Snapshots', n: 3 }, { id: 'user', name: 'User Library', n: 3 }],
     items: {
       sounds: [
         { name: 'Analog Pad · Dusk', cat: 'Pads', type: 'Built-in', sub: 'Pad' },

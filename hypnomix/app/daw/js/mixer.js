@@ -132,8 +132,21 @@
     return btn;
   }
 
-  /* ── clear all solos button in the top bar ── */
+  /* ── clear all solos & unmute all ── */
   let clearSoloBound = false;
+  let showIns = HX.prefs ? HX.prefs.get('mxShowIns', true) !== false : true;
+  let showSends = HX.prefs ? HX.prefs.get('mxShowSends', true) !== false : true;
+  let showXf = HX.prefs ? HX.prefs.get('mxShowXf', true) !== false : true;
+
+  HX.unmuteAll = function () {
+    if (!S.session) return;
+    const muted = HX.allTracks().filter((t) => !t.isMaster && t.mute);
+    if (!muted.length) return;
+    const ops = muted.map((t) => ({ trackId: t.id, param: 'mute', before: true, after: false }));
+    if (HX.commit) HX.commit('Unmute all tracks', ops);
+    else muted.forEach((t) => HX.edit({ trackId: t.id, param: 'mute' }, false, 'Unmute ' + t.name));
+    syncClearSolo();
+  };
   function bindClearSolo() {
     const btn = HX.$('#btnClearSolo');
     if (btn && !clearSoloBound) {
@@ -143,13 +156,25 @@
     syncClearSolo();
   }
   function syncClearSolo() {
-    const btn = HX.$('#btnClearSolo');
-    if (!btn || !S.session) return;
-    const any = HX.allTracks().some((t) => !t.isMaster && t.solo);
-    btn.classList.toggle('on', any);
-    btn.disabled = !any;
-    btn.setAttribute('aria-pressed', String(any));
+    if (!S.session) return;
+    const anySolo = HX.allTracks().some((t) => !t.isMaster && t.solo);
+    const anyMute = HX.allTracks().some((t) => !t.isMaster && t.mute);
+    ['#btnClearSolo', '#mxClearSolo', '#sesClearSolo'].forEach((sel) => {
+      const b = HX.$(sel);
+      if (!b) return;
+      b.classList.toggle('on', anySolo);
+      b.disabled = !anySolo;
+      b.setAttribute('aria-pressed', String(anySolo));
+    });
+    ['#mxUnmuteAll', '#sesUnmuteAll'].forEach((sel) => {
+      const b = HX.$(sel);
+      if (!b) return;
+      b.classList.toggle('on', anyMute);
+      b.disabled = !anyMute;
+      b.setAttribute('aria-pressed', String(anyMute));
+    });
   }
+  HX.syncMuteSoloButtons = syncClearSolo;
 
   function render() {
     if (!root) return;
@@ -180,11 +205,18 @@
     if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
     const widthVal = h('span.hx-width-val', null, curStripW + 'px');
+    const resetMixWidth = () => {
+      fixedStripW = false;
+      root.classList.remove('fixed-w');
+      if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
+      if (HX.prefs) HX.prefs.set('mixStripW', null);
+      raf(syncFitWidth);
+    };
     const widthSlider = h('input.hx-width-slider#mixWidthSlider', {
       type: 'range', min: '80', max: '320', step: '2', value: String(curStripW),
       'aria-label': 'Mixer track width',
-      title: 'Drag to narrow or widen mixer tracks (80px–320px) · double-click to fill window',
-      'data-info': 'Narrow or widen mixer channel strips (80px–320px) · double-click to fill window',
+      title: 'Drag to narrow or widen mixer tracks (80px–320px) · double-click or click Fit to fill window',
+      'data-info': 'Narrow or widen mixer channel strips (80px–320px) · double-click or click Fit to fill window',
       oninput: (e) => {
         const w = Math.max(80, Math.min(320, parseInt(e.target.value, 10) || defaultStripW));
         fixedStripW = true;
@@ -193,14 +225,14 @@
         widthVal.textContent = w + 'px';
         if (HX.prefs) HX.prefs.set('mixStripW', w);
       },
-      ondblclick: () => {
-        fixedStripW = false;
-        root.classList.remove('fixed-w');
-        if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
-        if (HX.prefs) HX.prefs.set('mixStripW', null);
-        raf(syncFitWidth);
-      },
+      ondblclick: resetMixWidth,
     });
+    const widthFitBtn = h('button.hx-width-fit#mixWidthFitBtn', {
+      type: 'button',
+      'aria-label': 'Fit all mixer channels to window width',
+      'data-info': 'Fit all mixer channels evenly across the viewer width',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); resetMixWidth(); },
+    }, 'Fit');
     const syncFitWidth = () => {
       if (fixedStripW) return;
       const first = root && root.querySelector('.strip:not(.master)');
@@ -211,15 +243,74 @@
         widthVal.textContent = w + 'px';
       }
     };
-    const widthCtl = h('label.hx-width-ctl', null, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal);
+    const widthCtl = h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Mixer track width' }, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal, widthFitBtn);
+    root.classList.toggle('mx-hide-ins', !showIns);
+    root.classList.toggle('mx-hide-sends', !showSends);
+    root.classList.toggle('mx-hide-xf', !showXf);
+    const secBtn = (label, active, info, onClick) => h('button.btn.ghost.mx-bar-btn.mx-sec-btn' + (active ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(!!active), 'data-info': info, title: info, onclick: onClick,
+    }, label);
+    const insTog = secBtn('Inserts', showIns, 'Show/hide plugin insert slots on mixer strips', () => {
+      showIns = !showIns;
+      root.classList.toggle('mx-hide-ins', !showIns);
+      insTog.classList.toggle('on', showIns); insTog.setAttribute('aria-pressed', String(showIns));
+      HX.prefs && HX.prefs.set('mxShowIns', showIns);
+      raf(syncStripGrid);
+    });
+    const sendsTog = secBtn('Sends', showSends, 'Show/hide Sends & Pan section on mixer strips', () => {
+      showSends = !showSends;
+      root.classList.toggle('mx-hide-sends', !showSends);
+      sendsTog.classList.toggle('on', showSends); sendsTog.setAttribute('aria-pressed', String(showSends));
+      HX.prefs && HX.prefs.set('mxShowSends', showSends);
+      raf(syncStripGrid);
+    });
+    const ioTog = HX.ioRouting ? HX.ioRouting.renderToggleButton() : null;
+    const dBtn = h('button.btn.ghost.mx-bar-btn.mx-sec-btn.mx-delay-tog' + (showDelay ? '.on' : ''), {
+      id: 'btnTrackDelay',
+      type: 'button',
+      'aria-label': 'Track delay',
+      'aria-pressed': String(showDelay),
+      title: 'Show/hide per-track delay offset (-500 to +500 ms)',
+      'data-info': 'Track delay (D) · show/hide per-track -500 to +500 ms delay offset',
+      onclick: () => HX.toggleTrackDelay(),
+    }, 'Delay');
+    const xfTog = secBtn('X-Fade', showXf, 'Show/hide A/B crossfader assignments & master crossfader', () => {
+      showXf = !showXf;
+      root.classList.toggle('mx-hide-xf', !showXf);
+      xfTog.classList.toggle('on', showXf); xfTog.setAttribute('aria-pressed', String(showXf));
+      HX.prefs && HX.prefs.set('mxShowXf', showXf);
+      raf(syncStripGrid);
+    });
+    const secGrp = h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mixer sections' }, insTog, sendsTog, ioTog, dBtn, xfTog);
+
+    const clearSoloBtn = h('button.btn.ghost.mx-bar-btn.mx-solo-clr#mxClearSolo', {
+      type: 'button', title: 'Clear all soloed tracks', 'data-info': 'Clear Solo on all channels',
+      onclick: () => HX.clearAllSolos && HX.clearAllSolos(),
+    }, 'Clear Solo');
+    const unmuteAllBtn = h('button.btn.ghost.mx-bar-btn.mx-mute-clr#mxUnmuteAll', {
+      type: 'button', title: 'Unmute all muted tracks', 'data-info': 'Unmute all muted channels',
+      onclick: () => HX.unmuteAll && HX.unmuteAll(),
+    }, 'Unmute All');
+    const safetyGrp = h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mute and solo reset' }, clearSoloBtn, unmuteAllBtn);
+
+    const addTrkBtn = h('button.btn.ghost.mx-bar-btn', {
+      type: 'button', title: 'Insert a new audio track', 'data-info': 'Add a new Audio track to the session',
+      onclick: () => HX.addTrack && HX.addTrack('audio'),
+    }, '+ Track');
+    const addRetBtn = h('button.btn.ghost.mx-bar-btn', {
+      type: 'button', title: 'Insert a new Return / Bus channel', 'data-info': 'Add a new Return / Bus channel',
+      onclick: () => HX.addTrack && HX.addTrack('bus'),
+    }, '+ Return');
+    const addGrp = h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Add channels' }, addTrkBtn, addRetBtn);
+
     const streamAddEl = (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) ? HX.streamOut.renderAddButton() : null;
     const resetPkBtn = h('button.btn.ghost.mx-bar-btn', {
       type: 'button',
       'data-info': 'Reset peak holds on all mixer strips and Master',
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
-    const mxBarRight = h('div.mx-bar-right', null, streamAddEl, resetPkBtn);
-    const mxBar = h('div.mx-bar', null, filterInp, widthCtl, mxBarRight);
+    const mxBarRight = h('div.mx-bar-right', null, addGrp, streamAddEl, resetPkBtn);
+    const mxBar = h('div.mx-bar', null, filterInp, widthCtl, secGrp, safetyGrp, mxBarRight);
     const mxRow = h('div.mx-row');
     const mx = h('div.mx', null, mxRow);
     S.session.tracks.forEach((t, i) => {
@@ -236,17 +327,8 @@
     });
     mxRow.append(h('div.mx-gap'));
     mxRow.append(strip(S.session.master, 'M', 'master'));
-    const dBtn = h('button.tbtn.mx-delay-tog' + (showDelay ? '.on' : ''), {
-      id: 'btnTrackDelay',
-      type: 'button',
-      'aria-label': 'Track delay',
-      'aria-pressed': String(showDelay),
-      'data-info': 'Track delay (D) · show/hide per-track -500 to +500 ms delay offset',
-      onclick: () => HX.toggleTrackDelay(),
-    }, 'D');
-    mxRow.append(h('div.mx-toggles', null, dBtn));
-    if (HX.ioRouting) mxRow.append(h('div.mx-tools', null, HX.ioRouting.renderToggleButton()));
     root.append(mxBar, mx);
+    syncClearSolo();
     if (mxRO) { mxRO.disconnect(); mxRO = null; }
     if (typeof ResizeObserver !== 'undefined') {
       mxRO = new ResizeObserver(() => { syncStripGrid(); syncFitWidth(); });
@@ -568,7 +650,7 @@
   }
 
   HX.on('param', (op) => {
-    if (op.param === 'solo') syncClearSolo();
+    if (op.param === 'solo' || op.param === 'mute') syncClearSolo();
     if (op.param === 'devOn') return render();
     if (op.param === 'crossfader') { S.session && S.session.master && sync(S.session.master); return; }
     const t = HX.track(op.trackId); t && sync(t);

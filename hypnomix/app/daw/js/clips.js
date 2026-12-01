@@ -150,14 +150,74 @@
       }
       if (save && HX.prefs) HX.prefs.set('sesColW', colMinW);
     };
+    const resetSesWidth = () => { applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); };
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
       type: 'range', min: '68', max: '320', step: '2', value: String(colMinW),
       'aria-label': 'Session track width',
-      title: 'Drag to narrow or widen Session track columns (68px–320px) · double-click to fill window',
-      'data-info': 'Narrow or widen Session View columns (68px–320px) · double-click to fill window',
+      title: 'Drag to narrow or widen Session track columns (68px–320px) · double-click or click Fit to fill window',
+      'data-info': 'Narrow or widen Session View columns (68px–320px) · double-click or click Fit to fill window',
       oninput: (e) => applyColW(parseInt(e.target.value, 10), true, true),
-      ondblclick: () => { applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); },
+      ondblclick: resetSesWidth,
     });
+    const sesWidthFitBtn = h('button.hx-width-fit#sesWidthFitBtn', {
+      type: 'button',
+      'aria-label': 'Fit all Session tracks to window width',
+      'data-info': 'Fit all Session track columns evenly across the viewer width',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); resetSesWidth(); },
+    }, 'Fit');
+    let showSesMix = HX.prefs ? HX.prefs.get('sesShowMix', true) !== false : true;
+    let showSesKnobs = HX.prefs ? HX.prefs.get('sesShowKnobs', true) !== false : true;
+    root.classList.toggle('sg-hide-mix', !showSesMix);
+    root.classList.toggle('sg-hide-knobs', !showSesKnobs);
+    const sesMixBtn = h('button.btn.ghost.sg-bar-btn.mx-sec-btn' + (showSesMix ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(showSesMix),
+      title: 'Show or hide the bottom Session mixer strip',
+      'data-info': 'Show/hide the Session View bottom mixer strip',
+      onclick: () => {
+        showSesMix = !showSesMix;
+        root.classList.toggle('sg-hide-mix', !showSesMix);
+        sesMixBtn.classList.toggle('on', showSesMix); sesMixBtn.setAttribute('aria-pressed', String(showSesMix));
+        HX.prefs && HX.prefs.set('sesShowMix', showSesMix);
+      },
+    }, 'Mixer');
+    const sesKnobsBtn = h('button.btn.ghost.sg-bar-btn.mx-sec-btn' + (showSesKnobs ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(showSesKnobs),
+      title: 'Show or hide Reverb / Delay / Pan knobs in Session mixer',
+      'data-info': 'Show/hide Rev / Dly / Pan knobs in the Session footer',
+      onclick: () => {
+        showSesKnobs = !showSesKnobs;
+        root.classList.toggle('sg-hide-knobs', !showSesKnobs);
+        sesKnobsBtn.classList.toggle('on', showSesKnobs); sesKnobsBtn.setAttribute('aria-pressed', String(showSesKnobs));
+        HX.prefs && HX.prefs.set('sesShowKnobs', showSesKnobs);
+      },
+    }, 'Sends');
+    const sesClearSolo = h('button.btn.ghost.sg-bar-btn.mx-solo-clr#sesClearSolo', {
+      type: 'button', title: 'Clear all soloed tracks', 'data-info': 'Clear Solo on all channels',
+      onclick: () => HX.clearAllSolos && HX.clearAllSolos(),
+    }, 'Clear Solo');
+    const sesUnmuteAll = h('button.btn.ghost.sg-bar-btn.mx-mute-clr#sesUnmuteAll', {
+      type: 'button', title: 'Unmute all muted tracks', 'data-info': 'Unmute all muted channels',
+      onclick: () => HX.unmuteAll && HX.unmuteAll(),
+    }, 'Unmute All');
+    const sesAddTrkBtn = h('button.btn.ghost.sg-bar-btn', {
+      type: 'button', title: 'Add a new track column', 'data-info': 'Insert a new Audio track column',
+      onclick: () => HX.addTrack && HX.addTrack('audio'),
+    }, '+ Track');
+    const captureSceneBtn = h('button.btn.ghost.sg-bar-btn', {
+      type: 'button', title: 'Capture currently playing clips into a new scene row',
+      'data-info': 'Capture and Insert Scene from currently playing clips',
+      onclick: () => {
+        if (!S.scenes || engine) return;
+        const slots = S.session.tracks.map((t, ti) => {
+          const L = S.launched && S.launched[t.id];
+          const src = L && S.scenes[L.scene] && S.scenes[L.scene].slots[ti];
+          return src ? Object.assign({}, src) : null;
+        });
+        S.scenes.push({ name: 'Captured ' + (S.scenes.length + 1), len: 16, slots });
+        render();
+        HX.toast && HX.toast('Captured playing clips into new scene', 2200);
+      },
+    }, 'Capture Scene');
     const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Insert a new empty scene row at the bottom of Session View',
       onclick: () => {
@@ -171,9 +231,10 @@
       onclick: () => { if (engine) HX.stopAllClips && HX.stopAllClips(); else Object.keys(S.launched).forEach(HX.stopTrackClip); },
     }, '■ Stop All');
     sgBar = h('div.sg-bar', null,
-      h('label.hx-width-ctl', null, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal),
-      h('span', { style: { marginLeft: 'auto' } }),
-      addSceneBtn, stopAllBtn);
+      h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Session track width' }, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal, sesWidthFitBtn),
+      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn),
+      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mute and solo reset' }, sesClearSolo, sesUnmuteAll),
+      h('div.mx-bar-right', null, sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn));
     scrollBox = h('div.sg-scroll', null, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
     if (typeof ResizeObserver === 'function') {
@@ -182,6 +243,7 @@
     root._syncFitSlider = syncFitSlider;
     root.append(sgBar, scrollBox, propsPanel, strip, mix);
     render();
+    if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncFitSlider);
   };
 

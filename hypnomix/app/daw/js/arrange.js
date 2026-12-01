@@ -387,18 +387,32 @@
     const topLeft = h('div', { style: { position: 'relative', overflow: 'hidden' } }, topCv, phTop);
     /* a button of the tools: its words in the status line (data-info) and as a tooltip (title), so it explains itself on hover */
     const tool = (sel, label, info, fn, attrs) => h('button.btn.ghost' + sel, Object.assign({ type: 'button', title: info, 'data-info': info, onclick: fn }, attrs || {}), label);
-    const ZOOM_MIN = 4, ZOOM_MAX = 120;
-    const zoomToSlider = (z) => Math.round(HX.clamp(Math.log(HX.clamp(z || 18, ZOOM_MIN, ZOOM_MAX) / ZOOM_MIN) / Math.log(ZOOM_MAX / ZOOM_MIN), 0, 1) * 100);
-    const sliderToZoom = (v) => ZOOM_MIN * Math.pow(ZOOM_MAX / ZOOM_MIN, HX.clamp(v / 100, 0, 1));
+    const ZOOM_MAX = 120;
+    const minZoomForSlider = () => {
+      const w = (lanesWrap && lanesWrap.clientWidth) || 600;
+      const len = Math.max(32, (S.session && S.session.lengthBeats) || 320);
+      return Math.max(0.2, Math.min(1.2, ((w - 16) / len) * 0.85));
+    };
+    const zoomToSlider = (z) => {
+      const zMin = minZoomForSlider();
+      return Math.round(HX.clamp(Math.log(HX.clamp(z || 18, zMin, ZOOM_MAX) / zMin) / Math.log(ZOOM_MAX / zMin), 0, 1) * 100);
+    };
+    const sliderToZoom = (v) => {
+      const zMin = minZoomForSlider();
+      return zMin * Math.pow(ZOOM_MAX / zMin, HX.clamp(v / 100, 0, 1));
+    };
     zoomSliderEl = h('input.hx-width-slider#arrWidthSlider', {
       type: 'range', min: '0', max: '100', step: '1', value: String(zoomToSlider(S.ui.zoom)),
       'aria-label': 'Arrangement track width (horizontal zoom)',
-      title: 'Drag to widen or narrow Arrangement tracks · double-click to Fit',
-      'data-info': 'Widen or narrow Arrangement tracks horizontally · double-click to fit the whole song',
+      title: 'Drag left to fit all clips in view, right to zoom in · double-click to Fit',
+      'data-info': 'Widen or narrow Arrangement tracks horizontally (full song to beat detail) · double-click to Fit',
       oninput: (e) => {
+        const zMin = minZoomForSlider();
         const target = sliderToZoom(parseFloat(e.target.value) || 0);
-        const cur = S.ui.zoom || 18;
-        if (cur > 0) zoomBy(target / cur);
+        S.ui.zoom = HX.clamp(target, zMin, ZOOM_MAX);
+        clampScroll();
+        A.dirty = true;
+        HX.peaks && HX.peaks.hold && HX.peaks.hold();
       },
       ondblclick: () => HX.zoomFit(),
     });
@@ -2012,8 +2026,10 @@
       A.dirty = false;
       draw();
       if (zoomSliderEl && document.activeElement !== zoomSliderEl) {
-        const z = HX.clamp(S.ui.zoom || 18, 4, 120);
-        zoomSliderEl.value = String(Math.round(Math.log(z / 4) / Math.log(120 / 4) * 100));
+        const len = Math.max(32, (S.session && S.session.lengthBeats) || 320);
+        const zMin = Math.max(0.2, Math.min(1.2, ((w - 16) / len) * 0.85));
+        const z = HX.clamp(S.ui.zoom || 18, zMin, 120);
+        zoomSliderEl.value = String(Math.round(Math.log(z / zMin) / Math.log(120 / zMin) * 100));
       }
       if (hScrollEl && document.activeElement !== hScrollEl) {
         const maxScroll = Math.max(0, (S.session.lengthBeats || 64) - w / Math.max(1, S.ui.zoom) + 8);
