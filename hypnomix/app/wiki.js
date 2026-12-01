@@ -9,9 +9,9 @@ try {
 
 (function () {   // the tab's own look, on top of the page's styles
   const st = document.createElement('style');
-  st.textContent = `main:has(.wiki){max-width:1180px}
-  .wiki{display:grid;grid-template-columns:250px 1fr;gap:28px;align-items:start}
-  .wiki aside{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding-right:6px}
+  st.textContent = `main:has(.wiki){max-width:min(calc(1180px * var(--ui-scale, 1)), 96vw)}
+  .wiki{display:grid;grid-template-columns:clamp(240px, calc(245px * var(--ui-scale, 1)), 340px) minmax(0, 1fr);gap:28px;align-items:start}
+  .wiki aside{position:sticky;top:calc(var(--hh,64px) + 12px);max-height:calc(100vh - var(--hh,64px) - 24px);overflow:auto;padding-right:6px}
   .wiki aside input{width:100%;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
   .wiki aside h4{margin:16px 0 4px;font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
   .wiki aside a{display:block;padding:4px 8px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:.93rem;cursor:pointer}
@@ -25,8 +25,8 @@ try {
   .wa img,.wa video{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:var(--card)}
   .wa figure{margin:16px 0}.wa figcaption{color:var(--mute);font-size:.88rem;margin-top:6px}
   .wa .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wa .pair figure{margin:0}
-  .wa ol.steps li,.wa ul.steps li{margin:6px 0}.wa a{color:var(--accent)}
-  .wa code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:.9em}
+  .wa ol.steps li,.wa ul.steps li{margin:6px 0}.wa a{color:var(--accent);overflow-wrap:anywhere}
+  .wa code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:.9em;overflow-wrap:anywhere}
   .wa pre{background:#1d1b18;color:#ece8df;border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:.84rem;line-height:1.5;position:relative;white-space:pre;max-height:none}
   .wa .term pre{padding-top:34px}
   .wa pre code{background:none;border:0;padding:0;color:inherit}.wa pre .c{color:#a09a8e}.wa pre .p{color:#e9b4b0;user-select:none}

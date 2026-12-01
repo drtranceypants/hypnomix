@@ -77,12 +77,14 @@
       b.setAttribute('aria-pressed', String(on));
     });
     const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.15;
-    const valEl = popEl.querySelector('[data-scale-val]');
-    if (valEl) valEl.textContent = Math.round(curVal * 100) + '%';
-    const decBtn = popEl.querySelector('[data-scale-delta="-0.05"]');
-    const incBtn = popEl.querySelector('[data-scale-delta="0.05"]');
-    if (decBtn) decBtn.disabled = curVal <= 0.851;
-    if (incBtn) incBtn.disabled = curVal >= 1.499;
+    if (popEl.querySelector) {
+      const valEl = popEl.querySelector('[data-scale-val]');
+      if (valEl) valEl.textContent = Math.round(curVal * 100) + '%';
+      const decBtn = popEl.querySelector('[data-scale-delta="-0.05"]');
+      const incBtn = popEl.querySelector('[data-scale-delta="0.05"]');
+      if (decBtn) decBtn.disabled = curVal <= 0.851;
+      if (incBtn) incBtn.disabled = curVal >= 1.499;
+    }
     popEl.querySelectorAll('[data-scale-pick]').forEach((b) => {
       const on = !document.documentElement.dataset.customScale && document.documentElement.dataset.scale === b.dataset.scalePick;
       b.classList.toggle('on', on);

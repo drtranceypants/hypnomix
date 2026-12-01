@@ -7,11 +7,11 @@ const ST = {data: null, q: '', kind: '', fmt: '', lic: '', mine: false, mpe: fal
 
 (function () {
   const st = document.createElement('style');
-  st.textContent = `main:has(.store){max-width:1120px}
+  st.textContent = `main:has(.store){max-width:min(calc(1120px * var(--ui-scale, 1)), 96vw)}
   .store .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 6px}
   .store .filters input[type=search]{flex:2 1 240px;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
   .store .filters select{flex:0 1 160px;min-width:120px}
-  .store .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-top:12px}
+  .store .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 20rem),1fr));gap:12px;margin-top:12px}
   .store .it{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;min-width:0}
   .store .it.inst{border-color:var(--ok)}
   .store .it h3{margin:0;font-size:1.05rem;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}

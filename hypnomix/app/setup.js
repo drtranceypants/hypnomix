@@ -2,31 +2,36 @@
 // Uses the page's own helpers: $, esc, get, post, go.
 (() => {
 const css = `
-#su{position:fixed;inset:0;z-index:50;background:rgba(20,18,16,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:4vh 12px;scroll-padding-bottom:84px}
-#su .box{background:var(--card);color:var(--ink);width:min(880px,100%);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.35);padding:26px 28px 22px}
-#su h2{margin:0 0 4px;font-size:1.45rem}#su .sub{color:var(--mute);margin:0 0 18px}
-#su .steps{display:flex;gap:6px;margin:0 0 18px;flex-wrap:wrap}#su .steps span{font-size:.78rem;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
-#su .steps span.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-#su .modes{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:700px){#su .modes{grid-template-columns:1fr}}
-#su .mode{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit}
+#su{position:fixed;inset:0;z-index:50;background:rgba(20,18,16,.62);display:flex;align-items:center;justify-content:center;overflow:hidden;padding:4vh 12px;scroll-padding-bottom:84px}
+#su .box{background:var(--card);color:var(--ink);width:min(calc(900px * var(--ui-scale, 1)), 96vw);max-height:92vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.4);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line)}
+#su .su-head{flex:none;padding:16px 24px 12px;border-bottom:1px solid var(--line);background:var(--card)}
+#su .su-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 22px}
+#su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25}#su .sub{color:var(--mute);margin:0 0 16px;font-size:.94rem}
+#su .steps{display:flex;gap:6px;margin:0;flex-wrap:wrap}#su .steps span{font-size:.76rem;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+#su .steps span.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+#su .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:14px}
+#su .modes .mode:last-child:nth-child(odd){grid-column:1 / -1}
+#su .mode{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit;min-width:0;gap:4px}
 #su .mode:hover{border-color:var(--accent)}#su .mode.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
-#su .mode b{font-size:1.05rem}#su .mode .tag{display:inline-block;margin-left:6px;font-size:.72rem;color:var(--accent);font-weight:600}
-#su .mode p{margin:6px 0;font-size:.93rem}#su .cost{font-size:.85rem;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 9px;margin:8px 0}
-#su ul{margin:4px 0 0 0;padding-left:18px;font-size:.88rem}#su li{margin:2px 0}#su .pro li::marker{content:"+ ";color:var(--ok)}#su .con li::marker{content:"− ";color:var(--hi)}
-#su .two{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}@media(max-width:700px){#su .two{grid-template-columns:1fr}}
-#su .pills{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}#su .pills button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:99px;padding:5px 12px;cursor:pointer;font:inherit;font-size:.9rem}
+#su .mode b{font-size:1.02rem;line-height:1.3}#su .mode .tag{display:inline-block;align-self:flex-start;margin:2px 0 4px;padding:2px 9px;border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));border-radius:99px;font-size:.72rem;color:var(--accent);font-weight:600;line-height:1.35}
+#su .mode p{margin:4px 0;font-size:.88rem;line-height:1.45}#su .mode code{font:.86em ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+#su .cost{font-size:.82rem;line-height:1.4;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:6px 0}
+#su ul{margin:2px 0 0 0;padding-left:16px;font-size:.83rem;line-height:1.4}#su li{margin:3px 0}#su .pro li::marker{content:"+ ";color:var(--ok)}#su .con li::marker{content:"− ";color:var(--hi)}
+#su .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11.5rem),1fr));gap:8px 16px;margin-top:2px}
+#su .pills{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}#su .pills button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:99px;padding:5px 12px;cursor:pointer;font:inherit;font-size:.88rem}
 #su .pills button.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 #su ol{padding-left:20px;margin:6px 0 12px}#su ol li{margin:4px 0}
 #su label.f{display:block;font-size:.8rem;color:var(--mute);margin:10px 0 3px}
 #su input[type=text],#su input[type=password]{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-#su .chk{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:.93rem}
-#su .msg{margin:10px 0;padding:9px 12px;border-radius:8px;font-size:.92rem}#su .msg.ok{background:rgba(47,111,79,.12);color:var(--ok)}#su .msg.bad{background:rgba(179,38,30,.1);color:var(--hi)}
+#su .chk{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:.9rem}
+#su .msg{margin:10px 0;padding:9px 12px;border-radius:8px;font-size:.9rem}#su .msg.ok{background:rgba(47,111,79,.12);color:var(--ok)}#su .msg.bad{background:rgba(179,38,30,.1);color:var(--hi)}
 #su pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;font-size:.82rem;margin:6px 0}
-#su .nav{display:flex;justify-content:space-between;gap:10px;margin-top:20px;border-top:1px solid var(--line);padding-top:14px;position:sticky;bottom:0;background:var(--card);padding-bottom:10px}
-#su .nav button,#su .act{border:0;border-radius:9px;padding:9px 16px;font:inherit;cursor:pointer}
-#su .primary{background:var(--accent);color:var(--accent-ink)}#su .ghost{background:transparent;color:var(--mute);border:1px solid var(--line)!important}
+#su .nav{flex:none;position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:12px 24px;background:var(--card);margin:0}
+#su .nav > div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#su .nav button,#su .act{border:0;border-radius:9px;padding:8px 16px;min-height:0;font:inherit;font-size:.92rem;cursor:pointer}
+#su .primary{background:var(--accent);color:var(--accent-ink);font-weight:600}#su .ghost{background:transparent;color:var(--mute);border:1px solid var(--line)!important}
 #su .act{background:var(--ink);color:var(--card);margin-top:4px}#su .act:disabled,#su .primary:disabled{opacity:.45;cursor:default}
-#su a{color:var(--accent)}#su .small{font-size:.85rem;color:var(--mute)}
+#su a{color:var(--accent)}#su .small{font-size:.84rem;color:var(--mute)}
 #su .bar{height:6px;background:var(--line);border-radius:4px;margin:6px 0;overflow:hidden}#su .bar i{display:block;height:100%;background:var(--accent)}`;
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
@@ -83,8 +88,8 @@ function draw() {
   const canNext = (step !== 1 || mode) && (step !== 2 || daw);
   const fk = typeof focusKey === 'function' ? focusKey(d) : null;
   d.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="HypnoMix setup">
-    <div class="steps">${steps().map((s, i) => `<span class="${i === step ? 'on' : ''}">${i + 1}. ${s}</span>`).join('')}</div>
-    ${body}
+    <div class="su-head"><div class="steps">${steps().map((s, i) => `<span class="${i === step ? 'on' : ''}">${i + 1}. ${s}</span>`).join('')}</div></div>
+    <div class="su-body">${body}</div>
     <div class="nav"><div>${step > 0 ? '<button class="ghost" data-su="back">Back</button>' : ''}
       <button class="ghost" data-su="skip">${step === LAST ? 'Close' : 'Skip setup'}</button></div>
       <div>${step < LAST ? `<button class="primary" data-su="next" ${canNext ? '' : 'disabled'}>${step === 0 ? 'Start' : 'Next'}</button>` : '<button class="primary" data-su="finish">Finish</button>'}</div></div></div>`;
@@ -111,10 +116,11 @@ function welcome() {
   <p>On the next steps you can turn on <b>teacher mode</b>: a guided tour of HypnoMix in your DAW if you already engineer, or a 101 crash course from an empty song to a finished master if you're new to audio.</p>`;
 }
 
+const fmtInline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 function choose() {
   return `<h2>How do you want to work?</h2><p class="sub">Costs are rough estimates for one song, from scan to approved fixes (prices checked ${esc(U.prices_checked)}).</p>
   <div class="modes">${U.modes.map(m => `<button class="mode ${mode === m.id ? 'sel' : ''}" data-mode="${m.id}">
-    <b>${esc(m.title)}</b><span class="tag">${esc(m.tag)}</span><p>${esc(m.what)}</p>
+    <b>${esc(m.title)}</b><span class="tag">${esc(m.tag)}</span><p>${fmtInline(m.what)}</p>
     <div class="cost">${esc(m.cost)}</div><div class="two">${list(m.pros, 'pro')}${list(m.cons, 'con')}</div></button>`).join('')}</div>`;
 }
 
@@ -159,15 +165,15 @@ function connect() {
   // desktop
   const c = cliDone || U.cli, win = U.platform === 'windows';
   const folder = c.agent_dir;
-  return `<h2>Let a desktop AI app drive HypnoMix</h2><p class="sub">Claude Code is the one HypnoMix is built and tested with. Codex, Cursor and other agents that read AGENTS.md work too.</p>
-  <ol><li>Get Claude: ${ext('https://claude.com/download', 'claude.com/download')} (the desktop app includes Claude Code in its <b>Code</b> tab) and a Pro or Max plan, or install Claude Code for the terminal (${ext('https://claude.com/product/claude-code', 'claude.com/product/claude-code')}).</li>
-  <li>Click the button below: it makes a <code>hypnomix</code> command that runs this app's own copy, and an <b>AI agent</b> folder with the instructions the agent reads.</li></ol>
+  return `<h2>Let a desktop AI app drive HypnoMix</h2><p class="sub">Recommended to start ($20 / month): <b>Claude Code (Opus 5.5)</b> or <b>Google Antigravity (Neon 4)</b>. Codex, Cursor and other agents that read AGENTS.md work too.</p>
+  <ol><li>Choose a desktop agent (both start at $20 / month): <b>Claude Code (Opus 5.5)</b> via ${ext('https://claude.com/download', 'claude.com/download')} / ${ext('https://claude.com/product/claude-code', 'claude.com/product/claude-code')}, or <b>Google Antigravity (Neon 4)</b> via ${ext('https://antigravity.google', 'antigravity.google')}.</li>
+  <li>Click the button below: it makes a <code>hypnomix</code> command that runs this app's own copy, and an <b>AI agent</b> folder with the instructions (<code>CLAUDE.md</code> and <code>AGENTS.md</code>) the agent reads.</li></ol>
   <button class="act" data-su="cli" ${busy ? 'disabled' : ''}>${c.agent_ready ? 'Make them again' : 'Make the command and folder'}</button>
   ${c.agent_ready ? `<div class="msg ok">Ready. Command: <code>${esc(c.command || c.shim)}</code><br>Folder: <code>${esc(folder)}</code></div>
   ${!c.on_path && !win ? `<p class="small">So that <code>hypnomix</code> works in Terminal, run this once, then open a new Terminal window:</p><pre>echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc</pre>` : ''}
-  <b>Then</b><ol><li><b>Claude desktop app</b>: open the <b>Code</b> tab, choose the folder above, and say: <i>"Read CLAUDE.md, run hypnomix doctor, then scan my song: (drag the .als file in)"</i>.</li>
-  <li><b>Terminal</b>: <pre>${win ? `cd "${esc(folder)}"\nclaude` : `cd "${esc(folder)}" && claude`}</pre></li>
-  <li><b>Other agents</b>: open that folder in it; it reads AGENTS.md.</li></ol>` : ''}${msgHtml()}
+  <b>Then</b><ol><li><b>Claude Code (Opus 5.5)</b>: open the <b>Code</b> tab in the Claude desktop app (or run <code>cd "${esc(folder)}" && claude</code>), choose the folder above, and say: <i>"Read CLAUDE.md, run hypnomix doctor, then scan my song: (drag the .als file in)"</i>.</li>
+  <li><b>Google Antigravity (Neon 4)</b>: open the folder above as your workspace and say: <i>"Read AGENTS.md, run hypnomix doctor, then scan my song"</i>.</li>
+  <li><b>Other agents (Codex, Cursor, etc.)</b>: open that folder in it; it reads <code>AGENTS.md</code>.</li></ol>` : ''}${msgHtml()}
   ${c.agent_ready && c.skills && c.skills.length ? `<p class="small">Claude Code finds the HypnoMix skills in the folder on its own (${c.skills.map(esc).join(', ')}): for a new song, ask for a <b>first pass</b>.</p>` : ''}
   <p class="small">The app stays useful alongside: review findings with the A/B players while the agent works. The optional extras (reference matching, your own plug-ins, stem separation) are on the <b>Extras</b> step.</p>`;
 }

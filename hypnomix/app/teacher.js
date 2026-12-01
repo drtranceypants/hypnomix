@@ -5,14 +5,18 @@ const T = {st: null, daw: '', level: '', at: '', pending: null, result: {}, busy
 
 (function () {
   const st = document.createElement('style');
-  st.textContent = `main:has(.teach){max-width:1120px}
-  .teach{display:grid;grid-template-columns:260px 1fr;gap:26px;align-items:start}
+  st.textContent = `main:has(.teach){max-width:min(calc(1120px * var(--ui-scale, 1)), 96vw)}
+  .teach{display:grid;grid-template-columns:clamp(240px, calc(245px * var(--ui-scale, 1)), 340px) minmax(0, 1fr);gap:26px;align-items:start}
   .teach aside{position:sticky;top:calc(var(--hh,49px) + 12px);max-height:calc(100vh - var(--hh,49px) - 24px);overflow:auto;padding-right:4px}
   .teach aside h4{margin:16px 0 4px;font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
   .teach aside a{display:flex;gap:8px;padding:4px 8px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:.93rem;cursor:pointer}
   .teach aside a:hover{background:var(--card)}.teach aside a.on{background:var(--card);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)}
   .teach aside a i{font-style:normal;width:1.1em;color:var(--mute)}.teach aside a.done i{color:var(--ok)}
-  .teach .daws{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px}.teach .daws button.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .teach .daws{display:flex;flex-direction:column;gap:5px;margin:0 0 10px}
+  .teach .daws button{width:100%;text-align:left;font-size:.86rem;line-height:1.3;padding:7px 11px;min-height:0}
+  .teach .daws button.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+  .card .daws{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .teach aside .card{padding:12px 14px;margin:10px 0}.teach aside .card button{width:100%;text-align:center;font-size:.86rem;padding:7px 11px;min-height:0}
   .lesson{min-width:0;line-height:1.6}.lesson .no{color:var(--accent);font-size:.78rem;letter-spacing:.14em;text-transform:uppercase}
   .lesson h1{font-size:1.7rem;margin:2px 0 10px;scroll-margin-top:calc(var(--hh,49px) + 12px)}.lesson h3{font-size:1rem;margin:22px 0 6px}
   .lesson dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0}.lesson dt{font-weight:600}.lesson dd{margin:0}
