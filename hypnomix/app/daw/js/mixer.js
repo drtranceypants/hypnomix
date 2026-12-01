@@ -5,6 +5,7 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const INS_DEFAULT_SLOTS = 5;
+  const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : fn());
   let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
 
   function scrollToFaders() {
@@ -215,7 +216,7 @@
     if (sy != null && hasAutoScrolled) {
       mx.scrollTop = sy;
     } else if (S.ui.view === 'mixer') {
-      requestAnimationFrame(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
+      raf(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
     }
     if (hadFilterFocus && filterInp.focus) {
       filterInp.focus();
@@ -256,10 +257,10 @@
   HX.on('view', (v) => {
     closePop();
     if (v === 'mixer') {
-      requestAnimationFrame(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
+      raf(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
     }
   });
-  HX.on('theme', () => { if (S.ui.view === 'mixer') requestAnimationFrame(syncStripGrid); });
+  HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });
   HX.assignTrackColorToClips = function (t) {
     if (!t || !Array.isArray(t.clips)) return Promise.resolve(0);
     const ops = t.clips
