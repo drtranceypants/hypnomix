@@ -1312,7 +1312,7 @@ class Additions(unittest.TestCase):
         check(lambda by, p: p.update(mpe_level="partial"), "mpe_level is partial or tool")
         check(lambda by, p: by["six-sines"].update(mpe_level="yes"), "mpe_level is partial or tool")
         marks = {it["id"]: C.mpe_mark(it) for it in C.load()["items"] if it.get("mpe")}
-        self.assertEqual(sorted(i for i, m in marks.items() if m == "MPE?"), ["cardinal", "dexed", "plugdata", "vaporizer2"])
+        self.assertEqual(sorted(i for i, m in marks.items() if m == "MPE (partial)"), ["cardinal", "dexed", "plugdata", "vaporizer2"])
         self.assertEqual([i for i, m in marks.items() if m == "MPE tool"], ["mpe-emulator"])
         self.assertEqual(sum(m == "MPE" for m in marks.values()), 7)
         self.assertEqual(C.mpe_mark(next(i for i in C.load()["items"] if not i.get("mpe"))), "")
@@ -1346,8 +1346,8 @@ class Additions(unittest.TestCase):
         from hypnomix.store import cli
         page = (Path(C.__file__).resolve().parent.parent / "app" / "store.js").read_text(encoding="utf-8")
         self.assertNotIn("Only items whose maker documents MPE", page)
-        self.assertIn("Only items marked MPE, MPE? or MPE tool", page)
-        self.assertIn("<dt>${it.mpe_level === 'tool' ? 'MPE tool' : it.mpe_level === 'partial' ? 'MPE?' : 'MPE'}</dt>", page)
+        self.assertIn("Only items marked MPE, MPE (partial) or MPE tool", page)
+        self.assertIn("<dt>${it.mpe_level === 'tool' ? 'MPE tool' : it.mpe_level === 'partial' ? 'MPE (partial)' : 'MPE'}</dt>", page)
         self.assertNotIn("only the items whose maker documents MPE", cli.__doc__ or "")
         self.assertNotIn("only items whose maker documents MPE", Path(cli.__file__).read_text(encoding="utf-8"))
 

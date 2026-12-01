@@ -63,11 +63,11 @@ LICENCES = ("GPL-2.0", "GPL-2.0-or-later", "GPL-3.0", "AGPL-3.0", "LGPL-2.1", "L
             "CC-BY-SA-4.0", "freeware")
 OPEN = {"GPL-2.0", "GPL-2.0-or-later", "GPL-3.0", "AGPL-3.0", "LGPL-2.1", "LGPL-3.0", "MIT", "BSD-2-Clause",
         "BSD-3-Clause", "ISC", "Apache-2.0", "MPL-2.0", "CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "CC-BY-SA-3.0", "CC-BY-SA-4.0"}
-MPE_LEVELS = {"partial": "MPE?", "tool": "MPE tool"}   # what the mark reads; no level reads "MPE"
+MPE_LEVELS = {"partial": "MPE (partial)", "tool": "MPE tool"}   # what the mark reads; no level reads "MPE"
 
 
 def mpe_mark(it):
-    """The short mark for an item: "MPE" (the maker documents it), "MPE?" (hinted at, or you build it yourself),
+    """The short mark for an item: "MPE" (the maker documents it), "MPE (partial)" (hinted at, or you build it yourself),
     "MPE tool" (not an instrument), or "" when the item has no MPE field."""
     return (MPE_LEVELS.get(it.get("mpe_level"), "MPE")) if it.get("mpe") else ""
 
@@ -283,7 +283,7 @@ def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, c
     category filters by normalized type/category (accepting plural/common aliases like 'synths', 'soundpacks',
     'loops', 'mixing', 'mastering'); tag filters by a tag; daw filters by DAW compatibility
     (e.g. 'Ableton Live', 'REAPER', 'HypnoMix Studio'); licence 'open' / 'freeware' or an exact id;
-    mpe=True keeps only the items with an MPE mark (MPE, MPE? or MPE tool)."""
+    mpe=True keeps only the items with an MPE mark (MPE, MPE (partial) or MPE tool)."""
     words = [w for w in q.lower().split() if w]
     cat_want = _normalize_category(category)
     tag_want = str(tag or "").strip().lower()

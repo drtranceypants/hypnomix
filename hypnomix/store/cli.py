@@ -8,7 +8,7 @@ only for trying it out).
   hypnomix store                       list everything, with what is installed
   hypnomix store search reverb         search names, makers and descriptions
   hypnomix store search --kind synth --format CLAP --open
-  hypnomix store list --mpe            only the items marked MPE, MPE? or MPE tool (per-note pitch bend, pressure and slide)
+  hypnomix store list --mpe            only the items marked MPE, MPE (partial) or MPE tool (per-note pitch bend, pressure and slide)
   hypnomix store info surge-xt         licence, formats, source, and the exact download it would fetch
   hypnomix store install surge-xt      download (HTTPS, sha256-checked when known), unpack, copy into place
   hypnomix store install surge-xt --replace   also replace copies the store did not install (moved to its trash)
@@ -40,7 +40,7 @@ def _row(it, st):
     s = st.get(it["id"], {})
     mark = "installed " + (s.get("version") or "") if s.get("installed") else ""
     oss = "open source" if it["open_source"] else "freeware"
-    return f"  {it['id']:<26} {it['name']:<34} {it['kind']:<15} {it['licence']:<13} {oss:<12} {C.mpe_mark(it):<9}{mark}"
+    return f"  {it['id']:<26} {it['name']:<34} {it['kind']:<15} {it['licence']:<13} {oss:<12} {C.mpe_mark(it):<14}{mark}"
 
 
 def _parser():
@@ -56,7 +56,7 @@ def _parser():
     ap.add_argument("--daw", default="", help="filter by DAW compatibility (e.g. 'Ableton Live', REAPER, 'HypnoMix Studio')")
     ap.add_argument("--format", default="", choices=[""] + list(C.FORMATS))
     ap.add_argument("--open", action="store_true", help="open-source only")
-    ap.add_argument("--mpe", action="store_true", help="only items marked MPE, MPE? or MPE tool (per-note pitch bend, pressure and slide)")
+    ap.add_argument("--mpe", action="store_true", help="only items marked MPE, MPE (partial) or MPE tool (per-note pitch bend, pressure and slide)")
     ap.add_argument("--licence", default="")
     ap.add_argument("--replace", action="store_true", help="replace copies the store did not install")
     ap.add_argument("--unverified", action="store_true",
