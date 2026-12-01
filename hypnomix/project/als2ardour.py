@@ -89,7 +89,7 @@ LIVE_COLOURS = [
 ]
 DEVICE_NAMES = {
     "Eq8": "EQ Eight", "Compressor2": "Compressor", "GlueCompressor": "Glue Compressor", "StereoGain": "Utility",
-    "MultibandDynamics": "Multiband Dynamics", "AutoFilter": "Auto Filter", "Reverb": "Reverb", "Delay": "Delay",
+    "MultibandDynamics": "Multiband Dynamics", "AutoFilter": "Auto Filter", "AutoFilter2": "Auto Filter", "Reverb": "Reverb", "Delay": "Delay",
     "FilterDelay": "Filter Delay", "Saturator": "Saturator", "Limiter": "Limiter", "Gate": "Gate",
     "AudioEffectGroupDevice": "Audio Effect Rack", "InstrumentGroupDevice": "Instrument Rack",
     "DrumGroupDevice": "Drum Rack", "MidiEffectGroupDevice": "MIDI Effect Rack", "OriginalSimpler": "Simpler",
