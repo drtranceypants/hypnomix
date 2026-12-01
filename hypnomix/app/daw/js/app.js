@@ -1115,7 +1115,7 @@
       ...(HX.batchd ? HX.batchd.templateButtons(sess, act, closePop) : [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     popReturn = document.activeElement || btnC;
-    pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', right: (innerWidth - r.right) + 'px' } },
+    pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', left: Math.min(Math.max(8, r.left), Math.max(8, innerWidth - 328)) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
       stEl, logEl, HX.api.inApp ? sess : null, ctl, outsideRow, err,

@@ -97,7 +97,7 @@
 @media (min-width: 1180px) {
   .topbar .field.pos-bbt, .topbar #btnTap { display: inline-flex; }
 }
-@media (min-width: 1340px) {
+@media (min-width: 1220px) {
   .topbar #cpuMeter { display: inline-flex; }
 }
 @media (max-width: 1260px) {
