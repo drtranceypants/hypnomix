@@ -284,20 +284,96 @@ def _lin_to_db(x, floor=-70.0):
     return 20.0 * math.log10(x)
 
 
-def _rack_macros(rack):
+# Live 12 normalized knob interpolation curves for rack-macro-mapped parameters (verified against Live 12 runtime and
+# Core Library .adg presets): params absent from this map interpolate linearly in raw units.
+_MACRO_SCALES = {
+    ("AutoFilter2", "Filter_Frequency"): "log", ("AutoFilter2", "Lfo_Frequency"): "log",
+    ("AutoFilter2", "Envelope_Attack"): "log", ("AutoFilter2", "Envelope_Release"): "log",
+    ("ChannelEq", "Gain"): "log", ("ChannelEq", "LowShelfGain"): "log", ("ChannelEq", "MidGain"): "log",
+    ("ChannelEq", "MidFrequency"): "log", ("ChannelEq", "HighShelfGain"): "log",
+    ("Chorus2", "Rate"): "log",
+    ("Compressor2", "Attack"): "log", ("Compressor2", "Release"): "pow3",
+    ("Compressor2", "Ratio"): "inv", ("Compressor2", "ExpansionRatio"): "inv",
+    ("Compressor2", "Threshold"): "pow5",
+    ("Delay", "Filter_Frequency"): "log", ("Delay", "DelayLine_TimeL"): "log", ("Delay", "DelayLine_TimeR"): "log",
+    ("Echo", "Filter_HighPassFrequency"): "log", ("Echo", "Filter_LowPassFrequency"): "log",
+    ("Echo", "OutputGain"): "log", ("Echo", "Delay_TimeL"): "pow4", ("Echo", "Delay_TimeR"): "pow4",
+    ("Gate", "Release"): "log", ("Gate", "Threshold"): "pow03",
+    ("MultibandDynamics", "SplitLowMid"): "log", ("MultibandDynamics", "SplitMidHigh"): "log",
+    ("MultibandDynamics", "AttackLow"): "log", ("MultibandDynamics", "AttackMid"): "log", ("MultibandDynamics", "AttackHigh"): "log",
+    ("MultibandDynamics", "ReleaseLow"): "log", ("MultibandDynamics", "ReleaseMid"): "log", ("MultibandDynamics", "ReleaseHigh"): "log",
+    ("Reverb", "BandFreq"): "log", ("Reverb", "DecayTime"): "log", ("Reverb", "PreDelay"): "log",
+    ("Reverb", "RoomSize"): "log", ("Reverb", "ShelfHiFreq"): "log",
+    ("StereoGain", "Gain"): "log", ("StereoGain", "StereoWidth"): "pow2",
+    ("MixerDevice", "Volume"): "fader",
+    ("ParameterA", "Freq"): "log",
+    ("Echo", "Delay_SyncedDivisionL"): "enum", ("Echo", "Delay_SyncedDivisionR"): "enum",
+    ("Echo", "Delay_SyncedSixteenthL"): "enum", ("Echo", "Delay_SyncModeL"): "enum",
+    ("Echo", "Delay_SyncModeR"): "enum", ("Echo", "ChannelMode"): "enum",
+    ("Delay", "DelayLine_SyncedSixteenthL"): "enum", ("Delay", "DelayLine_SyncedSixteenthR"): "enum",
+    ("GlueCompressor", "Attack"): "enum", ("GlueCompressor", "Release"): "enum", ("GlueCompressor", "Ratio"): "enum",
+    ("Compressor2", "Model"): "enum", ("Compressor2", "LookAhead"): "enum",
+    ("AutoFilter2", "Filter_Type"): "enum", ("AutoFilter2", "Filter_Slope"): "enum",
+    ("AutoFilter2", "Lfo_Waveform"): "enum", ("AutoFilter2", "Lfo_TimeMode"): "enum",
+    ("AutoFilter", "FilterType"): "enum", ("Chorus2", "Mode"): "enum",
+    ("Gate", "FlipMode"): "enum", ("Saturator", "Type"): "enum",
+    ("Limiter", "Lookahead"): "enum", ("Limiter", "Mode"): "enum", ("Limiter", "Routing"): "enum",
+}
+_MACRO_POW = {"pow2": 0.5, "pow3": 1.0 / 3.0, "pow4": 0.25, "pow5": 0.2, "pow03": 0.3}
+
+
+def _fader_to_norm(g):
+    """Live mixer volume linear amplitude -> normalized fader position [0..1] (0.85 = 0 dB, 1.0 = +6 dB)."""
+    db = _lin_to_db(g, -70.0)
+    if db <= -70.0:
+        return 0.0
+    if db >= -18.0:
+        return min(1.0, 0.85 + db / 40.0)
+    disc = max(0.0, 48400.0 - 900.0 * (db + 70.0))
+    return (220.0 - math.sqrt(disc)) / 450.0
+
+
+def _norm_to_fader(u):
+    u = min(1.0, max(0.0, u))
+    db = (u - 0.85) * 40.0 if u >= 0.4 else (-70.0 + 220.0 * u - 225.0 * u * u)
+    return 10.0 ** (db / 20.0)
+
+
+def _interp_macro(lo, hi, t, scale):
+    """Interpolate a rack macro in Live's normalized knob space."""
+    if scale == "enum":
+        return float(round(lo + (hi - lo) * t))
+    if scale == "fader" and lo >= 0.0 and hi >= 0.0:
+        u = _fader_to_norm(lo) + (_fader_to_norm(hi) - _fader_to_norm(lo)) * t
+        return _norm_to_fader(u)
+    if scale == "log" and lo > 0.0 and hi > 0.0:
+        return lo * ((hi / lo) ** t)
+    if scale == "inv" and lo > 0.0 and hi > 0.0:
+        inv_lo = 0.0 if lo > 1e10 else 1.0 / lo
+        inv_hi = 0.0 if hi > 1e10 else 1.0 / hi
+        u = inv_lo + (inv_hi - inv_lo) * t
+        return 1e6 if u <= 1e-9 else 1.0 / u
+    if scale in _MACRO_POW and lo >= 0.0 and hi >= 0.0:
+        p = _MACRO_POW[scale]
+        u = (lo ** p) + ((hi ** p) - (lo ** p)) * t
+        return max(0.0, u) ** (1.0 / p)
+    return lo + (hi - lo) * t
+
+
+def _rack_macros(rack, outer_macros=None):
     """Map macro index (0..15) -> (current_value, default_value) in 0..127 from an AudioEffectGroupDevice."""
     out = {}
     for i in range(16):
-        val = _man(rack, f"MacroControls.{i}", None)
+        val = _mman(rack, f"MacroControls.{i}", None, outer_macros)
         if val is not None:
             dflt = _num(rack, f"./MacroDefaults.{i}", val)
             out[i] = (val, dflt)
     return out
 
 
-def _mman(el, name, default, macros=None):
-    """Read parameter `name`, resolving an Ableton Rack macro mapping (<KeyMidi><Channel Value='16'/>) when `macros`
-    is given, otherwise falling back to `<Manual>`."""
+def _mman(el, name, default, macros=None, scale=None):
+    """Read parameter `name`, resolving an Ableton Rack macro mapping (<KeyMidi><Channel Value='16'/>) in Live's
+    normalized knob space when `macros` is given, otherwise falling back to `<Manual>`."""
     node = el.find(f"./{name}") if el is not None else None
     if node is None:
         return default
@@ -314,8 +390,18 @@ def _mman(el, name, default, macros=None):
                 if lo is not None and hi is not None:
                     mval, _ = macros[idx]
                     t = min(1.0, max(0.0, mval / 127.0))
-                    return lo + (hi - lo) * t
+                    curve = scale if scale is not None else _MACRO_SCALES.get((el.tag, name), "linear")
+                    return _interp_macro(lo, hi, t, curve)
     return _num(node, "./Manual", default)
+
+
+def _utility_gain_plan(gain_db, active, notes, label="Gain"):
+    """A neutral Hypnomix Utility carrying only a gain trim (for negative compressor makeup or rack gain)."""
+    g = _clamp(gain_db, -70.0, 35.0, label, notes, "{:+.1f} dB")
+    return Plan("Hypnomix Utility", {
+        "Gain": round(g, 4), "Width": 100.0, "Mono": 0, "Bass Mono": 0, "Bass Mono Frequency": 120.0,
+        "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1,
+    }, active)
 
 
 def _aid(el, name):
@@ -351,15 +437,15 @@ def _clamp(v, lo, hi, what, notes, fmt="{:g}"):
 
 
 # ---------------------------------------------------------------- the three devices
-def eq8(d):
+def eq8(d, macros=None):
     """EQ Eight -> ([Plan], summary, [notes]) or (None, None, [why not carried])."""
     mode = int(_num(d, "./Mode", 0))
     if mode != 0:
         return None, None, ["it is in " + ("L/R" if mode == 1 else "M/S") + " mode (each side its own bands): ACE EQ "
                             "works on both channels alike"]
     notes = []
-    scale = _man(d, "Scale", 1.0)
-    gain = _man(d, "GlobalGain", 0.0)
+    scale = _mman(d, "Scale", 1.0, macros)
+    gain = _mman(d, "GlobalGain", 0.0, macros)
     if _v(d, "./Live8ShelfScaleLegacyMode") == "true":
         notes.append("its Live 8 shelf scaling is not carried")
     bands, off = [], 0
@@ -370,8 +456,8 @@ def eq8(d):
         if not _on(b, "IsOn", False):
             off += 1
             continue
-        bands.append(dict(n=i + 1, mode=int(_man(b, "Mode", 3)), freq=_man(b, "Freq", 1000.0),
-                          gain=_man(b, "Gain", 0.0) * scale, q=_man(b, "Q", 0.71)))
+        bands.append(dict(n=i + 1, mode=int(_mman(b, "Mode", 3, macros)), freq=_mman(b, "Freq", 1000.0, macros),
+                          gain=_mman(b, "Gain", 0.0, macros) * scale, q=_mman(b, "Q", 0.71, macros)))
     if off:
         notes.append(f"{off} switched-off band(s) left out")
     hp = [b for b in bands if b["mode"] in (0, 1)]
@@ -432,16 +518,16 @@ def eq8(d):
     return plans, ", ".join(summary) or "no band switched on", notes
 
 
-def glue(d):
+def glue(d, macros=None):
     """Glue Compressor -> ([Plan], summary, [notes]) or (None, None, [why not carried])."""
     if _on(d.find("./SideChain"), "OnOff", False):
         return None, None, ["it is keyed from another track (an external sidechain): set it up by hand on an ACE "
                             "Compressor's sidechain input"]
     notes = []
-    pick = lambda table, i: table[min(max(int(i), 0), len(table) - 1)]
-    thr, ratio = _man(d, "Threshold", -10.0), pick(GLUE_RATIO, _man(d, "Ratio", 1))
-    att, rel = pick(GLUE_ATTACK, _man(d, "Attack", 2)), pick(GLUE_RELEASE, _man(d, "Release", 2))
-    rng, makeup, mix = _man(d, "Range", 70.0), _man(d, "Makeup", 0.0), _man(d, "DryWet", 1.0)
+    pick = lambda table, i: table[min(max(int(round(i)), 0), len(table) - 1)]
+    thr, ratio = _mman(d, "Threshold", -10.0, macros), pick(GLUE_RATIO, _mman(d, "Ratio", 1, macros))
+    att, rel = pick(GLUE_ATTACK, _mman(d, "Attack", 2, macros)), pick(GLUE_RELEASE, _mman(d, "Release", 2, macros))
+    rng, makeup, mix = _mman(d, "Range", 70.0, macros), _mman(d, "Makeup", 0.0, macros), _mman(d, "DryWet", 1.0, macros)
     v = {"Threshold": _clamp(thr, -60.0, 0.0, "Threshold", notes, "{:.1f} dB"), "Ratio": ratio,
          "Attack": _clamp(att, 0.1, 100.0, "Attack", notes, "{:g} ms"), "Knee": round(GLUE_KNEE_DB / 6.0, 4),
          "Makeup": _clamp(makeup, 0.0, 30.0, "Makeup", notes, "{:+.1f} dB"), "Sidechain": 0, "Enable": 1}
@@ -468,24 +554,24 @@ def glue(d):
     return [Plan("ACE Compressor (stereo)", v, _on(d))], ", ".join(summary), notes
 
 
-def saturator(d, live_major):
+def saturator(d, live_major, macros=None):
     """Saturator -> ([Plan], summary, [notes]) or (None, None, [why not carried])."""
-    typ = int(_man(d, "Type", 0))
+    typ = int(round(_mman(d, "Type", 0, macros)))
     table = SAT_TYPES_12 if (live_major or 0) >= 12 else SAT_TYPES_OLD
     name = table.get(typ)
     if name not in SAT_CURVE:
         return None, None, [f"its curve ({name or f'number {typ} in a set from before Live 12'}) is not one Hypnomix "
                             "Saturator has (Soft Sine, Analog Clip, Hard Clip)"]
     notes = []
-    drive, out, mix = _man(d, "PreDrive", 0.0), _man(d, "PostDrive", 0.0), _man(d, "DryWet", 1.0)
+    drive, out, mix = _mman(d, "PreDrive", 0.0, macros), _mman(d, "PostDrive", 0.0, macros), _mman(d, "DryWet", 1.0, macros)
     curve = SAT_CURVE[name]
     v = {"Drive": _clamp(drive, -12.0, 36.0, "Drive", notes, "{:+.1f} dB"), "Curve": curve,
          "Output": _clamp(out, -36.0, 12.0, "Output", notes, "{:+.1f} dB"),
          "Mix": round(100 * min(1.0, max(0.0, mix)), 2), "Enable": 1}
-    if _on(d, "ColorOn", True) and (abs(_man(d, "BaseDrive", 0.0)) > 0.01 or abs(_man(d, "ColorDepth", 0.0)) > 0.01):
-        notes.append(f"its Color filter (Base {_man(d, 'BaseDrive', 0.0):+.1f} dB, Depth {_man(d, 'ColorDepth', 0.0):+.1f} "
-                     f"dB at {_man(d, 'ColorFrequency', 1000.0):.0f} Hz) is not carried")
-    if _man(d, "PostClip", 0.0) > 0.5:
+    if _on(d, "ColorOn", True) and (abs(_mman(d, "BaseDrive", 0.0, macros)) > 0.01 or abs(_mman(d, "ColorDepth", 0.0, macros)) > 0.01):
+        notes.append(f"its Color filter (Base {_mman(d, 'BaseDrive', 0.0, macros):+.1f} dB, Depth {_mman(d, 'ColorDepth', 0.0, macros):+.1f} "
+                     f"dB at {_mman(d, 'ColorFrequency', 1000.0, macros):.0f} Hz) is not carried")
+    if _mman(d, "PostClip", 0.0, macros) > 0.5:
         notes.append("its output Soft Clip is not carried")
     notes.append(f"{name} is Hypnomix Saturator's own {SAT_CURVE_NAMES[curve]} curve: close to Live's, not the same "
                  "sound (not compared by ear)")
@@ -515,15 +601,17 @@ def compressor(d, macros=None):
     la_idx = int(round(_mman(d, "LookAhead", 0, macros)))
     la_ms = COMP_LOOKAHEAD_MS[min(max(la_idx, 0), len(COMP_LOOKAHEAD_MS) - 1)]
 
+    dev_on = _on(d)
     if model == 2:                                       # Expand mode -> ACE Expander (stereo)
         ratio = _mman(d, "ExpansionRatio", 1.15, macros)
+        neg_makeup = makeup < -1e-6
         v = {
             "Threshold": round(_clamp(thr_db, -60.0, 0.0, "Threshold", notes, "{:.1f} dB"), 4),
             "Ratio": round(_clamp(ratio, 1.0, 100.0, "Ratio", notes, "{:g}:1"), 4),
             "Attack": round(_clamp(att, 0.1, 100.0, "Attack", notes, "{:g} ms"), 4),
             "Release": round(_clamp(rel, 1.0, 2000.0, "Release", notes, "{:g} ms"), 4),
             "Knee": round(_clamp(knee_db, 0.0, 48.0, "Knee", notes, "{:g} dB") / 6.0, 4),
-            "Makeup": round(_clamp(makeup, 0.0, 30.0, "Makeup", notes, "{:+.1f} dB"), 4),
+            "Makeup": 0.0 if neg_makeup else round(_clamp(makeup, 0.0, 30.0, "Makeup", notes, "{:+.1f} dB"), 4),
             "Sidechain": 0, "Enable": 1,
         }
         if auto_rel:
@@ -535,7 +623,12 @@ def compressor(d, macros=None):
         if _on(d, "SideChainEq_On", False):
             notes.append("its sidechain EQ is not carried: ACE Expander's detector hears the whole signal")
         summary = f"expand, threshold {thr_db:.1f} dB, {ratio:g}:1, attack {att:g} ms, release {rel:g} ms"
-        return [Plan("ACE Expander (stereo)", v, _on(d))], summary, notes
+        if abs(makeup) > 1e-6:
+            summary += f", makeup {makeup:+.1f} dB"
+        plans = [Plan("ACE Expander (stereo)", v, dev_on)]
+        if neg_makeup:
+            plans.append(_utility_gain_plan(makeup, dev_on, notes, "Makeup"))
+        return plans, summary, notes
 
     ratio = _mman(d, "Ratio", 2.0, macros)
     eff_thr = thr_db
@@ -543,13 +636,14 @@ def compressor(d, macros=None):
         eff_thr = min(0.0, thr_db + RMS_TO_PEAK_DB)
         notes.append("RMS detection is approximated by ACE Compressor's peak detector "
                      "(threshold offset +3.0 dB to match RMS level)")
+    neg_makeup = makeup < -1e-6
     v = {
         "Threshold": round(_clamp(eff_thr, -60.0, 0.0, "Threshold", notes, "{:.1f} dB"), 4),
         "Ratio": round(_clamp(ratio, 1.0, 20.0, "Ratio", notes, "{:g}:1"), 4),
         "Attack": round(_clamp(att, 0.1, 100.0, "Attack", notes, "{:g} ms"), 4),
         "Release": round(_clamp(rel, 1.0, 2000.0, "Release", notes, "{:g} ms"), 4),
         "Knee": round(_clamp(knee_db, 0.0, 48.0, "Knee", notes, "{:g} dB") / 6.0, 4),
-        "Makeup": round(_clamp(makeup, 0.0, 30.0, "Makeup", notes, "{:+.1f} dB"), 4),
+        "Makeup": 0.0 if neg_makeup else round(_clamp(makeup, 0.0, 30.0, "Makeup", notes, "{:+.1f} dB"), 4),
         "Sidechain": 0, "Enable": 1,
     }
     summary = [f"threshold {thr_db:.1f} dB", f"{round(ratio, 2):g}:1", f"attack {round(att, 2):g} ms"]
@@ -571,11 +665,15 @@ def compressor(d, macros=None):
         notes.append(f"Lookahead ({la_ms:g} ms) is not carried (ACE Compressor has none)")
     if _on(d, "SideChainEq_On", False):
         notes.append("its sidechain EQ is not carried: ACE Compressor's detector hears the whole signal")
-    return [Plan("ACE Compressor (stereo)", v, _on(d))], ", ".join(summary), notes
+    plans = [Plan("ACE Compressor (stereo)", v, dev_on)]
+    if neg_makeup:
+        plans.append(_utility_gain_plan(makeup, dev_on, notes, "Makeup"))
+    return plans, ", ".join(summary), notes
 
 
 def _delay_time_ms(raw):
-    return raw * 1000.0 if 0.0 < raw < 10.0 else raw
+    # Live 12 stores DelayLine_TimeL / Delay_TimeL in seconds (verified across Core Library presets & real sets).
+    return raw * 1000.0
 
 
 def delay(d, macros=None):
@@ -988,44 +1086,44 @@ def _branch_selector_weight(branch, sel):
     return 1.0
 
 
-def _branch_gain(branch, sel):
+def _branch_gain(branch, sel, macros=None):
     """Effective linear gain of one rack branch from its speaker, volume and ChainSelector crossfade."""
     mx = branch.find("./MixerDevice")
     if mx is not None and not _on(mx, "Speaker", True):
         return 0.0
-    vol = _man(mx, "Volume", 1.0) if mx is not None else 1.0
+    vol = _mman(mx, "Volume", 1.0, macros) if mx is not None else 1.0
     return max(0.0, vol) * _branch_selector_weight(branch, sel)
 
 
-def effect_rack(d, live_major=None, depth=0):
+def effect_rack(d, live_major=None, depth=0, outer_macros=None):
     """Live Audio Effect Rack (AudioEffectGroupDevice) -> ([Plan], summary, [notes]) or (None, None, [why]).
     Handles single-chain serial racks and 2-branch dry/wet parallel racks (like Dub Echo) around Echo/Delay/Reverb."""
     if depth >= 3:
         return None, None, ["nested Audio Effect Rack is too deep to unpack safely"]
     from hypnomix.project.als2ardour import device_label
-    macros = _rack_macros(d)
+    macros = _rack_macros(d, outer_macros)
     sel = _mman(d, "ChainSelector", 0.0, macros)
     rack_on = _on(d)
     branches = d.findall("./Branches/AudioEffectBranch")
     active_branches = []
     for br in branches:
-        g = _branch_gain(br, sel)
+        g = _branch_gain(br, sel, macros)
         if g > 1e-4:
             devs = list(br.find("./DeviceChain/AudioToAudioDeviceChain/Devices") or [])
             active_branches.append((g, devs))
     if not active_branches:
         return None, None, ["no active chain in this Audio Effect Rack"]
 
-    # Case 1: single active branch -> unpack carried devices in chain order
+    # Case 1: single active branch -> unpack carried devices in chain order (passing rack macros)
     if len(active_branches) == 1:
         g, devs = active_branches[0]
         plans, summaries, notes, skipped = [], [], [], []
         for sub in devs:
             if sub.tag == "AudioEffectGroupDevice":
-                ps, s, ns = effect_rack(sub, live_major, depth + 1)
+                ps, s, ns = effect_rack(sub, live_major, depth + 1, macros)
             elif sub.tag in CARRIERS:
                 _, fn = CARRIERS[sub.tag]
-                ps, s, ns = fn(sub, live_major)
+                ps, s, ns = fn(sub, live_major, macros)
             else:
                 skipped.append(device_label(sub))
                 continue
@@ -1042,8 +1140,10 @@ def effect_rack(d, live_major=None, depth=0):
             return None, None, ["none of the devices inside this Audio Effect Rack could be carried"]
         if skipped:
             notes.append("uncarried devices inside rack: " + ", ".join(skipped))
-        if abs(g - 1.0) > 0.05:
-            notes.append(f"rack chain gain ({_lin_to_db(g):+.1f} dB) is not carried")
+        if abs(g - 1.0) > 0.005:
+            g_db = _lin_to_db(g, -70.0)
+            plans.append(_utility_gain_plan(g_db, rack_on, notes, "Rack chain gain"))
+            summaries.append(f"chain gain {g_db:+.1f} dB")
         return plans, "; ".join(summaries), notes
 
     # Case 2: 2-branch dry/wet parallel rack (one empty dry pass-through, one wet chain with Echo/Delay/Reverb)
@@ -1078,39 +1178,45 @@ def effect_rack(d, live_major=None, depth=0):
             eff_dw = round(100.0 * b / tot, 2)
             pl.values["Dry/Wet"] = eff_dw
             notes = list(ns)
+            out_plans = [pl]
             if pl.name == "ACE Delay":
                 out_db = _clamp(_lin_to_db(tot, -60.0), -60.0, 20.0, "Output Gain", notes, "{:+.1f} dB")
                 pl.values["Output Gain"] = round(out_db, 2)
                 summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%, out {out_db:+.1f} dB"
             else:
-                summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%"
+                out_db = _lin_to_db(tot, -70.0)
+                if abs(out_db) > 0.05:
+                    out_plans.append(_utility_gain_plan(out_db, rack_on, notes, "Rack output gain"))
+                    summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%, out {out_db:+.1f} dB"
+                else:
+                    summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%"
             others = [device_label(x) for x in wet_devs if x is not primary and _on(x)]
             if others:
                 notes.append("parallel rack approximated serially; other wet-chain devices ("
                              + ", ".join(others) + ") were not carried")
             else:
                 notes.append("parallel dry/wet rack approximated serially")
-            return [pl], summary, notes
+            return out_plans, summary, notes
 
     return None, None, [f"it is a parallel Audio Effect Rack ({len(active_branches)} active chains): rebuild by hand"]
 
 
 CARRIERS = {
-    "Eq8": ("EQ Eight", lambda d, live: eq8(d)),
-    "Compressor2": ("Compressor", lambda d, live: compressor(d)),
-    "GlueCompressor": ("Glue Compressor", lambda d, live: glue(d)),
-    "Saturator": ("Saturator", saturator),
-    "Delay": ("Delay", lambda d, live: delay(d)),
-    "Echo": ("Echo", lambda d, live: echo(d)),
-    "Reverb": ("Reverb", lambda d, live: reverb(d)),
-    "ChannelEq": ("Channel EQ", lambda d, live: channel_eq(d)),
-    "Gate": ("Gate", lambda d, live: gate(d)),
-    "MultibandDynamics": ("Multiband Dynamics", lambda d, live: multiband(d)),
-    "AutoFilter": ("Auto Filter (legacy)", lambda d, live: auto_filter(d)),
-    "AutoFilter2": ("Auto Filter", lambda d, live: auto_filter2(d)),
-    "Chorus": ("Chorus (legacy)", lambda d, live: chorus(d)),
-    "Chorus2": ("Chorus-Ensemble", lambda d, live: chorus2(d)),
-    "AudioEffectGroupDevice": ("Audio Effect Rack", lambda d, live: effect_rack(d, live)),
+    "Eq8": ("EQ Eight", lambda d, live, macros=None: eq8(d, macros)),
+    "Compressor2": ("Compressor", lambda d, live, macros=None: compressor(d, macros)),
+    "GlueCompressor": ("Glue Compressor", lambda d, live, macros=None: glue(d, macros)),
+    "Saturator": ("Saturator", lambda d, live, macros=None: saturator(d, live, macros)),
+    "Delay": ("Delay", lambda d, live, macros=None: delay(d, macros)),
+    "Echo": ("Echo", lambda d, live, macros=None: echo(d, macros)),
+    "Reverb": ("Reverb", lambda d, live, macros=None: reverb(d, macros)),
+    "ChannelEq": ("Channel EQ", lambda d, live, macros=None: channel_eq(d, macros)),
+    "Gate": ("Gate", lambda d, live, macros=None: gate(d, macros)),
+    "MultibandDynamics": ("Multiband Dynamics", lambda d, live, macros=None: multiband(d, macros)),
+    "AutoFilter": ("Auto Filter (legacy)", lambda d, live, macros=None: auto_filter(d, macros)),
+    "AutoFilter2": ("Auto Filter", lambda d, live, macros=None: auto_filter2(d, macros)),
+    "Chorus": ("Chorus (legacy)", lambda d, live, macros=None: chorus(d, macros)),
+    "Chorus2": ("Chorus-Ensemble", lambda d, live, macros=None: chorus2(d, macros)),
+    "AudioEffectGroupDevice": ("Audio Effect Rack", lambda d, live, macros=None: effect_rack(d, live, 0, macros)),
 }
 AUTOMATABLE = {
     "Eq8": ("GlobalGain", "Scale"),
@@ -1137,8 +1243,8 @@ def _register_extra():
     from hypnomix.project.als_devices_util import LIMITER_PORTS, UTILITY_PORTS, limiter, utility
     PLUGINS["Hypnomix Utility"] = ("urn:hypnomix:utility", UTILITY_PORTS, 2)
     PLUGINS["Hypnomix Limiter"] = ("urn:hypnomix:limiter", LIMITER_PORTS, 2)
-    CARRIERS["StereoGain"] = ("Utility", utility)
-    CARRIERS["Limiter"] = ("Limiter", limiter)
+    CARRIERS["StereoGain"] = ("Utility", lambda d, live, macros=None: utility(d, live))
+    CARRIERS["Limiter"] = ("Limiter", lambda d, live, macros=None: limiter(d, live))
     AUTOMATABLE["StereoGain"] = ("Gain", "StereoWidth", "MidSideBalance", "Mono", "BassMono",
                                  "BassMonoFrequency", "PhaseInvertL", "PhaseInvertR", "DcFilter", "Mute", "Balance",
                                  "ChannelMode")

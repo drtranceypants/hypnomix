@@ -330,6 +330,22 @@ class LiveCompressor(unittest.TestCase):
         self.assertIsNone(ps_sc)
         self.assertIn("Kick", why[0])
 
+    def test_negative_makeup_carried_via_utility_in_compress_and_expand(self):
+        ps, summary, notes = AD.compressor(el(comp_xml(model=0, gain=-6.5)))
+        self.assertEqual([p.name for p in ps], ["ACE Compressor (stereo)", "Hypnomix Utility"])
+        self.assertEqual(ps[0].values["Makeup"], 0.0)
+        self.assertAlmostEqual(ps[1].values["Gain"], -6.5, places=2)
+        self.assertIn("makeup -6.5 dB", summary)
+        self.assertFalse(notes, notes)
+        ps_e, summary_e, notes_e = AD.compressor(el(comp_xml(model=2, gain=-4.0, on="false")))
+        self.assertEqual([p.name for p in ps_e], ["ACE Expander (stereo)", "Hypnomix Utility"])
+        self.assertEqual(ps_e[0].values["Makeup"], 0.0)
+        self.assertAlmostEqual(ps_e[1].values["Gain"], -4.0, places=2)
+        self.assertFalse(ps_e[0].active)
+        self.assertFalse(ps_e[1].active)
+        self.assertIn("makeup -4.0 dB", summary_e)
+        self.assertFalse(notes_e, notes_e)
+
 
 class DelayAndEcho(unittest.TestCase):
     def test_delay_synced_and_free_modes(self):
@@ -342,6 +358,11 @@ class DelayAndEcho(unittest.TestCase):
         self.assertTrue(any("high-pass side" in x for x in notes))
         ps_free, _, _ = AD.delay(el(delay_xml(sync_l="false", time_l=0.32)))
         self.assertEqual((ps_free[0].values["Sync BPM"], ps_free[0].values["Time"]), (0, 320.0))
+        ps_short, _, _ = AD.delay(el(delay_xml(sync_l="false", time_l=0.005)))
+        self.assertEqual(ps_short[0].values["Time"], 5.0)
+        ps_long, _, notes_long = AD.delay(el(delay_xml(sync_l="false", time_l=12.0)))
+        self.assertEqual(ps_long[0].values["Time"], 8000.0)
+        self.assertTrue(any("12000.0 ms" in x for x in notes_long))
 
     def test_echo_sync_modes_invert_lpf_and_output_gain(self):
         # Dotted 1/8 (mode 2, div -3), inverted feedback, -1 dB output gain (0.89125)
@@ -478,6 +499,103 @@ class EffectRack(unittest.TestCase):
         self.assertIsNone(ps_p)
         self.assertIn("parallel Audio Effect Rack", why[0])
 
+    def test_dub_echo_macro_override_pinned_to_live_12_and_enum_rounding(self):
+        # Pinned to Live 12 verification: macro-mapped params play the macro value even when <Manual> holds another value
+        def mapped(tag, manual, cc, lo, hi):
+            return (f'<{tag}><KeyMidi><Channel Value="16"/><NoteOrController Value="{cc}"/></KeyMidi>'
+                    f'<Manual Value="{manual}"/><MidiControllerRange><Min Value="{lo}"/><Max Value="{hi}"/></MidiControllerRange></{tag}>')
+
+        def make_rack(macro0):
+            echo_mapped = (
+                f'<Echo Id="60">{m("On", "true")}{m("Delay_SyncL", "true")}{m("Delay_SyncR", "true")}'
+                f'{m("Delay_SyncModeL", 0)}{m("Delay_SyncModeR", 0)}{m("Delay_TimeLink", "true")}'
+                f'{mapped("Delay_SyncedDivisionL", -3, 0, 0, -6)}{m("Delay_SyncedDivisionR", -3)}'
+                f'{m("Delay_SyncedSixteenthL", 3)}{m("Delay_TimeL", 0.125)}{m("Delay_TimeR", 0.125)}'
+                f'{mapped("Feedback", 0.5, 1, 0, 1.5)}{m("FeedbackInvert", "false")}'
+                f'{m("ChannelMode", 0)}{m("InputGain", 0)}{m("OutputGain", 1.4938)}'
+                f'{m("Filter_On", "true")}{m("Filter_HighPassFrequency", 156.7)}{m("Filter_LowPassFrequency", 3085.0)}'
+                f'{mapped("Reverb_Level", 0, 5, 0, 1)}{m("Noise_On", "false")}{m("Wobble_On", "false")}'
+                f'{m("Ducking_On", "false")}{m("Gate_On", "false")}'
+                f'{m("Modulation_AmountDelay", 0)}{m("Modulation_AmountFilter", 0)}{m("DryWet", 0.7)}</Echo>'
+            )
+            return (
+                '<AudioEffectGroupDevice Id="61"><UserName Value="Dub Echo"/>'
+                f'{m("On", "true")}{m("MacroControls.0", macro0)}{m("MacroControls.1", 35)}'
+                f'{m("MacroControls.5", 48)}{m("MacroControls.6", 39)}{m("MacroControls.7", 116.709969)}'
+                f'{mapped("ChainSelector", 0, 6, 0, 127)}'
+                '<Branches>'
+                '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+                '<CrossfadeMin Value="127"/><CrossfadeMax Value="127"/></BranchSelectorRange>'
+                f'<MixerDevice>{m("Speaker", "true")}{mapped("Volume", 1.0, 7, 0.0003162277571, 1.41253757)}</MixerDevice>'
+                f'<DeviceChain><AudioToAudioDeviceChain><Devices>{echo_mapped}</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+                '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+                '<CrossfadeMin Value="0"/><CrossfadeMax Value="0"/></BranchSelectorRange>'
+                f'<MixerDevice>{m("Speaker", "true")}{mapped("Volume", 1.0, 7, 0.0003162277571, 1.41253757)}</MixerDevice>'
+                '<DeviceChain><AudioToAudioDeviceChain><Devices/></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+                '</Branches></AudioEffectGroupDevice>'
+            )
+
+        ps0, _, notes0 = AD.effect_rack(el(make_rack(0)), 12)
+        self.assertEqual(ps0[0].values["Divisor"], 1)                    # Macro 0 = 0 -> div 0 (1/1), not Manual -3 (1/8)
+        self.assertAlmostEqual(ps0[0].values["Feedback"], 41.34, places=1)  # Macro 1 = 35/127 * 1.5
+        self.assertAlmostEqual(ps0[0].values["Output Gain"], 4.4, places=1) # Macro 7 = 116.71 on Live fader -> 0.0 dB branch vol
+        self.assertTrue(any("built-in reverb" in x for x in notes0))     # Macro 5 = 48 -> Reverb_Level 0.38
+        # Enum transition points verified in Live 12 sweep: 10->0 (1/1), 11->-1 (1/2), 63->-3 (1/8)
+        self.assertEqual(AD.effect_rack(el(make_rack(10)), 12)[0][0].values["Divisor"], 1)
+        self.assertEqual(AD.effect_rack(el(make_rack(11)), 12)[0][0].values["Divisor"], 2)
+        self.assertEqual(AD.effect_rack(el(make_rack(63)), 12)[0][0].values["Divisor"], 8)
+
+    def test_single_chain_rack_resolves_macros_in_knob_space_and_carries_chain_gain(self):
+        def mapped(tag, manual, cc, lo, hi):
+            return (f'<{tag}><KeyMidi><Channel Value="16"/><NoteOrController Value="{cc}"/></KeyMidi>'
+                    f'<Manual Value="{manual}"/><MidiControllerRange><Min Value="{lo}"/><Max Value="{hi}"/></MidiControllerRange></{tag}>')
+
+        af = (f'<AutoFilter2 Id="70">{m("On", "true")}{m("Filter_Type", 0)}{m("Filter_Slope", 0)}'
+              f'{mapped("Filter_Frequency", 1000.0, 0, 20.0, 20000.0)}{m("Filter_Resonance", 0.0)}{m("Filter_Drive", 0.0)}'
+              f'{m("Lfo_Amount", 0.0)}{m("Lfo_Frequency", 1.0)}{m("Lfo_Waveform", 0)}{m("Lfo_PhaseOffset", 0)}'
+              f'{m("Lfo_TimeMode", 0)}{m("Envelope_Amount", 0.0)}{m("Envelope_Attack", 0.01)}'
+              f'{m("Envelope_Release", 0.1)}{m("DryWet", 1.0)}</AutoFilter2>')
+        comp = (f'<Compressor2 Id="71">{m("On", "true")}{m("Threshold", 0.1)}'
+                f'{mapped("Ratio", 2.0, 1, 2.0, 3.4e38)}{m("ExpansionRatio", 1.5)}'
+                f'{m("Attack", 2.0)}{m("Release", 50.0)}{m("AutoReleaseControlOnOff", "false")}'
+                f'{m("Knee", 6.0)}{m("Gain", 0.0)}{m("GainCompensation", "false")}{m("DryWet", 1.0)}'
+                f'{m("Model", 0)}{m("LookAhead", 0)}{m("SideChainEq_On", "false")}'
+                f'<SideChain>{m("OnOff", "false")}</SideChain></Compressor2>')
+        rack = (f'<AudioEffectGroupDevice Id="72">{m("On", "true")}'
+                f'{m("MacroControls.0", 63.5)}{m("MacroControls.1", 63.5)}<ChainSelector><Manual Value="0"/></ChainSelector>'
+                '<Branches><AudioEffectBranch>'
+                f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 0.5)}</MixerDevice>'
+                f'<DeviceChain><AudioToAudioDeviceChain><Devices>{af}{comp}</Devices></AudioToAudioDeviceChain></DeviceChain>'
+                '</AudioEffectBranch></Branches></AudioEffectGroupDevice>')
+        ps, summary, notes = AD.effect_rack(el(rack), 12)
+        self.assertEqual([p.name for p in ps], ["HypnoMix Filter", "ACE Compressor (stereo)", "Hypnomix Utility"])
+        # Log-scaled frequency midpoint of [20, 20000] = sqrt(20*20000) = 632.46 Hz (not linear 10010 Hz)
+        self.assertAlmostEqual(ps[0].values["Frequency"], 632.46, places=0)
+        # Hyperbolic Ratio midpoint of [2, inf] = 4.0:1 (not 1.7e38)
+        self.assertAlmostEqual(ps[1].values["Ratio"], 4.0, places=2)
+        # Chain gain 0.5 (-6.02 dB) carried via trailing Hypnomix Utility
+        self.assertAlmostEqual(ps[2].values["Gain"], -6.0206, places=2)
+        self.assertIn("chain gain -6.0 dB", summary)
+        self.assertFalse(any("not carried" in x for x in notes), notes)
+
+    def test_dry_wet_reverb_rack_carries_sum_gain_via_utility(self):
+        rack = (f'<AudioEffectGroupDevice Id="73">{m("On", "true")}<ChainSelector><Manual Value="64"/></ChainSelector>'
+                '<Branches>'
+                '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+                '<CrossfadeMin Value="0"/><CrossfadeMax Value="127"/></BranchSelectorRange>'
+                f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+                f'<DeviceChain><AudioToAudioDeviceChain><Devices>{reverb_xml(mix=1.0)}</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+                '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+                '<CrossfadeMin Value="0"/><CrossfadeMax Value="127"/></BranchSelectorRange>'
+                f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+                '<DeviceChain><AudioToAudioDeviceChain><Devices/></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+                '</Branches></AudioEffectGroupDevice>')
+        ps, summary, _ = AD.effect_rack(el(rack), 12)
+        self.assertEqual([p.name for p in ps], ["HypnoMix Reverb", "Hypnomix Utility"])
+        self.assertAlmostEqual(ps[0].values["Dry/Wet"], 50.0, places=1)
+        self.assertAlmostEqual(ps[1].values["Gain"], 6.0206, places=2)
+        self.assertIn("out +6.0 dB", summary)
+
 
 class ConvertedNewDevices(unittest.TestCase):
     def test_roundtrip_all_new_devices_through_als2ardour_and_reader(self):
@@ -510,7 +628,7 @@ class ConvertedNewDevices(unittest.TestCase):
             self.assertIn("Channel EQ -> ACE EQ", rep)
             self.assertIn("Gate -> ACE Expander (stereo)", rep)
             self.assertIn("Multiband Dynamics -> HypnoMix Multiband", rep)
-            self.assertIn("AutoFilter2 -> HypnoMix Filter", rep)
+            self.assertIn("Auto Filter -> HypnoMix Filter", rep)
             self.assertIn("Chorus-Ensemble -> HypnoMix Chorus", rep)
 
 
