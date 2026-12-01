@@ -599,29 +599,40 @@
 
   /* ── 3. Audio Activity / Live Meter Readers ── */
   function readTrackLevel(track) {
-    const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
-    if (!track || !track.meter) return { rmsDb: -72, pkDb: -72, lDb: -72, rDb: -72, active: playing, playing };
+    const playing = !!(
+      (HX.T && HX.T.playing) ||
+      (HX.S && HX.S.transport && HX.S.transport.playing) ||
+      (HX.liveDevices && HX.liveDevices.isRolling && HX.liveDevices.isRolling())
+    );
+    if (!track || !track.meter) {
+      const active = !(track && track.real) && playing;
+      return { rmsDb: -96, pkDb: -96, lDb: -96, rDb: -96, active, playing, hasSignal: active };
+    }
     const m = track.meter;
-    const lDb = Number.isFinite(m.l) ? m.l : -72;
+    const lDb = Number.isFinite(m.l) ? m.l : -96;
     const rDb = Number.isFinite(m.r) ? m.r : lDb;
     const pkDb = Number.isFinite(m.pk) ? m.pk : Math.max(lDb, rDb);
     const rmsFromLR = (Number.isFinite(m.rmsL) || Number.isFinite(m.rmsR))
       ? ((Number.isFinite(m.rmsL) ? m.rmsL : lDb) + (Number.isFinite(m.rmsR) ? m.rmsR : rDb)) * 0.5
       : null;
     const rmsDb = Number.isFinite(m.rms) ? m.rms : (rmsFromLR !== null ? rmsFromLR : (lDb + rDb) * 0.5);
-    const active = Math.max(rmsDb, pkDb, lDb, rDb) > -66 || playing;
-    return { rmsDb, pkDb, lDb, rDb, active, playing };
+    const hasSignal = Math.max(rmsDb, pkDb, lDb, rDb) > -60;
+    const monitoring = !!(track.rec || track.monitor === 'in' || track.monitor === 'input');
+    const active = track.real ? (hasSignal && (playing || monitoring)) : (playing && hasSignal);
+    return { rmsDb, pkDb, lDb, rDb, active, playing, hasSignal };
   }
 
   function hasSpectrumSignal(arr) {
     if (!arr || arr.length < 3) return false;
     for (let i = 0; i < arr.length; i++) {
-      if (Number.isFinite(arr[i]) && arr[i] > -88) return true;
+      if (Number.isFinite(arr[i]) && arr[i] > -84) return true;
     }
     return false;
   }
 
   function readLiveSpectrumPair(track, device) {
+    const lvl = readTrackLevel(track);
+    if (!lvl.playing && !lvl.active) return null;
     if (HX.liveDevices && HX.liveDevices.tapState && track && device) {
       const key = track.id + '/' + (device.real ? device.index : device.id);
       const st = HX.liveDevices.tapState.get(key);
@@ -965,9 +976,17 @@
   /* ── 6. Reactive Pre & Post Spectrum Synthesizer (when live FFT tap is absent) ── */
   function updateReactiveSpectrum(preBins, postBins, peaks, track, bands, outputDb, scalePct, nowSec, dt, eqOpts, bypassed) {
     const lvl = readTrackLevel(track);
-    const baseDb = lvl.active ? clamp(Math.max(lvl.rmsDb, lvl.pkDb - 6), -62, -3) : -84;
-    const energy = lvl.active ? clamp((baseDb + 68) / 62, 0.06, 1) : 0.02;
     const n = postBins.length;
+    if (!lvl.active) {
+      for (let i = 0; i < n; i++) {
+        preBins[i] = -100;
+        postBins[i] = -100;
+        if (peaks) peaks[i] = -100;
+      }
+      return;
+    }
+    const baseDb = clamp(Math.max(lvl.rmsDb, lvl.pkDb - 6), -62, -3);
+    const energy = clamp((baseDb + 68) / 62, 0.06, 1);
     for (let i = 0; i < n; i++) {
       const norm = i / (n - 1);
       const f = 20 * Math.pow(1000, norm);
@@ -978,13 +997,9 @@
         Math.cos(nowSec * 6.3 - i * 0.27) * 2.5 +
         Math.sin(nowSec * 11.1 + i * 0.85) * 1.4;
       const body = Math.exp(-Math.pow((norm - 0.38) * 2.2, 2)) * 6;
-      const preTarget = lvl.active
-        ? clamp(-68 + energy * 52 + tilt + body + wave * energy, -90, -2)
-        : -90 + Math.sin(nowSec * 1.1 + i * 0.3) * 1.2;
+      const preTarget = clamp(-68 + energy * 52 + tilt + body + wave * energy, -90, -2);
       const eqDb = (!bypassed && bands) ? clamp(sumEqDb(f, bands, outputDb, scalePct, eqOpts), -42, 24) : 0;
-      const postTarget = lvl.active
-        ? clamp(preTarget + eqDb, -92, 0)
-        : preTarget;
+      const postTarget = clamp(preTarget + eqDb, -92, 0);
       const smoothPre = preTarget > preBins[i] ? Math.min(1, dt * 18) : Math.min(1, dt * 6);
       const smoothPost = postTarget > postBins[i] ? Math.min(1, dt * 22) : Math.min(1, dt * 10);
       preBins[i] = lerp(preBins[i], preTarget, smoothPre);
@@ -1626,8 +1641,9 @@
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
       });
 
-      /* 2. Real-time Pre vs Post-EQ Spectrum Analyzer & Frozen Peak-Hold Reference */
-      const livePair = readLiveSpectrumPair(track, device);
+      /* 2. Real-time Post-EQ Spectrum Analyzer & Frozen Peak-Hold Reference (only while audio is actually playing) */
+      const eqLvl = readTrackLevel(track);
+      const livePair = eqLvl.active ? readLiveSpectrumPair(track, device) : null;
       const liveSpec = livePair ? livePair.pre : null;
       const bypassed = device.on === false;
       let preData = null;
@@ -1637,7 +1653,7 @@
         if (bypassed) {
           specData = livePair.pre;
         } else {
-          /* Check whether engine's post tap already differs from pre tap; if identical or missing, shape pre with EQ curve */
+          /* Prefer engine's real post-EQ FFT tap when it differs from pre; otherwise shape real pre FFT with EQ curve */
           const rawPost = livePair.post;
           let postDiffers = false;
           if (rawPost && rawPost.length === livePair.pre.length) {
@@ -1665,27 +1681,10 @@
       }
       lastSpec = specData;
 
-      if (eqState.spectrumOn !== false && specData && specData.length > 2) {
+      const hasVisibleSpec = !!(eqLvl.active && specData && specData.length > 2 && hasSpectrumSignal(specData));
+      if (eqState.spectrumOn !== false && hasVisibleSpec) {
         const n = specData.length;
-        /* Pre-EQ dry ghost trace so you clearly see how the EQ reshapes the signal */
-        if (preData && preData.length === n && !bypassed) {
-          ctx.beginPath();
-          for (let i = 0; i < n; i++) {
-            const sx = (i / (n - 1)) * w;
-            const db = Number.isFinite(preData[i]) ? preData[i] : -96;
-            const sy = h - clamp((db + 90) / 86, 0, 1) * (h * 0.92);
-            i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
-          }
-          ctx.save();
-          ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = tx3;
-          ctx.globalAlpha = light ? 0.35 : 0.28;
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        /* Post-EQ effected spectrum fill & trace */
+        /* Post-EQ effected spectrum fill & trace (only drawn when actual audio is playing) */
         const postCol = bypassed ? tx3 : (light ? '#1a84b8' : '#5cc8d8');
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
@@ -2903,33 +2902,26 @@
         : clamp(fState.res, 0.5, 12);
 
       const passes = fState.slope24 ? 2 : 1;
-      /* Live Pre vs Post-Filter reactive spectrum */
+      /* Live Post-Filter reactive spectrum (only when audio is playing) */
       const fLvl = readTrackLevel(track);
-      const fEnergy = fLvl.active ? clamp((fLvl.rmsDb + 62) / 56, 0.12, 1) : 0.16;
+      const fEnergy = fLvl.active ? clamp((fLvl.rmsDb + 62) / 56, 0.08, 1) : 0;
       const ft = (now || 0) * 0.003;
       const fBypass = device.on === false;
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 4) {
-        const u = x / w;
-        const pre = clamp((0.52 - u * 0.24 + 0.08 * Math.sin(ft * 2 + u * 11)) * fEnergy, 0.04, 0.88);
-        const y = h - pre * h;
-        x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      if (fEnergy > 0.01) {
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 4) {
+          const u = x / w;
+          const f = xToFreq(x, w);
+          const preDb = -66 + (0.56 - u * 0.24 + 0.08 * Math.sin(ft * 2 + u * 11)) * fEnergy * 54;
+          const fDb = fBypass ? 0 : clamp(biquadDb(f, fState.type, modFreq, 0, q) * passes, -42, 18);
+          const postNorm = clamp((preDb + fDb + 84) / 80, 0.02, 0.94);
+          const y = h - postNorm * h;
+          x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = '#5cc8d8'; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2; ctx.stroke();
+        ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+        ctx.fillStyle = '#5cc8d8'; ctx.globalAlpha = 0.14; ctx.fill(); ctx.globalAlpha = 1;
       }
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
-
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 4) {
-        const u = x / w;
-        const f = xToFreq(x, w);
-        const preDb = -66 + (0.56 - u * 0.24 + 0.08 * Math.sin(ft * 2 + u * 11)) * fEnergy * 54;
-        const fDb = fBypass ? 0 : clamp(biquadDb(f, fState.type, modFreq, 0, q) * passes, -42, 18);
-        const postNorm = clamp((preDb + fDb + 84) / 80, 0.02, 0.94);
-        const y = h - postNorm * h;
-        x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = '#5cc8d8'; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2; ctx.stroke();
-      ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
-      ctx.fillStyle = '#5cc8d8'; ctx.globalAlpha = 0.14; ctx.fill(); ctx.globalAlpha = 1;
 
       ctx.beginPath();
       for (let x = 0; x <= w; x += 2) {
@@ -3359,29 +3351,22 @@
       ctx.beginPath(); ctx.moveTo(pad, h - pad); ctx.lineTo(w - pad, pad); ctx.stroke();
       ctx.restore();
 
-      /* Live Pre (clean) vs Post (saturated) reactive waveform scope */
+      /* Live Post-Saturator reactive waveform scope (only when audio is playing) */
       const lvl = readTrackLevel(track);
-      const amp = lvl.active ? clamp((lvl.rmsDb + 48) / 48, 0.15, 0.95) : 0.35;
+      const amp = lvl.active ? clamp((lvl.rmsDb + 48) / 48, 0.12, 0.95) : 0;
       const stPh = (now || 0) * 0.008;
       const sBypass = device.on === false;
-      ctx.beginPath();
-      for (let x = pad; x <= w - pad; x += 3) {
-        const ph = ((x - pad) / Math.max(1, w - pad * 2)) * Math.PI * 4 + stPh;
-        const raw = Math.sin(ph) * amp;
-        const y = h / 2 - raw * (h / 2 - pad) * 0.78;
-        x === pad ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      if (amp > 0.01) {
+        ctx.beginPath();
+        for (let x = pad; x <= w - pad; x += 3) {
+          const ph = ((x - pad) / Math.max(1, w - pad * 2)) * Math.PI * 4 + stPh;
+          const raw = Math.sin(ph) * amp;
+          const shaped = sBypass ? raw : waveshape(raw, sState.mode, drive, bias, mix);
+          const y = h / 2 - shaped * (h / 2 - pad) * 0.82;
+          x === pad ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = '#5cc8d8'; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.4; ctx.stroke(); ctx.globalAlpha = 1;
       }
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
-
-      ctx.beginPath();
-      for (let x = pad; x <= w - pad; x += 3) {
-        const ph = ((x - pad) / Math.max(1, w - pad * 2)) * Math.PI * 4 + stPh;
-        const raw = Math.sin(ph) * amp;
-        const shaped = sBypass ? raw : waveshape(raw, sState.mode, drive, bias, mix);
-        const y = h / 2 - shaped * (h / 2 - pad) * 0.82;
-        x === pad ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = '#5cc8d8'; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.4; ctx.stroke(); ctx.globalAlpha = 1;
 
       /* Waveshaper transfer curve */
       ctx.beginPath();
@@ -3393,15 +3378,17 @@
       }
       ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.stroke();
 
-      /* Live glowing operating point */
-      const uOp = Math.sin((now || 0) * 0.009) * amp;
-      const yOp = sBypass ? uOp : waveshape(uOp, sState.mode, drive, bias, mix);
-      const px = pad + ((uOp + 1) / 2) * (w - pad * 2);
-      const py = h / 2 - yOp * (h / 2 - pad);
-      ctx.beginPath();
-      ctx.arc(px, py, 4, 0, Math.PI * 2);
-      ctx.fillStyle = warn;
-      ctx.fill();
+      /* Live glowing operating point (only while audio is playing) */
+      if (amp > 0.01) {
+        const uOp = Math.sin((now || 0) * 0.009) * amp;
+        const yOp = sBypass ? uOp : waveshape(uOp, sState.mode, drive, bias, mix);
+        const px = pad + ((uOp + 1) / 2) * (w - pad * 2);
+        const py = h / 2 - yOp * (h / 2 - pad);
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fillStyle = warn;
+        ctx.fill();
+      }
     }
 
     return {
@@ -3586,35 +3573,37 @@
       ctx.moveTo(cx + d, cy - d); ctx.lineTo(cx - d, cy + d);
       ctx.stroke();
 
-      /* Lissajous Stereo Vectorscope cloud */
+      /* Lissajous Stereo Vectorscope cloud (only when audio is playing) */
       const lvl = readTrackLevel(track);
       const width = uState.mono ? 0 : clamp(widthPi >= 0 ? device.params[widthPi].v / 100 : 1, 0, 2);
       const sL = uState.invL ? -1 : 1;
       const sR = uState.invR ? -1 : 1;
       const t = (now || 0) * 0.004;
-      const energy = lvl.active ? clamp((lvl.rmsDb + 54) / 48, 0.25, 0.95) : 0.35;
+      const energy = lvl.active ? clamp((lvl.rmsDb + 54) / 48, 0.15, 0.95) : 0;
 
-      ctx.beginPath();
-      let sumLR = 0, sumL2 = 1e-6, sumR2 = 1e-6;
-      const N = 72;
-      for (let i = 0; i < N; i++) {
-        const a = t + i * 0.22;
-        const mid = Math.sin(a * 1.7) * 0.7 + Math.sin(a * 3.1) * 0.3;
-        const side = (Math.cos(a * 2.3) * 0.55 + Math.sin(a * 4.7) * 0.25) * width * (uState.bassMono ? 0.65 : 1);
-        const l = (mid + side) * sL * energy;
-        const r = (mid - side) * sR * energy;
-        sumLR += l * r; sumL2 += l * l; sumR2 += r * r;
-        const gx = cx + ((l - r) * 0.7071) * rad * 0.88;
-        const gy = cy - ((l + r) * 0.7071) * rad * 0.88;
-        i === 0 ? ctx.moveTo(gx, gy) : ctx.lineTo(gx, gy);
+      let corr = 0;
+      if (energy > 0.01) {
+        ctx.beginPath();
+        let sumLR = 0, sumL2 = 1e-6, sumR2 = 1e-6;
+        const N = 72;
+        for (let i = 0; i < N; i++) {
+          const a = t + i * 0.22;
+          const mid = Math.sin(a * 1.7) * 0.7 + Math.sin(a * 3.1) * 0.3;
+          const side = (Math.cos(a * 2.3) * 0.55 + Math.sin(a * 4.7) * 0.25) * width * (uState.bassMono ? 0.65 : 1);
+          const l = (mid + side) * sL * energy;
+          const r = (mid - side) * sR * energy;
+          sumLR += l * r; sumL2 += l * l; sumR2 += r * r;
+          const gx = cx + ((l - r) * 0.7071) * rad * 0.88;
+          const gy = cy - ((l + r) * 0.7071) * rad * 0.88;
+          i === 0 ? ctx.moveTo(gx, gy) : ctx.lineTo(gx, gy);
+        }
+        ctx.strokeStyle = acc;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        corr = clamp(sumLR / Math.sqrt(sumL2 * sumR2), -1, 1);
       }
-      ctx.strokeStyle = acc;
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-
-      const corr = clamp(sumLR / Math.sqrt(sumL2 * sumR2), -1, 1);
 
       /* Correlation meter bar (-1 .. 0 .. +1) */
       const barY = scopeH + 4;
@@ -3624,10 +3613,12 @@
       ctx.fillRect(barX, barY, barW, 8);
       ctx.strokeStyle = grid2;
       ctx.strokeRect(barX + 0.5, barY + 0.5, barW - 1, 7);
-      const midX = barX + barW / 2;
-      const indX = barX + ((corr + 1) / 2) * barW;
-      ctx.fillStyle = corr >= 0.15 ? ok : corr >= -0.15 ? warn : bad;
-      ctx.fillRect(Math.min(midX, indX), barY + 1, Math.max(2, Math.abs(indX - midX)), 6);
+      if (energy > 0.01) {
+        const midX = barX + barW / 2;
+        const indX = barX + ((corr + 1) / 2) * barW;
+        ctx.fillStyle = corr >= 0.15 ? ok : corr >= -0.15 ? warn : bad;
+        ctx.fillRect(Math.min(midX, indX), barY + 1, Math.max(2, Math.abs(indX - midX)), 6);
+      }
 
       ctx.fillStyle = tx3; ctx.font = '600 8px ' + mono;
       ctx.fillText('-1', 5, barY + 7);
@@ -3874,52 +3865,36 @@
       ctx.fillStyle = listening ? 'rgba(170,158,224,0.22)' : 'rgba(224,137,93,0.14)';
       ctx.fillRect(Math.max(0, cx - halfW), 0, Math.min(plotW, cx + halfW) - Math.max(0, cx - halfW), h);
 
-      /* Live Pre vs Post-De-Esser sibilance spectrum */
+      /* Live Post-De-Esser sibilance spectrum (only when audio is playing) */
       const t = (now || 0) * 0.0028;
       const lvlObj = readTrackLevel(track);
-      const lvl = (lvlObj && lvlObj.active && Number.isFinite(lvlObj.rmsDb)) ? lvlObj.rmsDb : -42;
-      const active = Math.max(0.18, clamp((lvl + 54) / 54, 0, 1));
+      const hasAud = !!(lvlObj && lvlObj.active && Number.isFinite(lvlObj.rmsDb));
+      const active = hasAud ? clamp((lvlObj.rmsDb + 54) / 54, 0.06, 1) : 0;
       const sibBurst = active * (0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(t * 2.1), 2));
-      const grDb = device.on === false ? 0 : clamp(sibBurst * amt * (st.mode === 'wide' ? 0.78 : 1.0), 0, 14);
+      const grDb = (!hasAud || device.on === false) ? 0 : clamp(sibBurst * amt * (st.mode === 'wide' ? 0.78 : 1.0), 0, 14);
 
-      /* Pre-De-Esser ghost (raw sibilance spike) */
-      ctx.beginPath();
-      for (let x = 0; x <= plotW; x += 3) {
-        const f = xToFreq(x, plotW, FMIN, FMAX);
-        const dist = Math.abs(Math.log2(f / Math.max(1000, freq)));
-        const sibPeak = Math.exp(-dist * dist * 5.2) * sibBurst * 0.58;
-        const body = 0.22 * active * (1 - x / plotW * 0.45) + 0.05 * Math.sin(x * 0.11 + t * 3);
-        const norm = clamp(body + sibPeak, 0.04, 0.92);
-        const y = h - norm * h;
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      if (hasAud) {
+        /* Post-De-Esser effected trace (visibly tamed inside sibilance band by live GR) */
+        ctx.beginPath();
+        for (let x = 0; x <= plotW; x += 3) {
+          const f = xToFreq(x, plotW, FMIN, FMAX);
+          const dist = Math.abs(Math.log2(f / Math.max(1000, freq)));
+          const sibPeak = Math.exp(-dist * dist * 5.2) * sibBurst * 0.58;
+          const body = 0.22 * active * (1 - x / plotW * 0.45) + 0.05 * Math.sin(x * 0.11 + t * 3);
+          const dip = st.mode === 'wide'
+            ? grDb * (0.45 + 0.55 * Math.exp(-dist * dist * q * 1.1))
+            : grDb * Math.exp(-dist * dist * q * 2.2);
+          const norm = clamp(body + sibPeak - (dip / 18) * 0.55, 0.04, 0.92);
+          const y = h - norm * h;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = listening ? ai : '#5cc8d8';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.lineTo(plotW, h); ctx.lineTo(0, h); ctx.closePath();
+        ctx.fillStyle = listening ? 'rgba(170,158,224,0.26)' : 'rgba(92,200,216,0.22)';
+        ctx.fill();
       }
-      ctx.save();
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-      ctx.restore();
-
-      /* Post-De-Esser effected trace (visibly tamed inside sibilance band by live GR) */
-      ctx.beginPath();
-      for (let x = 0; x <= plotW; x += 3) {
-        const f = xToFreq(x, plotW, FMIN, FMAX);
-        const dist = Math.abs(Math.log2(f / Math.max(1000, freq)));
-        const sibPeak = Math.exp(-dist * dist * 5.2) * sibBurst * 0.58;
-        const body = 0.22 * active * (1 - x / plotW * 0.45) + 0.05 * Math.sin(x * 0.11 + t * 3);
-        const dip = st.mode === 'wide'
-          ? grDb * (0.45 + 0.55 * Math.exp(-dist * dist * q * 1.1))
-          : grDb * Math.exp(-dist * dist * q * 2.2);
-        const norm = clamp(body + sibPeak - (dip / 18) * 0.55, 0.04, 0.92);
-        const y = h - norm * h;
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = listening ? ai : '#5cc8d8';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.lineTo(plotW, h); ctx.lineTo(0, h); ctx.closePath();
-      ctx.fillStyle = listening ? 'rgba(170,158,224,0.26)' : 'rgba(92,200,216,0.22)';
-      ctx.fill();
 
       /* Threshold horizontal line */
       const thrY = clamp((1 - (thr + 48) / 48) * h, 14, h - 16);
@@ -4082,8 +4057,8 @@
       const nowMs = now || Date.now();
       const noteEnv = nowMs < st.noteUntil ? clamp((st.noteUntil - nowMs) / 650, 0, 1) : 0;
       const lvlObj = readTrackLevel(track);
-      const lvlDb = (lvlObj && lvlObj.active && Number.isFinite(lvlObj.rmsDb)) ? lvlObj.rmsDb : -44;
-      const amp = Math.max(0.28, noteEnv, clamp((lvlDb + 56) / 56, 0, 1));
+      const lvlDb = (lvlObj && lvlObj.active && Number.isFinite(lvlObj.rmsDb)) ? lvlObj.rmsDb : -96;
+      const amp = Math.max(noteEnv, lvlObj && lvlObj.active ? clamp((lvlDb + 56) / 56, 0.08, 1) : 0);
       const t = nowMs * 0.005;
 
       if (st.mode === 'adsr') {
@@ -4216,8 +4191,8 @@
       const { avg, spread } = paramIntensity();
       const t = (now || 0) * 0.0024;
       const lvlObj = readTrackLevel(track);
-      const lvlDb = (lvlObj && lvlObj.active && Number.isFinite(lvlObj.rmsDb)) ? lvlObj.rmsDb : -44;
-      const lvl = Math.max(0.24, clamp((lvlDb + 56) / 56, 0, 1));
+      const hasAud = !!(lvlObj && lvlObj.active && Number.isFinite(lvlObj.rmsDb));
+      const lvl = hasAud ? clamp((lvlObj.rmsDb + 56) / 56, 0.08, 1) : 0;
       const bypass = device.on === false;
 
       if (st.mode === 'xfer') {
@@ -4235,37 +4210,21 @@
         }
         ctx.strokeStyle = acc; ctx.lineWidth = 2.4; ctx.stroke();
       } else if (st.mode === 'scope') {
-        /* Live Pre/Post Waveform Scope */
+        /* Live Post Waveform Scope (only while audio is playing) */
         const mid = plotH / 2;
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 3) {
-          const u = (x / w) * Math.PI * 6;
-          const pre = Math.sin(u + t * 2) * 0.55 * lvl + Math.sin(u * 2.3 - t) * 0.22 * lvl;
-          const y = mid - pre * (plotH * 0.36);
-          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        if (hasAud) {
+          ctx.beginPath();
+          for (let x = 0; x <= w; x += 3) {
+            const u = (x / w) * Math.PI * 6;
+            const pre = Math.sin(u + t * 2) * 0.55 * lvl + Math.sin(u * 2.3 - t) * 0.22 * lvl;
+            const post = bypass ? pre : Math.tanh(pre * (1 + avg * 1.4));
+            const y = mid - post * (plotH * 0.38);
+            if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = acc; ctx.lineWidth = 2.2; ctx.stroke();
         }
-        ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1.3; ctx.stroke();
-
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 3) {
-          const u = (x / w) * Math.PI * 6;
-          const pre = Math.sin(u + t * 2) * 0.55 * lvl + Math.sin(u * 2.3 - t) * 0.22 * lvl;
-          const post = bypass ? pre : Math.tanh(pre * (1 + avg * 1.4));
-          const y = mid - post * (plotH * 0.38);
-          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = acc; ctx.lineWidth = 2.2; ctx.stroke();
-      } else {
-        /* Pre vs Post Spectral Analyzer */
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 4) {
-          const u = x / w;
-          const base = (0.48 * Math.exp(-u * 1.4) + 0.18 * Math.sin(u * 12 + t) * 0.25 + 0.16) * lvl;
-          const y = plotH - clamp(base, 0.05, 0.92) * plotH;
-          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1.3; ctx.stroke();
-
+      } else if (hasAud) {
+        /* Live Post Spectral Analyzer (only while audio is playing) */
         ctx.beginPath();
         for (let x = 0; x <= w; x += 4) {
           const u = x / w;
@@ -4283,11 +4242,13 @@
       const cy = plotH + 5;
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.fillRect(36, cy + 2, w - 72, 8);
-      const corr = clamp(0.76 - spread * 0.25 + Math.sin(t * 1.3) * 0.08, -0.4, 0.98);
-      const midX = 36 + (w - 72) / 2;
-      const barW = corr * ((w - 72) / 2);
-      ctx.fillStyle = corr >= 0 ? ok : acc;
-      ctx.fillRect(Math.min(midX, midX + barW), cy + 2, Math.abs(barW), 8);
+      if (hasAud) {
+        const corr = clamp(0.76 - spread * 0.25 + Math.sin(t * 1.3) * 0.08, -0.4, 0.98);
+        const midX = 36 + (w - 72) / 2;
+        const barW = corr * ((w - 72) / 2);
+        ctx.fillStyle = corr >= 0 ? ok : acc;
+        ctx.fillRect(Math.min(midX, midX + barW), cy + 2, Math.abs(barW), 8);
+      }
       ctx.fillStyle = tx; ctx.font = '9px monospace';
       ctx.fillText('−1', 12, cy + 9);
       ctx.fillText('+1', w - 24, cy + 9);

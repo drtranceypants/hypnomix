@@ -96,6 +96,18 @@
             <span class="demo-badge" id="demoBadge" hidden data-info="This is the made-up practice song: it plays no sound, saves nothing and sends nothing to an engine">Demo song</span>
           </div>
         </div>
+        <div class="top-engine" data-pin="1">
+          <div class="cpu cpu-meter" id="cpuMeter" data-level="normal" data-info="Live DSP CPU load &amp; disk overload indicator (click D to clear)">
+            <span class="cpu-label">CPU</span>
+            <div class="cpu-bar" aria-hidden="true"><i id="cpuBar"></i></div>
+            <span class="cpu-pct" id="cpuPct" aria-live="off">0%</span>
+            <button type="button" class="cpu-disk" id="cpuDisk" aria-label="Disk overload indicator" aria-pressed="false" title="Disk / xrun overload indicator (normal)">D</button>
+          </div>
+          <button type="button" class="ll-pill" id="btnLowLatency" aria-pressed="false" data-info="Low-Latency Monitoring Mode · ⌥L (bypasses high-latency mastering/lookahead plug-ins for monitoring &amp; saves ~50% CPU)">LL</button>
+          <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
+            <i class="dot"></i><span id="connectLabel">Engine</span>
+          </button>
+        </div>
         <button class="tbtn top-scan-btn" id="btnTopScan" type="button" data-info="Scan Mix with HypnoMix AI: analyze loudness, masking, vocals &amp; dynamics in Review mode">✦ Scan Mix</button>
         <button class="tbtn top-ab-btn" id="btnTopMixAB" type="button" aria-pressed="false" data-info="Mix A/B Compare: toggle all insert FX on/off to compare processed mix vs raw stems">A/B</button>
         <button class="tbtn top-mono-btn" id="btnTopMono" type="button" aria-pressed="false" data-info="Master Mono Check: sum stereo Master output to mono to inspect phase &amp; bass translation">Mono</button>
@@ -123,19 +135,6 @@
       </nav>
 
       <div class="topbar-right-slot" id="topbarRight">
-        <div class="top-engine" data-pin="1">
-          <div class="cpu cpu-meter" id="cpuMeter" data-level="normal" data-info="Live DSP CPU load &amp; disk overload indicator (click D to clear)">
-            <span class="cpu-label">CPU</span>
-            <div class="cpu-bar" aria-hidden="true"><i id="cpuBar"></i></div>
-            <span class="cpu-pct" id="cpuPct" aria-live="off">0%</span>
-            <button type="button" class="cpu-disk" id="cpuDisk" aria-label="Disk overload indicator" aria-pressed="false" title="Disk / xrun overload indicator (normal)">D</button>
-          </div>
-          <button type="button" class="ll-pill" id="btnLowLatency" aria-pressed="false" data-info="Low-Latency Monitoring Mode · ⌥L (bypasses high-latency mastering/lookahead plug-ins for monitoring &amp; saves ~50% CPU)">LL</button>
-          <button class="connect" id="btnConnect" data-info="The HypnoMix Studio engine: its state, Start, Restart, Stop, Open and New. Click for the panel.">
-            <i class="dot"></i><span id="connectLabel">Engine</span>
-          </button>
-        </div>
-
         <button class="top-master-meter" id="topMasterMeter" type="button" aria-label="Master stereo level meter" data-info="Live Master stereo L/R output meter &amp; loudness · click to reset peak &amp; clip hold">
           <span class="tmm-bars" aria-hidden="true">
             <span class="tmm-track"><i class="tmm-fill" id="topMeterL"></i></span>

@@ -107,9 +107,13 @@
     if (!tapsAvailable() || !m || m.type !== 'meters') return;
     const wasRolling = liveRolling;
     liveRolling = !!m.rolling;
-    if (wasRolling && !liveRolling) tapState.clear();   /* a new play starts a fresh trace: nothing from the last one looks live */
+    if (!liveRolling) {
+      if (tapState.size) tapState.clear();
+      if (wasRolling) scheduleDraw();
+      return;
+    }
     if (!m.devices || typeof m.devices !== 'object') {
-      if (wasRolling && !liveRolling) scheduleDraw();
+      if (wasRolling !== liveRolling) scheduleDraw();
       return;
     }
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
@@ -198,6 +202,7 @@
     tapKind,
     watched,
     tapState,
+    isRolling: () => liveRolling,
     onMeterFrame,
     syncWatches,
     fetchResponse,
@@ -1112,11 +1117,12 @@
       if (!ov.isConnected) return;
       if (!document.hidden) {
         const m = t && t.meter;
-        const rawDb = m ? Math.max(m.l, m.r) : -48;
-        const base = HX.meterPos ? HX.meterPos(rawDb) : 0.2;
-        const idleWave = rawDb <= -65 ? (0.14 + 0.08 * Math.sin((now || 0) * 0.004)) : base;
-        const inH = HX.clamp(idleWave + (d._dsp.inGain || 0) / 48, 0.04, 1);
-        const outH = d.on ? HX.clamp(inH + (d._dsp.outGain || 0) / 48, 0.04, 1) : inH;
+        const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
+        const rawDb = m ? Math.max(m.l, m.r) : -90;
+        const active = playing && rawDb > -60;
+        const base = active ? (HX.meterPos ? HX.meterPos(rawDb) : 0.2) : 0;
+        const inH = active ? HX.clamp(base + (d._dsp.inGain || 0) / 48, 0, 1) : 0;
+        const outH = active ? (d.on ? HX.clamp(inH + (d._dsp.outGain || 0) / 48, 0, 1) : inH) : 0;
         inBar.style.height = Math.round(inH * 100) + '%';
         outBar.style.height = Math.round(outH * 100) + '%';
       }
@@ -1163,6 +1169,51 @@
       HX.toast && HX.toast(msg, 3200);
     }
   }
+  async function openPluginFromMixer(t, d, di) {
+    if (!t) return;
+    if (HX.select) HX.select(t.id);
+    const devIndex = typeof di === 'number' && di >= 0 ? di : (t.devices ? t.devices.indexOf(d) : -1);
+    const openBottomChain = () => {
+      const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+      if (app && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') {
+        HX.toggleBottom();
+      }
+      S.ui.bottom = 'devices';
+      HX.emit('bottom');
+      if (devIndex >= 0 && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          const card = chain && chain.querySelector && chain.querySelector('.dev[data-di="' + devIndex + '"]');
+          if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        });
+      }
+    };
+    if (!d) { openBottomChain(); return; }
+    const isNativeEnginePlugin = !!(d.real && HX.mcp && HX.mcp.connected);
+    const ext = isExternalPlugin(d);
+    if (isNativeEnginePlugin && hasEditorTools() && ext) {
+      if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true };
+      else d._editor.hasEditor = true;
+      const pluginIndex = d.real ? d.index : devIndex;
+      try {
+        const r = await callDeviceTool('plugin_editor_open', { track: t.id, plugin: pluginIndex });
+        const opened = r && typeof r.open === 'boolean' ? r.open : true;
+        d._editor.open = opened;
+        render();
+        if (opened) return;
+      } catch (e) {
+        const msg = (e && e.message) ? e.message : String(e);
+        if (/no (editor|window)/i.test(msg)) {
+          d._editor.hasEditor = false;
+          d._editor.open = false;
+        } else {
+          HX.toast && HX.toast(msg, 3200);
+        }
+      }
+    }
+    openBottomChain();
+  }
+  HX.isExternalPlugin = isExternalPlugin;
+  HX.openPluginFromMixer = openPluginFromMixer;
   HX.loadPluginEditorState = loadEditorState;
   HX.togglePluginEditor = toggleEditor;
 
@@ -1210,7 +1261,10 @@
       ? h('button.dev-pre', { 'aria-label': 'Presets of ' + d.name, 'data-info': d.name + ' · its own presets' + (hasDef ? ' and default settings' : ''), onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); } }, 'Presets')
       : null;
     const llBadge = HX.lowLatency && HX.lowLatency.deviceBadge ? HX.lowLatency.deviceBadge(t, d) : null;
-    const title = h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, llBadge, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, edBtn, del);
+    const extPlugin = isExternalPlugin(d);
+    const title = (extPlugin && !d._showRawParams)
+      ? h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), llBadge, pre, del)
+      : h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, llBadge, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, edBtn, del);
     title.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (!HX.openContextMenu) return;
@@ -1257,7 +1311,6 @@
     el.append(title);
     bindMove(title, el, t, di);
     const body = h('div.dev-b');
-    const extPlugin = isExternalPlugin(d);
     if (extPlugin && !d._showRawParams) {
       el.classList.add('dev-ext');
       const meta = pluginCatalogMeta(d);
@@ -1535,6 +1588,8 @@
   let pick = null;
   function closePick() { if (pick) { pick.remove(); pick = null; } }
   document.addEventListener('pointerdown', (e) => { if (pick && !pick.contains(e.target)) closePick(); });
+  document.addEventListener('keydown', (e) => { if (pick && e.key === 'Escape') { e.preventDefault(); closePick(); } });
+  HX.on('view', closePick);
   function picker(t, anchor, onPick) {
     closePick();
     const all = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_FX_PLUGINS || []); // mock plug-ins only offline, never offered to a real engine

@@ -495,7 +495,7 @@
       paint(cv, null, 'Reading the evidence…');
       paintSpectrum(sp, null, 'Reading the spectrum…');
       try { ev = R.ev[f.id] = await api.get('/api/dawreview/evidence?' + qs({ dir: R.data.dir, id: f.id })); }
-      catch (e) { ev = R.ev[f.id] = { curves: [], spectrum: null, note: e.message }; }
+      catch (e) { ev = { curves: [], spectrum: null, note: e.message }; }
       if (list()[R.cur] !== f) return;
     }
     requestAnimationFrame(() => { paint(cv, ev); paintSpectrum(sp, ev); });

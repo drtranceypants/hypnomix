@@ -3257,7 +3257,7 @@ footer.status #togAssistant {
 /* Rock-solid fixed widths for live playback readouts (zero button jitter on Row 1 & Row 2) */
 .topbar .top-master-meter {
   flex: 0 0 auto !important;
-  width: calc(96px + 3.8ch) !important;
+  width: calc(96px + 6.8ch) !important;
   justify-content: space-between !important;
 }
 .topbar .top-master-meter .tmm-bars {
@@ -3268,10 +3268,10 @@ footer.status #togAssistant {
   flex: 0 0 6px !important;
 }
 .topbar .top-master-meter .tmm-val {
-  flex: 0 0 5.4ch !important;
-  width: 5.4ch !important;
-  min-width: 5.4ch !important;
-  max-width: 5.4ch !important;
+  flex: 0 0 8.2ch !important;
+  width: 8.2ch !important;
+  min-width: 8.2ch !important;
+  max-width: 8.2ch !important;
   font-family: var(--mono, monospace) !important;
   font-variant-numeric: tabular-nums !important;
   text-align: right !important;

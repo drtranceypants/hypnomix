@@ -220,7 +220,8 @@
   function decorate(t, d, body) {
     if (!t || !body || t.kind !== 'midi' || !isDrumDevice(d)) return null;
     const grid = buildGrid(t);
-    body.append(grid);
+    if (typeof body.prepend === 'function') body.prepend(grid);
+    else body.append(grid);
     return grid;
   }
 

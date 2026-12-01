@@ -1646,7 +1646,7 @@
     const GL = HX.grid.lines(S.ui.scrollX, B(w), z), RL = GL.filter((gl) => gl.kind === 'bar');
     /* the filtered list loses barPx: read it from the full one, or every bar number is drawn and they overlap */
     const barPx = GL.barPx || (RL.length > 1 ? (RL[1].at - RL[0].at) * z : 999);
-    const minPx = 34; let every = 1; while (every * barPx < minPx && every < 1024) every *= 2;
+    const minPx = 44; let every = 1; while (every * barPx < minPx && every < 1024) every *= 2;
     ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'alphabetic';
     for (const gl of RL) {
       const x = Math.round(X(gl.at)) + 0.5;

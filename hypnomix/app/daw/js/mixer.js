@@ -16,7 +16,10 @@
   }
 
   function formatSendLabels(rawName, letter) {
-    const clean = String(rawName || '').trim().replace(/^[A-Z]\s*[-·:._]\s*/i, '').trim() || String(rawName || 'Send');
+    const clean = String(rawName || '').trim()
+      .replace(/^[A-Z]\s*[-·:._]\s*/i, '')
+      .replace(/\s+_\s+.*$/, '')
+      .trim() || String(rawName || 'Send');
     let abbr = '';
     if (/reverb|verb|hall|room|plate|chamber/i.test(clean)) abbr = 'Rev';
     else if (/delay|echo|ping|slap|dly/i.test(clean)) abbr = 'Dly';
@@ -41,7 +44,13 @@
   function fillInserts(ins, t, maxSlots) {
     if (!ins || !t) return;
     ins.innerHTML = '';
-    const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
+    const show = () => {
+      HX.select(t.id);
+      const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+      if (app && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      S.ui.bottom = 'devices';
+      HX.emit('bottom');
+    };
     const totalDevs = t.devices.length;
     const cap = Math.min(INS_MAX_SLOTS, Math.max(2, maxSlots || INS_DEFAULT_SLOTS));
     const needPager = totalDevs >= cap;
@@ -50,7 +59,20 @@
     const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
     insPages[t.id] = page;
     const slice = t.devices.slice(page * perPage, (page + 1) * perPage);
-    slice.forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { title: d.name, 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), h('span.ins-lbl', null, d.name))));
+    slice.forEach((d, idx) => {
+      const di = page * perPage + idx;
+      const isExt = !!(HX.isExternalPlugin && HX.isExternalPlugin(d));
+      const onInsClick = (e) => {
+        e.stopPropagation();
+        if (HX.openPluginFromMixer) HX.openPluginFromMixer(t, d, di);
+        else show();
+      };
+      ins.append(h('div.ins' + (d.on ? '' : '.off'), {
+        title: d.name,
+        'data-info': d.name + (isExt ? ' · click to open plug-in window' : ' · click to show in the device chain'),
+        onclick: onInsClick,
+      }, h('i'), h('span.ins-lbl', null, d.name)));
+    });
     const addPluginHere = (e) => {
       e.stopPropagation();
       show();
@@ -689,7 +711,13 @@
       const isVirtual = !s;
       const sendName = s ? s.name : retBus.name;
       const k = knob(isVirtual ? '.virtual' : '', 'Send to ' + lbls.clean + ' · drag, double-click = off');
-      const v = h('span.mono.sv', null, isVirtual ? '-∞' : (HX.fmtDb(s.db) + ' dB'));
+      const vNum = h('span.sv-num', null, isVirtual ? '-∞' : HX.fmtDb(s.db));
+      const vUnit = h('span.sv-u', null, isVirtual ? '' : ' dB');
+      const v = h('span.mono.sv', null, vNum, vUnit);
+      const setSendValText = (db) => {
+        if (db <= -192) { vNum.textContent = '-∞'; vUnit.textContent = ''; }
+        else { vNum.textContent = HX.fmtDb(db); vUnit.textContent = ' dB'; }
+      };
       let activeSend = s || null;
       let addingPromise = null;
       const ensureRealSend = async (targetDb, wantPost) => {
@@ -766,7 +794,7 @@
             if (Math.abs(db - curDb) < 0.05) return;
             moved = true; curDb = db;
             k._set(p);
-            v.textContent = db <= -192 ? '-∞' : (HX.fmtDb(db) + ' dB');
+            setSendValText(db);
             if (activeSend) {
               HX.live({ trackId: t.id, param: 'send', key: activeSend.index }, db);
             } else if (db > -190) {
@@ -793,7 +821,7 @@
         });
       }
       sp.append(rowTop, rowBot);
-      r.sends.push({ k, v, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
+      r.sends.push({ k, v, setSendValText, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
     };
     if (!t.isMaster && !t.isReturn && sessionReturns.length) {
       const used = new Set();
@@ -938,7 +966,7 @@
       const s = x.index != null ? t.sends.find((s) => s.index === x.index) : null;
       if (!s) {
         x.k._set(0);
-        x.v.textContent = '-∞';
+        if (x.setSendValText) x.setSendValText(-193); else x.v.textContent = '-∞';
         if (x.rowTop) x.rowTop.classList.add('unassigned');
         if (x.rowBot) x.rowBot.classList.add('unassigned');
         return;
@@ -947,7 +975,7 @@
       if (x.rowBot) x.rowBot.classList.remove('unassigned');
       HX.markHeld(x.k, { trackId: t.id, param: 'send', key: s.index });
       x.k._set(HX.dbToPos(s.db));
-      x.v.textContent = s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB');
+      if (x.setSendValText) x.setSendValText(s.db); else x.v.textContent = s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB');
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
       if (x.pos) {
         const post = s.postFader !== false;
@@ -1002,7 +1030,7 @@
   });
   HX.on('select', () => HX.allTracks().forEach(sync));
   HX.on('preview', () => HX.allTracks().forEach(sync));
-  HX.on('session', () => { syncClearSolo(); root && render(); });
+  HX.on('session', () => { hasAutoScrolled = false; syncClearSolo(); root && render(); });
   HX.on('session-light', syncClearSolo);
   HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
   HX.on('io-routing-vis', () => { root && render(); });

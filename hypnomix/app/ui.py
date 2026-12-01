@@ -626,8 +626,10 @@ function toolsView() {
 // ---------------------------------------------------------------- render + events
 async function render() {
   const gen = S.rgen = (S.rgen || 0) + 1;      // a view that is slow to build is dropped if the person has moved on (or drawn again) meanwhile
-  if (!S.state) await refresh();
-  if (gen !== S.rgen) return;
+  if (!S.state) {
+    try { await refresh(); } catch (e) { return; }
+  }
+  if (gen !== S.rgen || !S.state) return;
   const m = $('#main'), fk = focusKey(m), v0 = S.view;
   if (S.view === 'home') m.innerHTML = homeView();
   else if (S.view === 'job') m.innerHTML = jobView();

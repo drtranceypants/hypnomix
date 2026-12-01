@@ -1458,7 +1458,7 @@ def static(rel):
     f = (ROOT / rel).resolve()
     if ROOT.resolve() not in f.parents or not f.is_file() or f.suffix not in TYPES or f.suffix == ".html":
         return None
-    return 200, f.read_bytes(), TYPES[f.suffix]
+    return 200, f.read_bytes(), TYPES[f.suffix], {"Cache-Control": "no-cache"}
 
 
 def available(probe=False):

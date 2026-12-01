@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--app", default="/Applications/Hypnomix.app")
     ap.add_argument("--shots-dir", default="/tmp/hx-mac-shots")
     ap.add_argument("--port", type=int, default=8791)
+    ap.add_argument("--open-session", default="", help="Optional session folder or .ardour file to open via the live engine")
     ap.add_argument("--keep-open", action="store_true")
     args = ap.parse_args()
 
@@ -155,42 +156,65 @@ def main():
         check("Standalone dark Studio theme", is_dark, f"theme={standalone['theme']} bg={standalone['bodyBg']}")
         check("Standalone default zoom 150%", abs(standalone["uiScale"] - 1.5) < 0.06, f"uiScale={standalone['uiScale']}")
 
-        # 3. Navigate to `/daw/` and wait for live engine + open session
+        # 3. Navigate to `/daw/` and optionally open a real session on the live engine
         drv.call("navigate", path="/daw/")
-        deadline = time.time() + 35
+        time.sleep(2.5)
+        if args.open_session:
+            sess_path = str(Path(args.open_session).expanduser())
+            drv.eval_json(f"""
+                if (window.HX && HX.menuSession) {{
+                    HX.menuSession({{ op: 'open', path: {json.dumps(sess_path)} }});
+                }}
+                return true;
+            """)
+        deadline = time.time() + 45
         daw_ready = None
         while time.time() < deadline:
             try:
                 st = drv.eval_json("""
                     const s = window.HX && HX.S && HX.S.session;
+                    const noeng = document.getElementById('noeng');
+                    const noengVisible = !!(noeng && !noeng.hidden);
                     return {
                         hasHX: !!window.HX,
                         connected: !!(window.HX && HX.mcp && HX.mcp.connected),
+                        noengVisible,
                         sessionName: s ? s.name : '',
                         tracks: s ? s.tracks.length : 0,
                         returns: s ? s.returns.length : 0,
                     };
                 """)
-                if st and st.get("connected") and st.get("tracks", 0) > 0:
+                if st and st.get("connected") and not st.get("noengVisible") and st.get("tracks", 0) > 0:
                     daw_ready = st
                     break
             except Exception:
                 pass
-            time.sleep(0.6)
+            time.sleep(0.8)
         check("DAW connected to live engine", bool(daw_ready), str(daw_ready))
-        time.sleep(1.5)
+        time.sleep(2.0)
 
-        # 4. Topbar view tabs centered + fixed-width CPU & Master meters + default zoom 150%
+        # 4. Topbar view tabs centered + all 6 tabs unobstructed + fixed-width CPU & Master meters + default zoom 150%
         topbar = drv.eval_json("""
             const row = document.getElementById('topbarRow1');
+            const left = document.getElementById('topbarLeft');
             const tabs = document.getElementById('viewTabs');
+            const right = document.getElementById('topbarRight');
             const cpu = document.getElementById('cpuPct');
             const tmm = document.querySelector('#topMasterMeter .tmm-val');
             const rRow = row ? row.getBoundingClientRect() : null;
+            const rLeft = left ? left.getBoundingClientRect() : null;
             const rTabs = tabs ? tabs.getBoundingClientRect() : null;
+            const rRight = right ? right.getBoundingClientRect() : null;
+            const tabBtns = tabs ? [...tabs.querySelectorAll('button:not([hidden])')] : [];
+            const visibleTabs = tabBtns.filter(b => b.getBoundingClientRect().width > 10).map(b => b.textContent.trim().split(' ')[0]);
+            const overlapLeft = !!(rLeft && rTabs && rLeft.right > rTabs.left + 2);
+            const overlapRight = !!(rRight && rTabs && rRight.left < rTabs.right - 2);
             const centerErr = (rRow && rTabs) ? Math.abs((rTabs.left + rTabs.width/2) - (rRow.left + rRow.width/2)) : 999;
             return {
                 centerErr: Math.round(centerErr),
+                visibleTabs,
+                overlapLeft,
+                overlapRight,
                 uiScale: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 0,
                 cpuW: cpu ? Math.round(cpu.getBoundingClientRect().width) : 0,
                 tmmW: tmm ? Math.round(tmm.getBoundingClientRect().width) : 0,
@@ -198,7 +222,9 @@ def main():
                 groupsFolded: (HX.groups && HX.groups.list) ? HX.groups.list.filter(g => g.folded).length : 0,
             };
         """)
-        check("Topbar viewTabs centered", topbar["centerErr"] <= 14, f"centerErr={topbar['centerErr']}px")
+        check("Topbar viewTabs centered & unobstructed",
+              topbar["centerErr"] <= 14 and len(topbar["visibleTabs"]) >= 6 and not topbar["overlapLeft"] and not topbar["overlapRight"],
+              f"centerErr={topbar['centerErr']}px tabs={topbar['visibleTabs']} ovL={topbar['overlapLeft']} ovR={topbar['overlapRight']}")
         check("DAW default zoom 150%", abs(topbar["uiScale"] - 1.5) < 0.06, f"uiScale={topbar['uiScale']}")
         if topbar["groupsCount"] > 0:
             check("Grouped tracks folded by default", topbar["groupsFolded"] == topbar["groupsCount"],
@@ -208,13 +234,13 @@ def main():
         arr = drv.eval_json("""
             HX.setView('arrange');
             const z0 = HX.S.ui.zoom;
-            const slider = document.getElementById('zoom');
+            const slider = document.getElementById('arrWidthSlider');
             if (slider) {
-                slider.value = String(Math.min(200, Math.round(z0 * 1.8)));
+                slider.value = '80';
                 slider.dispatchEvent(new Event('input', { bubbles: true }));
             }
             const zAfterSlider = HX.S.ui.zoom;
-            const fitBtn = document.getElementById('fitBtn');
+            const fitBtn = document.getElementById('zoomFitBtn');
             if (fitBtn) fitBtn.click();
             const zAfterFit = HX.S.ui.zoom;
             const arrEl = document.getElementById('viewArrange');
@@ -223,7 +249,7 @@ def main():
         """)
         time.sleep(0.3)
         drv.snapshot(shots / "02-arrange.png")
-        check("Arrange zoom slider works", abs(arr["zAfterSlider"] - arr["z0"]) > 0.2,
+        check("Arrange zoom slider & Fit work", abs(arr["zAfterSlider"] - arr["z0"]) > 0.2 and abs(arr["zAfterFit"] - arr["zAfterSlider"]) > 0.2,
               f"z0={arr['z0']:.2f} -> slider={arr['zAfterSlider']:.2f} -> fit={arr['zAfterFit']:.2f}")
 
         # Verify rAF frame loop is running during live playback & meters don't shift topbar

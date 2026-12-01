@@ -99,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let errs = testErrors
             if (obj["clear"] as? Bool) == true { testErrors.removeAll() }
             writeTestResult(["id": id, "ok": true, "errors": errs, "url": web.url?.absoluteString ?? ""])
+        case "activate":
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            writeTestResult(["id": id, "ok": true])
         case "resize":
             let w = (obj["width"] as? NSNumber)?.doubleValue ?? 1440
             let h = (obj["height"] as? NSNumber)?.doubleValue ?? 900
@@ -109,7 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let path = obj["path"] as? String ?? "/"
             let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
             let target = URL(string: "http://127.0.0.1:\(port)/\(trimmed)") ?? home
-            web.load(authorizedRequest(target))
+            var req = authorizedRequest(target)
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            web.load(req)
             writeTestResult(["id": id, "ok": true, "url": target.absoluteString])
         case "snapshot":
             let outPath = obj["path"] as? String ?? "\(dir)/shot.png"
@@ -221,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func authorizedRequest(_ url: URL) -> URLRequest {
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         if let tok = tokenValue() { req.setValue(tok, forHTTPHeaderField: "X-Hypnomix") }
         return req
     }
