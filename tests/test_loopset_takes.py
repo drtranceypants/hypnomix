@@ -692,5 +692,43 @@ class MidiTakesMode(unittest.TestCase):
         self.assertEqual(len({(p["abs_bar"] - 1) % 4 for p in a_picks}), len(a_picks))
 
 
+class GrowScenes(unittest.TestCase):
+    """Live 12 crashes seconds after load when a Return track's (empty) FreezeSequencer
+    ClipSlotList is given slots; only lists that already hold slots may grow."""
+
+    XML = """<Ableton><LiveSet><Tracks>
+      <MidiTrack Id="1"><DeviceChain>
+        <MainSequencer><ClipSlotList>{s}</ClipSlotList></MainSequencer>
+        <FreezeSequencer><ClipSlotList>{s}</ClipSlotList></FreezeSequencer>
+      </DeviceChain></MidiTrack>
+      <ReturnTrack Id="2"><DeviceChain>
+        <FreezeSequencer><ClipSlotList /></FreezeSequencer>
+      </DeviceChain></ReturnTrack>
+    </Tracks><MainTrack><DeviceChain><Mixer><Tempo><Manual Value="120"/></Tempo></Mixer>
+      <FreezeSequencer><ClipSlotList /></FreezeSequencer></DeviceChain></MainTrack>
+    <Scenes>{sc}</Scenes></LiveSet></Ableton>"""
+
+    def _root(self, n):
+        s = "".join(f'<ClipSlot Id="{i}"><LomId Value="0"/><ClipSlot><Value/></ClipSlot><HasStop Value="true"/></ClipSlot>'
+                    for i in range(n))
+        sc = "".join(f'<Scene Id="{i}"><Name Value=""/><Annotation Value=""/></Scene>' for i in range(n))
+        return ET.fromstring(self.XML.format(s=s, sc=sc))
+
+    def test_return_track_freeze_slots_stay_empty(self):
+        root = self._root(8)
+        self.assertEqual(LS._grow_scenes(root, 12), 8)
+        self.assertEqual(len(root.find(".//Scenes")), 12)
+        midi = root.find(".//MidiTrack")
+        for path in ("./DeviceChain/MainSequencer/ClipSlotList", "./DeviceChain/FreezeSequencer/ClipSlotList"):
+            self.assertEqual(len(midi.find(path)), 12)
+        self.assertEqual(len(root.find(".//ReturnTrack//ClipSlotList")), 0)
+
+    def test_no_scenes_grows_clip_tracks_only(self):
+        root = self._root(0)
+        LS._grow_scenes(root, 4)
+        self.assertEqual(len(root.find(".//MidiTrack/DeviceChain/MainSequencer/ClipSlotList")), 4)
+        self.assertEqual(len(root.find(".//ReturnTrack//ClipSlotList")), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

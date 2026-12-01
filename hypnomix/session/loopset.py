@@ -1625,7 +1625,12 @@ def _grow_scenes(root, total):
             B.set_val(sc, "./Annotation", "")
             scenes.append(sc)
     target = max(len(scenes), total)
-    lists = list(root.iter("ClipSlotList"))
+    # Only grow lists that already hold slots. Return/Main/PreHear tracks keep an empty
+    # FreezeSequencer ClipSlotList; giving them slots makes Live 12 crash (SIGSEGV) seconds after load.
+    # With no scenes at all (old == 0) every list is empty, so grow the clip tracks' lists only.
+    no_slots = {id(l) for tag in ("ReturnTrack", "MainTrack", "MasterTrack", "PreHearTrack")
+                for t in root.iter(tag) for l in t.iter("ClipSlotList")}
+    lists = [l for l in root.iter("ClipSlotList") if len(l) or (old == 0 and id(l) not in no_slots)]
     # group tracks keep one GroupTrackSlot per scene too; Live crashes if they fall short
     lists += [g.find("./Slots") for g in root.iter("GroupTrack") if g.find("./Slots") is not None and len(g.find("./Slots"))]
     for lst in lists:
