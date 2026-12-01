@@ -569,6 +569,12 @@ def _install(progress, cancel):
         raise AddonError(unavailable_message())
     ver, final = m["engine"], root() / m["engine"]
     if not kit_problems(final) and _runnable(program(ver)) and not _stale(ver, e):
+        try:
+            # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).
+            from hypnomix.ardour import sync_studio_scripts
+            sync_studio_scripts(final, ignore_errors=True)
+        except Exception as ex:
+            print(f"hypnomix: warning: could not sync Studio scripts into {final}: {ex}", file=sys.stderr)
         JOB.update(status="done")                                   # already there, whole and the file the manifest names: nothing to fetch
         return
     if (final.exists() or final.is_symlink()) and running():
@@ -616,6 +622,12 @@ def _install(progress, cancel):
             raise AddonError("The engine archive is not a complete kit, so nothing was added: " + "; ".join(why))
         (kit / "ADDON.json").write_text(json.dumps(dict(engine=ver, sha256=e["sha256"], platform=platform_key(),
                                                         added=time.strftime("%Y-%m-%d %H:%M")), indent=1), encoding="utf-8")
+        try:
+            # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).
+            from hypnomix.ardour import sync_studio_scripts
+            sync_studio_scripts(kit)
+        except Exception as ex:
+            print(f"hypnomix: warning: could not sync Studio scripts into {kit}: {ex}", file=sys.stderr)
         JOB.update(status="installing")
         _swap(kit, final)
         JOB.update(status="done")

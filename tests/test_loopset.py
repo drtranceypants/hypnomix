@@ -190,8 +190,78 @@ class LoopSet(unittest.TestCase):
         self.assertEqual(clips[0].find("./Loop/LoopOn").get("Value"), "true")
         self.assertEqual(clips[0].find("./IsWarped").get("Value"), "true")
         self.assertEqual(clips[0].find("./CurrentEnd").get("Value"), "16.0")
+        scenes = root.find(".//Scenes")
+        self.assertIsNotNone(scenes)
+        self.assertGreaterEqual(len(scenes), 10)            # extra scenes auto-created in the NEW set
+        for sc in scenes:
+            self.assertNotIn("BPM", (sc.find("./Name").get("Value") or "").upper())
         with self.assertRaises(SystemExit):                 # never overwrites
             LS.main([str(self.stems), "--set", str(src), "--apply", str(dst)])
+
+    def test_stems_parts_tune_timing_and_json_summary(self):
+        import json
+        for c in self.res["picks"]:
+            self.assertIn(c["part"], ("Intro", "Verse", "Chorus", "Bridge", "Outro"))
+            self.assertIsNotNone(c["timing_score"])
+            self.assertIsNotNone(c["tune_score"])           # Pad stem is pitched (220/330 Hz)
+            self.assertGreater(c["tune_score"], 0.8)
+        md = (self.out / "LOOPSET.md").read_text(encoding="utf-8")
+        self.assertIn("| tune | timing |", md)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            LS.main([str(self.stems), "--bpm", str(BPM), "--downbeat", "0", "--bars", "4", "--top", "2",
+                     "--variations", "0", "--out", str(self.d / "out_json"), "--json"])
+        j = json.loads(buf.getvalue())
+        self.assertEqual(j["mode"], "stems")
+        self.assertEqual(j["rows"], 8)
+        self.assertEqual(len(j["picks"]), 2)
+        self.assertTrue(all("part" in p for p in j["picks"]))
+
+    def test_apply_auto_grows_scenes_from_tiny_set(self):
+        d = self.d
+        wav = self.out / self.res["picks"][0]["folder"] / "Drums.wav"
+        src = d / "Tiny.als"
+        # Minimal set with only 2 clip slots and 2 scenes
+        slots = "".join(f'<ClipSlot Id="{i}"><LomId Value="0"/><ClipSlot><Value/></ClipSlot></ClipSlot>' for i in range(2))
+        clip = ('<AudioClip Id="1" Time="0"><LomId Value="0"/><CurrentStart Value="0"/><CurrentEnd Value="4"/>'
+                '<Loop><LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="false"/>'
+                '<OutMarker Value="4"/><HiddenLoopStart Value="0"/><HiddenLoopEnd Value="4"/></Loop>'
+                '<Name Value="take"/><Disabled Value="false"/><IsWarped Value="false"/><WarpMode Value="0"/>'
+                '<SampleVolume Value="1"/><WarpMarkers><WarpMarker Id="0" SecTime="0" BeatTime="0"/></WarpMarkers>'
+                '<Fades><FadeInLength Value="0"/><FadeOutLength Value="0"/></Fades>'
+                f'<SampleRef><FileRef><Path Value="{wav}"/><RelativePath Value="{wav.name}"/><OriginalFileSize Value="1"/>'
+                '<OriginalCrc Value="0"/></FileRef><LastModDate Value="0"/><DefaultDuration Value="1"/>'
+                '<DefaultSampleRate Value="44100"/></SampleRef></AudioClip>')
+        scenes = "".join(f'<Scene Id="{i}"><Name Value=""/><Annotation Value=""/><Color Value="-1"/><Tempo Value="120"/>'
+                         '<TimeSignatureId Value="201"/><LomId Value="0"/></Scene>' for i in range(2))
+        xml = ('<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" MinorVersion="12.0_12000" Creator="Ableton Live 12.0">'
+               f'<LiveSet><NextPointeeId Value="1000"/><Tracks>'
+               f'<AudioTrack Id="10"><Name><EffectiveName Value="Drums"/><UserName Value="Drums"/></Name>'
+               f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+               f'<AudioOutputRouting><Target Value="AudioOut/Main"/></AudioOutputRouting>'
+               f'<Mixer><Volume><Manual Value="1"/><AutomationTarget Id="100"/></Volume>'
+               f'<Pan><Manual Value="0"/><AutomationTarget Id="101"/></Pan>'
+               f'<Speaker><Manual Value="true"/><AutomationTarget Id="102"/></Speaker><Sends/></Mixer>'
+               f'<MainSequencer><Sample><ArrangerAutomation><Events>{clip}</Events></ArrangerAutomation></Sample>'
+               f'<ClipSlotList>{slots}</ClipSlotList></MainSequencer><DeviceChain><Devices/></DeviceChain></DeviceChain></AudioTrack>'
+               f'</Tracks><MainTrack><Name><EffectiveName Value="Main"/></Name><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+               f'<DeviceChain><Mixer><Volume><Manual Value="1"/><AutomationTarget Id="900"/></Volume>'
+               f'<Pan><Manual Value="0"/><AutomationTarget Id="901"/></Pan><Speaker><Manual Value="true"/><AutomationTarget Id="902"/></Speaker>'
+               f'<Sends/><Tempo><Manual Value="{BPM}"/><AutomationTarget Id="903"/></Tempo></Mixer>'
+               f'<MainSequencer><ClipSlotList>{slots}</ClipSlotList></MainSequencer><DeviceChain><Devices/></DeviceChain></DeviceChain>'
+               f'</MainTrack><Scenes>{scenes}</Scenes></LiveSet></Ableton>')
+        with gzip.open(src, "wb") as f:
+            f.write(xml.encode())
+        dst = d / "Tiny (loopset).als"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            LS.main([str(self.stems), "--bpm", str(BPM), "--downbeat", "0", "--bars", "4", "--top", "2",
+                     "--variations", "4", "--rows", "10", "--out", str(d / "out_tiny"), "--set", str(src), "--apply", str(dst)])
+        self.assertNotIn("did not fit", buf.getvalue())
+        root = ET.fromstring(gzip.open(dst).read())
+        self.assertEqual(len(root.find(".//Scenes")), 10)
+        for lst in root.iter("ClipSlotList"):
+            self.assertEqual(len(lst), 10)
 
 
 if __name__ == "__main__":

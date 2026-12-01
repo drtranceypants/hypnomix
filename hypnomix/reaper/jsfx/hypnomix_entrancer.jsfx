@@ -35,7 +35,7 @@ out_pin:right output
 @init
 PI = 3.14159265358979323846;
 TWO_PI = 6.28318530717958647692;
-DENORM = 1e-30;
+DENORM = 0.000000000000000000000000000001;
 
 // One-pole parameter smoothing (~20 ms, matching entrancer_fx.SMOOTH_MS)
 smooth_a = 1.0 - exp(-1.0 / max(0.020 * srate, 1.0));

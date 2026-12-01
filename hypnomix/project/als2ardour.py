@@ -89,7 +89,7 @@ LIVE_COLOURS = [
 ]
 DEVICE_NAMES = {
     "Eq8": "EQ Eight", "Compressor2": "Compressor", "GlueCompressor": "Glue Compressor", "StereoGain": "Utility",
-    "MultibandDynamics": "Multiband Dynamics", "AutoFilter": "Auto Filter", "Reverb": "Reverb", "Delay": "Delay",
+    "MultibandDynamics": "Multiband Dynamics", "AutoFilter": "Auto Filter", "AutoFilter2": "Auto Filter", "Reverb": "Reverb", "Delay": "Delay",
     "FilterDelay": "Filter Delay", "Saturator": "Saturator", "Limiter": "Limiter", "Gate": "Gate",
     "AudioEffectGroupDevice": "Audio Effect Rack", "InstrumentGroupDevice": "Instrument Rack",
     "DrumGroupDevice": "Drum Rack", "MidiEffectGroupDevice": "MIDI Effect Rack", "OriginalSimpler": "Simpler",
@@ -1260,7 +1260,7 @@ class Writer:
         if kind == "midi":
             from hypnomix.project import drum_kit as DK
             if tr.get("_default_kit"):
-                DK.attach_default_kit(rt, self.ids, tr["_default_kit"])
+                DK.attach_default_kit(rt, self.ids, tr["_default_kit"], session_dir=self.out)
             elif tr.get("_default_kit_fallback"):
                 DK.attach_silent_label(rt, tr["_default_kit_fallback"])
         return rt
