@@ -782,7 +782,8 @@ class ArrangerStaticWiringTests(unittest.TestCase):
     def test_backend_todo_and_stub_cross_references(self):
         daw_src = (ROOT.parent / "daw.py").read_text(encoding="utf-8")
         arr_src = (JS_DIR / "arranger.js").read_text(encoding="utf-8")
-        self.assertIn("TODO(arranger-r5)", daw_src)
+        self.assertNotIn("TODO(arranger-r5)", daw_src)
+        self.assertIn("_scan_studio_session", daw_src)
         self.assertIn("mockScan", daw_src)
         self.assertIn("_arranger_stub", arr_src)
 
