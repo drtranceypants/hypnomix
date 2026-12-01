@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class TestHypnoMix11Plugins(unittest.TestCase):
     def test_1_studio_hx_effects_persist_and_emit_track_id(self):
-        browser_js = (ROOT / "hypnomix/app/daw/js/browser.js").read_text()
-        live_js = (ROOT / "hypnomix/app/daw/js/live.js").read_text()
+        browser_js = (ROOT / "hypnomix/app/daw/js/browser.js").read_text(encoding="utf-8")
+        live_js = (ROOT / "hypnomix/app/daw/js/live.js").read_text(encoding="utf-8")
         self.assertIn("HX.emit('devices', t.id)", browser_js)
         self.assertIn("appSide: isHx", browser_js)
         self.assertIn("const appDevs = t.devices.filter((d) => d.appSide)", live_js)
@@ -34,7 +34,7 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         self.assertIn(("d-zero", "c-washout"), edges)
 
     def test_3_dj_mode_connected_to_entrancer_fx(self):
-        dj_js = (ROOT / "hypnomix/app/daw/js/dj.js").read_text()
+        dj_js = (ROOT / "hypnomix/app/daw/js/dj.js").read_text(encoding="utf-8")
         self.assertIn("connected: false", dj_js)   # no fake "connected" badge before the engine runs the plug-in
         self.assertIn("/api/daw/entrancer", dj_js)
         self.assertIn("#djDrop", dj_js)
@@ -62,12 +62,12 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         self.assertGreater(res["rms_out"], 0.0)
 
     def test_4_studio_real_engine_version(self):
-        app_js = (ROOT / "hypnomix/app/daw/js/app.js").read_text()
+        app_js = (ROOT / "hypnomix/app/daw/js/app.js").read_text(encoding="utf-8")
         self.assertIn("HX.realEngineVersion", app_js)
         self.assertIn("raw === '0.1.0'", app_js)
 
     def test_5_studio_1080p_header_layout(self):
-        app_css = (ROOT / "hypnomix/app/daw/css/app.css").read_text()
+        app_css = (ROOT / "hypnomix/app/daw/css/app.css").read_text(encoding="utf-8")
         self.assertIn("minmax(var(--top-h), auto)", app_css)
         self.assertIn("align-content: flex-start;", app_css)
 
@@ -96,7 +96,7 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         self.assertIn(("p-custom", "c-preset"), edges)
 
     def test_7_tempo_follower_renamed_in_studio(self):
-        mock_js = (ROOT / "hypnomix/app/daw/js/mock.js").read_text()
+        mock_js = (ROOT / "hypnomix/app/daw/js/mock.js").read_text(encoding="utf-8")
         self.assertIn("name: 'HypnoMix Tempo Follower'", mock_js)
         self.assertNotIn("name: 'Tempo Follower'", mock_js)
 
