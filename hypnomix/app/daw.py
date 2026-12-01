@@ -1741,6 +1741,404 @@ def audio_to_midi_post(body):
         return 400, {"error": str(e)}
 
 
+ARRANGER_PART_ORDER = ("Intro", "Verse", "Chorus", "Bridge", "Outro")
+ARRANGER_ALLOWED_BARS = (1, 2, 4, 8, 16)
+
+
+_ARRANGER_PART_RULES = (
+    ("Chorus", re.compile(r"\b(?:chorus|hook|drop)\b", re.I)),
+    ("Verse", re.compile(r"\bverse\b", re.I)),
+    ("Bridge", re.compile(r"\b(?:bridge|break|solo)\b", re.I)),
+    ("Intro", re.compile(r"\bintro\b", re.I)),
+    ("Outro", re.compile(r"\b(?:outro|end)\b", re.I)),
+)
+
+
+def _arranger_part_family(label):
+    """Map a section label like 'Chorus 2' or 'Verse 1 B' to a canonical song-part name."""
+    s = re.sub(r"[_-]+", " ", str(label or "")).strip()
+    for family, pat in _ARRANGER_PART_RULES:
+        if pat.search(s):
+            return family
+    return "Section"
+
+
+def _arranger_part_sort_key(part):
+    try:
+        return (ARRANGER_PART_ORDER.index(part), part)
+    except ValueError:
+        return (len(ARRANGER_PART_ORDER), str(part))
+
+
+def _arranger_scene_name(part, rank, bars):
+    """Scene label matching loopset's song-part naming (never emits 'BPM' text)."""
+    clean_part = re.sub(r"\bbpm\b", "", str(part or "Section"), flags=re.I).strip() or "Section"
+    return f"{clean_part} {int(rank)} · {int(bars)}b"
+
+
+def _arranger_build_scenes(tracks_out, rows):
+    """Build Session scene rows ordered by song part then rank, capped to `rows`."""
+    buckets = {}
+    for tr in tracks_out:
+        tid = str(tr["id"])
+        for p in tr.get("picks") or []:
+            part = str(p.get("part") or "Section")
+            rank = int(p.get("rank") or 1)
+            key = (part, rank)
+            b = buckets.setdefault(key, {"part": part, "rank": rank, "bars": int(p.get("bars") or 4), "slots": {}, "score": 0.0, "count": 0})
+            if tid not in b["slots"]:
+                b["slots"][tid] = p["id"]
+                b["score"] += float(p.get("score") or 0.0)
+                b["count"] += 1
+                b["bars"] = int(p.get("bars") or b["bars"])
+    ordered = sorted(buckets.values(), key=lambda x: (_arranger_part_sort_key(x["part"]), x["rank"]))
+    scenes = []
+    part_counts = {}
+    for item in ordered[:rows]:
+        part = item["part"]
+        part_counts[part] = part_counts.get(part, 0) + 1
+        scenes.append({
+            "index": len(scenes),
+            "name": _arranger_scene_name(part, part_counts[part], item["bars"]),
+            "part": part,
+            "rank": part_counts[part],
+            "bars": item["bars"],
+            "slots": item["slots"],
+        })
+    return scenes
+
+
+def _run_loopset_json(*, set_path=None, stems_dir=None, track_names=None, bars=(2, 4, 8), per_track=6, rows=8, seed=1, bpb=4):
+    """Invoke `hypnomix.session.loopset --json`. Returns parsed JSON dict, or None if `--json` is not yet supported."""
+    argv = [sys.executable, "-m", "hypnomix.session.loopset"]
+    if set_path:
+        argv += [
+            "--takes", str(set_path),
+            "--per-track", str(per_track),
+            "--bars", ",".join(str(b) for b in bars),
+            "--rows", str(rows),
+            "--seed", str(seed),
+            "--bpb", str(bpb),
+            "--json",
+        ]
+        if track_names:
+            argv += ["--tracks", ",".join(str(t) for t in track_names)]
+    elif stems_dir:
+        argv += [
+            str(stems_dir),
+            "--bars", *[str(b) for b in bars],
+            "--top", str(per_track),
+            "--seed", str(seed),
+            "--bpb", str(bpb),
+            "--json",
+        ]
+    else:
+        return None
+    proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=180, stdin=subprocess.DEVNULL)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        if "unrecognized arguments" in err and ("--json" in err or "--rows" in err):
+            return None
+        raise RuntimeError(err or f"loopset exited with code {proc.returncode}")
+    out = (proc.stdout or "").strip()
+    if not out:
+        return None
+    return json.loads(out)
+
+
+def _normalize_arranger_result(raw, *, tempo, bpb, bars, per_track, rows, source):
+    """Normalize loopset `--json` or Studio stub payload into the Arranger UI contract."""
+    res_tempo = float(raw.get("tempo") or raw.get("bpm") or tempo)
+    res_bpb = int(raw.get("bpb") or bpb)
+    raw_tracks = raw.get("tracks") or []
+    tracks_out = []
+    parts_seen = set()
+    for ti, tr in enumerate(raw_tracks):
+        tid = str(tr.get("id") or f"t{ti + 1}")
+        tname = str(tr.get("name") or f"Track {ti + 1}")
+        tkind = str(tr.get("kind") or "audio")
+        picks_out = []
+        raw_picks = tr.get("picks") or [l for l in (tr.get("loops") or []) if l.get("kind", "pick") == "pick"]
+        for pi, p in enumerate(raw_picks[:per_track]):
+            rank = int(p.get("rank") or (pi + 1))
+            part = str(p.get("part") or _arranger_part_family(p.get("section") or p.get("name") or "Verse"))
+            parts_seen.add(part)
+            bar = int(p.get("abs_bar") or p.get("bar") or (1 + pi * 8))
+            pbars = int(p.get("bars") or bars[0])
+            start_beat = float(p["startBeat"]) if p.get("startBeat") is not None else float((bar - 1) * res_bpb)
+            len_beats = float(p["lenBeats"]) if p.get("lenBeats") is not None else float(pbars * res_bpb)
+            pid = str(p.get("id") or f"{tid}:{rank}")
+            score = round(float(p.get("score") if p.get("score") is not None else 0.85), 3)
+            seam = round(float(p.get("seam") if p.get("seam") is not None else score), 3)
+            tune = round(float(p.get("tune_score") if p.get("tune_score") is not None else score), 3)
+            timing = round(float(p.get("timing_score") if p.get("timing_score") is not None else score), 3)
+            picks_out.append({
+                "id": pid,
+                "trackId": tid,
+                "track": tname,
+                "rank": rank,
+                "part": part,
+                "bar": bar,
+                "abs_bar": bar,
+                "startBeat": start_beat,
+                "bars": pbars,
+                "lenBeats": len_beats,
+                "take": int(p.get("take") or 1),
+                "score": score,
+                "seam": seam,
+                "tune_score": tune,
+                "timing_score": timing,
+                "clipId": p.get("clipId"),
+                "name": str(p.get("name") or f"{part} {rank} · {pbars}b"),
+                "file": p.get("file"),
+                "flags": list(p.get("flags") or []),
+            })
+        tracks_out.append({
+            "id": tid,
+            "name": tname,
+            "kind": tkind,
+            "takes": int(tr.get("takes") or max(1, len(picks_out))),
+            "picks": picks_out,
+        })
+    scenes = raw.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        scenes = _arranger_build_scenes(tracks_out, rows)
+    else:
+        scenes = scenes[:rows]
+    parts = sorted(parts_seen, key=_arranger_part_sort_key)
+    return {
+        "ok": True,
+        "source": source,
+        "tempo": res_tempo,
+        "bpb": res_bpb,
+        "bars": list(bars),
+        "per_track": per_track,
+        "rows": rows,
+        "parts": parts,
+        "tracks": tracks_out,
+        "scenes": scenes,
+        "warnings": list(raw.get("warnings") or []),
+    }
+
+
+def _arranger_stub(tracks_in, sections_in, *, bars, per_track, rows, tempo, bpb, seed):
+    """Deterministic stub matching loopset's documented `--json` song-part schema for Studio sessions and Demo mode.
+    Keep in step with `mockScan` in `hypnomix/app/daw/js/arranger.js` until the real take scan replaces both.
+    """
+    default_sections = [
+        {"name": "Intro", "start": 0, "len": 8 * bpb},
+        {"name": "Verse 1", "start": 8 * bpb, "len": 16 * bpb},
+        {"name": "Chorus 1", "start": 24 * bpb, "len": 16 * bpb},
+        {"name": "Verse 2", "start": 40 * bpb, "len": 16 * bpb},
+        {"name": "Chorus 2", "start": 56 * bpb, "len": 16 * bpb},
+        {"name": "Bridge", "start": 72 * bpb, "len": 8 * bpb},
+        {"name": "Chorus 3", "start": 80 * bpb, "len": 16 * bpb},
+        {"name": "Outro", "start": 96 * bpb, "len": 8 * bpb},
+    ]
+    sections = [s for s in (sections_in or []) if isinstance(s, dict) and s.get("len", 0) > 0] or default_sections
+    if not tracks_in:
+        tracks_in = [
+            {"id": "t4", "name": "Drums", "kind": "audio", "takes": 2, "clips": [{"id": "c_d1", "name": "Drums Take", "start": 0, "len": 96 * bpb}]},
+            {"id": "t5", "name": "Bass", "kind": "audio", "takes": 2, "clips": [{"id": "c_b1", "name": "Bass Take", "start": 0, "len": 96 * bpb}]},
+            {"id": "t6", "name": "Keys", "kind": "midi", "takes": 1, "clips": [{"id": "c_k1", "name": "Keys Take", "start": 0, "len": 96 * bpb}]},
+            {"id": "t7", "name": "Guitar", "kind": "audio", "takes": 1, "clips": [{"id": "c_g1", "name": "Guitar Take", "start": 8 * bpb, "len": 88 * bpb}]},
+        ]
+    # Order candidate sections so Chorus and Verse rank first, then Bridge, Intro, Outro
+    part_priority = {"Chorus": 0, "Verse": 1, "Bridge": 2, "Intro": 3, "Outro": 4, "Section": 5}
+    ranked_secs = sorted(
+        sections,
+        key=lambda s: (part_priority.get(_arranger_part_family(s.get("name")), 5), float(s.get("start") or 0)),
+    )
+    tracks_out = []
+    for ti, raw_t in enumerate(tracks_in):
+        if isinstance(raw_t, str):
+            tr = {"id": f"t{ti + 1}", "name": raw_t, "kind": "audio", "clips": [], "takes": 1}
+        else:
+            tr = raw_t
+        tid = str(tr.get("id") or f"t{ti + 1}")
+        tname = str(tr.get("name") or f"Track {ti + 1}")
+        tkind = str(tr.get("kind") or "audio")
+        clips = [c for c in (tr.get("clips") or []) if isinstance(c, dict)]
+        take_count = int(tr.get("takes") or max(1, len(clips)))
+        picks = []
+        for rank_idx in range(per_track):
+            sec = ranked_secs[rank_idx % len(ranked_secs)]
+            part = _arranger_part_family(sec.get("name"))
+            sec_start = float(sec.get("start") or 0)
+            sec_len = max(float(bpb), float(sec.get("len") or 8 * bpb))
+            # Pick a requested bar length that fits the section
+            fitting = [b for b in bars if b * bpb <= sec_len]
+            pbars = fitting[min(len(fitting) - 1, (rank_idx + ti + seed) % len(fitting))] if fitting else bars[0]
+            len_beats = float(pbars * bpb)
+            max_offset_bars = max(0, int((sec_len - len_beats) // bpb))
+            offset_bars = ((rank_idx // len(ranked_secs)) * pbars) % (max_offset_bars + 1) if max_offset_bars else 0
+            start_beat = sec_start + offset_bars * bpb
+            abs_bar = int(round(start_beat / bpb)) + 1
+            hit_clip = next((c for c in clips if float(c.get("start") or 0) < start_beat + len_beats
+                             and float(c.get("start") or 0) + float(c.get("len") or 0) > start_beat),
+                            clips[0] if clips else None)
+            # Deterministic quality metrics bounded in [0.65, 0.98]
+            hval = ((ti + 1) * 37 + (rank_idx + 1) * 17 + seed * 13) % 100
+            base_score = max(0.65, min(0.98, 0.96 - rank_idx * 0.035 - (hval % 7) * 0.004))
+            seam = max(0.65, min(0.99, base_score + 0.015))
+            tune = max(0.65, min(0.99, base_score - 0.008))
+            timing = max(0.65, min(0.99, base_score + 0.005))
+            picks.append({
+                "id": f"{tid}:{rank_idx + 1}",
+                "trackId": tid,
+                "track": tname,
+                "rank": rank_idx + 1,
+                "part": part,
+                "bar": abs_bar,
+                "abs_bar": abs_bar,
+                "startBeat": start_beat,
+                "bars": pbars,
+                "lenBeats": len_beats,
+                "take": 1 + ((rank_idx + ti) % max(1, take_count)),
+                "score": round(base_score, 3),
+                "seam": round(seam, 3),
+                "tune_score": round(tune, 3),
+                "timing_score": round(timing, 3),
+                "clipId": hit_clip.get("id") if hit_clip else None,
+                "name": f"{part} {rank_idx + 1} · {pbars}b",
+                "file": None,
+                "flags": [],
+            })
+        tracks_out.append({
+            "id": tid,
+            "name": tname,
+            "kind": tkind,
+            "takes": take_count,
+            "picks": picks,
+        })
+    return {
+        "tempo": tempo,
+        "bpb": bpb,
+        "tracks": tracks_out,
+        "warnings": [],
+    }
+
+
+def arranger_post(body):
+    """POST /api/daw/arranger: scan long takes for bar-aligned loops grouped by song part via loopset --json (or Studio stub)."""
+    if not isinstance(body, dict):
+        return 400, {"error": "request body must be a JSON object"}
+    raw_bars = body.get("bars")
+    if raw_bars is None:
+        bars = [2, 4, 8]
+    else:
+        if isinstance(raw_bars, str):
+            raw_bars = [x.strip() for x in raw_bars.split(",") if x.strip()]
+        if not isinstance(raw_bars, list) or not raw_bars:
+            return 400, {"error": "bars must be a non-empty list of bar lengths (e.g. [2, 4, 8])"}
+        bars = []
+        for item in raw_bars:
+            if isinstance(item, bool):
+                return 400, {"error": "bars values must be integers"}
+            try:
+                v = int(item)
+            except (TypeError, ValueError):
+                return 400, {"error": f"invalid bar length: {item!r}"}
+            if v not in ARRANGER_ALLOWED_BARS:
+                return 400, {"error": f"bar length must be one of {list(ARRANGER_ALLOWED_BARS)}, got {v}"}
+            bars.append(v)
+        bars = sorted(set(bars))
+
+    raw_per_track = body.get("per_track", body.get("perTrack", 6))
+    if isinstance(raw_per_track, bool):
+        return 400, {"error": "per_track must be an integer between 1 and 24"}
+    try:
+        per_track = int(raw_per_track)
+    except (TypeError, ValueError):
+        return 400, {"error": "per_track must be an integer between 1 and 24"}
+    if not (1 <= per_track <= 24):
+        return 400, {"error": "per_track must be between 1 and 24"}
+
+    raw_rows = body.get("rows", 8)
+    if isinstance(raw_rows, bool):
+        return 400, {"error": "rows must be an integer between 1 and 32"}
+    try:
+        rows = int(raw_rows)
+    except (TypeError, ValueError):
+        return 400, {"error": "rows must be an integer between 1 and 32"}
+    if not (1 <= rows <= 32):
+        return 400, {"error": "rows must be between 1 and 32"}
+
+    try:
+        seed = int(body.get("seed", 1))
+        tempo = float(body.get("tempo", body.get("bpm", 120.0)))
+        bpb = int(body.get("bpb", 4))
+    except (TypeError, ValueError):
+        return 400, {"error": "seed, tempo and bpb must be numbers"}
+    if not (20.0 <= tempo <= 400.0):
+        return 400, {"error": "tempo must be between 20 and 400 BPM"}
+    if not (1 <= bpb <= 16):
+        return 400, {"error": "bpb must be between 1 and 16"}
+
+    tracks_in = body.get("tracks")
+    if tracks_in is not None and not isinstance(tracks_in, list):
+        return 400, {"error": "tracks must be a list"}
+    sections_in = body.get("sections")
+    if sections_in is not None and not isinstance(sections_in, list):
+        return 400, {"error": "sections must be a list"}
+
+    set_path = body.get("set_path") or body.get("set")
+    stems_dir = body.get("stems_dir")
+    demo = bool(body.get("demo"))
+    track_names = [t["name"] if isinstance(t, dict) else str(t) for t in (tracks_in or []) if (t.get("name") if isinstance(t, dict) else str(t).strip())]
+
+    raw = None
+    source = "studio-stub"
+    warnings = []
+    # TODO(arranger-r5): resolve selected tracks' region source files from ENGINE.session and render loop windows via loopset --out so picks include `file`.
+    if not demo and (set_path or stems_dir):
+        if set_path and not Path(str(set_path)).is_file():
+            return 404, {"error": f"set not found: {set_path}"}
+        if stems_dir and not Path(str(stems_dir)).is_dir():
+            return 404, {"error": f"stems folder not found: {stems_dir}"}
+        try:
+            raw = _run_loopset_json(
+                set_path=set_path,
+                stems_dir=stems_dir,
+                track_names=track_names or None,
+                bars=bars,
+                per_track=per_track,
+                rows=rows,
+                seed=seed,
+                bpb=bpb,
+            )
+            if raw is not None:
+                source = "loopset"
+            else:
+                warnings.append("loopset --json mode not available yet; using Studio Arranger stub schema")
+        except Exception as e:
+            return 500, {"error": f"arranger scan failed: {e}"}
+
+    if raw is None:
+        raw = _arranger_stub(
+            tracks_in or [],
+            sections_in or [],
+            bars=bars,
+            per_track=per_track,
+            rows=rows,
+            tempo=tempo,
+            bpb=bpb,
+            seed=seed,
+        )
+        raw["warnings"] = list(raw.get("warnings") or []) + warnings
+
+    return 200, _normalize_arranger_result(
+        raw,
+        tempo=tempo,
+        bpb=bpb,
+        bars=bars,
+        per_track=per_track,
+        rows=rows,
+        source=source,
+    )
+
+
 def handle_post(path, body):
     """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
     if path == "/api/daw/start":
@@ -1799,6 +2197,8 @@ def handle_post(path, body):
         return audio_to_midi_post(body)
     if path == "/api/daw/entrancer":                  # DJ Mode / The Entrancer live DSP via entrancer_fx.render
         return entrancer_post(body)
+    if path == "/api/daw/arranger":                   # Studio Arranger: scan takes for best loops grouped by song part
+        return arranger_post(body)
     if path == "/api/daw/meta":                       # time signature + track colours from the saved session file
         from hypnomix.app import daw_meta
         s = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
