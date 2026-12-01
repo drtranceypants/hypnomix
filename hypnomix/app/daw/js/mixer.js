@@ -173,28 +173,44 @@
       },
     });
     const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;
-    const defaultStripW = Math.round(Math.max(120, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
-    const curStripW = (savedW && savedW >= 80 && savedW <= 260) ? Math.round(savedW) : defaultStripW;
-    if (savedW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
+    let fixedStripW = !!(savedW && savedW >= 80 && savedW <= 320);
+    const defaultStripW = Math.round(Math.max(108, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
+    const curStripW = fixedStripW ? Math.round(savedW) : defaultStripW;
+    root.classList.toggle('fixed-w', fixedStripW);
+    if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
+    else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
     const widthVal = h('span.hx-width-val', null, curStripW + 'px');
     const widthSlider = h('input.hx-width-slider#mixWidthSlider', {
-      type: 'range', min: '80', max: '260', step: '2', value: String(curStripW),
+      type: 'range', min: '80', max: '320', step: '2', value: String(curStripW),
       'aria-label': 'Mixer track width',
-      title: 'Drag to narrow or widen mixer tracks (80px–260px) · double-click to reset',
-      'data-info': 'Narrow or widen mixer channel strips (80px–260px) · double-click to reset',
+      title: 'Drag to narrow or widen mixer tracks (80px–320px) · double-click to fill window',
+      'data-info': 'Narrow or widen mixer channel strips (80px–320px) · double-click to fill window',
       oninput: (e) => {
-        const w = Math.max(80, Math.min(260, parseInt(e.target.value, 10) || defaultStripW));
+        const w = Math.max(80, Math.min(320, parseInt(e.target.value, 10) || defaultStripW));
+        fixedStripW = true;
+        root.classList.add('fixed-w');
         if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
         widthVal.textContent = w + 'px';
         if (HX.prefs) HX.prefs.set('mixStripW', w);
       },
       ondblclick: () => {
+        fixedStripW = false;
+        root.classList.remove('fixed-w');
         if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
-        widthSlider.value = String(defaultStripW);
-        widthVal.textContent = defaultStripW + 'px';
         if (HX.prefs) HX.prefs.set('mixStripW', null);
+        raf(syncFitWidth);
       },
     });
+    const syncFitWidth = () => {
+      if (fixedStripW) return;
+      const first = root && root.querySelector('.strip:not(.master)');
+      const w = first ? Math.round(first.getBoundingClientRect().width) : 0;
+      if (w >= 60) {
+        const clamped = Math.max(80, Math.min(320, w));
+        widthSlider.value = String(clamped);
+        widthVal.textContent = w + 'px';
+      }
+    };
     const widthCtl = h('label.hx-width-ctl', null, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal);
     const streamAddEl = (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) ? HX.streamOut.renderAddButton() : null;
     const resetPkBtn = h('button.btn.ghost.mx-bar-btn', {
@@ -233,10 +249,12 @@
     root.append(mxBar, mx);
     if (mxRO) { mxRO.disconnect(); mxRO = null; }
     if (typeof ResizeObserver !== 'undefined') {
-      mxRO = new ResizeObserver(() => syncStripGrid());
+      mxRO = new ResizeObserver(() => { syncStripGrid(); syncFitWidth(); });
       mxRO.observe(mx);
     }
+    root._syncFitWidth = syncFitWidth;
     syncStripGrid();
+    raf(syncFitWidth);
     mx.scrollLeft = sx;
     if (sy != null && hasAutoScrolled) {
       mx.scrollTop = sy;
@@ -282,7 +300,7 @@
   HX.on('view', (v) => {
     closePop();
     if (v === 'mixer') {
-      raf(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
+      raf(() => { syncStripGrid(); scrollToFaders(); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
     }
   });
   HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });

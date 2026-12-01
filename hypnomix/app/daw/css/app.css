@@ -1488,9 +1488,12 @@ button { cursor: default; }
 .mx-bar .mx-stream-add button { height: calc(22px * var(--ui-scale)); min-height: calc(22px * var(--ui-scale)); padding: 0 8px; font-size: var(--fs-xs); flex-shrink: 0; }
 .mx-bar .mx-stream-add { padding: 0; align-items: center; }
 .mx { flex: 1; min-height: 0; display: block; width: 100%; overflow-x: auto; overflow-y: auto; padding: 0; }
-.mx-row { display: flex; align-items: stretch; min-height: 100%; min-width: 100%; width: max-content; }
-.strip { flex: 0 0 var(--mx-strip-w, clamp(120px, calc(112px * var(--ui-scale)), 156px)); width: var(--mx-strip-w, clamp(120px, calc(112px * var(--ui-scale)), 156px)); display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; }
-.strip.master { flex: 0 0 calc(var(--mx-strip-w, clamp(120px, calc(112px * var(--ui-scale)), 156px)) + 14px); width: calc(var(--mx-strip-w, clamp(120px, calc(112px * var(--ui-scale)), 156px)) + 14px); margin-left: auto; border-left: 2px solid var(--line2); }
+.mx-row { display: flex; align-items: stretch; min-height: 100%; min-width: 100%; width: fit-content; }
+.strip { flex: 1 1 0px; min-width: 96px; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; }
+.strip.master { flex: 1.08 1 0px; min-width: 108px; margin-left: 0; border-left: 2px solid var(--line2); }
+.view-mixer.fixed-w .mx-row { min-width: 0; width: max-content; }
+.view-mixer.fixed-w .strip { flex: 0 0 var(--mx-strip-w, 128px); width: var(--mx-strip-w, 128px); min-width: 0; }
+.view-mixer.fixed-w .strip.master { flex: 0 0 calc(var(--mx-strip-w, 128px) + 12px); width: calc(var(--mx-strip-w, 128px) + 12px); min-width: 0; }
 .strip.sel { background: var(--bg2); }
 .strip.sel::before { content: ""; position: absolute; inset: 0; border: 1px solid var(--acc); opacity: .45; pointer-events: none; z-index: 5; }
 .strip .s-name { position: sticky; top: 0; z-index: 4; background: var(--bg1); height: calc(30px * var(--ui-scale)); display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3); font-weight: 600; font-size: var(--fs-s); color: var(--tx0); border-bottom: 1px solid var(--line); border-top: 3px solid var(--c); white-space: nowrap; overflow: hidden; flex: none; }
