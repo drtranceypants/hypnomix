@@ -131,9 +131,9 @@ All engine fork paths below are relative to the public engine repository (https:
 
 ### 3.6 Signing (Windows)
 
-- **Unsigned**: Works when downloaded by the app (no Mark-of-the-Web `Zone.Identifier` ADS is written by Python's downloader, unlike a browser download), though antivirus scanners (Microsoft Defender, VirusTotal) may still flag unsigned `.exe`/`.dll` files (as seen in `packaging/README.md:136`).
-- **Authenticode signing** (`packaging/README.md:156-157`): Sign `bin/hypnomix-engine.exe` and all bundled `.dll` files in the kit before packing with `signtool sign /fd SHA256 /tr <timestamp server> /td SHA256` (using `HYPNOMIX_SIGNTOOL`, matching `packaging/README.md:156`). An OV certificate builds SmartScreen reputation over time; an EV certificate avoids SmartScreen immediately.
-- **Release scan**: Add the engine archives to `.github/workflows/scan-release.yml` (Defender, ClamAV, VirusTotal) before publishing, matching the existing installer scan policy (`packaging/README.md:131-138`).
+- **Unsigned**: Works when downloaded by the app (no Mark-of-the-Web `Zone.Identifier` ADS is written by Python's downloader, unlike a browser download), though Windows SmartScreen may ask users to allow unsigned `.exe`/`.dll` files once.
+- **Authenticode signing** (`packaging/README.md`): Sign `bin/hypnomix-engine.exe` and all bundled `.dll` files in the kit before packing with `signtool sign /fd SHA256 /tr <timestamp server> /td SHA256` (using `HYPNOMIX_SIGNTOOL`, matching `packaging/README.md`). An OV certificate builds SmartScreen reputation over time; an EV certificate avoids SmartScreen immediately.
+- **Release verification**: Verify archive SHA-256 and publisher Ed25519 signature (`tools/sign_sums.py` + `.github/workflows/publish-release.yml`) before publishing.
 
 ---
 
@@ -156,7 +156,7 @@ All engine fork paths below are relative to the public engine repository (https:
 2. **Homebrew `x86_64` `@rpath` and deployment target**: Homebrew bottles are built for the runner's macOS version; a binary linked against a macOS 15 bottle may fail on macOS 12/13 Intel Macs. *Mitigation*: Check `otool -l` (`LC_BUILD_VERSION` / `minos`) on every dylib in the kit, and document the minimum supported macOS version.
 3. **MSYS2 `glibmm` / `libsigc++` ABI mismatch**: Upstream requires `glibmm-2.4` + `sigc++-2.0` (`hypnomix/env.sh:4`), not `glibmm-2.68` / `sigc++-3.0`. *Mitigation*: Verify `pkg-config --modversion glibmm-2.4 sigc++-2.0` in Step 2.1 before committing to MSYS2; if MSYS2 has dropped 2.4/2.0, use upstream's `tools/x-win/compile.sh` cross-compile stack.
 4. **No process group for the engine on Windows**: `hypnomix/app/daw.py:601` relies on `start_new_session=True`, which Python silently ignores on Windows, and `_signal()` falls back to `TerminateProcess` (no `--save-on-exit`). A console event is no fix, because the app has no console under `pythonw.exe`. *Mitigation*: Add the MCP stop request to the engine, make `daw.py` use it on Windows, and add a Windows-compatible unit test in `tests/test_daw.py` before any Windows engine is published.
-5. **Windows antivirus false positives**: Unsigned MinGW `.exe`/`.dll` binaries frequently trigger Defender/ML heuristics (`packaging/README.md:136`). *Mitigation*: Run `scan-release.yml` (Defender + ClamAV + VirusTotal) on every engine archive before adding its SHA-256 to `engine_addon.json`, and sign with Authenticode once a publisher certificate is available.
+5. **Windows SmartScreen / signing**: Unsigned MinGW `.exe`/`.dll` binaries can prompt Windows SmartScreen on first run. *Mitigation*: Verify hashes in `engine_addon.json` and sign with Authenticode once a publisher certificate is available.
 6. **ASIO licensing**: the SDK's licence terms have to be checked before an ASIO build is published. *Mitigation*: Build PortAudio without `pa_asio.h` (`WITH_ASIO` off) and use WASAPI for V1; note that `tools/x-win/compile.sh:27-30` then leaves PortAudio out unless `ARDOURCFG` is set by hand.
 7. **Builder path leakage**: Windows/MSYS2 builds can embed `C:\Users\<runner>\...` or `/c/Users/...` into debug info or `config_text`. *Mitigation*: Build in a neutral path (`C:\b\h` or `/b/h`), pass `-ffile-prefix-map`, and extend `engine_addon.py:339` `HOME_PATH` to catch Windows and Linux home paths.
 
@@ -174,7 +174,7 @@ All engine fork paths below are relative to the public engine repository (https:
    - *Test*: Run `hypnomix/tests/engine_smoke.sh` (Dummy backend) and `hypnomix/tests/engine_kit_test.py tools/osx_packaging/HypnomixEngine` on `x86_64`. Verify `lipo -archs HypnomixEngine/lib/hypnomix-engine` prints `x86_64`.
 3. **Pack, check, and publish `mac-intel` archive** (in this repo):
    - Run `packaging/mac/build_engine_archive.sh <kit> mac-intel`.
-   - Upload `HypnoMix-engine-<ver>-mac-intel.tar.gz` to the draft release, run `scan-release.yml`, paste the `"mac-intel"` entry into `hypnomix/app/engine_addon.json`.
+   - Upload `HypnoMix-engine-<ver>-mac-intel.tar.gz` to the draft release, paste the `"mac-intel"` entry into `hypnomix/app/engine_addon.json`, and sign/publish via `publish-release.yml`.
    - *Test*: Run `tests.test_engine_addon`, `tests.test_repo_rules`, and an end-to-end `hypnomix engine install --yes` + DAW view smoke test on an Intel Mac (or Rosetta 2).
 
 ### Phase 2: Windows (`windows-x64`) — app & engine portability
@@ -193,7 +193,7 @@ All engine fork paths below are relative to the public engine repository (https:
    - *Test*: Unpack the `.tar.gz` on a clean `windows-latest` runner with MSYS2 removed from `PATH`; verify `hypnomix-engine.exe -b "None (Dummy)"` starts, answers MCP, exports audio, and stops cleanly.
 7. **Real-hardware WASAPI check & release**:
    - Test on a physical Windows machine with a real audio output device (WASAPI default output, playback, bounce, sample-rate change, unplugging device → Dummy fallback).
-   - Scan with `scan-release.yml`, add `"windows-x64"` to `hypnomix/app/engine_addon.json`, and update `README.md`, `docs/ROADMAP.md`, `packaging/README.md`, and the wiki articles (`18-daw.html`, `28-ardour.html`).
+   - Add `"windows-x64"` to `hypnomix/app/engine_addon.json`, sign/publish via `publish-release.yml`, and update `README.md`, `docs/ROADMAP.md`, `packaging/README.md`, and the wiki articles (`18-daw.html`, `28-ardour.html`).
    - *Test*: Full `tests.test_repo_rules`, `tests.test_wiki`, `tests.test_engine_addon`, and `tests.test_daw` on macOS and Windows.
 
 ---
