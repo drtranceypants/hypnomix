@@ -344,6 +344,7 @@
       reviewSavedDock = null;
       if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(saved.wasBot, true);
       app.classList.toggle('dock-min', saved.wasDockMin);
+      app.classList.toggle('browser-min', saved.wasBrowserMin);
     }
     if (v === 'dj' && prev !== 'dj') {
       djSavedPanels = {
@@ -359,13 +360,16 @@
     } else if (v === 'record' && prev === 'record' && !app.dataset.view) {
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
-    } else if (v === 'review' && prev !== 'review') {
+    } else if ((v === 'review' && prev !== 'review') || (v === 'review' && prev === 'review' && !app.dataset.view)) {
       reviewSavedDock = {
         wasBot: app.classList.contains('as-bottom-dock'),
         wasDockMin: app.classList.contains('dock-min'),
+        wasBrowserMin: app.classList.contains('browser-min'),
       };
       if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(true, true);
       app.classList.remove('dock-min');
+      app.classList.add('browser-min');
+      if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
       HX.arrange.dirty = true;
     }
     S.ui.view = v; app.dataset.view = v;

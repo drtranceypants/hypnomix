@@ -449,44 +449,44 @@
       };
     }
 
-    /* ── AI Listener (Gemini 4 Carbon / Hydrogen / Flash, TinyMU 229M, MIR Pipeline, Hybrid) & interactive Review Findings bridge ── */
-    if (/google\s*listener|digital\s*hearing|submit.*listener|ai\s*listener|tinymu|gemini\s*4\s*(carbon|hydrogen)|mir\s*(pipeline|tagging|embedding)|hybrid\s*listener/.test(q)) {
+    /* ── AI Listener (Hybrid default, Gemini Listener, TinyMU 229M, MIR Pipeline) & interactive Review Findings bridge ── */
+    if (/gemini\s*listener|google\s*listener|digital\s*hearing|submit.*listener|ai\s*listener|tinymu|gemini\s*4\s*(carbon|hydrogen)|mir\s*(pipeline|tagging|embedding)|hybrid\s*listener/.test(q)) {
       const song = (S.session && S.session.name) || 'Current Track';
       const tempo = (S.session && S.session.tempo) || 92;
       const fs = (S.findings || []);
       const hi = fs.filter((f) => f.sev === 'high' && f.status === 'open').length;
       const med = fs.filter((f) => f.sev === 'med' && f.status === 'open').length;
-      const isTiny = /tinymu/.test(q);
-      const isMir = /mir\s*(pipeline|tagging|embedding)|\[mir-pipeline\]/.test(q);
+      const isTiny = /tinymu/.test(q) && !/hybrid/.test(q);
+      const isMir = (/mir\s*(pipeline|tagging|embedding)|\[mir-pipeline\]/.test(q)) && !/hybrid/.test(q);
       const isHybrid = /hybrid|\[hybrid-mir-carbon\]/.test(q);
       const isHydro = /hydrogen/.test(q);
       const isFlash = /3\.5\s*flash/.test(q);
       const tie = /tie.*scan|into scan/.test(q);
-      let hdr = '<b>Google Listener · Gemini 4 Carbon (Digital Hearing)</b>';
+      let hdr = '<b>Gemini Listener · Gemini 4 Carbon (Digital Hearing)</b>';
       let bullets = ''
         + '• <b>Vocal clarity &amp; phrasing</b>: Verse 2 B dips −2.8 dB below the song median; Harmony 1 masks the lead in Chorus 1.<br>'
         + '• <b>Low-end &amp; midrange</b>: Kick/bass collide at 60–90 Hz; Keys ring subtly at 3.1 kHz.<br>'
         + '• <b>Translation</b>: Master hits +0.7 dBTP on AAC 256k decode — pull limiter ceiling to −1.0 dBTP.<br>';
       if (isTiny) {
-        hdr = '<b>TinyMU (229M · Music-Language Model)</b>';
+        hdr = '<b>TinyMU (229M · Local Music-Language Model)</b>';
         bullets = ''
           + '• <b>Harmony &amp; Key</b>: A minor (Am → F → C → G progression, 94% confidence; F# passing tone in Bridge bar 65).<br>'
           + '• <b>Structure</b>: Intro (1–8) · Verse 1 (9–24) · Chorus 1 (25–40) · Verse 2 (41–56) · Chorus 2 (57–72) · Bridge (73–88) · Chorus 3 (89–104).<br>'
           + '• <b>Scan tie-in</b>: Feeds chord-tone targets directly into <b>Pitch Check</b> &amp; per-clip <b>Tune</b> (A4 chord tone on Am).<br>';
       } else if (isMir) {
-        hdr = '<b>MIR Tagging &amp; Embedding Pipeline + LLM</b>';
+        hdr = '<b>MIR Tagging &amp; Embedding Pipeline (Local)</b>';
         bullets = ''
           + '• <b>MIR Features</b>: ' + tempo + ' BPM steady grid · A minor · Mood: warm indie-pop / driving · Energy peak at Chorus 3 (+2.1 LU lift).<br>'
           + '• <b>Embeddings &amp; Reference</b>: Nearest reference profile matched (target −11.2 LUFS integrated, warm low-mid tilt, −1.0 dBTP ceiling).<br>'
           + '• <b>Scan tie-in</b>: Disambiguates key &amp; section boundaries before DSP scan checks run.<br>';
       } else if (isHybrid) {
-        hdr = '<b>Hybrid AI Listener (MIR + TinyMU 229M + Gemini 4 Carbon)</b>';
+        hdr = '<b>Hybrid AI Listener (Local MIR + TinyMU 229M + Gemini Listener)</b>';
         bullets = ''
-          + '• <b>MIR + TinyMU Structure</b>: ' + tempo + ' BPM · A minor (Am–F–C–G) · 7 labeled sections ready for Arrangement Locators &amp; Clip Tune.<br>'
-          + '• <b>Gemini 4 Carbon (Digital Hearing)</b>: Confirms Verse 2 B dip (−2.8 dB), Chorus 1 harmony masking, 60–90 Hz kick/bass overlap &amp; +0.7 dBTP AAC overs.<br>'
+          + '• <b>Local MIR + TinyMU Structure</b>: ' + tempo + ' BPM · A minor (Am–F–C–G) · 7 labeled sections ready for Arrangement Locators &amp; Clip Tune (runs offline, no key).<br>'
+          + '• <b>Gemini Listener (Gemini 4 Carbon · Digital Hearing)</b>: Confirms Verse 2 B dip (−2.8 dB), Chorus 1 harmony masking, 60–90 Hz kick/bass overlap &amp; +0.7 dBTP AAC overs.<br>'
           + '• <b>Priority Ranking</b>: 1) Lead Verse 2 B lift · 2) Bass 72 Hz sidechain · 3) Master −1.0 dBTP ceiling.<br>';
       } else if (isHydro || isFlash) {
-        hdr = '<b>Google Listener · ' + (isHydro ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash') + ' (Digital Hearing)</b>';
+        hdr = '<b>Gemini Listener · ' + (isHydro ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash') + ' (Digital Hearing)</b>';
       }
       const tieNote = tie ? ' <i>Tied into Review scan &amp; session metadata.</i>' : '';
       return {
@@ -507,7 +507,7 @@
         const n = rvApi.approveHigh();
         return {
           say: n ? ('Approved <b>' + n + ' high-priority finding' + (n === 1 ? '' : 's') + '</b> in Review. Ready to write them into a new snapshot or keep inspecting:') : 'All high-priority findings are already handled.',
-          chips: ['Apply approved findings', 'Summarize open findings', 'Submit to Google Listener'],
+          chips: ['Apply approved findings', 'Summarize open findings', 'Run Hybrid Listener'],
         };
       }
       if (/apply\s*(approved|findings|fixes)/.test(q)) {
@@ -536,7 +536,7 @@
         rvApi.select(idx);
         return {
           say: '<b>Finding #' + (idx + 1) + ' · ' + HX.esc(tName) + '</b> (' + HX.esc(f.sev) + ', ' + HX.esc(f.status) + '): ' + HX.esc(f.detail) + '<br><b>Proposed fix:</b> ' + HX.esc(f.fix.label) + ' (' + f.fix.amount + ' ' + HX.esc(f.fix.unit) + ').',
-          chips: ['Approve finding #' + (idx + 1), 'A/B finding #' + (idx + 1), 'Skip finding #' + (idx + 1), 'Submit to Google Listener'],
+          chips: ['Approve finding #' + (idx + 1), 'A/B finding #' + (idx + 1), 'Skip finding #' + (idx + 1), 'Run Hybrid Listener'],
         };
       }
       if (/summarize.*finding|open finding|list.*finding|review summary/.test(q)) {
@@ -547,7 +547,7 @@
         const topList = open.slice(0, 4).map((f) => '• <b>#' + (fs.indexOf(f) + 1) + '</b> [' + f.sev + '] ' + HX.esc(f.title)).join('<br>');
         return {
           say: '<b>Review Summary</b>: ' + open.length + ' open finding' + (open.length === 1 ? '' : 's') + ' (' + hi.length + ' high, ' + med.length + ' medium, ' + low.length + ' low).' + (topList ? '<br>' + topList : ' Everything has been reviewed!'),
-          chips: open.length ? ['Focus finding #' + (fs.indexOf(open[0]) + 1), 'Approve all high-priority findings', 'Submit to Google Listener', 'Rescan mix'] : ['Apply approved findings', 'Submit to Google Listener'],
+          chips: open.length ? ['Focus finding #' + (fs.indexOf(open[0]) + 1), 'Approve all high-priority findings', 'Run Hybrid Listener', 'Rescan mix'] : ['Apply approved findings', 'Run Hybrid Listener'],
         };
       }
     }

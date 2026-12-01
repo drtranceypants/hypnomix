@@ -697,60 +697,60 @@
         h('button.btn.primary', { disabled: !nApp, onclick: () => { confirm = 'apply'; render(); }, 'data-info': 'Write the approved fixes into ONE new snapshot; the original stays untouched' }, 'Apply ' + nApp + ' → new snapshot')));
     const LISTENER_MODELS = HX.LISTENER_MODELS = [
       {
+        id: 'hybrid-mir-carbon',
+        name: 'Hybrid · MIR + TinyMU + Gemini Listener',
+        short: 'Hybrid (Default · MIR + TinyMU + Gemini)',
+        badge: 'Digital Hearing · Default',
+        btn: 'Run Hybrid Listener',
+        help: 'Recommended default: runs local MIR (tempo/key/mood) + local TinyMU 229M (chords/sections) with Gemini Listener (Gemini 4 Carbon — the leading model for “digital hearing”). Only 1 Gemini key needed.',
+      },
+      {
         id: 'gemini-4-carbon',
-        name: 'Google Listener · Gemini 4 Carbon',
-        short: 'Gemini 4 Carbon (Google)',
+        name: 'Gemini Listener · Gemini 4 Carbon',
+        short: 'Gemini Listener (4 Carbon)',
         badge: 'Digital Hearing',
-        btn: 'Submit to Google Listener',
+        btn: 'Submit to Gemini Listener',
         help: 'The leading model for “digital hearing” — top multimodal audio reasoning across mix balance, vocal intelligibility, arrangement arc & translation.',
       },
       {
         id: 'gemini-4-hydrogen',
-        name: 'Google Listener · Gemini 4 Hydrogen',
-        short: 'Gemini 4 Hydrogen (Google)',
+        name: 'Gemini Listener · Gemini 4 Hydrogen',
+        short: 'Gemini Listener (4 Hydrogen)',
         badge: 'Digital Hearing · Fast',
-        btn: 'Submit to Google Listener',
-        help: 'Fast multimodal “digital hearing” from Google DeepMind — strong ear for tonal balance, phrasing & vocal clarity.',
+        btn: 'Submit to Gemini Listener',
+        help: 'Fast multimodal “digital hearing” — strong ear for tonal balance, phrasing & vocal clarity.',
       },
       {
         id: 'gemini-3.5-flash',
-        name: 'Google Listener · Gemini 3.5 Flash',
-        short: 'Gemini 3.5 Flash (Google)',
+        name: 'Gemini Listener · Gemini 3.5 Flash',
+        short: 'Gemini Listener (3.5 Flash)',
         badge: 'Digital Hearing · Quick',
-        btn: 'Submit to Google Listener',
+        btn: 'Submit to Gemini Listener',
         help: 'Quick under-a-minute “digital hearing” pass for fast arrangement & mix sanity checks.',
       },
       {
         id: 'tinymu-229m',
-        name: 'TinyMU (229M · Music-LM)',
-        short: 'TinyMU 229M (Music-LM)',
+        name: 'TinyMU (229M · Local Music-LM)',
+        short: 'TinyMU 229M (Local · No Key)',
         badge: 'Music Theory · Local',
         btn: 'Analyze with TinyMU',
-        help: 'Compact 229M-parameter music-language model built specifically for harmony, chord progressions, song structure & audio-grounded Q&A.',
+        help: 'Compact 229M-parameter music-language model built specifically for harmony, chord progressions, song structure & audio-grounded Q&A. Runs locally — no API key needed.',
       },
       {
         id: 'mir-pipeline',
         name: 'MIR Tagging & Embeddings + LLM',
-        short: 'MIR Pipeline + LLM',
+        short: 'MIR Pipeline (Local · No Key)',
         badge: 'MIR · Key / Tempo / Mood',
-        btn: 'Run MIR + LLM Scan',
-        help: 'Dedicated Music Information Retrieval (tempo, key, sections, mood & similarity embeddings) paired with LLM synthesis for initial scan & reference matching.',
-      },
-      {
-        id: 'hybrid-mir-carbon',
-        name: 'Hybrid (MIR + TinyMU + Gemini 4 Carbon)',
-        short: 'Hybrid (MIR + TinyMU + Carbon)',
-        badge: 'Full Scan Stack',
-        btn: 'Run Hybrid Listener',
-        help: 'Combines MIR tempo/key/LUFS + TinyMU chords/sections with Gemini 4 Carbon “digital hearing” to enrich scan findings, Arrangement locators & per-clip Tune.',
+        btn: 'Run MIR Scan',
+        help: 'Dedicated Music Information Retrieval (tempo, key, sections, mood & similarity embeddings) for initial scan & reference matching. Runs locally — no API key needed.',
       },
     ];
-    const savedModel = (HX.prefs && HX.prefs.get('rvListenerModel', 'gemini-4-carbon')) || 'gemini-4-carbon';
+    const savedModel = (HX.prefs && HX.prefs.get('rvListenerModel', 'hybrid-mir-carbon')) || 'hybrid-mir-carbon';
     const activeModel = LISTENER_MODELS.find((m) => m.id === savedModel) || LISTENER_MODELS[0];
     const tieScan = HX.prefs ? HX.prefs.get('rvListenerTieScan', true) !== false : true;
     const modelSel = h('select.rv-listener-sel#rvListenerModel', {
       'aria-label': 'AI Listener model',
-      'data-info': 'Choose which audio listening / music understanding model analyzes your track',
+      'data-info': 'Choose which audio listening / music understanding model analyzes your track (Hybrid is default)',
       onchange: (e) => {
         if (HX.prefs) HX.prefs.set('rvListenerModel', e.target.value);
         render();
@@ -763,6 +763,10 @@
       checked: tieScan,
       onchange: (e) => { if (HX.prefs) HX.prefs.set('rvListenerTieScan', !!e.target.checked); },
     }), h('span', null, 'Tie into Scan'));
+    const keyLink = h('a.btn.ghost.rv-listener-key', {
+      href: '/#setup',
+      'data-info': 'Add your single Gemini (or OpenRouter) key in Setup / Assistant (~/.hypnomix/ai.json) — MIR & TinyMU run locally with no key',
+    }, 'API Key…');
     const listenerBar = h('div.rv-listener-bar#rvGoogleListener', null,
       h('div.rv-listener-info', null,
         h('b', null, 'AI Listener · ' + activeModel.name, h('span.rv-listener-badge', null, activeModel.badge)),
@@ -770,6 +774,7 @@
       h('div.rv-listener-ctls', null,
         modelSel,
         tieToggle,
+        keyLink,
         h('button.btn.rv-listener-btn#btnGoogleListener', {
           type: 'button',
           'data-info': activeModel.name + ' · ' + activeModel.help,
@@ -1016,8 +1021,8 @@
   function submitGoogleListener(modelId, tieScan) {
     const songName = (S.session && S.session.name) || 'Current Track';
     const models = HX.LISTENER_MODELS || [];
-    const chosenId = modelId || (HX.prefs && HX.prefs.get('rvListenerModel', 'gemini-4-carbon')) || 'gemini-4-carbon';
-    const m = models.find((x) => x.id === chosenId) || { id: chosenId, name: 'Google Listener · Gemini 4 Carbon', short: 'Gemini 4 Carbon' };
+    const chosenId = modelId || (HX.prefs && HX.prefs.get('rvListenerModel', 'hybrid-mir-carbon')) || 'hybrid-mir-carbon';
+    const m = models.find((x) => x.id === chosenId) || { id: chosenId, name: 'Hybrid · MIR + TinyMU + Gemini Listener', short: 'Hybrid Listener' };
     const tie = tieScan !== undefined ? !!tieScan : (HX.prefs ? HX.prefs.get('rvListenerTieScan', true) !== false : true);
     HX.log && HX.log('mock', 'ai_listener_submit ' + JSON.stringify({ track: songName, model: m.id, tieIntoScan: tie }));
     HX.toast && HX.toast('Submitted “' + songName + '” to ' + m.short + (tie ? ' (tied into Scan)' : '') + '…', 2600);

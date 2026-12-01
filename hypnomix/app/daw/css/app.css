@@ -618,6 +618,7 @@ button { cursor: default; }
   border-color: color-mix(in srgb, #6fa3f5 55%, var(--line2)); color: var(--tx0); font-weight: 600; white-space: nowrap;
 }
 .rv-listener-btn:hover { filter: brightness(1.1); border-color: #9bc2ff; }
+.rv-listener-key { text-decoration: none; white-space: nowrap; font-size: var(--fs-xs); }
 @media (max-width: 1440px) { .tbtn.with-label span { display: none; } .tbtn.with-label { padding: 0 7px; } }
 
 /* ───────────── Universal single-row toolbar overflow ("More ▾" folder at right edge) ───────────── */
