@@ -163,18 +163,22 @@ class TurnaroundDeviceTests(unittest.TestCase):
                         if b["box"].get("maxclass") == "codebox"][0]
             self.assertNotIn("Param preset(", gen_code)
 
-            # Follow c-preset -> p-trig (t 1 i 0) -> p-sel (sel 1..7) -> p-msg-k -> p-unpack -> every target dial
-            self.assertIn(("c-preset", 0, "p-trig", 0), edges)
+            # Follow c-preset -> p-in-gate (gate 1 0) -> p-trig (t 1 i 0) -> p-sel (sel 1..7) -> p-msg-k -> p-unpack -> every target dial
+            self.assertEqual(boxes["p-in-gate"]["text"], "gate 1 0")
+            self.assertIn(("c-preset", 0, "p-in-gate", 1), edges)
+            self.assertIn(("p-in-gate", 0, "p-trig", 0), edges)
+            self.assertNotIn(("c-preset", 0, "p-trig", 0), edges)
             self.assertEqual(boxes["p-trig"]["text"], "t 1 i 0")
             self.assertIn(("p-trig", 2, "p-gate", 0), edges)  # close custom-revert gate before preset load
             self.assertIn(("p-trig", 1, "p-sel", 0), edges)
             self.assertIn(("p-trig", 0, "p-gate", 0), edges)  # re-open gate after preset load
             self.assertEqual(boxes["p-sel"]["text"], "sel 1 2 3 4 5 6 7")
 
-            # Initial gate open after Live parameter recall via live.thisdevice -> deferlow -> 1 -> p-gate
+            # Initial gate open after Live parameter recall via live.thisdevice -> deferlow -> 1 -> p-in-gate & p-gate
             self.assertEqual(boxes["p-gate"]["text"], "gate 1 0")
             self.assertIn(("t-dev", 0, "p-init-defer", 0), edges)
             self.assertIn(("p-init-defer", 0, "p-init-open", 0), edges)
+            self.assertIn(("p-init-open", 0, "p-in-gate", 0), edges)
             self.assertIn(("p-init-open", 0, "p-gate", 0), edges)
 
             # Map each p-unpack outlet index to its destination control box

@@ -602,8 +602,11 @@ def build_patch(patch):
                                   "fontsize": 9.0, "patching_rect": [x, yy - 16, lrect[2], 15.0], "presentation": 1,
                                   "presentation_rect": lrect}})
     # Preset recall (indices 1..7 from turnaround_fx.PRESETS) + revert to Custom (0) on manual dial edits.
+    # Both p-in-gate and p-gate start closed (gate 1 0) until live.thisdevice -> deferlow opens them, so
+    # reopening a saved set never re-applies the preset or opens p-gate early during Live's parameter restore.
     # t 1 i 0 runs right-to-left: close p-gate -> fire sel 1..7 -> message -> unpack -> dials -> re-open p-gate.
     px, py = 20.0, 450.0
+    boxes.append(box("p-in-gate", "gate 1 0", [px, py - 24.0, 60.0, 22.0], 2, [""]))
     boxes.append(box("p-trig", "t 1 i 0", [px, py, 60.0, 22.0], 1, ["int", "int", "int"]))
     boxes.append(box("p-sel", f"sel {' '.join(str(i) for i in range(1, len(PRESET_NAMES) + 1))}",
                      [px + 80.0, py, 140.0, 22.0], 1, ["bang"] * len(PRESET_NAMES) + [""]))
@@ -611,15 +614,17 @@ def build_patch(patch):
     unpack_outs = ["float" if nm in PRESET_FLOAT_PARAMS else "int" for nm in PRESET_TARGET_PARAMS]
     boxes.append(box("p-unpack", f"unpack {unpack_args}", [px + 80.0, py + 100.0, 520.0, 22.0], 1, unpack_outs))
     boxes.append(box("p-gate", "gate 1 0", [px, py + 60.0, 60.0, 22.0], 2, [""]))
-    boxes.append(box("p-init-defer", "deferlow", [px, py - 40.0, 60.0, 22.0], 1, [""]))
+    boxes.append(box("p-init-defer", "deferlow", [px, py - 52.0, 60.0, 22.0], 1, [""]))
     boxes.append({"box": {"id": "p-init-open", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                          "patching_rect": [px + 70.0, py - 40.0, 28.0, 22.0], "text": "1"}})
+                          "patching_rect": [px + 70.0, py - 52.0, 28.0, 22.0], "text": "1"}})
     boxes.append({"box": {"id": "p-custom", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
                           "patching_rect": [px, py + 95.0, 42.0, 22.0], "text": "set 0"}})
     line("t-dev", 0, "p-init-defer", 0)
     line("p-init-defer", 0, "p-init-open", 0)
+    line("p-init-open", 0, "p-in-gate", 0)
     line("p-init-open", 0, "p-gate", 0)
-    line("c-preset", 0, "p-trig", 0)
+    line("c-preset", 0, "p-in-gate", 1)
+    line("p-in-gate", 0, "p-trig", 0)
     line("p-trig", 2, "p-gate", 0)
     line("p-trig", 1, "p-sel", 0)
     line("p-trig", 0, "p-gate", 0)

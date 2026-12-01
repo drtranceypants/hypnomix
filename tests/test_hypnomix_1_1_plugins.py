@@ -89,7 +89,8 @@ class TestHypnoMix11Plugins(unittest.TestCase):
             "lines": [],
         }})
         edges = {(l["patchline"]["source"][0], l["patchline"]["destination"][0]) for l in patch["patcher"]["lines"]}
-        self.assertIn(("c-preset", "p-trig"), edges)
+        self.assertIn(("c-preset", "p-in-gate"), edges)
+        self.assertIn(("p-in-gate", "p-trig"), edges)
         self.assertIn(("p-unpack", "c-phrase"), edges)
         self.assertIn(("p-unpack", "c-w_repeat"), edges)
         self.assertIn(("p-custom", "c-preset"), edges)

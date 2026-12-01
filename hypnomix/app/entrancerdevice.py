@@ -454,13 +454,14 @@ def build_patch(patch):
 
     # Drop button wiring: resets c-washout live.dial to 0 immediately when stopped, or on the next bar downbeat while playing.
     dx, dy = 200.0, 380.0
-    boxes.append(box("d-trig", "sel bang 1", [dx, dy, 68.0, 22.0], 1, ["bang", "bang", ""]))
-    boxes.append(box("d-go", "t b", [dx, dy + 30.0, 28.0, 22.0], 1, ["bang"]))
+    boxes.append(box("d-trig", "route bang", [dx, dy, 68.0, 22.0], 1, ["", ""]))
+    boxes.append(box("d-trig-one", "sel 1", [dx + 38.0, dy + 28.0, 36.0, 22.0], 2, ["bang", ""]))
+    boxes.append(box("d-go", "t b", [dx, dy + 56.0, 28.0, 22.0], 1, ["bang"]))
     boxes.append(box("d-play-idx", "+ 1", [dx + 80.0, dy, 32.0, 22.0], 2, ["int"]))
-    boxes.append(box("d-play-gate", "gate 2 1", [dx, dy + 60.0, 56.0, 22.0], 2, ["", ""]))
+    boxes.append(box("d-play-gate", "gate 2 1", [dx, dy + 86.0, 56.0, 22.0], 2, ["", ""]))
     boxes.append({"box": {"id": "d-arm-msg", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                          "patching_rect": [dx + 70.0, dy + 90.0, 28.0, 22.0], "text": "1"}})
-    boxes.append(box("d-arm-gate", "gate 1 0", [dx + 70.0, dy + 125.0, 56.0, 22.0], 2, [""]))
+                          "patching_rect": [dx + 70.0, dy + 116.0, 28.0, 22.0], "text": "1"}})
+    boxes.append(box("d-arm-gate", "gate 1 0", [dx + 70.0, dy + 150.0, 56.0, 22.0], 2, [""]))
     boxes.append(box("d-beat-chg", "change -1", [dx + 160.0, dy + 30.0, 62.0, 22.0], 1, ["", "int", "int"]))
     boxes.append(box("d-beat-one", "sel 1", [dx + 160.0, dy + 60.0, 36.0, 22.0], 2, ["bang", ""]))
     boxes.append(box("d-bar-chg", "change -1", [dx + 235.0, dy + 30.0, 62.0, 22.0], 1, ["", "int", "int"]))
@@ -468,15 +469,17 @@ def build_patch(patch):
     boxes.append(box("d-play-chg", "change 0", [dx + 310.0, dy + 30.0, 58.0, 22.0], 1, ["", "int", "int"]))
     boxes.append({"box": {"id": "d-disarm-msg", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
                           "patching_rect": [dx + 310.0, dy + 60.0, 28.0, 22.0], "text": "0"}})
-    boxes.append(box("d-fire", "t b 0", [dx, dy + 160.0, 38.0, 22.0], 1, ["bang", "int"]))
+    boxes.append(box("d-fire", "t b 0", [dx, dy + 185.0, 38.0, 22.0], 1, ["bang", "int"]))
     boxes.append({"box": {"id": "d-zero", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                          "patching_rect": [dx, dy + 195.0, 32.0, 22.0], "text": "0."}})
-    boxes.append(box("d-reset-defer", "deferlow", [dx + 45.0, dy + 195.0, 56.0, 22.0], 1, [""]))
+                          "patching_rect": [dx, dy + 220.0, 32.0, 22.0], "text": "0."}})
+    boxes.append(box("d-reset-delay", "delay 20", [dx + 45.0, dy + 220.0, 56.0, 22.0], 2, ["bang"]))
+    boxes.append(box("d-reset-defer", "deferlow", [dx + 110.0, dy + 220.0, 56.0, 22.0], 1, [""]))
     boxes.append({"box": {"id": "d-reset-btn", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                          "patching_rect": [dx + 110.0, dy + 195.0, 42.0, 22.0], "text": "set 0"}})
+                          "patching_rect": [dx + 175.0, dy + 220.0, 42.0, 22.0], "text": "set 0"}})
     line("c-drop", 0, "d-trig", 0)
     line("d-trig", 0, "d-go", 0)
-    line("d-trig", 1, "d-go", 0)
+    line("d-trig", 1, "d-trig-one", 0)
+    line("d-trig-one", 0, "d-go", 0)
     line("d-go", 0, "d-play-gate", 1)
     line("e-sync", 0, "d-play-idx", 0)
     line("d-play-idx", 0, "d-play-gate", 0)
@@ -496,7 +499,8 @@ def build_patch(patch):
     line("d-fire", 1, "d-arm-gate", 0)
     line("d-fire", 0, "d-zero", 0)
     line("d-zero", 0, "c-washout", 0)
-    line("d-fire", 0, "d-reset-defer", 0)
+    line("d-fire", 0, "d-reset-delay", 0)
+    line("d-reset-delay", 0, "d-reset-defer", 0)
     line("d-reset-defer", 0, "d-reset-btn", 0)
     line("d-reset-btn", 0, "c-drop", 0)
 
