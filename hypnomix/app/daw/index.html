@@ -52,6 +52,7 @@
     <a href="/#teach" data-info="Teacher: make a song from scratch, step by step">Teacher</a>
     <a href="/#live" data-info="Live: measure every track while it plays">Live</a>
     <a href="/#tools" data-info="Tools: every other HypnoMix tool, each with a form">Tools</a>
+    <a href="/#store" data-info="Store: free and open-source plug-ins, instruments, soundpacks and samples">Store</a>
     <a href="/#setup" data-info="Setup: how you work with HypnoMix, your DAW, and adding or removing HypnoMix Studio">Setup</a>
   </nav>
 
@@ -228,7 +229,10 @@
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Controls: the mini FX rack (filter, washout, phaser, width, pump, warmth and the bus levels) in a small floating panel">Controls</button>
+      <span class="ptog-sep" aria-hidden="true"></span>
       <button type="button" class="ptog ai-pill on" id="togAssistant" aria-pressed="true" data-info="Show or hide AI Chat in the bottom-left corner · ⌥⌘A">AI</button>
+      <button type="button" class="ptog ai-sub" id="togHistory" aria-pressed="false" data-info="Undo history: open the History panel to jump back or forward">History</button>
+      <button type="button" class="ptog ai-sub" id="togLog" aria-pressed="false" data-info="Engine log: every engine call the UI makes (mock or MCP), newest last">Log</button>
     </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>
     <span class="status-loud" id="loudStatus" hidden data-info="The master from the engine's meter stream: momentary loudness (M, the last 0.4 seconds, LUFS), true peak (TP, dBTP, estimated) and stereo correlation (C: 1 mono-like, 0 wide, below 0 out of phase). The short-term LUFS is in the transport bar"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>

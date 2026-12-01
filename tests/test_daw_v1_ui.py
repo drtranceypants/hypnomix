@@ -91,5 +91,33 @@ class HeadersMatchLanes(unittest.TestCase):
         self.assertNotRegex(css, r"\.th\.return, \.th\.master \{[^}]*position: sticky")
 
 
+class GuiAuditPolish(unittest.TestCase):
+    def test_history_and_log_live_in_bottom_bar_not_chat_header(self):
+        html = read("index.html")
+        toggles = html[html.index('id="panelToggles"'):html.index('</div>', html.index('id="panelToggles"'))]
+        i_ai = toggles.index('id="togAssistant"')
+        i_hist = toggles.index('id="togHistory"')
+        i_log = toggles.index('id="togLog"')
+        self.assertTrue(i_ai < i_hist < i_log)
+        as_js = read("js/assistant.js")
+        mount = as_js[as_js.index("HX.mountAssistant = function"):as_js.index("function svg(")]
+        self.assertNotIn("h('div.seg'", mount)
+
+    def test_live_css_ptog_is_scoped_to_device_params_and_status_bar_has_min_height(self):
+        live = read("css/live.css")
+        self.assertNotRegex(live, r"(?m)^\.ptog\s*\{")
+        self.assertIn(".param .ptog {", live)
+        app = read("css/app.css")
+        self.assertIn("max(30px, var(--status-h))", app)
+        self.assertIn("#panelToggles .ptog {", app)
+
+    def test_topbar_centers_view_tabs_without_cramping_song_title(self):
+        app = read("css/app.css")
+        self.assertRegex(app, r"\.brand \{[^}]*flex: 1 1 0;")
+        self.assertRegex(app, r"\.top-right \{[^}]*flex: 1 1 0;")
+        self.assertRegex(app, r"\.views \{[^}]*margin: 0 auto;")
+        self.assertRegex(app, r"\.transport \{[^}]*justify-content: center;")
+
+
 if __name__ == "__main__":
     unittest.main()

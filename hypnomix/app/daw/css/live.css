@@ -36,8 +36,8 @@
 .dev-x:hover, .dev-x.arm { color: var(--bad); }
 .dev-x.arm { font-size: var(--fs-xs); font-weight: 600; }
 .dev.dragging { opacity: .5; }
-.ptog { height: 18px; min-width: 50px; max-width: 76px; padding: 0 4px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx2); font-size: var(--fs-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 10px; }
-.ptog.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
+.param .ptog { height: 18px; min-width: 50px; max-width: 76px; padding: 0 4px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx2); font-size: var(--fs-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 10px; }
+.param .ptog.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
 .pmore { height: 16px; border: 0; background: transparent; color: var(--tx2); font-size: var(--fs-xs); text-decoration: underline dotted; cursor: pointer; justify-self: start; }
 .pmore:hover { color: var(--tx0); }
 .dev .outs { display: grid; grid-template-columns: auto auto; gap: 1px var(--s3); padding: var(--s2) 0 0; margin-top: var(--s2); border-top: 1px dashed var(--line); font-size: var(--fs-xs); }
@@ -72,7 +72,7 @@
 .demo-badge { flex: none; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--warn, var(--acc)); border: 1px solid currentColor; border-radius: 10px; padding: 1px var(--s4); white-space: nowrap; }
 .demo-badge[hidden] { display: none; }
 .field.tempo.locked { cursor: default; }
-.noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: calc(var(--app-h) + var(--top-h) + 1px); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
+.noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: calc(var(--app-h) + max(var(--top-h), 74px) + 1px); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
 .noeng[hidden] { display: none; }
 .noeng-box { max-width: 560px; display: flex; flex-direction: column; gap: var(--s5); }
 .noeng-box h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
@@ -132,4 +132,4 @@ button.pg-h:hover { color: var(--tx0); }
 .mpe-fields input, .mpe-fields select { height: 26px; padding: 0 6px; border-radius: var(--r2); border: 1px solid var(--line2); background: var(--bg0); color: var(--tx0); font: inherit; }
 .mpe-refusal { display: flex; flex-direction: column; gap: var(--s3); padding: 8px 10px; border-radius: var(--r2); border: 1px solid var(--bad); background: rgba(220, 60, 60, .08); color: var(--tx0); }
 .mpe-refusal p { margin: 0; color: var(--tx1); font-size: var(--fs-xs); }
-.ptog:disabled { opacity: .45; cursor: not-allowed; }
+.param .ptog:disabled { opacity: .45; cursor: not-allowed; }

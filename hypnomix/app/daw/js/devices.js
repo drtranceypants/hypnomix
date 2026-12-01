@@ -704,7 +704,7 @@
     const ai = HX.preview && HX.preview.touchesParam(t.id, di, pi);
     if (p.toggle) {
       const on = () => p.v > (p.min + p.max) / 2;
-      const b = h('button.ptog' + (on() ? '.on' : ''), { 'aria-pressed': String(on()), 'data-info': tip(d, p, 'click to switch') }, name);
+      const b = h('button.ptog' + (on() ? '.on' : ''), { 'aria-pressed': String(on()), title: name, 'data-info': tip(d, p, 'click to switch') }, name);
       b.addEventListener('click', () => HX.edit(op(), on() ? p.min : p.max, t.name + ' · ' + d.name + ' ' + p.n));
       knobRefs.push({ t, di, pi, sync: () => { b.classList.toggle('on', on()); b.setAttribute('aria-pressed', String(on())); }, el });
       return h('div.param' + (ai ? '.ai' : ''), null, b);

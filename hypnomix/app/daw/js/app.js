@@ -22,7 +22,11 @@
     set('togBrowser', !narrow && !app.classList.contains('browser-min'));
     { const tb = HX.$('#togBrowser'); if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B'; } }
     set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
-    set('togAssistant', !app.classList.contains('dock-min'));
+    const dockOpen = !app.classList.contains('dock-min');
+    const asTab = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
+    set('togAssistant', dockOpen && asTab === 'chat');
+    set('togHistory', dockOpen && asTab === 'history');
+    set('togLog', dockOpen && asTab === 'log');
     set('togControls', !!(HX.controlsOpen && HX.controlsOpen()));
   };
   if (window.matchMedia) { const mq = window.matchMedia('(max-width: 1100px)'); if (mq.addEventListener) mq.addEventListener('change', () => HX.syncPanelToggles()); }
@@ -89,7 +93,24 @@
   { const gq = HX.$('#globalQuant'); if (gq) gq.onchange = (e) => { S.ui.globalQuant = e.target.value; HX.info('Global Launch Quantisation: ' + e.target.value); }; }
   { const ci = HX.$('#topCountIn'); if (ci) ci.onchange = (e) => { S.ui.countIn = e.target.value; HX.info('Count-in: ' + e.target.value); }; }
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
-  { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => { app.classList.remove('ai-float'); const fab = HX.$('#aiFab'); if (fab) { fab.classList.remove('on'); fab.setAttribute('aria-pressed', 'false'); } HX.toggleDock && HX.toggleDock(); }; }
+  const toggleAssistantTab = (mode) => {
+    app.classList.remove('ai-float');
+    const fab = HX.$('#aiFab');
+    if (fab) { fab.classList.remove('on'); fab.setAttribute('aria-pressed', 'false'); }
+    const hidden = app.classList.contains('dock-min');
+    const cur = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
+    if (hidden) {
+      HX.toggleDock && HX.toggleDock();
+      HX.setAssistantTab && HX.setAssistantTab(mode);
+    } else if (cur !== mode) {
+      HX.setAssistantTab && HX.setAssistantTab(mode);
+    } else {
+      HX.toggleDock && HX.toggleDock();
+    }
+  };
+  { const ta = HX.$('#togAssistant'); if (ta) ta.onclick = () => toggleAssistantTab('chat'); }
+  { const th = HX.$('#togHistory'); if (th) th.onclick = () => toggleAssistantTab('history'); }
+  { const tl = HX.$('#togLog'); if (tl) tl.onclick = () => toggleAssistantTab('log'); }
   {
     const fab = HX.$('#aiFab');
     if (fab) {

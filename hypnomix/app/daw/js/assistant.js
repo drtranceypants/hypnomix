@@ -8,7 +8,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, body, input, pal, tagEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  let root, body, input, pal, tagEl, modeEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
   const msgs = []; // { role, html | card }
   const cards = [];
 
@@ -26,13 +26,10 @@
   HX.mountAssistant = function () {
     root = HX.$('#assistant');
     root.innerHTML = '';
-    const tabs = h('div.seg', null,
-      h('button.on', { 'data-t': 'chat', onclick: () => setTab('chat'), 'data-info': 'Chat with the Assistant' }, 'Chat'),
-      h('button', { 'data-t': 'history', onclick: () => setTab('history'), 'data-info': 'Undo history: click or press Enter to jump back or forward' }, 'History'),
-      h('button', { 'data-t': 'log', onclick: () => setTab('log'), 'data-info': 'Every engine call the UI makes (mock or MCP), newest last' }, 'Log'));
-    const min = h('button.tbtn', { 'data-info': 'Hide the dock · ⌥⌘A brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
+    const min = h('button.tbtn', { 'data-info': 'Hide the Assistant panel · ⌥⌘A brings it back', onclick: () => HX.toggleDock(), 'aria-label': 'Hide' }, svg('M4 8h8'));
+    modeEl = h('span.as-mode', { hidden: true });
     tagEl = h('span.demo-tag', { 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO');
-    root.append(h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), tagEl, tabs, min));
+    root.append(h('div.as-head', null, h('span.t', null, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant'), modeEl, tagEl, min));
     body = h('div.as-body');
     root.append(body);
     pal = h('div.palette', { hidden: true });
@@ -75,8 +72,26 @@
     renderBody();
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
-  function setTab(t) { tab = t; HX.$$('.as-head .seg button', root).forEach((b) => b.classList.toggle('on', b.dataset.t === t)); renderBody(); }
-  HX.showHistory = () => { HX.$('#app').classList.remove('dock-min'); setTab('history'); };
+  function setTab(t) {
+    tab = t;
+    if (modeEl) {
+      modeEl.textContent = t === 'history' ? 'History' : t === 'log' ? 'Log' : '';
+      modeEl.hidden = t === 'chat';
+    }
+    HX.syncPanelToggles && HX.syncPanelToggles();
+    renderBody();
+  }
+  HX.getAssistantTab = () => tab;
+  HX.setAssistantTab = (t) => setTab(t);
+  HX.showHistory = () => {
+    const app = HX.$('#app');
+    if (app.classList.contains('dock-min')) {
+      app.classList.remove('dock-min');
+      HX.prefs && HX.prefs.set('dockMin', false);
+      HX.arrange.dirty = true;
+    }
+    setTab('history');
+  };
   HX.on('history', () => { if (tab === 'history') renderBody(); });
   HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); };   /* the Devices / Clip panel at the bottom */
   HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); };
