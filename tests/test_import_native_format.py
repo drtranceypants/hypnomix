@@ -1,7 +1,10 @@
 """Tests that `hypnomix.project.importer` writes `<Option name="native-file-data-format" value="FormatFloat"/>`
 in `<Config>` (matching `als2ardour`) so non-`.als` imported sessions export headlessly via `hypnomix9-export`.
 
-To run the opt-in export test, set `HYPNOMIX_EXPORT_RUN=~/hypnomix-daw/hypnomix-daw/session_utils/run`.
+To run the opt-in export test, set `HYPNOMIX_EXPORT_RUN` to an **absolute** path
+(e.g. `/Users/<user>/hypnomix-daw/hypnomix-daw/session_utils/run`; do not use `~`
+or `$HOME/...` when `HOME` is overridden to a scratch dir in the same command, or
+the test will quietly skip).
 """
 import os
 import subprocess
