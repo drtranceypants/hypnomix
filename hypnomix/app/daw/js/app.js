@@ -331,25 +331,64 @@
   if (HX.themes && HX.themes.bindButton) HX.themes.bindButton(HX.$('#btnTheme'));
   else HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
 
-  /* ── UI size (shared with main HypnoMix app via hx_ui_scale: comfortable default, compact option in Preferences) ── */
+  /* ── UI size (shared with main HypnoMix app via hx_ui_scale + hx_ui_zoom) ── */
   const UI_SCALES = [
-    { key: 'comfortable', name: 'Comfortable (Default)' },
-    { key: 'compact',     name: 'Compact' },
+    { key: 'compact',     name: 'Compact',                val: 1.00 },
+    { key: 'comfortable', name: 'Comfortable (Default)',  val: 1.15 },
+    { key: 'large',       name: 'Large',                  val: 1.30 },
+    { key: 'xlarge',      name: 'Extra Large',            val: 1.45 },
   ];
+  HX.getUiScaleValue = function () {
+    const raw = parseFloat(document.documentElement.style.getPropertyValue('--ui-scale'));
+    if (isFinite(raw) && raw >= 0.85 && raw <= 1.5) return Math.round(raw * 100) / 100;
+    const hit = UI_SCALES.find((x) => x.key === document.documentElement.dataset.scale);
+    return hit ? hit.val : 1.15;
+  };
   HX.setScale = function (scale) {
     const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'comfortable';
     document.documentElement.dataset.scale = s;
+    delete document.documentElement.dataset.customScale;
+    document.documentElement.style.removeProperty('--ui-scale');
     S.ui.scale = s;
-    try { localStorage.setItem('hx_ui_scale', s); } catch (e) {}
+    try { localStorage.setItem('hx_ui_scale', s); localStorage.removeItem('hx_ui_zoom'); } catch (e) {}
+    if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('scale', s);
+  };
+  HX.setUiScaleValue = function (val) {
+    const clamped = Math.round(Math.max(0.85, Math.min(1.5, Number(val) || 1.15)) * 100) / 100;
+    const preset = UI_SCALES.find((x) => Math.abs(x.val - clamped) < 0.005);
+    if (preset) {
+      HX.setScale(preset.key);
+      return clamped;
+    }
+    document.documentElement.style.setProperty('--ui-scale', String(clamped));
+    document.documentElement.dataset.customScale = '1';
+    try { localStorage.setItem('hx_ui_zoom', String(clamped)); } catch (e) {}
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit('scale', clamped);
+    return clamped;
   };
   S.ui.scale = document.documentElement.dataset.scale || 'comfortable';
   window.addEventListener('storage', (ev) => {
     if (ev.key === 'hx_ui_scale') {
       const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'comfortable';
       document.documentElement.dataset.scale = s;
+      delete document.documentElement.dataset.customScale;
+      document.documentElement.style.removeProperty('--ui-scale');
       S.ui.scale = s;
+      if (HX.arrange) HX.arrange.dirty = true;
       HX.emit('scale', s);
+    } else if (ev.key === 'hx_ui_zoom') {
+      const zn = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
+      if (isFinite(zn) && zn >= 0.85 && zn <= 1.5) {
+        document.documentElement.style.setProperty('--ui-scale', String(zn));
+        document.documentElement.dataset.customScale = '1';
+      } else {
+        delete document.documentElement.dataset.customScale;
+        document.documentElement.style.removeProperty('--ui-scale');
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('scale', HX.getUiScaleValue());
     }
   });
 

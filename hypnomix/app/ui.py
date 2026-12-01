@@ -9,6 +9,8 @@ PAGE = r"""<!doctype html>
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 :root[data-scale=comfortable]{--ui-scale:1.15}
 :root[data-scale=compact]{--ui-scale:1}
+:root[data-scale=large]{--ui-scale:1.3}
+:root[data-scale=xlarge]{--ui-scale:1.45}
 @media (prefers-color-scheme:dark){:root{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;
 --hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e9b4b0;--accent-ink:#1d1b18;--focus:#8ab4ff}}
 :root[data-theme=dark]{--bg:#161513;--card:#201f1c;--ink:#ece8df;--mute:#a09a8e;--line:#34322d;--hi:#ff8a80;--med:#f0b455;--low:#8fc7a4;--info:#9aa6b6;--ok:#7fd0a4;--skip:#a09a8e;--chg:#f0b455;--accent:#e0895d;--accent-ink:#1b120c;--acc:#e0895d;--acc-dim:#b86c45;--acc-bg:rgba(224,137,93,.16);--focus:#f0a47c}
@@ -134,13 +136,15 @@ details.byhand{background:var(--card);border:1px solid var(--line);border-radius
 <main id="main" tabindex="-1"></main>
 <script>
 try {
-  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1}, _sz = {comfortable:1,compact:1};
+  const _th = {dark:1,midnight:1,slate:1,light:1,paper:1}, _sc = {amber:1,cyan:1,emerald:1,violet:1,rose:1,cobalt:1}, _sz = {comfortable:1,compact:1,large:1,xlarge:1};
   const t0 = localStorage.getItem('hx_theme') || localStorage.getItem('hx.theme');
   document.documentElement.dataset.theme = _th[t0] ? t0 : 'dark';
   const s0 = localStorage.getItem('hx_scheme');
   document.documentElement.dataset.scheme = _sc[s0] ? s0 : 'amber';
   const sc0 = localStorage.getItem('hx_ui_scale');
   document.documentElement.dataset.scale = _sz[sc0] ? sc0 : 'comfortable';
+  const zm0 = parseFloat(localStorage.getItem('hx_ui_zoom') || '');
+  if (isFinite(zm0) && zm0 >= 0.85 && zm0 <= 1.5) document.documentElement.style.setProperty('--ui-scale', String(zm0));
 } catch (e) { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.scheme = 'amber'; document.documentElement.dataset.scale = 'comfortable'; }
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
@@ -405,6 +409,8 @@ async function openReview(dir) {
 const UI_SCALES = [
   {key:'comfortable',name:'Comfortable (Default)'},
   {key:'compact',name:'Compact'},
+  {key:'large',name:'Large (130%)'},
+  {key:'xlarge',name:'Extra Large (145%)'},
 ];
 function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'comfortable'; } catch (e) { return 'comfortable'; } }
 function syncScalePref(s) {
@@ -414,8 +420,9 @@ function syncScalePref(s) {
 }
 function setScale(s) {
   const v = UI_SCALES.some(x => x.key === s) ? s : 'comfortable';
-  try { localStorage.setItem('hx_ui_scale', v); } catch (e) {}
+  try { localStorage.setItem('hx_ui_scale', v); localStorage.removeItem('hx_ui_zoom'); } catch (e) {}
   document.documentElement.dataset.scale = v;
+  document.documentElement.style.removeProperty('--ui-scale');
   syncScalePref(v);
   headerHeight();
 }
@@ -424,7 +431,13 @@ window.addEventListener('storage', e => {
   if (e.key === 'hx_ui_scale') {
     const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'comfortable';
     document.documentElement.dataset.scale = v;
+    document.documentElement.style.removeProperty('--ui-scale');
     syncScalePref(v);
+    headerHeight();
+  } else if (e.key === 'hx_ui_zoom') {
+    const zn = e.newValue != null ? parseFloat(e.newValue) : NaN;
+    if (isFinite(zn) && zn >= 0.85 && zn <= 1.5) document.documentElement.style.setProperty('--ui-scale', String(zn));
+    else document.documentElement.style.removeProperty('--ui-scale');
     headerHeight();
   }
 });
@@ -527,7 +540,7 @@ async function prefsView() {
   }).join('')}
   <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Theme</label><select id="pf-theme"><option value="">Follow this computer</option>${THEMES.map(x => `<option value="${x.id}" ${themePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><label for="pf-scheme" style="min-width:100%;color:var(--ink)">Accent color scheme</label><select id="pf-scheme">${SCHEMES.map(x => `<option value="${x.id}" ${schemePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies cleanly to any theme, here and in HypnoMix Studio.</p></div>
-  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI size</label><select id="pf-scale"><option value="comfortable" ${scalePref() === 'comfortable' ? 'selected' : ''}>Comfortable (Default)</option><option value="compact" ${scalePref() === 'compact' ? 'selected' : ''}>Compact</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI size</label><select id="pf-scale"><option value="comfortable" ${scalePref() === 'comfortable' ? 'selected' : ''}>Comfortable (Default)</option><option value="compact" ${scalePref() === 'compact' ? 'selected' : ''}>Compact</option><option value="large" ${scalePref() === 'large' ? 'selected' : ''}>Large (130%)</option><option value="xlarge" ${scalePref() === 'xlarge' ? 'selected' : ''}>Extra Large (145%)</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 

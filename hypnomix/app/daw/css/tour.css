@@ -85,8 +85,8 @@
   .topbar .field.pos { display: none; }                  /* Comfortable (1.15) sizes need the room */
 }
 @media (max-width: 1440px) {
-  /* the top bar alone falls back to Compact sizes here (the window keeps Comfortable), so every control still fits */
-  .topbar { --ui-scale: 1; --fs-xs: 12px; --fs-s: 13px; --fs-m: 14px; --fs-l: 16px; --row: 24px; }
+  /* the top bar alone falls back to Compact sizes here at default scale so every control fits; explicit Large / XL / custom scale overrides keep their chosen size */
+  :root:not([data-scale="large"]):not([data-scale="xlarge"]):not([data-custom-scale]) .topbar { --ui-scale: 1; --fs-xs: 12px; --fs-s: 13px; --fs-m: 14px; --fs-l: 16px; --row: 24px; }
 }
 @media (max-width: 1340px) {
   .topbar .field.pos { display: none; }

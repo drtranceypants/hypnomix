@@ -76,6 +76,18 @@
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     });
+    const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.15;
+    const valEl = popEl.querySelector('[data-scale-val]');
+    if (valEl) valEl.textContent = Math.round(curVal * 100) + '%';
+    const decBtn = popEl.querySelector('[data-scale-delta="-0.05"]');
+    const incBtn = popEl.querySelector('[data-scale-delta="0.05"]');
+    if (decBtn) decBtn.disabled = curVal <= 0.851;
+    if (incBtn) incBtn.disabled = curVal >= 1.499;
+    popEl.querySelectorAll('[data-scale-pick]').forEach((b) => {
+      const on = !document.documentElement.dataset.customScale && document.documentElement.dataset.scale === b.dataset.scalePick;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
   }
 
   function applyTheme(t, persist) {
@@ -173,6 +185,62 @@
       sGrid.appendChild(b);
     });
     el.appendChild(sGrid);
+
+    const szHead = document.createElement('div');
+    szHead.className = 'theme-pop-h';
+    szHead.textContent = 'Display Size';
+    el.appendChild(szHead);
+
+    const stepper = document.createElement('div');
+    stepper.className = 'scale-stepper';
+    const mkStep = (label, delta, aria) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'scale-step-btn';
+      b.dataset.scaleDelta = String(delta);
+      b.setAttribute('aria-label', aria);
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        const cur = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.15;
+        if (HX.setUiScaleValue) HX.setUiScaleValue(cur + delta);
+        syncPopover();
+      });
+      return b;
+    };
+    const valBtn = document.createElement('button');
+    valBtn.type = 'button';
+    valBtn.className = 'scale-val';
+    valBtn.dataset.scaleVal = '1';
+    valBtn.title = 'Click to reset to Default (115%)';
+    valBtn.addEventListener('click', () => {
+      if (HX.setScale) HX.setScale('comfortable');
+      syncPopover();
+    });
+    stepper.appendChild(mkStep('−', -0.05, 'Smaller UI'));
+    stepper.appendChild(valBtn);
+    stepper.appendChild(mkStep('+', 0.05, 'Larger UI'));
+    el.appendChild(stepper);
+
+    const presets = document.createElement('div');
+    presets.className = 'scale-presets';
+    [
+      { id: 'compact', label: '100%' },
+      { id: 'comfortable', label: '115%' },
+      { id: 'large', label: '130%' },
+      { id: 'xlarge', label: '145%' },
+    ].forEach((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'scale-preset-btn';
+      b.dataset.scalePick = p.id;
+      b.textContent = p.label;
+      b.addEventListener('click', () => {
+        if (HX.setScale) HX.setScale(p.id);
+        syncPopover();
+      });
+      presets.appendChild(b);
+    });
+    el.appendChild(presets);
 
     document.body.appendChild(el);
     popEl = el;

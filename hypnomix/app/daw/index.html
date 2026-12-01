@@ -28,13 +28,18 @@
     if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.scheme = s;
-    var scales = { compact: 1, comfortable: 1, large: 1 };
-    var legacy = { normal: 'compact', xl: 'large', xxl: 'large' };
-    var sc = null;
-    try { sc = localStorage.getItem('hx_ui_scale'); } catch (e) {}
+    var scales = { compact: 1, comfortable: 1, large: 1, xlarge: 1 };
+    var legacy = { normal: 'compact', xl: 'large', xxl: 'xlarge' };
+    var sc = null, zm = null;
+    try { sc = localStorage.getItem('hx_ui_scale'); zm = localStorage.getItem('hx_ui_zoom'); } catch (e) {}
     if (legacy[sc]) sc = legacy[sc];
     if (!scales[sc]) sc = 'comfortable';
     document.documentElement.dataset.scale = sc;
+    var zn = zm != null ? parseFloat(zm) : NaN;
+    if (isFinite(zn) && zn >= 0.85 && zn <= 1.5) {
+      document.documentElement.style.setProperty('--ui-scale', String(zn));
+      document.documentElement.dataset.customScale = '1';
+    }
   })();
 </script>
 </head>
