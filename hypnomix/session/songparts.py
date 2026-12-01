@@ -139,7 +139,8 @@ def bar_features_midi(notes, bpb, nbars, start_beat=0.0):
         ch = np.zeros(12, dtype=np.float64)
         reg = np.zeros(4, dtype=np.float64)
         energy = 0.0
-        for p, s, d, v in notes:
+        for n in notes:
+            p, s, d, v = n[:4]
             if s + d <= b0 + 1e-9 or s >= b1 - 1e-9:
                 continue
             ov = min(b1, s + max(d, 0.05)) - max(b0, s)
@@ -158,6 +159,18 @@ def bar_features_midi(notes, bpb, nbars, start_beat=0.0):
 
 
 # ---------------------------------------------------------------- clustering & part labeling
+def _strict_period(seq, min_repeats=3):
+    """Smallest period p >= 2 with >=2 distinct clusters where `seq` is strictly periodic with
+    at least `min_repeats` full cycles; else None."""
+    n = len(seq)
+    for p in range(2, n // min_repeats + 1):
+        if len(set(seq[:p])) < 2:
+            continue
+        if all(seq[i] == seq[i % p] for i in range(n)):
+            return p
+    return None
+
+
 def label_bars(F, energies_db, block_bars=None):
     """Segment `nbars` into contiguous sections from bar features `F` and `energies_db`, and label
     each section Intro / Verse / Chorus / Bridge / Outro from repetition + energy.
@@ -165,6 +178,8 @@ def label_bars(F, energies_db, block_bars=None):
     Rules:
     - Bars are grouped into phrase blocks (4 bars for >=16-bar material, else 2 bars, else 1).
     - Blocks are clustered by cosine self-similarity (>=0.78) and energy closeness (<=4.5 dB).
+    - Strictly periodic looped sequences (e.g. ABABAB... with >=3 repeats) regroup with block = period
+      and are treated as a single section instead of alternating Chorus/Verse.
     - Adjacent blocks of the same cluster collapse into contiguous section occurrences.
     - Most repeated high-energy cluster -> Chorus; repeated lower-energy cluster(s) -> Verse;
       one-off section between choruses (or after the first chorus inside the song) -> Bridge;
@@ -217,6 +232,12 @@ def label_bars(F, energies_db, block_bars=None):
             clusters_e[best_k] = (clusters_e[best_k] * n + be) / (n + 1)
             clusters_n[best_k] = n + 1
         assign.append(best_k)
+
+    # Strictly periodic looped material (e.g. ABABAB... with >=3 repeats) is one repeating phrase,
+    # not alternating Chorus/Verse sections: regroup with block = period and treat as one section.
+    if block_bars is None and _strict_period(assign, min_repeats=3) is not None:
+        spans = [(0, nbars)]
+        assign = [0]
 
     # Collapse adjacent blocks with the same cluster into contiguous sections
     secs = []
@@ -427,12 +448,32 @@ def window_timing_score(beat_positions, tmpl, spb, start_beat, end_beat):
     return round(score, 3), round(dev_ms, 1)
 
 
-def audio_pitch_frames(mono, sr):
-    """Per-frame pitch deviation from the nearest equal-tempered semitone (A4 = 440 Hz) for tonal
-    frames, using parabolic-interpolated STFT log-magnitude peaks in 55..2000 Hz.
+def _circular_median_cents(vals):
+    """Circular median of signed cent offsets wrapped mod 100 into [-50, +50)."""
+    arr = np.asarray(vals, dtype=np.float64)
+    if not len(arr):
+        return 0.0
+    ang = arr * (2.0 * math.pi / 100.0)
+    mean_ang = math.atan2(float(np.mean(np.sin(ang))), float(np.mean(np.cos(ang))))
+    ref0 = mean_ang * (100.0 / (2.0 * math.pi))
+    diffs = ((arr - ref0 + 50.0) % 100.0) - 50.0
+    return float(((ref0 + float(np.median(diffs)) + 50.0) % 100.0) - 50.0)
 
-    Returns `(times_s, cents_arr)` for frames with clear tonal peaks (works for both monophonic
-    bass/lead and polyphonic synth/keys/chords).
+
+def tune_reference(signed_cents):
+    """Track's own tuning reference: circular median signed offset in [-50, +50) cents relative
+    to A440. Scoring windows against this reference keeps tracks tuned off 440 Hz (or detuned
+    synths) from being penalized uniformly."""
+    return _circular_median_cents(signed_cents)
+
+
+def audio_pitch_frames(mono, sr):
+    """Per-frame signed pitch offset in [-50, +50) cents from the nearest equal-tempered semitone
+    (A4 = 440 Hz) for tonal frames, using parabolic-interpolated STFT log-magnitude peaks in
+    55..2000 Hz.
+
+    Returns `(times_s, signed_cents_arr)` for frames with clear tonal peaks (works for both
+    monophonic bass/lead and polyphonic synth/keys/chords).
     """
     m = np.asarray(mono, dtype=np.float32)
     if m.ndim > 1:
@@ -499,24 +540,27 @@ def audio_pitch_frames(mono, sr):
             if f_pk <= 20.0:
                 continue
             midi_f = 69.0 + 12.0 * math.log2(f_pk / 440.0)
-            frame_cents.append(abs(midi_f - round(midi_f)) * 100.0)
+            frame_cents.append((midi_f - round(midi_f)) * 100.0)
         if frame_cents:
             times.append(fi / fps)
-            cents_out.append(float(np.median(frame_cents)))
+            cents_out.append(_circular_median_cents(frame_cents))
 
     return np.asarray(times, dtype=np.float64), np.asarray(cents_out, dtype=np.float64)
 
 
-def window_tune_score(pitch_frames, start_s, end_s):
-    """Score pitch accuracy (deviation from nearest semitone in cents) over `[start_s, end_s)`.
-    Returns `(tune_score, dev_cents)` or `(None, None)` when unpitched / too few tonal frames."""
-    times, cents = pitch_frames
+def window_tune_score(pitch_frames, start_s, end_s, ref_cents=None):
+    """Score pitch accuracy (deviation from the track's own tuning reference in cents) over
+    `[start_s, end_s)`. Returns `(tune_score, dev_cents)` or `(None, None)` when unpitched /
+    too few tonal frames."""
+    times, signed_cents = pitch_frames
     if not len(times):
         return None, None
     sel = (times >= float(start_s)) & (times < float(end_s))
     if int(sel.sum()) < 3:
         return None, None
-    dev = float(np.median(cents[sel]))
+    ref = tune_reference(signed_cents) if ref_cents is None else float(ref_cents)
+    rel = np.abs(((signed_cents[sel] - ref + 50.0) % 100.0) - 50.0)
+    dev = float(np.median(rel))
     score = math.exp(-dev / 25.0)
     return round(score, 3), round(dev, 1)
 

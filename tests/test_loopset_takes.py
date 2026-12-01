@@ -316,18 +316,59 @@ class SongPartsAndScoring(unittest.TestCase):
         n = int(round(n_bars * bar_s * SR))
         t = np.arange(n) / SR
         y = np.zeros(n, dtype=np.float32)
-        mid = int(round(4 * bar_s * SR))
-        # Bars 1-4: dead in-tune A3 (220 Hz); Bars 5-8: 38 cents sharp (~224.88 Hz)
-        y[:mid] = 0.4 * np.sin(2 * np.pi * 220.0 * t[:mid])
-        y[mid:] = 0.4 * np.sin(2 * np.pi * (220.0 * (2 ** (38.0 / 1200.0))) * t[mid:])
+        split = int(round(6 * bar_s * SR))
+        # Bars 1-6: steady A3 (220 Hz); Bars 7-8: 38 cents sharp (~224.88 Hz)
+        y[:split] = 0.4 * np.sin(2 * np.pi * 220.0 * t[:split])
+        y[split:] = 0.4 * np.sin(2 * np.pi * (220.0 * (2 ** (38.0 / 1200.0))) * t[split:])
         pf = SP.audio_pitch_frames(y, SR)
         sc_good, cents_good = SP.window_tune_score(pf, 0.0, 4 * bar_s)
-        sc_bad, cents_bad = SP.window_tune_score(pf, 4 * bar_s, 8 * bar_s)
+        sc_bad, cents_bad = SP.window_tune_score(pf, 6 * bar_s, 8 * bar_s)
         self.assertIsNotNone(sc_good)
         self.assertIsNotNone(sc_bad)
         self.assertLess(cents_good, 5.0)
         self.assertGreater(cents_bad, 25.0)
         self.assertGreater(sc_good, sc_bad + 0.35)
+
+    def test_tune_score_relative_to_tracks_own_tuning_off_a440(self):
+        # Track tuned flat to A=432 Hz (~-31.8 cents off A440) for 6 bars, drifting +38 cents in bars 7-8.
+        # Against the track's own median tuning, the -31.8c bars should score near 1.0, not be penalized.
+        bar_s = 4.0 * BEAT
+        n_bars = 8
+        n = int(round(n_bars * bar_s * SR))
+        t = np.arange(n) / SR
+        y = np.zeros(n, dtype=np.float32)
+        split = int(round(6 * bar_s * SR))
+        f_base = 216.0                                     # A3 at A4=432 Hz (~-31.8c from A440)
+        f_drift = f_base * (2 ** (38.0 / 1200.0))          # +38c away from track's own tuning
+        y[:split] = 0.4 * np.sin(2 * np.pi * f_base * t[:split])
+        y[split:] = 0.4 * np.sin(2 * np.pi * f_drift * t[split:])
+        pf = SP.audio_pitch_frames(y, SR)
+        ref = SP.tune_reference(pf[1])
+        self.assertLess(abs(ref - (-31.8)), 4.0)
+        sc_steady, cents_steady = SP.window_tune_score(pf, 0.0, 4 * bar_s, ref_cents=ref)
+        sc_drift, cents_drift = SP.window_tune_score(pf, 6 * bar_s, 8 * bar_s, ref_cents=ref)
+        self.assertGreater(sc_steady, 0.90)
+        self.assertLess(cents_steady, 3.0)
+        self.assertGreater(cents_drift, 28.0)
+        self.assertGreater(sc_steady, sc_drift + 0.45)
+
+    def test_periodic_looped_material_collapses_to_one_section(self):
+        # 32-bar strictly periodic 8-bar loop: 4 bars chord A + 4 bars chord B repeated 4 times (ABABABAB).
+        # Should regroup with block=8 and treat as one section, not alternating Chorus/Verse every 4 bars.
+        notes = []
+        for rep in range(4):
+            base_bar = rep * 8
+            for b in range(4):
+                t0 = (base_bar + b) * 4.0
+                for p in (48, 52, 55):
+                    notes.append((p, t0, 3.5, 110))
+            for b in range(4, 8):
+                t0 = (base_bar + b) * 4.0
+                for p in (41, 45, 50):
+                    notes.append((p, t0, 3.5, 70))
+        res = SP.detect_midi(notes, bpb=4, nbars=32, start_beat=0.0)
+        self.assertEqual(len(res["sections"]), 1)
+        self.assertEqual(len(set(res["bars"])), 1)
 
     def test_timing_score_measures_own_groove_not_rigid_grid(self):
         # Consistent swung / laid-back groove (+0.04 beats = +20 ms on every off-beat 8th) in bars 0..3,
@@ -460,6 +501,195 @@ class MidiTakesMode(unittest.TestCase):
         sc_names = [s.find("./Name").get("Value") for s in root.find(".//Scenes") if s.find("./Name").get("Value")]
         sc_orders = [SP.PART_ORDER[nm.split()[0]] for nm in sc_names]
         self.assertEqual(sc_orders, sorted(sc_orders))
+
+    def test_fix_midi_edges_nearest_onset_and_pickup_protection(self):
+        # Pickup at 7.80 (-0.20) when a note ALREADY sits on 8.00 (0.0): nudge NOTHING, drop pickup!
+        notes = [
+            (48, 7.80, 0.15, 80, 10),
+            (52, 8.00, 0.50, 100, 11),
+            (55, 9.10, 0.50, 95, 12),
+        ]
+        ed = LS.fix_midi_edges(notes, 8.0, 16.0)
+        self.assertEqual(ed["nudged"], 0)
+        self.assertNotIn("first_note_nudged", ed["flags"])
+        self.assertEqual([(p, s) for p, s, _, _ in ed["notes"]], [(52, 0.0), (55, 1.1)])
+        self.assertEqual(ed["note_ids"], [11, 12])
+
+        # Pickup at 7.80 (-0.20) vs slightly late downbeat at 8.05 (+0.05): nudge +0.05, drop -0.20!
+        notes2 = [
+            (48, 7.80, 0.15, 80, 20),
+            (52, 8.05, 0.50, 100, 21),
+            (55, 9.10, 0.50, 95, 22),
+        ]
+        ed2 = LS.fix_midi_edges(notes2, 8.0, 16.0)
+        self.assertEqual(ed2["nudged"], 1)
+        self.assertEqual([(p, s) for p, s, _, _ in ed2["notes"]], [(52, 0.0), (55, 1.1)])
+        self.assertEqual(ed2["note_ids"], [21, 22])
+
+        # Early downbeat chord at -0.05 and -0.04 with no note at 0.0: both nudged to 0.0
+        notes3 = [(48, 7.95, 0.50, 90, 30), (52, 7.96, 0.50, 92, 31), (55, 9.0, 0.50, 95, 32)]
+        ed3 = LS.fix_midi_edges(notes3, 8.0, 16.0)
+        self.assertEqual(ed3["nudged"], 2)
+        self.assertEqual([(p, s) for p, s, _, _ in ed3["notes"]], [(48, 0.0), (52, 0.0), (55, 1.0)])
+        self.assertEqual(ed3["note_ids"], [30, 31, 32])
+
+    def test_clone_midi_track_renumbers_controller_targets_unique_below_next_pointee(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        d = Path(td.name)
+        src = d / "Controllers.als"
+        # Build a MidiTrack with ControllerTargets.0..5, AutomationTarget, ModulationTarget, Pointee,
+        # and an internal PointeeId reference.
+        notes = [(60, b * 1.0, 0.5, 100) for b in range(32)]
+        mc = midi_clip_xml(notes, 1, 0.0, 32.0, "Pad")
+        slots = "".join(f'<ClipSlot Id="{i}"><LomId Value="0"/><ClipSlot><Value/></ClipSlot><HasStop Value="true"/></ClipSlot>' for i in range(4))
+        ctrls = "".join(f'<ControllerTargets.{i} Id="{200 + i}"/>' for i in range(6))
+        scenes = "".join(f'<Scene Id="{i}"><Name Value=""/><Annotation Value=""/><Color Value="-1"/><Tempo Value="120"/>'
+                         '<TimeSignatureId Value="201"/><LomId Value="0"/></Scene>' for i in range(4))
+        xml = ('<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" MinorVersion="12.0_12000" Creator="Ableton Live 12.0">'
+               f'<LiveSet><NextPointeeId Value="500"/><Tracks>'
+               f'<MidiTrack Id="10"><Name><EffectiveName Value="MPE Pad"/><UserName Value="MPE Pad"/></Name>'
+               f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><TakeLanes><TakeLanes/></TakeLanes>'
+               f'<DeviceChain><AudioOutputRouting><Target Value="AudioOut/Main"/></AudioOutputRouting>'
+               f'<Mixer><Volume><Manual Value="1"/><AutomationTarget Id="100"/><ModulationTarget Id="101"/></Volume>'
+               f'<Pan><Manual Value="0"/><AutomationTarget Id="102"/></Pan>'
+               f'<Speaker><Manual Value="true"/><AutomationTarget Id="103"/></Speaker><Sends/></Mixer>'
+               f'<MainSequencer><Pointee Id="104"/><MidiControllers>{ctrls}</MidiControllers>'
+               f'<ClipTimeable><ArrangerAutomation><Events>{mc}</Events></ArrangerAutomation></ClipTimeable>'
+               f'<ClipSlotList>{slots}</ClipSlotList></MainSequencer>'
+               f'<DeviceChain><Devices><Instrument><Ref><PointeeId Value="203"/></Ref></Instrument></Devices></DeviceChain>'
+               f'</DeviceChain></MidiTrack></Tracks>'
+               f'<MainTrack><Name><EffectiveName Value="Main"/></Name><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'
+               f'<DeviceChain><Mixer><Volume><Manual Value="1"/><AutomationTarget Id="400"/></Volume>'
+               f'<Pan><Manual Value="0"/><AutomationTarget Id="401"/></Pan><Speaker><Manual Value="true"/><AutomationTarget Id="402"/></Speaker>'
+               f'<Sends/><Tempo><Manual Value="120"/><AutomationTarget Id="403"/></Tempo></Mixer>'
+               f'<MainSequencer><ClipSlotList>{slots}</ClipSlotList></MainSequencer><DeviceChain><Devices/></DeviceChain></DeviceChain></MainTrack>'
+               f'<Scenes>{scenes}</Scenes></LiveSet></Ableton>')
+        with gzip.open(src, "wb") as f:
+            f.write(xml.encode())
+        dst = d / "Controllers (loopset).als"
+        with contextlib.redirect_stdout(io.StringIO()):
+            LS.main(["--takes", str(src), "--per-track", "3", "--bars", "4", "--rows", "4",
+                     "--out", str(d / "out_ctrl"), "--apply", str(dst)])
+        root = ET.fromstring(gzip.open(dst).read())
+        npi = int(root.find(".//NextPointeeId").get("Value"))
+        seen = []
+        for e in root.iter():
+            if (re.search(r"Targets?(\.\d+)?$", e.tag) or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+                seen.append(int(e.get("Id")))
+        self.assertEqual(len(seen), len(set(seen)), f"duplicate pointee IDs: {seen}")
+        self.assertTrue(all(pid < npi for pid in seen), f"pointee ID >= NextPointeeId ({npi}): {seen}")
+        # Verify cloned MidiTrack's ControllerTargets.3 was renumbered and internal PointeeId remapped
+        mtracks = [t for t in root.find(".//Tracks") if t.tag == "MidiTrack"]
+        self.assertEqual(len(mtracks), 2)
+        orig_ct3 = mtracks[0].find(".//ControllerTargets.3").get("Id")
+        clone_ct3 = mtracks[1].find(".//ControllerTargets.3").get("Id")
+        self.assertNotEqual(orig_ct3, clone_ct3)
+        self.assertEqual(mtracks[1].find(".//Instrument/Ref/PointeeId").get("Value"), clone_ct3)
+
+    def test_session_midi_clip_carries_mpe_for_kept_notes_and_updates_note_id_generator(self):
+        # Source clip with 4 notes (NoteId 1..4) and MPE PerNoteEventLists on NoteIds 1, 2, 3, 4.
+        # Only notes at beats 16..32 (NoteIds 3 and 4) survive a 4-bar cut at bars 5..8!
+        clip_xml_s = (
+            '<MidiClip Id="1" Time="0"><LomId Value="0"/><CurrentStart Value="0"/><CurrentEnd Value="32"/>'
+            '<Loop><LoopStart Value="0"/><LoopEnd Value="32"/><StartRelative Value="0"/><LoopOn Value="false"/>'
+            '<OutMarker Value="32"/><HiddenLoopStart Value="0"/><HiddenLoopEnd Value="32"/></Loop>'
+            '<Name Value="MPE Pad"/><Disabled Value="false"/>'
+            '<Notes><KeyTracks>'
+            '<KeyTrack Id="0"><Notes>'
+            '<MidiNoteEvent Time="0.0" Duration="4.0" Velocity="80" OffVelocity="0" IsEnabled="true" NoteId="1"/>'
+            '<MidiNoteEvent Time="16.0" Duration="4.0" Velocity="90" OffVelocity="0" IsEnabled="true" NoteId="3"/>'
+            '</Notes><MidiKey Value="60"/></KeyTrack>'
+            '<KeyTrack Id="1"><Notes>'
+            '<MidiNoteEvent Time="4.0" Duration="4.0" Velocity="85" OffVelocity="0" IsEnabled="true" NoteId="2"/>'
+            '<MidiNoteEvent Time="20.0" Duration="4.0" Velocity="95" OffVelocity="0" IsEnabled="true" NoteId="4"/>'
+            '</Notes><MidiKey Value="64"/></KeyTrack>'
+            '</KeyTracks>'
+            '<PerNoteEventStore><EventLists>'
+            '<PerNoteEventList Id="10" NoteId="1" CC="74"><Events><PerNoteEvent TimeOffset="0" Value="10"/></Events></PerNoteEventList>'
+            '<PerNoteEventList Id="11" NoteId="2" CC="-2"><Events><PerNoteEvent TimeOffset="0.5" Value="20"/></Events></PerNoteEventList>'
+            '<PerNoteEventList Id="12" NoteId="3" CC="74"><Events>'
+            '<PerNoteEvent TimeOffset="0" Value="46"/>'
+            '<PerNoteEvent TimeOffset="0.25" Value="88" CurveControl1X="0" CurveControl1Y="0.8"/>'
+            '</Events></PerNoteEventList>'
+            '<PerNoteEventList Id="13" NoteId="4" CC="-2"><Events><PerNoteEvent TimeOffset="0.1" Value="120"/></Events></PerNoteEventList>'
+            '</EventLists></PerNoteEventStore>'
+            '<NoteIdGenerator><NextId Value="5"/></NoteIdGenerator></Notes></MidiClip>'
+        )
+        tpl = ET.fromstring(clip_xml_s)
+        extracted = LS.extract_midi_notes(tpl)
+        self.assertEqual([n[4] for n in extracted], [1, 2, 3, 4])
+        ed = LS.fix_midi_edges(extracted, 16.0, 32.0)
+        self.assertEqual(ed["note_ids"], [3, 4])
+
+        out_clip = LS.session_midi_clip(tpl, ed["notes"], "Cut", 16.0, note_ids=ed["note_ids"])
+        out_nids = {int(e.get("NoteId")) for e in out_clip.findall(".//MidiNoteEvent")}
+        self.assertEqual(out_nids, {1, 2})
+        # NoteIdGenerator/NextId == max(NoteId) + 1 == 3
+        self.assertEqual(out_clip.find("./Notes/NoteIdGenerator/NextId").get("Value"), "3")
+        # PerNoteEventStore carries ONLY the 2 kept notes' MPE lists with remapped NoteIds 1 and 2
+        ev_lists = out_clip.findall("./Notes/PerNoteEventStore/EventLists/PerNoteEventList")
+        self.assertEqual(len(ev_lists), 2)
+        self.assertEqual({int(el.get("NoteId")) for el in ev_lists}, {1, 2})
+        self.assertEqual({el.get("CC") for el in ev_lists}, {"74", "-2"})
+        # TimeOffset & curve attributes preserved verbatim
+        cc74 = [el for el in ev_lists if el.get("CC") == "74"][0]
+        pnes = cc74.findall("./Events/PerNoteEvent")
+        self.assertEqual([p.get("TimeOffset") for p in pnes], ["0", "0.25"])
+        self.assertEqual(pnes[1].get("CurveControl1Y"), "0.8")
+
+        # Fallback: 4-tuple notes without source NoteIds -> EventLists emptied (zero stale entries), NextId updated
+        out_plain = LS.session_midi_clip(tpl, [(60, 0.0, 2.0, 100)], "Plain", 16.0)
+        self.assertEqual(len(out_plain.findall("./Notes/PerNoteEventStore/EventLists/PerNoteEventList")), 0)
+        self.assertEqual(out_plain.find("./Notes/NoteIdGenerator/NextId").get("Value"), "2")
+
+    def test_dedupe_identical_looped_midi_and_audio_windows_and_tracks_warning_filter(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        d = Path(td.name)
+
+        # 32-bar MIDI clip repeating an identical 8-bar pattern 4 times (e.g. a looped pad take).
+        # With bars=(8,), all 4 copies at bars 1, 9, 17, 25 are identical -> must collapse to 1 pick!
+        notes = []
+        for rep in range(4):
+            b0 = rep * 32.0
+            notes.append((60, b0 + 0.0, 15.5, 90))
+            notes.append((64, b0 + 16.0, 15.5, 85))
+        # Also include an excluded AudioTrack whose clip points to a MISSING file:
+        # --tracks "LoopPad" must NOT warn about the excluded track's missing file!
+        missing_wav = d / "missing_excluded.wav"
+        src = d / "Looped.als"
+        make_set(src, {"ExcludedAudio": ([missing_wav], [])}, midi_tracks={"LoopPad": ([notes], [])},
+                 nbeats=32 * 4, nscene=2, clip_start=0.0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            res, _ = LS.run_takes(src, tracks=["LoopPad"], per_track=6, bars=(8,), variations=0,
+                                  combos=4, seed=1, out=d / "out_looped", log=lambda *a: None)
+        self.assertEqual([t["name"] for t in res["tracks"]], ["LoopPad"])
+        self.assertFalse(any("missing_excluded.wav" in w for w in res["warnings"]), res["warnings"])
+        # No two 8-bar picks may hold the same relative note list
+        picks = res["tracks"][0]["picks"]
+        sigs = [tuple((p, round(s, 3), round(d, 3), v) for p, s, d, v in pk["notes"]) for pk in picks]
+        self.assertEqual(len(sigs), len(set(sigs)))
+        # Bars 1, 9, 17, 25 collapse to 1 (at most 2 unique 8-bar rotations: C->E or E->C)
+        self.assertLessEqual(len(picks), 2)
+
+        # Audio dedupe: 24-bar audio clip repeating the exact same 4-bar waveform 6 times -> 1 pick for bars=(4,)
+        bar_n = int(round(4 * BEAT * SR))
+        t4 = np.arange(4 * bar_n) / SR
+        loop4 = (0.3 * np.sin(2 * np.pi * 220.0 * t4) * (0.4 + 0.6 * np.exp(-((t4 * 2) % 1.0) * 6.0))).astype(np.float32)
+        loop24 = np.tile(loop4, 6)
+        awav = d / "rep_audio.wav"
+        sf.write(str(awav), loop24, SR, subtype="PCM_16")
+        src_a = d / "LoopedAudio.als"
+        make_set(src_a, {"RepSynth": ([awav], [])}, nbeats=24 * 4, nscene=2, clip_start=0.0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            res_a, _ = LS.run_takes(src_a, per_track=6, bars=(4,), variations=0, combos=4,
+                                    seed=1, out=d / "out_looped_a", log=lambda *a: None)
+        # All identical 4-bar repeats (bars 1, 5, 9, 13, 17, 21) collapse; only distinct bar rotations remain (<= 4)
+        a_picks = res_a["tracks"][0]["picks"]
+        self.assertLessEqual(len(a_picks), 4)
+        # Specifically, no two picks are exact 4-bar-apart repeats (bars mod 4 must all be distinct)
+        self.assertEqual(len({(p["abs_bar"] - 1) % 4 for p in a_picks}), len(a_picks))
 
 
 if __name__ == "__main__":

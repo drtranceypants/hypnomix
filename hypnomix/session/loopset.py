@@ -17,7 +17,7 @@ Every window of 1, 2, 4 and 8 bars (--bars) that starts on a bar line is scored:
   seam      how well the end leads back into the start, on every stem (spectrum match of what follows the
             window with the window's first beat, and level match), weighted by how loud the stem is
   section   steady energy, few silent stems, bars that repeat the same pattern
-  tune      pitch deviation from the nearest semitone on pitched stems (drums skipped)
+  tune      pitch consistency against the track's own median tuning on pitched stems (drums skipped)
   timing    onset deviation from the track's own groove (never punished for human swing or lay-back)
 
 Sections are labeled Intro / Verse / Chorus / Bridge / Outro from bar-level chroma + MFCC self-similarity and
@@ -80,6 +80,12 @@ BANDS = 24
 DEFAULT_ROWS = 8
 MIDI_NUDGE_BEATS = 0.25    # 1/16 note (quarter-note beats)
 MIDI_END_GUARD = 1.0 / 128.0
+_POINTEE_TAG_RE = re.compile(r"Targets?(?:\.\d+)?$")
+
+
+def _is_pointee_tag(tag):
+    """True for Live XML elements whose `Id` lives in the set's PointeeId namespace."""
+    return tag == "Pointee" or bool(_POINTEE_TAG_RE.search(tag))
 
 
 def clean(s):
@@ -173,7 +179,7 @@ def _corr(a, b):
     return float(a @ b / d) if d > 1e-9 else 1.0
 
 
-def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None):
+def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None, tune_ref=None, pitch_frames=None):
     """Per bar line and stem: the spectrum of the first 80 ms and the level of the last 50 ms before it;
     per bar: pattern vector, level, song-part labels, onset groove data, and pitch frames."""
     n = len(next(iter(stems.values())))
@@ -197,11 +203,13 @@ def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None):
     onsets = {}
     grooves = {}
     pitch = {}
+    tune_refs = {}
     for k in names:
         if total[k] < SILENT:
             onsets[k] = np.zeros(0, dtype=np.float64)
             grooves[k] = SP.groove_template(onsets[k], bpb)
             pitch[k] = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
+            tune_refs[k] = 0.0
             continue
         ob = SP.audio_onsets_beats(mono[k], sr, down, spb)
         onsets[k] = ob
@@ -209,13 +217,16 @@ def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None):
         eff_name = track_name if (track_name is not None and len(names) == 1) else k
         if is_drum(eff_name):
             pitch[k] = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
+            tune_refs[k] = 0.0
         else:
-            pitch[k] = SP.audio_pitch_frames(mono[k], sr)
+            pf = pitch_frames if (pitch_frames is not None and len(names) == 1) else SP.audio_pitch_frames(mono[k], sr)
+            pitch[k] = pf
+            tune_refs[k] = float(tune_ref) if (tune_ref is not None and len(names) == 1) else SP.tune_reference(pf[1])
 
     return dict(n=n, sr=sr, bpm=float(bpm), spb=spb, down=float(down), bpb=bpb, bar=bar, nbars=nbars,
                 line=line, head=head, tail=tail, bar_rms=bar_rms, total=total, P=P, level=level, lab=lab,
                 names=names, parts=parts_info["bars"], sections=parts_info["sections"],
-                onsets=onsets, grooves=grooves, pitch=pitch)
+                onsets=onsets, grooves=grooves, pitch=pitch, tune_ref=tune_refs)
 
 
 def score_windows(an, sizes, track_name=None):
@@ -269,7 +280,9 @@ def score_windows(an, sizes, track_name=None):
                     t_scores.append(ts); t_devs.append(td); t_ws.append(max(w[k], 1e-6))
                 eff_name = track_name if (track_name is not None and len(names) == 1) else k
                 if not is_drum(eff_name):
-                    ps, pd = SP.window_tune_score(an["pitch"][k], start_s, end_s)
+                    ps, pd = SP.window_tune_score(
+                        an["pitch"][k], start_s, end_s, ref_cents=an.get("tune_ref", {}).get(k)
+                    )
                     if ps is not None:
                         p_scores.append(ps); p_devs.append(pd); p_ws.append(max(w[k], 1e-6))
 
@@ -287,6 +300,81 @@ def score_windows(an, sizes, track_name=None):
                             timing_score=timing_score, timing_dev_ms=timing_dev_ms,
                             score=score, part=part, section="ABCDEFGHIJKLMNOPQRSTUVWXYZ"[g % 26]))
     return out
+
+
+def _audio_corr_dup(a, b, ra, rb, thr=0.99):
+    """True when two same-length mono audio windows have Pearson correlation > `thr`
+    (allowing up to +/-2 samples of bar-line rounding jitter)."""
+    if max(ra, rb) < 1e-9:
+        return True
+    if min(ra, rb) / max(ra, rb) < 0.90:
+        return False
+    m = min(len(a), len(b))
+    if m < 16:
+        return False
+    # Fast coarse check on ~4096 strided samples before full correlation
+    step = max(1, m // 4096)
+    if step > 1:
+        ua = a[:m:step] - float(a[:m:step].mean())
+        vb = b[:m:step] - float(b[:m:step].mean())
+        da = float(np.linalg.norm(ua)) * float(np.linalg.norm(vb))
+        if da > 1e-12:
+            best_fast = float(ua @ vb / da)
+            for lag in (-1, 1):
+                if abs(lag) < len(ua):
+                    u2 = ua[max(0, lag): len(ua) + min(0, lag)]
+                    v2 = vb[max(0, -lag): len(vb) + min(0, -lag)]
+                    d2 = float(np.linalg.norm(u2)) * float(np.linalg.norm(v2))
+                    if d2 > 1e-12:
+                        best_fast = max(best_fast, float(u2 @ v2 / d2))
+            if best_fast < thr - 0.05:
+                return False
+    for lag in (0, -1, 1, -2, 2):
+        u = a[max(0, lag): m + min(0, lag)]
+        v = b[max(0, -lag): m + min(0, -lag)]
+        u = u - float(u.mean())
+        v = v - float(v.mean())
+        denom = float(np.linalg.norm(u)) * float(np.linalg.norm(v))
+        if denom > 1e-12 and float(u @ v / denom) > thr:
+            return True
+    return False
+
+
+def _dedupe_audio_cands(cands, get_seg, thr=0.99):
+    """Drop duplicate audio windows (correlation > `thr` against an already-kept higher-ranked
+    window of the same bar length) before ranking."""
+    ordered = sorted(cands, key=lambda c: (-c["score"], c.get("abs_bar", c["bar"]), c.get("take", 0), -c["bars"]))
+    kept = []
+    by_bars = {}
+    for c in ordered:
+        seg = np.asarray(get_seg(c), dtype=np.float32)
+        if seg.ndim > 1:
+            seg = seg.mean(axis=1)
+        r = rms(seg)
+        bucket = by_bars.setdefault(c["bars"], [])
+        if any(_audio_corr_dup(seg, p_seg, r, p_r, thr=thr) for p_seg, p_r in bucket):
+            continue
+        bucket.append((seg, r))
+        kept.append(c)
+    return kept
+
+
+def _dedupe_midi_cands(cands, midi_an, bpb):
+    """Drop duplicate MIDI windows with identical relative note lists before ranking."""
+    ordered = sorted(cands, key=lambda c: (-c["score"], c["abs_bar"], c["take"], -c["bars"]))
+    kept = []
+    seen = set()
+    for c in ordered:
+        tk, _an, _first, offset = midi_an[c["take"]]
+        start_b = offset + (c["local_bar"] - 1) * bpb
+        end_b = start_b + c["bars"] * bpb
+        ed = fix_midi_edges(tk["notes"], start_b, end_b)
+        sig = (c["bars"], tuple((p, round(s, 3), round(d, 3), v) for p, s, d, v in ed["notes"]))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        kept.append(c)
+    return kept
 
 
 def choose(cands, top):
@@ -336,34 +424,46 @@ def cut_pick(stems, sr, an, c, anchor_ref=None):
 
 def fix_midi_edges(notes, start_beat, end_beat, nudge_window=MIDI_NUDGE_BEATS, end_guard=MIDI_END_GUARD):
     """Human-feel MIDI loop edge fix for takes mode:
-    - Nudge the opening onset (the first note and any simultaneous chord notes within 0.03 beats of it)
-      onto the clip start ONLY if it sits within +/- `nudge_window` (default 1/16 note = 0.25 beats).
-    - NEVER quantise or move any other note in the loop.
+    - Choose the onset group nearest to `start_beat` within +/- `nudge_window` (default 1/16 note =
+      0.25 beats). If an onset already sits within eps of `start_beat`, nudge nothing. Otherwise
+      nudge that onset group (plus simultaneous chord notes within 0.03 beats of it) onto 0.0.
+    - Drop other pre-start notes, and NEVER quantise or move any interior note in the loop.
     - Trim/shorten any note whose duration crosses `end_beat` so it ends cleanly before the next pass's
       first note (`end_beat - end_guard`), and drop notes starting inside the end guard.
-    Returns dict(notes=[(pitch, rel_start, dur, vel)], nudged, shortened, removed, length_beats, flags).
+    Accepts 4-tuples `(pitch, start, dur, vel)` or 5-tuples `(pitch, start, dur, vel, src_note_id)`.
+    Returns dict(notes=[(pitch, rel_start, dur, vel)], note_ids=[src_nid], nudged, shortened, removed,
+    length_beats, flags).
     """
     eps = 1e-9
+    on_grid_eps = 1e-6
     cand = sorted(
-        [(int(p), float(s), float(d), float(v)) for p, s, d, v in notes
-         if start_beat - nudge_window - eps <= float(s) < end_beat - eps],
+        [(int(n[0]), float(n[1]), float(n[2]), float(n[3]), (n[4] if len(n) > 4 else None))
+         for n in notes
+         if start_beat - nudge_window - eps <= float(n[1]) < end_beat - eps],
         key=lambda n: (n[1], n[0]),
     )
     nudged = shortened = removed = 0
     out = []
+    out_nids = []
     if cand:
-        t0 = cand[0][1]
-        can_nudge_first = abs(t0 - start_beat) <= nudge_window + eps
-        for p, s, d, v in cand:
-            is_first_onset = can_nudge_first and abs(s - t0) <= 0.03 + eps and abs(s - start_beat) <= nudge_window + eps
-            if is_first_onset:
-                if abs(s - start_beat) > eps:
-                    nudged += 1
+        near = [n for n in cand if abs(n[1] - start_beat) <= nudge_window + eps]
+        t_best = min((n[1] for n in near), key=lambda t: (abs(t - start_beat), t)) if near else None
+        should_nudge = t_best is not None and abs(t_best - start_beat) > on_grid_eps
+        for p, s, d, v, src_nid in cand:
+            is_nudge_group = (
+                should_nudge
+                and abs(s - t_best) <= 0.03 + eps
+                and abs(s - start_beat) <= nudge_window + eps
+            )
+            if is_nudge_group:
+                nudged += 1
                 if s < start_beat:
                     d = max(1.0 / 64.0, (s + d) - start_beat)
                 s = start_beat
-            elif s < start_beat - eps:
+            elif s < start_beat - on_grid_eps:
                 continue  # pre-start note not part of the nudged opening onset
+            elif s < start_beat:
+                s = start_beat  # clamp tiny floating-point noise at 0.0 without nudging
             if s >= end_beat - end_guard - eps:
                 removed += 1
                 continue
@@ -371,6 +471,7 @@ def fix_midi_edges(notes, start_beat, end_beat, nudge_window=MIDI_NUDGE_BEATS, e
                 d = max(end_guard, (end_beat - end_guard) - s)
                 shortened += 1
             out.append((p, round(s - start_beat, 6), round(max(d, end_guard), 6), int(round(max(1.0, min(127.0, v))))))
+            out_nids.append(src_nid)
     flags = []
     if nudged:
         flags.append("first_note_nudged")
@@ -380,6 +481,7 @@ def fix_midi_edges(notes, start_beat, end_beat, nudge_window=MIDI_NUDGE_BEATS, e
         flags.append("end_note_dropped")
     return {
         "notes": out,
+        "note_ids": out_nids,
         "nudged": nudged,
         "shortened": shortened,
         "removed": removed,
@@ -507,8 +609,17 @@ def session_clip(template, f, name, beats, warp_mode):
     return clip
 
 
-def session_midi_clip(template, notes, name, beats):
-    """A looping Session MidiClip holding `notes` [(pitch, rel_beat, dur, vel)] over `beats` beats."""
+def session_midi_clip(template, notes, name, beats, note_ids=None, mpe_source=None):
+    """A looping Session MidiClip holding `notes` [(pitch, rel_beat, dur, vel[, src_nid])] over `beats` beats.
+    Carries over MPE PerNoteEventLists for kept notes (re-mapped to fresh NoteIds, keeping note-relative
+    TimeOffsets intact), drops stale MPE lists for removed notes, and sets NoteIdGenerator/NextId."""
+    src_el = mpe_source if mpe_source is not None else template
+    src_mpe = {}
+    for pnel in src_el.findall("./Notes/PerNoteEventStore/EventLists/PerNoteEventList"):
+        raw_nid = pnel.get("NoteId")
+        if (raw_nid or "").isdigit():
+            src_mpe.setdefault(int(raw_nid), []).append(pnel)
+
     clip = copy.deepcopy(template)
     clip.set("Id", "0"); clip.set("Time", "0")
     for par in list(clip.iter()):
@@ -534,13 +645,17 @@ def session_midi_clip(template, notes, name, beats):
         kts.remove(ch)
 
     by_key = {}
-    for p, s, d, v in notes:
-        by_key.setdefault(int(p), []).append((float(s), float(d), int(round(v))))
+    for idx, n in enumerate(notes):
+        p, s, d, v = n[:4]
+        src_nid = n[4] if len(n) > 4 else (note_ids[idx] if note_ids is not None and idx < len(note_ids) else None)
+        by_key.setdefault(int(p), []).append((float(s), float(d), int(round(v)), src_nid))
+
     nid = 1
+    remapped_mpe = []
     for kt_idx, pitch in enumerate(sorted(by_key)):
         kt = ET.SubElement(kts, "KeyTrack", {"Id": str(kt_idx)})
         kn = ET.SubElement(kt, "Notes")
-        for s, d, v in sorted(by_key[pitch]):
+        for s, d, v, src_nid in sorted(by_key[pitch], key=lambda x: (x[0], x[1], x[2])):
             ET.SubElement(kn, "MidiNoteEvent", {
                 "Time": repr(s),
                 "Duration": repr(d),
@@ -550,8 +665,45 @@ def session_midi_clip(template, notes, name, beats):
                 "IsEnabled": "true",
                 "NoteId": str(nid),
             })
+            if src_nid is not None and int(src_nid) in src_mpe:
+                remapped_mpe.append((nid, int(src_nid)))
             nid += 1
         ET.SubElement(kt, "MidiKey", {"Value": str(pitch)})
+
+    # Rebuild PerNoteEventStore/EventLists: carry kept notes' MPE lists with remapped NoteIds, drop stale ones
+    pnes = notes_el.find("./PerNoteEventStore")
+    if pnes is None and remapped_mpe:
+        pnes = ET.SubElement(notes_el, "PerNoteEventStore")
+    if pnes is not None:
+        ev_lists = pnes.find("./EventLists")
+        if ev_lists is None:
+            ev_lists = ET.SubElement(pnes, "EventLists")
+        for ch in list(ev_lists):
+            ev_lists.remove(ch)
+        list_id = 0
+        for new_nid, old_nid in remapped_mpe:
+            for orig_list in src_mpe[old_nid]:
+                cloned = copy.deepcopy(orig_list)
+                cloned.set("Id", str(list_id))
+                cloned.set("NoteId", str(new_nid))
+                ev_lists.append(cloned)
+                list_id += 1
+
+    # Clear any stale NoteProbabilityGroups referencing removed NoteIds
+    npg = notes_el.find("./NoteProbabilityGroups")
+    if npg is not None:
+        for ch in list(npg):
+            npg.remove(ch)
+
+    # Set NoteIdGenerator/NextId to max NoteId + 1 (1 when empty)
+    nig = notes_el.find("./NoteIdGenerator")
+    if nig is None:
+        nig = ET.SubElement(notes_el, "NoteIdGenerator")
+    nxt_id_el = nig.find("./NextId")
+    if nxt_id_el is None:
+        nxt_id_el = ET.SubElement(nig, "NextId", {"Value": str(nid)})
+    else:
+        nxt_id_el.set("Value", str(nid))
     return clip
 
 
@@ -562,10 +714,14 @@ def _clone_track_any(root, track, name):
     new = copy.deepcopy(track)
     new.set("Id", str(max(int(t.get("Id")) for t in tracks) + 1))
     npi = root.find(".//NextPointeeId")
-    nxt = int(npi.get("Value")) if npi is not None else 10000
+    max_existing = max(
+        (int(e.get("Id")) for e in root.iter() if _is_pointee_tag(e.tag) and (e.get("Id") or "").isdigit()),
+        default=0,
+    )
+    nxt = max(int(npi.get("Value")) if npi is not None else 10000, max_existing + 1)
     remap = {}
     for e in new.iter():
-        if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+        if _is_pointee_tag(e.tag) and (e.get("Id") or "").isdigit():
             remap[e.get("Id")] = str(nxt)
             e.set("Id", str(nxt))
             nxt += 1
@@ -681,8 +837,9 @@ def set_bpb(root):
 
 
 def extract_midi_notes(clip_el):
-    """Extract enabled notes of a Live MidiClip as [(pitch, clip_beat, dur, vel)], where clip_beat=0
-    corresponds to the clip's CurrentStart in the Arrangement."""
+    """Extract enabled notes of a Live MidiClip as [(pitch, clip_beat, dur, vel, src_note_id)],
+    where clip_beat=0 corresponds to the clip's CurrentStart in the Arrangement and `src_note_id`
+    is the source MidiNoteEvent's integer NoteId (or None if absent) for MPE remapping."""
     cs = float(_tv(clip_el, "./CurrentStart") or 0.0)
     ce = float(_tv(clip_el, "./CurrentEnd") or 0.0)
     span = max(0.0, ce - cs)
@@ -703,32 +860,64 @@ def extract_midi_notes(clip_el):
             nt = float(ev.get("Time", "0"))
             dur = float(ev.get("Duration", "0.25"))
             vel = float(ev.get("Velocity", "100"))
+            raw_nid = ev.get("NoteId")
+            src_nid = int(raw_nid) if (raw_nid or "").isdigit() else None
             if loop_on:
                 if nt < ls - 1e-6 or nt >= le - 1e-6:
                     continue
                 x = (nt - ls - rel) % L
                 while x < span - 1e-6:
-                    out.append((pitch, x, dur, vel))
+                    out.append((pitch, x, dur, vel, src_nid))
                     x += L
             else:
                 if nt < ls - MIDI_NUDGE_BEATS - 1e-6 or nt >= le - 1e-6:
                     continue
                 x = nt - ls
                 if -MIDI_NUDGE_BEATS - 1e-6 <= x < span - 1e-6:
-                    out.append((pitch, x, dur, vel))
+                    out.append((pitch, x, dur, vel, src_nid))
     out.sort(key=lambda n: (n[1], n[0]))
     return out
 
 
-def gather_takes(root, als, bpb, warn):
+def _midi_takes_of_track(track_el, bpb):
+    """Extract ordered MIDI take dicts [{n, s, e, el, notes, lane}] from a MidiTrack element."""
+    found = [(c, "main") for c in track_el.findall("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip")]
+    for li, lane in enumerate(track_el.findall(".//TakeLanes/TakeLanes/TakeLane"), 1):
+        found += [(c, f"lane {li}") for c in lane.findall("./ClipAutomation/Events/MidiClip")]
+    takes, seen = [], set()
+    for c, lane in found:
+        if _tv(c, "./Disabled") == "true":
+            continue
+        s, e = float(_tv(c, "./CurrentStart")), float(_tv(c, "./CurrentEnd"))
+        if (e - s) / bpb < TAKE_MIN_BARS:
+            continue
+        notes = extract_midi_notes(c)
+        if not notes:
+            continue
+        key = ("midi", round(s, 3), round(e, 3), len(notes), round(notes[0][1], 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        takes.append(dict(s=s, e=e, el=c, notes=notes, lane=lane))
+    takes.sort(key=lambda x: (x["s"], x["e"]))
+    for i, tk in enumerate(takes, 1):
+        tk["n"] = i
+    return takes
+
+
+def gather_takes(root, als, bpb, warn, tracks=None):
     """{track Id: dict(name, kind, el, takes)}: every enabled audio or MIDI clip of at least 8 bars on
-    the track's main lane and in its take lanes, oldest position first."""
+    the track's main lane and in its take lanes, oldest position first. When `tracks` is given,
+    excluded tracks are skipped before resolving files or emitting missing-file warnings."""
     from hypnomix.session import render as R
+    want = {x.strip().lower() for x in tracks if x.strip()} if tracks else None
     out = {}
     for t in root.find(".//Tracks"):
         if t.tag not in ("AudioTrack", "MidiTrack"):
             continue
         name = _tv(t, "./Name/EffectiveName") or t.get("Id")
+        if want is not None and name.strip().lower() not in want:
+            continue
         if t.tag == "AudioTrack":
             found = [(c, "main") for c in t.findall("./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip")]
             for li, lane in enumerate(t.findall(".//TakeLanes/TakeLanes/TakeLane"), 1):
@@ -754,27 +943,7 @@ def gather_takes(root, als, bpb, warn):
                 tk["n"] = i
             out[t.get("Id")] = dict(name=name, kind="audio", el=t, takes=takes)
         else:
-            found = [(c, "main") for c in t.findall("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip")]
-            for li, lane in enumerate(t.findall(".//TakeLanes/TakeLanes/TakeLane"), 1):
-                found += [(c, f"lane {li}") for c in lane.findall("./ClipAutomation/Events/MidiClip")]
-            takes, seen = [], set()
-            for c, lane in found:
-                if _tv(c, "./Disabled") == "true":
-                    continue
-                s, e = float(_tv(c, "./CurrentStart")), float(_tv(c, "./CurrentEnd"))
-                if (e - s) / bpb < TAKE_MIN_BARS:
-                    continue
-                notes = extract_midi_notes(c)
-                if not notes:
-                    continue
-                key = ("midi", round(s, 3), round(e, 3), len(notes), round(notes[0][1], 4))
-                if key in seen:
-                    continue
-                seen.add(key)
-                takes.append(dict(s=s, e=e, el=c, notes=notes, lane=lane))
-            takes.sort(key=lambda x: (x["s"], x["e"]))
-            for i, tk in enumerate(takes, 1):
-                tk["n"] = i
+            takes = _midi_takes_of_track(t, bpb)
             out[t.get("Id")] = dict(name=name, kind="midi", el=t, takes=takes)
     return out
 
@@ -816,9 +985,10 @@ def chroma(y, sr):
 
 
 def midi_chroma(notes):
-    """12-bin centred pitch-class profile from MIDI notes [(pitch, start, dur, vel)]."""
+    """12-bin centred pitch-class profile from MIDI notes [(pitch, start, dur, vel[, src_nid])]."""
     v = np.zeros(12, dtype=float)
-    for p, _, d, vel in notes:
+    for n in notes:
+        p, _, d, vel = n[:4]
         v[int(p) % 12] += max(float(d), 0.05) * (max(float(vel), 1.0) / 127.0)
     return v - v.mean()
 
@@ -840,7 +1010,8 @@ def analyse_midi_take(notes, offset_beats, total_beats, bpb):
         vec = np.zeros(3 * SLICES, dtype=np.float64)
         vel_sum = 0.0
         cnt = 0
-        for p, s, d, v in notes:
+        for n in notes:
+            p, s, d, v = n[:4]
             if s < b0 - 1e-6 or s >= b1 - 1e-6:
                 continue
             step = min(SLICES - 1, max(0, int(((s - b0) / bpb) * SLICES)))
@@ -867,7 +1038,7 @@ def score_midi_windows(an, notes, sizes, groove_tmpl, spb, track_name):
     bpb = an["bpb"]
     offset = an["offset"]
     parts = an["parts"]
-    note_beats = np.array([s - offset for _, s, _, _ in notes], dtype=np.float64)
+    note_beats = np.array([n[1] - offset for n in notes], dtype=np.float64)
     drum = is_drum(track_name)
     out = []
     for L in sizes:
@@ -881,7 +1052,7 @@ def score_midi_windows(an, notes, sizes, groove_tmpl, spb, track_name):
                 seam_p = 0.6
             # Penalize heavy sustain spilling across loop end slightly less than clean break
             end_b = offset + (i + L) * bpb
-            spills = sum(1 for _, s, d, _ in notes if s < end_b - 1e-6 and s + d > end_b + 0.25)
+            spills = sum(1 for n in notes if n[1] < end_b - 1e-6 and n[1] + n[2] > end_b + 0.25)
             seam = 0.7 * seam_p + 0.3 * math.exp(-spills / 4.0)
 
             body = P[i: i + L]
@@ -1161,10 +1332,9 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
         warn.append("the set has tempo automation: the loops are cut on a constant-tempo grid and may be off where the tempo moves")
     sizes = sorted(set(int(b) for b in bars))
     rows = max(1, int(rows))
-    got = gather_takes(root, als, bpb, warn)
+    got = gather_takes(root, als, bpb, warn, tracks=tracks)
     if tracks:
-        want = {x.strip().lower() for x in tracks}
-        got = {i: g for i, g in got.items() if g["name"].strip().lower() in want}
+        want = {x.strip().lower() for x in tracks if x.strip()}
         for x in want - {g["name"].strip().lower() for g in got.values()}:
             warn.append(f"--tracks: no audio or MIDI track named {x!r}")
     got = {i: g for i, g in got.items() if g["takes"]}
@@ -1183,28 +1353,45 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
         track_sections = []
 
         if g["kind"] == "audio":
-            # Render all takes first so we can extract ONE track-wide groove template across all takes
+            # Render all takes first so we can extract ONE track-wide groove template & tuning
+            # reference across all takes (pitch is scored relative to the track's own tuning).
             rendered = {}
             all_onsets = []
+            all_pitch_cents = []
+            drum_track = is_drum(g["name"])
             for tk in g["takes"]:
                 y = render_take(tk, spb, warn)
                 if y is None or len(y) < TAKE_SR:
                     continue
                 first = int(math.ceil(tk["s"] / bpb - 1e-9))
                 down = (first * bpb - tk["s"]) * spb
-                rendered[tk["n"]] = (y, first, down)
-                ob = SP.audio_onsets_beats(y.mean(1), TAKE_SR, down, spb)
+                mono_y = y.mean(1)
+                ob = SP.audio_onsets_beats(mono_y, TAKE_SR, down, spb)
                 if len(ob):
                     all_onsets.append(ob)
+                pf = None
+                if not drum_track:
+                    pf = SP.audio_pitch_frames(mono_y, TAKE_SR)
+                    if len(pf[1]):
+                        all_pitch_cents.append(pf[1])
+                rendered[tk["n"]] = (y, first, down, pf)
             track_groove = SP.groove_template(
                 np.concatenate(all_onsets) if all_onsets else np.zeros(0), bpb
+            )
+            track_tune_ref = (
+                SP.tune_reference(np.concatenate(all_pitch_cents))
+                if all_pitch_cents else 0.0
             )
             audio = {}
             for tk in g["takes"]:
                 if tk["n"] not in rendered:
                     continue
-                y, first, down = rendered[tk["n"]]
-                an = analyse({"x": y}, TAKE_SR, tempo, down, bpb, track_name=g["name"], groove_tmpl=track_groove)
+                y, first, down, pf = rendered[tk["n"]]
+                an = analyse(
+                    {"x": y}, TAKE_SR, tempo, down, bpb,
+                    track_name=g["name"], groove_tmpl=track_groove,
+                    tune_ref=track_tune_ref, pitch_frames=pf,
+                )
                 audio[tk["n"]] = (y, an, first)
                 if len(an["sections"]) >= len(track_sections):
                     track_sections = [dict(s, start_bar=first + s["start_bar"], end_bar=first + s["end_bar"])
@@ -1218,6 +1405,14 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
             if cands:
                 med = float(np.median([c["rms"] for c in cands]))
                 cands = [c for c in cands if c["rms"] >= SILENT and c["rms"] >= 0.2 * med]
+            if cands:
+                cands = _dedupe_audio_cands(
+                    cands,
+                    lambda c: audio[c["take"]][0][
+                        audio[c["take"]][1]["line"](c["local_bar"] - 1):
+                        audio[c["take"]][1]["line"](c["local_bar"] - 1 + c["bars"])
+                    ],
+                )
             picks = choose_takes(cands, per_track, sizes)
             R._STRETCH.clear()
             for c in picks:
@@ -1260,7 +1455,7 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
                 first = int(math.ceil(tk["s"] / bpb - 1e-9))
                 offset = first * bpb - tk["s"]
                 prepared[tk["n"]] = (tk, first, offset)
-                all_beats.extend([s - offset for _, s, _, _ in tk["notes"]])
+                all_beats.extend([n[1] - offset for n in tk["notes"]])
             track_groove = SP.groove_template(all_beats, bpb)
             midi_an = {}
             for tk in g["takes"]:
@@ -1274,6 +1469,8 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
                                             track_groove, spb, g["name"]):
                     c.update(take=tk["n"], local_bar=c["bar"], abs_bar=first + c["bar"])
                     cands.append(c)
+            if cands:
+                cands = _dedupe_midi_cands(cands, midi_an, bpb)
             picks = choose_takes(cands, per_track, sizes)
             tempo_us = int(round(60_000_000.0 / tempo))
             for c in picks:
@@ -1285,6 +1482,7 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
                 c["flags"] = ed["flags"]
                 c["midi_edges"] = dict(nudged=ed["nudged"], shortened=ed["shortened"], removed=ed["removed"])
                 c["notes"] = ed["notes"]
+                c["note_ids"] = ed["note_ids"]
                 base = f"take{c['take']} bar {c['abs_bar']} x{c['bars']}"
                 f = od / tdir / (clean(f"{c['rank']:02d} {c['part']} {base}") + ".mid")
                 LE.write_midi(f, ed["notes"], tempo=tempo_us)
@@ -1295,8 +1493,8 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
                 loops.append(dict(
                     id=c["id"], parent=c["id"], track=g["name"], media="midi", rank=c["rank"],
                     part=c["part"], take=c["take"], bars=c["bars"], bar=c["abs_bar"], kind="pick",
-                    name=base, file=str(f), notes=ed["notes"], chroma=ch, score=c["score"],
-                    tune_score=c["tune_score"], timing_score=c["timing_score"],
+                    name=base, file=str(f), notes=ed["notes"], note_ids=ed["note_ids"], chroma=ch,
+                    score=c["score"], tune_score=c["tune_score"], timing_score=c["timing_score"],
                 ))
 
         log(f"{g['name']} ({g['kind']}): {len(g['takes'])} takes, {len(cands)} candidate windows, {len(picks)} picks ({time.time() - tt:.0f} s)")
@@ -1464,7 +1662,7 @@ def apply_takes(src, dst, res, notes):
     scene_rows = res.get("scenes") or build_scene_rows(order, res.get("combos") or [], rows=res.get("rows", DEFAULT_ROWS))
     min_rows = max(int(res.get("rows", DEFAULT_ROWS)), len(scene_rows))
 
-    added, new_of, tpl_of, kind_of = [], {}, {}, {}
+    added, new_of, tpl_of, kind_of, midi_take_clips = [], {}, {}, {}, {}
     for t in order:
         el = tracks[t["id"]]
         is_midi = el.tag == "MidiTrack"
@@ -1472,6 +1670,8 @@ def apply_takes(src, dst, res, notes):
             tpl = (el.findall("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip")
                    or el.findall(".//TakeLanes//MidiClip")
                    or el.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot/ClipSlot/Value/MidiClip"))
+            for tk in _midi_takes_of_track(el, bpb):
+                midi_take_clips[(t["name"], tk["n"])] = tk["el"]
         else:
             tpl = (B.clips_of(el) or el.findall(".//TakeLanes//AudioClip")
                    or el.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot/ClipSlot/Value/AudioClip"))
@@ -1504,7 +1704,10 @@ def apply_takes(src, dst, res, notes):
             l = by_id[lid]
             slots = [s.find("./ClipSlot/Value") for s in new_of[tname].findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot")]
             if kind_of[tname] == "midi":
-                slots[old + r].append(session_midi_clip(tpl_of[tname], l["notes"], l["name"], l["bars"] * bpb))
+                src_clip = midi_take_clips.get((tname, l.get("take")), tpl_of[tname])
+                slots[old + r].append(
+                    session_midi_clip(src_clip, l["notes"], l["name"], l["bars"] * bpb, note_ids=l.get("note_ids"))
+                )
             else:
                 wm = 0 if is_drum(tname) else 6
                 slots[old + r].append(session_clip(tpl_of[tname], Path(l["file"]), l["name"], l["bars"] * bpb, wm))
@@ -1578,6 +1781,12 @@ def run(stems_dir, bpm=None, downbeat=None, bars=(1, 2, 4, 8), top=6, variations
     log(f"{len(stems)} stems at {sr} Hz; tempo used: {bpm_:.2f} BPM, first bar line at {down:.3f} s ({how}); anchor: {anchor}")
     an = analyse(stems, sr, bpm_, down, bpb)
     cands = score_windows(an, sorted(set(bars)))
+    if cands:
+        mix_mono = sum(y.mean(1) for y in stems.values())
+        cands = _dedupe_audio_cands(
+            cands,
+            lambda c: mix_mono[an["line"](c["bar"] - 1): an["line"](c["bar"] - 1 + c["bars"])],
+        )
     picks = choose(cands, top)
     if not picks:
         sys.exit("no loop candidates: too few full bars, or the stems are mostly silent. Check the tempo "
