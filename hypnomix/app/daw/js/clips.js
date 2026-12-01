@@ -114,7 +114,7 @@
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
     const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
-    fixedColW = !!(savedColW && savedColW >= 68 && savedColW <= 260);
+    fixedColW = !!(savedColW && savedColW >= 68 && savedColW <= 320);
     colMinW = fixedColW ? Math.round(savedColW) : COL;
     if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
     root.classList.toggle('fixed-w', fixedColW);
@@ -122,23 +122,41 @@
     const colTemplate = (n) => (fixedColW
       ? ('repeat(' + n + ', ' + colMinW + 'px) ' + SCN + 'px')
       : ('repeat(' + n + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px'));
+    const fitTrackWidth = () => {
+      const tracks = engine ? C().columns() : S.session.tracks;
+      const n = Math.max(1, (tracks && tracks.length) || 1);
+      const avail = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || 0;
+      if (avail <= SCN + 68) return COL;
+      return Math.max(68, Math.min(320, Math.floor((avail - SCN) / n)));
+    };
+    const syncFitSlider = () => {
+      if (fixedColW) return;
+      const fw = fitTrackWidth();
+      sesWidthSlider.value = String(fw);
+      sesWidthVal.textContent = fw + 'px';
+    };
     const applyColW = (w, save, useFixed) => {
-      colMinW = Math.max(68, Math.min(260, Math.round(w) || COL));
+      colMinW = Math.max(68, Math.min(320, Math.round(w) || COL));
       fixedColW = !!useFixed;
       root.classList.toggle('fixed-w', fixedColW);
       if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
-      sesWidthVal.textContent = colMinW + 'px';
+      if (fixedColW) {
+        sesWidthSlider.value = String(colMinW);
+        sesWidthVal.textContent = colMinW + 'px';
+      } else {
+        syncFitSlider();
+      }
       if (save && HX.prefs) HX.prefs.set('sesColW', colMinW);
     };
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
-      type: 'range', min: '68', max: '260', step: '2', value: String(colMinW),
+      type: 'range', min: '68', max: '320', step: '2', value: String(colMinW),
       'aria-label': 'Session track width',
-      title: 'Drag to narrow or widen Session track columns (down to 68px) · double-click to auto-fit',
-      'data-info': 'Narrow or widen Session View columns (68px–260px) · double-click to auto-fit',
+      title: 'Drag to narrow or widen Session track columns (68px–320px) · double-click to fill window',
+      'data-info': 'Narrow or widen Session View columns (68px–320px) · double-click to fill window',
       oninput: (e) => applyColW(parseInt(e.target.value, 10), true, true),
-      ondblclick: () => { sesWidthSlider.value = String(COL); applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); },
+      ondblclick: () => { applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); },
     });
     const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Insert a new empty scene row at the bottom of Session View',
@@ -158,8 +176,13 @@
       addSceneBtn, stopAllBtn);
     scrollBox = h('div.sg-scroll', null, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncFitSlider).observe(scrollBox);
+    }
+    root._syncFitSlider = syncFitSlider;
     root.append(sgBar, scrollBox, propsPanel, strip, mix);
     render();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncFitSlider);
   };
 
   function scenesHeaderCell() {
@@ -807,7 +830,7 @@
   HX.on('live', () => root && live() !== engine && render());
   HX.on('cues-structure', () => root && render());
   HX.on('regions', () => { if (grid && engine) renderStrip(); });
-  HX.on('view', (v) => { if (v === 'session' && grid && engine) renderStrip(); });
+  HX.on('view', (v) => { if (v === 'session' && grid) { if (engine) renderStrip(); if (root && root._syncFitSlider) requestAnimationFrame(root._syncFitSlider); } });
   HX.on('cues-error', () => { if (grid && engine) renderStrip(); });
   HX.on('cues', () => { if (!grid) return; if (live() !== engine) render(); else syncLaunch(); });
 
