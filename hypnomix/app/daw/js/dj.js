@@ -17,17 +17,20 @@
   };
 
   const KNOBS = [
-    { id: 'filter_pos',   label: 'DJ Filter',  min: -1,  max: 1,   step: 0.01, def: 0.0,  fmt: v => v === 0 ? 'BYPASS' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
-    { id: 'filter_res',   label: 'Resonance',  min: 0,   max: 0.85, step: 0.01, def: 0.25, fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'filter_drift', label: 'LFO Drift',  min: 0,   max: 1,   step: 0.01, def: 0.20, fmt: v => `${Math.round(v * 100)}%`, hasDriftOpts: true },
-    { id: 'washout',      label: 'Washout',    min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'reverb_mix',   label: 'Reverb Mix', min: 0,   max: 1,   step: 0.01, def: 0.20, fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'reverb_size',  label: 'Reverb Size', min: 0.1, max: 1,  step: 0.01, def: 0.70, fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'delay_mix',    label: 'Delay Mix',  min: 0,   max: 1,   step: 0.01, def: 0.15, fmt: v => `${Math.round(v * 100)}%`, hasDelayOpts: true },
-    { id: 'delay_fb',     label: 'Delay FB',   min: 0,   max: 0.85, step: 0.01, def: 0.45, fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'phaser_mix',   label: 'Phaser',     min: 0,   max: 1,   step: 0.01, def: 0.10, fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'width_mod',    label: 'Width',      min: 0,   max: 1,   step: 0.01, def: 0.15, fmt: v => `${Math.round(v * 100)}%` },
-    { id: 'pump_depth',   label: 'Pump 1/4',   min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'filter_pos',   label: 'DJ Filter',    min: -1,  max: 1,   step: 0.01, def: 0.0,  fmt: v => v === 0 ? 'BYPASS' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
+    { id: 'filter_res',   label: 'Resonance',    min: 0,   max: 0.85, step: 0.01, def: 0.25, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'filter_drift', label: 'LFO Drift',    min: 0,   max: 1,   step: 0.01, def: 0.20, fmt: v => `${Math.round(v * 100)}%`, hasDriftOpts: true },
+    { id: 'washout',      label: 'Washout',      min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'reverb_mix',   label: 'Reverb Mix',   min: 0,   max: 1,   step: 0.01, def: 0.20, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'reverb_size',  label: 'Reverb Size',  min: 0.1, max: 1,   step: 0.01, def: 0.70, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'delay_mix',    label: 'Delay Mix',    min: 0,   max: 1,   step: 0.01, def: 0.15, fmt: v => `${Math.round(v * 100)}%`, hasDelayOpts: true },
+    { id: 'delay_fb',     label: 'Delay FB',     min: 0,   max: 0.85, step: 0.01, def: 0.45, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'phaser_mix',   label: 'Phaser',       min: 0,   max: 1,   step: 0.01, def: 0.10, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'width_mod',    label: 'Width',        min: 0,   max: 1,   step: 0.01, def: 0.15, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'pump_depth',   label: 'Pump 1/4',     min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'saturation',   label: 'Saturation',   min: 0,   max: 1,   step: 0.01, def: 0.15, fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'distortion',   label: 'Distortion',   min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'macro_1',      label: 'Custom Macro', min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
   ];
 
   const MASTER_FADERS = [
@@ -62,6 +65,18 @@
   function saveMidiMap() {
     try { localStorage.setItem('hx_dj_midimap', JSON.stringify(state.midiMap)); } catch (e) {}
   }
+  function loadMacroMap() {
+    try { const raw = localStorage.getItem('hx_dj_macromap'); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+  }
+  function saveMacroMap() {
+    try { localStorage.setItem('hx_dj_macromap', JSON.stringify(state.macroMap)); } catch (e) {}
+  }
+  function loadCustomLabels() {
+    try { const raw = localStorage.getItem('hx_dj_knob_labels'); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+  }
+  function saveCustomLabels() {
+    try { localStorage.setItem('hx_dj_knob_labels', JSON.stringify(state.customLabels)); } catch (e) {}
+  }
 
   const state = HX.djState = {
     bus: 'master',
@@ -78,14 +93,20 @@
     washout: 0.0, reverb_mix: 0.2, reverb_size: 0.7,
     delay_mix: 0.15, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16',
     phaser_mix: 0.1, width_mod: 0.15, pump_depth: 0.0, warmth: 0.0,
+    saturation: 0.15, distortion: 0.0, macro_1: 0.0,
     latch: false,
     activePads: {},
     midiLearn: false,
     learningParam: null,
     midiMap: loadMidiMap(), // "ch:cc" -> paramId (persisted in localStorage)
+    mapMode: false,         // Ableton-style Device Parameter Macro Mapping mode
+    mappingKnob: null,      // knobId currently armed for clicking a parameter in Device View
+    macroMap: loadMacroMap(), // knobId -> [{ trackId, devIdx, devName, paramIdx, paramName, minPct, maxPct }]
+    customLabels: loadCustomLabels(), // knobId -> custom display name
     dropArmed: false,
     connected: false, // true while a real HypnoMix Entrancer plug-in on the bus takes the knobs (see attach)
   };
+  const knobLabel = (k) => (state.customLabels && state.customLabels[k.id]) || k.label;
 
   function ccFor(paramId) {
     for (const [k, v] of Object.entries(state.midiMap)) {
@@ -102,15 +123,17 @@
      The 3-band isolator, its kills, the variable Sub Hz and the Release FX pads are not in the Lua DSP: they stay on
      the app's offline isolator path (POST /api/daw/entrancer with samples) and the UI says so. */
   const ENTRANCER_NAME = 'HypnoMix Entrancer';
-  const DELAY_MODES = ['pingpong', 'tape', 'dub'];
-  const DELAY_DIVS = ['1/8', '3/16', '1/4'];
+  const DELAY_MODES = ['pingpong', 'tape', 'dub', 'stereo', 'slap', 'shimmer'];
+  const DELAY_DIVS = ['1/8', '1/8T', '3/16', '1/4', '1/2', '1 bar'];
+  const ENGINE_DELAY_MODES = ['pingpong', 'tape', 'dub'];
+  const ENGINE_DELAY_DIVS = ['1/8', '3/16', '1/4'];
   /* djState key → [Lua parameter index, to engine value, from engine value] (the table in neon-studio-lua-dsp-report.md) */
   const ENGINE_MAP = [
     ['trance', 0], ['filter_pos', 1], ['filter_res', 2], ['filter_drift', 3],
     ['drift_bars', 4, (v) => Math.round(v), (v) => Math.round(v)],
     ['reverb_mix', 5], ['reverb_size', 6], ['delay_mix', 7],
-    ['delay_mode', 8, (v) => Math.max(0, DELAY_MODES.indexOf(v)), (v) => DELAY_MODES[Math.round(v)] || 'pingpong'],
-    ['delay_div', 9, (v) => Math.max(0, DELAY_DIVS.indexOf(v)), (v) => DELAY_DIVS[Math.round(v)] || '3/16'],
+    ['delay_mode', 8, (v) => { const i = ENGINE_DELAY_MODES.indexOf(v); return i >= 0 ? i : (v === 'stereo' ? 0 : v === 'slap' ? 1 : 2); }, (v) => ENGINE_DELAY_MODES[Math.round(v)] || 'pingpong'],
+    ['delay_div', 9, (v) => { const i = ENGINE_DELAY_DIVS.indexOf(v); return i >= 0 ? i : (v === '1/8T' ? 0 : 2); }, (v) => ENGINE_DELAY_DIVS[Math.round(v)] || '3/16'],
     ['delay_fb', 10], ['phaser_mix', 11], ['width_mod', 12], ['pump_depth', 13], ['warmth', 14], ['washout', 15],
     ['keep_lows', 16, (v) => (v ? 1 : 0), (v) => v >= 0.5],
     ['mix', 17],
@@ -370,12 +393,562 @@
     }).catch(() => {});
   }
 
+  function arrangePeekMinH() {
+    const arr = document.getElementById('viewArrange');
+    const topH = arr && arr.querySelector && arr.querySelector('.arr-top') ? arr.querySelector('.arr-top').offsetHeight : 53;
+    const mEl = arr && arr.querySelector ? arr.querySelector('.th.master') : null;
+    const mH = mEl && mEl.offsetHeight ? mEl.offsetHeight : Math.round(56 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1));
+    return Math.max(108, (topH || 53) + mH);
+  }
+
+  function ensurePeekResizer() {
+    const main = document.getElementById('main');
+    const root = document.getElementById('viewDj');
+    if (!main || !root) return null;
+    let bar = document.getElementById('djPeekResize');
+    if (!bar) {
+      bar = HX.h('div#djPeekResize.dj-peek-resize', {
+        role: 'separator',
+        'aria-orientation': 'horizontal',
+        'aria-label': 'Resize top arrangement or session strip',
+        title: 'Drag to show more tracks or song sections · Double-click to snap to Master / default',
+        'data-info': 'Drag up or down to resize the top Arrange / Session strip · double-click to snap back',
+      });
+      if (main.insertBefore) main.insertBefore(bar, root);
+      const savedArr = HX.prefs && HX.prefs.get('djPeekArrH', null);
+      const savedSes = HX.prefs && HX.prefs.get('djPeekSesH', null);
+      if (savedArr && savedArr >= 108 && savedArr <= 640 && main.style && main.style.setProperty) {
+        main.style.setProperty('--dj-peek-arr-h', savedArr + 'px');
+      }
+      if (savedSes && savedSes >= 176 && savedSes <= 640 && main.style && main.style.setProperty) {
+        main.style.setProperty('--dj-peek-ses-h', savedSes + 'px');
+      }
+      bar.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || state.peek === 'off') return;
+        e.preventDefault();
+        const isArr = state.peek === 'arrange';
+        const target = document.getElementById(isArr ? 'viewArrange' : 'viewSession');
+        if (!target) return;
+        const startY = e.clientY;
+        const startH = target.getBoundingClientRect().height;
+        const minH = isArr ? arrangePeekMinH() : 176;
+        const maxH = Math.max(minH + 80, Math.round(main.getBoundingClientRect().height * 0.65));
+        const cssVar = isArr ? '--dj-peek-arr-h' : '--dj-peek-ses-h';
+        bar.classList.add('dragging');
+        const mv = (ev) => {
+          const next = Math.round(Math.max(minH, Math.min(maxH, startH + (ev.clientY - startY))));
+          if (main.style && main.style.setProperty) main.style.setProperty(cssVar, next + 'px');
+          if (isArr) {
+            if (HX.scrollArrangeToMaster) HX.scrollArrangeToMaster();
+            if (HX.arrange) HX.arrange.dirty = true;
+          }
+        };
+        const up = () => {
+          bar.classList.remove('dragging');
+          window.removeEventListener('pointermove', mv);
+          window.removeEventListener('pointerup', up);
+          const finalH = Math.round(target.getBoundingClientRect().height);
+          if (HX.prefs) HX.prefs.set(isArr ? 'djPeekArrH' : 'djPeekSesH', finalH);
+          if (isArr) {
+            if (HX.scrollArrangeToMaster) HX.scrollArrangeToMaster();
+            if (HX.arrange) HX.arrange.dirty = true;
+          }
+        };
+        window.addEventListener('pointermove', mv);
+        window.addEventListener('pointerup', up);
+      });
+      bar.addEventListener('dblclick', () => {
+        if (state.peek === 'off') return;
+        const isArr = state.peek === 'arrange';
+        if (main.style && main.style.removeProperty) main.style.removeProperty(isArr ? '--dj-peek-arr-h' : '--dj-peek-ses-h');
+        if (HX.prefs) HX.prefs.set(isArr ? 'djPeekArrH' : 'djPeekSesH', null);
+        if (isArr) focusMasterInArrangePeek();
+      });
+    }
+    return bar;
+  }
+
+  function focusMasterInArrangePeek() {
+    if (state.peek !== 'arrange') return;
+    const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    rafFn(() => {
+      const main = document.getElementById('main');
+      const minH = arrangePeekMinH();
+      if (main && main.style && main.style.setProperty) {
+        main.style.setProperty('--dj-peek-arr-min', minH + 'px');
+        const saved = HX.prefs && HX.prefs.get('djPeekArrH', null);
+        if (!saved || saved < minH) main.style.setProperty('--dj-peek-arr-h', minH + 'px');
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.scrollArrangeToMaster) HX.scrollArrangeToMaster();
+    });
+  }
+
   function setPeek(mode) {
     state.peek = mode;
     const app = document.getElementById('app');
     if (app) app.dataset.djPeek = mode;
     if (HX.arrange) HX.arrange.dirty = true;
     render();
+    if (mode === 'arrange') focusMasterInArrangePeek();
+  }
+
+  /* ── Ableton Live–style Macro Mapping: map any DJ knob to one or more Device View parameters ── */
+  function setMapMode(on, armedKnobId) {
+    state.mapMode = !!on;
+    state.mappingKnob = state.mapMode ? (armedKnobId || state.mappingKnob || 'macro_1') : null;
+    const app = document.getElementById('app');
+    if (app) {
+      app.classList.toggle('dj-map-mode', state.mapMode);
+      if (state.mapMode && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+    }
+    if (state.mapMode && HX.S && HX.S.ui) {
+      HX.S.ui.bottom = 'devices';
+      if (HX.emit) HX.emit('bottom');
+    }
+    render();
+    if (HX.renderDevices) HX.renderDevices();
+  }
+
+  function applyMacroMappings(knobSpec, val) {
+    const list = state.macroMap && state.macroMap[knobSpec.id];
+    if (!list || !list.length) return;
+    const span = knobSpec.max - knobSpec.min || 1;
+    const norm = Math.max(0, Math.min(1, (val - knobSpec.min) / span));
+    list.forEach((m) => {
+      const tr = HX.track ? HX.track(m.trackId) : null;
+      const dev = tr && tr.devices && tr.devices[m.devIdx];
+      const p = dev && dev.params && dev.params[m.paramIdx];
+      if (!p) return;
+      const lo = (Number.isFinite(m.minPct) ? m.minPct : 0) / 100;
+      const hi = (Number.isFinite(m.maxPct) ? m.maxPct : 100) / 100;
+      const pNorm = Math.max(0, Math.min(1, lo + norm * (hi - lo)));
+      let targetVal;
+      if (p.log && p.min > 0 && p.max > p.min) {
+        targetVal = p.min * Math.pow(p.max / p.min, pNorm);
+      } else {
+        targetVal = p.min + pNorm * (p.max - p.min);
+      }
+      targetVal = p.labels || p.step ? Math.round(targetVal) : Math.round(targetVal * 1000) / 1000;
+      const op = Object.assign(
+        { trackId: tr.id, param: 'devParam', key: [m.devIdx, m.paramIdx], realIndex: p.realIndex },
+        dev.real ? { pluginIndex: dev.index } : null
+      );
+      if (HX.live) HX.live(op, targetVal);
+      else p.v = targetVal;
+    });
+  }
+
+  HX.djMacroMap = {
+    isArmed() { return !!(state.mapMode && state.mappingKnob); },
+    mappedLabel(trackId, devIdx, paramIdx) {
+      for (const k of KNOBS) {
+        const list = state.macroMap[k.id] || [];
+        if (list.some((m) => m.trackId === trackId && m.devIdx === devIdx && m.paramIdx === paramIdx)) {
+          return knobLabel(k);
+        }
+      }
+      return null;
+    },
+    bind(t, d, di, p, pi) {
+      const kid = state.mappingKnob;
+      if (!kid || !t || !d || !p) return;
+      const k = KNOBS.find((x) => x.id === kid);
+      const list = state.macroMap[kid] = state.macroMap[kid] || [];
+      const exists = list.find((m) => m.trackId === t.id && m.devIdx === di && m.paramIdx === pi);
+      if (!exists) {
+        list.push({
+          trackId: t.id, trackName: t.name, devIdx: di, devName: d.name,
+          paramIdx: pi, paramName: p.n, minPct: 0, maxPct: 100,
+        });
+        saveMacroMap();
+      }
+      if (k) applyMacroMappings(k, state[kid]);
+      if (HX.toast) HX.toast(`Mapped "${k ? knobLabel(k) : kid}" → ${t.name} · ${d.name} · ${p.n}`, 2600);
+      render();
+      if (HX.renderDevices) HX.renderDevices();
+    },
+  };
+
+  let editPop = null;
+  function closeKnobEditor() {
+    if (editPop) { editPop.remove(); editPop = null; }
+  }
+  function openKnobEditor(k, anchor) {
+    closeKnobEditor();
+    const h = HX.h;
+    const maps = state.macroMap[k.id] = state.macroMap[k.id] || [];
+    const nameInp = h('input.dj-edit-inp', {
+      type: 'text', value: knobLabel(k), placeholder: k.label, 'aria-label': 'Knob name',
+      oninput: (e) => {
+        const v = e.target.value.trim();
+        if (v && v !== k.label) state.customLabels[k.id] = v;
+        else delete state.customLabels[k.id];
+        saveCustomLabels();
+        const lblEl = document.querySelector(`[data-learn="${k.id}"] .dj-knob-name`);
+        if (lblEl) lblEl.textContent = knobLabel(k);
+      },
+    });
+    const listEl = h('div.dj-edit-list');
+    const renderMaps = () => {
+      listEl.replaceChildren();
+      if (!maps.length) {
+        listEl.append(h('div.dj-edit-empty', null, 'Not mapped to a custom device parameter yet. Click "Pick in Device View" or choose one below.'));
+        return;
+      }
+      maps.forEach((m, mi) => {
+        const minIn = h('input.dj-edit-pct', {
+          type: 'number', min: '0', max: '100', value: String(m.minPct ?? 0), 'aria-label': 'Min %',
+          onchange: (e) => { m.minPct = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)); saveMacroMap(); applyMacroMappings(k, state[k.id]); },
+        });
+        const maxIn = h('input.dj-edit-pct', {
+          type: 'number', min: '0', max: '100', value: String(m.maxPct ?? 100), 'aria-label': 'Max %',
+          onchange: (e) => { m.maxPct = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 100)); saveMacroMap(); applyMacroMappings(k, state[k.id]); },
+        });
+        listEl.append(h('div.dj-edit-map-row', null,
+          h('span.dj-edit-map-name', { title: `${m.trackName || m.trackId} · ${m.devName} · ${m.paramName}` }, `${m.devName} · ${m.paramName}`),
+          h('span.dj-edit-range', null, minIn, '–', maxIn, '%'),
+          h('button.dj-edit-rm', {
+            type: 'button', title: 'Remove mapping', 'aria-label': 'Remove mapping',
+            onclick: () => { maps.splice(mi, 1); saveMacroMap(); renderMaps(); render(); if (HX.renderDevices) HX.renderDevices(); },
+          }, '×')));
+      });
+    };
+    renderMaps();
+
+    /* Quick dropdown of all devices/parameters across session tracks */
+    const sel = h('select.dj-edit-sel', { 'aria-label': 'Quick map to device parameter' }, h('option', { value: '' }, '+ Map to device parameter…'));
+    const allTrks = HX.allTracks ? HX.allTracks() : [];
+    allTrks.forEach((tr) => {
+      (tr.devices || []).forEach((dev, di) => {
+        (dev.params || []).forEach((p, pi) => {
+          sel.append(h('option', { value: JSON.stringify([tr.id, di, pi]) }, `${tr.name} · ${dev.name} · ${p.n}`));
+        });
+      });
+    });
+    sel.onchange = () => {
+      if (!sel.value) return;
+      try {
+        const [tid, di, pi] = JSON.parse(sel.value);
+        const tr = HX.track ? HX.track(tid) : null;
+        const dev = tr && tr.devices && tr.devices[di];
+        const p = dev && dev.params && dev.params[pi];
+        if (tr && dev && p) {
+          state.mappingKnob = k.id;
+          HX.djMacroMap.bind(tr, dev, di, p, pi);
+          renderMaps();
+        }
+      } catch (e) {}
+      sel.value = '';
+    };
+
+    const pickBtn = h('button.dj-edit-btn.primary', {
+      type: 'button',
+      onclick: () => { closeKnobEditor(); setMapMode(true, k.id); if (HX.toast) HX.toast(`Click any parameter in Device View below to map "${knobLabel(k)}"`, 3000); },
+    }, 'Pick in Device View');
+    const addFxBtn = h('button.dj-edit-btn', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        const tr = busTrack(state.bus) || (sess() && sess().master) || (HX.track && HX.track(HX.S && HX.S.ui && HX.S.ui.trackId));
+        const app = document.getElementById('app');
+        if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+        if (tr && HX.select) HX.select(tr.id);
+        if (HX.openDevicePicker) HX.openDevicePicker(tr, addFxBtn);
+      },
+    }, '+ Add Device');
+
+    const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} macro` },
+      h('div.dj-edit-head', null,
+        h('b', null, 'Edit Macro Knob'),
+        h('button.dj-edit-close', { type: 'button', 'aria-label': 'Close', onclick: closeKnobEditor }, '×')),
+      h('label.dj-edit-field', null, h('span', null, 'Label'), nameInp),
+      h('div.dj-edit-actions', null, pickBtn, addFxBtn),
+      h('div.dj-edit-sub', null, 'Mapped Device Parameters'),
+      listEl,
+      sel);
+    pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+    document.body.appendChild(pop);
+    editPop = pop;
+    if (anchor && anchor.getBoundingClientRect) {
+      const r = anchor.getBoundingClientRect();
+      const pw = 290, ph = pop.offsetHeight || 240;
+      const left = Math.max(10, Math.min(window.innerWidth - pw - 10, r.left));
+      const top = (r.bottom + ph + 10 <= window.innerHeight) ? r.bottom + 6 : Math.max(10, r.top - ph - 6);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    }
+    const onOutside = (ev) => {
+      if (editPop && !editPop.contains(ev.target) && !ev.target.closest('.hx-pick')) {
+        closeKnobEditor();
+        document.removeEventListener('pointerdown', onOutside);
+      }
+    };
+    setTimeout(() => document.addEventListener('pointerdown', onOutside), 0);
+  }
+
+  /* Open the bottom Device view for the track & device that a DJ / Mini-FX control drives */
+  function openDeviceForControl(paramId) {
+    const s = sess();
+    if (!s) return;
+    const all = HX.allTracks ? HX.allTracks() : [];
+    let targetTrack = null;
+    let targetDevIdx = null;
+    let matchRe = null;
+    const customMaps = state.macroMap && state.macroMap[paramId];
+    if (customMaps && customMaps.length) {
+      const first = customMaps[0];
+      targetTrack = HX.track ? HX.track(first.trackId) : all.find(t => t && t.id === first.trackId);
+      targetDevIdx = first.devIdx;
+    }
+    if (!targetTrack && state.connected && link.trackId != null) {
+      targetTrack = HX.track ? HX.track(link.trackId) : all.find(t => t && t.id === link.trackId);
+      matchRe = /entrancer/i;
+    }
+    if (!targetTrack) {
+      if (/^(reverb_mix|reverb_size|washout)$/.test(paramId)) {
+        targetTrack = (s.returns || []).find(t => /reverb/i.test(t.name)) || s.master;
+        matchRe = /reverb/i;
+      } else if (/^(delay_mix|delay_fb)$/.test(paramId)) {
+        targetTrack = (s.returns || []).find(t => /delay/i.test(t.name)) || all.find(t => (t.devices || []).some(d => /delay/i.test(d.name))) || s.master;
+        matchRe = /delay/i;
+      } else if (/^(warmth|saturation|distortion)$/.test(paramId)) {
+        targetTrack = all.find(t => (t.devices || []).some(d => /dist|sat|warm|drive|tape/i.test(d.name))) || s.master;
+        matchRe = /dist|sat|warm|drive|tape|comp/i;
+      } else if (paramId === 'pump_depth') {
+        targetTrack = all.find(t => (t.devices || []).some(d => /sidechain/i.test(d.name))) || s.master;
+        matchRe = /sidechain|comp/i;
+      } else if (/^(filter_pos|filter_res|filter_drift|iso_low|iso_mid|iso_high|keep_lows_hz)$/.test(paramId)) {
+        targetTrack = busTrack(state.bus) || (state.bus === 'master' ? s.master : all.find(t => BUS_MATCH[state.bus] && BUS_MATCH[state.bus].test(t.name || ''))) || s.master;
+        matchRe = /entrancer|eq|filter/i;
+      } else {
+        targetTrack = busTrack(state.bus) || s.master;
+        matchRe = /entrancer|limiter|comp|eq/i;
+      }
+    }
+    if (!targetTrack) return;
+    const app = document.getElementById('app');
+    if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+    if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+    if (HX.select) HX.select(targetTrack.id);
+    if (HX.emit) HX.emit('bottom');
+    const djChainBtn = document.getElementById('djChain');
+    if (djChainBtn) djChainBtn.classList.add('active');
+    const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    rafFn(() => {
+      const chain = document.querySelector('.dev-chain');
+      if (!chain) return;
+      const devs = Array.from(chain.querySelectorAll('.dev'));
+      let hit = (targetDevIdx != null && devs[targetDevIdx]) || (state.connected && link.pluginIndex != null && devs[link.pluginIndex]) || null;
+      if (!hit && matchRe) hit = devs.find(d => matchRe.test(d.querySelector('.dev-t b')?.textContent || ''));
+      if (!hit) hit = devs[0];
+      if (hit) {
+        devs.forEach(d => d.classList.remove('dj-focus'));
+        hit.classList.add('dj-focus');
+        if (hit.scrollIntoView) hit.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        setTimeout(() => hit.classList.remove('dj-focus'), 1800);
+      }
+    });
+  }
+  HX.openDeviceForDjControl = openDeviceForControl;
+
+  const _svgNS = 'http://www.w3.org/2000/svg';
+  const _polar = (cx, cy, r, deg) => {
+    const rad = (deg - 90) * Math.PI / 180;
+    return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+  };
+  const _arcPath = (cx, cy, r, a0, a1) => {
+    if (Math.abs(a1 - a0) < 0.5) return '';
+    const s = a0 < a1 ? a0 : a1, e = a0 < a1 ? a1 : a0;
+    const [x0, y0] = _polar(cx, cy, r, s), [x1, y1] = _polar(cx, cy, r, e);
+    return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${(e - s) > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  };
+  function makeDjKnobEl(k, idx, root) {
+    const h = HX.h;
+    const gid = 'djPrismG' + idx;
+    const bi = k.min < 0 && k.max > 0;
+    const svg = document.createElementNS ? document.createElementNS(_svgNS, 'svg') : document.createElement('svg');
+    svg.setAttribute('viewBox', '0 0 80 80');
+    svg.setAttribute('class', 'fx-knob-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    const ticks = [];
+    for (let i = 0; i <= 10; i++) {
+      const a = -135 + i * 27;
+      const [x0, y0] = _polar(40, 40, 35.5, a), [x1, y1] = _polar(40, 40, i % 5 === 0 ? 39 : 37.8, a);
+      ticks.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="fx-tick${i % 5 === 0 ? ' maj' : ''}"/>`);
+    }
+    svg.innerHTML = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#b098f0"/><stop offset="25%" stop-color="#d9967a"/><stop offset="50%" stop-color="#c8b37c"/><stop offset="75%" stop-color="#93b39a"/><stop offset="100%" stop-color="#8eaab8"/>
+    </linearGradient></defs>${ticks.join('')}<path class="fx-arc-bg" d="${_arcPath(40, 40, 31, -135, 135)}"/><path class="fx-arc-fg" stroke="url(#${gid})" d=""/>`;
+    const fgPath = svg.querySelector ? svg.querySelector('.fx-arc-fg') : null;
+    const cap = h('div.fx-cap', null, h('div.fx-cap-inner', null, h('span.fx-needle')));
+    const dial = h('div.fx-knob.dj-rotary', {
+      role: 'slider', tabindex: '0', 'data-rotary': k.id,
+      'aria-label': k.label, 'aria-valuemin': String(k.min), 'aria-valuemax': String(k.max),
+      title: 'Drag to turn · Click to open device · Double-click to reset',
+      'data-info': `${k.label} · drag up/down (Shift = fine) · click to open device · double-click to reset`,
+      style: { '--prism-delay': (-idx * 1.1) + 's' },
+    }, svg, cap);
+
+    const syncDial = (v) => {
+      const span = k.max - k.min;
+      const norm = Math.max(0, Math.min(1, (v - k.min) / span));
+      const deg = -135 + norm * 270;
+      if (dial.style && dial.style.setProperty) dial.style.setProperty('--norm', norm.toFixed(3));
+      if (cap.style && cap.style.setProperty) cap.style.setProperty('--deg', deg.toFixed(1) + 'deg');
+      dial.classList.toggle('active', bi ? Math.abs(v) >= 0.015 : norm > 0.005);
+      if (fgPath) fgPath.setAttribute('d', bi ? _arcPath(40, 40, 31, 0, deg) : _arcPath(40, 40, 31, -135, deg));
+      dial.setAttribute('aria-valuenow', String(v));
+      dial.setAttribute('aria-valuetext', k.fmt(v));
+      const vEl = root.querySelector ? root.querySelector('#val_' + k.id) : null;
+      if (vEl) vEl.textContent = k.fmt(v);
+    };
+    const commitVal = (nv) => {
+      const clamped = Math.max(k.min, Math.min(k.max, +(nv).toFixed(k.step >= 1 ? 0 : 2)));
+      state[k.id] = clamped;
+      if (k.id === 'saturation' && !(state.macroMap.saturation && state.macroMap.saturation.length)) {
+        state.warmth = clamped;
+      }
+      syncDial(clamped);
+      applyMacroMappings(k, clamped);
+      if (HX.recordAutomationPoint) HX.recordAutomationPoint(k.id, clamped);
+      pushState();
+    };
+    syncDial(state[k.id]);
+
+    let clickTimer = null;
+    dial.onpointerdown = (e) => {
+      if (state.midiLearn || e.button !== 0) return;
+      if (state.mapMode) {
+        e.preventDefault(); e.stopPropagation();
+        state.mappingKnob = k.id;
+        if (HX.toast) HX.toast(`Click any parameter in Device View below to map "${knobLabel(k)}"`, 2600);
+        render();
+        return;
+      }
+      e.preventDefault();
+      dial.focus();
+      const startY = e.clientY, startX = e.clientX, startV = state[k.id], span = k.max - k.min;
+      let moved = false;
+      dial.classList.add('dragging');
+      const move = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 4) moved = true;
+        if (!moved) return;
+        const sens = ev.shiftKey ? 480 : 140;
+        commitVal(startV + ((startY - ev.clientY) / sens) * span);
+      };
+      const up = () => {
+        dial.classList.remove('dragging');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        if (!moved) {
+          clearTimeout(clickTimer);
+          clickTimer = setTimeout(() => { clickTimer = null; openDeviceForControl(k.id); }, 210);
+        }
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    dial.ondblclick = (e) => {
+      e.stopPropagation();
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+      commitVal(k.def);
+    };
+    dial.addEventListener('wheel', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      commitVal(state[k.id] + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.01 : 0.04) * (k.max - k.min));
+    }, { passive: false });
+    dial.addEventListener('keydown', (e) => {
+      const step = (e.shiftKey ? 0.01 : 0.05) * (k.max - k.min);
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commitVal(state[k.id] + step); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commitVal(state[k.id] - step); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDeviceForControl(k.id); }
+    });
+    return dial;
+  }
+
+  function makeDjFaderEl(f, idx, root) {
+    const h = HX.h;
+    const fill = h('div.fx-fader-fill');
+    const thumb = h('div.fx-fader-cap');
+    const track = h('div.fx-fader-track.dj-fader-track', {
+      role: 'slider', tabindex: '0', 'data-param': f.id,
+      'aria-label': f.label, 'aria-valuemin': String(f.min), 'aria-valuemax': String(f.max),
+      title: 'Drag to adjust · Click to open device · Double-click to reset',
+      'data-info': `${f.label} · drag (Shift = fine) · click to open device · double-click to reset`,
+      style: { '--prism-delay': (-idx * 1.8) + 's' },
+    }, h('div.fx-fader-ticks', { 'aria-hidden': 'true' }), fill, thumb);
+
+    const syncFader = (v) => {
+      const pct = Math.max(0, Math.min(100, ((v - f.min) / (f.max - f.min)) * 100));
+      fill.style.height = pct.toFixed(1) + '%';
+      thumb.style.bottom = `calc(${pct.toFixed(1)}% - 9px)`;
+      track.classList.toggle('active', pct > 0.5);
+      track.setAttribute('aria-valuenow', String(v));
+      track.setAttribute('aria-valuetext', f.fmt(v));
+      const vEl = root.querySelector('#val_' + f.id);
+      if (vEl) vEl.textContent = f.fmt(v);
+    };
+    const commitVal = (nv) => {
+      const clamped = Math.max(f.min, Math.min(f.max, +(nv).toFixed(f.step >= 1 ? 0 : 2)));
+      state[f.id] = clamped;
+      syncFader(clamped);
+      if (HX.recordAutomationPoint) HX.recordAutomationPoint(f.id, clamped);
+      pushState();
+    };
+    syncFader(state[f.id]);
+
+    let clickTimer = null;
+    track.onpointerdown = (e) => {
+      if (state.midiLearn || e.button !== 0) return;
+      e.preventDefault();
+      track.focus();
+      const startY = e.clientY, startX = e.clientX, startV = state[f.id], span = f.max - f.min;
+      const onCap = !!e.target.closest('.fx-fader-cap');
+      let moved = false;
+      track.classList.add('dragging');
+      const setFromY = (cy) => {
+        const r = track.getBoundingClientRect();
+        const norm = Math.max(0, Math.min(1, (r.bottom - cy) / Math.max(1, r.height)));
+        commitVal(f.min + norm * span);
+      };
+      const move = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 4) moved = true;
+        if (!moved) return;
+        if (ev.shiftKey) commitVal(startV + ((startY - ev.clientY) / 420) * span);
+        else setFromY(ev.clientY);
+      };
+      const up = (ev) => {
+        track.classList.remove('dragging');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        if (!moved) {
+          if (!onCap) setFromY(ev.clientY);
+          else {
+            clearTimeout(clickTimer);
+            clickTimer = setTimeout(() => { clickTimer = null; openDeviceForControl(f.id); }, 210);
+          }
+        }
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    track.ondblclick = (e) => {
+      e.stopPropagation();
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+      commitVal(f.def);
+    };
+    track.addEventListener('wheel', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      commitVal(state[f.id] + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.01 : 0.04) * (f.max - f.min));
+    }, { passive: false });
+    track.addEventListener('keydown', (e) => {
+      const step = (e.shiftKey ? 0.01 : 0.05) * (f.max - f.min);
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commitVal(state[f.id] + step); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commitVal(state[f.id] - step); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDeviceForControl(f.id); }
+    });
+    return track;
   }
 
   function render() {
@@ -384,10 +957,10 @@
     root.dataset.djTheme = state.theme;
     const app = document.getElementById('app');
     if (app && !app.dataset.djPeek) app.dataset.djPeek = state.peek;
+    ensurePeekResizer();
     const h = HX.h;
     const opt = (v, label, cur) => h('option', { value: v, selected: cur === v }, label);
     const cls = (...c) => c.filter(Boolean).join(' ') || null;
-    const range = (min, max, step, value, param) => h('input', { type: 'range', min, max, step, value, 'data-param': param });
     const ccBadge = id => {
       const c = ccFor(id);
       if (!c) return null;
@@ -423,7 +996,9 @@
           opt('club', 'Modern Club', state.theme), opt('neon', 'Neon Rack', state.theme),
           opt('studio', 'System Default', state.theme))),
         h('button#djLatch', { class: cls(state.latch && 'active'), type: 'button' }, 'Latch Pads'),
-        h('button#djChain', { class: cls(app && !app.classList.contains('bottom-min') && 'active'), type: 'button', title: 'Show or hide the skinny Device Chain bar below DJ Mode' }, 'Device Chain'),
+        h('button#djChain', { class: cls(app && !app.classList.contains('bottom-min') && 'active'), type: 'button', title: 'Show or hide the Device Chain bar below DJ Mode' }, 'Device Chain'),
+        h('button#djMapMode', { class: cls('dj-map-btn', state.mapMode && 'active'), type: 'button', title: 'Ableton-style Macro Map: click a DJ knob, then click any parameter in Device View to link them' }, state.mapMode ? 'Done Mapping' : 'Map'),
+        h('button#djAddFx', { type: 'button', title: 'Add a plug-in / device to this bus so you can map DJ knobs to it' }, '+ Add FX'),
         h('button#djMidi', { class: cls(state.midiLearn && 'active'), type: 'button' }, midiLabel),
         mappedCount ? h('button#djClearMidi', { type: 'button' }, `Clear MIDI (${mappedCount})`) : null,
         h('button#djReset', { type: 'button' }, 'Reset')),
@@ -431,41 +1006,55 @@
       h('div.dj-grid', null,
         h('div.dj-panel', null,
           h('h3', { 'data-info': 'Isolator, kills and Sub Hz are not in the HypnoMix Entrancer engine plug-in: they shape the offline render (Bounce) only, not what you hear live' }, '3-Band Isolator & Sub', h('span.dj-hint', null, 'offline only')),
-          h('div.dj-fader-bank', null, ISO_FADERS.map(f =>
-            h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id },
+          h('div.dj-fader-bank', null, ISO_FADERS.map((f, idx) =>
+            h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id, style: { '--prism-delay': (-idx * 1.8) + 's' } },
               h('span.dj-fader-lbl', null, f.label),
               ccBadge(f.id),
-              range(f.min, f.max, f.step, state[f.id], f.id),
+              makeDjFaderEl(f, idx, root),
               h('span.dj-knob-val', { id: 'val_' + f.id }, f.fmt(state[f.id])),
               f.kill ? h('button', { class: cls('dj-kill', state['kill_' + f.kill] && 'killed'), 'data-kill': f.kill, type: 'button' }, 'KILL') : null)))),
 
         h('div.dj-panel', null,
-          h('h3', { 'data-info': state.connected ? 'These drive the HypnoMix Entrancer plug-in on the bus' : 'These drive the HypnoMix Entrancer plug-in once it is on the bus' }, h('span', null, 'Performance Macros (11)'), h('span.dj-hint', null, 'Double-click any control to reset')),
-          h('div.dj-knobs', null, KNOBS.map(k => {
-            const norm = (state[k.id] - k.min) / (k.max - k.min);
-            return h('div', { class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning'), 'data-learn': k.id },
+          h('h3', { 'data-info': state.connected ? 'These drive the HypnoMix Entrancer plug-in and any custom-mapped device parameters' : 'Click Map to link any knob to a Device View parameter, or click ✎ to rename & edit range' },
+            h('span', null, `Performance Macros (${KNOBS.length})`),
+            h('span.dj-hint', null, state.mapMode ? `Mapping "${knobLabel(KNOBS.find(x => x.id === state.mappingKnob) || KNOBS[0])}" → click any parameter in Device View` : 'Click knob → open device · ✎ → map/rename · Double-click → reset')),
+          h('div.dj-knobs', null, KNOBS.map((k, idx) => {
+            const maps = state.macroMap[k.id] || [];
+            const mapSummary = maps.length === 1 ? `${maps[0].devName} · ${maps[0].paramName}` : maps.length > 1 ? `${maps.length} params mapped` : null;
+            const editBtn = h('button.dj-knob-edit', {
+              type: 'button', title: 'Edit / Map knob to a Device parameter', 'aria-label': `Edit ${knobLabel(k)}`,
+              onclick: (e) => { e.stopPropagation(); openKnobEditor(k, editBtn); },
+            }, '✎');
+            return h('div', {
+              class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning', state.mapMode && state.mappingKnob === k.id && 'mapping', maps.length && 'mapped'),
+              'data-learn': k.id,
+              style: { '--prism-delay': (-idx * 1.1) + 's' },
+              oncontextmenu: (e) => { e.preventDefault(); openKnobEditor(k, e.currentTarget); },
+            },
               h('div.dj-knob-head', null,
-                h('span', null, k.label),
+                h('span.dj-knob-name', null, knobLabel(k)),
                 ccBadge(k.id),
-                h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id]))),
-              h('div.dj-rotary', { 'data-rotary': k.id, style: { '--norm': String(norm.toFixed(3)) }, title: 'Drag up/down to turn · Double-click to reset' }),
+                h('span.dj-knob-val', { id: 'val_' + k.id }, k.fmt(state[k.id])),
+                editBtn),
+              makeDjKnobEl(k, idx, root),
+              mapSummary ? h('span.dj-map-chip', { title: 'Click to edit mappings', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } }, mapSummary) : null,
               k.id === 'washout' ? h('div.dj-knob-sub', null,
                 h('button#djDrop', { type: 'button', class: cls(state.dropArmed && 'on'), 'data-action': 'drop', title: 'Return Washout to 0 on the next downbeat' }, state.dropArmed ? 'Drop Armed…' : 'Drop')) : null,
               k.hasDriftOpts ? h('div.dj-knob-sub', null,
                 [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b) }, `${b}b`))) : null,
-              k.hasDelayOpts ? h('div.dj-knob-sub', null,
-                ['pingpong', 'tape', 'dub'].map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m }, m)),
-                ['1/8', '3/16', '1/4'].map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d }, d))) : null);
+              k.hasDelayOpts ? h('div.dj-knob-sub.delay-grid', null,
+                DELAY_MODES.map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m, title: `Delay type: ${m}` }, m)),
+                DELAY_DIVS.map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d, title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}` }, d))) : null);
           }))),
 
         h('div.dj-panel', null,
           h('h3', { 'data-info': 'Warmth, Dry/Wet, Trance and Keep Lows drive the HypnoMix Entrancer plug-in' }, 'Master Faders',
             h('button#djKeepLows', { type: 'button', class: cls('dj-keeplows', state.keep_lows && 'on'), 'aria-pressed': String(!!state.keep_lows), 'data-info': 'Keep Lows: the engine plug-in keeps everything under 120 Hz dry (fixed crossover). Sub Hz in the Isolator only moves the offline render' }, 'Keep Lows')),
-          h('div.dj-master-bank', null, MASTER_FADERS.map(f =>
-            h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id },
+          h('div.dj-master-bank', null, MASTER_FADERS.map((f, idx) =>
+            h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id, style: { '--prism-delay': (-(idx + 4) * 1.8) + 's' } },
               h('span.dj-fader-lbl', null, f.label),
               ccBadge(f.id),
-              range(f.min, f.max, f.step, state[f.id], f.id),
+              makeDjFaderEl(f, idx + 4, root),
               h('span.dj-knob-val', { id: 'val_' + f.id }, f.fmt(state[f.id]))))))),
 
       h('div.dj-panel', null,
@@ -502,6 +1091,18 @@
     };
     root.querySelector('#djLatch').onclick = () => { state.latch = !state.latch; render(); };
     root.querySelector('#djChain').onclick = () => { if (HX.toggleBottom) HX.toggleBottom(); render(); };
+    const mapBtn = root.querySelector('#djMapMode');
+    if (mapBtn) mapBtn.onclick = () => setMapMode(!state.mapMode);
+    const addFxBtn = root.querySelector('#djAddFx');
+    if (addFxBtn) addFxBtn.onclick = (e) => {
+      e.stopPropagation();
+      const tr = busTrack(state.bus) || (sess() && sess().master);
+      if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+      if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+      if (tr && HX.select) HX.select(tr.id);
+      if (HX.emit) HX.emit('bottom');
+      if (HX.openDevicePicker) HX.openDevicePicker(tr, addFxBtn);
+    };
     root.querySelector('#djMidi').onclick = () => {
       state.midiLearn = !state.midiLearn;
       state.learningParam = null;
@@ -521,53 +1122,6 @@
       });
       render(); pushState();
     };
-
-    root.querySelectorAll('input[data-param]').forEach(el => {
-      const id = el.dataset.param;
-      const spec = ALL_PARAMS.find(x => x.id === id);
-      el.oninput = () => {
-        state[id] = parseFloat(el.value);
-        const vEl = root.querySelector('#val_' + id);
-        if (vEl) vEl.textContent = spec ? spec.fmt(state[id]) : `${Math.round(state[id] * 100)}%`;
-        const rot = root.querySelector(`[data-rotary="${id}"]`);
-        if (rot && spec) rot.style.setProperty('--norm', ((state[id] - spec.min) / (spec.max - spec.min)).toFixed(3));
-        if (HX.recordAutomationPoint) HX.recordAutomationPoint(id, state[id]);
-        pushState();
-      };
-      el.ondblclick = () => {
-        state[id] = spec ? spec.def : 0.0;
-        render(); pushState();
-      };
-    });
-
-    root.querySelectorAll('[data-rotary]').forEach(rot => {
-      const id = rot.dataset.rotary;
-      const spec = ALL_PARAMS.find(x => x.id === id);
-      if (!spec) return;
-      rot.onpointerdown = e => {
-        if (state.midiLearn) return;
-        e.preventDefault();
-        const startY = e.clientY;
-        const startV = state[id];
-        const span = spec.max - spec.min;
-        const move = ev => {
-          const dv = ((startY - ev.clientY) / 140) * span;
-          const nv = Math.max(spec.min, Math.min(spec.max, +(startV + dv).toFixed(spec.step >= 1 ? 0 : 2)));
-          state[id] = nv;
-          rot.style.setProperty('--norm', ((nv - spec.min) / span).toFixed(3));
-          const vEl = root.querySelector('#val_' + id);
-          if (vEl) vEl.textContent = spec.fmt(nv);
-          const inp = root.querySelector(`input[data-param="${id}"]`);
-          if (inp) inp.value = String(nv);
-          if (HX.recordAutomationPoint) HX.recordAutomationPoint(id, nv);
-          pushState();
-        };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', up);
-      };
-      rot.ondblclick = () => { state[id] = spec.def; render(); pushState(); };
-    });
 
     root.querySelectorAll('[data-learn]').forEach(el => {
       el.onclick = e => {
@@ -627,7 +1181,14 @@
   /* "on enable": opening DJ Mode links the bus (adding the plug-in when it is missing); a new session or engine re-links */
   const inDj = () => !!(HX.S && HX.S.ui && HX.S.ui.view === 'dj');
   if (HX.on) {
-    HX.on('view', (v) => { if (v === 'dj') syncEngine(true).then(() => { render(); pushState(true); }); });
+    HX.on('view', (v) => {
+      if (v === 'dj') {
+        ensurePeekResizer();
+        focusMasterInArrangePeek();
+        syncEngine(true).then(() => { render(); pushState(true); });
+      }
+    });
+    HX.on('scale', () => { if (inDj() && state.peek === 'arrange') focusMasterInArrangePeek(); });
     /* 'session' also comes with refreshes: re-link only when the linked bus is gone or the bus name now means another track */
     HX.on('session', () => {
       if (!inDj()) { if (state.connected) unlink(''); return; }

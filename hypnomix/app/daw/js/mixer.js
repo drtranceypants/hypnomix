@@ -62,7 +62,7 @@
     if (maxFt > 0) mxRow.style.setProperty('--foot-h', maxFt + 'px');
     const firstIns = mxRow.querySelector('.s-ins');
     if (firstIns && firstIns.clientHeight > 0) {
-      const sc = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const sc = typeof getComputedStyle === 'function' ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) : 1;
       const avail = Math.max(0, firstIns.clientHeight - 12);
       const slotH = Math.max(22, Math.round(20 * sc) + 4);
       const slots = Math.max(2, Math.floor((avail + 4) / slotH));

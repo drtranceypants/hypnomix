@@ -277,18 +277,20 @@
     },
   };
 
-  /* ── Session View Global Launch Quantization bar ── */
+  /* ── Session View Global Launch Quantization control (embedded inline in Scenes column header) ── */
   L.mountGlobalBar = function () {
     if (!h) return null;
     const sel = h('select#globalLaunchQuant.launch-q-sel', {
       'aria-label': 'Global Launch Quantization',
+      title: 'Launch Quantization',
       'data-info': 'Global Launch Quantization for Session View clips (default: 1 Bar)',
     }, L.QUANT_OPTIONS.map((o) => h('option', { value: o[0] }, o[1])));
     sel.value = L.getGlobalQuantize();
     sel.addEventListener('change', () => L.setGlobalQuantize(sel.value));
+    sel.addEventListener('click', (e) => e.stopPropagation());
     globalSelEl = sel;
     return h('div.sg-qbar', { role: 'region', 'aria-label': 'Session Launch Quantization' },
-      h('label.sg-qbar-lbl', { for: 'globalLaunchQuant' }, 'Launch Quant'),
+      h('label.sg-qbar-lbl', { for: 'globalLaunchQuant', title: 'Launch Quantization' }, 'Q'),
       sel);
   };
 

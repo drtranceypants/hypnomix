@@ -128,10 +128,11 @@
     if (preset === 'reset') {
       app.style.removeProperty('--browser-w');
       app.style.removeProperty('--br-h');
+      app.style.removeProperty('--as-h');
       app.style.removeProperty('--bottom-h');
       app.style.removeProperty('--arrg-w');
       if (HX.prefs) {
-        ['browserW', 'browserH', 'bottomH', 'topMin', 'browserMin', 'bottomMin', 'dockMin'].forEach((k) => HX.prefs.set(k, null));
+        ['browserW', 'browserH', 'assistantH', 'bottomH', 'topMin', 'browserMin', 'bottomMin', 'dockMin', 'djPeekArrH', 'djPeekSesH'].forEach((k) => HX.prefs.set(k, null));
       }
       ['top-min', 'browser-min', 'bottom-min', 'dock-min', 'ai-float'].forEach((c) => app.classList.remove(c));
       if (HX.browserPopout) HX.browserPopout.close();
@@ -288,17 +289,13 @@
     const prev = S.ui.view;
     if (v === 'dj' && prev !== 'dj') {
       djSavedPanels = {
-        browser: app.classList.contains('browser-min'),
         bottom: app.classList.contains('bottom-min'),
-        dock: app.classList.contains('dock-min'),
       };
-      app.classList.add('browser-min', 'bottom-min', 'dock-min');
+      app.classList.add('bottom-min');
       if (!app.dataset.djPeek) app.dataset.djPeek = 'arrange';
       HX.arrange.dirty = true;
     } else if (v !== 'dj' && prev === 'dj' && djSavedPanels) {
-      app.classList.toggle('browser-min', djSavedPanels.browser);
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
-      app.classList.toggle('dock-min', djSavedPanels.dock);
       djSavedPanels = null;
     }
     S.ui.view = v; app.dataset.view = v;
@@ -339,9 +336,11 @@
     { key: 'xlarge',      name: 'Extra Large',            val: 1.45 },
   ];
   HX.getUiScaleValue = function () {
-    const raw = parseFloat(document.documentElement.style.getPropertyValue('--ui-scale'));
+    const docEl = document.documentElement;
+    const st = docEl && docEl.style;
+    const raw = st && st.getPropertyValue ? parseFloat(st.getPropertyValue('--ui-scale')) : NaN;
     if (isFinite(raw) && raw >= 0.85 && raw <= 1.5) return Math.round(raw * 100) / 100;
-    const hit = UI_SCALES.find((x) => x.key === document.documentElement.dataset.scale);
+    const hit = UI_SCALES.find((x) => x.key === (docEl && docEl.dataset && docEl.dataset.scale));
     return hit ? hit.val : 1.15;
   };
   HX.setScale = function (scale) {
@@ -425,6 +424,184 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
+
+  /* ── adaptive topbar overflow: promote as many Studio ▾ controls onto the centered transport row as fit ── */
+  {
+    const transportEl = HX.$('#transport');
+    const menuWrap = HX.$('#transportMenuWrap');
+    const popEl = HX.$('#transportPop');
+    const moreBtn = HX.$('#btnTransportMore');
+    const PROMOTE_IDS = [
+      'btnFollow', 'btnDraw', 'btnAutoMode', 'btnClearSolo',
+      'btnPunchIn', 'btnPunchOut', 'btnClickOpts',
+      'btnMidiKbd', 'btnCaptureMidi', 'btnLink', 'btnLinkStartStop', 'btnSyncOpts',
+    ];
+    if (transportEl && menuWrap && popEl && moreBtn && transportEl.insertBefore) {
+      const extras = HX.h('div.transport-extras#transportExtras');
+      extras.hidden = true;
+      transportEl.insertBefore(extras, menuWrap);
+
+      const slots = PROMOTE_IDS.map((id) => {
+        const el = document.getElementById(id);
+        if (!el || !el.parentElement) return null;
+        return { id, el, homeRow: el.parentElement, nextSib: el.nextSibling };
+      }).filter(Boolean);
+
+      const restoreToPop = (slot) => {
+        if (slot.el.parentElement === slot.homeRow) return;
+        if (slot.nextSib && slot.nextSib.parentElement === slot.homeRow) {
+          slot.homeRow.insertBefore(slot.el, slot.nextSib);
+        } else {
+          slot.homeRow.appendChild(slot.el);
+        }
+      };
+
+      const syncPopSections = () => {
+        const children = Array.from(popEl.children || []);
+        let curHead = null, headHasVisible = false;
+        const flushHead = () => { if (curHead) curHead.hidden = !headHasVisible; };
+        children.forEach((ch) => {
+          if (ch.classList && ch.classList.contains('top-pop-h')) {
+            flushHead();
+            curHead = ch;
+            headHasVisible = false;
+          } else if (ch.classList && ch.classList.contains('top-pop-row')) {
+            const hasActiveBtn = Array.from(ch.children || []).some((c) => !c.hidden && c.tagName !== 'LABEL' && c.id !== 'countInSel');
+            const hasCountIn = !!ch.querySelector && !!ch.querySelector('#countInSel') && !document.getElementById('topCountIn');
+            const showRow = hasActiveBtn || hasCountIn;
+            ch.hidden = !showRow;
+            if (showRow) headHasVisible = true;
+          }
+        });
+        flushHead();
+      };
+
+      let syncing = false;
+      const syncTransportOverflow = () => {
+        if (syncing || !transportEl.getBoundingClientRect || transportEl.clientWidth <= 0) return;
+        syncing = true;
+        try {
+        const avail = Math.floor(transportEl.clientWidth) - 16;
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(transportEl) : null;
+        const gap = Math.max(2, parseFloat((cs && (cs.columnGap || cs.gap)) || '4') || 4);
+
+        /* Measure core visible transport controls (everything except extras + Studio ▾) */
+        const coreEls = Array.from(transportEl.children || []).filter((c) => {
+          if (c === extras || c === menuWrap || c.hidden) return false;
+          if (typeof getComputedStyle === 'function' && getComputedStyle(c).display === 'none') return false;
+          return true;
+        });
+        let coreW = 0;
+        coreEls.forEach((c, i) => {
+          const w = c.getBoundingClientRect().width;
+          if (w > 0) coreW += w + (i > 0 ? gap : 0);
+        });
+
+        /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
+        extras.hidden = false;
+        slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
+        const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
+
+        const wasMenuHidden = menuWrap.hidden;
+        menuWrap.hidden = false;
+        const menuW = Math.ceil(menuWrap.getBoundingClientRect().width) || 68;
+        menuWrap.hidden = wasMenuHidden;
+
+        const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
+        const fitsAll = coreW + (slots.length ? gap + allExtrasW : 0) <= avail;
+
+        let overflowCount = 0;
+        if (fitsAll) {
+          /* Every Studio control fits neatly on the centered transport bar — no dropdown needed */
+          transportEl.classList.add('adaptive-row');
+          extras.hidden = slots.length === 0;
+          menuWrap.hidden = true;
+          popEl.hidden = true;
+          moreBtn.setAttribute('aria-expanded', 'false');
+        } else {
+          /* Core controls + Studio ▾ check: reserve space for core + gap + extras + gap + menu */
+          const roomForExtras = avail - coreW - gap * 2 - menuW;
+          if (roomForExtras <= 0) {
+            transportEl.classList.remove('adaptive-row');
+            slots.forEach(restoreToPop);
+            overflowCount = slots.length;
+            extras.hidden = true;
+            menuWrap.hidden = false;
+          } else {
+            transportEl.classList.add('adaptive-row');
+            let used = 0;
+            let kept = 0;
+            let overflowing = false;
+            slots.forEach((s, i) => {
+              const need = itemWidths[i] + (kept > 0 ? gap : 0);
+              if (!overflowing && used + need <= roomForExtras) {
+                used += need;
+                kept++;
+              } else {
+                overflowing = true;
+                restoreToPop(s);
+                overflowCount++;
+              }
+            });
+            extras.hidden = kept === 0;
+            menuWrap.hidden = overflowCount === 0;
+            /* Post-layout guard: never let Studio ▾ or any promoted button exceed the transport bar's right edge */
+            const trRight = transportEl.getBoundingClientRect().right;
+            while (extras.lastElementChild && (transportEl.scrollWidth > transportEl.clientWidth + 0.5 || (!menuWrap.hidden && menuWrap.getBoundingClientRect().right > trRight + 0.5))) {
+              const last = slots.find((s) => s.el === extras.lastElementChild);
+              if (!last) break;
+              restoreToPop(last);
+              overflowCount++;
+              menuWrap.hidden = false;
+            }
+            extras.hidden = extras.childElementCount === 0;
+            if (transportEl.scrollWidth > transportEl.clientWidth + 0.5 || (!menuWrap.hidden && menuWrap.getBoundingClientRect().right > trRight + 0.5)) {
+              transportEl.classList.remove('adaptive-row');
+            }
+            if (overflowCount === 0) {
+              popEl.hidden = true;
+              moreBtn.setAttribute('aria-expanded', 'false');
+            }
+          }
+        }
+        syncPopSections();
+        } finally {
+          syncing = false;
+        }
+      };
+
+      HX.syncTransportOverflow = syncTransportOverflow;
+      const scheduleOverflow = () => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncTransportOverflow);
+        else syncTransportOverflow();
+      };
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(syncTransportOverflow);
+        ro.observe(transportEl);
+        const loudEl = HX.$('#loudField');
+        if (loudEl) ro.observe(loudEl);
+      }
+      if (typeof MutationObserver === 'function') {
+        const loudEl = HX.$('#loudField');
+        if (loudEl) {
+          new MutationObserver(syncTransportOverflow).observe(loudEl, {
+            attributes: true, attributeFilter: ['hidden', 'style', 'class'],
+            childList: true, characterData: true, subtree: true,
+          });
+        }
+      }
+      window.addEventListener('resize', scheduleOverflow);
+      if (HX.on) {
+        HX.on('scale', scheduleOverflow);
+        HX.on('theme', scheduleOverflow);
+        HX.on('live', scheduleOverflow);
+      }
+      if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+        document.fonts.ready.then(scheduleOverflow);
+      }
+      scheduleOverflow();
+    }
+  }
 
   /* ── transport bar ── */
   HX.$('#btnPlay').addEventListener('click', () => HX.toggle());

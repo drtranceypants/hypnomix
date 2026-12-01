@@ -284,11 +284,40 @@
       chain.append(addLfo);
       startLfoAnim();
     }
-    const add = h('div.dev-add' + (live ? '.live' : ''), live ? { onclick: () => picker(t, add), 'data-info': 'Add a plug-in from the engine\'s list to ' + t.name } : null,
-      live ? h('b', null, '+') : null, live ? 'Add a plug-in' : 'Drop an effect here', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
+    const addDeviceToTrack = (p) => {
+      if (HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p);
+      const kind = /reverb/i.test(p.name) ? 'reverb' : /delay/i.test(p.name) ? 'delay' : /sat|dist|drive/i.test(p.name) ? 'sat' : /comp|limit/i.test(p.name) ? 'comp' : /eq/i.test(p.name) ? 'eq' : 'plugin';
+      const params = (p.params || [{ n: 'Mix', v: 50, min: 0, max: 100, unit: '%', def: 50 }]).map((q) => Object.assign({}, q));
+      const newDev = { id: 'dev_' + Date.now() + '_' + Math.floor(Math.random() * 999), name: p.name, kind, on: true, params };
+      t.devices = t.devices || [];
+      t.devices.push(newDev);
+      if (HX.emit) { HX.emit('devices', t.id); HX.emit('session-light'); }
+      render();
+      if (HX.toast) HX.toast('Added ' + p.name + ' to ' + t.name, 2200);
+    };
+    const add = h('div.dev-add.live', {
+      onclick: () => picker(t, add, live ? null : addDeviceToTrack),
+      'data-info': live ? ('Add a plug-in from the engine\'s list to ' + t.name) : ('Add a device to ' + t.name + ' (or double-click one in the browser)'),
+    }, h('b', null, '+'), 'Add a plug-in', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
     chain.append(add);
   }
   HX.renderDevices = render;
+  HX.openDevicePicker = (t, anchor) => {
+    const tr = t || (HX.track && HX.track(S.ui.trackId)) || (S.session && S.session.master);
+    if (!tr || !anchor) return;
+    const isLive = !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.plugins.length);
+    const onPick = isLive ? null : (p) => {
+      const kind = /reverb/i.test(p.name) ? 'reverb' : /delay/i.test(p.name) ? 'delay' : /sat|dist|drive/i.test(p.name) ? 'sat' : /comp|limit/i.test(p.name) ? 'comp' : /eq/i.test(p.name) ? 'eq' : 'plugin';
+      const params = (p.params || [{ n: 'Mix', v: 50, min: 0, max: 100, unit: '%', def: 50 }]).map((q) => Object.assign({}, q));
+      tr.devices = tr.devices || [];
+      tr.devices.push({ id: 'dev_' + Date.now() + '_' + Math.floor(Math.random() * 999), name: p.name, kind, on: true, params });
+      if (HX.select) HX.select(tr.id);
+      if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
+      render();
+      if (HX.toast) HX.toast('Added ' + p.name + ' to ' + tr.name, 2200);
+    };
+    picker(tr, anchor, onPick);
+  };
 
   let midiFxPickerOpen = false;
 
@@ -705,12 +734,27 @@
   function control(t, d, di, p, pi, el, name) {
     const op = () => Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
     const ai = HX.preview && HX.preview.touchesParam(t.id, di, pi);
+    const mappedBy = HX.djMacroMap && HX.djMacroMap.mappedLabel ? HX.djMacroMap.mappedLabel(t.id, di, pi) : null;
+    const attachMapHook = (wrapEl) => {
+      if (mappedBy) {
+        wrapEl.classList.add('dj-mapped');
+        wrapEl.append(h('span.dj-mapped-tag', { title: 'Mapped to DJ Macro: ' + mappedBy }, mappedBy));
+      }
+      wrapEl.addEventListener('pointerdown', (ev) => {
+        if (HX.djMacroMap && HX.djMacroMap.isArmed && HX.djMacroMap.isArmed()) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          HX.djMacroMap.bind(t, d, di, p, pi);
+        }
+      }, true);
+      return wrapEl;
+    };
     if (p.toggle) {
       const on = () => p.v > (p.min + p.max) / 2;
       const b = h('button.ptog' + (on() ? '.on' : ''), { 'aria-pressed': String(on()), title: name, 'data-info': tip(d, p, 'click to switch') }, name);
       b.addEventListener('click', () => HX.edit(op(), on() ? p.min : p.max, t.name + ' · ' + d.name + ' ' + p.n));
       knobRefs.push({ t, di, pi, sync: () => { b.classList.toggle('on', on()); b.setAttribute('aria-pressed', String(on())); }, el });
-      return h('div.param' + (ai ? '.ai' : ''), null, b);
+      return attachMapHook(h('div.param' + (ai ? '.ai' : ''), null, b));
     }
     if (p.menu) {
       const pts = p.points;
@@ -723,7 +767,7 @@
       knobRefs.push({ t, di, pi, sync: () => { sel.value = String(near(p.v)); }, el });
       const lab = h('span.label', { title: p.n }, name);
       if (p.def !== undefined) lab.addEventListener('dblclick', () => HX.edit(op(), p.def, t.name + ' · ' + d.name + ' ' + p.n + ' default'));
-      return h('div.param.wide' + (ai ? '.ai' : ''), null, lab, sel);
+      return attachMapHook(h('div.param.wide' + (ai ? '.ai' : ''), null, lab, sel));
     }
     const k = h('div.knob' + (p.min < 0 && p.max > 0 ? '.bi' : ''), { 'data-info': tip(d, p, 'drag, shift = fine' + (p.def !== undefined ? ', double-click = ' + fmt(p, p.def) : '')) });
     const pv = h('span.pv');
@@ -740,7 +784,7 @@
       reset: p.def,
       label: (o, v) => t.name + ' · ' + d.name + ' ' + p.n + ' ' + fmt(p, v),
     });
-    return wrap;
+    return attachMapHook(wrap);
   }
   /* Presets: the plug-in's own (its LV2 preset files, its script's presets) and its declared defaults */
   function presetMenu(t, d, anchor) {

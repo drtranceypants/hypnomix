@@ -5,8 +5,8 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  const COL = 118, SCN = 150;
-  let root, grid, mix, strip, propsPanel, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  const COL = 118, SCN = 176;
+  let root, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -111,11 +111,18 @@
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
-    const qbar = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
-    if (qbar) root.append(qbar);
-    root.append(h('div.sg-scroll', null, grid), propsPanel, strip, mix);
+    qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
+    scrollBox = h('div.sg-scroll', null, grid);
+    scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
+    root.append(scrollBox, propsPanel, strip, mix);
     render();
   };
+
+  function scenesHeaderCell() {
+    return h('div.col-h.col-h-scenes', null,
+      qbarEl,
+      h('span.col-h-scenes-lbl', null, 'Scenes'));
+  }
 
   function render() {
     const refocus = !!(grid && grid.contains(document.activeElement) && document.activeElement.closest('.cell-k'));
@@ -130,10 +137,10 @@
     if (!engine && propsPanel) propsPanel.hidden = true;
     if (engine) return renderEngine();
     const tracks = S.session.tracks;
-    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', ' + COL + 'px) ' + SCN + 'px';
+    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(118px, 1fr)) ' + SCN + 'px';
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select (shift-click a range, ⌘-click one more)' }, h('i', { style: { background: t.color } }), t.name)));
-    grid.append(h('div.col-h', { style: { justifyContent: 'flex-end', color: 'var(--tx2)' } }, 'Scenes'));
+    grid.append(scenesHeaderCell());
     S.scenes.forEach((sc, si) => {
       tracks.forEach((t, ti) => {
         const s = sc.slots[ti];
@@ -168,10 +175,10 @@
   const C = () => HX.cues;
   function renderEngine() {
     const tracks = C().columns(), rows = C().rows;
-    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', ' + COL + 'px) ' + SCN + 'px';
+    grid.style.gridTemplateColumns = 'repeat(' + tracks.length + ', minmax(118px, 1fr)) ' + SCN + 'px';
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)' }, h('i', { style: { background: t.color } }), t.name)));
-    grid.append(h('div.col-h', { style: { justifyContent: 'flex-end', color: 'var(--tx2)' } }, 'Scenes'));
+    grid.append(scenesHeaderCell());
     for (let n = 0; n < rows; n++) {
       let filled = 0;
       tracks.forEach((t, ti) => {
@@ -527,13 +534,14 @@
       r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => HX.soloTrack(t, !!e.altKey) }, 'S');
       HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
-      mix.append(h('div.cell', { style: { width: COL + 'px' } }, r.meter, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, r.vol, r.pan), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', marginLeft: 'auto' } }, r.m, r.s)));
+      mix.append(h('div.cell.trk-cell', null, r.meter, h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 } }, r.vol, r.pan), h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', marginLeft: 'auto' } }, r.m, r.s)));
       mixRefs[t.id] = r; sync(t);
     });
-    const m = S.session.master, r = { meter: h('canvas', { style: { width: '6px', height: '22px' } }), vol: h('span.val') };
+    const m = S.session.master, r = { meter: h('canvas', { style: { width: '6px', height: '22px' } }), vol: h('span.val.sg-master-vol') };
     HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
-    mix.append(h('div.cell', { style: { width: SCN + 'px' } }, r.meter, h('span.label', null, 'Master'), r.vol));
+    mix.append(h('div.cell.master-cell', { style: { width: SCN + 'px', flexBasis: SCN + 'px' } }, r.meter, h('span.label', null, 'Master'), r.vol));
     mixRefs[m.id] = r; sync(m);
+    if (scrollBox) mix.scrollLeft = scrollBox.scrollLeft;
   }
   function sync(t) {
     const r = mixRefs[t.id]; if (!r) return;
@@ -582,7 +590,8 @@
 
   const mctx = new WeakMap();
   HX.onFrame((beat) => {
-    if (S.ui.view !== 'session' || !grid) return;
+    const djPeekSession = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'session';
+    if ((S.ui.view !== 'session' && !djPeekSession) || !grid) return;
     if (engine) {
       for (const k in slotEls) {
         const i = k.lastIndexOf(':'), s = C().slot(k.slice(0, i), +k.slice(i + 1)), bar = slotEls[k].lastChild;

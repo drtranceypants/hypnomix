@@ -79,7 +79,7 @@ class LeftColumn(unittest.TestCase):
         js = read("js/browser.js")
         self.assertIn("Math.max(240, Math.min(420,", js)          # column width
         a = read("js/assistant.js")
-        self.assertIn("Math.max(120, Math.min(ch - 170, v))", a)  # Library / AI Chat split
+        self.assertIn("Math.max(lo, Math.min(Math.max(lo, ch - 120), v))", a)  # Library / AI Chat split
         app = read("js/app.js")
         self.assertIn("Math.max(150, Math.min(Math.max(150, window.innerHeight - 300), v))", app)   # Devices height
         self.assertIn("dev-resize", read("css/app.css"))

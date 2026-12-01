@@ -37,25 +37,33 @@
     root.append(h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K'))));
     bindInput();
     setTag();
-    /* the splitter between the Library (folders, above) and AI Chat: it sets the Library's height (--br-h), held so
-       neither side ever squeezes its text: Library 120 px to (column - 170 px), AI Chat at least 170 px */
+    /* the splitter between Library (above) and AI Chat (below): AI Chat defaults to its compact minimal height unless
+       the user drags the divider further up (sets --as-h, persisted in prefs); double-click snaps back to minimal height */
     const app = HX.$('#app'), col = HX.$('#sidecol') || root.parentElement;
-    const clampBr = (v) => { const ch = (col && col.getBoundingClientRect().height) || window.innerHeight; return Math.round(Math.max(120, Math.min(ch - 170, v))); };
-    const savedBr = HX.prefs ? HX.prefs.get('browserH', null) : null;
-    if (savedBr && savedBr >= 120 && savedBr <= 1600) app.style.setProperty('--br-h', savedBr + 'px');
-    const vResizer = h('div.as-resize', { title: 'Drag up or down: more room for the Library or for AI Chat · double-click: fit the Library to its folders', role: 'separator', 'aria-orientation': 'horizontal' });
-    vResizer.ondblclick = () => { app.style.removeProperty('--br-h'); HX.prefs && HX.prefs.set('browserH', null); };
+    const minAsH = () => {
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+      return Math.round(Math.max(210, Math.min(320, 232 * sc)));
+    };
+    const clampAs = (v) => {
+      const ch = (col && col.getBoundingClientRect().height) || window.innerHeight;
+      const lo = minAsH();
+      return Math.round(Math.max(lo, Math.min(Math.max(lo, ch - 120), v)));
+    };
+    const savedAs = HX.prefs ? HX.prefs.get('assistantH', null) : null;
+    if (savedAs && savedAs >= 160 && savedAs <= 1600) app.style.setProperty('--as-h', clampAs(savedAs) + 'px');
+    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: default compact height', role: 'separator', 'aria-orientation': 'horizontal' });
+    vResizer.ondblclick = () => { app.style.removeProperty('--as-h'); HX.prefs && HX.prefs.set('assistantH', null); };
     vResizer.onpointerdown = (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
       vResizer.classList.add('dragging');
-      const br = HX.$('#browser'), startY = e.clientY, startH = br ? br.getBoundingClientRect().height : 300;
-      const move = (ev) => { app.style.setProperty('--br-h', clampBr(startH + (ev.clientY - startY)) + 'px'); HX.arrange.dirty = true; };
+      const startY = e.clientY, startH = root.getBoundingClientRect().height;
+      const move = (ev) => { app.style.setProperty('--as-h', clampAs(startH + (startY - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
       const up = () => {
         vResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        if (HX.prefs && br) HX.prefs.set('browserH', Math.round(br.getBoundingClientRect().height));
+        if (HX.prefs) HX.prefs.set('assistantH', Math.round(root.getBoundingClientRect().height));
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);

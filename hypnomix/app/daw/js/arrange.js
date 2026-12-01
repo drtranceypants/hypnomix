@@ -118,6 +118,10 @@
     A.dirty = true;
   }
 
+  const masterRowHeight = (t) => {
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+    return Math.max((t && t.height) || 64, Math.round(56 * sc));
+  };
   const rows = () => {
     const out = []; let y = 0;
     const lanes = (t) => { if (HX.auto) HX.auto.rows(t, y).forEach((r) => { out.push(r); y += r.hgt; }); };   // automation lanes (js/automation.js)
@@ -134,7 +138,8 @@
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
       out.push({ t, y, hgt: t.height }); y += t.height; lanes(t);
     });
-    out.push({ t: S.session.master, y, hgt: S.session.master.height }); y += S.session.master.height;
+    const mh = masterRowHeight(S.session.master);
+    out.push({ t: S.session.master, y, hgt: mh }); y += mh;
     out.total = y;
     return out;
   };
@@ -566,7 +571,8 @@
 
   function header(t, cls) {
     const r = {};
-    const el = h('div.th.th-' + TV.tier(t.height) + (cls ? '.' + cls : ''), { style: { height: t.height + 'px' }, role: 'group', 'aria-label': t.name, tabindex: '0', 'data-hk': t.id, onpointerdown: (e) => HX.selectPress(e, t.id),
+    const rowH = t.isMaster ? masterRowHeight(t) : t.height;
+    const el = h('div.th.th-' + TV.tier(rowH) + (cls ? '.' + cls : ''), { style: { height: rowH + 'px' }, role: 'group', 'aria-label': t.name, tabindex: '0', 'data-hk': t.id, onpointerdown: (e) => HX.selectPress(e, t.id),
       onkeydown: (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); HX.selectClick(e, t.id); } } });
     r.el = el;
     r.meter = h('canvas.meter-v');
@@ -1694,11 +1700,20 @@
     });
   }
 
+  /* Scroll the arrangement body so the Master track channel is in view (used by DJ Mode peek strip) */
+  HX.scrollArrangeToMaster = function () {
+    if (!body) return;
+    body.scrollTop = Math.max(0, body.scrollHeight - body.clientHeight);
+    A.dirty = true;
+  };
+
   /* ── per frame ── */
   const meterCtx = new WeakMap();      // keyed by the canvas: a re-built header takes its context with it
   HX.onFrame((beat) => {
-    if (S.ui.view !== 'arrange' || !lanesWrap) return;
+    const djPeekArrange = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'arrange';
+    if ((S.ui.view !== 'arrange' && !djPeekArrange) || !lanesWrap) return;
     const w = lanesWrap.clientWidth;
+    if (w <= 0) return;
     if (A.isFollowing() && HX.T.playing) {
       const next = A.pageScroll(beat, S.ui.scrollX, S.ui.zoom, w, S.session.lengthBeats);
       if (next !== S.ui.scrollX) { S.ui.scrollX = next; A.dirty = true; }
@@ -1729,4 +1744,5 @@
     A.dirty = true;
   });
   HX.on('view', () => (A.dirty = true));
+  HX.on('scale', () => { if (root) { renderHeaders(); A.dirty = true; } });
 })();

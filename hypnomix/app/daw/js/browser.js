@@ -548,56 +548,209 @@
       return null;
     };
     const MINI_KNOBS = [
-      { id: 'filter_pos', label: 'DJ Filter', min: -1, max: 1, step: 0.01, fmt: v => v === 0 ? 'OFF' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
-      { id: 'washout',    label: 'Washout',   min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'phaser_mix', label: 'Phaser',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'width_mod',  label: 'Width',     min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'pump_depth', label: 'Pump 1/4',  min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'warmth',     label: 'Warmth',    min: 0,  max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'filter_pos', label: 'DJ Filter', min: -1, max: 1, def: 0, step: 0.01, bi: true,  fmt: v => Math.abs(v) < 0.015 ? 'OFF' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
+      { id: 'washout',    label: 'Washout',   min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'phaser_mix', label: 'Phaser',    min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'width_mod',  label: 'Width',     min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'pump_depth', label: 'Pump 1/4',  min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'warmth',     label: 'Warmth',    min: 0,  max: 1, def: 0, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
     ];
     const MINI_FADERS = [
-      { id: 'reverb_mix', label: 'Reverb Bus', target: 'Reverb Bus', min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'delay_mix',  label: 'Delay Bus',  target: 'Delay Bus',  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'trance',     label: 'Master',     target: 'Master',     min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'reverb_mix', label: 'Reverb', target: 'Reverb Bus', min: 0, max: 1, def: 0.2,  step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'delay_mix',  label: 'Delay',  target: 'Delay Bus',  min: 0, max: 1, def: 0.15, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'trance',     label: 'Master', target: 'Master',     min: 0, max: 1, def: 0.5,  step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
     ];
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const polar = (cx, cy, r, deg) => {
+      const rad = (deg - 90) * Math.PI / 180;
+      return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+    };
+    const arcPath = (cx, cy, r, a0, a1) => {
+      if (Math.abs(a1 - a0) < 0.5) return '';
+      const s = a0 < a1 ? a0 : a1, e = a0 < a1 ? a1 : a0;
+      const [x0, y0] = polar(cx, cy, r, s), [x1, y1] = polar(cx, cy, r, e);
+      const large = (e - s) > 180 ? 1 : 0;
+      return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+    };
+
     const grid = h('div.br-fx-grid');
-    MINI_KNOBS.forEach((k) => {
+    MINI_KNOBS.forEach((k, idx) => {
       const valEl = h('span.dj-knob-val', null, k.fmt(dj[k.id] || 0));
       const cc = ccOf(k.id);
-      const inp = h('input', {
-        type: 'range', min: k.min, max: k.max, step: k.step, value: dj[k.id] || 0,
-        oninput: (e) => {
-          dj[k.id] = parseFloat(e.target.value);
-          valEl.textContent = k.fmt(dj[k.id]);
-          if (HX.renderDj) HX.renderDj();
-        },
+      const gid = 'fxPrismG' + idx;
+      const svg = document.createElementNS ? document.createElementNS(svgNS, 'svg') : document.createElement('svg');
+      svg.setAttribute('viewBox', '0 0 80 80');
+      svg.setAttribute('class', 'fx-knob-svg');
+      svg.setAttribute('aria-hidden', 'true');
+      const ticks = [];
+      for (let i = 0; i <= 10; i++) {
+        const a = -135 + i * 27;
+        const [x0, y0] = polar(40, 40, 35.5, a), [x1, y1] = polar(40, 40, i % 5 === 0 ? 39 : 37.8, a);
+        ticks.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="fx-tick${i % 5 === 0 ? ' maj' : ''}"/>`);
+      }
+      svg.innerHTML = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#b098f0"/><stop offset="25%" stop-color="#d9967a"/><stop offset="50%" stop-color="#c8b37c"/><stop offset="75%" stop-color="#93b39a"/><stop offset="100%" stop-color="#8eaab8"/>
+      </linearGradient></defs>
+      ${ticks.join('')}
+      <path class="fx-arc-bg" d="${arcPath(40, 40, 31, -135, 135)}"/>
+      <path class="fx-arc-fg" stroke="url(#${gid})" d=""/>`;
+      const fgPath = svg.querySelector ? svg.querySelector('.fx-arc-fg') : null;
+      const cap = h('div.fx-cap', null, h('div.fx-cap-inner', null, h('span.fx-needle')));
+      const dial = h('div.fx-knob', {
+        role: 'slider', tabindex: '0',
+        'aria-label': `${busLabel} ${k.label}`,
+        'aria-valuemin': String(k.min), 'aria-valuemax': String(k.max),
+        'data-info': `${busLabel} · ${k.label} · drag up/down, Shift = fine, click = edit device, double-click = reset`,
+        style: { '--prism-delay': (-idx * 1.4) + 's' },
+      }, svg, cap);
+
+      const applyVal = (raw, notify) => {
+        const v = HX.clamp(Math.round(raw / k.step) * k.step, k.min, k.max);
+        const clean = Math.abs(v) < 1e-6 ? 0 : Math.round(v * 1000) / 1000;
+        dj[k.id] = clean;
+        const norm = (clean - k.min) / (k.max - k.min);
+        const deg = -135 + norm * 270;
+        if (cap.style && cap.style.setProperty) cap.style.setProperty('--deg', deg.toFixed(1) + 'deg');
+        const active = k.bi ? Math.abs(clean) >= 0.015 : norm > 0.005;
+        dial.classList.toggle('active', active);
+        if (fgPath) fgPath.setAttribute('d', k.bi ? arcPath(40, 40, 31, 0, deg) : arcPath(40, 40, 31, -135, deg));
+        valEl.textContent = k.fmt(clean);
+        dial.setAttribute('aria-valuenow', String(clean));
+        dial.setAttribute('aria-valuetext', k.fmt(clean));
+        if (notify && HX.renderDj) HX.renderDj();
+      };
+      applyVal(dj[k.id] || 0, false);
+
+      let clickTimer = null;
+      dial.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        dial.focus();
+        dial.classList.add('dragging');
+        const y0 = e.clientY, x0 = e.clientX, v0 = dj[k.id] || 0, span = k.max - k.min;
+        let moved = false;
+        const mv = (ev) => {
+          if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) >= 4) moved = true;
+          if (!moved) return;
+          const sens = ev.shiftKey ? 0.0018 : 0.0065;
+          applyVal(v0 + (y0 - ev.clientY) * sens * span, true);
+        };
+        const up = () => {
+          dial.classList.remove('dragging');
+          window.removeEventListener('pointermove', mv);
+          window.removeEventListener('pointerup', up);
+          if (!moved && HX.openDeviceForDjControl) {
+            clearTimeout(clickTimer);
+            clickTimer = setTimeout(() => { clickTimer = null; HX.openDeviceForDjControl(k.id); }, 210);
+          }
+        };
+        window.addEventListener('pointermove', mv);
+        window.addEventListener('pointerup', up);
       });
-      grid.append(h('div.br-fx-card', null,
-        h('div.dj-knob-head', null, h('span', null, k.label), cc ? h('span.dj-cc', null, cc) : null, valEl),
-        h('div.dj-map-tag', null, `${busLabel} · ${k.label}`),
-        inp));
+      dial.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+        applyVal(k.def, true);
+      });
+      dial.addEventListener('wheel', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const dir = e.deltaY < 0 ? 1 : -1;
+        applyVal((dj[k.id] || 0) + dir * (e.shiftKey ? 0.01 : 0.04) * (k.max - k.min), true);
+      }, { passive: false });
+      dial.addEventListener('keydown', (e) => {
+        const step = (e.shiftKey ? 0.01 : 0.05) * (k.max - k.min);
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); applyVal((dj[k.id] || 0) + step, true); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); applyVal((dj[k.id] || 0) - step, true); }
+        else if (e.key === 'Home') { e.preventDefault(); applyVal(k.min, true); }
+        else if (e.key === 'End') { e.preventDefault(); applyVal(k.max, true); }
+      });
+
+      grid.append(h('div.br-fx-card', { style: { '--prism-delay': (-idx * 1.4) + 's' } },
+        h('div.fx-card-top', null, h('span.fx-card-lbl', null, k.label), cc ? h('span.dj-cc', null, cc) : null),
+        dial,
+        valEl));
     });
+
     const faders = h('div.br-fx-faders');
-    MINI_FADERS.forEach((f) => {
+    MINI_FADERS.forEach((f, idx) => {
       const valEl = h('span.dj-knob-val', null, f.fmt(dj[f.id] || 0));
       const cc = ccOf(f.id);
-      const inp = h('input', {
-        type: 'range', min: f.min, max: f.max, step: f.step, value: dj[f.id] || 0,
-        oninput: (e) => {
-          dj[f.id] = parseFloat(e.target.value);
-          valEl.textContent = f.fmt(dj[f.id]);
-          if (HX.renderDj) HX.renderDj();
-        },
+      const fill = h('div.fx-fader-fill');
+      const thumb = h('div.fx-fader-cap');
+      const track = h('div.fx-fader-track', {
+        role: 'slider', tabindex: '0',
+        'aria-label': `${f.target} Level`,
+        'aria-valuemin': String(f.min), 'aria-valuemax': String(f.max),
+        'data-info': `${f.target} · Level · drag, click track, Shift = fine, double-click = default`,
+        style: { '--prism-delay': (-idx * 2.2) + 's' },
+      }, h('div.fx-fader-ticks', { 'aria-hidden': 'true' }), fill, thumb);
+
+      const applyFader = (raw, notify) => {
+        const v = HX.clamp(Math.round(raw / f.step) * f.step, f.min, f.max);
+        const clean = Math.round(v * 1000) / 1000;
+        dj[f.id] = clean;
+        const pct = ((clean - f.min) / (f.max - f.min)) * 100;
+        fill.style.height = pct.toFixed(1) + '%';
+        thumb.style.bottom = `calc(${pct.toFixed(1)}% - 9px)`;
+        track.classList.toggle('active', pct > 0.5);
+        valEl.textContent = f.fmt(clean);
+        track.setAttribute('aria-valuenow', String(clean));
+        track.setAttribute('aria-valuetext', f.fmt(clean));
+        if (notify && HX.renderDj) HX.renderDj();
+      };
+      applyFader(dj[f.id] || 0, false);
+
+      track.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        track.focus();
+        track.classList.add('dragging');
+        const setFromY = (cy) => {
+          const r = track.getBoundingClientRect();
+          const norm = HX.clamp((r.bottom - cy) / Math.max(1, r.height), 0, 1);
+          applyFader(f.min + norm * (f.max - f.min), true);
+        };
+        if (!e.target.closest('.fx-fader-cap')) setFromY(e.clientY);
+        const y0 = e.clientY, v0 = dj[f.id] || 0;
+        const mv = (ev) => {
+          if (ev.shiftKey) {
+            applyFader(v0 + (y0 - ev.clientY) * 0.002 * (f.max - f.min), true);
+          } else {
+            setFromY(ev.clientY);
+          }
+        };
+        const up = () => {
+          track.classList.remove('dragging');
+          window.removeEventListener('pointermove', mv);
+          window.removeEventListener('pointerup', up);
+        };
+        window.addEventListener('pointermove', mv);
+        window.addEventListener('pointerup', up);
       });
-      faders.append(h('div.br-fx-fader', null,
-        h('span.dj-fader-lbl', null, f.label),
+      track.addEventListener('dblclick', (e) => { e.stopPropagation(); applyFader(f.def, true); });
+      track.addEventListener('wheel', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const dir = e.deltaY < 0 ? 1 : -1;
+        applyFader((dj[f.id] || 0) + dir * (e.shiftKey ? 0.01 : 0.04) * (f.max - f.min), true);
+      }, { passive: false });
+      track.addEventListener('keydown', (e) => {
+        const step = (e.shiftKey ? 0.01 : 0.05) * (f.max - f.min);
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); applyFader((dj[f.id] || 0) + step, true); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); applyFader((dj[f.id] || 0) - step, true); }
+        else if (e.key === 'Home') { e.preventDefault(); applyFader(f.min, true); }
+        else if (e.key === 'End') { e.preventDefault(); applyFader(f.max, true); }
+      });
+
+      faders.append(h('div.br-fx-fader', { style: { '--prism-delay': (-idx * 2.2) + 's' } },
+        h('span.dj-fader-lbl', { title: f.target }, f.label),
         cc ? h('span.dj-cc', null, cc) : null,
-        inp,
-        valEl,
-        h('div.dj-map-tag', null, `${f.target} · Level`)));
+        track,
+        valEl));
     });
+
     box.append(
-      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+      h('div.fx-bus-bar', null,
         h('span.label', null, busLabel + ' bus'),
         h('button.btn', { type: 'button', onclick: () => { HX.toggleControls(false); HX.setView && HX.setView('dj'); }, 'data-info': 'Open DJ Mode, the full rack' }, 'Full DJ ↗')),
       grid,

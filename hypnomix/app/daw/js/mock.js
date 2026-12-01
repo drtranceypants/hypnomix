@@ -285,7 +285,7 @@
     const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -4.0, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat'), P('Feedback', 35, 0, 95, '%'), P('Mix', 100, 0, 100, '%')])], null);
     retDelay.isReturn = true; retDelay.height = 30;
     const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [dev('Limiter', 'limiter', [P('Gain', 3, 0, 24, 'dB'), P('Ceiling', -0.3, -6, 0, 'dBTP')])], null);
-    master.isMaster = true; master.height = 38;
+    master.isMaster = true; master.height = 64;
     const cues = [];
     for (let i = 0; i < 64; i++) {
       const tr = tracks[i % 8];
@@ -379,7 +379,7 @@
     const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -4.0, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat', { def: 0.75 }), P('Feedback', 35, 0, 95, '%', { def: 35 }), P('Low Cut', 220, 20, 1000, 'Hz', { log: true, def: 220 }), P('High Cut', 5800, 1000, 18000, 'Hz', { log: true, def: 5800 }), P('Spread', 60, 0, 100, '%', { def: 60 }), P('Mix', 100, 0, 100, '%', { def: 100 })])], null);
     retDelay.isReturn = true; retDelay.height = 30;
     const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [EQ([0.5, 0, 0, 0.8, 20]), dev('Bus Comp', 'comp', [P('Threshold', -10, -40, 0, 'dB'), P('Ratio', 2, 1, 20, ':1'), P('Attack', 30, 0.1, 100, 'ms', { log: true }), P('Release', 200, 10, 1000, 'ms', { log: true }), P('Makeup', 1, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]), dev('Limiter', 'limiter', [P('Gain', 4.5, 0, 24, 'dB', { def: 4.5 }), P('Ceiling', -0.3, -6, 0, 'dBTP', { def: -0.3 }), P('Release', 60, 1, 1000, 'ms', { log: true, def: 60 }), P('Lookahead', 1.5, 0, 10, 'ms', { def: 1.5 })])], null);
-    master.isMaster = true; master.height = 38;
+    master.isMaster = true; master.height = 64;
 
     const [lead, h1, h2, dr, bs, ky, gt] = t;
     clip(lead, 9, 8, 'Verse 1 A'); clip(lead, 17, 8, 'Verse 1 B');
@@ -903,7 +903,11 @@
     { pluginId: 'lv2:urn:ardour:a-delay', name: 'ACE Delay', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
       params: [P('Time', 250, 10, 1000, 'ms'), P('Feedback', 30, 0, 95, '%'), P('Mix', 20, 0, 100, '%')] },
     { pluginId: 'lv2:urn:hypnomix:saturator', name: 'HypnoMix Saturator', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
-      params: [P('Drive', 3, 0, 24, 'dB'), P('Mix', 50, 0, 100, '%')] },
+      params: [P('Drive', 3, 0, 24, 'dB'), P('Warmth', 35, 0, 100, '%'), P('Mix', 50, 0, 100, '%')] },
+    { pluginId: 'lv2:urn:hypnomix:distortion', name: 'HypnoMix Distortion', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Drive', 6, 0, 36, 'dB'), P('Tone', 4200, 400, 14000, 'Hz', { log: true }), P('Crunch', 30, 0, 100, '%'), P('Mix', 45, 0, 100, '%')] },
+    { pluginId: 'lv2:urn:hypnomix:chorus', name: 'HypnoMix Chorus', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
+      params: [P('Rate', 0.8, 0.1, 8, 'Hz'), P('Depth', 40, 0, 100, '%'), P('Mix', 35, 0, 100, '%')] },
   ];
 
   let rfxSeq = 0;
