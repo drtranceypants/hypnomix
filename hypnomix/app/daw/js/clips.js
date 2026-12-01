@@ -738,13 +738,14 @@
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
 
       const faderRow = h('div.sg-fader-row', null,
-        h('div.sg-fader-stage', null, r.fader, r.meter),
-        h('div.sg-ctl-col', null, r.vol, r.pan, h('div.sg-togs', null, r.m, r.s)));
+        h('div.sg-ctl-col', null, r.vol, r.pan, h('div.sg-togs', null, r.m, r.s)),
+        knobsRow,
+        h('div.sg-fader-stage', null, r.meter, r.fader));
 
       const cellEl = h('div.cell.trk-cell' + (HX.isTrackSelected(t.id) ? '.sel' : ''), {
         'data-tid': t.id,
         onpointerdown: (e) => { if (!e.target.closest || !e.target.closest('button')) HX.selectPress(e, t.id); },
-      }, knobsRow, faderRow);
+      }, faderRow);
       r.cell = cellEl;
       mix.append(cellEl);
       mixRefs[t.id] = r; sync(t);
@@ -758,12 +759,12 @@
     };
     HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
     mix.append(h('div.cell.master-cell', { style: { width: SCN + 'px', flexBasis: SCN + 'px' } },
-      h('div.sg-m-head', null, h('span.label', null, 'Master'), r.vol),
       h('div.sg-fader-row', null,
-        h('div.sg-fader-stage', null, r.fader, r.meter),
         h('div.sg-m-meta', null,
-          h('span.sg-m-sub', null, 'Out 1/2'),
-          h('span.sg-m-sub', null, 'Double-click 0 dB')))));
+          h('span.label', null, 'Master'),
+          r.vol,
+          h('span.sg-m-sub', null, 'Out 1/2')),
+        h('div.sg-fader-stage', null, r.meter, r.fader))));
     mixRefs[m.id] = r; sync(m);
     if (scrollBox) mix.scrollLeft = scrollBox.scrollLeft;
   }

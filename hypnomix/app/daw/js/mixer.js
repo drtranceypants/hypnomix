@@ -21,7 +21,7 @@
     const totalDevs = t.devices.length;
     const cap = Math.max(2, maxSlots || INS_DEFAULT_SLOTS);
     const needPager = totalDevs >= cap;
-    const perPage = needPager ? Math.max(1, cap - 1) : cap;
+    const perPage = needPager ? Math.max(1, cap - 2) : cap;
     const pages = Math.max(1, Math.ceil(totalDevs / perPage));
     const page = Math.min(pages - 1, Math.max(0, insPages[t.id] || 0));
     insPages[t.id] = page;
@@ -30,6 +30,7 @@
     const addSlot = () => h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, h('span.ins-lbl', null, '+ Add plugin'));
     if (needPager) {
       for (let i = slice.length; i < perPage; i++) ins.append(addSlot());
+      ins.append(addSlot());
       const goPage = (delta) => (e) => {
         e.stopPropagation();
         insPages[t.id] = (page + delta + pages) % pages;
@@ -38,8 +39,7 @@
       ins.append(h('div.ins-pager', null,
         h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Previous plugins page', 'data-info': 'Previous plugins page', onclick: goPage(-1) }, '‹'),
         h('button.ins-pg-ind', { type: 'button', 'aria-label': 'Plugins page ' + (page + 1) + ' of ' + pages, 'data-info': 'Page ' + (page + 1) + ' of ' + pages + ' (' + totalDevs + ' plugins) · click for next page', onclick: goPage(1) }, (page + 1) + '/' + pages),
-        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›'),
-        h('button.ins-pg-btn.ins-pg-add', { type: 'button', 'aria-label': 'Add plugin', 'data-info': 'Add plugin · open device chain', onclick: (e) => { e.stopPropagation(); show(); } }, '+ Add')));
+        h('button.ins-pg-btn', { type: 'button', 'aria-label': 'Next plugins page', 'data-info': 'Next plugins page', onclick: goPage(1) }, '›')));
     } else {
       const empties = Math.max(1, cap - slice.length);
       for (let i = 0; i < empties; i++) ins.append(addSlot());
@@ -196,12 +196,14 @@
       },
     });
     const widthCtl = h('label.hx-width-ctl', null, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal);
+    const streamAddEl = (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) ? HX.streamOut.renderAddButton() : null;
     const resetPkBtn = h('button.btn.ghost.mx-bar-btn', {
       type: 'button',
       'data-info': 'Reset peak holds on all mixer strips and Master',
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
-    const mxBar = h('div.mx-bar', null, filterInp, widthCtl, resetPkBtn);
+    const mxBarRight = h('div.mx-bar-right', null, streamAddEl, resetPkBtn);
+    const mxBar = h('div.mx-bar', null, filterInp, widthCtl, mxBarRight);
     const mxRow = h('div.mx-row');
     const mx = h('div.mx', null, mxRow);
     S.session.tracks.forEach((t, i) => {
@@ -218,7 +220,6 @@
     });
     mxRow.append(h('div.mx-gap'));
     mxRow.append(strip(S.session.master, 'M', 'master'));
-    if (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) mxRow.append(HX.streamOut.renderAddButton());
     const dBtn = h('button.tbtn.mx-delay-tog' + (showDelay ? '.on' : ''), {
       id: 'btnTrackDelay',
       type: 'button',
