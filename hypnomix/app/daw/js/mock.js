@@ -309,21 +309,76 @@
     clipSeq = 0;
     const t = [
       makeTrack('t1', 'Lead Vocal', 'vocal', 'audio', '#d9967a', -3.2, 0, [
-        EQ([-1.5, -2, 1.5, 2.5, 90]), COMP(-18, 3, 8, 120, 3), dev('De-esser', 'deess', [P('Freq', 6800, 3000, 12000, 'Hz', { log: true }), P('Amount', 4.5, 0, 12, 'dB')]),
-        dev('hx Smooth', 'hx', [P('Amount', 22, 0, 100, '%'), P('Focus', 3200, 1000, 8000, 'Hz', { log: true })]),
+        EQ([-1.5, -2, 1.5, 2.5, 90]), COMP(-18, 3, 8, 120, 3),
+        dev('De-esser', 'deess', [
+          P('Freq', 6800, 3000, 12000, 'Hz', { log: true, def: 6800 }),
+          P('Amount', 4.5, 0, 12, 'dB', { def: 4.5 }),
+          P('Threshold', -22, -48, 0, 'dB', { def: -22 }),
+          P('Q', 2.4, 0.5, 8, '', { def: 2.4 }),
+          P('Range', 8, 0, 18, 'dB', { def: 8 }),
+          P('Listen', 0, 0, 1, '', { toggle: true, def: 0 }),
+        ]),
+        dev('hx Smooth', 'hx', [
+          P('Amount', 22, 0, 100, '%', { def: 22 }),
+          P('Focus', 3200, 1000, 8000, 'Hz', { log: true, def: 3200 }),
+          P('Sharpness', 55, 0, 100, '%', { def: 55 }),
+          P('Selectivity', 60, 0, 100, '%', { def: 60 }),
+          P('Mix', 100, 0, 100, '%', { def: 100 }),
+          P('Delta', 0, 0, 1, '', { toggle: true, def: 0 }),
+        ]),
       ], -14),
       makeTrack('t2', 'Harmony 1', 'vocal', 'audio', '#d6a98c', -6.0, -0.32, [EQ([-3, -2.5, 0.5, 2, 140]), COMP(-20, 4, 6, 100, 4)], -10),
       makeTrack('t3', 'Harmony 2', 'vocal', 'audio', '#cdb48f', -8.5, 0.34, [EQ([-3, -2.5, 0.5, 2, 140]), COMP(-20, 4, 6, 100, 4)], -10),
-      makeTrack('t4', 'Drums', 'drums', 'audio', '#c8b37c', -4.0, 0, [EQ([2, -3, 1, 1.5, 30]), COMP(-14, 4, 20, 80, 2), dev('Saturator', 'sat', [P('Drive', 3.5, 0, 24, 'dB'), P('Color', 40, 0, 100, '%'), P('Mix', 35, 0, 100, '%')])], -24),
-      makeTrack('t5', 'Bass', 'bass', 'audio', '#93b39a', -5.5, 0, [EQ([1.5, -2, 0, -1, 35]), COMP(-16, 4, 15, 150, 2), dev('hx Sidechain', 'hx', [P('Key', 0, 0, 1, '', { labels: ['Drums', 'Kick'] }), P('Depth', 0, 0, 12, 'dB'), P('Release', 90, 20, 400, 'ms')])], null),
-      makeTrack('t6', 'Keys', 'keys', 'midi', '#8eaab8', -9.0, -0.12, [dev('Electric Piano', 'instrument', [P('Tone', 45, 0, 100, '%'), P('Tremolo', 18, 0, 100, '%'), P('Release', 420, 50, 2000, 'ms', { log: true })]), EQ([-2, -1, -1.5, 1, 80])], -16),
-      makeTrack('t7', 'Guitar', 'guitar', 'audio', '#a9a0c4', -8.0, 0.4, [EQ([-4, -1, 1, 1, 110]), COMP(-18, 2.5, 12, 160, 2), dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat'), P('Feedback', 28, 0, 95, '%'), P('Mix', 14, 0, 100, '%')])], -18),
+      makeTrack('t4', 'Drums', 'drums', 'audio', '#c8b37c', -4.0, 0, [
+        EQ([2, -3, 1, 1.5, 30]), COMP(-14, 4, 20, 80, 2),
+        dev('Saturator', 'sat', [
+          P('Drive', 3.5, 0, 24, 'dB', { def: 3.5 }),
+          P('Color', 40, 0, 100, '%', { def: 40 }),
+          P('Tone', 0, -12, 12, 'dB', { def: 0 }),
+          P('Bias', 15, 0, 100, '%', { def: 15 }),
+          P('Output', -1.5, -12, 12, 'dB', { def: -1.5 }),
+          P('Mix', 35, 0, 100, '%', { def: 35 }),
+        ]),
+      ], -24),
+      makeTrack('t5', 'Bass', 'bass', 'audio', '#93b39a', -5.5, 0, [
+        EQ([1.5, -2, 0, -1, 35]), COMP(-16, 4, 15, 150, 2),
+        dev('hx Sidechain', 'hx', [
+          P('Key', 0, 0, 1, '', { labels: ['Drums', 'Kick'], def: 0 }),
+          P('Depth', 0, 0, 12, 'dB', { def: 0 }),
+          P('Attack', 5, 0.5, 50, 'ms', { log: true, def: 5 }),
+          P('Hold', 18, 0, 120, 'ms', { def: 18 }),
+          P('Release', 90, 20, 400, 'ms', { def: 90 }),
+          P('Curve', 50, 0, 100, '%', { def: 50 }),
+        ]),
+      ], null),
+      makeTrack('t6', 'Keys', 'keys', 'midi', '#8eaab8', -9.0, -0.12, [
+        dev('Electric Piano', 'instrument', [
+          P('Tone', 45, 0, 100, '%', { def: 45 }),
+          P('Tine', 55, 0, 100, '%', { def: 55 }),
+          P('Drive', 18, 0, 100, '%', { def: 18 }),
+          P('Tremolo', 18, 0, 100, '%', { def: 18 }),
+          P('Rate', 4.2, 0.5, 12, 'Hz', { def: 4.2 }),
+          P('Release', 420, 50, 2000, 'ms', { log: true, def: 420 }),
+        ]),
+        EQ([-2, -1, -1.5, 1, 80]),
+      ], -16),
+      makeTrack('t7', 'Guitar', 'guitar', 'audio', '#a9a0c4', -8.0, 0.4, [
+        EQ([-4, -1, 1, 1, 110]), COMP(-18, 2.5, 12, 160, 2),
+        dev('ACE Delay', 'delay', [
+          P('Time', 0.75, 0.125, 2, 'beat', { def: 0.75 }),
+          P('Feedback', 28, 0, 95, '%', { def: 28 }),
+          P('Low Cut', 180, 20, 1000, 'Hz', { log: true, def: 180 }),
+          P('High Cut', 6800, 1000, 18000, 'Hz', { log: true, def: 6800 }),
+          P('Spread', 45, 0, 100, '%', { def: 45 }),
+          P('Mix', 14, 0, 100, '%', { def: 14 }),
+        ]),
+      ], -18),
     ];
     const ret = makeTrack('r1', 'Reverb', 'return', 'bus', '#9aa3ad', -2.0, 0, [dev('ACE Reverb', 'reverb', [P('Size', 64, 0, 100, '%'), P('Decay', 2.4, 0.2, 10, 's', { log: true }), P('Pre-delay', 22, 0, 200, 'ms'), P('Damping', 55, 0, 100, '%'), P('Mix', 100, 0, 100, '%')]), EQ([-6, -1, 0, -3, 220])], null);
     ret.isReturn = true; ret.height = 30;
-    const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -4.0, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat'), P('Feedback', 35, 0, 95, '%'), P('Mix', 100, 0, 100, '%')])], null);
+    const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -4.0, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat', { def: 0.75 }), P('Feedback', 35, 0, 95, '%', { def: 35 }), P('Low Cut', 220, 20, 1000, 'Hz', { log: true, def: 220 }), P('High Cut', 5800, 1000, 18000, 'Hz', { log: true, def: 5800 }), P('Spread', 60, 0, 100, '%', { def: 60 }), P('Mix', 100, 0, 100, '%', { def: 100 })])], null);
     retDelay.isReturn = true; retDelay.height = 30;
-    const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [EQ([0.5, 0, 0, 0.8, 20]), dev('Bus Comp', 'comp', [P('Threshold', -10, -40, 0, 'dB'), P('Ratio', 2, 1, 20, ':1'), P('Attack', 30, 0.1, 100, 'ms', { log: true }), P('Release', 200, 10, 1000, 'ms', { log: true }), P('Makeup', 1, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]), dev('Limiter', 'limiter', [P('Gain', 4.5, 0, 24, 'dB'), P('Ceiling', -0.3, -6, 0, 'dBTP'), P('Release', 60, 1, 1000, 'ms', { log: true })])], null);
+    const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [EQ([0.5, 0, 0, 0.8, 20]), dev('Bus Comp', 'comp', [P('Threshold', -10, -40, 0, 'dB'), P('Ratio', 2, 1, 20, ':1'), P('Attack', 30, 0.1, 100, 'ms', { log: true }), P('Release', 200, 10, 1000, 'ms', { log: true }), P('Makeup', 1, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]), dev('Limiter', 'limiter', [P('Gain', 4.5, 0, 24, 'dB', { def: 4.5 }), P('Ceiling', -0.3, -6, 0, 'dBTP', { def: -0.3 }), P('Release', 60, 1, 1000, 'ms', { log: true, def: 60 }), P('Lookahead', 1.5, 0, 10, 'ms', { def: 1.5 })])], null);
     master.isMaster = true; master.height = 38;
 
     const [lead, h1, h2, dr, bs, ky, gt] = t;

@@ -66,8 +66,7 @@
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
     if (HX.api.inApp) HX.api.post('/api/chat/preview', { end: true, why: 'the page was opened' }).catch(() => {});
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
-    sys('Demo assistant: replies are scripted (js/assistant.js)' + (HX.api.inApp ? '; the real Assistant takes over when a model key is set (Assistant tab) and the engine is connected' : '') + '. What it proposes is shown as a change card and only happens when you press Approve; every approved change is one undo step in this view (⌘Z).');
-    ai('Hi. I can see <b>' + HX.esc(S.session.name) + '</b>: ' + S.session.tracks.length + ' tracks, a ' + HX.esc(S.session.returns.map((r) => r.name).join(', ')) + ' return, ' + S.session.tempo + ' BPM. Try one:', ['Make the lead vocal sit forward', 'More space on the harmonies', 'Check the vocal levels line to line', 'Turn the keys down 2 dB', 'Scan the mix'], [{ tool: 'session_get_info', label: 'session_get_info' }, { tool: 'tracks_list', label: 'tracks_list' }, { tool: 'markers_list', label: 'markers_list' }]);
+    ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. Try one:', ['Make the lead vocal sit forward', 'More space on the harmonies', 'Check the vocal levels line to line', 'Turn the keys down 2 dB', 'Scan the mix']);
     greeting = msgs[msgs.length - 1];
     renderBody();
   };
@@ -440,7 +439,7 @@
     return x.split('\n').map((l) => /^\s*#{1,6} /.test(l) ? '<b>' + l.replace(/^\s*#{1,6} /, '') + '</b>' : /^\s*[-*] /.test(l) ? '• ' + l.replace(/^\s*[-*] /, '') : l).join('<br>');
   }
   function renderReal() {
-    if (!R.items.length) body.append(h('div.msg.sys', null, 'The Assistant (' + R.label + ') sees this session through the engine. It reads first, and asks before every change.'));
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about this session:', chips: ['Summarize this mix', 'Check the vocal levels', 'What needs EQ cleanup?', 'Scan the mix'] }));
     R.items.forEach((it) => {
       if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
       else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));

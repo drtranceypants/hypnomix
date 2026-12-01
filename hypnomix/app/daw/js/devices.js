@@ -629,6 +629,8 @@
        and nothing is behind a button; past FOLD controls the groups after the first fold to their names. */
     if (d.real && !d.params.length) body.append(h('span.label', null, d.loaded ? 'No input controls' : 'Loading parameters…'));
     const groups = groupParams(d);
+    const compactCard = !vk && !tk && groups.length === 1 && groups[0].items.length <= 4;
+    if (compactCard) body.classList.add('compact');
     const fold = d.params.length > FOLD && groups.length > 1;
     groups.forEach((g, gi) => {
       const og = d.openGroups && d.openGroups[g.name];   // a group the person shut stays shut after "All"
@@ -640,7 +642,8 @@
         box.append(hd);
       }
       if (open) {
-        const ps = h('div.params', { style: { '--rows': Math.min(ROWS, g.items.length) } });
+        const rows = compactCard ? (g.items.length <= 3 ? 1 : 2) : (g.items.length <= 6 ? Math.min(2, g.items.length) : Math.min(ROWS, g.items.length));
+        const ps = h('div.params', { style: { '--rows': rows } });
         g.items.forEach((x) => ps.append(control(t, d, di, x.p, x.pi, el, x.short || x.p.n)));
         box.append(ps);
       }
@@ -756,7 +759,7 @@
   const REAL_VIZ = { 'urn:ardour:a-eq': 'realeq', 'urn:ardour:a-comp': 'realdyn', 'urn:ardour:a-comp#stereo': 'realdyn', 'urn:ardour:a-exp': 'realdyn', 'urn:ardour:a-exp#stereo': 'realdyn' };
   function vizKind(d) {
     if (d.real) return (d.loaded && REAL_VIZ[d.uid]) || null;
-    return ['eq', 'comp', 'reverb', 'limiter'].includes(d.kind) ? d.kind : null;
+    return ['eq', 'comp', 'reverb', 'limiter', 'deess', 'hx', 'sat', 'delay', 'instrument'].includes(d.kind) ? d.kind : null;
   }
   const pval = (d, name, dflt) => { const p = d.params.find((q) => q.n === name); return p ? p.v : dflt; };
   /* the stock EQ's curve from its settings: a low shelf and a high shelf (Q 0.707), four bells (bandwidth in
@@ -1008,7 +1011,8 @@
       for (let k = 1; k < 4; k++) { ctx.beginPath(); ctx.moveTo(k * w / 4 + 0.5, 0); ctx.lineTo(k * w / 4 + 0.5, hh); ctx.moveTo(0, k * hh / 4 + 0.5); ctx.lineTo(w, k * hh / 4 + 0.5); ctx.stroke(); }
       ctx.beginPath(); ctx.strokeStyle = tx3; ctx.setLineDash([2, 3]); ctx.moveTo(0, hh); ctx.lineTo(w, 0); ctx.stroke(); ctx.setLineDash([]);
       if (d.kind === 'comp' || d.kind === 'limiter') {
-        const thr = d.kind === 'comp' ? d.params[0].v : d.params[1].v - d.params[0].v, ratio = d.kind === 'comp' ? d.params[1].v : 30;
+        const thr = d.kind === 'comp' ? pval(d, 'Threshold', -18) : pval(d, 'Ceiling', -0.3) - pval(d, 'Gain', 0);
+        const ratio = d.kind === 'comp' ? Math.max(1, pval(d, 'Ratio', 3)) : 30;
         ctx.beginPath();
         for (let x = 0; x <= w; x++) { const inDb = -48 + (x / w) * 48; const outDb = inDb < thr ? inDb : thr + (inDb - thr) / ratio; const y = hh - ((outDb + 48) / 48) * hh; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
         ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
@@ -1017,11 +1021,179 @@
       if (st && st.kind === 'dynamics') drawDynamicsTrace(ctx, w, hh, st, acc, tx3);
       cv._gr = true;
     } else if (d.kind === 'reverb') {
-      const size = d.params[0].v / 100, decay = d.params[1].v, pre = d.params[2].v;
+      const size = pval(d, 'Size', 64) / 100, decay = Math.max(0.1, pval(d, 'Decay', 2.4)), pre = pval(d, 'Pre-delay', 20);
       ctx.fillStyle = acc;
       const x0 = (pre / 1000) * w * 3;
       for (let x = Math.floor(x0); x < w; x += 2) { const tt = (x - x0) / w * 3; const a = Math.exp(-tt * (6.9 / decay)) * (0.55 + 0.45 * size); const r = Math.sin(x * 12.9898) * 43758.5453; const n = 0.55 + 0.45 * (r - Math.floor(r)); ctx.globalAlpha = 0.7; ctx.fillRect(x, hh - a * n * (hh - 6), 1, a * n * (hh - 6)); }
       ctx.globalAlpha = 1; ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono'); ctx.fillText('RT60 ' + decay.toFixed(1) + ' s', 4, 11);
+    } else if (d.kind === 'deess') {
+      const freq = pval(d, 'Freq', 6800), amt = pval(d, 'Amount', 4.5), thr = pval(d, 'Threshold', -22), q = Math.max(0.5, pval(d, 'Q', 2.4)), range = pval(d, 'Range', 8), listen = pval(d, 'Listen', 0) > 0.5;
+      const fMin = 500, fMax = 16000, logSpan = Math.log10(fMax / fMin);
+      const X = (f) => HX.clamp(Math.log10(Math.max(fMin, f) / fMin) / logSpan, 0, 1) * w;
+      [1000, 3000, 6000, 12000].forEach((f) => { const x = Math.round(X(f)) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); });
+      const baseY = Math.round(hh * 0.28) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, baseY); ctx.lineTo(w, baseY); ctx.stroke();
+      /* focus sibilance band highlight */
+      const fx = X(freq), bw = Math.max(10, w / (q * 2.4));
+      ctx.fillStyle = acc; ctx.globalAlpha = listen ? 0.2 : 0.08; ctx.fillRect(fx - bw / 2, 0, bw, hh); ctx.globalAlpha = 1;
+      /* threshold dashed line */
+      const thrY = HX.clamp(baseY + ((-thr) / 48) * (hh * 0.62), baseY + 6, hh - 14);
+      ctx.beginPath(); ctx.strokeStyle = tx3; ctx.setLineDash([2, 3]); ctx.moveTo(0, thrY); ctx.lineTo(w, thrY); ctx.stroke(); ctx.setLineDash([]);
+      /* dynamic reduction notch curve */
+      const dipDb = Math.min(amt, range || amt);
+      ctx.beginPath();
+      for (let x = 0; x <= w; x++) {
+        const f = fMin * Math.pow(fMax / fMin, x / w);
+        const oct = Math.log2(f / freq);
+        const shape = Math.exp(-Math.pow(oct * q * 1.4, 2));
+        const y = listen ? (hh - 14) - shape * (hh * 0.58) : baseY + (dipDb / 14) * (hh * 0.56) * shape;
+        x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.lineTo(w, listen ? hh - 14 : baseY); ctx.lineTo(0, listen ? hh - 14 : baseY); ctx.closePath();
+      ctx.fillStyle = acc; ctx.globalAlpha = 0.16; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(fx, listen ? (hh - 14) - hh * 0.58 : baseY + (dipDb / 14) * (hh * 0.56), 3, 0, Math.PI * 2); ctx.fillStyle = acc; ctx.fill();
+      ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono');
+      ctx.fillText((freq / 1000).toFixed(1) + 'k Hz · -' + dipDb.toFixed(1) + ' dB' + (listen ? ' · LISTEN' : ''), 4, 11);
+      ctx.fillText('1k', X(1000) + 2, hh - 3); ctx.fillText('6k', X(6000) + 2, hh - 3); ctx.fillText('12k', X(12000) + 2, hh - 3);
+    } else if (d.kind === 'hx') {
+      const aiCol = d.on ? (HX.css('--ai') || acc) : tx3;
+      if (/sidechain/i.test(d.name || '')) {
+        const depth = pval(d, 'Depth', 0), att = pval(d, 'Attack', 5), hold = pval(d, 'Hold', 18), rel = pval(d, 'Release', 90), curve = pval(d, 'Curve', 50) / 100;
+        const kp = d.params.find((q) => q.n === 'Key');
+        const keyLbl = (kp && kp.labels && kp.labels[Math.round(kp.v)]) || 'Key';
+        for (let b = 1; b < 4; b++) { const x = Math.round((b / 4) * w) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); }
+        const topY = Math.round(hh * 0.22) + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, topY); ctx.lineTo(w, topY); ctx.stroke();
+        const attF = HX.clamp(att / 400, 0.015, 0.16), holdF = HX.clamp(hold / 450, 0.01, 0.22), relF = HX.clamp(rel / 460, 0.12, 0.68);
+        const dipPx = HX.clamp(depth / 12, 0, 1) * (hh * 0.64);
+        ctx.beginPath();
+        for (let x = 0; x <= w; x++) {
+          const ph = ((x / w) * 2) % 1;
+          let g = 0;
+          if (ph < attF) g = ph / attF;
+          else if (ph < attF + holdF) g = 1;
+          else if (ph < attF + holdF + relF) {
+            const u = (ph - attF - holdF) / relF;
+            g = Math.pow(1 - u, 0.7 + curve * 2.2);
+          }
+          const y = topY + g * dipPx;
+          x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        }
+        ctx.strokeStyle = aiCol; ctx.lineWidth = 1.6; ctx.stroke();
+        ctx.lineTo(w, topY); ctx.lineTo(0, topY); ctx.closePath();
+        ctx.fillStyle = aiCol; ctx.globalAlpha = 0.18; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono');
+        ctx.fillText(keyLbl + ' · -' + depth.toFixed(1) + ' dB', 4, 11);
+        ctx.fillText('1', 3, hh - 3); ctx.fillText('2', w * 0.25 + 3, hh - 3); ctx.fillText('3', w * 0.5 + 3, hh - 3); ctx.fillText('4', w * 0.75 + 3, hh - 3);
+      } else {
+        const amt = pval(d, 'Amount', 22) / 100, focus = pval(d, 'Focus', 3200), sharp = pval(d, 'Sharpness', 55) / 100, sel = pval(d, 'Selectivity', 60) / 100, mix = pval(d, 'Mix', 100) / 100, delta = pval(d, 'Delta', 0) > 0.5;
+        const fMin = 200, fMax = 16000, logSpan = Math.log10(fMax / fMin);
+        const X = (f) => HX.clamp(Math.log10(Math.max(fMin, f) / fMin) / logSpan, 0, 1) * w;
+        [500, 1000, 3000, 10000].forEach((f) => { const x = Math.round(X(f)) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); });
+        const baseY = Math.round(hh * 0.32) + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, baseY); ctx.lineTo(w, baseY); ctx.stroke();
+        /* subtle harsh-resonance reference trace */
+        const peaks = [0.72, 1.0, 1.38, 1.85];
+        ctx.beginPath();
+        for (let x = 0; x <= w; x++) {
+          const f = fMin * Math.pow(fMax / fMin, x / w);
+          let pk = 0;
+          peaks.forEach((m, idx) => { const oct = Math.log2(f / (focus * m)); pk += (idx === 1 ? 1 : 0.65) * Math.exp(-Math.pow(oct * (3.2 + sharp * 3.5), 2)); });
+          const y = baseY - pk * (hh * 0.22);
+          x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        }
+        ctx.strokeStyle = tx3; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
+        /* dynamic resonance-smoothing attenuation curve */
+        const eff = amt * mix;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x++) {
+          const f = fMin * Math.pow(fMax / fMin, x / w);
+          const env = Math.exp(-Math.pow(Math.log2(f / focus) * (0.9 + sel * 1.4), 2));
+          let cut = 0;
+          peaks.forEach((m, idx) => { const oct = Math.log2(f / (focus * m)); cut += (idx === 1 ? 1 : 0.65) * Math.exp(-Math.pow(oct * (2.6 + sharp * 4), 2)); });
+          const dip = env * (0.35 + 0.65 * cut) * eff * (hh * 0.56);
+          const y = delta ? (hh - 14) - dip : baseY + dip;
+          x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        }
+        ctx.strokeStyle = aiCol; ctx.lineWidth = 1.6; ctx.stroke();
+        ctx.lineTo(w, delta ? hh - 14 : baseY); ctx.lineTo(0, delta ? hh - 14 : baseY); ctx.closePath();
+        ctx.fillStyle = aiCol; ctx.globalAlpha = 0.18; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono');
+        ctx.fillText((focus / 1000).toFixed(1) + 'k Hz · ' + Math.round(amt * 100) + '%' + (delta ? ' · DELTA' : ''), 4, 11);
+        ctx.fillText('1k', X(1000) + 2, hh - 3); ctx.fillText('3k', X(3000) + 2, hh - 3); ctx.fillText('10k', X(10000) + 2, hh - 3);
+      }
+    } else if (d.kind === 'sat') {
+      const drive = pval(d, 'Drive', 3.5), color = pval(d, 'Color', 40) / 100, bias = pval(d, 'Bias', 15) / 100, mix = pval(d, 'Mix', 35) / 100;
+      const cx = Math.round(w / 2) + 0.5, cy = Math.round(hh / 2) + 0.5;
+      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, hh); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+      ctx.beginPath(); ctx.strokeStyle = tx3; ctx.setLineDash([2, 3]); ctx.moveTo(8, hh - 8); ctx.lineTo(w - 8, 8); ctx.stroke(); ctx.setLineDash([]);
+      const gain = Math.pow(10, drive / 20), bOff = bias * 0.45, norm = Math.tanh(gain + bOff) || 1;
+      ctx.beginPath();
+      for (let x = 8; x <= w - 8; x++) {
+        const u = ((x - 8) / (w - 16)) * 2 - 1;
+        const shaped = (Math.tanh(u * gain + bOff) - Math.tanh(bOff)) / norm;
+        const out = u * (1 - mix) + shaped * mix;
+        const y = hh / 2 - HX.clamp(out, -1, 1) * (hh / 2 - 8);
+        x === 8 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.7; ctx.stroke();
+      /* subtle harmonic warmth bars in lower right */
+      const hCount = 5;
+      for (let i = 0; i < hCount; i++) {
+        const hAmt = HX.clamp((drive / 24) * (0.4 + 0.6 * color) * Math.pow(0.72, i) * (i % 2 === 1 ? (0.4 + bias) : 1), 0.05, 1);
+        const bh = hAmt * (hh * 0.34);
+        ctx.fillStyle = acc; ctx.globalAlpha = 0.25 + 0.35 * (1 - i / hCount);
+        ctx.fillRect(w - 42 + i * 7, hh - 6 - bh, 4, bh);
+      }
+      ctx.globalAlpha = 1; ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono');
+      ctx.fillText('+' + drive.toFixed(1) + ' dB · ' + Math.round(mix * 100) + '%', 4, 11);
+    } else if (d.kind === 'delay') {
+      const time = Math.max(0.125, pval(d, 'Time', 0.75)), fb = HX.clamp(pval(d, 'Feedback', 28) / 100, 0, 0.96), spread = pval(d, 'Spread', 45) / 100, mix = pval(d, 'Mix', 20) / 100;
+      const beats = 4;
+      for (let b = 1; b < beats; b++) { const x = Math.round((b / beats) * w) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke(); }
+      const midY = Math.round(hh * 0.55) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, midY); ctx.lineTo(w, midY); ctx.stroke();
+      /* dry impulse + decaying stereo echo taps */
+      ctx.fillStyle = tx3; ctx.fillRect(6, midY - hh * 0.32, 3, hh * 0.64);
+      let amp = Math.max(0.28, 0.35 + 0.65 * mix);
+      for (let k = 1; k <= 12; k++) {
+        const bt = k * time; if (bt > beats) break;
+        const x = 6 + (bt / beats) * (w - 14);
+        const hBar = amp * (hh * 0.34);
+        const dir = k % 2 === 0 ? 1 : -1;
+        const off = dir * spread * 6;
+        ctx.fillStyle = acc; ctx.globalAlpha = HX.clamp(0.28 + amp * 0.68, 0.15, 0.95);
+        ctx.fillRect(Math.round(x) - 1, midY - hBar + off * 0.3, 3, hBar * 2);
+        amp *= Math.max(0.15, fb);
+      }
+      ctx.globalAlpha = 1; ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono');
+      ctx.fillText(time.toFixed(2) + ' beat · ' + Math.round(fb * 100) + '% fb', 4, 11);
+      ctx.fillText('1b', w * 0.25 + 2, hh - 3); ctx.fillText('2b', w * 0.5 + 2, hh - 3); ctx.fillText('3b', w * 0.75 + 2, hh - 3);
+    } else if (d.kind === 'instrument') {
+      const tone = pval(d, 'Tone', 45) / 100, tine = pval(d, 'Tine', 55) / 100, trem = pval(d, 'Tremolo', 18) / 100, rate = pval(d, 'Rate', 4.2), rel = pval(d, 'Release', 420);
+      for (let k = 1; k < 4; k++) { const y = Math.round((k / 4) * hh) + 0.5; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+      /* harmonic spectrum bars on left half, tremolo-modulated decay envelope across full width */
+      const bars = 12, bw = Math.max(3, (w - 20) / bars - 3);
+      for (let i = 0; i < bars; i++) {
+        const falloff = Math.pow(0.68 + 0.26 * tone, i) * (i >= 4 ? (0.45 + 0.75 * tine) : 1);
+        const bh = HX.clamp(falloff, 0.08, 0.95) * (hh * 0.56);
+        ctx.fillStyle = acc; ctx.globalAlpha = 0.2;
+        ctx.fillRect(10 + i * (bw + 3), hh - 14 - bh, bw, bh);
+      }
+      ctx.globalAlpha = 1;
+      const tau = HX.clamp(rel / 750, 0.25, 2.8);
+      ctx.beginPath();
+      for (let x = 0; x <= w; x++) {
+        const u = x / w;
+        const env = (u < 0.05 ? u / 0.05 : Math.exp(-(u - 0.05) * (2.6 / tau)));
+        const mod = 1 - trem * 0.45 * (0.5 - 0.5 * Math.cos(u * rate * Math.PI * 2.2));
+        const y = (hh - 14) - env * mod * (hh * 0.64);
+        x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.fillStyle = tx3; ctx.font = '9px ' + HX.css('--mono');
+      ctx.fillText('Tone ' + Math.round(tone * 100) + '% · ' + Math.round(rel) + ' ms', 4, 11);
     }
   }
 

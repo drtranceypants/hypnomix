@@ -254,12 +254,12 @@
       t.isMaster ? null : h('button.s-del', { 'data-info': 'Delete ' + t.name + ' (asks first)', 'aria-label': 'Delete ' + t.name, onclick: (e) => { e.stopPropagation(); HX.deleteTrack(t); } }, '×'));
     el.append(name);
     bindReorder(name, el, t, group);
-    // inserts
-    const ins = h('div.s-sec');
+    // inserts: show active devices + at most one empty add-plugin slot so strips stay compact
+    const ins = h('div.s-sec.s-ins');
     const show = () => { HX.select(t.id); S.ui.bottom = 'devices'; HX.emit('bottom'); };
     t.devices.slice(0, 6).forEach((d) => ins.append(h('div.ins' + (d.on ? '' : '.off'), { 'data-info': d.name + ' · click to show in the device chain', onclick: show }, h('i'), d.name)));
     if (t.devices.length > 6) ins.append(h('div.ins.more', { onclick: show, 'data-info': 'Show every device' }, '+' + (t.devices.length - 6) + ' more'));
-    for (let i = t.devices.length; i < 6; i++) ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Empty device slot · click to open device chain' }, '+ Slot ' + (i + 1)));
+    else ins.append(h('div.ins.empty', { onclick: show, 'data-info': 'Add plugin · click to open device chain' }, '+ Add plugin'));
 
     // 3-band channel EQ knobs (HI / MID / LO, Ableton-style)
     t.eq = t.eq || { hi: 0, mid: 0, lo: 0 };
@@ -282,8 +282,7 @@
       k.ondblclick = (e) => { e.stopPropagation(); t.eq[band] = 0; k.style.setProperty('--v', '0.5'); vEl.textContent = '+0.0'; };
       eqSec.append(h('div.eq-col', null, h('span.label', null, lbl), k, vEl));
     });
-    el.append(ins, eqSec);
-    el.append(ins);
+    el.append(eqSec, ins);
     // sends + pan
     const sp = h('div.s-sec');
     r.sends = [];
