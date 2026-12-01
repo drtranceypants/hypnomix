@@ -16,13 +16,14 @@ class TestUiTextScale(unittest.TestCase):
         self.assertNotIn('id="btnScale"', html)
         self.assertIn("hx_ui_scale", html)
         self.assertIn("document.documentElement.dataset.scale", html)
-        self.assertIn("sc = 'comfortable'", html)
+        self.assertIn("sc = 'xlarge'", html)
 
     def test_daw_css_defines_comfortable_default_and_compact_without_touching_track_height(self):
         css = (DAW / "css" / "app.css").read_text(encoding="utf-8")
-        self.assertIn("--ui-scale: 1.15;", css)
+        self.assertIn("--ui-scale: 1.45;", css)
         self.assertIn(':root[data-scale="comfortable"] { --ui-scale: 1.15; }', css)
         self.assertIn(':root[data-scale="compact"] { --ui-scale: 1; }', css)
+        self.assertIn(':root[data-scale="xlarge"] { --ui-scale: 1.45; }', css)
         # Base readability bumped: --fs-xs >= 11px, --fs-s >= 12px, --fs-m >= 13px
         m_s = re.search(r"--fs-s:\s*calc\((\d+(?:\.\d+)?)px\s*\*\s*var\(--ui-scale\)\)", css)
         self.assertIsNotNone(m_s)
@@ -47,14 +48,15 @@ class TestUiTextScale(unittest.TestCase):
         self.assertIn("'UI size: Comfortable or Compact', keys: 'Preferences'", js)
 
     def test_main_app_ui_has_preferences_scale_and_no_header_zoom(self):
-        self.assertIn("--ui-scale:1.15", PAGE)
+        self.assertIn("--ui-scale:1.45", PAGE)
         self.assertIn(":root[data-scale=comfortable]{--ui-scale:1.15}", PAGE)
         self.assertIn(":root[data-scale=compact]{--ui-scale:1}", PAGE)
+        self.assertIn(":root[data-scale=xlarge]{--ui-scale:1.45}", PAGE)
         self.assertNotIn('id="btnScale"', PAGE)
         self.assertNotIn("function stepScale(", PAGE)
         self.assertNotIn("function cycleScale(", PAGE)
         self.assertIn('id="pf-scale"', PAGE)
-        self.assertIn("Comfortable (Default)", PAGE)
+        self.assertIn("Extra Large (145%, Default)", PAGE)
         self.assertIn("Compact", PAGE)
         self.assertIn("hx_ui_scale", PAGE)
         self.assertIn("document.documentElement.dataset.scale", PAGE)

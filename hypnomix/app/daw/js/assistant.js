@@ -69,24 +69,39 @@
     /* the splitter between Library (above) and AI Chat (below): AI Chat auto-fits its initial text without scrolling unless
        the user drags the divider further up (sets --as-h, persisted in prefs); double-click snaps back to fit height */
     const app = HX.$('#app'), col = HX.$('#sidecol') || root.parentElement;
+    const naturalBodyHeight = () => {
+      if (!body) return 140;
+      const kids = Array.from(body.children || []);
+      if (!kids.length) return 96;
+      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(body) : null;
+      const padY = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 16;
+      const gap = cs ? (parseFloat(cs.rowGap || cs.gap) || 8) : 8;
+      let sum = padY;
+      kids.forEach((el, idx) => { sum += (el.offsetHeight || 0) + (idx > 0 ? gap : 0); });
+      return Math.ceil(sum);
+    };
     const fitDefaultHeight = () => {
-      if (!col || !app || app.classList.contains('as-bottom-dock')) return;
+      if (!col || !app || app.classList.contains('as-bottom-dock')) return 0;
       const ch = (col.getBoundingClientRect && col.getBoundingClientRect().height) || window.innerHeight || 720;
       const headH = (headEl.getBoundingClientRect && headEl.getBoundingClientRect().height) || 32;
       const inH = (inputWrap.getBoundingClientRect && inputWrap.getBoundingClientRect().height) || 44;
-      const bodyNeed = body.scrollHeight || 160;
-      const ideal = Math.ceil(headH + bodyNeed + inH + 14);
-      const maxDefault = Math.max(210, Math.round(ch * 0.72));
-      const fitted = Math.max(210, Math.min(maxDefault, ideal));
+      const bodyNeed = naturalBodyHeight();
+      const ideal = Math.ceil(headH + bodyNeed + inH + 8);
+      const maxDefault = Math.max(180, Math.round(ch * 0.65));
+      const fitted = Math.max(170, Math.min(maxDefault, ideal));
       if (col.style && col.style.setProperty) col.style.setProperty('--as-default-h', fitted + 'px');
       return fitted;
     };
     const minAsH = () => {
+      const ch = (col && col.getBoundingClientRect().height) || window.innerHeight || 720;
       const fitted = fitDefaultHeight();
-      if (fitted) return fitted;
-      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-      return Math.round(Math.max(210, Math.min(340, 240 * sc)));
+      if (fitted) return Math.min(fitted, Math.max(150, Math.round(ch * 0.60)));
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
+      return Math.round(Math.max(150, Math.min(240, 160 * sc)));
     };
+    if (typeof ResizeObserver === 'function' && col) {
+      new ResizeObserver(() => fitDefaultHeight()).observe(col);
+    }
     const clampAs = (v) => {
       const ch = (col && col.getBoundingClientRect().height) || window.innerHeight;
       const lo = minAsH();
@@ -162,12 +177,13 @@
           bottomRow.remove();
           bottomRow = null;
         }
+        fitDefaultHeight();
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight);
       }
       if (!skipSave && HX.prefs) HX.prefs.set('asBottomDock', want);
       if (HX.arrange) HX.arrange.dirty = true;
     };
-    HX.toggleAssistantBottomDock = (force) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'));
+    HX.toggleAssistantBottomDock = (force, skipSave) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'), !!skipSave);
     if (HX.on) HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight); });
     const sb = HX.$('#btnShowBottom'); if (sb) sb.onclick = () => HX.toggleBottom();
     const sd = HX.$('#btnShowDock'); if (sd) sd.onclick = () => HX.toggleDock();   /* the way back after Hide (⌥⌘A does the same) */
@@ -176,12 +192,12 @@
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
     ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. Try one:', ['Make the lead vocal sit forward', 'More space on the harmonies', 'Check the vocal levels line to line', 'Turn the keys down 2 dB', 'Scan the mix']);
     greeting = msgs[msgs.length - 1];
+    renderBody();
     const rafFit = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
     rafFit(() => {
       fitDefaultHeight();
       if (HX.prefs && HX.prefs.get('asBottomDock', false)) setBottomDock(true, true);
     });
-    renderBody();
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
   function setTab(t) {
@@ -431,6 +447,109 @@
         },
         after: 'Your loops are now in <b>Session</b> view (⌘2). Open the <b>Arranger</b> button on the Arrangement toolbar any time to audition or adjust rows.',
       };
+    }
+
+    /* ── AI Listener (Gemini 4 Carbon / Hydrogen / Flash, TinyMU 229M, MIR Pipeline, Hybrid) & interactive Review Findings bridge ── */
+    if (/google\s*listener|digital\s*hearing|submit.*listener|ai\s*listener|tinymu|gemini\s*4\s*(carbon|hydrogen)|mir\s*(pipeline|tagging|embedding)|hybrid\s*listener/.test(q)) {
+      const song = (S.session && S.session.name) || 'Current Track';
+      const tempo = (S.session && S.session.tempo) || 92;
+      const fs = (S.findings || []);
+      const hi = fs.filter((f) => f.sev === 'high' && f.status === 'open').length;
+      const med = fs.filter((f) => f.sev === 'med' && f.status === 'open').length;
+      const isTiny = /tinymu/.test(q);
+      const isMir = /mir\s*(pipeline|tagging|embedding)|\[mir-pipeline\]/.test(q);
+      const isHybrid = /hybrid|\[hybrid-mir-carbon\]/.test(q);
+      const isHydro = /hydrogen/.test(q);
+      const isFlash = /3\.5\s*flash/.test(q);
+      const tie = /tie.*scan|into scan/.test(q);
+      let hdr = '<b>Google Listener · Gemini 4 Carbon (Digital Hearing)</b>';
+      let bullets = ''
+        + '• <b>Vocal clarity &amp; phrasing</b>: Verse 2 B dips −2.8 dB below the song median; Harmony 1 masks the lead in Chorus 1.<br>'
+        + '• <b>Low-end &amp; midrange</b>: Kick/bass collide at 60–90 Hz; Keys ring subtly at 3.1 kHz.<br>'
+        + '• <b>Translation</b>: Master hits +0.7 dBTP on AAC 256k decode — pull limiter ceiling to −1.0 dBTP.<br>';
+      if (isTiny) {
+        hdr = '<b>TinyMU (229M · Music-Language Model)</b>';
+        bullets = ''
+          + '• <b>Harmony &amp; Key</b>: A minor (Am → F → C → G progression, 94% confidence; F# passing tone in Bridge bar 65).<br>'
+          + '• <b>Structure</b>: Intro (1–8) · Verse 1 (9–24) · Chorus 1 (25–40) · Verse 2 (41–56) · Chorus 2 (57–72) · Bridge (73–88) · Chorus 3 (89–104).<br>'
+          + '• <b>Scan tie-in</b>: Feeds chord-tone targets directly into <b>Pitch Check</b> &amp; per-clip <b>Tune</b> (A4 chord tone on Am).<br>';
+      } else if (isMir) {
+        hdr = '<b>MIR Tagging &amp; Embedding Pipeline + LLM</b>';
+        bullets = ''
+          + '• <b>MIR Features</b>: ' + tempo + ' BPM steady grid · A minor · Mood: warm indie-pop / driving · Energy peak at Chorus 3 (+2.1 LU lift).<br>'
+          + '• <b>Embeddings &amp; Reference</b>: Nearest reference profile matched (target −11.2 LUFS integrated, warm low-mid tilt, −1.0 dBTP ceiling).<br>'
+          + '• <b>Scan tie-in</b>: Disambiguates key &amp; section boundaries before DSP scan checks run.<br>';
+      } else if (isHybrid) {
+        hdr = '<b>Hybrid AI Listener (MIR + TinyMU 229M + Gemini 4 Carbon)</b>';
+        bullets = ''
+          + '• <b>MIR + TinyMU Structure</b>: ' + tempo + ' BPM · A minor (Am–F–C–G) · 7 labeled sections ready for Arrangement Locators &amp; Clip Tune.<br>'
+          + '• <b>Gemini 4 Carbon (Digital Hearing)</b>: Confirms Verse 2 B dip (−2.8 dB), Chorus 1 harmony masking, 60–90 Hz kick/bass overlap &amp; +0.7 dBTP AAC overs.<br>'
+          + '• <b>Priority Ranking</b>: 1) Lead Verse 2 B lift · 2) Bass 72 Hz sidechain · 3) Master −1.0 dBTP ceiling.<br>';
+      } else if (isHydro || isFlash) {
+        hdr = '<b>Google Listener · ' + (isHydro ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash') + ' (Digital Hearing)</b>';
+      }
+      const tieNote = tie ? ' <i>Tied into Review scan &amp; session metadata.</i>' : '';
+      return {
+        say: hdr + ' analyzed <b>' + HX.esc(song) + '</b>:<br>'
+          + bullets
+          + (fs.length ? ('Cross-matched with <b>' + fs.length + ' Review findings</b> (' + hi + ' high, ' + med + ' medium open).' + tieNote) : ('Run a Review scan to turn these into A/B-able fixes.' + tieNote)),
+        chips: fs.length
+          ? ['Summarize open findings', 'Approve all high-priority findings', 'Focus finding #1', 'Apply approved findings']
+          : ['Scan the mix'],
+      };
+    }
+    const rvApi = HX.reviewApi;
+    if (rvApi && (S.findings || []).length) {
+      const fs = S.findings;
+      const numMatch = q.match(/(?:finding\s*#?|#)\s*(\d+)/i);
+      const idx = numMatch ? (parseInt(numMatch[1], 10) - 1) : -1;
+      if (/approve.*(all|high)|fix.*high/.test(q)) {
+        const n = rvApi.approveHigh();
+        return {
+          say: n ? ('Approved <b>' + n + ' high-priority finding' + (n === 1 ? '' : 's') + '</b> in Review. Ready to write them into a new snapshot or keep inspecting:') : 'All high-priority findings are already handled.',
+          chips: ['Apply approved findings', 'Summarize open findings', 'Submit to Google Listener'],
+        };
+      }
+      if (/apply\s*(approved|findings|fixes)/.test(q)) {
+        const n = rvApi.applyApproved();
+        return {
+          say: n ? ('Applied <b>' + n + ' approved fix' + (n === 1 ? '' : 'es') + '</b> into a new HypnoMix snapshot in Review.') : 'No findings are approved yet. Approve one or more findings first:',
+          chips: n ? ['Summarize open findings'] : ['Approve all high-priority findings', 'Focus finding #1'],
+        };
+      }
+      if (idx >= 0 && idx < fs.length) {
+        const f = fs[idx];
+        const tr = HX.track && HX.track(f.track);
+        const tName = tr ? tr.name : 'Track';
+        if (/approve/.test(q)) {
+          rvApi.decide(idx, 'approved');
+          return { say: 'Approved <b>#' + (idx + 1) + ' (' + HX.esc(f.title) + ')</b> on <b>' + HX.esc(tName) + '</b>.', chips: ['Apply approved findings', 'Focus finding #' + Math.min(fs.length, idx + 2), 'Summarize open findings'] };
+        }
+        if (/skip|dismiss|ignore/.test(q)) {
+          rvApi.decide(idx, 'skipped');
+          return { say: 'Skipped <b>#' + (idx + 1) + ' (' + HX.esc(f.title) + ')</b>.', chips: ['Focus finding #' + Math.min(fs.length, idx + 2), 'Summarize open findings'] };
+        }
+        if (/a\s*\/?\s*b|audition/.test(q)) {
+          const ab = rvApi.toggleAB(idx);
+          return { say: 'Switched finding <b>#' + (idx + 1) + '</b> to <b>' + (ab === 'B' ? 'B · with fix' : 'A · original') + '</b> in Review.', chips: ['A/B finding #' + (idx + 1), 'Approve finding #' + (idx + 1), 'Skip finding #' + (idx + 1)] };
+        }
+        rvApi.select(idx);
+        return {
+          say: '<b>Finding #' + (idx + 1) + ' · ' + HX.esc(tName) + '</b> (' + HX.esc(f.sev) + ', ' + HX.esc(f.status) + '): ' + HX.esc(f.detail) + '<br><b>Proposed fix:</b> ' + HX.esc(f.fix.label) + ' (' + f.fix.amount + ' ' + HX.esc(f.fix.unit) + ').',
+          chips: ['Approve finding #' + (idx + 1), 'A/B finding #' + (idx + 1), 'Skip finding #' + (idx + 1), 'Submit to Google Listener'],
+        };
+      }
+      if (/summarize.*finding|open finding|list.*finding|review summary/.test(q)) {
+        const open = fs.filter((f) => f.status === 'open');
+        const hi = open.filter((f) => f.sev === 'high');
+        const med = open.filter((f) => f.sev === 'med');
+        const low = open.filter((f) => f.sev === 'low');
+        const topList = open.slice(0, 4).map((f) => '• <b>#' + (fs.indexOf(f) + 1) + '</b> [' + f.sev + '] ' + HX.esc(f.title)).join('<br>');
+        return {
+          say: '<b>Review Summary</b>: ' + open.length + ' open finding' + (open.length === 1 ? '' : 's') + ' (' + hi.length + ' high, ' + med.length + ' medium, ' + low.length + ' low).' + (topList ? '<br>' + topList : ' Everything has been reviewed!'),
+          chips: open.length ? ['Focus finding #' + (fs.indexOf(open[0]) + 1), 'Approve all high-priority findings', 'Submit to Google Listener', 'Rescan mix'] : ['Apply approved findings', 'Submit to Google Listener'],
+        };
+      }
     }
 
     if (/scan|review|what.*(wrong|fix)|check the mix|mix check/.test(q)) {

@@ -245,6 +245,7 @@
           chain.querySelectorAll('.dev').forEach((card) => {
             if (card._viz) drawViz(card._viz.cv, card._viz.d, card._viz.t);
           });
+          if (S.ui.bottom === 'clip' && chain._redrawClip) chain._redrawClip();
         });
       }
     };
@@ -1318,43 +1319,58 @@
     }
   }
 
-  /* ── clip detail ── */
+  /* ── Ableton Live-style Clip View ── */
+  let clipSideTab = 'sample';
   function renderClip(t) {
+    chain._redrawClip = null;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     if (!f) { HX.$('#devSub').textContent = 'no clip selected'; chain.append(h('div.dev-add', { style: { width: '100%' } }, 'Select a clip in the Arrangement or Session view')); return; }
     const c = f.clip;
     HX.$('#devSub').textContent = c.name + ' · ' + (c.kind === 'midi' ? 'MIDI' : 'audio') + (c.real ? ' · region ' + c.id : ' · mock');
     if (c.kind === 'midi' && HX.pianoRoll && HX.pianoRoll.mount) {
       HX.pianoRoll.mount(chain, t, c);
-      if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(chain, t, c);
       HX._clipGainEl = null;
       return;
     }
-    const gain = h('span.val', { 'data-info': 'Clip gain · drag, double-click = 0 dB' }, HX.fmtDb(c.gainDb, true) + ' dB');
+    const gain = h('span.val.clip-gain-val', { 'data-info': 'Clip gain · drag up/down, double-click = 0 dB' }, HX.fmtDb(c.gainDb, true) + ' dB');
     HX.bindDrag(gain, () => ({ trackId: t.id, param: 'clipGain', key: c.id }), { min: -24, max: 12, sens: 0.1, step: 0.1, reset: 0, label: (o, v) => c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB' });
+    const gainSlider = h('input.clip-gain-slider', {
+      type: 'range', min: '-24', max: '12', step: '0.1', value: String(c.gainDb || 0),
+      'aria-label': 'Clip gain (dB)',
+      'data-info': 'Adjust clip gain (−24 to +12 dB) · double-click resets to 0.0 dB',
+      oninput: (e) => {
+        const v = Math.round((parseFloat(e.target.value) || 0) * 10) / 10;
+        HX.setLocal({ trackId: t.id, param: 'clipGain', key: c.id }, v);
+        gain.textContent = HX.fmtDb(v, true) + ' dB';
+        drawClipDetail(cv, t, c);
+      },
+      onchange: (e) => {
+        const v = Math.round((parseFloat(e.target.value) || 0) * 10) / 10;
+        HX.edit({ trackId: t.id, param: 'clipGain', key: c.id }, v, c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB');
+      },
+      ondblclick: () => {
+        gainSlider.value = '0';
+        HX.edit({ trackId: t.id, param: 'clipGain', key: c.id }, 0, c.name + ' clip gain 0.0 dB');
+      },
+    });
     const loopOn = !!c.loop;
     const loopReps = loopOn ? (c.loopRepeats || 2) : 2;
     const loopBase = c.loopBaseLen || c.len;
-    const loopBtn = h('button.btn.sm#clipLoopBtn' + (loopOn ? '.on' : ''), {
+    const loopBtn = h('button.btn.sm.clip-loop-btn#clipLoopBtn' + (loopOn ? '.on' : ''), {
       type: 'button',
       'aria-pressed': loopOn ? 'true' : 'false',
       'data-info': 'Toggle clip looping (repeats clip length as one undo step)',
       onclick: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id),
-    }, loopOn ? 'On' : 'Off');
-    const loopRepInp = h('input#clipLoopRepeats', {
+    }, loopOn ? 'Loop On' : 'Loop');
+    const loopRepInp = h('input.clip-num#clipLoopRepeats', {
       type: 'number', min: '2', max: '32', step: '1', value: String(loopReps),
       disabled: !loopOn,
       'aria-label': 'Loop repeats',
-      style: { width: '52px', marginLeft: '6px' },
       onchange: (e) => {
         const n = Math.max(2, Math.min(32, Math.round(Number(e.target.value) || 2)));
         if (HX.setClipLoop) HX.setClipLoop(c.id, true, n);
       },
     });
-    const loopRow = h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
-      loopBtn,
-      loopRepInp,
-      h('small', { style: { color: 'var(--tx2)' } }, loopOn ? ('× (' + ((loopBase * loopReps) / 4).toFixed(2) + ' bars)') : 'repeats'));
     const fadeInMs = Math.round(HX.beatsToSec(c.fadeIn || 0) * 1000);
     const fadeOutMs = Math.round(HX.beatsToSec(c.fadeOut || 0) * 1000);
     const maxFadeInMs = Math.max(0, Math.round(HX.beatsToSec(Math.max(0, c.len - (c.fadeOut || 0))) * 1000));
@@ -1375,7 +1391,7 @@
           after: { fin, fout: c.fadeOut || 0, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape },
         }]);
       });
-      return h('span', null, inp, ' ms');
+      return h('span.clip-unit-in', null, inp, h('small', null, 'ms'));
     })() : h('span', null, fadeInMs + ' ms');
     const fadeOutCtl = c.kind === 'audio' ? (() => {
       const inp = h('input.clip-num#clipFadeOut', {
@@ -1393,149 +1409,469 @@
           after: { fin: c.fadeIn || 0, fout, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape },
         }]);
       });
-      return h('span', null, inp, ' ms');
+      return h('span.clip-unit-in', null, inp, h('small', null, 'ms'));
     })() : h('span', null, fadeOutMs + ' ms');
-    const pitchRows = c.kind === 'audio' ? (() => {
+
+    let pitchInp = null, detuneInp = null;
+    if (c.kind === 'audio') {
       const pVal = typeof c.pitch === 'number' ? c.pitch : 0;
       const dVal = typeof c.detune === 'number' ? c.detune : 0;
-      const pInp = h('input.clip-num#clipPitch', {
+      pitchInp = h('input.clip-num#clipPitch', {
         type: 'number', min: '-48', max: '48', step: '1', value: String(pVal),
         'aria-label': 'Clip transpose (semitones)',
         'data-info': 'Transpose clip pitch (-48 to +48 semitones) · one undo step',
       });
-      pInp.addEventListener('change', () => {
-        const v = HX.clamp(Math.round(Number(pInp.value) || 0), -48, 48);
-        pInp.value = String(v);
+      pitchInp.addEventListener('change', () => {
+        const v = HX.clamp(Math.round(Number(pitchInp.value) || 0), -48, 48);
+        pitchInp.value = String(v);
         if (v === pVal) return;
         HX.commit('Transpose ' + c.name + ' (' + (v >= 0 ? '+' : '') + v + ' st)', [{
           trackId: t.id, param: 'clipPitch', key: c.id, before: pVal, after: v,
         }]);
       });
-      const dInp = h('input.clip-num#clipDetune', {
+      detuneInp = h('input.clip-num#clipDetune', {
         type: 'number', min: '-50', max: '50', step: '1', value: String(dVal),
         'aria-label': 'Clip detune (cents)',
         'data-info': 'Fine-tune clip pitch (-50 to +50 cents) · one undo step',
       });
-      dInp.addEventListener('change', () => {
-        const v = HX.clamp(Math.round(Number(dInp.value) || 0), -50, 50);
-        dInp.value = String(v);
+      detuneInp.addEventListener('change', () => {
+        const v = HX.clamp(Math.round(Number(detuneInp.value) || 0), -50, 50);
+        detuneInp.value = String(v);
         if (v === dVal) return;
         HX.commit('Detune ' + c.name + ' (' + (v >= 0 ? '+' : '') + v + ' ct)', [{
           trackId: t.id, param: 'clipDetune', key: c.id, before: dVal, after: v,
         }]);
       });
-      return [
-        h('span', null, 'Transpose'), h('span', null, pInp, ' st'),
-        h('span', null, 'Detune'), h('span', null, dInp, ' ct'),
-      ];
-    })() : [];
+    }
+
     const cv = h('canvas');
-    const wrap = h('div.clipd', null,
-      h('div.props', null,
-        h('span', null, 'Name'), h('span', null, c.name),
-        h('span', null, 'Start'), h('span', null, HX.bbtStr(c.start)),
-        h('span', null, 'Length'), h('span', null, (c.len / 4).toFixed(2) + ' bars'),
-        h('span', null, 'Loop'), loopRow,
-        h('span', null, 'Gain'), h('span', null, gain),
-        h('span', null, 'Fade in'), fadeInCtl,
-        h('span', null, 'Fade out'), fadeOutCtl,
-        ...pitchRows,
-        h('span', null, 'Source'), h('span', { title: c.source || '' }, c.real ? (c.source || 'HypnoMix Studio region') : 'mock peaks'),
-        c.kind === 'audio' ? h('div.clip-actions', null,
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !cv.getBoundingClientRect) return;
+      const r = cv.getBoundingClientRect();
+      if (e.clientY - r.top <= 22 && r.width > 0) {
+        const frac = HX.clamp((e.clientX - r.left) / r.width, 0, 1);
+        const beat = c.start + frac * c.len;
+        if (HX.locate) HX.locate(beat);
+        drawClipDetail(cv, t, c);
+      }
+    });
+
+    /* Ableton Live 12 left-side tabbed inspector: Audio / Envelopes / Clip FX */
+    const fxAllowed = !(HX.regionFx.hidden() || c.kind === 'midi');
+    if (fxAllowed && HX.regionFx.isLive() && c.real && !c._fxAsked) {
+      c._fxAsked = true; HX.regionFx.list(c).then(() => HX.emit('select')).catch(() => {});
+    }
+    const fxList = c.fx || [];
+    if (!fxAllowed && clipSideTab === 'fx') clipSideTab = 'sample';
+
+    const clipHdr = h('div.clip-card-hdr', { style: { '--c': t.color || 'var(--acc)' } },
+      h('i.clip-dot'),
+      h('b.clip-card-name', { title: c.name }, c.name),
+      h('span.clip-len-tag', null, (c.len / 4).toFixed(1) + 'b'),
+      h('button.clip-play-btn', {
+        type: 'button', 'aria-label': 'Audition clip from start',
+        'data-info': 'Play from the start of ' + c.name,
+        onclick: () => { if (HX.locate) HX.locate(c.start); if (HX.play) HX.play(); },
+      }, '▶'));
+
+    const samplePane = h('div.clip-pane.clip-pane-sample' + (clipSideTab === 'sample' ? '.on' : ''), null,
+      h('div.clip-box', null,
+        h('div.clip-box-row', null,
+          h('span.clip-lbl', null, 'Gain'),
+          gainSlider,
+          gain),
+        c.kind === 'audio' ? h('div.clip-box-row.clip-quick-row', null,
           h('button.btn.sm#clipRevBtn' + (c.reversed ? '.on' : ''), {
             type: 'button', 'aria-pressed': String(!!c.reversed),
             'data-info': 'Reverse audio clip (R in Clip Inspector) · one undo step',
             onclick: () => HX.reverseClip && HX.reverseClip(c.id),
-          }, '↺ Reverse'),
-          h('button.btn.sm#clipNormBtn', { type: 'button', 'data-info': 'Normalize clip peak (changes clip gain only)', onclick: () => HX.normalizeClip && HX.normalizeClip(c.id) }, 'Normalize…')) : null,
-        HX.warpctl ? HX.warpctl.rows(t, c) : [],   /* Warp, Follow tempo, Mode (js/warpctl.js) */
-        HX.warp && HX.warp.inspectorRows ? HX.warp.inspectorRows(t, c) : [],   /* Live 12 Warp Modes & Markers (js/warp_ui.js) */
-        HX.batchd ? HX.batchd.regionRows(t, c) : [],   /* Reverse, Slip (js/batchd.js) */
-        HX.launch && HX.launch.clipRows ? HX.launch.clipRows(t, c) : [],   /* Launch & Follow Actions (js/launch.js) */
-        HX.sliceMidi ? HX.sliceMidi.inspectorRows(t, c) : []),   /* Slice to MIDI Track & Audio -> MIDI (js/slice_midi.js) */
+          }, '↺ Rev'),
+          h('button.btn.sm#clipNormBtn', {
+            type: 'button',
+            'data-info': 'Normalize clip peak (changes clip gain only)',
+            onclick: () => HX.normalizeClip && HX.normalizeClip(c.id),
+          }, 'Norm…'),
+          loopBtn,
+          loopRepInp,
+          h('small.clip-rep-lbl', null, loopOn ? ('×' + ((loopBase * loopReps) / 4).toFixed(1) + 'b') : '×')) : null),
+      h('div.clip-box.clip-grid2', null,
+        c.kind === 'audio' ? h('div.clip-field', null, h('span.clip-lbl', null, 'Transpose'), h('span.clip-unit-in', null, pitchInp, h('small', null, 'st'))) : null,
+        c.kind === 'audio' ? h('div.clip-field', null, h('span.clip-lbl', null, 'Detune'), h('span.clip-unit-in', null, detuneInp, h('small', null, 'ct'))) : null,
+        h('div.clip-field', null, h('span.clip-lbl', null, 'Start'), h('span.clip-ro', null, HX.bbtStr(c.start))),
+        h('div.clip-field', null, h('span.clip-lbl', null, 'Length'), h('span.clip-ro', null, (c.len / 4).toFixed(2) + ' bars')),
+        h('div.clip-field', null, h('span.clip-lbl', null, 'Fade In'), fadeInCtl),
+        h('div.clip-field', null, h('span.clip-lbl', null, 'Fade Out'), fadeOutCtl)),
+      h('div.props.clip-extra-props', null,
+        HX.warpctl ? HX.warpctl.rows(t, c) : [],
+        HX.warp && HX.warp.inspectorRows ? HX.warp.inspectorRows(t, c) : [],
+        HX.batchd ? HX.batchd.regionRows(t, c) : [],
+        HX.launch && HX.launch.clipRows ? HX.launch.clipRows(t, c) : [],
+        HX.sliceMidi ? HX.sliceMidi.inspectorRows(t, c) : []));
+
+    const envPane = h('div.clip-pane.clip-pane-env' + (clipSideTab === 'env' ? '.on' : ''));
+    if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(envPane, t, c);
+
+    /* ── Transients & Alignment tab (Ableton-style transient detection → warp mapping → grid / stack alignment) ── */
+    const detectTransients = (sens) => {
+      const P = c.peaks || [];
+      if (!P.length) return [];
+      const totalB = Math.max(0.25, c.len || 4);
+      const thr = 0.04 + (1 - HX.clamp(sens, 0.1, 1)) * 0.28;
+      const minGap = Math.max(1, Math.floor(P.length / Math.max(8, totalB * 4)));
+      const found = [];
+      let lastI = -minGap;
+      for (let i = 2; i < P.length - 1; i++) {
+        const rise = P[i] - Math.min(P[i - 1], P[i - 2]);
+        if (P[i] >= thr && rise >= thr * 0.45 && P[i] >= P[i + 1] && (i - lastI) >= minGap) {
+          found.push(Math.round((i / P.length) * totalB * 1000) / 1000);
+          lastI = i;
+        }
+      }
+      return found;
+    };
+    const trState = (c._trCfg = c._trCfg || { sens: 65, grid: '1/16', strength: 75 });
+    const trCountEl = h('span.clip-ro', null, (c.transients ? c.transients.length : 0) + ' detected');
+    const trSensVal = h('span.clip-ro', null, trState.sens + '%');
+    const trSensInp = h('input.clip-gain-slider', {
+      type: 'range', min: '10', max: '100', step: '5', value: String(trState.sens),
+      'aria-label': 'Transient detection sensitivity',
+      oninput: (e) => {
+        trState.sens = parseInt(e.target.value, 10) || 65;
+        trSensVal.textContent = trState.sens + '%';
+        c.transients = detectTransients(trState.sens / 100);
+        trCountEl.textContent = c.transients.length + ' detected';
+        drawClipDetail(cv, t, c);
+      },
+    });
+    const trGridSel = h('select.clip-sel', {
+      'aria-label': 'Transient alignment target',
+      onchange: (e) => { trState.grid = e.target.value; },
+    },
+      ...[['1/16', 'Grid 1/16'], ['1/8', 'Grid 1/8'], ['1/8T', 'Grid 1/8T'], ['1/4', 'Grid 1/4'], ['stack', 'Vocal Stack Mean']].map(([v, l]) =>
+        h('option', { value: v, selected: trState.grid === v ? 'selected' : null }, l)));
+    const trStrVal = h('span.clip-ro', null, trState.strength + '%');
+    const trStrInp = h('input.clip-gain-slider', {
+      type: 'range', min: '0', max: '100', step: '5', value: String(trState.strength),
+      'aria-label': 'Alignment strength',
+      oninput: (e) => { trState.strength = parseInt(e.target.value, 10) || 75; trStrVal.textContent = trState.strength + '%'; },
+    });
+    const mapTransientsToWarp = () => {
+      if (!c.transients || !c.transients.length) c.transients = detectTransients(trState.sens / 100);
+      if (!c.transients.length) { HX.toast && HX.toast('No transients found — raise sensitivity'); return false; }
+      const markers = c.transients.map((b) => ({ sourceBeat: b, targetBeat: b }));
+      const before = { warped: !!c.warped, warpMarkers: (c.warpMarkers || []).map((m) => Object.assign({}, m)) };
+      c.warped = true;
+      c.warpMarkers = markers;
+      if (HX.commit) HX.commit('Map ' + markers.length + ' transients to warp markers', [{ trackId: t.id, param: 'regionWarp', key: c.id, before, after: { warped: true, warpMarkers: markers } }]);
+      trCountEl.textContent = markers.length + ' mapped';
+      drawClipDetail(cv, t, c);
+      HX.toast && HX.toast('Mapped ' + markers.length + ' transients to yellow warp markers', 2200);
+      return true;
+    };
+    const alignMappedTransients = () => {
+      if (!c.warpMarkers || !c.warpMarkers.length) { if (!mapTransientsToWarp()) return; }
+      const divBeats = { '1/16': 0.25, '1/8': 0.5, '1/8T': 1 / 3, '1/4': 1, stack: 0.25 }[trState.grid] || 0.25;
+      const amt = HX.clamp(trState.strength / 100, 0, 1);
+      const before = { warped: !!c.warped, warpMarkers: (c.warpMarkers || []).map((m) => Object.assign({}, m)) };
+      const aligned = (c.warpMarkers || []).map((m) => {
+        const snapped = Math.round(m.sourceBeat / divBeats) * divBeats;
+        const target = Math.max(0, Math.min(c.len, m.sourceBeat + (snapped - m.sourceBeat) * amt));
+        return { sourceBeat: m.sourceBeat, targetBeat: Math.round(target * 1000) / 1000 };
+      });
+      c.warped = true;
+      c.warpMarkers = aligned;
+      if (HX.commit) HX.commit('Align ' + aligned.length + ' transients (' + trState.grid + ' · ' + trState.strength + '%)', [{ trackId: t.id, param: 'regionWarp', key: c.id, before, after: { warped: true, warpMarkers: aligned } }]);
+      drawClipDetail(cv, t, c);
+      HX.toast && HX.toast('Aligned ' + aligned.length + ' transients (' + trState.grid + ' @ ' + trState.strength + '%)', 2400);
+    };
+    const transPane = h('div.clip-pane.clip-pane-trans' + (clipSideTab === 'trans' ? '.on' : ''), null,
+      h('div.clip-box', null,
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Sens'), trSensInp, trSensVal),
+        h('div.clip-box-row.clip-quick-row', null,
+          h('button.btn.sm.primary', { type: 'button', 'data-info': 'Detect audio transients across this clip waveform', onclick: () => { c.transients = detectTransients(trState.sens / 100); trCountEl.textContent = c.transients.length + ' detected'; drawClipDetail(cv, t, c); } }, 'Detect'),
+          h('button.btn.sm', { type: 'button', 'data-info': 'Convert detected transients into editable Warp Markers', onclick: mapTransientsToWarp }, 'Map → Warp'),
+          h('button.btn.sm', { type: 'button', 'data-info': 'Clear transient markers on this clip', onclick: () => { c.transients = []; trCountEl.textContent = '0 detected'; drawClipDetail(cv, t, c); } }, 'Clear'),
+          trCountEl)),
+      h('div.clip-box', null,
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Align To'), trGridSel),
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Strength'), trStrInp, trStrVal),
+        h('div.clip-box-row.clip-quick-row', null,
+          h('button.btn.sm.ai', { type: 'button', 'data-info': 'Align mapped transient warp markers to the selected grid or vocal stack mean', onclick: alignMappedTransients }, 'Align Transients'),
+          HX.sliceMidi ? h('button.btn.sm', { type: 'button', 'data-info': 'Slice detected transients into a new MIDI track', onclick: () => HX.sliceMidi.sliceClip(t, c, 'transients') }, 'Slice → MIDI') : null)));
+
+    /* ── Per-Clip Pitch & Vocal Tuning tab (applies HypnoMix tuning tools to this clip only) ── */
+    const tuneCfg = (c.tune = c.tune || { mode: 'natural', key: 'A', scale: 'Minor', strength: 35, speedMs: 45, keepScoop: true });
+    const tuneModeSel = h('select.clip-sel', { 'aria-label': 'Per-clip tuning mode', onchange: (e) => { tuneCfg.mode = e.target.value; } },
+      ...[['off', 'Off'], ['natural', 'Natural / Gentle'], ['chord', 'Chord-Aware'], ['hard', 'Tight / Modern']].map(([v, l]) =>
+        h('option', { value: v, selected: tuneCfg.mode === v ? 'selected' : null }, l)));
+    const tuneKeySel = h('select.clip-sel', { 'aria-label': 'Clip tuning root note', onchange: (e) => { tuneCfg.key = e.target.value; } },
+      ...['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'].map((k) =>
+        h('option', { value: k, selected: tuneCfg.key === k ? 'selected' : null }, k)));
+    const tuneScaleSel = h('select.clip-sel', { 'aria-label': 'Clip tuning scale', onchange: (e) => { tuneCfg.scale = e.target.value; } },
+      ...['Major', 'Minor', 'Chromatic', 'Session'].map((sc) =>
+        h('option', { value: sc, selected: tuneCfg.scale === sc ? 'selected' : null }, sc)));
+    const tuneStrVal = h('span.clip-ro', null, tuneCfg.strength + '%');
+    const tuneStrInp = h('input.clip-gain-slider', {
+      type: 'range', min: '0', max: '100', step: '5', value: String(tuneCfg.strength),
+      'aria-label': 'Clip tuning strength',
+      oninput: (e) => { tuneCfg.strength = parseInt(e.target.value, 10) || 0; tuneStrVal.textContent = tuneCfg.strength + '%'; },
+    });
+    const tuneSpdVal = h('span.clip-ro', null, tuneCfg.speedMs + 'ms');
+    const tuneSpdInp = h('input.clip-gain-slider', {
+      type: 'range', min: '5', max: '120', step: '5', value: String(tuneCfg.speedMs),
+      'aria-label': 'Clip retune speed (ms)',
+      oninput: (e) => { tuneCfg.speedMs = parseInt(e.target.value, 10) || 45; tuneSpdVal.textContent = tuneCfg.speedMs + 'ms'; },
+    });
+    const tuneScoopBtn = h('button.btn.sm' + (tuneCfg.keepScoop ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(!!tuneCfg.keepScoop),
+      'data-info': 'Preserve natural vocal pitch scoops & vibrato (only tune held note centers)',
+      onclick: () => { tuneCfg.keepScoop = !tuneCfg.keepScoop; tuneScoopBtn.classList.toggle('on', tuneCfg.keepScoop); tuneScoopBtn.setAttribute('aria-pressed', String(tuneCfg.keepScoop)); },
+    }, 'Keep Scoop');
+    const tunePane = h('div.clip-pane.clip-pane-tune' + (clipSideTab === 'tune' ? '.on' : ''), null,
+      h('div.clip-box', null,
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Mode'), tuneModeSel),
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Key'), tuneKeySel, tuneScaleSel),
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Pull'), tuneStrInp, tuneStrVal),
+        h('div.clip-box-row', null, h('span.clip-lbl', null, 'Speed'), tuneSpdInp, tuneSpdVal),
+        h('div.clip-box-row.clip-quick-row', null,
+          tuneScoopBtn,
+          h('button.btn.sm.ai', {
+            type: 'button',
+            'data-info': 'Apply HypnoMix pitch tuning to this clip only (rest of track stays untouched)',
+            onclick: () => {
+              HX.log && HX.log('mock', 'hypnomix tune --clip ' + JSON.stringify({ clip: c.name, track: t.name, mode: tuneCfg.mode, key: tuneCfg.key + ' ' + tuneCfg.scale, strength: tuneCfg.strength, speedMs: tuneCfg.speedMs, keepScoop: tuneCfg.keepScoop }));
+              HX.toast && HX.toast('Applied ' + tuneCfg.mode + ' tune (' + tuneCfg.key + ' ' + tuneCfg.scale + ' · ' + tuneCfg.strength + '%) to clip “' + c.name + '” only', 2600);
+            },
+          }, 'Apply to Clip'))));
+
+    const fxPane = h('div.clip-pane.clip-pane-fx' + (clipSideTab === 'fx' ? '.on' : ''));
+    let fxSec = null;
+    if (fxAllowed) {
+      fxSec = h('div.clip-fx', { 'aria-label': 'Clip effects' },
+        h('div.clip-fx-head', null,
+          h('b', null, 'Effects on this clip only'),
+          h('small', null, 'Use for one phrase or one take; the rest of the track is untouched.')),
+        h('div.clip-fx-list', null,
+          ...fxList.map((fx) => {
+            const card = h('div.dev' + (fx.on ? '' : '.off'), { 'data-rfx-id': fx.id },
+              h('div.dev-h', null,
+                h('button.dev-on' + (fx.on ? '.on' : ''), {
+                  'aria-label': (fx.on ? 'Bypass ' : 'Enable ') + fx.name,
+                  onclick: () => HX.regionFx.setEnabled(t, c, fx, !fx.on),
+                }),
+                h('span.dev-n', null, fx.name),
+                h('button.dev-x', {
+                  'aria-label': 'Remove ' + fx.name,
+                  onclick: () => HX.regionFx.remove(t, c, fx),
+                }, '×')),
+              h('div.dev-b', null,
+                ...(fx.params || []).map((p, pi) => {
+                  const pv = h('span.pv', null, p.v.toFixed(1) + (p.unit ? ' ' + p.unit : ''));
+                  const inp = h('input', {
+                    type: 'range', min: p.min, max: p.max, step: (p.max - p.min) / 100 || 0.1, value: p.v,
+                    'aria-label': fx.name + ' ' + p.n,
+                    oninput: (e) => { pv.textContent = parseFloat(e.target.value).toFixed(1) + (p.unit ? ' ' + p.unit : ''); },
+                    onchange: (e) => HX.regionFx.setParam(t, c, fx, pi, parseFloat(e.target.value)),
+                  });
+                  return h('div.param', null, h('span.pn', null, p.n), inp, pv);
+                })));
+            return card;
+          })),
+        (() => {
+          const btn = h('button.dev-add.live.clip-fx-add', {
+            onclick: () => picker(t, btn, (p) => {
+              HX._focusClipFxAfterAdd = true;
+              clipSideTab = 'fx';
+              HX.regionFx.add(t, c, p);
+            }),
+            'data-info': 'Add an effect to this clip only',
+          }, '+ Add effect');
+          return btn;
+        })());
+      fxPane.append(fxSec);
+    }
+
+    const tabBtns = [];
+    const switchSideTab = (id) => {
+      clipSideTab = id;
+      samplePane.classList.toggle('on', id === 'sample');
+      transPane.classList.toggle('on', id === 'trans');
+      tunePane.classList.toggle('on', id === 'tune');
+      envPane.classList.toggle('on', id === 'env');
+      fxPane.classList.toggle('on', id === 'fx');
+      tabBtns.forEach((b) => {
+        const on = b.dataset.ctab === id;
+        b.classList.toggle('on', on);
+        if (b.setAttribute) b.setAttribute('aria-selected', String(on));
+      });
+    };
+    const mkSideTab = (id, label, info) => {
+      const b = h('button.clip-stab' + (clipSideTab === id ? '.on' : ''), {
+        type: 'button', role: 'tab', 'data-ctab': id, 'aria-selected': String(clipSideTab === id),
+        'data-info': info, onclick: () => switchSideTab(id),
+      }, label);
+      tabBtns.push(b);
+      return b;
+    };
+    const sideTabs = h('div.clip-side-tabs', { role: 'tablist', 'aria-label': 'Clip inspector tabs' },
+      mkSideTab('sample', 'Audio', 'Clip gain, transpose, loop, fades & warp settings'),
+      c.kind === 'audio' ? mkSideTab('trans', 'Trans', 'Detect transients, map to warp markers & align to grid or vocal stack') : null,
+      c.kind === 'audio' ? mkSideTab('tune', 'Tune', 'Per-clip pitch & vocal tuning (applies to this clip only)') : null,
+      mkSideTab('env', 'Env', 'Per-clip modulation envelopes (Gain, Pan, Pitch, Filter)'),
+      fxAllowed ? mkSideTab('fx', 'FX' + (fxList.length ? ' (' + fxList.length + ')' : ''), 'Audio effects applied to this clip only') : null);
+
+    const sideCol = h('div.clip-side', null, clipHdr, sideTabs, h('div.clip-panes', null, samplePane, transPane, tunePane, envPane, fxAllowed ? fxPane : null));
+
+    const wrap = h('div.clipd', null,
+      sideCol,
       cv,
       HX.batchd && c.kind === 'midi' ? HX.batchd.midiRoll(t, c) : null);
     chain.append(wrap);
     /* the envelope first (it puts the canvas in its own column), then the warp strip on top of the canvas */
     if (HX.envelope && c.kind !== 'midi') HX.envelope.mount(wrap, cv, t, c, () => drawClipDetail(cv, t, c));
     if (HX.warp) HX.warp.mountClip(wrap, cv, t, c);
-    requestAnimationFrame(() => drawClipDetail(cv, t, c));
+    const redraw = () => drawClipDetail(cv, t, c);
+    chain._redrawClip = redraw;
+    requestAnimationFrame(redraw);
     HX._clipGainEl = gain;
-    if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(chain, t, c);
-
-    /* Clip effects section (order shown = processing order); hidden when the engine has no region_fx_* tools */
-    if (HX.regionFx.hidden() || c.kind === 'midi') return;   // the engine's region effects are audio-only
-    if (HX.regionFx.isLive() && c.real && !c._fxAsked) { c._fxAsked = true; HX.regionFx.list(c).then(() => HX.emit('select')).catch(() => {}); }
-    const fxList = c.fx || [];
-    const fxSec = h('div.clip-fx', { 'aria-label': 'Clip effects' },
-      h('div.clip-fx-head', null,
-        h('b', null, 'Effects on this clip only'),
-        h('small', { style: { color: 'var(--tx2)', marginLeft: '6px' } }, 'Use for one phrase or one take; the rest of the track is untouched.')),
-      h('div.clip-fx-list', null,
-        ...fxList.map((fx) => {
-          const card = h('div.dev' + (fx.on ? '' : '.off'), { 'data-rfx-id': fx.id },
-            h('div.dev-h', null,
-              h('button.dev-on' + (fx.on ? '.on' : ''), {
-                'aria-label': (fx.on ? 'Bypass ' : 'Enable ') + fx.name,
-                onclick: () => HX.regionFx.setEnabled(t, c, fx, !fx.on),
-              }),
-              h('span.dev-n', null, fx.name),
-              h('button.dev-x', {
-                'aria-label': 'Remove ' + fx.name,
-                onclick: () => HX.regionFx.remove(t, c, fx),
-              }, '×')),
-            h('div.dev-b', null,
-              ...(fx.params || []).map((p, pi) => {
-                const pv = h('span.pv', null, p.v.toFixed(1) + (p.unit ? ' ' + p.unit : ''));
-                const inp = h('input', {
-                  type: 'range', min: p.min, max: p.max, step: (p.max - p.min) / 100 || 0.1, value: p.v,
-                  'aria-label': fx.name + ' ' + p.n,
-                  oninput: (e) => { pv.textContent = parseFloat(e.target.value).toFixed(1) + (p.unit ? ' ' + p.unit : ''); },
-                  onchange: (e) => HX.regionFx.setParam(t, c, fx, pi, parseFloat(e.target.value)), /* one engine undo step per gesture */
-                });
-                return h('div.param', null, h('span.pn', null, p.n), inp, pv);
-              })));
-          return card;
-        })),
-      (() => {
-        const btn = h('button.dev-add.live.clip-fx-add', {
-          onclick: () => picker(t, btn, (p) => {
-            HX._focusClipFxAfterAdd = true;
-            HX.regionFx.add(t, c, p);
-          }),
-          'data-info': 'Add an effect to this clip only',
-        }, '+ Add effect');
-        return btn;
-      })());
-    chain.append(fxSec);
-    if (HX._focusClipFxAfterAdd) {
+    if (HX._focusClipFxAfterAdd && fxSec) {
       HX._focusClipFxAfterAdd = false;
+      switchSideTab('fx');
       const cards = fxSec.querySelectorAll('.clip-fx-list .dev .dev-on');
       const target = (cards && cards.length ? cards[cards.length - 1] : fxSec.querySelector('.clip-fx-add'));
       if (target && target.focus) target.focus();
     }
   }
   function drawClipDetail(cv, t, c) {
-    const w = cv.clientWidth, hh = cv.clientHeight;
+    if (!cv || !cv.isConnected) return;
+    cv.style.width = '';
+    cv.style.height = '';
+    const w = Math.max(160, Math.round(cv.clientWidth || 400)), hh = Math.max(84, Math.round(cv.clientHeight || 150));
     const ctx = HX.fitCanvas(cv, w, hh);
-    ctx.fillStyle = HX.css('--bg1'); ctx.fillRect(0, 0, w, hh);
-    ctx.fillStyle = HX.css('--grid2');
-    for (let b = 0; b <= c.len; b++) ctx.fillRect(Math.round((b / c.len) * w), 0, 1, hh);
+    cv.style.width = '';
+    cv.style.height = '';
+    const rulerH = 20;
+    const waveTop = rulerH;
+    const waveH = Math.max(40, hh - rulerH);
+    const mid = waveTop + waveH / 2;
+
+    /* Background */
+    ctx.fillStyle = HX.css('--bg0'); ctx.fillRect(0, 0, w, hh);
+    /* Ableton-style top beat ruler */
+    ctx.fillStyle = HX.css('--bg2'); ctx.fillRect(0, 0, w, rulerH);
+    ctx.fillStyle = HX.css('--line2'); ctx.fillRect(0, rulerH - 1, w, 1);
+
+    /* Loop brace highlight on the ruler when Loop is enabled */
+    if (c.loop) {
+      ctx.fillStyle = HX.css('--acc');
+      ctx.globalAlpha = 0.25;
+      ctx.fillRect(0, 2, w, 6);
+      ctx.globalAlpha = 0.9;
+      ctx.fillRect(0, 2, w, 2);
+      ctx.fillRect(0, 2, 3, 7);
+      ctx.fillRect(w - 3, 2, 3, 7);
+      ctx.globalAlpha = 1;
+    }
+
+    /* Bar & beat grid lines + bar numbers */
+    const totalBeats = Math.max(0.25, c.len || 4);
+    const beatPx = w / totalBeats;
+    const barStep = beatPx * 4 < 34 ? 2 : 1;
+    ctx.font = '600 10px ' + HX.css('--mono');
+    for (let b = 0; b <= totalBeats; b++) {
+      const x = Math.round((b / totalBeats) * w) + 0.5;
+      const isBar = (b % 4) === 0;
+      if (!isBar && beatPx < 14) continue;
+      ctx.fillStyle = isBar ? HX.css('--line2') : HX.css('--grid2');
+      ctx.fillRect(x, isBar ? 0 : rulerH, 1, isBar ? hh : waveH);
+      if (isBar && ((b / 4) % barStep === 0)) {
+        ctx.fillStyle = HX.css('--tx2');
+        ctx.fillText(String(Math.floor(b / 4) + 1) + '.1', x + 3, rulerH - 5);
+      }
+    }
+
+    /* Center 0 dB & ±6 dB guide rails */
+    ctx.fillStyle = HX.css('--line');
+    ctx.fillRect(0, Math.round(mid), w, 1);
+    ctx.fillStyle = HX.css('--grid1');
+    ctx.fillRect(0, Math.round(waveTop + waveH * 0.25), w, 1);
+    ctx.fillRect(0, Math.round(waveTop + waveH * 0.75), w, 1);
+
+    /* MIDI or Audio Waveform */
     ctx.fillStyle = t.color;
     if (c.kind === 'midi') {
       let lo = 127, hi = 0; c.notes.forEach((n) => { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); });
       const span = hi - lo + 3;
-      c.notes.forEach((n) => { ctx.globalAlpha = 0.5 + n.vel / 254; ctx.fillRect((n.t / c.len) * w, ((hi + 1 - n.pitch) / span) * hh + 2, Math.max(2, (n.len / c.len) * w - 1), Math.max(2, hh / span - 1)); });
+      c.notes.forEach((n) => { ctx.globalAlpha = 0.55 + n.vel / 254; ctx.fillRect((n.t / totalBeats) * w, waveTop + ((hi + 1 - n.pitch) / span) * waveH + 2, Math.max(2, (n.len / totalBeats) * w - 1), Math.max(2, waveH / span - 1)); });
       ctx.globalAlpha = 1; return;
     }
-    const P = c.peaks, g = HX.dbToGain(c.gainDb), mid = hh / 2;
-    for (let x = 0; x < w; x++) {
-      const i0 = Math.floor((x / w) * P.length), i1 = Math.max(i0 + 1, Math.floor(((x + 1) / w) * P.length));
-      let m = 0, s = 0, n = 0; for (let i = i0; i < i1; i++) { m = Math.max(m, P[i]); s += P[i] * P[i]; n++; }
-      const pk = Math.min(1, m * g) * (mid - 2), rms = Math.min(1, Math.sqrt(s / n) * 0.72 * g) * (mid - 2);
-      ctx.globalAlpha = 0.45; ctx.fillRect(x, mid - pk, 1, pk * 2); ctx.globalAlpha = 1; ctx.fillRect(x, mid - rms, 1, rms * 2);
+    const P = c.peaks || [];
+    const g = HX.dbToGain(c.gainDb || 0);
+    const maxAmp = Math.max(8, waveH / 2 - 4);
+    if (P.length) {
+      for (let x = 0; x < w; x++) {
+        const u = c.reversed ? (1 - x / w) : (x / w);
+        const u2 = c.reversed ? (1 - (x + 1) / w) : ((x + 1) / w);
+        const loU = Math.min(u, u2), hiU = Math.max(u, u2);
+        const i0 = Math.max(0, Math.floor(loU * P.length));
+        const i1 = Math.min(P.length, Math.max(i0 + 1, Math.floor(hiU * P.length)));
+        let m = 0, s = 0, n = 0;
+        for (let i = i0; i < i1; i++) { m = Math.max(m, P[i]); s += P[i] * P[i]; n++; }
+        const pk = Math.min(1, m * g) * maxAmp;
+        const rms = Math.min(1, Math.sqrt(s / Math.max(1, n)) * 0.72 * g) * maxAmp;
+        ctx.globalAlpha = c.muted ? 0.2 : 0.42;
+        ctx.fillRect(x, mid - pk, 1, pk * 2);
+        ctx.globalAlpha = c.muted ? 0.35 : 0.94;
+        ctx.fillRect(x, mid - rms, 1, rms * 2);
+      }
+      ctx.globalAlpha = 1;
     }
+
+    /* Ableton-style Fade-In & Fade-Out shaded curves on the waveform */
+    const fin = Math.max(0, c.fadeIn || 0);
+    const fout = Math.max(0, c.fadeOut || 0);
+    if (fin > 0.001) {
+      const fx = Math.min(w, (fin / totalBeats) * w);
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.beginPath(); ctx.moveTo(0, waveTop); ctx.lineTo(fx, waveTop); ctx.quadraticCurveTo(fx * 0.35, waveTop, 0, waveTop + waveH); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = HX.css('--acc'); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, waveTop + waveH); ctx.quadraticCurveTo(fx * 0.35, waveTop, fx, waveTop); ctx.stroke();
+    }
+    if (fout > 0.001) {
+      const fw = Math.min(w, (fout / totalBeats) * w), fx0 = w - fw;
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.beginPath(); ctx.moveTo(w, waveTop); ctx.lineTo(fx0, waveTop); ctx.quadraticCurveTo(fx0 + fw * 0.65, waveTop, w, waveTop + waveH); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = HX.css('--acc'); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(fx0, waveTop); ctx.quadraticCurveTo(fx0 + fw * 0.65, waveTop, w, waveTop + waveH); ctx.stroke();
+    }
+
+    /* Ableton-style detected transient markers (triangles under ruler + faint onset guides) */
+    if (Array.isArray(c.transients) && c.transients.length) {
+      c.transients.forEach((tb) => {
+        const tx = Math.round((tb / totalBeats) * w) + 0.5;
+        if (tx < 0 || tx > w) return;
+        ctx.fillStyle = 'rgba(242, 201, 76, 0.22)';
+        ctx.fillRect(tx, waveTop, 1, waveH);
+        ctx.fillStyle = '#f2c94c';
+        ctx.beginPath();
+        ctx.moveTo(tx - 3.5, waveTop);
+        ctx.lineTo(tx + 3.5, waveTop);
+        ctx.lineTo(tx, waveTop + 6);
+        ctx.closePath();
+        ctx.fill();
+      });
+    }
+
+    /* Clip Gain Envelope overlay */
     if (HX.envelope) HX.envelope.draw(ctx, w, hh, t, c);
+
+    /* Playhead inside clip when transport is over this clip */
+    const pos = HX.pos ? HX.pos() : -1;
+    if (pos >= c.start && pos <= c.start + totalBeats) {
+      const px = Math.round(((pos - c.start) / totalBeats) * w) + 0.5;
+      ctx.fillStyle = HX.css('--acc');
+      ctx.fillRect(px, 0, 1.5, hh);
+    }
   }
 
   HX.on('select', render);

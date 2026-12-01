@@ -33,7 +33,7 @@
     var sc = null, zm = null;
     try { sc = localStorage.getItem('hx_ui_scale'); zm = localStorage.getItem('hx_ui_zoom'); } catch (e) {}
     if (legacy[sc]) sc = legacy[sc];
-    if (!scales[sc]) sc = 'comfortable';
+    if (!scales[sc]) sc = 'xlarge';
     document.documentElement.dataset.scale = sc;
     var zn = zm != null ? parseFloat(zm) : NaN;
     if (isFinite(zn) && zn >= 0.85 && zn <= 1.5) {
@@ -208,7 +208,9 @@
       <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
       <button class="tbtn with-label" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-        <span>Themes</span>
+      </button>
+      <button class="tbtn" id="btnZoom" data-info="UI Zoom (85%–150%, default 145%)" aria-label="UI Zoom" aria-haspopup="dialog" aria-expanded="false">
+        <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4L14 14M7 5v4M5 7h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       </button>
       <button class="tbtn" id="btnHelp" data-info="Keyboard shortcuts · ?" aria-label="Shortcuts">?</button>
     </div>
@@ -254,7 +256,6 @@
     <span class="status-loud" id="loudStatus" role="button" tabindex="0" hidden data-info="Master momentary (M), true peak (TP) and stereo correlation (C) · click to reset peak holds"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>
     <span class="status-engine" id="engineStatus" hidden>Looking for the engine…</span>
     <span class="status-sel" id="selStatus"></span>
-    <button type="button" class="ai-fab" id="aiFab" aria-pressed="false" data-info="Ask AI · open or close the floating AI chat popup in the bottom-right corner">✦ Ask AI</button>
   </footer>
 </div>
 

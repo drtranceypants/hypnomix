@@ -274,6 +274,10 @@
     const defaultsNote = h('div.rec-defaults', null,
       'Recording defaults: non-layered · 24-bit broadcast WAV · large buffering · numbered tracks (your settings are unchanged)');
     wrap.append(clockBox, actions, defaultsNote);
+    if (HX.bindToolbarOverflow) {
+      HX.bindToolbarOverflow(clockControls, { keepFirst: 2, label: 'More' });
+      HX.bindToolbarOverflow(actions, { keepFirst: 1, label: 'More' });
+    }
 
     /* Hardware input picker */
     if (R.inputsOpen) {

@@ -695,7 +695,87 @@
       h('div.right', null,
         h('button.btn', { onclick: () => HX.runScan(), 'data-info': 'Run the HypnoMix scan again (saves first, after asking)' }, S.scanned ? 'Rescan' : 'Scan'),
         h('button.btn.primary', { disabled: !nApp, onclick: () => { confirm = 'apply'; render(); }, 'data-info': 'Write the approved fixes into ONE new snapshot; the original stays untouched' }, 'Apply ' + nApp + ' → new snapshot')));
-    root.append(bar);
+    const LISTENER_MODELS = HX.LISTENER_MODELS = [
+      {
+        id: 'gemini-4-carbon',
+        name: 'Google Listener · Gemini 4 Carbon',
+        short: 'Gemini 4 Carbon (Google)',
+        badge: 'Digital Hearing',
+        btn: 'Submit to Google Listener',
+        help: 'The leading model for “digital hearing” — top multimodal audio reasoning across mix balance, vocal intelligibility, arrangement arc & translation.',
+      },
+      {
+        id: 'gemini-4-hydrogen',
+        name: 'Google Listener · Gemini 4 Hydrogen',
+        short: 'Gemini 4 Hydrogen (Google)',
+        badge: 'Digital Hearing · Fast',
+        btn: 'Submit to Google Listener',
+        help: 'Fast multimodal “digital hearing” from Google DeepMind — strong ear for tonal balance, phrasing & vocal clarity.',
+      },
+      {
+        id: 'gemini-3.5-flash',
+        name: 'Google Listener · Gemini 3.5 Flash',
+        short: 'Gemini 3.5 Flash (Google)',
+        badge: 'Digital Hearing · Quick',
+        btn: 'Submit to Google Listener',
+        help: 'Quick under-a-minute “digital hearing” pass for fast arrangement & mix sanity checks.',
+      },
+      {
+        id: 'tinymu-229m',
+        name: 'TinyMU (229M · Music-LM)',
+        short: 'TinyMU 229M (Music-LM)',
+        badge: 'Music Theory · Local',
+        btn: 'Analyze with TinyMU',
+        help: 'Compact 229M-parameter music-language model built specifically for harmony, chord progressions, song structure & audio-grounded Q&A.',
+      },
+      {
+        id: 'mir-pipeline',
+        name: 'MIR Tagging & Embeddings + LLM',
+        short: 'MIR Pipeline + LLM',
+        badge: 'MIR · Key / Tempo / Mood',
+        btn: 'Run MIR + LLM Scan',
+        help: 'Dedicated Music Information Retrieval (tempo, key, sections, mood & similarity embeddings) paired with LLM synthesis for initial scan & reference matching.',
+      },
+      {
+        id: 'hybrid-mir-carbon',
+        name: 'Hybrid (MIR + TinyMU + Gemini 4 Carbon)',
+        short: 'Hybrid (MIR + TinyMU + Carbon)',
+        badge: 'Full Scan Stack',
+        btn: 'Run Hybrid Listener',
+        help: 'Combines MIR tempo/key/LUFS + TinyMU chords/sections with Gemini 4 Carbon “digital hearing” to enrich scan findings, Arrangement locators & per-clip Tune.',
+      },
+    ];
+    const savedModel = (HX.prefs && HX.prefs.get('rvListenerModel', 'gemini-4-carbon')) || 'gemini-4-carbon';
+    const activeModel = LISTENER_MODELS.find((m) => m.id === savedModel) || LISTENER_MODELS[0];
+    const tieScan = HX.prefs ? HX.prefs.get('rvListenerTieScan', true) !== false : true;
+    const modelSel = h('select.rv-listener-sel#rvListenerModel', {
+      'aria-label': 'AI Listener model',
+      'data-info': 'Choose which audio listening / music understanding model analyzes your track',
+      onchange: (e) => {
+        if (HX.prefs) HX.prefs.set('rvListenerModel', e.target.value);
+        render();
+      },
+    }, ...LISTENER_MODELS.map((m) => h('option', { value: m.id, selected: m.id === activeModel.id }, m.short)));
+    const tieToggle = h('label.rv-listener-tie', {
+      'data-info': 'Tie AI Listener structure, key & priority notes into initial song scan, Arrangement locators and Clip Tune',
+    }, h('input#rvListenerTieScan', {
+      type: 'checkbox',
+      checked: tieScan,
+      onchange: (e) => { if (HX.prefs) HX.prefs.set('rvListenerTieScan', !!e.target.checked); },
+    }), h('span', null, 'Tie into Scan'));
+    const listenerBar = h('div.rv-listener-bar#rvGoogleListener', null,
+      h('div.rv-listener-info', null,
+        h('b', null, 'AI Listener · ' + activeModel.name, h('span.rv-listener-badge', null, activeModel.badge)),
+        h('small', null, activeModel.help)),
+      h('div.rv-listener-ctls', null,
+        modelSel,
+        tieToggle,
+        h('button.btn.rv-listener-btn#btnGoogleListener', {
+          type: 'button',
+          'data-info': activeModel.name + ' · ' + activeModel.help,
+          onclick: () => submitGoogleListener(activeModel.id, tieScan),
+        }, activeModel.btn)));
+    root.append(bar, listenerBar);
 
     if (!S.findings.length) {
       const box = h('div.rv-empty');
@@ -747,15 +827,22 @@
     }
     if (ops.length) fx.append(h('div.fx', null, h('span.tool', null, ops.map((o) => { const d = HX.describeOp(o); return d.text || (d.tool.replace(/_/g, ' ') + (d.args ? ' ' + Object.keys(d.args).map((k) => k + ' ' + d.args[k]).join(', ') : '')); }).join(' · '))));
     det.append(fx);
-    det.append(h('div.rv-actions', null,
+    const rvActRow = h('div.rv-actions', null,
       h('div.seg', { 'data-info': 'A = as it is, B = with the fix · B' }, h('button.a' + (f.ab === 'A' ? '.on' : ''), { onclick: () => setAB(f, 'A') }, 'A  original'), h('button.b' + (f.ab === 'B' ? '.on' : ''), { onclick: () => setAB(f, 'B') }, 'B  fixed')),
       h('button.btn', { onclick: () => { HX.locate(Math.max(0, f.at - 8)); HX.play(); }, 'data-info': 'Play from two bars before · P' }, '▶  Play here ', h('kbd', null, 'P')),
-      h('span', { style: { flex: 1 } }),
+      h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
+      h('button.btn.ai', {
+        type: 'button',
+        'data-info': 'Discuss this finding with the AI Assistant in the bottom bar and get tailored fix options',
+        onclick: () => { if (HX.assistantAsk) HX.assistantAsk('Explain finding #' + (cur + 1) + ': ' + f.title); },
+      }, '✦ Ask AI'),
       h('button.btn.primary', { onclick: () => decide('approved') }, 'Approve ', h('kbd', null, 'Y')),
       h('button.btn', { onclick: () => decide('skipped') }, 'Skip ', h('kbd', null, 'N')),
-      h('button.btn' + (editing ? '.ai' : ''), { onclick: () => { editing = !editing; render(); } }, 'Change ', h('kbd', null, 'C'))));
+      h('button.btn' + (editing ? '.ai' : ''), { onclick: () => { editing = !editing; render(); } }, 'Change ', h('kbd', null, 'C')));
+    det.append(rvActRow);
     det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change amount · B A/B · P play here'));
     root.append(h('div.rv-split', null, list, det));
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(rvActRow, { keepFirst: 2, label: 'More' });
     requestAnimationFrame(() => drawEvidence(cv, f));
   }
   function setABsilent(f, ab) {
@@ -926,6 +1013,45 @@
   HX.on('view', (v) => { if (real()) { if (v === 'review') RR.refresh(); else RR.leave(); return; } if (v !== 'review' && S.findings[cur]) leave(S.findings[cur]); if (v === 'review') render(); });
   HX.on('session', () => { cur = 0; confirm = null; if (real()) RR.refresh(true); else { RR.reset(); render(); } });
   HX.on('theme', () => render());
+  function submitGoogleListener(modelId, tieScan) {
+    const songName = (S.session && S.session.name) || 'Current Track';
+    const models = HX.LISTENER_MODELS || [];
+    const chosenId = modelId || (HX.prefs && HX.prefs.get('rvListenerModel', 'gemini-4-carbon')) || 'gemini-4-carbon';
+    const m = models.find((x) => x.id === chosenId) || { id: chosenId, name: 'Google Listener · Gemini 4 Carbon', short: 'Gemini 4 Carbon' };
+    const tie = tieScan !== undefined ? !!tieScan : (HX.prefs ? HX.prefs.get('rvListenerTieScan', true) !== false : true);
+    HX.log && HX.log('mock', 'ai_listener_submit ' + JSON.stringify({ track: songName, model: m.id, tieIntoScan: tie }));
+    HX.toast && HX.toast('Submitted “' + songName + '” to ' + m.short + (tie ? ' (tied into Scan)' : '') + '…', 2600);
+    if (HX.assistantAsk) HX.assistantAsk('Analyze this track with AI Listener [' + m.id + ']' + (tie ? ' and tie findings into scan' : ''));
+  }
   HX.reviewSelect = (i) => (real() ? RR.select(i) : select(i));
+  HX.reviewApi = {
+    getFindings: () => (S.findings || []),
+    select: (i) => { if (!S.findings || !S.findings[i]) return null; select(i); return S.findings[i]; },
+    decide: (i, st) => {
+      if (!S.findings || !S.findings[i]) return null;
+      select(i);
+      decide(st);
+      return S.findings[i];
+    },
+    approveHigh: () => {
+      let n = 0;
+      (S.findings || []).forEach((f) => { if (f.sev === 'high' && f.status === 'open') { f.status = 'approved'; n++; } });
+      HX.emit('findings'); render();
+      return n;
+    },
+    applyApproved: () => {
+      const n = count(['approved', 'changed']);
+      if (n > 0) apply();
+      return n;
+    },
+    toggleAB: (i) => {
+      if (!S.findings || !S.findings[i]) return null;
+      select(i);
+      const f = S.findings[i];
+      setAB(f, f.ab === 'B' ? 'A' : 'B');
+      return f.ab;
+    },
+    submitGoogleListener,
+  };
   const RR = HX.realReview;
 })();

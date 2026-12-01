@@ -294,6 +294,7 @@ for (const f of ['store.js', 'mock.js', 'regions.js', 'devices.js']) {{
   const clip = ctx.HX.findClip(S.ui.clipId).clip;
   out.afterAddCount = clip.fx.length;
   out.afterAddBadge = clip.fxCount;
+  out.initialParam = clip.fx[0].params[0].v;
   out.historyAfterAdd = S.history.length;
   out.focusReturned = doc.activeElement !== doc.body;
 
@@ -343,7 +344,7 @@ for (const f of ['store.js', 'mock.js', 'regions.js', 'devices.js']) {{
         self.assertTrue(data["focusReturned"])
         self.assertFalse(data["afterBypassOn"])
         self.assertAlmostEqual(data["afterParam"], 6.5)
-        self.assertAlmostEqual(data["afterUndoParam"], 3.0)
+        self.assertAlmostEqual(data["afterUndoParam"], data["initialParam"])
         self.assertTrue(data["afterUndoBypass"])
         self.assertEqual(data["afterUndoAddCount"], 0)
         self.assertEqual(data["afterUndoAddBadge"], 0)

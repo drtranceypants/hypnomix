@@ -5,7 +5,7 @@ PAGE = r"""<!doctype html>
 <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox=%220 0 64 64%22 xmlns=%22http://www.w3.org/2000/svg%22%3E%3Crect x=%222%22 y=%222%22 width=%2260%22 height=%2260%22 rx=%2213%22 fill=%22%23f2eee6%22 stroke=%22%233b2f2b%22 stroke-opacity=%22.22%22 stroke-width=%221%22/%3E%3Cpath d=%22M32.0 20.6L34.1 20.7L36.1 21.1L38.1 21.7L39.9 23.0L41.3 24.6L43.0 26.1L43.9 28.1L44.0 30.4L44.8 32.6L44.7 34.9L43.4 36.9L42.9 39.2L41.9 41.4L39.6 42.4%22 fill=%22none%22 stroke=%22%238e3f3f%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M39.6 42.4L37.8 44.0L35.8 45.7L33.2 45.3L30.8 45.5L28.1 46.1L25.9 44.6L23.9 43.2L21.2 42.3L19.8 40.1L19.0 37.5L17.2 35.4L16.7 32.7L17.6 30.1L17.3 27.2%22 fill=%22none%22 stroke=%22%23d0837d%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M17.3 27.2L18.0 24.5L20.3 22.7L21.7 20.2L23.6 17.9L26.6 17.5L29.2 16.4L32.0 15.2L34.9 16.2L37.6 17.0L40.8 17.2L43.0 19.4L44.8 21.8L47.4 23.7L48.5 26.6%22 fill=%22none%22 stroke=%22%23c99a3a%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M48.5 26.6L48.5 29.8L49.7 32.8L49.5 36.0L47.7 38.7L47.0 41.9L45.4 44.8L42.4 46.3L39.9 48.3L37.1 50.3L33.6 50.1L30.4 50.3L26.8 50.7L23.8 49.0L21.1 47.0%22 fill=%22none%22 stroke=%22%235f8f92%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M21.1 47.0L17.7 45.7L15.8 42.7L14.6 39.4L12.5 36.5L11.9 32.9L12.9 29.4L12.7 25.7L13.8 22.2L16.5 19.7L18.5 16.6L21.1 13.8L24.9 13.0L28.3 11.7L32.0 10.4%22 fill=%22none%22 stroke=%22%236f93ab%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M32.0 10.4L35.7 11.4L39.3 12.5L43.3 13.1L46.2 15.8L48.5 18.8L51.7 21.4L53.1 25.1L53.3 29.1L54.5 33.0L54.2 37.1L52.2 40.6L51.0 44.5L48.9 48.1L45.2 50.2%22 fill=%22none%22 stroke=%22%23b07aa1%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M45.2 50.2L42.0 52.7L38.3 55.0L34.1 54.9L29.9 55.1L25.5 55.4L21.7 53.3L18.2 50.9L14.2 49.0L11.7 45.4L10.2 41.3L7.8 37.5L7.1 33.1L8.1 28.8L8.2 24.3%22 fill=%22none%22 stroke=%22%238e3f3f%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M8.2 24.3L9.6 20.0L12.7 16.6L15.4 13.0L18.7 9.8L23.1 8.3L27.4 6.9L32.0 5.8L36.6 6.6L41.1 7.7L45.6 9.3L49.4 12.1L52.7 15.5L55.5 19.3L57.5 23.7%22 fill=%22none%22 stroke=%22%23d0837d%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%229.1%22 fill=%22%233b2f2b%22/%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%226.9%22 fill=%22%23433733%22 stroke=%22%235c504b%22 stroke-width=%221.3%22/%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%223.3%22 fill=%22%232b221f%22/%3E%3Cpath d=%22M30.3 31.3A2.0 2.0 0 0 1 31.6 30.1%22 fill=%22none%22 stroke=%22%23f2eee6%22 stroke-width=%221.0%22 stroke-linecap=%22round%22/%3E%3C/svg%3E">
 <title>HypnoMix</title>
 <style>
-:root{--ui-scale:1.15;--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
+:root{--ui-scale:1.45;--bg:#f6f4ef;--card:#fff;--ink:#1d1b18;--mute:#6b665e;--line:#e2ddd2;--hi:#b3261e;--med:#955808;--low:#3d6b4f;
 --info:#5a6472;--ok:#2f6f4f;--skip:#6e695f;--chg:#8a5a00;--accent:#8e3f3f;--accent-ink:#fff;--focus:#1a56c4}
 :root[data-scale=comfortable]{--ui-scale:1.15}
 :root[data-scale=compact]{--ui-scale:1}
@@ -142,10 +142,10 @@ try {
   const s0 = localStorage.getItem('hx_scheme');
   document.documentElement.dataset.scheme = _sc[s0] ? s0 : 'amber';
   const sc0 = localStorage.getItem('hx_ui_scale');
-  document.documentElement.dataset.scale = _sz[sc0] ? sc0 : 'comfortable';
+  document.documentElement.dataset.scale = _sz[sc0] ? sc0 : 'xlarge';
   const zm0 = parseFloat(localStorage.getItem('hx_ui_zoom') || '');
   if (isFinite(zm0) && zm0 >= 0.85 && zm0 <= 1.5) document.documentElement.style.setProperty('--ui-scale', String(zm0));
-} catch (e) { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.scheme = 'amber'; document.documentElement.dataset.scale = 'comfortable'; }
+} catch (e) { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.scheme = 'amber'; document.documentElement.dataset.scale = 'xlarge'; }
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -407,19 +407,19 @@ async function openReview(dir) {
 
 // ---------------------------------------------------------------- preferences & UI size
 const UI_SCALES = [
-  {key:'comfortable',name:'Comfortable (Default)'},
-  {key:'compact',name:'Compact'},
+  {key:'xlarge',name:'Extra Large (145%, Default)'},
   {key:'large',name:'Large (130%)'},
-  {key:'xlarge',name:'Extra Large (145%)'},
+  {key:'comfortable',name:'Comfortable (115%)'},
+  {key:'compact',name:'Compact (100%)'},
 ];
-function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'comfortable'; } catch (e) { return 'comfortable'; } }
+function scalePref() { try { const s = localStorage.getItem('hx_ui_scale'); return UI_SCALES.some(x => x.key === s) ? s : 'xlarge'; } catch (e) { return 'xlarge'; } }
 function syncScalePref(s) {
   const entry = UI_SCALES.find(x => x.key === s) || UI_SCALES[0];
   const sel = $('#pf-scale');
   if (sel) sel.value = entry.key;
 }
 function setScale(s) {
-  const v = UI_SCALES.some(x => x.key === s) ? s : 'comfortable';
+  const v = UI_SCALES.some(x => x.key === s) ? s : 'xlarge';
   try { localStorage.setItem('hx_ui_scale', v); localStorage.removeItem('hx_ui_zoom'); } catch (e) {}
   document.documentElement.dataset.scale = v;
   document.documentElement.style.removeProperty('--ui-scale');
@@ -429,7 +429,7 @@ function setScale(s) {
 syncScalePref(scalePref());
 window.addEventListener('storage', e => {
   if (e.key === 'hx_ui_scale') {
-    const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'comfortable';
+    const v = UI_SCALES.some(x => x.key === e.newValue) ? e.newValue : 'xlarge';
     document.documentElement.dataset.scale = v;
     document.documentElement.style.removeProperty('--ui-scale');
     syncScalePref(v);
@@ -540,7 +540,7 @@ async function prefsView() {
   }).join('')}
   <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Theme</label><select id="pf-theme"><option value="">Follow this computer</option>${THEMES.map(x => `<option value="${x.id}" ${themePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><label for="pf-scheme" style="min-width:100%;color:var(--ink)">Accent color scheme</label><select id="pf-scheme">${SCHEMES.map(x => `<option value="${x.id}" ${schemePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies cleanly to any theme, here and in HypnoMix Studio.</p></div>
-  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI size</label><select id="pf-scale"><option value="comfortable" ${scalePref() === 'comfortable' ? 'selected' : ''}>Comfortable (Default)</option><option value="compact" ${scalePref() === 'compact' ? 'selected' : ''}>Compact</option><option value="large" ${scalePref() === 'large' ? 'selected' : ''}>Large (130%)</option><option value="xlarge" ${scalePref() === 'xlarge' ? 'selected' : ''}>Extra Large (145%)</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI size</label><select id="pf-scale"><option value="xlarge" ${scalePref() === 'xlarge' ? 'selected' : ''}>Extra Large (145%, Default)</option><option value="large" ${scalePref() === 'large' ? 'selected' : ''}>Large (130%)</option><option value="comfortable" ${scalePref() === 'comfortable' ? 'selected' : ''}>Comfortable (115%)</option><option value="compact" ${scalePref() === 'compact' ? 'selected' : ''}>Compact (100%)</option></select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 

@@ -61,6 +61,8 @@
 
   let popEl = null;
   let anchorEl = null;
+  let zoomPopEl = null;
+  let zoomAnchorEl = null;
 
   function syncPopover() {
     if (!popEl) return;
@@ -76,16 +78,22 @@
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     });
-    const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.15;
-    if (popEl.querySelector) {
-      const valEl = popEl.querySelector('[data-scale-val]');
+  }
+
+  function syncZoomPopover() {
+    if (!zoomPopEl) return;
+    const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
+    if (zoomPopEl.querySelector) {
+      const valEl = zoomPopEl.querySelector('[data-scale-val]');
       if (valEl) valEl.textContent = Math.round(curVal * 100) + '%';
-      const decBtn = popEl.querySelector('[data-scale-delta="-0.05"]');
-      const incBtn = popEl.querySelector('[data-scale-delta="0.05"]');
+      const sliderEl = zoomPopEl.querySelector('[data-scale-slider]');
+      if (sliderEl) sliderEl.value = String(Math.round(curVal * 100));
+      const decBtn = zoomPopEl.querySelector('[data-scale-delta="-0.05"]');
+      const incBtn = zoomPopEl.querySelector('[data-scale-delta="0.05"]');
       if (decBtn) decBtn.disabled = curVal <= 0.851;
       if (incBtn) incBtn.disabled = curVal >= 1.499;
     }
-    popEl.querySelectorAll('[data-scale-pick]').forEach((b) => {
+    zoomPopEl.querySelectorAll('[data-scale-pick]').forEach((b) => {
       const on = !document.documentElement.dataset.customScale && document.documentElement.dataset.scale === b.dataset.scalePick;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
@@ -188,9 +196,33 @@
     });
     el.appendChild(sGrid);
 
+    document.body.appendChild(el);
+    popEl = el;
+    syncPopover();
+    return el;
+  }
+
+  function closeZoomPopover(refocus) {
+    if (!zoomPopEl) return;
+    zoomPopEl.hidden = true;
+    if (zoomAnchorEl) {
+      zoomAnchorEl.setAttribute('aria-expanded', 'false');
+      if (refocus) zoomAnchorEl.focus();
+    }
+  }
+
+  function ensureZoomPopover() {
+    if (zoomPopEl) return zoomPopEl;
+    const el = document.createElement('div');
+    el.id = 'zoomPopover';
+    el.className = 'theme-pop zoom-pop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'UI Zoom');
+    el.hidden = true;
+
     const szHead = document.createElement('div');
     szHead.className = 'theme-pop-h';
-    szHead.textContent = 'Display Size';
+    szHead.textContent = 'UI Zoom';
     el.appendChild(szHead);
 
     const stepper = document.createElement('div');
@@ -203,9 +235,9 @@
       b.setAttribute('aria-label', aria);
       b.textContent = label;
       b.addEventListener('click', () => {
-        const cur = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.15;
+        const cur = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.45;
         if (HX.setUiScaleValue) HX.setUiScaleValue(cur + delta);
-        syncPopover();
+        syncZoomPopover();
       });
       return b;
     };
@@ -213,15 +245,30 @@
     valBtn.type = 'button';
     valBtn.className = 'scale-val';
     valBtn.dataset.scaleVal = '1';
-    valBtn.title = 'Click to reset to Default (115%)';
+    valBtn.title = 'Click to reset to Default (145%)';
     valBtn.addEventListener('click', () => {
-      if (HX.setScale) HX.setScale('comfortable');
-      syncPopover();
+      if (HX.setScale) HX.setScale('xlarge');
+      syncZoomPopover();
     });
     stepper.appendChild(mkStep('−', -0.05, 'Smaller UI'));
     stepper.appendChild(valBtn);
     stepper.appendChild(mkStep('+', 0.05, 'Larger UI'));
     el.appendChild(stepper);
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '85';
+    slider.max = '150';
+    slider.step = '5';
+    slider.className = 'hx-width-slider zoom-pop-slider';
+    slider.dataset.scaleSlider = '1';
+    slider.setAttribute('aria-label', 'UI Zoom percentage');
+    slider.addEventListener('input', () => {
+      const v = parseInt(slider.value, 10) / 100;
+      if (HX.setUiScaleValue && isFinite(v)) HX.setUiScaleValue(v);
+      syncZoomPopover();
+    });
+    el.appendChild(slider);
 
     const presets = document.createElement('div');
     presets.className = 'scale-presets';
@@ -238,33 +285,34 @@
       b.textContent = p.label;
       b.addEventListener('click', () => {
         if (HX.setScale) HX.setScale(p.id);
-        syncPopover();
+        syncZoomPopover();
       });
       presets.appendChild(b);
     });
     el.appendChild(presets);
 
     document.body.appendChild(el);
-    popEl = el;
-    syncPopover();
+    zoomPopEl = el;
+    syncZoomPopover();
     return el;
   }
 
-  function positionPopover(anchor) {
-    if (!popEl || !anchor || !anchor.getBoundingClientRect) return;
+  function positionBox(box, anchor) {
+    if (!box || !anchor || !anchor.getBoundingClientRect) return;
     const r = anchor.getBoundingClientRect();
     const top = Math.round(r.bottom + 6);
     const right = Math.max(8, Math.round(window.innerWidth - r.right));
-    popEl.style.top = top + 'px';
-    popEl.style.right = right + 'px';
+    box.style.top = top + 'px';
+    box.style.right = right + 'px';
   }
 
   function openPopover(anchor) {
+    closeZoomPopover(false);
     const el = ensurePopover();
     anchorEl = anchor || document.getElementById('btnTheme');
     syncPopover();
     el.hidden = false;
-    positionPopover(anchorEl);
+    positionBox(el, anchorEl);
     if (anchorEl) anchorEl.setAttribute('aria-expanded', 'true');
   }
 
@@ -272,6 +320,22 @@
     const el = ensurePopover();
     if (!el.hidden) closePopover(false);
     else openPopover(anchor);
+  }
+
+  function openZoomPopover(anchor) {
+    closePopover(false);
+    const el = ensureZoomPopover();
+    zoomAnchorEl = anchor || document.getElementById('btnZoom');
+    syncZoomPopover();
+    el.hidden = false;
+    positionBox(el, zoomAnchorEl);
+    if (zoomAnchorEl) zoomAnchorEl.setAttribute('aria-expanded', 'true');
+  }
+
+  function toggleZoomPopover(anchor) {
+    const el = ensureZoomPopover();
+    if (!el.hidden) closeZoomPopover(false);
+    else openZoomPopover(anchor);
   }
 
   function bindButton(btn) {
@@ -286,21 +350,43 @@
     });
   }
 
+  function bindZoomButton(btn) {
+    const b = btn || document.getElementById('btnZoom');
+    if (!b || b.dataset.zoomBound) return;
+    b.dataset.zoomBound = '1';
+    b.setAttribute('aria-haspopup', 'dialog');
+    b.setAttribute('aria-expanded', 'false');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleZoomPopover(b);
+    });
+  }
+
   document.addEventListener('keydown', (e) => {
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
-    if (e.key === 'Escape' && popEl && !popEl.hidden) {
-      e.preventDefault();
-      e.stopPropagation();
-      closePopover(true);
+    if (e.key === 'Escape') {
+      if (popEl && !popEl.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        closePopover(true);
+      } else if (zoomPopEl && !zoomPopEl.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeZoomPopover(true);
+      }
     }
   });
 
   document.addEventListener('click', (e) => {
-    if (!popEl || popEl.hidden) return;
-    if (popEl.contains(e.target)) return;
-    if (anchorEl && anchorEl.contains(e.target)) return;
-    closePopover(false);
+    if (popEl && !popEl.hidden && !popEl.contains(e.target) && !(anchorEl && anchorEl.contains(e.target))) {
+      closePopover(false);
+    }
+    if (zoomPopEl && !zoomPopEl.hidden && !zoomPopEl.contains(e.target) && !(zoomAnchorEl && zoomAnchorEl.contains(e.target))) {
+      closeZoomPopover(false);
+    }
   });
+
+  if (HX.on) HX.on('scale', syncZoomPopover);
 
   window.addEventListener('storage', (e) => {
     if (!e) return;
@@ -330,6 +416,10 @@
     closePopover,
     togglePopover,
     bindButton,
+    openZoomPopover,
+    closeZoomPopover,
+    toggleZoomPopover,
+    bindZoomButton,
   };
 
   /* Backward-compatible top-level helpers */

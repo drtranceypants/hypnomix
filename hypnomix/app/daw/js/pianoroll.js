@@ -1398,8 +1398,54 @@
     const playhead = h('div.pr-playhead');
     const gridWrap = h('div.pr-grid-wrap', null, gridCv, playhead);
     const body = h('div.pr-body', null, keysCv, gridWrap);
-    const bar = h('div.pr-bar', null, gridSel, drawBtn, quantBtn, keySel, scaleSel, foldBtn, toolsSel, ...opBtns, velEl, velDown, velUp, infoEl, mpeEl);
-    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, bar, toolPanel, body);
+
+    /* Ableton Live 12 two-column MIDI editor: compact tabbed left inspector + full-height Piano Roll on the right */
+    const clipHdr = h('div.clip-card-hdr', { style: { '--c': t.color || 'var(--acc)' } },
+      h('i.clip-dot'),
+      h('b.clip-card-name', { title: c.name }, c.name),
+      infoEl,
+      h('button.clip-play-btn', {
+        type: 'button', 'aria-label': 'Audition MIDI clip from start',
+        'data-info': 'Play from the start of ' + c.name,
+        onclick: () => { if (HX.locate) HX.locate(c.start); if (HX.play) HX.play(); },
+      }, '▶'));
+
+    const prBar = h('div.pr-bar.pr-side-box', null,
+      h('div.pr-side-row', null, gridSel, drawBtn, quantBtn),
+      h('div.pr-side-row', null, keySel, scaleSel, foldBtn),
+      h('div.pr-side-row.pr-ops-row', null, ...opBtns),
+      h('div.pr-side-row', null, toolsSel, velEl, velDown, velUp, mpeEl));
+
+    let prSideTab = 'notes';
+    const notesPane = h('div.clip-pane.on', null, prBar);
+    const envPane = h('div.clip-pane');
+    if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(envPane, t, c);
+    const sideTabBtns = [];
+    const setPrTab = (id) => {
+      prSideTab = id;
+      notesPane.classList.toggle('on', id === 'notes');
+      envPane.classList.toggle('on', id === 'env');
+      sideTabBtns.forEach((b) => {
+        const on = b.dataset.prtab === id;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+    };
+    const mkTab = (id, label) => {
+      const b = h('button.clip-stab' + (prSideTab === id ? '.on' : ''), {
+        type: 'button', role: 'tab', 'data-prtab': id, 'aria-selected': String(prSideTab === id),
+        onclick: () => setPrTab(id),
+      }, label);
+      sideTabBtns.push(b);
+      return b;
+    };
+    const sideTabs = h('div.clip-side-tabs', { role: 'tablist', 'aria-label': 'MIDI clip tabs' },
+      mkTab('notes', 'Notes'),
+      HX.clipEnv ? mkTab('env', 'Envelopes') : null);
+    const side = h('div.pr-side', null, clipHdr, sideTabs, h('div.clip-panes', null, notesPane, HX.clipEnv ? envPane : null));
+
+    const prMain = h('div.pr-main', null, toolPanel, body);
+    const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, side, prMain);
 
     root.addEventListener('focusin', () => { state.focused = true; });
     root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) state.focused = false; });
@@ -1419,7 +1465,7 @@
     state.quantBtn = quantBtn;
 
     if (HX.prMpeMulti && HX.prMpeMulti.mountExpressionLanes) {
-      state.lanesCtl = HX.prMpeMulti.mountExpressionLanes(root, {
+      state.lanesCtl = HX.prMpeMulti.mountExpressionLanes(prMain, {
         initialLane: state.expressionLane,
         onLaneChange: (id) => { state.expressionLane = id; },
         getContextData: () => {
@@ -1447,6 +1493,42 @@
         },
         onMpeChange: () => { state.dirty = true; draw(); },
       });
+      /* Collapsible Velocity / MPE drawer (Ableton-style): starts collapsed when compact so Piano Roll keeps maximum vertical height */
+      const lanesEl = prMain.querySelector('.pr-lanes');
+      const lanesTabs = lanesEl && lanesEl.querySelector('.pr-lane-tabs');
+      if (lanesEl && lanesTabs) {
+        let collapsed = HX.prefs ? HX.prefs.get('prLanesCollapsed', true) !== false : true;
+        const syncCollapse = () => {
+          lanesEl.classList.toggle('collapsed', collapsed);
+          togBtn.textContent = collapsed ? '▴ Show' : '▾ Hide';
+          togBtn.setAttribute('aria-expanded', String(!collapsed));
+          state.dirty = true;
+          requestAnimationFrame(draw);
+        };
+        const togBtn = h('button.pr-lane-tab.pr-lane-tog', {
+          type: 'button',
+          'data-info': 'Show or hide the Velocity & MPE expression lane below the Piano Roll',
+          onclick: () => {
+            collapsed = !collapsed;
+            if (HX.prefs) HX.prefs.set('prLanesCollapsed', collapsed);
+            syncCollapse();
+          },
+        }, collapsed ? '▴ Show' : '▾ Hide');
+        lanesTabs.append(togBtn);
+        /* Clicking any lane tab when collapsed opens the drawer automatically */
+        lanesTabs.addEventListener('click', (e) => {
+          if (e.target && e.target !== togBtn && collapsed) {
+            collapsed = false;
+            if (HX.prefs) HX.prefs.set('prLanesCollapsed', false);
+            syncCollapse();
+          }
+        });
+        syncCollapse();
+      }
+    }
+
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => { state.dirty = true; requestAnimationFrame(draw); }).observe(gridWrap);
     }
 
     updateMpeBadge(t.id, c);

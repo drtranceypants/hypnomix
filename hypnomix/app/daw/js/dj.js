@@ -92,6 +92,7 @@
     filter_pos: 0.0, filter_res: 0.25, filter_drift: 0.20, drift_bars: 16,
     washout: 0.0, reverb_mix: 0.2, reverb_size: 0.7,
     delay_mix: 0.15, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16',
+    reverb_mode: 'hall', phaser_stages: 4, pump_rate: '1/4', sat_mode: 'tape', dist_mode: 'soft',
     phaser_mix: 0.1, width_mod: 0.15, pump_depth: 0.0, warmth: 0.0,
     saturation: 0.15, distortion: 0.0, macro_1: 0.0,
     latch: false,
@@ -687,14 +688,14 @@
     setTimeout(() => document.addEventListener('pointerdown', onOutside), 0);
   }
 
-  /* Open or toggle-close the bottom Device view for the track & device that a DJ / Mini-FX control drives */
+  /* Open the bottom Device view for the track & device that a DJ / Mini-FX control drives */
   let lastOpenedControl = null;
   function openDeviceForControl(paramId, opts) {
     const s = sess();
     if (!s) return;
     const app = document.getElementById('app');
     const isBottomOpen = !!(app && !app.classList.contains('bottom-min'));
-    if ((!opts || opts.allowToggle !== false) && isBottomOpen && lastOpenedControl === paramId && HX.S && HX.S.ui && HX.S.ui.bottom === 'devices') {
+    if (opts && opts.allowToggle === true && isBottomOpen && lastOpenedControl === paramId && HX.S && HX.S.ui && HX.S.ui.bottom === 'devices') {
       lastOpenedControl = null;
       if (HX.toggleBottom) HX.toggleBottom();
       const djChainBtn = document.getElementById('djChain');
@@ -718,22 +719,22 @@
     if (!targetTrack) {
       if (/^(reverb_mix|reverb_size|washout)$/.test(paramId)) {
         targetTrack = (s.returns || []).find(t => /reverb/i.test(t.name)) || s.master;
-        matchRe = /reverb/i;
+        matchRe = /reverb|entrancer/i;
       } else if (/^(delay_mix|delay_fb)$/.test(paramId)) {
         targetTrack = (s.returns || []).find(t => /delay/i.test(t.name)) || all.find(t => (t.devices || []).some(d => /delay/i.test(d.name))) || s.master;
-        matchRe = /delay/i;
+        matchRe = /delay|entrancer/i;
       } else if (/^(warmth|saturation|distortion)$/.test(paramId)) {
         targetTrack = all.find(t => (t.devices || []).some(d => /dist|sat|warm|drive|tape/i.test(d.name))) || s.master;
-        matchRe = /dist|sat|warm|drive|tape|comp/i;
+        matchRe = /dist|sat|warm|drive|tape|comp|entrancer/i;
       } else if (paramId === 'pump_depth') {
         targetTrack = all.find(t => (t.devices || []).some(d => /sidechain/i.test(d.name))) || s.master;
-        matchRe = /sidechain|comp/i;
+        matchRe = /sidechain|comp|entrancer/i;
       } else if (/^(filter_pos|filter_res|filter_drift|iso_low|iso_mid|iso_high|keep_lows_hz)$/.test(paramId)) {
         targetTrack = busTrack(state.bus) || (state.bus === 'master' ? s.master : all.find(t => BUS_MATCH[state.bus] && BUS_MATCH[state.bus].test(t.name || ''))) || s.master;
-        matchRe = /entrancer|eq|filter/i;
+        matchRe = /entrancer|eq|filter|limiter/i;
       } else {
         targetTrack = busTrack(state.bus) || s.master;
-        matchRe = /entrancer|limiter|comp|eq/i;
+        matchRe = /entrancer|phaser|chorus|limiter|comp|eq/i;
       }
     }
     if (!targetTrack) return;
@@ -742,6 +743,7 @@
     if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
     if (HX.select) HX.select(targetTrack.id);
     if (HX.emit) HX.emit('bottom');
+    if (HX.renderDevices) HX.renderDevices();
     const djChainBtn = document.getElementById('djChain');
     if (djChainBtn) djChainBtn.classList.add('active');
     const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
@@ -756,6 +758,8 @@
         devs.forEach(d => d.classList.remove('dj-focus'));
         hit.classList.add('dj-focus');
         if (hit.scrollIntoView) hit.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        const devName = hit.querySelector('.dev-t b')?.textContent || 'Device';
+        if (HX.toast) HX.toast(`Opened ${targetTrack.name} · ${devName}`, 1800);
         setTimeout(() => hit.classList.remove('dj-focus'), 1800);
       }
     });
@@ -795,8 +799,8 @@
     const dial = h('div.fx-knob.dj-rotary', {
       role: 'slider', tabindex: '0', 'data-rotary': k.id,
       'aria-label': k.label, 'aria-valuemin': String(k.min), 'aria-valuemax': String(k.max),
-      title: 'Drag to turn · Click to open device · Double-click to reset',
-      'data-info': `${k.label} · drag up/down (Shift = fine) · click to open device · double-click to reset`,
+      title: 'Drag to turn · Double-click to open device · ⌥-click to reset',
+      'data-info': `${k.label} · drag up/down (Shift = fine) · double-click to open device · ⌥-click to reset`,
       style: { '--prism-delay': (-idx * 1.1) + 's' },
     }, svg, cap);
 
@@ -826,9 +830,9 @@
     };
     syncDial(state[k.id]);
 
-    let clickTimer = null;
     dial.onpointerdown = (e) => {
       if (state.midiLearn || e.button !== 0) return;
+      if (e.altKey) { e.preventDefault(); e.stopPropagation(); commitVal(k.def); return; }
       if (state.mapMode) {
         e.preventDefault(); e.stopPropagation();
         state.mappingKnob = k.id;
@@ -851,18 +855,14 @@
         dial.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        if (!moved) {
-          clearTimeout(clickTimer);
-          clickTimer = setTimeout(() => { clickTimer = null; openDeviceForControl(k.id); }, 210);
-        }
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
     };
     dial.ondblclick = (e) => {
+      if (state.midiLearn) return;
       e.stopPropagation();
-      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
-      commitVal(k.def);
+      openDeviceForControl(k.id);
     };
     dial.addEventListener('wheel', (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -872,6 +872,7 @@
       const step = (e.shiftKey ? 0.01 : 0.05) * (k.max - k.min);
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commitVal(state[k.id] + step); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commitVal(state[k.id] - step); }
+      else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); commitVal(k.def); }
       else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDeviceForControl(k.id); }
     });
     return dial;
@@ -884,8 +885,8 @@
     const track = h('div.fx-fader-track.dj-fader-track', {
       role: 'slider', tabindex: '0', 'data-param': f.id,
       'aria-label': f.label, 'aria-valuemin': String(f.min), 'aria-valuemax': String(f.max),
-      title: 'Drag to adjust · Click to open device · Double-click to reset',
-      'data-info': `${f.label} · drag (Shift = fine) · click to open device · double-click to reset`,
+      title: 'Drag to adjust · Double-click to open device · ⌥-click to reset',
+      'data-info': `${f.label} · drag (Shift = fine) · double-click to open device · ⌥-click to reset`,
       style: { '--prism-delay': (-idx * 1.8) + 's' },
     }, h('div.fx-fader-ticks', { 'aria-hidden': 'true' }), fill, thumb);
 
@@ -908,9 +909,9 @@
     };
     syncFader(state[f.id]);
 
-    let clickTimer = null;
     track.onpointerdown = (e) => {
       if (state.midiLearn || e.button !== 0) return;
+      if (e.altKey) { e.preventDefault(); e.stopPropagation(); commitVal(f.def); return; }
       e.preventDefault();
       track.focus();
       const startY = e.clientY, startX = e.clientX, startV = state[f.id], span = f.max - f.min;
@@ -932,21 +933,15 @@
         track.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        if (!moved) {
-          if (!onCap) setFromY(ev.clientY);
-          else {
-            clearTimeout(clickTimer);
-            clickTimer = setTimeout(() => { clickTimer = null; openDeviceForControl(f.id); }, 210);
-          }
-        }
+        if (!moved && !onCap) setFromY(ev.clientY);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
     };
     track.ondblclick = (e) => {
+      if (state.midiLearn) return;
       e.stopPropagation();
-      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
-      commitVal(f.def);
+      openDeviceForControl(f.id);
     };
     track.addEventListener('wheel', (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -956,6 +951,7 @@
       const step = (e.shiftKey ? 0.01 : 0.05) * (f.max - f.min);
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commitVal(state[f.id] + step); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commitVal(state[f.id] - step); }
+      else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); commitVal(f.def); }
       else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDeviceForControl(f.id); }
     });
     return track;
@@ -1017,7 +1013,18 @@
         h('div.dj-panel', null,
           h('h3', { 'data-info': 'Isolator, kills and Sub Hz are not in the HypnoMix Entrancer engine plug-in: they shape the offline render (Bounce) only, not what you hear live' }, '3-Band Isolator & Sub', h('span.dj-hint', null, 'offline only')),
           h('div.dj-fader-bank', null, ISO_FADERS.map((f, idx) =>
-            h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id, style: { '--prism-delay': (-idx * 1.8) + 's' } },
+            h('div', {
+              class: cls('dj-fader-col', state.learningParam === f.id && 'learning'),
+              'data-learn': f.id,
+              title: `${f.label} · double-click card or fader to open device`,
+              style: { '--prism-delay': (-idx * 1.8) + 's' },
+              ondblclick: (e) => {
+                if (state.midiLearn) return;
+                if (e.target && e.target.closest && e.target.closest('button')) return;
+                e.stopPropagation();
+                openDeviceForControl(f.id);
+              },
+            },
               h('span.dj-fader-lbl', null, f.label),
               ccBadge(f.id),
               makeDjFaderEl(f, idx, root),
@@ -1025,9 +1032,9 @@
               f.kill ? h('button', { class: cls('dj-kill', state['kill_' + f.kill] && 'killed'), 'data-kill': f.kill, type: 'button' }, 'KILL') : null)))),
 
         h('div.dj-panel', null,
-          h('h3', { 'data-info': state.connected ? 'These drive the HypnoMix Entrancer plug-in and any custom-mapped device parameters' : 'Click Map to link any knob to a Device View parameter, or click ✎ to rename & edit range' },
+          h('h3', { 'data-info': state.connected ? 'These drive the HypnoMix Entrancer plug-in and any custom-mapped device parameters' : 'Double-click any knob or card to open its device · ✎ to map/rename · ⌥-click to reset' },
             h('span', null, `Performance Macros (${KNOBS.length})`),
-            h('span.dj-hint', null, state.mapMode ? `Mapping "${knobLabel(KNOBS.find(x => x.id === state.mappingKnob) || KNOBS[0])}" → click any parameter in Device View` : 'Click knob → open device · ✎ → map/rename · Double-click → reset')),
+            h('span.dj-hint', null, state.mapMode ? `Mapping "${knobLabel(KNOBS.find(x => x.id === state.mappingKnob) || KNOBS[0])}" → click any parameter in Device View` : 'Double-click knob/card → open device · ✎ → map/rename · ⌥-click → reset')),
           h('div.dj-knobs', null, KNOBS.map((k, idx) => {
             const maps = state.macroMap[k.id] || [];
             const mapSummary = maps.length === 1 ? `${maps[0].devName} · ${maps[0].paramName}` : maps.length > 1 ? `${maps.length} params mapped` : null;
@@ -1038,17 +1045,22 @@
             return h('div', {
               class: cls('dj-knob', k.hasDelayOpts && 'wide', state.learningParam === k.id && 'learning', state.mapMode && state.mappingKnob === k.id && 'mapping', maps.length && 'mapped'),
               'data-learn': k.id,
+              title: `${knobLabel(k)} · double-click knob or card to open device`,
               style: { '--prism-delay': (-idx * 1.1) + 's' },
+              ondblclick: (e) => {
+                if (state.midiLearn) return;
+                if (e.target && e.target.closest && e.target.closest('button')) return;
+                e.stopPropagation();
+                openDeviceForControl(k.id);
+              },
               oncontextmenu: (e) => { e.preventDefault(); openKnobEditor(k, e.currentTarget); },
             },
               h('div.dj-knob-head', {
-                title: 'Click to open or close this effect in Device View',
+                title: 'Double-click to open this effect in Device View',
                 onclick: (e) => {
                   if (state.midiLearn) return;
                   if (e.target && e.target.closest && e.target.closest('.dj-knob-edit')) return;
-                  e.stopPropagation();
-                  if (state.mapMode) { state.mappingKnob = k.id; render(); return; }
-                  openDeviceForControl(k.id);
+                  if (state.mapMode) { e.stopPropagation(); state.mappingKnob = k.id; render(); }
                 },
               },
                 h('span.dj-knob-name', null, knobLabel(k)),
@@ -1057,20 +1069,66 @@
                 editBtn),
               makeDjKnobEl(k, idx, root),
               mapSummary ? h('span.dj-map-chip', { title: 'Click to edit mappings', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } }, mapSummary) : null,
-              k.id === 'washout' ? h('div.dj-knob-sub', null,
-                h('button#djDrop', { type: 'button', class: cls(state.dropArmed && 'on'), 'data-action': 'drop', title: 'Return Washout to 0 on the next downbeat' }, state.dropArmed ? 'Drop Armed…' : 'Drop')) : null,
+              k.id === 'washout' ? h('div.dj-knob-sub.drop-row', null,
+                h('button#djDrop.dj-drop-btn', { type: 'button', class: cls('dj-drop-btn', state.dropArmed && 'on'), 'data-action': 'drop', title: 'Return Washout to 0 on the next downbeat' }, state.dropArmed ? 'Drop Armed…' : 'Drop on Beat')) : null,
               k.hasDriftOpts ? h('div.dj-knob-sub.drift-grid', null,
                 [4, 8, 16, 32].map(b => h('button', { type: 'button', class: cls(state.drift_bars === b && 'on'), 'data-dbars': String(b), title: `LFO Drift cycle: ${b} bars` }, `${b}b`))) : null,
               k.hasDelayOpts ? h('div.dj-knob-sub.delay-grid', null,
-                DELAY_MODES.map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m, title: `Delay type: ${m}` }, m)),
-                DELAY_DIVS.map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d, title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}` }, d))) : null);
+                DELAY_MODES.map(m => h('button', { type: 'button', class: cls(state.delay_mode === m && 'on'), 'data-dmode': m, title: `Delay type: ${m}` }, m === 'pingpong' ? 'ping' : m === 'shimmer' ? 'shim' : m)),
+                DELAY_DIVS.map(d => h('button', { type: 'button', class: cls(state.delay_div === d && 'on'), 'data-ddiv': d, title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}` }, d))) : null,
+              (() => {
+                const Q = {
+                  filter_pos:  [{ l: 'LP', v: -0.45 }, { l: 'Flat', v: 0 }, { l: 'HP', v: 0.45 }],
+                  filter_res:  [{ l: 'Soft', v: 0.15 }, { l: 'Acid', v: 0.45 }, { l: 'Peak', v: 0.78 }],
+                  reverb_mix:  [{ l: 'Hall', k: 'reverb_mode', v: 'hall' }, { l: 'Plate', k: 'reverb_mode', v: 'plate' }, { l: 'Shim', k: 'reverb_mode', v: 'shimmer' }],
+                  reverb_size: [{ l: 'Room', v: 0.30 }, { l: 'Med', v: 0.65 }, { l: 'Huge', v: 0.95 }],
+                  delay_fb:    [{ l: 'Slap', v: 0.20 }, { l: 'Dub', v: 0.55 }, { l: 'Inf', v: 0.82 }],
+                  phaser_mix:  [{ l: '2s', k: 'phaser_stages', v: 2 }, { l: '4s', k: 'phaser_stages', v: 4 }, { l: '8s', k: 'phaser_stages', v: 8 }],
+                  width_mod:   [{ l: 'Mono', v: 0 }, { l: 'Wide', v: 0.45 }, { l: 'Max', v: 0.90 }],
+                  pump_depth:  [{ l: '1/4', k: 'pump_rate', v: '1/4' }, { l: '1/8', k: 'pump_rate', v: '1/8' }, { l: '1/2', k: 'pump_rate', v: '1/2' }],
+                  saturation:  [{ l: 'Tape', k: 'sat_mode', v: 'tape' }, { l: 'Tube', k: 'sat_mode', v: 'tube' }, { l: 'Warm', k: 'sat_mode', v: 'warm' }],
+                  distortion:  [{ l: 'Soft', k: 'dist_mode', v: 'soft' }, { l: 'Hard', k: 'dist_mode', v: 'hard' }, { l: 'Fuzz', k: 'dist_mode', v: 'fuzz' }],
+                }[k.id];
+                if (Q) {
+                  return h('div.dj-knob-sub.quick-row', null, Q.map(opt => {
+                    const isMode = !!opt.k;
+                    const active = isMode ? state[opt.k] === opt.v : Math.abs((state[k.id] || 0) - opt.v) < 0.04;
+                    return h('button', {
+                      type: 'button',
+                      class: cls(active && 'on'),
+                      'data-qparam': isMode ? opt.k : k.id,
+                      'data-qval': String(opt.v),
+                      'data-qmode': isMode ? '1' : '0',
+                      title: isMode ? `${k.label} mode: ${opt.l}` : `Set ${k.label} to ${opt.l}`,
+                    }, opt.l);
+                  }));
+                }
+                if (k.id === 'macro_1') {
+                  return h('div.dj-knob-sub.quick-row', null,
+                    h('button', { type: 'button', class: cls(state.mapMode && state.mappingKnob === k.id && 'on'), title: 'Map Custom Macro to any Device parameter', onclick: (e) => { e.stopPropagation(); setMapMode(!(state.mapMode && state.mappingKnob === k.id), k.id); } }, 'Map'),
+                    h('button', { type: 'button', title: 'Edit macro mappings & range', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } }, 'Edit'),
+                    h('button', { type: 'button', title: 'Reset Custom Macro to 0%', onclick: (e) => { e.stopPropagation(); state.macro_1 = 0; applyMacroMappings(k, 0); render(); pushState(); } }, '0%'));
+                }
+                return null;
+              })());
           }))),
 
         h('div.dj-panel', null,
           h('h3', { 'data-info': 'Warmth, Dry/Wet, Trance and Keep Lows drive the HypnoMix Entrancer plug-in' }, 'Master Faders',
             h('button#djKeepLows', { type: 'button', class: cls('dj-keeplows', state.keep_lows && 'on'), 'aria-pressed': String(!!state.keep_lows), 'data-info': 'Keep Lows: the engine plug-in keeps everything under 120 Hz dry (fixed crossover). Sub Hz in the Isolator only moves the offline render' }, 'Keep Lows')),
           h('div.dj-master-bank', null, MASTER_FADERS.map((f, idx) =>
-            h('div', { class: cls('dj-fader-col', state.learningParam === f.id && 'learning'), 'data-learn': f.id, style: { '--prism-delay': (-(idx + 4) * 1.8) + 's' } },
+            h('div', {
+              class: cls('dj-fader-col', state.learningParam === f.id && 'learning'),
+              'data-learn': f.id,
+              title: `${f.label} · double-click card or fader to open device`,
+              style: { '--prism-delay': (-(idx + 4) * 1.8) + 's' },
+              ondblclick: (e) => {
+                if (state.midiLearn) return;
+                if (e.target && e.target.closest && e.target.closest('button')) return;
+                e.stopPropagation();
+                openDeviceForControl(f.id);
+              },
+            },
               h('span.dj-fader-lbl', null, f.label),
               ccBadge(f.id),
               makeDjFaderEl(f, idx + 4, root),
@@ -1141,6 +1199,8 @@
       });
       render(); pushState();
     };
+    const djBarEl = root.querySelector('.dj-bar');
+    if (djBarEl && HX.bindToolbarOverflow) HX.bindToolbarOverflow(djBarEl, { keepFirst: 2, label: 'More' });
 
     root.querySelectorAll('[data-learn]').forEach(el => {
       el.onclick = e => {
@@ -1168,6 +1228,21 @@
     });
     root.querySelectorAll('[data-dbars]').forEach(btn => {
       btn.onclick = e => { e.stopPropagation(); state.drift_bars = parseInt(btn.dataset.dbars, 10); render(); pushState(); };
+    });
+    root.querySelectorAll('[data-qparam]').forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const key = btn.dataset.qparam;
+        const isMode = btn.dataset.qmode === '1';
+        const raw = btn.dataset.qval;
+        const val = isMode ? (/^\d+$/.test(raw) ? parseInt(raw, 10) : raw) : parseFloat(raw);
+        state[key] = val;
+        if (!isMode) {
+          const kSpec = KNOBS.find(x => x.id === key);
+          if (kSpec) applyMacroMappings(kSpec, val);
+        }
+        render(); pushState();
+      };
     });
 
     root.querySelectorAll('[data-pad]').forEach(btn => {

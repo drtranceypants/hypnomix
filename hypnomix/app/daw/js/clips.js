@@ -234,7 +234,8 @@
       h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Session track width' }, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal, sesWidthFitBtn),
       h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn),
       h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mute and solo reset' }, sesClearSolo, sesUnmuteAll),
-      h('div.mx-bar-right', null, sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn));
+      h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
+      sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
     scrollBox = h('div.sg-scroll', null, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
     if (typeof ResizeObserver === 'function') {
@@ -242,6 +243,7 @@
     }
     root._syncFitSlider = syncFitSlider;
     root.append(sgBar, scrollBox, propsPanel, strip, mix);
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(sgBar, { keepFirst: 1, label: 'More' });
     render();
     if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncFitSlider);

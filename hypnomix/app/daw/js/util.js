@@ -168,7 +168,200 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, #helpOverlay:not([hidden]), #exportOverlay:not([hidden])');
+  HX.modalOpen = () => !!document.querySelector('.hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), #helpOverlay:not([hidden]), #exportOverlay:not([hidden])');
+
+  /* ── Universal single-row button toolbar with right-end "More ▾" overflow folder ──
+     Enforces single-row layout (never jumps to a 2nd row): any trailing controls that would
+     overflow the bar's width are moved live (preserving IDs, state & handlers) into a "More ▾"
+     folder popover pinned to the right edge, and restored automatically as width expands. */
+  const overflowBars = new Set();
+  let overflowHooksBound = false;
+  function closeAllOverflowPops(exceptPop) {
+    overflowBars.forEach((st) => {
+      if (st.pop && st.pop !== exceptPop && !st.pop.hidden) st.close();
+    });
+  }
+  function reflowAllOverflowBars() {
+    overflowBars.forEach((st) => {
+      if (!st.bar || !st.bar.isConnected) {
+        if (st.ro) st.ro.disconnect();
+        if (st.mo) st.mo.disconnect();
+        overflowBars.delete(st);
+        return;
+      }
+      st.reflow();
+    });
+  }
+  function ensureOverflowGlobalHooks() {
+    if (overflowHooksBound || typeof document === 'undefined') return;
+    overflowHooksBound = true;
+    document.addEventListener('pointerdown', (e) => {
+      overflowBars.forEach((st) => {
+        if (!st.pop || st.pop.hidden) return;
+        if (st.wrap.contains(e.target) || st.pop.contains(e.target)) return;
+        st.close();
+      });
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeAllOverflowPops(null);
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      let rt = null;
+      window.addEventListener('resize', () => {
+        clearTimeout(rt);
+        rt = setTimeout(reflowAllOverflowBars, 40);
+      });
+    }
+    if (HX.on) {
+      HX.on('theme', () => setTimeout(reflowAllOverflowBars, 50));
+      HX.on('view', () => setTimeout(reflowAllOverflowBars, 40));
+    }
+  }
+
+  HX.bindToolbarOverflow = function (barEl, opts) {
+    if (!barEl || typeof document === 'undefined') return null;
+    if (barEl._hxOverflow) { barEl._hxOverflow.reflow(); return barEl._hxOverflow; }
+    ensureOverflowGlobalHooks();
+    const o = opts || {};
+    const keepFirst = Math.max(0, o.keepFirst != null ? o.keepFirst : 1);
+    const labelText = o.label || 'More';
+    barEl.classList.add('hx-single-row');
+
+    const moreBtn = HX.h('button.hx-more-btn', {
+      type: 'button',
+      'aria-haspopup': 'true',
+      'aria-expanded': 'false',
+      'data-info': 'More toolbar buttons',
+    }, labelText + ' ▾');
+    const morePop = HX.h('div.hx-more-pop', {
+      hidden: true,
+      role: 'menu',
+      'aria-label': 'More toolbar controls',
+    });
+    const moreWrap = HX.h('div.hx-more-wrap', { hidden: true }, moreBtn, morePop);
+    barEl.append(moreWrap);
+
+    const items = [];
+    let inReflow = false;
+    let lastW = -1;
+    let st = null;
+
+    const adoptChildren = () => {
+      Array.from(barEl.children).forEach((ch) => {
+        if (ch === moreWrap) return;
+        if (!items.includes(ch)) items.push(ch);
+      });
+      for (let i = items.length - 1; i >= 0; i--) {
+        const el = items[i];
+        if (!el || (el.parentNode !== barEl && el.parentNode !== morePop)) items.splice(i, 1);
+      }
+    };
+
+    const positionPop = () => {
+      if (morePop.hidden) return;
+      const r = moreBtn.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      morePop.style.left = '';
+      morePop.style.right = Math.max(8, Math.round(vw - r.right)) + 'px';
+      morePop.style.top = Math.round(r.bottom + 5) + 'px';
+      morePop.style.bottom = '';
+      const pr = morePop.getBoundingClientRect();
+      if (pr.bottom > vh - 12 && r.top > pr.height + 16) {
+        morePop.style.top = '';
+        morePop.style.bottom = Math.round(vh - r.top + 5) + 'px';
+      }
+      if (pr.left < 8) {
+        morePop.style.right = '';
+        morePop.style.left = '8px';
+      }
+    };
+
+    const close = () => {
+      morePop.hidden = true;
+      moreBtn.classList.remove('on');
+      moreBtn.setAttribute('aria-expanded', 'false');
+    };
+    const open = () => {
+      closeAllOverflowPops(morePop);
+      morePop.hidden = false;
+      moreBtn.classList.add('on');
+      moreBtn.setAttribute('aria-expanded', 'true');
+      positionPop();
+    };
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (morePop.hidden) open(); else close();
+    });
+
+    const reflow = (force) => {
+      if (inReflow || !barEl.isConnected) return;
+      const cw = barEl.clientWidth;
+      if (cw < 40) return; /* hidden view or headless mock */
+      if (!force && Math.abs(cw - lastW) < 2) return;
+      lastW = cw;
+      inReflow = true;
+      if (st && st.mo) st.mo.disconnect();
+      try {
+        const wasOpen = !morePop.hidden;
+        adoptChildren();
+        /* Restore every item back to barEl before moreWrap in original order */
+        items.forEach((el) => {
+          barEl.insertBefore(el, moreWrap);
+        });
+        moreWrap.hidden = true;
+        if (barEl.scrollWidth <= barEl.clientWidth + 1) {
+          close();
+          return;
+        }
+        /* Overflowing: reveal right-end More ▾ folder and move trailing items in right-to-left */
+        moreWrap.hidden = false;
+        let moved = 0;
+        for (let i = items.length - 1; i >= keepFirst; i--) {
+          const el = items[i];
+          if (!el || el.hidden) continue;
+          if (el.dataset && el.dataset.pin === '1') continue;
+          if (el.classList && (el.classList.contains('hx-bar-spacer') || el.classList.contains('arr-break'))) continue;
+          morePop.insertBefore(el, morePop.firstChild);
+          moved++;
+          if (barEl.scrollWidth <= barEl.clientWidth + 1) break;
+        }
+        if (moved === 0) {
+          moreWrap.hidden = true;
+          close();
+        } else {
+          moreBtn.textContent = labelText + ' (' + moved + ') ▾';
+          if (wasOpen) positionPop();
+        }
+      } finally {
+        if (st && st.mo) {
+          st.mo.takeRecords();
+          st.mo.observe(barEl, { childList: true });
+        }
+        inReflow = false;
+      }
+    };
+
+    st = { bar: barEl, wrap: moreWrap, btn: moreBtn, pop: morePop, reflow: () => reflow(true), close, ro: null, mo: null };
+    if (typeof ResizeObserver === 'function') {
+      st.ro = new ResizeObserver(() => reflow(false));
+      st.ro.observe(barEl);
+    }
+    if (typeof MutationObserver === 'function') {
+      st.mo = new MutationObserver((muts) => {
+        if (inReflow) return;
+        const external = muts.some((m) => Array.from(m.addedNodes || []).some((n) => n !== moreWrap && !items.includes(n)));
+        if (external) reflow(true);
+      });
+      st.mo.observe(barEl, { childList: true });
+    }
+    barEl._hxOverflow = st;
+    overflowBars.add(st);
+    const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    rafFn(() => reflow(true));
+    return st;
+  };
+  HX.reflowToolbars = reflowAllOverflowBars;
 
   HX.timeStr = function (sec) {
     const m = Math.floor(sec / 60), s = sec - m * 60;

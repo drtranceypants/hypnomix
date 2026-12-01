@@ -470,22 +470,9 @@
     lanesWrap = h('div.arr-lanes', null, lanesCv, ph, emptyHint);
     headers = h('div.arr-headers');
     body = h('div.arr-body', null, h('div.arr-grid', null, lanesWrap, headers));
-    hScrollEl = h('input.arr-hscroll#arrHScroll', {
-      type: 'range', min: '0', max: '1000', step: '1', value: '0',
-      'aria-label': 'Scroll arrangement timeline horizontally',
-      title: 'Drag to scroll horizontally across the Arrangement timeline',
-      oninput: (e) => {
-        const w = (lanesWrap && lanesWrap.clientWidth) || 800;
-        const maxScroll = Math.max(0, (S.session.lengthBeats || 64) - w / Math.max(1, S.ui.zoom) + 8);
-        S.ui.scrollX = (parseFloat(e.target.value) / 1000) * maxScroll;
-        A.pauseFollow();
-        A.dirty = true;
-      },
-    });
-    const arrFoot = h('div.arr-foot', null,
-      h('div.arr-hscroll-wrap', null, hScrollEl),
-      h('div.hint', null, 'Drag slider to pan · Drag empty lane to select'));
-    root.append(body, arrFoot);
+    hScrollEl = null;
+    root.append(body);
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(tools, { keepFirst: 2, label: 'More' });
     bindLanes(); bindTop();
     body.addEventListener('scroll', () => { A.dirty = true; }, { passive: true });   // only the rows in view are drawn: the ones scrolled in need drawing
     new ResizeObserver(() => { A.dirty = true; if (!A.fitted && lanesWrap.clientWidth > 0) { A.fitted = true; HX.zoomFit(); } }).observe(lanesWrap);

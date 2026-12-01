@@ -12,13 +12,13 @@
 .rec-clock-box.sz-s .rec-clock-num { font-size: 2rem; }
 .rec-clock-box.sz-m .rec-clock-num { font-size: 3.4rem; }
 .rec-clock-box.sz-l .rec-clock-num { font-size: 5rem; }
-.rec-clock-ctrl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.82rem; }
-.rec-sep { width: 1px; height: 14px; background: var(--ln); margin: 0 4px; }
-.rec-timer { font-family: var(--mono, monospace); padding: 2px 8px; border-radius: 4px; background: var(--bg3); }
+.rec-clock-ctrl { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; font-size: 0.82rem; min-width: 0; }
+.rec-sep { width: 1px; height: 14px; background: var(--ln); margin: 0 4px; flex: none; }
+.rec-timer { font-family: var(--mono, monospace); padding: 2px 8px; border-radius: 4px; background: var(--bg3); white-space: nowrap; flex: none; }
 .rec-timer.live { background: #b83232; color: #fff; font-weight: 600; }
-.rec-disk { color: var(--tx2); margin-left: auto; font-family: var(--mono, monospace); }
+.rec-disk { color: var(--tx2); margin-left: auto; font-family: var(--mono, monospace); white-space: nowrap; flex: none; }
 
-.rec-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rec-actions { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; min-width: 0; }
 .rec-actions .btn.on { background: var(--acc); color: #fff; border-color: var(--acc); }
 .rec-defaults { font-size: 0.8rem; color: var(--tx2); }
 

@@ -155,8 +155,6 @@
   { const td = HX.$('#togDevices'); if (td) td.onclick = () => HX.toggleBottom && HX.toggleBottom(); }
   const toggleAssistantTab = (mode) => {
     app.classList.remove('ai-float');
-    const fab = HX.$('#aiFab');
-    if (fab) { fab.classList.remove('on'); fab.setAttribute('aria-pressed', 'false'); }
     const hidden = app.classList.contains('dock-min');
     const cur = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
     if (hidden) {
@@ -329,23 +327,10 @@
     if (HX.mountMixer && S.ui.view === 'mixer') HX.mountMixer();
     HX.emit('track-filter', next);
   };
-  {
-    const fab = HX.$('#aiFab');
-    if (fab) {
-      fab.onclick = () => {
-        const on = app.classList.toggle('ai-float');
-        fab.classList.toggle('on', on);
-        fab.setAttribute('aria-pressed', String(on));
-        if (on) {
-          app.classList.add('dock-min');
-          HX.syncPanelToggles();
-        }
-      };
-    }
-  }
 
   /* ── views ── */
   let recordSavedBottom = null;
+  let reviewSavedDock = null;
   HX.setView = function (v) {
     const prev = S.ui.view;
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
@@ -354,6 +339,11 @@
     } else if (prev === 'record' && v !== 'record' && recordSavedBottom !== null) {
       app.classList.toggle('bottom-min', recordSavedBottom);
       recordSavedBottom = null;
+    } else if (prev === 'review' && v !== 'review' && reviewSavedDock) {
+      const saved = reviewSavedDock;
+      reviewSavedDock = null;
+      if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(saved.wasBot, true);
+      app.classList.toggle('dock-min', saved.wasDockMin);
     }
     if (v === 'dj' && prev !== 'dj') {
       djSavedPanels = {
@@ -369,6 +359,14 @@
     } else if (v === 'record' && prev === 'record' && !app.dataset.view) {
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
+    } else if (v === 'review' && prev !== 'review') {
+      reviewSavedDock = {
+        wasBot: app.classList.contains('as-bottom-dock'),
+        wasDockMin: app.classList.contains('dock-min'),
+      };
+      if (HX.toggleAssistantBottomDock) HX.toggleAssistantBottomDock(true, true);
+      app.classList.remove('dock-min');
+      HX.arrange.dirty = true;
     }
     S.ui.view = v; app.dataset.view = v;
     HX.$$('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -400,13 +398,14 @@
   }
   if (HX.themes && HX.themes.bindButton) HX.themes.bindButton(HX.$('#btnTheme'));
   else HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
+  if (HX.themes && HX.themes.bindZoomButton) HX.themes.bindZoomButton(HX.$('#btnZoom'));
 
   /* ── UI size (shared with main HypnoMix app via hx_ui_scale + hx_ui_zoom) ── */
   const UI_SCALES = [
     { key: 'compact',     name: 'Compact',                val: 1.00 },
-    { key: 'comfortable', name: 'Comfortable (Default)',  val: 1.15 },
+    { key: 'comfortable', name: 'Comfortable',            val: 1.15 },
     { key: 'large',       name: 'Large',                  val: 1.30 },
-    { key: 'xlarge',      name: 'Extra Large',            val: 1.45 },
+    { key: 'xlarge',      name: 'Extra Large (Default)',  val: 1.45 },
   ];
   HX.getUiScaleValue = function () {
     const docEl = document.documentElement;
@@ -414,10 +413,10 @@
     const raw = st && st.getPropertyValue ? parseFloat(st.getPropertyValue('--ui-scale')) : NaN;
     if (isFinite(raw) && raw >= 0.85 && raw <= 1.5) return Math.round(raw * 100) / 100;
     const hit = UI_SCALES.find((x) => x.key === (docEl && docEl.dataset && docEl.dataset.scale));
-    return hit ? hit.val : 1.15;
+    return hit ? hit.val : 1.45;
   };
   HX.setScale = function (scale) {
-    const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'comfortable';
+    const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'xlarge';
     document.documentElement.dataset.scale = s;
     delete document.documentElement.dataset.customScale;
     document.documentElement.style.removeProperty('--ui-scale');
@@ -427,7 +426,7 @@
     HX.emit('scale', s);
   };
   HX.setUiScaleValue = function (val) {
-    const clamped = Math.round(Math.max(0.85, Math.min(1.5, Number(val) || 1.15)) * 100) / 100;
+    const clamped = Math.round(Math.max(0.85, Math.min(1.5, Number(val) || 1.45)) * 100) / 100;
     const preset = UI_SCALES.find((x) => Math.abs(x.val - clamped) < 0.005);
     if (preset) {
       HX.setScale(preset.key);
@@ -440,10 +439,10 @@
     HX.emit('scale', clamped);
     return clamped;
   };
-  S.ui.scale = document.documentElement.dataset.scale || 'comfortable';
+  S.ui.scale = document.documentElement.dataset.scale || 'xlarge';
   window.addEventListener('storage', (ev) => {
     if (ev.key === 'hx_ui_scale') {
-      const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'comfortable';
+      const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'xlarge';
       document.documentElement.dataset.scale = s;
       delete document.documentElement.dataset.customScale;
       document.documentElement.style.removeProperty('--ui-scale');

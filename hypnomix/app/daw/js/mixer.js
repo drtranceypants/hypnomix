@@ -309,8 +309,10 @@
       'data-info': 'Reset peak holds on all mixer strips and Master',
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
-    const mxBarRight = h('div.mx-bar-right', null, addGrp, streamAddEl, resetPkBtn);
-    const mxBar = h('div.mx-bar', null, filterInp, widthCtl, secGrp, safetyGrp, mxBarRight);
+    const mxBar = h('div.mx-bar', null,
+      filterInp, widthCtl, secGrp, safetyGrp,
+      h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
+      addGrp, streamAddEl, resetPkBtn);
     const mxRow = h('div.mx-row');
     const mx = h('div.mx', null, mxRow);
     S.session.tracks.forEach((t, i) => {
@@ -328,6 +330,7 @@
     mxRow.append(h('div.mx-gap'));
     mxRow.append(strip(S.session.master, 'M', 'master'));
     root.append(mxBar, mx);
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(mxBar, { keepFirst: 2, label: 'More' });
     syncClearSolo();
     if (mxRO) { mxRO.disconnect(); mxRO = null; }
     if (typeof ResizeObserver !== 'undefined') {
