@@ -481,8 +481,10 @@ def renders_root():
 def project_title(set_or_name):
     """A song's folder name under renders_root(): the set's name without version words, '(remix final)' and
     the like, or the project folder's name without ' Project'. Characters a file name can't hold become '-'."""
-    p = Path(str(set_or_name))
-    t = p.stem if p.suffix.lower() in (".als", ".rpp", ".ardour", ".wav", ".aif", ".aiff", ".mp3", ".flac") else p.name
+    s = str(set_or_name).rstrip("/\\")
+    name = re.split(r"[/\\]", s)[-1] if s else ""
+    stem, ext = os.path.splitext(name)
+    t = stem if ext.lower() in (".als", ".rpp", ".ardour", ".wav", ".aif", ".aiff", ".mp3", ".flac") else name
     t = re.sub(r"\s*\([^)]*\)\s*$", "", t)
     t = re.sub(r"\s+(v\d+[a-z]?|project)$", "", t.strip(), flags=re.I).strip()
     t = re.sub(r'[/\\:*?"<>|]', "-", t).strip(" .")

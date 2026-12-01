@@ -10,7 +10,14 @@
 (function () {
   'use strict';
   const HX = (window.HX = window.HX || {});
-  const S = HX.state;
+  /* the app's real globals: HX.S (store.js: session, ui, history) and HX.T (transport.js: playing, stopBeat, anchorBeat) */
+  const getS = () => HX.S || HX.state;
+  const allTracks = () => {
+    if (HX.allTracks) return HX.allTracks();
+    const st = getS();
+    return (st && st.session && Array.isArray(st.session.tracks) ? st.session.tracks : ((st && st.tracks) || []));
+  };
+  const trackById = (id) => (HX.track ? HX.track(id) : allTracks().find((x) => x.id === id)) || null;
 
   const WINDOW_MS = 30000;
   const MIN_OCTAVE = 0;   /* C0 = 12 */
@@ -75,14 +82,12 @@
     return NOTE_NAMES[((p % 12) + 12) % 12] + (Math.floor(p / 12) - 1);
   }
 
-  const getS = () => HX.S || HX.state;
-  const getTracks = (st) => (st && st.session && Array.isArray(st.session.tracks) ? st.session.tracks : ((st && st.tracks) || []));
-
   function selectedMidiTrack(explicitTrackId) {
     const st = getS();
-    if (!st) return null;
+    if (!st && explicitTrackId == null) return null;
     const tid = explicitTrackId != null ? explicitTrackId : (st.ui && st.ui.trackId);
-    const t = HX.track ? HX.track(tid) : getTracks(st).find((x) => x.id === tid);
+    if (tid == null) return null;
+    const t = trackById(tid);
     if (t && t.kind === 'midi') return t;
     return null;
   }
@@ -92,7 +97,7 @@
     if (t) return t.id;
     const st = getS();
     if (st && st.ui && st.ui.trackId) return st.ui.trackId;
-    const firstMidi = getTracks(st).find((x) => x.kind === 'midi');
+    const firstMidi = allTracks().find((x) => x.kind === 'midi');
     return firstMidi ? firstMidi.id : 't1';
   }
 
@@ -222,15 +227,14 @@
   H.midiClipCapture = {
     undo: 'capture midi',
     get: (op) => {
-      const st = getS();
-      const t = HX.track ? HX.track(op.trackId) : getTracks(st).find((x) => x.id === op.trackId);
+      const t = trackById(op.trackId);
       if (!t || !t.clips) return null;
       const c = t.clips.find((x) => x.id === op.key);
       return c ? { clip: cloneClip(c) } : null;
     },
     apply(op, v) {
       const st = getS();
-      const t = HX.track ? HX.track(op.trackId) : getTracks(st).find((x) => x.id === op.trackId);
+      const t = trackById(op.trackId);
       if (!t) return;
       t.clips = t.clips || [];
       if (v && v.clip) {
@@ -260,6 +264,7 @@
       return null;
     }
     const st = getS();
+    const tr = HX.T;
     const tempo = (opts && opts.tempo) || (st && st.session && st.session.tempo) || 120;
     const beatsPerMs = tempo / 60000;
     const t0 = events[0].startMs;
@@ -281,7 +286,7 @@
 
     const playhead = (opts && typeof opts.playhead === 'number')
       ? opts.playhead
-      : (HX.pos ? HX.pos() : ((st && st.transport && st.transport.beat) || 0));
+      : (HX.pos ? HX.pos() : ((tr && (tr.playing ? tr.anchorBeat : tr.stopBeat)) || 0));
     const clipLen = Math.max(4, Math.ceil(maxEndBeat / 4) * 4);
     const clip = {
       id: 'cap-clip-' + (++clipSeq),

@@ -924,10 +924,9 @@ class Archive(Base):
 
     def test_the_builders_own_home_path_or_login_name_is_refused(self):
         import getpass
-        with tempfile.TemporaryDirectory() as td:
-            kit = make_kit(td, extra={"share/conf.txt": (f"path={Path.home()}/x\n").encode()})
-            if str(Path.home()) in ("/", ""):
-                self.skipTest("no home")
+        fake_home = Path("/opt/builder-home")
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(Path, "home", return_value=fake_home):
+            kit = make_kit(td, extra={"share/conf.txt": (f"path={fake_home}/x\n").encode()})
             with self.assertRaises(EA.AddonError) as cm:
                 EA.pack(kit, Path(td) / "o.tar.gz")
             self.assertIn("home path", str(cm.exception))

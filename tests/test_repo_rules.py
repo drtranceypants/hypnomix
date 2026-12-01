@@ -242,7 +242,7 @@ ARDOUR_PLACES = {
     "hypnomix/project/ardour.py": (8, "docstrings of the reader of the session format"),
     "hypnomix/project/ardour_edit.py": (7, "docstrings of the writer of new snapshots"),
     "hypnomix/project/als2ardour.py": (4, "docstrings of helpers that write the session format"),
-    "hypnomix/project/als_plugins.py": (2, "macOS VST3 scan cache directories on disk"),
+    "hypnomix/project/als_plugins.py": (4, "docstrings and the engine's VST3 scan cache folder names on disk (Ardour8/9)"),
     "hypnomix/project/__init__.py": (3, "the package docstring and the session-folder helper name the supported formats"),
     "hypnomix/workflow/fix_ardour.py": (4, "docstrings of the module that writes fixes into a session snapshot"),
     # tests: they pin the disclosure, assert that the name is absent elsewhere, or test the format reader
@@ -274,6 +274,7 @@ OLD_NAMES = [
     (r"Hypnomix · ", "the tag in front of the plug-ins that the REAPER chain builds"),
     (r"Max Audio Effect(?: -> | → |/)Hypnomix", "the Live browser folder that the device installer creates"),
     (r"(?:Documents|Programs|Caches|LOCALAPPDATA%?)[/\\]+Hypnomix|Work\\Hypnomix|MacOS/Hypnomix", "the app's folders and executable on disk"),
+    (r"Caches/Hypnomix9", "the engine's VST3 scan cache folder name on disk"),
     (r"<string>Hypnomix</string>", "CFBundleExecutable and CFBundleIconFile in the app bundle's Info.plist"),
     (r"Hypnomix\s+(?:review\s+)?devices?|Hypnomix panel", "the review device and the REAPER panel, named as they are in Live and REAPER"),
     (r"\*\*Hypnomix\*\*|<b>Hypnomix</b>|Hypnomix \(the review device\)", "the review device's name in bold or in a command list"),

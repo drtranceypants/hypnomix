@@ -54,6 +54,7 @@ import soundfile as sf
 import librosa
 
 from hypnomix.session import beats as B
+from hypnomix.session.check import is_pointee
 
 AUDIO_EXT = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a"}
 DRUM_WORDS = ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "clap", "tom", "cymbal")
@@ -395,10 +396,11 @@ def clone_track(root, track, name):
     new = copy.deepcopy(track)
     new.set("Id", str(max(int(t.get("Id")) for t in tracks) + 1))
     npi = root.find(".//NextPointeeId")
-    nxt = int(npi.get("Value"))
+    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and (e.get("Id") or "").isdigit()), default=-1)
+    nxt = max(int(npi.get("Value")), mx + 1)
     remap = {}
     for e in new.iter():
-        if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+        if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
             remap[e.get("Id")] = str(nxt)
             e.set("Id", str(nxt))
             nxt += 1
@@ -407,8 +409,11 @@ def clone_track(root, track, name):
             e.set("Value", remap[e.get("Value")])
     npi.set("Value", str(nxt))
     ev = new.find("./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
-    for c in list(ev):
-        ev.remove(c)
+    if ev is None:
+        ev = new.find("./DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
+    if ev is not None:
+        for c in list(ev):
+            ev.remove(c)
     for v in new.findall("./DeviceChain/MainSequencer/ClipSlotList/ClipSlot/ClipSlot/Value"):
         for c in list(v):
             v.remove(c)

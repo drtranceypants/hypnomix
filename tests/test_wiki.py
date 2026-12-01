@@ -260,7 +260,7 @@ class WikiTest(unittest.TestCase):
         self.assertIn('"agents" = "hypnomix/app/wiki/agents"', toml)
         for n in wiki_md.ROOT_FILES:
             self.assertIn(f'"{n}" = "hypnomix/app/wiki/docs/{n}"', toml)
-        for f in sorted((root / "docs").glob("[A-Z]*.md")):
+        for f in sorted(f for f in (root / "docs").glob("[A-Z]*.md") if f.name[0].isupper()):
             self.assertIn(f'"docs/{f.name}" = "hypnomix/app/wiki/docs/{f.name}"', toml,
                           f"add docs/{f.name} to [tool.hatch.build.targets.wheel.force-include]")
 

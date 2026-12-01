@@ -14,7 +14,7 @@ def _run_node(script: str):
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node is not on PATH")
-    res = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    res = subprocess.run([node], input=script, capture_output=True, text=True, encoding="utf-8", timeout=20)
     if res.returncode != 0:
         raise AssertionError(f"node failed ({res.returncode}):\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
     return json.loads(res.stdout.strip())
@@ -24,19 +24,28 @@ BASE_JS = f"""
 const fs = require('fs');
 global.window = global;
 global.HX = {{
-  state: {{
-    session: {{ tempo: 120, lengthBeats: 64 }},
-    transport: {{ beat: 8, recording: false }},
+  S: {{
+    session: {{
+      tempo: 120,
+      lengthBeats: 64,
+      tracks: [
+        {{ id: 't-audio', name: 'Audio 1', kind: 'audio', clips: [] }},
+        {{ id: 't-midi', name: 'Keys', kind: 'midi', clips: [] }},
+      ],
+      returns: [],
+      master: {{ id: 'master', name: 'Master', kind: 'master', isMaster: true, clips: [] }},
+    }},
     ui: {{ trackId: 't-midi', clipId: null }},
-    tracks: [
-      {{ id: 't-audio', name: 'Audio 1', kind: 'audio', clips: [] }},
-      {{ id: 't-midi', name: 'Keys', kind: 'midi', clips: [] }},
-    ],
     history: [],
     future: [],
   }},
-  track(id) {{ return this.state.tracks.find((t) => t.id === id) || null; }},
-  pos() {{ return this.state.transport.beat; }},
+  T: {{ playing: false, rec: false, stopBeat: 8, anchorBeat: 8 }},
+  allTracks() {{
+    const s = this.S.session;
+    return s ? [...s.tracks, ...(s.returns || []), s.master].filter(Boolean) : [];
+  }},
+  track(id) {{ return this.allTracks().find((t) => t.id === id) || null; }},
+  pos() {{ return this.T.playing ? this.T.anchorBeat : this.T.stopBeat; }},
   modalOpen() {{ return !!this._modal; }},
   noEngineScreen() {{ return false; }},
   emitted: [],
@@ -56,27 +65,27 @@ global.HX = {{
       const h = this.opHandlers[o.param];
       if (h && h.apply) h.apply(o, o.after);
     }});
-    this.state.history.push({{ label, ops }});
-    this.state.future = [];
+    this.S.history.push({{ label, ops }});
+    this.S.future = [];
     return Promise.resolve();
   }},
   undo() {{
-    const entry = this.state.history.pop();
+    const entry = this.S.history.pop();
     if (!entry) return;
     entry.ops.forEach((o) => {{
       const h = this.opHandlers[o.param];
       if (h && h.apply) h.apply(o, o.before);
     }});
-    this.state.future.push(entry);
+    this.S.future.push(entry);
   }},
   redo() {{
-    const entry = this.state.future.pop();
+    const entry = this.S.future.pop();
     if (!entry) return;
     entry.ops.forEach((o) => {{
       const h = this.opHandlers[o.param];
       if (h && h.apply) h.apply(o, o.after);
     }});
-    this.state.history.push(entry);
+    this.S.history.push(entry);
   }},
 }};
 eval(fs.readFileSync({json.dumps(str(ROOT / 'js/capture_midi.js'))}, 'utf8'));
@@ -207,31 +216,38 @@ console.log(JSON.stringify({
   const clip = await HX.captureMidi.capture({ now: 51500 });
   const midiTrack = HX.track('t-midi');
   const afterCaptureCount = midiTrack.clips.length;
-  const historyLen = HX.state.history.length;
-  const historyLabel = HX.state.history[0].label;
+  const clipIdAfterCapture = HX.S.ui.clipId;
+  const historyLen = HX.S.history.length;
+  const historyLabel = HX.S.history[0].label;
 
   // Undo removes the clip in one step
   HX.undo();
   const afterUndoCount = midiTrack.clips.length;
+  const clipIdAfterUndo = HX.S.ui.clipId;
 
   // Redo restores the clip in one step
   HX.redo();
   const afterRedoCount = midiTrack.clips.length;
+  const clipIdAfterRedo = HX.S.ui.clipId;
 
   // Selecting audio track refuses capture
-  HX.state.ui.trackId = 't-audio';
+  HX.S.ui.trackId = 't-audio';
   const audioRes = await HX.captureMidi.capture({ now: 51600 });
 
   console.log(JSON.stringify({
+    clipId: clip.id,
     clipKind: clip.kind,
     clipStart: clip.start,
     clipLen: clip.len,
     notes: clip.notes.map((n) => ({ pitch: n.pitch, t: n.t, len: n.len, vel: n.vel })),
     afterCaptureCount,
+    clipIdAfterCapture,
     historyLen,
     historyLabel,
     afterUndoCount,
+    clipIdAfterUndo,
     afterRedoCount,
+    clipIdAfterRedo,
     audioRes,
     audioClips: HX.track('t-audio').clips.length,
   }));
@@ -248,12 +264,63 @@ console.log(JSON.stringify({
             ],
         )
         self.assertEqual(out["afterCaptureCount"], 1)
+        self.assertEqual(out["clipIdAfterCapture"], out["clipId"])
         self.assertEqual(out["historyLen"], 1)
         self.assertIn("Capture MIDI", out["historyLabel"])
         self.assertEqual(out["afterUndoCount"], 0)
+        self.assertIsNone(out["clipIdAfterUndo"])
         self.assertEqual(out["afterRedoCount"], 1)
+        self.assertEqual(out["clipIdAfterRedo"], out["clipId"])
         self.assertIsNone(out["audioRes"])
         self.assertEqual(out["audioClips"], 0)
+
+    def test_capture_midi_never_mentions_hx_state(self):
+        src = (ROOT / "js/capture_midi.js").read_text(encoding="utf-8")
+        self.assertNotIn("HX.state", src)
+
+    def test_capture_midi_works_with_hx_s_and_hx_t_fallbacks(self):
+        out = _run_node(BASE_JS + """
+(async () => {
+  // Remove HX.track and HX.pos so capture_midi exercises HX.allTracks(), HX.S, and HX.T directly
+  delete HX.track;
+  delete HX.pos;
+  HX.S.session.tempo = 60;
+  HX.T.playing = false;
+  HX.T.stopBeat = 12;
+
+  // When no track is selected, previewTrackId falls back to first MIDI track via HX.allTracks()
+  HX.S.ui.trackId = null;
+  const K = HX.midiKbd;
+  K.setEnabled(true);
+  K.noteOn('a', { now: 1000 });
+  K.noteOff('a', { now: 2000 });
+  const fallbackPreviewTrack = HX.previews[0].args.track_id;
+
+  // Select the MIDI track and capture without HX.track / HX.pos
+  HX.S.ui.trackId = 't-midi';
+  const clip = await HX.captureMidi.capture({ now: 2100 });
+  const got = HX.opHandlers.midiClipCapture.get({ trackId: 't-midi', key: clip.id });
+
+  // While playing, playhead fallback uses HX.T.anchorBeat
+  HX.T.playing = true;
+  HX.T.anchorBeat = 24;
+  const clipPlaying = await HX.captureMidi.capture({ now: 2200 });
+
+  console.log(JSON.stringify({
+    fallbackPreviewTrack,
+    clipStart: clip.start,
+    noteLenAt60Bpm: clip.notes[0].len,
+    gotClipId: got && got.clip && got.clip.id,
+    clipId: clip.id,
+    playingStart: clipPlaying.start,
+  }));
+})();
+""")
+        self.assertEqual(out["fallbackPreviewTrack"], "t-midi")
+        self.assertEqual(out["clipStart"], 12)
+        self.assertEqual(out["noteLenAt60Bpm"], 1)
+        self.assertEqual(out["gotClipId"], out["clipId"])
+        self.assertEqual(out["playingStart"], 24)
 
 
 if __name__ == "__main__":

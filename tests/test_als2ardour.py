@@ -947,6 +947,7 @@ class WarpMaps(unittest.TestCase):
                 self.assertNotIn("(x", names[sid])
         self.assertTrue(list(root.iter("WarpMap")))
 
+    @unittest.skipUnless(shutil.which("rubberband"), _isolate.NO_RUBBERBAND)
     def test_stretched_bent_clip_anchors_land_on_the_markers(self):
         """A bent clip whose straight line is not speed 1 plays a stretched copy: its map still points at the
         original file, and each anchor sits where the marker is (timeline = position + natural - start)."""

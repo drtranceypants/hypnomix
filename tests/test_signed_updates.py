@@ -149,12 +149,18 @@ class SigningScriptAndPlaceholderGuard(unittest.TestCase):
         real_pub = _ed25519.public_key(os.urandom(32)).hex()
         self.assertEqual(UP.check_release_key(real_pub), bytes.fromhex(real_pub))
 
-    def test_scan_release_publishes_only_a_release_whose_key_is_real_and_whose_sums_verify(self):
-        yml = (ROOT / ".github" / "workflows" / "scan-release.yml").read_text(encoding="utf-8")
+    def test_publish_release_publishes_only_a_release_whose_key_is_real_and_whose_sums_verify(self):
+        self.assertFalse((ROOT / ".github" / "workflows" / "scan-release.yml").exists())
+        yml = (ROOT / ".github" / "workflows" / "publish-release.yml").read_text(encoding="utf-8")
         publish = yml.index("--draft=false")
         self.assertLess(yml.index("sign_sums.py --check-release-key"), publish)    # checked before the draft is published
         self.assertLess(yml.index("--verify signed/SHA256SUMS.txt --sig signed/SHA256SUMS.txt.sig"), publish)
         self.assertIn("ref: refs/tags/${{ inputs.tag }}", yml)                       # the key comes from the tagged source
+        for removed in ("clamav", "defender", "virustotal", "security-scan.md"):
+            self.assertNotIn(removed, yml.lower())
+        inst = (ROOT / ".github" / "workflows" / "installers.yml").read_text(encoding="utf-8")
+        for removed in ("scan-release", "clamav", "defender", "virustotal", "security-scan.md"):
+            self.assertNotIn(removed, inst.lower())
 
     @unittest.skipUnless(os.environ.get("HYPNOMIX_RELEASE_CHECK"), "release builds set HYPNOMIX_RELEASE_CHECK=1")
     def test_release_ships_a_real_publisher_key(self):

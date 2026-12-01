@@ -12,7 +12,8 @@ APP_MD = ROOT / "docs" / "APP.md"
 
 def run_node(js_code: str) -> dict:
     proc = subprocess.run(
-        ["node", "-e", js_code],
+        ["node"],
+        input=js_code,
         capture_output=True,
         text=True, encoding="utf-8",
         check=True,

@@ -1,0 +1,53 @@
+# Verifies a draft release's offline publisher signature (SHA256SUMS.txt.sig) against the tagged source's
+# PUBLISHER_PUBLIC_KEY and publishes the draft as the latest release.
+#
+# Run by hand once SHA256SUMS.txt has been signed offline (tools/sign_sums.py) and SHA256SUMS.txt.sig has been
+# uploaded to the draft release: Actions -> publish-release -> Run workflow.
+name: publish-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify and publish (e.g. v1.0.0)"
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag }}      # used only as "$TAG", never interpolated directly into a script, and checked first
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the tag
+        run: |
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          [[ "$TAG" =~ $re ]] || { echo "::error::The tag must be a release version like v1.0.0."; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: src
+          persist-credentials: false
+      - name: Check the publisher signature, only then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the tagged source must ship a real publisher key, and the draft's SHA256SUMS.txt.sig (signed offline and
+          # uploaded by hand, packaging/README.md) must verify against it: an unsigned release would break every update
+          python3 -I src/tools/sign_sums.py --check-release-key || {
+            echo "::error::Not published: PUBLISHER_PUBLIC_KEY in hypnomix/app/update.py is still the placeholder. The release stays a draft. Set the real key, then cut the next version."; exit 1; }
+          mkdir -p signed
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -p SHA256SUMS.txt.sig -D signed --clobber || {
+            echo "::error::Not published: the draft has no SHA256SUMS.txt.sig. The release stays a draft. Sign SHA256SUMS.txt offline (tools/sign_sums.py), upload the .sig, then run publish-release again for this tag."; exit 1; }
+          python3 -I src/tools/sign_sums.py --verify signed/SHA256SUMS.txt --sig signed/SHA256SUMS.txt.sig || {
+            echo "::error::Not published: SHA256SUMS.txt.sig does not verify against the tagged source's publisher key. The release stays a draft."; exit 1; }
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Published $TAG as the latest release."

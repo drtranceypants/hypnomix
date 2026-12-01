@@ -19,14 +19,16 @@ It cannot prove Live will open the set: only Live can. It catches the ways a scr
 It reads Live sets (.als) only. Given a REAPER project or a HypnoMix Studio session it says so in one sentence: `fix` reads
 those back itself after writing them and lists any problem in fix-log.md.
 """
-import argparse, gzip, json, math, os, sys
+import argparse, gzip, json, math, os, re, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+_POINTEE_RE = re.compile(r"Targets?(?:\.\d+)?$")
+
 
 def is_pointee(tag):
-    return tag.endswith("Target") or tag == "Pointee"
+    return tag == "Pointee" or bool(_POINTEE_RE.search(tag))
 
 
 def load_root(path):
@@ -83,11 +85,11 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
                 dup.add(i)
             seen[i] = e.tag
     if dup:
-        err.append(f"{len(dup)} duplicate automation/modulation target ids (e.g. {sorted(dup)[:5]})")
+        err.append(f"{len(dup)} duplicate pointee/target ids (e.g. {sorted(dup)[:5]})")
     if next_id is None:
         err.append("NextPointeeId is missing")
     elif seen and max(seen) >= next_id:
-        err.append(f"a target id ({max(seen)}) is not below NextPointeeId ({next_id}): new ids would collide")
+        err.append(f"a pointee/target id ({max(seen)}) is not below NextPointeeId ({next_id}): new ids would collide")
     facts["targets"] = len(seen)
 
     # ---- sibling ids

@@ -55,6 +55,7 @@ Close the set in Live before --apply. `hypnomix check` runs on the result, and t
 """
 import argparse, copy, gzip, json, os, re, sys, warnings
 from hypnomix.core.gz import read_gz
+from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -398,11 +399,17 @@ def build_device(root, step, tpl, dev_id, label):
     """A new device element from the template: fresh ids, the recipe's values, named so it can be found."""
     d = copy.deepcopy(tpl)
     npi = root.find(".//NextPointeeId")
-    nid = int(npi.get("Value"))
+    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and (e.get("Id") or "").isdigit()), default=-1)
+    nid = max(int(npi.get("Value")), mx + 1)
+    remap = {}
     for e in d.iter():
-        if e.tag in ("AutomationTarget", "ModulationTarget", "Pointee") and e.get("Id") is not None:
+        if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
+            remap[e.get("Id")] = str(nid)
             e.set("Id", str(nid))
             nid += 1
+    for e in d.iter("PointeeId"):
+        if e.get("Value") in remap:
+            e.set("Value", remap[e.get("Value")])
     npi.set("Value", str(nid))
     d.set("Id", str(dev_id))
     missing = []

@@ -2942,7 +2942,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .arrg-aud {
   width: 22px; height: 22px; padding: 0; flex: none; border-radius: var(--r1);
   border: 1px solid var(--line2); background: var(--bg2); color: var(--tx1);
-  font-size: var(--fs-2xs); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  font-size: var(--fs-xs); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .arrg-aud.on {
   background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc);

@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix import cli as CLI
+from tests import _isolate
 from tests.test_one_sentence_errors import BAD_TOKENS, env_for, run_cli
 
 SAFE_HELP_AND_FLAG_ONLY = {
@@ -157,6 +158,7 @@ class TestOutputPaths(unittest.TestCase):
     """A read-only output folder and an output path that already exists: one plain refusal (or the existing file
     left as it was), never a traceback, and nothing written into the read-only folder."""
 
+    @_isolate.POSIX_MODES
     def test_read_only_folder_and_existing_output(self):
         import numpy as np
         import soundfile as sf
