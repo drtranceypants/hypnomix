@@ -258,10 +258,10 @@
     const clockBox = h('div.rec-clock-box.sz-' + R.clockSize);
     clockEl = h('div.rec-clock-num', { 'data-info': 'Big clock · toggle bars:beats or min:sec' },
       R.clockMode === 'bbt' ? HX.bbtStr(HX.pos()) : HX.timeStr(HX.beatsToSec(HX.pos())));
-    recTimerEl = h('span.rec-timer' + (T.playing && T.rec ? '.live' : ''), null, T.playing && T.rec ? 'REC ' + R.fmtDuration(R.recElapsedSec) : 'Standby');
+    recTimerEl = h('span.rec-timer' + (T.playing && T.rec ? '.live' : ''), { 'data-pin': '1' }, T.playing && T.rec ? 'REC ' + R.fmtDuration(R.recElapsedSec) : 'Standby');
     const armedN = S.session.tracks.filter((t) => t.arm).length;
     const freeSec = R.freeDiskSeconds(R.diskFreeBytes, armedN, S.session.sampleRate);
-    diskTimeEl = h('span.rec-disk', null, freeSec != null ? R.fmtDuration(freeSec) + ' disk free' : 'Disk time: —');
+    diskTimeEl = h('span.rec-disk', { 'data-pin': '1' }, freeSec != null ? R.fmtDuration(freeSec) + ' disk free' : 'Disk time: —');
     const clockControls = h('div.rec-clock-ctrl', null,
       h('button.btn.sm' + (R.clockMode === 'bbt' ? '.on' : ''), { type: 'button', onclick: () => { R.clockMode = 'bbt'; render(); } }, 'Bars:Beats'),
       h('button.btn.sm' + (R.clockMode === 'time' ? '.on' : ''), { type: 'button', onclick: () => { R.clockMode = 'time'; render(); } }, 'Min:Sec'),
@@ -339,8 +339,10 @@
       h('button.btn.primary', { type: 'button', disabled: !R.ioReady('io_list_hardware', 'tracks_from_inputs'), 'data-info': R.ioReady('io_list_hardware', 'tracks_from_inputs') ? 'One armed track per chosen hardware input' : NO_IO, onclick: () => said(R.openInputs()) }, 'Set up from inputs'),
       h('button.btn' + (R.vscOn ? '.on' : ''), {
         type: 'button', 'aria-pressed': String(R.vscOn), disabled: !R.vscOn && !R.ioReady('track_set_monitoring'),
+        title: 'Play the recording through the inputs\u2019 strips',
+        'data-info': 'Virtual soundcheck: play the recording through the inputs\u2019 strips',
         onclick: () => said(R.toggleVirtualSoundcheck()),
-      }, 'Play the recording through the inputs\u2019 strips'),
+      }, 'Playback via Input Strips'),
       llBtn,
       cueCtl,
       h('button.btn', { type: 'button', onclick: () => R.clearAllClips() }, 'Clear clips'));

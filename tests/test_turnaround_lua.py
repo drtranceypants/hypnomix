@@ -35,6 +35,14 @@ EXPECTED_PARAMS = [
     "Weight: Rearrange",
     "Preset",
     "Tempo (BPM)",
+    "Weight: Tape Echo",
+    "Weight: Ping-Pong",
+    "Weight: Dub",
+    "Weight: Spiral",
+    "Weight: Backspin",
+    "Weight: Scratch",
+    "Weight: Jet",
+    "Mode",
 ]
 
 EXPECTED_UNITS = {
@@ -53,6 +61,15 @@ EXPECTED_PRESETS = [
     "Trance Lift",
     "Vinyl DJ",
     "Wild Break",
+    "Classic Snare Roll",
+    "Reverse Suck-Back",
+    "Tape Stop & Drop",
+    "Echo Throw Randomizer",
+    "Ping-Pong Scatter",
+    "Tape Echo Throws",
+    "Spiral Echo Riser",
+    "Gate & Jet Turn",
+    "Four-Bar Pocket Fill",
 ]
 
 
@@ -132,7 +149,7 @@ class TestTurnaroundStudioLua(unittest.TestCase):
     def test_all_11_effects_and_primitives_present(self):
         run_body = _extract_lua_function(self.text, "dsp_run")
         self.assertIsNotNone(run_body)
-        for fx_id in range(1, 12):
+        for fx_id in range(1, 19):
             self.assertRegex(run_body, rf"\bfx\s*==\s*{fx_id}\b", f"missing effect branch fx == {fx_id}")
         for token in ("16807.0", "2147483647.0", "150.0 / srate", "flush_denorm", "time.beat", "time.beat_end"):
             self.assertIn(token, self.text, f"missing expected DSP primitive: {token}")

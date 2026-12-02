@@ -32,15 +32,27 @@
     document.documentElement.dataset.scheme = s;
     var scales = { compact: 1, comfortable: 1, large: 1, xlarge: 1 };
     var legacy = { normal: 'compact', xl: 'large', xxl: 'xlarge' };
-    var sc = null, zm = null;
-    try { sc = localStorage.getItem('hx_ui_scale'); zm = localStorage.getItem('hx_ui_zoom'); } catch (e) {}
+    var sc = null, zm = null, zPct = null;
+    try { sc = localStorage.getItem('hx_ui_scale'); zm = localStorage.getItem('hx_ui_zoom'); zPct = localStorage.getItem('hx.uiZoom'); } catch (e) {}
     if (legacy[sc]) sc = legacy[sc];
     if (!scales[sc]) sc = 'xlarge';
     document.documentElement.dataset.scale = sc;
-    var zn = zm != null ? parseFloat(zm) : NaN;
-    if (isFinite(zn) && zn >= 0.85 && zn <= 1.85) {
-      document.documentElement.style.setProperty('--ui-scale', String(zn));
-      document.documentElement.dataset.customScale = '1';
+    var pct = zPct != null ? parseFloat(zPct) : NaN;
+    if (isFinite(pct) && pct >= 70 && pct <= 130) {
+      var clampedPct = Math.round(pct);
+      var scNum = Math.round(1.5 * (clampedPct / 100) * 1000) / 1000;
+      document.documentElement.style.setProperty('--ui-scale', String(scNum));
+      document.documentElement.dataset.uiZoom = String(clampedPct);
+      if (clampedPct !== 100) document.documentElement.dataset.customScale = '1';
+    } else {
+      var zn = zm != null ? parseFloat(zm) : NaN;
+      if (isFinite(zn) && zn >= 0.80 && zn <= 2.0) {
+        document.documentElement.style.setProperty('--ui-scale', String(zn));
+        document.documentElement.dataset.customScale = '1';
+        document.documentElement.dataset.uiZoom = String(Math.round(Math.max(70, Math.min(130, (zn / 1.5) * 100))));
+      } else {
+        document.documentElement.dataset.uiZoom = '100';
+      }
     }
   })();
 </script>
@@ -50,24 +62,116 @@
 
   <!-- ───────────── the app's own bar: the same tabs as every other screen of HypnoMix, always on top ───────────── -->
   <nav class="appbar" id="appNav" aria-label="HypnoMix" data-info="The HypnoMix app's own tabs. They are here on every screen; leaving asks first if the session has unsaved changes">
-    <span class="appbar-brand">HypnoMix</span>
+    <span class="appbar-brand"><svg class="appbar-logo" width="18" height="18" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16.0 10.2L16.9 10.2L17.9 10.4L18.8 10.6L19.7 11.0L20.4 11.8L21.1 12.4L21.9 13.2L22.2 14.1L22.2 15.2L22.7 16.2L22.8 17.3L22.2 18.2L21.8 19.2L21.6 20.4" fill="none" stroke="#e05a54" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.6 20.4L20.8 21.2L19.7 21.6L18.9 22.5L18.0 23.3L16.7 23.1L15.6 23.1L14.4 23.5L13.2 23.2L12.3 22.3L11.1 21.8L9.9 21.3L9.4 20.1L9.0 18.9L8.1 17.9" fill="none" stroke="#e07b53" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.1 17.9L7.7 16.6L8.2 15.3L8.2 14.1L8.1 12.6L8.9 11.5L9.9 10.6L10.5 9.3L11.5 8.3L13.0 8.1L14.2 7.7L15.6 6.9L17.0 7.0L18.3 7.7L19.8 7.8" fill="none" stroke="#d2ba57" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.8 7.8L21.3 8.1L22.2 9.4L23.1 10.5L24.4 11.4L25.1 12.8L25.1 14.4L25.5 15.8L25.9 17.4L25.3 18.9L24.5 20.2L24.2 21.9L23.3 23.2L21.8 23.9L20.5 24.9" fill="none" stroke="#56b986" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.5 24.9L19.2 26.0L17.6 26.2L15.9 26.0L14.2 26.4L12.5 26.3L11.1 25.2L9.7 24.3L8.0 23.6L7.0 22.2L6.4 20.5L5.4 19.1L4.7 17.4L5.0 15.6L5.3 13.9" fill="none" stroke="#56a6cf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.3 13.9L5.2 12.0L5.9 10.3L7.3 9.0L8.3 7.5L9.5 6.0L11.3 5.3L13.1 4.9L14.9 4.0L16.8 3.8L18.6 4.5L20.5 4.9L22.5 5.3L24.0 6.6L25.1 8.2" fill="none" stroke="#8578de" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M25.1 8.2L26.7 9.5L27.8 11.2L28.0 13.2L28.4 15.2L28.9 17.2L28.5 19.2L27.5 21.0L26.9 23.0L25.9 24.9L24.1 26.1L22.4 27.2L20.7 28.6L18.7 29.3L16.5 29.1" fill="none" stroke="#cf72b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 29.1L14.4 29.3L12.2 29.3L10.2 28.3L8.4 27.1L6.4 26.1L4.8 24.5L3.8 22.5L2.8 20.5L2.0 18.4L1.8 16.2L2.0 13.9L2.3 11.6L3.1 9.5L4.3 7.5" fill="none" stroke="#e05a54" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="16" r="2.2" fill="#e0895d"/></svg>HypnoMix</span>
     <a class="on" href="/daw/" aria-current="page" data-info="Studio: this screen (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</a>
     <div class="appbar-actions" id="appbarActions" role="group" aria-label="Studio session actions">
+      <button class="appbar-link settings-btn" id="btnSettings" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Studio Settings" data-info="DAW Engine &amp; Studio Settings: Audio Interface, Buffer/Latency, Headphone Cue, MIDI &amp; Control Surfaces, Plug-Ins · ⌘,">Settings</button>
       <div class="top-menu" id="fileMenuWrap">
-        <button class="appbar-link top-menu-btn" id="btnFileMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="filePop" data-info="File menu: Save, Save As, Templates, Collect All and Export">File ▾</button>
-        <div class="top-pop" id="filePop" role="menu" aria-label="File menu" hidden>
+        <button class="appbar-link top-menu-btn" id="btnFileMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="filePop" data-info="File menu: New, Open, Recent Sets, Import Ableton/DAW Projects, Save, Collect All and Export">File ▾</button>
+        <div class="top-pop appbar-menu-pop" id="filePop" role="menu" aria-label="File menu" hidden>
+          <button class="top-pop-item" id="btnFileNew" type="button" role="menuitem" aria-label="New Set"><span>New Set…</span><kbd>⌘N</kbd></button>
+          <button class="top-pop-item" id="btnFileOpen" type="button" role="menuitem" aria-label="Open Set"><span>Open Set…</span><kbd>⌘O</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">Recent &amp; Existing Sets</div>
+          <div class="top-pop-group" id="fileRecentList" role="none">
+            <div class="top-pop-empty">Loading recent sets…</div>
+          </div>
+          <button class="top-pop-item" id="btnFileDemoEdm" type="button" role="menuitem" aria-label="Open EDM Demo Set"><span>Open EDM Demo Set (AI Banger)</span><kbd>128 BPM</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnFileImportProject" type="button" role="menuitem" aria-haspopup="dialog" aria-label="Import Project" data-info="Import a project (.als, .logicx, .dawproject, .rpp, .mid, .ptx, .aaf) as Stems Only (Dry or Wet) or Full Import &amp; Rebuild"><span>Import Project (.als / Stems)…</span></button>
+          <div class="top-pop-h" id="fileAbletonHead" hidden>Import Detected Ableton Sets</div>
+          <div class="top-pop-group" id="fileAbletonList" role="none" hidden></div>
+          <button class="top-pop-item" id="btnTemplates" type="button" role="menuitem" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template"><span>New from Template…</span></button>
+          <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item save" id="btnSave" type="button" role="menuitem" disabled aria-label="Save" data-info="Save the session · ⌘S (or Ctrl+S)"><span>Save</span><kbd>⌘S</kbd></button>
           <button class="top-pop-item save-as" id="btnSaveAs" type="button" role="menuitem" disabled aria-label="Save As" data-info="Save the session under a new snapshot name · ⇧⌘S"><span>Save As…</span><kbd>⇧⌘S</kbd></button>
-          <div class="top-pop-sep" role="separator"></div>
-          <button class="top-pop-item" id="btnTemplates" type="button" role="menuitem" aria-haspopup="dialog" aria-label="New from Template" data-info="New from Template… (Empty, Band, Vocal + Beat, Electronic, Podcast) and Save as Default Template"><span>New from Template…</span></button>
           <button class="top-pop-item" id="btnCollectAll" type="button" role="menuitem" aria-label="Collect All and Save" data-info="Collect All and Save: copy external audio and SF2 files into the session folder"><span>Collect All &amp; Save</span></button>
+          <button class="top-pop-item" id="btnRevealSession" type="button" role="menuitem" aria-label="Reveal Current Set in Finder" data-info="Show the open session (or ~/Music/HypnoMix) in Finder"><span>Reveal Current Set in Finder</span><kbd>~/Music</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
-          <button class="top-pop-item export-btn" id="btnExport" type="button" role="menuitem" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R"><span>Export Audio…</span><kbd>⇧⌘R</kbd></button>
+          <button class="top-pop-item export-btn" id="btnExport" type="button" role="menuitem" aria-label="Export Audio" aria-haspopup="dialog" data-info="Export audio or stems · ⇧⌘R"><span>Export Audio / Stems…</span><kbd>⇧⌘R</kbd></button>
         </div>
       </div>
+      <div class="top-menu" id="editMenuWrap">
+        <button class="appbar-link top-menu-btn" id="btnEditMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="editPop" data-info="Edit menu: Undo, Redo, Split, Duplicate, Delete, Select All &amp; Time Ops">Edit ▾</button>
+        <div class="top-pop appbar-menu-pop" id="editPop" role="menu" aria-label="Edit menu" hidden>
+          <button class="top-pop-item" id="btnEditUndo" type="button" role="menuitem"><span>Undo</span><kbd>⌘Z</kbd></button>
+          <button class="top-pop-item" id="btnEditRedo" type="button" role="menuitem"><span>Redo</span><kbd>⇧⌘Z</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnEditSplit" type="button" role="menuitem"><span>Split Clip at Playhead</span><kbd>⌘E</kbd></button>
+          <button class="top-pop-item" id="btnEditDuplicate" type="button" role="menuitem"><span>Duplicate Selected Clip</span><kbd>⌘D</kbd></button>
+          <button class="top-pop-item" id="btnEditDelete" type="button" role="menuitem"><span>Delete Selected Clip</span><kbd>⌫</kbd></button>
+          <button class="top-pop-item" id="btnEditSelectAll" type="button" role="menuitem"><span>Select All Clips</span><kbd>⌘A</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnEditTimeOps" type="button" role="menuitem"><span>Insert / Cut / Duplicate Time…</span></button>
+        </div>
+      </div>
+      <div class="top-menu" id="createMenuWrap">
+        <button class="appbar-link top-menu-btn" id="btnCreateMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="createPop" data-info="Create menu: Insert Audio/MIDI/Return tracks, Group, Locator, AI Part &amp; Browser">Create ▾</button>
+        <div class="top-pop appbar-menu-pop" id="createPop" role="menu" aria-label="Create menu" hidden>
+          <button class="top-pop-item" id="btnCreateAudio" type="button" role="menuitem"><span>Insert Audio Track</span><kbd>⌘T</kbd></button>
+          <button class="top-pop-item" id="btnCreateMidi" type="button" role="menuitem"><span>Insert MIDI Track</span><kbd>⇧⌘T</kbd></button>
+          <button class="top-pop-item" id="btnCreateBus" type="button" role="menuitem"><span>Insert Return Bus</span><kbd>⌥⌘T</kbd></button>
+          <button class="top-pop-item" id="btnCreateGroup" type="button" role="menuitem"><span>Group Selected Tracks</span><kbd>⌘G</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnCreateLocator" type="button" role="menuitem"><span>Add Locator at Playhead</span></button>
+          <button class="top-pop-item" id="btnCreateAiPart" type="button" role="menuitem"><span>AI Compose / Add Instrument Part…</span></button>
+          <button class="top-pop-item" id="btnCreateBrowse" type="button" role="menuitem"><span>Browse Instruments &amp; Effects</span><kbd>⌘F</kbd></button>
+        </div>
+      </div>
+      <div class="top-menu" id="viewMenuWrap">
+        <button class="appbar-link top-menu-btn" id="btnViewMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="viewPop" data-info="View menu: Switch Views, Toggle Panels, Float Assistant, Fold Groups, Theme &amp; Zoom">View ▾</button>
+        <div class="top-pop appbar-menu-pop" id="viewPop" role="menu" aria-label="View menu" hidden>
+          <button class="top-pop-item" data-view-menu="arrange" type="button" role="menuitem"><span>Arrange View</span><kbd>⌘1</kbd></button>
+          <button class="top-pop-item" data-view-menu="session" type="button" role="menuitem"><span>Session View</span><kbd>⌘2</kbd></button>
+          <button class="top-pop-item" data-view-menu="mixer" type="button" role="menuitem"><span>Mixer View</span><kbd>⌘3</kbd></button>
+          <button class="top-pop-item" data-view-menu="review" type="button" role="menuitem"><span>Review View</span><kbd>⌘4</kbd></button>
+          <button class="top-pop-item" data-view-menu="record" type="button" role="menuitem"><span>Record View</span><kbd>⌘5</kbd></button>
+          <button class="top-pop-item" data-view-menu="dj" type="button" role="menuitem"><span>DJ View</span><kbd>⌘6</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
+          <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
+          <button class="top-pop-item" id="btnViewToggleAssistant" type="button" role="menuitem"><span>Toggle AI Assistant</span><kbd>⌥⌘A</kbd></button>
+          <button class="top-pop-item" id="btnViewFloatAssistant" type="button" role="menuitem"><span>Float / Dock Assistant Window</span></button>
+          <button class="top-pop-item" id="btnViewFoldGroups" type="button" role="menuitem"><span>Fold / Unfold All Groups</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnViewTheme" type="button" role="menuitem"><span>Theme &amp; Colors…</span><kbd>⇧T</kbd></button>
+          <button class="top-pop-item" id="btnViewZoomReset" type="button" role="menuitem"><span>UI Zoom: Reset to 100%</span><kbd>⌘0</kbd></button>
+        </div>
+      </div>
+      <div class="top-menu" id="optionsMenuWrap">
+        <button class="appbar-link top-menu-btn" id="btnOptionsMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="optionsPop" data-info="Options menu: Metronome, Loop, Follow, Low-Latency, A/B, Mono, Autosave &amp; Settings">Options ▾</button>
+        <div class="top-pop appbar-menu-pop" id="optionsPop" role="menu" aria-label="Options menu" hidden>
+          <button class="top-pop-item" id="btnOptMetro" type="button" role="menuitem"><span>Metronome</span><kbd>K</kbd></button>
+          <button class="top-pop-item" id="btnOptLoop" type="button" role="menuitem"><span>Loop Playback</span><kbd>L</kbd></button>
+          <button class="top-pop-item" id="btnOptFollow" type="button" role="menuitem"><span>Follow Playhead</span><kbd>F</kbd></button>
+          <button class="top-pop-item" id="btnOptLowLatency" type="button" role="menuitem"><span>Low-Latency Monitoring</span><kbd>⌥L</kbd></button>
+          <button class="top-pop-item" id="btnOptMixAB" type="button" role="menuitem"><span>Mix A/B Bypass</span></button>
+          <button class="top-pop-item" id="btnOptMono" type="button" role="menuitem"><span>Master Mono Check</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">Crash Autosave</div>
+          <button class="top-pop-item" id="btnOptAutosave30" data-autosave-sec="30" type="button" role="menuitem"><span>Every 30 seconds</span></button>
+          <button class="top-pop-item" id="btnOptAutosave60" data-autosave-sec="60" type="button" role="menuitem"><span>Every 1 minute (Recommended)</span></button>
+          <button class="top-pop-item" id="btnOptAutosave120" data-autosave-sec="120" type="button" role="menuitem"><span>Every 2 minutes</span></button>
+          <button class="top-pop-item" id="btnOptAutosave0" data-autosave-sec="0" type="button" role="menuitem"><span>Off</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnOptSettings" type="button" role="menuitem"><span>Audio, MIDI &amp; Plug-In Settings…</span><kbd>⌘,</kbd></button>
+        </div>
+      </div>
+      <div class="top-menu" id="helpMenuWrap">
+        <button class="appbar-link top-menu-btn" id="btnHelpMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="helpPop" data-info="Help menu: Guided Tour, Keyboard Shortcuts, EDM Demo, Restart Engine, Wiki &amp; Teacher">Help ▾</button>
+        <div class="top-pop appbar-menu-pop" id="helpPop" role="menu" aria-label="Help menu" hidden>
+          <button class="top-pop-item" id="btnHelpTour" type="button" role="menuitem"><span>Guided Interactive Tour</span></button>
+          <button class="top-pop-item" id="btnHelpShortcuts" type="button" role="menuitem"><span>Keyboard Shortcuts</span><kbd>?</kbd></button>
+          <button class="top-pop-item" id="btnHelpEdmDemo" type="button" role="menuitem"><span>Load EDM Demo Song (AI Banger)</span></button>
+          <button class="top-pop-item" id="btnHelpRestartEngine" type="button" role="menuitem"><span>Restart Audio Engine</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item" id="btnHelpWiki" type="button" role="menuitem"><span>Production Wiki</span></button>
+          <button class="top-pop-item" id="btnHelpTeacher" type="button" role="menuitem"><span>Step-by-Step Teacher</span></button>
+        </div>
+      </div>
+      <span class="appbar-sep" aria-hidden="true"></span>
       <button class="appbar-link quick-save" id="btnQuickSave" type="button" disabled aria-label="Save" data-info="Save the session · ⌘S">Save</button>
       <button class="appbar-link quick-export" id="btnQuickExport" type="button" aria-haspopup="dialog" aria-label="Export Audio" data-info="Export audio mix or stems (WAV / FLAC / MP3) · ⇧⌘R">Export</button>
-      <button class="appbar-link settings-btn" id="btnSettings" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Studio Settings" data-info="DAW Engine &amp; Studio Settings: Audio Interface, Buffer/Latency, Headphone Cue, MIDI &amp; Control Surfaces, Plug-Ins · ⌘,">⚙ Settings</button>
     </div>
     <span class="appbar-sep" aria-hidden="true"></span>
     <a href="/#home" data-info="Songs: scan a song, review each finding, apply what you approve">Songs</a>
@@ -88,12 +192,13 @@
   <header class="topbar">
     <div class="topbar-row1" id="topbarRow1">
       <div class="topbar-left" id="topbarLeft">
+        <button class="tbtn top-lib-btn on" id="btnTopLibrary" data-pin="1" type="button" aria-pressed="true" data-info="Show or hide the Library sidebar · ⌘⌥B">Library</button>
         <div class="brand" data-pin="1" data-info="HypnoMix Studio: the DAW view of the HypnoMix app">
           <div class="brand-id">
             <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><path d="M16.0 10.2L16.9 10.2L17.9 10.4L18.8 10.6L19.7 11.0L20.4 11.8L21.1 12.4L21.9 13.2L22.2 14.1L22.2 15.2L22.7 16.2L22.8 17.3L22.2 18.2L21.8 19.2L21.6 20.4" fill="none" stroke="#8e3f3f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.6 20.4L20.8 21.2L19.7 21.6L18.9 22.5L18.0 23.3L16.7 23.1L15.6 23.1L14.4 23.5L13.2 23.2L12.3 22.3L11.1 21.8L9.9 21.3L9.4 20.1L9.0 18.9L8.1 17.9" fill="none" stroke="#d0837d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.1 17.9L7.7 16.6L8.2 15.3L8.2 14.1L8.1 12.6L8.9 11.5L9.9 10.6L10.5 9.3L11.5 8.3L13.0 8.1L14.2 7.7L15.6 6.9L17.0 7.0L18.3 7.7L19.8 7.8" fill="none" stroke="#c99a3a" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.8 7.8L21.3 8.1L22.2 9.4L23.1 10.5L24.4 11.4L25.1 12.8L25.1 14.4L25.5 15.8L25.9 17.4L25.3 18.9L24.5 20.2L24.2 21.9L23.3 23.2L21.8 23.9L20.5 24.9" fill="none" stroke="#5f8f92" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.5 24.9L19.2 26.0L17.6 26.2L15.9 26.0L14.2 26.4L12.5 26.3L11.1 25.2L9.7 24.3L8.0 23.6L7.0 22.2L6.4 20.5L5.4 19.1L4.7 17.4L5.0 15.6L5.3 13.9" fill="none" stroke="#6f93ab" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.3 13.9L5.2 12.0L5.9 10.3L7.3 9.0L8.3 7.5L9.5 6.0L11.3 5.3L13.1 4.9L14.9 4.0L16.8 3.8L18.6 4.5L20.5 4.9L22.5 5.3L24.0 6.6L25.1 8.2" fill="none" stroke="#b07aa1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25.1 8.2L26.7 9.5L27.8 11.2L28.0 13.2L28.4 15.2L28.9 17.2L28.5 19.2L27.5 21.0L26.9 23.0L25.9 24.9L24.1 26.1L22.4 27.2L20.7 28.6L18.7 29.3L16.5 29.1" fill="none" stroke="#8e3f3f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 29.1L14.4 29.3L12.2 29.3L10.2 28.3L8.4 27.1L6.4 26.1L4.8 24.5L3.8 22.5L2.8 20.5L2.0 18.4L1.8 16.2L2.0 13.9L2.3 11.6L3.1 9.5L4.3 7.5" fill="none" stroke="#d0837d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="16" r="4.6" fill="#3b2f2b"/><circle cx="16" cy="16" r="3.5" fill="#433733" stroke="#5c504b" stroke-width="0.9"/><circle cx="16" cy="16" r="1.7" fill="#2b221f"/><path d="M15.1 15.6A1.0 1.0 0 0 1 15.8 15.0" fill="none" stroke="#f2eee6" stroke-width="0.8" stroke-linecap="round"/></svg>
             <span class="brand-name">HypnoMix Studio</span>
             <span class="session-name" id="sessionName" data-info="The open session; a dot after the name means it has changes that are not saved">—</span>
-            <span class="demo-badge" id="demoBadge" hidden data-info="This is the made-up practice song: it plays no sound, saves nothing and sends nothing to an engine">Demo song</span>
+            <span class="demo-badge" id="demoBadge" hidden data-info="Playable AI EDM Demo Song (WebAudio / Engine playback)">Demo song</span>
           </div>
         </div>
         <div class="top-engine" data-pin="1">
@@ -108,9 +213,14 @@
             <i class="dot"></i><span id="connectLabel">Engine</span>
           </button>
         </div>
-        <button class="tbtn top-scan-btn" id="btnTopScan" type="button" data-info="Scan Mix with HypnoMix AI: analyze loudness, masking, vocals &amp; dynamics in Review mode">✦ Scan Mix</button>
-        <button class="tbtn top-ab-btn" id="btnTopMixAB" type="button" aria-pressed="false" data-info="Mix A/B Compare: toggle all insert FX on/off to compare processed mix vs raw stems">A/B</button>
-        <button class="tbtn top-mono-btn" id="btnTopMono" type="button" aria-pressed="false" data-info="Master Mono Check: sum stereo Master output to mono to inspect phase &amp; bass translation">Mono</button>
+        <button class="top-master-meter" id="topMasterMeter" type="button" aria-label="Master stereo level meter" data-info="Live Master stereo L/R output meter &amp; loudness · click to reset peak &amp; clip hold">
+          <span class="tmm-bars" aria-hidden="true">
+            <span class="tmm-track"><i class="tmm-fill" id="topMeterL"></i></span>
+            <span class="tmm-track"><i class="tmm-fill" id="topMeterR"></i></span>
+          </span>
+          <i class="tmm-clip" id="topMeterClip" aria-hidden="true"></i>
+          <span class="tmm-val num" id="topMeterVal">–</span>
+        </button>
         <div class="top-menu" id="songKeyWrap">
           <button class="tbtn song-key-btn" id="btnSongKey" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="songKeyPop" data-info="Song Key &amp; Scale: synced with Piano Roll scale highlight &amp; fold · click to change">
             <span class="sk-note" id="songKeyLabel">A Minor</span><span class="sk-caret" aria-hidden="true">▾</span>
@@ -135,19 +245,10 @@
       </nav>
 
       <div class="topbar-right-slot" id="topbarRight">
-        <button class="top-master-meter" id="topMasterMeter" type="button" aria-label="Master stereo level meter" data-info="Live Master stereo L/R output meter &amp; loudness · click to reset peak &amp; clip hold">
-          <span class="tmm-bars" aria-hidden="true">
-            <span class="tmm-track"><i class="tmm-fill" id="topMeterL"></i></span>
-            <span class="tmm-track"><i class="tmm-fill" id="topMeterR"></i></span>
-          </span>
-          <i class="tmm-clip" id="topMeterClip" aria-hidden="true"></i>
-          <span class="tmm-val num" id="topMeterVal">–</span>
-        </button>
-
         <button class="tbtn" id="btnShowDock" hidden data-info="Show the Assistant · ⌥⌘A" aria-label="Show the Assistant">
           <svg viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg>
         </button>
-        <button class="tbtn" id="btnShowBottom" data-info="Show the Devices / Clip panel · ⌘⌥P" aria-label="Show the Devices and Clip panel">
+        <button class="tbtn" id="btnShowBottom" hidden data-info="Show the Devices / Clip panel · ⌘⌥P" aria-label="Show the Devices and Clip panel">
           <svg viewBox="0 0 16 16"><path d="M2 3.5h12v9H2zM2 9h12" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
         <span class="ver" id="verLabel" data-info="The HypnoMix app's version, and the engine's once it is connected"></span>
@@ -155,12 +256,21 @@
           <button class="tbtn" id="btnUndo" type="button" disabled aria-label="Undo" data-info="Nothing to undo · ⌘Z">↶</button>
           <button class="tbtn" id="btnRedo" type="button" disabled aria-label="Redo" data-info="Nothing to redo · ⇧⌘Z">↷</button>
         </div>
-        <button class="btn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
+        <div class="top-menu" id="topToolsMenuWrap" data-pin="1">
+          <button class="tbtn top-tools-btn top-menu-btn" id="btnTopToolsMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="topToolsPop" data-info="Session &amp; mix tools: Scan Mix, Mix A/B Compare &amp; Master Mono Check">Tools ▾</button>
+          <div class="top-pop top-tools-pop" id="topToolsPop" role="menu" aria-label="Session and mix tools" hidden>
+            <button class="tbtn top-scan-btn" id="btnTopScan" type="button" role="menuitem" data-info="Scan Mix with HypnoMix AI: analyze loudness, masking, vocals &amp; dynamics in Review mode">✦ Scan Mix</button>
+            <button class="tbtn top-ab-btn" id="btnTopMixAB" type="button" role="menuitem" aria-pressed="false" data-info="Mix A/B Compare: toggle all insert FX on/off to compare processed mix vs raw stems">A/B Compare</button>
+            <button class="tbtn top-mono-btn" id="btnTopMono" type="button" role="menuitem" aria-pressed="false" data-info="Master Mono Check: sum stereo Master output to mono to inspect phase &amp; bass translation">Mono Check</button>
+          </div>
+        </div>
+        <button class="tbtn capture-midi-btn" id="btnCaptureMidi" type="button" aria-label="Capture MIDI" data-info="Capture MIDI · turn recently played notes (last 30 s) into a MIDI clip at the playhead">Capture MIDI</button>
+        <button class="tbtn tour-btn" id="btnTour" aria-haspopup="dialog" data-info="Guided tours of HypnoMix Studio: each step is shown on the real screen. Optional: Escape ends a tour.">Tour</button>
         <button class="tbtn with-label" id="btnTheme" data-info="Theme &amp; color scheme · ⇧T" aria-label="Themes" aria-haspopup="dialog" aria-expanded="false">
           <svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
         </button>
-        <button class="tbtn" id="btnZoom" data-info="UI Zoom (85%–185%, default 150%)" aria-label="UI Zoom" aria-haspopup="dialog" aria-expanded="false">
-          <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4L14 14M7 5v4M5 7h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <button class="tbtn" id="btnZoom" data-info="UI Zoom (70%–130%, default 100%)" aria-label="UI Zoom" aria-haspopup="dialog" aria-expanded="false">
+          <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4L14 14M7 5v4M5 7h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="zoom-pct" id="btnZoomVal">100%</span>
         </button>
         <button class="tbtn" id="btnHelp" data-info="Keyboard shortcuts · ?" aria-label="Shortcuts">?</button>
       </div>
@@ -217,31 +327,23 @@
       </select>
       <button class="tbtn" id="btnMidiMap" type="button" aria-pressed="false" data-info="MIDI Map Mode · ⌘M (map any fader, knob, or pad to a MIDI CC with Absolute/Relative encoder modes)" aria-label="MIDI Map Mode"><i class="midi-led" id="midiLed" aria-hidden="true"></i>MIDI</button>
       <div class="top-menu" id="transportMenuWrap">
-        <button class="btn top-menu-btn" id="btnTransportMore" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="transportPop" data-info="More transport controls: Follow, Draw, Clear Solo, Punch In/Out, Key Map, MIDI Keyboard, Capture MIDI &amp; Sync">More ▾</button>
+        <button class="btn top-menu-btn" id="btnTransportMore" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="transportPop" data-info="More transport controls: Follow, Draw, Clear Solo, Punch In/Out, Key Map, MIDI Keyboard &amp; Sync">More ▾</button>
         <div class="top-pop" id="transportPop" role="menu" aria-label="More transport options" hidden>
           <div class="top-pop-h">Arrangement &amp; Modes</div>
           <div class="top-pop-row">
             <button class="tbtn on" id="btnFollow" type="button" data-info="Follow playhead by pages · F (scrolling by hand pauses until Follow or Play)" aria-label="Follow playhead" aria-pressed="true">Follow</button>
             <button class="tbtn" id="btnDraw" type="button" data-info="Draw mode · B (single-click/drag draws notes in Piano roll and points in automation lanes)" aria-label="Draw mode" aria-pressed="false">Draw</button>
-            <button class="tbtn" id="btnAutoMode" type="button" data-info="Global Arrangement automation mode · A (hold ≥ 500 ms to peek)" aria-label="Automation mode" aria-pressed="false">Auto</button>
             <button class="tbtn solo-clear" id="btnClearSolo" type="button" disabled aria-label="Clear all solos" aria-pressed="false" data-info="Clear all solos: unsolo every soloed track">Clear Solo</button>
           </div>
           <div class="top-pop-h">Recording &amp; Punch</div>
           <div class="top-pop-row">
             <button class="tbtn" id="btnPunchIn" type="button" data-info="Punch-in at loop start · toggle automatic record start" aria-label="Punch-in" aria-pressed="false">Punch In</button>
             <button class="tbtn" id="btnPunchOut" type="button" data-info="Punch-out at loop end · toggle automatic record stop" aria-label="Punch-out" aria-pressed="false">Punch Out</button>
-            <select class="count-in" id="countInSel" hidden aria-label="Recording count-in" data-info="Recording count-in length (None, 1 Bar, 2 Bars or 4 Bars)">
-              <option value="0" selected>None</option>
-              <option value="1">1 Bar</option>
-              <option value="2">2 Bars</option>
-              <option value="4">4 Bars</option>
-            </select>
           </div>
           <div class="top-pop-h">MIDI, Key Map &amp; Sync</div>
           <div class="top-pop-row">
             <button class="tbtn" id="btnKeyMap" type="button" aria-pressed="false" data-info="Key Map Mode · ⌥⌘K (map computer keys to controls)" aria-label="Key Map Mode">KEY</button>
             <button class="tbtn" id="btnMidiKbd" type="button" aria-label="Computer MIDI Keyboard" aria-pressed="false" data-info="Computer MIDI Keyboard · play notes with QWERTY keys (A–K, Z/X octave, C/V velocity)">MIDI Kbd</button>
-            <button class="tbtn" id="btnCaptureMidi" type="button" aria-label="Capture MIDI" data-info="Capture MIDI · turn recently played notes (last 30 s) into a MIDI clip at the playhead">Capture MIDI</button>
           </div>
           <div class="top-pop-row">
             <button class="tbtn sync-link" id="btnLink" type="button" aria-pressed="false" aria-label="Ableton Link" data-info="Ableton Link: sync tempo and phase with Link peers on your local network">Link</button>
@@ -284,6 +386,7 @@
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
       <button type="button" class="ptog" id="btnLayoutMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutPop" data-info="Workspace layout presets (Edit, Mix, Focus) and Reset Layout">Layout ▾</button>
+      <button type="button" class="ptog hx-status-fit" id="btnStatusFit" data-info="Fit all tracks, knobs, faders, scenes, or clips into the active view">Fit</button>
     </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>
     <div class="mon-ctls" id="monCtls" role="group" aria-label="Monitor controls">
@@ -373,6 +476,7 @@
 <script src="js/record.js"></script>
 <script src="js/dj.js"></script>
 <script src="js/create.js"></script>
+<script src="js/groove_drummer.js"></script>
 <script src="js/arranger.js"></script>
 <script src="js/assistant.js"></script>
 <script src="js/shortcuts.js"></script>

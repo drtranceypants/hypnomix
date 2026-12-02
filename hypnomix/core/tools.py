@@ -5,6 +5,13 @@
 """
 import platform
 import shutil
+import subprocess
+import sys
+
+
+def no_window_kwargs():
+    """Subprocess keyword args that prevent console window flashes on Windows."""
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
 
 
 class MissingToolError(RuntimeError):

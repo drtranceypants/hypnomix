@@ -470,12 +470,35 @@ class EffectRack(unittest.TestCase):
             '</Branches></AudioEffectGroupDevice>'
         )
         ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
-        self.assertEqual(len(ps), 1)
-        self.assertEqual(ps[0].name, "ACE Delay")
-        self.assertAlmostEqual(ps[0].values["Dry/Wet"], 34.9, places=0)
-        self.assertAlmostEqual(ps[0].values["Output Gain"], 4.4, places=0)
+        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "ACE Delay"])
+        self.assertAlmostEqual(ps[1].values["Dry/Wet"], 34.9, places=0)
+        self.assertAlmostEqual(ps[1].values["Output Gain"], 4.4, places=0)
         self.assertIn("dry/wet rack via Echo", summary)
-        self.assertTrue(any("Chorus-Ensemble" in x for x in notes))
+        self.assertIn("Chorus-Ensemble -> HypnoMix Chorus", summary)
+        self.assertTrue(any("parallel dry/wet rack" in x for x in notes))
+
+    def test_dub_echo_carries_full_wet_chain_and_notes_uncarried(self):
+        rack_xml = (
+            '<AudioEffectGroupDevice Id="55"><UserName Value="Dub Echo"/>'
+            f'{m("On", "true")}<ChainSelector><Manual Value="64"/></ChainSelector><Branches>'
+            '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+            '<CrossfadeMin Value="0"/><CrossfadeMax Value="127"/></BranchSelectorRange>'
+            f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            f'<DeviceChain><AudioToAudioDeviceChain><Devices>'
+            f'{chorus2_xml()}{sat_xml(typ=1, drive=6)}{echo_xml()}<AutoPan Id="9"><On><Manual Value="true"/></On></AutoPan>'
+            f'<Limiter Id="10">{m("On", "true")}{m("Gain", 0)}{m("Ceiling", -1)}{m("Release", 100)}{m("AutoRelease", "false")}'
+            f'{m("LinkAmount", 1)}{m("Lookahead", 0)}{m("Routing", 0)}{m("Mode", 2)}{m("Maximize", "false")}</Limiter>'
+            '</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+            '<AudioEffectBranch><BranchSelectorRange><Min Value="0"/><Max Value="127"/>'
+            '<CrossfadeMin Value="0"/><CrossfadeMax Value="127"/></BranchSelectorRange>'
+            f'<MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
+            '<DeviceChain><AudioToAudioDeviceChain><Devices/></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch>'
+            '</Branches></AudioEffectGroupDevice>'
+        )
+        ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
+        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "Hypnomix Saturator", "ACE Delay", "Hypnomix Limiter"])
+        self.assertTrue(any("AutoPan" in x for x in notes))
+        self.assertIn("wet chain:", summary)
 
     def test_single_chain_rack_unpacks_and_multi_parallel_is_refused(self):
         serial = (
@@ -630,6 +653,79 @@ class ConvertedNewDevices(unittest.TestCase):
             self.assertIn("Multiband Dynamics -> HypnoMix Multiband", rep)
             self.assertIn("Auto Filter -> HypnoMix Filter", rep)
             self.assertIn("Chorus-Ensemble -> HypnoMix Chorus", rep)
+
+
+class ExpandedStockCarriers(unittest.TestCase):
+    def test_convolution_reverb_pro_and_hybrid_reverb(self):
+        mx = (
+            '<MxDeviceAudioEffect Id="80"><On><Manual Value="true"/></On>'
+            '<PatchSlot><Value><PatchRef><RelativePath Value="Convolution Reverb Pro.amxd"/></PatchRef></Value></PatchSlot>'
+            '<ParameterList><ParameterList>'
+            '<MxDFloatParameter><Name Value="Dry/Wet"/><Timeable><Manual Value="85"/></Timeable></MxDFloatParameter>'
+            '<MxDFloatParameter><Name Value="Predelay"/><Timeable><Manual Value="18"/></Timeable></MxDFloatParameter>'
+            '<MxDFloatParameter><Name Value="EQ Hi Gain"/><Timeable><Manual Value="-4.5"/></Timeable></MxDFloatParameter>'
+            '<MxDFloatParameter><Name Value="EQ Hi Freq"/><Timeable><Manual Value="6000"/></Timeable></MxDFloatParameter>'
+            '<MxDFloatParameter><Name Value="Gain"/><Timeable><Manual Value="-3.0"/></Timeable></MxDFloatParameter>'
+            '<MxDEnumParameter><Name Value="EQ On"/><Timeable><Manual Value="1"/></Timeable></MxDEnumParameter>'
+            '</ParameterList></ParameterList></MxDeviceAudioEffect>'
+        )
+        ps, summary, _ = AD.convolution_reverb(el(mx))
+        self.assertEqual([p.name for p in ps], ["HypnoMix Reverb", "ACE EQ", "Hypnomix Utility"])
+        self.assertEqual((ps[0].values["Dry/Wet"], ps[0].values["Pre-delay"]), (85.0, 18.0))
+        self.assertEqual((ps[1].values["Filter H"], ps[1].values["Gain H"]), (1, -4.5))
+        self.assertAlmostEqual(ps[2].values["Gain"], -3.0, places=2)
+        self.assertIn("dry/wet 85%", summary)
+
+        hyb = (f'<Hybrid Id="81">{m("On", "true")}{m("PreDelay_Time", 0.025)}{m("Algorithm_Decay", 3.5)}'
+               f'{m("Convolution_IrDecayTime", 1.5)}{m("ConvoAlgoBlend", 0.5)}{m("Algorithm_Size", 0.6)}'
+               f'{m("Algorithm_Damping", 0.4)}{m("Algorithm_Diffusion", 0.8)}{m("Algorithm_Freeze", "false")}'
+               f'{m("StereoWidth", 1.0)}{m("DryWet", 0.4)}{m("Eq_On", "false")}</Hybrid>')
+        ps_h, _, _ = AD.hybrid_reverb(el(hyb))
+        self.assertEqual(ps_h[0].name, "HypnoMix Reverb")
+        self.assertAlmostEqual(ps_h[0].values["Pre-delay"], 25.0, places=1)
+        self.assertAlmostEqual(ps_h[0].values["Decay Time"], 2.5, places=1)
+        self.assertEqual(ps_h[0].values["Dry/Wet"], 40.0)
+
+    def test_eq3_saturator_variants_drum_buss_delays_and_phaser(self):
+        eq3 = (f'<FilterEQ3 Id="82">{m("On", "true")}{m("FreqLo", 250)}{m("FreqHi", 2500)}'
+               f'{m("GainLo", 1.4125)}{m("GainMid", 1.0)}{m("GainHi", 0.5)}'
+               f'{m("LowOn", "true")}{m("MidOn", "false")}{m("HighOn", "true")}</FilterEQ3>')
+        ps_eq, _, notes_eq = AD.filter_eq3(el(eq3))
+        self.assertEqual(ps_eq[0].name, "ACE EQ")
+        self.assertEqual(ps_eq[0].values["Gain 1"], -20.0)
+        self.assertAlmostEqual(ps_eq[0].values["Gain L"], 3.0, places=1)
+        self.assertTrue(any("band kill" in x for x in notes_eq))
+
+        for xml_s, fn, exp_curve in (
+            (f'<Tube Id="83">{m("On", "true")}{m("Type", 1)}{m("PreDrive", 6)}{m("PostDrive", -2)}{m("DryWet", 0.8)}</Tube>', AD.tube, 1),
+            (f'<Overdrive Id="84">{m("On", "true")}{m("Drive", 50)}{m("DryWet", 35)}</Overdrive>', AD.overdrive, 1),
+            (f'<Pedal Id="85">{m("On", "true")}{m("Type", 2)}{m("Gain", 0.5)}{m("Output", -3)}{m("DryWet", 0.6)}</Pedal>', AD.pedal, 2),
+            (f'<Vinyl Id="86">{m("On", "true")}{m("Drive", 0.5)}{m("SoftHard", 1)}</Vinyl>', AD.vinyl, 2),
+            (f'<Redux2 Id="87">{m("On", "true")}{m("BitDepth", 8)}{m("QuantizerShape", 0.5)}{m("DryWet", 0.7)}</Redux2>', AD.redux, 2),
+        ):
+            ps_s, _, _ = fn(el(xml_s))
+            self.assertEqual(ps_s[0].name, "Hypnomix Saturator")
+            self.assertEqual(ps_s[0].values["Curve"], exp_curve)
+
+        db = (f'<DrumBuss Id="88">{m("On", "true")}{m("EnableCompression", "true")}{m("DriveAmount", 0.5)}'
+              f'{m("DriveType", 2)}{m("InputTrim", 1.0)}{m("OutputGain", 1.0)}{m("DryWet", 0.75)}</DrumBuss>')
+        ps_db, _, _ = AD.drum_buss(el(db))
+        self.assertEqual([p.name for p in ps_db], ["Hypnomix Saturator", "ACE Compressor (stereo)"])
+        self.assertTrue(all(p.active for p in ps_db))
+
+        fd = (f'<FilterDelay Id="89">{m("On", "true")}{m("On1", "false")}{m("On2", "true")}{m("On3", "false")}'
+              f'{m("DelayTimeSwitch2", "false")}{m("DelayTime2", 45.0)}{m("Feedback2", 0.35)}{m("Volume2", 1.0)}'
+              f'{m("DryVolume", 1.0)}{m("FilterOn2", "true")}{m("MidFreq2", 1200)}{m("BandWidth2", 2.0)}</FilterDelay>')
+        ps_fd, _, _ = AD.filter_delay(el(fd))
+        self.assertEqual((ps_fd[0].name, ps_fd[0].values["Time"], ps_fd[0].values["Feedback"]), ("ACE Delay", 45.0, 35.0))
+
+        gd = f'<GrainDelay Id="90">{m("On", "true")}{m("SyncMode", "false")}{m("MsDelay", 80)}{m("Feedback", 0.4)}{m("NewDryWet", 0.5)}</GrainDelay>'
+        ps_gd, _, _ = AD.grain_delay(el(gd))
+        self.assertEqual((ps_gd[0].name, ps_gd[0].values["Time"], ps_gd[0].values["Dry/Wet"]), ("ACE Delay", 80.0, 50.0))
+
+        ph = f'<PhaserNew Id="91">{m("On", "true")}{m("Mode", 1)}{m("FlangerDelayTime", 0.006)}{m("Modulation_Frequency", 0.4)}{m("Modulation_Amount", 0.5)}{m("Feedback", 0.3)}{m("DryWet", 0.5)}</PhaserNew>'
+        ps_ph, _, _ = AD.phaser_new(el(ph))
+        self.assertEqual((ps_ph[0].name, ps_ph[0].values["Delay"], ps_ph[0].values["Feedback"]), ("HypnoMix Chorus", 6.0, 30.0))
 
 
 A_TRACK = ('<AudioTrack Id="15"><Name><EffectiveName Value="Extra"/></Name><Color Value="2"/>'

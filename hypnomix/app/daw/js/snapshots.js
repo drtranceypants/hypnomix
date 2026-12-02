@@ -4,19 +4,26 @@
   'use strict';
   const HX = window.HX, S = HX.S;
 
+  function joinSnapPath(folder, name) {
+    if (!folder) return '';
+    const clean = folder.replace(/[\\/]+$/, '');
+    const sep = (clean.includes('\\') || /^[A-Za-z]:/.test(clean)) ? '\\' : '/';
+    return clean + sep + name + '.ardour';
+  }
+
   function normSnap(raw, folder) {
     if (typeof raw === 'string') {
       const name = raw.replace(/\.ardour$/i, '');
-      return { name, file: folder ? folder.replace(/\/+$/, '') + '/' + name + '.ardour' : '', current: false, when: '' };
+      return { name, file: joinSnapPath(folder, name), current: false, when: '' };
     }
     const file = raw.file || raw.path || '';
-    const base = file ? file.split('/').pop().replace(/\.ardour$/i, '') : '';
+    const base = file ? file.split(/[\\/]/).pop().replace(/\.ardour$/i, '') : '';
     const name = raw.name || base || 'Snapshot';
     const current = !!(raw.open || raw.current);
     const when = raw.when || (current ? 'current' : '');
     return {
       name,
-      file: file || (folder ? folder.replace(/\/+$/, '') + '/' + name + '.ardour' : ''),
+      file: file || joinSnapPath(folder, name),
       current,
       when,
     };
@@ -69,7 +76,7 @@
       return false;
     }
     if (HX.mcp.connected && HX.api && HX.api.inApp) {
-      const path = snap.file || (S.session.folder ? S.session.folder.replace(/\/+$/, '') + '/' + snap.name + '.ardour' : '');
+      const path = snap.file || joinSnapPath(S.session.folder, snap.name);
       if (!path) {
         HX.toast('Cannot open snapshot: path is unknown', 5000);
         return false;

@@ -94,7 +94,7 @@ def cache_enabled(flag=None):
     return os.environ.get("HYPNOMIX_NO_CACHE", "") in ("", "0")
 
 
-def cache_key(c, src, spb, SR, tighten, beats, ls, le, start_rel, loop_on):
+def cache_key(c, src, spb, SR, tighten, beats, ls, le, start_rel, loop_on, pre_beats=0.0, xfade_out=False):
     import copy, hashlib, tempfile
     try:
         st = Path(src).stat()
@@ -111,9 +111,11 @@ def cache_key(c, src, spb, SR, tighten, beats, ls, le, start_rel, loop_on):
         if el is not None:
             cc.remove(el)
     h = hashlib.sha256(ET.tostring(cc))
+    xfade_tag = ("xfade", round(float(pre_beats or 0.0), 9), bool(xfade_out)) if (pre_beats or xfade_out) else ()
     h.update(repr((CACHE_VERSION, str(Path(src).resolve()), st.st_mtime_ns, st.st_size, round(spb, 12), SR,
                    float(tighten or 0), round(beats, 9), ls, le, start_rel, loop_on, _HAVE_RB[0])
-                  + (("timemap",) if WARP_TIMEMAP[0] else ())).encode())
+                  + (("timemap",) if WARP_TIMEMAP[0] else ())
+                  + xfade_tag).encode())
     return h.hexdigest()
 
 
@@ -277,9 +279,11 @@ def stretched(src, k, SR):
     if abs(k - 1) >= 1e-5:
         if shutil.which("rubberband"):
             with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
+                from hypnomix.core import tools
                 fi, fo = os.path.join(td, "i.wav"), os.path.join(td, "o.wav")
                 sf.write(fi, a.astype(np.float32), sr, subtype="FLOAT")
-                subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.8f}", fi, fo], check=True, capture_output=True)
+                subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.8f}", fi, fo], check=True, capture_output=True,
+                               **tools.no_window_kwargs())
                 a = sf.read(fo, always_2d=True)[0].mean(1)
         else:
             import librosa
@@ -379,10 +383,11 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                     c0, c1 = max(0, sx0), min(len(srcm), sx1)
                     if c1 > c0:
                         chunk[c0 - sx0:c1 - sx0] = srcm[c0:c1]
+                    from hypnomix.core import tools
                     fi, fo = os.path.join(td, f"i{i}.wav"), os.path.join(td, f"o{i}.wav")
                     sf.write(fi, chunk, SR, subtype="FLOAT")
                     subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.8f}", fi, fo],
-                                   check=True, capture_output=True)
+                                   check=True, capture_output=True, **tools.no_window_kwargs())
                     st = sf.read(fo, always_2d=True)[0].mean(1)
                     start = int(round(pad * k))
                     seg = np.pad(st, (0, max(0, start + need_out - len(st))))[start:start + need_out]
@@ -491,10 +496,42 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
     return out
 
 
-def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on):
-    """One clip as Live plays it (start marker, loops, warp, clip gain, fades), length (e - s) beats, or None."""
-    multi = None
+def _actual_pre_beats(c, spb, s, ls, start_rel, pre_beats):
+    """Crossfade pre-roll in beats before `CurrentStart`, bounded by `>= 0` on the timeline and `>= 0` in the file."""
+    pre_b = min(max(0.0, float(pre_beats or 0.0)), max(0.0, s))
+    if pre_b <= 0.0:
+        return 0.0
     if v(c, "./IsWarped") == "true":
+        wm = c.find("./WarpMarkers")
+        m = sorted((float(w.get("SecTime")), float(w.get("BeatTime"))) for w in (wm if wm is not None else ()))
+        if len(m) >= 2:
+            if len(m) > 2:
+                (s0, b0), (s1, b1) = m[0], m[1]
+            else:
+                (s0, b0), (s1, b1) = m[0], m[-1]
+            slope = (s1 - s0) / (b1 - b0) if b1 != b0 else spb
+            if slope > 1e-9:
+                if s0 < 0 and m[-1][0] > 0:
+                    cb_zero = float(np.interp(0.0, [x for x, _ in m], [b for _, b in m]))
+                else:
+                    cb_zero = b0 - s0 / slope
+                pre_b = min(pre_b, max(0.0, (ls + start_rel) - cb_zero))
+            else:
+                pre_b = 0.0
+    else:
+        max_pre_b = max(0.0, ls + start_rel) / spb if spb > 0 else 0.0
+        pre_b = min(pre_b, max_pre_b)
+    return max(0.0, pre_b)
+
+
+def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on, pre_beats=0.0, xfade_out=False):
+    """One clip as Live plays it (start marker, loops, warp, clip gain, fades), length (e - eff_s) beats, or None."""
+    actual_pre = _actual_pre_beats(c, spb, s, ls, start_rel, pre_beats)
+    eff_s = s - actual_pre
+    span_beats = e - eff_s
+    warped = v(c, "./IsWarped") == "true"
+    multi = None
+    if warped:
         m = sorted((float(w.get("SecTime")), float(w.get("BeatTime"))) for w in c.find("./WarpMarkers"))
         if len(m) > 2 or (WARP_TIMEMAP[0] and len(m) == 2 and not loop_on and _HAVE_RB[0]):
             multi = m                        # follow every marker (below), not one straight stretch
@@ -507,7 +544,7 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
         to_sec = lambda x: x
         per_beat = 1 / spb                                 # unwarped: loop/start values are in seconds
     k = spb / slope                          # how much longer the clip plays than it was recorded
-    clip_len = int((e - s) * spb * SR)
+    clip_len = int(span_beats * spb * SR)
     if multi is not None:
         # many warp markers (transient-warped drums, edited takes): every stretch between two markers keeps
         # its own timing. Stretched along the marker map with Rubber Band (pitch kept); without Rubber Band, for a
@@ -523,7 +560,10 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
         srcm = srcy.mean(1)
         ms, mb = np.array([x for x, _ in multi]), np.array([b for _, b in multi])
         eb = np.arange(clip_len) / (spb * SR)                     # beats since the clip started playing
-        if loop_on and le > ls:
+        if actual_pre > 0:
+            raw_cb = (ls + start_rel - actual_pre) + eb
+            cb = np.where(raw_cb >= le, ls + ((raw_cb - ls) % (le - ls)), raw_cb) if (loop_on and le > ls) else raw_cb
+        elif loop_on and le > ls:
             cb = ls + ((start_rel + eb) % (le - ls))
         else:
             cb = ls + start_rel + eb
@@ -532,6 +572,8 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
         sec = np.interp(cb, mb, ms)
         sec = np.where(cb < mb[0], ms[0] + (cb - mb[0]) * lo_slope, sec)       # Live extends the end segments
         sec = np.where(cb > mb[-1], ms[-1] + (cb - mb[-1]) * hi_slope, sec)
+        if actual_pre > 0 and len(sec) and -1e-7 < sec[0] < 0.0:
+            sec = np.maximum(0.0, sec)
         # more than two markers: always along the markers with Rubber Band when it is there (the pitch stays); a
         # plain read at varying speed moves the pitch of every stretch that is not at the recorded speed
         seg = _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len) if (not loop_on and _HAVE_RB[0]) else None
@@ -545,8 +587,16 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
                 warn.append(f"could not read {Path(src).name} ({type(e_).__name__}): clip left out of the render")
             return None
     # play it like Live: start at the start marker; a looped clip wraps from loop end back to loop start
-    need = (e - s) * per_beat if multi is None else 0.0
-    pos = ls + start_rel
+    if multi is None:
+        if actual_pre > 0:
+            need = span_beats * (1.0 if warped else spb)
+            pos = (ls + start_rel) - (actual_pre if warped else actual_pre * spb)
+        else:
+            need = (e - s) * per_beat
+            pos = ls + start_rel
+    else:
+        need = 0.0
+        pos = ls + start_rel
     parts = []
     while multi is None and need > 1e-9 and len(parts) < 10000:
         stop = le if (loop_on and le > pos) else pos + need
@@ -562,9 +612,9 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
         seg = np.concatenate(parts) if parts else np.zeros(0)
     seg = np.pad(seg, (0, max(0, clip_len - len(seg))))[:clip_len]
     seg = seg * float(v(c, "./SampleVolume") or 1)
-    fi = float(v(c, "./Fades/FadeInLength") or 0) * spb * SR       # Live stores clip fades in beats
+    fi = (float(v(c, "./Fades/FadeInLength") or 0) + actual_pre) * spb * SR   # Live stores clip fades in beats
     fo = float(v(c, "./Fades/FadeOutLength") or 0) * spb * SR
-    seg = seg[: int((e - s) * spb * SR)].copy()
+    seg = seg[:clip_len].copy()
     if tighten and len(seg) > SR // 10:
         env = np.sqrt(np.maximum(np.convolve(seg ** 2, np.ones(441) / 441, "same"), 0))
         edb = 20 * np.log10(env + 1e-12)
@@ -582,35 +632,72 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
         fi = max(fi, 0.003 * SR)
     if v(c, "./Fades/IsDefaultFadeOut") != "false" or fo > 0:
         fo = max(fo, 0.003 * SR)
-    kk = min(int(fi), len(seg)); seg[:kk] *= np.linspace(0, 1, kk)
-    kk = min(int(fo), len(seg)); seg[len(seg) - kk:] *= np.linspace(1, 0, kk)
+    if (actual_pre > 0 or xfade_out) and fi + fo > len(seg) and (fi + fo) > 0:
+        scale_f = len(seg) / (fi + fo)
+        fi, fo = fi * scale_f, fo * scale_f
+    kk = min(int(fi), len(seg))
+    if kk > 0:
+        seg[:kk] *= np.sin(np.linspace(0.0, np.pi / 2.0, kk)) if actual_pre > 0 else np.linspace(0, 1, kk)
+    kk = min(int(fo), len(seg))
+    if kk > 0:
+        seg[len(seg) - kk:] *= np.cos(np.linspace(0.0, np.pi / 2.0, kk)) if xfade_out else np.linspace(1, 0, kk)
     return seg
 
 
 def render_track(t, als, spb, N, SR, sources, tighten, warn, cache=None):
     y = np.zeros(N)
     name = v(t, "./Name/EffectiveName")
-    for c in t.findall(".//ArrangerAutomation/Events/AudioClip"):
-        if v(c, "./Disabled") == "true":
-            continue
+    clips = [c for c in t.findall(".//ArrangerAutomation/Events/AudioClip") if v(c, "./Disabled") != "true"]
+    prev_end = None
+    prev_fo_beats = 0.0
+    for idx, c in enumerate(clips):
         s, e = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
         ls, le = float(v(c, "./Loop/LoopStart")), float(v(c, "./Loop/LoopEnd"))
         start_rel = float(v(c, "./Loop/StartRelative") or 0)       # start marker, relative to the loop start
         loop_on = v(c, "./Loop/LoopOn") == "true"
+        fo_beats = float(v(c, "./Fades/FadeOutLength") or 0)
         src = clip_source(c, als, sources)
         if not src.exists():
             warn.append(f"{name}: missing file {src.name}")
+            prev_end, prev_fo_beats = e, 0.0
             continue
-        ck = cache_key(c, src, spb, SR, tighten, e - s, ls, le, start_rel, loop_on) if cache_enabled(cache) else None
+        raw_pre = (
+            prev_fo_beats
+            if (prev_end is not None and abs(prev_end - s) <= 1e-3 and prev_fo_beats > 0
+                and int(v(c, "./Fades/CrossfadeInState") or 0) != 0)
+            else 0.0
+        )
+        actual_pre = _actual_pre_beats(c, spb, s, ls, start_rel, raw_pre)
+        xfade_out = False
+        if fo_beats > 0 and idx + 1 < len(clips):
+            nc = clips[idx + 1]
+            ns = float(v(nc, "./CurrentStart"))
+            if abs(e - ns) <= 1e-3 and int(v(nc, "./Fades/CrossfadeInState") or 0) != 0:
+                nsrc = clip_source(nc, als, sources)
+                if nsrc.exists():
+                    nls = float(v(nc, "./Loop/LoopStart"))
+                    nrel = float(v(nc, "./Loop/StartRelative") or 0)
+                    xfade_out = _actual_pre_beats(nc, spb, ns, nls, nrel, fo_beats) > 0
+        ck = (
+            cache_key(c, src, spb, SR, tighten, e - s, ls, le, start_rel, loop_on,
+                      pre_beats=actual_pre, xfade_out=xfade_out)
+            if cache_enabled(cache) else None
+        )
         seg = cache_get(ck)
         if seg is None:
-            seg = clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on)
+            seg = clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
+                             pre_beats=actual_pre, xfade_out=xfade_out)
             if seg is None:
+                prev_end, prev_fo_beats = e, 0.0
                 continue
             if ck:      # kept as 32-bit float, like the files render writes: a first and a cached run are identical
                 seg = seg.astype(np.float32)
                 cache_put(ck, seg)
-        i = int(round(s * spb * SR))
+        prev_end, prev_fo_beats = e, fo_beats
+        eff_s = s - actual_pre
+        i = int(round(eff_s * spb * SR))
+        if i < 0:
+            seg, i = seg[-i:], 0
         L = min(len(seg), N - i)
         if L > 0:
             y[i:i + L] += seg[:L]

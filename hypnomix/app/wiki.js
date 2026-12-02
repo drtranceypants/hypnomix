@@ -222,11 +222,15 @@ function wikiAfter() {
   wikiVideos();
   clearTimeout(W.recheck);
   if (W.index && W.index.about.checking) W.recheck = setTimeout(() => {
-    if (S.view === 'wiki' && document.activeElement.id !== 'wq') render(); }, 2500);
+    const ae = document.activeElement;
+    if (S.view === 'wiki' && (!ae || ae.id !== 'wq')) render(); }, 2500);
   document.querySelectorAll('.wa .term pre').forEach(pre => {
     const b = document.createElement('button'); b.className = 'wcopy'; b.textContent = 'copy';
     b.onclick = () => {
-      navigator.clipboard.writeText(wikiCopyText(pre)).then(() => { b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy', 1200); }); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(wikiCopyText(pre)).then(() => { b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy', 1200); }).catch(() => {});
+      }
+    };
     pre.parentNode.insertBefore(b, pre);
   });
 }
@@ -282,12 +286,35 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', async e => {
   if (e.target.id === 'wlive') { await post('/api/wiki/settings', {live: e.target.checked}); render(); }
 });
-window.addEventListener('focus', () => { if (S.view === 'wiki' && document.activeElement.id !== 'wq') render(); });
+window.addEventListener('focus', () => { const ae = document.activeElement; if (S.view === 'wiki' && (!ae || ae.id !== 'wq')) render(); });
 document.addEventListener('input', e => {
   if (e.target.id !== 'wq') return;
   W.q = e.target.value;
   const l = $('#wlist'); if (l) l.innerHTML = wikiList();
 });
 document.addEventListener('keydown', e => {
-  if (e.target.id === 'wq' && e.key === 'Enter') { const first = wikiMatches()[0]; if (first) wikiOpen(first.a.id); }
+  if (e.target && e.target.id === 'wq' && e.key === 'Enter') { const first = wikiMatches()[0]; if (first) wikiOpen(first.a.id); return; }
+  if (e._hxZoomDone) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || e.altKey) return;
+  if (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0') {
+    e._hxZoomDone = true;
+    e.preventDefault();
+    if (typeof window.setScale === 'function' && typeof window.zoomPref === 'function') {
+      const next = e.key === '0' ? 100 : Math.max(70, Math.min(130, window.zoomPref() + (e.key === '-' || e.key === '_' ? -10 : 10)));
+      window.setScale(next);
+      return;
+    }
+    let cur = 100;
+    try {
+      const raw = parseFloat(localStorage.getItem('hx.uiZoom') || '');
+      if (isFinite(raw) && raw >= 70 && raw <= 130) cur = Math.round(raw);
+    } catch (err) {}
+    const next = e.key === '0' ? 100 : Math.max(70, Math.min(130, cur + (e.key === '-' || e.key === '_' ? -10 : 10)));
+    const sc = Math.round(1.5 * (next / 100) * 1000) / 1000;
+    document.documentElement.style.setProperty('--ui-scale', String(sc));
+    document.documentElement.dataset.uiZoom = String(next);
+    try { localStorage.setItem('hx.uiZoom', String(next)); } catch (err) {}
+    if (typeof headerHeight === 'function') headerHeight();
+  }
 });

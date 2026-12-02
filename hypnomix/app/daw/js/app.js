@@ -4,6 +4,64 @@
   const HX = window.HX, S = HX.S, h = HX.h, T = HX.T;
   const app = HX.$('#app');
 
+  HX.RAINBOW_PALETTE = HX.RAINBOW_PALETTE || [
+    '#e05a54', '#e07b53', '#de9b52', '#d2ba57',
+    '#8cbe68', '#56b986', '#4fb3a9', '#56a6cf',
+    '#6488dc', '#8578de', '#ab75da', '#cf72b2',
+  ];
+  HX.STUDIO_COLORS = HX.RAINBOW_PALETTE;
+  HX.applyRainbowTrackColors = HX.applyRainbowTrackColors || function (sess) {
+    if (!sess) return sess;
+    const pal = HX.RAINBOW_PALETTE;
+    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    let ci = 0;
+    tracks.forEach((t) => {
+      if (!t || t.isMaster || t.isReturn || t.kind === 'bus') return;
+      t.color = pal[ci++ % pal.length];
+    });
+    return sess;
+  };
+  HX.isInternalSidechainSend = HX.isInternalSidechainSend || function (s, returnsList) {
+    if (!s) return false;
+    const rawName = String(s.rawName != null ? s.rawName : (s.name || '')).trim();
+    const targetName = s.targetRouteName != null ? String(s.targetRouteName).trim() : '';
+    const effName = targetName || String(s.name || '').trim();
+    if (s.targetRouteName !== undefined && !targetName && /^send\s+\d+$/i.test(rawName)) return true;
+    if (/^send\s+\d+$/i.test(effName)) {
+      const rets = Array.isArray(returnsList) ? returnsList : (S.session && Array.isArray(S.session.returns) ? S.session.returns : []);
+      const matchesReturn = rets.some((r) => r && String(r.name || '').trim().toLowerCase() === effName.toLowerCase());
+      if (!matchesReturn) return true;
+    }
+    return false;
+  };
+  HX.openMasterDevices = function () {
+    const m = S.session && S.session.master;
+    if (!m) return;
+    if (HX.select) HX.select(m.id);
+    else { S.ui.trackId = m.id; S.ui.clipId = null; HX.emit('select'); }
+    S.ui.bottom = 'devices';
+    if (app && app.classList.contains('bottom-min')) {
+      if (HX.toggleBottom) HX.toggleBottom();
+      else {
+        app.classList.remove('bottom-min');
+        if (HX.prefs) HX.prefs.set('bottomMin', false);
+        if (HX.syncPanelToggles) HX.syncPanelToggles();
+      }
+    }
+    HX.emit('bottom');
+    HX.emit('devices', m.id);
+  };
+  HX.autoFitActiveView = function () {
+    const run = () => {
+      const v = S.ui && S.ui.view;
+      if (v === 'arrange') { if (HX.zoomFit) HX.zoomFit({ vertical: true }); }
+      else if (v === 'session') { if (HX.fitSession) HX.fitSession({ auto: true }); }
+      else if (v === 'mixer') { if (HX.fitMixer) HX.fitMixer(); }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else run();
+  };
+
   /* ── unified hover tooltips (replaces bottom status-bar info text so every control explains itself on hover) ── */
   HX.info = (txt) => { const el = HX.$('#infoLine'); if (el && el.textContent !== txt) el.textContent = txt; };
   {
@@ -79,8 +137,15 @@
     };
     set('togTopbar', !app.classList.contains('top-min'));
     const narrow = window.matchMedia && window.matchMedia('(max-width: 1100px)').matches;   /* the layout hides the Library below 1101 px */
-    set('togBrowser', !narrow && !app.classList.contains('browser-min'));
-    { const tb = HX.$('#togBrowser'); if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B'; } }
+    const libShown = !narrow && !app.classList.contains('browser-min');
+    set('togBrowser', libShown);
+    set('btnTopLibrary', libShown);
+    {
+      const tb = HX.$('#togBrowser');
+      if (tb) { tb.disabled = !!narrow; tb.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B'; }
+      const tl = HX.$('#btnTopLibrary');
+      if (tl) { tl.disabled = !!narrow; tl.dataset.info = narrow ? 'The Library needs a window at least 1101 px wide' : 'Show or hide the Library sidebar · ⌘⌥B'; }
+    }
     set('togDevices', !app.classList.contains('bottom-min') && S.ui.view !== 'review');
     const dockOpen = !app.classList.contains('dock-min') && !app.classList.contains('as-clip-hide') && !app.classList.contains('as-view-hide');
     const asTab = (HX.getAssistantTab && HX.getAssistantTab()) || 'chat';
@@ -88,6 +153,10 @@
     set('togHistory', dockOpen && asTab === 'history');
     set('togLog', dockOpen && asTab === 'log');
     set('togControls', !!(HX.controlsOpen && HX.controlsOpen()));
+    {
+      const sf = HX.$('#btnStatusFit');
+      if (sf) sf.hidden = !['arrange', 'session', 'mixer'].includes((S.ui && S.ui.view) || 'arrange');
+    }
   };
   if (window.matchMedia) { const mq = window.matchMedia('(max-width: 1100px)'); if (mq.addEventListener) mq.addEventListener('change', () => HX.syncPanelToggles()); }
   HX.toggleTopbar = function () {
@@ -106,10 +175,21 @@
     HX.prefs.set('browserMin', !!on);
     HX.arrange.dirty = true;
     HX.syncPanelToggles();
+    HX.autoFitActiveView();
   };
   { const tt = HX.$('#togTopbar'); if (tt) tt.onclick = () => HX.toggleTopbar(); }
   { const tb = HX.$('#togBrowser'); if (tb) tb.onclick = () => HX.toggleBrowser(); }
+  { const tl = HX.$('#btnTopLibrary'); if (tl) tl.onclick = () => HX.toggleBrowser(); }
   { const tc = HX.$('#togControls'); if (tc) tc.onclick = () => HX.toggleControls && HX.toggleControls(); }
+  {
+    const sf = HX.$('#btnStatusFit');
+    if (sf) sf.onclick = () => {
+      const v = S.ui && S.ui.view;
+      if (v === 'mixer' && HX.fitMixer) HX.fitMixer();
+      else if (v === 'session' && HX.fitSession) HX.fitSession();
+      else if (HX.zoomFit) HX.zoomFit({ vertical: true });
+    };
+  }
   /* ── Ableton-style Automation Arm (live parameter automation recording) ── */
   HX.autoArm = false;
   HX.setEngineStatus = function (msg) {
@@ -243,18 +323,36 @@
       if (prefKey && HX.prefs) HX.prefs.set(prefKey, !!on);
     };
     if (preset === 'reset') {
-      app.style.removeProperty('--browser-w');
-      app.style.removeProperty('--br-h');
-      app.style.removeProperty('--as-h');
-      app.style.removeProperty('--bottom-h');
-      app.style.removeProperty('--arrg-w');
-      if (HX.prefs) {
-        ['browserW', 'browserH', 'assistantH', 'bottomH', 'topMin', 'browserMin', 'bottomMin', 'dockMin', 'djPeekArrH', 'djPeekSesH'].forEach((k) => HX.prefs.set(k, null));
-      }
-      ['top-min', 'browser-min', 'bottom-min', 'dock-min', 'ai-float'].forEach((c) => app.classList.remove(c));
+      const resetVars = [
+        '--browser-w', '--br-h', '--as-h', '--as-solo-h', '--as-bot-w', '--as-default-h',
+        '--bottom-h', '--arrg-w', '--sg-mix-h', '--sg-col-w', '--mx-strip-w',
+        '--dj-peek-arr-h', '--dj-peek-ses-h', '--dj-peek-plr-h', '--dj-peek-arr-min',
+      ];
+      [app, document.documentElement, HX.$('#main'), HX.$('#sidecol'), HX.$('#viewSession'), HX.$('#viewMixer')].forEach((el) => {
+        if (!el || !el.style || typeof el.style.removeProperty !== 'function') return;
+        resetVars.forEach((v) => el.style.removeProperty(v));
+      });
+      if (app && app.dataset) delete app.dataset.brAutoClamp;
+      const resetKeys = [
+        'assistantUserH', 'assistantSoloH', 'assistantBotW', 'asFloatRect',
+        'browserPopW', 'sesMixH', 'sesColW', 'mixStripW',
+        'djPeekArrH', 'djPeekSesH', 'djPeekPlrH', 'arrangerW',
+        'browserW', 'browserH', 'bottomH', 'assistantH',
+        'topMin', 'browserMin', 'bottomMin', 'dockMin', 'asFloating',
+      ];
+      resetKeys.forEach((k) => {
+        if (HX.prefs) HX.prefs.set(k, null);
+        try { localStorage.removeItem('hx.pref.' + k); } catch (e) {}
+      });
+      if (HX.toggleAssistantFloat) HX.toggleAssistantFloat(false, { skipSave: true });
+      if (HX.toggleBrowserFullHeight) HX.toggleBrowserFullHeight(false);
+      ['top-min', 'browser-min', 'bottom-min', 'dock-min', 'ai-float', 'as-floating', 'browser-full-h'].forEach((c) => app.classList.remove(c));
       if (HX.browserPopout) HX.browserPopout.close();
       HX.syncPanelToggles();
       HX.arrange.dirty = true;
+      if (HX.clampBottomHeight) HX.clampBottomHeight();
+      HX.autoFitActiveView();
+      if (HX.reflowToolbars) HX.reflowToolbars();
       HX.toast && HX.toast('Layout reset to default');
       return;
     }
@@ -283,6 +381,7 @@
     }
     HX.syncPanelToggles();
     HX.arrange.dirty = true;
+    HX.autoFitActiveView();
   };
   if (layoutBtn && layoutPop) {
     layoutBtn.addEventListener('click', (ev) => {
@@ -470,6 +569,10 @@
     try { localStorage.setItem('hx.view', v); } catch (e) {}
     HX.syncPanelToggles();
     HX.emit('view', v);
+    if (HX.reflowToolbars) {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => HX.reflowToolbars());
+      else HX.reflowToolbars();
+    }
   };
   HX.toggleSessionArrange = function () {
     return HX.setView(S.ui.view === 'session' ? 'arrange' : 'session');
@@ -496,105 +599,235 @@
   else HX.$('#btnTheme').addEventListener('click', () => HX.toggleTheme());
   if (HX.themes && HX.themes.bindZoomButton) HX.themes.bindZoomButton(HX.$('#btnZoom'));
 
-  /* ── UI size (shared with main HypnoMix app via hx_ui_scale + hx_ui_zoom) ── */
+  /* ── UI size (70%–130%, default 100% = --ui-scale 1.5; persisted in hx.uiZoom) ── */
   const UI_SCALES = [
     { key: 'compact',     name: 'Compact',                val: 1.00 },
     { key: 'comfortable', name: 'Comfortable',            val: 1.15 },
     { key: 'large',       name: 'Large',                  val: 1.30 },
     { key: 'xlarge',      name: 'Extra Large (Default)',  val: 1.50 },
   ];
+  const syncZoomBtnReadout = (pct) => {
+    const el = HX.$('#btnZoomVal');
+    if (el) el.textContent = pct + '%';
+  };
+  const pctToCssScale = (pct) => Math.round(1.5 * (pct / 100) * 1000) / 1000;
+  const cssScaleToPct = (val) => Math.round(Math.max(70, Math.min(130, (Number(val) / 1.5) * 100)));
   HX.getUiScaleValue = function () {
     const docEl = document.documentElement;
     const st = docEl && docEl.style;
     const raw = st && st.getPropertyValue ? parseFloat(st.getPropertyValue('--ui-scale')) : NaN;
-    if (Number.isFinite(raw) && raw >= 0.85 && raw <= 1.85) return Math.round(raw * 100) / 100;
+    if (Number.isFinite(raw) && raw >= 0.80 && raw <= 2.0) return Math.round(raw * 1000) / 1000;
+    try {
+      const zRaw = parseFloat(localStorage.getItem('hx.uiZoom') || '');
+      if (Number.isFinite(zRaw) && zRaw >= 70 && zRaw <= 130) return pctToCssScale(Math.round(zRaw));
+    } catch (e) {}
     const hit = UI_SCALES.find((x) => x.key === (docEl && docEl.dataset && docEl.dataset.scale));
     return hit ? hit.val : 1.50;
   };
+  HX.getUiZoomPct = function () {
+    try {
+      const zRaw = parseFloat(localStorage.getItem('hx.uiZoom') || '');
+      if (Number.isFinite(zRaw) && zRaw >= 70 && zRaw <= 130) return Math.round(zRaw);
+    } catch (e) {}
+    const docEl = document.documentElement;
+    if (docEl && docEl.dataset && docEl.dataset.uiZoom) {
+      const d = parseFloat(docEl.dataset.uiZoom);
+      if (Number.isFinite(d) && d >= 70 && d <= 130) return Math.round(d);
+    }
+    return cssScaleToPct(HX.getUiScaleValue());
+  };
+  HX.setUiZoomPct = function (pct) {
+    const clampedPct = Math.round(Math.max(70, Math.min(130, Number(pct) || 100)));
+    const cssScale = pctToCssScale(clampedPct);
+    const docEl = document.documentElement;
+    docEl.style.setProperty('--ui-scale', String(cssScale));
+    docEl.dataset.uiZoom = String(clampedPct);
+    if (clampedPct === 100) {
+      docEl.dataset.scale = 'xlarge';
+      delete docEl.dataset.customScale;
+      S.ui.scale = 'xlarge';
+    } else {
+      docEl.dataset.customScale = '1';
+      S.ui.scale = clampedPct + '%';
+    }
+    try {
+      localStorage.setItem('hx.uiZoom', String(clampedPct));
+      if (clampedPct === 100) localStorage.setItem('hx_ui_scale', 'xlarge');
+      localStorage.removeItem('hx_ui_zoom');
+    } catch (e) {}
+    if (HX.prefs && typeof HX.prefs.set === 'function') {
+      HX.prefs.set('ui.zoom', clampedPct);
+      HX.prefs.set('ui.scale', cssScale);
+    }
+    syncZoomBtnReadout(clampedPct);
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit('scale', cssScale);
+    HX.emit('zoom', clampedPct);
+    if (HX.reflowToolbars) HX.reflowToolbars();
+    return clampedPct;
+  };
   HX.setScale = function (scale) {
+    const num = Number(scale);
+    if (Number.isFinite(num) && num >= 70 && num <= 130) {
+      return HX.setUiZoomPct(num);
+    }
     const s = UI_SCALES.some((x) => x.key === scale) ? scale : 'xlarge';
+    if (s === 'xlarge') {
+      return HX.setUiZoomPct(100);
+    }
+    const entry = UI_SCALES.find((x) => x.key === s);
     document.documentElement.dataset.scale = s;
     delete document.documentElement.dataset.customScale;
     document.documentElement.style.removeProperty('--ui-scale');
+    const pct = entry ? cssScaleToPct(entry.val) : 100;
+    document.documentElement.dataset.uiZoom = String(pct);
     S.ui.scale = s;
-    try { localStorage.setItem('hx_ui_scale', s); localStorage.removeItem('hx_ui_zoom'); } catch (e) {}
+    try { localStorage.setItem('hx_ui_scale', s); localStorage.removeItem('hx_ui_zoom'); localStorage.removeItem('hx.uiZoom'); } catch (e) {}
+    if (HX.prefs && typeof HX.prefs.set === 'function') {
+      HX.prefs.set('ui.zoom', pct);
+      HX.prefs.set('ui.scale', entry ? entry.val : 1.5);
+    }
+    syncZoomBtnReadout(pct);
     if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('scale', s);
+    HX.emit('zoom', pct);
+    if (HX.reflowToolbars) HX.reflowToolbars();
   };
   HX.setUiScaleValue = function (val) {
-    const clamped = Math.round(Math.max(0.85, Math.min(1.85, Number(val) || 1.50)) * 100) / 100;
-    const preset = UI_SCALES.find((x) => Math.abs(x.val - clamped) < 0.005);
-    if (preset) {
-      HX.setScale(preset.key);
-      return clamped;
-    }
-    document.documentElement.style.setProperty('--ui-scale', String(clamped));
-    document.documentElement.dataset.customScale = '1';
-    try { localStorage.setItem('hx_ui_zoom', String(clamped)); } catch (e) {}
-    if (HX.arrange) HX.arrange.dirty = true;
-    HX.emit('scale', clamped);
-    return clamped;
+    const pct = cssScaleToPct(Number(val) || 1.50);
+    HX.setUiZoomPct(pct);
+    return pctToCssScale(pct);
   };
   S.ui.scale = document.documentElement.dataset.scale || 'xlarge';
+  syncZoomBtnReadout(HX.getUiZoomPct());
   window.addEventListener('storage', (ev) => {
-    if (ev.key === 'hx_ui_scale') {
+    if (ev.key === 'hx.uiZoom') {
+      const raw = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
+      const pct = (Number.isFinite(raw) && raw >= 70 && raw <= 130) ? Math.round(raw) : 100;
+      const cssScale = pctToCssScale(pct);
+      document.documentElement.style.setProperty('--ui-scale', String(cssScale));
+      document.documentElement.dataset.uiZoom = String(pct);
+      if (pct === 100) {
+        document.documentElement.dataset.scale = 'xlarge';
+        delete document.documentElement.dataset.customScale;
+      } else {
+        document.documentElement.dataset.customScale = '1';
+      }
+      syncZoomBtnReadout(pct);
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('scale', cssScale);
+      HX.emit('zoom', pct);
+    } else if (ev.key === 'hx_ui_scale') {
       const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'xlarge';
       document.documentElement.dataset.scale = s;
       delete document.documentElement.dataset.customScale;
       document.documentElement.style.removeProperty('--ui-scale');
       S.ui.scale = s;
+      const pct = HX.getUiZoomPct();
+      syncZoomBtnReadout(pct);
       if (HX.arrange) HX.arrange.dirty = true;
       HX.emit('scale', s);
+      HX.emit('zoom', pct);
     } else if (ev.key === 'hx_ui_zoom') {
       const zn = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
-      if (Number.isFinite(zn) && zn >= 0.85 && zn <= 1.85) {
+      if (Number.isFinite(zn) && zn >= 0.80 && zn <= 2.0) {
         document.documentElement.style.setProperty('--ui-scale', String(zn));
         document.documentElement.dataset.customScale = '1';
       } else {
         delete document.documentElement.dataset.customScale;
         document.documentElement.style.removeProperty('--ui-scale');
       }
+      const pct = HX.getUiZoomPct();
+      syncZoomBtnReadout(pct);
       if (HX.arrange) HX.arrange.dirty = true;
       HX.emit('scale', HX.getUiScaleValue());
+      HX.emit('zoom', pct);
     }
   });
 
-  /* ── topbar popovers (File ▾, Assistant ▾, Song Key ▾ and More ▾) ── */
+  /* ── topbar popovers (File..Help, Assistant ▾, Song Key ▾ and More ▾) with auto-dismiss & gliding ── */
   const topMenus = [
-    { btn: HX.$('#btnFileMenu'), pop: HX.$('#filePop'), closeOnItemClick: true },
+    { btn: HX.$('#btnFileMenu'), pop: HX.$('#filePop'), closeOnItemClick: true, appbarMenu: true },
+    { btn: HX.$('#btnEditMenu'), pop: HX.$('#editPop'), closeOnItemClick: true, appbarMenu: true },
+    { btn: HX.$('#btnCreateMenu'), pop: HX.$('#createPop'), closeOnItemClick: true, appbarMenu: true },
+    { btn: HX.$('#btnViewMenu'), pop: HX.$('#viewPop'), closeOnItemClick: true, appbarMenu: true },
+    { btn: HX.$('#btnOptionsMenu'), pop: HX.$('#optionsPop'), closeOnItemClick: true, appbarMenu: true },
+    { btn: HX.$('#btnHelpMenu'), pop: HX.$('#helpPop'), closeOnItemClick: true, appbarMenu: true },
     { btn: HX.$('#btnAssistantMenu'), pop: HX.$('#assistantPop'), closeOnItemClick: false },
     { btn: HX.$('#btnSongKey'), pop: HX.$('#songKeyPop'), closeOnItemClick: false },
+    { btn: HX.$('#btnTopToolsMenu'), pop: HX.$('#topToolsPop'), closeOnItemClick: false },
     { btn: HX.$('#btnTransportMore'), pop: HX.$('#transportPop'), closeOnItemClick: false },
   ].filter((m) => m.btn && m.pop);
   const closeAllTopMenus = (exceptPop) => {
     topMenus.forEach((m) => {
+      if (m._leaveTimer) { clearTimeout(m._leaveTimer); m._leaveTimer = 0; }
       if (m.pop !== exceptPop) {
         m.pop.hidden = true;
         m.btn.setAttribute('aria-expanded', 'false');
       }
     });
   };
-  topMenus.forEach((m) => {
-    m.btn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      const willOpen = m.pop.hidden;
-      closeAllTopMenus(willOpen ? m.pop : null);
-      m.pop.hidden = !willOpen;
-      m.btn.setAttribute('aria-expanded', String(willOpen));
-      if (willOpen && m.btn.getBoundingClientRect) {
-        const r = m.btn.getBoundingClientRect();
-        m.pop.style.position = 'fixed';
-        m.pop.style.top = Math.round(r.bottom + 4) + 'px';
-        m.pop.style.left = Math.round(r.left) + 'px';
-        m.pop.style.right = 'auto';
-        m.pop.style.zIndex = '80';
-        const pr = m.pop.getBoundingClientRect();
-        const vw = window.innerWidth || 1280;
-        if (pr.right > vw - 8) {
-          m.pop.style.left = Math.max(8, Math.round(vw - pr.width - 8)) + 'px';
+  const openTopMenu = (m) => {
+    closeAllTopMenus(m.pop);
+    m.pop.hidden = false;
+    m.btn.setAttribute('aria-expanded', 'true');
+    if (m.btn.getBoundingClientRect) {
+      const r = m.btn.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
+      m.pop.style.position = 'fixed';
+      m.pop.style.top = Math.round(r.bottom + 4) + 'px';
+      m.pop.style.bottom = 'auto';
+      m.pop.style.left = Math.round(r.left) + 'px';
+      m.pop.style.right = 'auto';
+      m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
+      m.pop.style.overflowY = 'auto';
+      m.pop.style.zIndex = inMorePop ? '920' : '80';
+      const pr = m.pop.getBoundingClientRect();
+      let left = Math.round(r.left);
+      if (pr.right > vw - 8) left = Math.round(vw - pr.width - 8);
+      if (left < 8) left = 8;
+      m.pop.style.left = left + 'px';
+      let top = Math.round(r.bottom + 4);
+      if (top + pr.height > vh - 12) {
+        if (r.top - pr.height - 4 >= 12) {
+          top = Math.round(r.top - pr.height - 4);
+        } else {
+          top = Math.max(12, Math.round(vh - pr.height - 12));
         }
       }
+      if (top < 12) top = 12;
+      m.pop.style.top = top + 'px';
+    }
+    if (m.onOpen) m.onOpen();
+  };
+  topMenus.forEach((m) => {
+    m.wrap = m.btn.closest('.top-menu');
+    m.btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (m.pop.hidden) openTopMenu(m);
+      else closeAllTopMenus(null);
     });
+    if (m.appbarMenu) {
+      m.btn.addEventListener('pointerenter', () => {
+        const anyOpen = topMenus.some((x) => x.appbarMenu && x !== m && !x.pop.hidden);
+        if (anyOpen) openTopMenu(m);
+      });
+    }
+    if (m.wrap) {
+      const cancelLeave = () => { if (m._leaveTimer) { clearTimeout(m._leaveTimer); m._leaveTimer = 0; } };
+      m.wrap.addEventListener('pointerenter', cancelLeave);
+      m.pop.addEventListener('pointerenter', cancelLeave);
+      m.wrap.addEventListener('pointerleave', () => {
+        if (m.pop.hidden) return;
+        cancelLeave();
+        m._leaveTimer = setTimeout(() => {
+          m._leaveTimer = 0;
+          if (!m.pop.hidden) closeAllTopMenus(null);
+        }, 220);
+      });
+    }
     if (m.closeOnItemClick) {
       m.pop.addEventListener('click', (ev) => {
         if (ev.target.closest('button')) closeAllTopMenus(null);
@@ -607,6 +840,237 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
+
+  /* ── Ableton-inspired top app bar menus (File, Edit, Create, View, Options, Help) ── */
+  {
+    const fmtAgo = (ts) => {
+      if (!ts || !Number.isFinite(ts)) return '';
+      const d = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+      if (d < 60) return 'just now';
+      if (d < 3600) return Math.floor(d / 60) + 'm ago';
+      if (d < 86400) return Math.floor(d / 3600) + 'h ago';
+      return Math.floor(d / 86400) + 'd ago';
+    };
+    const shortFolder = (dir) => {
+      const s = String(dir || '');
+      const parts = s.split(/[\\/]/).filter(Boolean);
+      return parts.slice(-2).join('/');
+    };
+
+    const fileMenu = topMenus.find((m) => m.pop && m.pop.id === 'filePop');
+    const recentList = HX.$('#fileRecentList');
+    const abletonHead = HX.$('#fileAbletonHead');
+    const abletonList = HX.$('#fileAbletonList');
+    if (fileMenu) {
+      fileMenu.onOpen = async () => {
+        if (!recentList) return;
+        if (!HX.api || !HX.api.inApp) {
+          recentList.replaceChildren(h('div.top-pop-empty', null, 'Open in HypnoMix app to browse local sets'));
+          if (abletonHead) abletonHead.hidden = true;
+          if (abletonList) abletonList.hidden = true;
+          return;
+        }
+        recentList.replaceChildren(h('div.top-pop-empty', null, 'Scanning recent sets…'));
+        try {
+          const data = await HX.api.get('/api/daw/recent');
+          const rec = (data && Array.isArray(data.recent)) ? data.recent.slice(0, 10) : [];
+          if (!rec.length) {
+            recentList.replaceChildren(h('div.top-pop-empty', null, 'No saved sets found yet in ~/Music/HypnoMix'));
+          } else {
+            recentList.replaceChildren(...rec.map((item) => {
+              const ts = item.opened_at > 1 ? fmtAgo(item.opened_at) : (item.mtime ? fmtAgo(item.mtime) : '');
+              const sub = [shortFolder(item.folder), ts].filter(Boolean).join(' · ');
+              return h('button.top-pop-item.top-pop-recent-item' + (item.current ? '.active-view' : ''), {
+                type: 'button', role: 'menuitem', title: item.path,
+                onclick: () => { if (HX.menuSession) HX.menuSession({ op: 'open', path: item.path }); },
+              },
+                h('div.top-pop-recent-main', null,
+                  h('span.top-pop-recent-name', null, item.name || item.path),
+                  sub ? h('span.top-pop-recent-sub', null, sub) : null),
+                item.current ? h('span.top-pop-badge', null, 'Open') : null);
+            }));
+          }
+          const als = (data && Array.isArray(data.ableton_projects)) ? data.ableton_projects.filter((x) => x.ext === '.als').slice(0, 5) : [];
+          if (abletonHead && abletonList) {
+            abletonHead.hidden = !als.length;
+            abletonList.hidden = !als.length;
+            if (als.length) {
+              abletonList.replaceChildren(...als.map((item) => h('button.top-pop-item.top-pop-recent-item', {
+                type: 'button', role: 'menuitem', title: item.path,
+                onclick: () => { HX.importProject && HX.importProject(item.path, false).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); },
+              },
+                h('div.top-pop-recent-main', null,
+                  h('span.top-pop-recent-name', null, item.name),
+                  h('span.top-pop-recent-sub', null, shortFolder(item.folder))),
+                h('kbd', null, '.als'))));
+            }
+          }
+        } catch (e) {
+          recentList.replaceChildren(h('div.top-pop-empty', null, 'Could not list recent sets'));
+        }
+      };
+    }
+
+    const bindClick = (id, fn) => { const el = HX.$('#' + id); if (el) el.addEventListener('click', fn); };
+    bindClick('btnFileNew', () => HX.openNewSetDialog && HX.openNewSetDialog());
+    bindClick('btnFileOpen', () => HX.openOpenSetDialog && HX.openOpenSetDialog());
+    bindClick('btnFileDemoEdm', () => HX.openEdmDemoSession && HX.openEdmDemoSession());
+    bindClick('btnRevealSession', async () => {
+      if (!HX.api || !HX.api.inApp) { HX.toast('Sessions live in ~/Music/HypnoMix/'); return; }
+      try {
+        const r = await HX.api.post('/api/daw/reveal', {});
+        if (r && r.path) HX.toast('Revealed: ' + r.path, 3200);
+      } catch (e) { HX.toast('Could not reveal folder: ' + e.message, 4000); }
+    });
+
+    /* Edit ▾ */
+    const editMenu = topMenus.find((m) => m.pop && m.pop.id === 'editPop');
+    if (editMenu) {
+      editMenu.onOpen = () => {
+        const u = HX.$('#btnEditUndo'), r = HX.$('#btnEditRedo');
+        if (u) u.disabled = !(S.history && S.history.length);
+        if (r) r.disabled = !(S.future && S.future.length);
+        const hasClip = !!(S.ui && (S.ui.clipId || (HX.selectedClipIds && HX.selectedClipIds().length)));
+        ['#btnEditSplit', '#btnEditDuplicate', '#btnEditDelete'].forEach((s) => {
+          const b = HX.$(s); if (b) b.disabled = !hasClip;
+        });
+      };
+    }
+    bindClick('btnEditUndo', () => HX.undo && HX.undo());
+    bindClick('btnEditRedo', () => HX.redo && HX.redo());
+    bindClick('btnEditSplit', () => {
+      const f = S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
+      if (!f) { HX.toast('Select a clip to split'); return; }
+      const rawAt = HX.pos ? HX.pos() : 0;
+      const at = HX.snapBeat ? HX.snapBeat(rawAt) : rawAt;
+      const c = f.clip;
+      if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) {
+        HX.toast('Put the playhead inside ' + c.name + ' to split it');
+        return;
+      }
+      HX.commit && HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{
+        trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at,
+      }]);
+    });
+    bindClick('btnEditDuplicate', () => HX.duplicateClip && HX.duplicateClip());
+    bindClick('btnEditDelete', () => {
+      const ids = (HX.selectedClipIds && HX.selectedClipIds()) || (S.ui.clipId ? [S.ui.clipId] : []);
+      const found = ids.map((id) => HX.findClip && HX.findClip(id)).filter(Boolean);
+      if (!found.length) { HX.toast('Select a clip to delete'); return; }
+      const ops = found.map((x) => ({
+        trackId: x.track.id, param: 'regionRemove', key: x.clip.id,
+        before: { clip: Object.assign({}, x.clip), index: x.track.clips.indexOf(x.clip) }, after: null,
+      }));
+      HX.commit && HX.commit(found.length > 1 ? ('Delete ' + found.length + ' clips') : ('Delete ' + found[0].clip.name), ops);
+      if (HX.setSelectedClips) HX.setSelectedClips([]);
+    });
+    bindClick('btnEditSelectAll', () => {
+      const allIds = [];
+      ((S.session && S.session.tracks) || []).forEach((tr) => (tr.clips || []).forEach((cl) => allIds.push(cl.id)));
+      if (HX.setSelectedClips) HX.setSelectedClips(allIds);
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.toast('Selected ' + allIds.length + ' clips');
+    });
+    bindClick('btnEditTimeOps', () => {
+      if (HX.timeOps && HX.timeOps.openMenu) HX.timeOps.openMenu(HX.$('#timeBtn') || HX.$('#btnEditMenu'));
+      else HX.toast('Switch to Arrange view for Time operations');
+    });
+
+    /* Create ▾ */
+    bindClick('btnCreateAudio', () => HX.addTrack && HX.addTrack('audio'));
+    bindClick('btnCreateMidi', () => HX.addTrack && HX.addTrack('midi'));
+    bindClick('btnCreateBus', () => HX.addTrack && HX.addTrack('bus'));
+    bindClick('btnCreateGroup', () => HX.groups && HX.groups.create && HX.groups.create());
+    bindClick('btnCreateLocator', () => HX.locators && HX.locators.add && HX.locators.add());
+    bindClick('btnCreateAiPart', () => {
+      if (HX.openAiPartModal) HX.openAiPartModal();
+      else if (HX.setView && HX.getGenerativeMode && HX.getGenerativeMode()) HX.setView('create');
+      else HX.settings && HX.settings.open('generative');
+    });
+    bindClick('btnCreateBrowse', () => {
+      app.classList.remove('browser-min');
+      if (HX.prefs) HX.prefs.set('browserMin', false);
+      HX.syncPanelToggles && HX.syncPanelToggles();
+      HX.browserSearch && HX.browserSearch.focus && HX.browserSearch.focus();
+    });
+
+    /* View ▾ */
+    const viewMenu = topMenus.find((m) => m.pop && m.pop.id === 'viewPop');
+    if (viewMenu) {
+      viewMenu.onOpen = () => {
+        const curV = (S.ui && S.ui.view) || 'arrange';
+        HX.$$('[data-view-menu]', viewMenu.pop).forEach((b) => {
+          const on = b.dataset.viewMenu === curV;
+          b.classList.toggle('checked', on);
+          b.classList.toggle('active-view', on);
+        });
+        const tog = (id, on) => { const b = HX.$('#' + id); if (b) b.classList.toggle('checked', !!on); };
+        tog('btnViewToggleBrowser', !app.classList.contains('browser-min'));
+        tog('btnViewToggleDevices', !app.classList.contains('bottom-min') && curV !== 'review');
+        tog('btnViewToggleAssistant', !app.classList.contains('dock-min'));
+        tog('btnViewFloatAssistant', app.classList.contains('as-floating'));
+      };
+      HX.$$('[data-view-menu]', viewMenu.pop).forEach((b) => {
+        b.addEventListener('click', () => HX.setView && HX.setView(b.dataset.viewMenu));
+      });
+    }
+    bindClick('btnViewToggleBrowser', () => HX.toggleBrowser && HX.toggleBrowser());
+    bindClick('btnViewToggleDevices', () => HX.toggleBottom && HX.toggleBottom());
+    bindClick('btnViewToggleAssistant', () => HX.toggleDock && HX.toggleDock());
+    bindClick('btnViewFloatAssistant', () => HX.toggleAssistantFloat && HX.toggleAssistantFloat());
+    bindClick('btnViewFoldGroups', async () => {
+      const list = (HX.groups && HX.groups.list) || [];
+      if (!list.length) { HX.toast('No track groups in this session'); return; }
+      const anyOpen = list.some((g) => !g.folded);
+      for (const g of list) {
+        if (HX.groups.fold) await HX.groups.fold(g, anyOpen);
+      }
+      HX.toast(anyOpen ? 'Folded all groups' : 'Unfolded all groups');
+    });
+    bindClick('btnViewTheme', () => { const b = HX.$('#btnTheme'); if (b) b.click(); });
+    bindClick('btnViewZoomReset', () => { HX.setScale && HX.setScale('xlarge'); HX.toast && HX.toast('UI Zoom: 100%', 1400); });
+
+    /* Options ▾ */
+    const optMenu = topMenus.find((m) => m.pop && m.pop.id === 'optionsPop');
+    if (optMenu) {
+      optMenu.onOpen = () => {
+        const tog = (id, on) => { const b = HX.$('#' + id); if (b) b.classList.toggle('checked', !!on); };
+        tog('btnOptMetro', !!(HX.T && HX.T.metro));
+        tog('btnOptLoop', !!(S.session && S.session.loop && S.session.loop.on));
+        tog('btnOptFollow', !!(HX.arrange && HX.arrange.follow !== false));
+        tog('btnOptLowLatency', !!(HX.lowLatency && HX.lowLatency.enabled && HX.lowLatency.enabled()));
+        const abBtn = HX.$('#btnTopMixAB');
+        tog('btnOptMixAB', !!(abBtn && abBtn.classList.contains('on')));
+        const monoBtn = HX.$('#btnTopMono');
+        tog('btnOptMono', !!(monoBtn && monoBtn.classList.contains('on')));
+        const curSec = typeof HX.getAutosaveIntervalSec === 'function' ? HX.getAutosaveIntervalSec() : 60;
+        HX.$$('[data-autosave-sec]', optMenu.pop).forEach((b) => {
+          b.classList.toggle('checked', Number(b.dataset.autosaveSec) === curSec);
+        });
+      };
+    }
+    bindClick('btnOptMetro', () => HX.toggleMetro && HX.toggleMetro());
+    bindClick('btnOptLoop', () => HX.toggleLoop && HX.toggleLoop());
+    bindClick('btnOptFollow', () => { const on = HX.arrange && HX.arrange.toggleFollow && HX.arrange.toggleFollow(); HX.toast && HX.toast('Follow ' + (on ? 'on' : 'off')); });
+    bindClick('btnOptLowLatency', () => HX.lowLatency && HX.lowLatency.toggle && HX.lowLatency.toggle());
+    bindClick('btnOptMixAB', () => { const b = HX.$('#btnTopMixAB'); if (b) b.click(); });
+    bindClick('btnOptMono', () => { const b = HX.$('#btnTopMono'); if (b) b.click(); });
+    HX.$$('[data-autosave-sec]', HX.$('#optionsPop')).forEach((b) => {
+      b.addEventListener('click', () => {
+        const sec = Number(b.dataset.autosaveSec);
+        if (HX.setAutosaveIntervalSec) HX.setAutosaveIntervalSec(sec);
+      });
+    });
+    bindClick('btnOptSettings', () => HX.settings && HX.settings.open && HX.settings.open());
+
+    /* Help ▾ */
+    bindClick('btnHelpTour', () => { const b = HX.$('#btnTour'); if (b) b.click(); });
+    bindClick('btnHelpShortcuts', () => HX.showHelp && HX.showHelp());
+    bindClick('btnHelpEdmDemo', () => HX.openEdmDemoSession && HX.openEdmDemoSession());
+    bindClick('btnHelpRestartEngine', () => HX.restartEngine && HX.restartEngine());
+    bindClick('btnHelpWiki', () => HX.openAppOverlay && HX.openAppOverlay('wiki'));
+    bindClick('btnHelpTeacher', () => HX.openAppOverlay && HX.openAppOverlay('teach'));
+  }
 
   /* ── Song Key / Scale pill + Mini Stereo Master Meter (topbar Row 1) ── */
   {
@@ -1186,38 +1650,178 @@
         pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn, HX.h('span.hx-ov-meta', null, cmds.length + ' tools')), grid);
       }
 
+      function ensureStoreEnhancementStyles() {
+        if (typeof document === 'undefined' || !document.createElement) return;
+        if (document.getElementById && document.getElementById('hxStoreEnhancements')) return;
+        const target = document.head || document.body;
+        if (!target || !target.appendChild) return;
+        const st = document.createElement('style');
+        st.id = 'hxStoreEnhancements';
+        st.textContent = [
+          '.hx-store-sel{height:calc(26px * var(--ui-scale, 1.45));padding:0 10px;border-radius:7px;border:1px solid var(--line2);background:var(--bg0);color:var(--tx0);font-size:max(11px, calc(10.5px * var(--ui-scale, 1.45)));cursor:pointer}',
+          '.hx-store-sel:focus{outline:none;border-color:var(--acc)}',
+          '.hx-ov-pill.hx-store-pill{text-transform:none;font-size:max(11px, calc(10.5px * var(--ui-scale, 1.45)))}',
+          '.hx-store-type-hdr{grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;padding:8px 2px 4px;margin-top:4px;border-bottom:1px solid var(--line2);font-size:max(11.5px, calc(11px * var(--ui-scale, 1.45)));font-weight:700;color:var(--tx0)}',
+          '.hx-store-type-hdr small{font-weight:500;color:var(--tx2);font-size:max(11px, calc(10.5px * var(--ui-scale, 1.45)))}',
+          '.hx-store-rating-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
+          '.hx-store-stars{display:inline-flex;align-items:center;gap:1px}',
+          '.hx-store-star{appearance:none;border:0;background:transparent;padding:1px 2px;font-size:max(13px, calc(11.5px * var(--ui-scale, 1.45)));line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}',
+          '.hx-store-star.full{color:#f2b84b}',
+          '.hx-store-star.half{background:linear-gradient(90deg,#f2b84b 52%,rgba(150,140,127,.38) 52%);-webkit-background-clip:text;background-clip:text;color:transparent}',
+          '.hx-store-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent;-webkit-text-fill-color:#f2b84b}',
+          '.hx-store-score{font-size:max(11.5px, calc(10.5px * var(--ui-scale, 1.45)));font-weight:700;color:#f2b84b;font-variant-numeric:tabular-nums}',
+          '.hx-store-pop{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);background:var(--bg1);color:var(--tx2)}',
+          '.hx-store-pop.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}',
+          '.hx-store-pop.popular{border-color:color-mix(in srgb,var(--acc) 45%,var(--line2));color:var(--tx0)}',
+          '.hx-store-urate{appearance:none;font-size:11px;font-weight:650;padding:2px 7px;border-radius:999px;border:1px solid var(--acc);background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc);cursor:pointer}',
+          '.hx-store-ptype{font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--acc) 50%,var(--line2));background:var(--bg1);color:var(--tx0)}',
+        ].join('\n');
+        target.appendChild(st);
+      }
+
       function renderStoreTab(pane, data) {
+        ensureStoreEnhancementStyles();
         const items = (data && data.items) || [];
         const status = (data && data.status) || {};
-        let query = '', kindFilter = 'all';
-        const kinds = ['all'].concat(Array.from(new Set(items.map((it) => it.kind).filter(Boolean))));
+        const TYPE_ORDER = [
+          'Reverb & Space', 'Delay & Echo', 'Distortion & Saturation', 'Compressor & Dynamics',
+          'EQ & Filter', 'Modulation & Stereo', 'Limiter & Mastering', 'Multi-FX & Modular',
+          'Synth', 'Instrument & Sampler', 'Drum Machine & Kits', 'Vocal & Pitch',
+          'Analyzer & Utility', 'Sample Pack & Loops',
+        ];
+        const SORT_MODES = [
+          ['best', 'Best & Most Popular (★ High → Low)'],
+          ['popular', 'Most Popular'],
+          ['worst', 'Worst / Least Popular (★ Low → High)'],
+          ['type', 'Plugin Type (A → Z)'],
+          ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+          ['name', 'Name (A → Z)'],
+          ['installed', 'Installed First'],
+        ];
+        const FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', 'WAV', 'FLAC'];
+
+        const getPType = (it) => it.plugin_type || 'Analyzer & Utility';
+        const getRating = (it) => (typeof it.rating === 'number' ? it.rating : 4.2);
+        const getPop = (it) => (typeof it.popularity === 'number' ? it.popularity : 50);
+        const getTier = (it) => it.popularity_tier || (getPop(it) >= 88 ? 'Top Pick' : (getPop(it) >= 62 ? 'Popular' : 'Niche'));
+        const getFmtRank = (it) => {
+          const fmts = Array.isArray(it.formats) ? it.formats : [];
+          let best = 999;
+          fmts.forEach((f) => {
+            const idx = FMT_ORDER.indexOf(f);
+            if (idx >= 0 && idx < best) best = idx;
+          });
+          return best;
+        };
+        const isInstalled = (it) => !!((status[it.id] || {}).installed || it.installed);
+
+        const typeCounts = Object.create(null);
+        items.forEach((it) => {
+          const pt = getPType(it);
+          typeCounts[pt] = (typeCounts[pt] || 0) + 1;
+        });
+        const extraTypes = ((data && data.plugin_types) || []).filter((t) => TYPE_ORDER.indexOf(t) < 0);
+        const availableTypes = TYPE_ORDER.concat(extraTypes).filter((t) => typeCounts[t]);
+
+        let query = '', typeFilter = 'all', sortBy = 'best';
+
         const searchIn = HX.h('input.hx-ov-search', {
           type: 'search', placeholder: 'Search ' + items.length + ' free & open-source plug-ins, instruments & packs…', 'aria-label': 'Search Store',
           oninput: (e) => { query = e.target.value.trim().toLowerCase(); draw(); },
         });
+        const typeSel = HX.h('select.hx-ov-sel.hx-store-sel', {
+          'aria-label': 'Filter by plugin type',
+          onchange: (e) => { typeFilter = e.target.value; drawPills(); draw(); },
+        },
+          HX.h('option', { value: 'all' }, 'All Types (' + items.length + ')'),
+          ...availableTypes.map((pt) => HX.h('option', { value: pt }, pt + ' (' + (typeCounts[pt] || 0) + ')')));
+
+        const sortSel = HX.h('select.hx-ov-sel.hx-store-sel', {
+          'aria-label': 'Sort store plugins',
+          onchange: (e) => { sortBy = e.target.value; draw(); },
+        }, ...SORT_MODES.map(([val, lbl]) => HX.h('option', { value: val }, lbl)));
+
+        const countMeta = HX.h('span.hx-ov-meta', null, items.length + ' of ' + items.length);
         const pills = HX.h('div.hx-ov-pills');
         const grid = HX.h('div.hx-ov-grid');
 
         function drawPills() {
           pills.replaceChildren();
-          kinds.forEach((kind) => {
-            pills.append(HX.h('button.hx-ov-pill' + (kind === kindFilter ? '.on' : ''), {
+          pills.append(HX.h('button.hx-ov-pill.hx-store-pill' + (typeFilter === 'all' ? '.on' : ''), {
+            type: 'button',
+            onclick: () => { typeFilter = 'all'; typeSel.value = 'all'; drawPills(); draw(); },
+          }, 'All Types (' + items.length + ')'));
+          availableTypes.forEach((pt) => {
+            pills.append(HX.h('button.hx-ov-pill.hx-store-pill' + (pt === typeFilter ? '.on' : ''), {
               type: 'button',
-              onclick: () => { kindFilter = kind; drawPills(); draw(); },
-            }, kind === 'all' ? 'All (' + items.length + ')' : kind));
+              onclick: () => { typeFilter = pt; typeSel.value = pt; drawPills(); draw(); },
+            }, pt + ' (' + (typeCounts[pt] || 0) + ')'));
           });
         }
-        function draw() {
-          grid.replaceChildren();
-          const filtered = items.filter((it) => {
-            if (kindFilter !== 'all' && it.kind !== kindFilter) return false;
-            if (!query) return true;
-            return (String(it.name || '') + ' ' + String(it.kind || '') + ' ' + String(it.about || it.what || it.summary || '') + ' ' + String(it.vendor || it.creator || '') + ' ' + (Array.isArray(it.tags) ? it.tags.join(' ') : '')).toLowerCase().includes(query);
+
+        async function submitRating(it, stars) {
+          try {
+            const res = await postJson('/api/store/rate', { id: it.id, stars });
+            if (res && typeof res === 'object') Object.assign(it, res);
+            if (HX.toast) HX.toast(stars ? ('Rated ' + it.name + ' ' + stars + '★') : ('Cleared rating for ' + it.name), 1800);
+            draw();
+          } catch (err) {
+            if (HX.toast) HX.toast('Store rating: ' + err.message, 2400);
+          }
+        }
+
+        function sortList(list) {
+          const arr = list.slice();
+          arr.sort((a, b) => {
+            const nmA = String(a.name || a.id || ''), nmB = String(b.name || b.id || '');
+            if (sortBy === 'popular') return (getPop(b) - getPop(a)) || (getRating(b) - getRating(a)) || ((b.reviews || 0) - (a.reviews || 0)) || nmA.localeCompare(nmB);
+            if (sortBy === 'worst') return (getRating(a) - getRating(b)) || (getPop(a) - getPop(b)) || ((a.reviews || 0) - (b.reviews || 0)) || nmA.localeCompare(nmB);
+            if (sortBy === 'type') return getPType(a).localeCompare(getPType(b)) || (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || nmA.localeCompare(nmB);
+            if (sortBy === 'format') return (getFmtRank(a) - getFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || (getRating(b) - getRating(a)) || nmA.localeCompare(nmB);
+            if (sortBy === 'name') return nmA.localeCompare(nmB, undefined, { sensitivity: 'base' });
+            if (sortBy === 'installed') return ((isInstalled(b) ? 1 : 0) - (isInstalled(a) ? 1 : 0)) || (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || nmA.localeCompare(nmB);
+            return (getRating(b) - getRating(a)) || (getPop(b) - getPop(a)) || ((b.reviews || 0) - (a.reviews || 0)) || nmA.localeCompare(nmB);
           });
-          filtered.slice(0, 100).forEach((it) => {
-            const st = status[it.id] || {};
-            const installed = !!(st.installed || it.installed);
-            const actBtn = HX.h('button.btn.sm' + (installed ? '' : '.primary'), {
+          return arr;
+        }
+
+        function buildRatingRow(it) {
+          const score = getRating(it);
+          const tier = getTier(it);
+          const tierCls = tier === 'Top Pick' ? '.top' : (tier === 'Popular' ? '.popular' : '');
+          const starBtns = [];
+          for (let n = 1; n <= 5; n++) {
+            const cls = score >= n - 0.2 ? '.full' : (score >= n - 0.7 ? '.half' : '');
+            starBtns.push(HX.h('button.hx-store-star' + cls, {
+              type: 'button',
+              title: 'Rate ' + (it.name || it.id) + ' ' + n + (n === 1 ? ' star' : ' stars'),
+              'aria-label': 'Rate ' + (it.name || it.id) + ' ' + n + (n === 1 ? ' star' : ' stars'),
+              onclick: () => submitRating(it, n),
+            }, '★'));
+          }
+          const userPill = it.user_rating
+            ? HX.h('button.hx-store-urate', {
+              type: 'button',
+              title: 'Click to clear your rating',
+              onclick: () => submitRating(it, 0),
+            }, 'Your rating: ' + it.user_rating + '★ ×')
+            : null;
+          return HX.h('div.hx-store-rating-row', null,
+            HX.h('span.hx-store-stars', { role: 'group', 'aria-label': 'Star rating for ' + (it.name || it.id) }, ...starBtns),
+            HX.h('span.hx-store-score', null, score.toFixed(1)),
+            HX.h('span.hx-store-pop' + tierCls, null, tier),
+            userPill);
+        }
+
+        function buildCard(it) {
+          const installed = isInstalled(it);
+          let actBtn;
+          if (!installed && it.method === 'page' && it.homepage) {
+            actBtn = HX.h('a.btn.sm.primary', {
+              href: it.homepage, target: '_blank', rel: 'noopener',
+            }, 'Get Free ↗');
+          } else {
+            actBtn = HX.h('button.btn.sm' + (installed ? '' : '.primary'), {
               type: 'button',
               onclick: async () => {
                 if (installed) {
@@ -1238,23 +1842,64 @@
                 }
               },
             }, installed ? 'Installed ✓' : 'Install Free');
-            const fmts = Array.isArray(it.formats) && it.formats.length ? it.formats.join('/') : '';
-            const metaLine = [it.vendor || it.creator, fmts, it.size, it.licence || it.license].filter(Boolean).join(' · ');
-            grid.append(HX.h('div.hx-ov-card', null,
-              HX.h('div.hx-ov-card-h', null,
-                HX.h('b', null, it.name || it.id),
-                HX.h('div.hx-ov-badges', null,
-                  it.mpe ? HX.h('span.hx-ov-active-dot', null, 'MPE') : null,
-                  HX.h('span.hx-ov-badge', null, it.kind || 'plugin'))),
-              HX.h('p', null, it.about || it.what || it.summary || it.description || 'Free & open-source studio tool.'),
-              HX.h('div.hx-ov-card-acts', null,
-                HX.h('small', null, metaLine),
-                actBtn)));
+          }
+          const fmts = Array.isArray(it.formats) && it.formats.length ? it.formats.join('/') : '';
+          const metaLine = [it.vendor || it.creator, fmts, it.size, it.licence || it.license].filter(Boolean).join(' · ');
+          const mpeBadge = it.mpe_level === 'partial'
+            ? HX.h('span.hx-ov-active-dot.hx-ov-mpe-partial', { title: it.mpe_note || 'Partial MPE support' }, 'MPE (partial)')
+            : it.mpe_level === 'tool'
+              ? HX.h('span.hx-ov-active-dot', { title: it.mpe_note || 'MPE tool' }, 'MPE tool')
+              : (it.mpe ? HX.h('span.hx-ov-active-dot', { title: it.mpe_note || 'MPE supported' }, 'MPE') : null);
+          return HX.h('div.hx-ov-card', null,
+            HX.h('div.hx-ov-card-h', null,
+              HX.h('b', null, it.name || it.id),
+              HX.h('div.hx-ov-badges', null,
+                mpeBadge,
+                HX.h('span.hx-store-ptype', null, getPType(it)))),
+            buildRatingRow(it),
+            HX.h('p', null, it.about || it.what || it.summary || it.description || 'Free & open-source studio tool.'),
+            HX.h('div.hx-ov-card-acts', null,
+              HX.h('small', null, metaLine),
+              actBtn));
+        }
+
+        function draw() {
+          grid.replaceChildren();
+          const words = query ? query.split(/\s+/).filter(Boolean) : [];
+          const filtered = items.filter((it) => {
+            const ptype = getPType(it);
+            if (typeFilter !== 'all' && ptype !== typeFilter) return false;
+            if (!words.length) return true;
+            const hay = (String(it.name || '') + ' ' + ptype + ' ' + String(it.kind || '') + ' ' + String(it.about || it.what || it.summary || '') + ' ' + String(it.vendor || it.creator || '') + ' ' + (Array.isArray(it.formats) ? it.formats.join(' ') : '') + ' ' + (Array.isArray(it.tags) ? it.tags.join(' ') : '')).toLowerCase();
+            return words.every((w) => hay.includes(w));
           });
+          const sorted = sortList(filtered);
+          countMeta.textContent = sorted.length + ' of ' + items.length;
+          if (!sorted.length) {
+            grid.append(HX.h('div.hx-ov-card', null, HX.h('p', null, 'No matching plug-ins or packs found.')));
+            return;
+          }
+          if (sortBy === 'type' && typeFilter === 'all') {
+            const grpCounts = Object.create(null);
+            sorted.forEach((it) => { const pt = getPType(it); grpCounts[pt] = (grpCounts[pt] || 0) + 1; });
+            let lastPt = null;
+            sorted.forEach((it) => {
+              const pt = getPType(it);
+              if (pt !== lastPt) {
+                lastPt = pt;
+                grid.append(HX.h('div.hx-store-type-hdr', null,
+                  HX.h('span', null, pt),
+                  HX.h('small', null, grpCounts[pt] + (grpCounts[pt] === 1 ? ' item' : ' items'))));
+              }
+              grid.append(buildCard(it));
+            });
+          } else {
+            sorted.forEach((it) => grid.append(buildCard(it)));
+          }
         }
         drawPills();
         draw();
-        pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn), pills, grid);
+        pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn, typeSel, sortSel, countMeta), pills, grid);
       }
 
       function renderSetupTab(pane, data) {
@@ -1409,7 +2054,7 @@
             HX.h('div.hx-ov-card-h', null,
               HX.h('b', null, 'HypnoMix Studio Engine'),
               HX.h('span.hx-ov-badge', null, eng.installed ? ('v' + eng.installed) : 'Ready')),
-            HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.0.0') + ' · ' + (st.platform || 'macOS') + '.'),
+            HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.1.0') + ' · ' + (st.platform || 'macOS') + '.'),
             HX.h('div.hx-ov-card-acts', null,
               HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('audio'); } }, '⚙ Audio & Buffer Settings'),
               HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('plugins'); } }, 'Plug-In Scanner'))),
@@ -1624,10 +2269,11 @@
       }
     }
 
-    /* ✦ Scan Mix + Mix A/B Compare buttons in topbar Row 1 */
+    /* ✦ Scan Mix + Mix A/B Compare buttons in topbar Tools ▾ menu */
     const scanBtn = HX.$('#btnTopScan');
     if (scanBtn) {
       scanBtn.addEventListener('click', () => {
+        closeAllTopMenus(null);
         if (HX.setView) HX.setView('review');
         if (typeof HX.runScan === 'function') {
           try { HX.runScan(); } catch (_) {}
@@ -1647,7 +2293,7 @@
       if (abBtn) {
         abBtn.classList.remove('on');
         abBtn.setAttribute('aria-pressed', 'false');
-        abBtn.textContent = 'A/B';
+        abBtn.textContent = 'A/B Compare';
       }
       if (!silent && HX.toast) HX.toast('Mix A/B: A (processed mix restored)', 1600);
       if (HX.emit) HX.emit('param');
@@ -1658,7 +2304,7 @@
       if (abBtn) {
         abBtn.classList.remove('on');
         abBtn.setAttribute('aria-pressed', 'false');
-        abBtn.textContent = 'A/B';
+        abBtn.textContent = 'A/B Compare';
       }
     });
     if (abBtn) {
@@ -1701,25 +2347,29 @@
         if (HX.toast) HX.toast('Master peak & clip reset', 1400);
       });
     }
-    let lastValT = 0;
+    let lastValT = 0, lastWL = -1, lastWR = -1, lastClip = null, lastValTxt = '';
     if (HX.onFrame && fillL && fillR) {
       HX.onFrame((beat, dt, now) => {
         const ms = S.session && S.session.master;
         if (!ms || !ms.meter) return;
         const pL = HX.meterPos ? HX.meterPos(ms.meter.l) : 0;
         const pR = HX.meterPos ? HX.meterPos(ms.meter.r) : 0;
-        fillL.style.width = Math.round(pL * 100) + '%';
-        fillR.style.width = Math.round(pR * 100) + '%';
-        if (clipDot) clipDot.classList.toggle('on', !!(ms.meter.clip || ms.meter.pk > -0.1));
+        const wL = Math.round(pL * 100), wR = Math.round(pR * 100);
+        if (wL !== lastWL) { lastWL = wL; fillL.style.width = wL + '%'; }
+        if (wR !== lastWR) { lastWR = wR; fillR.style.width = wR + '%'; }
+        const clipped = !!(ms.meter.clip || ms.meter.pk > -0.1);
+        if (clipDot && clipped !== lastClip) { lastClip = clipped; clipDot.classList.toggle('on', clipped); }
         if (valEl && now - lastValT > 140) {
           lastValT = now;
           const liveM = HX.liveEngine && HX.liveEngine.master;
+          let txt;
           if (liveM && typeof liveM.s === 'number' && Number.isFinite(liveM.s)) {
-            valEl.textContent = liveM.s.toFixed(1) + ' LU';
+            txt = liveM.s.toFixed(1) + ' LU';
           } else {
             const pk = Math.max(Number.isFinite(ms.meter.l) ? ms.meter.l : -100, Number.isFinite(ms.meter.r) ? ms.meter.r : -100);
-            valEl.textContent = pk <= -68 ? '–' : (pk >= 0 ? '+' + pk.toFixed(1) : pk.toFixed(1)) + ' dB';
+            txt = pk <= -68 ? '–' : (pk >= 0 ? '+' + pk.toFixed(1) : pk.toFixed(1)) + ' dB';
           }
+          if (txt !== lastValTxt) { lastValTxt = txt; valEl.textContent = txt; }
         }
       });
     }
@@ -1811,12 +2461,14 @@
     return menu;
   };
 
-  /* ── Single-row Top Bar Row 1 overflow folders (keeps #viewTabs dead-center in the 3-column grid) ── */
+  /* ── Single-row App Bar & Top Bar Row 1 overflow folders (keeps #viewTabs dead-center in the 3-column grid) ── */
   {
+    const appNav = HX.$('#appNav');
     const topLeft = HX.$('#topbarLeft');
     const topRight = HX.$('#topbarRight');
     const ovs = [];
-    if (topLeft && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topLeft, { keepFirst: 1, label: 'Mix' }));
+    if (appNav && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(appNav, { keepFirst: 3, label: 'More', info: 'More HypnoMix tabs' }));
+    if (topLeft && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topLeft, { keepFirst: 2, label: 'More', info: 'More session status controls' }));
     if (topRight && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topRight, { keepFirst: 1, label: 'More' }));
     const reflowRow1 = () => ovs.forEach((ov) => ov && ov.reflow && ov.reflow(true));
     if (HX.on && ovs.length) {
@@ -1827,7 +2479,8 @@
     }
   }
 
-  /* ── adaptive topbar overflow: promote as many Studio ▾ controls onto the centered transport row as fit ── */
+  /* ── adaptive topbar overflow: promote as many Studio ▾ controls onto the centered transport row as fit,
+     and demote secondary core transport controls into More ▾ if needed at tight widths / high zoom ── */
   {
     const transportEl = HX.$('#transport');
     const menuWrap = HX.$('#transportMenuWrap');
@@ -1836,18 +2489,40 @@
     const PROMOTE_IDS = [
       'btnFollow', 'btnDraw', 'btnClearSolo',
       'btnPunchIn', 'btnPunchOut',
-      'btnMidiKbd', 'btnCaptureMidi', 'btnLink', 'btnLinkStartStop', 'btnSyncOpts',
+      'btnKeyMap', 'btnMidiKbd', 'btnLink', 'btnLinkStartStop', 'btnSyncOpts',
+    ];
+    const DEMOTE_CORE_IDS = [
+      'btnMidiMap', 'globalQuant', 'btnBackToArr', 'btnReenableAuto',
+      'btnAutoArm', 'btnOverdub', 'btnSessionRec', 'topCountIn', 'btnClickOpts',
     ];
     if (transportEl && menuWrap && popEl && moreBtn && transportEl.insertBefore) {
+      const origChildren = Array.from(transportEl.children || []);
       const extras = HX.h('div.transport-extras#transportExtras');
       extras.hidden = true;
       transportEl.insertBefore(extras, menuWrap);
+
+      const demoteHead = HX.h('div.top-pop-h', { hidden: true }, 'Transport');
+      const demoteRow = HX.h('div.top-pop-row.tr-demoted-row', { hidden: true });
+      popEl.insertBefore(demoteRow, popEl.firstChild);
+      popEl.insertBefore(demoteHead, demoteRow);
 
       const slots = PROMOTE_IDS.map((id) => {
         const el = document.getElementById(id);
         if (!el || !el.parentElement) return null;
         return { id, el, homeRow: el.parentElement, nextSib: el.nextSibling };
       }).filter(Boolean);
+
+      const demoteSlots = DEMOTE_CORE_IDS.map((id) => {
+        const el = document.getElementById(id);
+        if (!el || el.parentElement !== transportEl) return null;
+        return { id, el, origIdx: origChildren.indexOf(el) };
+      }).filter(Boolean);
+
+      const trailingSep = (() => {
+        const autoEl = document.getElementById('btnAutoArm');
+        const prev = autoEl && autoEl.previousElementSibling;
+        return prev && prev.classList && prev.classList.contains('sep') ? prev : null;
+      })();
 
       const restoreToPop = (slot) => {
         if (slot.el.parentElement === slot.homeRow) return;
@@ -1856,6 +2531,32 @@
         } else {
           slot.homeRow.appendChild(slot.el);
         }
+      };
+
+      const restoreCoreEl = (dSlot) => {
+        if (dSlot.el.parentElement === transportEl) return;
+        let anchor = extras;
+        for (let i = dSlot.origIdx + 1; i < origChildren.length; i++) {
+          const sib = origChildren[i];
+          if (sib && sib.parentElement === transportEl) {
+            anchor = sib;
+            break;
+          }
+        }
+        transportEl.insertBefore(dSlot.el, anchor);
+      };
+
+      const restoreAllCore = () => {
+        /* Restore in reverse original order so every anchor sibling is already in place */
+        for (let i = demoteSlots.length - 1; i >= 0; i--) {
+          restoreCoreEl(demoteSlots[i]);
+        }
+        if (trailingSep) trailingSep.hidden = false;
+      };
+
+      const hasVisiblePopControl = () => {
+        const rows = Array.from(popEl.querySelectorAll ? popEl.querySelectorAll('.top-pop-row') : []);
+        return rows.some((row) => Array.from(row.children || []).some((c) => !c.hidden && c.tagName !== 'LABEL' && c.id !== 'countInSel'));
       };
 
       const syncPopSections = () => {
@@ -1878,95 +2579,138 @@
         flushHead();
       };
 
+      const isTransportOverflowing = () => {
+        if (transportEl.scrollWidth > transportEl.clientWidth + 0.5) return true;
+        const trR = transportEl.getBoundingClientRect();
+        if (!trR || trR.width <= 0) return false;
+        if (!menuWrap.hidden && menuWrap.getBoundingClientRect().right > trR.right + 0.5) return true;
+        const kids = Array.from(transportEl.children || []);
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          if (!ch || ch.hidden) continue;
+          if (typeof getComputedStyle === 'function' && getComputedStyle(ch).display === 'none') continue;
+          const cr = ch.getBoundingClientRect();
+          if (cr.width > 0 && (cr.left < trR.left - 0.5 || cr.right > trR.right + 0.5)) return true;
+        }
+        return false;
+      };
+
       let syncing = false;
       const syncTransportOverflow = () => {
         if (syncing || !transportEl.getBoundingClientRect || transportEl.clientWidth <= 0) return;
         syncing = true;
         try {
-        const avail = Math.floor(transportEl.clientWidth) - 16;
-        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(transportEl) : null;
-        const gap = Math.max(2, parseFloat((cs && (cs.columnGap || cs.gap)) || '4') || 4);
+          restoreAllCore();
 
-        /* Measure core visible transport controls (everything except extras + Studio ▾) */
-        const coreEls = Array.from(transportEl.children || []).filter((c) => {
-          if (c === extras || c === menuWrap || c.hidden) return false;
-          if (typeof getComputedStyle === 'function' && getComputedStyle(c).display === 'none') return false;
-          return true;
-        });
-        let coreW = 0;
-        coreEls.forEach((c, i) => {
-          const w = c.getBoundingClientRect().width;
-          if (w > 0) coreW += w + (i > 0 ? gap : 0);
-        });
+          const avail = Math.floor(transportEl.clientWidth) - 16;
+          const cs = typeof getComputedStyle === 'function' ? getComputedStyle(transportEl) : null;
+          const gap = Math.max(2, parseFloat((cs && (cs.columnGap || cs.gap)) || '4') || 4);
 
-        /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
-        extras.hidden = false;
-        slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
-        const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
+          /* Measure core visible transport controls (everything except extras + More ▾) */
+          const coreEls = Array.from(transportEl.children || []).filter((c) => {
+            if (c === extras || c === menuWrap || c.hidden) return false;
+            if (typeof getComputedStyle === 'function' && getComputedStyle(c).display === 'none') return false;
+            return true;
+          });
+          let coreW = 0;
+          coreEls.forEach((c, i) => {
+            const w = c.getBoundingClientRect().width;
+            if (w > 0) coreW += w + (i > 0 ? gap : 0);
+          });
 
-        const wasMenuHidden = menuWrap.hidden;
-        menuWrap.hidden = false;
-        const menuW = Math.ceil(menuWrap.getBoundingClientRect().width) || 68;
-        menuWrap.hidden = wasMenuHidden;
+          /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
+          extras.hidden = false;
+          slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
+          const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
 
-        const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
-        const fitsAll = coreW + (slots.length ? gap + allExtrasW : 0) <= avail;
+          const wasMenuHidden = menuWrap.hidden;
+          menuWrap.hidden = false;
+          const menuW = Math.ceil(menuWrap.getBoundingClientRect().width) || 68;
+          menuWrap.hidden = wasMenuHidden;
 
-        let overflowCount = 0;
-        if (fitsAll) {
-          /* Every Studio control fits neatly on the centered transport bar — no dropdown needed */
-          transportEl.classList.add('adaptive-row');
-          extras.hidden = slots.length === 0;
-          menuWrap.hidden = true;
-          popEl.hidden = true;
-          moreBtn.setAttribute('aria-expanded', 'false');
-        } else {
-          /* Core controls + Studio ▾ check: reserve space for core + gap + extras + gap + menu */
-          const roomForExtras = avail - coreW - gap * 2 - menuW;
-          if (roomForExtras <= 0) {
-            transportEl.classList.remove('adaptive-row');
-            slots.forEach(restoreToPop);
-            overflowCount = slots.length;
-            extras.hidden = true;
-            menuWrap.hidden = false;
-          } else {
+          const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
+          const popStillHasItems = hasVisiblePopControl();
+          const fitsAll = !popStillHasItems && (coreW + (slots.length ? gap + allExtrasW : 0) <= avail);
+
+          let overflowCount = 0;
+          if (fitsAll) {
+            /* Every More control fits neatly on the centered transport bar — no dropdown needed */
             transportEl.classList.add('adaptive-row');
-            let used = 0;
-            let kept = 0;
-            let overflowing = false;
-            slots.forEach((s, i) => {
-              const need = itemWidths[i] + (kept > 0 ? gap : 0);
-              if (!overflowing && used + need <= roomForExtras) {
-                used += need;
-                kept++;
-              } else {
-                overflowing = true;
-                restoreToPop(s);
-                overflowCount++;
-              }
-            });
-            extras.hidden = kept === 0;
-            menuWrap.hidden = overflowCount === 0;
-            /* Post-layout guard: never let Studio ▾ or any promoted button exceed the transport bar's right edge */
-            const trRight = transportEl.getBoundingClientRect().right;
-            while (extras.lastElementChild && (transportEl.scrollWidth > transportEl.clientWidth + 0.5 || (!menuWrap.hidden && menuWrap.getBoundingClientRect().right > trRight + 0.5))) {
-              const last = slots.find((s) => s.el === extras.lastElementChild);
-              if (!last) break;
-              restoreToPop(last);
-              overflowCount++;
-              menuWrap.hidden = false;
-            }
-            extras.hidden = extras.childElementCount === 0;
-            if (transportEl.scrollWidth > transportEl.clientWidth + 0.5 || (!menuWrap.hidden && menuWrap.getBoundingClientRect().right > trRight + 0.5)) {
-              transportEl.classList.remove('adaptive-row');
-            }
-            if (overflowCount === 0) {
+            extras.hidden = slots.length === 0;
+            menuWrap.hidden = false;
+            if (!isTransportOverflowing()) {
+              menuWrap.hidden = true;
               popEl.hidden = true;
               moreBtn.setAttribute('aria-expanded', 'false');
             }
           }
-        }
-        syncPopSections();
+          if (!fitsAll || !menuWrap.hidden) {
+            /* Core controls + More ▾ check: reserve space for core + gap + extras + gap + menu */
+            const roomForExtras = avail - coreW - gap * 2 - menuW;
+            if (roomForExtras <= 0) {
+              transportEl.classList.remove('adaptive-row');
+              slots.forEach(restoreToPop);
+              overflowCount = slots.length;
+              extras.hidden = true;
+              menuWrap.hidden = false;
+            } else {
+              transportEl.classList.add('adaptive-row');
+              let used = 0;
+              let kept = 0;
+              let overflowing = false;
+              slots.forEach((s, i) => {
+                const need = itemWidths[i] + (kept > 0 ? gap : 0);
+                if (!overflowing && used + need <= roomForExtras) {
+                  used += need;
+                  kept++;
+                } else {
+                  overflowing = true;
+                  restoreToPop(s);
+                  overflowCount++;
+                }
+              });
+              extras.hidden = kept === 0;
+              menuWrap.hidden = overflowCount === 0 && !hasVisiblePopControl();
+              /* Post-layout guard: never let More ▾ or any promoted button exceed the transport bar */
+              while (extras.lastElementChild && isTransportOverflowing()) {
+                const last = slots.find((s) => s.el === extras.lastElementChild);
+                if (!last) break;
+                restoreToPop(last);
+                overflowCount++;
+                menuWrap.hidden = false;
+              }
+              extras.hidden = extras.childElementCount === 0;
+              if (isTransportOverflowing()) {
+                transportEl.classList.remove('adaptive-row');
+              }
+            }
+          }
+
+          /* Secondary overflow tier: if core controls + More ▾ STILL exceed #transport width (e.g. 1280px at 1.65–1.95x zoom),
+             demote secondary core controls cleanly into #transportPop until #transport fits with zero clipping */
+          if (isTransportOverflowing()) {
+            transportEl.classList.remove('adaptive-row');
+            slots.forEach(restoreToPop);
+            extras.hidden = true;
+            menuWrap.hidden = false;
+            for (let i = 0; i < demoteSlots.length; i++) {
+              if (!isTransportOverflowing()) break;
+              const d = demoteSlots[i];
+              if (!d || d.el.hidden) continue;
+              if (typeof getComputedStyle === 'function' && getComputedStyle(d.el).display === 'none') continue;
+              demoteRow.insertBefore(d.el, demoteRow.firstChild);
+              overflowCount++;
+              if (trailingSep && i === 4) trailingSep.hidden = true;
+            }
+          }
+
+          const hasAnyInPop = hasVisiblePopControl();
+          menuWrap.hidden = !hasAnyInPop;
+          if (!hasAnyInPop) {
+            popEl.hidden = true;
+            moreBtn.setAttribute('aria-expanded', 'false');
+          }
+          syncPopSections();
         } finally {
           syncing = false;
         }
@@ -1978,7 +2722,7 @@
         else syncTransportOverflow();
       };
       if (typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(syncTransportOverflow);
+        const ro = new ResizeObserver(scheduleOverflow);
         ro.observe(transportEl);
         const loudEl = HX.$('#loudField');
         if (loudEl) ro.observe(loudEl);
@@ -2029,8 +2773,6 @@
   HX.toggleDrawMode = (opts) => HX.setDrawMode(!HX.drawMode(), opts);
   const btnDraw = HX.$('#btnDraw');
   if (btnDraw) btnDraw.addEventListener('click', () => HX.toggleDrawMode());
-  const btnAutoMode = HX.$('#btnAutoMode');
-  if (btnAutoMode) btnAutoMode.addEventListener('click', () => { if (HX.auto && HX.auto.toggleMode) HX.auto.toggleMode(); });
   HX.toggleMetro = () => {
     if (HX.batchd && HX.mcp.connected && HX.batchd.canClick()) {   /* K and the command list too: the engine's own click */
       HX.batchd.setClick({ enabled: !T.metro }).catch((e) => HX.toast(e.message));
@@ -2343,7 +3085,10 @@
   }
   if (typeof ResizeObserver !== 'undefined') {
     const tbEl = HX.$('.topbar');
-    if (tbEl) new ResizeObserver(syncNoEngineTop).observe(tbEl);
+    if (tbEl) new ResizeObserver(() => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncNoEngineTop);
+      else syncNoEngineTop();
+    }).observe(tbEl);
   }
   window.addEventListener('resize', syncNoEngineTop);
   HX.on('theme', () => requestAnimationFrame(syncNoEngineTop));
@@ -2363,6 +3108,7 @@
     const eng = HX.mcp.connected ? HX.realEngineVersion(HX.mcp.serverInfo) : '';
     el.textContent = app + (app && eng ? ' · ' : '') + (eng ? 'engine ' + eng : '');
     el.hidden = !el.textContent;
+    if (HX.reflowToolbars) HX.reflowToolbars();
   }
   function setConn(state, label) {
     syncVersion();
@@ -2371,11 +3117,20 @@
     const es = HX.$('#engineStatus');
     if (pop && pop.stEl) pop.stEl.textContent = state === 'on' ? 'Engine running · connected' : state === 'busy' ? label : pop.stEl.textContent;   /* an open Engine panel follows the connection */
     es.classList.toggle('on', state === 'on');
-    es.textContent = state === 'on' ? 'MCP · ' + HX.engineLabel(HX.mcp.serverInfo) + ' · ' + HX.mcp.tools.length + ' tools · ' + S.session.sampleRate / 1000 + ' kHz · ' + (HX.liveEngine.stream && HX.liveEngine.stream.live ? 'meters streaming' : HX.liveEngine.metersLive ? 'meters live' : 'meters simulated (no meters_get)')
-      : state === 'busy' ? label
-      : HX.mode === 'demo' ? 'Demo song · made up: it plays no sound, saves nothing and sends nothing to an engine'
-      : HX.mode === 'noengine' ? (HX.api.inApp ? 'No engine connected' : 'Opened outside the HypnoMix app: only the demo song')
-      : es.textContent;
+    if (state === 'on') {
+      const fullEngineInfo = 'MCP · ' + HX.engineLabel(HX.mcp.serverInfo) + ' · ' + HX.mcp.tools.length + ' tools · ' + S.session.sampleRate / 1000 + ' kHz · ' + (HX.liveEngine.stream && HX.liveEngine.stream.live ? 'meters streaming' : HX.liveEngine.metersLive ? 'meters live' : 'meters simulated (no meters_get)');
+      const engVer = HX.realEngineVersion(HX.mcp.serverInfo) || '';
+      const liveTag = HX.liveEngine.stream && HX.liveEngine.stream.live ? 'Live' : HX.liveEngine.metersLive ? 'Meters' : 'Sim';
+      es.textContent = 'Engine' + (engVer ? ' ' + engVer : '') + ' · ' + (S.session.sampleRate / 1000) + ' kHz · ' + liveTag;
+      if (es.dataset) es.dataset.info = fullEngineInfo;
+      else es.setAttribute('data-info', fullEngineInfo);
+    } else {
+      es.textContent = state === 'busy' ? label
+        : HX.mode === 'demo' ? 'Demo song · WebAudio'
+        : HX.mode === 'noengine' ? (HX.api.inApp ? 'No engine connected' : 'Demo mode')
+        : es.textContent;
+      if (es.dataset) es.dataset.info = es.textContent || '';
+    }
     const tf = HX.$('#tempo').parentElement;
     const mf = HX.$('#timeSig').parentElement;
     const canT = !HX.mcp.connected || HX.mcp.has('tempo_set_points');
@@ -2404,18 +3159,180 @@
     if (restoreFocus && r && r.isConnected) r.focus();
   }
   const mkBtn = (label, cls, fn) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: fn }, label);
-  /* lasting notice banner (e.g. unsaved edits lost after a crash restart): stays until dismissed or the next save */
-  function showEngineNotice(text) {
+  /* lasting notice banner (e.g. unsaved edits lost after a crash restart, or crash-autosave recovery): stays until dismissed or resolved */
+  function showEngineNotice(text, extraBtns) {
     const bar = HX.$('#engineNotice');
     if (!bar) return;
     if (!text) { bar.hidden = true; bar.replaceChildren(); return; }
     const dismiss = h('button.link-btn', { type: 'button', onclick: () => { bar.hidden = true; bar.replaceChildren(); } }, 'Dismiss');
-    bar.replaceChildren(h('span', null, text), dismiss);
+    const acts = h('div.notice-acts', null, ...(Array.isArray(extraBtns) ? extraBtns : []), dismiss);
+    bar.replaceChildren(h('span', null, text), acts);
     bar.hidden = false;
   }
   function clearEngineNotice() { showEngineNotice(''); }
   HX.showEngineNotice = showEngineNotice;
   HX.on('saved', clearEngineNotice);
+
+  /* Finder / Explorer path picker (native Hypnomix.app handler with /api/daw/pick-path fallback) & drag-drop */
+  let pickSeq = 0;
+  const pickWaiters = new Map();
+  HX._onNativePickResult = function (id, chosenPath) {
+    const fn = pickWaiters.get(String(id));
+    if (fn) {
+      pickWaiters.delete(String(id));
+      fn(chosenPath ? String(chosenPath).trim() : '');
+    }
+  };
+  HX.pickPath = async function (mode) {
+    const m = String(mode || 'open');
+    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hxPickPath;
+    if (handler && typeof handler.postMessage === 'function') {
+      try {
+        const id = 'pick_' + (++pickSeq);
+        const chosen = await new Promise((resolve) => {
+          const t = setTimeout(() => { pickWaiters.delete(id); resolve(''); }, 120000);
+          pickWaiters.set(id, (p) => { clearTimeout(t); resolve(p); });
+          handler.postMessage({ id, mode: m });
+        });
+        return chosen;
+      } catch (e) {}
+    }
+    if (!HX.api || !HX.api.inApp) return '';
+    try {
+      const r = await HX.api.post('/api/daw/pick-path', { mode: m });
+      return (r && r.path) ? String(r.path).trim() : '';
+    } catch (e) {
+      return '';
+    }
+  };
+  function extractDroppedPath(ev) {
+    const dt = ev && ev.dataTransfer;
+    if (!dt) return '';
+    const files = dt.files && dt.files.length ? Array.from(dt.files) : [];
+    for (const f of files) {
+      if (f && typeof f.path === 'string' && f.path.trim()) return f.path.trim();
+    }
+    const uri = (dt.getData && (dt.getData('text/uri-list') || dt.getData('text/plain'))) || '';
+    const first = uri.split(/\r?\n/).find((l) => l && !l.startsWith('#')) || '';
+    if (first.startsWith('file://')) {
+      try { return decodeURIComponent(first.replace(/^file:\/\//, '')); } catch (e) { return first.replace(/^file:\/\//, ''); }
+    }
+    if (/^[~/]|^[A-Za-z]:[\\/]/.test(first.trim())) return first.trim();
+    return '';
+  }
+  function attachPathInputHelpers(inputEl, mode, opts) {
+    if (!inputEl) return inputEl;
+    const o = opts || {};
+    let picking = false;
+    inputEl.addEventListener('click', async () => {
+      if (picking || String(inputEl.value || '').trim() || !HX.api.inApp) return;
+      picking = true;
+      try {
+        const p = await HX.pickPath(mode);
+        if (p) {
+          inputEl.value = p;
+          if (o.onChange) o.onChange(p);
+        }
+      } finally { picking = false; }
+    });
+    const dropHost = o.dropHost || inputEl;
+    dropHost.addEventListener('dragover', (ev) => {
+      if (!ev.dataTransfer) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.dataTransfer.dropEffect = 'copy';
+      inputEl.classList.add('hx-drop-active');
+    });
+    dropHost.addEventListener('dragleave', () => inputEl.classList.remove('hx-drop-active'));
+    dropHost.addEventListener('drop', (ev) => {
+      inputEl.classList.remove('hx-drop-active');
+      const p = extractDroppedPath(ev);
+      if (p) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        inputEl.value = p;
+        if (o.onChange) o.onChange(p);
+        inputEl.focus();
+      }
+    });
+    return inputEl;
+  }
+  function activePathInput() {
+    const sels = ['.hx-import-ov input[type="text"]', '.hx-session-dlg input[type="text"]', '.connect-pop input:not([type="checkbox"])'];
+    for (const s of sels) {
+      const el = HX.$(s);
+      if (el && el.isConnected && !el.closest('[hidden]')) return el;
+    }
+    const noEng = HX.$('#noEngine');
+    const nw = HX.$('#noEngWhere');
+    if (noEng && !noEng.hidden && nw) return nw;
+    return null;
+  }
+  HX.onNativeFileDrop = async function (paths) {
+    const list = Array.isArray(paths) ? paths : (paths ? [paths] : []);
+    const p = String(list[0] || '').trim();
+    if (!p) return;
+    const inp = activePathInput();
+    if (inp) {
+      inp.value = p;
+      inp.classList.add('hx-drop-active');
+      setTimeout(() => inp.classList.remove('hx-drop-active'), 700);
+      inp.focus && inp.focus();
+      HX.toast('Selected: ' + p.split(/[\\/]/).pop(), 2400);
+      return;
+    }
+    if (/\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi)$/i.test(p)) {
+      await HX.importProject(p, false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
+      return;
+    }
+    if (/\.(wav|mp3|flac|aif|aiff|ogg|m4a|opus)$/i.test(p) && HX.importAudio) {
+      const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
+      const r = await HX.importAudio([p], { beat });
+      if (r && r.imported && r.imported.length && HX.toast) {
+        HX.toast('Loaded ' + p.split(/[\\/]/).pop() + ' onto track', 3200);
+      }
+      return;
+    }
+    if (HX.api.inApp && HX.menuSession) {
+      await HX.menuSession({ op: 'open', path: p });
+    }
+  };
+  document.addEventListener('dragover', (ev) => {
+    if (ev.defaultPrevented || !ev.dataTransfer) return;
+    const types = Array.from(ev.dataTransfer.types || []);
+    if (!types.includes('Files') && !types.includes('text/uri-list')) return;
+    if (activePathInput()) {
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+      return;
+    }
+    const files = ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+    const allowAudio = !!(S.ui && S.ui.view === 'dj');
+    const hasProjectOrSet = files.some((f) => f && (
+      /\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i.test(f.name || '')
+      || (allowAudio && /\.(wav|mp3|flac|aif|aiff|ogg|m4a|opus)$/i.test(f.name || ''))
+    ));
+    if (hasProjectOrSet) {
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+    }
+  });
+  document.addEventListener('drop', (ev) => {
+    if (ev.defaultPrevented) return;
+    const p = extractDroppedPath(ev);
+    const allowAudio = !!(S.ui && S.ui.view === 'dj');
+    if (p && (activePathInput() || /\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i.test(p) || (allowAudio && /\.(wav|mp3|flac|aif|aiff|ogg|m4a|opus)$/i.test(p)))) {
+      ev.preventDefault();
+      HX.onNativeFileDrop([p]);
+      return;
+    }
+    const files = ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+    const proj = files.find((f) => f && /\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i.test(f.name || ''));
+    if (proj) {
+      ev.preventDefault();
+      HX.toast('Dropped ' + proj.name + ': click Browse Finder… or File → Import Project / Open Set to grant folder access.', 6000);
+    }
+  });
 
   /* the no-engine screen: what is missing, and the ways on (look again, start the engine, the demo song by choice) */
   let noEngSig = '';
@@ -2447,7 +3364,13 @@
         finally { watchEngine.busy = false; HX.mcp._starting = false; setTimeout(() => watchEngine(), 300); }
       };
       where.addEventListener('keydown', e => { if (e.key === 'Enter') go(!!enterNew); });   /* Enter: New on the no-session screen, Open on the failed one */
-      return { where, go };
+      attachPathInputHelpers(where, enterNew ? 'folder' : 'open');
+      const browse = mkBtn('Browse…', '', async () => {
+        const p = await HX.pickPath(enterNew ? 'folder' : 'open');
+        if (p) where.value = enterNew ? (p.replace(/\/+$/, '') + '/My Song') : p;
+        where.focus();
+      });
+      return { where, browse, go };
     };
     if (st.state === 'starting') {
       /* the engine is on its way (a New or Open is waiting for it): the same state as the top bar, and nothing to press but Look again */
@@ -2463,15 +3386,15 @@
     } else if (st.binary && !(st.session || st.new)) {
       /* the engine starts with a session, so with none known "Start" can only fail: offer the two ways to get one */
       title.textContent = 'No session is open yet';
-      body.textContent = 'HypnoMix Studio starts its engine when a session is open. Make a new one, or open one you already have: type where it goes (or where it is) below. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-      const { where, go } = makePathControls('~/Music/HypnoMix/My Song', true);
-      btns.replaceChildren(where, mkBtn('New session', 'primary', () => go(true)), mkBtn('Open session', '', () => go(false)), again, demo);
+      body.textContent = 'HypnoMix Studio starts its engine when a session is open. Make a new one (saved in ~/Music/HypnoMix/ by default), or open one you already have below. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
+      const { where, browse, go } = makePathControls('~/Music/HypnoMix/My Song', true);
+      btns.replaceChildren(where, browse, mkBtn('New session', 'primary', () => go(true)), mkBtn('Open session', '', () => go(false)), again, demo);
     } else if (st.binary && st.state === 'failed') {
       /* failed to start (e.g. session path moved or renamed): let the person open another session right here */
       title.textContent = 'The engine could not start';
-      body.textContent = 'The session could not be opened. Type the path of a session to open (or a folder and name for a new one) below, or try starting again.';
-      const { where, go } = makePathControls(st.session || '~/Music/HypnoMix/My Song', false);
-      btns.replaceChildren(where, mkBtn('Open session', 'primary', () => go(false)), mkBtn('New session', '', () => go(true)), mkBtn('Start the engine', '', () => startAgain()), again, demo);
+      body.textContent = 'The session could not be opened. Type or browse to a session to open (or a folder and name for a new one) below, or try starting again.';
+      const { where, browse, go } = makePathControls(st.session || '~/Music/HypnoMix/My Song', false);
+      btns.replaceChildren(where, browse, mkBtn('Open session', 'primary', () => go(false)), mkBtn('New session', '', () => go(true)), mkBtn('Start the engine', '', () => startAgain()), again, demo);
     } else if (st.binary) {
       title.textContent = 'The engine is not running';
       body.textContent = 'The DAW view shows and edits what the HypnoMix Studio engine has open: it plays, records and saves nothing by itself. Start the engine, then open or make a session. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
@@ -2572,16 +3495,198 @@
     const v = String(text || '').trim().replace(/\/+$/, ''), i = v.lastIndexOf('/');
     return i < 0 ? { folder: '.', name: v } : { folder: i === 0 ? '/' : v.slice(0, i), name: v.slice(i + 1) };
   };
+  /* 3-mode import options modal: Full Import & Rebuild vs Stems Only (Wet / Effected) vs Stems Only (Dry).
+     Resolves to { mode, allowOutside } or null if cancelled. */
+  HX.askImportMode = function (path, defaultAllowOutside) {
+    const fileName = String(path || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'project';
+    const options = [
+      {
+        value: 'full',
+        title: 'Full Import & Rebuild',
+        desc: 'Recreate the Live Set / project as it is with all timeline clips, MIDI, warping, routing, automation, and plugins.',
+      },
+      {
+        value: 'stems-wet',
+        title: 'Stems Only — Wet / Effected (Plugins Active)',
+        desc: 'Render and import full-length audio stems from bar 1 with active plugins, effects, faders, and panning printed.',
+      },
+      {
+        value: 'stems-dry',
+        title: 'Stems Only — Dry (No Effects)',
+        desc: 'Render and import raw dry full-length audio stems from bar 1 with clip edits & warps kept and plugins bypassed.',
+      },
+    ];
+    return new Promise((resolve) => {
+      const before = document.activeElement;
+      const ov = h('div.overlay.hx-confirm.hx-import-ov', {
+        role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Import Project Options',
+      });
+      let currentMode = 'full';
+      const radios = [];
+      const cards = [];
+
+      const syncSelected = () => {
+        cards.forEach((c, i) => c.classList.toggle('is-selected', radios[i].checked));
+      };
+
+      options.forEach((opt, idx) => {
+        const radio = h('input', {
+          type: 'radio', name: 'hxImportMode', value: opt.value,
+          onchange: () => { currentMode = opt.value; syncSelected(); },
+        });
+        if (idx === 0) radio.checked = true;
+        radios.push(radio);
+        const card = h('label.hx-import-card' + (idx === 0 ? '.is-selected' : ''), {
+          onclick: () => {
+            radio.checked = true;
+            currentMode = opt.value;
+            syncSelected();
+          },
+        },
+          h('div.hx-import-card-head', null, radio, h('span.hx-import-card-title', null, opt.title)),
+          h('div.hx-import-card-desc', null, opt.desc));
+        cards.push(card);
+      });
+
+      const allowExtInput = h('input', { type: 'checkbox', 'aria-label': 'Also copy audio from outside the project folder' });
+      allowExtInput.checked = !!defaultAllowOutside;
+      const outsideChoice = h('label.hx-import-outside', null, allowExtInput, 'Also copy audio from outside the project folder');
+
+      const cancelBtn = h('button.btn', { type: 'button' }, 'Cancel');
+      const importBtn = h('button.btn.primary', { type: 'button' }, 'Import');
+
+      const needPath = !String(path || '').trim();
+      const pathInput = needPath ? h('input', {
+        type: 'text', placeholder: 'Click to browse Finder, drop a .als/.logicx/.rpp, or type path…',
+        spellcheck: 'false', 'aria-label': 'Project file path',
+      }) : null;
+      const browseBtn = needPath ? h('button.btn.sm', {
+        type: 'button',
+        onclick: async () => {
+          const p = await HX.pickPath('import');
+          if (p && pathInput) { pathInput.value = p; pathInput.focus(); }
+        },
+      }, 'Browse Finder…') : null;
+      const pathRow = needPath ? h('div.hx-path-row', null, pathInput, browseBtn) : null;
+      const discList = needPath ? h('div.hx-disc-list', null, h('div.top-pop-empty', null, 'Scanning for Ableton / DAW projects…')) : null;
+      const discBox = needPath ? h('div.hx-disc-box', null,
+        h('div.hx-disc-head', null, h('span', null, 'Recent Ableton Sets on this Mac'), h('span', null, 'Click to select · Double-click to import')),
+        discList) : null;
+      const saveHint = h('div.hx-session-hint', null, 'Imported HypnoMix sessions are saved in a new folder beside your project (and appear in File → Recent & Existing Sets).');
+      const errLine = needPath ? h('p.err') : null;
+
+      const done = (res) => {
+        ov.remove();
+        document.removeEventListener('keydown', onKey, true);
+        try { if (before && before.focus) before.focus(); } catch (e) {}
+        resolve(res);
+      };
+      const submit = () => {
+        const chosenPath = needPath ? String(pathInput.value || '').trim() : String(path || '').trim();
+        if (!chosenPath) {
+          if (errLine) errLine.textContent = 'Enter or choose a project file to import.';
+          if (pathInput) pathInput.focus();
+          return;
+        }
+        const checked = radios.find((r) => r.checked);
+        done({ path: chosenPath, mode: checked ? checked.value : currentMode, allowOutside: !!allowExtInput.checked });
+      };
+      cancelBtn.onclick = () => done(null);
+      importBtn.onclick = submit;
+
+      const ring = () => [...ov.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+        .filter((el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[hidden]'));
+
+      const onKey = (e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation(); e.preventDefault();
+          done(null);
+          return;
+        }
+        if (e.key === 'Tab') {
+          e.stopPropagation(); e.preventDefault();
+          const list = ring(), i = list.indexOf(document.activeElement);
+          if (list.length) list[i < 0 ? (e.shiftKey ? list.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + list.length) % list.length].focus();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.stopPropagation(); e.preventDefault();
+          if (document.activeElement === cancelBtn) done(null);
+          else submit();
+          return;
+        }
+        if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+      };
+
+      const dlg = h('div.confirm.hx-import-dlg', null,
+        h('h3', null, 'Import Project'),
+        needPath ? pathRow : h('div.hx-import-sub', null, fileName),
+        discBox,
+        h('div.hx-import-cards', null, ...cards),
+        outsideChoice,
+        saveHint,
+        errLine,
+        h('div.row.hx-import-actions', null, cancelBtn, importBtn));
+      if (needPath && pathInput) attachPathInputHelpers(pathInput, 'import', { dropHost: dlg });
+      if (needPath && discList && HX.api && HX.api.inApp) {
+        HX.api.get('/api/daw/discover-imports').then((d) => {
+          const items = (d && Array.isArray(d.projects)) ? d.projects : [];
+          if (!discList.isConnected) return;
+          if (!items.length) {
+            discList.replaceChildren(h('div.top-pop-empty', null, 'No .als / .logicx / .rpp projects found in ~/Music, ~/Desktop, or ~/Documents'));
+            return;
+          }
+          const btns = [];
+          discList.replaceChildren(...items.slice(0, 24).map((it) => {
+            const folderShort = String(it.folder || '').split(/[\\/]/).slice(-2).join('/');
+            const rowBtn = h('button.hx-disc-item', {
+              type: 'button', title: it.path,
+              onclick: () => {
+                btns.forEach((b) => b.classList.remove('on'));
+                rowBtn.classList.add('on');
+                if (pathInput) pathInput.value = it.path;
+              },
+              ondblclick: () => {
+                if (pathInput) pathInput.value = it.path;
+                submit();
+              },
+            }, h('span.hx-disc-name', null, it.name), h('span.hx-disc-meta', null, (it.ext || '') + ' · ' + folderShort));
+            btns.push(rowBtn);
+            return rowBtn;
+          }));
+        }).catch(() => {
+          if (discList.isConnected) discList.replaceChildren(h('div.top-pop-empty', null, 'Browse Finder or drop a project file above'));
+        });
+      } else if (discBox) {
+        discBox.hidden = true;
+      }
+      ov.append(dlg);
+      ov.addEventListener('pointerdown', (e) => { if (e.target === ov) done(null); });
+      document.body.append(ov);
+      document.addEventListener('keydown', onKey, true);
+      (needPath && pathInput ? pathInput : importBtn).focus();
+    });
+  };
   /* another DAW's project (.als, .logicx, .ptx, .dawproject, .rpp, .aaf, .mid) -> a NEW session beside it, then open
      it (asked first, like Open). The server runs it as a job (POST /api/daw/import, then GET ?job=); the project is
      only read. `allowOutside`: also copy audio the project points to outside its folder (left out by default).
      Resolves to the new session's path, or null. */
-  HX.importProject = async function (path, allowOutside) {
+  HX.importProject = async function (path, allowOutside, opts) {
     path = String(path || '').trim();
+    let mode = (opts && opts.mode) ? String(opts.mode) : 'full';
+    let ao = !!allowOutside;
+    if (!(opts && opts.mode && opts.ask === false)) {
+      const choice = await HX.askImportMode(path, allowOutside);
+      if (!choice) return null;
+      if (choice.path) path = String(choice.path).trim();
+      mode = choice.mode || 'full';
+      ao = !!choice.allowOutside;
+    }
     if (!path) throw new Error('type or choose the project to import');
-    const name = path.replace(/\/+$/, '').split('/').pop();
-    const job = await HX.api.post('/api/daw/import', { path, allow_outside: !!allowOutside });
-    HX.toast('Importing ' + name + '… (the project is only read)', 6000);
+    const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+    const modeLabel = mode === 'stems-wet' ? 'Wet Stems' : mode === 'stems-dry' ? 'Dry Stems' : 'Full Import & Rebuild';
+    const job = await HX.api.post('/api/daw/import', { path, allow_outside: ao, mode });
+    HX.toast('Importing ' + name + ' (' + modeLabel + ')… (the project is only read)', 6000);
     let st = job;
     for (let i = 0; st.state === 'running' && i < 7200; i++) {
       await new Promise((ok) => setTimeout(ok, 1500));
@@ -2593,10 +3698,19 @@
       body: [st.summary + '.', 'The new session is ' + st.session + '. What was left out or changed, and what the file type could not carry (plug-ins, instruments, automation…), is listed in IMPORT-REPORT.md beside it.'],
       buttons: [{ label: 'Not now', value: false }, { label: 'Open it', value: true, focus: true }] });
     if (!open) return st.session;
-    if (HX.drumKit) HX.drumKit.pending = true;      /* its drum tracks get the default kit once it is open (browser.js) */
+    if (HX.drumKit && mode === 'full') HX.drumKit.pending = true;      /* its drum tracks get the default kit once it is open (browser.js) */
     if (HX.api.inApp && HX.menuSession) await HX.menuSession({ op: 'open', path: st.session });
     return st.session;
   };
+  {
+    const btnFileImp = typeof HX.$ === 'function' ? HX.$('#btnFileImportProject') : (typeof document !== 'undefined' && document.querySelector ? document.querySelector('#btnFileImportProject') : null);
+    if (btnFileImp) {
+      btnFileImp.addEventListener('click', () => {
+        if (typeof closeAllTopMenus === 'function') closeAllTopMenus(null);
+        HX.importProject('', false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
+      });
+    }
+  }
   /* the Mac app's File → New Session… / Open Session… / Import Project… (Hypnomix.swift calls this with what its file panel chose) */
   HX.menuSession = async function (req) {
     if (req && req.op === 'import') {
@@ -2625,16 +3739,184 @@
       HX.toast('Could not ' + what + ': ' + e.message, 6000); HX.log('err', 'session · ' + e.message);
     } finally { watchEngine.busy = false; HX.mcp._starting = false; }
   };
-  /* from the engine's session to the demo song: asked first (nothing is closed in the engine; the page stops showing it and stops its transport) */
+  /* Open New Set / Open Set dialogs with ~/Music/HypnoMix default, Finder Browse, and drag-and-drop */
+  HX.openNewSetDialog = async function () {
+    const nameIn = h('input', { type: 'text', value: 'My Song', placeholder: 'Session name', spellcheck: 'false', 'aria-label': 'New session name' });
+    const folderIn = h('input', { type: 'text', value: '~/Music/HypnoMix', placeholder: '~/Music/HypnoMix', spellcheck: 'false', 'aria-label': 'Parent folder' });
+    attachPathInputHelpers(folderIn, 'folder');
+    const browseFolder = h('button.btn.sm', {
+      type: 'button',
+      onclick: async () => {
+        const p = await HX.pickPath('folder');
+        if (p) folderIn.value = p;
+        folderIn.focus();
+      },
+    }, 'Browse…');
+    const ok = await HX.dialog({
+      title: 'New Set…',
+      cancel: null,
+      body: [
+        'Create a new HypnoMix Studio session (saved in ~/Music/HypnoMix/ by default).',
+        h('div.hx-session-hint', null, 'Session Name:'),
+        nameIn,
+        h('div.hx-session-hint', null, 'Folder:'),
+        h('div.hx-path-row', null, folderIn, browseFolder),
+      ],
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Create Set', value: 'create', kind: 'primary', focus: true }],
+    });
+    if (ok !== 'create') return false;
+    const nm = String(nameIn.value || '').trim();
+    const fld = String(folderIn.value || '').trim() || '~/Music/HypnoMix';
+    if (!nm) { HX.toast('Enter a session name first'); return false; }
+    await HX.menuSession({ op: 'new', folder: fld, name: nm });
+    return true;
+  };
+  HX.openOpenSetDialog = async function () {
+    const pathIn = h('input', { type: 'text', value: '', placeholder: 'Click to browse Finder, drop a .ardour set, or type path…', spellcheck: 'false', 'aria-label': 'Session file path' });
+    attachPathInputHelpers(pathIn, 'open');
+    const browseBtn = h('button.btn.sm', {
+      type: 'button',
+      onclick: async () => {
+        const p = await HX.pickPath('open');
+        if (p) pathIn.value = p;
+        pathIn.focus();
+      },
+    }, 'Browse Finder…');
+    const ok = await HX.dialog({
+      title: 'Open Set…',
+      cancel: null,
+      body: [
+        'Choose an existing HypnoMix Studio session (.ardour or session folder).',
+        h('div.hx-path-row', null, pathIn, browseBtn),
+      ],
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Open Set', value: 'open', kind: 'primary', focus: true }],
+    });
+    if (ok !== 'open') return false;
+    const p = String(pathIn.value || '').trim();
+    if (!p) { HX.toast('Choose or enter a session path first'); return false; }
+    await HX.menuSession({ op: 'open', path: p });
+    return true;
+  };
+
+  /* Open playable AI EDM Demo Song (in engine via /api/daw/demo-session when available, else WebAudio offline) */
+  HX.openEdmDemoSession = async function () {
+    closePop();
+    const hasApp = !!(HX.api && HX.api.inApp);
+    if (hasApp) {
+      try {
+        const st = await HX.guardedPost('/api/daw/demo-session', {}, 'Opening the AI EDM Demo Session closes the current session.', {
+          before: () => { watchEngine.busy = true; HX.mcp._starting = true; setConn('busy', 'Opening EDM Demo…'); },
+        });
+        if (st == null) return null;
+        if (st.connected) {
+          HX.mcp.disconnect();
+          HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
+          await connectNow();
+          watchEngine.pid = st.pid;
+          HX.toast('Opened AI EDM Demo Session (128 BPM)');
+          return st;
+        }
+      } catch (e) {
+        if (!/unavailable|not found|offline|no engine/i.test(String(e && e.message || ''))) {
+          HX.toast('Could not open EDM Demo in engine: ' + e.message + ' — loading WebAudio offline demo', 4800);
+        }
+      } finally {
+        watchEngine.busy = false;
+        HX.mcp._starting = false;
+      }
+    }
+    try { if (HX.mcp.connected) await HX.mcp.stop(); } catch (e) {}
+    HX.mcp.disconnect();
+    HX.engineLost = false; HX.userMock = true; HX.dirty = false;
+    if (typeof HX.loadEdmBangerDemo === 'function') HX.loadEdmBangerDemo();
+    else HX.loadMock();
+    setMode('demo'); setConn(null, idleLabel());
+    HX.$('#sessionName').textContent = S.session.name;
+    HX.toast('Loaded playable AI EDM Demo Song (press Space to play)', 4000);
+    return null;
+  };
+
+  /* Clean end-to-end Audio Engine restart (closes popovers, clears old MCP connection before connectNow) */
+  HX.restartEngine = async function () {
+    closePop();
+    const prevConnected = !!HX.mcp.connected;
+    const restoreBadge = () => {
+      if (HX.mcp.connected) setConn('on', 'Engine');
+      else if (HX.engineLost) setConn('err', 'Start');
+      else setConn(null, idleLabel());
+    };
+    try {
+      const st = await HX.guardedPost('/api/daw/restart', {}, 'Restarting the engine closes the open session; it opens again from its saved file.', {
+        before: () => {
+          watchEngine.busy = true;
+          HX.mcp._starting = true;
+          setConn('busy', 'Restarting…');
+        },
+      });
+      if (st == null) {
+        restoreBadge();
+        return null;
+      }
+      if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
+      HX.mcp.disconnect();
+      HX.engineLost = false;
+      HX.userMock = false;
+      HX.mcp._starting = false;
+      await connectNow();
+      watchEngine.pid = st.pid;
+      setConn('on', 'Engine');
+      if (st.notice) showEngineNotice(st.notice);
+      HX.toast('Audio engine restarted');
+      return st;
+    } catch (e) {
+      const now = await HX.api.get('/api/daw/state').catch(() => null);
+      if (now && now.connected && prevConnected && HX.mcp.connected) setConn('on', 'Engine');
+      else if (HX.mcp.connected) { HX.mcp.disconnect(); setConn('err', 'Start'); HX.engineLost = true; }
+      else setConn('err', HX.engineLost ? 'Start' : idleLabel());
+      HX.toast('Could not restart engine: ' + e.message, 6000);
+      HX.log('err', 'restart · ' + e.message);
+      return null;
+    } finally {
+      watchEngine.busy = false;
+      HX.mcp._starting = false;
+    }
+  };
+
+  /* from the engine's session to the playable AI EDM demo song: asked first */
   async function showDemoInstead() {
     closePop();
-    const yes = await HX.dialog({ title: 'Show the demo song instead?', cancel: false,
-      body: ['This page will stop showing “' + S.session.name + '”. The engine keeps it open, with nothing closed or lost; the page stops the engine’s transport first.', 'The demo song is made up: it plays no sound and saves nothing.'],
-      buttons: [{ label: 'Cancel', value: false, focus: true }, { label: 'Show the demo song', value: true }] });
-    if (!yes) return;
+    const hasEngineApp = !!(HX.api.inApp && HX.engineState && HX.engineState.binary);
+    const choice = await HX.dialog({
+      title: 'Open AI EDM Demo Song?',
+      cancel: null,
+      body: [
+        'This page can open the playable AI EDM Demo Song (128 BPM — real synth, bass, drums & drops).',
+        hasEngineApp
+          ? 'Open in the HypnoMix Studio engine for full DSP & mixing, or load the instant WebAudio offline demo.'
+          : 'Plays real audio via WebAudio right in Studio.',
+      ],
+      buttons: [
+        { label: 'Cancel', value: false, focus: true },
+        ...(hasEngineApp ? [{ label: 'WebAudio Offline Demo', value: 'offline' }] : []),
+        { label: hasEngineApp ? 'Open AI EDM Demo Session' : 'Open AI EDM Demo Song', value: 'edm', kind: 'primary' },
+      ],
+    });
+    if (!choice) return;
+    if (choice === 'edm' && hasEngineApp) {
+      await HX.openEdmDemoSession();
+      return;
+    }
     try { await HX.mcp.stop(); } catch (e) {}
-    leaveEngine(true);
-    HX.toast('Showing the demo song: Connect (top right) brings the engine’s session back');
+    if (typeof HX.loadEdmBangerDemo === 'function') {
+      HX.mcp.disconnect(); HX.engineLost = false; HX.userMock = true; HX.dirty = false;
+      HX.loadEdmBangerDemo();
+      setMode('demo'); setConn(null, idleLabel());
+      HX.$('#sessionName').textContent = S.session.name;
+      HX.toast('Loaded playable AI EDM Demo Song (press Space to play)', 4200);
+    } else {
+      leaveEngine(true);
+      HX.toast('Showing the demo song: Connect (top right) brings the engine’s session back');
+    }
   }
   HX.showDemo = showDemoInstead;                       /* the tours offer it when a tour needs regions and the session has none */
   /* the engine panel: Stop, Restart, Open and New close the open session, so they ask about unsaved changes first */
@@ -2652,7 +3934,17 @@
     const err = h('p.err');
     const stEl = h('pre.eng', null, HX.api.inApp ? 'Asking the app…' : 'Opened outside the HypnoMix app: only the demo song.');
     const go = h('button.btn.primary', { type: 'button' }, 'Connect');
-    const sess = h('input', { placeholder: '/path/to/Song/Song.ardour (or a project to import)', spellcheck: 'false', 'aria-label': 'Session or project path' });
+    const sess = h('input', { placeholder: 'Click to browse Finder, drop .ardour/.als, or type path…', spellcheck: 'false', 'aria-label': 'Session or project path' });
+    const browseSess = h('button.btn', {
+      type: 'button',
+      'data-info': 'Browse Finder for a session (.ardour) or project file',
+      onclick: async () => {
+        const p = await HX.pickPath('open');
+        if (p) sess.value = p;
+        sess.focus();
+      },
+    }, 'Browse…');
+    const sessRow = HX.api.inApp ? sess : null;
     const btn = (label, fn, info) => h('button.btn', { type: 'button', onclick: () => act(fn), 'data-info': info }, label);
     const act = async (fn) => {
       err.textContent = '';
@@ -2710,21 +4002,23 @@
       outside, ' Import: also copy audio from outside the project') : null;
     const ctl = HX.api.inApp ? h('div.row.left', null,
       btn('Start', () => HX.api.post('/api/daw/start', {}).then((st) => { if (st.connected) HX.engineLost = false; else if (st.state === 'stopped' && st.error) throw new Error(st.error); return st; }), 'Start the HypnoMix Studio engine (or use a HypnoMix Studio window that is already running)'),
-      btn('Restart', panelGuarded((before) => HX.guardedPost('/api/daw/restart', {}, 'Restarting the engine closes the open session; it opens again from its saved file.', { before }), 'Restarting…'), 'Stop the engine and start it again on the same session'),
+      btn('Restart', () => HX.restartEngine(), 'Stop the engine and start it again on the same session'),
       btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
       btn('Open', () => panelGuarded((before) => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.', { before }), 'Opening…')(), 'Open this session in the engine'),
-      btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded((before) => HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.', { before }), 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/New Song'),
+      btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded((before) => HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.', { before }), 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/HypnoMix/New Song'),
       btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder'),
+      browseSess,
       ...(HX.batchd ? HX.batchd.templateButtons(sess, act, closePop) : [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     popReturn = document.activeElement || btnC;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', left: Math.min(Math.max(8, r.left), Math.max(8, innerWidth - 328)) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
-      stEl, logEl, HX.api.inApp ? sess : null, ctl, outsideRow, err,
+      stEl, logEl, sessRow, ctl, outsideRow, err,
       h('div.row', null, viewLogBtn, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
-        connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Leave the engine’s session and show the made-up demo song (asks first)' }, 'Show the demo song') : null,
+        connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Switch to the playable AI EDM Demo Song (asks first)' }, 'Show the demo song') : null,
         connected ? null : go));
+    if (HX.api.inApp) attachPathInputHelpers(sess, 'open', { dropHost: pop });
     document.body.append(pop);
     pop.stEl = stEl;
     const first = focusables(pop)[0];
@@ -2745,6 +4039,88 @@
       }
     }).catch((e) => { stEl.textContent = e.message; });
   });
+
+  /* ── Crash Autosave & Recovery ── */
+  let autosaveSec = 60, lastAutosaveRunAt = 0, autosaveBusy = false, recoveryPromptKey = '', recoveryBannerActive = false;
+  HX.getAutosaveIntervalSec = () => autosaveSec;
+  HX.setAutosaveIntervalSec = async function (sec) {
+    const val = Math.max(0, Math.min(3600, Number(sec) || 0));
+    autosaveSec = val;
+    if (HX.api && HX.api.inApp) {
+      try {
+        await HX.api.post('/api/daw/autosave', { action: 'config', interval_sec: val });
+      } catch (e) {}
+    }
+    HX.toast(val > 0 ? ('Crash autosave: every ' + (val < 60 ? val + 's' : (val / 60) + ' min')) : 'Crash autosave: Off', 2200);
+  };
+  function showAutosaveHint(saved) {
+    const el = HX.$('#selStatus');
+    if (saved && el) {
+      const prev = el.textContent;
+      el.textContent = 'Autosaved';
+      setTimeout(() => { if (el.textContent === 'Autosaved') el.textContent = prev; }, 2500);
+    }
+  }
+  async function maybeRunAutosave() {
+    if (!HX.api.inApp || autosaveSec <= 0 || autosaveBusy || watchEngine.busy) return;
+    if (!HX.mcp.connected || !HX.dirty || HX.dragging) return;
+    if (HX.T && (HX.T.playing || HX.T.recording)) return;   /* never stall the engine's main thread mid-playback */
+    const now = Date.now();
+    if (now - lastAutosaveRunAt < autosaveSec * 1000) return;
+    autosaveBusy = true;
+    try {
+      const r = await HX.api.post('/api/daw/autosave', { action: 'tick' });
+      lastAutosaveRunAt = Date.now();
+      if (r && r.saved) showAutosaveHint(true);
+    } catch (e) {}
+    finally { autosaveBusy = false; }
+  }
+  setInterval(maybeRunAutosave, 5000);
+  HX.on('transport', () => {
+    if (HX.T && !HX.T.playing && !HX.T.recording && HX.dirty) {
+      setTimeout(maybeRunAutosave, 1500);
+    }
+  });
+  function showRecoveryBanner(asInfo) {
+    const key = String((asInfo && asInfo.recovery_path) || '') + '@' + String((asInfo && asInfo.recovery_mtime) || '');
+    if (!key || key === recoveryPromptKey) return;
+    recoveryPromptKey = key;
+    recoveryBannerActive = true;
+    const restoreBtn = h('button.btn.sm.primary', {
+      type: 'button',
+      onclick: async () => {
+        try {
+          watchEngine.busy = true;
+          HX.mcp._starting = true;
+          const res = await HX.api.post('/api/daw/autosave', { action: 'recover' });
+          recoveryBannerActive = false;
+          clearEngineNotice();
+          if (res && res.state && res.state.connected) {
+            HX.mcp.disconnect();
+            HX.mcp._starting = false;
+            await connectNow();
+          }
+          HX.toast('Restored unsaved session changes from autosave', 4000);
+        } catch (e) {
+          HX.toast('Could not restore autosave: ' + e.message, 6000);
+        } finally {
+          watchEngine.busy = false;
+          HX.mcp._starting = false;
+        }
+      },
+    }, 'Restore Unsaved Changes');
+    const discardBtn = h('button.btn.sm', {
+      type: 'button',
+      onclick: async () => {
+        try { await HX.api.post('/api/daw/autosave', { action: 'discard' }); } catch (e) {}
+        recoveryBannerActive = false;
+        clearEngineNotice();
+        HX.toast('Discarded autosave snapshot', 2200);
+      },
+    }, 'Discard Autosave');
+    showEngineNotice('Crash autosave found newer unsaved changes for this session.', [restoreBtn, discardBtn]);
+  }
+
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
   async function watchEngine() {
     if (!HX.api.inApp) return;
@@ -2752,6 +4128,10 @@
     try {
       const st = await HX.api.get('/api/daw/state');
       HX.engineState = st;
+      if (st.autosave) {
+        if (typeof st.autosave.interval_sec === 'number') autosaveSec = st.autosave.interval_sec;
+        if (st.autosave.recovery_available) showRecoveryBanner(st.autosave);
+      }
       if (st.addon && (st.addon.installed || st.addon.version)) {
         const v = String(st.addon.installed || st.addon.version).trim();
         if (v && v !== HX.engineVersion) { HX.engineVersion = v; syncVersion(); }
@@ -2762,7 +4142,7 @@
       }
       if (typeof st.dirty === 'boolean' && t0 > dirtyAt && HX.mcp.connected) { HX.dirty = st.dirty; syncSave(); }   // the app's count, unless an edit was made since this was asked
       if (watchEngine.busy) return;           /* a connect (or File → Open / New Session) is under way */
-      if (!st.notice) { watchEngine.said = ''; clearEngineNotice(); }
+      if (!st.notice && !recoveryBannerActive) { watchEngine.said = ''; clearEngineNotice(); }
       if (st.state === 'crashed') {
         HX.mcp._starting = true;
         HX.freezeTransport();
@@ -2850,6 +4230,16 @@
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
     const act = (name) => !!(HX.matchAction && HX.matchAction(e, name));
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      if (!HX.modalOpen() && HX.openNewSetDialog) HX.openNewSetDialog();
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      if (!HX.modalOpen() && HX.openOpenSetDialog) HX.openOpenSetDialog();
+      return;
+    }
     if (act('save') || (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 's')) {            /* the browser's own "save page" is never wanted here */
       e.preventDefault();
       if (!HX.modalOpen() && !HX.noEngineScreen()) {
@@ -2867,10 +4257,11 @@
       e.preventDefault();
       if (e.key === '0') {
         if (HX.setScale) HX.setScale('xlarge');
-      } else if (HX.setUiScaleValue && HX.getUiScaleValue) {
-        const step = (e.key === '-' || e.key === '_') ? -0.10 : 0.10;
-        const nv = HX.setUiScaleValue(HX.getUiScaleValue() + step);
-        if (HX.toast) HX.toast('UI Zoom: ' + Math.round(nv * 100) + '%', 1400);
+        if (HX.toast) HX.toast('UI Zoom: 100%', 1400);
+      } else if (HX.setUiZoomPct && HX.getUiZoomPct) {
+        const step = (e.key === '-' || e.key === '_') ? -10 : 10;
+        const np = HX.setUiZoomPct(HX.getUiZoomPct() + step);
+        if (HX.toast) HX.toast('UI Zoom: ' + np + '%', 1400);
       }
       return;
     }
@@ -2906,18 +4297,18 @@
     if (mod && !e.altKey && !e.shiftKey && e.key === ',') { e.preventDefault(); if (HX.settings) HX.settings.toggle(); return; }
     if (!mod && e.altKey && !e.shiftKey && e.code === 'KeyL' && !typing()) { e.preventDefault(); if (HX.lowLatency) HX.lowLatency.toggle(); return; }
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); const b = HX.$('#btnKeyMap'); if (b) b.click(); return; }   /* Key Map mode (⌘K stays the Assistant palette) */
-    if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
+    if (typing()) return;
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
     if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
     if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
-    if (mod && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       if (app.classList.contains('browser-min') && HX.toggleBrowser) HX.toggleBrowser();
       else app.classList.remove('browser-min');
       return HX.browserSearch.focus();
     }
-    if (typing()) return;
     if (!mod && !e.shiftKey && e.key === 'Tab') {
       e.preventDefault();
       if (e.repeat) return;
@@ -2943,7 +4334,7 @@
     if (act('loop')) { e.preventDefault(); return HX.toggleLoop(); }
     if (act('metronome')) { e.preventDefault(); return HX.toggleMetro(); }
     if (act('help')) { e.preventDefault(); return HX.showHelp(); }
-    if (mod && /^[1-6]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record', 'dj'][+e.key - 1]); }
+    if (mod && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record', 'dj'][+e.key - 1]); }
     if (mod) return;
     if (e.key === 'Escape' && !e.repeat && HX.browserPreviewing && HX.browserPreviewing()) { e.preventDefault(); HX.stopBrowserPreview(); return; }
     if (e.key === 'Escape' && !e.repeat && HX.cardKey(e.key)) { e.preventDefault(); return; }       /* Esc cancels the newest card; Enter approves nothing from here */
@@ -3001,36 +4392,127 @@
   HX.on('live', () => { if (HX.mcp.connected) setConn('on', 'Engine'); });
   HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); syncUndoRedo(); });
 
+  /* ── chrome-aware bottom Devices / Clip panel height bounds (exported for splitters & layout reset) ── */
+  let bottomAutoClamped = false;
+  const getBottomHeightBounds = () => {
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.5;
+    const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    const measureH = (sel, fallback) => {
+      const el = HX.$(sel);
+      if (!el || !el.getBoundingClientRect) return fallback;
+      if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'none') return 0;
+      const hv = el.getBoundingClientRect().height;
+      return hv > 0 ? hv : fallback;
+    };
+    const appH = measureH('.appbar', Math.round(28 * sc));
+    const topH = app && app.classList.contains('top-min') ? 0 : measureH('.topbar', Math.round(66 * sc));
+    const stH = measureH('footer.status', Math.round(28 * sc));
+    const minH = Math.round(220 * Math.min(1.08, Math.max(1.0, sc)));
+    const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH - Math.round(180 * Math.min(1.15, sc))));
+    return { minH, maxH };
+  };
+  HX.clampBottomHeight = function (v) {
+    const { minH, maxH } = getBottomHeightBounds();
+    if (v != null && Number.isFinite(Number(v))) {
+      return Math.round(Math.max(minH, Math.min(maxH, Number(v))));
+    }
+    if (!app || !app.style) return minH;
+    const saved = HX.prefs ? HX.prefs.get('bottomH', null) : null;
+    if (saved != null && Number.isFinite(Number(saved)) && Number(saved) <= 1600) {
+      bottomAutoClamped = false;
+      const clamped = Math.round(Math.max(minH, Math.min(maxH, Number(saved))));
+      app.style.setProperty('--bottom-h', clamped + 'px');
+      return clamped;
+    }
+    if (bottomAutoClamped) {
+      app.style.removeProperty('--bottom-h');
+      bottomAutoClamped = false;
+    }
+    const targetEl = HX.$('#bottomRow') || HX.$('#devices');
+    if (targetEl && targetEl.getBoundingClientRect && !app.classList.contains('bottom-min')) {
+      const curH = targetEl.getBoundingClientRect().height;
+      if (curH > maxH + 1) {
+        app.style.setProperty('--bottom-h', maxH + 'px');
+        bottomAutoClamped = true;
+        return maxH;
+      }
+    }
+    return maxH;
+  };
+
   /* ── boot ── */
   /* the theme was set before first paint in index.html */
   HX.loadMock();
   { const b = HX.prefs.get('bottom', 'devices'); if (b === 'devices' || b === 'clip') HX.S.ui.bottom = b; }
   HX.mountArrange(); HX.mountSession(); HX.mountMixer(); HX.mountDevices(); HX.mountBrowser(); HX.mountReview(); HX.mountRecord && HX.mountRecord(); HX.mountCreate && HX.mountCreate(); HX.mountAssistant();
+  ['toggleBottom', 'toggleDock', 'toggleAssistantBottomDock', 'toggleAssistantFloat'].forEach((fnName) => {
+    const orig = HX[fnName];
+    if (typeof orig === 'function') {
+      HX[fnName] = function () {
+        const res = orig.apply(this, arguments);
+        if (HX.autoFitActiveView) HX.autoFitActiveView();
+        return res;
+      };
+    }
+  });
+  HX.on('view', () => { if (HX.syncPanelToggles) HX.syncPanelToggles(); });
   HX.setGenerativeMode(HX.getGenerativeMode());
   HX.emit('session');
-  /* the Devices / Clip panel's top edge: drag to give the lanes or the devices more room (150 px up to the window less
-     300 px, so the lanes and the transport always keep their text); double-click puts the default back */
+  /* the Devices / Clip panel's top edge: drag to give the lanes or the devices more room (chrome-aware bounds so
+     .main and .status are never crushed); double-click puts the default back */
   {
-    const app = HX.$('#app'), dev = HX.$('#devices');
-    const minDevFit = () => Math.round(Math.max(264, 206 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1)));
-    const clampDev = (v) => {
-      const base = Math.round(Math.max(180, Math.min(Math.max(220, window.innerHeight - 260), v)));
-      return Math.max(Math.min(minDevFit(), Math.max(220, window.innerHeight - 260)), base);
-    };
+    const dev = HX.$('#devices');
     const saved = HX.prefs.get('bottomH', null);
-    if (saved && saved >= 240 && saved <= 1200) app.style.setProperty('--bottom-h', clampDev(saved) + 'px');
+    if (saved != null && saved <= 1600) app.style.setProperty('--bottom-h', HX.clampBottomHeight(saved) + 'px');
     const hd = HX.h('div.dev-resize', { title: 'Drag up or down to resize the Devices / Clip panel · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
-    hd.ondblclick = () => { app.style.removeProperty('--bottom-h'); HX.prefs.set('bottomH', null); HX.arrange.dirty = true; };
+    hd.ondblclick = () => {
+      app.style.removeProperty('--bottom-h');
+      bottomAutoClamped = false;
+      HX.prefs.set('bottomH', null);
+      HX.clampBottomHeight();
+      HX.arrange.dirty = true;
+      HX.autoFitActiveView && HX.autoFitActiveView();
+      HX.reflowToolbars && HX.reflowToolbars();
+    };
     hd.onpointerdown = (e) => {
       if (e.button !== 0) return;
-      e.preventDefault(); hd.classList.add('dragging');
-      const y0 = e.clientY, h0 = (HX.$('#bottomRow') || dev).getBoundingClientRect().height;
-      const mv = (ev) => { app.style.setProperty('--bottom-h', clampDev(h0 + (y0 - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
-      const up = () => { hd.classList.remove('dragging'); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); HX.prefs.set('bottomH', Math.round((HX.$('#bottomRow') || dev).getBoundingClientRect().height)); };
-      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      e.preventDefault();
+      hd.classList.add('dragging');
+      const targetEl = HX.$('#bottomRow') || dev;
+      const y0 = e.clientY, h0 = targetEl.getBoundingClientRect().height;
+      const mv = (ev) => {
+        bottomAutoClamped = false;
+        app.style.setProperty('--bottom-h', HX.clampBottomHeight(h0 + (y0 - ev.clientY)) + 'px');
+        HX.arrange.dirty = true;
+      };
+      const end = () => {
+        hd.classList.remove('dragging');
+        window.removeEventListener('pointermove', mv);
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
+        const hNow = HX.clampBottomHeight(targetEl.getBoundingClientRect().height);
+        app.style.setProperty('--bottom-h', hNow + 'px');
+        HX.prefs.set('bottomH', hNow);
+        HX.arrange.dirty = true;
+        HX.autoFitActiveView && HX.autoFitActiveView();
+        HX.reflowToolbars && HX.reflowToolbars();
+      };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
     };
     dev.style.position = dev.style.position || 'relative';
     dev.append(hd);
+    const reclampBottom = () => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => HX.clampBottomHeight());
+      else HX.clampBottomHeight();
+    };
+    window.addEventListener('resize', reclampBottom);
+    if (HX.on) {
+      HX.on('scale', reclampBottom);
+      HX.on('view', reclampBottom);
+    }
+    reclampBottom();
   }
   HX.$('#app').classList.remove('top-min');
   if (HX.lowLatency && HX.lowLatency.init) HX.lowLatency.init();
@@ -3039,6 +4521,7 @@
   if (HX.prefs.get('browserMin', false) === true) HX.$('#app').classList.add('browser-min');
   if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */
   if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */
+  HX.syncPanelToggles();
   HX.emit('theme');
   let v = 'arrange'; try { v = localStorage.getItem('hx.view') || 'arrange'; } catch (e) {}
   HX.setView(v);

@@ -5,10 +5,10 @@ const C = {items: [], total: 0, busy: false, pending: null, settings: null, open
 (function () {   // the tab's own look, on top of the page's styles
   const st = document.createElement('style');
   st.textContent = `#chatlog{display:flex;flex-direction:column;gap:8px;margin:14px 0;max-height:60vh;overflow:auto}
-  .msg{padding:10px 12px;border-radius:10px;max-width:85%;line-height:1.45;white-space:normal}
+  .msg{padding:10px 12px;border-radius:10px;max-width:85%;line-height:1.45;white-space:normal;overflow-wrap:anywhere;word-break:break-word;min-width:0}
   .msg.me{align-self:flex-end;background:var(--card);border:1px solid var(--line)}
   .msg.ai{align-self:flex-start;border:1px solid var(--line)}.msg.err{border:1px solid var(--hi);color:var(--hi)}
-  .msg pre,.ask pre{white-space:pre-wrap;overflow-x:auto}.act{color:var(--mute);font-size:.9em}
+  .msg pre,.ask pre{white-space:pre-wrap;word-break:break-all;overflow-x:auto}.msg code{overflow-wrap:anywhere;word-break:break-all}.act{color:var(--mute);font-size:.9em;overflow-wrap:anywhere}
   #ctext{width:100%;box-sizing:border-box;font:inherit}
   #ckey,#clkey{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);flex:1;min-width:200px}
   #cbudget{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}`;

@@ -125,6 +125,35 @@ class StripWords(unittest.TestCase):
         g = read("js/groups.js")
         self.assertEqual(g.count("querySelector('.tog.r')"), 2)
 
+    def test_playback_freeze_guards_mixer_default_groups_and_device_knobs(self):
+        app_js = read("js/app.js")
+        live_js = read("js/live.js")
+        mcp_js = read("js/mcp.js")
+        mix_js = read("js/mixer.js")
+        dev_js = read("js/devices.js")
+        app_css = read("css/app.css")
+        live_css = read("css/live.css")
+
+        # 1. Playback freeze guards (no mid-playback autosave, AU XPC storm, or WebKit NetworkCache disk writes)
+        self.assertIn("if (HX.T && (HX.T.playing || HX.T.recording)) return;", app_js)
+        self.assertIn("!(T.playing && !T.rec && streamFresh())", live_js)
+        self.assertIn("if (!T.playing)", live_js)
+        self.assertGreaterEqual(mcp_js.count("cache: 'no-store'"), 3)
+        self.assertIn("const visibleJobs = [];", mix_js)
+
+        # 2. Mixer defaults to showing grouped tracks (collapsed to group buses even when unfolded in Arrange)
+        self.assertIn("let mxGroupsOnly = true;", mix_js)
+        self.assertIn("function isHiddenInMixer(t)", mix_js)
+        self.assertIn("if (isHiddenInMixer(t)) return;", mix_js)
+        self.assertIn("button.mx-grp-fold", mix_js)
+
+        # 3. Device bar knobs never squish or slice parameter labels / values vertically
+        self.assertIn("const scRowH = hasScRow ?", dev_js)
+        self.assertIn("HX.clamp(Math.floor(availForKnobs / maxRows), 18, 34)", dev_js)
+        self.assertIn(".param .label { flex-shrink: 0;", app_css)
+        self.assertIn(".param .pv { flex-shrink: 0;", app_css)
+        self.assertIn("minmax(min-content, 1fr)", live_css)
+
 
 if __name__ == "__main__":
     unittest.main()

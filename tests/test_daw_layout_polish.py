@@ -134,7 +134,7 @@ class ViewsAndPanelsLayoutPolish(unittest.TestCase):
 
     def test_review_bar_status_bar_and_tour_header(self):
         rv = rule_body(self.app, ".rv-bar")
-        self.assertIn("overflow-x: auto", rv)
+        self.assertIn("overflow: visible", rv)
         self.assertIn("white-space: nowrap", rv)
         self.assertIn("overflow: hidden", rule_body(self.app, ".status"))
         self.assertIn("flex-shrink: 0", rule_body(self.app, ".status .status-engine"))

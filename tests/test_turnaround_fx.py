@@ -318,7 +318,11 @@ class TurnaroundFx(unittest.TestCase):
             assert tail.size and (np.abs(tail).max() == 0.0 or 20 * np.log10(np.sqrt((tail ** 2).mean())) < -90), e
 
     def test_presets_catalog_and_render(self):
-        expected = ("subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break")
+        expected = (
+            "subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break",
+            "classic_snare_roll", "reverse_suck_back", "tape_stop_drop", "echo_throw_randomizer",
+            "ping_pong_scatter", "tape_echo_throws", "spiral_echo_riser", "gate_jet_turn", "four_bar_pocket_fill",
+        )
         self.assertEqual(tuple(T.PRESETS.keys()), expected)
         x = tone(SR * 18)  # 9 bars at 120 BPM (covers both 4-bar and 8-bar cycles)
         for name, cfg in T.PRESETS.items():

@@ -80,24 +80,43 @@
     });
   }
 
-  function syncZoomPopover() {
-    if (!zoomPopEl) return;
+  function currentZoomPct() {
+    if (HX.getUiZoomPct) return HX.getUiZoomPct();
     const curVal = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50;
+    return Math.round(Math.max(70, Math.min(130, (curVal / 1.5) * 100)));
+  }
+
+  function syncZoomButton() {
+    const valEl = document.getElementById('btnZoomVal');
+    if (valEl) valEl.textContent = currentZoomPct() + '%';
+  }
+
+  function syncZoomPopover() {
+    syncZoomButton();
+    if (!zoomPopEl) return;
+    const pct = currentZoomPct();
     if (zoomPopEl.querySelector) {
       const valEl = zoomPopEl.querySelector('[data-scale-val]');
-      if (valEl) valEl.textContent = Math.round(curVal * 100) + '%';
+      if (valEl) valEl.textContent = pct + '%';
       const sliderEl = zoomPopEl.querySelector('[data-scale-slider]');
-      if (sliderEl) sliderEl.value = String(Math.round(curVal * 100));
-      const decBtn = zoomPopEl.querySelector('[data-scale-delta="-0.05"]');
-      const incBtn = zoomPopEl.querySelector('[data-scale-delta="0.05"]');
-      if (decBtn) decBtn.disabled = curVal <= 0.851;
-      if (incBtn) incBtn.disabled = curVal >= 1.499;
+      if (sliderEl) sliderEl.value = String(pct);
+      const decBtn = zoomPopEl.querySelector('[data-zoom-delta="-10"]');
+      const incBtn = zoomPopEl.querySelector('[data-zoom-delta="10"]');
+      if (decBtn) decBtn.disabled = pct <= 70;
+      if (incBtn) incBtn.disabled = pct >= 130;
     }
-    zoomPopEl.querySelectorAll('[data-scale-pick]').forEach((b) => {
-      const on = !document.documentElement.dataset.customScale && document.documentElement.dataset.scale === b.dataset.scalePick;
+    zoomPopEl.querySelectorAll('[data-zoom-pick]').forEach((b) => {
+      const on = Number(b.dataset.zoomPick) === pct;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     });
+    if (!zoomPopEl.hidden && zoomAnchorEl) {
+      const reposition = () => {
+        if (zoomPopEl && !zoomPopEl.hidden && zoomAnchorEl) positionBox(zoomPopEl, zoomAnchorEl);
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reposition);
+      else reposition();
+    }
   }
 
   function applyTheme(t, persist) {
@@ -231,12 +250,13 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'scale-step-btn';
-      b.dataset.scaleDelta = String(delta);
+      b.dataset.zoomDelta = String(delta);
       b.setAttribute('aria-label', aria);
       b.textContent = label;
       b.addEventListener('click', () => {
-        const cur = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50;
-        if (HX.setUiScaleValue) HX.setUiScaleValue(cur + delta);
+        const next = currentZoomPct() + delta;
+        if (HX.setUiZoomPct) HX.setUiZoomPct(next);
+        else if (HX.setUiScaleValue) HX.setUiScaleValue(1.5 * (next / 100));
         syncZoomPopover();
       });
       return b;
@@ -245,46 +265,48 @@
     valBtn.type = 'button';
     valBtn.className = 'scale-val';
     valBtn.dataset.scaleVal = '1';
-    valBtn.title = 'Click to reset to Default (150%)';
+    valBtn.title = 'Click to reset to Default (100%)';
     valBtn.addEventListener('click', () => {
       if (HX.setScale) HX.setScale('xlarge');
+      else if (HX.setUiZoomPct) HX.setUiZoomPct(100);
       syncZoomPopover();
     });
-    stepper.appendChild(mkStep('−', -0.05, 'Smaller UI'));
+    stepper.appendChild(mkStep('−', -10, 'Smaller UI'));
     stepper.appendChild(valBtn);
-    stepper.appendChild(mkStep('+', 0.05, 'Larger UI'));
+    stepper.appendChild(mkStep('+', 10, 'Larger UI'));
     el.appendChild(stepper);
 
     const slider = document.createElement('input');
     slider.type = 'range';
-    slider.min = '85';
-    slider.max = '150';
-    slider.step = '5';
+    slider.min = '70';
+    slider.max = '130';
+    slider.step = '10';
     slider.className = 'hx-width-slider zoom-pop-slider';
     slider.dataset.scaleSlider = '1';
     slider.setAttribute('aria-label', 'UI Zoom percentage');
     slider.addEventListener('input', () => {
-      const v = parseInt(slider.value, 10) / 100;
-      if (HX.setUiScaleValue && isFinite(v)) HX.setUiScaleValue(v);
+      const pct = parseInt(slider.value, 10);
+      if (isFinite(pct)) {
+        if (HX.setUiZoomPct) HX.setUiZoomPct(pct);
+        else if (HX.setUiScaleValue) HX.setUiScaleValue(1.5 * (pct / 100));
+      }
       syncZoomPopover();
     });
     el.appendChild(slider);
 
     const presets = document.createElement('div');
     presets.className = 'scale-presets';
-    [
-      { id: 'compact', label: '100%' },
-      { id: 'comfortable', label: '115%' },
-      { id: 'large', label: '130%' },
-      { id: 'xlarge', label: '150%' },
-    ].forEach((p) => {
+    [70, 80, 90, 100, 110, 120, 130].forEach((pct) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'scale-preset-btn';
-      b.dataset.scalePick = p.id;
-      b.textContent = p.label;
+      b.dataset.zoomPick = String(pct);
+      b.textContent = pct + '%';
+      if (pct === 100) b.title = '100% (Default)';
       b.addEventListener('click', () => {
-        if (HX.setScale) HX.setScale(p.id);
+        if (pct === 100 && HX.setScale) HX.setScale('xlarge');
+        else if (HX.setUiZoomPct) HX.setUiZoomPct(pct);
+        else if (HX.setUiScaleValue) HX.setUiScaleValue(1.5 * (pct / 100));
         syncZoomPopover();
       });
       presets.appendChild(b);
@@ -299,11 +321,29 @@
 
   function positionBox(box, anchor) {
     if (!box || !anchor || !anchor.getBoundingClientRect) return;
-    const r = anchor.getBoundingClientRect();
-    const top = Math.round(r.bottom + 6);
-    const right = Math.max(8, Math.round(window.innerWidth - r.right));
+    let r = anchor.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) {
+      const moreWrap = anchor.closest && anchor.closest('.hx-more-wrap');
+      const fallbackBtn = moreWrap && moreWrap.querySelector && moreWrap.querySelector('.hx-more-btn');
+      if (fallbackBtn && fallbackBtn.getBoundingClientRect) r = fallbackBtn.getBoundingClientRect();
+    }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const top = r.height > 0 ? Math.round(r.bottom + 6) : 48;
+    const right = r.width > 0 ? Math.max(8, Math.round(vw - r.right)) : 8;
     box.style.top = top + 'px';
     box.style.right = right + 'px';
+    box.style.left = '';
+    const br = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
+    if (br) {
+      if (br.left < 8) {
+        box.style.right = '';
+        box.style.left = '8px';
+      }
+      if (br.bottom > vh - 12) {
+        box.style.top = Math.max(8, Math.round(vh - br.height - 12)) + 'px';
+      }
+    }
   }
 
   function openPopover(anchor) {
@@ -356,6 +396,7 @@
     b.dataset.zoomBound = '1';
     b.setAttribute('aria-haspopup', 'dialog');
     b.setAttribute('aria-expanded', 'false');
+    syncZoomButton();
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       toggleZoomPopover(b);
@@ -386,7 +427,10 @@
     }
   });
 
-  if (HX.on) HX.on('scale', syncZoomPopover);
+  if (HX.on) {
+    HX.on('scale', syncZoomPopover);
+    HX.on('zoom', syncZoomPopover);
+  }
 
   window.addEventListener('storage', (e) => {
     if (!e) return;

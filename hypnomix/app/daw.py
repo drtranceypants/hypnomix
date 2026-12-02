@@ -52,7 +52,7 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import contextlib, json, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import contextlib, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 from hypnomix.core import loopback
@@ -63,7 +63,7 @@ ERROR = re.compile(r"^HYPNOMIX-ENGINE ERROR (.*)$")
 LOST_NOTICE = ("The engine stopped and was started again: the changes you made since your last save were lost. "
                "Save the session (Ctrl/Cmd+S) as you go.")
 ATTACH_URL = "http://127.0.0.1:4820/mcp"
-NAME = "hypnomix-engine"
+NAME = "hypnomix-engine.exe" if sys.platform == "win32" else "hypnomix-engine"
 MAX_RESTARTS = 3                 # within RESTART_WINDOW seconds; then it stays stopped and says why
 RESTART_WINDOW = 60.0
 READY_TIMEOUT = 120.0            # a big session can take a while to load
@@ -186,6 +186,25 @@ def find_engine():
     return None
 
 
+RECENT_MAX = 20
+_ABLETON_BACKUP_RE = re.compile(r"\[\d{4}-\d{2}-\d{2}\s+\d{6}\]\.als$", re.I)
+_DISCOVER_SKIP_DIRS = {
+    "backup", "library", "node_modules", ".git", ".venv", "__pycache__",
+    "ableton factory packs", "factory packs", "core library", "user library",
+}
+_DISCOVER_EXTS = {".als", ".logicx", ".dawproject", ".rpp"}
+
+
+def default_sessions_dir():
+    """Default folder where new HypnoMix Studio sessions live (~/Music/HypnoMix)."""
+    return Path("~/Music/HypnoMix").expanduser()
+
+
+def _is_autosave_or_backup(path_obj):
+    name = path_obj.name.lower()
+    return name.endswith(".autosave.ardour") or name.endswith(".pre-recover.ardour") or name.endswith(".bak.ardour")
+
+
 def last_session():
     """The session the engine last opened (daw.json "last"), if it is still there."""
     p = _conf().get("last")
@@ -196,16 +215,677 @@ def last_session():
 
 
 def remember(path):
-    """Keep the open session in daw.json ("last"), so the next start of the app opens it again."""
+    """Keep the open session in daw.json ("last" and MRU "recent"), so the next start of the app opens it again."""
     from hypnomix.core import atomic
     try:
+        raw = str(path)
+        p_obj = Path(raw).expanduser()
+        if _is_autosave_or_backup(p_obj):
+            return
+        try:
+            resolved = str(p_obj.resolve())
+        except OSError:
+            resolved = str(p_obj.absolute())
         c = _conf()
-        if c.get("last") != str(path):
-            c["last"] = str(path)
-            conf_path().parent.mkdir(parents=True, exist_ok=True)
-            atomic.write_json(conf_path(), c)
+        now = time.time()
+        recent_in = c.get("recent") if isinstance(c.get("recent"), list) else []
+        cleaned = [{"path": str(p_obj.absolute()), "name": p_obj.stem, "opened_at": now}]
+        seen = {resolved}
+        for item in recent_in:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                continue
+            ip = Path(item["path"]).expanduser()
+            if _is_autosave_or_backup(ip):
+                continue
+            try:
+                ir = str(ip.resolve())
+            except OSError:
+                ir = str(ip.absolute())
+            if ir in seen:
+                continue
+            seen.add(ir)
+            cleaned.append({
+                "path": item["path"],
+                "name": str(item.get("name") or ip.stem),
+                "opened_at": float(item.get("opened_at") or 0.0),
+            })
+            if len(cleaned) >= RECENT_MAX:
+                break
+        c["last"] = raw
+        c["recent"] = cleaned
+        conf_path().parent.mkdir(parents=True, exist_ok=True)
+        atomic.write_json(conf_path(), c)
     except OSError:
         pass
+
+
+def discover_imports(limit=60, budget_sec=0.8):
+    """Safely scan ~/Music, ~/Desktop and ~/Documents (depth <= 4) for DAW projects (.als, .logicx, .dawproject, .rpp)."""
+    roots = [Path("~/Music").expanduser(), Path("~/Desktop").expanduser(), Path("~/Documents").expanduser()]
+    deadline = time.monotonic() + float(budget_sec)
+    found = []
+    seen = set()
+
+    def walk(dir_path, depth, in_ableton_lib=False):
+        if len(found) >= limit or time.monotonic() > deadline or depth > 4:
+            return
+        try:
+            with os.scandir(dir_path) as it:
+                entries = list(it)
+        except OSError:
+            return
+        for ent in entries:
+            if len(found) >= limit or time.monotonic() > deadline:
+                return
+            name = ent.name
+            if not name or name.startswith("."):
+                continue
+            low = name.lower()
+            if low in _DISCOVER_SKIP_DIRS:
+                continue
+            if in_ableton_lib and low in ("factory packs", "core library", "user library"):
+                continue
+            p = Path(ent.path)
+            suf = p.suffix.lower()
+            try:
+                if suf == ".logicx" and ent.is_dir(follow_symlinks=False):
+                    rp = str(p.resolve())
+                    if rp not in seen:
+                        seen.add(rp)
+                        st = ent.stat(follow_symlinks=False)
+                        found.append({
+                            "path": str(p),
+                            "name": p.stem,
+                            "ext": ".logicx",
+                            "folder": str(p.parent),
+                            "mtime": float(st.st_mtime),
+                        })
+                    continue
+                if ent.is_dir(follow_symlinks=False):
+                    walk(p, depth + 1, in_ableton_lib or low == "ableton")
+                elif suf in _DISCOVER_EXTS and ent.is_file(follow_symlinks=False):
+                    if suf == ".als" and _ABLETON_BACKUP_RE.search(name):
+                        continue
+                    rp = str(p.resolve())
+                    if rp not in seen:
+                        seen.add(rp)
+                        st = ent.stat(follow_symlinks=False)
+                        found.append({
+                            "path": str(p),
+                            "name": p.stem,
+                            "ext": suf,
+                            "folder": str(p.parent),
+                            "mtime": float(st.st_mtime),
+                        })
+            except OSError:
+                continue
+
+    for r in roots:
+        if r.is_dir():
+            walk(r, 0, False)
+    found.sort(key=lambda x: x["mtime"], reverse=True)
+    return found[:limit]
+
+
+def recent_sessions(limit=20, include_discovered_imports=None):
+    """Combine daw.json MRU sessions + discovered *.ardour sets under ~/Music/HypnoMix and known session folders."""
+    c = _conf()
+    cur_resolved = None
+    if ENGINE.session:
+        try:
+            cur_resolved = str(Path(ENGINE.session).expanduser().resolve())
+        except OSError:
+            cur_resolved = str(Path(ENGINE.session).expanduser().absolute())
+
+    entries = []
+    seen = set()
+
+    def add_ardour(p_obj, opened_at=0.0):
+        if _is_autosave_or_backup(p_obj) or not p_obj.is_file():
+            return
+        try:
+            rp = str(p_obj.resolve())
+        except OSError:
+            rp = str(p_obj.absolute())
+        if rp in seen:
+            return
+        seen.add(rp)
+        try:
+            mt = float(p_obj.stat().st_mtime)
+        except OSError:
+            mt = 0.0
+        entries.append({
+            "path": str(p_obj),
+            "name": p_obj.stem,
+            "folder": str(p_obj.parent),
+            "opened_at": float(opened_at or 0.0),
+            "mtime": mt,
+            "current": bool(cur_resolved and rp == cur_resolved),
+        })
+
+    recent_raw = c.get("recent") if isinstance(c.get("recent"), list) else []
+    for item in recent_raw:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            continue
+        p_obj = Path(item["path"]).expanduser()
+        if p_obj.is_file():
+            add_ardour(p_obj, opened_at=float(item.get("opened_at") or 0.0))
+
+    last_raw = c.get("last")
+    if isinstance(last_raw, str) and last_raw:
+        lp = Path(last_raw).expanduser()
+        if lp.is_file():
+            add_ardour(lp, opened_at=0.1)
+
+    scan_roots = [default_sessions_dir()]
+    hm_env = os.environ.get("HYPNOMIX_HOME")
+    if hm_env:
+        scan_roots.append(Path(hm_env).expanduser() / "sessions")
+    for e in list(entries):
+        scan_roots.append(Path(e["folder"]).parent)
+    if include_discovered_imports:
+        for imp in include_discovered_imports[:20]:
+            try:
+                scan_roots.append(Path(imp["folder"]))
+                scan_roots.append(Path(imp["folder"]).parent)
+            except Exception:
+                pass
+
+    scanned_dirs = set()
+
+    def scan_ardour_dir(d, depth):
+        if depth > 2 or not d.is_dir():
+            return
+        try:
+            rd = str(d.resolve())
+        except OSError:
+            return
+        if rd in scanned_dirs:
+            return
+        scanned_dirs.add(rd)
+        try:
+            with os.scandir(d) as it:
+                kids = list(it)
+        except OSError:
+            return
+        ardours = []
+        subdirs = []
+        for ent in kids:
+            if ent.name.startswith("."):
+                continue
+            kp = Path(ent.path)
+            try:
+                if ent.is_file(follow_symlinks=False) and kp.suffix.lower() == ".ardour" and not _is_autosave_or_backup(kp):
+                    ardours.append(kp)
+                elif ent.is_dir(follow_symlinks=False) and ent.name.lower() not in ("backup", "peaks", "interchange", "export", "dead"):
+                    subdirs.append(kp)
+            except OSError:
+                continue
+        if ardours:
+            primary = next((a for a in ardours if a.stem == d.name), None)
+            if primary is None:
+                ardours.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0.0, reverse=True)
+                primary = ardours[0]
+            add_ardour(primary, opened_at=0.0)
+        for sd in subdirs:
+            scan_ardour_dir(sd, depth + 1)
+
+    for root_dir in scan_roots:
+        scan_ardour_dir(root_dir, 0)
+
+    opened = [e for e in entries if e["opened_at"] > 0]
+    unopened = [e for e in entries if e["opened_at"] <= 0]
+    opened.sort(key=lambda x: x["opened_at"], reverse=True)
+    unopened.sort(key=lambda x: x["mtime"], reverse=True)
+    return (opened + unopened)[:limit]
+
+
+def autosave_interval_sec():
+    """Configured crash-autosave interval in seconds (default 60 s; 0 = Off)."""
+    c = _conf()
+    raw = c.get("autosave_sec")
+    if raw is None and isinstance(c.get("studio_settings"), dict):
+        raw = c["studio_settings"].get("autosave_sec")
+    if raw is None:
+        return 60
+    try:
+        val = int(raw)
+        return max(0, min(3600, val))
+    except (TypeError, ValueError):
+        return 60
+
+
+def autosave_path_for(session_path):
+    """Sidecar crash-autosave file (<SessionDir>/<Stem>.autosave.ardour) for `session_path`."""
+    if not session_path:
+        return None
+    p = Path(str(session_path)).expanduser()
+    if p.is_dir():
+        try:
+            p = snapshot(p)
+        except ValueError:
+            return None
+    if p.suffix.lower() != ".ardour":
+        return None
+    return p.parent / f"{p.stem}.autosave.ardour"
+
+
+def autosave_clear(session_path=None):
+    """Remove any stale .autosave.ardour once the main session has been saved or discarded."""
+    sp = session_path or ENGINE.session or (str(last_session()) if last_session() else None)
+    ap = autosave_path_for(sp)
+    if ap is not None:
+        try:
+            if ap.is_file():
+                ap.unlink()
+        except OSError:
+            pass
+
+
+def autosave_info(session_path=None):
+    """Current crash-autosave configuration and recovery status (stat-only, zero engine calls)."""
+    interval_sec = autosave_interval_sec()
+    sp = session_path or ENGINE.session or (str(last_session()) if last_session() else None)
+    main_p = None
+    auto_p = None
+    if sp:
+        try:
+            cand = Path(str(sp)).expanduser()
+            if cand.is_dir():
+                cand = snapshot(cand)
+            if cand.suffix.lower() == ".ardour":
+                main_p = cand
+                auto_p = autosave_path_for(cand)
+        except (ValueError, OSError):
+            pass
+    recovery_available = False
+    recovery_mtime = 0.0
+    if main_p is not None and auto_p is not None and main_p.is_file() and auto_p.is_file():
+        try:
+            a_mt = float(auto_p.stat().st_mtime)
+            m_mt = float(main_p.stat().st_mtime)
+            recovery_mtime = a_mt
+            if a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False):
+                recovery_available = True
+        except OSError:
+            pass
+    return {
+        "interval_sec": interval_sec,
+        "recovery_available": recovery_available,
+        "recovery_path": str(auto_p) if (auto_p and auto_p.is_file()) else "",
+        "recovery_mtime": recovery_mtime,
+        "session_path": str(main_p) if main_p else "",
+        "last_saved_at": float(getattr(ENGINE, "_last_autosave_at", 0.0) or 0.0),
+    }
+
+
+def autosave_handle(body):
+    """POST /api/daw/autosave: tick | recover | discard | config."""
+    from hypnomix.core import atomic
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    action = _text(body, "action")
+    if action == "config":
+        raw_sec = body.get("interval_sec")
+        if raw_sec is None:
+            raise ValueError("interval_sec is required")
+        try:
+            sec = max(0, min(3600, int(raw_sec)))
+        except (TypeError, ValueError):
+            raise ValueError("interval_sec must be an integer")
+        c = _conf()
+        c["autosave_sec"] = sec
+        if isinstance(c.get("studio_settings"), dict):
+            c["studio_settings"]["autosave_sec"] = sec
+        conf_path().parent.mkdir(parents=True, exist_ok=True)
+        atomic.write_json(conf_path(), c)
+        return 200, {"ok": True, **autosave_info()}
+
+    sp = _text(body, "session", required=False) or ENGINE.session or (str(last_session()) if last_session() else None)
+    main_p = Path(str(sp)).expanduser() if sp else None
+    if main_p and main_p.is_dir():
+        main_p = snapshot(main_p)
+    auto_p = autosave_path_for(main_p) if main_p else None
+
+    if action == "discard":
+        if auto_p and auto_p.is_file():
+            try:
+                auto_p.unlink()
+            except OSError as e:
+                return 500, {"error": f"could not remove autosave file: {e}"}
+        ENGINE._autosave_live = False
+        return 200, {"ok": True, "discarded": True, **autosave_info(sp)}
+
+    if action == "recover":
+        if not main_p or not auto_p or not auto_p.is_file():
+            return 404, {"error": "no autosave recovery file is available"}
+        try:
+            if main_p.is_file():
+                backup = main_p.parent / f"{main_p.stem}.pre-recover.ardour"
+                shutil.copy2(str(main_p), str(backup))
+            data = auto_p.read_bytes()
+            tmp = main_p.parent / f".{main_p.name}.{secrets.token_hex(4)}.tmp"
+            tmp.write_bytes(data)
+            os.replace(str(tmp), str(main_p))
+            auto_p.unlink(missing_ok=True)
+            ENGINE._autosave_live = False
+        except OSError as e:
+            return 500, {"error": f"could not restore autosave file: {e}"}
+        if ENGINE.mode == "engine" and ENGINE.session:
+            ENGINE.open(str(main_p))
+        return 200, {"ok": True, "recovered": True, "path": str(main_p), "state": ENGINE.status(), **autosave_info(str(main_p))}
+
+    if action == "tick":
+        if not ENGINE.connected() or not ENGINE.unsaved():
+            return 200, {"ok": True, "saved": False, "skipped": "clean_or_disconnected", **autosave_info(sp)}
+        if not main_p or not auto_p:
+            return 200, {"ok": True, "saved": False, "skipped": "no_session", **autosave_info(sp)}
+        used_fallback = False
+        try:
+            res = ENGINE.call("tools/call", {"name": "session_autosave", "arguments": {"path": str(auto_p)}}, timeout=12) or {}
+            if res.get("isError"):
+                txt = ((res.get("content") or [{}])[0].get("text")) or ""
+                if "-32003" in txt or "export" in txt.lower():
+                    return 200, {"ok": True, "saved": False, "skipped": "exporting", **autosave_info(sp)}
+                used_fallback = True
+        except Exception as e:
+            if "-32003" in str(e):
+                return 200, {"ok": True, "saved": False, "skipped": "exporting", **autosave_info(sp)}
+            used_fallback = True
+        if used_fallback and main_p.is_file():
+            try:
+                tmp = auto_p.parent / f".{auto_p.name}.{secrets.token_hex(4)}.tmp"
+                tmp.write_bytes(main_p.read_bytes())
+                os.replace(str(tmp), str(auto_p))
+            except OSError as e:
+                return 500, {"error": f"could not write autosave file: {e}"}
+        ENGINE._autosave_live = True
+        ENGINE._last_autosave_at = time.time()
+        return 200, {"ok": True, "saved": True, "path": str(auto_p), "saved_at": ENGINE._last_autosave_at, **autosave_info(sp)}
+
+    raise ValueError('action must be "tick", "recover", "discard", or "config"')
+
+
+def pick_path(mode="open", initial_dir=None):
+    """Open a native Finder/Explorer file or folder chooser without System Events."""
+    from hypnomix.app import picker
+    mode = str(mode or "open").strip().lower()
+    if initial_dir:
+        cand = Path(str(initial_dir)).expanduser()
+        init_dir = str(cand) if cand.is_dir() else str(cand.parent if cand.parent.is_dir() else Path("~/Music").expanduser())
+    else:
+        init_dir = str(default_sessions_dir()) if default_sessions_dir().is_dir() else str(Path("~/Music").expanduser())
+    try:
+        if mode in ("folder", "export_folder"):
+            title = "Choose Export Output Folder" if mode == "export_folder" else "Choose Folder"
+            chosen = picker.open_folder(title, initial_dir=init_dir)
+        elif mode == "import":
+            chosen = picker.open_file("Import DAW Project (.als, .logicx, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
+        elif mode == "audio":
+            chosen = picker.open_file("Select Audio File", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
+        else:
+            chosen = picker.open_file("Open HypnoMix Studio Session (.ardour)", filetypes=None, initial_dir=init_dir)
+    except picker.PickUnavailable as e:
+        return {"ok": False, "path": "", "unavailable": str(e)}
+    path_out = str(chosen or "").strip()
+    if path_out.endswith("/") and len(path_out) > 1:
+        path_out = path_out.rstrip("/")
+    return {"ok": True, "path": path_out}
+
+
+def device_presets_path():
+    return conf_path().parent / "device-presets.json"
+
+
+def device_presets_handle(body):
+    """POST /api/daw/device-presets: list | save | rename | delete custom-titled presets for any device."""
+    from hypnomix.core import atomic
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    action = (_text(body, "action", required=False) or "list").strip().lower()
+    p = device_presets_path()
+    store = atomic.load_json(p, {}, warn=False)
+    if not isinstance(store, dict):
+        store = {}
+
+    if action == "list":
+        dkey = _text(body, "device_key", required=False)
+        if dkey:
+            return 200, {"ok": True, "device_key": dkey, "items": list(store.get(dkey) or [])}
+        return 200, {"ok": True, "presets": store}
+
+    dkey = _text(body, "device_key")
+    items = list(store.get(dkey) or [])
+
+    if action == "save":
+        title = _text(body, "title").strip()[:120]
+        if not title:
+            raise ValueError("preset title cannot be empty")
+        raw_params = body.get("params")
+        if not isinstance(raw_params, list):
+            raise ValueError("params must be a list")
+        clean_params = []
+        for entry in raw_params[:4096]:
+            if not isinstance(entry, dict):
+                continue
+            raw_v = entry.get("v") if entry.get("v") is not None else entry.get("value")
+            try:
+                val = float(raw_v)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(val):
+                continue
+            nm = entry.get("n") if entry.get("n") is not None else entry.get("name")
+            item = {"n": str(nm or "")[:160], "v": val}
+            if entry.get("realIndex") is not None:
+                try:
+                    item["realIndex"] = int(entry["realIndex"])
+                except (TypeError, ValueError):
+                    pass
+            raw_pi = entry.get("pi") if entry.get("pi") is not None else entry.get("index")
+            if raw_pi is not None:
+                try:
+                    item["pi"] = int(raw_pi)
+                except (TypeError, ValueError):
+                    pass
+            clean_params.append(item)
+        explicit_id = str(body.get("id") or "").strip()
+        matched_idx = None
+        for i, ex in enumerate(items):
+            if not isinstance(ex, dict):
+                continue
+            if explicit_id and ex.get("id") == explicit_id:
+                matched_idx = i
+                break
+            if not explicit_id and str(ex.get("title") or "").strip().lower() == title.lower():
+                matched_idx = i
+                break
+        matched_id = str(items[matched_idx].get("id") or "").strip() if matched_idx is not None else ""
+        pid = explicit_id or matched_id or f"pre_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
+        rec = {
+            "id": pid,
+            "title": title,
+            "device_name": str(body.get("device_name") or dkey)[:160],
+            "uid": str(body.get("uid") or "")[:200],
+            "updated_at": time.time(),
+            "params": clean_params,
+        }
+        if matched_idx is not None:
+            items[matched_idx] = rec
+        else:
+            items.append(rec)
+        store[dkey] = items
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write_json(p, store)
+        return 200, {"ok": True, "preset": rec, "items": items}
+
+    if action == "rename":
+        pid = _text(body, "id")
+        title = _text(body, "title").strip()[:120]
+        if not title:
+            raise ValueError("preset title cannot be empty")
+        found = None
+        for ex in items:
+            if isinstance(ex, dict) and ex.get("id") == pid:
+                ex["title"] = title
+                ex["updated_at"] = time.time()
+                found = ex
+                break
+        if found is None:
+            return 404, {"error": "preset not found"}
+        store[dkey] = items
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write_json(p, store)
+        return 200, {"ok": True, "preset": found, "items": items}
+
+    if action == "delete":
+        pid = _text(body, "id")
+        next_items = [ex for ex in items if not (isinstance(ex, dict) and ex.get("id") == pid)]
+        if len(next_items) == len(items):
+            return 404, {"error": "preset not found"}
+        if next_items:
+            store[dkey] = next_items
+        else:
+            store.pop(dkey, None)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write_json(p, store)
+        return 200, {"ok": True, "deleted": pid, "items": next_items}
+
+    raise ValueError('action must be "list", "save", "rename", or "delete"')
+
+
+def default_exports_dir():
+    return (Path.home() / "Music" / "HypnoMix Exports").resolve()
+
+
+def _find_ffmpeg():
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def export_prepare_handle(body):
+    """POST /api/daw/export-prepare: resolve ~/ or relative export folders to an absolute path and create it."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    action = (_text(body, "action", required=False) or "prepare").strip().lower()
+    def_dir = default_exports_dir()
+    raw_folder = (_text(body, "folder", required=False) or "").strip()
+    if action == "default":
+        if raw_folder:
+            cand = Path(raw_folder).expanduser()
+            if not cand.is_absolute():
+                cand = Path.home() / cand
+            return 200, {"ok": True, "folder": str(cand)}
+        return 200, {"ok": True, "folder": str(def_dir)}
+    if not raw_folder:
+        folder_p = def_dir
+    else:
+        cand = Path(raw_folder).expanduser()
+        if not cand.is_absolute():
+            cand = Path.home() / cand
+        folder_p = cand.resolve()
+    _fits(folder_p)
+    folder_p.mkdir(parents=True, exist_ok=True)
+
+    raw_name = (_text(body, "name", required=False) or "Untitled").strip()
+    safe_stem = re.sub(r'[\\/:*?"<>|]+', "_", raw_name).strip() or "Untitled"
+    fmt = (_text(body, "format", required=False) or "wav").strip().lower()
+    if fmt not in ("wav", "flac", "mp3"):
+        fmt = "wav"
+    for known_ext in (".wav", ".flac", ".mp3"):
+        if safe_stem.lower().endswith(known_ext):
+            safe_stem = safe_stem[:-len(known_ext)].strip() or "Untitled"
+            break
+
+    final_path = folder_p / f"{safe_stem}.{fmt}"
+    if fmt == "wav":
+        wav_path = final_path
+    else:
+        wav_path = folder_p / f".{safe_stem}.{secrets.token_hex(3)}.bounce.wav"
+    return 200, {
+        "ok": True,
+        "folder": str(folder_p),
+        "stem": safe_stem,
+        "format": fmt,
+        "wav_path": str(wav_path),
+        "final_path": str(final_path),
+        "needs_transcode": fmt != "wav",
+    }
+
+
+def export_finalize_handle(body):
+    """POST /api/daw/export-finalize: transcode temporary bounced WAV(s) to FLAC or MP3 when requested."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    fmt = (_text(body, "format", required=False) or "wav").strip().lower()
+    if fmt == "wav":
+        return 200, {"ok": True, "path": _text(body, "final_path", required=False) or _text(body, "wav_path", required=False) or ""}
+
+    ff = _find_ffmpeg()
+    if not ff:
+        raise RuntimeError("ffmpeg is required to encode FLAC or MP3 exports")
+
+    bit_depth = int(body.get("bit_depth") or 24)
+    wav_p = Path(_text(body, "wav_path")).expanduser().resolve()
+    final_p = Path(_text(body, "final_path")).expanduser().resolve()
+    if not wav_p.is_file():
+        raise FileNotFoundError(f"bounced WAV file not found: {wav_p.name}")
+    final_p.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_p)]
+    if fmt == "flac":
+        if bit_depth <= 16:
+            cmd += ["-sample_fmt", "s16"]
+        else:
+            cmd += ["-sample_fmt", "s32"]
+        cmd += [str(final_p)]
+    elif fmt == "mp3":
+        cmd += ["-codec:a", "libmp3lame", "-b:a", "320k", str(final_p)]
+    else:
+        raise ValueError(f"unsupported export format: {fmt}")
+
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        if proc.returncode != 0 or not final_p.is_file():
+            raise RuntimeError((proc.stderr or "encoding failed").strip()[-400:])
+    finally:
+        if wav_p != final_p and wav_p.name.startswith(".") and wav_p.name.endswith(".bounce.wav"):
+            wav_p.unlink(missing_ok=True)
+    return 200, {"ok": True, "path": str(final_p)}
+
+
+def reveal_path(path_str=None):
+    """Reveal a session file (or ~/Music/HypnoMix folder) in Finder / Explorer."""
+    raw = path_str or ENGINE.session or (str(last_session()) if last_session() else None)
+    if raw:
+        p = Path(str(raw)).expanduser()
+        if not p.exists():
+            p = p.parent if p.parent.is_dir() else default_sessions_dir()
+    else:
+        p = default_sessions_dir()
+        p.mkdir(parents=True, exist_ok=True)
+    try:
+        if sys.platform == "darwin":
+            cmd = ["open", "-R", str(p)] if p.is_file() else ["open", str(p)]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif os.name == "nt":
+            if p.is_file():
+                subprocess.Popen(["explorer", "/select,", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                os.startfile(str(p))
+        else:
+            subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        return {"ok": False, "path": str(p), "error": str(e)}
+    return {"ok": True, "path": str(p)}
 
 
 NO_SESSION = "no session is open yet: click New session or Open session (or use the Engine panel)."
@@ -530,6 +1210,8 @@ class Engine:
         self._eseen = 0.0                          # when it was last read (or last tried)
         self._saves = 0                            # saves so far: a look that started before a save is older than it
         self._meters_wanted = False                # the view's RMS meter switch, held back while the session is clean
+        self._autosave_live = False                # True after an autosave tick in this live process (prevents false recovery prompt while running)
+        self._last_autosave_at = 0.0
 
     # ---------------------------------------------------------------- where
     def binary(self):
@@ -561,6 +1243,7 @@ class Engine:
         if session:
             session = snapshot(session)                # a folder works too (`--session DIR`, /api/daw/start)
         if _restart_gen is None:
+            _clear_m4l_pause()
             self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
         try:
             with self._transition():
@@ -580,8 +1263,8 @@ class Engine:
         """Start the process (the caller holds the transition) -> (generation, process), or None when nothing was started
         (attached, already running, no session yet, the program would not start): the status says which."""
         with self.lock:
-            if _restart_gen is not None and (self._stopping or _restart_gen != self._gen):
-                return None                            # stopped (or opened elsewhere) while the crash was handled
+            if _restart_gen is not None and (self._stopping or _PAUSED_FOR_M4L or _restart_gen != self._gen):
+                return None                            # stopped, paused for M4L, or opened elsewhere while the crash was handled
             b = self.binary()
             if b is None:
                 self.attach()
@@ -603,6 +1286,7 @@ class Engine:
             if _restart_gen is None and (session is not None or new is not None) and self.notice == LOST_NOTICE:
                 self.notice = ""                       # another session was opened on purpose: the note is about the old one
             self._clean()                              # a session just loaded has nothing unsaved
+            self._autosave_live = False                # any older .autosave.ardour from a prior run is eligible for recovery check
             if lost:
                 self.notice = LOST_NOTICE              # kept until the next Save or Restart: never lose work silently
             args = extra_args()
@@ -631,9 +1315,15 @@ class Engine:
             except Exception:
                 pass
             try:
-                self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-                                             start_new_session=True, env=engine_env(), cwd=self._cwd())
+                from hypnomix.core import tools
+                kw = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                          env=engine_env(), cwd=self._cwd(), **tools.no_window_kwargs())
+                if os.name == "nt":
+                    kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
+                else:
+                    kw["start_new_session"] = True
+                self.proc = subprocess.Popen(argv, **kw)
             except OSError as e:
                 self.state, self.error, self.mode = "failed", f"could not start {b.name}: {e}", None
                 return None
@@ -766,22 +1456,28 @@ class Engine:
             if os.name == "nt":
                 p.kill() if sig == getattr(signal, "SIGKILL", 9) else p.terminate()
             else:
-                os.killpg(p.pid, sig)
-        except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    os.killpg(p.pid, sig)
+                except (ProcessLookupError, PermissionError, TypeError, AttributeError):
+                    p.kill() if sig == getattr(signal, "SIGKILL", 9) else p.terminate()
+        except (ProcessLookupError, PermissionError, OSError, TypeError, AttributeError):
             pass
 
     def restart(self):
         if self.mode == "attached":
             raise RuntimeError("attached to a HypnoMix Studio window the app did not start: restart it there")
+        _clear_m4l_pause()
         with self._transition():
             self._stop()
             self.dummy, self.notice = False, ""        # Restart tries the audio device again
-            spawned = self._spawn()
+            sess = last_session() if (self.session is None and self.new is None) else None
+            spawned = self._spawn(session=sess)
         return self._await(spawned, True)
 
     def open(self, path):
         """Open a session: start the engine on it (restarting ours if it runs another one)."""
         p = snapshot(path)
+        _clear_m4l_pause()
         if self.binary() is None:
             self.attach()
             raise RuntimeError("attached to a HypnoMix Studio window: open the session in that window (Session → Open)")
@@ -824,6 +1520,7 @@ class Engine:
 
     def new_session(self, folder, name, template=None):
         d, n = self.check_new(folder, name)
+        _clear_m4l_pause()
         tpl = str(template).strip() if template else ""
         new = (d, n, tpl) if tpl else (d, n)
         if self.binary() is None:
@@ -907,6 +1604,8 @@ class Engine:
         with self.lock:
             if self.notice == LOST_NOTICE:
                 self.notice = ""
+            self._autosave_live = False
+        autosave_clear(self.session)
         return self.status()                           # (the session's path was read back in _rpc_send, after the session_save)
 
     def _sync_session(self, url=None):
@@ -1039,7 +1738,7 @@ class Engine:
         with self.lock:
             if gen != self._gen:
                 return
-            if self._stopping:
+            if self._stopping or _PAUSED_FOR_M4L:
                 return
             self._say(f"(the engine stopped: exit code {code})")
             self.port, self.proc = None, None
@@ -1069,7 +1768,7 @@ class Engine:
             self.start(wait=False, _restart_gen=gen)
             return
         with self.lock:
-            if gen != self._gen or self._stopping:     # stopped or opened elsewhere in the meantime
+            if gen != self._gen or self._stopping or _PAUSED_FOR_M4L:     # stopped, paused for M4L, or opened elsewhere in the meantime
                 return
             now = time.time()
             self.restarts = [t for t in self.restarts if now - t < RESTART_WINDOW]
@@ -1197,10 +1896,14 @@ class Engine:
             url = self.url()
             if not url:
                 return False
+            tool_names = {t.get("name") for t in (self.tools() or []) if isinstance(t, dict)}
+            if "plugin_scan_status" not in tool_names:
+                return False
             st = self._read_tool(url, "plugin_scan_status", {}) or {}
             scanners = st.get("scanners") or {}
             counts = st.get("counts") or {}
-            if not st.get("scanning") and scanners.get("au") and int(counts.get("au") or 0) == 0:
+            if ("plugin_rescan" in tool_names and not st.get("scanning")
+                    and scanners.get("au") and int(counts.get("au") or 0) == 0):
                 self._say("AU plug-in cache is empty; starting background plug-in scan (VST3, AU, LV2)…")
                 self._read_tool(url, "plugin_rescan", {"formats": ["vst3", "au", "lv2"], "timeoutSec": 30})
                 return True
@@ -1328,6 +2031,7 @@ class Engine:
                         restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
                         backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
                         hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
+                        paused_for_m4l=bool(_PAUSED_FOR_M4L),
                         dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)
@@ -1418,6 +2122,91 @@ def _err(rid, code, message):
 
 ENGINE = Engine()
 STATE = {"daw": False}            # the app was started in DAW mode (`hypnomix app --daw`)
+_PAUSED_FOR_M4L = False
+_PAUSE_M4L_IN_FLIGHT = False
+M4L_PAUSE_NOTICE = (
+    "Studio engine paused automatically for Max for Live standalone mode (low CPU). "
+    "Click Start in HypnoMix Studio when you want the Studio engine again."
+)
+
+
+def _clear_m4l_pause():
+    """Clear Max for Live standalone pause flag when the user explicitly starts HypnoMix Studio."""
+    global _PAUSED_FOR_M4L
+    if _PAUSED_FOR_M4L:
+        _PAUSED_FOR_M4L = False
+        with ENGINE.lock:
+            if ENGINE.notice == M4L_PAUSE_NOTICE:
+                ENGINE.notice = ""
+
+
+def pause_engine_for_m4l(reason="m4l"):
+    """Auto-shut down `hypnomix-engine` when any Max for Live device connects so HypnoMix runs in standalone mode."""
+    global _PAUSED_FOR_M4L, _PAUSE_M4L_IN_FLIGHT
+    eng = ENGINE
+    proc = eng.proc
+    state = eng.state
+    if (proc is None or proc.poll() is not None) and state not in ("running", "starting", "crashed"):
+        return {"was_running": False, "engine_running": False}
+    _PAUSED_FOR_M4L = True
+    if _PAUSE_M4L_IN_FLIGHT:
+        return {"was_running": True, "engine_running": False, "paused_for_m4l": True, "stopping": True}
+    _PAUSE_M4L_IN_FLIGHT = True
+    eng._stopping = True
+    reason_label = str(reason or "m4l")
+
+    def _worker():
+        global _PAUSE_M4L_IN_FLIGHT
+        try:
+            if eng.mode == "engine" and state == "running":
+                url = eng.url()
+                if url:
+                    try:
+                        end_preview("pausing Studio engine for Max for Live")
+                    except Exception:
+                        pass
+                    try:
+                        post_json(
+                            url,
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "method": "tools/call",
+                                "params": {"name": "session_save", "arguments": {}},
+                            },
+                            timeout=1.5,
+                        )
+                    except Exception:
+                        pass
+            got = eng._op.acquire(timeout=2.0)
+            try:
+                eng._stop(timeout=2.0, kill_wait=1.0)
+                with eng.lock:
+                    eng.error = ""
+                    eng.notice = M4L_PAUSE_NOTICE
+                    eng._say(f"(Studio engine paused automatically for {reason_label}: standalone low-CPU mode)")
+            finally:
+                if got:
+                    eng._op.release()
+        finally:
+            _PAUSE_M4L_IN_FLIGHT = False
+
+    threading.Thread(target=_worker, name="hypnomix-pause-for-m4l", daemon=True).start()
+    return {"was_running": True, "engine_running": False, "paused_for_m4l": True, "stopping": True}
+
+
+def m4l_standalone_status():
+    """Fast O(1) check of whether `hypnomix-engine` is off for Max for Live standalone mode."""
+    eng = ENGINE
+    proc = eng.proc
+    actually_running = bool((proc is not None and proc.poll() is None) or eng.state in ("running", "starting"))
+    running = actually_running and not _PAUSE_M4L_IN_FLIGHT
+    return {
+        "standalone": not running,
+        "engine_stopped": not running,
+        "engine_running": running,
+        "paused_for_m4l": bool(_PAUSED_FOR_M4L),
+    }
 
 
 # ---------------------------------------------------------------- the DAW view's files
@@ -1497,14 +2286,19 @@ def handle_get(path, q, token):
         if ENGINE.engine_dirty():                         # the engine's own unsaved flag: a change made without the app counts
             ENGINE._switch_meters()                       # unsaved anyway: the view's held-back RMS switch goes in now
         st = ENGINE.status()
-        if st["mode"] is None and not st["binary"] and st["state"] == "stopped":
+        if st["mode"] is None and not st["binary"] and st["state"] == "stopped" and not _PAUSED_FOR_M4L:
             st = ENGINE.attach()                          # a window may have been opened since: look again
         try:
             from hypnomix.app import engine_addon
             addon = engine_addon.brief()                  # the add-on: added, or a newer one wanted (the view says so)
         except Exception:
             addon = {}
-        return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon)
+        return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, autosave=autosave_info())
+    if path == "/api/daw/recent":
+        discovered = discover_imports()
+        return 200, {"recent": recent_sessions(include_discovered_imports=discovered), "ableton_projects": discovered, "default_dir": str(default_sessions_dir())}
+    if path == "/api/daw/discover-imports":
+        return 200, {"projects": discover_imports()}
     if path == "/api/daw/import":
         return 200, import_status(str(q.get("job") or ""))
     if path == "/api/daw/mpe":
@@ -1520,6 +2314,9 @@ def handle_get(path, q, token):
     if path == "/api/daw/generate/status":
         from hypnomix.app import daw_generate as DG
         return 200, DG.get_status()
+    if path.startswith("/api/daw/groove_drummer/"):
+        from hypnomix.app import daw_groove_drummer as DGD
+        return DGD.handle_get(path, q)
     return None
 
 
@@ -1899,8 +2696,9 @@ def _run_loopset_json(
             argv += ["--variations", str(variations)]
     else:
         return None
+    from hypnomix.core import tools
     proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=180, stdin=subprocess.DEVNULL)
+                          timeout=180, stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip()
         if "unrecognized arguments" in err and ("--json" in err or "--rows" in err):
@@ -2636,7 +3434,8 @@ def arranger_post(body):
 
 def handle_post(path, body):
     """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
-    if path == "/api/daw/start":
+    if path in ("/api/daw/start", "/api/daw/engine/start"):
+        _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
     if path == "/api/daw/save":
         st = ENGINE.save()
@@ -2662,6 +3461,30 @@ def handle_post(path, body):
         return _unsaved(body) or (200, ENGINE.stop())
     if path == "/api/daw/restart":
         return _unsaved(body) or (200, ENGINE.restart())
+    if path == "/api/daw/autosave":
+        return autosave_handle(body)
+    if path == "/api/daw/device-presets":
+        return device_presets_handle(body)
+    if path == "/api/daw/export-prepare":
+        return export_prepare_handle(body)
+    if path == "/api/daw/export-finalize":
+        return export_finalize_handle(body)
+    if path == "/api/daw/pick-path":
+        return 200, pick_path(_text(body, "mode", required=False) or "open", initial_dir=_text(body, "initial_dir", required=False))
+    if path == "/api/daw/reveal":
+        return 200, reveal_path(_text(body, "path", required=False))
+    if path == "/api/daw/demo-session":
+        guard = _unsaved(body)
+        if guard is not None:
+            return guard
+        try:
+            from hypnomix.app.daw_demo_edm import ensure_edm_demo_session
+        except ImportError as e:
+            return 503, {"error": f"EDM demo session builder is not available: {e}"}
+        edm_path = ensure_edm_demo_session()
+        if ENGINE.binary() is None and ENGINE.mode != "attached":
+            return 200, {"ok": False, "offline": True, "path": str(edm_path), "connected": False, "state": "stopped"}
+        return 200, ENGINE.open(str(edm_path))
     if path == "/api/daw/open":
         target = _text(body, "path")
         snapshot(target)                              # a path that is not a session is refused before anything is asked or saved
@@ -2672,8 +3495,10 @@ def handle_post(path, body):
         ENGINE.check_new(folder, name)                # a name that cannot be used is refused before anything is asked or saved
         return _unsaved(body) or (200, ENGINE.new_session(folder, name, template=template))
     if path == "/api/daw/import":                     # another DAW's project -> a new session (a job; the page polls)
-        return 200, import_start(_text(body, "path"), _text(body, "out", required=False),
-                                 allow_outside=body.get("allow_outside") is True)
+        kw = {"allow_outside": body.get("allow_outside") is True}
+        if "mode" in body and body.get("mode") is not None:
+            kw["mode"] = str(body.get("mode"))
+        return 200, import_start(_text(body, "path"), _text(body, "out", required=False), **kw)
     if path == "/api/daw/plugins":                    # what each plug-in is, and what its own files declare (daw_plugins.py)
         if not ENGINE.connected():
             return 200, {"what": {}, "meta": {}}
@@ -2732,6 +3557,9 @@ def handle_post(path, body):
     if path == "/api/daw/generate":
         from hypnomix.app import daw_generate as DG
         return 200, DG.generate(body)
+    if path.startswith("/api/daw/groove_drummer/"):
+        from hypnomix.app import daw_groove_drummer as DGD
+        return DGD.handle_post(path, body, session_ref())
     return None
 
 
@@ -2747,9 +3575,9 @@ def session_ref():
 
 _ENTRANCER_STATE = {
     "bus": "master",
-    "preset": "trance_drift",
+    "preset": "clean_flat",
     "bpm": 124.0,
-    "trance": 0.5,
+    "trance": 0.0,
     "mix": 1.0,
     "iso_low": 1.0,
     "iso_mid": 1.0,
@@ -2760,19 +3588,24 @@ _ENTRANCER_STATE = {
     "kill_mid": False,
     "kill_high": False,
     "filter_pos": 0.0,
-    "filter_res": 0.25,
-    "filter_drift": 0.20,
-    "drift_bars": 16,
+    "filter_res": 0.0,
+    "filter_drift": 0.0,
+    "filter_mix": 1.0,
+    "drift_bars": 16.0,
     "washout": 0.0,
-    "reverb_mix": 0.20,
+    "reverb_mix": 0.0,
     "reverb_size": 0.70,
-    "delay_mix": 0.15,
+    "delay_mix": 0.0,
     "delay_fb": 0.45,
     "delay_mode": "pingpong",
     "delay_div": "3/16",
-    "phaser_mix": 0.10,
-    "width_mod": 0.15,
+    "delay_drums_only": False,
+    "phaser_mix": 0.0,
+    "width_mod": 0.0,
     "pump_depth": 0.0,
+    "pump_mix": 1.0,
+    "saturation": 0.0,
+    "distortion": 0.0,
     "warmth": 0.0,
     "drop_armed": False,
 }
@@ -2819,11 +3652,40 @@ def entrancer_post(body):
                 f = float(v)
                 if f != f or f in (float("inf"), float("-inf")):
                     raise ValueError
+                if k == "bpm":
+                    if f <= 0.0:
+                        raise ValueError
+                    f = max(20.0, min(400.0, f))
+                elif k == "drift_bars":
+                    if f <= 0.0:
+                        raise ValueError
+                    f = max(0.25, min(512.0, f))
                 staged[k] = int(f) if isinstance(cur, int) else f
             else:
                 staged[k] = str(v)[:32]
         except (TypeError, ValueError):
             raise ValueError(f"{k}: bad value")
+
+    samples = body.get("samples")
+    x = None
+    sr = 44100
+    downbeat_s = 0.0
+    if samples is not None:
+        import numpy as np
+        try:
+            x = np.asarray(samples, dtype=np.float64)
+            sr = int(body.get("sr") or 44100)
+            downbeat_s = float(body.get("downbeat_s") or 0.0)
+        except (TypeError, ValueError):
+            raise ValueError("samples: bad value")
+        if downbeat_s != downbeat_s or downbeat_s in (float("inf"), float("-inf")):
+            raise ValueError("downbeat_s: bad value")
+        if x.ndim == 1:
+            x = np.stack([x, x], axis=1)
+        if x.ndim != 2 or x.shape[1] != 2 or not 8000 <= sr <= 192000 or x.shape[0] > sr * 30:
+            raise ValueError("samples: mono or stereo, at most 30 s, sr 8000-192000")
+        if x.size and not bool(np.all(np.isfinite(x))):
+            raise ValueError("samples: non-finite value")
 
     _ENTRANCER_STATE.update(staged)
     if owner is not None:                             # only DJ Mode's own engine link says who owns the live values
@@ -2831,51 +3693,59 @@ def entrancer_post(body):
                                plugin_index=pix if owner == "engine" else None)
     # the reply never pushes values back to DJ Mode: while the engine owns them this is a mirror for the offline render
     out = _entrancer_reply()
-    samples = body.get("samples")
-    if samples is not None:
+    if x is not None:
         import numpy as np
         from hypnomix.session import entrancer_fx
-        x = np.asarray(samples, dtype=np.float64)
-        if x.ndim == 1:
-            x = np.stack([x, x], axis=1)
-        sr = int(body.get("sr") or 44100)
-        if x.ndim != 2 or x.shape[1] != 2 or not 8000 <= sr <= 192000 or x.shape[0] > sr * 30:
-            raise ValueError("samples: mono or stereo, at most 30 s, sr 8000-192000")
-        bpm = float(_ENTRANCER_STATE.get("bpm") or 124.0)
-        downbeat_s = float(body.get("downbeat_s") or 0.0)
-        render_kw = {
-            "trance": float(_ENTRANCER_STATE["trance"]),
-            "mix": float(_ENTRANCER_STATE["mix"]),
-            "keep_lows": bool(_ENTRANCER_STATE["keep_lows"]),
-            "keep_lows_hz": float(_ENTRANCER_STATE["keep_lows_hz"]),
-            "filter_pos": float(_ENTRANCER_STATE["filter_pos"]),
-            "filter_res": float(_ENTRANCER_STATE["filter_res"]),
-            "filter_drift": float(_ENTRANCER_STATE["filter_drift"]),
-            "drift_bars": float(_ENTRANCER_STATE["drift_bars"]),
-            "washout": float(_ENTRANCER_STATE["washout"]),
-            "reverb_mix": float(_ENTRANCER_STATE["reverb_mix"]),
-            "reverb_size": float(_ENTRANCER_STATE["reverb_size"]),
-            "delay_mix": float(_ENTRANCER_STATE["delay_mix"]),
-            "delay_fb": float(_ENTRANCER_STATE["delay_fb"]),
-            "delay_mode": str(_ENTRANCER_STATE["delay_mode"]),
-            "delay_div": str(_ENTRANCER_STATE["delay_div"]),
-            "phaser_mix": float(_ENTRANCER_STATE["phaser_mix"]),
-            "width_mod": float(_ENTRANCER_STATE["width_mod"]),
-            "pump_depth": float(_ENTRANCER_STATE["pump_depth"]),
-            "warmth": float(_ENTRANCER_STATE["warmth"]),
-        }
-        # Apply 3-band isolator gains / kill switches on top of entrancer_fx.render
-        y = entrancer_fx.render(x, sr, bpm, downbeat_s=downbeat_s, **render_kw)
-        g_low = 0.0 if _ENTRANCER_STATE["kill_low"] else float(_ENTRANCER_STATE["iso_low"])
-        g_mid = 0.0 if _ENTRANCER_STATE["kill_mid"] else float(_ENTRANCER_STATE["iso_mid"])
-        g_high = 0.0 if _ENTRANCER_STATE["kill_high"] else float(_ENTRANCER_STATE["iso_high"])
-        if (g_low, g_mid, g_high) != (1.0, 1.0, 1.0):
-            # Simple 3-band FFT isolator split at 250 Hz and 2500 Hz
-            n = y.shape[0]
-            freqs = np.fft.rfftfreq(n, 1.0 / sr)
-            spec = np.fft.rfft(y, axis=0)
-            gain = np.where(freqs < 250.0, g_low, np.where(freqs < 2500.0, g_mid, g_high))
-            y = np.fft.irfft(spec * gain[:, None], n=n, axis=0)
+        bpm = max(20.0, min(400.0, float(_ENTRANCER_STATE.get("bpm") or 124.0)))
+        if x.shape[0] == 0:
+            y = x.copy()
+        else:
+            any_fx = any(abs(float(_ENTRANCER_STATE[k])) > 1e-6 for k in (
+                "filter_pos", "filter_drift", "reverb_mix", "delay_mix",
+                "phaser_mix", "width_mod", "pump_depth", "warmth",
+            ))
+            eff_trance = float(_ENTRANCER_STATE["trance"])
+            if eff_trance <= 1e-6 and any_fx:
+                eff_trance = 1.0
+            render_kw = {
+                "trance": eff_trance,
+                "mix": float(_ENTRANCER_STATE["mix"]),
+                "keep_lows": bool(_ENTRANCER_STATE["keep_lows"]),
+                "keep_lows_hz": float(_ENTRANCER_STATE["keep_lows_hz"]),
+                "filter_pos": float(_ENTRANCER_STATE["filter_pos"]),
+                "filter_res": float(_ENTRANCER_STATE["filter_res"]),
+                "filter_drift": float(_ENTRANCER_STATE["filter_drift"]),
+                "filter_wet": float(_ENTRANCER_STATE["filter_mix"]),
+                "drift_bars": max(0.25, float(_ENTRANCER_STATE["drift_bars"])),
+                "washout": float(_ENTRANCER_STATE["washout"]),
+                "reverb_mix": float(_ENTRANCER_STATE["reverb_mix"]),
+                "reverb_size": float(_ENTRANCER_STATE["reverb_size"]),
+                "delay_mix": float(_ENTRANCER_STATE["delay_mix"]),
+                "delay_fb": float(_ENTRANCER_STATE["delay_fb"]),
+                "delay_mode": str(_ENTRANCER_STATE["delay_mode"]),
+                "delay_div": str(_ENTRANCER_STATE["delay_div"]),
+                "delay_drums_only": bool(_ENTRANCER_STATE["delay_drums_only"]),
+                "phaser_mix": float(_ENTRANCER_STATE["phaser_mix"]),
+                "width_mod": float(_ENTRANCER_STATE["width_mod"]),
+                "pump_depth": float(_ENTRANCER_STATE["pump_depth"]),
+                "pump_mix": float(_ENTRANCER_STATE["pump_mix"]),
+                "saturation": float(_ENTRANCER_STATE["saturation"]),
+                "distortion": float(_ENTRANCER_STATE["distortion"]),
+                "warmth": float(_ENTRANCER_STATE["warmth"]),
+            }
+            # Apply 3-band isolator gains / kill switches on top of entrancer_fx.render
+            y = entrancer_fx.render(x, sr, bpm, downbeat_s=downbeat_s, **render_kw)
+            g_low = 0.0 if _ENTRANCER_STATE["kill_low"] else float(_ENTRANCER_STATE["iso_low"])
+            g_mid = 0.0 if _ENTRANCER_STATE["kill_mid"] else float(_ENTRANCER_STATE["iso_mid"])
+            g_high = 0.0 if _ENTRANCER_STATE["kill_high"] else float(_ENTRANCER_STATE["iso_high"])
+            if (g_low, g_mid, g_high) != (1.0, 1.0, 1.0):
+                # Simple 3-band FFT isolator split at 250 Hz and 2500 Hz
+                n = y.shape[0]
+                freqs = np.fft.rfftfreq(n, 1.0 / sr)
+                spec = np.fft.rfft(y, axis=0)
+                gain = np.where(freqs < 250.0, g_low, np.where(freqs < 2500.0, g_mid, g_high))
+                y = np.fft.irfft(spec * gain[:, None], n=n, axis=0)
+            y = np.nan_to_num(y, nan=0.0, posinf=1.0, neginf=-1.0)
         out["rms_in"] = float(np.sqrt(np.mean(x * x))) if x.size else 0.0
         out["rms_out"] = float(np.sqrt(np.mean(y * y))) if y.size else 0.0
         out["samples"] = y.tolist()
@@ -3001,8 +3871,9 @@ def import_out(project):
     return import_project.default_out(project)
 
 
-def import_start(project, out=None, allow_outside=False):
-    from hypnomix.project import import_project
+def import_start(project, out=None, allow_outside=False, mode="full"):
+    from hypnomix.project import import_project, stem_import
+    mode = stem_import.normalize_mode(mode)
     p = Path(project).expanduser()
     if not p.exists():
         raise ValueError(f"{project}: no such project")
@@ -3018,13 +3889,15 @@ def import_start(project, out=None, allow_outside=False):
         if any(j["state"] == "running" for j in IMPORT_JOBS.values()):
             raise ValueError("an import is already running: wait for it to finish")
         job = secrets.token_hex(6)
-        IMPORT_JOBS[job] = dict(state="running", project=str(p), out=str(target), started=time.time())
+        IMPORT_JOBS[job] = dict(state="running", project=str(p), out=str(target), mode=mode, started=time.time())
         for old in sorted(IMPORT_JOBS, key=lambda k: IMPORT_JOBS[k]["started"])[:-IMPORT_KEEP]:
             IMPORT_JOBS.pop(old, None)
 
     def run():
         try:
-            f, rep, summary = import_project.convert(p, target, log=lambda *a: None, allow_outside=allow_outside)
+            f, rep, summary = import_project.convert(
+                p, target, log=lambda *a: None, allow_outside=allow_outside, mode=mode
+            )
             IMPORT_JOBS[job].update(state="done", session=str(f), report=str(rep), summary=summary, error=None)
         except SystemExit as e:
             if IMPORT_JOBS[job]["state"] == "running":
@@ -3033,14 +3906,14 @@ def import_start(project, out=None, allow_outside=False):
             if IMPORT_JOBS[job]["state"] == "running":
                 IMPORT_JOBS[job].update(state="failed", error=f"{type(e).__name__}: {e}")
     threading.Thread(target=run, name="hypnomix-import", daemon=True).start()
-    return dict(job=job, state="running", out=str(target))
+    return dict(job=job, state="running", out=str(target), mode=mode)
 
 
 def import_status(job):
     j = IMPORT_JOBS.get(job or "")
     if j is None:
         return dict(state="unknown", error="no such import")
-    out = {k: j.get(k) for k in ("state", "out", "session", "summary", "error")}
+    out = {k: j.get(k) for k in ("state", "out", "session", "summary", "error", "mode")}
     if j.get("report") and j["state"] == "done":
         try:
             out["report"] = Path(j["report"]).read_text(encoding="utf-8")[:20000]
@@ -3225,6 +4098,8 @@ def start_for_app(session=None):
             tidy_uploads()                             # what an earlier run left
         except Exception:
             pass
+        if _PAUSED_FOR_M4L:
+            return
         try:
             ENGINE.start(session=session or last_session())   # no --session: the one open when the app last quit
         except ValueError as e:                        # a --session that is not a session: say so in the DAW view

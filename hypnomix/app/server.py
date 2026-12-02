@@ -146,7 +146,7 @@ def popen_job(argv):
     kw = dict(cwd=str(work()), text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
               stderr=subprocess.STDOUT, env=cli_env())
     if os.name == "nt":
-        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         kw["start_new_session"] = True
     return subprocess.Popen([sys.executable, "-u", "-m", "hypnomix.cli", *argv], **kw)
@@ -157,7 +157,8 @@ def kill_tree(p, wait=3.0):
     if p is None:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        from hypnomix.core import tools
+        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, **tools.no_window_kwargs())
         return
     try:
         os.killpg(p.pid, signal.SIGTERM)                       # the group was started by popen_job: its id is the child's
@@ -542,7 +543,7 @@ def scans():
 
 _HELP = {}
 _HELP_LOCK = threading.Lock()
-FAVICON_SVG = b'<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="60" height="60" rx="13" fill="#f2eee6" stroke="#3b2f2b" stroke-opacity=".22" stroke-width="1"/><path d="M32.0 20.6L34.1 20.7L36.1 21.1L38.1 21.7L39.9 23.0L41.3 24.6L43.0 26.1L43.9 28.1L44.0 30.4L44.8 32.6L44.7 34.9L43.4 36.9L42.9 39.2L41.9 41.4L39.6 42.4" fill="none" stroke="#8e3f3f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M39.6 42.4L37.8 44.0L35.8 45.7L33.2 45.3L30.8 45.5L28.1 46.1L25.9 44.6L23.9 43.2L21.2 42.3L19.8 40.1L19.0 37.5L17.2 35.4L16.7 32.7L17.6 30.1L17.3 27.2" fill="none" stroke="#d0837d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.3 27.2L18.0 24.5L20.3 22.7L21.7 20.2L23.6 17.9L26.6 17.5L29.2 16.4L32.0 15.2L34.9 16.2L37.6 17.0L40.8 17.2L43.0 19.4L44.8 21.8L47.4 23.7L48.5 26.6" fill="none" stroke="#c99a3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M48.5 26.6L48.5 29.8L49.7 32.8L49.5 36.0L47.7 38.7L47.0 41.9L45.4 44.8L42.4 46.3L39.9 48.3L37.1 50.3L33.6 50.1L30.4 50.3L26.8 50.7L23.8 49.0L21.1 47.0" fill="none" stroke="#5f8f92" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.1 47.0L17.7 45.7L15.8 42.7L14.6 39.4L12.5 36.5L11.9 32.9L12.9 29.4L12.7 25.7L13.8 22.2L16.5 19.7L18.5 16.6L21.1 13.8L24.9 13.0L28.3 11.7L32.0 10.4" fill="none" stroke="#6f93ab" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M32.0 10.4L35.7 11.4L39.3 12.5L43.3 13.1L46.2 15.8L48.5 18.8L51.7 21.4L53.1 25.1L53.3 29.1L54.5 33.0L54.2 37.1L52.2 40.6L51.0 44.5L48.9 48.1L45.2 50.2" fill="none" stroke="#b07aa1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M45.2 50.2L42.0 52.7L38.3 55.0L34.1 54.9L29.9 55.1L25.5 55.4L21.7 53.3L18.2 50.9L14.2 49.0L11.7 45.4L10.2 41.3L7.8 37.5L7.1 33.1L8.1 28.8L8.2 24.3" fill="none" stroke="#8e3f3f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.2 24.3L9.6 20.0L12.7 16.6L15.4 13.0L18.7 9.8L23.1 8.3L27.4 6.9L32.0 5.8L36.6 6.6L41.1 7.7L45.6 9.3L49.4 12.1L52.7 15.5L55.5 19.3L57.5 23.7" fill="none" stroke="#d0837d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="32" r="9.1" fill="#3b2f2b"/><circle cx="32" cy="32" r="6.9" fill="#433733" stroke="#5c504b" stroke-width="1.3"/><circle cx="32" cy="32" r="3.3" fill="#2b221f"/><path d="M30.3 31.3A2.0 2.0 0 0 1 31.6 30.1" fill="none" stroke="#f2eee6" stroke-width="1.0" stroke-linecap="round"/></svg>'
+FAVICON_SVG = b'<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32.0 20.6L34.1 20.7L36.1 21.1L38.1 21.7L39.9 23.0L41.3 24.6L43.0 26.1L43.9 28.1L44.0 30.4L44.8 32.6L44.7 34.9L43.4 36.9L42.9 39.2L41.9 41.4L39.6 42.4" fill="none" stroke="#8e3f3f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M39.6 42.4L37.8 44.0L35.8 45.7L33.2 45.3L30.8 45.5L28.1 46.1L25.9 44.6L23.9 43.2L21.2 42.3L19.8 40.1L19.0 37.5L17.2 35.4L16.7 32.7L17.6 30.1L17.3 27.2" fill="none" stroke="#d0837d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.3 27.2L18.0 24.5L20.3 22.7L21.7 20.2L23.6 17.9L26.6 17.5L29.2 16.4L32.0 15.2L34.9 16.2L37.6 17.0L40.8 17.2L43.0 19.4L44.8 21.8L47.4 23.7L48.5 26.6" fill="none" stroke="#c99a3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M48.5 26.6L48.5 29.8L49.7 32.8L49.5 36.0L47.7 38.7L47.0 41.9L45.4 44.8L42.4 46.3L39.9 48.3L37.1 50.3L33.6 50.1L30.4 50.3L26.8 50.7L23.8 49.0L21.1 47.0" fill="none" stroke="#5f8f92" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.1 47.0L17.7 45.7L15.8 42.7L14.6 39.4L12.5 36.5L11.9 32.9L12.9 29.4L12.7 25.7L13.8 22.2L16.5 19.7L18.5 16.6L21.1 13.8L24.9 13.0L28.3 11.7L32.0 10.4" fill="none" stroke="#6f93ab" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M32.0 10.4L35.7 11.4L39.3 12.5L43.3 13.1L46.2 15.8L48.5 18.8L51.7 21.4L53.1 25.1L53.3 29.1L54.5 33.0L54.2 37.1L52.2 40.6L51.0 44.5L48.9 48.1L45.2 50.2" fill="none" stroke="#b07aa1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M45.2 50.2L42.0 52.7L38.3 55.0L34.1 54.9L29.9 55.1L25.5 55.4L21.7 53.3L18.2 50.9L14.2 49.0L11.7 45.4L10.2 41.3L7.8 37.5L7.1 33.1L8.1 28.8L8.2 24.3" fill="none" stroke="#8e3f3f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.2 24.3L9.6 20.0L12.7 16.6L15.4 13.0L18.7 9.8L23.1 8.3L27.4 6.9L32.0 5.8L36.6 6.6L41.1 7.7L45.6 9.3L49.4 12.1L52.7 15.5L55.5 19.3L57.5 23.7" fill="none" stroke="#d0837d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="32" r="9.1" fill="#3b2f2b"/><circle cx="32" cy="32" r="6.9" fill="#433733" stroke="#5c504b" stroke-width="1.3"/><circle cx="32" cy="32" r="3.3" fill="#2b221f"/><path d="M30.3 31.3A2.0 2.0 0 0 1 31.6 30.1" fill="none" stroke="#f2eee6" stroke-width="1.0" stroke-linecap="round"/></svg>'
 
 
 def command_help(cmd):
@@ -551,7 +552,8 @@ def command_help(cmd):
         cached = _HELP.get(cmd)
     if cached is not None:
         return cached
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", cmd, "-h"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=cli_env())
+    from hypnomix.core import tools
+    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", cmd, "-h"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=cli_env(), **tools.no_window_kwargs())
     text = (r.stdout + r.stderr)[-12000:]
     with _HELP_LOCK:
         _HELP[cmd] = text
@@ -2059,6 +2061,29 @@ def gzip_body(body, ctype, accept):
     return None
 
 
+_M4L_EXACT = frozenset({"/m4l-chat", "/m4l-chat/"})
+_M4L_PREFIXES = (
+    "/api/m4l/",
+    "/api/live/",
+    "/api/probe/",
+    "/api/align/",
+    "/api/master/",
+    "/api/ab/",
+)
+_DAW_MOD = None
+
+
+def _pause_for_m4l_if_needed(path):
+    """Shut down `hypnomix-engine` asynchronously whenever any Max for Live endpoint connects."""
+    global _DAW_MOD
+    if path in _M4L_EXACT or path.startswith(_M4L_PREFIXES):
+        dw = _DAW_MOD
+        if dw is None:
+            from hypnomix.app import daw as dw
+            _DAW_MOD = dw
+        dw.pause_engine_for_m4l("m4l")
+
+
 def make_handler(port):
     from hypnomix.app.ui import PAGE
     origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
@@ -2172,7 +2197,22 @@ def make_handler(port):
                     return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
                 if AC.ask_code_enabled() and AC.route_requires_token("GET", u.path) and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
-                if u.path == "/daw" or u.path.startswith("/daw/") or u.path in ("/api/daw/state", "/api/daw/import", "/api/daw/mpe", "/api/daw/audio", "/api/daw/generate/status"):   # DAW mode (an import's status needs its random job id)
+                if u.path in ("/m4l-chat", "/m4l-chat/") and AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
+                    AC.issue_unlock_code(port=port)
+                    nonce = secrets.token_urlsafe(16)
+                    return self.send(200, AC.unlock_page("/", nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
+                _pause_for_m4l_if_needed(u.path)
+                if u.path in ("/m4l-chat", "/m4l-chat/") or u.path.startswith("/api/m4l/"):
+                    from hypnomix.app import m4l_chat_ui as MCU
+                    r = MCU.handle_get(u.path, q, TOKEN)
+                    if r:
+                        if u.path in ("/m4l-chat", "/m4l-chat/") and not AC.has_valid_cookie(self.headers):
+                            r = list(r)
+                            while len(r) < 4:
+                                r.append(None)
+                            r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
+                        return self.send(*r)
+                if u.path == "/daw" or u.path.startswith("/daw/") or u.path.startswith("/api/daw/"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
                     if r:
@@ -2223,8 +2263,9 @@ def make_handler(port):
                     kind = source_kind(src, (read_scan_json(d) or {}).get("mode", ""))
                     note = ""
                     try:
+                        from hypnomix.core import tools
                         r = subprocess.run([sys.executable, "-m", "hypnomix.cli", "history", str(d), "--json"], cwd=str(work()),
-                                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, env=cli_env())
+                                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, env=cli_env(), **tools.no_window_kwargs())
                         h = json.loads(r.stdout)
                     except (OSError, ValueError, subprocess.TimeoutExpired):
                         h = read_json(d / "history" / "history.json", {"versions": []}) or {"versions": []}
@@ -2423,6 +2464,8 @@ def make_handler(port):
                     return self.send(200, {"unlocked": True}, extra={"Set-Cookie": AC.session_cookie_header(sid)})
                 if u.path in ("/api/probe/start", "/api/probe/stop") and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
+                if not AC.route_requires_token("POST", u.path) or AC.is_authorized(self.headers, TOKEN):
+                    _pause_for_m4l_if_needed(u.path)
                 # the device (inside Live) may step through findings and record decisions; nothing is applied by these
                 if u.path == "/api/live/step":
                     live_step(whole(body.get("delta", 1), "delta", -1000, 1000), bool(body.get("undecided")))
@@ -2444,6 +2487,18 @@ def make_handler(port):
                         except ValueError as e:
                             return self.send(400, dict(live_current(), error=str(e)))
                     return self.send(200, live_current())
+                if u.path in ("/api/m4l/context", "/api/m4l/ack"):
+                    from hypnomix.app import m4l_chat_ui as MCU
+                    r = MCU.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path in ("/api/m4l/groove_drummer/analyze_seed", "/api/m4l/groove_drummer/build_kit"):
+                    from hypnomix.app import daw_groove_drummer as DGD
+                    mapped = "/api/daw/groove_drummer/analyze_seed" if u.path.endswith("/analyze_seed") else "/api/daw/groove_drummer/generate"
+                    safe_body = dict(body, apply_to_engine=False)
+                    r = DGD.handle_post(mapped, safe_body, None)
+                    if r:
+                        return self.send(*r)
                 if u.path.startswith("/api/master/chain"):
                     from hypnomix.app import masterchain as MC
                     r = MC.handle_post(u.path, body)
@@ -2485,6 +2540,12 @@ def make_handler(port):
                     return self.send(200, {"capture": str(f)})
                 if not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
+                if u.path == "/api/app/shutdown":
+                    from hypnomix.app import daw as DW
+                    DW.ENGINE.shutdown()
+                    httpd = self.server
+                    threading.Thread(target=httpd.shutdown, daemon=True).start()
+                    return self.send(200, {"ok": True})
                 if u.path.startswith("/api/wiki/"):        # the Wiki tab: edit, publish, live copy on or off
                     from hypnomix.app import wiki as WK
                     r = WK.handle_post(u.path, body)
@@ -2530,6 +2591,11 @@ def make_handler(port):
                 if u.path.startswith("/api/daw/"):         # DAW mode: start, stop, restart the engine, open / new session
                     from hypnomix.app import daw as DW
                     r = DW.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/m4l/"):         # Max for Live floating AI Assistant chat & LiveAPI approval queue
+                    from hypnomix.app import m4l_chat_ui as MCU
+                    r = MCU.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/chat/"):        # the Assistant tab (needs the page's token, like the rest)
@@ -2783,6 +2849,7 @@ def main():
     ap.add_argument("--home", help="where scans are kept (default ~/Documents/Hypnomix)")
     ap.add_argument("--daw", action="store_true", default=os.environ.get("HYPNOMIX_DAW") == "1",
                     help="DAW mode: open the DAW view first and start the HypnoMix Studio engine (or use a running HypnoMix Studio window); HypnoMix Studio is an add-on from Setup, for Apple-silicon Macs only so far, so this needs an engine that was added or one you already have")
+    ap.add_argument("--no-daw", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--session", help="DAW mode: the session (.ardour, or its folder) to open in the engine")
     a = ap.parse_args()
     if a.home:
@@ -2811,6 +2878,8 @@ def main():
     for sig in ("SIGTERM", "SIGHUP"):                            # (the Mac app quits its server with SIGTERM)
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), lambda *_: sys.exit(0))
+    if not a.daw and not a.no_daw and os.environ.get("HYPNOMIX_DAW") != "0" and DW.find_engine() is not None:
+        a.daw = True
     if a.daw or a.session:
         DW.start_for_app(a.session)
     url = f"http://127.0.0.1:{a.port}/" + ("daw/" if a.daw or a.session else "")

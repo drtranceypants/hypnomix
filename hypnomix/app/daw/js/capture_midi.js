@@ -11,7 +11,7 @@
   'use strict';
   const HX = (window.HX = window.HX || {});
   /* the app's real globals: HX.S (store.js: session, ui, history) and HX.T (transport.js: playing, stopBeat, anchorBeat) */
-  const getS = () => HX.S || HX.state;
+  const getS = () => HX.S;
   const allTracks = () => {
     if (HX.allTracks) return HX.allTracks();
     const st = getS();
@@ -371,6 +371,7 @@
   /* ── Top bar buttons ── */
   let btnKbd = null;
   let btnCap = null;
+  let btnCapTop = null;
 
   function syncButtons() {
     if (btnKbd) {
@@ -378,24 +379,26 @@
       btnKbd.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       btnKbd.title = 'Computer MIDI Keyboard (' + (enabled ? 'ON' : 'OFF') + ' · C' + octave + ' · vel ' + velocity + ')';
     }
-    if (btnCap) {
-      const hasNotes = buffer.length > 0 || active.size > 0;
-      btnCap.classList.toggle('has-notes', hasNotes);
-    }
+    const hasNotes = buffer.length > 0 || active.size > 0;
+    if (btnCap) btnCap.classList.toggle('has-notes', hasNotes);
+    if (btnCapTop && btnCapTop !== btnCap) btnCapTop.classList.toggle('has-notes', hasNotes);
   }
 
   function mount() {
     if (typeof document === 'undefined') return;
     btnKbd = document.getElementById('btnMidiKbd');
     btnCap = document.getElementById('btnCaptureMidi');
+    btnCapTop = document.getElementById('btnCaptureMidiTop');
     if (btnKbd && !btnKbd._hxMidiKbdBound) {
       btnKbd._hxMidiKbdBound = true;
       btnKbd.addEventListener('click', () => toggle());
     }
-    if (btnCap && !btnCap._hxCaptureMidiBound) {
-      btnCap._hxCaptureMidiBound = true;
-      btnCap.addEventListener('click', () => { captureMidi(); });
-    }
+    [btnCap, btnCapTop].forEach((b) => {
+      if (b && !b._hxCaptureMidiBound) {
+        b._hxCaptureMidiBound = true;
+        b.addEventListener('click', () => { captureMidi(); });
+      }
+    });
     syncButtons();
   }
 

@@ -66,9 +66,9 @@
     return r ? r.chains.find((c) => c.id === chainId) || null : null;
   }
 
-  function emitChange(t, action, detail) {
+  function emitChange(t, action, detail, skipRender) {
     if (HX.emit) HX.emit('rack-change', Object.assign({ trackId: t.id, action }, detail || {}));
-    if (HX.renderDevices) HX.renderDevices();
+    if (!skipRender && HX.renderDevices) HX.renderDevices();
   }
 
   function dispatchEngine(tool, args, busFallback) {
@@ -145,7 +145,7 @@
     return c;
   }
 
-  function setGainDb(t, chainId, gainDb) {
+  function setGainDb(t, chainId, gainDb, skipRender) {
     const c = findChain(t, chainId);
     if (!c) return null;
     c.gainDb = Math.round(clamp(gainDb, GAIN_MIN, GAIN_MAX) * 10) / 10;
@@ -154,11 +154,11 @@
       { track_id: String(t.id), chain_id: c.id, gain_db: c.gainDb },
       c.busId ? { tool: 'track_set_send_level_db', args: { id: String(t.id), send_id: String(c.busId), db: c.gainDb } } : null
     );
-    emitChange(t, 'gain', { chainId: c.id, gainDb: c.gainDb });
+    emitChange(t, 'gain', { chainId: c.id, gainDb: c.gainDb }, skipRender);
     return c;
   }
 
-  function setPan(t, chainId, pan) {
+  function setPan(t, chainId, pan, skipRender) {
     const c = findChain(t, chainId);
     if (!c) return null;
     c.pan = Math.round(clamp(pan, -1, 1) * 100) / 100;
@@ -167,7 +167,7 @@
       { track_id: String(t.id), chain_id: c.id, pan: c.pan },
       c.busId ? { tool: 'track_set_pan', args: { id: String(c.busId), value: c.pan } } : null
     );
-    emitChange(t, 'pan', { chainId: c.id, pan: c.pan });
+    emitChange(t, 'pan', { chainId: c.id, pan: c.pan }, skipRender);
     return c;
   }
 
@@ -222,7 +222,14 @@
         oninput: (ev) => {
           const val = parseFloat(ev.target.value);
           gainVal.textContent = formatGain(val);
-          setGainDb(t, c.id, val);
+          setGainDb(t, c.id, val, true);
+        },
+        onchange: (ev) => {
+          const val = parseFloat(ev.target.value);
+          const next = Math.round(clamp(val, GAIN_MIN, GAIN_MAX) * 10) / 10;
+          gainVal.textContent = formatGain(next);
+          if (c.gainDb !== next) setGainDb(t, c.id, val);
+          else emitChange(t, 'gain', { chainId: c.id, gainDb: c.gainDb });
         },
       });
       const panInput = h('input.rack-slider.rack-pan', {
@@ -236,7 +243,14 @@
         oninput: (ev) => {
           const val = parseFloat(ev.target.value);
           panVal.textContent = formatPan(val);
-          setPan(t, c.id, val);
+          setPan(t, c.id, val, true);
+        },
+        onchange: (ev) => {
+          const val = parseFloat(ev.target.value);
+          const next = Math.round(clamp(val, -1, 1) * 100) / 100;
+          panVal.textContent = formatPan(next);
+          if (c.pan !== next) setPan(t, c.id, val);
+          else emitChange(t, 'pan', { chainId: c.id, pan: c.pan });
         },
       });
       const delBtn = r.chains.length > 1

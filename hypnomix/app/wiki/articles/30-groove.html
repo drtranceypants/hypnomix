@@ -1,8 +1,8 @@
 <!--
-title: Groove pool
-sub: hypnomix groove · extract a 1- or 2-bar groove from MIDI or audio and apply it gently in Live, REAPER or HypnoMix Studio
+title: Groove pool and Groove Drummer
+sub: hypnomix groove &amp; Groove Drummer · extract and apply pocket feel, or build a humanized full-song drum performance in Studio and Live
 group: How-to
-teaser: Extract per-16th timing offsets and velocity accents from any MIDI clip or audio file, save them in your HypnoMix folder, and apply them gently to MIDI in Ableton Live, REAPER or HypnoMix Studio without hard-quantising.
+teaser: Extract per-16th timing offsets and velocity accents with hypnomix groove, or open Groove Drummer in HypnoMix Studio (and Ableton Live) to generate humanized multi-section drum arrangements, extract Seed Groove DNA from MIDI or audio clips, and slice audio loops into playable SFZ/SF2 drum kits.
 -->
 <div class="prose paper">
       <p><b>What a groove is.</b> A groove is a 1- or 2-bar template on a 16th-note grid: how far each 16th slot sits ahead of or behind the straight grid (in beats) and how loudly it is accented relative to the clip's mean velocity. Saved grooves live as small JSON files in your HypnoMix folder (<code>~/.hypnomix/grooves/</code>, or <code>$HYPNOMIX_HOME/grooves/</code>). A groove saved under a name that is taken gets a number (<code>swing-16-2</code>), so an earlier groove is never replaced.</p>
@@ -19,4 +19,12 @@ hypnomix groove apply --region 45 --groove swing-16 --timing 0.5</pre>
       <pre>hypnomix groove list
 hypnomix groove show swing-16</pre>
       <p><b>HypnoMix Studio undo.</b> All note moves for a region go to the open HypnoMix Studio engine in one <code>midi_note_edit</code> call, so one undo step puts them all back.</p>
+
+      <h3>Groove Drummer (HypnoMix Studio &amp; Ableton Live)</h3>
+      <p>Click <b>Groove Drummer</b> in HypnoMix Studio's Arrangement or Session toolbar (or open <b>Create ▾ → Groove Drummer</b>) to launch the virtual session drummer, Seed Groove DNA extractor, and audio-to-kit slicer. In Ableton Live, <code>python -m hypnomix.app.groovedrummerdevice</code> builds the matching <b>HypnoMix Groove Drummer</b> Max for Live MIDI effect.</p>
+      <ul>
+        <li><b>12 studio styles &amp; 4 song structures:</b> pick from <em>Indie Studio Pocket</em>, <em>Neo-Soul / Laid-Back</em>, <em>Golden-Era Boom Bap</em>, <em>70s Funk &amp; Clyde Pocket</em>, <em>Deep / Classic House</em>, <em>Hypnotic Motorik / Kraut</em>, <em>Lo-Fi Chillhop</em>, <em>Modern Pop / Funk-Pop</em>, <em>Amen / Breakbeat Roller</em>, <em>Half-Time / Bounce</em>, <em>60s Soul / Tambourine</em>, and <em>Intimate Slow Ballad</em> across editable <b>Full Song (64b)</b>, <b>Jam Sketch (48b)</b>, <b>Short Hook (24b)</b>, or <b>Endless Pocket (32b)</b> section layouts.</li>
+        <li><b>Human feel &amp; 4-limb realism:</b> shape the performance on the 2D <b>Complexity × Energy</b> X-Y pad with <b>Swing</b>, <b>Laid-Back Pocket (ms)</b> (anchoring beat 1 while laying the backbeat into the pocket), <b>Humanize</b>, and section-end <b>Turnaround Fills</b>, with automatic 4-limb and open-to-closed hi-hat choke rules plus instant browser audition.</li>
+        <li><b>Seed Groove DNA &amp; Audio-to-Kit Slicer:</b> seed the drummer from any MIDI clip or recorded audio drum loop in your session (extracting kick, snare, and hi-hat Groove DNA), then choose <b>Pull Samples From Audio</b> (slicing one-shot WAV hits into an <code>.sfz</code> / <code>.sf2</code> kit inside the session's <code>Samples/GrooveDrummer_…/</code> folder), <b>New Kit</b> (5 built-in multi-velocity SFZ/SF2 kits: <em>Studio Acoustic</em>, <em>Tight Indie Dry</em>, <em>Dusty Boom-Bap</em>, <em>Warm Club</em>, and <em>Vintage 70s</em>), or <b>Keep Current Kit</b>, laying out named section MIDI clips and markers in one undo step.</li>
+      </ul>
     </div>

@@ -31,11 +31,14 @@ def _run_node(script: str) -> dict:
 class TestDawLiveAutoLatch(unittest.TestCase):
     def test_dom_shortcuts_and_docs_present(self):
         index_html = (ROOT / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="btnAutoMode"', index_html)
-        self.assertIn('aria-pressed="false"', index_html)
+        self.assertNotIn('id="btnAutoMode"', index_html)
 
         arrange_js = (JS_DIR / "arrange.js").read_text(encoding="utf-8")
         self.assertIn("#autoModeBtn", arrange_js)
+        self.assertIn("'aria-pressed': 'false'", arrange_js)
+
+        automation_js = (JS_DIR / "automation.js").read_text(encoding="utf-8")
+        self.assertIn("#autoModeBtn", automation_js)
 
         shortcuts_js = (JS_DIR / "shortcuts.js").read_text(encoding="utf-8")
         self.assertIn("binds: ['A']", shortcuts_js)

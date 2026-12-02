@@ -105,11 +105,12 @@ def _copy_to_externals(src: Path, externals_dir: Path) -> Path:
 
 
 def _atomic_write_xml(tree: ET.ElementTree, target: Path) -> None:
+    from hypnomix.core import atomic
     fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(target.parent))
     try:
         with os.fdopen(fd, "wb") as f:
             tree.write(f, encoding="UTF-8", xml_declaration=True)
-        os.replace(tmp_name, target)
+        atomic.replace(tmp_name, target)
     except Exception:
         try:
             os.unlink(tmp_name)

@@ -26,8 +26,15 @@
   min-width: 0 !important;
   flex: 1 1 auto !important;
   height: 100%;
-  min-height: 320px;
   border-color: var(--line2);
+}
+
+.sv-eq-modal-body .sv-root {
+  min-height: 320px;
+}
+
+.dev-win-vis .sv-root.sv-expanded {
+  min-height: 196px;
 }
 
 .sv-eq-modal-body .sv-stage,
@@ -66,6 +73,21 @@
 .sv-spacer {
   flex: 1 1 auto;
   min-width: 4px;
+}
+
+.sv-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sv-readout {
+  margin-left: auto;
+  font: 600 clamp(10px, calc(10.5px * min(1.15, var(--ui-scale, 1))), 11.5px)/1 var(--mono);
+  color: var(--tx1);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sv-tag {
@@ -162,6 +184,7 @@
 .sv-expand-btn {
   padding: 3px 7px;
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 /* Canvas stage + floating HUD */
@@ -185,7 +208,7 @@
 
 .sv-root.sv-expanded .sv-stage {
   flex: 1 1 auto;
-  min-height: 320px;
+  min-height: 164px;
   height: auto;
 }
 .sv-root.sv-expanded .sv-canvas {
@@ -193,7 +216,15 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  min-height: 164px;
+}
+.sv-eq-modal-body .sv-root.sv-expanded .sv-stage,
+.sv-eq-modal-body .sv-root.sv-expanded .sv-canvas {
   min-height: 320px;
+}
+.dev-win-vis .sv-root.sv-expanded .sv-stage,
+.dev-win-vis .sv-root.sv-expanded .sv-canvas {
+  min-height: 164px;
 }
 
 .sv-hud {
@@ -238,7 +269,7 @@
   overflow: hidden;
 }
 
-@media (max-height: 540px) {
+@media (max-height: 680px) {
   .sv-eq-modal {
     overflow-y: auto;
   }
@@ -255,7 +286,7 @@
   border-bottom: 1px solid var(--line);
 }
 .sv-modal-head strong {
-  font-size: var(--fs-s);
+  font-size: clamp(12.5px, calc(13px * min(1.15, var(--ui-scale, 1))), 15px);
   font-weight: 650;
   color: var(--tx0);
   white-space: nowrap;
@@ -293,7 +324,7 @@
 
 .sv-eq-modal-body {
   flex: 1 1 auto;
-  min-height: 320px;
+  min-height: 220px;
   display: flex;
   flex-direction: column;
   padding: 8px 10px 6px;
@@ -417,7 +448,7 @@
   gap: 5px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .sv-eq-band-strip {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -495,6 +526,11 @@
   color: var(--tx1);
   white-space: nowrap;
   overflow: hidden;
+}
+.sv-band-vals span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* Precision Selected Band Inspector Strip */
@@ -612,4 +648,225 @@
 :root[data-scale="xlarge"] .sv-seg-btn {
   padding: 2px 5px;
   font-size: 10.5px;
+}
+
+/* ── Bottom Device Bar minimum comfortable height (>= 220px so controls never squish) ── */
+.app:not(.bottom-min):not([data-view="review"]) .devices,
+.app:not(.bottom-min):not([data-view="review"]) #devices,
+.app:not(.bottom-min):not([data-view="review"]) .bottom-row > .devices {
+  min-height: 220px;
+}
+.bottom-row > .assistant:not(.as-compact-bar) {
+  min-height: 180px;
+}
+
+/* Compact density (128px .. 175px): side-by-side visualizer + wrap/flow controls */
+.devices[data-density="compact"] .dev-head {
+  height: 20px;
+  padding: 0 6px;
+}
+.devices[data-density="compact"] .dev-chain {
+  padding: 3px 6px;
+  overflow-y: hidden;
+}
+.devices[data-density="compact"] .dev {
+  min-height: 0;
+}
+.devices[data-density="compact"] .dev-t {
+  height: 19px;
+  padding: 0 6px;
+}
+.devices[data-density="compact"] .dev-b {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 6px;
+  padding: 3px 6px;
+}
+.devices[data-density="compact"] .sv-root {
+  flex: 0 0 184px;
+  min-width: 176px;
+  max-width: 204px;
+  height: 100%;
+}
+.devices[data-density="compact"] .sv-bar {
+  min-height: 20px;
+  padding: 2px 4px;
+}
+.devices[data-density="compact"] .sv-expand-btn,
+.devices[data-density="skinny"] .sv-expand-btn {
+  position: sticky;
+  right: 0;
+  flex-shrink: 0;
+  margin-left: auto;
+  z-index: 2;
+}
+.devices[data-density="compact"] .sv-stage,
+.devices[data-density="compact"] .sv-canvas {
+  min-height: 52px !important;
+}
+.devices[data-density="compact"] .dev-b .viz,
+.devices[data-density="compact"] .dev-b .viz.real {
+  flex: 0 0 156px;
+  min-width: 140px;
+  max-width: 172px;
+}
+.devices[data-density="compact"] .dev-b > .params,
+.devices[data-density="compact"] .pgroup > .params {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-auto-columns: minmax(58px, max-content);
+  align-content: center;
+  align-items: center;
+  gap: 4px 8px;
+  height: 100%;
+  min-height: 0;
+}
+.devices[data-density="compact"] .dev .knob {
+  width: 24px;
+  height: 24px;
+}
+.devices[data-density="compact"] .param {
+  min-width: 46px;
+}
+.devices[data-density="compact"] .param .label,
+.devices[data-density="compact"] .param .pv {
+  font-size: 10.5px;
+  max-width: 64px;
+}
+.devices[data-density="compact"] .dev-add {
+  width: 124px;
+  padding: 4px 8px;
+}
+
+/* Skinny density (84px .. 127px): sleek Ableton-inspired inline rack strip */
+.devices[data-density="skinny"] .dev-head {
+  height: 20px;
+  padding: 0 6px;
+}
+.devices[data-density="skinny"] .dev-head .seg button {
+  height: 16px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+.devices[data-density="skinny"] .dev-chain {
+  padding: 2px 5px;
+  gap: 4px;
+  overflow-y: hidden;
+}
+.devices[data-density="skinny"] .dev {
+  min-height: 0;
+  min-width: 132px;
+}
+.devices[data-density="skinny"] .dev-t {
+  height: 18px;
+  padding: 0 5px;
+  gap: 4px;
+}
+.devices[data-density="skinny"] .dev-t b {
+  font-size: 11px;
+}
+.devices[data-density="skinny"] .dev-t small,
+.devices[data-density="skinny"] .dev-what {
+  font-size: 10.5px;
+}
+.devices[data-density="skinny"] .dev-b {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 5px;
+}
+.devices[data-density="skinny"] .sv-root {
+  flex: 0 0 112px;
+  min-width: 104px;
+  max-width: 120px;
+  height: 100%;
+}
+.devices[data-density="skinny"] .sv-bar {
+  min-height: 15px;
+  padding: 1px 4px;
+  gap: 3px;
+}
+.devices[data-density="skinny"] .sv-pill,
+.devices[data-density="skinny"] .sv-seg-btn,
+.devices[data-density="skinny"] .sv-tag {
+  font-size: 10.5px;
+  padding: 1px 4px;
+}
+.devices[data-density="skinny"] .sv-stage,
+.devices[data-density="skinny"] .sv-canvas {
+  min-height: 40px !important;
+  max-height: 68px;
+}
+.devices[data-density="skinny"] .dev-b .viz,
+.devices[data-density="skinny"] .dev-b .viz.real {
+  flex: 0 0 112px;
+  min-width: 104px;
+  max-width: 120px;
+  height: 100%;
+  max-height: 68px;
+}
+.devices[data-density="skinny"] .pg-h {
+  display: none;
+}
+.devices[data-density="skinny"] .dev-b > .params,
+.devices[data-density="skinny"] .pgroup > .params {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-auto-columns: minmax(78px, auto);
+  gap: 2px 8px;
+  align-items: center;
+  align-content: center;
+  height: 100%;
+  min-height: 0;
+}
+.devices[data-density="skinny"] .param {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.devices[data-density="skinny"] .dev .knob {
+  width: 22px;
+  height: 22px;
+}
+.devices[data-density="skinny"] .param .label {
+  display: block;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 10.5px;
+  max-width: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+}
+.devices[data-density="skinny"] .param .pv {
+  font-size: 10.5px;
+  max-width: 42px;
+}
+.devices[data-density="skinny"] .param .ptog {
+  height: 18px;
+  min-width: 42px;
+  margin-top: 0;
+  font-size: 10.5px;
+}
+.devices[data-density="skinny"] .dev-add {
+  width: auto;
+  min-width: 96px;
+  padding: 4px 10px;
+  flex-direction: row;
+  gap: 5px;
+}
+.devices[data-density="skinny"] .dev-add span {
+  display: none;
+}
+.devices[data-density="skinny"] .dev-ext-card {
+  flex-direction: row;
+  gap: 8px;
+}
+.devices[data-density="skinny"] .dev-ext-open {
+  padding: 4px 10px;
+  font-size: 11px;
 }

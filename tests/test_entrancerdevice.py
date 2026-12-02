@@ -32,7 +32,7 @@ def _write_fake_template(path: Path) -> Path:
 
 
 class EntrancerDeviceTests(unittest.TestCase):
-    def test_build_writes_amxd_with_all_parameters_and_gen_dsp(self):
+    def test_build_writes_amxd_and_chain_js_with_native_msp_dsp_and_zero_gen(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tpl = _write_fake_template(root / "Max Audio Effect.amxd")
@@ -40,7 +40,9 @@ class EntrancerDeviceTests(unittest.TestCase):
             od = ED.build(out, tpl)
             self.assertEqual(od, out)
             amxd = out / "HypnoMix Entrancer.amxd"
+            chain_js = out / ED.CHAIN_JS_FILE
             self.assertTrue(amxd.is_file())
+            self.assertTrue(chain_js.is_file())
             amxd_bytes = amxd.read_bytes()
             self.assertIn(b"HypnoMix Entrancer", amxd_bytes)
 
@@ -48,25 +50,37 @@ class EntrancerDeviceTests(unittest.TestCase):
             boxes = patch["patcher"]["boxes"]
             by_id = {b["box"]["id"]: b["box"] for b in boxes}
 
-            # All 12 controls present with expected gen~ parameter names (including Washout & Keep Lows)
+            # Strictly ZERO gen~ or codebox objects anywhere in HypnoMix Entrancer.amxd
+            for b in boxes:
+                bx = b["box"]
+                self.assertNotIn("gen~", str(bx.get("text", "")))
+                self.assertNotEqual(bx.get("maxclass"), "codebox")
+
+            # Core native MSP DSP objects present and wired
+            texts = [str(b["box"].get("text", "")) for b in boxes]
+            for msp_prefix in (
+                "cross~ 250.", "cross~ 2500.", "cross~ 120.", "cross~ 130.",
+                "svf~ 20000. 0.25", "svf~ 18. 0.25", "svf~ 4800. 0.2",
+                "overdrive~", "tanh~", "allpass~", "tapin~ 6000", "tapout~",
+                "onepole~", "phasor~ 4n @lock 1", "line~ 1.",
+                f"js {ED.CHAIN_JS_FILE}",
+            ):
+                self.assertTrue(any(t.startswith(msp_prefix) for t in texts), f"missing {msp_prefix}")
+
+            # Reset and Unfold Chain buttons present
+            self.assertIn("e-reset", by_id)
+            self.assertIn("e-unfold", by_id)
+            self.assertEqual(by_id["e-unfold"]["text"], "Unfold Chain")
+
+            # All controls present with expected parameter names (including Washout & Keep Lows)
             expected_params = [
-                "filter_pos", "reverb_mix", "delay_mode", "delay_div", "delay_mix", "washout",
+                "filter_pos", "filter_wet", "reverb_mix", "delay_mode", "delay_div", "delay_mix", "washout",
                 "phaser_mix", "width_mod", "pump_depth", "warmth", "wet", "keep_lows",
             ]
             for param in expected_params:
                 self.assertIn(f"c-{param}", by_id)
                 self.assertIn(f"c-{param}-p", by_id)
                 self.assertEqual(by_id[f"c-{param}-p"]["text"], f"prepend {param}")
-
-            # gen~ codebox contains every Param, idle bypass, and denormal flush
-            gen_box = by_id["e-gen"]
-            code_boxes = [b["box"] for b in gen_box["patcher"]["boxes"] if b["box"].get("maxclass") == "codebox"]
-            self.assertEqual(len(code_boxes), 1)
-            code = code_boxes[0]["code"]
-            for param in expected_params:
-                self.assertIn(f"Param {param}(", code)
-            self.assertIn("if (idle)", code)
-            self.assertIn("1e-30", code)
 
     def test_name_lookup(self):
         self.assertTrue(ED.is_entrancer_device("HypnoMix Entrancer"))
@@ -119,12 +133,8 @@ class EntrancerDeviceTests(unittest.TestCase):
                 for l in patch["patcher"]["lines"]
             }
 
-            # Unused Param drop removed from gen~; gen~ delay scope vars declared before branch
-            gen_code = [b["box"]["code"] for b in boxes["e-gen"]["patcher"]["boxes"]
-                        if b["box"].get("maxclass") == "codebox"][0]
-            self.assertNotIn("Param drop(", gen_code)
-            self.assertIn("out_dl = 0;", gen_code)
-            self.assertIn("out_dr = 0;", gen_code)
+            # Zero gen~ box in patcher; Drop control has no prepend drop
+            self.assertNotIn("e-gen", boxes)
             self.assertNotIn("c-drop-p", boxes)
 
             # Follow c-drop -> d-trig (route bang) -> [0: d-go | 1: d-trig-one (sel 1) -> d-go] -> d-play-gate (gate 2 1)
@@ -179,8 +189,10 @@ class EntrancerDeviceTests(unittest.TestCase):
             self.assertEqual(boxes["d-reset-btn"]["text"], "set 0")
             self.assertIn(("d-reset-btn", 0, "c-drop", 0), edges)
             self.assertIn(("c-washout", 0, "c-washout-m", 0), edges)
+            self.assertIn(("c-washout-m", 0, "c-washout-val", 0), edges)
+            self.assertIn(("c-washout-val", 0, "wash-pk", 0), edges)
             self.assertIn(("c-washout-m", 0, "c-washout-p", 0), edges)
-            self.assertIn(("c-washout-p", 0, "e-gen", 0), edges)
+            self.assertIn(("c-washout-p", 0, "e-chain-js", 0), edges)
 
     def test_presentation_rects_do_not_overlap_and_fit_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:

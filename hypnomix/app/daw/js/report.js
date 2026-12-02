@@ -23,12 +23,19 @@
         body: JSON.stringify({message: String(message).slice(0, 500), source: String(source || '').slice(0, 200), line: Number(line) || 0,
                               stack: String(stack || '').slice(0, 2000), page: 'daw'})
       }).then(function (r) {
-        if (r.ok) link.textContent = 'HypnoMix hit a bug: report it (a report was saved here; nothing was sent)';
+        if (r.ok) {
+          var fullMsg = 'HypnoMix hit a bug: report it (a report was saved here; nothing was sent)';
+          link.textContent = 'Report bug (saved)';
+          link.title = fullMsg;
+          if (link.dataset) link.dataset.info = fullMsg;
+          else link.setAttribute('data-info', fullMsg);
+        }
       }).catch(function () { /* an error while reporting an error is only dropped */ });
     } catch (e) { /* nothing more to do */ }
   }
   window.addEventListener('error', function (e) {
     if (e.target && e.target !== window) return;
+    if (/ResizeObserver loop/i.test(String(e.message || ''))) return;
     pageError(e.message || 'script error', e.filename, e.lineno, e.error && e.error.stack);
   });
   window.addEventListener('unhandledrejection', function (e) {

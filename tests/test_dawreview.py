@@ -488,5 +488,204 @@ class BounceHeadroomAndLog(unittest.TestCase):
         self.assertIn("mix 3:58, rendered in 41 s", bounce_lines[0])
 
 
+class ApplyStaleAndLiveSnapshot(unittest.TestCase):
+    """Snapshot saving with --stale-ok, live-applied deduplication, one-click Apply All, and global strength override."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.home = Path(self.td.name).resolve()
+        self.sess = self.home / "Song" / "Song.ardour"
+        self.sess.parent.mkdir()
+        self.sess.write_text('<Session version="7003" name="Song"/>', encoding="utf-8")
+        self.env = mock.patch.dict("os.environ", {"HYPNOMIX_APP_HOME": str(self.home / "app")})
+        self.env.start()
+        self.eng = FakeEngine(self.sess)
+        self.eng.reported_dirty = False
+        self.p = mock.patch.object(DR, "_engine", lambda: self.eng)
+        self.p.start()
+        self.runs = []
+        self.rj = mock.patch.object(SV, "run_job", lambda kind, title, steps, d="", watch=(): self.runs.append((kind, steps, d)))
+        self.rj.start()
+
+    def tearDown(self):
+        self.rj.stop()
+        self.p.stop()
+        self.env.stop()
+        self.td.cleanup()
+
+    def _make_scan(self):
+        d = SV.work() / "scan" / "Song (DAW)"
+        d.mkdir(parents=True, exist_ok=True)
+        fs = [
+            dict(id="clips-1", tool="clips", kind="spike", severity="low", track="Other", where="2.1.01 (2.00 s)",
+                 applies="set", edit=dict(op="dip", t0=2.0, t1=2.3, db=6.0), problem="burst 1", fix="dip 1"),
+            dict(id="clips-2", tool="clips", kind="spike", severity="low", track="Other", where="4.1.01 (6.00 s)",
+                 applies="set", edit=dict(op="dip", t0=6.0, t1=6.3, db=4.0), problem="burst 2", fix="dip 2"),
+        ]
+        (d / "findings.json").write_text(json.dumps(dict(set=str(self.sess), notes=[], findings=fs)), encoding="utf-8")
+        (d / "decisions.json").write_text(json.dumps({
+            "clips-1": {"decision": "approve", "amount": 100},
+            "clips-2": {"decision": "approve", "amount": 65},
+        }), encoding="utf-8")
+        return d
+
+    def test_apply_explicit_and_autodetected_stale_ok(self):
+        import os
+        d = self._make_scan()
+        want_out = str(self.sess.parent / "Song (HypnoMix).ardour")
+
+        # 1. Explicit stale_ok=True appends --stale-ok
+        DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d), "stale_ok": True})
+        self.assertEqual(self.runs[-1][1][0][1], ["fix", str(d), "--approved", "--out", want_out, "--stale-ok"])
+
+        # 2. Auto-detect when session mtime is newer than findings.json
+        fj_mtime = (d / "findings.json").stat().st_mtime
+        os.utime(self.sess, (fj_mtime + 5.0, fj_mtime + 5.0))
+        DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d)})
+        self.assertEqual(self.runs[-1][1][0][1], ["fix", str(d), "--approved", "--out", want_out, "--stale-ok"])
+
+    def test_apply_skips_already_live_applied_and_writes_clean_snapshot_when_all_live(self):
+        import xml.etree.ElementTree as ET
+        d = self._make_scan()
+        want_out = self.sess.parent / "Song (HypnoMix).ardour"
+
+        # Partial live_applied: only clips-2 should be passed via --approve
+        (d / "live-applied.json").write_text(json.dumps({"clips-1": {"strength": 100, "summary": "applied"}}), encoding="utf-8")
+        DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d), "stale_ok": True})
+        self.assertEqual(self.runs[-1][1][0][1], ["fix", str(d), "--approve", "clips-2", "--out", str(want_out), "--stale-ok"])
+
+        # All approved items already in live_applied: writes clean snapshot copy with structure OK logged
+        (d / "live-applied.json").write_text(json.dumps({
+            "clips-1": {"strength": 100, "summary": "applied"},
+            "clips-2": {"strength": 65, "summary": "applied"},
+        }), encoding="utf-8")
+        SV.JOB["log"] = log = []
+        DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d), "stale_ok": True})
+        step_fn = self.runs[-1][1][0][1]
+        self.assertTrue(callable(step_fn))
+        step_fn()
+        self.assertTrue(want_out.is_file())
+        self.assertEqual(ET.parse(want_out).getroot().get("name"), "Song (HypnoMix)")
+        self.assertTrue(any(l.startswith("check      structure OK") for l in log), log)
+        self.assertEqual(DR.applied_ids((d / "fix-log.md").read_text(encoding="utf-8")), ["clips-1", "clips-2"])
+
+    def test_review_and_groove_drummer_ui_wiring(self):
+        root = Path(__file__).resolve().parent.parent
+        rev_js = (root / "hypnomix" / "app" / "daw" / "js" / "review.js").read_text(encoding="utf-8")
+        for needle in (
+            "#rvApplyAll",
+            "Apply All (",
+            "#rvGlobalStrengthSlider",
+            "#rvGlobalStrengthVal",
+            "hxReviewCardPolish",
+            "rv-grp-one-pill",
+            "stale_ok: staleOk",
+        ):
+            self.assertIn(needle, rev_js)
+
+        gd_js = (root / "hypnomix" / "app" / "daw" / "js" / "groove_drummer.js").read_text(encoding="utf-8")
+        for needle in (
+            ".arr-tools",
+            ".sg-bar",
+            "gdSessionClipSelect",
+            "Selected MIDI Clip",
+            "Selected Audio Clip",
+        ):
+            self.assertIn(needle, gd_js)
+        self.assertNotIn("transport.appendChild(btn)", gd_js)
+
+    def test_ardour_audio_repairs_chain_and_wire_into_snapshot(self):
+        import contextlib
+        import io
+        import sys
+        import xml.etree.ElementTree as ET
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.workflow import fix as FIX
+
+        audio_dir = self.sess.parent / "interchange" / "Song" / "audiofiles"
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        lead_wav = audio_dir / "lead.wav"
+        sr = 48000
+        sc = 282240000
+        sf.write(str(lead_wav), np.full(sr, 0.8, dtype=np.float32), sr)
+        self.sess.write_text(
+            f"""<?xml version="1.0" encoding="UTF-8"?>
+<Session version="7003" name="Song" sample-rate="{sr}">
+  <Sources>
+    <Source name="lead.wav" type="audio" flags="" id="10" channel="0" origin="" gain="1"/>
+  </Sources>
+  <Routes>
+    <Route version="7003" id="100" name="Master" default-type="audio">
+      <PresentationInfo order="0" flags="MasterOut,OrderSet"/>
+      <Processor id="101" name="Amp" active="1" type="amp"><Controllable name="gaincontrol" value="1"/></Processor>
+    </Route>
+    <Route version="7003" id="200" name="Lead" default-type="audio" audio-playlist="500">
+      <PresentationInfo order="1" flags="AudioTrack,OrderSet"/>
+      <Controllable name="mute" value="0"/>
+      <Processor id="201" name="Amp" active="1" type="amp"><Controllable name="gaincontrol" value="1"/></Processor>
+    </Route>
+  </Routes>
+  <Playlists>
+    <Playlist id="500" name="Lead" type="audio">
+      <Region name="lead" muted="0" opaque="1" start="a0" length="a{sc}@a0" layering-index="0"
+              scale-amplitude="1" fade-in-active="0" fade-out-active="0" type="audio" source-0="10"/>
+    </Playlist>
+  </Playlists>
+  <TempoMap superclocks-per-second="{sc}">
+    <Tempos><Tempo npm="120" enpm="120" note-type="4" type="Constant" sclock="0" quarters="0:0" bbt="1|1|0"/></Tempos>
+    <Meters><Meter note-value="4" divisions-per-bar="4" sclock="0" quarters="0:0" bbt="1|1|0"/></Meters>
+  </TempoMap>
+</Session>
+""",
+            encoding="utf-8",
+        )
+        d = SV.work() / "scan" / "SongAudio (DAW)"
+        d.mkdir(parents=True, exist_ok=True)
+        fs = [
+            dict(
+                id="rec-1", n=1, tool="deess", kind="sibilance", severity="medium", track="lead.wav",
+                where="", applies="audio", problem="harsh s", fix="deess",
+                run=["deess", str(lead_wav), "{out}/lead (deess).wav"],
+            ),
+            dict(
+                id="rec-2", n=2, tool="breaths", kind="breath", severity="low", track="lead.wav",
+                where="", applies="audio", problem="loud breaths", fix="breaths",
+                run=["breaths", str(lead_wav), "{out}/lead (breaths).wav"],
+            ),
+        ]
+        (d / "findings.json").write_text(json.dumps(dict(set=str(self.sess), notes=[], findings=fs)), encoding="utf-8")
+        (d / "scan.json").write_text(json.dumps(dict(mode="ardour", set_mtime=self.sess.stat().st_mtime)), encoding="utf-8")
+
+        def fake_hx(*args, **kwargs):
+            in_p, out_p = Path(str(args[1])), Path(str(args[2]))
+            samples, rate = sf.read(str(in_p), dtype="float32")
+            sf.write(str(out_p), samples * 0.5, rate)
+            return 0, f"wrote {out_p.name}"
+
+        want_out = self.sess.parent / "Song (HypnoMix).ardour"
+        buf = io.StringIO()
+        with mock.patch.object(FIX, "hx", side_effect=fake_hx), \
+             mock.patch.object(sys, "argv", ["hypnomix fix", str(d), "--approve", "rec-1,rec-2", "--out", str(want_out), "--stale-ok"]), \
+             contextlib.redirect_stdout(buf):
+            FIX.main()
+
+        stdout = buf.getvalue()
+        self.assertIn("check      structure OK; wired 1 repaired audio source(s) into Song (HypnoMix).ardour", stdout)
+        self.assertNotIn("no new project was written", stdout)
+        self.assertTrue(want_out.is_file())
+
+        # Original recording is untouched (0.8), while wired copy chained both 0.5x passes -> 0.2.
+        orig_samples, _ = sf.read(str(lead_wav), dtype="float32")
+        self.assertAlmostEqual(float(orig_samples[0]), 0.8, places=4)
+        wired_src = ET.parse(want_out).getroot().find("./Sources/Source[@id='10']")
+        self.assertIsNotNone(wired_src)
+        self.assertEqual(wired_src.get("name"), "lead (deess, breaths).wav")
+        repaired_wav = audio_dir / wired_src.get("name")
+        self.assertTrue(repaired_wav.is_file())
+        rep_samples, _ = sf.read(str(repaired_wav), dtype="float32")
+        self.assertAlmostEqual(float(rep_samples[0]), 0.2, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()

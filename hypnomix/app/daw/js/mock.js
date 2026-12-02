@@ -6,6 +6,29 @@
   const RES = 48; // peak points per beat
   HX.PEAK_RES = RES;
 
+  HX.RAINBOW_PALETTE = [
+    '#e05a54', '#e07b53', '#de9b52', '#d2ba57',
+    '#8cbe68', '#56b986', '#4fb3a9', '#56a6cf',
+    '#6488dc', '#8578de', '#ab75da', '#cf72b2',
+  ];
+  HX.STUDIO_COLORS = HX.RAINBOW_PALETTE;
+  HX.applyRainbowTrackColors = function (sess) {
+    const pal = HX.RAINBOW_PALETTE;
+    const trks = sess && Array.isArray(sess.tracks) ? sess.tracks : [];
+    const n = trks.length;
+    if (!n || !pal || !pal.length) return sess;
+    for (let i = 0; i < n; i++) {
+      const t = trks[i];
+      if (!t || t.isMaster) continue;
+      let idx = 0;
+      if (n === 1) idx = 0;
+      else if (n <= pal.length) idx = Math.round((i * (pal.length - 1)) / (n - 1));
+      else idx = Math.min(pal.length - 1, Math.floor((i * pal.length) / n));
+      t.color = pal[idx];
+    }
+    return sess;
+  };
+
   const SECTIONS = [
     { name: 'Intro', bar: 1, len: 8 },
     { name: 'Verse 1', bar: 9, len: 16 },
@@ -292,7 +315,7 @@
       const slot = Math.floor(i / 8);
       cues.push({ id: 'cue' + (i + 1), trackId: tr.id, slot, name: 'Cue ' + (i + 1), clipId: tr.clips[slot % tr.clips.length].id });
     }
-    return {
+    return HX.applyRainbowTrackColors({
       name: 'Big Practice Song',
       tempo: 120, sig: [4, 4], sampleRate: 48000,
       lengthBeats: B(81),
@@ -300,7 +323,7 @@
       loop: { on: false, start: B(17), end: B(33) },
       tracks, returns: [ret, retDelay], master, cues,
       snapshots: [{ name: 'Big Practice Song', when: 'current', current: true }],
-    };
+    });
   }
   HX.makeBigMockSession = makeBigSession;
 
@@ -397,7 +420,7 @@
     [25, 57, 81].forEach((b, i) => clip(gt, b, 16, 'Chorus ' + (i + 1)));
     clip(gt, 97, 8, 'Outro', { soft: true });
 
-    return {
+    return HX.applyRainbowTrackColors({
       name: 'Practice Song',
       tempo: 92, sig: [4, 4], meter: [4, 4], sampleRate: 48000,
       lengthBeats: B(105),
@@ -409,8 +432,238 @@
         { name: 'Practice Song — rough 3', file: '/mock/Practice Song — rough 3.ardour', when: '2 days ago', current: false },
         { name: 'Practice Song — pre-comp', file: '/mock/Practice Song — pre-comp.ardour', when: 'last week', current: false },
       ],
-    };
+    });
   };
+
+  /* ── 128 BPM Festival EDM Banger Demo Session (F# Minor) ── */
+  const EDM_SECTIONS = [
+    { name: 'Intro', bar: 1, len: 8, scale: 'F#m', chords: 'F#m - D - A - E' },
+    { name: 'Build 1', bar: 9, len: 8, scale: 'F#m', chords: 'D - E - F#m' },
+    { name: 'Drop 1', bar: 17, len: 16, scale: 'F#m', chords: 'F#m - D - A - E' },
+    { name: 'Breakdown', bar: 33, len: 8, scale: 'F#m', chords: 'F#m - D - A - E' },
+    { name: 'Build 2', bar: 41, len: 8, scale: 'F#m', chords: 'D - E - F#m' },
+    { name: 'Drop 2', bar: 49, len: 16, scale: 'F#m', chords: 'F#m - D - A - E' },
+  ];
+  const EDM_CHORDS = [
+    [54, 57, 61, 66, 69], // F#m
+    [50, 54, 57, 62, 66], // D
+    [57, 61, 64, 69, 73], // A
+    [52, 56, 59, 64, 68], // E
+  ];
+  const EDM_ARP_PATTERN = [66, 69, 73, 76, 78, 76, 73, 69, 66, 73, 74, 73, 69, 68, 69, 73];
+  function genEdmSupersawNotes(lenBars, rnd) {
+    const notes = [];
+    for (let bar = 0; bar < lenBars; bar++) {
+      const ch = EDM_CHORDS[bar % 4];
+      /* Pump on beats 1, 2.5, 3, 4 for classic festival chord rhythm */
+      const hits = [0, 1.5, 2, 3];
+      hits.forEach((off, hi) => {
+        const dur = hi === 0 ? 1.25 : hi === 1 ? 0.45 : 0.9;
+        ch.forEach((pitch) => {
+          notes.push({
+            noteId: 'edm_c_' + ++mockNoteSeq,
+            channel: 1,
+            t: bar * 4 + off,
+            len: dur,
+            pitch,
+            vel: 92 + Math.floor(rnd() * 24),
+          });
+        });
+      });
+    }
+    return notes;
+  }
+  function genEdmLeadNotes(lenBars, rnd) {
+    const notes = [];
+    for (let bar = 0; bar < lenBars; bar++) {
+      const rootShift = [0, -4, 3, -2][bar % 4];
+      for (let s = 0; s < 16; s++) {
+        if (s % 4 === 0 && bar % 2 === 1 && rnd() < 0.25) continue;
+        const pitch = EDM_ARP_PATTERN[s] + rootShift;
+        notes.push({
+          noteId: 'edm_l_' + ++mockNoteSeq,
+          channel: 1,
+          t: bar * 4 + s * 0.25,
+          len: 0.22,
+          pitch,
+          vel: (s % 4 === 0 ? 112 : 88) + Math.floor(rnd() * 14),
+        });
+      }
+    }
+    return notes;
+  }
+  function genEdmKickPeaks(lenBars) {
+    const len = lenBars * 4, p = new Float32Array(len * RES);
+    for (let b = 0; b < len; b++) {
+      const i0 = b * RES;
+      for (let i = 0; i < RES; i++) p[i0 + i] = Math.exp(-i / (RES * 0.19)) * 0.96;
+    }
+    return p;
+  }
+  function genEdmBuildPeaks(lenBars) {
+    const len = lenBars * 4, p = new Float32Array(len * RES);
+    for (let b = 0; b < len; b++) {
+      const barIdx = Math.floor(b / 4);
+      const subdiv = barIdx < 4 ? 1 : barIdx < 6 ? 2 : 4;
+      for (let s = 0; s < subdiv; s++) {
+        const i0 = Math.floor((b + s / subdiv) * RES);
+        const amp = 0.35 + (b / len) * 0.6;
+        for (let i = 0; i < Math.floor(RES / subdiv) && i0 + i < p.length; i++) {
+          p[i0 + i] = Math.max(p[i0 + i], amp * Math.exp(-i / (RES * 0.1)));
+        }
+      }
+    }
+    return p;
+  }
+
+  HX.makeEdmDemoSession = function () {
+    clipSeq = 0;
+    const t = [
+      makeTrack('t1', 'Kick', 'drums', 'audio', '#e07b67', -1.5, 0, [
+        EQ([2.5, -2.5, 0.5, 1.5, 28]),
+        dev('Saturator', 'sat', [P('Drive', 4.5, 0, 24, 'dB', { def: 4.5 }), P('Color', 45, 0, 100, '%'), P('Bias', 10, 0, 100, '%'), P('Mix', 45, 0, 100, '%')]),
+      ], null),
+      makeTrack('t2', 'Clap & Snare', 'drums', 'audio', '#d9a464', -3.0, 0, [
+        EQ([-1, -1.5, 2, 2.5, 130]), COMP(-14, 3.5, 12, 85, 2),
+      ], -14),
+      makeTrack('t3', 'Hi-Hats & Perc', 'drums', 'audio', '#c8b37c', -5.0, 0.08, [
+        EQ([-4, -1, 1.5, 3, 280]),
+      ], -18),
+      makeTrack('t4', 'Sub & Reese Bass', 'bass', 'audio', '#6ec49c', -2.5, 0, [
+        EQ([2.5, -1.5, 1, 0, 30]),
+        dev('Saturator', 'sat', [P('Drive', 6.5, 0, 24, 'dB', { def: 6.5 }), P('Color', 55, 0, 100, '%'), P('Bias', 20, 0, 100, '%'), P('Mix', 55, 0, 100, '%')]),
+        dev('hx Sidechain', 'hx', [
+          P('Key', 0, 0, 1, '', { labels: ['Kick', 'Drums'], def: 0 }),
+          P('Depth', 7.5, 0, 12, 'dB', { def: 7.5 }),
+          P('Attack', 2, 0.5, 50, 'ms', { log: true, def: 2 }),
+          P('Hold', 24, 0, 120, 'ms', { def: 24 }),
+          P('Release', 110, 20, 400, 'ms', { def: 110 }),
+          P('Curve', 65, 0, 100, '%', { def: 65 }),
+        ]),
+      ], null),
+      makeTrack('t5', 'Supersaw Chords', 'keys', 'midi', '#6ca6d9', -4.0, 0, [
+        dev('Reasonable Synth', 'instrument', [
+          P('Cutoff', 7800, 120, 18000, 'Hz', { log: true, def: 7800 }),
+          P('Detune', 65, 0, 100, '%', { def: 65 }),
+          P('Width', 90, 0, 100, '%', { def: 90 }),
+          P('Release', 280, 50, 2000, 'ms', { log: true, def: 280 }),
+        ]),
+        EQ([-2, -1, 1.5, 2.5, 110]),
+        dev('hx Sidechain', 'hx', [
+          P('Key', 0, 0, 1, '', { labels: ['Kick', 'Drums'], def: 0 }),
+          P('Depth', 6.0, 0, 12, 'dB', { def: 6.0 }),
+          P('Attack', 2, 0.5, 50, 'ms', { log: true, def: 2 }),
+          P('Hold', 20, 0, 120, 'ms', { def: 20 }),
+          P('Release', 105, 20, 400, 'ms', { def: 105 }),
+          P('Curve', 60, 0, 100, '%', { def: 60 }),
+        ]),
+      ], -12),
+      makeTrack('t6', 'Euphoric Lead Arp', 'keys', 'midi', '#a98ce0', -3.8, -0.06, [
+        dev('Reasonable Synth', 'instrument', [
+          P('Cutoff', 9200, 200, 18000, 'Hz', { log: true, def: 9200 }),
+          P('Detune', 35, 0, 100, '%', { def: 35 }),
+          P('Resonance', 28, 0, 100, '%', { def: 28 }),
+          P('Release', 180, 30, 1500, 'ms', { log: true, def: 180 }),
+        ]),
+        dev('ACE Delay', 'delay', [
+          P('Time', 0.75, 0.125, 2, 'beat', { def: 0.75 }),
+          P('Feedback', 38, 0, 95, '%', { def: 38 }),
+          P('Low Cut', 260, 20, 1000, 'Hz', { log: true, def: 260 }),
+          P('High Cut', 6200, 1000, 18000, 'Hz', { log: true, def: 6200 }),
+          P('Spread', 75, 0, 100, '%', { def: 75 }),
+          P('Mix', 24, 0, 100, '%', { def: 24 }),
+        ]),
+      ], -10),
+      makeTrack('t7', 'FX & Risers', 'guitar', 'audio', '#d48fb5', -6.0, 0, [
+        dev('The Entrancer', 'hx', [
+          P('Amount', 20, 0, 100, '%', { def: 20 }),
+          P('Sweep', 65, 0, 100, '%', { def: 65 }),
+        ]),
+      ], -8),
+    ];
+    t[0].edmRole = 'kick';
+    t[1].edmRole = 'snare';
+    t[2].edmRole = 'hats';
+    t[3].edmRole = 'bass';
+    t[4].edmRole = 'chords';
+    t[5].edmRole = 'lead';
+    t[6].edmRole = 'fx';
+
+    const ret = makeTrack('r1', 'Reverb', 'return', 'bus', '#9aa3ad', -2.0, 0, [dev('ACE Reverb', 'reverb', [P('Size', 76, 0, 100, '%'), P('Decay', 2.8, 0.2, 10, 's', { log: true }), P('Pre-delay', 18, 0, 200, 'ms'), P('Damping', 48, 0, 100, '%'), P('Mix', 100, 0, 100, '%')])], null);
+    ret.isReturn = true; ret.height = 24;
+    const retDelay = makeTrack('r2', 'Delay', 'return', 'bus', '#8eaab8', -3.5, 0, [dev('ACE Delay', 'delay', [P('Time', 0.75, 0.125, 2, 'beat', { def: 0.75 }), P('Feedback', 42, 0, 95, '%', { def: 42 }), P('Low Cut', 240, 20, 1000, 'Hz', { log: true, def: 240 }), P('High Cut', 5800, 1000, 18000, 'Hz', { log: true, def: 5800 }), P('Spread', 78, 0, 100, '%', { def: 78 }), P('Mix', 100, 0, 100, '%', { def: 100 })])], null);
+    retDelay.isReturn = true; retDelay.height = 24;
+    const master = makeTrack('m', 'Master', 'master', 'master', '#bdb6aa', 0, 0, [
+      EQ([1.0, -0.5, 0.5, 1.2, 24]),
+      dev('Bus Comp', 'comp', [P('Threshold', -9, -40, 0, 'dB'), P('Ratio', 3, 1, 20, ':1'), P('Attack', 20, 0.1, 100, 'ms', { log: true }), P('Release', 140, 10, 1000, 'ms', { log: true }), P('Makeup', 1.5, 0, 24, 'dB'), P('Mix', 100, 0, 100, '%')]),
+      dev('Saturator', 'sat', [P('Drive', 3.0, 0, 24, 'dB', { def: 3.0 }), P('Color', 40, 0, 100, '%', { def: 40 }), P('Bias', 12, 0, 100, '%', { def: 12 }), P('Curve', 1, 0, 2, '', { step: 1, def: 1 }), P('Mix', 40, 0, 100, '%', { def: 40 })]),
+      dev('Limiter', 'limiter', [P('Gain', 4.5, 0, 24, 'dB', { def: 4.5 }), P('Ceiling', -0.3, -6, 0, 'dBTP', { def: -0.3 }), P('Release', 50, 1, 1000, 'ms', { log: true, def: 50 }), P('Lookahead', 1.5, 0, 10, 'ms', { def: 1.5 })]),
+    ], null);
+    master.isMaster = true; master.height = 64;
+
+    const [kick, snare, hats, bass, chords, lead, fx] = t;
+    const pushEdmAudio = (tr, bar, lenBars, name, peaks) => {
+      tr.clips.push({ id: 'c' + ++clipSeq, name, start: B(bar), len: lenBars * 4, gainDb: 0, kind: 'audio', seed: clipSeq * 17, fadeIn: 0.01, fadeOut: 0.06, peaks });
+    };
+    const pushEdmMidi = (tr, bar, lenBars, name, notes) => {
+      tr.clips.push({ id: 'c' + ++clipSeq, name, start: B(bar), len: lenBars * 4, gainDb: 0, kind: 'midi', seed: clipSeq * 23, fadeIn: 0.01, fadeOut: 0.04, notes });
+    };
+
+    pushEdmAudio(kick, 1, 8, 'Intro 4x4 Kick', genEdmKickPeaks(8));
+    pushEdmAudio(kick, 17, 16, 'Drop 1 Kick', genEdmKickPeaks(16));
+    pushEdmAudio(kick, 49, 16, 'Drop 2 Kick', genEdmKickPeaks(16));
+
+    pushEdmAudio(snare, 9, 8, 'Build 1 Snare Roll', genEdmBuildPeaks(8));
+    pushEdmAudio(snare, 17, 16, 'Drop 1 Clap', genDrums(16 * 4, HX.rng(301), false));
+    pushEdmAudio(snare, 41, 8, 'Build 2 Snare Roll', genEdmBuildPeaks(8));
+    pushEdmAudio(snare, 49, 16, 'Drop 2 Clap', genDrums(16 * 4, HX.rng(302), true));
+
+    pushEdmAudio(hats, 1, 8, 'Intro Hats', genDrums(8 * 4, HX.rng(303), false));
+    pushEdmAudio(hats, 17, 16, 'Drop 1 Groove Hats', genDrums(16 * 4, HX.rng(304), false));
+    pushEdmAudio(hats, 49, 16, 'Drop 2 Groove Hats', genDrums(16 * 4, HX.rng(305), false));
+
+    pushEdmAudio(bass, 1, 8, 'Intro Sub Pulse', genBass(8 * 4, HX.rng(306)));
+    pushEdmAudio(bass, 17, 16, 'Drop 1 Reese & Sub', genBass(16 * 4, HX.rng(307)));
+    pushEdmAudio(bass, 33, 8, 'Breakdown Sub', genBass(8 * 4, HX.rng(308)));
+    pushEdmAudio(bass, 49, 16, 'Drop 2 Reese & Sub', genBass(16 * 4, HX.rng(309)));
+
+    [[1, 8, 'Intro Pad'], [9, 8, 'Build 1 Chords'], [17, 16, 'Drop 1 Supersaw'], [33, 8, 'Breakdown Chords'], [41, 8, 'Build 2 Chords'], [49, 16, 'Drop 2 Supersaw']]
+      .forEach(([bar, lb, nm], idx) => pushEdmMidi(chords, bar, lb, nm, genEdmSupersawNotes(lb, HX.rng(400 + idx))));
+
+    [[9, 8, 'Build 1 Arp'], [17, 16, 'Drop 1 Hook'], [33, 8, 'Breakdown Arp'], [41, 8, 'Build 2 Arp'], [49, 16, 'Drop 2 Hook']]
+      .forEach(([bar, lb, nm], idx) => pushEdmMidi(lead, bar, lb, nm, genEdmLeadNotes(lb, HX.rng(500 + idx))));
+
+    pushEdmAudio(fx, 9, 8, 'Riser 1 Sweep', genEdmBuildPeaks(8));
+    pushEdmAudio(fx, 17, 4, 'Drop 1 Impact', genGuitar(4 * 4, HX.rng(601), true));
+    pushEdmAudio(fx, 41, 8, 'Riser 2 Sweep', genEdmBuildPeaks(8));
+    pushEdmAudio(fx, 49, 4, 'Drop 2 Impact', genGuitar(4 * 4, HX.rng(602), true));
+
+    return HX.applyRainbowTrackColors({
+      name: 'Midnight Pulse (EDM Demo)',
+      tempo: 128, sig: [4, 4], meter: [4, 4], sampleRate: 48000,
+      key: 'F# Minor',
+      isEdmDemo: true,
+      lengthBeats: B(65),
+      sections: EDM_SECTIONS.map((s) => ({ name: s.name, start: B(s.bar), len: s.len * 4, scale: s.scale, chords: s.chords })),
+      loop: { on: false, start: B(17), end: B(33) },
+      tracks: t, returns: [ret, retDelay], master,
+      snapshots: [{ name: 'Midnight Pulse (EDM Demo)', file: '/mock/Midnight Pulse.ardour', when: 'current', current: true }],
+    });
+  };
+
+  HX.loadEdmBangerDemo = function () {
+    const S = HX.S;
+    if (!S) return null;
+    S.session = HX.makeEdmDemoSession();
+    S.scenes = HX.buildScenes(S.session);
+    S.history = []; S.future = [];
+    S.ui.trackId = 't1'; S.ui.clipId = null; S.ui.trackSel = []; S.ui.selAnchor = null;
+    if (HX.locate) HX.locate(0, true);
+    HX.emit('session');
+    try { if (HX.toast) HX.toast('Loaded 128 BPM EDM Demo · F# Minor — press Play!', 3000); } catch (_) {}
+    return S.session;
+  };
+  HX.loadEdmDemoMock = HX.loadEdmBangerDemo;
 
   /* mock engine tool handler for page tests and offline demo */
   HX.mockCall = function (name, args) {
@@ -1211,4 +1464,602 @@
       return Promise.reject(new Error('Unknown mock sync tool: ' + name));
     },
   };
+
+  /* ── Real-Time WebAudio EDM Banger & Practice Synth Engine (HX.demoAudio) ── */
+  const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+  if (!AC) {
+    HX.demoAudio = { isSupported: false, isRunning: () => false, start() {}, stop() {} };
+  } else {
+    let ctx = null;
+    let masterIn = null, masterFilter = null, masterShaper = null, masterComp = null, masterOut = null;
+    let delayIn = null, delayL = null, delayR = null, delayFb = null;
+    let reverbIn = null, reverbOut = null, noiseBuf = null, softClipCurve = null;
+    let lastSatDrive = -999;
+    let timer = null, running = false;
+    let nextStepIdx = 0, nextStepTime = 0, lastBeatSeen = -1;
+    const SCHEDULE_AHEAD_SEC = 0.12;
+    const LOOKAHEAD_MS = 25;
+
+    const dbToGain = (db) => (!isFinite(db) || db <= -190 ? 0 : Math.pow(10, Math.max(-96, Math.min(24, db)) / 20));
+    const midiToHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+    function makeSoftClipCurve(driveDb) {
+      const n = 1024, curve = new Float32Array(n);
+      const k = 1 + Math.max(0, driveDb || 0) * 0.45;
+      for (let i = 0; i < n; i++) {
+        const x = (i * 2) / n - 1;
+        curve[i] = Math.tanh(x * k) / Math.tanh(k);
+      }
+      return curve;
+    }
+
+    function makeNoiseBuffer(audioCtx) {
+      const len = audioCtx.sampleRate * 2;
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+
+    function makeReverbImpulse(audioCtx) {
+      const sr = audioCtx.sampleRate, len = Math.floor(sr * 1.9);
+      const buf = audioCtx.createBuffer(2, len, sr);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          const env = Math.pow(1 - i / len, 2.8);
+          d[i] = (Math.random() * 2 - 1) * env;
+        }
+      }
+      return buf;
+    }
+
+    function ensureAudioGraph() {
+      if (ctx) {
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        return ctx;
+      }
+      ctx = new AC();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      noiseBuf = makeNoiseBuffer(ctx);
+      softClipCurve = makeSoftClipCurve(4);
+
+      masterIn = ctx.createGain();
+      masterIn.gain.value = 0.9;
+      masterFilter = ctx.createBiquadFilter();
+      masterFilter.type = 'lowpass';
+      masterFilter.frequency.value = 20000;
+      masterFilter.Q.value = 0.85;
+
+      masterShaper = ctx.createWaveShaper();
+      masterShaper.curve = softClipCurve;
+      masterShaper.oversample = '2x';
+
+      masterComp = ctx.createDynamicsCompressor();
+      masterComp.threshold.value = -8;
+      masterComp.knee.value = 6;
+      masterComp.ratio.value = 3.2;
+      masterComp.attack.value = 0.005;
+      masterComp.release.value = 0.14;
+
+      masterOut = ctx.createGain();
+      masterOut.gain.value = 0.85;
+
+      masterIn.connect(masterFilter);
+      masterFilter.connect(masterShaper);
+      masterShaper.connect(masterComp);
+      masterComp.connect(masterOut);
+      masterOut.connect(ctx.destination);
+
+      /* Stereo Ping-Pong Delay Bus */
+      delayIn = ctx.createGain();
+      delayIn.gain.value = 1;
+      delayL = ctx.createDelay(2.0);
+      delayR = ctx.createDelay(2.0);
+      delayL.delayTime.value = 0.35;
+      delayR.delayTime.value = 0.35;
+      const dFilter = ctx.createBiquadFilter();
+      dFilter.type = 'lowpass';
+      dFilter.frequency.value = 3800;
+      delayFb = ctx.createGain();
+      delayFb.gain.value = 0.38;
+      const panL = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      const panR = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      const dWet = ctx.createGain();
+      dWet.gain.value = 0.32;
+      delayIn.connect(delayL);
+      delayL.connect(dFilter);
+      dFilter.connect(delayFb);
+      delayFb.connect(delayR);
+      delayR.connect(delayFb);
+      if (panL && panR) {
+        panL.pan.value = -0.68; panR.pan.value = 0.68;
+        delayL.connect(panL); panL.connect(dWet);
+        delayR.connect(panR); panR.connect(dWet);
+      } else {
+        delayL.connect(dWet);
+        delayR.connect(dWet);
+      }
+      dWet.connect(masterIn);
+
+      /* Lush Stereo Reverb Bus */
+      reverbIn = ctx.createGain();
+      reverbIn.gain.value = 1;
+      const conv = ctx.createConvolver();
+      conv.buffer = makeReverbImpulse(ctx);
+      reverbOut = ctx.createGain();
+      reverbOut.gain.value = 0.34;
+      reverbIn.connect(conv);
+      conv.connect(reverbOut);
+      reverbOut.connect(masterIn);
+
+      return ctx;
+    }
+
+    function connectVoice(node, pan, revSend, dlySend) {
+      let out = node;
+      if (ctx.createStereoPanner && Math.abs(pan || 0) > 0.01) {
+        const pn = ctx.createStereoPanner();
+        pn.pan.value = Math.max(-1, Math.min(1, pan));
+        out.connect(pn);
+        out = pn;
+      }
+      out.connect(masterIn);
+      if (revSend > 0.005 && reverbIn) {
+        const rg = ctx.createGain();
+        rg.gain.value = Math.min(1, revSend);
+        out.connect(rg);
+        rg.connect(reverbIn);
+      }
+      if (dlySend > 0.005 && delayIn) {
+        const dg = ctx.createGain();
+        dg.gain.value = Math.min(1, dlySend);
+        out.connect(dg);
+        dg.connect(delayIn);
+      }
+    }
+
+    function trigKick(when, gain, pan) {
+      if (gain <= 0.002) return;
+      const osc = ctx.createOscillator();
+      const tri = ctx.createOscillator();
+      const env = ctx.createGain();
+      const clip = ctx.createWaveShaper();
+      clip.curve = makeSoftClipCurve(3);
+      osc.type = 'sine';
+      tri.type = 'triangle';
+      osc.frequency.setValueAtTime(155, when);
+      osc.frequency.exponentialRampToValueAtTime(52, when + 0.045);
+      osc.frequency.exponentialRampToValueAtTime(43, when + 0.24);
+      tri.frequency.setValueAtTime(155, when);
+      tri.frequency.exponentialRampToValueAtTime(44, when + 0.07);
+      const clickGain = ctx.createGain();
+      clickGain.gain.setValueAtTime(0.32 * gain, when);
+      clickGain.gain.exponentialRampToValueAtTime(0.001, when + 0.018);
+      env.gain.setValueAtTime(0.001, when);
+      env.gain.linearRampToValueAtTime(0.95 * gain, when + 0.004);
+      env.gain.exponentialRampToValueAtTime(0.001, when + 0.31);
+      osc.connect(env);
+      tri.connect(clickGain);
+      clickGain.connect(clip);
+      env.connect(clip);
+      connectVoice(clip, pan, 0, 0);
+      osc.start(when); tri.start(when);
+      osc.stop(when + 0.34); tri.stop(when + 0.09);
+    }
+
+    function trigClapSnare(when, gain, pan, isRoll, revSend) {
+      if (gain <= 0.002) return;
+      const dur = isRoll ? 0.09 : 0.19;
+      /* Layered clap noise bursts */
+      const taps = isRoll ? [0] : [0, 0.011, 0.022];
+      taps.forEach((off, idx) => {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = isRoll ? 1900 : 1450 + idx * 320;
+        bp.Q.value = 1.4;
+        const g = ctx.createGain();
+        const peak = gain * (idx === taps.length - 1 ? 0.55 : 0.32);
+        g.gain.setValueAtTime(0.001, when + off);
+        g.gain.linearRampToValueAtTime(peak, when + off + 0.002);
+        g.gain.exponentialRampToValueAtTime(0.001, when + off + dur);
+        src.connect(bp); bp.connect(g);
+        connectVoice(g, pan, revSend, 0);
+        src.start(when + off);
+        src.stop(when + off + dur + 0.02);
+      });
+      /* Snare body punch */
+      const body = ctx.createOscillator();
+      const bEnv = ctx.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(195, when);
+      body.frequency.exponentialRampToValueAtTime(112, when + 0.07);
+      bEnv.gain.setValueAtTime(0.35 * gain, when);
+      bEnv.gain.exponentialRampToValueAtTime(0.001, when + 0.11);
+      body.connect(bEnv);
+      connectVoice(bEnv, pan, revSend * 0.4, 0);
+      body.start(when);
+      body.stop(when + 0.12);
+    }
+
+    function trigHat(when, gain, pan, open, revSend) {
+      if (gain <= 0.002) return;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = open ? 6800 : 8400;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = open ? 9800 : 11200;
+      bp.Q.value = 1.1;
+      const env = ctx.createGain();
+      const dur = open ? 0.19 : 0.045;
+      env.gain.setValueAtTime(0.001, when);
+      env.gain.linearRampToValueAtTime((open ? 0.32 : 0.22) * gain, when + 0.002);
+      env.gain.exponentialRampToValueAtTime(0.001, when + dur);
+      src.connect(hp); hp.connect(bp); bp.connect(env);
+      connectVoice(env, pan, revSend, 0);
+      src.start(when);
+      src.stop(when + dur + 0.02);
+    }
+
+    function trigBass(when, midi, durSec, gain, pan, sidechainPump) {
+      if (gain <= 0.002) return;
+      const hz = midiToHz(midi);
+      const sub = ctx.createOscillator();
+      const saw1 = ctx.createOscillator();
+      const saw2 = ctx.createOscillator();
+      sub.type = 'sine'; sub.frequency.value = hz;
+      saw1.type = 'sawtooth'; saw1.frequency.value = hz * 2; saw1.detune.value = -9;
+      saw2.type = 'sawtooth'; saw2.frequency.value = hz * 2; saw2.detune.value = 9;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(980, when);
+      filt.frequency.exponentialRampToValueAtTime(240, when + Math.min(durSec, 0.22));
+      filt.Q.value = 2.6;
+      const sawMix = ctx.createGain();
+      sawMix.gain.value = 0.28;
+      const env = ctx.createGain();
+      const startGain = sidechainPump ? 0.08 * gain : 0.52 * gain;
+      env.gain.setValueAtTime(0.001, when);
+      env.gain.linearRampToValueAtTime(startGain, when + 0.008);
+      if (sidechainPump) env.gain.linearRampToValueAtTime(0.56 * gain, when + Math.min(durSec * 0.65, 0.12));
+      env.gain.exponentialRampToValueAtTime(0.001, when + durSec);
+      sub.connect(env);
+      saw1.connect(sawMix); saw2.connect(sawMix); sawMix.connect(filt); filt.connect(env);
+      connectVoice(env, pan, 0, 0);
+      sub.start(when); saw1.start(when); saw2.start(when);
+      sub.stop(when + durSec + 0.02); saw1.stop(when + durSec + 0.02); saw2.stop(when + durSec + 0.02);
+    }
+
+    function trigSupersawChord(when, pitches, durSec, gain, pan, revSend, dlySend, isEdm, duckBeat) {
+      if (gain <= 0.002 || !pitches.length) return;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(isEdm ? 6800 : 2800, when);
+      filt.frequency.exponentialRampToValueAtTime(isEdm ? 2400 : 950, when + Math.max(0.15, durSec));
+      filt.Q.value = isEdm ? 1.8 : 0.9;
+      const env = ctx.createGain();
+      const peak = (isEdm ? 0.22 : 0.18) * gain / Math.sqrt(Math.max(1, pitches.length));
+      env.gain.setValueAtTime(0.001, when);
+      if (duckBeat && isEdm) {
+        env.gain.linearRampToValueAtTime(peak * 0.18, when + 0.01);
+        env.gain.linearRampToValueAtTime(peak, when + Math.min(durSec * 0.55, 0.14));
+      } else {
+        env.gain.linearRampToValueAtTime(peak, when + 0.015);
+      }
+      env.gain.exponentialRampToValueAtTime(0.001, when + durSec);
+      filt.connect(env);
+      connectVoice(env, pan, revSend, dlySend);
+
+      const detunes = isEdm ? [-18, -9, 0, 9, 18] : [-5, 5];
+      pitches.forEach((m) => {
+        const f = midiToHz(m);
+        detunes.forEach((dt) => {
+          const osc = ctx.createOscillator();
+          osc.type = isEdm ? 'sawtooth' : 'triangle';
+          osc.frequency.value = f;
+          osc.detune.value = dt;
+          osc.connect(filt);
+          osc.start(when);
+          osc.stop(when + durSec + 0.03);
+        });
+      });
+    }
+
+    function trigPluckLead(when, midi, durSec, gain, pan, revSend, dlySend) {
+      if (gain <= 0.002) return;
+      const hz = midiToHz(midi);
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'sawtooth'; o1.frequency.value = hz;
+      o2.type = 'square'; o2.frequency.value = hz; o2.detune.value = 7;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(4800, when);
+      filt.frequency.exponentialRampToValueAtTime(620, when + Math.min(durSec, 0.24));
+      filt.Q.value = 3.0;
+      const mix = ctx.createGain();
+      mix.gain.value = 0.24 * gain;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.001, when);
+      env.gain.linearRampToValueAtTime(1.0, when + 0.005);
+      env.gain.exponentialRampToValueAtTime(0.001, when + durSec);
+      o1.connect(filt); o2.connect(filt); filt.connect(mix); mix.connect(env);
+      connectVoice(env, pan, revSend, dlySend);
+      o1.start(when); o2.start(when);
+      o1.stop(when + durSec + 0.02); o2.stop(when + durSec + 0.02);
+    }
+
+    function trigRiserSweep(when, durSec, gain, pan, freqHz, revSend) {
+      if (gain <= 0.002) return;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(Math.max(240, freqHz), when);
+      bp.Q.value = 2.4;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.001, when);
+      env.gain.linearRampToValueAtTime(0.18 * gain, when + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.001, when + durSec);
+      src.connect(bp); bp.connect(env);
+      connectVoice(env, pan, revSend, 0);
+      src.start(when);
+      src.stop(when + durSec + 0.02);
+    }
+
+    function syncMasterDsp(sess, secPerBeat) {
+      if (!masterOut || !sess) return;
+      const ms = sess.master;
+      const mGain = ms && !ms.mute ? dbToGain(ms.faderDb || 0) : 0;
+      masterOut.gain.setTargetAtTime(Math.min(1.2, mGain * 0.88), ctx.currentTime, 0.02);
+      if (delayL && delayR) {
+        const dTime = Math.max(0.08, Math.min(1.5, secPerBeat * 0.75));
+        delayL.delayTime.setTargetAtTime(dTime, ctx.currentTime, 0.04);
+        delayR.delayTime.setTargetAtTime(dTime * 0.666, ctx.currentTime, 0.04);
+      }
+      /* Live Master Saturator & Entrancer/Filter reactivity */
+      let driveDb = 2.5;
+      let cutoffHz = 20000;
+      const checkDevs = (tr) => {
+        if (!tr || !Array.isArray(tr.devices)) return;
+        for (const d of tr.devices) {
+          if (!d || d.on === false || !Array.isArray(d.params)) continue;
+          if (d.kind === 'sat' || /saturat/i.test(d.name || '')) {
+            const dp = d.params.find((p) => /^(Drive|Amount)$/i.test(p.n || ''));
+            if (dp && isFinite(dp.v)) driveDb = Math.max(driveDb, dp.v);
+          }
+          if (/entrancer/i.test(d.name || '')) {
+            const ap = d.params.find((p) => /^(Amount|Washout)$/i.test(p.n || ''));
+            const sp = d.params.find((p) => /^(Sweep|Freq)$/i.test(p.n || ''));
+            if (ap && ap.v > 25) {
+              const frac = sp ? Math.max(0, Math.min(1, (sp.v - sp.min) / Math.max(1, sp.max - sp.min))) : 0.6;
+              cutoffHz = Math.min(cutoffHz, 260 + frac * 14000);
+            }
+          }
+        }
+      };
+      checkDevs(ms);
+      if (Math.abs(driveDb - lastSatDrive) > 0.25 && masterShaper) {
+        lastSatDrive = driveDb;
+        masterShaper.curve = makeSoftClipCurve(driveDb);
+      }
+      if (masterFilter) {
+        masterFilter.frequency.setTargetAtTime(cutoffHz, ctx.currentTime, 0.03);
+      }
+    }
+
+    function activeClipForTrack(t, beat) {
+      const L = HX.S && HX.S.launched && HX.S.launched[t.id];
+      if (L && !L.queued) {
+        const f = HX.findClip && HX.findClip(L.clipId);
+        if (f && f.clip) return { clip: f.clip, localBeat: (beat - L.startBeat) % Math.max(0.25, L.len || f.clip.len) };
+      }
+      const c = (t.clips || []).find((cl) => cl && beat >= cl.start - 1e-4 && beat < cl.start + cl.len - 1e-4);
+      return c ? { clip: c, localBeat: beat - c.start } : null;
+    }
+
+    function inferRole(t) {
+      if (t.edmRole) return t.edmRole;
+      const nm = String(t.name || '').toLowerCase();
+      if (/kick/.test(nm)) return 'kick';
+      if (/clap|snare/.test(nm)) return 'snare';
+      if (/hat|perc/.test(nm)) return 'hats';
+      if (t.role === 'drums' || /drum/.test(nm)) return 'drums';
+      if (t.role === 'bass' || /bass|sub/.test(nm)) return 'bass';
+      if (t.role === 'keys' || /chord|saw|key|piano|synth/.test(nm)) return /arp|lead/.test(nm) ? 'lead' : 'chords';
+      if (t.role === 'vocal' || /lead|vocal|arp/.test(nm)) return 'lead';
+      return 'fx';
+    }
+
+    function boostTrackMeter(t, levelDb) {
+      if (!t) return;
+      if (!t.meter) t.meter = { l: -100, r: -100, pk: -100, pkT: 0, clip: false };
+      if (levelDb > t.meter.l) t.meter.l = levelDb;
+      if (levelDb > t.meter.r) t.meter.r = levelDb;
+      if (levelDb > t.meter.pk) { t.meter.pk = levelDb; t.meter.pkT = performance.now ? performance.now() : Date.now(); }
+    }
+
+    function scheduleStep(stepIdx, when) {
+      const sess = HX.S && HX.S.session;
+      if (!sess || !Array.isArray(sess.tracks)) return;
+      const bpm = Math.max(40, Math.min(240, sess.tempo || 128));
+      const secPerBeat = 60 / bpm;
+      const secPer16 = secPerBeat / 4;
+      syncMasterDsp(sess, secPerBeat);
+
+      let beat = stepIdx * 0.25;
+      const lp = sess.loop;
+      if (lp && lp.on && lp.end > lp.start && beat >= lp.end) {
+        beat = lp.start + ((beat - lp.start) % (lp.end - lp.start));
+      }
+      if (beat >= (sess.lengthBeats || 256)) return;
+
+      const stepInBar = Math.floor(beat * 4 + 1e-4) % 16;
+      const barIdx = Math.floor(beat / 4 + 1e-4);
+      const isEdm = !!sess.isEdmDemo;
+      const anySolo = sess.tracks.some((t) => t && !t.isMaster && !t.isReturn && t.solo);
+      const bassRoots = isEdm ? [30, 26, 33, 28] : [33, 29, 36, 31];
+      const chordVoicings = isEdm ? EDM_CHORDS : CHORDS;
+
+      for (let ti = 0; ti < sess.tracks.length; ti++) {
+        const t = sess.tracks[ti];
+        if (!t || t.isMaster || t.isReturn || t.mute || (anySolo && !t.solo)) continue;
+        const hit = activeClipForTrack(t, beat);
+        if (!hit || !hit.clip || hit.clip.muted) continue;
+        const c = hit.clip;
+        const gain = dbToGain((t.faderDb || 0) + (c.gainDb || 0));
+        if (gain <= 0.002) continue;
+        const pan = t.pan || 0;
+        const revS = (t.sends && t.sends[0]) ? dbToGain(t.sends[0].db) : 0;
+        const dlyS = (t.sends && t.sends[1]) ? dbToGain(t.sends[1].db) : 0;
+        const role = inferRole(t);
+
+        if (role === 'kick') {
+          if (stepInBar % 4 === 0) {
+            trigKick(when, gain * 0.85, pan);
+            boostTrackMeter(t, HX.gainToDb ? HX.gainToDb(gain * 0.85) : -3);
+          }
+        } else if (role === 'snare') {
+          const isBuild = /build/i.test(c.name || '');
+          if (isBuild) {
+            const clipBar = Math.floor(hit.localBeat / 4);
+            const trig = clipBar < 4 ? (stepInBar % 4 === 0) : clipBar < 6 ? (stepInBar % 2 === 0) : true;
+            if (trig) trigClapSnare(when, gain * (0.4 + 0.55 * (hit.localBeat / Math.max(4, c.len))), pan, true, revS + 0.15);
+          } else if (stepInBar === 4 || stepInBar === 12) {
+            trigClapSnare(when, gain * 0.72, pan, false, revS + 0.12);
+          }
+        } else if (role === 'hats') {
+          if (stepInBar % 4 === 2) trigHat(when, gain * 0.78, pan, true, revS);
+          else if (stepInBar % 2 === 1) trigHat(when, gain * 0.45, pan, false, revS * 0.5);
+        } else if (role === 'drums') {
+          if (stepInBar % 8 === 0) trigKick(when, gain * 0.78, pan);
+          if (stepInBar === 4 || stepInBar === 12) trigClapSnare(when, gain * 0.65, pan, false, revS + 0.1);
+          if (stepInBar % 2 === 0) trigHat(when, gain * 0.42, pan, stepInBar % 4 === 2, revS * 0.4);
+        } else if (role === 'bass') {
+          const root = bassRoots[barIdx % 4];
+          if (isEdm) {
+            if (stepInBar % 2 === 0) {
+              const oct = stepInBar % 4 === 2 ? root + 12 : root;
+              trigBass(when, oct, secPer16 * 1.75, gain * 0.72, pan, stepInBar % 4 === 0);
+            }
+          } else if (stepInBar === 0 || stepInBar === 6 || stepInBar === 8 || stepInBar === 14) {
+            trigBass(when, stepInBar === 14 ? root + 12 : root, secPer16 * 3.5, gain * 0.68, pan, false);
+          }
+        } else if (role === 'chords') {
+          if (c.kind === 'midi' && Array.isArray(c.notes) && c.notes.length) {
+            const stepLocal = Math.floor(hit.localBeat * 4 + 1e-4);
+            const onStep = c.notes.filter((n) => Math.floor(n.t * 4 + 1e-4) === stepLocal);
+            if (onStep.length) {
+              const maxLen = Math.max(...onStep.map((n) => n.len || 1));
+              trigSupersawChord(when, onStep.map((n) => n.pitch), maxLen * secPerBeat * 0.9, gain * 0.7, pan, revS + 0.18, dlyS, isEdm, stepInBar % 4 === 0);
+            }
+          } else if (stepInBar === 0 || (isEdm && stepInBar === 8)) {
+            trigSupersawChord(when, chordVoicings[barIdx % 4], secPerBeat * 1.8, gain * 0.65, pan, revS + 0.18, dlyS, isEdm, stepInBar % 4 === 0);
+          }
+        } else if (role === 'lead') {
+          if (c.kind === 'midi' && Array.isArray(c.notes) && c.notes.length) {
+            const stepLocal = Math.floor(hit.localBeat * 4 + 1e-4);
+            const onStep = c.notes.filter((n) => Math.floor(n.t * 4 + 1e-4) === stepLocal);
+            onStep.forEach((n) => {
+              trigPluckLead(when, n.pitch, Math.max(0.12, (n.len || 0.25) * secPerBeat), gain * 0.65 * ((n.vel || 100) / 127), pan, revS + 0.2, dlyS + 0.28);
+            });
+          } else if (stepInBar % 2 === 0) {
+            const arp = EDM_ARP_PATTERN[stepInBar % EDM_ARP_PATTERN.length] + (isEdm ? 0 : -3);
+            trigPluckLead(when, arp, secPer16 * 1.6, gain * 0.48, pan, revS + 0.22, dlyS + 0.24);
+          }
+        } else if (role === 'fx') {
+          if (/riser/i.test(c.name || '') && stepInBar % 2 === 0) {
+            const prog = Math.max(0, Math.min(1, hit.localBeat / Math.max(4, c.len)));
+            trigRiserSweep(when, secPer16 * 2.2, gain * (0.25 + 0.75 * prog), pan, 320 + prog * 5200, revS + 0.3);
+          } else if (stepInBar === 0 && Math.floor(hit.localBeat / 4) === 0) {
+            trigRiserSweep(when, secPerBeat * 1.5, gain * 0.65, pan, 3800, revS + 0.35);
+          } else if (!isEdm && stepInBar % 4 === 0) {
+            const ch = chordVoicings[barIdx % 4];
+            trigSupersawChord(when, ch.slice(0, 3), secPerBeat * 0.85, gain * 0.36, pan, revS + 0.15, dlyS + 0.1, false, false);
+          }
+        }
+      }
+    }
+
+    function tickScheduler() {
+      if (!running || !ctx) return;
+      if (!(HX.T && HX.T.playing) || (HX.mcp && HX.mcp.connected)) {
+        stopAudio();
+        return;
+      }
+      const sess = HX.S && HX.S.session;
+      if (!sess) return;
+      const bpm = Math.max(40, Math.min(240, sess.tempo || 128));
+      const secPer16 = 60 / bpm / 4;
+      const curBeat = typeof HX.pos === 'function' ? HX.pos() : 0;
+
+      /* Re-anchor on locate jumps or loop wraps */
+      if (lastBeatSeen < 0 || Math.abs(curBeat - lastBeatSeen) > 1.5 || nextStepTime < ctx.currentTime - 0.15) {
+        nextStepIdx = Math.floor(curBeat * 4);
+        nextStepTime = ctx.currentTime + 0.015;
+      }
+      lastBeatSeen = curBeat;
+
+      let guard = 0;
+      while (nextStepTime < ctx.currentTime + SCHEDULE_AHEAD_SEC && guard < 16) {
+        scheduleStep(nextStepIdx, nextStepTime);
+        nextStepIdx++;
+        nextStepTime += secPer16;
+        guard++;
+      }
+    }
+
+    function startAudio() {
+      if (HX.mcp && HX.mcp.connected) return;
+      if (!HX.T || !HX.T.playing) return;
+      const audioCtx = ensureAudioGraph();
+      if (!audioCtx) return;
+      if (running) return;
+      running = true;
+      lastBeatSeen = -1;
+      tickScheduler();
+      clearInterval(timer);
+      timer = setInterval(tickScheduler, LOOKAHEAD_MS);
+    }
+
+    function stopAudio() {
+      running = false;
+      clearInterval(timer);
+      timer = null;
+      lastBeatSeen = -1;
+    }
+
+    function unlockOnGesture() {
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (HX.T && HX.T.playing && !(HX.mcp && HX.mcp.connected) && !running) startAudio();
+    }
+
+    if (typeof HX.on === 'function') {
+      HX.on('transport', () => {
+        if (HX.T && HX.T.playing && !(HX.mcp && HX.mcp.connected)) startAudio();
+        else stopAudio();
+      });
+      HX.on('session', () => {
+        lastBeatSeen = -1;
+        if (HX.T && HX.T.playing && !(HX.mcp && HX.mcp.connected)) startAudio();
+        else stopAudio();
+      });
+    }
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+      document.addEventListener('keydown', unlockOnGesture, { passive: true });
+    }
+
+    HX.demoAudio = {
+      isSupported: true,
+      isRunning: () => running,
+      start: startAudio,
+      stop: stopAudio,
+    };
+  }
 })();

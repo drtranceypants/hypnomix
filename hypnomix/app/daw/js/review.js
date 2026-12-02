@@ -9,22 +9,233 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  const R = { st: null, data: null, cur: 0, job: null, busy: '', confirm: null, note: false, ev: {}, lastOut: '', err: '', log: [], applied: {}, abPlay: null, loading: false,
-    ab: null, flip: null, want: null, blind: null };
+  const R = { st: null, data: null, cur: 0, job: null, busy: '', confirm: null, note: false, ev: {}, lastOut: '', err: '', log: [], applied: {}, liveApplied: {}, liveSnapSaved: false, abPlay: null, loading: false,
+    ab: null, flip: null, want: null, blind: null, moreOpen: false,
+    viewMode: 'grouped', openGroups: {}, amounts: {}, groupAmounts: {}, itemOverrides: {}, globalAmount: 100 };
+
+  function ensureReviewPolishStyles() {
+    if (typeof document === 'undefined' || !document.head || typeof document.getElementById !== 'function' || typeof document.createElement !== 'function') return;
+    if (document.getElementById('hxReviewCardPolish')) return;
+    const st = document.createElement('style');
+    st.id = 'hxReviewCardPolish';
+    st.textContent = [
+      '.rv-bar .rv-apply-all { font-weight: 600; padding: 0 10px; }',
+      '.rv-global-strength-wrap { display: inline-flex; align-items: center; gap: 5px; padding: 0 6px 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg2); height: 22px; flex-shrink: 0; }',
+      '.rv-global-strength-wrap .rv-global-str { border: 0; background: transparent; }',
+      '.rv-global-slider { width: 68px; accent-color: var(--ai); cursor: pointer; margin: 0; height: 14px; }',
+      '.rv-global-str-val { font-size: var(--fs-2xs); color: var(--tx1); min-width: 30px; text-align: right; white-space: nowrap; }',
+      '.rv-group { border-bottom: 1px solid var(--line); background: var(--bg1); }',
+      '.rv-group-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px 5px; cursor: pointer; min-width: 0; }',
+      '.rv-grp-ti { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }',
+      '.rv-grp-one-pill { flex: none; height: 18px; min-height: 18px; padding: 0 7px; font: 500 var(--fs-2xs)/16px var(--ui); color: var(--tx2); background: transparent; border: 1px solid var(--line2); border-radius: 9px; cursor: pointer; white-space: nowrap; }',
+      '.rv-grp-one-pill:hover { background: var(--bg3); color: var(--tx0); border-color: var(--tx3); }',
+      '.rv-grp-one-pill.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg2)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }',
+      '.rv-group-ctls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; padding: 2px 12px 8px 28px; min-width: 0; }',
+      '.rv-group-ctls .rv-strength.compact { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }',
+      '.rv-group-ctls .rv-str-seg button { min-height: calc(22px * min(var(--ui-scale, 1), 1.35)); height: auto; padding: 2px 6px; font-size: var(--fs-2xs); line-height: 1.2; }',
+      '.rv-group-ctls .rv-str-slider { width: 64px; min-width: 44px; flex: 0 1 64px; }',
+      '.rv-group-ctls .rv-str-val { min-width: 32px; text-align: right; font-size: var(--fs-2xs); }',
+      '.rv-grp-btns { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto; flex-shrink: 0; max-width: 100%; }',
+      '.rv-grp-btns .btn.sm { min-height: calc(22px * min(var(--ui-scale, 1), 1.35)); height: auto; padding: 2px 8px; font-size: var(--fs-2xs); line-height: 1.2; border-radius: var(--r1); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }',
+      '.rv-grp-btns .rv-grp-approve.is-approved { background: color-mix(in srgb, var(--ok) 14%, var(--bg2)); border-color: color-mix(in srgb, var(--ok) 55%, var(--line2)); color: var(--ok); }',
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+  HX.ensureReviewPolishStyles = ensureReviewPolishStyles;
   let root = null;
   const STAGES = 11;                                     // the scan's groups (names, files, clips, ... stems)
+  const itemAmtTimers = {};
+  const grpAmtTimers = {};
 
   const api = HX.api;
   const add = (el, ...kids) => el.append(...kids.filter((k) => k != null && k !== false));
   const decOf = (f) => { const e = R.data && R.data.decisions[f.id]; return e ? (typeof e === 'string' ? e : e.decision) : ''; };
-  const statusOf = (f) => R.applied[f.id] ? 'applied' : ({ approve: 'approved', skip: 'skipped', change: 'changed' }[decOf(f)] || (f.handling === 'question' || f.handling === 'info' ? 'info' : 'open'));
+  const isLiveApplied = (f) => !!(R.liveApplied && R.liveApplied[f.id]);
+  const liveStrengthOf = (f) => {
+    const e = R.liveApplied && R.liveApplied[f.id];
+    if (!e) return null;
+    const s = +e.strength;
+    return Math.round(s > 0 && s <= 1 ? s * 100 : s);
+  };
+  const statusOf = (f) => (R.applied[f.id] || isLiveApplied(f)) ? 'applied' : ({ approve: 'approved', skip: 'skipped', change: 'changed' }[decOf(f)] || (f.handling === 'question' || f.handling === 'info' ? 'info' : 'open'));
   const list = () => (R.data ? R.data.findings : []);
   const sevOf = (f) => (f.severity === 'high' ? 'high' : f.severity === 'medium' ? 'med' : 'low');
+  const sevRank = (f) => (f.severity === 'high' ? 0 : f.severity === 'medium' ? 1 : 2);
   const trackOf = (f) => (f.engine_track && HX.trackByName(f.engine_track)) || null;
   const fmtAt = (s) => (s == null ? 'whole' : HX.bbtStr(HX.secToBeats(s)).replace(/\. /g, '.').replace(/\.\d+$/, ''));
   const count = (st) => list().filter((f) => statusOf(f) === st).length;
   const qs = (o) => Object.keys(o).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
   const cleanText = (s) => String(s || '').replace(/`([^`]*)`/g, '$1');
+  const clampAmt = (v) => Math.round(HX.clamp(Number.isFinite(+v) ? +v : 100, 5, 100));
+  const canApproveItem = (f) => !['blocked', 'question', 'info'].includes(f.handling);
+  const isScalableItem = (f) => f.scalable !== false && canApproveItem(f) && !(f.edit && f.edit.op === 'mpe-discrete');
+  const groupKeyOf = (f) => f.group_key || ((f.tool || 'other') + ':' + (f.kind || f.tool || 'item'));
+  const GROUP_TITLES = {
+    'voices:harmony-over-lead': 'Harmony Over Lead Vocal',
+    'voices:harmony_over_lead': 'Harmony Over Lead Vocal',
+    'harmony:over-lead': 'Harmony Over Lead Vocal',
+    'vocallevel:*': 'Vocal Line Level Jumps',
+    'vocal:level': 'Vocal Line Level Jumps',
+    'clips:cut': 'Comp Cut Level Jumps',
+    'edges:cut': 'Comp Cut Level Jumps',
+    'clips:spike': 'Audio Spikes & Bursts',
+    'clips:burst': 'Audio Spikes & Bursts',
+    'clips:dip': 'Audio Spikes & Bursts',
+    'edges:click': 'Clip Edge Clicks & Fades',
+    'edges:fade': 'Clip Edge Clicks & Fades',
+    'clips:edge': 'Clip Edge Clicks & Fades',
+    'devices:comp': 'Compressor Settings',
+    'devices:ace-comp': 'Compressor Settings',
+    'sidechain:comp': 'Compressor Settings',
+    'tune:*': 'Vocal Pitch & Tuning',
+    'timing:stack': 'Vocal Stack Timing',
+    'timing:vocal': 'Vocal Stack Timing',
+    'timing:downbeat': 'Downbeat Timing',
+    'timing:beat': 'Beat & Pocket Timing',
+    'timing:pocket': 'Beat & Pocket Timing',
+    'timing:*': 'Beat & Pocket Timing',
+    'voices:*': 'Harmony Balance',
+    'harmony:*': 'Harmony Balance',
+    'sibilance:*': 'Sibilance & De-Essing',
+    'deess:*': 'Sibilance & De-Essing',
+    'breaths:*': 'Vocal Breaths',
+    'cliplevel:quiet': 'Quiet Recordings',
+    'cliplevel:hot': 'Hot Recordings',
+    'automation:*': 'Automation & Mix Intent',
+    'masking:*': 'Frequency Masking',
+    'mask:*': 'Frequency Masking',
+    'duck:*': 'Sidechain & Ducking',
+    'sidechain:*': 'Sidechain & Ducking',
+    'smooth:*': 'Resonance Smoothing',
+    'dehiss:*': 'Noise Floor & Hiss',
+    'noise:*': 'Noise Floor & Hiss',
+    'measure:*': 'Loudness & True Peak',
+    'qc:*': 'Loudness & True Peak',
+    'translate:*': 'Loudness & True Peak',
+    'name:*': 'Track Names',
+    'order:*': 'Track Order',
+    'tidy:*': 'Track Cleanup',
+    'refs:*': 'Missing Audio Files',
+    'mpe:*': 'MPE Expression Curves',
+  };
+  function groupTitleOf(f) {
+    if (f.group_title) return cleanText(f.group_title);
+    const tool = String(f.tool || 'other').toLowerCase(), kind = String(f.kind || f.tool || 'item').toLowerCase();
+    const hit = GROUP_TITLES[tool + ':' + kind] || GROUP_TITLES[tool + ':*'] || GROUP_TITLES[kind + ':*'];
+    if (hit) return hit;
+    const raw = cleanText(f.kind && f.kind !== f.tool ? f.kind : (f.tool || 'Other Findings')).replace(/[_-]+/g, ' ').trim();
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Other Findings';
+  }
+  function amountOf(f) {
+    if (R.amounts[f.id] != null) return R.amounts[f.id];
+    const e = R.data && R.data.decisions && R.data.decisions[f.id];
+    if (e && typeof e === 'object' && e.amount != null) return +e.amount;
+    const gk = groupKeyOf(f);
+    if (R.groupAmounts[gk] != null) return R.groupAmounts[gk];
+    return f.default_amount != null ? +f.default_amount : R.globalAmount;
+  }
+  function scaledDeltaText(f, amt) {
+    const s = clampAmt(amt) / 100;
+    const fmtDb = (v) => {
+      const r = Math.round(v * 10) / 10;
+      return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(1) + ' dB';
+    };
+    if (f.change_db != null) return fmtDb(+f.change_db * s);
+    if (f.edit && f.edit.db != null) return fmtDb(-Math.abs(+f.edit.db) * s);
+    if (f.edit && f.edit.size != null) {
+      const baseAmt = f.edit.amount != null ? +f.edit.amount : 0.5;
+      return fmtDb(-Math.abs(+f.edit.size * baseAmt) * s);
+    }
+    if (f.edit && f.edit.gain_db != null) return fmtDb(+f.edit.gain_db * s);
+    if (f.eq && f.eq.gain_db != null) return fmtDb(+f.eq.gain_db * s);
+    if (f.edit && f.edit.seconds != null) return Math.round(+f.edit.seconds * 1000 * s) + ' ms';
+    if (f.edit && f.edit.ms != null) return Math.round(+f.edit.ms * s) + ' ms';
+    return '';
+  }
+  function buildGroups(L) {
+    const map = new Map();
+    L.forEach((f, idx) => {
+      const key = groupKeyOf(f);
+      let g = map.get(key);
+      if (!g) {
+        g = { key, title: groupTitleOf(f), items: [], openCount: 0, approvedCount: 0, skippedCount: 0, approvableItems: [], scalable: false, maxSevRank: 2 };
+        map.set(key, g);
+      }
+      const item = { f, idx };
+      g.items.push(item);
+      const st = statusOf(f);
+      if (st === 'open') g.openCount++;
+      else if (st === 'approved' || st === 'changed') g.approvedCount++;
+      else if (st === 'skipped') g.skippedCount++;
+      if (canApproveItem(f) && !R.applied[f.id]) g.approvableItems.push(item);
+      if ((f.handling === 'written' || f.handling === 'file') && !R.applied[f.id]) {
+        if (!g.fixableItems) g.fixableItems = [];
+        g.fixableItems.push(item);
+      }
+      const sr = sevRank(f);
+      if (sr < g.maxSevRank) g.maxSevRank = sr;
+    });
+    const groups = Array.from(map.values());
+    groups.forEach((g) => {
+      if (!g.fixableItems) g.fixableItems = [];
+      g.total = g.items.length;
+      g.sev = g.maxSevRank === 0 ? 'high' : g.maxSevRank === 1 ? 'med' : 'low';
+      g.scalable = g.approvableItems.some((x) => isScalableItem(x.f));
+    });
+    groups.sort((a, b) => {
+      const af = a.fixableItems.length > 0 ? 0 : (a.approvableItems.length > 0 ? 1 : 2);
+      const bf = b.fixableItems.length > 0 ? 0 : (b.approvableItems.length > 0 ? 1 : 2);
+      if (af !== bf) return af - bf;
+      if (af === 0 && b.total !== a.total) return b.total - a.total;
+      if (a.maxSevRank !== b.maxSevRank) return a.maxSevRank - b.maxSevRank;
+      return b.total - a.total;
+    });
+    return groups;
+  }
+  function groupAmountOf(g) {
+    if (R.groupAmounts[g.key] != null) return R.groupAmounts[g.key];
+    const first = g.approvableItems.find((x) => isScalableItem(x.f));
+    return first ? amountOf(first.f) : R.globalAmount;
+  }
+  function makeStrengthControl({ amount, compact, previewFn, onCommit }) {
+    const cur = clampAmt(amount);
+    const wrap = h('div.rv-strength' + (compact ? '.compact' : ''), { onclick: (e) => e.stopPropagation() });
+    const btns = [['Low', 35], ['Med', 65], ['High', 100]].map(([lbl, val]) => {
+      const b = h('button' + (cur === val ? '.on' : ''), {
+        type: 'button',
+        'data-info': lbl + ' strength (' + val + '%)',
+        onclick: (e) => {
+          e.stopPropagation();
+          slider.value = String(val);
+          syncBtns(val);
+          valEl.textContent = previewFn(val);
+          onCommit(val, true);
+        },
+      }, lbl);
+      b._strVal = val;
+      return b;
+    });
+    const syncBtns = (v) => btns.forEach((b) => b.classList && b.classList.toggle('on', b._strVal === v));
+    const seg = h('div.seg.rv-str-seg', null, btns);
+    const valEl = h('span.rv-str-val.mono', null, previewFn(cur));
+    const slider = h('input.rv-str-slider', {
+      type: 'range', min: '5', max: '100', step: '5', value: String(cur),
+      'aria-label': 'Fix strength percentage',
+      oninput: (e) => {
+        e.stopPropagation();
+        const v = clampAmt(e.target.value);
+        syncBtns(v);
+        valEl.textContent = previewFn(v);
+        onCommit(v, false);
+      },
+      onchange: (e) => {
+        e.stopPropagation();
+        onCommit(clampAmt(e.target.value), true);
+      },
+    });
+    add(wrap, seg, slider, valEl);
+    return wrap;
+  }
   function fmtEdit(ed) {
     if (!ed || typeof ed !== 'object') return ed ? String(ed) : '';
     const op = String(ed.op || ed.type || ed.action || '').replace(/_/g, ' ');
@@ -60,11 +271,12 @@
     R.loading = true;
     try {
       R.st = await api.get('/api/dawreview/state');
+      if (R.st && R.st.live_applied) R.liveApplied = R.st.live_applied;
       /* clear only an error a refresh set: a failed scan / apply stays up (Dismiss) across the engine's reconnect */
       if (!R.st.connected) { R.err = R.st.error; R.errSt = true; } else if (R.errSt) { R.err = ''; R.errSt = false; }
       /* a reload mid-scan: resume only a Review scan of this session (a Songs scan is also kind 'scan') */
       const j = R.st.connected ? await api.get('/api/job?since=0').catch(() => null) : null;
-      const mine = !!(j && R.st.session && j.title === 'Review: ' + R.st.session.split('/').pop());
+      const mine = !!(j && R.st.session && j.title === 'Review: ' + R.st.session.split(/[\\/]/).pop());
       if (j && j.status === 'running' && j.kind === 'scan' && mine) {
         R.busy = 'scan'; R.job = j; R.loading = false;
         draw();
@@ -80,10 +292,12 @@
     const keep = R.data && list()[R.cur] && list()[R.cur].id;
     R.data = await api.get('/api/dawreview/findings?' + qs({ dir }));
     R.applied = {}; (R.data.applied || []).forEach((id) => (R.applied[id] = true));   /* from the scan's fix-log.md */
+    R.liveApplied = (R.data && R.data.live_applied) || {};
     R.ev = {};
     R.ab = await api.get('/api/dawreview/abstate?' + qs({ dir })).catch(() => null);
     const i = keep ? list().findIndex((f) => f.id === keep) : -1;
-    R.cur = i >= 0 ? i : Math.max(0, list().findIndex((f) => statusOf(f) === 'open'));
+    const firstFixableOpen = list().findIndex((f) => statusOf(f) === 'open' && (f.handling === 'written' || f.handling === 'file'));
+    R.cur = i >= 0 ? i : (firstFixableOpen >= 0 ? firstFixableOpen : Math.max(0, list().findIndex((f) => statusOf(f) === 'open')));
     markers();
   }
   /* the findings as markers on the Arrangement's lanes and ruler (the same fields the mock findings carry) */
@@ -91,6 +305,7 @@
     S.findings = list().filter((f) => f.at_s != null).map((f) => { const t = trackOf(f); return { id: f.id, at: HX.secToBeats(f.at_s), track: t ? t.id : null, status: statusOf(f), sev: sevOf(f) }; });
     S.scanned = !!R.data;
     const b = HX.$('#reviewBadge'); if (b) b.textContent = count('open') || '';
+    if (HX.reflowToolbars) HX.reflowToolbars();
     if (HX.arrange) HX.arrange.dirty = true;
   }
 
@@ -136,9 +351,10 @@
     if (R.busy) return HX.toast('Wait for the ' + R.busy + ' to finish');
     if (!skipAsk) { R.confirm = 'scan'; return draw(); }
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
-    Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => api.post('/api/dawreview/scan', { save: true })).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
+    const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
+    Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => (listeners && listeners.length ? api.post('/api/dawreview/scan', { save: true, listeners }) : api.post('/api/dawreview/scan', { save: true }))).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
       R.busy = 'scan'; R.job = null; draw();
-      HX.log('mcp', 'HypnoMix review · session_save, session_export_mix, hypnomix scan ' + r.session.split('/').pop() + ' --mix');
+      HX.log('mcp', 'HypnoMix review · session_save, session_export_mix, hypnomix scan ' + r.session.split(/[\\/]/).pop() + ' --mix');
       follow(r.job, finishScan(r.dir));
     }).catch((e) => { R.busy = ''; R.err = e.status === 409 && e.body && e.body.error === 'unsaved' ? 'The session has changes that are not saved. Press Scan again and choose Save and scan.' : e.message; draw(); });
   }
@@ -152,17 +368,24 @@
     if (t) HX.select(t.id);
     if (f.at_s != null) { const b = HX.secToBeats(f.at_s); HX.locate(b); HX.scrollToBeat && HX.scrollToBeat(b); }
     draw();
-    const row = root && root.querySelector('.rv-row.on'); row && row.scrollIntoView({ block: 'nearest' });
+    const row = root && root.querySelector('.rv-row.on');
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+    else {
+      const grp = root && root.querySelector('.rv-group.has-cur');
+      if (grp && grp.scrollIntoView) grp.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   /* ── decisions: approve / skip / change, saved at once (clicking the same one again clears it) ── */
-  async function decide(decision, note) {
+  async function decide(decision, note, explicitAmount) {
     const f = list()[R.cur]; if (!f || R.busy || R.deciding) return;   /* one decision at a time: fast keys never act twice on one finding */
     if (decision === 'approve' && (f.handling === 'blocked' || f.handling === 'question' || f.handling === 'info')) return HX.toast(f.handling_text, 3200);
     const same = decOf(f) === decision && note === undefined;
     R.deciding = true;
     try {
-      const e = await api.post('/api/dawreview/decide', { dir: R.data.dir, id: f.id, decision: same ? 'clear' : decision, note: note || '' });
+      const payload = { dir: R.data.dir, id: f.id, decision: same ? 'clear' : decision, note: note || '' };
+      if (!same && isScalableItem(f)) payload.amount = explicitAmount != null ? clampAmt(explicitAmount) : amountOf(f);
+      const e = await api.post('/api/dawreview/decide', payload);
       if (same) delete R.data.decisions[f.id]; else R.data.decisions[f.id] = e;
     } catch (e) { return HX.toast(e.message, 3200); } finally { R.deciding = false; }
     markers();
@@ -170,37 +393,342 @@
     const next = list().findIndex((g, k) => k > R.cur && statusOf(g) === 'open');
     if (!same && next >= 0) select(next); else draw();
   }
+  let globalAmtTimer = null;
+  function setItemAmount(f, amt, redraw) {
+    amt = clampAmt(amt);
+    R.amounts[f.id] = amt;
+    R.itemOverrides[f.id] = true;
+    const curDec = R.data && R.data.decisions && R.data.decisions[f.id];
+    if (curDec && typeof curDec === 'object' && curDec.decision === 'approve') curDec.amount = amt;
+    if (decOf(f) === 'approve' && R.data && R.data.dir) {
+      if (itemAmtTimers[f.id]) clearTimeout(itemAmtTimers[f.id]);
+      itemAmtTimers[f.id] = setTimeout(() => {
+        delete itemAmtTimers[f.id];
+        const e = R.data && R.data.decisions && R.data.decisions[f.id];
+        api.post('/api/dawreview/decide', {
+          dir: R.data.dir, id: f.id, decision: 'approve',
+          note: (e && typeof e === 'object' && e.note) || '', amount: amt,
+        }).then((res) => { if (res && R.data && R.data.decisions) R.data.decisions[f.id] = res; }).catch(() => {});
+      }, 180);
+    }
+    if (redraw) draw();
+  }
+  function setGroupAmount(g, amt, redraw) {
+    amt = clampAmt(amt);
+    R.groupAmounts[g.key] = amt;
+    const approvedIds = [];
+    g.items.forEach(({ f }) => {
+      if (!isScalableItem(f)) return;
+      delete R.itemOverrides[f.id];
+      R.amounts[f.id] = amt;
+      const curDec = R.data && R.data.decisions && R.data.decisions[f.id];
+      if (curDec && typeof curDec === 'object' && curDec.decision === 'approve') curDec.amount = amt;
+      if (decOf(f) === 'approve' && !R.applied[f.id]) approvedIds.push(f.id);
+    });
+    if (approvedIds.length && R.data && R.data.dir) {
+      if (grpAmtTimers[g.key]) clearTimeout(grpAmtTimers[g.key]);
+      grpAmtTimers[g.key] = setTimeout(() => {
+        delete grpAmtTimers[g.key];
+        decideBatch(approvedIds, 'approve', amt, false);
+      }, 180);
+    }
+    if (redraw) draw();
+  }
+  function syncGlobalStrengthDOM(amt) {
+    if (!root || !root.querySelector) return;
+    const gVal = root.querySelector('#rvGlobalStrengthVal');
+    if (gVal) gVal.textContent = amt + '%';
+    const gSlider = root.querySelector('#rvGlobalStrengthSlider');
+    if (gSlider && String(gSlider.value) !== String(amt)) gSlider.value = String(amt);
+    if (root.querySelectorAll) {
+      root.querySelectorAll('.rv-global-str button').forEach((b) => {
+        if (b && b.classList) b.classList.toggle('on', b._strVal === amt);
+      });
+      root.querySelectorAll('.rv-group-ctls .rv-str-slider').forEach((s) => { s.value = String(amt); });
+      root.querySelectorAll('.rv-group-ctls .rv-str-val').forEach((v) => { v.textContent = amt + '%'; });
+      root.querySelectorAll('.rv-group-ctls .rv-str-seg button').forEach((b) => {
+        if (b && b.classList) b.classList.toggle('on', b._strVal === amt);
+      });
+      const detS = root.querySelector('.rv-fx-strength .rv-str-slider');
+      const detV = root.querySelector('.rv-fx-strength .rv-str-val');
+      const curF = list()[R.cur];
+      if (detS && curF && isScalableItem(curF)) {
+        detS.value = String(amt);
+        if (detV) {
+          const delta = scaledDeltaText(curF, amt);
+          detV.textContent = delta ? (amt + '% (' + delta + ')') : (amt + '% of full fix');
+        }
+        root.querySelectorAll('.rv-fx-strength .rv-str-seg button').forEach((b) => {
+          if (b && b.classList) b.classList.toggle('on', b._strVal === amt);
+        });
+      }
+    }
+  }
+  function setGlobalAmount(amt, commit) {
+    amt = clampAmt(amt);
+    R.globalAmount = amt;
+    R.groupAmounts = {};
+    R.itemOverrides = {};
+    Object.keys(itemAmtTimers).forEach((k) => { clearTimeout(itemAmtTimers[k]); delete itemAmtTimers[k]; });
+    Object.keys(grpAmtTimers).forEach((k) => { clearTimeout(grpAmtTimers[k]); delete grpAmtTimers[k]; });
+    const approvedIds = [];
+    list().forEach((f) => {
+      if (!isScalableItem(f) || R.applied[f.id]) return;
+      const gk = groupKeyOf(f);
+      R.groupAmounts[gk] = amt;
+      R.amounts[f.id] = amt;
+      const curDec = R.data && R.data.decisions && R.data.decisions[f.id];
+      if (curDec && typeof curDec === 'object' && curDec.decision === 'approve') curDec.amount = amt;
+      if (decOf(f) === 'approve') approvedIds.push(f.id);
+    });
+    if (commit === false) {
+      syncGlobalStrengthDOM(amt);
+      return;
+    }
+    if (approvedIds.length && R.data && R.data.dir) {
+      if (globalAmtTimer) clearTimeout(globalAmtTimer);
+      globalAmtTimer = setTimeout(() => {
+        globalAmtTimer = null;
+        decideBatch(approvedIds, 'approve', amt, false);
+      }, 150);
+    }
+    draw();
+  }
+  async function decideBatch(ids, decision, amount, andApply) {
+    if (!ids || !ids.length || R.busy || R.deciding) return;
+    const perItem = amount === 'perItem';
+    const byId = perItem ? new Map(list().map((f) => [f.id, f])) : null;
+    R.deciding = true;
+    try {
+      let res;
+      try {
+        let body;
+        if (perItem && decision !== 'clear') {
+          body = {
+            dir: R.data.dir,
+            items: ids.map((id) => {
+              const f = byId.get(id);
+              const it = { id, decision };
+              if (f && isScalableItem(f)) it.amount = clampAmt(amountOf(f));
+              return it;
+            }),
+          };
+        } else {
+          body = { dir: R.data.dir, ids, decision };
+          if (amount != null && !perItem && decision !== 'clear') body.amount = clampAmt(amount);
+        }
+        res = await api.post('/api/dawreview/decide_batch', body);
+      } catch (err) {
+        if (!err || err.status !== 404) throw err;
+        const entries = {};
+        for (const id of ids) {
+          const f = byId ? byId.get(id) : null;
+          const b = { dir: R.data.dir, id, decision, note: '' };
+          if (perItem && decision !== 'clear' && f && isScalableItem(f)) b.amount = clampAmt(amountOf(f));
+          else if (amount != null && !perItem && decision !== 'clear') b.amount = clampAmt(amount);
+          const e = await api.post('/api/dawreview/decide', b);
+          if (decision !== 'clear') entries[id] = e;
+        }
+        res = { entries };
+      }
+      if (!R.data.decisions) R.data.decisions = {};
+      if (decision === 'clear') {
+        ids.forEach((id) => delete R.data.decisions[id]);
+      } else if (res && res.entries) {
+        Object.keys(res.entries).forEach((id) => { R.data.decisions[id] = res.entries[id]; });
+      } else if (res && res.decisions) {
+        R.data.decisions = res.decisions;
+      } else {
+        ids.forEach((id) => {
+          const f = byId ? byId.get(id) : null;
+          const effAmt = perItem ? (f && isScalableItem(f) ? clampAmt(amountOf(f)) : undefined) : (amount != null ? clampAmt(amount) : undefined);
+          R.data.decisions[id] = { decision, amount: effAmt };
+        });
+      }
+      if (amount != null && !perItem && decision !== 'clear') {
+        ids.forEach((id) => { R.amounts[id] = clampAmt(amount); });
+      }
+    } catch (e) {
+      HX.toast && HX.toast(e.message, 3200);
+      return;
+    } finally {
+      R.deciding = false;
+    }
+    markers();
+    if (decision !== 'clear') HX.emit('review', { what: 'decided', status: decision });
+    if (andApply && approvedN() > 0) R.confirm = 'apply';
+    draw();
+  }
+
+  /* ── live in-place apply & undo (zero engine restart) ── */
+  const canApplyLive = (f) => f.handling === 'written' && !R.applied[f.id];
+  const isLiveDirty = (f) => { const ls = liveStrengthOf(f); return ls != null && Math.round(amountOf(f)) !== ls; };
+  function refreshEngineAfterLive(trackNames) {
+    if (HX.liveEngine && HX.liveEngine.refresh) HX.liveEngine.refresh().catch(() => {});
+    if (HX.refreshRegions) {
+      const tids = (trackNames || []).map((nm) => {
+        const t = HX.trackByName && HX.trackByName(nm);
+        return t ? t.id : null;
+      }).filter(Boolean);
+      if (tids.length) HX.refreshRegions(tids).catch(() => {});
+      else HX.refreshRegions().catch(() => {});
+    }
+  }
+  async function applyLive(ids, explicitStrength) {
+    if (R.busy || !R.data) return;
+    R.confirm = null; R.err = ''; R.busy = 'liveapply'; draw();
+    try {
+      const payload = { dir: R.data.dir };
+      if (ids && ids.length) payload.ids = ids;
+      if (explicitStrength != null) payload.strength = clampAmt(explicitStrength);
+      const r = await api.post('/api/dawreview/apply_live', payload);
+      R.liveApplied = (r && r.live_applied) || R.liveApplied || {};
+      if (r && r.decisions && R.data) R.data.decisions = r.decisions;
+      const appN = (r && r.applied && r.applied.length) || 0;
+      const skipN = (r && r.skipped && r.skipped.length) || 0;
+      const errN = (r && r.errors && r.errors.length) || 0;
+      if (errN) R.err = r.errors.map((e) => e.id + ': ' + e.reason).join(' · ');
+      if (appN) {
+        R.liveSnapSaved = false;
+        const tracks = [...new Set((r.applied || []).map((x) => x.track).filter(Boolean))];
+        refreshEngineAfterLive(tracks);
+        HX.toast('Applied ' + appN + ' fix' + (appN === 1 ? '' : 'es') + ' live' + (skipN ? ' (' + skipN + ' skipped)' : ''), 3200);
+        HX.emit('review', { what: 'applied', live: true });
+      } else if (skipN && !errN) {
+        HX.toast(r.skipped[0].reason || 'No live-compatible fixes selected', 3200);
+      }
+      markers();
+    } catch (e) {
+      R.err = e.message;
+    } finally {
+      R.busy = '';
+      draw();
+    }
+  }
+  async function undoLive(ids, all) {
+    if (R.busy || !R.data) return;
+    R.confirm = null; R.err = ''; R.busy = 'liveundo'; draw();
+    try {
+      const payload = { dir: R.data.dir };
+      if (all) payload.all = true;
+      else if (ids && ids.length) payload.ids = ids;
+      const r = await api.post('/api/dawreview/undo_live', payload);
+      R.liveApplied = (r && r.live_applied) || {};
+      const unN = (r && r.undone && r.undone.length) || 0;
+      if (r && r.errors && r.errors.length) R.err = r.errors.map((e) => e.id + ': ' + e.reason).join(' · ');
+      if (unN) {
+        R.liveSnapSaved = false;
+        refreshEngineAfterLive([]);
+        HX.toast('Undid ' + unN + ' live fix' + (unN === 1 ? '' : 'es'), 2800);
+        HX.emit('review', { what: 'undone', live: true });
+      }
+      markers();
+    } catch (e) {
+      R.err = e.message;
+    } finally {
+      R.busy = '';
+      draw();
+    }
+  }
 
   /* ── apply: one new snapshot beside the original, then (after a click) open it in the engine ── */
   /* what Apply acts on: approved fixes it can write (region and mixer edits) or make (repaired recordings) */
-  const appliable = (f) => decOf(f) === 'approve' && !R.applied[f.id] && (f.handling === 'written' || f.handling === 'file');
+  const appliable = (f) => decOf(f) === 'approve' && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file');
   function approvedN() { return list().filter(appliable).length; }
-  async function apply() {
+  async function apply(opts) {
+    const staleOk = !opts || opts.stale_ok !== false;
     R.confirm = null; R.err = '';
     const ids = list().filter(appliable).map((f) => f.id);
     try {
-      const r = await api.post('/api/dawreview/apply', { dir: R.data.dir });
+      const r = await api.post('/api/dawreview/apply', { dir: R.data.dir, stale_ok: staleOk });
       R.busy = 'apply'; draw();
-      HX.log('mcp', 'hypnomix fix --approved --out "' + r.out.split('/').pop() + '"');
+      HX.log('mcp', 'hypnomix fix --approved --out "' + r.out.split(/[\\/]/).pop() + '"');
       follow(r.job, async (ok) => {
-        const wrote = R.log.some((l) => /^check\s+structure OK/.test(l));
-        if (!ok || !wrote) { R.err = (ok ? 'Nothing was written: ' : 'Apply failed: ') + (R.log.filter((l) => l.trim()).slice(-3).join(' · ') || 'see the log'); return draw(); }
+        const wroteSnap = R.log.some((l) => /^check\s+structure OK/.test(l));
+        const wroteFilesOnly = ok && !wroteSnap && R.log.some((l) => /only the repaired copies above were written|^history:\s+v\d+/.test(l));
+        if (!ok || (!wroteSnap && !wroteFilesOnly)) { R.err = (ok ? 'Nothing was written: ' : 'Apply failed: ') + (R.log.filter((l) => l.trim()).slice(-3).join(' · ') || 'see the log'); return draw(); }
         ids.forEach((id) => (R.applied[id] = true));
-        R.lastOut = r.out; R.confirm = 'open';
-        if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});   // the new snapshot file is in the folder: the Snapshots list says so
+        R.liveSnapSaved = true;
+        if (wroteSnap) {
+          R.lastOut = r.out; R.confirm = 'open';
+          if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});   // the new snapshot file is in the folder: the Snapshots list says so
+          HX.toast('Saved snapshot ' + r.out.split(/[\\/]/).pop().replace(/\.ardour$/, ''), 3400);
+        } else {
+          HX.toast('Applied ' + (ids.length || 'approved') + ' audio repair' + (ids.length === 1 ? '' : 's'), 3400);
+        }
         HX.emit('review', { what: 'applied' });
         await loadFindings(R.data.dir).catch(() => {});
         draw();
       });
     } catch (e) { R.err = e.message; draw(); }
   }
+  async function applyAll() {
+    if (R.busy || !R.data) return;
+    R.confirm = null; R.err = '';
+    const L = list();
+    let curLiveReady = L.filter((f) => decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+    let curOffline = L.filter((f) => appliable(f) && !canApplyLive(f));
+    const curOpenFixable = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    if (!curLiveReady.length && !curOffline.length && !Object.keys(R.liveApplied || {}).length && curOpenFixable.length) {
+      await decideBatch(curOpenFixable.map((f) => f.id), 'approve', 'perItem', false);
+      curLiveReady = list().filter((f) => decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+      curOffline = list().filter((f) => appliable(f) && !canApplyLive(f));
+    }
+    const dirtyApprovedIds = curLiveReady.filter((f) => R.amounts[f.id] != null).map((f) => f.id);
+    if (dirtyApprovedIds.length) {
+      await decideBatch(dirtyApprovedIds, 'approve', 'perItem', false);
+    }
+    R.busy = 'liveapply'; draw();
+    let appliedLiveN = 0;
+    try {
+      if (curLiveReady.length) {
+        const r = await api.post('/api/dawreview/apply_live', { dir: R.data.dir, ids: curLiveReady.map((f) => f.id) });
+        R.liveApplied = (r && r.live_applied) || R.liveApplied || {};
+        if (r && r.decisions && R.data) R.data.decisions = r.decisions;
+        appliedLiveN = (r && r.applied && r.applied.length) || 0;
+        if (r && r.errors && r.errors.length) R.err = r.errors.map((e) => e.id + ': ' + e.reason).join(' · ');
+        if (appliedLiveN) {
+          const tracks = [...new Set((r.applied || []).map((x) => x.track).filter(Boolean))];
+          refreshEngineAfterLive(tracks);
+        }
+        markers();
+      }
+      const remOffline = list().filter(appliable);
+      if (remOffline.length) {
+        if (HX.api && HX.api.inApp) await api.post('/api/daw/save', {}).catch(() => {});
+        else if (HX.mcp && HX.mcp.save) await HX.mcp.save().catch(() => {});
+        if (HX.markSaved) HX.markSaved();
+        R.liveSnapSaved = true;
+        R.busy = '';
+        await apply({ stale_ok: true });
+        return;
+      }
+      if (HX.api && HX.api.inApp) await api.post('/api/daw/save', {}).catch(() => {});
+      if (HX.mcp && HX.mcp.connected && HX.mcp.quickSnapshot) {
+        await HX.mcp.quickSnapshot(false);
+      } else {
+        await api.post('/api/daw/save', {});
+      }
+      if (HX.markSaved) HX.markSaved();
+      R.liveSnapSaved = true;
+      if (HX.refreshSnapshots) await HX.refreshSnapshots().catch(() => {});
+      const totalDone = appliedLiveN || Object.keys(R.liveApplied || {}).length;
+      HX.toast('Applied ' + totalDone + ' fix' + (totalDone === 1 ? '' : 'es') + ' & saved snapshot', 3400);
+      HX.emit('review', { what: 'applied', live: true });
+    } catch (e) {
+      R.err = e.message;
+    } finally {
+      if (R.busy === 'liveapply') R.busy = '';
+      draw();
+    }
+  }
   async function openSnap() {
     const path = R.lastOut; R.confirm = null; R.busy = 'open'; draw();
     try {
       if (!(await HX.guardedPost('/api/daw/open', { path }, 'Opening the new snapshot closes this one.', { before: () => { HX.reopening = true; } }))) { R.busy = ''; return draw(); }   // null: cancelled at Save / Don't save / Cancel
       await HX.connectEngine();
-      R.opened = path.split('/').pop();
-      HX.toast('Opened ' + path.split('/').pop().replace(/\.ardour$/, ''), 3000);
+      R.opened = path.split(/[\\/]/).pop();
+      HX.toast('Opened ' + R.opened.replace(/\.ardour$/, ''), 3000);
     } catch (e) { R.err = 'Could not open the snapshot: ' + e.message; }
     HX.reopening = false; R.busy = '';
     refresh(true);
@@ -337,7 +865,7 @@
     const it = abItem(f);
     if (!it || !it.kind) { add(box, note(it && it.note ? it.note : 'not in the A/B session (built before this finding: build it again)')); return box; }
     if (!ab.open) {
-      add(box, h('button.btn', { disabled: !!R.busy, onclick: () => { R.confirm = 'abopen'; draw(); }, 'data-info': 'The engine opens ' + ab.session.split('/').pop() + ' (it plays exactly like the original until you press B)' }, 'Open A/B session'),
+      add(box, h('button.btn', { disabled: !!R.busy, onclick: () => { R.confirm = 'abopen'; draw(); }, 'data-info': 'The engine opens ' + ab.session.split(/[\\/]/).pop() + ' (it plays exactly like the original until you press B)' }, 'Open A/B session'),
         note((it.kind === 'playlist' ? 'a fixed copy of ' + it.track + '’s playlist' : it.track + '’s fader, pan, mute') + ', B ' + HX.fmtDb(abLevel(it).d, true) + ' dB' + (abLevel(it).capped ? ' (matched by ' + abLevel(it).m + ' dB at most)' : '')));
       return box;
     }
@@ -372,31 +900,156 @@
   }
   HX.abLevelText = abLevelText;
 
+  function renderRow(f, i) {
+    const t = trackOf(f), st = statusOf(f), amt = amountOf(f);
+    const live = isLiveApplied(f);
+    const pillText = live
+      ? ('✓ Applied (' + liveStrengthOf(f) + '%)')
+      : (st === 'approved' && isScalableItem(f) && amt < 100 ? st + ' @' + amt + '%' : st);
+    return h('div.rv-row' + (i === R.cur ? '.on' : ''), { onclick: () => select(i) },
+      h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + sevOf(f)),
+      h('div.ti', null, h('b', null, cleanText(f.problem)), h('small', null, cleanText(f.fix || ''))),
+      h('span.tk', null, h('i', { style: { background: t ? t.color : 'var(--line2)' } }), f.engine_track || f.track || ''),
+      h('span.at', null, fmtAt(f.at_s)),
+      h('span.pill.' + st, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText));
+  }
+
   /* ── render ── */
+  function closeLiveMore() {
+    if (!R.moreOpen) return;
+    R.moreOpen = false;
+    const m = root && root.querySelector && root.querySelector('.rv-more-menu');
+    const b = root && root.querySelector && root.querySelector('.rv-more-btn');
+    if (m) { m.hidden = true; if (m.classList) m.classList.remove('open'); }
+    if (b && b.classList) { b.classList.remove('on'); if (b.setAttribute) b.setAttribute('aria-expanded', 'false'); }
+  }
+  HX.closeLiveMore = closeLiveMore;
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('pointerdown', (e) => {
+      if (!R.moreOpen) return;
+      if (e && e.target && e.target.closest && e.target.closest('.rv-more-wrap')) return;
+      closeLiveMore();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen())) return;
+      if (e && e.key === 'Escape') closeLiveMore();
+    });
+  }
+  HX.on('view', () => closeLiveMore());
   function draw() { root = root || HX.$('#viewReview'); if (root && S.ui.view === 'review') render(root); }
   function render(el) {
+    ensureReviewPolishStyles();
+    if (HX.hideScannerTip) HX.hideScannerTip();
     root = el; el.innerHTML = '';
     const L = list(), nApp = approvedN();
-    const busyWord = { scan: 'Scanning…', apply: 'Writing the snapshot…', open: 'Opening the snapshot…', ab: 'Building A/B…', abset: 'Building the A/B session…' }[R.busy];
+    const groups = L.length ? buildGroups(L) : [];
+    const fixableOpen = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    const rejectableOpen = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && decOf(f) !== 'skip');
+    const liveReady = L.filter((f) => decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+    const offlineOnly = L.filter((f) => appliable(f) && !canApplyLive(f));
+    const liveAppliedCount = Object.keys(R.liveApplied || {}).length;
+    const actionableApproved = liveReady.length + offlineOnly.length;
+    const applyAllCount = actionableApproved > 0
+      ? actionableApproved
+      : (fixableOpen.length > 0 && liveAppliedCount === 0
+        ? fixableOpen.length
+        : (liveAppliedCount > 0 && !R.liveSnapSaved ? liveAppliedCount : 0));
+    const snapCount = nApp || liveAppliedCount;
+    const nOpen = count('open'), nApproved = count('approved'), nChanged = count('changed'), nSkipped = count('skipped'), nApplied = count('applied');
+    const busyWord = { scan: 'Scanning…', apply: 'Writing the snapshot…', open: 'Opening the snapshot…', ab: 'Building A/B…', abset: 'Building the A/B session…', liveapply: 'Applying live…', liveundo: 'Undoing live…' }[R.busy];
+    const moreMenu = h('div.rv-more-menu' + (R.moreOpen ? '.open' : ''), { role: 'menu', 'aria-label': 'More review actions', hidden: !R.moreOpen },
+      h('button.rv-more-item#rvApplyLive', {
+        type: 'button', role: 'menuitem',
+        disabled: !liveReady.length || !!R.busy,
+        onclick: (e) => { e.stopPropagation(); R.moreOpen = false; applyLive(liveReady.map((f) => f.id)); },
+        'data-info': 'Apply Approved Live (' + liveReady.length + ') — apply approved fixes into the running engine without saving a snapshot',
+      }, 'Apply Approved Live (' + liveReady.length + ')'),
+      h('button.rv-more-item#rvSaveCopy', {
+        type: 'button', role: 'menuitem',
+        disabled: !snapCount || !!R.busy,
+        onclick: (e) => { e.stopPropagation(); R.moreOpen = false; apply({ stale_ok: true }); },
+        'data-info': 'Write the approved fixes into ONE new snapshot beside the original',
+      }, 'Save Snapshot…' + (snapCount ? ' (' + snapCount + ')' : '')),
+      h('button.rv-more-item.rv-undo-all-live#rvUndoLive', {
+        type: 'button', role: 'menuitem',
+        disabled: !liveAppliedCount || !!R.busy,
+        onclick: (e) => { e.stopPropagation(); R.moreOpen = false; undoLive(null, true); },
+        'data-info': 'Undo All Live (' + liveAppliedCount + ') — undo all live-applied changes in place without restarting the engine',
+      }, 'Undo Live' + (liveAppliedCount ? ' (' + liveAppliedCount + ')' : '')),
+      h('button.rv-more-item#rvBuild', {
+        type: 'button', role: 'menuitem',
+        disabled: !L.length || !!R.busy,
+        onclick: (e) => {
+          e.stopPropagation();
+          R.moreOpen = false;
+          const curF = L[R.cur];
+          if (curF && (curF.handling === 'file' || curF.tool === 'tune')) buildAB();
+          else buildABSession();
+        },
+        'data-info': 'Build a level-matched A/B comparison snapshot for switching fixes in place',
+      }, 'Build A/B'));
+    const moreBtn = h('button.btn.rv-btn.rv-more-btn' + (R.moreOpen ? '.on' : ''), {
+      type: 'button',
+      'aria-haspopup': 'menu',
+      'aria-expanded': String(!!R.moreOpen),
+      'data-info': 'More review actions (Save Snapshot…, Undo Live, Build A/B)',
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (HX.hideScannerTip) HX.hideScannerTip();
+        if (HX.closeReviewLocalMenu) HX.closeReviewLocalMenu();
+        R.moreOpen = !R.moreOpen;
+        moreMenu.hidden = !R.moreOpen;
+        moreMenu.classList.toggle('open', R.moreOpen);
+        moreBtn.classList.toggle('on', R.moreOpen);
+        if (moreBtn.setAttribute) moreBtn.setAttribute('aria-expanded', String(R.moreOpen));
+      },
+    }, 'More ▾', (liveAppliedCount > 0 || nApp > 0) ? h('span.rv-more-dot', { 'aria-hidden': 'true' }) : null);
     el.append(h('div.rv-bar', null, h('span.t', null, 'Review'),
-      L.length ? h('div.stat', null, h('span', null, h('b', null, String(count('open'))), 'open'), h('span.a', null, h('b', null, String(count('approved'))), 'approved'), h('span.c', null, h('b', null, String(count('changed'))), 'changed'), h('span.s', null, h('b', null, String(count('skipped'))), 'skipped'), count('applied') ? h('span', null, h('b', null, String(count('applied'))), 'applied') : null)
+      L.length ? h('div.seg.rv-view-seg', { role: 'group', 'aria-label': 'Review list layout' },
+        h('button' + (R.viewMode === 'grouped' ? '.on' : ''), { type: 'button', onclick: () => { R.viewMode = 'grouped'; draw(); } }, 'Grouped · ' + groups.length),
+        h('button' + (R.viewMode === 'list' ? '.on' : ''), { type: 'button', onclick: () => { R.viewMode = 'list'; draw(); } }, 'List · ' + L.length)) : null,
+      L.length ? h('div.stat', null,
+        h('span', null, h('b', null, String(nOpen)), 'open'),
+        nApproved > 0 ? h('span.a', null, h('b', null, String(nApproved)), 'approved') : null,
+        nChanged > 0 ? h('span.c', null, h('b', null, String(nChanged)), 'changed') : null,
+        nSkipped > 0 ? h('span.s', null, h('b', null, String(nSkipped)), 'skipped') : null,
+        (nApplied || liveAppliedCount) ? h('span', { style: liveAppliedCount ? { color: 'var(--ok)' } : null }, h('b', null, String(liveAppliedCount || nApplied)), liveAppliedCount ? 'live' : 'applied') : null)
         : h('span.stat', null, R.busy === 'scan' ? 'Scanning…' : R.data ? 'No findings' : 'Not scanned yet'),
-      h('span.stat.mono', { 'data-info': 'The session the engine has open, and the scan folder' }, R.st && R.st.session ? R.st.session.split('/').pop() : ''),
       h('div.right', null,
         busyWord ? h('span.stat', null, busyWord) : null,
-        h('button.btn', { disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Save the session, bounce the mix and run the HypnoMix scan on it (asks first)' }, R.data ? 'Rescan' : 'Scan'),
-        h('button.btn.primary', { disabled: !nApp || !!R.busy, onclick: () => { R.confirm = 'apply'; draw(); }, 'data-info': 'Write the approved fixes into ONE new snapshot beside the original (asks first)' }, 'Apply ' + nApp + ' → new snapshot'))));
+        L.length ? h('div.rv-global-strength-wrap', { role: 'group', 'aria-label': 'System-wide fix strength' },
+          h('div.seg.rv-global-str', { role: 'group', 'aria-label': 'Default strength preset' },
+            [['Low', 35], ['Med', 65], ['High', 100]].map(([lbl, v]) => {
+              const b = h('button' + (R.globalAmount === v ? '.on' : ''), { type: 'button', disabled: !!R.busy, onclick: () => setGlobalAmount(v, true), 'data-info': 'Override all clips & groups to ' + lbl + ' strength (' + v + '%)' }, lbl);
+              b._strVal = v;
+              return b;
+            })),
+          h('input.rv-str-slider.rv-global-slider#rvGlobalStrengthSlider', {
+            type: 'range', min: '5', max: '100', step: '5', value: String(R.globalAmount),
+            disabled: !!R.busy,
+            'aria-label': 'System-wide fix strength slider',
+            'data-info': 'System-wide fix strength (' + R.globalAmount + '%) — drag to override all group & clip settings',
+            oninput: (e) => setGlobalAmount(e.target.value, false),
+            onchange: (e) => setGlobalAmount(e.target.value, true),
+          }),
+          h('span.rv-global-str-val.mono#rvGlobalStrengthVal', null, R.globalAmount + '%')) : null,
+        L.length ? h('button.btn.rv-approve-all#rvApproveAll', { type: 'button', disabled: !fixableOpen.length || !!R.busy, onclick: () => decideBatch(fixableOpen.map((f) => f.id), 'approve', 'perItem', false), 'data-info': 'Approve all ' + fixableOpen.length + ' fixable items (respecting per-clip & per-group strength overrides)' }, 'Approve (' + fixableOpen.length + ')') : null,
+        L.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length || !!R.busy, onclick: () => decideBatch(rejectableOpen.map((f) => f.id), 'skip', undefined, false), 'data-info': 'Reject / skip remaining open items' }, 'Reject') : null,
+        h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !applyAllCount || !!R.busy, onclick: () => applyAll(), 'data-info': 'Apply All (' + applyAllCount + ') — one click: apply approved fixes live, save session & create snapshot' }, 'Apply All (' + applyAllCount + ')'),
+        h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Save the session, bounce the mix and run the HypnoMix scan on it (asks first)' }, R.data ? 'Rescan' : 'Scan'),
+        h('div.rv-more-wrap', null, moreBtn, moreMenu))));
+    if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
 
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
     const clipWarn = R.data && R.data.clip_warning ? h('div.rv-confirm', { style: { borderColor: 'var(--warn)', background: 'transparent' } }, h('span', { style: { color: 'var(--warn)' } }, R.data.clip_warning)) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
       const box = h('div.rv-empty', { style: { maxWidth: '440px' } });
-      if (R.busy === 'scan') add(box, h('h3', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split('/').pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
+      if (R.busy === 'scan') add(box, h('h3', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
         h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
       else if (R.confirm === 'scan') add(box, h('h3', null, 'Save and scan?'), h('p', null, 'The scan saves the session, bounces the mix into the scan folder, then runs the HypnoMix scan on the saved session (a few minutes). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
         R.st && R.st.dirty ? h('p', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
         h('div.rv-actions', null, h('button.btn.primary', { onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
-      else if (R.opened && R.st && R.st.session && R.st.session.endsWith('/' + R.opened)) add(box, h('h3', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Scan this one to hear and check what is left.'),
+      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Scan this one to hear and check what is left.'),
         h('button.btn.ai', { onclick: () => scan() }, 'Scan session'));
       else add(box, h('h3', null, 'Find what needs fixing'), h('p', null, 'HypnoMix scans the session the way an engineer would: track names and order, files, clicks and cuts, timing against the drums, vocal pitch with the chord, recordings (sibilance, breaths, noise), the mix and its stems.'),
         R.loading ? h('span.stat', null, 'Reading…') : h('button.btn.ai', { onclick: () => scan() }, 'Scan session'));
@@ -407,16 +1060,105 @@
     if (!L.length) { el.append(h('div', { style: { flex: 1, display: 'flex' } }, h('div.rv-empty', null, err, clipWarn, h('h3', null, 'Nothing to fix'), h('p', null, 'The scan found nothing in this session.')))); return; }
 
     const lst = h('div.rv-list');
-    L.forEach((f, i) => {
-      const t = trackOf(f), st = statusOf(f);
-      lst.append(h('div.rv-row' + (i === R.cur ? '.on' : ''), { onclick: () => select(i) },
-        h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + sevOf(f)),
-        h('div.ti', null, h('b', null, cleanText(f.problem)), h('small', null, cleanText(f.fix || ''))),
-        h('span.tk', null, h('i', { style: { background: t ? t.color : 'var(--line2)' } }), f.engine_track || f.track || ''),
-        h('span.at', null, fmtAt(f.at_s)),
-        h('span.pill.' + st, null, st)));
-    });
+    if (R.viewMode === 'list') {
+      L.forEach((f, i) => lst.append(renderRow(f, i)));
+    } else {
+      groups.forEach((g) => {
+        const hasCur = g.items.some((x) => x.idx === R.cur);
+        const expanded = R.openGroups[g.key] !== undefined ? !!R.openGroups[g.key] : (hasCur && g.items.length <= 12);
+        const gAmt = groupAmountOf(g);
+        const allApproved = g.approvableItems.length > 0 && g.approvableItems.every((x) => decOf(x.f) === 'approve');
+        const allSkipped = g.items.every((x) => decOf(x.f) === 'skip');
+        const liveInGroup = g.items.filter((x) => isLiveApplied(x.f));
+        const liveFixableInGroup = g.fixableItems.filter((x) => canApplyLive(x.f) && (!isLiveApplied(x.f) || isLiveDirty(x.f)));
+        const handlingTag = g.approvableItems.some((x) => x.f.handling === 'written') ? 'Live fix'
+          : g.approvableItems.some((x) => x.f.handling === 'file') ? 'Audio file fix' : 'Info / Manual';
+        const parts = [];
+        if (liveInGroup.length === g.total && g.total > 0) parts.push('All applied');
+        else if (g.openCount === g.total) parts.push('All open');
+        else if (g.skippedCount === g.total) parts.push('All skipped');
+        else {
+          if (g.approvedCount) parts.push(g.approvedCount + ' approved');
+          if (liveInGroup.length) parts.push(liveInGroup.length + ' applied');
+          if (g.openCount) parts.push(g.openCount + ' open');
+          if (g.skippedCount) parts.push(g.skippedCount + ' skipped');
+        }
+        parts.push(handlingTag);
+
+        const head = h('div.rv-group-head', {
+          onclick: () => {
+            R.openGroups[g.key] = !expanded;
+            if (!hasCur) {
+              const firstOpen = g.items.find((x) => statusOf(x.f) === 'open') || g.items[0];
+              if (firstOpen) return select(firstOpen.idx);
+            }
+            draw();
+          },
+        },
+          h('span.rv-grp-chev', null, expanded ? '▾' : '▸'),
+          h('i.sev.' + g.sev),
+          h('div.rv-grp-ti', null, h('b', null, g.title), h('small', null, parts.join(' · '))),
+          g.total > 1 ? h('button.rv-grp-one-pill' + (expanded ? '.on' : ''), {
+            type: 'button',
+            'data-info': expanded ? 'Hide individual items' : 'Inspect items 1-by-1',
+            onclick: (e) => { e.stopPropagation(); R.openGroups[g.key] = !expanded; draw(); },
+          }, expanded ? 'Hide ▴' : '1-by-1') : null,
+          h('span.rv-grp-cnt.mono', null, String(g.total)));
+
+        let ctls = null;
+        const canApplyGrp = g.fixableItems.length > 0 && (liveFixableInGroup.length > 0 || !liveInGroup.length);
+        const grpHasItemOverride = g.items.some(({ f }) => !!R.itemOverrides[f.id]);
+        if (g.approvableItems.length > 0 || g.total > 1 || liveInGroup.length > 0) {
+          const btns = h('div.rv-grp-btns', null,
+            g.approvableItems.length > 0 ? h('button.btn.sm.rv-grp-approve' + (allApproved ? '.is-approved' : '.primary'), {
+              type: 'button', disabled: !!R.busy,
+              onclick: (e) => {
+                e.stopPropagation();
+                decideBatch(g.approvableItems.map((x) => x.f.id), allApproved ? 'clear' : 'approve', g.scalable ? (grpHasItemOverride ? 'perItem' : gAmt) : undefined, false);
+              },
+            }, allApproved ? '✓ Approved' : 'Approve') : null,
+            canApplyGrp ? h('button.btn.sm.ai.rv-grp-apply', {
+              type: 'button', disabled: !!R.busy,
+              onclick: async (e) => {
+                e.stopPropagation();
+                if (liveFixableInGroup.length > 0) {
+                  if (grpHasItemOverride && g.scalable) {
+                    await decideBatch(liveFixableInGroup.map((x) => x.f.id), 'approve', 'perItem', false);
+                    applyLive(liveFixableInGroup.map((x) => x.f.id));
+                  } else {
+                    applyLive(liveFixableInGroup.map((x) => x.f.id), g.scalable ? gAmt : undefined);
+                  }
+                } else {
+                  decideBatch(g.fixableItems.map((x) => x.f.id), 'approve', g.scalable ? (grpHasItemOverride ? 'perItem' : gAmt) : undefined, true);
+                }
+              },
+            }, 'Apply') : null,
+            liveInGroup.length > 0 ? h('button.btn.sm.rv-grp-undo', {
+              type: 'button', disabled: !!R.busy,
+              onclick: (e) => {
+                e.stopPropagation();
+                undoLive(liveInGroup.map((x) => x.f.id), false);
+              },
+            }, '↩ Undo Group (' + liveInGroup.length + ')') : null,
+            h('button.btn.sm.ghost.rv-grp-skip', {
+              type: 'button', disabled: !!R.busy,
+              onclick: (e) => {
+                e.stopPropagation();
+                const ids = g.items.filter((x) => !R.applied[x.f.id]).map((x) => x.f.id);
+                decideBatch(ids, allSkipped ? 'clear' : 'skip', undefined, false);
+              },
+            }, allSkipped ? 'Skipped' : 'Skip'));
+          ctls = h('div.rv-group-ctls', null,
+            g.scalable ? makeStrengthControl({ amount: gAmt, compact: true, previewFn: (v) => v + '%', onCommit: (v, redraw) => setGroupAmount(g, v, redraw) }) : null,
+            btns);
+        }
+
+        const itemsEl = expanded ? h('div.rv-group-items', null, g.items.map(({ f: itemF, idx }) => renderRow(itemF, idx))) : null;
+        lst.append(h('div.rv-group' + (hasCur ? '.has-cur' : ''), null, head, ctls, itemsEl));
+      });
+    }
     const f = L[R.cur] || L[0], det = h('div.rv-detail');
+    const curGroup = groups.find((g) => g.items.some((x) => x.idx === R.cur)) || null;
     if (err) det.append(err);
     if (clipWarn) det.append(clipWarn);
     if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') det.append(h('div.rv-confirm', null, h('span', null, busyWord + ' ', h('span.scanstage.mono', { style: { color: 'var(--tx3)' } }, (R.job && R.job.step) || '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } }))));
@@ -430,28 +1172,58 @@
         h('button.btn.primary', { onclick: apply }, 'Write snapshot ', h('kbd', null, '⏎')), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
     }
     if (R.confirm === 'open') {
-      det.append(h('div.rv-confirm', null, h('span', null, 'Wrote “' + R.lastOut.split('/').pop().replace(/\.ardour$/, '') + '”. Open it in the engine? The engine restarts on it and the view reads it again.'),
+      det.append(h('div.rv-confirm', null, h('span', null, 'Wrote “' + R.lastOut.split(/[\\/]/).pop().replace(/\.ardour$/, '') + '”. Open it in the engine? The engine restarts on it and the view reads it again.'),
         h('button.btn.primary', { onclick: openSnap }, 'Open snapshot'), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Stay here')));
     }
     if (R.confirm === 'abopen' && R.ab) {
-      det.append(h('div.rv-confirm', null, h('span', null, 'Open “' + R.ab.session.split('/').pop().replace(/\.ardour$/, '') + '” in the engine? It closes ' + (S.session.name || 'this session') + ': what you have not saved there is not kept. The A/B session plays exactly like the original until you press B.'),
+      det.append(h('div.rv-confirm', null, h('span', null, 'Open “' + R.ab.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') + '” in the engine? It closes ' + (S.session.name || 'this session') + ': what you have not saved there is not kept. The A/B session plays exactly like the original until you press B.'),
         h('button.btn.primary', { onclick: openABSession }, 'Open A/B session'), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Stay here')));
     }
     const t = trackOf(f);
     det.append(h('h2', null, cleanText(f.problem)),
       h('div.meta', null, h('span', null, 'Track ', h('b', null, f.engine_track || f.track || '—')), h('span', null, 'At ', h('b', null, f.where || fmtAt(f.at_s))), h('span', null, 'Check ', h('b', null, f.tool + (f.kind && f.kind !== f.tool ? ' · ' + f.kind : ''))), h('span', null, 'Severity ', h('b', null, f.severity)), h('span', null, 'Status ', h('b', null, statusOf(f))), f.clipped_bounce ? h('span', { style: { color: 'var(--warn)' } }, 'Measured on a clipped file') : null));
-    const canApprove = !['blocked', 'question', 'info'].includes(f.handling);
-    det.append(h('div.rv-actions.rv-main', null,
+    const canApprove = canApproveItem(f);
+    const fLive = isLiveApplied(f);
+    const fDirty = isLiveDirty(f);
+    const fCanLive = canApplyLive(f);
+    const rvMainActs = h('div.rv-actions.rv-main', null,
       h('button.btn', { disabled: f.at_s == null, onclick: () => { const b = HX.secToBeats(Math.max(0, f.at_s - 2)); HX.locate(b); HX.play(); }, 'data-info': f.at_s == null ? 'Whole-song finding: no single spot to play' : 'Play from two seconds before · P' }, '▶  Play here ', h('kbd', null, 'P')),
-      h('span', { style: { flex: 1 } }),
+      h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
+      fLive ? h('span.pill.applied.rv-live-badge', { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } }, '✓ Applied (' + liveStrengthOf(f) + '%)') : null,
+      (fLive && fDirty) ? h('button.btn.primary.rv-live-update', { disabled: !!R.busy, onclick: () => applyLive([f.id], amountOf(f)), 'data-info': 'Re-apply this fix live at the updated strength without restarting' }, '↻ Update Live') : null,
+      fLive ? h('button.btn.rv-live-undo', { disabled: !!R.busy, onclick: () => undoLive([f.id], false), 'data-info': 'Undo this live fix immediately without restarting the engine' }, '↩ Undo') : null,
+      (!fLive && fCanLive) ? h('button.btn.ai.rv-live-apply', { disabled: !!R.busy, onclick: () => applyLive([f.id], amountOf(f)), 'data-info': 'Apply this fix directly into the running engine without restarting' }, 'Apply Live') : null,
       h('button.btn.primary', { disabled: !canApprove || !!R.busy, onclick: () => decide('approve'), 'data-info': canApprove ? 'Approve this fix (click again to undo)' : f.handling_text }, 'Approve ', h('kbd', null, 'Y')),
       h('button.btn', { disabled: !!R.busy, onclick: () => decide('skip') }, 'Skip ', h('kbd', null, 'N')),
-      h('button.btn' + (R.note ? '.ai' : ''), { disabled: !!R.busy, onclick: () => { R.note = !R.note; draw(); } }, 'Change ', h('kbd', null, 'C'))));
+      h('button.btn' + (R.note ? '.ai' : ''), { disabled: !!R.busy, onclick: () => { R.note = !R.note; draw(); } }, 'Change ', h('kbd', null, 'C')));
+    det.append(rvMainActs);
     const cv = h('canvas'), sp = h('canvas.rv-spec', { role: 'img', tabindex: '0', 'aria-label': 'Track spectrum' });
     det.append(cv, sp);
     const fx = h('div.rv-fix', null,
       h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, cleanText(f.fix || '—'))),
       h('div.fx', null, h('span.tool', null, f.handling_text + (f.edit ? ' · ' + fmtEdit(f.edit) : ''))));
+    if (isScalableItem(f)) {
+      const curAmt = amountOf(f);
+      const previewFn = (v) => {
+        const delta = scaledDeltaText(f, v);
+        return delta ? (v + '% (' + delta + ')') : (v + '% of full fix');
+      };
+      fx.append(h('div.fx.rv-fx-strength', null,
+        h('span.label', null, 'Strength'),
+        makeStrengthControl({ amount: curAmt, compact: false, previewFn, onCommit: (v, redraw) => setItemAmount(f, v, redraw) })));
+    }
+    if (curGroup && curGroup.approvableItems.length > 1) {
+      const gAmt = groupAmountOf(curGroup);
+      const curLive = curGroup.items.filter((x) => isLiveApplied(x.f));
+      const curLiveTodo = curGroup.approvableItems.filter((x) => canApplyLive(x.f) && (!isLiveApplied(x.f) || isLiveDirty(x.f)));
+      fx.append(h('div.fx.rv-fx-groupbar', null,
+        h('span.label', null, 'Group (' + curGroup.items.length + ')'),
+        h('button.btn.sm.primary', { type: 'button', disabled: !!R.busy, onclick: () => decideBatch(curGroup.approvableItems.map((x) => x.f.id), 'approve', curGroup.scalable ? gAmt : undefined, false) }, 'Approve all ' + curGroup.approvableItems.length + ' in ' + curGroup.title),
+        curLiveTodo.length > 0 ? h('button.btn.sm.ai', { type: 'button', disabled: !!R.busy, onclick: () => applyLive(curLiveTodo.map((x) => x.f.id), curGroup.scalable ? gAmt : undefined) }, 'Apply Group') : null,
+        curLive.length > 0 ? h('button.btn.sm', { type: 'button', disabled: !!R.busy, onclick: () => undoLive(curLive.map((x) => x.f.id), false) }, '↩ Undo Group (' + curLive.length + ')') : null,
+        h('button.btn.sm', { type: 'button', disabled: !!R.busy, onclick: () => decideBatch(curGroup.approvableItems.map((x) => x.f.id), 'approve', curGroup.scalable ? gAmt : undefined, true) }, 'Save snapshot…'),
+        h('button.btn.sm', { type: 'button', disabled: !!R.busy, onclick: () => decideBatch(curGroup.items.filter((x) => !R.applied[x.f.id]).map((x) => x.f.id), 'skip', undefined, false) }, 'Skip group')));
+    }
     const notes = (f.flagged_notes || []).slice(0, 8);
     if (notes.length) fx.append(h('div.fx', null, h('span.tool', null, 'flagged: ' + notes.map((n) => n.time + ' ' + n.sung + ' ' + (n.cents > 0 ? '+' : '') + n.cents + ' c').join(' · ') + ((f.flagged_notes || []).length > 8 ? ' …' : ''))));
     const e = R.data.decisions[f.id];
@@ -470,6 +1242,7 @@
     if (R.data.fix_log && count('applied')) det.append(h('details', null, h('summary.label', null, 'What Apply wrote (fix log)'), h('pre.mono', { style: { whiteSpace: 'pre-wrap', fontSize: '10.5px', color: 'var(--tx2)' } }, R.data.fix_log.split('\n## fix run').pop().slice(-2400))));
     det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change with a note' + (hasAB(f) ? ' · B A/B' : '') + (f.at_s != null ? ' · P play here' : '')));
     el.append(h('div.rv-split', null, lst, det));
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(rvMainActs, { keepFirst: 1, label: 'More' });
     evidence(cv, sp, f);
   }
   /* B has something to flip or play: an A/B item in the engine's session, or a before / after pair */
@@ -592,7 +1365,7 @@
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }
 
-  HX.realReview = { render, scan, select, key, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.err = ''; } };
+  HX.realReview = { render, scan, select, key, applyAll, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
 })();
 
 /* Hypnomix · the review loop as a view: Scan → findings → A/B → Approve / Skip / Change →
@@ -602,7 +1375,12 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, cur = 0, editing = false, confirm = null, scanning = false;
+  let root, cur = 0, editing = false, confirm = null, scanning = false,
+    viewMode = 'grouped', openGroups = {}, groupPct = {}, itemPct = {}, mockItemOverrides = {}, globalPct = 100, mockLiveApplied = {}, mockSnapSaved = false,
+    mockMoreOpen = false, localMenuOpen = false;
+  const mockIsLiveApplied = (f) => !!(f && mockLiveApplied[f.id]);
+  const mockLiveStrength = (f) => (f && mockLiveApplied[f.id] && mockLiveApplied[f.id].strength) || mockPctOf(f);
+  const mockIsLiveDirty = (f) => mockIsLiveApplied(f) && mockLiveApplied[f.id].strength !== mockPctOf(f);
 
   HX.mountReview = function () { root = HX.$('#viewReview'); render(); };
   const real = () => HX.mcp.connected && HX.api.inApp;
@@ -610,6 +1388,250 @@
   const count = (st) => S.findings.filter((f) => (Array.isArray(st) ? st.includes(f.status) : f.status === st)).length;
   const barStr = (b) => 'bar ' + (Math.floor(b / 4) + 1) + (b % 4 ? '.' + (Math.floor(b % 4) + 1) : '');
   const trackOf = (f) => HX.track(f.track) || { name: '?', color: '#888' };
+  const mockClampPct = (v) => Math.round(HX.clamp(Number.isFinite(+v) ? +v : 100, 5, 100));
+  const mockGroupKey = (f) => (f.kind === 'mask' || f.kind === 'res') ? 'maskres' : (f.kind || 'other');
+  const MOCK_GROUP_TITLES = {
+    vocallevel: 'Vocal Level Rides',
+    harmony: 'Harmony Balance',
+    edge: 'Comp Edges',
+    tune: 'Pitch & Tuning',
+    stack: 'Stack Timing',
+    maskres: 'Frequency Masking & Resonance',
+    hiss: 'Noise Floor',
+    peak: 'True Peak & Loudness',
+  };
+  const mockGroupTitle = (key) => MOCK_GROUP_TITLES[key] || key;
+  const mockPctOf = (f) => (itemPct[f.id] != null ? itemPct[f.id] : (f.orig ? mockClampPct((f.fix.amount / f.orig) * 100) : 100));
+  const mockSevRank = (f) => (f.sev === 'high' ? 0 : f.sev === 'med' ? 1 : 2);
+  function mockBuildGroups() {
+    const map = new Map();
+    S.findings.forEach((f, idx) => {
+      const key = mockGroupKey(f);
+      let g = map.get(key);
+      if (!g) {
+        g = { key, title: mockGroupTitle(key), items: [], openCount: 0, approvedCount: 0, skippedCount: 0, approvableItems: [], maxSevRank: 2 };
+        map.set(key, g);
+      }
+      const item = { f, idx };
+      g.items.push(item);
+      if (f.status === 'open') g.openCount++;
+      else if (f.status === 'approved' || f.status === 'changed') g.approvedCount++;
+      else if (f.status === 'skipped') g.skippedCount++;
+      if (f.status !== 'applied') g.approvableItems.push(item);
+      const sr = mockSevRank(f);
+      if (sr < g.maxSevRank) g.maxSevRank = sr;
+    });
+    const groups = Array.from(map.values());
+    groups.forEach((g) => {
+      g.total = g.items.length;
+      g.sev = g.maxSevRank === 0 ? 'high' : g.maxSevRank === 1 ? 'med' : 'low';
+    });
+    groups.sort((a, b) => (a.maxSevRank !== b.maxSevRank ? a.maxSevRank - b.maxSevRank : b.total - a.total));
+    return groups;
+  }
+  function mockGroupPctOf(g) {
+    if (groupPct[g.key] != null) return groupPct[g.key];
+    return g.items.length ? mockPctOf(g.items[0].f) : globalPct;
+  }
+  function makeMockStrength({ amount, compact, previewFn, onCommit }) {
+    const curV = mockClampPct(amount);
+    const wrap = h('div.rv-strength' + (compact ? '.compact' : ''), { onclick: (e) => e.stopPropagation() });
+    const btns = [['Low', 35], ['Med', 65], ['High', 100]].map(([lbl, val]) => {
+      const b = h('button' + (curV === val ? '.on' : ''), {
+        type: 'button',
+        'data-info': lbl + ' strength (' + val + '%)',
+        onclick: (e) => {
+          e.stopPropagation();
+          slider.value = String(val);
+          syncBtns(val);
+          valEl.textContent = previewFn(val);
+          onCommit(val, true);
+        },
+      }, lbl);
+      b._strVal = val;
+      return b;
+    });
+    const syncBtns = (v) => btns.forEach((b) => b.classList && b.classList.toggle('on', b._strVal === v));
+    const seg = h('div.seg.rv-str-seg', null, btns);
+    const valEl = h('span.rv-str-val.mono', null, previewFn(curV));
+    const slider = h('input.rv-str-slider', {
+      type: 'range', min: '5', max: '100', step: '5', value: String(curV),
+      'aria-label': 'Fix strength percentage',
+      oninput: (e) => {
+        e.stopPropagation();
+        const v = mockClampPct(e.target.value);
+        syncBtns(v);
+        valEl.textContent = previewFn(v);
+        onCommit(v, false);
+      },
+      onchange: (e) => {
+        e.stopPropagation();
+        onCommit(mockClampPct(e.target.value), true);
+      },
+    });
+    wrap.append(seg, slider, valEl);
+    return wrap;
+  }
+  function setMockItemPct(f, pct, cv, whatAmtEl, redraw, fromGroupOrGlobal) {
+    pct = mockClampPct(pct);
+    itemPct[f.id] = pct;
+    if (!fromGroupOrGlobal) mockItemOverrides[f.id] = true;
+    const wasB = f.ab === 'B';
+    if (wasB) setABsilent(f, 'A');
+    f.fix.amount = Math.round((f.orig * pct / 100) * 10) / 10;
+    if (wasB) setABsilent(f, 'B');
+    if (f.status === 'approved' && f.fix.amount !== f.orig) f.status = 'changed';
+    else if (f.status === 'changed' && f.fix.amount === f.orig) f.status = 'approved';
+    if (whatAmtEl) whatAmtEl.textContent = fmtAmt(f);
+    if (redraw) render();
+    else if (cv) drawEvidence(cv, f);
+  }
+  function setMockGroupPct(g, pct, redraw) {
+    pct = mockClampPct(pct);
+    groupPct[g.key] = pct;
+    g.items.forEach(({ f }) => {
+      delete mockItemOverrides[f.id];
+      setMockItemPct(f, pct, null, null, false, true);
+    });
+    if (redraw) render();
+  }
+  function setMockGlobalPct(pct, commit) {
+    pct = mockClampPct(pct);
+    globalPct = pct;
+    groupPct = {};
+    mockItemOverrides = {};
+    S.findings.forEach((f) => {
+      groupPct[mockGroupKey(f)] = pct;
+      setMockItemPct(f, pct, null, null, false, true);
+    });
+    if (commit === false && root && root.querySelector) {
+      const gVal = root.querySelector('#rvGlobalStrengthVal');
+      if (gVal) gVal.textContent = pct + '%';
+      const gSlider = root.querySelector('#rvGlobalStrengthSlider');
+      if (gSlider && String(gSlider.value) !== String(pct)) gSlider.value = String(pct);
+      if (root.querySelectorAll) {
+        root.querySelectorAll('.rv-global-str button').forEach((b) => {
+          if (b && b.classList) b.classList.toggle('on', b._strVal === pct);
+        });
+        root.querySelectorAll('.rv-group-ctls .rv-str-slider').forEach((s) => { s.value = String(pct); });
+        root.querySelectorAll('.rv-group-ctls .rv-str-val').forEach((v) => { v.textContent = pct + '%'; });
+        root.querySelectorAll('.rv-group-ctls .rv-str-seg button').forEach((b) => {
+          if (b && b.classList) b.classList.toggle('on', b._strVal === pct);
+        });
+        const detS = root.querySelector('.rv-fx-strength .rv-str-slider');
+        const detV = root.querySelector('.rv-fx-strength .rv-str-val');
+        const curF = S.findings[cur];
+        if (detS && curF) {
+          detS.value = String(pct);
+          if (detV) detV.textContent = pct + '% · ' + (Math.round((curF.orig * pct / 100) * 10) / 10) + ' ' + curF.fix.unit;
+          root.querySelectorAll('.rv-fx-strength .rv-str-seg button').forEach((b) => {
+            if (b && b.classList) b.classList.toggle('on', b._strVal === pct);
+          });
+        }
+      }
+      return;
+    }
+    render();
+  }
+  function mockDecideBatch(items, st, pct, andApply) {
+    if (!items || !items.length) return;
+    items.forEach(({ f }) => {
+      if (f.status === 'applied') return;
+      if (st === 'approved') {
+        const effP = pct === 'perItem' ? mockPctOf(f) : (pct != null ? mockClampPct(pct) : mockPctOf(f));
+        itemPct[f.id] = effP;
+        f.fix.amount = Math.round((f.orig * effP / 100) * 10) / 10;
+      }
+      f.status = st === 'approved' && f.fix.amount !== f.orig ? 'changed' : st;
+    });
+    HX.emit('findings');
+    if (st !== 'open') HX.emit('review', { what: 'decided', status: st });
+    if (andApply && count(['approved', 'changed']) > 0) confirm = 'apply';
+    render();
+  }
+  function applyMockLive(itemsOrIds, overridePct) {
+    const arr = (itemsOrIds || []).map((x) => (typeof x === 'string' ? S.findings.find((f) => f.id === x) : (x && x.f ? x.f : x))).filter(Boolean);
+    if (!arr.length) return;
+    arr.forEach((f) => {
+      if (mockLiveApplied[f.id]) {
+        (mockLiveApplied[f.id].ops || []).slice().reverse().forEach((o) => HX.setLocal(o, o.before));
+      }
+      if (overridePct != null) {
+        const p = mockClampPct(overridePct);
+        itemPct[f.id] = p;
+        f.fix.amount = Math.round((f.orig * p / 100) * 10) / 10;
+      }
+      const ops = fixOps(f, f.fix.amount);
+      ops.forEach((o) => HX.setLocal(o, o.after));
+      f._ops = null;
+      f.ab = 'A';
+      mockLiveApplied[f.id] = { strength: mockPctOf(f), ops };
+      f.status = 'applied';
+    });
+    mockSnapSaved = false;
+    HX.emit('preview');
+    HX.emit('findings');
+    HX.emit('review', { what: 'liveapplied', count: arr.length });
+    HX.toast && HX.toast('Applied ' + arr.length + ' fix' + (arr.length === 1 ? '' : 'es') + ' live (no restart)');
+    render();
+  }
+  function applyMockAll() {
+    leave(S.findings[cur]);
+    let todo = S.findings.filter((f) => (f.status === 'approved' || f.status === 'changed') && (!mockIsLiveApplied(f) || mockIsLiveDirty(f)));
+    const openItems = S.findings.filter((f) => f.status !== 'applied' && f.status !== 'approved' && f.status !== 'changed' && f.status !== 'skipped');
+    if (!todo.length && !Object.keys(mockLiveApplied).length && openItems.length) {
+      openItems.forEach((f) => {
+        const p = mockPctOf(f);
+        itemPct[f.id] = p;
+        f.fix.amount = Math.round((f.orig * p / 100) * 10) / 10;
+        f.status = f.fix.amount !== f.orig ? 'changed' : 'approved';
+      });
+      todo = openItems.slice();
+    }
+    todo.forEach((f) => {
+      if (mockLiveApplied[f.id]) {
+        (mockLiveApplied[f.id].ops || []).slice().reverse().forEach((o) => HX.setLocal(o, o.before));
+      }
+      const ops = fixOps(f, f.fix.amount);
+      ops.forEach((o) => HX.setLocal(o, o.after));
+      f._ops = null;
+      f.ab = 'A';
+      mockLiveApplied[f.id] = { strength: mockPctOf(f), ops };
+      f.status = 'applied';
+    });
+    const totalDone = todo.length || Object.keys(mockLiveApplied).length;
+    if (!totalDone) return;
+    const snapName = nextSnap();
+    ensureSnapshots().push({ name: snapName, when: 'just now', fixes: totalDone });
+    S._lastSnap = snapName;
+    mockSnapSaved = true;
+    confirm = null;
+    HX.emit('preview');
+    HX.emit('findings');
+    HX.emit('snapshots');
+    HX.emit('review', { what: 'applied', live: true });
+    HX.toast && HX.toast('Applied ' + totalDone + ' fix' + (totalDone === 1 ? '' : 'es') + ' & saved snapshot ' + snapName);
+    render();
+  }
+  function undoMockLive(itemsOrIds, all) {
+    const ids = all
+      ? Object.keys(mockLiveApplied)
+      : (itemsOrIds || []).map((x) => (typeof x === 'string' ? x : (x && x.f ? x.f.id : (x && x.id)))).filter((id) => !!mockLiveApplied[id]);
+    if (!ids.length) return;
+    ids.forEach((id) => {
+      const entry = mockLiveApplied[id];
+      if (entry && entry.ops) entry.ops.slice().reverse().forEach((o) => HX.setLocal(o, o.before));
+      delete mockLiveApplied[id];
+      const f = S.findings.find((x) => x.id === id);
+      if (f && f.status === 'applied') f.status = (mockPctOf(f) < 100 && f.fix.amount !== f.orig) ? 'changed' : 'approved';
+    });
+    mockSnapSaved = false;
+    HX.emit('preview');
+    HX.emit('findings');
+    HX.emit('review', { what: 'liveundone', count: ids.length });
+    HX.toast && HX.toast('Undid ' + ids.length + ' live fix' + (ids.length === 1 ? '' : 'es'));
+    render();
+  }
 
   /* finding → the ops it will make (only the ones the engine can do directly; the rest go through the bridge) */
   function fixOps(f, amount) {
@@ -649,7 +1671,12 @@
     HX.select(f.track);
     HX.locate(f.at); HX.scrollToBeat && HX.scrollToBeat(f.at);
     render();
-    const row = root.querySelector('.rv-row.on'); row && row.scrollIntoView({ block: 'nearest' });
+    const row = root.querySelector('.rv-row.on');
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+    else {
+      const grp = root.querySelector('.rv-group.has-cur');
+      if (grp && grp.scrollIntoView) grp.scrollIntoView({ block: 'nearest' });
+    }
   }
   function decide(st) {
     const f = S.findings[cur]; if (!f) return;
@@ -674,6 +1701,12 @@
       name: 'Gemini Listener · Gemini 4 Carbon',
       chip: 'Gemini 4 Carbon',
       badge: 'Digital Hearing',
+      isCloud: true,
+      tier: 'Cloud · Flagship',
+      desc: 'Frontier multimodal reasoning & deep mix/mastering ear',
+      costPerMin: '~$0.048 / min analyzed',
+      strengths: 'Best cross-track masking, vocal clarity, dynamic balance & surgical EQ advice',
+      weaknesses: 'Higher API cost & ~12–20s pass latency',
       needsKey: 'gemini',
       keyLabel: 'Gemini or OpenRouter API key',
       help: 'The leading model for “digital hearing” — top multimodal audio reasoning across mix balance, vocal intelligibility, arrangement arc & translation.',
@@ -700,96 +1733,16 @@
       }),
     },
     {
-      id: 'tinymu-229m',
-      name: 'TinyMU (229M · Local Music-LM)',
-      chip: 'TinyMU 229M',
-      badge: 'Sections & Chords · Local',
-      needsKey: null,
-      keyLabel: 'No API key (runs locally)',
-      help: 'Compact 229M music-language model for harmony, chords, scale & structure. Automatically writes labeled song sections + chord/scale info to Arrangement View after scanning.',
-      stages: ['TinyMU 229M: extracting bar-by-bar chords & scales', 'TinyMU 229M: writing song sections + chords to Arrangement View'],
-      wiki: {
-        summary: 'An ultra-lightweight 229M-parameter music-language model built specifically for music theory, chord progressions, song structure, and audio-grounded Q&A. Automatically updates Arrangement View sections with chord/scale info after Scan Session.',
-        requirements: 'No API key required. Runs 100% locally (~500 MB weights).',
-        steps: [
-          'No cloud account or API key needed — TinyMU runs locally on CPU or Apple Silicon.',
-          'Keep TinyMU 229M checked alongside your other listeners and click Scan session.',
-          'After scanning, open Arrangement View (⌘1) to see every section updated with its detected scale and chord progression (e.g. Verse 1 · Am · Am–F–C–G).',
-        ],
-        tip: 'Also feeds exact chord-tone targets directly into Pitch Check and Clip Viewer → Tune.',
-      },
-      report: () => ({
-        headline: 'Key, chord progressions & Arrangement View section map updated',
-        notes: [
-          'Primary key: A minor (94% confidence); Bridge (bars 73–80) briefly shifts to A Dorian with a natural F# passing tone.',
-          'Updated 8 song sections directly in Arrangement View with chord & scale tags: Intro (Am), Verse 1 (Am · Am–F–C–G), Chorus 1 (Am · F–G–Am–C), Verse 2 (Am · Am–F–C–G), Chorus 2 (Am · F–G–Am–C), Bridge (A Dorian · Dm–Em–F–G), Chorus 3 (Am · F–G–Am–C), Outro (Am · Am–F–Am).',
-          'Lead vocal held note at bar 41 sits −28 cents flat against the A4 chord tone of Am — pitch fix scoped to the held center while keeping the natural vocal scoop.',
-        ],
-        priority: 'Arrangement View ruler & section locators updated with chords/scales; Pitch Check locked to Am / A Dorian chord tones.',
-      }),
-    },
-    {
-      id: 'mir-pipeline',
-      name: 'MIR Tagging & Embeddings (Local)',
-      chip: 'MIR Pipeline',
-      badge: 'Tempo / Key / Mood · Local',
-      needsKey: null,
-      keyLabel: 'No API key (runs locally)',
-      help: 'Dedicated Music Information Retrieval (tempo, key chroma, mood tags & reference similarity embeddings) running locally to ground scan measurements.',
-      stages: ['MIR Pipeline: tempo grid, chroma key & mood embeddings'],
-      wiki: {
-        summary: 'Deterministic Music Information Retrieval extractors (HPSS chroma, novelty section boundaries, loudness/spectral balance, and audio embeddings) built into HypnoMix.',
-        requirements: 'No API key required. Built in locally.',
-        steps: [
-          'Works out of the box with zero API keys.',
-          'Keep MIR Pipeline checked so cloud listeners (like Gemini 4 Carbon) receive exact tempo, key, LUFS, and spectral ground truth alongside the audio.',
-        ],
-        tip: 'Prevents LLM hallucinations on tempo, key, and loudness numbers.',
-      },
-      report: () => ({
-        headline: 'Tempo grid, mood tags, loudness profile & nearest reference match',
-        notes: [
-          'Steady ' + ((S.session && S.session.tempo) || 92) + ' BPM beat grid · Key chroma agrees with A minor (Krumhansl-Kessler + Albrecht-Shanahan correlation 0.91).',
-          'Mood & timbre tags: warm indie-pop, vocal-led, organic acoustic/electric arrangement; energy arc lifts +2.1 LU into Chorus 3.',
-          'Nearest reference embedding match suggests −11.2 LUFS integrated target, gentle warm low-mid tilt, and −1.0 dBTP true-peak ceiling.',
-        ],
-        priority: 'Grounded tempo/key/LUFS metrics injected into all selected AI Listeners.',
-      }),
-    },
-    {
-      id: 'music-flamingo-8b',
-      name: 'Music Flamingo (NVIDIA / UMD · 8B)',
-      chip: 'Music Flamingo 8B',
-      badge: 'RoTE 15-min · Local',
-      needsKey: null,
-      keyLabel: 'No API key (local weights)',
-      help: '8B music-understanding backbone with Rotary Time Embeddings (RoTE): localizes exact timestamps for chord changes, tempo ramps, solos & vocal/stem cues up to 15 minutes long.',
-      stages: ['Music Flamingo 8B (RoTE): timestamping chords, solos & stems (up to 15m)'],
-      wiki: {
-        summary: 'Built by NVIDIA & UMD specifically for deep music understanding. Uses Rotary Time Embeddings (RoTE) to localize exact timestamps for chord changes, tempo ramps, and solos across tracks up to 15 minutes — offline.',
-        requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~5.5 GB disk space for 4-bit weights.',
-        steps: [
-          'Download the open weights from Hugging Face (nvidia/music-flamingo-hf) in 4-bit MLX or GGUF format.',
-          'Place the weights in ~/.hypnomix/models/music-flamingo (or point HypnoMix Setup to your local OpenAI-compatible audio server).',
-          'Check Music Flamingo 8B in Review and click Scan session for private, timestamp-accurate chord, tempo-ramp, and solo commentary.',
-        ],
-        tip: 'Great 100% private alternative or second opinion alongside Gemini 4 Carbon.',
-      },
-      report: () => ({
-        headline: 'RoTE timestamped harmony, stem entrances & micro-timing audit',
-        notes: [
-          'RoTE chord timeline: Am (0:00) → F (0:10) → C (0:20) → G (0:31); Bridge shift to Dm–Em–F–G at 3:08; clean guitar motif enters at 0:00 and lifts at 2:14.',
-          'Vocal stack timing: Harmony 2 consistently enters ~38 ms late across 6 chorus phrases — nudging halfway tightens the stack while preserving human double feel.',
-          'Comp edge at bar 33 (1:23) clips the leading “s” consonant by ~14 ms before the fade-in.',
-        ],
-        priority: 'Timestamped stem cues & comp-edge / vocal-stack timing confirmed via RoTE.',
-      }),
-    },
-    {
       id: 'claude-opus-5-5',
       name: 'Claude Opus 5.5 (Anthropic · Mix Critique & Strategy)',
       chip: 'Claude Opus 5.5',
       badge: 'Mix Engineer Reasoning · Cloud',
+      isCloud: true,
+      tier: 'Cloud',
+      desc: 'Nuanced musical arrangement, tonal critique & mix coaching',
+      costPerMin: '~$0.055 / min analyzed',
+      strengths: 'Detailed musical phrasing, fix sequencing & natural-language mix notes',
+      weaknesses: 'Relies on extracted DSP/MIR features rather than raw waveform ear',
       needsKey: 'anthropic',
       keyLabel: 'Anthropic API key, Claude Code CLI, or OpenRouter key',
       help: 'Anthropic’s flagship reasoning model — deep mix-engineering critique, arrangement strategy, and fix synthesis grounded on MIR Pipeline & Built-in DSP measurements (uses Claude Code CLI or Anthropic/OpenRouter key).',
@@ -814,10 +1767,50 @@
       }),
     },
     {
+      id: 'gemini-4-hydrogen',
+      name: 'Gemini Listener · Gemini 4 Hydrogen',
+      chip: 'Gemini 4 Hydrogen',
+      badge: 'Fast Digital Hearing',
+      isCloud: true,
+      tier: 'Cloud',
+      desc: 'Fast balanced native-audio listener for rapid mix passes',
+      costPerMin: '~$0.016 / min analyzed',
+      strengths: 'Fast native audio listening, strong tonal & mud/harshness detection',
+      weaknesses: 'Less surgical on dense 40+ track masking than Carbon',
+      needsKey: 'gemini',
+      keyLabel: 'Gemini or OpenRouter API key',
+      help: 'Fast multimodal “digital hearing” (~3¢/song) — strong ear for tonal balance, phrasing & vocal clarity.',
+      stages: ['Gemini 4 Hydrogen: fast digital hearing pass'],
+      wiki: {
+        summary: 'Faster, lower-cost sibling of Gemini 4 Carbon (~3¢/song) with strong musical phrasing and vocal balance awareness.',
+        requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
+        steps: [
+          'Use the same Google Gemini key from aistudio.google.com/apikey (or OpenRouter key).',
+          'Paste it once in HypnoMix Setup (/#setup) or Assistant → Settings (/#chat).',
+          'Check Gemini 4 Hydrogen and click Scan session.',
+        ],
+        tip: 'Fast second opinion during active mixing.',
+      },
+      report: () => ({
+        headline: 'Fast tonal balance & vocal phrasing second opinion',
+        notes: [
+          'Confirms lead vocal dips in Verse 2 B and Harmony 1 crowds the chorus hook.',
+          'Overall tonal balance is warm and musical; gentle 72 Hz sidechain + 3.1 kHz dip on keys keeps the midrange clear.',
+        ],
+        priority: 'Agrees with Carbon on top vocal & low-end priorities.',
+      }),
+    },
+    {
       id: 'qwen3-omni',
       name: 'Qwen3-Omni (30B-A3B · Long Sets & Captioner)',
       chip: 'Qwen3-Omni',
       badge: '30–40 min · OpenRouter',
+      isCloud: true,
+      tier: 'Cloud',
+      desc: 'Open-weights multimodal audio-language critic',
+      costPerMin: '~$0.009 / min analyzed',
+      strengths: 'Strong genre/instrument recognition, long sets & affordable second opinion',
+      weaknesses: 'Coarser dB calibration on subtle mastering moves',
       needsKey: 'openrouter',
       keyLabel: 'OpenRouter API key',
       help: 'Natively multimodal MoE (30B-A3B) trained on 20M hours of audio: handles 30–40 min continuous DJ sets/rehearsals plus low-hallucination Captioner for instruments, timbre & soundscapes.',
@@ -843,38 +1836,16 @@
       }),
     },
     {
-      id: 'gemini-4-hydrogen',
-      name: 'Gemini Listener · Gemini 4 Hydrogen',
-      chip: 'Gemini 4 Hydrogen',
-      badge: 'Fast Digital Hearing',
-      needsKey: 'gemini',
-      keyLabel: 'Gemini or OpenRouter API key',
-      help: 'Fast multimodal “digital hearing” (~3¢/song) — strong ear for tonal balance, phrasing & vocal clarity.',
-      stages: ['Gemini 4 Hydrogen: fast digital hearing pass'],
-      wiki: {
-        summary: 'Faster, lower-cost sibling of Gemini 4 Carbon (~3¢/song) with strong musical phrasing and vocal balance awareness.',
-        requirements: '1 Google Gemini API key or 1 OpenRouter API key.',
-        steps: [
-          'Use the same Google Gemini key from aistudio.google.com/apikey (or OpenRouter key).',
-          'Paste it once in HypnoMix Setup (/#setup) or Assistant → Settings (/#chat).',
-          'Check Gemini 4 Hydrogen and click Scan session.',
-        ],
-        tip: 'Fast second opinion during active mixing.',
-      },
-      report: () => ({
-        headline: 'Fast tonal balance & vocal phrasing second opinion',
-        notes: [
-          'Confirms lead vocal dips in Verse 2 B and Harmony 1 crowds the chorus hook.',
-          'Overall tonal balance is warm and musical; gentle 72 Hz sidechain + 3.1 kHz dip on keys keeps the midrange clear.',
-        ],
-        priority: 'Agrees with Carbon on top vocal & low-end priorities.',
-      }),
-    },
-    {
       id: 'gemini-3.5-flash',
       name: 'Gemini Free · Gemini 3.5 Flash',
-      chip: 'Gemini Free',
+      chip: 'Gemini 3.5 Flash',
       badge: 'Free Tier · Cloud',
+      isCloud: true,
+      tier: 'Cloud · Free Tier',
+      desc: 'Ultra-fast lightweight cloud audio sanity scanner',
+      costPerMin: '~$0.004 / min analyzed (Free tier available)',
+      strengths: 'Near-instant turnaround & lowest cloud cost',
+      weaknesses: 'Best for broad balance checks, may miss subtle resonance peaks',
       freeTier: true,
       needsKey: 'gemini',
       keyLabel: 'Gemini free-tier key (no card needed)',
@@ -904,6 +1875,12 @@
       name: 'Built-in DSP Scanner (Token-less)',
       chip: 'Built-in DSP',
       badge: 'Token-less · Local',
+      isCloud: false,
+      tier: 'Local · Always On',
+      desc: 'Deterministic sample-accurate audio measurement engine',
+      costPerMin: '$0.00 / min (Free local)',
+      strengths: 'Exact LUFS, true-peak dBTP, comp-edge click, stack ms & masking measurements',
+      weaknesses: 'Measures signal physics only; no subjective musical or arrangement ear',
       needsKey: null,
       keyLabel: 'No API key (built-in)',
       help: 'HypnoMix’s deterministic token-less audio scanner: vocal line-to-line LUFS, comp-edge click check, stack timing ms, masking, noise floor & AAC true peak.',
@@ -923,6 +1900,145 @@
           'Measured 60–90 Hz kick/bass masking overlap, +9 dB narrow ring at 3.1 kHz on Keys, −58 dBFS intro hiss, and +0.7 dBTP on AAC 256k decode.',
         ],
         priority: 'Exact dB, Hz, ms, and dBTP measurements attached to every Review finding.',
+      }),
+    },
+    {
+      id: 'mir-pipeline',
+      name: 'MIR Tagging & Embeddings (Local)',
+      chip: 'MIR Pipeline',
+      badge: 'Tempo / Key / Mood · Local',
+      isCloud: false,
+      tier: 'Local · Always On',
+      desc: 'Chroma key, tempo grid, novelty sections & spectral embeddings',
+      costPerMin: '$0.00 / min (Free local)',
+      strengths: 'Instant BPM/key ground truth & reference loudness targets that prevent AI drift',
+      weaknesses: 'Feature extractor rather than a prose mix critic',
+      needsKey: null,
+      keyLabel: 'No API key (runs locally)',
+      help: 'Dedicated Music Information Retrieval (tempo, key chroma, mood tags & reference similarity embeddings) running locally to ground scan measurements.',
+      stages: ['MIR Pipeline: tempo grid, chroma key & mood embeddings'],
+      wiki: {
+        summary: 'Deterministic Music Information Retrieval extractors (HPSS chroma, novelty section boundaries, loudness/spectral balance, and audio embeddings) built into HypnoMix.',
+        requirements: 'No API key required. Built in locally.',
+        steps: [
+          'Works out of the box with zero API keys.',
+          'Keep MIR Pipeline checked so cloud listeners (like Gemini 4 Carbon) receive exact tempo, key, LUFS, and spectral ground truth alongside the audio.',
+        ],
+        tip: 'Prevents LLM hallucinations on tempo, key, and loudness numbers.',
+      },
+      report: () => ({
+        headline: 'Tempo grid, mood tags, loudness profile & nearest reference match',
+        notes: [
+          'Steady ' + ((S.session && S.session.tempo) || 92) + ' BPM beat grid · Key chroma agrees with A minor (Krumhansl-Kessler + Albrecht-Shanahan correlation 0.91).',
+          'Mood & timbre tags: warm indie-pop, vocal-led, organic acoustic/electric arrangement; energy arc lifts +2.1 LU into Chorus 3.',
+          'Nearest reference embedding match suggests −11.2 LUFS integrated target, gentle warm low-mid tilt, and −1.0 dBTP true-peak ceiling.',
+        ],
+        priority: 'Grounded tempo/key/LUFS metrics injected into all selected AI Listeners.',
+      }),
+    },
+    {
+      id: 'tinymu-229m',
+      name: 'TinyMU (229M · Local Music-LM)',
+      chip: 'TinyMU 229M',
+      badge: 'Sections & Chords · Local',
+      isCloud: false,
+      tier: 'Local · 229M',
+      desc: 'Compact local music-language model for chords, scales & song structure',
+      costPerMin: '$0.00 / min (Free local)',
+      strengths: 'Auto-labels Arrangement View sections with bar-level chords & scales offline',
+      weaknesses: 'Focused on harmony & form rather than EQ/compression critique',
+      needsKey: null,
+      keyLabel: 'No API key (runs locally)',
+      help: 'Compact 229M music-language model for harmony, chords, scale & structure. Automatically writes labeled song sections + chord/scale info to Arrangement View after scanning.',
+      stages: ['TinyMU 229M: extracting bar-by-bar chords & scales', 'TinyMU 229M: writing song sections + chords to Arrangement View'],
+      wiki: {
+        summary: 'An ultra-lightweight 229M-parameter music-language model built specifically for music theory, chord progressions, song structure, and audio-grounded Q&A. Automatically updates Arrangement View sections with chord/scale info after Scan Session.',
+        requirements: 'No API key required. Runs 100% locally (~500 MB weights).',
+        steps: [
+          'No cloud account or API key needed — TinyMU runs locally on CPU or Apple Silicon.',
+          'Keep TinyMU 229M checked alongside your other listeners and click Scan session.',
+          'After scanning, open Arrangement View (⌘1) to see every section updated with its detected scale and chord progression (e.g. Verse 1 · Am · Am–F–C–G).',
+        ],
+        tip: 'Also feeds exact chord-tone targets directly into Pitch Check and Clip Viewer → Tune.',
+      },
+      report: () => ({
+        headline: 'Key, chord progressions & Arrangement View section map updated',
+        notes: [
+          'Primary key: A minor (94% confidence); Bridge (bars 73–80) briefly shifts to A Dorian with a natural F# passing tone.',
+          'Updated 8 song sections directly in Arrangement View with chord & scale tags: Intro (Am), Verse 1 (Am · Am–F–C–G), Chorus 1 (Am · F–G–Am–C), Verse 2 (Am · Am–F–C–G), Chorus 2 (Am · F–G–Am–C), Bridge (A Dorian · Dm–Em–F–G), Chorus 3 (Am · F–G–Am–C), Outro (Am · Am–F–Am).',
+          'Lead vocal held note at bar 41 sits −28 cents flat against the A4 chord tone of Am — pitch fix scoped to the held center while keeping the natural vocal scoop.',
+        ],
+        priority: 'Arrangement View ruler & section locators updated with chords/scales; Pitch Check locked to Am / A Dorian chord tones.',
+      }),
+    },
+    {
+      id: 'music-flamingo-8b',
+      name: 'Music Flamingo (NVIDIA / UMD · 8B)',
+      chip: 'Music Flamingo 8B',
+      badge: 'RoTE 15-min · Local',
+      isCloud: false,
+      tier: 'Local · 8B',
+      desc: 'Rotary Time Embedding (RoTE) music model for timestamped cues up to 15 min',
+      costPerMin: '$0.00 / min (Free local)',
+      strengths: '100% private offline listening with exact chord, solo & stem entrance timestamps',
+      weaknesses: 'Requires ~5.5 GB local weights & Apple Silicon / 8GB+ VRAM for fast passes',
+      needsKey: null,
+      keyLabel: 'No API key (local weights)',
+      help: '8B music-understanding backbone with Rotary Time Embeddings (RoTE): localizes exact timestamps for chord changes, tempo ramps, solos & vocal/stem cues up to 15 minutes long.',
+      stages: ['Music Flamingo 8B (RoTE): timestamping chords, solos & stems (up to 15m)'],
+      wiki: {
+        summary: 'Built by NVIDIA & UMD specifically for deep music understanding. Uses Rotary Time Embeddings (RoTE) to localize exact timestamps for chord changes, tempo ramps, and solos across tracks up to 15 minutes — offline.',
+        requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~5.5 GB disk space for 4-bit weights.',
+        steps: [
+          'Download the open weights from Hugging Face (nvidia/music-flamingo-hf) in 4-bit MLX or GGUF format.',
+          'Place the weights in ~/.hypnomix/models/music-flamingo (or point HypnoMix Setup to your local OpenAI-compatible audio server).',
+          'Check Music Flamingo 8B in Review and click Scan session for private, timestamp-accurate chord, tempo-ramp, and solo commentary.',
+        ],
+        tip: 'Great 100% private alternative or second opinion alongside Gemini 4 Carbon.',
+      },
+      report: () => ({
+        headline: 'RoTE timestamped harmony, stem entrances & micro-timing audit',
+        notes: [
+          'RoTE chord timeline: Am (0:00) → F (0:10) → C (0:20) → G (0:31); Bridge shift to Dm–Em–F–G at 3:08; clean guitar motif enters at 0:00 and lifts at 2:14.',
+          'Vocal stack timing: Harmony 2 consistently enters ~38 ms late across 6 chorus phrases — nudging halfway tightens the stack while preserving human double feel.',
+          'Comp edge at bar 33 (1:23) clips the leading “s” consonant by ~14 ms before the fade-in.',
+        ],
+        priority: 'Timestamped stem cues & comp-edge / vocal-stack timing confirmed via RoTE.',
+      }),
+    },
+    {
+      id: 'audio-flamingo-3',
+      name: 'Audio Flamingo 3 (NVIDIA · 7B)',
+      chip: 'Audio Flamingo 3',
+      badge: 'Mix & A/B · Local',
+      isCloud: false,
+      tier: 'Local · 7B',
+      desc: 'Offline audio reasoning & side-by-side A/B mix artifact critic',
+      costPerMin: '$0.00 / min (Free local)',
+      strengths: 'Private offline tonal balance, noise-floor & compression artifact evaluation',
+      weaknesses: 'Requires ~4.8 GB local weights; slower than cloud Flash on older hardware',
+      needsKey: null,
+      keyLabel: 'No API key (local weights)',
+      help: '7B audio & mix A/B comparison reasoning model: evaluates tonal balance, compression artifacts, noise floor & side-by-side A/B mix differences.',
+      stages: ['Audio Flamingo 3 (7B): audio & mix A/B comparison reasoning'],
+      wiki: {
+        summary: 'NVIDIA’s 7B open audio-reasoning model tuned for general audio understanding, multi-turn mix critique, and A/B comparison reasoning — offline.',
+        requirements: 'No API key needed. Recommended: Apple Silicon Mac (16GB+ RAM) or GPU (8GB+ VRAM), ~4.8 GB disk space for 4-bit weights.',
+        steps: [
+          'Download the open weights from Hugging Face (nvidia/audio-flamingo-3) in 4-bit MLX or GGUF format.',
+          'Place the weights in ~/.hypnomix/models/audio-flamingo-3 (or point HypnoMix Setup to your local OpenAI-compatible audio server).',
+          'Check Audio Flamingo 3 in Review and click Scan session for private mix A/B and audio-artifact reasoning.',
+        ],
+        tip: 'Pairs naturally with Music Flamingo 8B: Music Flamingo tracks bar-level chords and timing while Audio Flamingo 3 focuses on mix A/B comparison and audio artifacts.',
+      },
+      report: () => ({
+        headline: 'Mix A/B comparison, tonal balance & artifact reasoning',
+        notes: [
+          'A/B mix comparison: vocal-to-band pocket opens cleanly when Harmony 1 is tucked −2.4 dB and Verse 2 B lead is lifted +2.5 dB.',
+          'Low-end & midrange check: kick/bass masking around 60–90 Hz and narrow 3.1 kHz electric-piano resonance both reduce clarity on small speakers.',
+          'Artifact & floor scan: faint amp hiss (−58 dBFS) is audible in intro gaps before the full band enters.',
+        ],
+        priority: 'Confirmed A/B tonal improvements and intro noise-floor / masking priorities.',
       }),
     },
   ];
@@ -995,6 +2111,7 @@
     const ids = getSelectedModelIds();
     return ids.map((id) => LISTENER_MODELS.find((m) => m.id === id)).filter(Boolean);
   }
+  const getSelectedListenerModels = HX.getSelectedListenerModels = () => getSelectedModelIds();
   function isListenerConnectedOn() {
     return true;
   }
@@ -1168,7 +2285,7 @@
       if (bar) bar.style.width = ((k / stages.length) * 100).toFixed(0) + '%';
       if (lab) lab.textContent = stages[Math.min(k, stages.length - 1)] + '…';
       if (k++ < stages.length) return setTimeout(tick, 140 + Math.random() * 110);
-      scanning = false; S.scanned = true; cur = 0;
+      scanning = false; S.scanned = true; cur = 0; openGroups = {}; groupPct = {}; itemPct = {};
       const hasTinyMu = useAi && models.some((m) => m.id === 'tinymu-229m');
       const hasMir = useAi && models.some((m) => m.id === 'mir-pipeline');
       const tinymuCount = (hasTinyMu || hasMir) ? applyTinyMuSectionsToArrangement(hasTinyMu ? 'tinymu-229m' : 'mir-pipeline') : 0;
@@ -1187,23 +2304,130 @@
     tick();
   };
 
-  /* ── render ── */
-  function render() {
-    if (!root) return;
-    if (real()) return RR.render(root);
-    refreshKeyStatus();
-    root.innerHTML = '';
-    const nApp = count(['approved', 'changed']);
-    const selectedModels = getSelectedListeners();
-    const connectOn = isListenerConnectedOn();
-    const needKeys = connectOn ? missingKeyModels(selectedModels) : [];
-    const activeNames = selectedModels.map((m) => m.chip).join(' + ');
-    const bar = h('div.rv-bar', null, h('span.t', null, 'Review'),
-      S.findings.length ? h('div.stat', null, h('span', null, h('b', null, String(count('open'))), 'open'), h('span.a', null, h('b', null, String(count('approved'))), 'approved'), h('span.c', null, h('b', null, String(count('changed'))), 'changed'), h('span.s', null, h('b', null, String(count('skipped'))), 'skipped')) : h('span.stat', null, S.scanned ? 'No findings' : 'Not scanned yet'),
-      h('div.right', null,
-        h('button.btn', { onclick: () => HX.runScan(), 'data-info': connectOn ? ('Scan session with ' + activeNames) : 'Run the built-in token-less DSP scan' }, S.scanned ? 'Rescan' : 'Scan'),
-        h('button.btn.primary', { disabled: !nApp, onclick: () => { confirm = 'apply'; render(); }, 'data-info': 'Write the approved fixes into ONE new snapshot; the original stays untouched' }, 'Apply ' + nApp + ' → new snapshot')));
+  /* ── Rich floating hover popover for AI Scanners (`.rv-scanner-tip`) + dropdown outside-click guard ── */
+  let scannerTipEl = null;
+  let scannerAnchorEl = null;
+  function hideScannerTip() {
+    scannerAnchorEl = null;
+    if (!scannerTipEl) return;
+    scannerTipEl.hidden = true;
+    if (scannerTipEl.classList) scannerTipEl.classList.remove('show');
+  }
+  HX.hideScannerTip = hideScannerTip;
+  function showScannerTip(anchorEl, m) {
+    if (!anchorEl || !m || typeof document === 'undefined' || !document.body || typeof anchorEl.getBoundingClientRect !== 'function') return;
+    if (S && S.ui && S.ui.view && S.ui.view !== 'review') { hideScannerTip(); return; }
+    if (anchorEl.isConnected === false) { hideScannerTip(); return; }
+    if (!scannerTipEl || !scannerTipEl.isConnected) {
+      scannerTipEl = h('div.rv-scanner-tip', { role: 'tooltip', 'aria-hidden': 'true', hidden: true });
+      document.body.append(scannerTipEl);
+    }
+    scannerAnchorEl = anchorEl;
+    const isCloud = !!m.isCloud;
+    const tierTxt = m.tier || (isCloud ? 'Cloud' : 'Local');
+    const costTxt = m.costPerMin || (isCloud ? 'API usage' : '$0.00 / min (Free local)');
+    const descTxt = m.desc || m.help || '';
+    const strTxt = m.strengths || '';
+    const weakTxt = m.weaknesses || '';
+    const content = [
+      h('div.rv-stip-head', null,
+        h('b.rv-stip-title', null, m.chip || m.name),
+        h('span.rv-stip-tier' + (isCloud ? '.cloud' : '.local'), null, tierTxt)),
+      h('div.rv-stip-cost.mono', null, 'Cost: ', h('b', null, costTxt)),
+      descTxt ? h('div.rv-stip-desc', null, descTxt) : null,
+      strTxt ? h('div.rv-stip-row.ok', null, h('b', null, '✓ Strengths: '), h('span', null, strTxt)) : null,
+      weakTxt ? h('div.rv-stip-row.warn', null, h('b', null, '⚠ Weaknesses: '), h('span', null, weakTxt)) : null,
+    ].filter(Boolean);
+    if (scannerTipEl.replaceChildren) scannerTipEl.replaceChildren(...content);
+    else { scannerTipEl.innerHTML = ''; content.forEach((c) => scannerTipEl.append(c)); }
+    const r = anchorEl.getBoundingClientRect();
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+    const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    const tipW = Math.min(316, vw - 16);
+    scannerTipEl.hidden = false;
+    scannerTipEl.style.display = 'flex';
+    scannerTipEl.style.visibility = 'hidden';
+    const estH = scannerTipEl.offsetHeight || 220;
+    const inLocalMenu = anchorEl.closest ? anchorEl.closest('.rv-local-menu') : null;
+    if (inLocalMenu && typeof inLocalMenu.getBoundingClientRect === 'function') {
+      const mr = inLocalMenu.getBoundingClientRect();
+      const sideLeft = (mr.right + tipW + 14 <= vw) ? Math.round(mr.right + 8) : Math.max(8, Math.round(mr.left - tipW - 8));
+      scannerTipEl.style.left = sideLeft + 'px';
+      scannerTipEl.style.bottom = 'auto';
+      scannerTipEl.style.top = Math.max(8, Math.min(Math.round(r.top), vh - estH - 8)) + 'px';
+    } else {
+      const left = Math.max(8, Math.min(Math.round(r.left), vw - tipW - 8));
+      const placeAbove = (r.bottom + estH + 12 > vh) && (r.top > estH + 12);
+      scannerTipEl.style.left = left + 'px';
+      if (placeAbove) {
+        scannerTipEl.style.top = 'auto';
+        scannerTipEl.style.bottom = Math.max(8, Math.round(vh - r.top + 6)) + 'px';
+      } else {
+        scannerTipEl.style.bottom = 'auto';
+        scannerTipEl.style.top = Math.max(8, Math.min(Math.round(r.bottom + 6), vh - estH - 8)) + 'px';
+      }
+    }
+    scannerTipEl.style.display = '';
+    scannerTipEl.style.visibility = '';
+    scannerTipEl.classList.add('show');
+  }
+  function closeReviewLocalMenu() {
+    if (!localMenuOpen) return;
+    localMenuOpen = false;
+    const lm = typeof document !== 'undefined' && document.querySelector && document.querySelector('#rvGoogleListener .rv-local-menu');
+    const lb = typeof document !== 'undefined' && document.querySelector && document.querySelector('#rvGoogleListener .rv-local-btn');
+    if (lm) { lm.hidden = true; if (lm.classList) lm.classList.remove('open'); }
+    if (lb && lb.classList) { lb.classList.remove('on'); if (lb.setAttribute) lb.setAttribute('aria-expanded', 'false'); }
+  }
+  HX.closeReviewLocalMenu = closeReviewLocalMenu;
+  function closeMockMenus(exceptWrap) {
+    if (mockMoreOpen && (!exceptWrap || !exceptWrap.classList || !exceptWrap.classList.contains('rv-more-wrap'))) {
+      mockMoreOpen = false;
+      const m = root && root.querySelector && root.querySelector('.rv-more-menu');
+      const b = root && root.querySelector && root.querySelector('.rv-more-btn');
+      if (m) { m.hidden = true; if (m.classList) m.classList.remove('open'); }
+      if (b && b.classList) { b.classList.remove('on'); if (b.setAttribute) b.setAttribute('aria-expanded', 'false'); }
+    }
+    if (!exceptWrap || !exceptWrap.classList || !exceptWrap.classList.contains('rv-more-wrap')) {
+      if (HX.closeLiveMore) HX.closeLiveMore();
+    }
+    if (localMenuOpen && (!exceptWrap || !exceptWrap.classList || !exceptWrap.classList.contains('rv-local-wrap'))) {
+      closeReviewLocalMenu();
+    }
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('pointerdown', (e) => {
+      hideScannerTip();
+      const t = e && e.target;
+      const wrap = t && t.closest ? (t.closest('.rv-local-wrap') || t.closest('.rv-more-wrap')) : null;
+      closeMockMenus(wrap);
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (!scannerTipEl || scannerTipEl.hidden) return;
+      if ((S && S.ui && S.ui.view && S.ui.view !== 'review') || !scannerAnchorEl || scannerAnchorEl.isConnected === false) {
+        hideScannerTip();
+        return;
+      }
+      const t = e && e.target;
+      if (t && scannerAnchorEl.contains && !scannerAnchorEl.contains(t)) {
+        hideScannerTip();
+      }
+    }, { passive: true });
+    document.addEventListener('keydown', (e) => {
+      if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen())) return;
+      if (e && e.key === 'Escape') {
+        hideScannerTip();
+        closeMockMenus(null);
+      }
+    });
+  }
+  HX.on('view', () => { hideScannerTip(); closeMockMenus(null); });
 
+  /* ── shared Cloud-First + Local Folder AI Listener selector bar (both Demo & Live Engine Review) ── */
+  function buildListenerBar(onRedraw) {
+    refreshKeyStatus();
+    const selectedModels = getSelectedListeners();
+    const needKeys = missingKeyModels(selectedModels);
     const wikiBtn = h('button.btn.ghost.rv-listener-wiki#btnListenerWiki', {
       type: 'button',
       'data-info': 'Open in-app Wiki setup instructions for connecting your chosen AI Listener models',
@@ -1222,54 +2446,224 @@
         ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', onclick: openSetupKeys, 'data-info': 'Manage your Gemini / OpenRouter API key in Setup' }, 'API Key…')
         : null);
 
-    const LOCAL_ORDER = ['builtin-dsp', 'mir-pipeline', 'tinymu-229m', 'music-flamingo-8b'];
-    const CLOUD_ORDER = ['gemini-3.5-flash', 'gemini-4-carbon', 'claude-opus-5-5', 'gemini-4-hydrogen', 'qwen3-omni'];
+    const CLOUD_ORDER = ['gemini-4-carbon', 'claude-opus-5-5', 'gemini-4-hydrogen', 'qwen3-omni', 'gemini-3.5-flash'];
+    const LOCAL_ORDER = ['builtin-dsp', 'mir-pipeline', 'tinymu-229m', 'music-flamingo-8b', 'audio-flamingo-3'];
     const byId = new Map(LISTENER_MODELS.map((m) => [m.id, m]));
-    const localModels = LOCAL_ORDER.map((id) => byId.get(id)).filter(Boolean);
     const cloudModels = CLOUD_ORDER.map((id) => byId.get(id)).filter(Boolean);
-    const makeChip = (m) => {
+    const localModels = LOCAL_ORDER.map((id) => byId.get(id)).filter(Boolean);
+    const localCheckedCount = localModels.filter((m) => REQUIRED_MODELS.includes(m.id) || selectedModels.some((x) => x.id === m.id)).length;
+
+    const makeTitleFallback = (m) => [
+      (m.chip || m.name) + ' (' + (m.tier || (m.isCloud ? 'Cloud' : 'Local')) + ')',
+      m.desc || m.help || '',
+      'Cost: ' + (m.costPerMin || '$0.00 / min (Free local)'),
+      m.strengths ? ('✓ Strengths: ' + m.strengths) : '',
+      m.weaknesses ? ('⚠ Weaknesses: ' + m.weaknesses) : '',
+    ].filter(Boolean).join('\n');
+
+    const makeChip = (m, keepLocalOpen) => {
       const required = REQUIRED_MODELS.includes(m.id);
       const checked = required || selectedModels.some((x) => x.id === m.id);
       const missing = checked && m.needsKey && !modelHasKey(m);
       const tag = required
-        ? 'required'
+        ? 'on'
         : m.needsKey
-          ? (m.freeTier ? (missing ? 'free · key' : 'free')
+          ? (m.freeTier ? (missing ? 'key' : 'free')
             : (m.needsKey === 'anthropic' && keyStatus.claudeCli && !keyStatus.anthropic ? 'cli'
-              : (missing ? 'key' : 'cloud')))
-          : 'local · dl';
-      return h('label.rv-mchip' + (checked ? '.on' : '') + (required ? '.required' : '') + (missing ? '.needs-key' : ''), {
+              : (missing ? 'key' : '')))
+          : 'local';
+      const chipEl = h('label.rv-mchip.rv-mchip-dense' + (checked ? '.on' : '') + (required ? '.required' : '') + (missing ? '.needs-key' : ''), {
         'data-model': m.id,
-        'data-info': m.name + ' · ' + m.help + (required ? ' (Always on — required to ground AI mode)' : (m.needsKey ? (' (' + m.keyLabel + ')') : ' (Local LLM — separate weight download; see Instructions)')),
+        title: makeTitleFallback(m),
       },
         h('input', {
           type: 'checkbox',
           checked,
           disabled: required,
-          onchange: () => { if (!required) { toggleModelId(m.id); render(); } },
+          onchange: () => {
+            hideScannerTip();
+            if (!required) {
+              if (keepLocalOpen) localMenuOpen = true;
+              toggleModelId(m.id);
+              if (onRedraw) onRedraw(); else render();
+            }
+          },
         }),
         h('span.rv-mchip-n', null, m.chip),
-        h('small.rv-mchip-tag', null, tag));
+        tag ? h('small.rv-mchip-tag', null, tag) : null);
+      if (chipEl.addEventListener) {
+        chipEl.addEventListener('mouseenter', () => showScannerTip(chipEl, m));
+        chipEl.addEventListener('mouseleave', hideScannerTip);
+        chipEl.addEventListener('focusin', () => showScannerTip(chipEl, m));
+        chipEl.addEventListener('focusout', hideScannerTip);
+      }
+      return chipEl;
     };
-    const modelPills = h('div.rv-model-groups#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
-      h('div.rv-model-row', null,
-        h('span.rv-model-lbl', null, 'Local'),
-        h('div.rv-model-row-chips', null, localModels.map(makeChip))),
-      h('div.rv-model-row', null,
-        h('span.rv-model-lbl', null, 'Cloud LLMs'),
-        h('div.rv-model-row-chips', null, cloudModels.map(makeChip))));
 
-    const listenerBar = h('div.rv-listener-bar#rvGoogleListener', null,
-      h('div.rv-listener-top', null,
-        h('div.rv-listener-info', null,
-          h('b', null, 'AI Listeners & Scanners',
-            h('span.rv-listener-badge', null,
-              selectedModels.length + ' selected · ' + (keyStatus.hasPremium ? 'CLI / API Ready' : 'Local + Gemini Free'))),
-          h('small', null, 'Check any combination of local and cloud models — Scan Session runs every checked model, shows per-model notes + a combined summary, and TinyMU adds sections & chords to Arrangement.')),
-        h('div.rv-listener-ctls', null,
-          keyPill,
-          wikiBtn)),
-      modelPills);
+    const localMenu = h('div.rv-local-menu' + (localMenuOpen ? '.open' : ''), { role: 'group', 'aria-label': 'Local AI and DSP scanners', hidden: !localMenuOpen },
+      h('div.rv-local-head', null, h('b', null, 'Local Scanners'), h('span', null, '$0.00 / min · Offline')),
+      ...localModels.map((m) => makeChip(m, true)));
+    const localBtn = h('button.btn.rv-local-btn' + (localMenuOpen ? '.on' : '') + (localCheckedCount > 0 ? '.has-active' : ''), {
+      type: 'button',
+      'aria-haspopup': 'true',
+      'aria-expanded': String(!!localMenuOpen),
+      'data-info': 'Local Scanners ($0.00/min offline): Built-in DSP, MIR Pipeline, TinyMU 229M, Music Flamingo 8B & Audio Flamingo 3',
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        hideScannerTip();
+        closeMockMenus(localWrap);
+        localMenuOpen = !localMenuOpen;
+        localMenu.hidden = !localMenuOpen;
+        localMenu.classList.toggle('open', localMenuOpen);
+        localBtn.classList.toggle('on', localMenuOpen);
+        if (localBtn.setAttribute) localBtn.setAttribute('aria-expanded', String(localMenuOpen));
+      },
+    },
+      h('span', null, 'Local Scanners'),
+      localCheckedCount > 0 ? h('span.rv-local-cnt.mono', null, String(localCheckedCount)) : null,
+      h('span.rv-caret', { 'aria-hidden': 'true' }, '▾'));
+    const localWrap = h('div.rv-local-wrap', null, localBtn, localMenu);
+
+    const modelPills = h('div.rv-model-groups.rv-model-inline#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
+      h('span.rv-model-lbl', null, 'Cloud'),
+      ...cloudModels.map((m) => makeChip(m, false)),
+      h('span.rv-model-sep', { 'aria-hidden': 'true' }),
+      localWrap);
+
+    return h('div.rv-listener-bar.rv-listener-dense#rvGoogleListener', null,
+      h('span.rv-listener-title', {
+        'data-info': 'Check any combination of Cloud and Local scanners — hover any model for cost/min, strengths & weaknesses.',
+      },
+        h('b', null, 'AI Scanners'),
+        h('span.rv-listener-badge', null, String(selectedModels.length))),
+      modelPills,
+      h('div.rv-listener-ctls', null,
+        keyPill,
+        wikiBtn));
+  }
+  HX.buildListenerBar = buildListenerBar;
+  HX.renderScannerBar = buildListenerBar;
+
+  function renderMockRow(f, i) {
+    const t = trackOf(f), pct = mockPctOf(f);
+    const live = mockIsLiveApplied(f);
+    const pillText = live
+      ? ('✓ Applied (' + mockLiveStrength(f) + '%)')
+      : ((f.status === 'approved' || f.status === 'changed') && pct < 100 ? f.status + ' @' + pct + '%' : f.status);
+    return h('div.rv-row' + (i === cur ? '.on' : ''), { onclick: () => select(i) },
+      h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + f.sev),
+      h('div.ti', null, h('b', null, String(f.title || '').replace(/`([^`]*)`/g, '$1')), h('small', null, f.fix.label + ' · ' + fmtAmt(f))),
+      h('span.tk', null, h('i', { style: { background: t.color } }), t.name),
+      h('span.at', null, barStr(f.at)),
+      h('span.pill.' + f.status, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText));
+  }
+
+  /* ── render ── */
+  function render() {
+    if (!root) return;
+    if (HX.ensureReviewPolishStyles) HX.ensureReviewPolishStyles();
+    hideScannerTip();
+    if (real()) return RR.render(root);
+    refreshKeyStatus();
+    root.innerHTML = '';
+    const nApp = count(['approved', 'changed']);
+    const groups = S.findings.length ? mockBuildGroups() : [];
+    const approvableOpen = S.findings.filter((f) => f.status !== 'applied' && f.status !== 'approved' && f.status !== 'changed');
+    const rejectableOpen = S.findings.filter((f) => f.status !== 'applied' && f.status !== 'skipped');
+    const mockLiveTodo = S.findings.filter((f) => (f.status === 'approved' || f.status === 'changed') && (!mockIsLiveApplied(f) || mockIsLiveDirty(f)));
+    const mockLiveCount = Object.keys(mockLiveApplied).length;
+    const mockApplyAllCount = mockLiveTodo.length > 0
+      ? mockLiveTodo.length
+      : (approvableOpen.length > 0 && mockLiveCount === 0
+        ? approvableOpen.length
+        : (mockLiveCount > 0 && !mockSnapSaved ? mockLiveCount : 0));
+    const mockSnapCount = nApp || mockLiveCount;
+    const nOpen = count('open'), nApproved = count('approved'), nChanged = count('changed'), nSkipped = count('skipped');
+    const selectedModels = getSelectedListeners();
+    const connectOn = isListenerConnectedOn();
+    const needKeys = connectOn ? missingKeyModels(selectedModels) : [];
+    const activeNames = selectedModels.map((m) => m.chip).join(' + ');
+    const moreMenu = h('div.rv-more-menu' + (mockMoreOpen ? '.open' : ''), { role: 'menu', 'aria-label': 'More review actions', hidden: !mockMoreOpen },
+      h('button.rv-more-item#rvApplyLive', {
+        type: 'button', role: 'menuitem',
+        disabled: !mockLiveTodo.length,
+        onclick: (e) => { e.stopPropagation(); mockMoreOpen = false; applyMockLive(mockLiveTodo); },
+        'data-info': 'Apply Approved Live (' + mockLiveTodo.length + ') — apply approved fixes directly into the running engine with zero restart',
+      }, 'Apply Approved Live (' + mockLiveTodo.length + ')'),
+      h('button.rv-more-item#rvSaveCopy', {
+        type: 'button', role: 'menuitem',
+        disabled: !mockSnapCount,
+        onclick: (e) => { e.stopPropagation(); mockMoreOpen = false; apply(); },
+        'data-info': 'Write the approved fixes into ONE new snapshot; the original stays untouched',
+      }, 'Save Snapshot…' + (mockSnapCount ? ' (' + mockSnapCount + ')' : '')),
+      h('button.rv-more-item.rv-undo-all-live#rvUndoLive', {
+        type: 'button', role: 'menuitem',
+        disabled: !mockLiveCount,
+        onclick: (e) => { e.stopPropagation(); mockMoreOpen = false; undoMockLive(null, true); },
+        'data-info': 'Undo All Live (' + mockLiveCount + ') — undo all live-applied changes in place without restarting',
+      }, 'Undo Live' + (mockLiveCount ? ' (' + mockLiveCount + ')' : '')),
+      h('button.rv-more-item#rvBuild', {
+        type: 'button', role: 'menuitem',
+        disabled: !S.findings.length,
+        onclick: (e) => {
+          e.stopPropagation();
+          mockMoreOpen = false;
+          const curF = S.findings[cur];
+          if (curF) setAB(curF, curF.ab === 'A' ? 'B' : 'A');
+        },
+        'data-info': 'Toggle A/B comparison on the selected finding',
+      }, 'Build A/B'));
+    const moreBtn = h('button.btn.rv-btn.rv-more-btn' + (mockMoreOpen ? '.on' : ''), {
+      type: 'button',
+      'aria-haspopup': 'menu',
+      'aria-expanded': String(!!mockMoreOpen),
+      'data-info': 'More review actions (Save Snapshot…, Undo Live, Build A/B)',
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        hideScannerTip();
+        closeReviewLocalMenu();
+        mockMoreOpen = !mockMoreOpen;
+        moreMenu.hidden = !mockMoreOpen;
+        moreMenu.classList.toggle('open', mockMoreOpen);
+        moreBtn.classList.toggle('on', mockMoreOpen);
+        if (moreBtn.setAttribute) moreBtn.setAttribute('aria-expanded', String(mockMoreOpen));
+      },
+    }, 'More ▾', (mockLiveCount > 0 || nApp > 0) ? h('span.rv-more-dot', { 'aria-hidden': 'true' }) : null);
+
+    const bar = h('div.rv-bar', null, h('span.t', null, 'Review'),
+      S.findings.length ? h('div.seg.rv-view-seg', { role: 'group', 'aria-label': 'Review list layout' },
+        h('button' + (viewMode === 'grouped' ? '.on' : ''), { type: 'button', onclick: () => { viewMode = 'grouped'; render(); } }, 'Grouped · ' + groups.length),
+        h('button' + (viewMode === 'list' ? '.on' : ''), { type: 'button', onclick: () => { viewMode = 'list'; render(); } }, 'List · ' + S.findings.length)) : null,
+      S.findings.length ? h('div.stat', null,
+        h('span', null, h('b', null, String(nOpen)), 'open'),
+        nApproved > 0 ? h('span.a', null, h('b', null, String(nApproved)), 'approved') : null,
+        nChanged > 0 ? h('span.c', null, h('b', null, String(nChanged)), 'changed') : null,
+        nSkipped > 0 ? h('span.s', null, h('b', null, String(nSkipped)), 'skipped') : null,
+        mockLiveCount ? h('span', { style: { color: 'var(--ok)' } }, h('b', null, String(mockLiveCount)), 'live') : null)
+        : h('span.stat', null, S.scanned ? 'No findings' : 'Not scanned yet'),
+      h('div.right', null,
+        S.findings.length ? h('div.rv-global-strength-wrap', { role: 'group', 'aria-label': 'System-wide fix strength' },
+          h('div.seg.rv-global-str', { role: 'group', 'aria-label': 'Default strength preset' },
+            [['Low', 35], ['Med', 65], ['High', 100]].map(([lbl, v]) => {
+              const b = h('button' + (globalPct === v ? '.on' : ''), { type: 'button', onclick: () => setMockGlobalPct(v, true), 'data-info': 'Override all clips & groups to ' + lbl + ' strength (' + v + '%)' }, lbl);
+              b._strVal = v;
+              return b;
+            })),
+          h('input.rv-str-slider.rv-global-slider#rvGlobalStrengthSlider', {
+            type: 'range', min: '5', max: '100', step: '5', value: String(globalPct),
+            'aria-label': 'System-wide fix strength slider',
+            'data-info': 'System-wide fix strength (' + globalPct + '%) — drag to override all group & clip settings',
+            oninput: (e) => setMockGlobalPct(e.target.value, false),
+            onchange: (e) => setMockGlobalPct(e.target.value, true),
+          }),
+          h('span.rv-global-str-val.mono#rvGlobalStrengthVal', null, globalPct + '%')) : null,
+        S.findings.length ? h('button.btn.rv-approve-all#rvApproveAll', { type: 'button', disabled: !approvableOpen.length, onclick: () => mockDecideBatch(approvableOpen.map((f) => ({ f })), 'approved', 'perItem', false), 'data-info': 'Approve all ' + approvableOpen.length + ' findings (respecting per-clip & per-group strength overrides)' }, 'Approve (' + approvableOpen.length + ')') : null,
+        S.findings.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length, onclick: () => mockDecideBatch(rejectableOpen.map((f) => ({ f })), 'skipped', undefined, false), 'data-info': 'Reject / skip remaining open findings' }, 'Reject') : null,
+        h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !mockApplyAllCount, onclick: () => applyMockAll(), 'data-info': 'Apply All (' + mockApplyAllCount + ') — one click: apply approved fixes live & save snapshot' }, 'Apply All (' + mockApplyAllCount + ')'),
+        h('button.btn.rv-scan-btn', { type: 'button', onclick: () => HX.runScan(), 'data-info': connectOn ? ('Scan session with ' + activeNames) : 'Run the built-in token-less DSP scan' }, S.scanned ? 'Rescan' : 'Scan'),
+        h('div.rv-more-wrap', null, moreBtn, moreMenu)));
+
+    const listenerBar = buildListenerBar(() => render());
     root.append(bar, listenerBar);
 
     if (!S.findings.length) {
@@ -1337,16 +2731,90 @@
     }
 
     const list = h('div.rv-list');
-    S.findings.forEach((f, i) => {
-      const t = trackOf(f);
-      list.append(h('div.rv-row' + (i === cur ? '.on' : ''), { onclick: () => select(i) },
-        h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + f.sev),
-        h('div.ti', null, h('b', null, f.title), h('small', null, f.fix.label + ' · ' + fmtAmt(f))),
-        h('span.tk', null, h('i', { style: { background: t.color } }), t.name),
-        h('span.at', null, barStr(f.at)),
-        h('span.pill.' + f.status, null, f.status)));
-    });
+    if (viewMode === 'list') {
+      S.findings.forEach((f, i) => list.append(renderMockRow(f, i)));
+    } else {
+      groups.forEach((g) => {
+        const hasCur = g.items.some((x) => x.idx === cur);
+        const expanded = openGroups[g.key] !== undefined ? !!openGroups[g.key] : (hasCur && g.items.length <= 12);
+        const gPct = mockGroupPctOf(g);
+        const allApproved = g.approvableItems.length > 0 && g.approvableItems.every((x) => x.f.status === 'approved' || x.f.status === 'changed');
+        const allSkipped = g.items.every((x) => x.f.status === 'skipped');
+        const liveInGroup = g.items.filter((x) => mockIsLiveApplied(x.f));
+        const liveTodoInGroup = g.items.filter((x) => x.f.status !== 'skipped' && (!mockIsLiveApplied(x.f) || mockIsLiveDirty(x.f)));
+        const parts = [];
+        if (liveInGroup.length === g.total && g.total > 0) parts.push('All applied');
+        else if (g.openCount === g.total) parts.push('All open');
+        else if (g.skippedCount === g.total) parts.push('All skipped');
+        else {
+          if (g.approvedCount) parts.push(g.approvedCount + ' approved');
+          if (liveInGroup.length) parts.push(liveInGroup.length + ' applied');
+          if (g.openCount) parts.push(g.openCount + ' open');
+          if (g.skippedCount) parts.push(g.skippedCount + ' skipped');
+        }
+        parts.push('Live fix');
+
+        const head = h('div.rv-group-head', {
+          onclick: () => {
+            openGroups[g.key] = !expanded;
+            if (!hasCur) {
+              const firstOpen = g.items.find((x) => x.f.status === 'open') || g.items[0];
+              if (firstOpen) return select(firstOpen.idx);
+            }
+            render();
+          },
+        },
+          h('span.rv-grp-chev', null, expanded ? '▾' : '▸'),
+          h('i.sev.' + g.sev),
+          h('div.rv-grp-ti', null, h('b', null, g.title), h('small', null, parts.join(' · '))),
+          g.total > 1 ? h('button.rv-grp-one-pill' + (expanded ? '.on' : ''), {
+            type: 'button',
+            'data-info': expanded ? 'Hide individual items' : 'Inspect items 1-by-1',
+            onclick: (e) => { e.stopPropagation(); openGroups[g.key] = !expanded; render(); },
+          }, expanded ? 'Hide ▴' : '1-by-1') : null,
+          h('span.rv-grp-cnt.mono', null, String(g.total)));
+
+        const mockGrpHasItemOverride = g.items.some(({ f }) => !!mockItemOverrides[f.id]);
+        const btns = h('div.rv-grp-btns', null,
+          g.approvableItems.length > 0 ? h('button.btn.sm.rv-grp-approve' + (allApproved ? '.is-approved' : '.primary'), {
+            type: 'button',
+            onclick: (e) => {
+              e.stopPropagation();
+              mockDecideBatch(g.approvableItems, allApproved ? 'open' : 'approved', mockGrpHasItemOverride ? 'perItem' : gPct, false);
+            },
+          }, allApproved ? '✓ Approved' : 'Approve') : null,
+          liveTodoInGroup.length > 0 ? h('button.btn.sm.ai.rv-grp-apply', {
+            type: 'button',
+            onclick: (e) => {
+              e.stopPropagation();
+              applyMockLive(liveTodoInGroup, mockGrpHasItemOverride ? undefined : gPct);
+            },
+          }, 'Apply') : null,
+          liveInGroup.length > 0 ? h('button.btn.sm.rv-grp-undo', {
+            type: 'button',
+            onclick: (e) => {
+              e.stopPropagation();
+              undoMockLive(liveInGroup, false);
+            },
+          }, '↩ Undo Group (' + liveInGroup.length + ')') : null,
+          h('button.btn.sm.ghost.rv-grp-skip', {
+            type: 'button',
+            onclick: (e) => {
+              e.stopPropagation();
+              mockDecideBatch(g.items, allSkipped ? 'open' : 'skipped', undefined, false);
+            },
+          }, allSkipped ? 'Skipped' : 'Skip'));
+
+        const ctls = h('div.rv-group-ctls', null,
+          makeMockStrength({ amount: gPct, compact: true, previewFn: (v) => v + '%', onCommit: (v, redraw) => setMockGroupPct(g, v, redraw) }),
+          btns);
+
+        const itemsEl = expanded ? h('div.rv-group-items', null, g.items.map(({ f: itemF, idx }) => renderMockRow(itemF, idx))) : null;
+        list.append(h('div.rv-group' + (hasCur ? '.has-cur' : ''), null, head, ctls, itemsEl));
+      });
+    }
     const f = S.findings[cur], t = trackOf(f);
+    const curGroup = groups.find((g) => g.items.some((x) => x.idx === cur)) || null;
     const det = h('div.rv-detail');
     if (confirm === 'scan') {
       det.append(h('div.rv-confirm', null, h('span', null, 'Save and scan again? The scan listens to every track and replaces the current findings list.'),
@@ -1367,19 +2835,48 @@
     const cv = h('canvas');
     det.append(cv);
     const ops = fixOps(f, f.fix.amount);
+    const whatAmtEl = h('span.mono', { style: { color: 'var(--ai)' } }, fmtAmt(f));
     const fx = h('div.rv-fix', null,
-      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix.label + '  ', h('span.mono', { style: { color: 'var(--ai)' } }, fmtAmt(f))), h('span.tool', null, ops.length ? 'via ' + f.fix.tool : 'via HypnoMix bridge → new snapshot')));
+      h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, f.fix.label + '  ', whatAmtEl), h('span.tool', null, ops.length ? 'via ' + f.fix.tool : 'via HypnoMix bridge → new snapshot')));
+    const curPct = mockPctOf(f);
+    const strRow = h('div.fx.rv-fx-strength', null,
+      h('span.label', null, 'Strength'),
+      makeMockStrength({
+        amount: curPct, compact: false,
+        previewFn: (v) => v + '% · ' + (Math.round((f.orig * v / 100) * 10) / 10) + ' ' + f.fix.unit,
+        onCommit: (v, redraw) => setMockItemPct(f, v, cv, whatAmtEl, redraw),
+      }),
+      h('button.btn.sm.ghost', { type: 'button', onclick: () => { itemPct[f.id] = 100; f.fix.amount = f.orig; if (f.status === 'changed') f.status = 'approved'; render(); } }, 'Reset'));
+    fx.append(strRow);
+    if (curGroup && curGroup.approvableItems.length > 1) {
+      const gPct = mockGroupPctOf(curGroup);
+      const curLive = curGroup.items.filter((x) => mockIsLiveApplied(x.f));
+      const curLiveTodo = curGroup.items.filter((x) => x.f.status !== 'skipped' && (!mockIsLiveApplied(x.f) || mockIsLiveDirty(x.f)));
+      fx.append(h('div.fx.rv-fx-groupbar', null,
+        h('span.label', null, 'Group (' + curGroup.total + ')'),
+        h('button.btn.sm.primary', { type: 'button', onclick: () => mockDecideBatch(curGroup.approvableItems, 'approved', gPct, false) }, 'Approve all ' + curGroup.approvableItems.length + ' in ' + curGroup.title),
+        curLiveTodo.length > 0 ? h('button.btn.sm.ai', { type: 'button', onclick: () => applyMockLive(curLiveTodo, gPct) }, 'Apply Group') : null,
+        curLive.length > 0 ? h('button.btn.sm', { type: 'button', onclick: () => undoMockLive(curLive, false) }, '↩ Undo Group (' + curLive.length + ')') : null,
+        h('button.btn.sm', { type: 'button', onclick: () => mockDecideBatch(curGroup.approvableItems, 'approved', gPct, true) }, 'Save snapshot…'),
+        h('button.btn.sm', { type: 'button', onclick: () => mockDecideBatch(curGroup.items, 'skipped', undefined, false) }, 'Skip group')));
+    }
     if (editing) {
       const num = h('span.mono', { style: { color: 'var(--tx0)', minWidth: '64px' } }, fmtAmt(f));
-      const rng = h('input', { type: 'range', min: f.fix.min, max: f.fix.max, step: f.fix.step, value: f.fix.amount, oninput: (e) => { const wasB = f.ab === 'B'; if (wasB) setABsilent(f, 'A'); f.fix.amount = +e.target.value; if (wasB) setABsilent(f, 'B'); num.textContent = fmtAmt(f); drawEvidence(cv, f); } });
-      fx.append(h('div.fx', null, h('span.label', null, 'Amount'), rng, num, h('button.btn.ghost', { onclick: () => { f.fix.amount = f.orig; render(); } }, 'Reset'), h('span.tool', null, 'was ' + f.orig + ' ' + f.fix.unit)));
+      const rng = h('input', { type: 'range', min: f.fix.min, max: f.fix.max, step: f.fix.step, value: f.fix.amount, oninput: (e) => { const wasB = f.ab === 'B'; if (wasB) setABsilent(f, 'A'); f.fix.amount = +e.target.value; if (f.orig) itemPct[f.id] = mockClampPct((f.fix.amount / f.orig) * 100); if (wasB) setABsilent(f, 'B'); num.textContent = fmtAmt(f); whatAmtEl.textContent = fmtAmt(f); drawEvidence(cv, f); } });
+      fx.append(h('div.fx', null, h('span.label', null, 'Amount'), rng, num, h('button.btn.ghost', { onclick: () => { itemPct[f.id] = 100; f.fix.amount = f.orig; render(); } }, 'Reset'), h('span.tool', null, 'was ' + f.orig + ' ' + f.fix.unit)));
     }
     if (ops.length) fx.append(h('div.fx', null, h('span.tool', null, ops.map((o) => { const d = HX.describeOp(o); return d.text || (d.tool.replace(/_/g, ' ') + (d.args ? ' ' + Object.keys(d.args).map((k) => k + ' ' + d.args[k]).join(', ') : '')); }).join(' · '))));
     det.append(fx);
+    const fLive = mockIsLiveApplied(f);
+    const fDirty = mockIsLiveDirty(f);
     const rvActRow = h('div.rv-actions', null,
       h('div.seg', { 'data-info': 'A = as it is, B = with the fix · B' }, h('button.a' + (f.ab === 'A' ? '.on' : ''), { onclick: () => setAB(f, 'A') }, 'A  original'), h('button.b' + (f.ab === 'B' ? '.on' : ''), { onclick: () => setAB(f, 'B') }, 'B  fixed')),
       h('button.btn', { onclick: () => { HX.locate(Math.max(0, f.at - 8)); HX.play(); }, 'data-info': 'Play from two bars before · P' }, '▶  Play here ', h('kbd', null, 'P')),
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
+      fLive ? h('span.pill.applied.rv-live-badge', { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } }, '✓ Applied (' + mockLiveStrength(f) + '%)') : null,
+      (fLive && fDirty) ? h('button.btn.primary.rv-live-update', { type: 'button', onclick: () => applyMockLive([f], mockPctOf(f)) }, '↻ Update Live') : null,
+      fLive ? h('button.btn.rv-live-undo', { type: 'button', onclick: () => undoMockLive([f], false) }, '↩ Undo') : null,
+      !fLive ? h('button.btn.ai.rv-live-apply', { type: 'button', onclick: () => applyMockLive([f], mockPctOf(f)) }, 'Apply Live') : null,
       h('button.btn.ai', {
         type: 'button',
         'data-info': 'Discuss this finding with the AI Assistant in the bottom bar and get tailored fix options',
@@ -1401,14 +2898,15 @@
     HX.emit('preview');
   }
   function fmtAmt(f) { const a = f.fix.amount; return (a > 0 && f.fix.unit !== '%' && f.fix.param !== 'edge' && f.fix.param !== 'nudge' && f.fix.unit !== 'dBTP' ? '+' : '') + a + ' ' + f.fix.unit; }
-  function nextSnap() { return S.session.name + ' — HypnoMix ' + (S.session.snapshots.filter((s) => /hypnomix/i.test(s.name)).length + 1); }
+  function ensureSnapshots() { if (!Array.isArray(S.session.snapshots)) S.session.snapshots = []; return S.session.snapshots; }
+  function nextSnap() { return (S.session && S.session.name ? S.session.name : 'Session') + ' — HypnoMix ' + (ensureSnapshots().filter((s) => /hypnomix/i.test(s.name)).length + 1); }
 
   function apply() {
     leave(S.findings[cur]);
     const name = nextSnap();
     const todo = S.findings.filter((f) => f.status === 'approved' || f.status === 'changed');
     S._pendingOps = todo.flatMap((f) => fixOps(f, f.fix.amount));
-    S.session.snapshots.push({ name, when: 'just now', fixes: todo.length });
+    ensureSnapshots().push({ name, when: 'just now', fixes: todo.length });
     S._lastSnap = name;
     todo.forEach((f) => (f.status = 'applied'));
     HX.log('mock', 'HypnoMix apply → snapshot "' + name + '" (' + todo.length + ' fixes, ' + S._pendingOps.length + ' engine edits, the rest via the bridge)' + (HX.mcp.connected ? ' · engine edits + session_save' : ''));
@@ -1423,21 +2921,23 @@
   async function writeLive(name) {
     confirm = null; render();
     try {
+      const snaps = ensureSnapshots();
       await HX.commit('Review fixes → ' + name, S._pendingOps || [], 'review');
       await HX.mcp.call('session_save', { snapshotName: name, switchToSnapshot: true });
-      S.session.snapshots.forEach((s) => (s.current = false));
-      const sn = S.session.snapshots.find((s) => s.name === name); sn.current = true; sn.when = 'current';
-      HX.$('#sessionName').textContent = name;
+      snaps.forEach((s) => (s.current = false));
+      const sn = snaps.find((s) => s.name === name); if (sn) { sn.current = true; sn.when = 'current'; }
+      const snEl = HX.$('#sessionName'); if (snEl) snEl.textContent = name;
       HX.toast('Wrote and opened ' + name);
     } catch (e) { HX.toast('Snapshot not written: ' + e.message, 4000); }
     HX.emit('snapshots'); render();
   }
   function openSnap() {
     // opening the snapshot = the session now carries the fixes; record it as one undoable step
+    const snaps = ensureSnapshots();
     HX.commit('Open snapshot ' + S._lastSnap, S._pendingOps || [], 'review');
-    S.session.snapshots.forEach((s) => (s.current = false));
-    const sn = S.session.snapshots.find((s) => s.name === S._lastSnap); sn.current = true; sn.when = 'current';
-    HX.$('#sessionName').textContent = S._lastSnap;
+    snaps.forEach((s) => (s.current = false));
+    const sn = snaps.find((s) => s.name === S._lastSnap); if (sn) { sn.current = true; sn.when = 'current'; }
+    const snEl = HX.$('#sessionName'); if (snEl) snEl.textContent = S._lastSnap;
     confirm = null; HX.emit('snapshots'); render();
     HX.toast('Opened ' + S._lastSnap);
   }
@@ -1547,7 +3047,8 @@
   document.addEventListener('keydown', (e) => {
     if (S.ui.view !== 'review' || e.metaKey || e.ctrlKey || e.altKey) return;
     if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen()) || e.repeat) return;   // dead behind a dialog, the shortcuts list, the engine panel or the no-engine screen
-    if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    const el = document.activeElement;
+    if (el && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable)) return;
     if (real()) return RR.key(e);
     const k = e.key.toLowerCase();
     if (e.key === 'Enter' && confirm === 'scan') { e.preventDefault(); return HX.runScan(true); }
@@ -1560,7 +3061,7 @@
 
   HX.on('findings', () => { const b = HX.$('#reviewBadge'); if (b) b.textContent = S.findings.filter((f) => f.status === 'open').length || ''; });
   HX.on('view', (v) => { if (real()) { if (v === 'review') RR.refresh(); else RR.leave(); return; } if (v !== 'review' && S.findings[cur]) leave(S.findings[cur]); if (v === 'review') render(); });
-  HX.on('session', () => { cur = 0; confirm = null; if (real()) RR.refresh(true); else { RR.reset(); render(); } });
+  HX.on('session', () => { cur = 0; confirm = null; openGroups = {}; groupPct = {}; itemPct = {}; mockItemOverrides = {}; mockLiveApplied = {}; mockSnapSaved = false; if (real()) RR.refresh(true); else { RR.reset(); render(); } });
   HX.on('theme', () => render());
   function submitGoogleListener(modelId, tieScan) {
     const songName = (S.session && S.session.name) || 'Current Track';
@@ -1593,6 +3094,8 @@
       if (n > 0) apply();
       return n;
     },
+    applyLive: (ids, strength) => (real() ? applyLive(ids, strength) : applyMockLive(ids || S.findings.filter((f) => f.status === 'approved' || f.status === 'changed'), strength)),
+    undoLive: (ids, all) => (real() ? undoLive(ids, all) : undoMockLive(ids, all)),
     toggleAB: (i) => {
       if (!S.findings || !S.findings[i]) return null;
       select(i);

@@ -19,10 +19,13 @@ import time
 import urllib.request
 from pathlib import Path
 
+from hypnomix.core import atomic, paths
 from hypnomix.store import catalogue as C, install as I
 
 JOBS = {}                       # item id -> dict(action, phase, got, total, error, result, started, ended)
 _jl = threading.Lock()
+_rl = threading.Lock()
+_DEFAULT_HOME = Path("~/.hypnomix").expanduser()
 RESCAN_TOOL = re.compile(r"(plugin.*(rescan|refresh|scan))|((rescan|refresh|scan).*plugin)", re.I)
 MCP_URL = "http://127.0.0.1:4820/mcp"
 
@@ -137,14 +140,97 @@ def cancel(item_id):
     return False
 
 
-# ---------------------------------------------------------------- state for the page
+# ---------------------------------------------------------------- ratings & state for the page
+def ratings_path():
+    """Where personal 5-star ratings live: inside the test root when set, else paths.HOME / store_ratings.json."""
+    if I.root() is not None:
+        return I.root() / ".hypnomix" / "store_ratings.json"
+    if paths.HOME != _DEFAULT_HOME:
+        return paths.HOME / "store_ratings.json"
+    return I.state_dir().parent / "store_ratings.json"
+
+
+def load_ratings():
+    raw = atomic.load_json(ratings_path(), {}, warn=False)
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and not isinstance(v, bool) and isinstance(v, (int, float)) and int(v) == v and 1 <= int(v) <= 5:
+            out[k] = int(v)
+    return out
+
+
+def effective_rating(comm, user_stars):
+    """Blended effective rating (1.0 .. 5.0): combines personal 1..5 rating with baseline community rating."""
+    if not user_stars:
+        return round(float(comm), 1)
+    return round(min(5.0, max(1.0, 0.7 * float(user_stars) + 0.3 * float(comm))), 1)
+
+
+def enrich_item(it, ratings=None):
+    ratings = ratings if ratings is not None else load_ratings()
+    comm = C.community_rating(it)
+    pop = C.popularity_of(it)
+    revs = C.reviews_of(it)
+    user_r = ratings.get(it["id"])
+    eff = effective_rating(comm, user_r)
+    return dict(
+        it,
+        verification=C.verification(it),
+        plugin_type=C.plugin_type_of(it),
+        community_rating=comm,
+        popularity=pop,
+        popularity_tier=C.popularity_tier(pop),
+        reviews=revs,
+        user_rating=user_r,
+        rating=eff,
+    )
+
+
+def rate_item(item_id, stars):
+    """Save or clear (stars=0) a personal 1..5 star rating for a catalogue item."""
+    it = C.get(item_id)
+    if isinstance(stars, bool) or stars is None:
+        raise I.StoreError("stars must be an integer from 1 to 5 (or 0 to clear)")
+    try:
+        n = int(stars)
+        if float(stars) != n:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise I.StoreError("stars must be an integer from 1 to 5 (or 0 to clear)")
+    if not (0 <= n <= 5):
+        raise I.StoreError("stars must be an integer from 1 to 5 (or 0 to clear)")
+    with _rl:
+        ratings = load_ratings()
+        if n == 0:
+            ratings.pop(it["id"], None)
+        else:
+            ratings[it["id"]] = n
+        atomic.write_json(ratings_path(), ratings, indent=2)
+    enriched = enrich_item(it, ratings)
+    return dict(
+        ok=True,
+        id=it["id"],
+        plugin_type=enriched["plugin_type"],
+        community_rating=enriched["community_rating"],
+        popularity=enriched["popularity"],
+        popularity_tier=enriched["popularity_tier"],
+        reviews=enriched["reviews"],
+        user_rating=enriched["user_rating"],
+        rating=enriched["rating"],
+    )
+
+
 def state():
     data = C.load()
     st = I.status(data["items"])
-    items = [dict(it, verification=C.verification(it)) for it in data["items"]]    # pinned / github / none
+    ratings = load_ratings()
+    items = [enrich_item(it, ratings) for it in data["items"]]
     return dict(version=data["version"], left_out=data.get("left_out", []), items=items, status=st,
                 supported=I.supported(), platform_note="" if I.supported() else I.PLATFORM_NOTE,
-                kinds=list(C.KINDS), formats=sorted({f for it in data["items"] for f in it["formats"]}),
+                kinds=list(C.KINDS), plugin_types=list(C.PLUGIN_TYPES), ratings=ratings,
+                formats=sorted({f for it in data["items"] for f in it["formats"]}),
                 licences=sorted({it["licence"] for it in data["items"] if it["licence"].lower() != "freeware"}), jobs=JOBS,
                 targets=dict(plugins=str(I.plugins_dir()), library=str(I.library_dir()),
                              test_root=str(I.root()) if I.root() else ""))
@@ -168,6 +254,9 @@ def _reveal(p):
         return False
     if sys.platform == "darwin":
         return subprocess.run(["open", "-R", str(p)]).returncode == 0
+    elif sys.platform == "win32":
+        subprocess.run(["explorer", f"/select,{os.path.normpath(str(p))}"], check=False)
+        return True
     return False
 
 
@@ -214,6 +303,8 @@ def handle_post(path, body):
         if path == "/api/store/forget":                       # drop a finished job's message
             JOBS.pop(str(body.get("id", "")), None)
             return 200, dict(ok=True)
+        if path == "/api/store/rate":
+            return 200, rate_item(str(body.get("id", "")), body.get("stars"))
     except (KeyError, I.StoreError, C.CatalogueError) as e:
         return 400, dict(error=str(e).strip('"'))
     return None

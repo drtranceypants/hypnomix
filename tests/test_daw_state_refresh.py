@@ -67,7 +67,7 @@ class SaveAndScanAndSnapshots(unittest.TestCase):
 
     def test_a_written_snapshot_refreshes_the_snapshots_list(self):
         rv = read("review.js")
-        self.assertIn("R.lastOut = r.out; R.confirm = 'open';\n        if (HX.refreshSnapshots) HX.refreshSnapshots()", rv)
+        self.assertIn("R.lastOut = r.out; R.confirm = 'open';\n          if (HX.refreshSnapshots) HX.refreshSnapshots()", rv)
 
 
 if __name__ == "__main__":

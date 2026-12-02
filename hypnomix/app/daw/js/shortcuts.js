@@ -5,6 +5,33 @@
 
   const KEYMAP_STORAGE_KEY = 'hx_keymap';
   const DEFAULT_KEYMAP = 'ableton';
+  const IS_MAC = typeof navigator === 'undefined'
+    ? true
+    : !/Win|Linux|X11/i.test((navigator.platform || '') + ' ' + (navigator.userAgent || ''));
+
+  function prettyKey(s) {
+    if (IS_MAC || !s) return s;
+    return String(s)
+      .replace(/([⌘⌥⇧]+)(?=-)/g, (_, mods) => {
+        const parts = [];
+        if (mods.includes('⌘')) parts.push('Ctrl');
+        if (mods.includes('⌥')) parts.push('Alt');
+        if (mods.includes('⇧')) parts.push('Shift');
+        return parts.join('+');
+      })
+      .replace(/[⌘⌥⇧]+/g, (mods) => {
+        const parts = [];
+        if (mods.includes('⌘')) parts.push('Ctrl');
+        if (mods.includes('⌥')) parts.push('Alt');
+        if (mods.includes('⇧')) parts.push('Shift');
+        return parts.join('+') + '+';
+      })
+      .replace(/\+\+/g, '+')
+      .replace(/⌫/g, 'Backspace')
+      .replace(/⏎/g, 'Enter')
+      .replace(/↩/g, 'Enter');
+  }
+  HX.prettyKey = prettyKey;
 
   /* 7 DAW keymap presets mapping canonical Studio actions to each DAW's standard hotkeys. */
   HX.keymaps = {
@@ -248,6 +275,8 @@
 
     /* Editing */
     { group: 'Editing', label: 'Undo / redo', actions: ['undo', 'redo'], keys: '⌘Z  ⇧⌘Z  (⌘Y)', binds: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'] },
+    { group: 'Editing', label: 'New Set…', keys: '⌘N', binds: ['Mod+N'] },
+    { group: 'Editing', label: 'Open Set…', keys: '⌘O', binds: ['Mod+O'] },
     { group: 'Editing', label: 'Save the session', action: 'save', keys: '⌘S', binds: ['Mod+S'] },
     { group: 'Editing', label: 'Save As (new snapshot)', keys: '⇧⌘S', binds: ['Mod+Shift+S'] },
     { group: 'Editing', label: 'Export audio / stems', keys: '⇧⌘R', binds: ['Mod+Shift+R'] },
@@ -395,7 +424,7 @@
         lastGroup = item.group;
         cols.append(h('div.grp.label', null, item.group));
       }
-      cols.append(h('div.k', null, h('span', null, item.label), h('kbd', null, item.keys)));
+      cols.append(h('div.k', null, h('span', null, item.label), h('kbd', null, prettyKey(item.keys))));
     });
   }
 

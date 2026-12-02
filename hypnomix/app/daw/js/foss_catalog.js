@@ -148,6 +148,7 @@
       { name: 'FreePats Synthesizer Percussion', cat: 'Electronic Kits', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'FreePats', license: 'CC0-1.0', storeId: 'freepats-synthesizer-percussion', foss: true },
       { name: 'FreePats World Percussion', cat: 'Latin & Afro Percussion', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'FreePats', license: 'CC0-1.0', storeId: 'freepats-world-percussion', foss: true },
       { name: 'Gogodze Phu Vol I', cat: 'Latin & Afro Percussion', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'gogodze-phu', foss: true },
+      { name: 'Hydrogen', cat: 'Electronic Kits', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0+ · Drum Sequencer', vendor: 'Hydrogen project', license: 'GPL-2.0-or-later', storeId: 'hydrogen', foss: true },
 
       /* Built-in procedural kits (matching daw_sounds.py) & classic drum machine kits */
       { name: 'Clean Kit', cat: 'Built-in Studio Kits', type: 'Built-in', sub: 'Built-in · Studio', kitId: 'clean', foss: true },
@@ -215,7 +216,9 @@
       { name: 'setBfree', cat: 'Organs & Keys', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · Tonewheel Organ', vendor: 'Robin Gareus', license: 'GPL-2.0', foss: true },
       { name: 'Fluidsynth', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · LGPL-2.1 · SF2 Engine', vendor: 'FluidSynth Team', license: 'LGPL-2.1', foss: true },
       { name: 'LinuxSampler', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · SFZ/SF2/GIG', vendor: 'LinuxSampler Project', license: 'GPL-2.0', foss: true },
-      { name: 'DrumGizmo', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Multi-Mic Drums', vendor: 'DrumGizmo Team', license: 'GPL-3.0', foss: true },
+      { name: 'DrumGizmo', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Multi-Mic Drums', vendor: 'DrumGizmo project', license: 'GPL-3.0', storeId: 'drumgizmo', foss: true },
+      { name: 'DrumGroovePro', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Groove Sequencer', vendor: 'DrumGroovePro project', license: 'GPL-3.0', storeId: 'drumgroovepro', foss: true },
+      { name: 'orDrumbox', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · MIT · Euclidean Drum Machine', vendor: 'orDrumbox Team', license: 'MIT', storeId: 'ordrumbox', foss: true },
       { name: 'Geonkick', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Perc Synth', vendor: 'Geonkick Project', license: 'GPL-3.0', foss: true },
       { name: 'Monique', cat: 'Synths · Virtual Analog', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Morphing Mono', vendor: 'Surge Synth Team', license: 'GPL-3.0', foss: true },
       { name: 'Nekobi', cat: 'Synths · Virtual Analog', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · Acid Synth', vendor: 'DISTRHO', license: 'GPL-2.0', foss: true },
@@ -271,6 +274,9 @@
     /* ── 4. AUDIO EFFECTS (Target: 50-65+) ──────────────────────────────────── */
     afx: [
       /* EQ & Filters */
+      { name: 'HypnoMix Filter', cat: 'EQ & Filters', type: 'Built-in', sub: 'HypnoMix · 24 dB SVF + LFO/Env', vendor: 'HypnoMix', license: 'GPL-3.0', pluginId: 'lv2:urn:hypnomix:filter', uniqueId: 'urn:hypnomix:filter', pluginName: 'HypnoMix Filter', foss: true },
+      { name: 'Dubstep Wobble', cat: 'EQ & Filters', type: 'Built-in', sub: 'HypnoMix Filter · Synced LFO Wobble', vendor: 'HypnoMix', license: 'GPL-3.0', pluginId: 'lv2:urn:hypnomix:filter', uniqueId: 'urn:hypnomix:filter', pluginName: 'HypnoMix Filter', presetParams: [[0, 0], [1, 1], [2, 340], [3, 4.2], [4, 6.5], [5, 2.8], [7, 1], [8, 5], [9, 0], [14, 100], [15, 1]], foss: true },
+      { name: 'Wah-Wah Auto Filter', cat: 'EQ & Filters', type: 'Built-in', sub: 'HypnoMix Filter · Envelope & LFO Wah', vendor: 'HypnoMix', license: 'GPL-3.0', pluginId: 'lv2:urn:hypnomix:filter', uniqueId: 'urn:hypnomix:filter', pluginName: 'HypnoMix Filter', presetParams: [[0, 2], [1, 0], [2, 680], [3, 4.8], [4, 4.0], [5, 1.1], [6, 1.8], [7, 0], [11, 2.4], [12, 6.0], [13, 140.0], [14, 100], [15, 1]], foss: true },
       { name: 'ZL Equalizer 2', cat: 'EQ & Filters', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · Dynamic EQ', vendor: 'ZL Audio', license: 'AGPL-3.0', storeId: 'zl-equalizer-2', foss: true },
       { name: 'ChowMultiTool', cat: 'EQ & Filters', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · EQ & Filter', vendor: 'Chowdhury DSP', license: 'GPL-3.0', storeId: 'chowmultitool', foss: true },
       { name: 'FILT-R', cat: 'EQ & Filters', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · Envelope Filter', vendor: 'tilr', license: 'AGPL-3.0', storeId: 'filtr', foss: true },
@@ -648,6 +654,7 @@
         const obj = typeof raw === 'string'
           ? Object.assign({ name: raw }, (enrich && enrich[raw]) || { cat: catId, type: 'Built-in', sub: 'Built-in' })
           : Object.assign({}, raw);
+        if (Array.isArray(obj.presetParams)) obj.presetParams = obj.presetParams.map((p) => p.slice());
         const key = normKey(obj);
         if (!key || byKey.has(key)) return;
         byKey.set(key, obj);
@@ -667,6 +674,7 @@
           return;
         }
         const clone = Object.assign({}, entry);
+        if (Array.isArray(entry.presetParams)) clone.presetParams = entry.presetParams.map((p) => p.slice());
         byKey.set(key, clone);
         out.push(clone);
       });
@@ -681,11 +689,53 @@
     }
   }
 
+  function patchLiveBrowserActivate() {
+    const L = HX.liveEngine;
+    if (!L || typeof L.browserActivate !== 'function' || L._fossPresetWrapped) return;
+    const origActivate = L.browserActivate;
+    L.browserActivate = function (cat, it) {
+      if (it && typeof it === 'object' && (it.pluginName || it.uniqueId) && Array.isArray(it.presetParams) && HX.mcp && HX.mcp.connected && L.plugins) {
+        const p = (it.pluginName && L.pluginByName(it.pluginName))
+          || (it.uniqueId && L.plugins.find((x) => x.uniqueId === it.uniqueId))
+          || (it.pluginId && L.plugins.find((x) => x.pluginId === it.pluginId));
+        const t = HX.track && HX.S && HX.S.ui ? HX.track(HX.S.ui.trackId) : null;
+        if (p && t && t.real) {
+          Promise.resolve(L.addPlugin(t, p)).then(async () => {
+            const dev = (t.devices || []).slice().reverse().find((d) => d && d.real && (d.name === p.name || d.uid === p.uniqueId));
+            const pidx = dev ? dev.index : null;
+            if (pidx == null) return;
+            for (const pair of it.presetParams) {
+              if (!Array.isArray(pair) || pair.length < 2) continue;
+              try {
+                await HX.mcp.call('plugin_set_parameter_by_index_value', {
+                  id: t.id, pluginIndex: pidx, parameterIndex: pair[0], value: pair[1],
+                });
+              } catch (_) {}
+            }
+            if (HX.loadDeviceParams && dev) {
+              dev.loaded = false;
+              try { await HX.loadDeviceParams(t, dev); } catch (_) {}
+            }
+          }).catch(() => {});
+          return true;
+        }
+      }
+      return origActivate.apply(this, arguments);
+    };
+    L._fossPresetWrapped = true;
+  }
+
   applyFossCatalog();
+  patchLiveBrowserActivate();
+  if (typeof HX.on === 'function') HX.on('live', patchLiveBrowserActivate);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('DOMContentLoaded', patchLiveBrowserActivate);
+  }
 
   HX.FOSS_CATALOG = {
-    version: '2026.11.30',
+    version: '2026.12.02',
     categories: Object.keys(ADDITIONS),
     apply: applyFossCatalog,
+    installLiveHook: patchLiveBrowserActivate,
   };
 })();

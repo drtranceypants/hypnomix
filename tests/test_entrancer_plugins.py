@@ -320,7 +320,7 @@ class TestEntrancerInstallers(unittest.TestCase):
         from hypnomix.app import daw_plugins
         meta = daw_plugins.lua_script(LUA_FILE)
         self.assertIsNotNone(meta)
-        self.assertEqual(len(meta["params"]), 19)
+        self.assertEqual(len(meta["params"]), 33)
         self.assertEqual(meta["params"]["18"].get("unit"), "BPM")
         what, src = daw_plugins.describe({"name": "HypnoMix Entrancer", "type": "lua"})
         self.assertEqual(src, "stock")

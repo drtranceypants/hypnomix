@@ -747,6 +747,13 @@ def main():
     manual_items = [f for f in chosen if f.get("applies") in ("manual", "info", "answer")]   # nothing for fix to write
     folder_mode = scan.get("mode") in ("folder", "file")
     orig = Path(data["set"]) if data.get("set") and not folder_mode else None
+    if orig is not None and orig.suffix.lower() == ".ardour":
+        from hypnomix.workflow import fix_ardour as FA
+        promoted = [f for f in manual_items if FA.can_write_vocallevel(f)]
+        if promoted:
+            p_ids = {id(f) for f in promoted}
+            manual_items = [f for f in manual_items if id(f) not in p_ids]
+            set_items = set_items + promoted
     if folder_mode and a.out:
         print(f"note: --out is not used for a scan of a folder or a file: repaired copies go to {sd / 'fixed'}")
     src = Path(a.from_set).resolve() if a.from_set else orig
@@ -780,8 +787,9 @@ def main():
     tune_rpp = reaper_ and any(f.get("tool") == "tune" for f in audio_items)
     # tuning in a Live set also writes a new set (the comp clips play the tuned takes), so it needs --out too
     tune_als = orig is not None and not reaper_ and any(f.get("tool") == "tune" for f in audio_items)
+    ardour_audio_out = bool(ardour_ and a.out and any(f.get("run") for f in audio_items))
     target_dir, redirected = None, None
-    if set_items or name_items or voices_in_set or tune_rpp or tune_als:
+    if set_items or name_items or voices_in_set or tune_rpp or tune_als or ardour_audio_out:
         if not orig:
             sys.exit("this scan has no Live set: set changes cannot be applied")
         if not a.out:
@@ -1177,6 +1185,8 @@ def main():
         else:
             wrote_any = True
 
+    ardour_repaired_sources = {}
+    ardour_repaired_tools = {}
     for f in audio_items:
         if f.get("tool") == "voices":  # harmony balance: only with the settings the person chose
             note = ((dec.get(f["id"]) or {}).get("note") or "")
@@ -1222,8 +1232,13 @@ def main():
             direct = f.get("tool") == "album"
             before = {p.name for p in fixed.iterdir()}
             work = fixed if direct else Path(tempfile.mkdtemp(prefix=".new-", dir=str(fixed)))
+            orig_in_key = str(f["run"][1]) if len(f["run"]) >= 2 else ""
+            is_single_source_run = bool(ardour_ and f.get("tool") not in ("align", "album") and len(f["run"]) >= 2)
+            run_args = [str(x).replace("{out}", str(work)) for x in f["run"]]
+            if is_single_source_run and len(run_args) >= 3 and orig_in_key in ardour_repaired_sources:
+                run_args[1] = str(ardour_repaired_sources[orig_in_key])
             try:
-                code, txt = hx(*[str(x).replace("{out}", str(work)) for x in f["run"]])
+                code, txt = hx(*run_args)
                 if code != 0:
                     made = []
                 elif direct:
@@ -1240,6 +1255,12 @@ def main():
             if ok and made:
                 log.append("files: " + ", ".join(m.name for m in made))
                 log.append("")
+                audio_made = [m for m in made if m.suffix.lower() in (".wav", ".flac", ".aif", ".aiff", ".ogg")]
+                if is_single_source_run and orig_in_key and audio_made:
+                    ardour_repaired_sources[orig_in_key] = audio_made[-1]
+                    tlist = ardour_repaired_tools.setdefault(orig_in_key, [])
+                    if f.get("tool") and f["tool"] not in tlist:
+                        tlist.append(f["tool"])
             print(f"{f['tool']:<11} {'ok' if ok else 'FAILED'}  {f.get('track')}"
                   + (f"  → {', '.join(str(m) for m in made) if made else fixed}" if ok else f": {why}"))
             if not ok:
@@ -1373,6 +1394,77 @@ def main():
             else:
                 print(f"           {f['track']}'s comp clips now play the tuned takes in {Path(target).name}; "
                       "the original take files are untouched (A/B against the original set)")
+
+    if ardour_ and ardour_repaired_sources and name_out and src and Path(src).is_file():
+        import xml.etree.ElementTree as _ET_ARD
+        from hypnomix import project as _PJ
+        from hypnomix.project import ardour_edit as _AE
+        target_ard = Path(name_out)
+        base_ard = target_ard if target_ard.exists() else Path(src)
+        tree_ard = _ET_ARD.parse(base_ard)
+        root_ard = tree_ard.getroot()
+        session_sources = {(s.get("name") or "") for s in root_ard.findall("./Sources/Source") if s.get("name")}
+        sess_root = Path(src).resolve().parent
+        interchange_audio = next((Path(src).parent / "interchange").glob("*/audiofiles"), None)
+        wired_map = {}
+        copied_dests = []
+        for orig_in_str, rep_wav in ardour_repaired_sources.items():
+            orig_p = Path(orig_in_str)
+            if orig_p.name not in session_sources or not Path(rep_wav).is_file():
+                continue
+            orig_in_sess = orig_p.parent.is_dir() and sess_root in orig_p.resolve().parents
+            if orig_in_sess:
+                audio_dir = orig_p.parent
+            elif interchange_audio is not None and interchange_audio.is_dir():
+                audio_dir = interchange_audio
+            else:
+                audio_dir = orig_p.parent if orig_p.parent.is_dir() else None
+            if audio_dir is None or not audio_dir.is_dir():
+                continue
+            tlist = ardour_repaired_tools.get(orig_in_str) or []
+            want_name = f"{orig_p.stem} ({', '.join(tlist)}){Path(rep_wav).suffix}" if tlist else Path(rep_wav).name
+            dest_wav = free_dest(audio_dir, want_name)
+            shutil.copy2(rep_wav, dest_wav)
+            copied_dests.append(dest_wav)
+            wired_map[orig_p.name] = dest_wav.name
+        n_wired = 0
+        for s_el in root_ard.findall("./Sources/Source"):
+            sname = s_el.get("name") or ""
+            if sname in wired_map:
+                s_el.set("name", wired_map[sname])
+                n_wired += 1
+        if n_wired:
+            root_ard.set("name", target_ard.stem)
+            tmp_ard = target_ard.with_name(f".{target_ard.name}.{time.time_ns()}.tmp")
+            try:
+                tree_ard.write(tmp_ard, encoding="UTF-8", xml_declaration=True)
+                tmp_ard.replace(target_ard)
+            except BaseException:
+                tmp_ard.unlink(missing_ok=True)
+                raise
+            try:
+                loaded_a = _PJ.load(base_ard)
+                loaded_b = _PJ.load(target_ard)
+                src_errs = sorted(
+                    (set(_AE._problems(loaded_b, loaded_b.native)) - set(_AE._problems(loaded_a, loaded_a.native)))
+                    | (set(_AE._source_errors(loaded_b)) - set(_AE._source_errors(loaded_a)))
+                )
+            except Exception as exc:
+                src_errs = [str(exc)]
+            if src_errs:
+                bad_ard = target_ard.with_name(target_ard.stem + " (BROKEN, do not open).ardour")
+                target_ard.rename(bad_ard)
+                failed += [f"structure check after wiring repaired audio: {e}" for e in src_errs]
+                print(f"check      FAILED after wiring repaired audio: renamed to {bad_ard.name}; keep using the original.")
+            else:
+                out = target_ard
+                wrote_any = True
+                log += [f"- snapshot {target_ard.name}: wired {n_wired} repaired audio source(s): "
+                        + ", ".join(f"{k} -> {v}" for k, v in wired_map.items()), ""]
+                print(f"check      structure OK; wired {n_wired} repaired audio source(s) into {target_ard.name}")
+        else:
+            for d_wav in copied_dests:
+                d_wav.unlink(missing_ok=True)
 
     na = not_applied(sd, findings, dec, manual_items, skipped_all, zero,
                      default_ids={f["id"] for f in defaults_used}, gone=gone)

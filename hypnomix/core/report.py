@@ -968,7 +968,8 @@ def copy_text(text):
         if not exe:
             continue
         try:
-            r = subprocess.run([exe] + argv[1:], input=payload, capture_output=True, timeout=10)
+            from hypnomix.core import tools
+            r = subprocess.run([exe] + argv[1:], input=payload, capture_output=True, timeout=10, **tools.no_window_kwargs())
             if r.returncode == 0:
                 return True, name
         except (OSError, subprocess.SubprocessError):

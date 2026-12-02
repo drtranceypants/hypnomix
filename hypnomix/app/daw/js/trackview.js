@@ -13,6 +13,10 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   TV.clampH = (v) => clamp(v == null || v === '' || !isFinite(+v) ? TV.DEF : Math.round(+v), TV.MIN, TV.MAX);   // 0 is a height (the smallest), not a missing one
+  TV.scaledMinH = () => {
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+    return Math.round(TV.MIN * Math.min(1.4, Math.max(0.95, sc)));
+  };
   TV.tier = (v) => (v >= TV.T_L ? 'l' : v >= TV.T_M ? 'm' : 's');
   TV.defaultH = (t) => (t && t.isReturn ? TV.MIN : TV.DEF);
 

@@ -25,7 +25,9 @@ import html as _html
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -242,7 +244,8 @@ def local(root=None):
 
 def git(*args, cwd=None):
     try:
-        r = subprocess.run(["git", *args], cwd=cwd or HERE, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        from hypnomix.core import tools
+        r = subprocess.run(["git", *args], cwd=cwd or HERE, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, **tools.no_window_kwargs())
         return r.returncode, (r.stdout + r.stderr).rstrip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
@@ -761,7 +764,14 @@ def edit(aid):
     a = next((a for a in local() if a["id"] == aid), None)   # a guide opens its Markdown file
     if a is None:
         return 404, {"error": "no such article"}
-    subprocess.run(["open", "-t", a["file"]])          # the default text editor
+    if sys.platform == "win32":
+        subprocess.Popen(["notepad.exe", str(a["file"])])
+    elif sys.platform == "darwin":
+        subprocess.run(["open", "-t", a["file"]])          # the default text editor
+    else:
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, str(a["file"])])
     return 200, {"file": a["file"]}
 
 

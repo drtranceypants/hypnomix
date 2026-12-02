@@ -53,6 +53,20 @@ ENTRANCER_EXPECTED_PARAMS = [
     "Keep Lows (120 Hz)",
     "Wet/Dry Mix",
     "Tempo (BPM)",
+    "Saturation",
+    "Distortion",
+    "Reverb Mode",
+    "Iso Low (dB)",
+    "Iso Mid (dB)",
+    "Iso High (dB)",
+    "Kill Low",
+    "Kill Mid",
+    "Kill High",
+    "Filter Wet/Dry",
+    "Phaser Stages",
+    "Pump Rate",
+    "Saturation Mode",
+    "Distortion Mode",
 ]
 
 TURNAROUND_EXPECTED_PARAMS = [
@@ -80,6 +94,14 @@ TURNAROUND_EXPECTED_PARAMS = [
     "Weight: Rearrange",
     "Preset",
     "Tempo (BPM)",
+    "Weight: Tape Echo",
+    "Weight: Ping-Pong",
+    "Weight: Dub",
+    "Weight: Spiral",
+    "Weight: Backspin",
+    "Weight: Scratch",
+    "Weight: Jet",
+    "Mode",
 ]
 
 
@@ -197,7 +219,7 @@ class TestStudioLuaDspStatic(unittest.TestCase):
         self.assertIsNotNone(trn_meta)
         trn_names = [trn_meta["params"][str(i)]["name"] for i in range(len(TURNAROUND_EXPECTED_PARAMS))]
         self.assertEqual(trn_names, TURNAROUND_EXPECTED_PARAMS)
-        self.assertEqual(len(trn_meta["presets"]), 7)
+        self.assertEqual(len(trn_meta["presets"]), 16)
         self.assertEqual(daw_plugins.describe({"name": "HypnoMix Turnaround", "type": "lua"}), ("phrase-end fills", "stock"))
 
 
@@ -392,7 +414,7 @@ class TestStudioLuaDspEngine(unittest.TestCase):
         for lbl, val in [
             ("Phrase", 4), ("Where", 8), ("Grow (2x / 4x)", 1), ("Chance", 1.0),
             ("Level", 2), ("Seed", 42), ("Evolve", 1), ("Offset", 0),
-            ("Keep Lows (<150 Hz)", 0), ("Wet Mix", 1.0),
+            ("Keep Lows (<150 Hz)", 0), ("Wet Mix", 1.0), ("Mode", 1),
         ]:
             self.cli.tool("plugin_set_parameter_by_index_value", {
                 "id": tid, "pluginIndex": pidx, "parameterIndex": pmap[lbl], "value": float(val),

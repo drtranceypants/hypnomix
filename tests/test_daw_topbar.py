@@ -88,6 +88,14 @@ class TopBarLoudness(unittest.TestCase):
             for block in media_blocks(css_file.read_text(encoding="utf-8")):
                 self.assertNotRegex(block, r"loud", f"{css_file.name}: a width rule for the loudness readout")
 
+    def test_loudness_slots_and_status_order_stay_pinned(self):
+        app = read("css/app.css")
+        self.assertRegex(app, r"\.status \.status-loud \.num \{[^}]*width: 6ch; min-width: 6ch;")
+        self.assertRegex(app, r"\.status \.status-loud #loudC \{[^}]*width: 5ch; min-width: 5ch;")
+        self.assertRegex(app, r"\.field\.loud \.num \{[^}]*width: 6ch; min-width: 6ch;")
+        self.assertRegex(app, r"#app footer\.status \.status-sel \{[^}]*order: 1; flex: 1 1 0;")
+        self.assertRegex(app, r"\.status \.mon-ctls \{[^}]*order: 2; margin-left: auto;")
+
     def test_the_page_never_scrolls_sideways_the_bar_does(self):
         # Top bar never scrolls horizontally (no overflow-x: auto); secondary controls live in File ▾ and Studio ▾ popovers.
         app = read("css/app.css")

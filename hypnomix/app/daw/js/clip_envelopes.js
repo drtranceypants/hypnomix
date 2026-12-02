@@ -505,6 +505,8 @@
     container.append(sec);
 
     let dragState = null;
+    let activeDragCleanup = null;
+    let suppressNextClick = false;
 
     function beatToX(b, len) {
       return PAD_X + (clamp(b, 0, len) / len) * (W - PAD_X * 2);
@@ -632,6 +634,7 @@
 
         dot.addEventListener('pointerdown', (e) => {
           e.stopPropagation();
+          if (activeDragCleanup) activeDragCleanup();
           const baseEnv = cloneEnv(env);
           baseEnv.shape = shape;
           dragState = {
@@ -640,34 +643,55 @@
             preview: cloneEnv(baseEnv),
             startY: svgCoords(e).y,
             startVal: p.value,
+            moved: false,
           };
-          if (dot.setPointerCapture && e.pointerId !== undefined) {
-            try { dot.setPointerCapture(e.pointerId); } catch (_) {}
-          }
-        });
-        dot.addEventListener('pointermove', (e) => {
-          if (!dragState) return;
-          e.stopPropagation();
-          const pt = svgCoords(e);
-          const nb = xToBeat(pt.x, len, e.metaKey || e.altKey);
-          let nv;
-          if (e.shiftKey) {
-            const dy = dragState.startY - pt.y;
-            const range = spec.max - spec.min;
-            nv = clamp(dragState.startVal + (dy / ((H - PAD_Y * 2) * 5)) * range, spec.min, spec.max);
-          } else {
-            nv = yToVal(pt.y, spec);
-          }
-          dragState.preview = movePoint(dragState.env, dragState.idx, nb, nv, spec, clip);
-          renderEditor(dragState.preview, { beat: nb, value: nv });
-        });
-        dot.addEventListener('pointerup', (e) => {
-          if (!dragState) return;
-          e.stopPropagation();
-          const finalEnv = dragState.preview;
-          dragState = null;
-          commit(track, clip, activeTarget, finalEnv, 'Move clip envelope point · ' + clip.name);
-          renderEditor();
+          const onMove = (ev) => {
+            if (!dragState) return;
+            ev.stopPropagation();
+            const pt = svgCoords(ev);
+            const nb = xToBeat(pt.x, len, ev.metaKey || ev.ctrlKey || ev.altKey);
+            let nv;
+            if (ev.shiftKey) {
+              const dy = dragState.startY - pt.y;
+              const range = spec.max - spec.min;
+              nv = clamp(dragState.startVal + (dy / ((H - PAD_Y * 2) * 5)) * range, spec.min, spec.max);
+            } else {
+              nv = yToVal(pt.y, spec);
+            }
+            dragState.moved = true;
+            dragState.preview = movePoint(dragState.env, dragState.idx, nb, nv, spec, clip);
+            renderEditor(dragState.preview, { beat: nb, value: nv });
+          };
+          const cleanup = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onCancel);
+            activeDragCleanup = null;
+          };
+          const onUp = (ev) => {
+            cleanup();
+            if (!dragState) return;
+            ev.stopPropagation();
+            const moved = dragState.moved;
+            const finalEnv = dragState.preview;
+            dragState = null;
+            if (moved) {
+              suppressNextClick = true;
+              setTimeout(() => { suppressNextClick = false; }, 0);
+              commit(track, clip, activeTarget, finalEnv, 'Move clip envelope point · ' + clip.name);
+            }
+            renderEditor();
+          };
+          const onCancel = () => {
+            cleanup();
+            if (!dragState) return;
+            dragState = null;
+            renderEditor();
+          };
+          activeDragCleanup = cleanup;
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onCancel);
         });
         dot.addEventListener('dblclick', (e) => {
           e.stopPropagation();
@@ -689,12 +713,13 @@
     }
 
     svg.addEventListener('click', (e) => {
+      if (suppressNextClick) { suppressNextClick = false; return; }
       if (e.target && e.target.getAttribute && e.target.getAttribute('data-idx') !== null) return;
       const spec = targetSpec(track, clip, activeTarget);
       const cur = ensure(clip, activeTarget);
       const len = effectiveLength(cur, clip);
       const pt = svgCoords(e);
-      const b = xToBeat(pt.x, len, e.metaKey || e.altKey);
+      const b = xToBeat(pt.x, len, e.metaKey || e.ctrlKey || e.altKey);
       const v = yToVal(pt.y, spec);
       const next = addPoint(cur, b, v, spec, clip);
       commit(track, clip, activeTarget, next, 'Add clip envelope point · ' + clip.name);

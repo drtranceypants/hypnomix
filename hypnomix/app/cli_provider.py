@@ -237,6 +237,7 @@ def _terminate_process(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
     if os.name == "nt":
+        from hypnomix.core import tools
         try:
             subprocess.run(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
@@ -244,6 +245,7 @@ def _terminate_process(proc: subprocess.Popen) -> None:
                 stderr=subprocess.DEVNULL,
                 timeout=5,
                 check=False,
+                **tools.no_window_kwargs(),
             )
         except Exception:
             pass
@@ -331,6 +333,7 @@ def run_cli(
         proc_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
 
     try:
+        from hypnomix.core import tools
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
@@ -342,6 +345,7 @@ def run_cli(
             bufsize=1,
             shell=False,
             env=proc_env,
+            **tools.no_window_kwargs(),
         )
     except BaseException:
         if tmp_sys_path is not None:

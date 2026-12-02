@@ -419,7 +419,7 @@
       selectedIdx = -1;
     }
 
-    const readout = h('span.clipd-env-readout.mono', { 'aria-live': 'polite' }, '0.0 dB');
+    const readout = h('span.clipd-env-readout.mono', { 'aria-live': 'polite', 'data-pin': '1' }, '0.0 dB');
 
     const setShape = (nextShape) => {
       const sh = nextShape === 'linear' ? 'linear' : 's_curve';
@@ -639,7 +639,7 @@
 
       if (drag.pendingAdd) {
         if (Math.hypot(x - drag.startX, y - drag.startY) < 4) return;
-        const ins = insertPointAt(drag.startX, drag.startY, w, hh, e.metaKey || e.altKey);
+        const ins = insertPointAt(drag.startX, drag.startY, w, hh, e.metaKey || e.ctrlKey || e.altKey);
         drag.pendingAdd = false;
         drag.added = true;
         drag.idx = ins.idx;
@@ -654,7 +654,7 @@
       if (idx < 0 || idx >= pts.length) return;
       const prevT = idx > 0 ? pts[idx - 1].t + 0.005 : 0;
       const nextT = idx < pts.length - 1 ? pts[idx + 1].t - 0.005 : dur;
-      const rawT = snapSec(xToT(x, dur, w), dur, e.metaKey || e.altKey);
+      const rawT = snapSec(xToT(x, dur, w), dur, e.metaKey || e.ctrlKey || e.altKey);
       const nt = (idx === 0) ? 0 : (idx === pts.length - 1) ? dur : HX.clamp(rawT, prevT, nextT);
 
       let ndb;
@@ -728,7 +728,7 @@
           redraw();
         }
       } else {
-        const ins = insertPointAt(x, y, w, hh, e.metaKey || e.altKey);
+        const ins = insertPointAt(x, y, w, hh, e.metaKey || e.ctrlKey || e.altKey);
         commitEnvelope(t, c, ins.before, ins.cand, c.envelopeShape, 'Add envelope point ' + c.name);
         syncBar();
         redraw();

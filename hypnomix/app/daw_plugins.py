@@ -132,6 +132,9 @@ KNOWN = {
     "kilohearts-essentials": [("kilohearts essentials", "effect collection")],
     "tdr-molotok": [("tdr molotok", "character compressor")],
     "tdr-prism": [("tdr prism", "spectrum analyser")],
+    "drumgroovepro": [("drumgroovepro", "drum groove sequencer")],
+    "ordrumbox": [("ordrumbox", "drum machine")],
+    "hydrogen": [("hydrogen", "drum machine")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU

@@ -33,6 +33,22 @@ HERE = Path(__file__).with_name("catalogue.json")
 KINDS = ("effect", "instrument", "synth", "drum kit", "sample pack", "sfz instrument")
 CONTENT_KINDS = ("drum kit", "sample pack", "sfz instrument")          # files, not plug-ins
 CATEGORIES = ("synth", "instrument", "effect", "mixing", "mastering", "drum kit", "sample pack", "loops", "clips", "sfz instrument")
+PLUGIN_TYPES = (
+    "Synth",
+    "Instrument & Sampler",
+    "Drum Machine & Kits",
+    "Reverb & Space",
+    "Delay & Echo",
+    "Distortion & Saturation",
+    "Compressor & Dynamics",
+    "EQ & Filter",
+    "Modulation & Stereo",
+    "Limiter & Mastering",
+    "Vocal & Pitch",
+    "Analyzer & Utility",
+    "Multi-FX & Modular",
+    "Sample Pack & Loops",
+)
 DAWS = ("Ableton Live", "REAPER", "HypnoMix Studio")
 _CATEGORY_ALIASES = {
     "synths": "synth",
@@ -204,6 +220,14 @@ def validate(data):
             errs.append(f"{where}: kind {it['kind']!r} is not one of {KINDS}")
         if "category" in it and it["category"] not in CATEGORIES:
             errs.append(f"{where}: category {it['category']!r} is not one of {CATEGORIES}")
+        if "plugin_type" in it and it["plugin_type"] not in PLUGIN_TYPES:
+            errs.append(f"{where}: plugin_type {it['plugin_type']!r} is not one of {PLUGIN_TYPES}")
+        if "rating" in it and (isinstance(it["rating"], bool) or not isinstance(it["rating"], (int, float)) or not (1.0 <= float(it["rating"]) <= 5.0)):
+            errs.append(f"{where}: rating must be a number from 1.0 to 5.0")
+        if "popularity" in it and (isinstance(it["popularity"], bool) or not isinstance(it["popularity"], int) or not (1 <= it["popularity"] <= 100)):
+            errs.append(f"{where}: popularity must be an integer from 1 to 100")
+        if "reviews" in it and (isinstance(it["reviews"], bool) or not isinstance(it["reviews"], int) or it["reviews"] < 0):
+            errs.append(f"{where}: reviews must be a non-negative integer")
         if "tags" in it and (not isinstance(it["tags"], list) or not all(isinstance(t, str) and t.strip() and t == t.lower() for t in it["tags"])):
             errs.append(f"{where}: tags must be a list of non-empty lower-case strings")
         if "daws" in it and (not isinstance(it["daws"], list) or not it["daws"] or any(d not in DAWS for d in it["daws"])):
@@ -278,14 +302,100 @@ def by_category(its):
     return groups
 
 
-def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, category="", tag="", daw=""):
-    """Filter items. q matches name, vendor, about, kind, category, tags, daws, formats and licence;
+def plugin_type_of(it):
+    """Granular studio plug-in or content type (one of PLUGIN_TYPES)."""
+    pt = it.get("plugin_type")
+    if pt in PLUGIN_TYPES:
+        return pt
+    iid = str(it.get("id") or "").lower()
+    kind = str(it.get("kind") or "").lower()
+    cat = str(it.get("category") or "").lower()
+    tags = {str(t).lower() for t in (it.get("tags") or [])}
+    hay = f"{iid} {it.get('name', '')} {it.get('about', '')}".lower()
+    if kind == "sample pack" or cat in ("sample pack", "loops", "clips"):
+        return "Sample Pack & Loops"
+    if kind == "drum kit" or cat == "drum kit" or iid == "body-percussion":
+        return "Drum Machine & Kits"
+    if (tags & {"drum", "drums", "kick"}) and "sfz" not in tags:
+        return "Drum Machine & Kits"
+    if ("modular" in tags or "bundle" in tags
+            or iid in ("cardinal", "plugdata", "airwindows-consolidated", "fire", "melda-mfreefx-bundle", "kilohearts-essentials")):
+        return "Multi-FX & Modular"
+    if kind == "synth" or cat == "synth":
+        return "Synth"
+    if kind in ("instrument", "sfz instrument") or cat in ("instrument", "sfz instrument"):
+        return "Instrument & Sampler"
+    if it.get("mpe_level") == "tool" or (tags & {"analyzer", "spectrum", "metering", "loudness", "lufs"}) or "hosts other plug-ins" in hay:
+        return "Analyzer & Utility"
+    if "noise" in tags or ("pitch" in tags and "delay" not in tags and "mpe" not in tags) or "vocal" in hay or "pitch shift" in hay or "pitch correction" in hay:
+        return "Vocal & Pitch"
+    if "limiter" in tags or "mastering chain" in hay or (cat == "mastering" and not (tags & {"analyzer", "metering", "loudness"})):
+        return "Limiter & Mastering"
+    if "reverb" in tags or "reverb" in hay or "verb" in iid:
+        return "Reverb & Space"
+    if "delay" in tags or "delay" in hay or "echo" in hay:
+        return "Delay & Echo"
+    if (tags & {"distortion", "saturation", "tape"}) or "waveshaper" in hay or "amps and pedals" in hay:
+        return "Distortion & Saturation"
+    if (tags & {"compressor", "dynamics"}) or "compressor" in hay:
+        return "Compressor & Dynamics"
+    if (tags & {"modulation", "chorus", "tremolo", "panner", "gate"}) or "trance gate" in hay or "chorus" in hay:
+        return "Modulation & Stereo"
+    if (tags & {"eq", "equalizer", "filter"}) or "parametric eq" in hay:
+        return "EQ & Filter"
+    return "Analyzer & Utility"
+
+
+def by_plugin_type(its):
+    """Group items into an ordered dict keyed by PLUGIN_TYPES."""
+    groups = {}
+    for pt in PLUGIN_TYPES:
+        matched = [it for it in its if plugin_type_of(it) == pt]
+        if matched:
+            groups[pt] = matched
+    for it in its:
+        pt = plugin_type_of(it)
+        if pt not in groups:
+            groups.setdefault(pt, []).append(it)
+    return groups
+
+
+def community_rating(it):
+    """Curated baseline community star rating (1.0 .. 5.0, 1 decimal)."""
+    val = it.get("rating", 4.2)
+    return round(min(5.0, max(1.0, float(val))), 1)
+
+
+def popularity_of(it):
+    """Community adoption / popularity score (1 .. 100)."""
+    val = int(it.get("popularity", 50))
+    return min(100, max(1, val))
+
+
+def reviews_of(it):
+    """Community vote / GitHub-star proxy count."""
+    return max(0, int(it.get("reviews", 25)))
+
+
+def popularity_tier(popularity):
+    """Human-readable popularity tier badge."""
+    p = int(popularity)
+    if p >= 88:
+        return "Top Pick"
+    if p >= 62:
+        return "Popular"
+    return "Niche"
+
+
+def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, category="", tag="", daw="", plugin_type=""):
+    """Filter items. q matches name, vendor, about, kind, category, plugin_type, tags, daws, formats and licence;
     category filters by normalized type/category (accepting plural/common aliases like 'synths', 'soundpacks',
-    'loops', 'mixing', 'mastering'); tag filters by a tag; daw filters by DAW compatibility
-    (e.g. 'Ableton Live', 'REAPER', 'HypnoMix Studio'); licence 'open' / 'freeware' or an exact id;
-    mpe=True keeps only the items with an MPE mark (MPE, MPE (partial) or MPE tool)."""
+    'loops', 'mixing', 'mastering'); plugin_type filters by granular PLUGIN_TYPES; tag filters by a tag;
+    daw filters by DAW compatibility (e.g. 'Ableton Live', 'REAPER', 'HypnoMix Studio'); licence 'open' / 'freeware'
+    or an exact id; mpe=True keeps only the items with an MPE mark (MPE, MPE (partial) or MPE tool)."""
     words = [w for w in q.lower().split() if w]
     cat_want = _normalize_category(category)
+    pt_want = str(plugin_type or "").strip().lower()
     tag_want = str(tag or "").strip().lower()
     daw_want = str(daw or "").strip().lower()
     out = []
@@ -293,13 +403,16 @@ def search(its, q="", kind="", fmt="", licence="", open_source=None, mpe=None, c
         tags = [t.lower() for t in it.get("tags", [])]
         daws = [d.lower() for d in it.get("daws", [])]
         cat = item_category(it).lower()
+        ptype = plugin_type_of(it)
         hay = " ".join([
-            it["name"], it["vendor"], it["about"], it["kind"], cat,
+            it["name"], it["vendor"], it["about"], it["kind"], cat, ptype,
             " ".join(tags), " ".join(daws), " ".join(it["formats"]), it["licence"],
         ]).lower()
         if any(w not in hay for w in words):
             continue
         if kind and it["kind"] != kind:
+            continue
+        if pt_want and ptype.lower() != pt_want:
             continue
         if cat_want and cat != cat_want and it["kind"].lower() != cat_want and cat_want not in tags:
             continue

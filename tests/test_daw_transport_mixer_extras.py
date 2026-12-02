@@ -219,7 +219,7 @@ class TestDawTransportMixerExtras(unittest.TestCase):
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="btnPunchIn"', html)
         self.assertIn('id="btnPunchOut"', html)
-        self.assertIn('id="countInSel"', html)
+        self.assertIn('id="topCountIn"', html)
         self.assertIn(">None</option>", html)
         self.assertIn(">1 Bar</option>", html)
         self.assertIn(">2 Bars</option>", html)

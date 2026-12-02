@@ -11,7 +11,7 @@
 
   const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const BLACK = new Set([1, 3, 6, 8, 10]);
-  const KEY_W = 44;
+  const KEY_W = 48;
   const ROW_H = 12;
   const MIN_PITCH = 0;
   const MAX_PITCH = 127;
@@ -213,7 +213,7 @@
   }
 
   function snapBeat(b, ev) {
-    if (ev && (ev.metaKey || ev.altKey)) return Math.max(0, b);
+    if (ev && (ev.metaKey || ev.ctrlKey || ev.altKey)) return Math.max(0, b);
     const g = pageGridBeats();
     if (!g) return Math.max(0, b);
     return Math.max(0, Math.round(b / g) * g);
@@ -1717,7 +1717,7 @@
 
     let prSideTab = 'notes';
     const notesPane = h('div.clip-pane.on', null, prBar);
-    const envPane = h('div.clip-pane');
+    const envPane = h('div.clip-pane.clip-pane-env');
     if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(envPane, t, c);
     const sideTabBtns = [];
     const setPrTab = (id) => {
@@ -1748,7 +1748,7 @@
       scaleHiBtn,
       foldUsedBtn,
       foldBtn,
-      h('span.pr-top-spacer'),
+      h('span.hx-bar-spacer.pr-top-spacer'),
       zoomOutBtn,
       zoomInBtn,
       zoomFitBtn);
@@ -1928,7 +1928,7 @@
           const rect = laneCv.getBoundingClientRect();
           const x = e.clientX - rect.left;
           const y = e.clientY - rect.top;
-          const isRamp = !!(e.metaKey || e.altKey);
+          const isRamp = !!(e.metaKey || e.ctrlKey || e.altKey);
           const before = cloneNotes(pair.clip.notes);
           laneDrag = { mode: active, isRamp, x0: x, y0: y, before, changed: false };
           if (laneCv.setPointerCapture) try { laneCv.setPointerCapture(e.pointerId); } catch (_) {}

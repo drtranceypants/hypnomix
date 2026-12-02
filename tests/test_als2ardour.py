@@ -994,5 +994,636 @@ class WarpMaps(unittest.TestCase):
         self.assertIn("warp map not carried: markers run backwards", txt)
 
 
+class MidiEffectsAndInstrumentRacks(unittest.TestCase):
+    def test_midi_pitcher_and_velocity_and_instrument_rack_fx(self):
+        from hypnomix import project
+        from hypnomix.project import als2ardour as A
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        pitch_xml = (
+            '<MidiPitcher Id="10"><On><Manual Value="true"/></On>'
+            '<Pitch><Manual Value="13"/></Pitch><Lowest><Manual Value="0"/></Lowest><Range><Manual Value="127"/></Range>'
+            '</MidiPitcher>'
+        )
+        vel_xml = (
+            '<MidiVelocity Id="11"><On><Manual Value="true"/></On>'
+            '<Drive><Manual Value="0"/></Drive><Compand><Manual Value="0"/></Compand>'
+            '<Mode><Manual Value="2"/></Mode><Operation><Manual Value="2"/></Operation>'
+            '<MinOut><Manual Value="40"/></MinOut><MaxOut><Manual Value="88"/></MaxOut>'
+            '<Lowest><Manual Value="1"/></Lowest><Range><Manual Value="127"/></Range></MidiVelocity>'
+        )
+        rack_inst = (
+            '<InstrumentGroupDevice Id="12"><On><Manual Value="true"/></On><UserName Value="Synth Rack"/>'
+            '<ChainSelector><Manual Value="0"/></ChainSelector><Branches><InstrumentBranch>'
+            '<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1"/></Volume></MixerDevice>'
+            '<DeviceChain><MidiToAudioDeviceChain><Devices>'
+            '<Drift Id="13"><On><Manual Value="true"/></On></Drift>'
+            '<Eq8 Id="14"><On><Manual Value="true"/></On><Mode Value="0"/><GlobalGain><Manual Value="0"/></GlobalGain>'
+            '<Scale><Manual Value="1"/></Scale><Bands.0><ParameterA><IsOn><Manual Value="true"/></IsOn>'
+            '<Mode><Manual Value="1"/></Mode><Freq><Manual Value="100"/></Freq><Gain><Manual Value="0"/></Gain><Q><Manual Value="0.71"/></Q>'
+            '</ParameterA></Bands.0></Eq8>'
+            '</Devices></MidiToAudioDeviceChain></DeviceChain></InstrumentBranch></Branches></InstrumentGroupDevice>'
+        )
+        notes = "".join(f'<MidiNoteEvent Time="{b}" Duration="0.5" Velocity="100" OffVelocity="0" NoteId="{i}"/>'
+                        for i, b in enumerate((0, 1)))
+        midi = (f'<MidiTrack Id="95"><Name><EffectiveName Value="Synth Lead"/></Name><Color Value="20"/>'
+                f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+                f'<MidiOutputRouting><Target Value="MidiOut/None"/></MidiOutputRouting>{_mixer(900)}'
+                f'<MainSequencer><ClipTimeable><ArrangerAutomation><Events><MidiClip Id="91" Time="0">'
+                f'<CurrentStart Value="0"/><CurrentEnd Value="4"/><Loop><LoopStart Value="0"/><LoopEnd Value="4"/>'
+                f'<StartRelative Value="0"/><LoopOn Value="false"/></Loop><Name Value="m"/><Disabled Value="false"/>'
+                f'<Notes><KeyTracks><KeyTrack Id="0"><Notes>{notes}</Notes><MidiKey Value="60"/></KeyTrack></KeyTracks>'
+                f'</Notes></MidiClip></Events></ArrangerAutomation></ClipTimeable></MainSequencer>'
+                f'<DeviceChain><Devices>{pitch_xml}{vel_xml}{rack_inst}</Devices></DeviceChain></DeviceChain></MidiTrack>')
+        als = make_set(td, extra=midi)
+        f, rep, _ = A.convert(als, td / "S", log=lambda *a: None)
+        mid = next((td / "S" / "interchange" / "S" / "midifiles").glob("Synth Lead*.mid"))
+        self.assertEqual(smf_notes(mid), [(0, 73), (1920, 73)])
+        # Fixed velocity 88 written to MIDI bytes
+        raw = mid.read_bytes()
+        self.assertIn(bytes([0x90, 73, 88]), raw)
+        rep_txt = rep.read_text(encoding="utf-8")
+        self.assertIn("Pitch (+13 semitones) -> applied to MIDI notes", rep_txt)
+        p = project.load(f)
+        t = p.track("Synth Lead")
+        self.assertIn("ACE EQ", [d.name for d in t.devices])
+
+
+def _smf_all_note_events(path):
+    """Return `[(tick, kind, ch, pitch, vel)]` (`kind` in `('on', 'off')`) for a type-0 SMF."""
+    b = Path(path).read_bytes()
+    assert b[:4] == b"MThd" and b[14:18] == b"MTrk"
+    i, end, tick, out = 22, 22 + int.from_bytes(b[18:22], "big"), 0, []
+    while i < end:
+        d = 0
+        while True:
+            d = (d << 7) | (b[i] & 0x7F)
+            i += 1
+            if not b[i - 1] & 0x80:
+                break
+        tick += d
+        st = b[i]
+        if st == 0xFF:
+            ln = 0
+            j = i + 2
+            while True:
+                ln = (ln << 7) | (b[j] & 0x7F)
+                j += 1
+                if not b[j - 1] & 0x80:
+                    break
+            i = j + ln
+            continue
+        hi = st & 0xF0
+        ch = st & 0x0F
+        if hi == 0x90:
+            pitch, vel = b[i + 1], b[i + 2]
+            out.append((tick, "on" if vel > 0 else "off", ch, pitch, vel))
+            i += 3
+        elif hi == 0x80:
+            out.append((tick, "off", ch, b[i + 1], b[i + 2]))
+            i += 3
+        elif hi in (0xC0, 0xD0):
+            i += 2
+        else:
+            i += 3
+    return out
+
+
+class LoopedMidiAndOverlapProtection(unittest.TestCase):
+    def test_looped_mpe_bass_note_clamped_before_loop_wrap_without_cutout(self):
+        from hypnomix.project import als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        mpe_clip = (
+            '<MidiClip Id="5" Time="96"><CurrentStart Value="96"/><CurrentEnd Value="224"/>'
+            '<Loop><LoopStart Value="4"/><LoopEnd Value="20"/><StartRelative Value="0"/><LoopOn Value="true"/></Loop>'
+            '<Name Value="Bass Loop"/><Disabled Value="false"/>'
+            '<Notes><KeyTracks><KeyTrack Id="0"><Notes>'
+            '<MidiNoteEvent Time="4.016" Duration="16.046" Velocity="108" OffVelocity="64" NoteId="1"/>'
+            '</Notes><MidiKey Value="41"/></KeyTrack></KeyTracks>'
+            '<PerNoteEventStore><EventLists>'
+            '<PerNoteEventList Id="0" NoteId="1" CC="-2"><Events>'
+            '<PerNoteEvent TimeOffset="0" Value="0"/><PerNoteEvent TimeOffset="8" Value="512"/>'
+            '</Events></PerNoteEventList>'
+            '<PerNoteEventList Id="1" NoteId="1" CC="-1"><Events>'
+            '<PerNoteEvent TimeOffset="0" Value="40"/><PerNoteEvent TimeOffset="12" Value="90"/>'
+            '</Events></PerNoteEventList>'
+            '</EventLists></PerNoteEventStore></Notes></MidiClip>'
+        )
+        c_el = ET.fromstring(mpe_clip)
+        notes = X.midi_notes(c_el, ids=True)
+        self.assertEqual(len(notes), 8)  # 128 beats / 16-beat loop = 8 passes
+        for pass_idx in range(len(notes)):
+            b_start, dur, key, _vel, _nid = notes[pass_idx]
+            self.assertEqual(key, 41)
+            self.assertAlmostEqual(b_start, pass_idx * 16.0 + 0.016, places=5)
+            # Clamped inside loop boundary [4..20] -> 15.9839 beats, never overhanging 16.016!
+            self.assertLess(b_start + dur, (pass_idx + 1) * 16.0)
+            if pass_idx + 1 < len(notes):
+                self.assertLess(b_start + dur, notes[pass_idx + 1][0])
+
+        midi_tr = (
+            f'<MidiTrack Id="77"><Name><EffectiveName Value="MPE Sub Bass"/></Name><Color Value="20"/>'
+            f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+            f'<MidiOutputRouting><Target Value="MidiOut/None"/></MidiOutputRouting>{_mixer(770)}'
+            f'<MainSequencer><ClipTimeable><ArrangerAutomation><Events>{mpe_clip}</Events></ArrangerAutomation>'
+            f'</ClipTimeable></MainSequencer><DeviceChain><Devices><Drift Id="1"><On><Manual Value="true"/></On></Drift>'
+            f'</Devices></DeviceChain></DeviceChain></MidiTrack>'
+        )
+        als = make_set(td, extra=midi_tr)
+        X.convert(als, td / "S", log=lambda *a: None)
+        mpe_mid = next(
+            p for p in (td / "S" / "interchange" / "S" / "midifiles").glob("MPE Sub Bass*.mid")
+            if "(simple)" not in p.name
+        )
+        evs = [e for e in _smf_all_note_events(mpe_mid) if e[3] == 41]
+        self.assertEqual(len(evs), 16)  # 8 NoteOn + 8 NoteOff
+        # Strictly alternating on -> off -> on -> off across all 8 loop passes (zero overlap cutout)
+        self.assertEqual([e[1] for e in evs], ["on", "off"] * 8)
+        for k in range(7):
+            off_tick = evs[2 * k + 1][0]
+            next_on_tick = evs[2 * (k + 1)][0]
+            self.assertLess(off_tick, next_on_tick)
+
+    def test_early_human_note_clamped_at_pass_zero_not_dropped(self):
+        from hypnomix.project import als2ardour as X
+        clip_xml = (
+            '<MidiClip Id="1" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="32"/>'
+            '<Loop><LoopStart Value="4"/><LoopEnd Value="20"/><StartRelative Value="0"/><LoopOn Value="true"/></Loop>'
+            '<Notes><KeyTracks><KeyTrack Id="0"><Notes>'
+            '<MidiNoteEvent Time="3.95" Duration="2.0" Velocity="100" NoteId="1"/>'
+            '<MidiNoteEvent Time="3.50" Duration="1.0" Velocity="90" NoteId="2"/>'
+            '</Notes><MidiKey Value="48"/></KeyTrack></KeyTracks></Notes></MidiClip>'
+        )
+        notes = X.midi_notes(ET.fromstring(clip_xml))
+        # Pass 0 clamps the 3.95 note (0.05 beats early) to start=0.0, dur=1.95; 3.50 (0.5 beats early) is ignored
+        self.assertEqual(len(notes), 1)
+        self.assertAlmostEqual(notes[0][0], 0.0, places=6)
+        self.assertAlmostEqual(notes[0][1], 1.95, places=6)
+        self.assertEqual(notes[0][2], 48)
+
+    def test_write_smf_tracks_active_notes_and_suppresses_stale_noteoff(self):
+        from hypnomix.project import als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        mid = td / "overlap.mid"
+        X.write_smf(
+            mid,
+            [
+                (0.0, 2.0, 41, 100),   # would end at 3840, overlapped by note at 1.0 (tick 1920)
+                (1.0, 1.5, 41, 110),   # ends at 2.5 (tick 4800)
+                (4.0, 0.5, 60, 80),    # 3 stacked notes at exact same tick 7680
+                (4.0, 1.0, 60, 95),
+                (4.0, 1.5, 60, 115),
+            ],
+            length_beats=8.0,
+        )
+        evs = _smf_all_note_events(mid)
+        p41 = [(t, kind) for t, kind, _ch, pitch, _v in evs if pitch == 41]
+        self.assertEqual(p41, [(0, "on"), (1919, "off"), (1920, "on"), (4800, "off")])
+        # Verify active count per (ch, pitch) is always 0 or 1 across every event
+        active = {}
+        for _t, kind, ch, pitch, _v in evs:
+            cur = active.get((ch, pitch), 0)
+            if kind == "on":
+                self.assertEqual(cur, 0)
+                active[(ch, pitch)] = 1
+            else:
+                self.assertEqual(cur, 1)
+                active[(ch, pitch)] = 0
+        self.assertTrue(all(v == 0 for v in active.values()))
+
+
+class DrumSamplerParityAndDryMidiStems(unittest.TestCase):
+    def test_real_drum_samples_faithful_sfz_opcodes_and_unmuted_midi_with_muted_dry_stem(self):
+        from unittest import mock
+        from hypnomix.project import ardour, drum_kit, als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        t = np.arange(int(SR * 0.25)) / SR
+        kick_wav = td / "real_kick.wav"
+        hat_c_wav = td / "real_hat_c.wav"
+        hat_o_wav = td / "real_hat_o.wav"
+        sf.write(kick_wav, np.stack([0.6 * np.sin(2 * np.pi * 65 * t), 0.6 * np.sin(2 * np.pi * 65 * t)], axis=1).astype(np.float32), SR)
+        sf.write(hat_c_wav, np.stack([0.3 * np.sin(2 * np.pi * 6000 * t), 0.3 * np.sin(2 * np.pi * 6000 * t)], axis=1).astype(np.float32), SR)
+        sf.write(hat_o_wav, np.stack([0.35 * np.sin(2 * np.pi * 5200 * t), 0.35 * np.sin(2 * np.pi * 5200 * t)], axis=1).astype(np.float32), SR)
+
+        drum_xml = (
+            f'<MidiTrack Id="81"><Name><EffectiveName Value="Acoustic Kit"/></Name><Color Value="12"/>'
+            f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+            f'<MidiOutputRouting><Target Value="MidiOut/None"/></MidiOutputRouting>{_mixer(810)}'
+            f'<MainSequencer><ClipTimeable><ArrangerAutomation><Events>'
+            f'<MidiClip Id="811" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="4"/>'
+            f'<Loop><LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="false"/></Loop>'
+            f'<Name Value="Beat"/><Disabled Value="false"/><Notes><KeyTracks>'
+            f'<KeyTrack Id="0"><Notes><MidiNoteEvent Time="0" Duration="0.5" Velocity="110" NoteId="1"/></Notes><MidiKey Value="36"/></KeyTrack>'
+            f'<KeyTrack Id="1"><Notes><MidiNoteEvent Time="1" Duration="0.5" Velocity="95" NoteId="2"/></Notes><MidiKey Value="42"/></KeyTrack>'
+            f'</KeyTracks></Notes></MidiClip></Events></ArrangerAutomation></ClipTimeable></MainSequencer>'
+            f'<DeviceChain><Devices><DrumGroupDevice Id="812"><On><Manual Value="true"/></On><Branches>'
+            f'<DrumBranch><Name><EffectiveName Value="Kick"/></Name><BranchInfo><ReceivingNote Value="92"/><ChokeGroup Value="0"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="0.85"/></Volume><Panorama><Manual Value="-0.2"/></Panorama></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="1"><On><Manual Value="true"/></On>'
+            f'<Pitch><TransposeKey><Manual Value="-2"/></TransposeKey><TransposeFine><Manual Value="15"/></TransposeFine></Pitch>'
+            f'<SimplerFilter><IsOn><Manual Value="true"/></IsOn><Type><Manual Value="0"/></Type><Freq><Manual Value="4200"/></Freq><Res><Manual Value="0.35"/></Res></SimplerFilter>'
+            f'<VolumeAndPan><Volume><Manual Value="-12"/><MidiControllerRange><Min Value="-36"/><Max Value="36"/></MidiControllerRange></Volume>'
+            f'<VolumeVelScale><Manual Value="0.65"/></VolumeVelScale>'
+            f'<Envelope><Attack><Manual Value="2.5"/></Attack><Hold><Manual Value="10"/></Hold><Decay><Manual Value="450"/></Decay><Sustain><Manual Value="0.5"/></Sustain><Release><Manual Value="85"/></Release></Envelope></VolumeAndPan>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Kick"/>'
+            f'<SampleStart Value="120"/><SampleEnd Value="9600"/>'
+            f'<SampleRef><FileRef><Path Value="{kick_wav}"/><RelativePath Value="real_kick.wav"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'<DrumBranch><Name><EffectiveName Value="Closed Hat"/></Name><BranchInfo><ReceivingNote Value="86"/><ChokeGroup Value="2"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1.0"/></Volume><Panorama><Manual Value="0.3"/></Panorama></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="2"><On><Manual Value="true"/></On>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Closed Hat"/>'
+            f'<SampleRef><FileRef><Path Value="{hat_c_wav}"/><RelativePath Value="real_hat_c.wav"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'<DrumBranch><Name><EffectiveName Value="Open Hat"/></Name><BranchInfo><ReceivingNote Value="82"/><ChokeGroup Value="2"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1.0"/></Volume><Panorama><Manual Value="0.3"/></Panorama></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="3"><On><Manual Value="true"/></On>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Open Hat"/>'
+            f'<SampleRef><FileRef><Path Value="{hat_o_wav}"/><RelativePath Value="real_hat_o.wav"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'</Branches></DrumGroupDevice></Devices></DeviceChain></DeviceChain></MidiTrack>'
+        )
+        als = make_set(td, extra=drum_xml)
+        with mock.patch.object(drum_kit, "sfizz_available", return_value=True):
+            f, _rep, _w = X.convert(als, td / "OutReal", log=lambda *a: None, dry_midi_stems=True)
+        sess = ardour.read(f)
+        by_name = {tr.name: tr for tr in sess.tracks}
+
+        # Drum Rack follows 2-track rule: MIDI muted by default + companion Stem unmuted (no 3rd simple copy)
+        self.assertTrue(by_name["Acoustic Kit"].muted)
+        self.assertIn("Acoustic Kit (Stem)", by_name)
+        self.assertFalse(by_name["Acoustic Kit (Stem)"].muted)
+        self.assertNotIn("Acoustic Kit (simple)", by_name)
+        # Normal melodic Simpler MIDI track keeps MIDI UNMUTED + Dry Stem MUTED
+        self.assertFalse(by_name["Keys"].muted)
+        self.assertIn("Keys (Dry Stem)", by_name)
+        self.assertTrue(by_name["Keys (Dry Stem)"].muted)
+
+        sfz_path = td / "OutReal" / "externals" / "acoustic-kit-kit.sfz"
+        self.assertTrue(sfz_path.is_file())
+        sfz_txt = sfz_path.read_text(encoding="utf-8")
+        for opcode in (
+            "volume=", "pan=-20.0", "transpose=-2", "tune=15",
+            "offset=120", "end=9599", "ampeg_attack=", "ampeg_hold=",
+            "ampeg_decay=", "ampeg_sustain=", "ampeg_release=",
+            "cutoff=4200", "resonance=", "amp_veltrack=",
+            "group=2 off_by=2",
+        ):
+            self.assertIn(opcode, sfz_txt)
+
+    def test_encrypted_able_drum_kit_defaults_to_muted_midi_unmuted_stem_and_slices_stem_hits(self):
+        from unittest import mock
+        from hypnomix.project import ardour, drum_kit, import_project
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        # Write proprietary AIFC 'able'-encrypted dummy files that libsndfile/sfizz cannot decode
+        able_bytes = b"FORM\x00\x00\x01\x00AIFCCOMM\x00\x00\x00\x16\x00\x02\x00\x00\x10\x00\x00\x10\x40\x0e\xac\x44\x00\x00\x00\x00\x00\x00able" + b"\x00" * 200
+        enc_kick = td / "enc_kick.aif"
+        enc_snare = td / "enc_snare.aif"
+        enc_kick.write_bytes(able_bytes)
+        enc_snare.write_bytes(able_bytes)
+
+        drum_xml = (
+            f'<MidiTrack Id="82"><Name><EffectiveName Value="1-Pocket Kit"/></Name><Color Value="8"/>'
+            f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+            f'<MidiOutputRouting><Target Value="MidiOut/None"/></MidiOutputRouting>{_mixer(820)}'
+            f'<MainSequencer><ClipTimeable><ArrangerAutomation><Events>'
+            f'<MidiClip Id="821" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="4"/>'
+            f'<Loop><LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="false"/></Loop>'
+            f'<Name Value="Groove"/><Disabled Value="false"/><Notes><KeyTracks>'
+            f'<KeyTrack Id="0"><Notes><MidiNoteEvent Time="0" Duration="0.25" Velocity="115" NoteId="1"/></Notes><MidiKey Value="36"/></KeyTrack>'
+            f'<KeyTrack Id="1"><Notes><MidiNoteEvent Time="2" Duration="0.25" Velocity="112" NoteId="2"/></Notes><MidiKey Value="38"/></KeyTrack>'
+            f'</KeyTracks>'
+            f'<PerNoteEventStore><EventLists><PerNoteEventList Id="0" NoteId="1" CC="-1"><Events>'
+            f'<PerNoteEvent TimeOffset="0" Value="80"/></Events></PerNoteEventList></EventLists></PerNoteEventStore>'
+            f'</Notes></MidiClip></Events></ArrangerAutomation></ClipTimeable></MainSequencer>'
+            f'<DeviceChain><Devices><DrumGroupDevice Id="822"><On><Manual Value="true"/></On><Branches>'
+            f'<DrumBranch><Name><EffectiveName Value="Kick"/></Name><BranchInfo><ReceivingNote Value="92"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1"/></Volume></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="1"><On><Manual Value="true"/></On>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Kick"/>'
+            f'<SampleRef><FileRef><Path Value="{enc_kick}"/><RelativePath Value="enc_kick.aif"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'<DrumBranch><Name><EffectiveName Value="Snare"/></Name><BranchInfo><ReceivingNote Value="90"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1"/></Volume></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="2"><On><Manual Value="true"/></On>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Snare"/>'
+            f'<SampleRef><FileRef><Path Value="{enc_snare}"/><RelativePath Value="enc_snare.aif"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'</Branches></DrumGroupDevice></Devices></DeviceChain></DeviceChain></MidiTrack>'
+        )
+        als = make_set(td, extra=drum_xml)
+
+        # Place a rendered stem WAV inside the Live project's Stems/ folder with isolated hits at 0.0 s (beat 0) and 1.0 s (beat 2)
+        stems_dir = als.parent / "Stems"
+        stems_dir.mkdir(parents=True)
+        stem_buf = np.zeros((SR * 4, 2), dtype=np.float32)
+        t_hit = np.arange(int(SR * 0.2)) / SR
+        stem_buf[:len(t_hit), 0] = (0.8 * np.sin(2 * np.pi * 80.0 * t_hit)).astype(np.float32)
+        stem_buf[:len(t_hit), 1] = stem_buf[:len(t_hit), 0]
+        s_off = int(1.0 * SR)
+        stem_buf[s_off:s_off + len(t_hit), 0] = (0.7 * np.sin(2 * np.pi * 750.0 * t_hit)).astype(np.float32)
+        stem_buf[s_off:s_off + len(t_hit), 1] = stem_buf[s_off:s_off + len(t_hit), 0]
+        sf.write(stems_dir / "1-Pocket Kit.wav", stem_buf, SR)
+
+        # 1. Verify sfizz SFZ path slices real drum hits from stem WAV + mutes MIDI + unmutes Stem
+        with mock.patch.object(drum_kit, "sfizz_available", return_value=True):
+            f, _rep, _summary = import_project.convert(als, td / "FullImported", mode="full", log=lambda *a: None)
+        sess = ardour.read(f)
+        by_name = {tr.name: tr for tr in sess.tracks}
+
+        self.assertTrue(by_name["1-Pocket Kit"].muted)
+        self.assertIn("1-Pocket Kit (Stem)", by_name)
+        self.assertFalse(by_name["1-Pocket Kit (Stem)"].muted)
+        self.assertEqual(len(by_name["1-Pocket Kit (Stem)"].clips), 1)
+        # Normal MIDI track in same full import keeps MIDI UNMUTED + Dry Stem MUTED
+        self.assertFalse(by_name["Keys"].muted)
+        self.assertIn("Keys (Dry Stem)", by_name)
+        self.assertTrue(by_name["Keys (Dry Stem)"].muted)
+
+        sfz_path = td / "FullImported" / "externals" / "1-pocket-kit-kit.sfz"
+        self.assertTrue(sfz_path.is_file())
+        sfz_txt = sfz_path.read_text(encoding="utf-8")
+        self.assertIn("_stem.wav", sfz_txt)
+        kit_wavs = sorted((td / "FullImported" / "externals" / "1-pocket-kit-kit").glob("*_stem.wav"))
+        self.assertEqual(len(kit_wavs), 2)
+        for kw in kit_wavs:
+            data, ksr = sf.read(kw)
+            self.assertEqual(ksr, SR)
+            self.assertGreater(float(np.max(np.abs(data))), 0.5)
+
+        # 2. Verify non-sfizz (.sf2) fallback path also succeeds cleanly without crashing and keeps MIDI muted + Stem unmuted
+        with mock.patch.object(drum_kit, "sfizz_available", return_value=False):
+            f2, _, _ = import_project.convert(als, td / "FullImportedSf2", mode="full", log=lambda *a: None)
+        sess2 = ardour.read(f2)
+        self.assertTrue(sess2.track("1-Pocket Kit").muted)
+        self.assertFalse(sess2.track("1-Pocket Kit (Stem)").muted)
+
+
+class PostLoopBraceFillerImport(unittest.TestCase):
+    def test_outside_loop_recordings_session_clips_takes_disabled_and_orphans_placed_after_loop_brace(self):
+        from hypnomix.project import ardour, import_project
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        tone = (0.35 * np.sin(2 * np.pi * 330 * (np.arange(SR * 2) / SR))).astype(np.float32)
+        sess_wav = td / "session_riff.wav"
+        take_wav = td / "comp_take_2.wav"
+        pre_wav = td / "pre_loop_fill.wav"
+        sf.write(sess_wav, tone, SR)
+        sf.write(take_wav, tone * 0.8, SR)
+        sf.write(pre_wav, tone * 0.6, SR)
+
+        # Track with pre-LoopStart clip [0..4], active loop clip [4..12], Session View clip, and TakeLane comping take
+        arr_clips = (
+            _clip(301, 0, 4, pre_wav)
+            + _clip(302, 4, 12, td / "vox.wav")
+        )
+        sess_clip = _clip(303, 0, 4, sess_wav)
+        take_clip = _clip(304, 4, 8, take_wav)
+        vox_extra = (
+            f'<AudioTrack Id="88"><Name><EffectiveName Value="Adlibs"/></Name><Color Value="5"/>'
+            f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+            f'<AudioOutputRouting><Target Value="AudioOut/Main"/></AudioOutputRouting>{_mixer(880)}'
+            f'<MainSequencer><ClipSlotList><ClipSlot Id="0"><ClipSlot><Value>{sess_clip}</Value></ClipSlot></ClipSlot>'
+            f'</ClipSlotList><Sample><ArrangerAutomation><Events>{arr_clips}</Events></ArrangerAutomation></Sample>'
+            f'</MainSequencer><DeviceChain><Devices/></DeviceChain></DeviceChain>'
+            f'<TakeLanes><TakeLanes><TakeLane Id="1"><Name Value="Take 2"/><ClipAutomation><Events>{take_clip}'
+            f'</Events></ClipAutomation></TakeLane></TakeLanes></TakeLanes></AudioTrack>'
+        )
+        als = make_set(td, extra=vox_extra)
+        # Set Loop Brace to [4..20]; arrangement ends at beat 18 (from Gtr missing / Keys [8..16]), so max(20, 18) = 20.
+        # 4 bars (16 beats in 4/4) after beat 20 = beat 36 (18.0 s at 120 BPM, or 16*0.5 + (36-16)*(60/90) with tempo step at 16!)
+        _edit_set(
+            als,
+            lambda x: x.replace(
+                "<LiveSet>",
+                '<LiveSet><Transport><LoopOn Value="true"/><LoopStart Value="4"/><LoopLength Value="16"/></Transport>',
+                1,
+            ),
+        )
+        # Also create an unreferenced orphan recording in Samples/Recorded/
+        rec_dir = als.parent / "Samples" / "Recorded"
+        rec_dir.mkdir(parents=True)
+        sf.write(rec_dir / "orphan_jam.wav", tone * 0.5, SR)
+
+        f, rep, _ = import_project.convert(als, td / "WithFiller", mode="full", log=lambda *a: None)
+        root = ET.parse(f).getroot()
+        marks = [loc for loc in root.findall("./Locations/Location") if loc.get("name") == "Filler (Outside Loop)"]
+        self.assertEqual(len(marks), 1)
+        self.assertIn("IsMark", marks[0].get("flags", ""))
+        # Beat 36 time with tempo=120 for [0..16] (8.0 s) and tempo=90 for [16..36] (20 * 60/90 = 13.3333 s) -> 21.3333 s
+        expected_filler_s = 16 * (60.0 / 120.0) + 20 * (60.0 / 90.0)
+        mark_s = int(marks[0].get("start")[1:]) / 282240000.0
+        self.assertAlmostEqual(mark_s, expected_filler_s, places=3)
+
+        sess = ardour.read(f)
+        adlibs = sess.track("Adlibs")
+        filler_clips = [c for c in adlibs.clips if c.start >= expected_filler_s - 0.01]
+        # Session clip + TakeLane clip + pre-LoopStart clip placed sequentially after the Filler marker
+        self.assertEqual(len(filler_clips), 3)
+        for fc0, fc1 in zip(filler_clips, filler_clips[1:]):
+            self.assertGreaterEqual(fc1.start, fc0.start + fc0.length - 1e-3)
+
+        # Lead's disabled clip c2 (at beat 14..15) also placed unmuted after the Filler marker
+        lead_filler = [c for c in sess.track("Lead").clips if c.start >= expected_filler_s - 0.01]
+        self.assertEqual(len(lead_filler), 1)
+        self.assertFalse(lead_filler[0].muted)
+
+        # Orphan recording placed on Recorded Filler (Outside Loop) track at the Filler boundary
+        rec_tr = sess.track("Recorded Filler (Outside Loop)")
+        self.assertEqual(len(rec_tr.clips), 1)
+        self.assertAlmostEqual(rec_tr.clips[0].start, expected_filler_s, places=3)
+        self.assertIn("Outside-loop filler material placed after loop brace", rep.read_text(encoding="utf-8"))
+
+
+class SidechainRoutingAndMasterLimiterOrder(unittest.TestCase):
+    def test_sidechain_compressor_gate_glue_wired_between_tracks_and_master_limiter_last(self):
+        from hypnomix.project import ardour, als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        kick_tr = _audio_track(91, "KickSC", _clip(911, 0, 8, td / "vox.wav"), 910, out="AudioOut/Main")
+        sc_comp = (
+            '<Compressor2 Id="1"><On><Manual Value="true"/></On>'
+            '<Threshold><Manual Value="0.125"/></Threshold><Ratio><Manual Value="4"/></Ratio>'
+            '<Attack><Manual Value="5"/></Attack><Release><Manual Value="80"/></Release>'
+            '<Model><Manual Value="0"/></Model>'
+            '<SideChain><OnOff><Manual Value="true"/></OnOff>'
+            '<RoutedInput><Target Value="AudioIn/Track.91/TrackIn"/><UpperDisplayString Value="KickSC"/></RoutedInput>'
+            '<Volume><Manual Value="1.0"/></Volume></SideChain></Compressor2>'
+        )
+        sc_gate = (
+            '<Gate Id="2"><On><Manual Value="true"/></On>'
+            '<Threshold><Manual Value="0.1"/></Threshold><Attack><Manual Value="2"/></Attack><Release><Manual Value="120"/></Release>'
+            '<SideChain><OnOff><Manual Value="true"/></OnOff>'
+            '<AudioFrom><UpperDisplayString Value="KickSC"/></AudioFrom></SideChain></Gate>'
+        )
+        bass_tr = _audio_track(92, "BassSC", _clip(912, 0, 8, td / "vox.wav"), 920, out="AudioOut/Main", devices=sc_comp + sc_gate)
+        glue_sc = (
+            '<GlueCompressor Id="3"><On><Manual Value="true"/></On>'
+            '<Threshold><Manual Value="-15"/></Threshold><Ratio><Manual Value="2"/></Ratio>'
+            '<Attack><Manual Value="3"/></Attack><Release><Manual Value="2"/></Release><Makeup><Manual Value="2"/></Makeup>'
+            '<SideChain><On><Manual Value="true"/></On><TrackId Value="91"/></SideChain></GlueCompressor>'
+        )
+        pad_tr = _audio_track(93, "PadSC", _clip(913, 0, 8, td / "vox.wav"), 930, out="AudioOut/Main", devices=glue_sc)
+
+        als = make_set(td, extra=kick_tr + bass_tr + pad_tr)
+        # Put Limiter BEFORE Eq8 on MainTrack in the .als to verify Master chain ordering places Limiter at the VERY END
+        _edit_set(
+            als,
+            lambda x: x.replace(
+                '<Limiter Id="0"/>',
+                '<Limiter Id="0"><On><Manual Value="true"/></On><Ceiling><Manual Value="-0.3"/></Ceiling></Limiter>'
+                '<Eq8 Id="1"><On><Manual Value="true"/></On><Bands.0><ParameterA><IsOn><Manual Value="true"/></IsOn>'
+                '<Mode><Manual Value="3"/></Mode><Freq><Manual Value="120"/></Freq><Gain><Manual Value="2.0"/></Gain>'
+                '<Q><Manual Value="0.71"/></Q></ParameterA></Bands.0></Eq8>',
+                1,
+            ),
+        )
+
+        f, rep, _w = X.convert(als, td / "SidechainOut", log=lambda *a: None)
+        root = ET.parse(f).getroot()
+        routes_xml = {r.get("name"): r for r in root.findall("./Routes/Route")}
+
+        # KickSC has pre-fader <Processor type="send" role="Send"> placed BEFORE <Processor type="amp">
+        kick_procs = list(routes_xml["KickSC"].findall("Processor"))
+        proc_types = [p.get("type") for p in kick_procs]
+        sc_sends = [i for i, p in enumerate(kick_procs) if p.get("type") == "send" and p.get("role") == "Send"]
+        self.assertEqual(len(sc_sends), 3)
+        amp_idx = proc_types.index("amp")
+        for s_idx in sc_sends:
+            self.assertLess(s_idx, amp_idx)
+
+        # BassSC and PadSC have ACE Compressor (stereo) with port 9 (Sidechain) = 1 and child <Processor type="sidechain">
+        for host_nm, expected_count in (("BassSC", 2), ("PadSC", 1)):
+            acomp = [
+                p for p in routes_xml[host_nm].findall("Processor")
+                if p.get("type") == "lv2" and p.get("unique-id") == "urn:ardour:a-comp#stereo"
+            ]
+            self.assertEqual(len(acomp), expected_count)
+            for cp in acomp:
+                sc_ctrl = next(c for c in cp.findall("Controllable") if c.get("parameter") == "9")
+                self.assertAlmostEqual(float(sc_ctrl.get("value")), 1.0)
+                sc_child = cp.find("./Processor[@type='sidechain']")
+                self.assertIsNotNone(sc_child)
+                conns = [c.get("other") for c in sc_child.findall("./IO/Port/Connection")]
+                self.assertEqual(len(conns), 2)
+
+        # Reader round-trip confirms sidechain relationship & pre-fader tap on all 3 compressors
+        sess = ardour.read(f)
+        for host_nm, expected_count in (("BassSC", 2), ("PadSC", 1)):
+            devs = [d for d in sess.track(host_nm).devices if d.uid == "urn:ardour:a-comp#stereo"]
+            self.assertEqual(len(devs), expected_count)
+            for d in devs:
+                self.assertEqual(d.sidechain, ["KickSC"])
+                self.assertEqual(d.sidechain_tap, "pre_fader")
+                self.assertAlmostEqual(float(d.params["Sidechain"]), 1.0)
+
+        # Master chain keeps Hypnomix Limiter at the VERY END after ACE EQ
+        master_devs = [d.name for d in sess.track("Master").devices]
+        self.assertGreaterEqual(len(master_devs), 2)
+        self.assertIn("ACE EQ", master_devs)
+        self.assertEqual(master_devs[-1], "Hypnomix Limiter")
+        self.assertIn("Sidechain relationships carried", rep.read_text(encoding="utf-8"))
+
+
+class CrossfadePreRollAndEqualPowerFades(unittest.TestCase):
+    def test_crossfade_in_state_extends_preroll_sets_non_opaque_and_preserves_energy(self):
+        from hypnomix.project import als as ALS, ardour, als2ardour as X
+        from hypnomix.session import render as R
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        # Continuous 220 Hz tone across 10 seconds so any dip or cutoff across the clip join is unmistakable
+        t = np.arange(SR * 10) / SR
+        phrase = (0.4 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+        vox_p = td / "phrase.wav"
+        sf.write(vox_p, phrase, SR, subtype="FLOAT")
+
+        # Clip A [0..8] fades out over 1.5 beats; Clip B [8..16] has CrossfadeInState="1" starting at 4.0 s (beat 8)
+        clip_a = _clip(501, 0, 8, vox_p, ls=0.0, le=8 * SPB, warped=False, fo=1.5)
+        clip_b = _clip(502, 8, 16, vox_p, ls=8 * SPB, le=16 * SPB, warped=False, fi=0.0).replace(
+            '<IsDefaultFadeIn Value="false"/>',
+            '<CrossfadeInState Value="1"/><IsDefaultFadeIn Value="false"/>',
+        )
+        # Warped pair on a second track to verify warped pre-roll and equal-power crossfades too
+        wclip_a = _clip(503, 0, 8, vox_p, ls=0.0, le=8.0, warped=True, markers=((0, 0.0), (16, 8.0)), fo=1.5)
+        wclip_b = _clip(504, 8, 16, vox_p, ls=8.0, le=16.0, warped=True, markers=((0, 0.0), (16, 8.0)), fi=0.0).replace(
+            '<IsDefaultFadeIn Value="false"/>',
+            '<CrossfadeInState Value="1"/><IsDefaultFadeIn Value="false"/>',
+        )
+        als_path = make_set(
+            td,
+            extra=(
+                _audio_track(96, "XfadeVox", clip_a + clip_b, 960, out="AudioOut/Main")
+                + _audio_track(97, "XfadeWarp", wclip_a + wclip_b, 970, out="AudioOut/Main")
+            ),
+        )
+        f, _rep, _w = X.convert(als_path, td / "XfadeOut", log=lambda *a: None)
+        root = ET.parse(f).getroot()
+        sess = ardour.read(f)
+
+        for tr_name in ("XfadeVox", "XfadeWarp"):
+            pl = next(p for p in root.findall("./Playlists/Playlist") if p.get("name") == f"{tr_name}.1")
+            rgs = pl.findall("Region")
+            self.assertEqual(len(rgs), 2)
+            self.assertEqual(rgs[0].get("opaque"), "1")
+            self.assertEqual(rgs[1].get("opaque"), "0")
+
+            clips = sorted(sess.track(tr_name).clips, key=lambda c: c.layer)
+            c0, c1 = clips[0], clips[1]
+            # Second region extended earlier by 1.5 beats (0.75 s at 120 BPM) -> starts at beat 6.5 (3.25 s)
+            self.assertAlmostEqual(c0.start, 0.0, places=4)
+            self.assertAlmostEqual(c0.length, 8 * SPB, places=4)
+            self.assertAlmostEqual(c0.fade_out, 1.5 * SPB, places=4)
+            self.assertAlmostEqual(c1.start, 6.5 * SPB, places=4)
+            self.assertAlmostEqual(c1.length, 9.5 * SPB, places=4)
+            self.assertAlmostEqual(c1.take.offset, 6.5 * SPB, places=4)
+            self.assertAlmostEqual(c1.fade_in, 1.5 * SPB, places=4)
+            self.assertFalse(c1.opaque)
+
+            # Equal-power sin/cos curves: midpoint gain is ~sqrt(0.5), and g_out^2 + g_in^2 == 1
+            mid_out = float(np.interp(0.5, [x for x, _ in c0.fade_out_curve], [g for _, g in c0.fade_out_curve]))
+            mid_in = float(np.interp(0.5, [x for x, _ in c1.fade_in_curve], [g for _, g in c1.fade_in_curve]))
+            self.assertAlmostEqual(mid_out, math.sqrt(0.5), places=3)
+            self.assertAlmostEqual(mid_in, math.sqrt(0.5), places=3)
+            self.assertAlmostEqual(mid_out ** 2 + mid_in ** 2, 1.0, places=3)
+
+            # Continuous signal energy across the crossfade [3.25 s .. 4.00 s] in both session and Live renderers
+            live_proj = ALS.read(als_path)
+            y_live = live_proj.render(live_proj.track(tr_name), SR, length=8.0)
+            y_sess = sess.render(sess.track(tr_name), SR, length=8.0)
+            n = min(len(y_live), len(y_sess), int(7.5 * SR))
+            rms = lambda arr: math.sqrt(float(np.mean(arr ** 2))) + 1e-12
+            steady_rms = rms(phrase[int(1.0 * SR):int(2.5 * SR)])
+            xf_slice = slice(int(6.5 * SPB * SR), int(8.0 * SPB * SR))
+            for rendered in (y_live, y_sess):
+                # Coherent sine with sin+cos peaks up to +3 dB at midpoint and NEVER dips below steady RMS
+                for win_i in range(6):
+                    w0 = xf_slice.start + win_i * (xf_slice.stop - xf_slice.start) // 6
+                    w1 = xf_slice.start + (win_i + 1) * (xf_slice.stop - xf_slice.start) // 6
+                    self.assertGreater(rms(rendered[w0:w1]), steady_rms * 0.95)
+            # Live renderer and imported session renderer agree tightly across the whole track
+            self.assertLess(abs(20 * math.log10(rms(y_sess[:n]) / rms(y_live[:n]))), 0.05)
+            self.assertLess(20 * math.log10(rms(y_sess[:n] - y_live[:n]) / rms(y_live[:n])), -40.0)
+
+        # Render cache keys distinguish crossfade pre-roll / xfade_out from plain clips
+        from unittest import mock
+        c_el = ET.fromstring(clip_b)
+        with mock.patch.dict("os.environ", {"HYPNOMIX_RENDER_CACHE": str(td / "rcache")}):
+            k_plain = R.cache_key(c_el, vox_p, SPB, SR, 0, 8.0, 8 * SPB, 16 * SPB, 0.0, False)
+            k_pre = R.cache_key(c_el, vox_p, SPB, SR, 0, 8.0, 8 * SPB, 16 * SPB, 0.0, False, pre_beats=1.5)
+            k_out = R.cache_key(c_el, vox_p, SPB, SR, 0, 8.0, 8 * SPB, 16 * SPB, 0.0, False, xfade_out=True)
+            self.assertIsNotNone(k_plain)
+            self.assertEqual(len({k_plain, k_pre, k_out}), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

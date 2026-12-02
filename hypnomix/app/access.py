@@ -96,13 +96,14 @@ _ASK_CODE_CACHE = {"path": None, "mtime_ns": None, "size": None, "enabled": Fals
 
 # Routes that are intentionally exempt from token/cookie checks (see docstring above).
 GET_PUBLIC_ROUTES = frozenset({
-    "/", "/daw", "/daw/", "/favicon.ico",
+    "/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/", "/favicon.ico",
     "/review.js", "/chat.js", "/wiki.js", "/store.js", "/report.js",
     "/diskcare.js", "/update.js", "/setup.js", "/teacher.js",
 })
 GET_PUBLIC_PREFIXES = ("/daw/", "/wiki/assets/")
 GET_DEVICE_ROUTES = frozenset({
     "/api/live/poll",
+    "/api/m4l/context", "/api/m4l/poll",
     "/api/probe/status", "/api/probe/cmd", "/api/probe/card", "/api/probe/song",
 })
 GET_DEVICE_PREFIXES = ("/api/master/chain", "/api/align/")
@@ -110,6 +111,8 @@ GET_DEVICE_PREFIXES = ("/api/master/chain", "/api/align/")
 POST_PUBLIC_ROUTES = frozenset({"/api/access/unlock"})
 POST_DEVICE_ROUTES = frozenset({
     "/api/live/step", "/api/live/decide", "/api/live/amount",
+    "/api/m4l/context", "/api/m4l/ack",
+    "/api/m4l/groove_drummer/analyze_seed", "/api/m4l/groove_drummer/build_kit",
     "/api/ab/state", "/api/ab/blind",
     "/api/probe/card", "/api/master/record",
 })
@@ -137,6 +140,7 @@ def _tighten_windows(p):
     user = os.environ.get("USERNAME") or os.environ.get("USER")
     if not user:
         return
+    from hypnomix.core import tools
     try:
         subprocess.run(
             ["icacls", str(p), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
@@ -144,6 +148,7 @@ def _tighten_windows(p):
             stderr=subprocess.DEVNULL,
             timeout=5,
             check=False,
+            **tools.no_window_kwargs(),
         )
     except OSError:
         pass
@@ -372,6 +377,18 @@ def unlock_page(next_path="/", nonce="", port=None):
     nonce_attr = f' nonce="{html.escape(nonce, quote=True)}"' if nonce else ""
     code_name = CODE_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{CODE_FILENAME}-{int(port)}"
     tok_name = TOKEN_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{TOKEN_FILENAME}-{int(port)}"
+    if sys.platform == "win32":
+        where_html = (
+            f"<p>Enter the one-time code in <code>%USERPROFILE%\\.hypnomix\\{code_name}</code>, "
+            "or the token in "
+            f"<code>%USERPROFILE%\\.hypnomix\\{tok_name}</code>.</p>"
+        )
+    else:
+        where_html = (
+            f"<p>Enter the one-time code shown in your HypnoMix terminal, in <code>~/.hypnomix/{code_name}</code>, "
+            "or the token in "
+            f"<code>~/.hypnomix/{tok_name}</code>.</p>"
+        )
     return (
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -385,10 +402,8 @@ def unlock_page(next_path="/", nonce="", port=None):
         "button{margin-top:12px;padding:10px 16px;border:0;border-radius:8px;background:#1b1d20;"
         "color:#fff;font:600 .95rem/1 inherit;cursor:pointer}#err{color:#b42318;min-height:1.2em;margin-top:10px}"
         "</style></head><body><div class=\"card\"><h1>HypnoMix</h1>"
-        f"<p>Enter the one-time code shown in your HypnoMix terminal, in <code>~/.hypnomix/{code_name}</code>, "
-        "or the token in "
-        f"<code>~/.hypnomix/{tok_name}</code>.</p>"
-        "<form id=\"f\"><input id=\"code\" name=\"code\" autocomplete=\"off\" autofocus "
+        + where_html
+        + "<form id=\"f\"><input id=\"code\" name=\"code\" autocomplete=\"off\" autofocus "
         "placeholder=\"XXXX-XXXX\" aria-label=\"Access code\">"
         "<button type=\"submit\">Unlock</button><div id=\"err\" role=\"alert\"></div></form></div>"
         f"<script{nonce_attr}>"

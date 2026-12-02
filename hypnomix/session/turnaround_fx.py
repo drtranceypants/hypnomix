@@ -38,12 +38,35 @@ BANKS = {
     "transition": (6, 7, 24),
 }
 DELAYS = (10, 12, 13, 14, 15, 22, 23)    # effects whose tail rings on after the window
+CORE_DELAYS = (10, 12, 13, 14, 15)       # real-time stereo delay/echo throw modes shared with Studio Lua & Live M4L
+MODES = ("predictable", "random", "echo_throws")
+STAGE_A_FX = (11, 7, 5, 1)               # opening setup: rearrange, filter, halftime, repeat
+STAGE_B_FX = (2, 8, 17, 18, 9, 19, 20, 21, 24)  # build: roll, gate, scratch, jet, crush (+ offline v2)
+STAGE_C_FX = (6, 3, 4, 16)               # climax: drop, reverse suck-back, tapestop, backspin
+STAGE_DELAY_FX = (14, 13, 12, 15, 10, 22, 23)
 LENGTHS = (1, 2, 4, 8)          # spec: pattern step 3, candidate segment lengths (steps)
 LENGTH_W = (1, 3, 3, 1)
 FADE_MS = 3.0                   # spec: click safety, segment fade in/out
 RESTART_MS = 2.0                # spec: click safety, repeat restart fade
 MAXW = 32                       # spec: grow cap (steps)
 MAXLEVEL = 3
+
+
+def _norm_mode(mode):
+    if mode is None:
+        return "random"
+    if isinstance(mode, (int, float)) and not isinstance(mode, bool):
+        idx = int(round(mode))
+        if 0 <= idx < len(MODES):
+            return MODES[idx]
+    s = str(mode).strip().lower().replace("-", "_").replace(" ", "_")
+    if s in ("0", "predictable", "deterministic"):
+        return "predictable"
+    if s in ("1", "random"):
+        return "random"
+    if s in ("2", "echo_throws", "echo_throw", "throws"):
+        return "echo_throws"
+    raise ValueError(f"unknown mode {mode!r} (one of: {', '.join(MODES)})")
 
 
 def _preset_weights(**active):
@@ -57,40 +80,85 @@ def _preset_weights(**active):
 
 PRESETS = {
     "subtle_groove": dict(
-        description="Light, tasteful phrase-end movement with gentle repeats, filters, and echoes",
-        cycle=8, where=4, grow=True, chance=0.55, level=1, evolve=2, mix=0.75,
-        weights=_preset_weights(repeat=3, filter=3, echo=2, drop=1, reverse=1),
+        description="Predictable gentle 8-bar turnaround with light repeats, filter lift, and echo tail",
+        mode="predictable", cycle=8, where=4, grow=True, chance=1.0, level=1, evolve=0, mix=0.80,
+        weights=_preset_weights(repeat=3, filter=3, echo=2, rearrange=2, drop=1),
     ),
     "club_build": dict(
-        description="Classic 4-bar club turnaround with snare rolls, filter sweeps, drops, and risers",
-        cycle=4, where=8, grow=True, chance=0.80, level=2, evolve=1, mix=1.0,
-        weights=_preset_weights(roll=4, repeat=3, filter=3, drop=2, echo=2, riser_noise=2, reverse=1),
+        description="Predictable punchy 4-bar snare roll build, filter riser, pre-drop cut, and echo throw",
+        mode="predictable", cycle=4, where=8, grow=True, chance=1.0, level=3, evolve=0, mix=1.0,
+        weights=_preset_weights(roll=5, filter=4, echo=3, repeat=2, drop=3),
     ),
     "dub_throw": dict(
-        description="Spacious dub and tape echo throws ringing across the downbeat",
-        cycle=8, where=8, grow=False, chance=0.70, level=1, evolve=1, mix=0.90,
-        weights=_preset_weights(echo=4, dub=4, tape=3, pingpong=2, filter=2, drop=1, reverb_wash=2),
+        description="Short-lived resonant dub and tape delay throws ringing across the downbeat",
+        mode="echo_throws", cycle=8, where=8, grow=False, chance=1.0, level=1, evolve=1, mix=0.90,
+        weights=_preset_weights(dub=6, echo=3, tape=3, pingpong=2, filter=2, drop=1),
     ),
     "glitch_hop": dict(
-        description="Choppy, syncopated stutters, reverses, gates, bit-crush, and rearranged steps",
-        cycle=4, where=8, grow=True, chance=0.85, level=2, evolve=1, mix=1.0,
-        weights=_preset_weights(repeat=3, reverse=3, gate=3, crush=2, rearrange=3, pitch_stutter=2, gran_freeze=2),
+        description="Choppy random stutters, reverses, gates, bit-crush, scratches, and rearranged steps",
+        mode="random", cycle=4, where=8, grow=True, chance=0.90, level=2, evolve=1, mix=1.0,
+        weights=_preset_weights(repeat=3, reverse=3, gate=3, crush=2, rearrange=4, scratch=2, pitch_stutter=2),
     ),
     "trance_lift": dict(
-        description="Long 8-bar euphoric lifts with rolls, filter sweeps, gates, and diffuse washes",
-        cycle=8, where=16, grow=True, chance=0.80, level=2, evolve=2, mix=0.95,
-        weights=_preset_weights(roll=3, filter=4, gate=3, echo=2, reverb_wash=3, riser_noise=3, reverse_delay=2),
+        description="Predictable 8-bar euphoric filter riser, 16th gate, snare build, and ping-pong throw",
+        mode="predictable", cycle=8, where=16, grow=True, chance=1.0, level=3, evolve=0, mix=0.95,
+        weights=_preset_weights(filter=5, gate=4, roll=3, pingpong=4, echo=2),
     ),
     "vinyl_dj": dict(
-        description="Classic turntable moves: tape stops, half-time, backspins, scratches, and jet flanger",
-        cycle=4, where=8, grow=True, chance=0.75, level=2, evolve=1, mix=1.0,
-        weights=_preset_weights(tapestop=4, halftime=3, backspin=3, scratch=3, jet=2, drop=2, filter=2, reverse=1),
+        description="Predictable turntable routine with baby scratches, backspin whip, and vinyl brake",
+        mode="predictable", cycle=4, where=8, grow=True, chance=1.0, level=3, evolve=0, mix=1.0,
+        weights=_preset_weights(tapestop=5, scratch=4, backspin=4, halftime=3, jet=2, filter=2),
     ),
     "wild_break": dict(
-        description="High-energy, dense multi-effect chaos across the final bar of every 4-bar phrase",
-        cycle=4, where=16, grow=True, chance=0.95, level=3, evolve=1, mix=1.0,
-        weights=_preset_weights(repeat=3, roll=3, reverse=2, tapestop=2, halftime=2, drop=2,
-                                filter=2, gate=2, crush=2, echo=2, rearrange=3, spiral=2, comb_buzz=2),
+        description="Fast breakbeat rearrange, 32nd roll acceleration, spiral throws, and hard drops",
+        mode="random", cycle=4, where=16, grow=True, chance=1.0, level=3, evolve=1, mix=1.0,
+        weights=_preset_weights(repeat=3, roll=4, reverse=2, tapestop=2, halftime=2, drop=3,
+                                filter=2, gate=2, crush=2, echo=2, rearrange=4, spiral=2, backspin=2),
+    ),
+    "classic_snare_roll": dict(
+        description="Predictable 1/8 -> 1/16 -> 1/32 snare roll crescendo with tight pre-drop silence",
+        mode="predictable", cycle=4, where=8, grow=True, chance=1.0, level=3, evolve=0, mix=1.0,
+        weights=_preset_weights(repeat=3, roll=6, drop=4, echo=2),
+    ),
+    "reverse_suck_back": dict(
+        description="Predictable filter lift into a reverse suck-back resolving right on the downbeat",
+        mode="predictable", cycle=4, where=8, grow=False, chance=1.0, level=2, evolve=0, mix=1.0,
+        weights=_preset_weights(filter=3, reverse=6, tape=2),
+    ),
+    "tape_stop_drop": dict(
+        description="Predictable half-time catch into a curved vinyl brake and sub drop before bar 1",
+        mode="predictable", cycle=4, where=8, grow=False, chance=1.0, level=3, evolve=0, mix=1.0,
+        weights=_preset_weights(halftime=3, tapestop=6, drop=5),
+    ),
+    "echo_throw_randomizer": dict(
+        description="Pure short-lived turnaround delay/echo randomizations across Dub, Ping-Pong, Tape, and Spiral",
+        mode="echo_throws", cycle=4, where=4, grow=False, chance=1.0, level=2, evolve=1, mix=0.95,
+        weights=_preset_weights(dub=4, pingpong=4, tape=4, spiral=3, echo=3),
+    ),
+    "ping_pong_scatter": dict(
+        description="Short-lived 1/8 and dotted 3/16 stereo ping-pong splashes on phrase turnarounds",
+        mode="echo_throws", cycle=4, where=4, grow=False, chance=1.0, level=2, evolve=1, mix=0.90,
+        weights=_preset_weights(pingpong=7, echo=3),
+    ),
+    "tape_echo_throws": dict(
+        description="Short-lived warm wobbly saturating tape delay throws over an unchopped groove",
+        mode="echo_throws", cycle=4, where=8, grow=False, chance=1.0, level=1, evolve=1, mix=0.90,
+        weights=_preset_weights(tape=7, dub=3, echo=2),
+    ),
+    "spiral_echo_riser": dict(
+        description="Short-lived pitch-gliding spiral delay throws sweeping into the next phrase",
+        mode="echo_throws", cycle=4, where=8, grow=True, chance=1.0, level=2, evolve=1, mix=0.95,
+        weights=_preset_weights(spiral=7, dub=3, pingpong=2),
+    ),
+    "gate_jet_turn": dict(
+        description="Predictable rhythmic 16th-note chopper gate and sweeping jet flanger turnaround",
+        mode="predictable", cycle=4, where=8, grow=True, chance=1.0, level=2, evolve=0, mix=1.0,
+        weights=_preset_weights(filter=3, gate=5, jet=5, echo=2),
+    ),
+    "four_bar_pocket_fill": dict(
+        description="Predictable musical drum-pocket step rearrange with ghost repeat and snare build",
+        mode="predictable", cycle=4, where=8, grow=False, chance=1.0, level=2, evolve=0, mix=0.90,
+        weights=_preset_weights(rearrange=5, repeat=4, roll=3, drop=2),
     ),
 }
 
@@ -138,17 +206,268 @@ def _weights(weights, bank_weights=None, locked_effect=None, excluded_effects=No
     return w
 
 
+# Canonical musical timeline order across Stage A (setup) -> Stage B (build) -> Stage C (climax)
+PREDICTABLE_INSERT_ORDER = (
+    # Stage A: groove / pocket setup
+    11, 7, 5, 1,
+    # Stage B: rhythmic build & acceleration
+    8, 17, 9, 19, 20, 21, 2, 18, 24,
+    # Stage C: pre-downbeat climax / brake / vacuum
+    3, 16, 4, 6,
+)
+_STAGE_PRIORITY = {
+    2: 0, 8: 1, 17: 2, 18: 3, 9: 4, 19: 5, 20: 6, 21: 7, 24: 8,   # Stage B first when tied
+    6: 10, 3: 11, 4: 12, 16: 13,                                   # Stage C second when tied
+    11: 20, 7: 21, 5: 22, 1: 23,                                   # Stage A third when tied
+}
+_TIMELINE_POS = {eid: idx for idx, eid in enumerate(PREDICTABLE_INSERT_ORDER)}
+
+
+def _predictable_param(eff, length, W, seed, rot):
+    parity = (int(seed) + int(rot)) % 2
+    if eff == 1:                                           # repeat: 1/8 on >=4 steps, 1/16 on shorter slices
+        return 0.15 if length >= 4 else 0.50
+    if eff == 2:                                           # roll: 1/8 -> 1/16 -> 1/32 crescendo
+        return 0.50
+    if eff == 6:                                           # drop: full slice mute when short, second-half mute when >=4 steps
+        return 0.75 if length <= 2 else 0.25
+    if eff == 7:                                           # filter: seed=1 -> HP riser (0.75), even seed -> LP dive (0.25)
+        return 0.75 if parity == 1 else 0.25
+    if eff == 8:                                           # gate: 1/16 chopper (even seed -> 1/32 fast gate)
+        return 0.25 if parity == 1 else 0.75
+    if eff == 9:                                           # crush: 8x downsample lo-fi bite
+        return 0.25
+    if eff == 11:                                          # rearrange: -4 steps (or -8 steps on alternate epoch)
+        return 0.15 if (rot % 2 == 0) else 0.50
+    if eff in (12, 13, 14):                                # tape / pingpong / dub: dotted 3/16 or 1/8 first, wider on parity 0
+        return 0.25 if parity == 1 else 0.75
+    if eff == 15:                                          # spiral: pitch riser (3->0.5 stp) on seed=1, dive on even seed
+        return 0.75 if parity == 1 else 0.25
+    if eff == 16:                                          # backspin: full 2x whip-back
+        return 0.75
+    if eff == 17:                                          # scratch: 1/8 baby scratch (1/16 on short slices)
+        return 0.75 if length <= 2 else 0.25
+    if eff == 18:                                          # jet: sweeping flanger
+        return 0.25 if parity == 1 else 0.75
+    return 0.50
+
+
+def predictable_pattern(seed, fill_index, W, level=2, weights=None, chance=1.0, evolve=0,
+                        bank_weights=None, locked_effect=None, excluded_effects=None, force=False):
+    """Deterministic, musically structured phrase-end drum fill & turnaround choreography."""
+    W = int(W)
+    if W <= 0:
+        return []
+    if not force:
+        if chance <= 0.0:
+            return []
+        if chance < 0.999:
+            u = (int(fill_index) * 0.61803398875) % 1.0
+            if u >= chance:
+                return []
+    w = _weights(weights, bank_weights=bank_weights, locked_effect=locked_effect, excluded_effects=excluded_effects)
+    rot = (int(fill_index) // int(evolve)) if evolve and int(evolve) >= 1 else 0
+    seed_off = max(0, int(seed) - 1)
+
+    ins_active = [e for e in PREDICTABLE_INSERT_ORDER if w.get(e, 0) > 0]
+    dly_active = [e for e in STAGE_DELAY_FX if w.get(e, 0) > 0]
+    if not ins_active and not dly_active:
+        return []
+
+    segs = []
+    max_ins = min(max(1, min(MAXLEVEL, int(level))), 1 if W < 2 else (2 if W < 4 else 3))
+    if ins_active:
+        # Rank by weight descending; break equal-weight ties using (rot + seed_off) rotation over stage priority
+        ranked = sorted(
+            ins_active,
+            key=lambda e: (-w[e], (_STAGE_PRIORITY.get(e, 30) + rot + seed_off) % 32, _TIMELINE_POS[e]),
+        )
+        chosen = sorted(ranked[:max_ins], key=lambda e: _TIMELINE_POS[e])
+        m = len(chosen)
+        if m == 1:
+            lens = [W]
+        elif m == 2:
+            if chosen[1] == 6 and W >= 4:
+                l1 = 1 if W <= 4 else 2
+                lens = [W - l1, l1]
+            else:
+                l0 = W // 2
+                lens = [l0, W - l0]
+        else:
+            if chosen[2] == 6:
+                l2 = 1 if W <= 8 else 2
+                rem = W - l2
+                l0 = max(1, rem // 3)
+                lens = [l0, rem - l0, l2]
+            else:
+                l0 = max(1, W // 4)
+                l1 = max(1, W // 2)
+                l2 = max(1, W - l0 - l1)
+                if l0 + l1 + l2 > W:
+                    l1 = max(1, W - l0 - l2)
+                lens = [l0, l1, l2]
+        pos = 0
+        for eff, ln in zip(chosen, lens):
+            if ln <= 0:
+                continue
+            segs.append({
+                "start": pos,
+                "length": ln,
+                "effect": eff,
+                "name": EFFECTS[eff],
+                "p": _predictable_param(eff, ln, W, seed, rot),
+            })
+            pos += ln
+
+    if dly_active:
+        d_max = max(w[e] for e in dly_active)
+        d_tied = [e for e in dly_active if w[e] == d_max]
+        d_eff = d_tied[(rot + seed_off) % len(d_tied)]
+        if not segs:
+            t_len = min(W, 4 if W <= 8 else 8)
+            t_start = W - t_len
+            segs.append({
+                "start": t_start,
+                "length": t_len,
+                "effect": d_eff,
+                "name": EFFECTS[d_eff],
+                "p": _predictable_param(d_eff, t_len, W, seed, rot),
+            })
+        else:
+            # Parallel climax throw: catch the build right before any final silence drop so echoes ring across Beat 1
+            last = segs[-1]
+            if last["effect"] == 6:
+                audible_end = last["start"] if last["p"] >= 0.5 else (last["start"] + max(1, last["length"] // 2))
+            else:
+                audible_end = W
+            if audible_end > 0:
+                t_len = min(4, audible_end)
+                t_start = max(0, audible_end - t_len)
+                segs.append({
+                    "start": t_start,
+                    "length": t_len,
+                    "effect": d_eff,
+                    "name": EFFECTS[d_eff],
+                    "p": _predictable_param(d_eff, t_len, W, seed, rot),
+                    "parallel": True,
+                })
+            else:
+                t_len = min(4, W)
+                segs.append({
+                    "start": W - t_len,
+                    "length": t_len,
+                    "effect": d_eff,
+                    "name": EFFECTS[d_eff],
+                    "p": _predictable_param(d_eff, t_len, W, seed, rot),
+                    "parallel": False,
+                })
+    segs.sort(key=lambda s: (s["start"], 1 if s.get("parallel") else 0))
+    return segs
+
+
+def echo_throws_pattern(seed, fill_index, W, level=2, weights=None, chance=1.0, evolve=1,
+                        bank_weights=None, locked_effect=None, excluded_effects=None, force=False):
+    """Short-lived delay/echo throw randomizations during turnarounds; dry groove stays 100% unchopped."""
+    W = int(W)
+    if W <= 0:
+        return []
+    w = _weights(weights, bank_weights=bank_weights, locked_effect=locked_effect, excluded_effects=excluded_effects)
+    d_cands = [e for e in DELAYS if w.get(e, 0) > 0]
+    if not d_cands:
+        # Fallback to core stereo throw modes if all delay dials were at 0
+        fallback = {10: 2.0, 12: 3.0, 13: 3.0, 14: 3.0, 15: 2.0}
+        for e, fv in fallback.items():
+            w[e] = fv
+        d_cands = sorted(fallback)
+
+    r = ParkMiller(seed_state(seed, fill_index, evolve))
+    for _ in range(3):
+        r.rnd()
+    if not (r.rnd() < chance or force):
+        return []
+
+    # Short-lived throws: 1 stab/beat throw at Gentle, up to 2 scatter throws at Medium/Wild when W >= 6
+    max_throws = 1 if (level <= 1 or W < 6) else (1 + (1 if r.rnd() < 0.65 else 0))
+    segs = []
+    pos = W
+    prev = None
+    for j in range(max_throws):
+        if pos <= 0:
+            break
+        rx = r.rnd()
+        # Keep throws short-lived (2 steps = 1/8 stab, 4 steps = 1 beat, or 8 steps only on >=16-step windows)
+        if W <= 4:
+            ln = min(pos, 2 if rx < 0.45 else 4)
+        elif W <= 8:
+            ln = min(pos, 2 if rx < 0.40 else 4)
+        else:
+            ln = min(pos, 2 if rx < 0.25 else (4 if rx < 0.80 else 8))
+        if j == 0 and pos >= 4 and r.rnd() < 0.25:
+            # Leave a 1/8 gap before Beat 1 so the echo bounce already blooms inside the turnaround
+            lead_gap = min(2, pos - ln)
+            pos -= lead_gap
+        pool = [e for e in d_cands if e != prev] or d_cands
+        tot = sum(w[e] for e in pool)
+        tgt = r.rnd() * tot
+        acc, eff = 0.0, pool[-1]
+        for e in pool:
+            acc += w[e]
+            if tgt < acc:
+                eff = e
+                break
+        p_val = r.rnd()
+        segs.append({
+            "start": pos - ln,
+            "length": ln,
+            "effect": eff,
+            "name": EFFECTS[eff],
+            "p": p_val,
+        })
+        pos -= ln
+        prev = eff
+        if pos > 0:
+            gap = 2 if r.rnd() < 0.6 else 4
+            pos = max(0, pos - gap)
+    segs.sort(key=lambda s: s["start"])
+    return segs
+
+
+def _shift_force_zero(segs, force):
+    if not force or not segs:
+        return segs
+    min_st = min(s["start"] for s in segs)
+    if min_st > 0:
+        for s in segs:
+            s["start"] -= min_st
+    return segs
+
+
 # ---------------------------------------------------------------- pattern generator (spec: section 1)
 def pattern(seed, fill_index, W, level=1, weights=None, chance=0.75, evolve=1,
-            bank_weights=None, locked_effect=None, excluded_effects=None):
+            bank_weights=None, locked_effect=None, excluded_effects=None, mode="random", force=False):
     """Segments of one fill, sorted by start (steps 0..W-1 relative to the window start).
-    Returns a list of {start, length, effect, name, p}. The order of rnd() calls is part of the spec."""
+    Returns a list of {start, length, effect, name, p}. In 'random' mode the order of rnd() calls matches spec §1."""
+    m = _norm_mode(mode)
+    if m == "predictable":
+        return _shift_force_zero(
+            predictable_pattern(seed, fill_index, W, level, weights, chance, evolve,
+                                bank_weights=bank_weights, locked_effect=locked_effect,
+                                excluded_effects=excluded_effects, force=force),
+            force,
+        )
+    if m == "echo_throws":
+        return _shift_force_zero(
+            echo_throws_pattern(seed, fill_index, W, level, weights, chance, evolve,
+                                bank_weights=bank_weights, locked_effect=locked_effect,
+                                excluded_effects=excluded_effects, force=force),
+            force,
+        )
     w = _weights(weights, bank_weights=bank_weights, locked_effect=locked_effect, excluded_effects=excluded_effects)
     on = [e for e in sorted(w) if w[e] > 0]
     r = ParkMiller(seed_state(seed, fill_index, evolve))
     for _ in range(3):
         r.rnd()                                            # warm up
-    if not (r.rnd() < chance):                             # 1. active?
+    if not (r.rnd() < chance or force):                    # 1. active?
         return []
     k = 1 + int(math.floor(r.rnd() * level))               # 2. number of effect segments
     if not on:                                             # spec: (nothing enabled -> no fill)
@@ -712,7 +1031,7 @@ def _params(**kw):
              weights=None, keep_lows=True, keep_lows_hz=150.0, mix=1.0, humanise_ms=1.5,
              bank_weights=None, locked_effect=None, excluded_effects=None,
              chain_delay=False, chain_delay_mix=0.45, chain_delay_effect=None,
-             intensity=None, duck_downbeat=0.0, safety_clip=True, preset=None)
+             intensity=None, duck_downbeat=0.0, safety_clip=True, preset=None, mode="random")
     bad = set(kw) - set(p)
     if bad:
         raise TypeError("unknown parameter: " + ", ".join(sorted(bad)))
@@ -733,8 +1052,9 @@ def _params(**kw):
                 for idx, val in enumerate(v, 1):
                     merged[EFFECTS[idx]] = val
             p["weights"] = merged
-        elif v is not None or k not in ("cycle", "where", "level", "chance", "evolve", "grow", "mix", "weights"):
+        elif v is not None or k not in ("cycle", "where", "level", "chance", "evolve", "grow", "mix", "weights", "mode"):
             p[k] = v
+    p["mode"] = _norm_mode(p["mode"])
     if p["intensity"] is not None:
         inten = min(max(float(p["intensity"]), 0.0), 1.0)
         p["chance"] = 0.25 + 0.75 * inten
@@ -762,7 +1082,7 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
     cx = _Ctx(sr, bpm, p["beats_per_bar"], p)
     db = downbeat_s * sr
     plans = []
-    pat_kw = {}
+    pat_kw = {"mode": p["mode"]}
     if p["bank_weights"] is not None:
         pat_kw["bank_weights"] = p["bank_weights"]
     if p["locked_effect"] is not None:
@@ -782,6 +1102,7 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
         lo = _lowpass(x2, sr, p["keep_lows_hz"])
         hi = x2 - lo
     else:
+        lo = None
         hi = x2
     mix = p["mix"]
     duck = p["duck_downbeat"]
@@ -792,29 +1113,13 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
         s0 = seed_state(p["seed"], fi, p["evolve"])
         rng2 = ParkMiller(s0 + 1)                                          # spec: humanise stream seeded s0 + 1
         rng3 = ParkMiller(s0 + 2) if chain else None                       # spec v2: Lane B delay stream seeded s0 + 2
+        # Pass 1: non-delay insert effects (slicer / roll / reverse / filter / gate / drop / DJ moves)
         for s in segs:
+            if s["effect"] in DELAYS:
+                continue
             a = int(round(db + (first + s["start"]) * cx.step))
             L = int(round(db + (first + s["start"] + s["length"]) * cx.step)) - a
             if L < 2:
-                continue
-            if s["effect"] in DELAYS:
-                if s["effect"] == 10:
-                    wet, M = _echo(hi, a, L, cx)
-                elif s["effect"] in (12, 13, 14, 15):
-                    wet, M = _delay(hi, a, L, s["p"], s["effect"], cx)
-                else:
-                    wet, M = _render_delay_seg(hi[a:a + L], n - a, s["effect"], s["p"], cx)
-                if duck > 0.0:
-                    wet = _duck_tail(wet, L, sr, cx.step, duck)
-                if s["effect"] == 23:
-                    dry_pk = float(np.abs(out[a:a + M]).max())
-                    cand = out[a:a + M] + mix * wet
-                    if dry_pk > 1e-6 and float(np.abs(cand).max()) > dry_pk:
-                        out[a:a + M] = np.clip(cand, -dry_pk, dry_pk)
-                    else:
-                        out[a:a + M] = cand
-                else:
-                    out[a:a + M] += mix * wet                                  # tail rings on after the window
                 continue
             wet = _effect(s["effect"], hi, a, L, s["p"], cx, rng2)
             dry = hi[a:a + L]
@@ -826,6 +1131,36 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
                 if duck > 0.0:
                     tail = _duck_tail(tail, L, sr, cx.step, duck)
                 out[a:a + M] += (mix * chain_mix) * tail
+        # Pass 2: delay/echo throws (parallel throws feed from sculpted post-insert high band so rolls/sweeps echo out!)
+        for s in segs:
+            if s["effect"] not in DELAYS:
+                continue
+            a = int(round(db + (first + s["start"]) * cx.step))
+            L = int(round(db + (first + s["start"] + s["length"]) * cx.step)) - a
+            if L < 2:
+                continue
+            if s.get("parallel"):
+                seg_src = (out[a:a + L] - lo[a:a + L]) if lo is not None else out[a:a + L]
+                if float(np.abs(seg_src).max()) < 1e-6:
+                    seg_src = hi[a:a + L]
+                wet, M = _render_delay_seg(seg_src, n - a, s["effect"], s["p"], cx)
+            elif s["effect"] == 10:
+                wet, M = _echo(hi, a, L, cx)
+            elif s["effect"] in (12, 13, 14, 15):
+                wet, M = _delay(hi, a, L, s["p"], s["effect"], cx)
+            else:
+                wet, M = _render_delay_seg(hi[a:a + L], n - a, s["effect"], s["p"], cx)
+            if duck > 0.0:
+                wet = _duck_tail(wet, L, sr, cx.step, duck)
+            if s["effect"] == 23:
+                dry_pk = float(np.abs(out[a:a + M]).max())
+                cand = out[a:a + M] + mix * wet
+                if dry_pk > 1e-6 and float(np.abs(cand).max()) > dry_pk:
+                    out[a:a + M] = np.clip(cand, -dry_pk, dry_pk)
+                else:
+                    out[a:a + M] = cand
+            else:
+                out[a:a + M] += mix * wet                                  # tail rings on after the window
     if p["safety_clip"]:
         touched = out != x2                    # only the fills and their tails: untouched song audio stays bit-identical
         if touched.any():
@@ -862,7 +1197,7 @@ def plan(n, sr, bpm, downbeat_s=0.0, **params):
     p = _params(**params)
     bar = sr * 60.0 / bpm * p["beats_per_bar"]
     n_bars = int((n - downbeat_s * sr) // bar) if n > downbeat_s * sr else 0
-    pat_kw = {}
+    pat_kw = {"mode": p["mode"]}
     if p["bank_weights"] is not None:
         pat_kw["bank_weights"] = p["bank_weights"]
     if p["locked_effect"] is not None:
@@ -878,7 +1213,7 @@ def plan(n, sr, bpm, downbeat_s=0.0, **params):
 
 def _print_presets():
     for name, cfg in PRESETS.items():
-        print(f"  {name:<15} {cfg['description']}")
+        print(f"  {name:<23} [{cfg.get('mode', 'predictable')}] {cfg['description']}")
 
 
 # ---------------------------------------------------------------- CLI
@@ -899,6 +1234,7 @@ def main():
     ap.add_argument("infile", nargs="?")
     ap.add_argument("--bpm", type=float, default=None)
     ap.add_argument("--preset", choices=list(PRESETS), default=None, help="apply a built-in turnaround preset")
+    ap.add_argument("--mode", choices=MODES, default=None, help="predictable, random, or echo_throws")
     ap.add_argument("--list-presets", action="store_true", help="list built-in presets and exit")
     ap.add_argument("--downbeat", type=float, default=0.0, help="seconds to the first downbeat")
     ap.add_argument("--cycle", type=int, default=None, choices=(4, 8, 16))
@@ -948,7 +1284,7 @@ def main():
         bwts[k] = float(v)
     excl = [k.strip() for k in filter(None, a.exclude.split(","))] or None
     x, sr = sf.read(a.infile, dtype="float64", always_2d=False)
-    prm = dict(preset=a.preset, cycle=a.cycle, where=a.where, level=a.level, seed=a.seed,
+    prm = dict(preset=a.preset, mode=a.mode, cycle=a.cycle, where=a.where, level=a.level, seed=a.seed,
                chance=a.chance, evolve=a.evolve, grow=False if a.no_grow else None,
                beats_per_bar=a.beats_per_bar, weights=wts or None,
                bank_weights=bwts or None, locked_effect=a.lock, excluded_effects=excl,

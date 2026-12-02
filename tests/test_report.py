@@ -219,7 +219,7 @@ class CliCrash(Homed):
                 cli.main(argv)
             except SystemExit as e:
                 code = e.code
-        return code, out.getvalue(), err.getvalue()
+        return code, "" if out.closed else out.getvalue(), "" if err.closed else err.getvalue()
 
     def test_an_unexpected_error_writes_one_record_and_one_sentence_and_exit_70(self):
         code, out, err = self.run_cli(["boom", str(self.user / "Music" / "Song One.als"), "--mix", "/x/y.wav", "--bpm", "120"])
@@ -302,10 +302,10 @@ class CliCrash(Homed):
         code, _, err = self.run_cli(["boom"])
         self.assertEqual((code, err.strip()), (2, "needs Rubber Band"))
         self.kind = BrokenPipeError()
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(BrokenPipeError):
-            cli.main(["boom"])
+        code, _, _ = self.run_cli(["boom"])
+        self.assertEqual(code, 0)
         self.kind = KeyboardInterrupt()
+        out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(KeyboardInterrupt):
             cli.main(["boom"])
         self.assertFalse((self.home / "crashes").exists())
@@ -470,7 +470,7 @@ class Command(Homed):
                 C.main(list(args))
             except SystemExit as e:
                 code = e.code
-        return code, out.getvalue(), err.getvalue()
+        return code, "" if out.closed else out.getvalue(), "" if err.closed else err.getvalue()
 
     def snapshot(self):
         return (listing(self.home), listing(self.work), listing(self.user), listing(os.getcwd()) if Path(os.getcwd()).is_dir() and

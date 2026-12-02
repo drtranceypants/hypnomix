@@ -1717,5 +1717,195 @@ class TestLicenceFilter(unittest.TestCase):
         self.assertNotIn("freeware", low)
 
 
+class TestPluginTypesAndRatings(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="hx-store-rate-")
+        self.env = mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": self.tmp, "HYPNOMIX_STORE_NO_OPEN": "1"})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_every_item_has_granular_plugin_type_and_all_14_types_are_covered(self):
+        its = C.items()
+        self.assertEqual(len(C.PLUGIN_TYPES), 14)
+        for it in its:
+            pt = C.plugin_type_of(it)
+            self.assertIn(pt, C.PLUGIN_TYPES, it["id"])
+            stripped = dict(it)
+            stripped.pop("plugin_type", None)
+            self.assertEqual(C.plugin_type_of(stripped), pt, it["id"])
+            self.assertGreaterEqual(C.community_rating(it), 3.5, it["id"])
+            self.assertLessEqual(C.community_rating(it), 5.0, it["id"])
+            self.assertTrue(1 <= C.popularity_of(it) <= 100, it["id"])
+            self.assertGreater(C.reviews_of(it), 0, it["id"])
+        groups = C.by_plugin_type(its)
+        for pt in C.PLUGIN_TYPES:
+            self.assertIn(pt, groups, pt)
+            self.assertTrue(groups[pt], pt)
+        self.assertEqual(sum(len(v) for v in groups.values()), len(its))
+        # Spot-check classification + new open-source drum additions
+        self.assertEqual(C.plugin_type_of(C.get("surge-xt")), "Synth")
+        self.assertEqual(C.plugin_type_of(C.get("dragonfly-reverb")), "Reverb & Space")
+        self.assertEqual(C.plugin_type_of(C.get("chowtapemodel")), "Distortion & Saturation")
+        self.assertEqual(C.plugin_type_of(C.get("voxengo-span")), "Analyzer & Utility")
+        for drum_id in ("drumgroovepro", "ordrumbox", "hydrogen", "drumgizmo"):
+            d_it = C.get(drum_id)
+            self.assertEqual(C.plugin_type_of(d_it), "Drum Machine & Kits", drum_id)
+            self.assertTrue(d_it["open_source"], drum_id)
+        reverbs = C.search(its, plugin_type="Reverb & Space")
+        self.assertIn("dragonfly-reverb", [i["id"] for i in reverbs])
+        self.assertTrue(all(C.plugin_type_of(i) == "Reverb & Space" for i in reverbs))
+
+    def test_plugin_type_rating_and_popularity_validation(self):
+        good = C.load()
+        for mut, want in (
+            (lambda d: d["items"][0].update(plugin_type="Made Up Type"), "plugin_type"),
+            (lambda d: d["items"][0].update(rating=0.5), "rating must be"),
+            (lambda d: d["items"][0].update(rating=5.5), "rating must be"),
+            (lambda d: d["items"][0].update(rating=True), "rating must be"),
+            (lambda d: d["items"][0].update(popularity=0), "popularity must be"),
+            (lambda d: d["items"][0].update(popularity=101), "popularity must be"),
+            (lambda d: d["items"][0].update(popularity=88.5), "popularity must be"),
+            (lambda d: d["items"][0].update(popularity=False), "popularity must be"),
+            (lambda d: d["items"][0].update(reviews=-1), "reviews must be"),
+        ):
+            bad = json.loads(json.dumps(good))
+            mut(bad)
+            errs = C.validate(bad)
+            self.assertTrue(any(want in e for e in errs), (want, errs))
+        # Meaningful Best -> Worst spread across catalogue
+        surge = C.get("surge-xt")
+        qpitch = C.get("qpitch")
+        self.assertGreater(C.community_rating(surge), C.community_rating(qpitch))
+        self.assertGreater(C.popularity_of(surge), C.popularity_of(qpitch))
+        self.assertEqual(C.popularity_tier(C.popularity_of(surge)), "Top Pick")
+        self.assertEqual(C.popularity_tier(C.popularity_of(qpitch)), "Niche")
+
+    def test_interactive_star_rating_endpoint_and_state_enrichment(self):
+        from hypnomix.app import store as ST
+        code, st = ST.handle_get("/api/store/state", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(st["plugin_types"], list(C.PLUGIN_TYPES))
+        by_id = {it["id"]: it for it in st["items"]}
+        self.assertIsNone(by_id["qpitch"]["user_rating"])
+        base_q = by_id["qpitch"]["community_rating"]
+        self.assertEqual(by_id["qpitch"]["rating"], base_q)
+
+        # Rate 5 stars: writes under HYPNOMIX_STORE_ROOT, never real ~
+        code, res = ST.handle_post("/api/store/rate", {"id": "qpitch", "stars": 5})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["user_rating"], 5)
+        self.assertGreater(res["rating"], base_q)
+        self.assertTrue(str(ST.ratings_path()).startswith(self.tmp))
+        self.assertTrue(ST.ratings_path().is_file())
+
+        # Rate 1 star on a top-rated synth lowers its effective rating
+        code, res_low = ST.handle_post("/api/store/rate", {"id": "surge-xt", "stars": 1})
+        self.assertEqual(code, 200)
+        self.assertEqual(res_low["user_rating"], 1)
+        self.assertLess(res_low["rating"], res_low["community_rating"])
+        self.assertGreater(res["rating"], res_low["rating"])
+
+        # Persisted in subsequent state() calls
+        st2 = ST.state()
+        by2 = {it["id"]: it for it in st2["items"]}
+        self.assertEqual(by2["qpitch"]["user_rating"], 5)
+        self.assertEqual(by2["surge-xt"]["user_rating"], 1)
+
+        # Clear rating with stars=0 restores community rating
+        code, cleared = ST.handle_post("/api/store/rate", {"id": "qpitch", "stars": 0})
+        self.assertEqual(code, 200)
+        self.assertIsNone(cleared["user_rating"])
+        self.assertEqual(cleared["rating"], base_q)
+
+        # Reject invalid inputs cleanly with HTTP 400
+        for bad_body in (
+            {"id": "no-such-plugin", "stars": 4},
+            {"id": "surge-xt", "stars": 6},
+            {"id": "surge-xt", "stars": -1},
+            {"id": "surge-xt", "stars": True},
+            {"id": "surge-xt", "stars": 3.5},
+            {"id": "surge-xt", "stars": "five"},
+        ):
+            self.assertEqual(ST.handle_post("/api/store/rate", bad_body)[0], 400, bad_body)
+
+    def test_both_store_uis_expose_plugin_type_filter_sorting_and_star_ratings(self):
+        repo = Path(C.__file__).resolve().parents[2]
+        standalone_js = (repo / "hypnomix/app/store.js").read_text(encoding="utf-8")
+        daw_app_js = (repo / "hypnomix/app/daw/js/app.js").read_text(encoding="utf-8")
+        for label, src in (("store.js", standalone_js), ("daw/js/app.js", daw_app_js)):
+            self.assertIn("hxStoreEnhancements", src, label)
+            self.assertIn("/api/store/rate", src, label)
+            self.assertIn("Your rating:", src, label)
+            self.assertIn("All Types", src, label)
+            for pt in C.PLUGIN_TYPES:
+                self.assertIn(pt, src, (label, pt))
+            for sort_label in (
+                "Best & Most Popular",
+                "Most Popular",
+                "Worst / Least Popular",
+                "Plugin Type (A → Z)",
+                "Format (LV2 / VST3 / AU / CLAP)",
+                "Name (A → Z)",
+                "Installed First",
+            ):
+                self.assertIn(sort_label, src, (label, sort_label))
+        if shutil.which("node"):
+            from hypnomix.app import store as ST
+            st_json = json.dumps(ST.state())
+            probe = f"""
+const vm = require('vm');
+const fs = require('fs');
+const code = fs.readFileSync({json.dumps(str(repo / 'hypnomix/app/store.js'))}, 'utf8');
+const driver = `
+ST.data = JSON.parse(__raw);
+const best = stSortItems(ST.data.items, ST.data);
+ST.sort = 'worst';
+const worst = stSortItems(ST.data.items, ST.data);
+ST.sort = 'type';
+const byTypeHtml = storeList();
+__result = JSON.stringify({{
+  bestFirst: best[0].id,
+  bestScore: best[0].rating,
+  worstFirst: worst[0].id,
+  worstScore: worst[0].rating,
+  hasTypeHeader: byTypeHtml.includes('st-type-hdr'),
+}});
+`;
+const ctx = {{
+  __raw: {json.dumps(st_json)},
+  __result: '',
+  document: {{
+    head: {{ appendChild() {{}} }},
+    getElementById() {{ return null; }},
+    createElement() {{ return {{ dataset: {{}}, after() {{}} }}; }},
+    querySelector() {{ return null; }},
+    addEventListener() {{}},
+  }},
+  window: {{ addEventListener() {{}} }},
+  location: {{ hash: '' }},
+  esc: s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c])),
+  get: async () => ({{}}),
+  post: async () => ({{}}),
+  go: () => {{}},
+  S: {{ view: 'store' }},
+}};
+vm.runInNewContext(code + '\\n' + driver, ctx);
+console.log(ctx.__result);
+"""
+            r = subprocess.run(
+                ["node", "-e", probe],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+            )
+            out = json.loads(r.stdout.strip())
+            self.assertEqual(out["bestFirst"], "surge-xt")
+            self.assertGreater(out["bestScore"], out["worstScore"])
+            self.assertEqual(out["worstFirst"], "qpitch")
+            self.assertTrue(out["hasTypeHeader"])
+
+
 if __name__ == "__main__":
     unittest.main()

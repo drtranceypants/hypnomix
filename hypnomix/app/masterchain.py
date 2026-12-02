@@ -227,7 +227,7 @@ var CHARACTER = __CHARACTER__;
 var INSERT_NAMES = __INSERT__;
 var LABELS = __LABELS__;                  // the label Live shows for each song-card control -> its hm_ name
 var st = {ready: false, readyAt: 0, list: [STOCK.name], pick: 0, name: "", card: {}, confirmAt: 0, v0: 0, v1: 0,
-          match: null, song: null};
+          match: null, song: null, building: false, buildTask: null};
 
 function now() { return new Date().getTime(); }
 function str(x) { return (x instanceof Array) ? x.join(" ") : String(x); }
@@ -243,7 +243,9 @@ function bang() {
 var dead = false, reqs = [];             // once Live frees the device nothing may touch it again
 function notifydeleted() {
     dead = true;
+    st.building = false;
     try { initTask.cancel(); } catch (e) { }
+    if (st.buildTask) { try { st.buildTask.cancel(); } catch (e) { } st.buildTask = null; }
     for (var i = 0; i < reqs.length; i++) { try { reqs[i].abort(); } catch (e) { } }
     reqs = [];
 }
@@ -324,24 +326,29 @@ function num(s) {                          // "1.20 kHz" -> 1200, "0.2 s" -> 200
     else if (/[0-9.]\s*s\s*$/.test(s) && !/ms\s*$/.test(s)) x *= 1000;
     return x;
 }
-function shown(p, raw) { return str(p.call("str_for_value", raw)); }
+function shown(p, raw) {
+    var clean = Math.abs(raw) < 1e-5 ? 0 : Math.round(raw * 100000) / 100000;
+    return str(p.call("str_for_value", clean));
+}
 function setRaw(p, x) {
     var lo = parseFloat(p.get("min")), hi = parseFloat(p.get("max"));
     p.set("value", Math.max(lo, Math.min(hi, x)));
 }
 function setDisp(p, target) {              // the raw value Live displays as `target`, by bisection
     var lo = parseFloat(p.get("min")), hi = parseFloat(p.get("max"));
-    if (parseInt(p.get("is_quantized"))) return setItem(p, target);
+    if (parseInt(p.get("is_quantized")) == 1) return setItem(p, target);
     var up = num(shown(p, hi)) >= num(shown(p, lo));
     for (var k = 0; k < 40; k++) {
         var mid = (lo + hi) / 2, v = num(shown(p, mid));
         if ((v < target) == up) lo = mid; else hi = mid;
     }
     var best = Math.abs(num(shown(p, lo)) - target) <= Math.abs(num(shown(p, hi)) - target) ? lo : hi;
-    p.set("value", best);
+    var cleanBest = Math.abs(best) < 1e-5 ? 0 : Math.round(best * 100000) / 100000;
+    p.set("value", cleanBest);
 }
 function setItem(p, target) {              // a menu: the item with that text, or the nearest number
-    var items = p.get("value_items"), lo = parseFloat(p.get("min")), best = -1, bestD = 1e9, i;
+    var isQ = parseInt(p.get("is_quantized")) == 1;
+    var items = isQ ? p.get("value_items") : null, lo = parseFloat(p.get("min")), best = -1, bestD = 1e9, i;
     if (!(items instanceof Array) || !items.length) {
         items = [];
         for (i = lo; i <= parseFloat(p.get("max")); i++) items.push(shown(p, i));
@@ -377,10 +384,8 @@ function insert(parent, devName, idx) {    // a stock device into a track or cha
     return new LiveAPI(parent.unquotedpath + " devices " + idx);
 }
 function rename(d, nm) { try { d.set("name", nm); } catch (e) { } }
-function clearRack(rack, miss) {           // remove what a default rack preset brought: chains, or at least their devices
+function clearRack(rack, miss) {           // remove devices inside existing chains without calling invalid RackDevice.delete_chain
     var n = rack.getcount("chains"), i;
-    for (i = n - 1; i >= 0; i--) { try { rack.call("delete_chain", i); } catch (e) { } }
-    n = rack.getcount("chains");
     for (i = 0; i < n; i++) {
         var ch = new LiveAPI(rack.unquotedpath + " chains " + i);
         for (var k = ch.getcount("devices") - 1; k >= 0; k--) { try { ch.call("delete_device", k); } catch (e) { } }
@@ -388,9 +393,23 @@ function clearRack(rack, miss) {           // remove what a default rack preset 
     if (n > 1) miss.push(RACK + " kept " + (n - 1) + " empty chain(s) from your default rack preset");
 }
 
+function scheduleBuildStep(fn, ms) {
+    var tk = new Task(function () {
+        if (dead) return;
+        fn();
+    }, this);
+    st.buildTask = tk;
+    if (typeof max === "undefined" && /^function\s*\(\)\s*\{\s*\}$/.test(String(tk.schedule))) {
+        fn();
+    } else {
+        tk.schedule(ms);
+    }
+}
+
 // ---------------------------------------------------------------- Build chain
 function build() {
-    if (!st.ready) return;
+    if (!st.ready || dead) return;
+    if (st.building) { say("Building chain in progress…"); return; }
     var t = track(), idx = myIndex(t), old = ours(t, idx);
     if (old && now() - st.confirmAt > 5000) {
         st.confirmAt = now();
@@ -407,61 +426,106 @@ function build() {
     });
 }
 function buildWith(tpl) {
-    var t = track(), idx = myIndex(t), old = ours(t, idx), miss = [];
-    if (old) { t.call("delete_device", idx - 1); idx -= 1; }
-    var rack = insert(t, "Audio Effect Rack", idx), chain;
-    if (rack) {
-        rename(rack, RACK);
-        clearRack(rack, miss);                    // Live loads the user's default rack preset: start empty
-        if (!rack.getcount("chains")) {
-            try { rack.call("insert_chain", 0); } catch (e) { }
-            if (!rack.getcount("chains")) { try { rack.call("insert_chain"); } catch (e2) { } }
+    if (dead || st.building) return;
+    if (!st.song) st.song = new LiveAPI("live_set");
+    var song = st.song, wasPlaying = parseInt(song.get("is_playing")) == 1;
+    if (wasPlaying) { try { song.call("stop_playing"); } catch (e) { } }
+    st.building = true;
+    var miss = [];
+
+    function finishBuild(n) {
+        st.building = false;
+        st.buildTask = null;
+        if (tpl.stages) {
+            try { readCard(); } catch (e) { }          // the card as it is in Live right now
+            followCard(true);
         }
-        chain = rack.getcount("chains") ? new LiveAPI(rack.unquotedpath + " chains 0") : null;
-        if (chain) rename(chain, tpl.name || "chain");
+        if (wasPlaying) { try { song.call("continue_playing"); } catch (e) { } }
+        say("Built " + (tpl.name || "the chain") + ": " + n + " devices in " + RACK + ", ceiling " + st.card.ceiling + " dB." +
+            (miss.length ? " Not set: " + miss.slice(0, 4).join("; ") + (miss.length > 4 ? " …" : "") : " Open the rack to edit it."));
     }
-    if (!chain) { say("This Live cannot build racks from Max for Live (needs Live 12.3 or later)."); return; }
-    var n = 0, i;
-    if (tpl.stages) {
-        for (i = 0; i < tpl.stages.length; i++) {
-            var s = tpl.stages[i], d = insert(chain, s.device, n);
-            if (!d) { miss.push(s.device + " (Live refused it)"); continue; }
-            n++;
-            rename(d, s.name);
-            for (var k = 0; k < s.set.length; k++) apply(d, s.set[k], miss, s.name);
-            var on = find(d, ["Device On"]);
-            if (on) on.set("value", s.on ? 1 : 0);
+
+    function setupRack() {
+        var t = track(), idx = myIndex(t), old = ours(t, idx);
+        if (old) { try { t.call("delete_device", idx - 1); } catch (e) { } idx = myIndex(t); }
+        var rack = insert(t, "Audio Effect Rack", idx), chain = null;
+        if (rack) {
+            rename(rack, RACK);
+            clearRack(rack, miss);                    // Live loads the user's default rack preset: start empty
+            if (!rack.getcount("chains")) {
+                try { rack.call("insert_chain", 0); } catch (e) { }
+                if (!rack.getcount("chains")) { try { rack.call("insert_chain"); } catch (e2) { } }
+            }
+            chain = rack.getcount("chains") ? new LiveAPI(rack.unquotedpath + " chains 0") : null;
+            if (chain) rename(chain, tpl.name || "chain");
         }
-        try { readCard(); } catch (e) { }          // the card as it is in Live right now
-        followCard(true);
-    } else {
-        n = restore(chain, tpl.devices || [], miss);
+        if (!chain) {
+            st.building = false;
+            st.buildTask = null;
+            if (wasPlaying) { try { song.call("continue_playing"); } catch (e) { } }
+            say("This Live cannot build racks from Max for Live (needs Live 12.3 or later).");
+            return;
+        }
+        var chainPath = chain.unquotedpath;
+        if (tpl.stages) {
+            var stageIdx = 0, builtCount = 0;
+            function nextStage() {
+                if (stageIdx >= tpl.stages.length) { finishBuild(builtCount); return; }
+                var chNow = new LiveAPI(chainPath);
+                var s = tpl.stages[stageIdx++];
+                var d = insert(chNow, s.device, builtCount);
+                if (!d) {
+                    miss.push(s.device + " (Live refused it)");
+                } else {
+                    builtCount++;
+                    rename(d, s.name);
+                    for (var k = 0; k < s.set.length; k++) apply(d, s.set[k], miss, s.name);
+                    var on = find(d, ["Device On"]);
+                    if (on) on.set("value", s.on ? 1 : 0);
+                }
+                if (stageIdx < tpl.stages.length) scheduleBuildStep(nextStage, 65);
+                else finishBuild(builtCount);
+            }
+            scheduleBuildStep(nextStage, 65);
+        } else {
+            var devs = tpl.devices || [], devIdx = 0, restoredCount = 0;
+            function nextSavedDevice() {
+                if (devIdx >= devs.length) { finishBuild(restoredCount); return; }
+                var chNow = new LiveAPI(chainPath);
+                restoredCount += restore(chNow, [devs[devIdx++]], miss, chNow.getcount("devices"));
+                if (devIdx < devs.length) scheduleBuildStep(nextSavedDevice, 65);
+                else finishBuild(restoredCount);
+            }
+            if (devs.length) scheduleBuildStep(nextSavedDevice, 65);
+            else finishBuild(0);
+        }
     }
-    say("Built " + (tpl.name || "the chain") + ": " + n + " devices in " + RACK + ", ceiling " + st.card.ceiling + " dB." +
-        (miss.length ? " Not set: " + miss.slice(0, 4).join("; ") + (miss.length > 4 ? " …" : "") : " Open the rack to edit it."));
+
+    if (wasPlaying) scheduleBuildStep(setupRack, 65);
+    else setupRack();
 }
-function restore(parent, devs, miss) {     // a saved template: devices with every value, racks with their chains
-    var n = 0;
+function restore(parent, devs, miss, startAt) {     // a saved template: devices with every value, racks with their chains
+    var n = 0, base = (startAt !== undefined) ? startAt : 0;
     for (var i = 0; i < devs.length; i++) {
-        var s = devs[i], want = INSERT_NAMES[s.cls] || s.cls, d = insert(parent, want, n);
+        var s = devs[i], want = INSERT_NAMES[s.cls] || s.cls, d = insert(parent, want, base + n);
         if (!d) { miss.push((s.name || s.cls) + " (Live refused it)"); continue; }
         n++;
         if (s.name) rename(d, s.name);
         if (s.chains && parseInt(d.get("can_have_chains"))) {
             clearRack(d, miss);                            // a default rack preset may have filled it
-            var reuse = d.getcount("chains") == 1 &&       // one empty chain left: use it first
-                new LiveAPI(d.unquotedpath + " chains 0").getcount("devices") == 0;
+            var existingChains = d.getcount("chains");
             for (var c = 0; c < s.chains.length; c++) {
-                var before = d.getcount("chains"), at = before;
-                if (c == 0 && reuse) at = 0;
-                else {
+                var at = c;
+                if (c >= existingChains) {
+                    var before = d.getcount("chains");
+                    at = before;
                     try { d.call("insert_chain", before); } catch (e) { }
                     if (d.getcount("chains") <= before) { try { d.call("insert_chain"); } catch (e2) { } }
                     if (d.getcount("chains") <= before) { miss.push((s.name || s.cls) + " chain " + (c + 1)); continue; }
                 }
                 var ch = new LiveAPI(d.unquotedpath + " chains " + at);
                 if (s.chains[c].name) rename(ch, s.chains[c].name);
-                restore(ch, s.chains[c].devices || [], miss);
+                restore(ch, s.chains[c].devices || [], miss, 0);
             }
         }
         var ps = params(d), byName = {};
@@ -679,22 +743,26 @@ def add_to_patch(P, thisdev, route_vals, blk_out, card_pres):
     for word, label, px, pw in (("build", "Build chain", x, 84), ("match", "Match target", x + 88, 84)):
         b = box("message", [1300 + px - x, 160, 70, 22], [px, 44, pw, 20], numinlets=2, numoutlets=1, outlettype=[""],
                 text=label, fontsize=10.0, bgcolor=[0.32, 0.30, 0.26, 1.0], textcolor=[0.95, 0.93, 0.89, 1.0])
-        w = P.add(f"t {word}", 1, 1, [""], x=1300 + px - x, y=190)
-        P.wire(b, 0, w, 0)
+        dfl = P.add("deferlow", 1, 1, [""], x=1300 + px - x, y=184)
+        w = P.add(f"t {word}", 1, 1, [""], x=1300 + px - x, y=208)
+        P.wire(b, 0, dfl, 0)
+        P.wire(dfl, 0, w, 0)
         P.wire(w, 0, js, 0)
-    te = box("textedit", [1200, 220, 120, 22], [x, 70, 124, 20], numinlets=1, numoutlets=4,
+    te = box("textedit", [1200, 236, 120, 22], [x, 70, 124, 20], numinlets=1, numoutlets=4,
              outlettype=["", "int", "", ""], parameter_enable=0, keymode=1, fontsize=10.0, text="",
              hint="template name, e.g. my master")
-    rt = P.add("route text", 1, 2, ["", ""], x=1200, y=250)
-    pn = P.add("prepend tplname", 1, 1, [""], x=1200, y=280)
+    rt = P.add("route text", 1, 2, ["", ""], x=1200, y=264)
+    pn = P.add("prepend tplname", 1, 1, [""], x=1200, y=292)
     P.wire(te, 0, rt, 0)
     P.wire(rt, 0, pn, 0)
     P.wire(rt, 1, pn, 0)
     P.wire(pn, 0, js, 0)
-    sv = box("message", [1340, 220, 50, 22], [x + 128, 70, 44, 20], numinlets=2, numoutlets=1, outlettype=[""],
+    sv = box("message", [1340, 236, 50, 22], [x + 128, 70, 44, 20], numinlets=2, numoutlets=1, outlettype=[""],
              text="Save", fontsize=10.0, bgcolor=[0.32, 0.30, 0.26, 1.0], textcolor=[0.95, 0.93, 0.89, 1.0])
-    ws = P.add("t save", 1, 1, [""], x=1340, y=250)
-    P.wire(sv, 0, ws, 0)
+    dfl_s = P.add("deferlow", 1, 1, [""], x=1340, y=264)
+    ws = P.add("t save", 1, 1, [""], x=1340, y=292)
+    P.wire(sv, 0, dfl_s, 0)
+    P.wire(dfl_s, 0, ws, 0)
     P.wire(ws, 0, js, 0)
     status = box("comment", [1200, 320, 170, 60], [x, 96, WIDTH, 70], numinlets=1, numoutlets=0, fontsize=9.0,
                  text="Build puts Live's own devices in a rack before this device; edit them freely.",

@@ -1,4 +1,6 @@
 """Unit tests for HypnoMix Studio's Low-Latency Monitoring Mode (js/low_latency.js)."""
+from __future__ import annotations
+
 import json
 import shutil
 import subprocess
@@ -345,6 +347,7 @@ const afterOn = {
   m0: { on: session.master.devices[0].on, enabled: session.master.devices[0].enabled, ll: !!session.master.devices[0]._llBypassed },
   m1: { on: session.master.devices[1].on, enabled: session.master.devices[1].enabled, ll: !!session.master.devices[1]._llBypassed },
   btnText: btnLowLatency.textContent,
+  btnTitle: btnLowLatency.title,
   btnOn: btnLowLatency.classList.contains('on'),
   btnAria: btnLowLatency.getAttribute('aria-pressed'),
   pluginCallsOn: mcpCalls.filter((c) => c.name === 'plugin_set_enabled'),
@@ -359,6 +362,7 @@ const afterOff = {
   g0: { on: session.tracks[2].devices[0].on, enabled: session.tracks[2].devices[0].enabled, ll: !!session.tracks[2].devices[0]._llBypassed },
   m1: { on: session.master.devices[1].on, enabled: session.master.devices[1].enabled, ll: !!session.master.devices[1]._llBypassed },
   btnText: btnLowLatency.textContent,
+  btnTitle: btnLowLatency.title,
   btnOn: btnLowLatency.classList.contains('on'),
   btnAria: btnLowLatency.getAttribute('aria-pressed'),
   pluginCallsAll: mcpCalls.filter((c) => c.name === 'plugin_set_enabled'),
@@ -399,7 +403,8 @@ console.log(JSON.stringify({ afterOn, afterOff }));
         self.assertAlmostEqual(on["summary"]["savedMs"], 18.0 + 24.0 + 42.7, places=1)
         self.assertTrue(on["btnOn"])
         self.assertEqual(on["btnAria"], "true")
-        self.assertEqual(on["btnText"], "LL · -85ms")
+        self.assertEqual(on["btnText"], "LL")
+        self.assertIn("(-85ms)", on["btnTitle"])
 
         # Exactly 3 plugin_set_enabled(false) calls on ON
         self.assertEqual(len(on["pluginCallsOn"]), 3)

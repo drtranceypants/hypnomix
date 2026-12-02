@@ -81,7 +81,9 @@ class LeftColumn(unittest.TestCase):
         a = read("js/assistant.js")
         self.assertIn("Math.max(150, Math.min(Math.max(180, ch - 120), v))", a)  # Library / AI Chat split
         app = read("js/app.js")
-        self.assertIn("Math.max(180, Math.min(Math.max(220, window.innerHeight - 260), v))", app)   # Devices height
+        self.assertIn("const minDevFit = () => Math.round(220 *", app)                               # Devices height floor
+        self.assertIn("const maxH = Math.max(minH + 20, window.innerHeight - 260);", app)            # Devices height ceiling
+        self.assertIn("return Math.round(Math.max(minH, Math.min(maxH, v)));", app)                  # Devices height clamp
         self.assertIn("dev-resize", read("css/app.css"))
 
 
@@ -116,7 +118,7 @@ class GuiAuditPolish(unittest.TestCase):
     def test_topbar_centers_view_tabs_without_cramping_song_title(self):
         app = read("css/app.css")
         self.assertIn(".topbar-row1", app)
-        self.assertRegex(app, r"\.topbar-row1 \{[^}]*justify-content: space-between;")
+        self.assertRegex(app, r"\.topbar-row1 \{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\);")
         self.assertRegex(app, r"\.transport \{[^}]*justify-content: space-between;")
 
     def test_v1_polish_additions_exist_and_are_wired(self):

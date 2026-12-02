@@ -9,11 +9,50 @@
   const HX = window.HX, S = HX.S, h = HX.h;
   const G = (HX.groups = { list: [], byBus: new Map(), byMember: new Map() });
   const POLL_MS = 3000;
+  const FOLD_STORE_KEY = 'hx.groups.folded';
   let sig = '', timer = null, busy = false;
   let userToggled = new Set();
 
+  function sessionFoldKey() {
+    return (S.session && (S.session.path || S.session.name)) || 'default';
+  }
+  function loadFoldStore() {
+    try {
+      if (typeof localStorage === 'undefined') return {};
+      return JSON.parse(localStorage.getItem(FOLD_STORE_KEY) || '{}') || {};
+    } catch (_) { return {}; }
+  }
+  function readSavedFold(g) {
+    if (!g) return undefined;
+    const store = loadFoldStore();
+    const perSess = store[sessionFoldKey()];
+    if (!perSess || typeof perSess !== 'object') return undefined;
+    if (g.groupId && perSess[g.groupId] !== undefined) return !!perSess[g.groupId];
+    if (g.busId && perSess[g.busId] !== undefined) return !!perSess[g.busId];
+    if (g.name && perSess[g.name] !== undefined) return !!perSess[g.name];
+    return undefined;
+  }
+  function saveFoldPref(g, folded) {
+    if (!g) return;
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const store = loadFoldStore();
+      const sk = sessionFoldKey();
+      const perSess = (store[sk] && typeof store[sk] === 'object') ? store[sk] : {};
+      if (g.groupId) perSess[g.groupId] = !!folded;
+      if (g.busId) perSess[g.busId] = !!folded;
+      if (g.name) perSess[g.name] = !!folded;
+      store[sk] = perSess;
+      localStorage.setItem(FOLD_STORE_KEY, JSON.stringify(store));
+    } catch (_) {}
+  }
+
   G.ofMember = (t) => (t && G.byMember.get(t.id)) || null;
   G.ofBus = (t) => (t && G.byBus.get(t.id)) || null;
+  G.members = function (t) {
+    const g = t && t.groupId ? t : G.ofBus(t);
+    return g ? (g.members || []).map((m) => HX.track(m.trackId)).filter(Boolean) : [];
+  };
   /* solo and mute on a group bus are set and cleared on its members in the same step (one undo), so no member stays lit behind the bus */
   G.withMembers = function (op, after) {
     if (op.param !== 'solo' && op.param !== 'mute') return [];
@@ -57,10 +96,25 @@
     try {
       const r = await HX.liveEngine.quiet('group_list');
       const groups = ((r && r.groups) || []).map(G.norm);
-      /* Collapse grouped tracks under their main group bus by default on session load/import
-         unless the user has explicitly unfolded that group in this session. */
+      /* Read per-group initial fold state from engine metadata (groupFolded), honoring saved user
+         localStorage preferences and explicit in-session toggles, defaulting to folded otherwise. */
+      const metaFolded = HX.liveEngine && HX.liveEngine.meta && HX.liveEngine.meta.groupFolded;
       for (const g of groups) {
-        if (g.busId && (g.members || []).length > 0 && !userToggled.has(g.groupId)) {
+        if (!g.busId || (g.members || []).length === 0) continue;
+        if (userToggled.has(g.groupId)) {
+          const prev = G.list.find((x) => x.groupId === g.groupId);
+          if (prev) g.folded = !!prev.folded;
+          continue;
+        }
+        const saved = readSavedFold(g);
+        if (saved !== undefined) {
+          g.folded = !!saved;
+        } else if (metaFolded && typeof metaFolded === 'object') {
+          if (g.busId && metaFolded[g.busId] !== undefined) g.folded = !!metaFolded[g.busId];
+          else if (g.groupId && metaFolded[g.groupId] !== undefined) g.folded = !!metaFolded[g.groupId];
+          else if (g.name && metaFolded[g.name] !== undefined) g.folded = !!metaFolded[g.name];
+          else g.folded = true;
+        } else {
           g.folded = true;
         }
       }
@@ -73,7 +127,13 @@
       return true;
     } catch (e) { return false; } finally { busy = false; }
   };
-  function poll() { clearTimeout(timer); timer = setTimeout(async () => { await G.read(); if (HX.mcp.connected) poll(); }, POLL_MS); }
+  function poll() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (!(HX.T && HX.T.playing) && (typeof document === 'undefined' || !document.hidden)) await G.read();
+      if (HX.mcp.connected) poll();
+    }, POLL_MS);
+  }
   HX.on('session', () => { sig = ''; userToggled = new Set(); G.list = []; G.byBus = new Map(); G.byMember = new Map(); if (G.available()) { G.read(); poll(); } addTool(); });
   HX.on('live', () => { if (G.available()) { G.read(); poll(); } else clearTimeout(timer); addTool(); });
 
@@ -81,14 +141,47 @@
   G.fold = async function (g, folded) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     userToggled.add(g.groupId);
-    const was = g.folded; g.folded = folded;
+    saveFoldPref(g, !!folded);
+    const was = g.folded; g.folded = !!folded;
     if (folded) G.keepVisible();
     HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
+    if (!HX.mcp || !HX.mcp.connected) return true;
     try {
-      const r = await HX.mcp.call('group_set', { group_id: g.groupId, folded });
-      g.folded = !!(r && r.group && r.group.folded);
-    } catch (e) { g.folded = was; HX.toast('Fold: ' + e.message, 3600); }
+      const r = await HX.mcp.call('group_set', { group_id: g.groupId, folded: !!folded });
+      if (r && r.group && typeof r.group.folded === 'boolean') g.folded = r.group.folded;
+    } catch (e) { g.folded = was; saveFoldPref(g, !!was); HX.toast('Fold: ' + e.message, 3600); }
     sig = ''; HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
+    return true;
+  };
+  G.toggleFold = function (busOrGroup) {
+    const g = typeof busOrGroup === 'string'
+      ? (G.byBus.get(busOrGroup) || G.list.find((x) => x.groupId === busOrGroup))
+      : (busOrGroup && busOrGroup.groupId ? busOrGroup : G.ofBus(busOrGroup));
+    if (!g) return Promise.resolve(false);
+    return G.fold(g, !g.folded);
+  };
+  G.foldAll = async function (foldedBool) {
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    const target = !!foldedBool;
+    const targets = G.list.filter((g) => g && g.busId && (g.members || []).length > 0);
+    if (!targets.length) return false;
+    for (const g of targets) {
+      userToggled.add(g.groupId);
+      saveFoldPref(g, target);
+      g.folded = target;
+    }
+    if (target) G.keepVisible();
+    HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
+    if (HX.mcp && HX.mcp.connected) {
+      for (const g of targets) {
+        try {
+          const r = await HX.mcp.call('group_set', { group_id: g.groupId, folded: target });
+          if (r && r.group && typeof r.group.folded === 'boolean') g.folded = r.group.folded;
+        } catch (e) {}
+      }
+      sig = ''; HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
+    }
+    return true;
   };
 
   /* ── group shared flags (VCA-like linking) and member add / remove ── */
@@ -257,7 +350,8 @@
       const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
       const un = h('button.grp-x', { 'aria-label': 'Ungroup ' + g.name, 'data-info': 'Ungroup ' + g.name + ': its tracks go to the master again, the group bus goes', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.ungroup(g); } }, 'Ungroup');
-      el.append(menuBtn, un);
+      if (nameRow) nameRow.append(menuBtn, un);
+      else el.append(menuBtn, un);
       return;
     }
     if (G.ofMember(t)) el.classList.add('th-member');

@@ -8,7 +8,12 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, body, input, pal, tagEl, modeEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
+  const MOD = IS_MAC ? '⌘' : 'Ctrl+';
+  const ALT_MOD = IS_MAC ? '⌥⌘' : 'Ctrl+Alt+';
+  let root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  let soloChatExpanded = false;
+  let awaitingReplyPopup = false;
   const msgs = []; // { role, html | card }
   const cards = [];
 
@@ -20,7 +25,12 @@
     touchesParam(tid, di, pi) { return pendingOps().some((o) => o.trackId === tid && o.param === 'devParam' && o.key[0] === di && o.key[1] === pi); },
     /* the value a pending change would set, or null (the mixer draws a dashed mark there) */
     target(tid, param) { const o = pendingOps().find((o) => o.trackId === tid && o.param === param); return o ? o.after : null; },
-    clipGain(cid) { const o = pendingOps().find((o) => o.param === 'clipGain' && o.key === cid); return o ? HX.findClip(cid).clip.gainDb : null; },
+    clipGain(cid) {
+      const o = pendingOps().find((o) => o.param === 'clipGain' && o.key === cid);
+      if (!o) return null;
+      const hit = HX.findClip(cid);
+      return hit && hit.clip ? hit.clip.gainDb : null;
+    },
   };
 
   HX.mountAssistant = function () {
@@ -28,53 +38,113 @@
     root.innerHTML = '';
     modeEl = h('span.as-mode', { hidden: true });
     tagEl = h('span.demo-tag', { hidden: true, 'data-info': 'Scripted demo replies. The edits they propose are real ops.' }, 'DEMO');
+    let suppressTitleClickUntil = 0;
     const titleBtn = h('button.t.as-title-btn', {
       type: 'button',
-      title: 'Click to minimize Assistant · ⌥⌘A brings it back',
-      'aria-label': 'Minimize Assistant',
-      'data-info': 'Click Assistant to minimize · ⌥⌘A brings it back',
-      onclick: () => HX.toggleDock && HX.toggleDock(),
+      title: 'Click to expand / collapse Assistant prompts · drag header to float (' + ALT_MOD + 'A toggles)',
+      'aria-label': 'Expand or collapse Assistant',
+      'data-info': 'Click to expand Assistant & show AI suggestion prompts (or drag top border up) · drag header to float',
+      onclick: () => {
+        if (performance && performance.now && performance.now() < suppressTitleClickUntil) return;
+        const appEl = HX.$('#app');
+        if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) {
+          HX.setSoloAssistantExpanded(true);
+          return;
+        }
+        if (isReviewCompactEligible() && soloChatExpanded && HX.setSoloAssistantExpanded) {
+          HX.setSoloAssistantExpanded(false);
+          return;
+        }
+        HX.toggleDock && HX.toggleDock();
+      },
     }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
+    expandBtn = h('button.as-float-btn.as-expand-btn#asExpandBtn', {
+      type: 'button',
+      title: 'Show or collapse Assistant response drawer',
+      'aria-label': 'Expand or collapse Assistant drawer',
+      'aria-expanded': 'false',
+      'data-info': 'Expand or collapse the bottom Assistant response drawer',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(!soloChatExpanded);
+      },
+    }, '▴');
+    workingPill = h('span.as-working-pill', { hidden: true }, 'Thinking…');
+    const floatBtn = h('button.as-float-btn#asFloatBtn', {
+      type: 'button',
+      title: 'Float or dock AI Assistant window — drag header anywhere',
+      'aria-label': 'Float or dock AI Assistant window',
+      'aria-pressed': 'false',
+      'data-info': 'Float or dock AI Assistant window (drag header anywhere; double-click header to dock)',
+      onclick: (e) => { e.stopPropagation(); HX.toggleAssistantFloat && HX.toggleAssistantFloat(); },
+    }, '⤢');
     const menuBtn = h('button.as-menu-btn#asMenuBtn', {
       type: 'button', 'aria-haspopup': 'menu',
-      title: 'Assistant menu: Chat, Undo History, Engine Log, Move to bottom bar / sidebar & Minimize',
-      'data-info': 'Switch between AI Chat, Undo History, Engine Log, or change Assistant layout',
+      title: 'Assistant menu: Chat, Undo History, Engine Log, Float / Dock & Minimize',
+      'data-info': 'Switch between AI Chat, Undo History, Engine Log, or float/dock Assistant window',
       onclick: (e) => {
         e.stopPropagation();
         if (!HX.openContextMenu) return;
         const r = menuBtn.getBoundingClientRect ? menuBtn.getBoundingClientRect() : { left: e.clientX, bottom: e.clientY };
         const curTab = tab || 'chat';
-        const isBot = !!(HX.$('#app') && HX.$('#app').classList.contains('as-bottom-dock'));
+        const appEl = HX.$('#app');
+        const isBot = !!(appEl && appEl.classList.contains('as-bottom-dock'));
+        const isFloat = !!(appEl && appEl.classList.contains('as-floating'));
         HX.openContextMenu(r.left, r.bottom + 4, [
           { header: R.on ? 'Assistant · Live' : 'Assistant · Demo' },
           { label: 'AI Chat', checked: curTab === 'chat', run: () => setTab('chat') },
           { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
-          { label: isBot ? 'Move to sidebar' : 'Move to bottom bar', run: () => HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock() },
+          { label: isFloat ? 'Dock window' : 'Float window', checked: isFloat, run: () => HX.toggleAssistantFloat && HX.toggleAssistantFloat() },
+          { label: isBot ? 'Move to sidebar' : 'Move to bottom bar', run: () => { if (isFloat && HX.toggleAssistantFloat) HX.toggleAssistantFloat(false); HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(); } },
         ], 'Assistant menu');
       },
     }, 'Menu ▾');
     const minBtn = h('button.as-min-btn#asMinBtn', {
       type: 'button',
-      title: 'Minimize Assistant (⌥⌘A)',
+      title: 'Minimize Assistant (' + ALT_MOD + 'A)',
       'aria-label': 'Minimize Assistant',
-      'data-info': 'Minimize AI Chat · ⌥⌘A brings it back',
+      'data-info': 'Minimize AI Chat · ' + ALT_MOD + 'A brings it back',
       onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
     }, '−');
-    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, menuBtn, minBtn);
+    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, expandBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
     body = h('div.as-body');
     root.append(body);
     pal = h('div.palette', { hidden: true });
-    input = h('input', { placeholder: 'Ask, or type a command…', spellcheck: 'false', 'data-info': 'Command palette + chat · ⌘K · ↑↓ choose · ⏎ run · Esc close' });
-    const inputWrap = h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, '⌘K')));
+    input = h('input', {
+      placeholder: 'Ask, or type a command…',
+      spellcheck: 'false',
+      'data-info': 'Command palette + chat · ' + MOD + 'K · click to expand AI suggestion prompts · ↑↓ choose · ⏎ run · Esc close',
+      onfocus: () => {
+        const appEl = HX.$('#app');
+        if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) {
+          HX.setSoloAssistantExpanded(true);
+        }
+      },
+      onclick: () => {
+        const appEl = HX.$('#app');
+        if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) {
+          HX.setSoloAssistantExpanded(true);
+        }
+      },
+    });
+    const inputWrap = h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, MOD + 'K')));
     root.append(inputWrap);
     bindInput();
     setTag();
     /* the splitter between Library (above) and AI Chat (below): AI Chat ALWAYS defaults to the exact height of the
        bottom Devices/Clip bar unless the user explicitly resizes it (persisted in assistantUserH); double-click snaps back */
     const app = HX.$('#app'), col = HX.$('#sidecol') || root.parentElement;
+    const getScale = () => (HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50);
+    const measureChromeH = (sel, fallback) => {
+      const el = HX.$(sel);
+      if (!el || !el.getBoundingClientRect) return fallback;
+      if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'none') return 0;
+      const hv = el.getBoundingClientRect().height;
+      return hv > 0 ? hv : fallback;
+    };
     const measureBottomBarHeight = () => {
       const dev = HX.$('#devices');
       const devH = dev && dev.getBoundingClientRect ? Math.round(dev.getBoundingClientRect().height) : 0;
@@ -83,30 +153,41 @@
         const raw = parseFloat(getComputedStyle(app).getPropertyValue('--bottom-h'));
         if (Number.isFinite(raw) && raw >= 150) return Math.round(raw);
       }
-      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.50;
+      const sc = getScale();
       return Math.round(Math.max(248, Math.min(340, 210 * sc)));
     };
+    const clampAs = (v) => {
+      const sc = getScale();
+      const ch = (col && col.getBoundingClientRect && col.getBoundingClientRect().height) || (typeof window !== 'undefined' && window.innerHeight) || 720;
+      const minH = Math.round(150 * Math.min(1.2, Math.max(0.85, sc)));
+      const minLib = Math.round(130 * Math.min(1.15, Math.max(0.85, sc)));
+      const maxH = Math.max(minH, Math.floor(ch - minLib));
+      return Math.round(Math.max(minH, Math.min(maxH, v)));
+    };
+    const clampSoloH = (v) => {
+      const sc = getScale();
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      const appH = measureChromeH('.appbar', Math.round(28 * sc));
+      const topH = (app && app.classList.contains('top-min')) ? 0 : measureChromeH('.topbar', Math.round(66 * sc));
+      const stH = measureChromeH('footer.status', Math.round(28 * sc));
+      const minH = Math.round(140 * Math.min(1.2, Math.max(0.85, sc)));
+      const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH - Math.round(180 * Math.min(1.15, sc))));
+      return Math.round(Math.max(minH, Math.min(maxH, v)));
+    };
     const fitDefaultHeight = () => {
-      if (!col || !app || app.classList.contains('as-bottom-dock')) return 0;
-      const ch = (col.getBoundingClientRect && col.getBoundingClientRect().height) || window.innerHeight || 720;
-      const target = measureBottomBarHeight();
-      const maxDefault = Math.max(180, Math.round(ch - 120));
-      const fitted = Math.max(180, Math.min(maxDefault, target));
+      if (!col || !app || app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating')) return 0;
+      const fitted = clampAs(measureBottomBarHeight());
       if (col.style && col.style.setProperty) col.style.setProperty('--as-default-h', fitted + 'px');
       return fitted;
     };
-    const clampAs = (v) => {
-      const ch = (col && col.getBoundingClientRect().height) || window.innerHeight || 720;
-      return Math.round(Math.max(150, Math.min(Math.max(180, ch - 120), v)));
+    const isBottomSolo = () => {
+      if (!app || !app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating')) return false;
+      const view = (S.ui && S.ui.view) || '';
+      return app.classList.contains('bottom-min') || view === 'review' || view === 'record' || view === 'dj';
     };
-    if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => fitDefaultHeight());
-      if (col) ro.observe(col);
-      const dev = HX.$('#devices');
-      if (dev) ro.observe(dev);
-    }
     const setAppVar = (name, val) => {
       if (!app || !app.style) return;
+      if (typeof app.style.getPropertyValue === 'function' && app.style.getPropertyValue(name) === val) return;
       if (typeof app.style.setProperty === 'function') app.style.setProperty(name, val);
       else app.style[name] = val;
     };
@@ -115,28 +196,119 @@
       if (typeof app.style.removeProperty === 'function') app.style.removeProperty(name);
       else delete app.style[name];
     };
+    let bottomRow = null;
+    const clampBotW = (w) => {
+      const sc = getScale();
+      const row = bottomRow || HX.$('#bottomRow');
+      const rowW = (row && row.getBoundingClientRect && row.getBoundingClientRect().width)
+        || (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      const minW = Math.round(240 * Math.min(1.2, Math.max(0.85, sc)));
+      const minDevW = Math.round(260 * Math.min(1.15, Math.max(0.85, sc)));
+      const maxW = Math.max(minW, Math.floor(rowW - minDevW));
+      return Math.round(Math.max(minW, Math.min(maxW, w)));
+    };
+    const reclampDocked = () => {
+      if (!app) return;
+      const savedAsVal = HX.prefs ? HX.prefs.get('assistantUserH', null) : null;
+      if (savedAsVal != null && Number.isFinite(Number(savedAsVal)) && Number(savedAsVal) >= 100 && Number(savedAsVal) <= 1600) {
+        setAppVar('--as-h', clampAs(Number(savedAsVal)) + 'px');
+      }
+      const savedSoloVal = HX.prefs ? HX.prefs.get('assistantSoloH', null) : null;
+      if (savedSoloVal != null && Number.isFinite(Number(savedSoloVal)) && Number(savedSoloVal) >= 100 && Number(savedSoloVal) <= 1200) {
+        setAppVar('--as-solo-h', clampSoloH(Number(savedSoloVal)) + 'px');
+      }
+      if (app.classList.contains('as-bottom-dock')) {
+        const savedBotW = HX.prefs ? HX.prefs.get('assistantBotW', null) : null;
+        if (savedBotW != null && Number.isFinite(Number(savedBotW)) && Number(savedBotW) >= 150 && Number(savedBotW) <= 1600) {
+          setAppVar('--as-bot-w', clampBotW(Number(savedBotW)) + 'px');
+        }
+      }
+    };
+    let asRo = null;
+    if (typeof ResizeObserver === 'function') {
+      let asRoRaf = 0;
+      asRo = new ResizeObserver(() => {
+        if (asRoRaf) return;
+        const run = () => { asRoRaf = 0; fitDefaultHeight(); reclampDocked(); };
+        if (typeof requestAnimationFrame === 'function') asRoRaf = requestAnimationFrame(run);
+        else run();
+      });
+      if (col) asRo.observe(col);
+      const dev = HX.$('#devices');
+      if (dev) asRo.observe(dev);
+    }
     const savedAs = HX.prefs ? HX.prefs.get('assistantUserH', null) : null;
     if (savedAs && savedAs >= 150 && savedAs <= 1600) {
       setAppVar('--as-h', clampAs(savedAs) + 'px');
     } else {
       rmAppVar('--as-h');
     }
-    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: match bottom bar height', role: 'separator', 'aria-orientation': 'horizontal' });
-    vResizer.ondblclick = () => { rmAppVar('--as-h'); HX.prefs && HX.prefs.set('assistantUserH', null); fitDefaultHeight(); };
+    const savedSoloH = HX.prefs ? HX.prefs.get('assistantSoloH', null) : null;
+    if (savedSoloH && savedSoloH >= 140 && savedSoloH <= 1200) {
+      setAppVar('--as-solo-h', clampSoloH(savedSoloH) + 'px');
+    } else {
+      rmAppVar('--as-solo-h');
+    }
+    const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
+    vResizer.ondblclick = () => {
+      if (app && app.classList.contains('as-bottom-dock')) {
+        rmAppVar('--as-solo-h');
+        HX.prefs && HX.prefs.set('assistantSoloH', null);
+        if (isReviewCompactEligible()) {
+          soloChatExpanded = !soloChatExpanded;
+          syncSoloCompactState();
+        }
+      } else {
+        rmAppVar('--as-h');
+        HX.prefs && HX.prefs.set('assistantUserH', null);
+        fitDefaultHeight();
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+    };
     vResizer.onpointerdown = (e) => {
-      if (e.button !== 0 || app.classList.contains('as-bottom-dock')) return;
+      if (e.button !== 0 || (app && app.classList.contains('as-floating'))) return;
+      const solo = isBottomSolo();
+      if (app && app.classList.contains('as-bottom-dock') && !solo) return;
       e.preventDefault();
+      e.stopPropagation();
       vResizer.classList.add('dragging');
       const startY = e.clientY, startH = root.getBoundingClientRect().height;
-      const move = (ev) => { setAppVar('--as-h', clampAs(startH + (startY - ev.clientY)) + 'px'); HX.arrange.dirty = true; };
+      const inReview = isReviewCompactEligible();
+      const move = (ev) => {
+        const nextH = startH + (startY - ev.clientY);
+        if (solo) {
+          if (inReview) {
+            if (nextH < 68) {
+              if (soloChatExpanded) {
+                soloChatExpanded = false;
+                syncSoloCompactState();
+              }
+              return;
+            }
+            if (!soloChatExpanded) {
+              soloChatExpanded = true;
+              syncSoloCompactState();
+            }
+          }
+          setAppVar('--as-solo-h', clampSoloH(nextH) + 'px');
+        } else {
+          setAppVar('--as-h', clampAs(nextH) + 'px');
+        }
+        if (HX.arrange) HX.arrange.dirty = true;
+      };
       const up = () => {
         vResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        if (HX.prefs) HX.prefs.set('assistantUserH', Math.round(root.getBoundingClientRect().height));
+        window.removeEventListener('pointercancel', up);
+        if (HX.prefs && !(inReview && !soloChatExpanded)) {
+          const hNow = Math.round(root.getBoundingClientRect().height);
+          if (hNow >= 140) HX.prefs.set(solo ? 'assistantSoloH' : 'assistantUserH', solo ? clampSoloH(hNow) : clampAs(hNow));
+        }
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     };
     root.append(vResizer);
 
@@ -144,32 +316,248 @@
     const wResizer = h('div.as-w-resize', { title: 'Drag right or left to widen AI Chat across the bottom bar · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
     wResizer.ondblclick = () => { rmAppVar('--as-bot-w'); HX.prefs && HX.prefs.set('assistantBotW', null); };
     wResizer.onpointerdown = (e) => {
-      if (e.button !== 0 || !app.classList.contains('as-bottom-dock')) return;
+      if (e.button !== 0 || !app || !app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating')) return;
       e.preventDefault();
       wResizer.classList.add('dragging');
       const startX = e.clientX, startW = root.getBoundingClientRect().width;
-      const clampW = (w) => Math.round(Math.max(240, Math.min(Math.max(320, window.innerWidth - 260), w)));
-      const move = (ev) => { setAppVar('--as-bot-w', clampW(startW + (ev.clientX - startX)) + 'px'); };
+      const move = (ev) => { setAppVar('--as-bot-w', clampBotW(startW + (ev.clientX - startX)) + 'px'); };
       const up = () => {
         wResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        if (HX.prefs) HX.prefs.set('assistantBotW', Math.round(root.getBoundingClientRect().width));
+        window.removeEventListener('pointercancel', up);
+        const wNow = clampBotW(root.getBoundingClientRect().width);
+        setAppVar('--as-bot-w', wNow + 'px');
+        if (HX.prefs) HX.prefs.set('assistantBotW', wNow);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     };
     root.append(wResizer);
 
-    let bottomRow = null;
+    /* Floating window rect, header drag & 4-edge + SE corner resize across ALL 6 views */
+    const floatMinDims = () => {
+      const sc = getScale();
+      return {
+        minW: Math.round(280 * Math.min(1.25, Math.max(0.85, sc))),
+        minH: Math.round(200 * Math.min(1.25, Math.max(0.85, sc))),
+      };
+    };
+    const floatMinY = () => {
+      const sc = getScale();
+      return Math.max(28, Math.round(measureChromeH('.appbar', Math.round(28 * sc)) + 4));
+    };
+    const clampFloatRect = (rect) => {
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      const { minW, minH } = floatMinDims();
+      const topFloor = floatMinY();
+      const bottomPad = 12;
+      const maxW = Math.max(minW, vw - 12);
+      const maxH = Math.max(minH, vh - topFloor - bottomPad);
+      const w = Math.round(Math.max(minW, Math.min(maxW, Number(rect && rect.w) || 400)));
+      const hVal = Math.round(Math.max(minH, Math.min(maxH, Number(rect && rect.h) || 380)));
+      const x = Math.round(Math.max(6, Math.min(Math.max(6, vw - w - 6), Number(rect && rect.x) || Math.round((vw - w) / 2))));
+      const maxY = Math.max(topFloor, vh - hVal - bottomPad);
+      const y = Math.round(Math.max(topFloor, Math.min(maxY, Number(rect && rect.y) || Math.round((vh - hVal) / 2))));
+      return { x, y, w, h: hVal };
+    };
+    let floatRect = clampFloatRect((HX.prefs && HX.prefs.get('asFloatRect', null)) || {
+      x: Math.max(24, ((typeof window !== 'undefined' && window.innerWidth) || 1280) - 430),
+      y: Math.max(88, ((typeof window !== 'undefined' && window.innerHeight) || 800) - 460),
+      w: 400,
+      h: 380,
+    });
+    const applyFloatRect = (rect) => {
+      floatRect = clampFloatRect(rect);
+      if (!root.style) return;
+      root.style.left = floatRect.x + 'px';
+      root.style.top = floatRect.y + 'px';
+      root.style.width = floatRect.w + 'px';
+      root.style.height = floatRect.h + 'px';
+    };
+    const clearFloatRectStyle = () => {
+      if (!root.style) return;
+      root.style.left = '';
+      root.style.top = '';
+      root.style.width = '';
+      root.style.height = '';
+    };
+    const saveFloatRect = () => {
+      if (HX.prefs) HX.prefs.set('asFloatRect', { x: floatRect.x, y: floatRect.y, w: floatRect.w, h: floatRect.h });
+    };
+
+    const dockBackToContainer = () => {
+      if (!app || !col) return;
+      if (app.classList.contains('as-bottom-dock') && bottomRow) {
+        const hd = bottomRow.querySelector('.dev-resize');
+        const dev = HX.$('#devices');
+        if (dev && hd) bottomRow.append(root, dev, hd);
+        else bottomRow.prepend(root);
+      } else {
+        col.append(root);
+      }
+    };
+
+    const setFloating = (on, opts) => {
+      if (!app) return;
+      const want = !!on;
+      const o = opts || {};
+      if (want) {
+        if (!o.rect && !app.classList.contains('as-floating')) {
+          const curR = root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+          if (curR && curR.width >= 200 && curR.height >= 150) {
+            floatRect = clampFloatRect({
+              x: curR.left,
+              y: curR.top,
+              w: Math.max(320, Math.min(540, curR.width)),
+              h: Math.max(260, Math.min(520, curR.height)),
+            });
+          }
+        } else if (o.rect) {
+          floatRect = clampFloatRect(o.rect);
+        }
+        app.classList.remove('dock-min', 'as-clip-hide', 'as-view-hide');
+        if (HX.prefs && !o.skipSave) HX.prefs.set('dockMin', false);
+        app.classList.add('as-floating');
+        app.append(root);
+        applyFloatRect(floatRect);
+      } else {
+        app.classList.remove('as-floating');
+        clearFloatRectStyle();
+        dockBackToContainer();
+        fitDefaultHeight();
+        reclampDocked();
+      }
+      if (floatBtn) {
+        floatBtn.classList.toggle('on', want);
+        floatBtn.setAttribute('aria-pressed', String(want));
+        floatBtn.textContent = want ? '↙' : '⤢';
+        floatBtn.title = want ? 'Dock AI Assistant window back to layout (or double-click header)' : 'Float or dock AI Assistant window — drag header anywhere';
+      }
+      if (!o.skipSave && HX.prefs) HX.prefs.set('asFloating', want);
+      if (HX.syncPanelToggles) HX.syncPanelToggles();
+      if (HX.arrange) HX.arrange.dirty = true;
+    };
+    HX.toggleAssistantFloat = (force, opts) => setFloating(typeof force === 'boolean' ? force : !(app && app.classList.contains('as-floating')), opts);
+
+    /* Header pointer drag: drags when floating, OR auto-undocks into floating window when dragged > 7px from ANY dock */
+    headEl.ondblclick = (e) => {
+      if (e.target && e.target.closest && e.target.closest('#asFloatBtn, #asMenuBtn, #asMinBtn')) return;
+      if (app && app.classList.contains('as-floating')) {
+        setFloating(false);
+        HX.toast && HX.toast('Assistant docked', 1400);
+      }
+    };
+    headEl.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('#asFloatBtn, #asMenuBtn, #asMinBtn, input, select')) return;
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      const startX = e.clientX, startY = e.clientY;
+      const wasFloating = !!(app && app.classList.contains('as-floating'));
+      const curR = root.getBoundingClientRect ? root.getBoundingClientRect() : { left: floatRect.x, top: floatRect.y, width: floatRect.w, height: floatRect.h };
+      const initW = wasFloating ? floatRect.w : Math.max(320, Math.min(540, Math.round(curR.width || 400)));
+      const initH = wasFloating ? floatRect.h : Math.max(260, Math.min(520, Math.round(curR.height || 360)));
+      const relX = curR.width > 0 ? Math.max(0, Math.min(1, (startX - curR.left) / curR.width)) : 0.5;
+      const relY = Math.max(8, Math.min(28, startY - curR.top));
+      let baseX = wasFloating ? floatRect.x : Math.round(startX - relX * initW);
+      let baseY = wasFloating ? floatRect.y : Math.round(startY - relY);
+      let dragging = false;
+
+      const move = (ev) => {
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (!dragging) {
+          if (Math.hypot(dx, dy) <= 7) return;
+          dragging = true;
+          headEl.classList.add('dragging');
+          if (!wasFloating) {
+            setFloating(true, { rect: { x: baseX, y: baseY, w: initW, h: initH }, skipSave: false });
+          }
+        }
+        applyFloatRect({ x: baseX + dx, y: baseY + dy, w: floatRect.w, h: floatRect.h });
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        headEl.classList.remove('dragging');
+        if (dragging) {
+          if (performance && performance.now) suppressTitleClickUntil = performance.now() + 180;
+          saveFloatRect();
+        }
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    };
+
+    /* 4-edge & bottom-right corner resize handles for floating Assistant window */
+    [
+      ['se', 'nwse-resize'],
+      ['e', 'ew-resize'],
+      ['s', 'ns-resize'],
+      ['n', 'ns-resize'],
+      ['w', 'ew-resize'],
+    ].forEach(([edge]) => {
+      const rh = h('div.as-float-resize.as-float-resize-' + edge, { 'aria-hidden': 'true' });
+      rh.onpointerdown = (e) => {
+        if (e.button !== 0 || !app || !app.classList.contains('as-floating')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX, startY = e.clientY;
+        const r0 = Object.assign({}, floatRect);
+        const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+        const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+        const { minW, minH } = floatMinDims();
+        const topFloor = floatMinY();
+        const move = (ev) => {
+          const dx = ev.clientX - startX, dy = ev.clientY - startY;
+          let { x, y, w, h: hv } = r0;
+          if (edge.includes('e')) w = Math.max(minW, Math.min(vw - x - 6, r0.w + dx));
+          if (edge.includes('s')) hv = Math.max(minH, Math.min(vh - y - 12, r0.h + dy));
+          if (edge.includes('w')) {
+            const nx = Math.max(6, Math.min(r0.x + r0.w - minW, r0.x + dx));
+            w = r0.w + (r0.x - nx);
+            x = nx;
+          }
+          if (edge.includes('n')) {
+            const ny = Math.max(topFloor, Math.min(r0.y + r0.h - minH, r0.y + dy));
+            hv = r0.h + (r0.y - ny);
+            y = ny;
+          }
+          applyFloatRect({ x, y, w, h: hv });
+        };
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', up);
+          saveFloatRect();
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+      };
+      root.append(rh);
+    });
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', () => {
+        if (app && app.classList.contains('as-floating')) applyFloatRect(floatRect);
+        else reclampDocked();
+      });
+    }
+
     const setBottomDock = (on, skipSave) => {
       const want = !!on;
       const dev = HX.$('#devices');
       if (!dev || !col) return;
+      if (app && app.classList.contains('as-floating')) setFloating(false, { skipSave: true });
       if (want) {
         if (!bottomRow) {
           bottomRow = h('div.bottom-row#bottomRow');
           app.insertBefore(bottomRow, dev);
+          if (asRo) asRo.observe(bottomRow);
         }
         if (!skipSave && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
         if (!skipSave && app.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
@@ -178,10 +566,11 @@
         if (hd) bottomRow.append(hd);
         app.classList.add('as-bottom-dock');
         const savedW = HX.prefs ? HX.prefs.get('assistantBotW', null) : null;
-        if (savedW && savedW >= 240 && savedW <= 1400) app.style.setProperty('--as-bot-w', savedW + 'px');
+        if (savedW && savedW >= 150 && savedW <= 1600) setAppVar('--as-bot-w', clampBotW(savedW) + 'px');
       } else {
         app.classList.remove('as-bottom-dock');
         if (bottomRow) {
+          if (asRo && asRo.unobserve) asRo.unobserve(bottomRow);
           const hd = bottomRow.querySelector('.dev-resize');
           if (hd) dev.append(hd);
           app.insertBefore(dev, bottomRow);
@@ -190,15 +579,50 @@
           bottomRow = null;
         }
         fitDefaultHeight();
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight);
+        reclampDocked();
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { fitDefaultHeight(); reclampDocked(); });
       }
       if (!skipSave && HX.prefs) HX.prefs.set('asBottomDock', want);
+      syncSoloCompactState();
       if (HX.arrange) HX.arrange.dirty = true;
     };
     HX.toggleAssistantBottomDock = (force, skipSave) => setBottomDock(typeof force === 'boolean' ? force : !app.classList.contains('as-bottom-dock'), !!skipSave);
     let userForcedChatInClip = false;
     let userForcedChatInView = false;
+    const isReviewCompactEligible = () => {
+      if (!app || !app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating') || app.classList.contains('dock-min')) return false;
+      const view = (S.ui && S.ui.view) || (app.dataset && app.dataset.view) || '';
+      return view === 'review';
+    };
+    function syncSoloCompactState() {
+      if (!app || !root) return;
+      const inReviewBot = isReviewCompactEligible();
+      const compact = inReviewBot && !soloChatExpanded && tab === 'chat';
+      app.classList.toggle('as-solo-compact', compact);
+      root.classList.toggle('as-compact-bar', compact);
+      if (expandBtn) {
+        expandBtn.hidden = !inReviewBot;
+        expandBtn.textContent = soloChatExpanded ? '▾' : '▴';
+        expandBtn.setAttribute('aria-expanded', String(!!soloChatExpanded));
+      }
+      if (workingPill) workingPill.hidden = !(compact && (awaitingReplyPopup || R.busy));
+      if (HX.arrange) HX.arrange.dirty = true;
+    }
+    HX._syncAssistantCompact = syncSoloCompactState;
+    HX.setSoloAssistantExpanded = (on) => {
+      soloChatExpanded = !!on;
+      if (!soloChatExpanded) awaitingReplyPopup = false;
+      syncSoloCompactState();
+      if (soloChatExpanded && body) body.scrollTop = body.scrollHeight;
+    };
     const syncClipChatVisibility = () => {
+      if (app && app.classList.contains('as-floating')) {
+        app.classList.remove('as-view-hide', 'as-clip-hide', 'as-solo-compact');
+        root.classList.remove('as-compact-bar');
+        if (expandBtn) expandBtn.hidden = true;
+        if (HX.syncPanelToggles) HX.syncPanelToggles();
+        return;
+      }
       const view = (S.ui && S.ui.view) || '';
       const hideForView = view === 'record' || view === 'dj';
       if (!hideForView) userForcedChatInView = false;
@@ -208,6 +632,7 @@
       if (!inClip) userForcedChatInClip = false;
       const shouldHideClip = inClip && app.classList.contains('as-bottom-dock') && !userForcedChatInClip;
       app.classList.toggle('as-clip-hide', shouldHideClip);
+      syncSoloCompactState();
       if (HX.syncPanelToggles) HX.syncPanelToggles();
     };
     HX.showAssistantInClip = () => {
@@ -218,7 +643,15 @@
       if (HX.syncPanelToggles) HX.syncPanelToggles();
     };
     if (HX.on) {
-      HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitDefaultHeight); });
+      HX.on('scale', () => {
+        const run = () => {
+          fitDefaultHeight();
+          reclampDocked();
+          if (app && app.classList.contains('as-floating')) applyFloatRect(floatRect);
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+        else run();
+      });
       HX.on('bottom', syncClipChatVisibility);
       HX.on('view', syncClipChatVisibility);
     }
@@ -235,6 +668,8 @@
       fitDefaultHeight();
       const wantBot = HX.prefs ? HX.prefs.get('asBottomDock', true) : true;
       if (wantBot !== false) setBottomDock(true, true);
+      if (HX.prefs && HX.prefs.get('asFloating', false) === true) setFloating(true, { skipSave: true });
+      reclampDocked();
       syncClipChatVisibility();
     });
   };
@@ -245,6 +680,8 @@
       modeEl.textContent = t === 'history' ? 'History' : t === 'log' ? 'Log' : '';
       modeEl.hidden = t === 'chat';
     }
+    if (t !== 'chat' && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
+    else if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(soloChatExpanded);
     HX.syncPanelToggles && HX.syncPanelToggles();
     renderBody();
   }
@@ -267,8 +704,8 @@
       HX.arrange && (HX.arrange.dirty = true);
     });
   }
-  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };   /* the Devices / Clip panel at the bottom */
-  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };
+  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };   /* the Devices / Clip panel at the bottom */
+  HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };
 
   /* ── messages ── */
   function sys(text) { msgs.push({ role: 'sys', html: HX.esc(text) }); }
@@ -307,13 +744,37 @@
     const f = (v) => HX.fmtDb(v, true);
     switch (o.param) {
       case 'fader': name = 'Volume'; delta = HX.fmtDelta(a - b, ' dB'); b = f(b); a = f(a); break;
-      case 'send': name = 'Send → ' + t.sends.find((s) => s.index === o.key).name; delta = HX.fmtDelta(a - b, ' dB'); b = f(b); a = f(a); break;
+      case 'send': {
+        const s = t && Array.isArray(t.sends) ? t.sends.find((x) => x.index === o.key) : null;
+        name = 'Send → ' + (s ? s.name : ('Send #' + o.key));
+        delta = HX.fmtDelta(a - b, ' dB'); b = f(b); a = f(a);
+        break;
+      }
       case 'pan': name = 'Pan'; b = HX.fmtPan(b); a = HX.fmtPan(a); break;
       case 'mute': name = 'Mute'; b = b ? 'on' : 'off'; a = a ? 'on' : 'off'; break;
       case 'solo': name = 'Solo'; b = b ? 'on' : 'off'; a = a ? 'on' : 'off'; break;
-      case 'devOn': name = t.devices[o.key].name; b = b ? 'on' : 'off'; a = a ? 'on' : 'off'; break;
-      case 'devParam': { const d = t.devices[o.key[0]], p = d.params[o.key[1]]; name = d.name + ' · ' + p.n; delta = HX.fmtDelta(a - b, ' ' + p.unit); b = b + ' ' + p.unit; a = a + ' ' + p.unit; break; }
-      case 'clipGain': { const c = HX.findClip(o.key).clip; name = 'Clip gain · ' + c.name; delta = HX.fmtDelta(a - b, ' dB'); b = f(b) + ' dB'; a = f(a) + ' dB'; break; }
+      case 'devOn': {
+        const d = t && Array.isArray(t.devices) ? t.devices[o.key] : null;
+        name = d ? d.name : ('Device #' + o.key);
+        b = b ? 'on' : 'off'; a = a ? 'on' : 'off';
+        break;
+      }
+      case 'devParam': {
+        const d = t && Array.isArray(t.devices) ? t.devices[o.key[0]] : null;
+        const p = d && Array.isArray(d.params) ? d.params[o.key[1]] : null;
+        const u = (p && p.unit) || '';
+        name = (d ? d.name : 'Device') + ' · ' + (p ? p.n : ('Param #' + o.key[1]));
+        delta = HX.fmtDelta(a - b, ' ' + u);
+        b = b + ' ' + u; a = a + ' ' + u;
+        break;
+      }
+      case 'clipGain': {
+        const hit = HX.findClip(o.key);
+        const c = hit && hit.clip;
+        name = 'Clip gain · ' + (c ? c.name : (o.key || 'clip'));
+        delta = HX.fmtDelta(a - b, ' dB'); b = f(b) + ' dB'; a = f(a) + ' dB';
+        break;
+      }
     }
     return h('tr', null, h('td.tk', null, t ? t.name : '?'), h('td.pm', null, name), h('td.v', null, String(b)), h('td.arrow', null, '→'), h('td.v.after', null, String(a)), h('td.d', null, delta));
   }
@@ -330,7 +791,7 @@
     if (c.state === 'pending' && n) {
       const cb = h('input', { type: 'checkbox', onchange: (e) => (c.snapFirst = e.target.checked) });
       cb.checked = !!c.snapFirst;
-      el.append(h('div.card-o', null, h('label', null, cb, 'Save a snapshot first ', h('span.mono', null, 'session_quick_snapshot')), h('span', null, 'Approving makes one undo step in this view (⌘Z).')));
+      el.append(h('div.card-o', null, h('label', null, cb, 'Save a snapshot first ', h('span.mono', null, 'session_quick_snapshot')), h('span', null, 'Approving makes one undo step in this view (' + MOD + 'Z).')));
     }
     const foot = h('div.card-f');
     if (c.state === 'pending') {
@@ -339,10 +800,10 @@
       foot.append(h('span.note' + (c.audition && real ? '.live' : ''), c.audition && real ? { role: 'status', style: { color: 'var(--ai)', fontWeight: '600' } } : null, c.audition ? (real ? 'LIVE NOW: this really changes your open session while you listen. It is never saved: pressing Hear it again, Cancel or Approve puts it back first' : 'hearing it · temporary, not in undo') : 'nothing changes until you approve'));
       foot.append(h('button.btn.ai', { 'data-approve': '1', onclick: (e) => { if (tooSoon(e, c._seen)) return; approve(c); }, onkeydown: noRepeat }, 'Approve'), h('button.btn', { onclick: () => cancel(c) }, 'Cancel ', h('kbd', null, 'Esc')));
     } else if (c.state === 'done') {
-      foot.append(h('span.state', null, c.result || 'Applied · one undo step (⌘Z)'));
+      foot.append(h('span.state', null, c.result || 'Applied · one undo step (' + MOD + 'Z)'));
       const live = c.hist && S.history.includes(c.hist);
       if (c.hist && !live) foot.lastChild.textContent = S.future.includes(c.hist) ? 'Undone' : 'Applied · later undone or replaced';
-      if (live) foot.append(h('button.btn.ghost', { onclick: () => { if (S.history[S.history.length - 1] === c.hist) HX.undo(); else HX.toast('Undo the newer changes first (⌘Z)'); } }, 'Undo'));
+      if (live) foot.append(h('button.btn.ghost', { onclick: () => { if (S.history[S.history.length - 1] === c.hist) HX.undo(); else HX.toast('Undo the newer changes first (' + MOD + 'Z)'); } }, 'Undo'));
     } else foot.append(h('span.state', null, 'Cancelled · nothing changed'));
     el.append(foot);
     return el;
@@ -684,6 +1145,13 @@
     const changed = full || st.items.length || on !== R.on || st.busy !== R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
     const finished = R.busy && !st.busy;
     R.total = st.total; R.busy = st.busy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
+    if (awaitingReplyPopup && st.items && st.items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
+      awaitingReplyPopup = false;
+      if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
+    } else if (workingPill) {
+      const appEl = HX.$('#app');
+      workingPill.hidden = !(appEl && appEl.classList.contains('as-solo-compact') && (awaitingReplyPopup || R.busy));
+    }
     if (on !== R.on) { R.on = on; setTag(); if (on && !full) return realPoll(true); }
     /* regions, markers, names, undo...: anything past a mixer setting is read again in full */
     if (finished && R.ranDaw) {
@@ -702,7 +1170,8 @@
     return x.split('\n').map((l) => /^\s*#{1,6} /.test(l) ? '<b>' + l.replace(/^\s*#{1,6} /, '') + '</b>' : /^\s*[-*] /.test(l) ? '• ' + l.replace(/^\s*[-*] /, '') : l).join('<br>');
   }
   function renderReal() {
-    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about this session:', chips: ['Summarize this mix', 'Check the vocal levels', 'What needs EQ cleanup?', 'Scan the mix'] }));
+    const promptChips = ['Summarize this mix', 'Check the vocal levels', 'What needs EQ cleanup?', 'Balance drums & bass', 'Scan the mix'];
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about this session:', chips: promptChips }));
     R.items.forEach((it) => {
       if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
       else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));
@@ -710,6 +1179,9 @@
       else if (it.kind === 'ask') body.append(realCard(it));
       else body.append(h('div.msg.sys', null, it.text));
     });
+    if (R.items.length && !R.busy && !R.pending) {
+      body.append(h('div.chips.as-quick-prompts', { style: { marginTop: '6px' } }, promptChips.map((c) => h('button.chip-btn', { onclick: () => HX.assistantAsk(c) }, c))));
+    }
     if (R.busy && !R.pending) body.append(h('div.msg.ai', { html: '<span class="typing"><i></i><i></i><i></i></span>' }));
   }
   /* One card of the real Assistant: what it will do in plain words, what it changes (before → after), the exact call under a
@@ -801,12 +1273,17 @@
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
       if (R.busy) { HX.toast('The Assistant is still working on the last message'); return; }
-      R.busy = true; renderBody();
-      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => realPoll(false)).catch((e) => { R.busy = false; HX.toast(e.message, 3600); renderBody(); });
+      awaitingReplyPopup = true;
+      R.busy = true;
+      if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
+      renderBody();
+      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => realPoll(false)).catch((e) => { awaitingReplyPopup = false; R.busy = false; if (workingPill) workingPill.hidden = true; HX.toast(e.message, 3600); renderBody(); });
       return;
     }
     if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
     setTab('chat');
+    awaitingReplyPopup = true;
+    if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
     me(text);
     const typing = { role: 'ai', html: '', typing: true };
     msgs.push(typing); renderBody();
@@ -818,6 +1295,8 @@
         ai(r.say, r.chips, r.reads);
         const shown = r.card ? propose(r.card) : false;
         if (r.card && !shown) ai('Already there: nothing to change.');
+        awaitingReplyPopup = false;
+        if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
         renderBody();
         if (r.after && !r.card) setTimeout(() => { ai(r.after); renderBody(); }, 400);
         else if (r.after && shown) r.card.after = r.after;

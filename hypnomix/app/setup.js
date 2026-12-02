@@ -3,7 +3,7 @@
 (() => {
 const css = `
 #su{position:fixed;inset:0;z-index:50;background:rgba(20,18,16,.62);display:flex;align-items:center;justify-content:center;overflow:hidden;padding:4vh 12px;scroll-padding-bottom:84px}
-#su .box{background:var(--card);color:var(--ink);width:min(calc(900px * var(--ui-scale, 1)), 96vw);max-height:92vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.4);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line)}
+#su .box{background:var(--card);color:var(--ink);width:min(calc(1080px * var(--ui-scale, 1)), 96vw);max-height:92vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.4);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line)}
 #su .su-head{flex:none;padding:16px 24px 12px;border-bottom:1px solid var(--line);background:var(--card)}
 #su .su-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 22px}
 #su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25}#su .sub{color:var(--mute);margin:0 0 16px;font-size:.94rem}
@@ -11,6 +11,7 @@ const css = `
 #su .steps span.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 #su .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:14px}
 #su .modes .mode:last-child:nth-child(odd){grid-column:1 / -1}
+@media (min-width: 1100px){#su .modes{grid-template-columns:repeat(5,minmax(0,1fr))}#su .modes .mode:last-child:nth-child(odd){grid-column:auto}#su .modes .two{grid-template-columns:1fr}}
 #su .mode{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit;min-width:0;gap:4px}
 #su .mode:hover{border-color:var(--accent)}#su .mode.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
 #su .mode b{font-size:1.02rem;line-height:1.3}#su .mode .tag{display:inline-block;align-self:flex-start;margin:2px 0 4px;padding:2px 9px;border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));border-radius:99px;font-size:.72rem;color:var(--accent);font-weight:600;line-height:1.35}
@@ -180,13 +181,8 @@ function connect() {
 
 function pickDaw() {
   const pick = d => `<button class="mode ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${esc(d.title)}</b><p>${esc(d.note)}</p></button>`;
-  return `<h2>Standalone or Studio?</h2><p class="sub">It is one app either way, and you can change this later. A DAW is the program you record and mix in; the Wiki and the lessons follow your choice.</p>
-  <h3 style="margin:14px 0 2px;font-size:1.05rem">HypnoMix Standalone</h3>
-  <p class="small" style="margin:0 0 8px">Keep the DAW you already use. HypnoMix works beside it. Which one?</p>
-  <div class="modes">${U.daws.filter(d => d.id !== 'hypnomix').map(pick).join('')}</div>
-  <h3 style="margin:18px 0 2px;font-size:1.05rem">HypnoMix Studio</h3>
-  <p class="small" style="margin:0 0 8px">HypnoMix with its own DAW built in. Choosing it downloads nothing: the next steps show what it is and add it only if you click.</p>
-  <div class="modes">${U.daws.filter(d => d.id === 'hypnomix').map(pick).join('')}</div>
+  return `<h2>Standalone or Studio?</h2><p class="sub">It is one app either way, and you can change this later. A DAW is the program you record and mix in; the Wiki and the lessons follow your choice. Choose <b>HypnoMix Studio</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix Standalone</b> beside the DAW you already use.</p>
+  <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>
   <h3 style="margin:20px 0 6px;font-size:1.05rem">Teacher mode</h3>
   <p class="small" style="margin:0 0 8px">A guided course in the <b>Teacher</b> tab, in ${esc(DAWNAME[daw] || 'your DAW')}. No AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoMix Studio it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoMix Studio.'}</p>
   <div class="modes" style="grid-template-columns:1fr 1fr">${[

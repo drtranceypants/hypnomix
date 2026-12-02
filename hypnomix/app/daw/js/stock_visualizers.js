@@ -7,7 +7,7 @@
   'use strict';
 
   const HX = (window.HX = window.HX || {});
-  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const clamp = (v, a, b) => (!Number.isFinite(v) ? a : v < a ? a : v > b ? b : v);
   const lerp = (a, b, t) => a + (b - a) * t;
   const LOG_FMIN = Math.log10(20);
   const LOG_FMAX = Math.log10(20000);
@@ -144,14 +144,41 @@
     }
   }
 
+  function safeMoveTo(ctx, x, y) {
+    if (ctx && Number.isFinite(x) && Number.isFinite(y)) ctx.moveTo(x, y);
+  }
+  function safeLineTo(ctx, x, y) {
+    if (ctx && Number.isFinite(x) && Number.isFinite(y)) ctx.lineTo(x, y);
+  }
+  function safeArc(ctx, x, y, r, s, e, ccw) {
+    if (ctx && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(r) && r > 0 && Number.isFinite(s) && Number.isFinite(e)) {
+      ctx.arc(x, y, r, s, e, ccw);
+    }
+  }
+  function guardCtxPaths(ctx) {
+    if (!ctx || ctx._hxSafePath) return ctx;
+    try {
+      const origMoveTo = typeof ctx.moveTo === 'function' ? ctx.moveTo.bind(ctx) : null;
+      const origLineTo = typeof ctx.lineTo === 'function' ? ctx.lineTo.bind(ctx) : null;
+      const origArc = typeof ctx.arc === 'function' ? ctx.arc.bind(ctx) : null;
+      if (origMoveTo) ctx.moveTo = (x, y) => { if (Number.isFinite(x) && Number.isFinite(y)) origMoveTo(x, y); };
+      if (origLineTo) ctx.lineTo = (x, y) => { if (Number.isFinite(x) && Number.isFinite(y)) origLineTo(x, y); };
+      if (origArc) ctx.arc = (x, y, r, s, e, ccw) => {
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(r) && r >= 0 && Number.isFinite(s) && Number.isFinite(e)) origArc(x, y, r, s, e, ccw);
+      };
+      ctx._hxSafePath = true;
+    } catch (_) {}
+    return ctx;
+  }
+
   function fitCanvas(cv, w, h) {
-    w = Math.max(1, Math.round(w));
-    h = Math.max(1, Math.round(h));
+    w = Math.max(1, Math.round(Number.isFinite(w) ? w : 180));
+    h = Math.max(1, Math.round(Number.isFinite(h) ? h : 60));
     if (typeof HX.fitCanvas === 'function') {
       const ctx = HX.fitCanvas(cv, w, h);
       cv.style.width = '';
       cv.style.height = '';
-      return ctx;
+      return guardCtxPaths(ctx);
     }
     const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
@@ -160,7 +187,7 @@
     }
     const ctx = cv.getContext('2d');
     if (ctx && ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return ctx;
+    return guardCtxPaths(ctx);
   }
 
   /* ── parameter access helpers (supports {n} and {k, l}) ── */
@@ -295,9 +322,9 @@
 
     /* Explicit kind checks */
     if (kind === 'eq' || uid.includes('a-eq')) return 'eq';
-    if (kind === 'comp' || kind === 'limiter' || kind === 'dynamics' || uid.includes('a-comp') || uid.includes('a-exp')) return 'comp';
+    if (kind === 'comp' || kind === 'limiter' || kind === 'dynamics' || kind === 'gate' || uid.includes('a-comp') || uid.includes('a-exp')) return 'comp';
     if (kind === 'filter') return 'filter';
-    if (kind === 'reverb' || uid.includes('a-reverb')) return 'reverb';
+    if (kind === 'reverb' || uid.includes('a-reverb') || uid.includes('hx-reverb') || uid.includes('hypnomix:reverb')) return 'reverb';
     if (kind === 'delay' || uid.includes('a-delay')) return 'delay';
     if (kind === 'sat' || kind === 'saturator' || kind === 'drive') return 'saturator';
     if (kind === 'mod' || kind === 'modulation') return 'mod';
@@ -307,7 +334,7 @@
     if (/\b(ace\s+eq|parametric\s*eq|studio\s*eq|equaliz\w*|high\s*\/\s*low\s*pass|low\s*\/\s*high\s*pass|eq(?:\s*\d+)?)\b/i.test(name)) {
       return 'eq';
     }
-    if (/\b(ace\s+comp\w*|ace\s+exp\w*|compressor|expander|limiter|glue|dynamics|bus\s*comp\w*)\b/i.test(name)) {
+    if (/\b(ace\s+comp\w*|ace\s+exp\w*|compressor|expander|limiter|glue|dynamics|bus\s*comp\w*|noise\s*gate|gate)\b/i.test(name)) {
       return 'comp';
     }
     if (/\b(auto\s*filter|dj\s*filter|filter)\b/i.test(name)) {
@@ -486,8 +513,9 @@
     const numMag2 = numRe * numRe + numIm * numIm;
     const denMag2 = Math.max(1e-24, denRe * denRe + denIm * denIm);
     const ratio = numMag2 / denMag2;
-    if (ratio <= 1e-12) return -120;
-    return 10 * Math.log10(ratio);
+    if (!Number.isFinite(ratio) || ratio <= 1e-12) return -120;
+    const db = 10 * Math.log10(ratio);
+    return Number.isFinite(db) ? clamp(db, -120, 48) : 0;
   }
 
   function sumEqDb(freq, bands, outputDb, scalePct, eqOpts) {
@@ -542,7 +570,7 @@
     if (isLimiter && Number.isFinite(o.ceiling)) {
       outDb = Math.min(outDb, o.ceiling);
     }
-    return outDb;
+    return Number.isFinite(outDb) ? outDb : 0;
   }
 
   /**
@@ -594,7 +622,9 @@
         break;
       }
     }
-    return clamp(u * (1 - wet) + clamp(shaped, -1, 1) * wet, -1, 1);
+    const safeShaped = Number.isFinite(shaped) ? clamp(shaped, -1.5, 1.5) : 0;
+    const out = u * (1 - wet) + clamp(safeShaped, -1, 1) * wet;
+    return Number.isFinite(out) ? clamp(out, -1.5, 1.5) : 0;
   }
 
   /* ── 3. Audio Activity / Live Meter Readers ── */
@@ -964,11 +994,33 @@
     }
   }
 
-  /* Redraw mounted visualizers when any parameter changes externally (e.g. knob drag) */
+  /* Coalesce external parameter-change redraws to once per animation frame for the matching track */
+  let paramSyncRaf = 0;
+  const dirtyParamInsts = new Set();
   if (typeof HX.on === 'function') {
-    HX.on('param', () => {
+    HX.on('param', (op) => {
       for (const inst of mounted) {
-        if (inst.sync) inst.sync();
+        if (op && op.trackId && inst.track && inst.track.id && inst.track.id !== op.trackId) continue;
+        if (inst.sync) dirtyParamInsts.add(inst);
+      }
+      if (!dirtyParamInsts.size) return;
+      if (typeof requestAnimationFrame === 'function') {
+        if (!paramSyncRaf) {
+          paramSyncRaf = requestAnimationFrame(() => {
+            paramSyncRaf = 0;
+            const list = Array.from(dirtyParamInsts);
+            dirtyParamInsts.clear();
+            for (const inst of list) {
+              if (inst.el && inst.el.isConnected && inst.sync) inst.sync();
+            }
+          });
+        }
+      } else {
+        const list = Array.from(dirtyParamInsts);
+        dirtyParamInsts.clear();
+        for (const inst of list) {
+          if (inst.sync) inst.sync();
+        }
       }
     });
   }
@@ -1435,6 +1487,7 @@
       e.preventDefault();
       e.stopPropagation();
       dragIdx = idx;
+      HX.dragging = true;
       eqState.selectedIdx = idx;
       const b = bands[idx];
       if (b.enabled === false) {
@@ -1482,6 +1535,7 @@
       const bands = currentBands();
       const b = bands[dragIdx];
       dragIdx = -1;
+      HX.dragging = false;
       cv.style.cursor = hoverIdx >= 0 ? 'grab' : 'crosshair';
       if (b) {
         if (b.freqPi >= 0) {
@@ -1587,8 +1641,17 @@
     let resizeObs = null;
     if (typeof ResizeObserver === 'function') {
       try {
+        let eqRoRaf = 0;
         resizeObs = new ResizeObserver(() => {
-          if (cv.isConnected) {
+          if (eqRoRaf) return;
+          if (typeof requestAnimationFrame === 'function') {
+            eqRoRaf = requestAnimationFrame(() => {
+              eqRoRaf = 0;
+              if (cv.isConnected) {
+                draw(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(), 1 / 60);
+              }
+            });
+          } else if (cv.isConnected) {
             draw(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(), 1 / 60);
           }
         });
@@ -1602,8 +1665,8 @@
       if (!cv.isConnected) return;
       const bands = currentBands();
       const altBands = inactiveEqBands(eqState);
-      const w = Math.max(180, Math.round(stage.clientWidth || cv.clientWidth || (expanded ? 920 : 240)));
-      const h = Math.max(88, Math.round(stage.clientHeight || cv.clientHeight || (expanded ? 360 : 110)));
+      const w = Math.max(88, Math.round(stage.clientWidth || cv.clientWidth || (expanded ? 920 : 240)));
+      const h = Math.max(38, Math.round(stage.clientHeight || cv.clientHeight || (expanded ? 360 : 110)));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -1976,6 +2039,10 @@
         draw(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(), 1 / 60);
       },
       cleanup: () => {
+        if (dragIdx >= 0) {
+          dragIdx = -1;
+          HX.dragging = false;
+        }
         if (resizeObs) {
           try { resizeObs.disconnect(); } catch (e) {}
           resizeObs = null;
@@ -2323,7 +2390,7 @@
   /* ── 9. Interactive Compressor / Dynamics Visualizer ── */
   function setupCompVisualizer(root, track, device, opts) {
     const isLimiter = String(device.kind || '').toLowerCase() === 'limiter' || /limiter/i.test(device.name || '');
-    const isExpDefault = /exp/i.test(device.name || '') || /a-exp/i.test(device.uid || '');
+    const isExpDefault = /exp|gate/i.test(device.name || '') || String(device.kind || '').toLowerCase() === 'gate' || /a-exp/i.test(device.uid || '');
     const compState = (device._svComp = device._svComp || {
       view: 'curve', /* 'curve' | 'activity' | 'gr' */
       detect: isExpDefault ? 'Exp' : 'Peak', /* 'Peak' | 'RMS' | 'Exp' */
@@ -2416,9 +2483,9 @@
       onclick: (e) => {
         e.stopPropagation();
         compState.sidechainOn = !compState.sidechainOn;
-        if (HX.sidechain && root.closest) {
+        if (root.closest) {
           const card = root.closest('.dev');
-          const sel = card && card.querySelector && card.querySelector('.sc-src');
+          const sel = card && card.querySelector && card.querySelector('.dev-sc-sel, .sc-src');
           if (sel && sel.focus) sel.focus();
         }
         syncControls();
@@ -2474,6 +2541,7 @@
       e.preventDefault();
       e.stopPropagation();
       dragThr = true;
+      HX.dragging = true;
       dragBeforeThr = device.params[thrPi].v;
       if (cv.setPointerCapture && e.pointerId != null) {
         try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2492,6 +2560,7 @@
     function onPointerUp() {
       if (!dragThr) return;
       dragThr = false;
+      HX.dragging = false;
       hudEl.hidden = true;
       if (thrPi >= 0) {
         commitParamEdit(track, device, thrPi, dragBeforeThr, device.params[thrPi].v,
@@ -2542,8 +2611,8 @@
 
     function draw(now, dt) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -2721,18 +2790,22 @@
         ctx.textAlign = 'left';
       } else {
         /* GR Meters View: IN, OUT, and top-down GR (0 to -24 dB) */
-        const padX = 14;
-        const colW = Math.max(24, Math.min(44, (w - padX * 4) / 3));
-        const meterTop = 16;
-        const meterH = Math.max(36, h - 32);
-        const startX = (w - (colW * 3 + 24)) / 2;
+        const topPad = h < 64 ? 11 : 16;
+        const botPad = h < 64 ? 11 : 16;
+        const meterTop = topPad;
+        const meterH = Math.max(12, h - topPad - botPad);
+        const gapX = w < 110 ? 6 : 12;
+        const colW = Math.max(14, Math.min(44, (w - gapX * 4) / 3));
+        const startX = (w - (colW * 3 + gapX * 2)) / 2;
+        const labelFont = (h < 64 ? '700 7.5px ' : '700 8.5px ') + mono;
+        const valFont = (h < 64 ? '600 7.5px ' : '600 8.5px ') + mono;
 
         const drawMeter = (idx, title, frac, pkFrac, color, topDown, valText) => {
-          const mx = startX + idx * (colW + 12);
+          const mx = startX + idx * (colW + gapX);
           ctx.fillStyle = tx3;
-          ctx.font = '700 8.5px ' + mono;
+          ctx.font = labelFont;
           ctx.textAlign = 'center';
-          ctx.fillText(title, mx + colW / 2, 11);
+          ctx.fillText(title, mx + colW / 2, topPad - 3);
 
           ctx.fillStyle = cssVar('--m-bg', '#0b0a09');
           ctx.fillRect(mx, meterTop, colW, meterH);
@@ -2754,8 +2827,8 @@
           }
 
           ctx.fillStyle = topDown ? warn : tx0;
-          ctx.font = '600 8.5px ' + mono;
-          ctx.fillText(valText, mx + colW / 2, h - 3);
+          ctx.font = valFont;
+          ctx.fillText(valText, mx + colW / 2, h - 2);
         };
 
         drawMeter(0, 'IN', (env.inDb + 60) / 60, (peakInDb + 60) / 60, ok, false, env.inDb <= -59 ? '-∞' : env.inDb.toFixed(1));
@@ -2774,6 +2847,10 @@
         draw(performance.now ? performance.now() : Date.now(), 1 / 60);
       },
       cleanup: () => {
+        if (dragThr) {
+          dragThr = false;
+          HX.dragging = false;
+        }
         cv.removeEventListener('pointerdown', onPointerDown);
         cv.removeEventListener('pointermove', onPointerMove);
         cv.removeEventListener('pointerup', onPointerUp);
@@ -2851,6 +2928,7 @@
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       dragging = true;
+      HX.dragging = true;
       beforeCut = cutPi >= 0 ? device.params[cutPi].v : fState.cutoff;
       beforeRes = resPi >= 0 ? device.params[resPi].v : fState.res;
       if (cv.setPointerCapture && e.pointerId != null) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2859,7 +2937,7 @@
     const onMove = (e) => { if (dragging) updateFromPointer(e); };
     const onUp = () => {
       if (!dragging) return;
-      dragging = false; hudEl.hidden = true;
+      dragging = false; HX.dragging = false; hudEl.hidden = true;
       if (cutPi >= 0) commitParamEdit(track, device, cutPi, beforeCut, device.params[cutPi].v, device.name + ' Cutoff', opts);
       if (resPi >= 0) commitParamEdit(track, device, resPi, beforeRes, device.params[resPi].v, device.name + ' Resonance', opts);
     };
@@ -2871,8 +2949,8 @@
     function draw(now) {
       if (!cv.isConnected) return;
       syncControls();
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -2963,8 +3041,12 @@
     return {
       canvas: cv,
       draw,
-      sync: syncControls,
+      sync: () => {
+        syncControls();
+        draw(performance.now ? performance.now() : Date.now());
+      },
       cleanup: () => {
+        if (dragging) { dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -2975,11 +3057,12 @@
 
   /* ── 11. Stereo Reverb Visualizer ── */
   function setupReverbVisualizer(root, track, device, opts) {
-    const sizePi = findParamIdx(device, /^(Size|Room|Space)$/i);
-    const decPi = findParamIdx(device, /^(Decay|Time|RT60)$/i);
+    const sizePi = findParamIdx(device, /^(Size|Room\s*Size|Room|Space)$/i);
+    const decPi = findParamIdx(device, /^(Decay(\s*Time)?|Time|RT60)$/i);
     const prePi = findParamIdx(device, /^(Pre-?delay|Pre)$/i);
-    const dampPi = findParamIdx(device, /^(Damp\w*|HF\s*Damp|Tone)$/i);
-    const mixPi = findParamIdx(device, /^(Mix|Wet)$/i);
+    const dampRatioPi = findParamIdx(device, /^(Damp\w*|HF\s*Damp|High\s*Damping\s*Ratio|Tone)$/i);
+    const dampFreqPi = findParamIdx(device, /^High\s*Damping\s*Freq$/i);
+    const mixPi = findParamIdx(device, /^(Mix|Wet|Dry\/?Wet|Blend)$/i);
     let dragging = false, beforeDec = 0, beforeSize = 0;
 
     const infoPill = el('span.sv-tag.mono');
@@ -2992,7 +3075,8 @@
       const ny = clamp(1 - (e.clientY - r.top) / Math.max(1, r.height), 0, 1);
       if (decPi >= 0) {
         const p = device.params[decPi];
-        applyParamLive(track, device, decPi, p.min + nx * (p.max - p.min), opts);
+        const v = (p.log && p.min > 0 && p.max > p.min) ? p.min * Math.pow(p.max / p.min, nx) : (p.min + nx * (p.max - p.min));
+        applyParamLive(track, device, decPi, v, opts);
       }
       if (sizePi >= 0) {
         const p = device.params[sizePi];
@@ -3003,6 +3087,7 @@
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       dragging = true;
+      HX.dragging = true;
       beforeDec = decPi >= 0 ? device.params[decPi].v : 2;
       beforeSize = sizePi >= 0 ? device.params[sizePi].v : 60;
       if (cv.setPointerCapture && e.pointerId != null) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -3012,6 +3097,7 @@
     const onUp = () => {
       if (!dragging) return;
       dragging = false;
+      HX.dragging = false;
       if (decPi >= 0) commitParamEdit(track, device, decPi, beforeDec, device.params[decPi].v, device.name + ' Decay', opts);
       if (sizePi >= 0) commitParamEdit(track, device, sizePi, beforeSize, device.params[sizePi].v, device.name + ' Size', opts);
     };
@@ -3020,18 +3106,28 @@
     cv.addEventListener('pointerup', onUp);
     cv.addEventListener('pointercancel', onUp);
 
+    function normRevParam(pi, dflt) {
+      if (pi < 0 || !device.params[pi]) return dflt;
+      const p = device.params[pi];
+      const lo = Number.isFinite(p.min) ? p.min : 0;
+      const hi = Number.isFinite(p.max) ? p.max : 100;
+      return hi > lo ? clamp((p.v - lo) / (hi - lo), 0, 1) : dflt;
+    }
+
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
-      const size = clamp(sizePi >= 0 ? device.params[sizePi].v / 100 : 0.64, 0.05, 1);
+      const size = clamp(normRevParam(sizePi, 0.64), 0.05, 1);
       const decay = Math.max(0.15, decPi >= 0 ? device.params[decPi].v : 2.4);
       const preMs = Math.max(0, prePi >= 0 ? device.params[prePi].v : 20);
-      const damp = clamp(dampPi >= 0 ? device.params[dampPi].v / 100 : 0.55, 0, 1);
-      const mix = clamp(mixPi >= 0 ? device.params[mixPi].v / 100 : 0.5, 0.05, 1);
+      const damp = dampRatioPi >= 0
+        ? normRevParam(dampRatioPi, 0.55)
+        : (dampFreqPi >= 0 ? 1 - normRevParam(dampFreqPi, 0.45) : 0.55);
+      const mix = clamp(normRevParam(mixPi, 0.5), 0.05, 1);
       infoPill.textContent = decay.toFixed(1) + 's · ' + Math.round(preMs) + 'ms · ' + Math.round(mix * 100) + '%';
 
       const grid1 = cssVar('--grid1', 'rgba(255,245,230,.04)');
@@ -3107,6 +3203,7 @@
       draw,
       sync: () => draw(performance.now ? performance.now() : Date.now()),
       cleanup: () => {
+        if (dragging) { dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -3117,7 +3214,7 @@
 
   /* ── 12. Sync Delay Visualizer ── */
   function setupDelayVisualizer(root, track, device, opts) {
-    const timePi = findParamIdx(device, /^(Time|Delay|Sync)$/i);
+    const timePi = findParamIdx(device, /^(Time|Delay(\s*Time)?|Sync)$/i);
     const fbPi = findParamIdx(device, /^(Feedback|FB|Regen)$/i);
     const spreadPi = findParamIdx(device, /^(Spread|Width|Ping)/i);
     const lcPi = findParamIdx(device, /^(Low\s*Cut|HPF)$/i);
@@ -3144,7 +3241,9 @@
       const ny = clamp(1 - (e.clientY - r.top) / Math.max(1, r.height), 0, 1);
       if (timePi >= 0) {
         const p = device.params[timePi];
-        applyParamLive(track, device, timePi, p.min + nx * (p.max - p.min), opts);
+        const useLog = (p.log || (p.max > 1000 && !/beat/i.test(p.unit || ''))) && p.min > 0 && p.max > p.min;
+        const v = useLog ? p.min * Math.pow(p.max / p.min, nx) : (p.min + nx * (p.max - p.min));
+        applyParamLive(track, device, timePi, v, opts);
       }
       if (fbPi >= 0) {
         const p = device.params[fbPi];
@@ -3155,6 +3254,7 @@
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       dragging = true;
+      HX.dragging = true;
       beforeT = timePi >= 0 ? device.params[timePi].v : 0.5;
       beforeFb = fbPi >= 0 ? device.params[fbPi].v : 30;
       if (cv.setPointerCapture && e.pointerId != null) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -3164,6 +3264,7 @@
     const onUp = () => {
       if (!dragging) return;
       dragging = false;
+      HX.dragging = false;
       if (timePi >= 0) commitParamEdit(track, device, timePi, beforeT, device.params[timePi].v, device.name + ' Time', opts);
       if (fbPi >= 0) commitParamEdit(track, device, fbPi, beforeFb, device.params[fbPi].v, device.name + ' Feedback', opts);
     };
@@ -3174,16 +3275,17 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
       const tParam = timePi >= 0 ? device.params[timePi] : null;
       const rawTime = tParam ? tParam.v : 0.5;
-      const isMs = tParam && /ms/i.test(tParam.unit || '');
+      const isMs = tParam && (/ms/i.test(tParam.unit || '') || (Number.isFinite(tParam.max) && tParam.max > 20));
       const timeNorm = isMs ? clamp(rawTime / 1000, 0.06, 1) : clamp(rawTime / 2, 0.06, 1);
-      const fb = clamp((fbPi >= 0 ? device.params[fbPi].v : 32) / 100, 0, 0.95);
+      const fbParam = fbPi >= 0 ? device.params[fbPi] : null;
+      const fb = clamp(fbParam ? (Number.isFinite(fbParam.max) && fbParam.max <= 1.05 ? fbParam.v : fbParam.v / (fbParam.max || 100)) : 0.32, 0, 0.95);
       const spread = clamp((spreadPi >= 0 ? device.params[spreadPi].v : 50) / 100, 0, 1);
       const lc = lcPi >= 0 ? device.params[lcPi].v : 180;
       const hc = hcPi >= 0 ? device.params[hcPi].v : 6800;
@@ -3264,6 +3366,7 @@
       draw,
       sync: () => draw(performance.now ? performance.now() : Date.now()),
       cleanup: () => {
+        if (dragging) { dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -3273,21 +3376,51 @@
   }
 
   /* ── 13. Saturator / Waveshaper Visualizer ── */
+  const HX_CURVE_MODE_MAP = ['soft', 'analog', 'hard'];
   function setupSaturatorVisualizer(root, track, device, opts) {
     const drivePi = findParamIdx(device, /^(Drive|Amount|Gain)$/i);
     const biasPi = findParamIdx(device, /^(Bias|Color|Warmth|Crunch)$/i);
     const mixPi = findParamIdx(device, /^(Mix|Wet)$/i);
+    const outPi = findParamIdx(device, /^(Output|Out|Level)$/i);
+    const curvePi = findParamIdx(device, /^(Curve|Mode|Type|Shape)$/i);
+    const horizPi = mixPi >= 0 ? mixPi : outPi;
     const sState = (device._svSat = device._svSat || { mode: 'analog' });
-    let dragging = false, beforeDrive = 0;
+    let dragging = false, beforeDrive = 0, beforeHoriz = 0;
+
+    function syncCurveMode() {
+      if (curvePi >= 0 && device.params && device.params[curvePi]) {
+        const cp = device.params[curvePi];
+        const v = Number(cp.v);
+        if (Number.isFinite(v)) {
+          const idx = clamp(Math.round(v), 0, HX_CURVE_MODE_MAP.length - 1);
+          sState.mode = HX_CURVE_MODE_MAP[idx] || 'analog';
+        }
+      }
+      const mObj = SAT_MODES.find((m) => m.id === sState.mode) || SAT_MODES[0];
+      modeBtn.textContent = mObj.label;
+    }
 
     const modeBtn = el('button.sv-pill.on', {
       type: 'button',
       onclick: (e) => {
         e.stopPropagation();
-        const cur = SAT_MODES.findIndex((m) => m.id === sState.mode);
-        const next = SAT_MODES[(cur + 1) % SAT_MODES.length];
-        sState.mode = next.id;
-        modeBtn.textContent = next.label;
+        if (curvePi >= 0 && device.params && device.params[curvePi]) {
+          const cp = device.params[curvePi];
+          const lo = Number.isFinite(cp.min) ? Math.round(cp.min) : 0;
+          const hi = Number.isFinite(cp.max) ? Math.round(cp.max) : 2;
+          const span = Math.max(1, hi - lo + 1);
+          const curIdx = clamp(Math.round(Number.isFinite(cp.v) ? cp.v : lo) - lo, 0, span - 1);
+          const nextVal = lo + ((curIdx + 1) % span);
+          const modeIdx = clamp(nextVal - lo, 0, HX_CURVE_MODE_MAP.length - 1);
+          sState.mode = HX_CURVE_MODE_MAP[modeIdx] || 'analog';
+          modeBtn.textContent = (SAT_MODES.find((m) => m.id === sState.mode) || SAT_MODES[0]).label;
+          editParamDiscrete(track, device, curvePi, nextVal, device.name + ' Curve', opts);
+        } else {
+          const cur = SAT_MODES.findIndex((m) => m.id === sState.mode);
+          const next = SAT_MODES[(cur + 1) % SAT_MODES.length];
+          sState.mode = next.id;
+          modeBtn.textContent = next.label;
+        }
       },
     }, (SAT_MODES.find((m) => m.id === sState.mode) || SAT_MODES[0]).label);
 
@@ -3296,17 +3429,29 @@
     root.append(el('div.sv-bar', null, modeBtn, el('span.sv-spacer'), driveTag), el('div.sv-stage', null, cv));
 
     function updateFromPointer(e) {
-      if (drivePi < 0) return;
       const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0, top: 0, width: 240, height: 110 };
+      const nx = clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1);
       const ny = clamp(1 - (e.clientY - r.top) / Math.max(1, r.height), 0, 1);
-      const p = device.params[drivePi];
-      applyParamLive(track, device, drivePi, p.min + ny * (p.max - p.min), opts);
+      if (drivePi >= 0 && device.params[drivePi]) {
+        const p = device.params[drivePi];
+        if (Number.isFinite(p.min) && Number.isFinite(p.max) && p.max > p.min) {
+          applyParamLive(track, device, drivePi, p.min + ny * (p.max - p.min), opts);
+        }
+      }
+      if (horizPi >= 0 && device.params[horizPi]) {
+        const hp = device.params[horizPi];
+        if (Number.isFinite(hp.min) && Number.isFinite(hp.max) && hp.max > hp.min) {
+          applyParamLive(track, device, horizPi, hp.min + nx * (hp.max - hp.min), opts);
+        }
+      }
     }
     const onDown = (e) => {
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       dragging = true;
-      beforeDrive = drivePi >= 0 ? device.params[drivePi].v : 3;
+      HX.dragging = true;
+      beforeDrive = drivePi >= 0 && device.params[drivePi] ? device.params[drivePi].v : 3;
+      beforeHoriz = horizPi >= 0 && device.params[horizPi] ? device.params[horizPi].v : 100;
       if (cv.setPointerCapture && e.pointerId != null) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
       updateFromPointer(e);
     };
@@ -3314,7 +3459,13 @@
     const onUp = () => {
       if (!dragging) return;
       dragging = false;
-      if (drivePi >= 0) commitParamEdit(track, device, drivePi, beforeDrive, device.params[drivePi].v, device.name + ' Drive', opts);
+      HX.dragging = false;
+      if (drivePi >= 0 && device.params[drivePi]) {
+        commitParamEdit(track, device, drivePi, beforeDrive, device.params[drivePi].v, device.name + ' Drive', opts);
+      }
+      if (horizPi >= 0 && device.params[horizPi]) {
+        commitParamEdit(track, device, horizPi, beforeHoriz, device.params[horizPi].v, device.name + ' ' + paramName(device.params[horizPi]), opts);
+      }
     };
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('pointermove', onMove);
@@ -3323,15 +3474,25 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      syncCurveMode();
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
-      const drive = drivePi >= 0 ? device.params[drivePi].v : 4;
-      const bias = biasPi >= 0 ? (device.params[biasPi].v / Math.max(1, device.params[biasPi].max)) : 0.15;
-      const mix = mixPi >= 0 ? clamp(device.params[mixPi].v / 100, 0, 1) : 1;
-      driveTag.textContent = '+' + drive.toFixed(1) + ' dB';
+      const dp = drivePi >= 0 ? device.params[drivePi] : null;
+      const drive = (dp && Number.isFinite(dp.v)) ? dp.v : 4;
+      const bp = biasPi >= 0 ? device.params[biasPi] : null;
+      const bMin = bp && Number.isFinite(bp.min) ? bp.min : 0;
+      const bMax = bp && Number.isFinite(bp.max) ? bp.max : 100;
+      const bias = (bp && Number.isFinite(bp.v) && bMax > bMin) ? clamp((bp.v - bMin) / (bMax - bMin), -1, 1) : 0.15;
+      const mp = mixPi >= 0 ? device.params[mixPi] : null;
+      const mix = (mp && Number.isFinite(mp.v))
+        ? ((Number.isFinite(mp.max) && mp.max <= 1.05 && (!Number.isFinite(mp.min) || mp.min >= 0))
+          ? clamp(mp.v, 0, 1)
+          : clamp(mp.v / Math.max(1, Number.isFinite(mp.max) ? mp.max : 100), 0, 1))
+        : 1;
+      driveTag.textContent = (drive >= 0 ? '+' : '') + drive.toFixed(1) + ' dB';
 
       const grid2 = cssVar('--grid2', 'rgba(255,245,230,.09)');
       const tx3 = cssVar('--tx3', '#928d7d');
@@ -3339,16 +3500,16 @@
       const warn = cssVar('--warn', '#e0a030');
 
       ctx.clearRect(0, 0, w, h);
-      const pad = 10;
+      const pad = h < 56 ? 5 : 10;
       const cx = Math.round(w / 2) + 0.5;
       const cy = Math.round(h / 2) + 0.5;
       ctx.strokeStyle = grid2;
-      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+      ctx.beginPath(); safeMoveTo(ctx, cx, 0); safeLineTo(ctx, cx, h); safeMoveTo(ctx, 0, cy); safeLineTo(ctx, w, cy); ctx.stroke();
 
       /* Linear 1:1 reference */
       ctx.save();
       ctx.strokeStyle = tx3; ctx.globalAlpha = 0.45; ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(pad, h - pad); ctx.lineTo(w - pad, pad); ctx.stroke();
+      ctx.beginPath(); safeMoveTo(ctx, pad, h - pad); safeLineTo(ctx, w - pad, pad); ctx.stroke();
       ctx.restore();
 
       /* Live Post-Saturator reactive waveform scope (only when audio is playing) */
@@ -3363,7 +3524,7 @@
           const raw = Math.sin(ph) * amp;
           const shaped = sBypass ? raw : waveshape(raw, sState.mode, drive, bias, mix);
           const y = h / 2 - shaped * (h / 2 - pad) * 0.82;
-          x === pad ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          x === pad ? safeMoveTo(ctx, x, y) : safeLineTo(ctx, x, y);
         }
         ctx.strokeStyle = '#5cc8d8'; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.4; ctx.stroke(); ctx.globalAlpha = 1;
       }
@@ -3374,7 +3535,7 @@
         const u = ((x - pad) / Math.max(1, w - pad * 2)) * 2 - 1;
         const yVal = waveshape(u, sState.mode, drive, bias, mix);
         const y = h / 2 - yVal * (h / 2 - pad);
-        x === pad ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        x === pad ? safeMoveTo(ctx, x, y) : safeLineTo(ctx, x, y);
       }
       ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.stroke();
 
@@ -3385,17 +3546,19 @@
         const px = pad + ((uOp + 1) / 2) * (w - pad * 2);
         const py = h / 2 - yOp * (h / 2 - pad);
         ctx.beginPath();
-        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        safeArc(ctx, px, py, 4, 0, Math.PI * 2);
         ctx.fillStyle = warn;
         ctx.fill();
       }
     }
 
+    syncCurveMode();
     return {
       canvas: cv,
       draw,
       sync: () => draw(performance.now ? performance.now() : Date.now()),
       cleanup: () => {
+        if (dragging) { dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -3424,7 +3587,7 @@
     }
     const onDown = (e) => {
       if (e.button !== 0) return;
-      e.preventDefault(); e.stopPropagation(); dragging = true;
+      e.preventDefault(); e.stopPropagation(); dragging = true; HX.dragging = true;
       beforeRate = ratePi >= 0 ? device.params[ratePi].v : 1;
       beforeDepth = depthPi >= 0 ? device.params[depthPi].v : 40;
       if (cv.setPointerCapture && e.pointerId != null) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -3432,7 +3595,7 @@
     };
     const onMove = (e) => { if (dragging) updateFromPointer(e); };
     const onUp = () => {
-      if (!dragging) return; dragging = false;
+      if (!dragging) return; dragging = false; HX.dragging = false;
       if (ratePi >= 0) commitParamEdit(track, device, ratePi, beforeRate, device.params[ratePi].v, device.name + ' Rate', opts);
       if (depthPi >= 0) commitParamEdit(track, device, depthPi, beforeDepth, device.params[depthPi].v, device.name + ' Depth', opts);
     };
@@ -3443,8 +3606,8 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3496,6 +3659,7 @@
       draw,
       sync: () => draw(performance.now ? performance.now() : Date.now()),
       cleanup: () => {
+        if (dragging) { dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -3542,8 +3706,8 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3557,11 +3721,14 @@
 
       ctx.clearRect(0, 0, w, h);
 
+      const sideBySide = h < 56;
       const corrH = 14;
-      const scopeH = h - corrH - 4;
-      const cx = w / 2;
+      const scopeH = sideBySide ? h : (h - corrH - 4);
+      const rad = sideBySide
+        ? Math.max(14, Math.min((h - 8) / 2, (w * 0.42) / 2))
+        : Math.max(14, Math.min(w / 2 - 12, scopeH / 2 - 6));
+      const cx = sideBySide ? Math.max(rad + 6, Math.round(w * 0.24)) : (w / 2);
       const cy = scopeH / 2;
-      const rad = Math.min(cx - 12, cy - 6);
 
       /* Goniometer circle & L/R 45° axes */
       ctx.strokeStyle = grid2;
@@ -3606,9 +3773,9 @@
       }
 
       /* Correlation meter bar (-1 .. 0 .. +1) */
-      const barY = scopeH + 4;
-      const barX = 22;
-      const barW = w - 44;
+      const barX = sideBySide ? Math.round(cx + rad + 8) : 22;
+      const barW = sideBySide ? Math.max(24, w - barX - 6) : Math.max(24, w - 44);
+      const barY = sideBySide ? Math.round(h / 2 - 6) : (scopeH + 4);
       ctx.fillStyle = cssVar('--m-bg', '#0b0a09');
       ctx.fillRect(barX, barY, barW, 8);
       ctx.strokeStyle = grid2;
@@ -3621,10 +3788,18 @@
       }
 
       ctx.fillStyle = tx3; ctx.font = '600 8px ' + mono;
-      ctx.fillText('-1', 5, barY + 7);
-      ctx.textAlign = 'right';
-      ctx.fillText('+1', w - 5, barY + 7);
-      ctx.textAlign = 'left';
+      if (sideBySide) {
+        const lblY = Math.min(h - 2, barY + 17);
+        ctx.fillText('-1', barX, lblY);
+        ctx.textAlign = 'right';
+        ctx.fillText('+1', barX + barW, lblY);
+        ctx.textAlign = 'left';
+      } else {
+        ctx.fillText('-1', 5, barY + 7);
+        ctx.textAlign = 'right';
+        ctx.fillText('+1', w - 5, barY + 7);
+        ctx.textAlign = 'left';
+      }
     }
 
     return {
@@ -3654,7 +3829,7 @@
     }
     const onDown = (e) => {
       if (e.button !== 0) return;
-      e.preventDefault(); e.stopPropagation(); dragging = true;
+      e.preventDefault(); e.stopPropagation(); dragging = true; HX.dragging = true;
       beforeAmt = amtPi >= 0 ? device.params[amtPi].v : 50;
       beforeSweep = sweepPi >= 0 ? device.params[sweepPi].v : 50;
       if (cv.setPointerCapture && e.pointerId != null) try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -3662,7 +3837,7 @@
     };
     const onMove = (e) => { if (dragging) updateFromPointer(e); };
     const onUp = () => {
-      if (!dragging) return; dragging = false;
+      if (!dragging) return; dragging = false; HX.dragging = false;
       if (amtPi >= 0) commitParamEdit(track, device, amtPi, beforeAmt, device.params[amtPi].v, device.name + ' Washout', opts);
       if (sweepPi >= 0) commitParamEdit(track, device, sweepPi, beforeSweep, device.params[sweepPi].v, device.name + ' Sweep', opts);
     };
@@ -3673,8 +3848,8 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(180, Math.round(cv.clientWidth || 240));
-      const h = Math.max(88, Math.round(cv.clientHeight || 110));
+      const w = Math.max(88, Math.round(cv.clientWidth || 240));
+      const h = Math.max(38, Math.round(cv.clientHeight || 110));
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3728,6 +3903,7 @@
       draw,
       sync: () => draw(performance.now ? performance.now() : Date.now()),
       cleanup: () => {
+        if (dragging) { dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -3785,6 +3961,7 @@
     const onDown = (e) => {
       if (e.button !== 0) return;
       st.dragging = true;
+      HX.dragging = true;
       st.startFreq = freqIdx >= 0 ? Number(device.params[freqIdx].v) : 6800;
       st.startThr = thrIdx >= 0 ? Number(device.params[thrIdx].v) : (amtIdx >= 0 ? Number(device.params[amtIdx].v) : -22);
       if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
@@ -3810,6 +3987,7 @@
     const onUp = () => {
       if (!st.dragging) return;
       st.dragging = false;
+      HX.dragging = false;
       if (freqIdx >= 0) commitParamEdit(track, device, freqIdx, st.startFreq, device.params[freqIdx].v, device.name + ' Freq', opts);
       if (thrIdx >= 0) commitParamEdit(track, device, thrIdx, st.startThr, device.params[thrIdx].v, device.name + ' Threshold', opts);
       else if (amtIdx >= 0) commitParamEdit(track, device, amtIdx, st.startThr, device.params[amtIdx].v, device.name + ' Amount', opts);
@@ -3820,9 +3998,10 @@
     cv.addEventListener('pointercancel', onUp);
 
     function draw(now) {
-      const w = Math.max(220, stage.clientWidth || 520);
-      const h = Math.max(150, stage.clientHeight || 196);
+      const w = Math.max(140, Math.round(stage.clientWidth || cv.clientWidth || 520));
+      const h = Math.max(48, Math.round(stage.clientHeight || cv.clientHeight || 140));
       const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
       const plotW = w - 28;
       const bg = cssVar('--bg0', '#121212');
       const grid = cssVar('--line', '#2a2a2a');
@@ -3947,6 +4126,7 @@
       draw,
       sync: () => draw(performance.now ? performance.now() : Date.now()),
       cleanup: () => {
+        if (st.dragging) { st.dragging = false; HX.dragging = false; }
         cv.removeEventListener('pointerdown', onDown);
         cv.removeEventListener('pointermove', onMove);
         cv.removeEventListener('pointerup', onUp);
@@ -4032,9 +4212,10 @@
     root.append(bar, stage, kbd);
 
     function draw(now) {
-      const w = Math.max(220, stage.clientWidth || 520);
-      const h = Math.max(125, stage.clientHeight || 158);
+      const w = Math.max(140, Math.round(stage.clientWidth || cv.clientWidth || 520));
+      const h = Math.max(48, Math.round(stage.clientHeight || cv.clientHeight || 140));
       const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
       const bg = cssVar('--bg0', '#121212');
       const grid = cssVar('--line', '#2a2a2a');
       const acc = cssVar('--acc', '#e0895d');
@@ -4165,9 +4346,10 @@
     }
 
     function draw(now) {
-      const w = Math.max(220, stage.clientWidth || 520);
-      const h = Math.max(140, stage.clientHeight || 184);
+      const w = Math.max(140, Math.round(stage.clientWidth || cv.clientWidth || 520));
+      const h = Math.max(48, Math.round(stage.clientHeight || cv.clientHeight || 140));
       const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
       const bg = cssVar('--bg0', '#121212');
       const grid = cssVar('--line', '#2a2a2a');
       const tx = cssVar('--tx2', '#999');

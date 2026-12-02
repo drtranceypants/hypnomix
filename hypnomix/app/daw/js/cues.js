@@ -12,7 +12,7 @@
 
   C.available = () => !!(HX.mcp.connected && HX.mcp.has('cue_list'));
   C.slot = (trackId, n) => { const t = C.tracks[trackId]; return t && t.slots[n]; };
-  C.columns = () => S.session.tracks.filter((t) => t.real && (t.kind === 'audio' || t.kind === 'midi') && !t.isMaster && !t.isReturn && !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
+  C.columns = () => S.session.tracks.filter((t) => t.real && (t.kind === 'audio' || t.kind === 'midi' || t.isGroup) && !t.isMaster && !t.isReturn && !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
 
   let inflight = false, timer = 0, failures = 0;
   async function poll() {

@@ -238,6 +238,32 @@ def dip(p, track, t0, t1, db, ramp=0.02):
     return n
 
 
+def ride(p, track, t0, t1, delta_db, ramp=0.04):
+    """Turn the track up or down by delta_db between t0 and t1 (timeline seconds), with ramp-second slopes either
+    side, as a ride in the gain envelope of every sounding region there. Returns how many regions got it."""
+    g = lin(float(delta_db))
+    ramp = max(1e-6, float(ramp))
+    a0, a1, b0, b1 = t0 - ramp, t0, t1, t1 + ramp
+
+    def fn(t):
+        if t <= a0 or t >= b1:
+            return 1.0
+        if t < a1:
+            return 1 + (g - 1) * (t - a0) / ramp
+        if t <= b0:
+            return g
+        return g + (1 - g) * (t - b0) / ramp
+
+    n = 0
+    for c in track.clips:
+        if c.kind != "audio" or c.muted or c.end <= a0 or c.start >= b1:
+            continue
+        ks = sorted({min(c.length, max(0.0, k - c.start)) for k in (a0, a1, b0, b1)})
+        _envelope(p, c, ks, lambda t, c=c: fn(t + c.start))
+        n += 1
+    return n
+
+
 def ease(p, clip, db, ease_s=0.3):
     """Take `db` off at the region's start, back to normal by ease_s (a level jump arriving gradually)."""
     t2 = min(ease_s, clip.length)

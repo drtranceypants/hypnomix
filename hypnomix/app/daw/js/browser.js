@@ -126,7 +126,9 @@
     if (list) HX.$$('.br-play', list).forEach((b) => { b.textContent = playing && b.dataset && b.dataset.id === previewing.id ? '■' : '▶'; });
   }
   HX.stopBrowserPreview = stopPreview;
+  HX.playBrowserPreview = playPreview;
   HX.browserPreviewing = () => !!previewing;
+  HX.browserPreviewId = () => (previewing && previewing.id) || null;
 
   /* ── onto a track: the app gets the sound ready from its id (a built-in one is made at the session's tempo, a file
      is handed over or stretched), the engine imports it: one undo step ── */
@@ -355,11 +357,16 @@
   HX.insertPlugin = insertPlugin;
 
   /* ── HypnoMix Turnaround in Studio is the real Lua plug-in (hypnomix/ardour/lua/hypnomix_turnaround.lua):
-     its Preset control (index 22) picks one of the 7 built-in presets inside the DSP, and Fill Now (index 10) arms a
-     fill on the next beat each time its value changes, so a press adds 1 and wraps 1000 → 0 (it never gets stuck). */
+     its Preset control (index 22) picks one of the 16 built-in presets inside the DSP, Mode (index 31) selects
+     Predictable / Random / Echo Throws, and Fill Now (index 10) triggers a fill immediately each time its value
+     changes, so a press adds 1 and wraps 1000 → 0 (it never gets stuck). */
   const TA = (HX.turnaround = {
-    NAME: 'HypnoMix Turnaround', PRESET_INDEX: 22, FILL_INDEX: 10, FILL_MAX: 1000,
-    PRESETS: ['Custom', 'Subtle Groove', 'Club Build', 'Dub Throw', 'Glitch Hop', 'Trance Lift', 'Vinyl DJ', 'Wild Break'],
+    NAME: 'HypnoMix Turnaround', PRESET_INDEX: 22, FILL_INDEX: 10, FILL_MAX: 1000, MODE_INDEX: 31,
+    PRESETS: [
+      'Custom', 'Subtle Groove', 'Club Build', 'Dub Throw', 'Glitch Hop', 'Trance Lift', 'Vinyl DJ', 'Wild Break',
+      'Classic Snare Roll', 'Reverse Suck-Back', 'Tape Stop & Drop', 'Echo Throw Randomizer', 'Ping-Pong Scatter',
+      'Tape Echo Throws', 'Spiral Echo Riser', 'Gate & Jet Turn', 'Four-Bar Pocket Fill',
+    ],
   });
   TA.nextFill = (v) => { const n = Math.round(+v || 0); return n >= TA.FILL_MAX || n < 0 ? 0 : n + 1; };
   TA.real = () => !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.pluginByName && HX.liveEngine.pluginByName(TA.NAME));
@@ -408,7 +415,7 @@
       HX.toast('Turnaround preset: ' + TA.PRESETS[n], 2200); HX.emit('devices', t.id);
     } catch (e) { HX.toast('Preset not set: ' + e.message, 3600); }
   };
-  /* the Turnaround row is followed by its 7 presets (as Live lists a device's presets under it), only beside a real one */
+  /* the Turnaround row is followed by its 16 presets (as Live lists a device's presets under it), only beside a real one */
   function withTurnaroundPresets(rows) {
     if (cat !== 'hx' || !TA.real()) return rows;
     const out = [];
@@ -425,23 +432,63 @@
 
   /* ── the pop-out: a folder's items open beside the column (the column itself keeps only the folders, so the room
      below them is AI Chat's). It stays open until ×, Esc, the folder is clicked again or a click lands elsewhere; its
-     right edge resizes it (260 to 560 px, kept), and its items are sorted by type (Live's way) or by name. ── */
+     right edge resizes it (scale- and viewport-aware, kept), and its items are sorted by type (Live's way) or by name. ── */
   let pop = null, popTitle = null, popCount = null, popOpen = false, sortMode = 'type';
-  const POP_MIN = 260, POP_MAX = 560;
+  let popDragW = null, sidecolRo = null;
+  function sidebarBounds() {
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.5;
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+    const minW = Math.round(Math.max(210, 200 * Math.min(1.4, sc)));
+    const maxW = Math.max(minW, Math.min(Math.round(420 * Math.min(1.2, Math.max(1, sc))), Math.floor(vw * 0.34), vw - 520));
+    return { minW, maxW };
+  }
+  function syncSidebarWidth() {
+    const app = HX.$('#app');
+    if (!app || !app.style) return;
+    const { minW, maxW } = sidebarBounds();
+    const savedW = HX.prefs ? HX.prefs.get('browserW', null) : null;
+    if (savedW != null && Number.isFinite(Number(savedW)) && Number(savedW) > 0) {
+      if (app.dataset) delete app.dataset.brAutoClamp;
+      app.style.setProperty('--browser-w', Math.round(HX.clamp(Number(savedW), minW, maxW)) + 'px');
+      return;
+    }
+    const col = HX.$('#sidecol');
+    if (col && col.getBoundingClientRect && !app.classList.contains('browser-min')) {
+      if (app.dataset && app.dataset.brAutoClamp === '1') {
+        app.style.removeProperty('--browser-w');
+        delete app.dataset.brAutoClamp;
+      }
+      const curW = col.getBoundingClientRect().width;
+      if (curW > maxW + 1) {
+        app.style.setProperty('--browser-w', maxW + 'px');
+        if (app.dataset) app.dataset.brAutoClamp = '1';
+      }
+    }
+  }
+  function popBounds() {
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.5;
+    const popMin = Math.round(Math.max(240, 220 * Math.min(1.25, Math.max(0.85, sc))));
+    const popMax = Math.round(Math.max(popMin + 80, 560 * Math.min(1.2, Math.max(1, sc))));
+    return { popMin, popMax };
+  }
   function popWidth() {
-    const saved = HX.prefs ? +HX.prefs.get('browserPopW', 0) : 0;
-    return HX.clamp(saved || 320, POP_MIN, POP_MAX);
+    const { popMin, popMax } = popBounds();
+    const saved = popDragW != null ? popDragW : (HX.prefs ? +HX.prefs.get('browserPopW', 0) : 0);
+    return HX.clamp(saved || 420, popMin, popMax);
   }
   function placePopout() {
     if (!pop || !popOpen) return;
     const col = HX.$('#sidecol') || root;
     if (!col || !col.getBoundingClientRect) return;
     const r = col.getBoundingClientRect();
-    const room = Math.max(POP_MIN, window.innerWidth - r.right - 240);      /* the lanes keep at least 240 px */
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+    const { popMin } = popBounds();
+    const room = Math.max(popMin, vw - r.right - 240);      /* the lanes keep at least 240 px */
+    const availMax = Math.max(180, vw - r.right - 12);
     pop.style.left = Math.round(r.right) + 'px';
     pop.style.top = Math.round(r.top) + 'px';
     pop.style.height = Math.round(r.height) + 'px';
-    pop.style.width = Math.min(popWidth(), room) + 'px';
+    pop.style.width = Math.round(Math.min(popWidth(), room, availMax)) + 'px';
   }
   function popTitleFor(id) {
     if (query) return 'Search';
@@ -473,7 +520,16 @@
     if (document.activeElement === HX.browserSearch && query) return;      /* Esc in Search clears it first */
     closePopout();
   });
-  if (window.addEventListener) window.addEventListener('resize', () => placePopout());
+  if (window.addEventListener) {
+    window.addEventListener('resize', () => { syncSidebarWidth(); placePopout(); });
+  }
+  if (HX.on) {
+    HX.on('scale', () => {
+      const run = () => { syncSidebarWidth(); placePopout(); };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+      else run();
+    });
+  }
 
   /* Live-style type of a row, for sorting and the headers in the pop-out */
   const TYPE_RULES = [
@@ -516,6 +572,7 @@
       if (ctlPop) ctlPop.hidden = true;
       if (appEl) appEl.classList.remove('knobs-open');
       HX.syncPanelToggles && HX.syncPanelToggles();
+      HX.autoFitActiveView && HX.autoFitActiveView();
       return;
     }
     if (!ctlPop) {
@@ -532,6 +589,7 @@
     ctlPop.hidden = false;
     if (appEl) appEl.classList.add('knobs-open');
     HX.syncPanelToggles && HX.syncPanelToggles();
+    HX.autoFitActiveView && HX.autoFitActiveView();
   };
   HX.controlsOpen = () => !!(ctlPop && !ctlPop.hidden);
 
@@ -547,20 +605,20 @@
     const MINI_KNOBS = [
       { id: 'filter_pos',   label: 'DJ Filter',  min: -1,  max: 1,    def: 0,    step: 0.01, bi: true,  fmt: v => Math.abs(v) < 0.015 ? 'Flat' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
       { id: 'filter_res',   label: 'Resonance',  min: 0,   max: 0.85, def: 0.25, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'filter_drift', label: 'LFO Drift',  min: 0,   max: 1,    def: 0.20, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'filter_drift', label: 'LFO Drift',  min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'washout',      label: 'Washout',    min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'reverb_mix',   label: 'Reverb Mix', min: 0,   max: 1,    def: 0.2,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'reverb_mix',   label: 'Reverb Mix', min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'reverb_size',  label: 'Rev Size',   min: 0.1, max: 1,    def: 0.7,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'delay_mix',    label: 'Delay Mix',  min: 0,   max: 1,    def: 0.15, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'delay_mix',    label: 'Delay Mix',  min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'delay_fb',     label: 'Delay FB',   min: 0,   max: 0.85, def: 0.45, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'phaser_mix',   label: 'Phaser',     min: 0,   max: 1,    def: 0.1,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'width_mod',    label: 'Width',      min: 0,   max: 1,    def: 0.15, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'phaser_mix',   label: 'Phaser',     min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'width_mod',    label: 'Width',      min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'pump_depth',   label: 'Pump 1/4',   min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'saturation',   label: 'Saturation', min: 0,   max: 1,    def: 0.15, step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'saturation',   label: 'Saturation', min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'distortion',   label: 'Distortion', min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'warmth',       label: 'Warmth',     min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
       { id: 'mix',          label: 'Dry/Wet',    min: 0,   max: 1,    def: 1.0,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
-      { id: 'trance',       label: 'Trance',     min: 0,   max: 1,    def: 0.5,  step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
+      { id: 'trance',       label: 'Trance',     min: 0,   max: 1,    def: 0,    step: 0.01, bi: false, fmt: v => `${Math.round(v * 100)}%` },
     ];
     const MINI_FADERS = [];
 
@@ -772,12 +830,45 @@
     root = HX.$('#browser');
     root.innerHTML = '';
     const app = HX.$('#app');
-    const savedW = (HX.prefs ? HX.prefs.get('browserW', null) : null);
-    if (savedW && savedW >= 240 && savedW <= 420) app.style.setProperty('--browser-w', savedW + 'px');
+    if (app && app.classList) app.classList.remove('browser-full-h');
+    syncSidebarWidth();
 
     const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); if (query) openPopout(); else popTitle.textContent = popTitleFor(cat); } });
     search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); } });
     HX.browserSearch = search;
+    let tempBottomDockedForFullH = false;
+    const fullHBtn = h('button.tbtn.br-fullh-btn#btnBrowserFullH', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'aria-label': 'Expand Browser full height',
+      'data-info': 'Expand Browser all the way to the bottom',
+      onclick: () => HX.toggleBrowserFullHeight && HX.toggleBrowserFullHeight(),
+    }, '⤓');
+    HX.toggleBrowserFullHeight = function (force) {
+      const appEl = HX.$('#app');
+      if (!appEl || !appEl.classList) return false;
+      const next = typeof force === 'boolean' ? force : !appEl.classList.contains('browser-full-h');
+      appEl.classList.toggle('browser-full-h', next);
+      if (next) {
+        if (!appEl.classList.contains('as-bottom-dock') && !appEl.classList.contains('as-floating') && !appEl.classList.contains('dock-min') && HX.toggleAssistantBottomDock) {
+          tempBottomDockedForFullH = true;
+          HX.toggleAssistantBottomDock(true, true);
+        }
+      } else if (tempBottomDockedForFullH) {
+        tempBottomDockedForFullH = false;
+        if (appEl.classList.contains('as-bottom-dock') && HX.toggleAssistantBottomDock) {
+          HX.toggleAssistantBottomDock(false, true);
+        }
+      }
+      fullHBtn.classList.toggle('on', next);
+      fullHBtn.setAttribute('aria-pressed', String(next));
+      fullHBtn.textContent = next ? '⤒' : '⤓';
+      fullHBtn.setAttribute('data-info', next ? 'Restore Browser above bottom bar' : 'Expand Browser all the way to the bottom');
+      if (HX.arrange) HX.arrange.dirty = true;
+      placePopout();
+      if (HX.autoFitActiveView) HX.autoFitActiveView();
+      return next;
+    };
     cats = h('div.br-cats');
     list = h('div.br-items');
     prevBtn = h('button.br-prev-btn', {
@@ -800,14 +891,36 @@
     sortMode = (HX.prefs && HX.prefs.get('browserSort', 'type')) === 'name' ? 'name' : 'type';
     sortSel.value = sortMode;
     const popResize = h('div.br-pop-resize', { title: 'Drag to resize · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
-    popResize.ondblclick = () => { HX.prefs && HX.prefs.set('browserPopW', null); placePopout(); };
+    popResize.ondblclick = () => { popDragW = null; HX.prefs && HX.prefs.set('browserPopW', null); placePopout(); };
     popResize.onpointerdown = (e) => {
       if (e.button !== 0) return;
-      e.preventDefault(); popResize.classList.add('dragging');
+      e.preventDefault();
+      popResize.classList.add('dragging');
       const x0 = e.clientX, w0 = pop.getBoundingClientRect().width;
-      const mv = (ev) => { const w = HX.clamp(Math.round(w0 + ev.clientX - x0), POP_MIN, POP_MAX); HX.prefs && HX.prefs.set('browserPopW', w); placePopout(); };
-      const up = () => { popResize.classList.remove('dragging'); window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      const colEl = HX.$('#sidecol') || root;
+      let latestW = Math.round(w0);
+      const mv = (ev) => {
+        const { popMin, popMax } = popBounds();
+        const r = colEl && colEl.getBoundingClientRect ? colEl.getBoundingClientRect() : { right: 300 };
+        const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+        const room = Math.max(popMin, vw - r.right - 240);
+        const maxAllowed = Math.min(popMax, room, Math.max(180, vw - r.right - 12));
+        latestW = Math.round(HX.clamp(w0 + ev.clientX - x0, popMin, Math.max(popMin, maxAllowed)));
+        popDragW = latestW;
+        placePopout();
+      };
+      const end = () => {
+        popResize.classList.remove('dragging');
+        window.removeEventListener('pointermove', mv);
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
+        popDragW = null;
+        if (HX.prefs) HX.prefs.set('browserPopW', latestW);
+        placePopout();
+      };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
     };
     if (pop) pop.remove();
     pop = h('div.br-popout', { role: 'region', 'aria-label': 'Browser items' },
@@ -816,11 +929,19 @@
       list, prevWrap, popResize);
     pop.hidden = true;   /* position: fixed, so it sits beside the column though it is the Browser's own child */
 
-    /* the column's right edge: its width (Library and AI Chat together), 240 to 420 px */
+    /* the column's right edge: its width (Library and AI Chat together), scale- and viewport-aware */
     const col = HX.$('#sidecol') || root;
     HX.$$('.br-resize', col).forEach((r) => r.remove());
     const resizer = h('div.br-resize', { title: 'Drag to resize the column · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
-    resizer.ondblclick = () => { app.style.removeProperty('--browser-w'); HX.prefs && HX.prefs.set('browserW', null); HX.arrange.dirty = true; placePopout(); };
+    resizer.ondblclick = () => {
+      app.style.removeProperty('--browser-w');
+      if (app.dataset) delete app.dataset.brAutoClamp;
+      HX.prefs && HX.prefs.set('browserW', null);
+      syncSidebarWidth();
+      HX.arrange.dirty = true;
+      placePopout();
+      if (HX.reflowToolbars) HX.reflowToolbars();
+    };
     resizer.onpointerdown = (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -828,22 +949,42 @@
       const startX = e.clientX;
       const startW = col.getBoundingClientRect().width;
       const move = (ev) => {
-        const w = Math.max(240, Math.min(420, Math.round(startW + (ev.clientX - startX))));
+        const { minW, maxW } = sidebarBounds();
+        const w = Math.round(HX.clamp(startW + (ev.clientX - startX), minW, maxW));
+        if (app.dataset) delete app.dataset.brAutoClamp;
         app.style.setProperty('--browser-w', w + 'px');
-        HX.arrange.dirty = true; placePopout();
+        HX.arrange.dirty = true;
+        placePopout();
+        if (HX.reflowToolbars) HX.reflowToolbars();
       };
-      const up = () => {
+      const end = () => {
         resizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-        if (HX.prefs) HX.prefs.set('browserW', Math.round(col.getBoundingClientRect().width));
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
+        const { minW, maxW } = sidebarBounds();
+        const wNow = Math.round(HX.clamp(col.getBoundingClientRect().width, minW, maxW));
+        app.style.setProperty('--browser-w', wNow + 'px');
+        if (HX.prefs) HX.prefs.set('browserW', wNow);
+        HX.arrange.dirty = true;
+        placePopout();
+        if (HX.reflowToolbars) HX.reflowToolbars();
       };
       window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
     };
 
     root.append(h('div.br-search', null, search), cats, pop);
+    if (search.parentNode) search.parentNode.append(fullHBtn);
     col.append(resizer);
+    if (sidecolRo) { sidecolRo.disconnect(); sidecolRo = null; }
+    if (typeof ResizeObserver === 'function' && col) {
+      sidecolRo = new ResizeObserver(() => placePopout());
+      sidecolRo.observe(col);
+    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncSidebarWidth);
+    else syncSidebarWidth();
     renderCats(); renderItems(); updatePreviewUI();
     SN.load();
     refreshPlugins();

@@ -363,6 +363,8 @@
   }
 
   function renderAddButton() {
+    /* Live streaming output is disabled in the UI by default unless explicitly enabled in S.ui.enableStreamOut */
+    if (!(HX.S && HX.S.ui && HX.S.ui.enableStreamOut)) return null;
     const h = HX.h;
     return h('div.mx-stream-add', null,
       h('button.btn.sm', {

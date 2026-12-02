@@ -27,7 +27,7 @@
   if (T.clickEmphasis == null) T.clickEmphasis = true;
   if (T.countInBars == null) T.countInBars = 0;
 
-  let clickPop = null, countSel = null, clickBtn = null;
+  let clickPop = null, countSel = null, topCountSel = null, clickBtn = null;
   const closeClickPop = () => { if (clickPop) { clickPop.remove(); clickPop = null; } };
 
   B.applyTransportState = function (s) {
@@ -85,8 +85,12 @@
     const metro = HX.$ && HX.$('#btnMetro');
     if (metro) metro.hidden = false;
     if (clickBtn) clickBtn.hidden = !B.canClick();
+    if (topCountSel) {
+      topCountSel.hidden = !B.canCountIn();
+      topCountSel.value = String(T.countInBars || 0);
+    }
     if (countSel) {
-      countSel.hidden = !B.canCountIn();
+      countSel.hidden = topCountSel ? true : !B.canCountIn();
       countSel.value = String(T.countInBars || 0);
     }
   };
@@ -121,6 +125,7 @@
 
   B.mountTransport = function () {
     clickBtn = HX.$ && HX.$('#btnClickOpts');
+    topCountSel = HX.$ && HX.$('#topCountIn');
     countSel = HX.$ && HX.$('#countInSel');
     try {
       const saved = localStorage.getItem('hx_count_in');
@@ -130,6 +135,7 @@
       }
     } catch (_) {}
     if (clickBtn) clickBtn.addEventListener('click', openClickPop);
+    if (topCountSel && !topCountSel.onchange) topCountSel.addEventListener('change', () => B.setCountIn(Number(topCountSel.value)).catch((e) => HX.toast && HX.toast(e.message)));
     if (countSel) countSel.addEventListener('change', () => B.setCountIn(Number(countSel.value)).catch((e) => HX.toast && HX.toast(e.message)));
     B.syncTransport();
   };
@@ -299,7 +305,7 @@
     add('Delete region', () => HX.commit('Delete ' + c.name, [{ trackId: t.id, param: 'regionRemove', key: c.id, before: { clip: Object.assign({}, c), index: t.clips.indexOf(c) }, after: null }]), 'Delete this region · ⌫');
     regPop = h('div.connect-pop.region-menu', { role: 'menu', 'aria-label': 'Region menu',
       style: { top: (e && e.clientY ? e.clientY : 80) + 'px', left: (e && e.clientX ? e.clientX : 80) + 'px', width: '190px' } }, items);
-    regPop.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeRegMenu(); });
+    regPop.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeRegMenu(); } });
     document.body.append(regPop);
     if (items[0] && items[0].focus) items[0].focus();
     return regPop;

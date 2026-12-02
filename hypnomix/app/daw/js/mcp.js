@@ -40,6 +40,7 @@
       try {
         res = await fetch(mcp.endpoint, {
           method: 'POST',
+          cache: 'no-store',
           headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
             token && mcp.endpoint === '/mcp' ? { 'X-Hypnomix': token } : {}),
           body: JSON.stringify(body),
@@ -144,9 +145,9 @@
   HX.api = {
     inApp: !!token,
     /* a refusal throws an Error with .status and .body (the app's JSON): "unsaved" (409) is asked about, not shown */
-    async get(u) { const r = await fetch(u); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },
+    async get(u) { const r = await fetch(u, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },
     async post(u, body) {
-      const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': token }, body: JSON.stringify(body || {}) });
+      const r = await fetch(u, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': token }, body: JSON.stringify(body || {}) });
       const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j;
     },
   };

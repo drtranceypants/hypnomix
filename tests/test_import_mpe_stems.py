@@ -1,5 +1,6 @@
-"""An MPE MIDI track from a Live set gets a muted plain "(simple)" copy, and an audio "(stem)" track when --stems has
-its export (the MPE track is then muted); drum tracks get no copy. Made-up sets, no song."""
+"""An MPE MIDI track from a Live set gets a muted plain "(simple)" copy when no stem is present, or an audio "(stem)"
+track when --stems has its export (with the MPE track muted and no third "(simple)" track); drum tracks get no copy.
+Made-up sets, no song."""
 import sys
 import tempfile
 import unittest
@@ -90,11 +91,11 @@ class WithStem(unittest.TestCase):
 
     def test_stem_track_is_unmuted_at_bar_one_and_original_is_muted(self):
         names = [r.get("name") for r in self.root.iter("Route")]
-        self.assertEqual(names[names.index("Pads") + 1:names.index("Pads") + 3], ["Pads (simple)", "Pads (stem)"])
+        self.assertEqual(names[names.index("Pads"):names.index("Pads") + 2], ["Pads", "Pads (stem)"])
+        self.assertIsNone(route(self.root, "Pads (simple)"))
         st = route(self.root, "Pads (stem)")
         self.assertFalse(muted(st))
         self.assertTrue(muted(route(self.root, "Pads")))
-        self.assertTrue(muted(route(self.root, "Pads (simple)")))
         gain = next(p for p in st.findall("Processor") if p.get("type") == "amp").find("Controllable")
         self.assertEqual(float(gain.get("value")), 1.0)
         pl = next(p for p in self.root.iter("Playlist") if p.get("name") == "Pads (stem).1")

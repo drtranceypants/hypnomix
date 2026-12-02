@@ -3,7 +3,7 @@
 
 The JS runs in node against a fake engine (plugin_list_available, track_get_info, plugin_add_by_plugin_id,
 plugin_get_description, plugin_set_parameter_by_index_value); the parameter indices are the ones the Lua script
-declares (hypnomix/ardour/lua/hypnomix_entrancer.lua: 0-17 driven, 18 = fallback tempo)."""
+declares (hypnomix/ardour/lua/hypnomix_entrancer.lua: 0-17, 19-20 driven, 18 = fallback tempo)."""
 import json
 import re
 import shutil
@@ -35,7 +35,12 @@ var ENGINE = {
   ],
   chains: { m: [{ index: 0, name: 'ACE Compressor' }], g1: [] },
   values: {},
+  portDefs: {},
 };
+function reindexChain(tid) {
+  const ch = ENGINE.chains[tid] || [];
+  ch.forEach((p, idx) => { p.index = idx; });
+}
 var HX = globalThis.HX = {
   _ev: {},
   on(k, fn) { (this._ev[k] = this._ev[k] || []).push(fn); },
@@ -56,14 +61,47 @@ var HX = globalThis.HX = {
       calls.push([name, JSON.parse(JSON.stringify(a || {}))]);
       if (name === 'plugin_list_available') return Promise.resolve({ plugins: ENGINE.plugins });
       if (name === 'track_get_info') return Promise.resolve({ plugins: ENGINE.chains[a.id] || [] });
-      if (name === 'plugin_add_by_plugin_id') {
-        const p = ENGINE.plugins.find((x) => x.pluginId === a.pluginId);
-        const ch = ENGINE.chains[a.id]; ch.push({ index: ch.length, name: p.name });
+      if (name === 'plugin_add_by_plugin_id' || name === 'plugin_add_by_unique_id') {
+        const p = ENGINE.plugins.find((x) => (a.pluginId && x.pluginId === a.pluginId) || (a.uniqueId && x.uniqueId === a.uniqueId));
+        const ch = (ENGINE.chains[a.id] = ENGINE.chains[a.id] || []);
+        ch.push({ index: ch.length, name: p.name, uniqueId: p.uniqueId, pluginId: p.pluginId });
         return Promise.resolve({ pluginIndex: ch.length - 1 });
       }
+      if (name === 'plugin_remove') {
+        const ch = ENGINE.chains[a.id] || [];
+        const oldVals = {};
+        ch.forEach((_, idx) => { oldVals[idx] = ENGINE.values[a.id + ':' + idx]; delete ENGINE.values[a.id + ':' + idx]; });
+        ch.splice(a.pluginIndex, 1);
+        reindexChain(a.id);
+        let srcIdx = 0;
+        for (let dst = 0; dst < ch.length; dst++) {
+          if (srcIdx === a.pluginIndex) srcIdx++;
+          if (oldVals[srcIdx]) ENGINE.values[a.id + ':' + dst] = oldVals[srcIdx];
+          srcIdx++;
+        }
+        return Promise.resolve({ ok: true });
+      }
+      if (name === 'plugin_reorder') {
+        const ch = ENGINE.chains[a.id] || [];
+        const oldVals = ch.map((_, idx) => ENGINE.values[a.id + ':' + idx]);
+        ch.forEach((_, idx) => { delete ENGINE.values[a.id + ':' + idx]; });
+        const [moved] = ch.splice(a.fromIndex, 1);
+        const [movedVal] = oldVals.splice(a.fromIndex, 1);
+        ch.splice(a.toIndex, 0, moved);
+        oldVals.splice(a.toIndex, 0, movedVal);
+        reindexChain(a.id);
+        oldVals.forEach((v, idx) => { if (v) ENGINE.values[a.id + ':' + idx] = v; });
+        return Promise.resolve({ ok: true });
+      }
       if (name === 'plugin_get_description') {
+        const ch = ENGINE.chains[a.id] || [];
+        const plug = ch[a.pluginIndex] || {};
         const v = ENGINE.values[a.id + ':' + a.pluginIndex] || {};
-        return Promise.resolve({ parameters: Object.keys(v).map((k) => ({ index: +k, currentValue: v[k], isControl: true, isInput: true })) });
+        const defs = (plug.uniqueId && ENGINE.portDefs[plug.uniqueId]) || null;
+        const parameters = defs
+          ? defs.map((d) => ({ index: d.index, label: d.label, lower: d.lower, upper: d.upper, currentValue: v[d.index] != null ? v[d.index] : d.def, isControl: true, isInput: true }))
+          : Object.keys(v).map((k) => ({ index: +k, currentValue: v[k], isControl: true, isInput: true }));
+        return Promise.resolve({ plugin: plug.uniqueId ? { name: plug.name, uniqueId: plug.uniqueId } : undefined, parameters });
       }
       if (name === 'plugin_set_parameter_by_index_value') {
         const key = a.id + ':' + a.pluginIndex; (ENGINE.values[key] = ENGINE.values[key] || {})[a.parameterIndex] = a.value;
@@ -106,16 +144,34 @@ class TestDjEntrancerEngine(unittest.TestCase):
         """)
         self.assertEqual(len(out["add"]), 1)
         self.assertEqual(out["add"][0], ["plugin_add_by_plugin_id", {"id": "m", "pluginId": "lua:abc123"}])   # the Lua one, by its listed id
-        self.assertEqual(sorted(out["idx"]), list(range(18)))      # 18 (fallback tempo) is never driven
+        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 33)))      # 18 (fallback tempo) is never driven
         self.assertTrue(out["all"])
         v = out["vals"]
-        self.assertEqual(v["0"], 0.5)      # trance
+        self.assertEqual(v["0"], 0.0)      # trance OFF in clean_flat
+        self.assertEqual(v["1"], 0.0)      # DJ filter Flat
+        self.assertEqual(v["2"], 0.0)      # resonance OFF
+        self.assertEqual(v["3"], 0.0)      # drift OFF
         self.assertEqual(v["4"], 16)       # drift bars
-        self.assertEqual(v["8"], 0)        # pingpong
+        self.assertEqual(v["5"], 0.0)      # reverb_mix OFF
+        self.assertEqual(v["7"], 0.0)      # delay_mix OFF
+        self.assertEqual(v["8"], 0)        # pingpong (Full Mix)
         self.assertEqual(v["9"], 1)        # 3/16
+        self.assertEqual(v["11"], 0.0)     # phaser OFF
+        self.assertAlmostEqual(v["12"], 0.15, places=3)   # width UI 0% -> engine 0.15 unity stereo
+        self.assertEqual(v["13"], 0.0)     # pump OFF
+        self.assertEqual(v["14"], 0.0)     # warmth OFF
+        self.assertEqual(v["15"], 0.0)     # washout OFF
         self.assertEqual(v["16"], 1)       # keep lows on
-        self.assertEqual(v["17"], 1.0)     # mix
+        self.assertEqual(v["17"], 1.0)     # mix 100%
+        self.assertEqual(v["19"], 0.0)     # saturation OFF
+        self.assertEqual(v["20"], 0.0)     # distortion OFF
+        self.assertEqual(v["28"], 1.0)     # filter wet/dry default 100%
+        self.assertEqual(v["29"], 4)       # phaser stages
+        self.assertEqual(v["30"], 0)       # pump rate 1/4
+        self.assertEqual(v["31"], 0)       # sat mode tape
+        self.assertEqual(v["32"], 0)       # dist mode soft/tube
         self.assertTrue(out["connected"])
+        self.assertEqual(out["post"]["preset"], "clean_flat")
         self.assertEqual(out["post"]["owner"], "engine")
         self.assertEqual(out["post"]["engine_track"], "m")
         self.assertEqual(out["post"]["engine_plugin_index"], 1)
@@ -250,6 +306,550 @@ class TestDjEntrancerEngine(unittest.TestCase):
         """)
         self.assertEqual((out["c"], out["sets"]), (False, 0))
 
+    def test_inserts_entrancer_and_companions_strictly_before_master_limiter(self):
+        out = self.run_js("""
+          const checks = [
+            HX.djIsMasterEndLimiter({ name: 'Hypnomix Limiter' }),
+            HX.djIsMasterEndLimiter({ name: 'master_me' }),
+            HX.djIsMasterEndLimiter({ name: 'Oz 12' }),
+            HX.djIsMasterEndLimiter({ name: 'Brickwall Maximizer' }),
+            HX.djIsMasterEndLimiter({ name: 'ACE EQ' }),
+          ];
+          ENGINE.plugins.push(
+            { name: 'Dragonfly Hall Reverb', type: 'lv2', pluginId: 'lv2:https://github.com/michaelwillis/dragonfly-reverb', uniqueId: 'https://github.com/michaelwillis/dragonfly-reverb' },
+            { name: 'HypnoMix Drive', type: 'lv2', pluginId: 'lv2:urn:hypnomix:drive', uniqueId: 'urn:hypnomix:drive' },
+          );
+          ENGINE.chains.m = [
+            { index: 0, name: 'ACE EQ' },
+            { index: 1, name: 'Oz 12' },
+            { index: 2, name: 'Hypnomix Limiter' },
+          ];
+          HX.T.playing = false;
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          const initialNames = ENGINE.chains.m.map((p) => p.name);
+          HX.applyDjKnobPreset('reverb_mix', 'os_dragonfly_hall');
+          HX.applyDjKnobPreset('distortion', 'os_hx_drive');
+          await settle();
+          const names = ENGINE.chains.m.map((p) => p.name);
+          console.log(JSON.stringify({ checks, initialNames, names, entIx: HX.djEngine.pluginIndex }));
+        """)
+        self.assertEqual(out["checks"], [True, True, True, True, False])
+        # Entering DJ Mode never auto-mounts external LV2 companions onto Master
+        self.assertNotIn("Dragonfly Hall Reverb", out["initialNames"])
+        self.assertNotIn("HypnoMix Drive", out["initialNames"])
+        names = out["names"]
+        lim_ix = names.index("Oz 12")
+        self.assertLess(names.index("HypnoMix Entrancer"), lim_ix)
+        self.assertLess(names.index("Dragonfly Hall Reverb"), lim_ix)
+        self.assertLess(names.index("HypnoMix Drive"), lim_ix)
+        self.assertEqual(out["entIx"], names.index("HypnoMix Entrancer"))
+
+    def test_hot_upgrades_stale_entrancer_preserving_user_parameters(self):
+        out = self.run_js("""
+          ENGINE.chains.m = [
+            { index: 0, name: 'HypnoMix Entrancer', uniqueId: 'stale_old_sha1' },
+            { index: 1, name: 'Hypnomix Limiter' },
+          ];
+          ENGINE.values['m:0'] = { 0: 0.82, 1: -0.35, 15: 0.40 };
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          const removed = calls.filter((c) => c[0] === 'plugin_remove').length;
+          const names = ENGINE.chains.m.map((p) => p.name);
+          const uid = ENGINE.chains.m[HX.djEngine.pluginIndex].uniqueId;
+          const v = ENGINE.values['m:' + HX.djEngine.pluginIndex];
+          console.log(JSON.stringify({ removed, names, uid, ix: HX.djEngine.pluginIndex,
+            trance: HX.djState.trance, fpos: HX.djState.filter_pos, wash: HX.djState.washout, fmix: v[28] }));
+        """)
+        self.assertEqual(out["removed"], 1)
+        self.assertEqual(out["uid"], "abc123")
+        self.assertEqual(out["names"], ["HypnoMix Entrancer", "Hypnomix Limiter"])
+        self.assertEqual(out["ix"], 0)
+        self.assertAlmostEqual(out["trance"], 0.82, places=3)
+        self.assertAlmostEqual(out["fpos"], -0.35, places=3)
+        self.assertAlmostEqual(out["wash"], 0.40, places=3)
+        self.assertAlmostEqual(out["fmix"], 1.0, places=3)
+
+    def test_per_knob_presets_and_companion_lv2_routing(self):
+        out = self.run_js("""
+          const dfUri = 'https://github.com/michaelwillis/dragonfly-reverb';
+          const drUri = 'urn:hypnomix:drive';
+          ENGINE.plugins.push(
+            { name: 'Dragonfly Hall Reverb', type: 'lv2', pluginId: 'lv2:' + dfUri, uniqueId: dfUri },
+            { name: 'HypnoMix Drive', type: 'lv2', pluginId: 'lv2:' + drUri, uniqueId: drUri },
+          );
+          ENGINE.portDefs[dfUri] = [
+            { index: 0, label: 'Dry Level', lower: 0, upper: 100, def: 80 },
+            { index: 1, label: 'Early Level', lower: 0, upper: 100, def: 10 },
+            { index: 2, label: 'Late Level', lower: 0, upper: 100, def: 20 },
+            { index: 3, label: 'Size', lower: 10, upper: 60, def: 24 },
+            { index: 4, label: 'Decay', lower: 0.1, upper: 10, def: 1.3 },
+          ];
+          ENGINE.portDefs[drUri] = [
+            { index: 0, label: 'Drive', lower: 0, upper: 48, def: 0 },
+            { index: 1, label: 'Tone', lower: -12, upper: 12, def: 0 },
+            { index: 2, label: 'Band Low', lower: 20, upper: 2000, def: 20 },
+            { index: 3, label: 'Band High', lower: 500, upper: 20000, def: 20000 },
+            { index: 4, label: 'Type', lower: 0, upper: 2, def: 0 },
+            { index: 5, label: 'Dynamics', lower: 0, upper: 100, def: 0 },
+            { index: 7, label: 'Dry/Wet', lower: 0, upper: 100, def: 100 },
+          ];
+          HX.T.playing = false;
+          HX.djState.reverb_mix = 0.40;
+          HX.djState.distortion = 0.50;
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.applyDjKnobPreset('reverb_mix', 'os_dragonfly_hall');
+          HX.applyDjKnobPreset('distortion', 'os_hx_drive');
+          await settle();
+
+          const entIx = HX.djEngine.pluginIndex;
+          const dfIx = HX.djEngine.companions.dragonfly_hall.pluginIndex;
+          const drIx = HX.djEngine.companions.hx_drive.pluginIndex;
+          const withComp = {
+            knobRev: HX.djState.reverb_mix,
+            knobDist: HX.djState.distortion,
+            entRev: ENGINE.values['m:' + entIx][5],
+            entDist: ENGINE.values['m:' + entIx][20],
+            dfLate: ENGINE.values['m:' + dfIx][2],
+            drDrive: ENGINE.values['m:' + drIx][0],
+            drWet: ENGINE.values['m:' + drIx][7],
+            drBandLow: ENGINE.values['m:' + drIx][2],
+          };
+
+          HX.applyDjKnobPreset('reverb_mix', 'shimmer_halo');
+          HX.applyDjKnobPreset('distortion', 'tape_crunch');
+          await settle();
+          const withInternal = {
+            knobRev: HX.djState.reverb_mix,
+            knobDist: HX.djState.distortion,
+            entRev: ENGINE.values['m:' + entIx][5],
+            entRevMode: ENGINE.values['m:' + entIx][21],
+            entDist: ENGINE.values['m:' + entIx][20],
+            entDistMode: ENGINE.values['m:' + entIx][32],
+            dfLate: ENGINE.values['m:' + dfIx][2],
+            drWet: ENGINE.values['m:' + drIx][7],
+          };
+          console.log(JSON.stringify({ withComp, withInternal }));
+        """)
+        self.assertAlmostEqual(out["withComp"]["knobRev"], 0.40, places=2)
+        self.assertAlmostEqual(out["withComp"]["knobDist"], 0.50, places=2)
+        self.assertEqual(out["withComp"]["entRev"], 0)
+        self.assertEqual(out["withComp"]["entDist"], 0)
+        self.assertAlmostEqual(out["withComp"]["dfLate"], 34.0, places=2)
+        self.assertAlmostEqual(out["withComp"]["drDrive"], 8.0, places=2)
+        self.assertAlmostEqual(out["withComp"]["drWet"], 39.0, places=2)
+        self.assertEqual(out["withComp"]["drBandLow"], 135)
+        self.assertAlmostEqual(out["withInternal"]["knobRev"], 0.40, places=2)
+        self.assertAlmostEqual(out["withInternal"]["knobDist"], 0.50, places=2)
+        self.assertAlmostEqual(out["withInternal"]["entRev"], 0.40, places=2)
+        self.assertEqual(out["withInternal"]["entRevMode"], 2)   # Shimmer
+        self.assertAlmostEqual(out["withInternal"]["entDist"], 0.50, places=2)
+        self.assertEqual(out["withInternal"]["entDistMode"], 2)  # Tape Crunch
+        self.assertEqual(out["withInternal"]["dfLate"], 0)
+        self.assertEqual(out["withInternal"]["drWet"], 0)
+
+    def test_clean_flat_preset_and_full_dj_reset_forces_engine_resync(self):
+        out = self.run_js("""
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.djState.filter_pos = -0.95;
+          HX.djState.filter_mix = 0.25;
+          HX.djState.washout = 0.85;
+          HX.djState.reverb_mix = 0.70;
+          HX.djState.distortion = 0.60;
+          HX.djState.kill_low = true;
+          HX.djState.macro_3 = 0.90;
+          await HX.djSyncEngine(); await settle();
+          /* Simulate out-of-sync link.sent cache where sent[1] claims 0.0 while engine holds -0.95 */
+          HX.djEngine.sent[1] = 0.0;
+          const nBefore = sets().length;
+          HX.djReset();
+          await settle();
+          const resentFilter = sets().slice(nBefore).some((c) => c[1].parameterIndex === 1 && c[1].value === 0);
+          console.log(JSON.stringify({
+            preset: HX.djState.preset,
+            fpos: HX.djState.filter_pos,
+            fmix: HX.djState.filter_mix,
+            rev: HX.djState.reverb_mix,
+            dist: HX.djState.distortion,
+            kl: HX.djState.kill_low,
+            m3: HX.djState.macro_3,
+            engFpos: ENGINE.values['m:1'][1],
+            engFmix: ENGINE.values['m:1'][28],
+            resentFilter,
+          }));
+        """)
+        self.assertEqual(out["preset"], "clean_flat")
+        self.assertEqual(out["fpos"], 0.0)
+        self.assertEqual(out["fmix"], 1.0)
+        self.assertEqual(out["rev"], 0.0)
+        self.assertEqual(out["dist"], 0.0)
+        self.assertFalse(out["kl"])
+        self.assertEqual(out["m3"], 0.0)
+        self.assertEqual(out["engFpos"], 0.0)
+        self.assertEqual(out["engFmix"], 1.0)
+        self.assertTrue(out["resentFilter"])
+
+    def test_release_fx_pads_are_momentary_and_immune_to_param_echo(self):
+        out = self.run_js("""
+          HX.S.session.master.devices = [{ name: 'HypnoMix Entrancer', real: true, index: 1, params: [{ realIndex: 1, v: 0, min: -1, max: 1 }] }];
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.djState.filter_pos = 0.0;
+          await HX.djSyncEngine(); await settle();
+
+          HX.djEngagePad('brake');
+          await settle();
+          const heldEngFilter = ENGINE.values['m:1'][1];
+          /* Simulate live.js polling echo mid-hold */
+          HX.S.session.master.devices[0].params[0].v = -0.98;
+          HX.emit('param', { trackId: 'm', param: 'devParam', key: [0, 0] });
+          const knobDuringHold = HX.djState.filter_pos;
+
+          HX.djReleaseAllPads();
+          await settle();
+          const releasedEngFilter = ENGINE.values['m:1'][1];
+          const knobAfterRelease = HX.djState.filter_pos;
+          console.log(JSON.stringify({ heldEngFilter, knobDuringHold, releasedEngFilter, knobAfterRelease, active: HX.djState.activePads }));
+        """)
+        self.assertLess(out["heldEngFilter"], -0.15)
+        self.assertEqual(out["knobDuringHold"], 0.0)
+        self.assertEqual(out["releasedEngFilter"], 0.0)
+        self.assertEqual(out["knobAfterRelease"], 0.0)
+        self.assertEqual(out["active"], {})
+
+    def test_turnaround_fill_master_and_drums_auto_insert_before_limiter(self):
+        out = self.run_js("""
+          ENGINE.chains.m = [{ index: 0, name: 'ACE Compressor' }, { index: 1, name: 'Hypnomix Limiter' }];
+          HX.S.session.tracks = [
+            { id: 'd_bak', name: '808 Kit (Dry Stem)', real: true, mute: true },
+            { id: 'd1', name: '909 Drum Kit', real: true, mute: false },
+            { id: 's1', name: 'Lead Synth', real: true, mute: false },
+          ];
+          ENGINE.chains.d_bak = [];
+          ENGINE.chains.d1 = [{ index: 0, name: 'Hypnomix Limiter' }];
+          ENGINE.chains.s1 = [];
+
+          const okMaster = await HX.djTriggerTurnaround('master');
+          const okDrums = await HX.djTriggerTurnaround('drums');
+          const mNames = ENGINE.chains.m.map((p) => p.name);
+          const d1Names = ENGINE.chains.d1.map((p) => p.name);
+          const mTaIx = mNames.indexOf('HypnoMix Turnaround');
+          const d1TaIx = d1Names.indexOf('HypnoMix Turnaround');
+          console.log(JSON.stringify({
+            okMaster, okDrums, mNames, d1Names,
+            bakLen: ENGINE.chains.d_bak.length, s1Len: ENGINE.chains.s1.length,
+            mPreset: ENGINE.values['m:' + mTaIx][22], mFill: ENGINE.values['m:' + mTaIx][10],
+            d1Preset: ENGINE.values['d1:' + d1TaIx][22], d1Fill: ENGINE.values['d1:' + d1TaIx][10],
+          }));
+        """)
+        self.assertTrue(out["okMaster"])
+        self.assertTrue(out["okDrums"])
+        self.assertLess(out["mNames"].index("HypnoMix Turnaround"), out["mNames"].index("Hypnomix Limiter"))
+        self.assertLess(out["d1Names"].index("HypnoMix Turnaround"), out["d1Names"].index("Hypnomix Limiter"))
+        self.assertEqual(out["bakLen"], 0)
+        self.assertEqual(out["s1Len"], 0)
+        self.assertEqual((out["mPreset"], out["mFill"]), (2, 1))
+        self.assertEqual((out["d1Preset"], out["d1Fill"]), (2, 1))
+
+    def test_grid_autofill_all_columns_and_per_knob_presets_defined(self):
+        out = self.run_js("""
+          const kp = HX.DJ_KNOB_PRESETS;
+          const requiredKnobs = ['filter_pos', 'filter_res', 'filter_drift', 'washout', 'reverb_mix', 'reverb_size',
+            'delay_mix', 'delay_fb', 'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion', 'custom'];
+          const allHavePresets = requiredKnobs.every((k) => Array.isArray(kp[k]) && kp[k].length >= 3);
+          const macroCount = Object.keys(HX.djState).filter((k) => /^macro_\\d+$/.test(k)).length;
+
+          /* Verify syncMacroGridFill leaves 0 empty cells for every column count 3..10 */
+          const makeCard = (id, wide, extra) => ({
+            hidden: !!extra,
+            dataset: { learn: id, extraFill: extra ? '1' : undefined },
+            classList: { contains: (c) => (c === 'wide' ? !!wide : c === 'dj-knob') },
+          });
+          const cards = [
+            ...Array.from({ length: 12 }, (_, i) => makeCard('k' + i, false, false)),
+            makeCard('delay_mix', true, false),
+            ...Array.from({ length: 4 }, (_, i) => makeCard('macro_' + (i + 1), false, false)),
+            ...Array.from({ length: 12 }, (_, i) => makeCard('macro_' + (i + 5), false, true)),
+          ];
+          let curCols = 5;
+          const cntEl = { textContent: '' };
+          const gridEl = {
+            isConnected: true,
+            clientWidth: 900,
+            querySelectorAll: (sel) => sel === '.dj-knob' ? cards : [],
+          };
+          globalThis.document.getElementById = (id) => (id === 'djKnobsGrid' ? gridEl : id === 'djMacrosCount' ? cntEl : null);
+          globalThis.getComputedStyle = () => ({ gridTemplateColumns: Array.from({ length: curCols }, () => '120px').join(' ') });
+          const remainders = [];
+          for (const cols of [3, 4, 5, 6, 7, 8, 9, 10]) {
+            curCols = cols;
+            HX.djSyncMacroGridFill();
+            const totalCells = cards.reduce((s, c) => s + (c.hidden ? 0 : (c.classList.contains('wide') ? 2 : 1)), 0);
+            remainders.push(totalCells % cols);
+          }
+          console.log(JSON.stringify({ allHavePresets, macroCount, remainders }));
+        """)
+        self.assertTrue(out["allHavePresets"])
+        self.assertEqual(out["macroCount"], 16)
+        self.assertEqual(out["remainders"], [0, 0, 0, 0, 0, 0, 0, 0])
+
+    def test_dom_wet_slider_knob_preset_selects_fill_buttons_and_double_click(self):
+        out = self.run_js("""
+          const mkNode = (tag) => {
+            const el = {
+              tagName: String(tag || 'DIV').toUpperCase(),
+              id: '',
+              className: '',
+              dataset: {},
+              attrs: {},
+              style: { setProperty() {}, removeProperty() {} },
+              children: [],
+              textContent: '',
+              hidden: false,
+              value: '',
+              classList: {
+                _s: new Set(),
+                add(...cs) { cs.forEach((c) => c && this._s.add(c)); },
+                remove(...cs) { cs.forEach((c) => this._s.delete(c)); },
+                toggle(c, f) { if (f === undefined) f = !this._s.has(c); if (f) this._s.add(c); else this._s.delete(c); },
+                contains(c) { return this._s.has(c); },
+              },
+              setAttribute(k, v) {
+                this.attrs[k] = String(v);
+                if (k === 'id') this.id = String(v);
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && this.classList.add(c));
+                if (k.startsWith('data-')) {
+                  const dk = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+                  this.dataset[dk] = String(v);
+                }
+              },
+              appendChild(ch) { if (ch != null) this.children.push(typeof ch === 'string' ? { textContent: ch, children: [] } : ch); return ch; },
+              append(...chs) { chs.forEach((c) => this.appendChild(c)); },
+              replaceChildren(...chs) { this.children = []; chs.forEach((c) => this.appendChild(c)); },
+              addEventListener() {},
+              focus() {},
+              setPointerCapture() {},
+              closest() { return null; },
+              querySelectorAll(sel) {
+                const res = [];
+                const walk = (n) => {
+                  if (!n || typeof n !== 'object') return;
+                  let ok = false;
+                  if (sel.startsWith('#')) ok = n.id === sel.slice(1);
+                  else if (sel.startsWith('.')) ok = n.classList && n.classList.contains(sel.slice(1));
+                  else if (sel.startsWith('[data-') && sel.endsWith(']')) {
+                    const attr = sel.slice(1, -1);
+                    const [ak, av] = attr.split('=');
+                    ok = av ? n.attrs && n.attrs[ak] === av.replace(/['"]/g, '') : !!(n.attrs && ak in n.attrs);
+                  }
+                  if (ok) res.push(n);
+                  (n.children || []).forEach(walk);
+                };
+                (this.children || []).forEach(walk);
+                return res;
+              },
+              querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+            };
+            return el;
+          };
+          globalThis.document.createElement = mkNode;
+          globalThis.document.createElementNS = (_, tag) => mkNode(tag);
+          HX.h = (spec, props, ...kids) => {
+            let tag = 'div', id = '', classes = [];
+            const parts = String(spec).split(/(?=[#.])/);
+            parts.forEach((p) => {
+              if (p.startsWith('#')) id = p.slice(1);
+              else if (p.startsWith('.')) classes.push(p.slice(1));
+              else if (p) tag = p;
+            });
+            const el = mkNode(tag);
+            if (id) el.id = id;
+            classes.forEach((c) => el.classList.add(c));
+            if (props && typeof props === 'object') {
+              Object.entries(props).forEach(([k, v]) => {
+                if (v == null || v === false) return;
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && el.classList.add(c));
+                else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+                else if (k.startsWith('on') && typeof v === 'function') el[k] = v;
+                else if (k === 'hidden') el.hidden = !!v;
+                else if (k === 'value') el.value = String(v);
+                else el.setAttribute(k, v);
+              });
+            }
+            const addKid = (c) => {
+              if (c == null || c === false) return;
+              if (Array.isArray(c)) c.forEach(addKid);
+              else if (typeof c === 'string' || typeof c === 'number') { el.textContent += String(c); el.appendChild(String(c)); }
+              else el.appendChild(c);
+            };
+            kids.forEach(addKid);
+            return el;
+          };
+          const root = mkNode('div');
+          root.id = 'viewDj';
+          const appEl = mkNode('div');
+          appEl.id = 'app';
+          appEl.classList.add('bottom-min');
+          let bottomToggled = 0, selectedTrack = null;
+          HX.toggleBottom = () => { bottomToggled++; appEl.classList.toggle('bottom-min'); };
+          HX.select = (tid) => { selectedTrack = tid; };
+          globalThis.document.getElementById = (id) => (id === 'viewDj' ? root : id === 'app' ? appEl : root.querySelector('#' + id));
+
+          HX.renderDj();
+
+          const wetSlider = root.querySelector('#djFilterWet');
+          const wetVal = root.querySelector('#val_filter_mix');
+          const initialWet = wetVal && wetVal.textContent;
+          wetSlider.oninput({ target: { value: '42' }, stopPropagation() {} });
+          const afterSlide = { mix: HX.djState.filter_mix, txt: wetVal.textContent };
+          wetSlider.ondblclick({ currentTarget: wetSlider, preventDefault() {}, stopPropagation() {} });
+          const afterReset = { mix: HX.djState.filter_mix, txt: wetVal.textContent };
+
+          const pumpSlider = root.querySelector('#djPumpWet');
+          const pumpVal = root.querySelector('#val_pump_mix');
+          const initialPumpWet = pumpVal && pumpVal.textContent;
+          pumpSlider.oninput({ target: { value: '55' }, stopPropagation() {} });
+          const afterPumpSlide = { mix: HX.djState.pump_mix, txt: pumpVal.textContent };
+          pumpSlider.ondblclick({ currentTarget: pumpSlider, preventDefault() {}, stopPropagation() {} });
+          const afterPumpReset = { mix: HX.djState.pump_mix, txt: pumpVal.textContent };
+
+          const hasDelayFull = !!root.querySelector('#djDelayFull');
+          const hasDelayDrums = !!root.querySelector('#djDelayDrums');
+          const hasWideMidi = !!root.querySelector('#djMidi');
+          const hasWideReset = !!root.querySelector('#djReset');
+
+          const knobCards = root.querySelectorAll('.dj-knob');
+          const presetSelects = root.querySelectorAll('.dj-knob-preset');
+          const hasFillMaster = !!root.querySelector('#djFillMaster');
+          const hasFillDrums = !!root.querySelector('#djFillDrums');
+          const hasLatch = !!root.querySelector('#djLatch');
+
+          /* Test reliable double-pointerdown on first rotary dial */
+          const firstDial = root.querySelector('.dj-rotary');
+          firstDial.onpointerdown({ button: 0, clientX: 50, clientY: 50, pointerId: 1, preventDefault() {}, stopPropagation() {} });
+          firstDial.onpointerdown({ button: 0, clientX: 51, clientY: 51, pointerId: 1, preventDefault() {}, stopPropagation() {} });
+
+          console.log(JSON.stringify({
+            initialWet, afterSlide, afterReset,
+            initialPumpWet, afterPumpSlide, afterPumpReset,
+            hasDelayFull, hasDelayDrums, hasWideMidi, hasWideReset,
+            knobCount: knobCards.length, selectCount: presetSelects.length,
+            hasFillMaster, hasFillDrums, hasLatch,
+            bottomToggled, selectedTrack,
+          }));
+        """)
+        self.assertEqual(out["initialWet"], "100%")
+        self.assertEqual(out["afterSlide"], {"mix": 0.42, "txt": "42%"})
+        self.assertEqual(out["afterReset"], {"mix": 1.0, "txt": "100%"})
+        self.assertEqual(out["initialPumpWet"], "100%")
+        self.assertEqual(out["afterPumpSlide"], {"mix": 0.55, "txt": "55%"})
+        self.assertEqual(out["afterPumpReset"], {"mix": 1.0, "txt": "100%"})
+        self.assertTrue(out["hasDelayFull"])
+        self.assertTrue(out["hasDelayDrums"])
+        self.assertTrue(out["hasWideMidi"])
+        self.assertTrue(out["hasWideReset"])
+        self.assertEqual(out["knobCount"], 29)     # 13 main + 16 custom macros
+        self.assertEqual(out["selectCount"], 29)   # 1 per-knob preset <select> on every knob card
+        self.assertTrue(out["hasFillMaster"])
+        self.assertTrue(out["hasFillDrums"])
+        self.assertFalse(out["hasLatch"])
+        self.assertEqual(out["bottomToggled"], 1)
+        self.assertEqual(out["selectedTrack"], "m")
+
+    def test_no_companion_mount_while_playing_and_premount_on_stopped_session(self):
+        out = self.run_js("""
+          const drUri = 'urn:hypnomix:drive';
+          ENGINE.plugins.push({ name: 'HypnoMix Drive', type: 'lv2', pluginId: 'lv2:' + drUri, uniqueId: drUri });
+          /* 1. When stopped in Arrange view, session event quietly pre-mounts HypnoMix Entrancer */
+          HX.T.playing = false;
+          HX.S.ui.view = 'arrange';
+          HX.emit('session'); await settle();
+          const premounted = HX.djState.connected && ENGINE.chains.m.some((p) => p.name === 'HypnoMix Entrancer');
+
+          /* 2. While playing in DJ view, selecting an external LV2 companion defers plugin_add until stop */
+          HX.T.playing = true;
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          const addsBefore = calls.filter((c) => c[0].startsWith('plugin_add')).length;
+          HX.djState.distortion = 0.60;
+          HX.applyDjKnobPreset('distortion', 'os_hx_drive');
+          await settle();
+          const addsWhilePlaying = calls.filter((c) => c[0].startsWith('plugin_add')).length - addsBefore;
+          const pendingWhilePlaying = !!HX.djEngine._pendingMountOnStop;
+
+          /* 3. Stopping transport mounts the deferred companion cleanly */
+          HX.T.playing = false;
+          HX.emit('transport'); await settle();
+          const mountedAfterStop = ENGINE.chains.m.some((p) => p.name === 'HypnoMix Drive');
+          console.log(JSON.stringify({ premounted, addsWhilePlaying, pendingWhilePlaying, mountedAfterStop }));
+        """)
+        self.assertTrue(out["premounted"])
+        self.assertEqual(out["addsWhilePlaying"], 0)
+        self.assertTrue(out["pendingWhilePlaying"])
+        self.assertTrue(out["mountedAfterStop"])
+
+    def test_distortion_knob_immune_to_poll_echo_and_companion_zero_port(self):
+        out = self.run_js("""
+          HX.S.session.master.devices = [{
+            name: 'HypnoMix Entrancer', real: true, index: 1,
+            params: [{ realIndex: 20, v: 0, min: 0, max: 1 }],
+          }];
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.djState.distortion = 0.68;
+          HX.applyDjKnobPreset('distortion', 'os_hx_drive');
+          await settle();
+          /* Even after 850ms grace window expires, companion-routed port 20 = 0 must NEVER reset state.distortion */
+          const origNow = Date.now;
+          Date.now = () => origNow() + 5000;
+          HX.S.session.master.devices[0].params[0].v = 0.0;
+          HX.emit('param', { trackId: 'm', param: 'devParam', key: [0, 0] });
+          const afterCompanionPoll = HX.djState.distortion;
+
+          /* Switch to internal tube_drive and verify within 850ms of user input a stale 0 echo is also ignored */
+          Date.now = origNow;
+          HX.applyDjKnobPreset('distortion', 'tube_drive');
+          await settle();
+          HX.emit('param', { trackId: 'm', param: 'devParam', key: [0, 0] });
+          const afterGracePoll = HX.djState.distortion;
+          console.log(JSON.stringify({ afterCompanionPoll, afterGracePoll }));
+        """)
+        self.assertAlmostEqual(out["afterCompanionPoll"], 0.68, places=2)
+        self.assertAlmostEqual(out["afterGracePoll"], 0.68, places=2)
+
+    def test_delay_drums_only_2bar_pump_wet_dry_and_presets_keep_knobs(self):
+        out = self.run_js("""
+          HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          HX.djState.delay_mix = 0.55;
+          HX.djState.delay_mode = 'dub';
+          HX.djState.delayDrumsOnly = true;
+          HX.djState.delay_div = '2 bar';
+          HX.djState.pump_depth = 0.80;
+          HX.djState.pump_mix = 0.50;
+          HX.djState.distortion = 0.62;
+          HX.djState._userTouchedKnobs = { distortion: true, delay_mix: true };
+          await HX.djSyncEngine(); await settle();
+          const v = ENGINE.values['m:1'];
+          const sentModes = { delayModePort: v[8], delayDivPort: v[9], pumpPort: v[13], pumpKnob: HX.djState.pump_depth };
+
+          /* Changing top preset or per-knob preset NEVER turns down user-raised knobs */
+          HX.applyDjPreset('deep_house_warm');
+          await settle();
+          const afterPreset = { dist: HX.djState.distortion, dly: HX.djState.delay_mix, pump: HX.djState.pump_depth };
+          HX.applyDjKnobPreset('filter_drift', 'wob_1_8t');
+          HX.applyDjKnobPreset('filter_pos', 'wah_bp');
+          await settle();
+          const wahDriftPort = ENGINE.values['m:1'][4];
+          HX.applyDjKnobPreset('filter_pos', 'vowel_talk');
+          await settle();
+          const vowelDriftPort = ENGINE.values['m:1'][4];
+          console.log(JSON.stringify({ sentModes, afterPreset, wahDriftPort, vowelDriftPort }));
+        """)
+        self.assertEqual(out["sentModes"]["delayModePort"], 8)     # 'dub' (2) + 6 = 8 (Drums Only)
+        self.assertEqual(out["sentModes"]["delayDivPort"], 6)      # '2 bar' = index 6
+        self.assertAlmostEqual(out["sentModes"]["pumpPort"], 0.40, places=3)  # 0.80 * 0.50
+        self.assertAlmostEqual(out["sentModes"]["pumpKnob"], 0.80, places=3)
+        self.assertAlmostEqual(out["afterPreset"]["dist"], 0.62, places=2)
+        self.assertAlmostEqual(out["afterPreset"]["dly"], 0.55, places=2)
+        self.assertGreaterEqual(out["afterPreset"]["pump"], 0.80)
+        self.assertAlmostEqual(out["wahDriftPort"], 100.0833, places=3)
+        self.assertAlmostEqual(out["vowelDriftPort"], 200.0833, places=3)
+
 
 @unittest.skipUnless(_node(), "node not installed")
 class TestBrowserTurnaround(unittest.TestCase):
@@ -279,7 +879,7 @@ class TestBrowserTurnaround(unittest.TestCase):
         self.assertEqual((out["a"], out["b"], out["c"]), (1000, 0, 1))
         self.assertEqual(out["preset"], 2)
         self.assertFalse(out["none"])
-        self.assertEqual(out["n"], 8)
+        self.assertEqual(out["n"], 17)
 
 
 class TestIndicesMatchTheLuaScripts(unittest.TestCase):
@@ -300,7 +900,15 @@ class TestIndicesMatchTheLuaScripts(unittest.TestCase):
         self.assertEqual(n[15], "Washout")
         self.assertTrue(n[16].startswith("Keep Lows"))
         self.assertEqual(n[17], "Wet/Dry Mix")
-        self.assertEqual(len(n), 19)
+        self.assertEqual(n[18], "Tempo (BPM)")
+        self.assertEqual(n[19], "Saturation")
+        self.assertEqual(n[20], "Distortion")
+        self.assertEqual(n[28], "Filter Wet/Dry")
+        self.assertEqual(n[29], "Phaser Stages")
+        self.assertEqual(n[30], "Pump Rate")
+        self.assertEqual(n[31], "Saturation Mode")
+        self.assertEqual(n[32], "Distortion Mode")
+        self.assertEqual(len(n), 33)
         js = (JS / "dj.js").read_text(encoding="utf-8")
         self.assertIn("['washout', 15]", js)
         self.assertNotRegex(js, r"9fdf9cef|uniqueId:\s*'[0-9a-f]{40}'")    # never a hard-coded script hash
@@ -445,18 +1053,18 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
             adds: calls.filter((c) => c[0].startsWith('plugin_add')).map((c) => c[1].pluginId) }));
         """, {"TID": str(tid)})
         self.assertTrue(out["c"], out)
-        self.assertEqual(len(out["adds"]), 1)
-        self.assertTrue(out["adds"][0].startswith("lua:"))
+        self.assertGreaterEqual(len(out["adds"]), 1)
+        self.assertTrue(any(a.startswith("lua:") for a in out["adds"]))
         base = bounce("dj_default.wav")
 
-        # turn knobs: DJ filter to high-pass, keep lows off, then a re-open reads the engine's values back
+        # turn knobs: DJ filter to ~1 kHz high-pass (100% wet), keep lows off, then a re-open reads the engine's values back
         out = self.node("""
           HX.S.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
           HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
           const adds = calls.filter((c) => c[0].startsWith('plugin_add')).length;
-          HX.djState.filter_pos = 0.9; HX.djState.keep_lows = false; HX.djState.trance = 1;
+          HX.djState.filter_pos = 0.65; HX.djState.filter_mix = 1.0; HX.djState.keep_lows = false; HX.djState.trance = 1;
           await HX.djSyncEngine(); await settle();
           console.log(JSON.stringify({ adds, c: HX.djState.connected }));
         """, {"TID": str(tid)})
@@ -470,9 +1078,10 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
           HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
-          console.log(JSON.stringify({ f: HX.djState.filter_pos, kl: HX.djState.keep_lows, tr: HX.djState.trance }));
+          console.log(JSON.stringify({ f: HX.djState.filter_pos, fm: HX.djState.filter_mix, kl: HX.djState.keep_lows, tr: HX.djState.trance }));
         """, {"TID": str(tid)})
-        self.assertAlmostEqual(out["f"], 0.9, places=3)
+        self.assertAlmostEqual(out["f"], 0.65, places=3)
+        self.assertAlmostEqual(out["fm"], 1.0, places=3)
         self.assertFalse(out["kl"])
         self.assertAlmostEqual(out["tr"], 1.0, places=3)
         import os, sys

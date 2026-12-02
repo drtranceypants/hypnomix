@@ -208,7 +208,8 @@ console.log(JSON.stringify(window.HX.SHORTCUTS));
 
         assistant_js = (JS_DIR / "assistant.js").read_text(encoding="utf-8")
         self.assertIn("Toggle Assistant', kb: '⌥⌘A'", assistant_js)
-        self.assertIn("⌥⌘A brings it back", assistant_js)
+        self.assertIn("const ALT_MOD = IS_MAC ? '⌥⌘'", assistant_js)
+        self.assertIn("ALT_MOD + 'A brings it back'", assistant_js)
 
         wiki_html = (ROOT.parent / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
         self.assertIn("(or ⌥⌘A)", wiki_html)

@@ -72,7 +72,7 @@
   }
 
   async function requestEvents(action, mode, clip) {
-    const bpm = (S && S.session && Number(S.session.bpm)) || 120;
+    const bpm = (S && S.session && Number(S.session.tempo || S.session.bpm)) || 120;
     const canLive = !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function' && clip && clip.source);
     if (canLive) {
       try {

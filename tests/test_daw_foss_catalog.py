@@ -145,7 +145,7 @@ console.log(JSON.stringify({{ before, first, second, meta: HX.FOSS_CATALOG }}));
     def test_all_100_store_catalogue_items_are_represented(self):
         store = json.loads(STORE_CATALOGUE.read_text(encoding="utf-8"))
         expected_ids = {it["id"] for it in store["items"]}
-        self.assertEqual(len(expected_ids), 100)
+        self.assertEqual(len(expected_ids), 104)
         present_ids = {
             it["storeId"]
             for cat_id in TARGET_MINIMUMS

@@ -1,4 +1,6 @@
 """Unit tests for Headphone / Cue Monitoring & Master Monitor Control (HX.cueMon)."""
+from __future__ import annotations
+
 import json
 import shutil
 import subprocess

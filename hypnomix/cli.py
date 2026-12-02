@@ -124,6 +124,7 @@ GROUPS = [
     ("App: no terminal, no AI needed", [
         ("app", "hypnomix.app.server", "the first pass in a window: choose a song, hear each fix, approve, apply (this computer only)"),
         ("device", "hypnomix.app.device", "make the Max for Live device: review from inside Live, and jump Live to each finding"),
+        ("chatdevice", "hypnomix.app.m4l_chat_device", "make the HypnoMix AI Chat device: floating AI assistant chat window inside Live"),
         ("aligndevice", "hypnomix.app.aligndevice", "make the Hypnomix Align device: align a vocal stack from inside Live"),
         ("turnarounddevice", "hypnomix.app.turnarounddevice", "make the HypnoMix Turnaround device: turnarounds, glitches and fills at the end of every phrase, live in Live"),
         ("entrancerdevice", "hypnomix.app.entrancerdevice", "make the HypnoMix Entrancer device: bipolar filter, reverb wash, tempo delay, phaser, width, pump and warmth, live in Live"),

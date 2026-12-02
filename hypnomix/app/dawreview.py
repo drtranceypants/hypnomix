@@ -31,11 +31,12 @@ Nothing here changes or saves the open session without the person's click: a sca
 "save": true, which the view sends only after asking. Apply writes ONE new snapshot file, whole or not at all.
 """
 import json
+import math
 import re
 import time
 from pathlib import Path
 
-WRITTEN = ("fade", "cut", "dip", "mixer", "mpe-discrete")      # what fix_ardour writes into the new snapshot
+WRITTEN = ("fade", "cut", "dip", "mixer", "mpe-discrete", "ace-comp", "ace-sidechain", "masking")      # what fix_ardour writes into the new snapshot
 MIX_NAME = "mix (engine bounce).wav"
 _GRID = {}
 
@@ -332,13 +333,87 @@ def engine_track(name, names):
     return low.get(stem.lower())
 
 
-def handling(f, ardour=True):
+GROUP_TITLES = {
+    ("vocallevel", "upper-over-melody"): "Harmony Over Lead Vocal",
+    ("vocallevel", "vocal-line-jump"): "Vocal Line Level Jumps",
+    ("clips", "cut"): "Comp Cut Level Jumps",
+    ("smooth", "cut"): "Comp Cut Level Jumps",
+    ("clips", "spike"): "Audio Spikes & Bursts",
+    ("smooth", "spike"): "Audio Spikes & Bursts",
+    ("clips", "click"): "Clip Edge Clicks & Fades",
+    ("smooth", "click"): "Clip Edge Clicks & Fades",
+    ("edges", "click"): "Clip Edge Clicks & Fades",
+    ("edges", "cuts"): "Comp Edge Fades",
+    ("devices", "compressor"): "Compressor Settings",
+    ("devices", "unknown-level"): "Plug-in Level Notes",
+    ("sidechain", None): "Sidechain Ducking",
+    ("masking", None): "Frequency Masking Cuts",
+    ("voices", "harmony-balance"): "Harmony Balance",
+    ("deess", "sibilance"): "Sibilance & De-Essing",
+    ("breaths", "breaths"): "Vocal Breaths",
+    ("dehiss", None): "Noise & Hiss Floor",
+    ("tune", "pitch"): "Vocal Pitch & Tuning",
+    ("vocalign", "vocal-timing"): "Vocal Stack Timing",
+    ("timing", "downbeat"): "Downbeat Timing",
+    ("timing", "beat"): "Beat & Pocket Timing",
+    ("recording", "quiet"): "Quiet Recordings",
+    ("recording", "hot"): "Hot Recordings",
+    ("order", "track-order"): "Track Order",
+    ("name", "track-name"): "Track Naming",
+    ("name", "track-name-question"): "Track Naming",
+    ("mpe", "clip-start"): "MPE Expression",
+    ("mpe", "glide"): "MPE Expression",
+    ("effects", "bypassed"): "Bypassed Effects",
+    ("intent", "deliberate?"): "Automation & Mix Intent",
+    ("sections", "repeat-level"): "Section Level Balance",
+    ("measure", "loudness"): "Loudness & Headroom",
+    ("measure", "measure"): "Loudness & Headroom",
+    ("qc", "qc"): "Quality & Translation Checks",
+    ("translate", "translate"): "Quality & Translation Checks",
+    ("key", "key-question"): "Song Key Questions",
+}
+
+
+def group_info(f):
+    """(group_key, group_title) so similar findings in the DAW Review are grouped cleanly."""
+    tool = str(f.get("tool") or "").strip().lower()
+    kind = str(f.get("kind") or "").strip().lower() or None
+    title = GROUP_TITLES.get((tool, kind)) or GROUP_TITLES.get((tool, None))
+    if title:
+        key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        return key, title
+    t_lbl = (tool or "other").title()
+    k_lbl = (kind or "check").replace("-", " ").replace("_", " ").title()
+    return f"{tool or 'other'}:{kind or tool or 'check'}", f"{t_lbl} · {k_lbl}"
+
+
+def can_write_vocallevel(f, names=None):
+    """True when a vocallevel finding carries a single audio-track phrase ride we can write into .ardour."""
+    if f.get("tool") != "vocallevel":
+        return False
+    t0, t1, ch = f.get("t0"), f.get("t1"), f.get("change_db")
+    if not (isinstance(t0, (int, float)) and not isinstance(t0, bool)
+            and isinstance(t1, (int, float)) and not isinstance(t1, bool)
+            and isinstance(ch, (int, float)) and not isinstance(ch, bool)):
+        return False
+    if float(t1) <= float(t0) or abs(float(ch)) <= 0.01:
+        return False
+    if str(f.get("track") or "").strip().lower() in ("", "vocals", "mix", "(whole song)", "(vocal parts)"):
+        return False
+    if names:
+        return engine_track(f.get("track"), names) is not None
+    return True
+
+
+def handling(f, ardour=True, names=None):
     """What Apply does with a finding: (kind, words)."""
     a = f.get("applies")
     if a == "answer":
         return "question", "a question for you: answer it in Preferences or the Songs review"
     if a == "info":
         return "info", "for your information"
+    if ardour and can_write_vocallevel(f, names):
+        return "written", "Apply writes this vocal ride into the new snapshot"
     if a == "manual":
         return "manual", "by hand: Apply does not change this"
     if f.get("tool") == "tune":
@@ -366,7 +441,40 @@ def applied_ids(log):
     return sorted(out)
 
 
+def live_applied_path(d):
+    return Path(d) / "live-applied.json"
+
+
+def load_live_applied(d):
+    from hypnomix.core import atomic
+    p = live_applied_path(d)
+    if not p.exists():
+        alt = Path(d) / "live_applied.json"
+        if alt.exists():
+            p = alt
+    raw = atomic.load_json(p, {}, warn=False)
+    return raw if isinstance(raw, dict) else {}
+
+
+def save_live_applied(d, state):
+    from hypnomix.core import atomic
+    atomic.write_json(live_applied_path(d), state)
+
+
+def live_applied_summary(state):
+    out = {}
+    for fid, entry in (state or {}).items():
+        if isinstance(entry, dict):
+            out[fid] = {
+                "strength": entry.get("strength", 100),
+                "summary": entry.get("summary", ""),
+                "applied_at": entry.get("applied_at"),
+            }
+    return out
+
+
 def findings(srv, d):
+    from hypnomix.workflow import oversight as O
     p = srv.review_payload(d, light=True)
     tempo, bpb, names = _grid(p["source"]) if p.get("source") else (120.0, 4, [])
     from hypnomix.core import atomic
@@ -376,7 +484,14 @@ def findings(srv, d):
     for f in p["findings"]:
         f["at_s"] = seconds_of(f, tempo, bpb)
         f["engine_track"] = engine_track(f.get("track"), names)
-        f["handling"], f["handling_text"] = handling(f)
+        f["handling"], f["handling_text"] = handling(f, names=names)
+        f["group_key"], f["group_title"] = group_info(f)
+        f["scalable"] = bool(
+            f["handling"] in ("written", "file")
+            and O.scalable(f)[0]
+            and (f.get("edit") or {}).get("op") != "mpe-discrete"
+        )
+        f["default_amount"] = O.default_amount(f)
         if f.get("default") == "approve" and f["id"] not in p["decisions"] and f["handling"] != "question":
             f["handling_text"] += " · on by default: Apply counts it as approved unless you skip it"
         if clip_warn and meta.get("bounce_clipped", True) and _is_true_peak_finding(f):
@@ -385,7 +500,7 @@ def findings(srv, d):
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
-             clip_warning=clip_warn)
+             clip_warning=clip_warn, live_applied=live_applied_summary(load_live_applied(d)))
     return p
 
 
@@ -595,8 +710,9 @@ def handle_get(srv, path, q):
             o = ab_original(srv, session)
             if o is not None:
                 d, has, ab_of = o, True, str(session)
+        live_map = live_applied_summary(load_live_applied(d)) if has else {}
         return 200, dict(connected=True, session=str(session), dirty=dirty, dir=str(d) if has else "",
-                         scanned=has, out=out_for(session).name, ab_session=ab_of)
+                         scanned=has, out=out_for(session).name, ab_session=ab_of, live_applied=live_map)
     if path == "/api/dawreview/findings":
         return 200, findings(srv, srv.scan_dir(srv.need(q, "dir")))
     if path == "/api/dawreview/evidence":
@@ -678,18 +794,233 @@ def handle_post(srv, path, body):
                 if dec.pop(fid, None) is not None:
                     O.save_decisions(d, dec)                # through core/atomic.py, the last good copy kept
                 return 200, {}
-            if decision == "approve" and handling(f)[0] in ("blocked", "question", "info"):
-                raise ValueError(handling(f)[1])
+            names = _grid(data.get("set"))[2] if data.get("set") else None
+            h_kind, h_text = handling(f, names=names)
+            if decision == "approve" and h_kind in ("blocked", "question", "info"):
+                raise ValueError(h_text)
         return 200, srv.record_one(d, fid, decision, note[:2000], amount=amt, by=by, via="DAW view")
-    if path == "/api/dawreview/apply":
+    if path == "/api/dawreview/decide_batch":
+        from hypnomix.workflow import review as R
+        from hypnomix.workflow import oversight as O
         from hypnomix.core import atomic
         d = srv.scan_dir(srv.need(body, "dir"))
-        meta = atomic.load_json(d / "findings.json", {}, warn=False) or {}
+        by = body.get("by") or None
+        if by is not None and not isinstance(by, str):
+            raise ValueError("by must be text")
+        ops = []
+        if "items" in body and body["items"] is not None:
+            items_in = body["items"]
+            if not isinstance(items_in, list) or not (1 <= len(items_in) <= 5000):
+                raise ValueError("items must be a list of 1 to 5000 items")
+            top_note = body.get("note", "")
+            if not isinstance(top_note, str):
+                raise ValueError("note must be text")
+            for it in items_in:
+                if not isinstance(it, dict):
+                    raise ValueError("each item must be an object")
+                fid, dec_v = it.get("id"), it.get("decision")
+                if not isinstance(fid, str) or not fid:
+                    raise ValueError("each item id must be text")
+                if dec_v not in DECIDE:
+                    raise ValueError(f"decision must be one of {', '.join(DECIDE)}")
+                note = it.get("note", top_note)
+                if not isinstance(note, str):
+                    raise ValueError("note must be text")
+                amt = it.get("amount")
+                amt = None if amt in (None, "") else srv.whole(amt, "amount", 0, 100)
+                ops.append((fid, dec_v, note, amt))
+        else:
+            ids_in = body.get("ids")
+            if not isinstance(ids_in, list) or not (1 <= len(ids_in) <= 5000) or not all(isinstance(i, str) and i for i in ids_in):
+                raise ValueError("ids must be a list of 1 to 5000 finding ids")
+            dec_v = srv.need(body, "decision")
+            if dec_v not in DECIDE:
+                raise ValueError(f"decision must be one of {', '.join(DECIDE)}")
+            note = body.get("note", "")
+            if not isinstance(note, str):
+                raise ValueError("note must be text")
+            amt = body.get("amount")
+            amt = None if amt in (None, "") else srv.whole(amt, "amount", 0, 100)
+            for fid in dict.fromkeys(ids_in):
+                ops.append((fid, dec_v, note, amt))
+        srv.decisions_ok(d)
+        updated_ids, skipped_ids = [], []
+        changed = False
+        with srv.DEC_LOCK, atomic.decisions_lock(d):
+            data, dec, _ = R.load(d)
+            names = _grid(data.get("set"))[2] if data.get("set") else None
+            by_id = {x["id"]: x for x in data["findings"]}
+            for fid, _, _, _ in ops:
+                if fid not in by_id:
+                    raise ValueError(f"unknown id: {fid}")
+            heard = srv.heard_of(d) if hasattr(srv, "heard_of") else {}
+            for fid, dec_v, note, amt in ops:
+                f = by_id[fid]
+                if dec_v == "clear":
+                    if dec.pop(fid, None) is not None:
+                        changed = True
+                    updated_ids.append(fid)
+                    continue
+                if dec_v == "approve" and handling(f, names=names)[0] in ("blocked", "question", "info"):
+                    skipped_ids.append(fid)
+                    continue
+                old = dec.get(fid) if isinstance(dec.get(fid), dict) else {}
+                e = O.entry(dec_v, note[:2000], amount=amt, by=by, via="DAW group")
+                if old.get("conflicts"):
+                    e["conflicts"] = old["conflicts"]
+                h = heard.get(fid) or old.get("heard")
+                if h:
+                    e["heard"] = h
+                dec[fid] = e
+                updated_ids.append(fid)
+                changed = True
+            if changed:
+                O.save_decisions(d, dec)
+        updated_ids = list(dict.fromkeys(updated_ids))
+        skipped_ids = list(dict.fromkeys(skipped_ids))
+        return 200, {"updated": updated_ids, "skipped_ids": skipped_ids,
+                     "entries": {i: dec[i] for i in updated_ids if i in dec}}
+    if path == "/api/dawreview/apply":
+        from hypnomix.core import atomic
+        from hypnomix.workflow import oversight as O
+        d = srv.scan_dir(srv.need(body, "dir"))
+        f_json = d / "findings.json"
+        meta = atomic.load_json(f_json, {}, warn=False) or {}
         source = Path(str(meta.get("set") or ""))
         if source.suffix.lower() != ".ardour":
             raise ValueError("this scan is not of a HypnoMix Studio session")
         out = out_for(source)
+        scan_meta = atomic.load_json(d / "scan.json", {}, warn=False) or {}
+        scan_mtime = scan_meta.get("set_mtime")
+        stale_ok = bool(body.get("stale_ok"))
+        if not stale_ok and source.is_file():
+            if f_json.is_file() and source.stat().st_mtime > f_json.stat().st_mtime + 0.05:
+                stale_ok = True
+            elif isinstance(scan_mtime, (int, float)) and abs(source.stat().st_mtime - float(scan_mtime)) > 1.0:
+                stale_ok = True
+
+        if "strength" in body and body.get("strength") not in (None, ""):
+            explicit_pct, _ = _normalize_strength(body.get("strength"))
+            amt_val = int(round(explicit_pct))
+            srv.decisions_ok(d)
+            with srv.DEC_LOCK, atomic.decisions_lock(d):
+                dec_s = O.load_decisions(d)
+                changed_s = False
+                for f in (meta.get("findings") or []):
+                    fid = str(f.get("id") or "")
+                    if not fid or not O.scalable(f)[0]:
+                        continue
+                    cur_d = dec_s.get(fid) if isinstance(dec_s.get(fid), dict) else None
+                    if cur_d and cur_d.get("decision") == "approve":
+                        if cur_d.get("amount") != amt_val:
+                            cur_d["amount"] = amt_val
+                            changed_s = True
+                    elif cur_d is None and f.get("default") == "approve" and f.get("applies") not in ("info", "answer"):
+                        dec_s[fid] = O.entry("approve", "", amount=amt_val, via="DAW strength")
+                        changed_s = True
+                if changed_s:
+                    O.save_decisions(d, dec_s)
+
+        live_state = load_live_applied(d)
+        if live_state:
+            dec = O.load_decisions(d)
+            names = _grid(source)[2] if source.is_file() else None
+            live_ids = {str(k) for k in live_state.keys()}
+            remaining_ids, approved_live_ids = [], []
+            for f in (meta.get("findings") or []):
+                fid = str(f.get("id") or "")
+                if not fid:
+                    continue
+                d_val = O.decision_of(dec, fid)
+                is_app = d_val == "approve" or (
+                    d_val not in ("skip", "change")
+                    and f.get("default") == "approve"
+                    and f.get("applies") not in ("info", "answer")
+                )
+                if not is_app:
+                    continue
+                hk = handling(f, names=names)[0]
+                if hk in ("written", "file"):
+                    if fid in live_ids:
+                        approved_live_ids.append(fid)
+                    else:
+                        remaining_ids.append(fid)
+
+            if approved_live_ids or not remaining_ids:
+                def _flush_live_session():
+                    eng = _engine()
+                    if eng and eng.connected():
+                        try:
+                            cur_s, cur_dirty = open_session(eng)
+                            if cur_dirty and cur_s.resolve() == source.resolve():
+                                _tool(eng, "session_save", {}, timeout=60)
+                                srv.JOB["log"].append(f"saved {source.name} before writing snapshot")
+                        except Exception:
+                            pass
+
+                def _write_live_snapshot():
+                    import xml.etree.ElementTree as ET
+                    _flush_live_session()
+                    if not source.is_file():
+                        raise RuntimeError(f"session file not found: {source.name}")
+                    wrote_ok = False
+                    try:
+                        from hypnomix import project as PJ
+                        from hypnomix.project import ardour_edit as AE
+                        p = PJ.load(source)
+                        AE.save(p, out)
+                        errs = AE.check(source, out)
+                        if errs:
+                            out.unlink(missing_ok=True)
+                            raise RuntimeError("; ".join(errs))
+                        wrote_ok = True
+                    except Exception:
+                        if not wrote_ok:
+                            tree = ET.parse(source)
+                            tree.getroot().set("name", out.stem)
+                            tmp = out.with_name(f".{out.name}.{time.time_ns()}.tmp")
+                            try:
+                                tree.write(tmp, encoding="UTF-8", xml_declaration=True)
+                                tmp.replace(out)
+                            except BaseException:
+                                tmp.unlink(missing_ok=True)
+                                raise
+                    done_ids = approved_live_ids or sorted(live_ids)
+                    fl = d / "fix-log.md"
+                    log_entry = [
+                        f"\n## fix run {time.strftime('%Y-%m-%d %H:%M')}",
+                        "",
+                        "approved: " + ", ".join(done_ids),
+                        "",
+                    ] + [f"- {fid}: live-applied fix saved into snapshot {out.name}" for fid in done_ids] + [""]
+                    prev_log = fl.read_text(encoding="utf-8") if fl.exists() else ""
+                    atomic.write_text(fl, prev_log + "\n".join(log_entry))
+                    srv.JOB["log"].append(f"check      structure OK; wrote {out.name} ({len(done_ids)} live fix(es) saved)")
+
+                if remaining_ids:
+                    argv = ["fix", str(d), "--approve", ",".join(remaining_ids), "--out", str(out)]
+                    if stale_ok:
+                        argv.append("--stale-ok")
+
+                    def _ensure_snapshot_written():
+                        if not out.is_file():
+                            _write_live_snapshot()
+
+                    if approved_live_ids:
+                        _flush_live_session()
+                    steps = [("Writing a new snapshot", argv, True)]
+                    if approved_live_ids:
+                        steps.append(("Finalizing snapshot", _ensure_snapshot_written, True))
+                    srv.run_job("fix", f"Applying approved fixes: {source.name}", steps, d, [source.parent])
+                    return 200, {"job": srv.JOB["id"], "out": str(out)}
+
+                srv.run_job("fix", f"Applying approved fixes: {source.name}",
+                            [("Writing a new snapshot", _write_live_snapshot, True)], d, [source.parent])
+                return 200, {"job": srv.JOB["id"], "out": str(out)}
+
         argv = ["fix", str(d), "--approved", "--out", str(out)]
+        if stale_ok:
+            argv.append("--stale-ok")
         srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True)], d, [source.parent])
         return 200, {"job": srv.JOB["id"], "out": str(out)}
     if path == "/api/dawreview/ab":
@@ -726,7 +1057,681 @@ def handle_post(srv, path, body):
                                                             if isinstance(b, dict)):
             raise ValueError("that finding is not in this scan's A/B session")
         return 200, {"choices": AA.save_blind(d, fid, picked, was)}
+    if path == "/api/dawreview/apply_live":
+        return 200, apply_live(srv, body)
+    if path == "/api/dawreview/undo_live":
+        return 200, undo_live(srv, body)
     return None
+
+
+# ---------------------------------------------------------------- live apply & undo (zero engine restart)
+def _resolve_scan_dir(srv, body):
+    raw = (body or {}).get("dir")
+    if isinstance(raw, str) and raw.strip():
+        return srv.scan_dir(raw)
+    session, _ = open_session()
+    d = scan_folder(srv, session)
+    if (d / "findings.json").exists():
+        return d
+    o = ab_original(srv, session)
+    if o is not None:
+        return o
+    raise ValueError("this session has not been scanned yet")
+
+
+def _normalize_strength(val, default_pct=100.0):
+    if val is None or val == "":
+        pct = float(default_pct)
+    else:
+        if isinstance(val, bool):
+            raise ValueError("strength must be a number")
+        try:
+            v = float(val)
+        except (TypeError, ValueError):
+            raise ValueError("strength must be a number")
+        if not math.isfinite(v) or v < 0.0 or v > 100.0:
+            raise ValueError("strength must be between 0 and 100")
+        pct = round(v * 100.0, 2) if 0.0 < v <= 1.0 else float(v)
+    return round(pct, 2), max(0.0, min(1.0, pct / 100.0))
+
+
+def _avail_tool_names(engine):
+    if hasattr(engine, "tools"):
+        try:
+            return {t.get("name") for t in (engine.tools() or []) if isinstance(t, dict) and t.get("name")}
+        except Exception:
+            pass
+    return set()
+
+
+def _exec_undo_ops(engine, undo_ops, live_state=None, exclude_fid=None):
+    """Execute stored undo operations in reverse order against the running engine."""
+    for op in reversed(undo_ops or []):
+        tool = op.get("tool") or op.get("op")
+        args = dict(op.get("arguments") or op.get("args") or {})
+        if not tool:
+            continue
+        _tool(engine, tool, args, timeout=15.0)
+        if tool == "plugin_remove" and live_state and "id" in args and "pluginIndex" in args:
+            tid = str(args["id"])
+            removed_idx = int(args["pluginIndex"])
+            for fid, entry in live_state.items():
+                if fid == exclude_fid or not isinstance(entry, dict):
+                    continue
+                for uop in entry.get("undo_ops") or []:
+                    uargs = uop.get("arguments") or uop.get("args")
+                    if isinstance(uargs, dict) and str(uargs.get("id", "")) == tid and "pluginIndex" in uargs:
+                        try:
+                            if int(uargs["pluginIndex"]) > removed_idx:
+                                uargs["pluginIndex"] = int(uargs["pluginIndex"]) - 1
+                        except (TypeError, ValueError):
+                            pass
+
+
+def _find_track_for_finding(f, tracks):
+    names = [t.get("name", "") for t in tracks if t.get("name")]
+    want = engine_track(f.get("track"), names) or f.get("engine_track") or f.get("track")
+    if not want:
+        return None
+    wlow = str(want).strip().lower()
+    for t in tracks:
+        if str(t.get("name", "")).strip().lower() == wlow:
+            return t
+    return None
+
+
+def _regions_for_track(engine, tid, reg_cache):
+    if tid not in reg_cache:
+        r = _tool(engine, "track_get_regions", {"id": str(tid)}) or {}
+        reg_cache[tid] = [x for x in (r.get("regions") or []) if not x.get("hidden") and not x.get("muted")]
+    return reg_cache[tid]
+
+
+def _region_info(engine, rid, info_cache):
+    rid = str(rid)
+    if rid not in info_cache:
+        info_cache[rid] = _tool(engine, "region_get_info", {"regionId": rid}) or {}
+    return info_cache[rid]
+
+
+def _xml_envelope_points(session_path, rid, sr):
+    """Fallback reader for pre-existing region envelope points from the saved .ardour XML."""
+    try:
+        if not session_path or not Path(session_path).is_file():
+            return []
+        from hypnomix import project as PJ
+        pr = PJ.load(Path(session_path))
+        for tr in pr.tracks:
+            for cl in tr.clips:
+                if cl.native is not None and str(cl.native.get("id") or "") == str(rid):
+                    return [[int(round(float(t) * sr)), float(v)] for t, v in (cl.envelope or [])]
+    except Exception:
+        pass
+    return []
+
+
+def _get_region_envelope(info, rid, length_samples, env_cache, session_path, sr):
+    if rid in env_cache:
+        return [list(pt) for pt in env_cache[rid]]
+    pts = info.get("envelopePoints")
+    if not isinstance(pts, list):
+        pts = info.get("points")
+    if isinstance(pts, list) and pts:
+        out = [[int(round(float(p[0]))), max(0.0, min(2.0, float(p[1])))] for p in pts if isinstance(p, (list, tuple)) and len(p) >= 2]
+        if out:
+            out.sort(key=lambda x: x[0])
+            return out
+    if info.get("envelopeActive"):
+        xml_pts = _xml_envelope_points(session_path, rid, sr)
+        if xml_pts:
+            return xml_pts
+    return [[0, 1.0], [int(length_samples), 1.0]]
+
+
+def _merge_envelope_points(existing_pts, length_samples, seg_start, seg_end, ramp_samples, factor_fn):
+    pts = [list(p) for p in (existing_pts or [])]
+    if not pts:
+        pts = [[0, 1.0], [int(length_samples), 1.0]]
+    pts.sort(key=lambda x: x[0])
+    if pts[0][0] > 0:
+        pts.insert(0, [0, pts[0][1]])
+    if pts[-1][0] < length_samples:
+        pts.append([int(length_samples), pts[-1][1]])
+
+    def base(s):
+        if s <= pts[0][0]:
+            return pts[0][1]
+        for (s0, v0), (s1, v1) in zip(pts, pts[1:]):
+            if s0 <= s <= s1:
+                return v0 if s1 == s0 else v0 + (v1 - v0) * (s - s0) / float(s1 - s0)
+        return pts[-1][1]
+
+    a0 = max(0, int(seg_start) - int(ramp_samples))
+    a1 = max(0, min(int(length_samples), int(seg_start)))
+    b0 = max(0, min(int(length_samples), int(seg_end)))
+    b1 = min(int(length_samples), int(seg_end) + int(ramp_samples))
+    knots = sorted({0, a0, a1, b0, b1, int(length_samples)})
+
+    merged = {}
+    for s, v in pts:
+        si = int(round(s))
+        val = float(v)
+        if a0 < si < b1:
+            val = val * factor_fn(si)
+        merged[si] = round(max(0.0, min(2.0, val)), 6)
+    for k in knots:
+        val = base(k) * factor_fn(k)
+        merged[int(k)] = round(max(0.0, min(2.0, val)), 6)
+    return [[s, merged[s]] for s in sorted(merged)]
+
+
+def _matching_regions(regions, t0_s, t1_s, sr, item=None):
+    if isinstance(item, dict) and item.get("guid"):
+        guid = str(item["guid"])
+        exact = [r for r in regions if str(r.get("regionId") or "") == guid]
+        if exact:
+            return exact
+    a_samp = int(round(t0_s * sr))
+    b_samp = int(round(t1_s * sr))
+    hits = []
+    for r in regions:
+        if r.get("type") not in (None, "audio"):
+            continue
+        rs = int(r.get("startSample") or 0)
+        rlen = int(r.get("lengthSamples") or 0)
+        re_ = int(r.get("endSample") or (rs + rlen))
+        if re_ > a_samp and rs < b_samp:
+            hits.append(r)
+    if not hits and isinstance(item, dict) and isinstance(item.get("start"), (int, float)):
+        want_s = int(round(float(item["start"]) * sr))
+        hits = [r for r in regions if abs(int(r.get("startSample") or 0) - want_s) < max(48, int(0.02 * sr))]
+    return hits
+
+
+def _apply_fade_live(engine, f, tr, regions, sr, frac, info_cache):
+    ed = f.get("edit") if isinstance(f.get("edit"), dict) else {}
+    fx = f.get("fix") if isinstance(f.get("fix"), dict) else {}
+    which = str(ed.get("which") or fx.get("which") or "in").lower()
+    sec = ed.get("seconds") if ed.get("seconds") is not None else fx.get("seconds")
+    if sec is None:
+        ms_val = ed.get("ms") if ed.get("ms") is not None else (fx.get("ms") if fx.get("ms") is not None else (ed.get("fade_ms") if ed.get("fade_ms") is not None else fx.get("fade_ms")))
+        if ms_val is not None:
+            sec = float(ms_val) / 1000.0
+    if sec is None:
+        sec = 0.015
+    fade_s = max(0.001, float(sec) * frac)
+    at_s = f.get("at_s") if isinstance(f.get("at_s"), (int, float)) else 0.0
+    hits = _matching_regions(regions, max(0.0, at_s - 0.05), at_s + 0.05, sr, item=ed.get("item"))
+    if not hits:
+        return None, "no matching audio region found on track"
+    r = hits[0]
+    rid = str(r["regionId"])
+    info = _region_info(engine, rid, info_cache)
+    rlen = int(info.get("lengthSamples") or r.get("lengthSamples") or 1)
+    prev_in = int(info.get("fadeInSamples") or 64) if info.get("fadeInActive", True) else 0
+    prev_out = int(info.get("fadeOutSamples") or 64) if info.get("fadeOutActive", True) else 0
+    want_samples = min(rlen, max(1, int(round(fade_s * sr))))
+    new_in = max(prev_in, want_samples) if which in ("in", "both") else prev_in
+    new_out = max(prev_out, want_samples) if which in ("out", "both") else prev_out
+    shape = str(ed.get("shape") or fx.get("shape") or "linear")
+    if shape not in ("linear", "fast", "slow", "constant_power", "symmetric"):
+        shape = "linear"
+    _tool(engine, "region_set_fades", {
+        "region_id": rid, "fade_in_samples": new_in, "fade_out_samples": new_out, "shape": shape,
+    })
+    info_cache[rid] = dict(info, fadeInSamples=new_in, fadeOutSamples=new_out, fadeInActive=True, fadeOutActive=True)
+    undo_ops = [{"tool": "region_set_fades", "arguments": {
+        "region_id": rid, "fade_in_samples": prev_in, "fade_out_samples": prev_out,
+    }}]
+    return f"{tr['name']}: fade {which} {fade_s * 1000:.0f} ms", undo_ops
+
+
+def _apply_envelope_gain_live(engine, tr, regions, sr, t0, t1, delta_db, ramp_s, info_cache, env_cache, session_path, label):
+    ramp_s = max(0.005, float(ramp_s))
+    hits = _matching_regions(regions, t0 - ramp_s, t1 + ramp_s, sr)
+    if not hits:
+        return None, "no sounding audio region under this spot"
+    lin_gain = max(0.0, min(2.0, 10.0 ** (float(delta_db) / 20.0)))
+    ramp_samples = max(1, int(round(ramp_s * sr)))
+    undo_ops = []
+    for r in hits:
+        rid = str(r["regionId"])
+        info = _region_info(engine, rid, info_cache)
+        rstart = int(info.get("startSample") or r.get("startSample") or 0)
+        rlen = int(info.get("lengthSamples") or r.get("lengthSamples") or 1)
+        prev_pts = _get_region_envelope(info, rid, rlen, env_cache, session_path, sr)
+        seg_a = int(round(t0 * sr)) - rstart
+        seg_b = int(round(t1 * sr)) - rstart
+        a0 = max(0, seg_a - ramp_samples)
+        a1 = max(0, min(rlen, seg_a))
+        b0 = max(0, min(rlen, seg_b))
+        b1 = min(rlen, seg_b + ramp_samples)
+
+        def factor(s, a0=a0, a1=a1, b0=b0, b1=b1, g=lin_gain):
+            if s <= a0 or s >= b1:
+                return 1.0
+            if s < a1 and a1 > a0:
+                return 1.0 + (g - 1.0) * (s - a0) / float(a1 - a0)
+            if s <= b0:
+                return g
+            if b1 > b0:
+                return g + (1.0 - g) * (s - b0) / float(b1 - b0)
+            return 1.0
+
+        new_pts = _merge_envelope_points(prev_pts, rlen, seg_a, seg_b, ramp_samples, factor)
+        _tool(engine, "region_set_envelope", {"region_id": rid, "points": new_pts})
+        env_cache[rid] = new_pts
+        info_cache[rid] = dict(info, envelopeActive=True, envelopePoints=new_pts)
+        undo_ops.append({"tool": "region_set_envelope", "arguments": {"region_id": rid, "points": prev_pts}})
+    return f"{tr['name']}: {label} {delta_db:+.1f} dB in {len(hits)} region(s)", undo_ops
+
+
+def _apply_cut_comp_live(engine, f, tr, regions, sr, frac, info_cache, env_cache, session_path):
+    ed = f.get("edit") or {}
+    item = ed.get("item")
+    prev = ed.get("prev")
+    hits = _matching_regions(regions, float(ed.get("t", 0.0)), float(ed.get("t", 0.0)) + 0.1, sr, item=item)
+    if not hits:
+        return None, "its region is no longer on the track"
+    r = hits[0]
+    rid = str(r["regionId"])
+    info = _region_info(engine, rid, info_cache)
+    rlen = int(info.get("lengthSamples") or r.get("lengthSamples") or 1)
+    prev_in = int(info.get("fadeInSamples") or 64) if info.get("fadeInActive", True) else 0
+    prev_out = int(info.get("fadeOutSamples") or 64) if info.get("fadeOutActive", True) else 0
+    fade_s = max(0.001, float(ed.get("fade", 0.005)) * frac)
+    want_in = min(rlen, max(prev_in, int(round(fade_s * sr))))
+    undo_ops = []
+    if prev:
+        phits = _matching_regions(regions, max(0.0, float(ed.get("t", 0.0)) - 0.1), float(ed.get("t", 0.0)), sr, item=prev)
+        if phits:
+            pr = phits[0]
+            prid = str(pr["regionId"])
+            pinfo = _region_info(engine, prid, info_cache)
+            plen = int(pinfo.get("lengthSamples") or pr.get("lengthSamples") or 1)
+            p_in = int(pinfo.get("fadeInSamples") or 64) if pinfo.get("fadeInActive", True) else 0
+            p_out = int(pinfo.get("fadeOutSamples") or 64) if pinfo.get("fadeOutActive", True) else 0
+            want_pout = min(plen, max(p_out, int(round(fade_s * sr))))
+            _tool(engine, "region_set_fades", {"region_id": prid, "fade_in_samples": p_in, "fade_out_samples": want_pout, "shape": "linear"})
+            info_cache[prid] = dict(pinfo, fadeOutSamples=want_pout, fadeOutActive=True)
+            undo_ops.append({"tool": "region_set_fades", "arguments": {"region_id": prid, "fade_in_samples": p_in, "fade_out_samples": p_out}})
+    _tool(engine, "region_set_fades", {"region_id": rid, "fade_in_samples": want_in, "fade_out_samples": prev_out, "shape": "linear"})
+    info_cache[rid] = dict(info, fadeInSamples=want_in, fadeInActive=True)
+    undo_ops.append({"tool": "region_set_fades", "arguments": {"region_id": rid, "fade_in_samples": prev_in, "fade_out_samples": prev_out}})
+
+    ease_s = float(ed.get("ease", 0.3))
+    cut_amt = float(ed.get("amount", 0.5)) * frac
+    off_db = -float(ed.get("size", 0.0)) * cut_amt
+    if abs(off_db) > 0.05 and ease_s > 0:
+        prev_pts = _get_region_envelope(info, rid, rlen, env_cache, session_path, sr)
+        ease_samp = min(rlen, max(1, int(round(ease_s * sr))))
+
+        def ease_fn(s, es=ease_samp, db=off_db):
+            return 1.0 if s >= es else (10.0 ** ((db * (es - s) / float(es)) / 20.0))
+
+        new_pts = _merge_envelope_points(prev_pts, rlen, 0, 0, ease_samp, ease_fn)
+        _tool(engine, "region_set_envelope", {"region_id": rid, "points": new_pts})
+        env_cache[rid] = new_pts
+        info_cache[rid] = dict(info_cache[rid], envelopeActive=True, envelopePoints=new_pts)
+        undo_ops.append({"tool": "region_set_envelope", "arguments": {"region_id": rid, "points": prev_pts}})
+    return f"{tr['name']}: cut eased {off_db:+.1f} dB, {fade_s * 1000:.0f} ms fades", undo_ops
+
+
+def _apply_eq_cut_live(engine, tr, hz, db, q, frac, avail_tools):
+    tid = str(tr["id"])
+    hz = min(20000.0, max(20.0, float(hz)))
+    cut_db = min(20.0, max(-20.0, -abs(float(db)) * frac))
+    q = max(0.1, float(q or 1.4))
+    bw = min(4.0, max(0.1, 2.0 / math.log(2.0) * math.asinh(1.0 / (2.0 * q))))
+
+    ti = _tool(engine, "track_get_info", {"id": tid}) or {}
+    plugins = ti.get("plugins") or []
+    eq = next((p for p in plugins if any(k in (str(p.get("name", "")) + " " + str(p.get("displayName", "")) + " " + str(p.get("uniqueId", ""))).lower()
+                                         for k in ("ace eq", "a-eq", "hypnomix eq", "eq8"))), None)
+    added = False
+    if eq is None:
+        if "plugin_add" in avail_tools and "plugin_add_by_plugin_id" not in avail_tools:
+            res = _tool(engine, "plugin_add", {"id": tid, "uri": "urn:ardour:a-eq", "pluginId": "lv2:urn:ardour:a-eq"}) or {}
+        else:
+            try:
+                res = _tool(engine, "plugin_add_by_plugin_id", {"id": tid, "pluginId": "lv2:urn:ardour:a-eq"}) or {}
+            except RuntimeError:
+                try:
+                    res = _tool(engine, "plugin_add_by_unique_id", {"id": tid, "uniqueId": "urn:ardour:a-eq", "type": "lv2"}) or {}
+                except RuntimeError:
+                    res = _tool(engine, "plugin_add", {"id": tid, "uri": "urn:ardour:a-eq"}) or {}
+        pix = res.get("pluginIndex")
+        if pix is None:
+            ti2 = _tool(engine, "track_get_info", {"id": tid}) or {}
+            pls2 = ti2.get("plugins") or []
+            eq2 = next((p for p in reversed(pls2) if "eq" in str(p.get("name", "")).lower()), None)
+            if eq2 is None:
+                return None, "could not locate added EQ plug-in"
+            pix = eq2["index"]
+        added = True
+    else:
+        pix = eq["index"]
+
+    if "plugin_get_params" in avail_tools and "plugin_get_description" not in avail_tools:
+        desc = _tool(engine, "plugin_get_params", {"id": tid, "pluginIndex": pix}) or {}
+    else:
+        try:
+            desc = _tool(engine, "plugin_get_description", {"id": tid, "pluginIndex": pix}) or {}
+        except RuntimeError:
+            desc = _tool(engine, "plugin_get_params", {"id": tid, "pluginIndex": pix}) or {}
+
+    params = desc.get("parameters") or desc.get("params") or []
+    by_lbl = {str(p.get("label") or p.get("name") or ""): p for p in params if isinstance(p, dict)}
+
+    set_tool = "plugin_set_param" if ("plugin_set_param" in avail_tools and "plugin_set_parameter_by_index_value" not in avail_tools) else "plugin_set_parameter_by_index_value"
+
+    band = None
+    for n in (1, 2, 3, 4):
+        f_p = by_lbl.get(f"Frequency {n}")
+        g_p = by_lbl.get(f"Gain {n}")
+        on_p = by_lbl.get(f"Filter {n}")
+        if on_p and float(on_p.get("currentValue", 0)) > 0.5 and f_p and g_p:
+            fc = float(f_p.get("currentValue", 0))
+            gc = float(g_p.get("currentValue", 0))
+            if gc < -0.5 and fc > 0 and abs(math.log2(fc / hz)) < 0.35:
+                band = n
+                break
+    if band is None:
+        for n in (1, 2, 3, 4):
+            on_p = by_lbl.get(f"Filter {n}")
+            g_p = by_lbl.get(f"Gain {n}")
+            if (not on_p or float(on_p.get("currentValue", 0)) < 0.5) or (g_p and abs(float(g_p.get("currentValue", 0))) < 0.05):
+                band = n
+                break
+    if band is None:
+        return None, f"no free bell band on EQ on '{tr['name']}'"
+
+    updates = [
+        (f"Frequency {band}", round(hz, 1)),
+        (f"Gain {band}", round(cut_db, 2)),
+        (f"Bandwidth {band}", round(bw, 3)),
+        (f"Filter {band}", 1.0),
+        ("Enable", 1.0),
+    ]
+    if added:
+        undo_ops = [{"tool": "plugin_remove", "arguments": {"id": tid, "pluginIndex": pix}}]
+    else:
+        undo_ops = []
+        for nm, _ in updates:
+            p = by_lbl.get(nm)
+            if p is not None and p.get("index") is not None and p.get("currentValue") is not None:
+                undo_ops.append({"tool": set_tool, "arguments": {
+                    "id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": float(p["currentValue"]),
+                }})
+
+    for nm, val in updates:
+        p = by_lbl.get(nm)
+        if p is not None and p.get("index") is not None:
+            _tool(engine, set_tool, {"id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": float(val)})
+    return f"{tr['name']}: EQ band {band} {cut_db:+.1f} dB @ {hz:.0f} Hz", undo_ops
+
+
+def _apply_ace_comp_live(engine, f, tr, frac, avail_tools):
+    ed = f.get("edit") if isinstance(f.get("edit"), dict) else {}
+    ace = f.get("ace") if isinstance(f.get("ace"), dict) else {}
+    vals = ed.get("values") or ace.get("values") or {}
+    if not isinstance(vals, dict) or not vals:
+        return None, "no compressor parameters in finding"
+    tid = str(tr["id"])
+    ti = _tool(engine, "track_get_info", {"id": tid}) or {}
+    plugins = ti.get("plugins") or []
+    want_ix = ed.get("fx") if ed.get("fx") is not None else ace.get("plugin_index")
+    pix = None
+    if want_ix is not None:
+        for p in plugins:
+            if p.get("index") == int(want_ix) and "compressor" in str(p.get("displayName") or p.get("name") or "").lower():
+                pix = int(want_ix)
+                break
+    if pix is None:
+        for p in plugins:
+            if "ace compressor" in str(p.get("displayName") or p.get("name") or "").lower():
+                pix = p.get("index")
+                break
+    if pix is None:
+        return None, f"no ACE Compressor found on '{tr['name']}'"
+    desc = _tool(engine, "plugin_get_description", {"id": tid, "pluginIndex": pix}) or {}
+    by_lbl = {str(p.get("label") or "").strip(): p for p in (desc.get("parameters") or []) if p.get("isInput") and p.get("isControl")}
+    set_tool = "plugin_set_parameter_by_index_value" if "plugin_set_parameter_by_index_value" in avail_tools else "plugin/set_parameter"
+    undo_ops, changed = [], []
+    for lbl, target_raw in vals.items():
+        p = by_lbl.get(lbl)
+        if p is None or p.get("index") is None:
+            continue
+        cur_v = float(p.get("currentValue", target_raw))
+        tgt_v = float(target_raw)
+        new_v = cur_v + (tgt_v - cur_v) * frac
+        if p.get("lower") is not None and p.get("upper") is not None:
+            new_v = max(float(p["lower"]), min(float(p["upper"]), new_v))
+        undo_ops.append({"tool": set_tool, "arguments": {"id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": cur_v}})
+        _tool(engine, set_tool, {"id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": round(new_v, 3)})
+        changed.append(f"{lbl} {new_v:.1f}")
+    if not changed:
+        return None, f"no matching ACE Compressor controls on '{tr['name']}'"
+    return f"{tr['name']}: ACE Compressor ({', '.join(changed)})", undo_ops
+
+
+def _apply_mixer_live(engine, f, tr, frac):
+    ed = f.get("edit") or {}
+    tid = str(tr["id"])
+    ti = _tool(engine, "track_get_info", {"id": tid}) or {}
+    undo_ops = []
+    parts = []
+    if ed.get("fader_db"):
+        cur_db = float((ti.get("fader") or {}).get("db", 0.0))
+        new_db = max(-193.0, min(6.0, cur_db + float(ed["fader_db"]) * frac))
+        _tool(engine, "track_set_fader_db", {"id": tid, "db": new_db})
+        undo_ops.append({"tool": "track_set_fader_db", "arguments": {"id": tid, "db": cur_db}})
+        parts.append(f"fader {float(ed['fader_db']) * frac:+.1f} dB")
+    if ed.get("pan") is not None:
+        cur_pos = float((ti.get("pan") or {}).get("position", 0.5))
+        new_pos = max(0.0, min(1.0, (1.0 - float(ed["pan"])) / 2.0))
+        _tool(engine, "track_set_pan", {"id": tid, "position": new_pos})
+        undo_ops.append({"tool": "track_set_pan", "arguments": {"id": tid, "position": cur_pos}})
+        parts.append(f"pan {float(ed['pan']):+.2f}")
+    if ed.get("mute") is not None:
+        cur_mute = bool(ti.get("mute", False))
+        _tool(engine, "track_set_mute", {"id": tid, "value": bool(ed["mute"])})
+        undo_ops.append({"tool": "track_set_mute", "arguments": {"id": tid, "value": cur_mute}})
+        parts.append("muted" if ed["mute"] else "unmuted")
+    if not undo_ops:
+        return None, "no mixer parameter to change"
+    return f"{tr['name']}: " + ", ".join(parts), undo_ops
+
+
+def apply_live(srv, body):
+    from hypnomix.workflow import oversight as O, review as R
+    from hypnomix.core import atomic
+    d = _resolve_scan_dir(srv, body)
+    engine = _engine()
+    if not engine.connected():
+        raise RuntimeError("the engine is not running: start it and open a session first")
+
+    sinfo = _tool(engine, "session_get_info") or {}
+    sr = int(sinfo.get("sampleRate") or 48000)
+    tracks = (_tool(engine, "tracks_list", {"includeHidden": False}) or {}).get("tracks") or []
+    avail_tools = _avail_tool_names(engine)
+
+    with srv.DEC_LOCK, atomic.decisions_lock(d):
+        data, dec, _ = R.load(d)
+        session_path = data.get("set") or ""
+        names = [t.get("name", "") for t in tracks if t.get("name")]
+        by_id = {x["id"]: x for x in data["findings"]}
+        live_state = load_live_applied(d)
+
+        ids_in = body.get("ids")
+        explicit_ids = isinstance(ids_in, list) and len(ids_in) > 0
+        if explicit_ids:
+            target_ids = list(dict.fromkeys(str(i) for i in ids_in if isinstance(i, str) and i))
+            for fid in target_ids:
+                if fid not in by_id:
+                    raise ValueError(f"unknown id: {fid}")
+        else:
+            target_ids = [
+                f["id"] for f in data["findings"]
+                if (dec.get(f["id"], {}).get("decision") == "approve"
+                    or (f.get("default") == "approve" and f["id"] not in dec and f.get("applies") not in ("info", "answer")))
+                and f["id"] not in live_state
+            ]
+
+        has_strength = "strength" in body and body.get("strength") not in (None, "")
+        explicit_pct, explicit_frac = _normalize_strength(body.get("strength")) if has_strength else (None, None)
+
+        reg_cache, info_cache, env_cache = {}, {}, {}
+        applied, skipped, errors = [], [], []
+        dec_changed = False
+
+        for fid in target_ids:
+            f = by_id[fid]
+            hk, htext = handling(f, names=names)
+            if hk in ("blocked", "question", "info"):
+                skipped.append({"id": fid, "reason": htext})
+                continue
+            if explicit_ids:
+                cur_d = dec.get(fid) if isinstance(dec.get(fid), dict) else {}
+                if cur_d.get("decision") not in ("approve", "skip", "change"):
+                    amt_val = int(round(explicit_pct)) if has_strength else int(round(O.default_amount(f)))
+                    dec[fid] = O.entry("approve", "", amount=amt_val, via="DAW live")
+                    dec_changed = True
+                elif has_strength and cur_d.get("decision") == "approve":
+                    cur_d["amount"] = int(round(explicit_pct))
+                    dec_changed = True
+
+            if has_strength:
+                pct, frac = explicit_pct, explicit_frac
+            else:
+                pct, frac = _normalize_strength(O.amount_of(dec.get(fid), default=O.default_amount(f)))
+
+            if fid in live_state:
+                try:
+                    _exec_undo_ops(engine, live_state[fid].get("undo_ops"), live_state, exclude_fid=fid)
+                    live_state.pop(fid, None)
+                    info_cache.clear()
+                    env_cache.clear()
+                except Exception as e:
+                    errors.append({"id": fid, "reason": f"could not revert previous live edit: {e}"})
+                    continue
+
+            ed = f.get("edit") if isinstance(f.get("edit"), dict) else {}
+            fx = f.get("fix") if isinstance(f.get("fix"), dict) else {}
+            action = str(fx.get("action") or ed.get("op") or "").lower()
+            if can_write_vocallevel(f, names=names) or action == "vocallevel":
+                action = "vocallevel"
+
+            tr = _find_track_for_finding(f, tracks)
+            if tr is None:
+                skipped.append({"id": fid, "reason": f"track '{f.get('track') or '?'}' not found in live engine"})
+                continue
+
+            try:
+                if action == "fade":
+                    regions = _regions_for_track(engine, tr["id"], reg_cache)
+                    summary, undo_ops = _apply_fade_live(engine, f, tr, regions, sr, frac, info_cache)
+                elif action == "dip":
+                    regions = _regions_for_track(engine, tr["id"], reg_cache)
+                    t0 = float(ed.get("t0") if ed.get("t0") is not None else fx.get("t0", 0.0))
+                    t1 = float(ed.get("t1") if ed.get("t1") is not None else fx.get("t1", t0 + 0.1))
+                    db = -abs(float(ed.get("db") if ed.get("db") is not None else fx.get("db", 3.0))) * frac
+                    ramp = float(ed.get("ramp") if ed.get("ramp") is not None else fx.get("ramp", 0.02))
+                    summary, undo_ops = _apply_envelope_gain_live(
+                        engine, tr, regions, sr, t0, t1, db, ramp, info_cache, env_cache, session_path, "gain dip"
+                    )
+                elif action == "vocallevel":
+                    regions = _regions_for_track(engine, tr["id"], reg_cache)
+                    t0 = float(f.get("t0") if f.get("t0") is not None else fx.get("t0", 0.0))
+                    t1 = float(f.get("t1") if f.get("t1") is not None else fx.get("t1", t0 + 0.5))
+                    ch_db = float(f.get("change_db") if f.get("change_db") is not None else fx.get("change_db", fx.get("db", 0.0))) * frac
+                    ramp = float(fx.get("ramp", 0.04))
+                    summary, undo_ops = _apply_envelope_gain_live(
+                        engine, tr, regions, sr, t0, t1, ch_db, ramp, info_cache, env_cache, session_path, "vocal ride"
+                    )
+                elif (fx.get("action") == "cut" or action == "masking") and (
+                    fx.get("hz") is not None or isinstance(f.get("eq"), dict)
+                ):
+                    eq_obj = f.get("eq") if isinstance(f.get("eq"), dict) else {}
+                    hz = fx.get("hz") if fx.get("hz") is not None else eq_obj.get("freq", 1000.0)
+                    db = fx.get("db") if fx.get("db") is not None else eq_obj.get("gain_db", -3.0)
+                    q = fx.get("q") if fx.get("q") is not None else eq_obj.get("q", 1.4)
+                    summary, undo_ops = _apply_eq_cut_live(engine, tr, hz, db, q, frac, avail_tools)
+                elif action == "cut" and ed.get("op") == "cut":
+                    regions = _regions_for_track(engine, tr["id"], reg_cache)
+                    summary, undo_ops = _apply_cut_comp_live(engine, f, tr, regions, sr, frac, info_cache, env_cache, session_path)
+                elif action == "ace-comp" or ed.get("op") == "ace-comp":
+                    summary, undo_ops = _apply_ace_comp_live(engine, f, tr, frac, avail_tools)
+                elif action == "mixer":
+                    summary, undo_ops = _apply_mixer_live(engine, f, tr, frac)
+                else:
+                    summary, undo_ops = None, f"'{action or hk}' cannot be applied live yet (use Save Snapshot or edit by hand)"
+
+                if not summary:
+                    skipped.append({"id": fid, "reason": str(undo_ops)})
+                    continue
+                live_state[fid] = {
+                    "strength": pct,
+                    "applied_at": time.time(),
+                    "summary": summary,
+                    "undo_ops": undo_ops,
+                }
+                applied.append({"id": fid, "strength": pct, "summary": summary, "track": tr["name"]})
+            except Exception as e:
+                errors.append({"id": fid, "reason": str(e)})
+
+        if dec_changed:
+            O.save_decisions(d, dec)
+        save_live_applied(d, live_state)
+
+    return {
+        "ok": True,
+        "dir": str(d),
+        "applied": applied,
+        "skipped": skipped,
+        "errors": errors,
+        "live_applied": live_applied_summary(live_state),
+        "decisions": dec,
+    }
+
+
+def undo_live(srv, body):
+    from hypnomix.core import atomic
+    d = _resolve_scan_dir(srv, body)
+    engine = _engine()
+    if not engine.connected():
+        raise RuntimeError("the engine is not running: start it and open a session first")
+
+    with srv.DEC_LOCK, atomic.decisions_lock(d):
+        live_state = load_live_applied(d)
+        if body.get("all") is True:
+            target_ids = list(live_state.keys())
+        else:
+            ids_in = body.get("ids")
+            if not isinstance(ids_in, list) or not ids_in:
+                raise ValueError("provide ids or all: true")
+            target_ids = [str(i) for i in ids_in if str(i) in live_state]
+
+        undone, errors = [], []
+        for fid in reversed(target_ids):
+            entry = live_state.get(fid)
+            if not isinstance(entry, dict):
+                continue
+            try:
+                _exec_undo_ops(engine, entry.get("undo_ops"), live_state, exclude_fid=fid)
+                live_state.pop(fid, None)
+                undone.append(fid)
+            except Exception as e:
+                errors.append({"id": fid, "reason": str(e)})
+        save_live_applied(d, live_state)
+
+    return {
+        "ok": True,
+        "dir": str(d),
+        "undone": undone,
+        "errors": errors,
+        "live_applied": live_applied_summary(live_state),
+    }
 
 
 def ab_out_for(session):

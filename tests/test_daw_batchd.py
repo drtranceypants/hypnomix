@@ -327,7 +327,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("js/batchd.js", scripts)
         self.assertLess(scripts.index("js/batchd.js"), scripts.index("js/app.js"))
         self.assertIn('id="btnClickOpts"', html)
-        self.assertIn('id="countInSel"', html)
+        self.assertIn('id="topCountIn"', html)
         js = (DAW / "js" / "batchd.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML", js)
         self.assertNotIn("Ardo" + "ur", js)

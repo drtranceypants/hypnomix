@@ -33,7 +33,7 @@
 
   function beatsPerBar() {
     const s = HX.S && HX.S.session;
-    const ts = s && (s.sig || s.timeSig);
+    const ts = s && (s.meter || s.sig || s.timeSig);
     return (ts && ts[0] > 0) ? ts[0] : 4;
   }
 
@@ -73,7 +73,7 @@
 
   function beatsToSec(beats) {
     if (HX.beatsToSec) return HX.beatsToSec(beats);
-    const bpm = (HX.S && HX.S.session && HX.S.session.bpm) || 120;
+    const bpm = (HX.S && HX.S.session && (HX.S.session.tempo || HX.S.session.bpm)) || 120;
     return (beats * 60) / bpm;
   }
 
@@ -158,7 +158,8 @@
     const sr = o.sampleRate;
     const startSample = Math.max(0, Math.round(startSec * sr));
     const endSample = Math.max(startSample + 1, Math.round(endSec * sr));
-    const baseFolder = o.folder.replace(/\/+$/, '');
+    const baseFolder = o.folder.replace(/[\\/]+$/, '');
+    const sep = (baseFolder.includes('\\') || /^[A-Za-z]:/.test(baseFolder)) ? '\\' : '/';
     const ext = '.' + o.format;
 
     if (o.renderedTrack === 'master') {
@@ -166,7 +167,7 @@
       return {
         tool: 'session_export_mix',
         args: {
-          path: baseFolder + '/' + filename,
+          path: baseFolder + sep + filename,
           sample_rate: o.sampleRate,
           bit_depth: o.bitDepth,
           dither: o.dither,
@@ -238,7 +239,7 @@
     if (!els) return;
     els.exportBtn.disabled = running;
     els.exportBtn.textContent = running ? 'Exporting…' : 'Export';
-    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.format, els.folder, els.name].forEach((el) => {
+    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.format, els.folder, els.folderBrowse, els.name].forEach((el) => {
       if (el) el.disabled = running;
     });
     if (!running) updateDerived();
@@ -286,7 +287,26 @@
     /* Live engine mode */
     setProgress(5, 'Starting ' + payload.tool + '…');
     try {
-      const res = await HX.mcp.call(payload.tool, payload.args);
+      let rpcArgs = Object.assign({}, payload.args);
+      let prep = null;
+      if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        prep = await HX.api.post('/api/daw/export-prepare', {
+          folder: opts.folder,
+          name: opts.name,
+          format: opts.format,
+          mode: opts.renderedTrack,
+        });
+        if (prep && prep.folder) {
+          if (els && els.folder) els.folder.value = prep.folder;
+          if (HX.prefs && HX.prefs.set) HX.prefs.set('exportFolder', prep.folder);
+        }
+        if (opts.renderedTrack === 'master' && prep && prep.wav_path) {
+          rpcArgs = Object.assign({}, rpcArgs, { path: prep.wav_path, format: 'wav' });
+        } else if (prep && prep.folder) {
+          rpcArgs = Object.assign({}, rpcArgs, { directory: prep.folder });
+        }
+      }
+      const res = await HX.mcp.call(payload.tool, rpcArgs);
       const jobId = res && (res.jobId || res.job_id);
       if (HX.liveEngine && HX.liveEngine.readExport) HX.liveEngine.readExport();
       else if (HX.live && HX.live.readExport) HX.live.readExport();
@@ -305,7 +325,6 @@
               } else if (job.state === 'error' || job.state === 'failed') {
                 reject(new Error(job.error || 'Export failed'));
               } else {
-                setProgress(100, 'Export complete', 'done');
                 resolve(job);
               }
             } catch (err) {
@@ -314,14 +333,27 @@
           };
           pollTimer = setTimeout(poll, 300);
         });
-      } else {
-        setProgress(100, 'Export complete', 'done');
       }
 
-      const dest = opts.renderedTrack === 'master' ? payload.args.path : (payload.args.directory + '/' + payload.args.prefix + '_*.' + opts.format);
+      let finalDest = opts.renderedTrack === 'master'
+        ? ((prep && prep.final_path) || rpcArgs.path)
+        : (rpcArgs.directory + '/' + rpcArgs.prefix + '_*.' + opts.format);
+      if (opts.renderedTrack === 'master' && prep && prep.needs_transcode && HX.api && HX.api.inApp) {
+        setProgress(95, 'Encoding ' + opts.format.toUpperCase() + '…');
+        const fin = await HX.api.post('/api/daw/export-finalize', {
+          wav_path: prep.wav_path,
+          final_path: prep.final_path,
+          format: opts.format,
+          bit_depth: opts.bitDepth,
+          sample_rate: opts.sampleRate,
+        });
+        if (fin && fin.path) finalDest = fin.path;
+      }
+      setProgress(100, 'Export complete', 'done');
+
       showSummary([
         'Exported via ' + payload.tool,
-        'Destination: ' + dest,
+        'Destination: ' + finalDest,
         'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither + (opts.normalize ? ' · Normalized' : ''),
       ]);
       if (HX.toast) HX.toast('Export finished', 2600);
@@ -391,10 +423,46 @@
       ...FORMATS.map((f) => h('option', { value: f.value }, f.label)));
     format.value = 'wav';
 
+    const savedFolder = (HX.prefs && HX.prefs.get && HX.prefs.get('exportFolder', '')) || '';
     const folder = h('input', {
-      id: 'expFolder', type: 'text', value: '~/Music/HypnoMix Exports',
+      id: 'expFolder', type: 'text', value: savedFolder || '~/Music/HypnoMix Exports',
       'aria-label': 'Output Folder',
+      title: 'Click to choose export folder in Finder (or type a path)',
+      style: { cursor: 'pointer' },
     });
+    let pickingFolder = false;
+    const chooseExportFolder = async () => {
+      if (running || pickingFolder || typeof HX.pickPath !== 'function') return;
+      pickingFolder = true;
+      try {
+        const chosen = await HX.pickPath('folder');
+        if (chosen) {
+          folder.value = chosen;
+          if (HX.prefs && HX.prefs.set) HX.prefs.set('exportFolder', chosen);
+          updateDerived();
+        }
+      } finally {
+        pickingFolder = false;
+      }
+    };
+    folder.addEventListener('click', (e) => {
+      if (e && e.altKey) return;   /* Alt+click allows direct text cursor placement without opening Finder */
+      chooseExportFolder();
+    });
+    const folderBrowse = h('button.btn', {
+      type: 'button',
+      id: 'expFolderBrowse',
+      'aria-label': 'Choose Output Folder in Finder',
+      title: 'Choose Output Folder in Finder',
+      onclick: chooseExportFolder,
+    }, 'Browse…');
+    if (!savedFolder && !(overrides && overrides.folder) && HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+      HX.api.post('/api/daw/export-prepare', { action: 'default' }).then((r) => {
+        if (r && r.folder && els && els.folder === folder && (folder.value === '~/Music/HypnoMix Exports' || !folder.value.trim())) {
+          folder.value = r.folder;
+        }
+      }).catch(() => {});
+    }
     const name = h('input', {
       id: 'expName', type: 'text', value: initName,
       'aria-label': 'Output Name',
@@ -437,7 +505,7 @@
       h('div.exp-field', null, format),
 
       h('label', { for: 'expFolder' }, 'Output Folder'),
-      h('div.exp-field', null, folder),
+      h('div.exp-field.exp-folder-row', null, folder, folderBrowse),
 
       h('label', { for: 'expName' }, 'Output Name'),
       h('div.exp-field', null, name),
@@ -458,7 +526,7 @@
 
     els = {
       renderedTrack, trackHint, startBar, lengthBars, rangeHint,
-      sampleRate, bitDepth, dither, normalize, format, folder, name,
+      sampleRate, bitDepth, dither, normalize, format, folder, folderBrowse, name,
       progWrap, progBar, progText, summary, closeBtn, exportBtn, dialog,
     };
 
@@ -471,6 +539,15 @@
       if (overrides.format) format.value = overrides.format;
       if (overrides.folder) folder.value = overrides.folder;
       if (overrides.name) name.value = overrides.name;
+    }
+    if ((folder.value.startsWith('~') || !folder.value.trim()) && HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+      const prevVal = folder.value;
+      HX.api.post('/api/daw/export-prepare', { action: 'default', folder: prevVal }).then((r) => {
+        if (r && r.folder && els && els.folder === folder && folder.value === prevVal) {
+          folder.value = r.folder;
+          updateDerived();
+        }
+      }).catch(() => {});
     }
 
     updateDerived();

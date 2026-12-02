@@ -108,7 +108,7 @@
       fader: made('#viewMixer .strip .fader', 'js/mixer.js', 'strip', "h('div.fader'"),
       pan: made('#viewMixer .strip .knob.bi', 'js/mixer.js', 'strip', "knob('.bi'"),
       muteSolo: made('#viewMixer .strip .s-foot .row', 'js/mixer.js', 'strip', "h('div.s-foot'"),
-      send: made('#viewMixer .strip .sendrow .knob:not(.bi)', 'js/mixer.js', 'strip', "knob('', 'Send to '"),
+      send: made('#viewMixer .strip .s-sends .knob:not(.bi)', 'js/mixer.js', 'strip', "h('div.s-sec.s-sends'"),
 
       deviceKnob: made('#devices .dev .knob', 'js/devices.js', 'device', "h('div.knob'"),
       browserItem: made('#browser .br-item:not(.folder)', 'js/browser.js', 'renderItems', "h('div.br-item'"),

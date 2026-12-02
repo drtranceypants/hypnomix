@@ -94,25 +94,47 @@ function popup() {
   p.querySelector('#dcwavs').addEventListener('change', e => save({ wavs: e.target.checked }));
   p.querySelector('#dcwatch').addEventListener('change', e => save({ watch: e.target.value }));
   p.querySelector('#dcprev').addEventListener('click', async () => {
-    p.querySelector('#dcplan').innerHTML = '<div class="small" style="margin-top:8px">Looking…</div>';
-    P = await post('/api/diskcare/preview', {});
-    p.querySelector('#dcplan').innerHTML = planHtml(P.plan) + (P.blocked && P.blocked.length
-      ? `<div class="small" style="margin-top:6px">Couldn't read: ${P.blocked.map(esc).join(', ')}. Allow HypnoMix in System Settings → Privacy &amp; Security → Files and Folders.</div>` : '');
+    const planEl = p.querySelector('#dcplan');
+    planEl.innerHTML = '<div class="small" style="margin-top:8px">Looking…</div>';
+    try {
+      P = await post('/api/diskcare/preview', {});
+      planEl.innerHTML = planHtml(P.plan) + (P.blocked && P.blocked.length
+        ? `<div class="small" style="margin-top:6px">Couldn't read: ${P.blocked.map(esc).join(', ')}. Allow HypnoMix in System Settings → Privacy &amp; Security → Files and Folders.</div>` : '');
+    } catch (e) {
+      planEl.innerHTML = `<div class="small" style="margin-top:8px;color:var(--hi)">${esc(e.message || 'Could not preview disk care.')}</div>`;
+    }
   });
   p.querySelector('#dcrun').addEventListener('click', async () => {
     if (!confirm('Clear the old renders and caches now? Moved WAVs can be restored for 14 days; the rest is deleted.')) return;
-    p.querySelector('#dcrun').textContent = 'Cleaning…';
-    D = await post('/api/diskcare/run', {}); P = null; draw(); p.remove(); popup();
+    const btnRun = p.querySelector('#dcrun');
+    btnRun.textContent = 'Cleaning…';
+    try {
+      D = await post('/api/diskcare/run', {}); P = null; draw(); p.remove(); popup();
+    } catch (e) {
+      btnRun.textContent = 'Clean now';
+      alert(e.message || 'Could not clean disk care.');
+    }
   });
   const old = p.querySelector('#dcoldgo');
   if (old) old.addEventListener('click', async () => {
     const L = D.leftovers;
     if (!confirm(`Delete these ${L.count} temporary folder${L.count === 1 ? '' : 's'} (${gb(L.bytes)})? They hold only WAV files or a track-name list, and cannot be restored.`)) return;
     old.textContent = 'Clearing…';
-    D = await post('/api/diskcare/clear-old', { paths: L.paths }); draw(); p.remove(); popup();
+    try {
+      D = await post('/api/diskcare/clear-old', { paths: L.paths }); draw(); p.remove(); popup();
+    } catch (e) {
+      old.textContent = `Clear ${L.count === 1 ? 'it' : 'them'} (${gb(L.bytes)})`;
+      alert(e.message || 'Could not clear temporary folders.');
+    }
   });
   const back = p.querySelector('#dcback');
-  if (back) back.addEventListener('click', async () => { D = await post('/api/diskcare/restore', {}); draw(); p.remove(); popup(); });
+  if (back) back.addEventListener('click', async () => {
+    try {
+      D = await post('/api/diskcare/restore', {}); draw(); p.remove(); popup();
+    } catch (e) {
+      alert(e.message || 'Could not restore moved WAVs.');
+    }
+  });
 }
 
 btn.addEventListener('click', popup);

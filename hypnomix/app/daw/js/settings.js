@@ -133,10 +133,13 @@
     { id: 'cobalt',  label: 'Cobalt',  swatch: '#6fa3f5' },
   ];
   const ZOOM_PRESETS = [
-    { key: 'compact',     pct: 100, label: '100%' },
-    { key: 'comfortable', pct: 115, label: '115%' },
-    { key: 'large',       pct: 130, label: '130%' },
-    { key: 'xlarge',      pct: 150, label: '150%' },
+    { pct: 70,  label: '70%' },
+    { pct: 80,  label: '80%' },
+    { pct: 90,  label: '90%' },
+    { pct: 100, label: '100%', key: 'xlarge' },
+    { pct: 110, label: '110%' },
+    { pct: 120, label: '120%' },
+    { pct: 130, label: '130%' },
   ];
   const FALLBACK_KEYMAPS = [
     { id: 'ableton',  name: 'Ableton Live' },
@@ -151,9 +154,10 @@
   };
 
   function defaultSettings() {
+    const isWin = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent || '');
     return {
       audio: {
-        backend: 'CoreAudio',
+        backend: isWin ? 'WASAPI' : 'CoreAudio',
         input_device: 'None',
         output_device: 'Default',
         headphone_device: 'Default',
@@ -186,7 +190,7 @@
         ports: {},
       },
       plugins: {
-        use_au: true,
+        use_au: !(typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent || '')),
         use_vst3: true,
         use_vst2: false,
         use_lv2: true,
@@ -689,7 +693,7 @@
         };
       }
     }
-    const tracks = (HX.S && Array.isArray(HX.S.tracks)) ? HX.S.tracks : [];
+    const tracks = HX.allTracks ? HX.allTracks() : ((HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) ? HX.S.session.tracks : []);
     const names = [];
     let saved = 0;
     for (const t of tracks) {
@@ -1182,7 +1186,40 @@
       )
     );
 
-    return [driverCard, latencyCard, testToneCard, applyBar];
+    const crashCard = makeCard(
+      'Session Safety & Crash Autosave',
+      null,
+      [
+        makeRow({
+          tabLabel: 'Audio', sectionTitle: 'Session Safety & Crash Autosave',
+          title: 'Crash Autosave Interval',
+          desc: 'Automatically save a sidecar .autosave.ardour snapshot while unsaved edits exist',
+          keywords: 'crash autosave interval recovery backup seconds minutes',
+          control: makeSelect(
+            'stCrashAutosaveAudio',
+            [
+              { value: '0', label: 'Off' },
+              { value: '30', label: 'Every 30 seconds' },
+              { value: '60', label: 'Every 1 minute (Recommended)' },
+              { value: '120', label: 'Every 2 minutes' },
+              { value: '300', label: 'Every 5 minutes' },
+            ],
+            String(typeof HX.getAutosaveIntervalSec === 'function' ? HX.getAutosaveIntervalSec() : 60),
+            'Crash Autosave Interval',
+            (v) => {
+              const sec = Number(v);
+              if (typeof HX.setAutosaveIntervalSec === 'function') HX.setAutosaveIntervalSec(sec);
+              else if (HX.api && HX.api.inApp) HX.api.post('/api/daw/autosave', { action: 'config', interval_sec: sec }).catch(() => {});
+              renderBody();
+            },
+            'md'
+          ),
+        }),
+      ],
+      'crash autosave interval recovery backup'
+    );
+
+    return [driverCard, latencyCard, testToneCard, crashCard, applyBar];
   }
 
   function refreshLatencyCardsInPlace() {
@@ -2098,8 +2135,11 @@
   }
 
   function currentZoomPct() {
-    if (typeof HX.getUiScaleValue === 'function') return Math.round(HX.getUiScaleValue() * 100);
-    return 150;
+    if (typeof HX.getUiZoomPct === 'function') return HX.getUiZoomPct();
+    if (typeof HX.getUiScaleValue === 'function') {
+      return Math.round(Math.max(70, Math.min(130, (HX.getUiScaleValue() / 1.5) * 100)));
+    }
+    return 100;
   }
 
   function currentKeymapId() {
@@ -2164,13 +2204,19 @@
     );
 
     const zoomLbl = h('span.st-mono-val#stZoomVal', null, curZoom + '%');
+    const applyZoomPct = (pct) => {
+      const clamped = Math.round(Math.max(70, Math.min(130, Number(pct) || 100)));
+      zoomLbl.textContent = clamped + '%';
+      if (typeof HX.setUiZoomPct === 'function') HX.setUiZoomPct(clamped);
+      else if (clamped === 100 && typeof HX.setScale === 'function') HX.setScale('xlarge');
+      else if (typeof HX.setUiScaleValue === 'function') HX.setUiScaleValue(Math.round(1.5 * (clamped / 100) * 1000) / 1000);
+      return clamped;
+    };
     const zoomRange = h('input.st-range#stZoomRange', {
-      type: 'range', min: '85', max: '150', step: '1',
+      type: 'range', min: '70', max: '130', step: '10',
       'aria-label': 'UI Zoom percentage',
       oninput: (e) => {
-        const pct = Math.max(85, Math.min(185, Number(e.target.value) || 150));
-        zoomLbl.textContent = pct + '%';
-        if (typeof HX.setUiScaleValue === 'function') HX.setUiScaleValue(pct / 100);
+        applyZoomPct(e.target.value);
       },
     });
     zoomRange.value = String(curZoom);
@@ -2185,9 +2231,9 @@
           {
             type: 'button',
             'aria-pressed': String(on),
+            title: zp.pct === 100 ? '100% (Default)' : zp.label,
             onclick: () => {
-              if (typeof HX.setScale === 'function') HX.setScale(zp.key);
-              else if (typeof HX.setUiScaleValue === 'function') HX.setUiScaleValue(zp.pct / 100);
+              applyZoomPct(zp.pct);
               renderBody();
             },
           },
@@ -2229,8 +2275,8 @@
         makeRow({
           tabLabel: 'Look & Feel', sectionTitle: 'Display, Shortcuts & Workspace',
           title: 'UI Zoom',
-          desc: 'Scale interface text and controls (85%–185%, default 150%)',
-          keywords: 'ui zoom scale 100 115 130 150',
+          desc: 'Scale interface text and controls (70%–130%, default 100%)',
+          keywords: 'ui zoom scale 70 80 90 100 110 120 130',
           control: [h('div.st-range-wrap', null, zoomRange, zoomLbl), zoomPresetBtns],
         }),
         makeRow({
@@ -2335,6 +2381,31 @@
             'Auto-Save Reminder',
             (v) => patchField('library', 'autosave_minutes', Number(v)),
             'sm'
+          ),
+        }),
+        makeRow({
+          tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
+          title: 'Crash Autosave Interval',
+          desc: 'Write a background .autosave.ardour recovery snapshot when unsaved changes exist',
+          keywords: 'crash autosave recovery interval seconds minutes',
+          control: makeSelect(
+            'stCrashAutosave',
+            [
+              { value: '0', label: 'Off' },
+              { value: '30', label: 'Every 30 seconds' },
+              { value: '60', label: 'Every 1 minute (Recommended)' },
+              { value: '120', label: 'Every 2 minutes' },
+              { value: '300', label: 'Every 5 minutes' },
+            ],
+            String(typeof HX.getAutosaveIntervalSec === 'function' ? HX.getAutosaveIntervalSec() : 60),
+            'Crash Autosave Interval',
+            (v) => {
+              const sec = Number(v);
+              if (typeof HX.setAutosaveIntervalSec === 'function') HX.setAutosaveIntervalSec(sec);
+              else if (HX.api && HX.api.inApp) HX.api.post('/api/daw/autosave', { action: 'config', interval_sec: sec }).catch(() => {});
+              renderBody();
+            },
+            'md'
           ),
         }),
         makeRow({

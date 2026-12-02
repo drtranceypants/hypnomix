@@ -6,9 +6,64 @@ import WebKit
 let port = Int(ProcessInfo.processInfo.environment["HYPNOMIX_PORT"] ?? "") ?? 8791   // a test copy can run beside the real one
 let home = URL(string: "http://127.0.0.1:\(port)/")!
 
+final class DropWebView: WKWebView {
+    var onNativeDrop: (([String]) -> Void)?
+    static let dropExts: Set<String> = [
+        "ardour", "als", "logicx", "dawproject", "rpp", "ptx", "aaf",
+        "mid", "midi", "wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"
+    ]
+    static func supportedPaths(_ urls: [URL]) -> [String] {
+        let fm = FileManager.default
+        var out: [String] = []
+        for u in urls where u.isFileURL {
+            if dropExts.contains(u.pathExtension.lowercased()) {
+                out.append(u.path)
+                continue
+            }
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: u.path, isDirectory: &isDir), isDir.boolValue,
+               let entries = try? fm.contentsOfDirectory(atPath: u.path),
+               entries.contains(where: { $0.lowercased().hasSuffix(".ardour") }) {
+                out.append(u.path)
+            }
+        }
+        return out
+    }
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        registerForDraggedTypes([.fileURL])
+    }
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+    private func droppedURLs(_ sender: NSDraggingInfo) -> [URL] {
+        (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.supportedPaths(droppedURLs(sender)).isEmpty ? super.draggingEntered(sender) : .copy
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.supportedPaths(droppedURLs(sender)).isEmpty ? super.draggingUpdated(sender) : .copy
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let paths = Self.supportedPaths(droppedURLs(sender))
+        if !paths.isEmpty {
+            onNativeDrop?(paths)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+}
+
+final class ClearDockTileView: NSView {
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.clear.setFill()
+        dirtyRect.fill(using: .clear)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
-    var web: WKWebView!
+    var web: DropWebView!
     var server: Process?
     var tries = 0
     var quitting = false       // a quit is under way (the question asked, the server being stopped)
@@ -18,9 +73,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     var testErrors: [String] = []
     var testBusy = false
 
+    func spiralIconURL() -> URL? {
+        if let u = Bundle.main.url(forResource: "HypnoMixSpiral", withExtension: "icns") { return u }
+        if let res = Bundle.main.resourceURL,
+           let files = try? FileManager.default.contentsOfDirectory(at: res, includingPropertiesForKeys: nil),
+           let match = files.first(where: { $0.lastPathComponent.lowercased() == "hypnomixspiral.icns" }) {
+            return match
+        }
+        return Bundle.main.url(forResource: "Hypnomix.icns", withExtension: nil)
+    }
+
+    func applySpiralAppIcon() {
+        guard let iconURL = spiralIconURL(), let iconImg = NSImage(contentsOf: iconURL) else { return }
+        iconImg.isTemplate = false
+        NSApp.applicationIconImage = iconImg
+        let tileSize = NSApp.dockTile.size
+        let frame = NSRect(origin: .zero, size: tileSize.width > 0 && tileSize.height > 0 ? tileSize : NSSize(width: 128, height: 128))
+        let wrapper = ClearDockTileView(frame: frame)
+        wrapper.wantsLayer = false
+        let iv = NSImageView(frame: wrapper.bounds)
+        iv.wantsLayer = false
+        iv.imageFrameStyle = .none
+        iv.imageAlignment = .alignCenter
+        iv.imageScaling = .scaleProportionallyUpOrDown
+        iv.autoresizingMask = [.width, .height]
+        iv.image = iconImg
+        wrapper.addSubview(iv)
+        NSApp.dockTile.contentView = wrapper
+        NSApp.dockTile.display()
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        applySpiralAppIcon()
         buildMenu()
         let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(self, name: "hxPickPath")
         let env = ProcessInfo.processInfo.environment
         if let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
             testDir = td
@@ -39,7 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             """
             cfg.userContentController.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
-        web = WKWebView(frame: .zero, configuration: cfg)
+        web = DropWebView(frame: .zero, configuration: cfg)
+        web.onNativeDrop = { [weak self] paths in self?.handleNativeDrop(paths) }
         if #available(macOS 13.3, *), (env["HYPNOMIX_INSPECT"] == "1" || testDir != nil) {
             web.isInspectable = true
         }
@@ -53,15 +141,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.setFrameAutosaveName("HypnomixMain")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        NSApp.dockTile.display()
         message("Starting HypnoMix…")
         if testDir != nil { startTestBridge() }
         isUp { up in
-            if up { self.web.load(self.authorizedRequest(home)) } else { self.startServer() }
+            if up { self.web.load(self.authorizedRequest(self.startURL)) } else { self.startServer() }
         }
     }
 
+    static func jsonValue(_ value: Any) -> String {
+        if let data = try? JSONSerialization.data(withJSONObject: [value]),
+           var str = String(data: data, encoding: .utf8), str.count >= 2 {
+            str.removeFirst()
+            str.removeLast()
+            return str
+        }
+        return "null"
+    }
+
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
-        if message.name == "hxTestLog" { testErrors.append(String(describing: message.body)) }
+        if message.name == "hxTestLog" { testErrors.append(String(describing: message.body)); return }
+        if message.name == "hxPickPath" {
+            let body = message.body as? [String: Any] ?? [:]
+            let reqId = body["id"] ?? ""
+            let mode = (body["mode"] as? String) ?? "open"
+            DispatchQueue.main.async { self.openNativePicker(reqId: reqId, mode: mode) }
+        }
+    }
+
+    func openNativePicker(reqId: Any, mode: String) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        switch mode {
+        case "import":
+            panel.title = "Choose Project to Import (.als, .logicx, .dawproject, .rpp, .mid)"
+            panel.prompt = "Import"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.treatsFilePackagesAsDirectories = false
+        case "folder", "export_folder":
+            panel.title = mode == "export_folder" ? "Choose Export Output Folder" : "Choose Folder"
+            panel.prompt = "Choose"
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+        case "audio":
+            panel.title = "Choose Audio or MIDI File"
+            panel.prompt = "Choose"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+        default:
+            panel.title = "Open Live Set / Session"
+            panel.prompt = "Open"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = true
+        }
+        let finish: (NSApplication.ModalResponse) -> Void = { resp in
+            let idJson = Self.jsonValue(reqId)
+            let pathJson = (resp == .OK ? panel.url?.path : nil).map { Self.jsonValue($0) } ?? "null"
+            self.web.evaluateJavaScript("window.HX && HX._onNativePickResult && HX._onNativePickResult(\(idJson), \(pathJson))")
+        }
+        if let win = self.window {
+            panel.beginSheetModal(for: win, completionHandler: finish)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            finish(panel.runModal())
+        }
+    }
+
+    func handleNativeDrop(_ paths: [String]) {
+        guard !paths.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: paths),
+              let pathsJson = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.HX && HX.onNativeFileDrop ? (HX.onNativeFileDrop(\(pathsJson)), true) : false") { ok, _ in
+            if (ok as? Bool) == true { return }
+            guard let first = paths.first else { return }
+            let ext = URL(fileURLWithPath: first).pathExtension.lowercased()
+            let importExts: Set<String> = ["als", "logicx", "dawproject", "rpp", "ptx", "aaf"]
+            if ext == "ardour" || ext.isEmpty {
+                self.sendSession(["op": "open", "path": first])
+            } else if importExts.contains(ext) {
+                self.sendSession(["op": "import", "path": first, "allow_outside": "0"])
+            }
+        }
     }
 
     func startTestBridge() {
@@ -197,9 +359,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // and the Studio tab then appears like any other. This switch is found for one more version, and nothing depends on it.
     // HYPNOMIX_DAW=1 only opens the DAW view first (a developer's switch).
     var dawMode: Bool {
-        let kit = Bundle.main.bundlePath + "/Contents/Resources/engine/bin/hypnomix-engine"
-        return FileManager.default.isExecutableFile(atPath: kit) || ProcessInfo.processInfo.environment["HYPNOMIX_DAW"] == "1"
+        let env = ProcessInfo.processInfo.environment
+        if env["HYPNOMIX_DAW"] == "0" { return false }
+        if env["HYPNOMIX_DAW"] == "1" { return true }
+        return engineThere
     }
+
+    var startURL: URL { dawMode ? home.appendingPathComponent("daw/") : home }
 
     func serverEnv() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
@@ -235,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func waitForServer() {
         tries += 1
         isUp { up in
-            if up { self.web.load(self.authorizedRequest(home)); return }
+            if up { self.web.load(self.authorizedRequest(self.startURL)); return }
             if self.tries > 60 || self.server?.isRunning == false {
                 self.message(self.bundled != nil
                     ? "HypnoMix did not start. Quit and open it again; if it still fails, download the installer again from hypnomix.bradfieldenterprises.org."
@@ -427,10 +593,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// HypnoMix Studio is there: added from Setup (<HypnoMix home>/engine/<version>/bin/hypnomix-engine), or inside a test build.
     /// Looked up each time the File menu opens, so the items come alive as soon as the add-on is in, with no restart.
     var engineThere: Bool {
-        if dawMode { return true }
-        let env = ProcessInfo.processInfo.environment
-        let root = (env["HYPNOMIX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.hypnomix") + "/engine"
         let fm = FileManager.default
+        let kit = Bundle.main.bundlePath + "/Contents/Resources/engine/bin/hypnomix-engine"
+        if fm.isExecutableFile(atPath: kit) { return true }
+        let env = ProcessInfo.processInfo.environment
+        if let custom = env["HYPNOMIX_ENGINE"], !custom.isEmpty, fm.isExecutableFile(atPath: custom) { return true }
+        let root = (env["HYPNOMIX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.hypnomix") + "/engine"
         for v in (try? fm.contentsOfDirectory(atPath: root)) ?? [] where fm.isExecutableFile(atPath: "\(root)/\(v)/bin/hypnomix-engine") { return true }
         return false
     }

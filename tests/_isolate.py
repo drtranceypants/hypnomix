@@ -99,7 +99,14 @@ def isolate():
     """Point the unset folders at a temporary one. Returns the temporary folder, or None when already done."""
     if os.environ.get(MARK):
         return None
-    root = Path(tempfile.mkdtemp(prefix="hypnomix-tests-")).resolve()
+    sys_tmp = Path(tempfile.gettempdir()).resolve()
+    base_dir = "/tmp" if (
+        os.name != "nt"
+        and any(p.startswith(".") for p in sys_tmp.parts)
+        and Path("/tmp").is_dir()
+        and os.access("/tmp", os.W_OK)
+    ) else None
+    root = Path(tempfile.mkdtemp(prefix="hypnomix-tests-", dir=base_dir)).resolve()
     moved_home = not os.environ.get("HYPNOMIX_USER_HOME")
     for name in FOLDERS:
         if not os.environ.get(name):

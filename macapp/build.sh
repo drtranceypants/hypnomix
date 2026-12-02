@@ -22,7 +22,11 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/pyproject.toml" | head -1)
 rm -rf "$out"
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
 swiftc -O -o "$out/Contents/MacOS/Hypnomix" "$here/Hypnomix.swift" -framework Cocoa -framework WebKit
-"$py" "$here/icon.py" "$out/Contents/Resources/Hypnomix.icns" || echo "(no icon: continuing)"
+if "$py" "$here/icon.py" "$out/Contents/Resources/HypnoMixSpiral.icns"; then
+  cp "$out/Contents/Resources/HypnoMixSpiral.icns" "$out/Contents/Resources/Hypnomix.icns"
+else
+  echo "(no icon: continuing)"
+fi
 cat > "$out/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,7 +35,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>HypnoMix</string>
   <key>CFBundleIdentifier</key><string>org.hypnomix.app</string>
   <key>CFBundleExecutable</key><string>Hypnomix</string>
-  <key>CFBundleIconFile</key><string>Hypnomix</string>
+  <key>CFBundleIconFile</key><string>HypnoMixSpiral</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>1</string>

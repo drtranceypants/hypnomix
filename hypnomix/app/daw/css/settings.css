@@ -1222,9 +1222,11 @@
   padding-top: 3px !important;
 }
 
-.tr-dense .tbtn {
+.tr-dense .tbtn,
+.tr-dense .btn {
   min-width: calc(23px * min(var(--ui-scale, 1.45), 1.3));
   height: calc(22px * min(var(--ui-scale, 1.45), 1.3));
+  min-height: calc(22px * min(var(--ui-scale, 1.45), 1.3));
   padding: 0 calc(5px * min(var(--ui-scale, 1.45), 1.3));
   font-size: clamp(10.5px, calc(11px * min(var(--ui-scale, 1.45), 1.28)), 13.5px);
   gap: 3px;
@@ -1234,6 +1236,10 @@
   height: calc(22px * min(var(--ui-scale, 1.45), 1.3));
   padding: 0 calc(6px * min(var(--ui-scale, 1.45), 1.3));
   gap: 3px;
+}
+
+.tr-dense .field .num {
+  font-size: clamp(11px, calc(12.5px * min(var(--ui-scale, 1.45), 1.35)), 17px);
 }
 
 .tr-dense .field .num.big {
@@ -1274,13 +1280,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: calc(21px * var(--ui-scale, 1.45));
-  padding: 0 calc(7px * var(--ui-scale, 1.45));
+  height: calc(21px * min(var(--ui-scale, 1.45), 1.45));
+  padding: 0 calc(7px * min(var(--ui-scale, 1.45), 1.35));
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--r2, 5px);
   color: var(--tx2);
-  font-size: var(--fs-xs);
+  font-size: calc(11.5px * min(var(--ui-scale, 1.45), 1.45));
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -1675,6 +1681,11 @@
   padding: 2px 8px;
   border-radius: 999px;
   white-space: nowrap;
+}
+.hx-ov-active-dot.hx-ov-mpe-partial {
+  border-style: dashed;
+  opacity: 0.9;
+  font-weight: 600;
 }
 .hx-ov-pick {
   display: flex;
@@ -2137,13 +2148,11 @@
 
 /* Record & DJ modes hide AI chatbox cleanly; Review mode shrinks bottom AI chat so Review text stays visible */
 .app.as-bottom-dock[data-view="record"].as-view-hide.bottom-min .bottom-row,
-.app.as-bottom-dock[data-view="dj"].as-view-hide.bottom-min .bottom-row,
-.app.as-bottom-dock[data-view="record"].as-view-hide .bottom-row,
-.app.as-bottom-dock[data-view="dj"].as-view-hide .bottom-row {
+.app.as-bottom-dock[data-view="dj"].as-view-hide.bottom-min .bottom-row {
   display: none !important;
 }
-.app.as-bottom-dock[data-view="record"].as-view-hide,
-.app.as-bottom-dock[data-view="dj"].as-view-hide {
+.app.as-bottom-dock[data-view="record"].as-view-hide.bottom-min,
+.app.as-bottom-dock[data-view="dj"].as-view-hide.bottom-min {
   --bottom-h: 0px !important;
   grid-template-rows: auto auto 1fr 0px auto !important;
 }
@@ -2796,7 +2805,7 @@ footer.status #togAssistant {
   flex-direction: row !important;
   flex-wrap: nowrap !important;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   height: 100%;
 }
@@ -2804,31 +2813,40 @@ footer.status #togAssistant {
 .ctl-pop.knobs-dock .br-fx-knob,
 .ctl-pop.knobs-dock .br-fx-card {
   flex: 1 1 0;
-  min-width: 96px;
-  padding: 10px 6px;
+  min-width: 54px;
+  max-width: 110px;
+  padding: 8px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .ctl-pop.knobs-dock .fx-knob {
-  width: 74px !important;
-  height: 74px !important;
+  width: clamp(40px, 4.4vw, 72px) !important;
+  height: clamp(40px, 4.4vw, 72px) !important;
 }
 
 .ctl-pop.knobs-dock .fx-card-lbl {
-  font-size: clamp(11px, calc(11px * min(var(--ui-scale, 1.45), 1.2)), 13px) !important;
+  font-size: clamp(10.5px, calc(11px * min(var(--ui-scale, 1.5), 1.2)), 13px) !important;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ctl-pop.knobs-dock .dj-knob-val {
-  font-size: clamp(11px, calc(11px * min(var(--ui-scale, 1.45), 1.2)), 13px) !important;
+  font-size: clamp(10.5px, calc(11px * min(var(--ui-scale, 1.5), 1.2)), 13px) !important;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Collapse bottom row cleanly to exact Knobs strip height (196px) so Arrange & Library expand flush down to the Knobs bar with zero black gap */
 .app.knobs-open {
-  --bottom-h: 196px !important;
+  --bottom-h: 220px !important;
 }
 .app.knobs-open .bottom-row,
 .app.knobs-open > .devices,
@@ -2881,42 +2899,92 @@ footer.status #togAssistant {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 35%, transparent);
 }
 
-/* Review Mode: 2-row un-crammed AI Listeners & Scanners (Row 1: Local, Row 2: Cloud LLMs) */
-.rv-listener-bar .rv-listener-info small {
-  white-space: normal !important;
-  overflow: visible !important;
-  text-overflow: clip !important;
-  line-height: 1.4;
-}
-.rv-model-groups {
+/* Review Mode: Ultra-thin single-row AI Listeners & Scanners strip */
+.rv-listener-bar.rv-listener-dense {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  padding-top: 2px;
-}
-.rv-model-row {
-  display: flex;
+  flex-direction: row !important;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 7px;
+  padding: 3px 10px !important;
+  min-height: 0;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.rv-listener-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--tx0);
+}
+.rv-listener-title .rv-listener-badge {
+  font: 700 10.5px/1.2 var(--mono);
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, #6fa3f5 24%, var(--bg3));
+  color: var(--tx0);
+}
+.rv-model-groups.rv-model-inline {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding-top: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rv-model-groups.rv-model-inline::-webkit-scrollbar {
+  display: none;
+}
+.rv-model-sep {
+  flex: 0 0 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--line2);
 }
 .rv-model-lbl {
-  flex: 0 0 86px;
-  font-size: calc(10.5px * var(--ui-scale, 1.45));
+  flex: 0 0 auto;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.05em;
   color: var(--tx3);
   white-space: nowrap;
+  margin-right: 2px;
 }
-.rv-model-row-chips {
-  display: flex;
+.rv-mchip.rv-mchip-dense {
+  height: calc(17px * var(--ui-scale)) !important;
+  padding: 0 6px !important;
+  gap: 4px !important;
+  font-size: var(--fs-2xs) !important;
+  border-radius: 5px !important;
+  flex: 0 0 auto;
+}
+.rv-mchip.rv-mchip-dense input[type="checkbox"] {
+  width: 11px;
+  height: 11px;
+}
+.rv-listener-bar.rv-listener-dense .rv-listener-ctls {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  flex: 1 1 auto;
-  min-width: 0;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.rv-listener-bar.rv-listener-dense .rv-listener-ctls .btn,
+.rv-listener-bar.rv-listener-dense .rv-listener-key-warn {
+  height: calc(17px * var(--ui-scale)) !important;
+  padding: 0 7px !important;
+  font-size: var(--fs-2xs) !important;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
 }
 .rv-mchip.required {
   cursor: default;
@@ -3242,10 +3310,10 @@ footer.status #togAssistant {
 }
 
 /* Whenever bottom toolbar (Devices/Clip + AI Chat) is fully minimized, collapse row 4 to 0px so #main expands flush to status bar */
-.app.bottom-min:not(.as-bottom-dock),
-.app.as-bottom-dock.bottom-min.dock-min,
-.app.as-bottom-dock.bottom-min.as-clip-hide,
-.app.as-bottom-dock.bottom-min.as-view-hide {
+.app.bottom-min:not(.as-bottom-dock):not(.knobs-open),
+.app.as-bottom-dock.bottom-min.dock-min:not(.knobs-open),
+.app.as-bottom-dock.bottom-min.as-clip-hide:not(.knobs-open),
+.app.as-bottom-dock.bottom-min.as-view-hide:not(.knobs-open) {
   --bottom-h: 0px !important;
   grid-template-rows: var(--app-h) minmax(var(--top-h), auto) minmax(0, 1fr) 0px max(30px, var(--status-h)) !important;
 }

@@ -264,3 +264,178 @@ class DrumTrack(unittest.TestCase):
             ttl = out / "plugins" / kit_proc.get("id") / "state1" / "state.ttl"
             self.assertTrue(ttl.is_file())
             self.assertIn("<../../../externals/default-drum-kit.sf2>", ttl.read_text(encoding="utf-8"))
+
+
+class DrumRackMpeSfz(unittest.TestCase):
+    """A Drum Rack with real sampler pads or stock-synth pads plus per-note MPE expression builds an
+    `.sfz` kit on `sfizz` when `sfizz` is available and preserves MPE channels, bend, pressure, and slide."""
+
+    @staticmethod
+    def _mpe_drum_clip():
+        notes = ((36, 0.0, 1.0, 110, 1), (42, 0.5, 1.0, 95, 2))
+        keytracks = "".join(
+            f'<KeyTrack Id="{i}"><Notes><MidiNoteEvent Time="{t}" Duration="{d}" Velocity="{v}" OffVelocity="0" '
+            f'NoteId="{nid}"/></Notes><MidiKey Value="{key}"/></KeyTrack>'
+            for i, (key, t, d, v, nid) in enumerate(notes)
+        )
+        lists = (
+            _list(0, 1, -2, [(0.0, 0), (0.5, -1024)])
+            + _list(1, 1, -1, [(0.0, 20), (0.5, 90)])
+            + _list(2, 2, 74, [(0.0, 30), (0.5, 110)])
+        )
+        return (
+            '<MidiClip Id="1" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="2"/><Loop>'
+            '<LoopStart Value="0"/><LoopEnd Value="2"/><StartRelative Value="0"/>'
+            '<LoopOn Value="false"/></Loop><Name Value="beat"/><Disabled Value="false"/>'
+            f'<Notes><KeyTracks>{keytracks}</KeyTracks><PerNoteEventStore><EventLists>{lists}</EventLists>'
+            '</PerNoteEventStore></Notes></MidiClip>'
+        )
+
+    def _drum_rack_track(self, name, branches_xml, tid=30):
+        plain = TA._midi(tid, name, 500)
+        a, b = plain.index("<MidiClip"), plain.index("</MidiClip>") + len("</MidiClip>")
+        tr_xml = plain[:a] + self._mpe_drum_clip() + plain[b:]
+        rack = f'<Devices><DrumGroupDevice Id="90"><On><Manual Value="true"/></On><Branches>{branches_xml}</Branches></DrumGroupDevice></Devices>'
+        return tr_xml.replace("<Devices/>", rack, 1)
+
+    def test_sampled_mpe_drum_rack_uses_sfizz_and_preserves_mpe(self):
+        import os
+        from unittest import mock
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.project import drum_kit as DK
+        from hypnomix.project import import_project
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            sr = 44100
+            t = np.arange(4410) / sr
+            st = np.stack([0.4 * np.sin(2 * np.pi * 100 * t), 0.3 * np.sin(2 * np.pi * 100 * t)], axis=1).astype(np.float32)
+            kick_p = d / "kick.wav"
+            hat_p = d / "hat.wav"
+            sf.write(kick_p, st, sr)
+            sf.write(hat_p, st * 0.8, sr)
+
+            branches = (
+                '<DrumBranch><Name><EffectiveName Value="Kick 1"/></Name>'
+                '<BranchInfo><ReceivingNote Value="92"/><ChokeGroup Value="0"/></BranchInfo>'
+                '<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler><On><Manual Value="true"/></On>'
+                f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Kick"/>'
+                f'<SampleRef><FileRef><Path Value="{kick_p}"/><RelativePath Value="kick.wav"/></FileRef></SampleRef>'
+                '</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler>'
+                '</Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+                '<DrumBranch><Name><EffectiveName Value="Hihat 1"/></Name>'
+                '<BranchInfo><ReceivingNote Value="86"/><ChokeGroup Value="1"/></BranchInfo>'
+                '<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler><On><Manual Value="true"/></On>'
+                f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Hat"/>'
+                f'<SampleRef><FileRef><Path Value="{hat_p}"/><RelativePath Value="hat.wav"/></FileRef></SampleRef>'
+                '</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler>'
+                '</Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            )
+            als = TA.make_set(d, extra=self._drum_rack_track("Sampled MPE Kit", branches))
+            out = d / "out"
+            with mock.patch.dict(os.environ, {"HYPNOMIX_SFIZZ_AVAILABLE": "1"}, clear=False):
+                f, rep, _ = import_project.convert(als, out, log=lambda *_: None)
+
+            root = ET.parse(f).getroot()
+            rt = next(r for r in root.iter("Route") if r.get("name") == "Sampled MPE Kit")
+            m = rt.find("MPE")
+            self.assertIsNotNone(m)
+            self.assertEqual((m.get("zone"), m.get("members"), m.get("member-bend-range"), m.get("global-bend-range")),
+                             ("lower", "15", "48", "2"))
+
+            proc = next(p for p in rt.findall("Processor") if p.get("unique-id") == DK.SFIZZ_URI)
+            self.assertEqual(proc.find("lv2").get("state-dir"), "state1")
+            sfz_rel = proc.find("./lv2/State/Value").get("value")
+            self.assertTrue(sfz_rel.endswith(".sfz"))
+            self.assertTrue((out / sfz_rel).is_file())
+            ttl = (out / "plugins" / proc.get("id") / "state1" / "state.ttl").read_text(encoding="utf-8")
+            self.assertIn(f"<{DK.SFIZZ_PROP_URI}> <../../../{sfz_rel}>", ttl)
+
+            mid = next((out / "interchange").glob("*/midifiles/Sampled MPE Kit (Live clip*.mid"))
+            ev = T.events_of(mid)
+            note_chans = {m[0] & 15 for _, m in ev if m[0] & 0xF0 == 0x90}
+            self.assertTrue(all(ch >= 1 for ch in note_chans))
+            self.assertEqual(len(note_chans), 2)
+            self.assertTrue(any(m[0] & 0xF0 == 0xE0 for _, m in ev))
+            self.assertTrue(any(m[0] & 0xF0 == 0xB0 and m[1] == 74 for _, m in ev))
+
+            # 2-track drum rule: no 3rd "(simple)" track; MPE MIDI muted by default, companion stem unmuted
+            self.assertIsNone(next((r for r in root.iter("Route") if r.get("name") == "Sampled MPE Kit (simple)"), None))
+            self.assertEqual(rt.find("MuteMaster").get("muted"), "1")
+            stem_rt = next(r for r in root.iter("Route") if r.get("name") == "Sampled MPE Kit (Stem)")
+            self.assertEqual(stem_rt.find("MuteMaster").get("muted"), "0")
+
+            rep_text = rep.read_text(encoding="utf-8")
+            self.assertIn("sfizz MPE drum sampler (.sfz)", rep_text)
+
+    def test_synth_mpe_drum_rack_synthesizes_sfz_pads_and_preserves_mpe(self):
+        import os
+        from unittest import mock
+        from hypnomix.project import drum_kit as DK
+        from hypnomix.project import import_project
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            branches = (
+                '<DrumBranch><Name><EffectiveName Value="Kick 1"/></Name>'
+                '<BranchInfo><ReceivingNote Value="92"/><ChokeGroup Value="0"/></BranchInfo>'
+                '<DeviceChain><MidiToAudioDeviceChain><Devices>'
+                '<Operator><On><Manual Value="true"/></On></Operator>'
+                '</Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+                '<DrumBranch><Name><EffectiveName Value="Hihat 1"/></Name>'
+                '<BranchInfo><ReceivingNote Value="86"/><ChokeGroup Value="1"/></BranchInfo>'
+                '<DeviceChain><MidiToAudioDeviceChain><Devices>'
+                '<InstrumentVector><On><Manual Value="true"/></On></InstrumentVector>'
+                '</Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            )
+            als = TA.make_set(d, extra=self._drum_rack_track("Synth Drum Kit", branches, tid=31))
+            out = d / "out"
+            with mock.patch.dict(os.environ, {"HYPNOMIX_SFIZZ_AVAILABLE": "1"}, clear=False):
+                f, rep, _ = import_project.convert(als, out, log=lambda *_: None)
+
+            root = ET.parse(f).getroot()
+            rt = next(r for r in root.iter("Route") if r.get("name") == "Synth Drum Kit")
+            self.assertIsNotNone(rt.find("MPE"))
+            proc = next(p for p in rt.findall("Processor") if p.get("unique-id") == DK.SFIZZ_URI)
+            sfz_rel = proc.find("./lv2/State/Value").get("value")
+            sfz_text = (out / sfz_rel).read_text(encoding="utf-8")
+            self.assertIn("bend_up=4800", sfz_text)
+            self.assertIn("group=1 off_by=1 off_mode=fast", sfz_text)
+
+            mid = next((out / "interchange").glob("*/midifiles/Synth Drum Kit (Live clip*.mid"))
+            ev = T.events_of(mid)
+            self.assertEqual(len({m[0] & 15 for _, m in ev if m[0] & 0xF0 == 0x90}), 2)
+            self.assertTrue(any(m[0] & 0xF0 == 0xE0 for _, m in ev))
+            self.assertIn("sfizz MPE drum sampler (.sfz)", rep.read_text(encoding="utf-8"))
+
+    def test_sampled_mpe_drum_rack_falls_back_to_plain_sf2_without_sfizz(self):
+        import os
+        from unittest import mock
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.project import drum_kit as DK
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            kick_p = d / "kick.wav"
+            sf.write(kick_p, np.zeros((4410, 2), dtype=np.float32), 44100)
+            branches = (
+                '<DrumBranch><Name><EffectiveName Value="Kick 1"/></Name>'
+                '<BranchInfo><ReceivingNote Value="92"/></BranchInfo>'
+                '<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler><On><Manual Value="true"/></On>'
+                f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Kick"/>'
+                f'<SampleRef><FileRef><Path Value="{kick_p}"/><RelativePath Value="kick.wav"/></FileRef></SampleRef>'
+                '</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler>'
+                '</Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            )
+            als = TA.make_set(d, extra=self._drum_rack_track("Sampled Kit", branches, tid=32))
+            out = d / "out"
+            with mock.patch.dict(os.environ, {"HYPNOMIX_SFIZZ_AVAILABLE": "0"}, clear=False):
+                TA._convert(als, out)
+
+            root = ET.parse(next(out.glob("*.ardour"))).getroot()
+            rt = next(r for r in root.iter("Route") if r.get("name") == "Sampled Kit")
+            self.assertIsNone(rt.find("MPE"))
+            proc = next(p for p in rt.findall("Processor") if p.get("unique-id") == DK.KIT_PLAYER_URI)
+            self.assertTrue(proc.find("./lv2/State/Value").get("value").endswith(".sf2"))

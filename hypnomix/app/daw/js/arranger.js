@@ -117,8 +117,10 @@
   }
 
   function clampPanelWidth(w) {
-    const maxW = Math.max(PANEL_MIN, Math.min(PANEL_MAX, hostWidth() - MAIN_MIN));
-    return Math.round(HX.clamp(w, PANEL_MIN, maxW));
+    const sc = (HX.getUiScaleValue && HX.getUiScaleValue()) || 1;
+    const panelMin = Math.round(PANEL_MIN * Math.min(1.25, Math.max(1, sc)));
+    const maxW = Math.max(panelMin, Math.min(PANEL_MAX, hostWidth() - MAIN_MIN));
+    return Math.round(HX.clamp(w, panelMin, maxW));
   }
 
   function applyPanelWidth(w) {
@@ -601,10 +603,12 @@
         resizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
         HX.prefs && HX.prefs.set && HX.prefs.set('arrangerW', state.width);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     };
 
     panel = h('aside.arrg-panel#arrangerPanel', {
@@ -902,6 +906,7 @@
     if (state.open) renderPanel();
   });
   HX.on('session-light', () => { if (state.open) renderPanel(); });
+  HX.on('scale', () => { if (panel && state.open) applyPanelWidth(state.width); });
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('resize', () => {
       if (panel && state.open) applyPanelWidth(state.width);

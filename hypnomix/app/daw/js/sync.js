@@ -70,7 +70,9 @@
     if (pollTimer && typeof pollTimer.unref === 'function') pollTimer.unref();
   }
 
+  let _closeSyncPopListeners = null;
   function closePopover() {
+    if (_closeSyncPopListeners) { _closeSyncPopListeners(); _closeSyncPopListeners = null; }
     if (syncPop) {
       if (typeof syncPop.remove === 'function') syncPop.remove();
       else if (syncPop.parentNode && typeof syncPop.parentNode.removeChild === 'function') syncPop.parentNode.removeChild(syncPop);
@@ -309,6 +311,29 @@
         style: { top: (r.bottom + 6) + 'px', left: Math.max(8, r.left - 120) + 'px', width: '270px' },
       }, ...children);
       document.body.append(syncPop);
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        const onKey = (ev) => {
+          if (ev.key === 'Escape' && syncPop) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closePopover();
+            if (syncBtn && syncBtn.focus) syncBtn.focus();
+          }
+        };
+        const onOut = (ev) => {
+          if (syncPop && (!syncPop.contains || !syncPop.contains(ev.target)) && ev.target !== syncBtn && ev.target !== linkBtn) {
+            closePopover();
+          }
+        };
+        _closeSyncPopListeners = () => {
+          if (document.removeEventListener) {
+            document.removeEventListener('keydown', onKey, true);
+            document.removeEventListener('pointerdown', onOut);
+          }
+        };
+        document.addEventListener('keydown', onKey, true);
+        setTimeout(() => { if (syncPop) document.addEventListener('pointerdown', onOut); }, 0);
+      }
       return syncPop;
     },
 

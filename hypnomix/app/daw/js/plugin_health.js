@@ -16,21 +16,38 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) JSON.parse(raw).forEach((k) => s.add(String(k)));
       }
+      if (HX && HX.prefs && typeof HX.prefs.get === 'function') {
+        const saved = HX.prefs.get('pluginHealthKeptOff', null);
+        if (Array.isArray(saved)) saved.forEach((k) => s.add(String(k)));
+      }
     } catch (e) {}
     return s;
   }
   function saveKeptOff(s) {
+    const arr = Array.from(s);
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(s)));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
+      }
+      if (HX && HX.prefs && typeof HX.prefs.set === 'function') {
+        HX.prefs.set('pluginHealthKeptOff', arr);
       }
     } catch (e) {}
   }
   function loadHungSeen() {
-    try { return (typeof localStorage !== 'undefined' && localStorage.getItem(HUNG_KEY)) || ''; } catch (e) { return ''; }
+    try {
+      if (HX && HX.prefs && typeof HX.prefs.get === 'function') {
+        const p = HX.prefs.get('pluginHealthHungSeen', '');
+        if (p) return String(p);
+      }
+      return (typeof localStorage !== 'undefined' && localStorage.getItem(HUNG_KEY)) || '';
+    } catch (e) { return ''; }
   }
   function saveHungSeen(v) {
-    try { if (typeof localStorage !== 'undefined') localStorage.setItem(HUNG_KEY, String(v)); } catch (e) {}
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(HUNG_KEY, String(v));
+      if (HX && HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('pluginHealthHungSeen', String(v));
+    } catch (e) {}
   }
   function basename(p) {
     if (!p) return '';
@@ -38,9 +55,27 @@
     return parts[parts.length - 1] || String(p);
   }
   function friendlyName(item) {
+    const rawId = String((item && (item.id || item.uniqueId || item.pluginId)) || '').trim();
+    if (HX && HX.liveEngine && Array.isArray(HX.liveEngine.plugins) && rawId) {
+      const hit = HX.liveEngine.plugins.find((p) => p && (p.uniqueId === rawId || p.pluginId === rawId || p.id === rawId));
+      if (hit && hit.name) return String(hit.name).trim();
+    }
     const raw = String((item && (item.name || item.id)) || 'Plug-in').trim();
     if (/^[0-9a-fA-F]{32}$/.test(raw)) {
       try {
+        /* JUCE VST3 class IDs begin with ABCDEF019182FAEB followed by 4-char vendor + 4-char subtype */
+        if (/^ABCDEF019182FAEB/i.test(raw)) {
+          let tail = '';
+          for (let i = 16; i < 32; i += 2) {
+            const code = parseInt(raw.slice(i, i + 2), 16);
+            if (code >= 32 && code <= 126) tail += String.fromCharCode(code);
+          }
+          if (tail.length === 8) {
+            const mfg = tail.slice(0, 4).trim(), sub = tail.slice(4, 8).trim();
+            if (mfg === 'Matm' && sub === 'Limo') return 'LIMITER.vst3';
+            return sub + ' (' + mfg + ')';
+          }
+        }
         let ascii = '';
         for (let i = 0; i < raw.length; i += 2) {
           const code = parseInt(raw.slice(i, i + 2), 16);

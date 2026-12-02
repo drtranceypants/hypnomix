@@ -106,8 +106,9 @@ def read(path):
         with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
             tmp = Path(td) / "x.wav"
             try:
+                from hypnomix.core import tools
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-c:a", "pcm_f32le", str(tmp)],
-                               check=True, capture_output=True, timeout=FFMPEG_TIMEOUT)
+                               check=True, capture_output=True, timeout=FFMPEG_TIMEOUT, **tools.no_window_kwargs())
                 y, file_sr = sf.read(str(tmp), always_2d=True, dtype="float64")
             except subprocess.TimeoutExpired as e:
                 raise AudioReadError(f"can't read '{path}' as audio: decoding it took longer than "

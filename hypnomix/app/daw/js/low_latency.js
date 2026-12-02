@@ -905,19 +905,18 @@
     }
     if (typeof btn.setAttribute === 'function') {
       btn.setAttribute('aria-pressed', summary.enabled ? 'true' : 'false');
+      const savedTag = summary.enabled && summary.savedMs > 0 ? ' (-' + Math.round(summary.savedMs) + 'ms)' : '';
       const tip = summary.enabled
         ? 'Low-Latency Mode ON · ' +
           (summary.bypassedCount > 0
-            ? 'bypassed ' + summary.bypassedCount + ' plug-in' + (summary.bypassedCount === 1 ? '' : 's') + ' (saved ' + summary.savedMs.toFixed(1) + ' ms)'
+            ? 'bypassed ' + summary.bypassedCount + ' plug-in' + (summary.bypassedCount === 1 ? '' : 's') + ' (saved ' + summary.savedMs.toFixed(1) + ' ms)' + savedTag
             : 'all active plug-ins under ' + summary.thresholdMs + ' ms') +
           ' · threshold ' + summary.thresholdMs + ' ms (right-click for options)'
         : 'Low-Latency Monitoring Mode · bypass plug-ins ≥ ' + summary.thresholdMs + ' ms while recording (right-click for options)';
       btn.setAttribute('data-info', tip);
       btn.title = tip;
     }
-    btn.textContent = summary.enabled && summary.savedMs > 0
-      ? 'LL · -' + Math.round(summary.savedMs) + 'ms'
-      : 'LL';
+    btn.textContent = 'LL';
   }
 
   function emitAll() {

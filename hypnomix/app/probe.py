@@ -392,18 +392,20 @@ def control(P, thisdev, js, name, label, kind, spec, x, y):
     P.n += 1
     bid = f"obj-{P.n}"
     if kind == "menu":
+        cw = 150.0 if max(len(str(s)) for s in spec) > 10 else 74.0
         b = {"id": bid, "maxclass": "live.menu", "numinlets": 1, "numoutlets": 3, "outlettype": ["", "", "float"],
              "parameter_enable": 1, "varname": name, "patching_rect": [float(x + 600), float(y + 400), 100.0, 15.0],
-             "presentation": 1, "presentation_rect": [float(x), float(y), 150.0 if len(spec) > 8 or max(len(str(x)) for x in spec) > 10 else 75.0, 15.0],
+             "presentation": 1, "presentation_rect": [float(x), float(y), cw, 15.0],
              "saved_attribute_attributes": {"valueof": {"parameter_enum": list(spec), "parameter_longname": name,
                                                         "parameter_mmax": len(spec) - 1, "parameter_shortname": label,
                                                         "parameter_type": 2, "parameter_initial_enable": 1,
                                                         "parameter_initial": [0]}}}
     else:
+        cw = 70.0
         lo, hi, default, unit = spec
         b = {"id": bid, "maxclass": "live.numbox", "numinlets": 1, "numoutlets": 2, "outlettype": ["", "float"],
              "parameter_enable": 1, "varname": name, "patching_rect": [float(x + 600), float(y + 400), 44.0, 15.0],
-             "presentation": 1, "presentation_rect": [float(x), float(y), 70.0, 15.0],
+             "presentation": 1, "presentation_rect": [float(x), float(y), cw, 15.0],
              "saved_attribute_attributes": {"valueof": {"parameter_longname": name, "parameter_shortname": label,
                                                         "parameter_type": 0, "parameter_mmin": lo, "parameter_mmax": hi,
                                                         "parameter_unitstyle": unit, "parameter_initial_enable": 1,
@@ -412,7 +414,7 @@ def control(P, thisdev, js, name, label, kind, spec, x, y):
     P.n += 1
     P.boxes.append({"box": {"id": f"obj-{P.n}", "maxclass": "live.comment", "numinlets": 1, "numoutlets": 0,
                             "patching_rect": [float(x + 600), float(y + 380), 90.0, 18.0], "presentation": 1,
-                            "presentation_rect": [float(x), float(y - 14), 90.0, 14.0], "text": label}})
+                            "presentation_rect": [float(x), float(y - 14), max(cw, 76.0), 14.0], "text": label}})
     pre = P.add(f"prepend param {name}", 1, 1, [""], x=x + 600, y=y + 430)
     P.wire(bid, 0, pre, 0)
     P.wire(pre, 0, js, 0)
@@ -429,13 +431,16 @@ def build_patch(patch, mode="track"):
     P = Patch()
     # pass-through with gain (1.0 unless the A/B asks Main to match loudness)
     gL, gR = P.add("*~ 1.", 2, 1, x=40, y=70), P.add("*~ 1.", 2, 1, x=100, y=70)
-    line = P.add("line~", 2, 2, ["signal", "bang"], x=160, y=70)
+    line = P.add("line~ 1.", 2, 2, ["signal", "bang"], x=160, y=70)
     pk = P.add("pack f 30", 2, 1, [""], x=160, y=46)
+    ginit = P.add("", 2, 1, [""], x=230, y=46)
+    P.boxes[-1]["box"].update({"maxclass": "message", "text": "1. 0"})
     for ch, g in ((0, gL), (1, gR)):
         P.wire(pin, ch, g, 0)
         P.wire(g, 0, pout, ch)
         P.wire(line, 0, g, 1)
     P.wire(pk, 0, line, 0)
+    P.wire(ginit, 0, line, 0)
     # the script (display, Live API, OSC out)
     thisdev = P.add("live.thisdevice", 1, 3, ["bang", "int", "int"], x=400, y=20)
     js = P.add("", 1, 2, ["", ""], x=400, y=60)
@@ -456,6 +461,7 @@ def build_patch(patch, mode="track"):
     P.wire(srp, 0, js, 0)
     lb = P.add("loadbang", 1, 1, ["bang"], x=700, y=20)
     P.wire(lb, 0, dsp, 0)
+    P.wire(lb, 0, ginit, 0)
     # clock: every 100 ms bang every snapshot~ (right outlet first), then tell the script the block is complete
     metro = P.add("metro 100", 2, 1, ["bang"], x=700, y=46)
     tog = P.add("t b b", 1, 2, ["bang", "bang"], x=700, y=70)

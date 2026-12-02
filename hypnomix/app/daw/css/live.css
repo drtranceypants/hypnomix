@@ -37,13 +37,13 @@
 .dev-x:hover, .dev-x.arm { color: var(--bad); }
 .dev-x.arm { font-size: var(--fs-xs); font-weight: 600; }
 .dev.dragging { opacity: .5; }
-.param .ptog { height: calc(20px * var(--ui-scale)); min-width: calc(52px * var(--ui-scale)); max-width: clamp(72px, calc(76px * var(--ui-scale)), 96px); padding: 0 6px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx2); font-size: var(--fs-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 6px; }
+.param .ptog { height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 28px); min-width: clamp(50px, calc(56px * min(1.25, var(--ui-scale))), 74px); max-width: clamp(86px, calc(104px * min(1.25, var(--ui-scale))), 132px); padding: 0 8px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx2); font-size: clamp(10px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0; flex-shrink: 0; }
 .param .ptog.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
 .pmore { height: 16px; border: 0; background: transparent; color: var(--tx2); font-size: var(--fs-xs); text-decoration: underline dotted; cursor: pointer; justify-self: start; }
 .pmore:hover { color: var(--tx0); }
-.dev .outs { display: grid; grid-template-columns: auto auto; gap: 1px var(--s3); padding: var(--s2) 0 0; margin-top: var(--s2); border-top: 1px dashed var(--line); font-size: var(--fs-xs); }
-.dev .outs .label { font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
-.dev .outs .mono { color: var(--tx1); text-align: right; }
+.dev .outs { display: grid; grid-template-columns: max-content max-content; gap: 3px var(--s3); align-content: center; padding: 0 0 0 var(--s3); margin-left: var(--s2); border-left: 1px dashed var(--line); font-size: var(--fs-xs); flex-shrink: 0; }
+.dev .outs .label { font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 156px; text-align: left; }
+.dev .outs .mono { color: var(--tx1); text-align: right; font-variant-numeric: tabular-nums; min-width: 5ch; }
 .dev-add.live { cursor: pointer; }
 .dev-add.live b { display: block; font-size: 18px; color: var(--acc); font-weight: 500; }
 .dev-add.live:hover { border-color: var(--acc); color: var(--tx1); }
@@ -60,8 +60,8 @@
 .field.meter { cursor: pointer; }
 .field.tempo.locked, .field.meter.locked { cursor: default; opacity: .62; }
 .field.editing { padding: 0 var(--s2); }
-.field.editing input { width: 58px; height: 20px; border: 0; background: transparent; color: var(--tx0); font-family: var(--mono); font-size: var(--fs-m); text-align: right; outline: none; padding: 0; }
-.field.meter.editing input { width: 46px; text-align: center; }
+.field.editing input { width: 6.5ch; height: 100%; border: 0; background: transparent; color: var(--tx0); font-family: var(--mono); font-size: inherit; line-height: 1; text-align: right; outline: none; padding: 0; }
+.field.meter.editing input { width: 5ch; text-align: center; }
 .tbtn.tap { width: auto; min-width: 38px; padding: 0 var(--s4); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .03em; line-height: 1; white-space: nowrap; flex-shrink: 0; }
 .tbtn.tap.tapping { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
 
@@ -88,8 +88,8 @@
 .dev-what { color: var(--tx3); font-size: var(--fs-xs); white-space: nowrap; }
 .dev-t .dev-pre { height: 14px; padding: 0 5px; border: 1px solid var(--line2); border-radius: var(--r1); background: transparent; color: var(--tx2); font-size: var(--fs-2xs); cursor: pointer; flex: none; }
 .dev-t .dev-pre:hover { color: var(--tx0); border-color: var(--acc); }
-.dev-b > .params, .pgroup > .params { flex: 1 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(var(--dev-col-w, 68px), 1fr); grid-template-rows: repeat(var(--dev-rows, var(--rows, 2)), minmax(0, 1fr)); height: 100%; min-height: 0; align-content: space-evenly; }
-.pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(64px, calc(82px * var(--dev-scale, 1)), 120px); letter-spacing: 0; }
+.dev-b > .params, .pgroup > .params { flex: 1 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(var(--dev-col-w, 74px), max-content); grid-template-rows: repeat(var(--eff-rows, var(--dev-rows, var(--rows, 2))), minmax(min-content, 1fr)); height: 100%; min-height: min-content; align-content: space-evenly; justify-content: start; column-gap: clamp(8px, calc(10px * var(--dev-scale, 1)), 18px); row-gap: clamp(3px, calc(5px * var(--dev-scale, 1)), 8px); }
+.pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(72px, calc(96px * var(--dev-scale, 1)), 136px); letter-spacing: 0; flex-shrink: 0; }
 .pgroup { display: flex; flex-direction: column; justify-content: center; gap: var(--s1); flex: 1 1 auto; align-self: stretch; min-height: 0; height: 100%; }
 .pgroup + .pgroup { border-left: 1px solid var(--line); padding-left: var(--s3); }
 .pg-h { display: flex; gap: var(--s2); align-items: center; height: 13px; flex: none; padding: 0; border: 0; background: transparent; color: var(--tx3); font-size: var(--fs-2xs); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-align: left; }
@@ -98,7 +98,7 @@ button.pg-h:hover { color: var(--tx0); }
 .pg-h i { font-style: normal; color: var(--tx2); border: 1px solid var(--line2); border-radius: var(--r1); padding: 0 3px; }
 .pgroup.shut .pg-h { writing-mode: vertical-rl; height: auto; }
 .param.wide .label { cursor: default; }
-.psel { width: 60px; height: 18px; margin-top: 4px; padding: 0 1px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: var(--fs-2xs); }
+.psel { width: clamp(68px, calc(76px * var(--dev-scale, 1)), 112px); height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 26px); margin-top: 4px; padding: 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: clamp(10px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); }
 .psel:focus { outline: 1px solid var(--acc); }
 .dev-b .viz.real { flex: 1 1 clamp(160px, calc(190px * var(--dev-scale, 1)), 300px); min-width: 148px; width: auto; height: 100%; min-height: 0; }
 .hx-pick .pick-item.none { cursor: default; }
@@ -109,16 +109,22 @@ button.pg-h:hover { color: var(--tx0); }
 .br-item .what + small { margin-left: auto; }
 /* keep every mixer strip header on one clean aligned line (full name stays in tooltip) */
 .strip .s-name { height: calc(30px * var(--ui-scale)); min-height: calc(30px * var(--ui-scale)); box-sizing: border-box; }
+.view-mixer.mx-short .strip .s-name { height: calc(22px * min(1.25, var(--ui-scale))); min-height: calc(22px * min(1.25, var(--ui-scale))); }
+.view-mixer.mx-ultra-short .strip .s-name { height: 22px; min-height: 22px; font-size: clamp(10px, var(--fs-xs), 12.5px); }
 .strip .s-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .s-io, .strip .cue-sec { min-height: var(--io-h, auto); }
+.mx-bar .mx-delay-tog, .hx-more-pop .mx-delay-tog { width: auto; }
+.mx-bar .mx-sec-btn.on, .hx-more-pop .mx-sec-btn.on { background: var(--bg3); color: var(--tx0); border-color: var(--line2); }
+.mx-bar .mx-io-toggle, .hx-more-pop .mx-io-toggle { height: calc(22px * var(--ui-scale)); min-height: calc(22px * var(--ui-scale)); padding: 0 7px; font-size: var(--fs-xs); white-space: nowrap; flex-shrink: 0; }
 /* the device rack: cards flex cleanly to fill height at 100%-185% zoom while still allowing vertical scroll if expanded */
 .dev-chain { overflow-y: auto; }
 .dev { min-height: min-content; }
-.dev-t b { position: sticky; left: 4px; background: var(--bg2); }
+.dev-t b { position: static; background: transparent; }
 .dev-act { font-size: var(--fs-2xs); letter-spacing: .04em; color: var(--tx2); white-space: nowrap; flex-shrink: 0; cursor: pointer; }
 .dev.off .dev-act { color: var(--warn); }
-.param .label, .pgroup .param .label, .dev-b > .params .param .label { white-space: normal; text-align: center; line-height: 1.1; overflow-wrap: normal; word-break: normal; hyphens: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.param .label, .pgroup .param .label, .dev-b > .params .param .label { white-space: normal; text-align: center; line-height: 1.2; padding: 1px 0; flex-shrink: 0; overflow: hidden; overflow-wrap: normal; word-break: normal; hyphens: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* the lane's mode menu (Off, Read, Touch, Latch, Write) */
-.th.auto select.auto-state { height: 18px; max-width: 64px; background: var(--bg2); font: inherit; font-size: var(--fs-2xs); padding: 0 2px; }
+.th.auto select.auto-state { height: auto; min-height: 18px; max-width: 64px; background: var(--bg2); font: inherit; font-size: clamp(10px, var(--fs-2xs), 12.5px); padding: 0 2px; }
 /* MPE control on MIDI track headers and its dialog */
 :root .tog.mpe, .tog.mpe { width: auto !important; min-width: 0; padding: 0 5px; font-size: 10.5px; letter-spacing: .01em; white-space: nowrap; flex-shrink: 0; }
 :root .tog.mpe.on, .tog.mpe.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }

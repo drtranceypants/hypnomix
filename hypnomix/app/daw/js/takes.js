@@ -106,7 +106,7 @@
     const { rect, B, snap, lanesWrap } = g;
     const t = hit.row.t, k = hit.row.take;
     HX.select(t.id);
-    const sn = (b, ev) => (ev.metaKey || ev.altKey ? b : snap(b));
+    const sn = (b, ev) => (ev.metaKey || ev.ctrlKey || ev.altKey ? b : snap(b));
     const b0 = Math.max(0, sn(hit.beat, e));
     T.drag = { trackId: t.id, takeId: k.id, b0, b1: b0 };
     lanesWrap.setPointerCapture(e.pointerId);

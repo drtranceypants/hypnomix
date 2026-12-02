@@ -3,20 +3,58 @@
 // macOS only for now (on another system the tab says so). A download nobody can verify is installed only after a second,
 // plain-words confirmation (unverified: true); a running install can be cancelled.
 // Uses the page's own helpers: $, esc, get, post, go, S.
-const ST = {data: null, q: '', kind: '', fmt: '', lic: '', mine: false, mpe: false, open: {}, updates: {}, checking: false, timer: null};
+const ST = {data: null, q: '', ptype: '', kind: '', fmt: '', lic: '', sort: 'best', mine: false, mpe: false, open: {}, updates: {}, checking: false, timer: null};
+
+const ST_PLUGIN_TYPES = [
+  'Reverb & Space', 'Delay & Echo', 'Distortion & Saturation', 'Compressor & Dynamics',
+  'EQ & Filter', 'Modulation & Stereo', 'Limiter & Mastering', 'Multi-FX & Modular',
+  'Synth', 'Instrument & Sampler', 'Drum Machine & Kits', 'Vocal & Pitch',
+  'Analyzer & Utility', 'Sample Pack & Loops'
+];
+const ST_SORTS = [
+  ['best', 'Best & Most Popular (★ High → Low)'],
+  ['popular', 'Most Popular'],
+  ['worst', 'Worst / Least Popular (★ Low → High)'],
+  ['type', 'Plugin Type (A → Z)'],
+  ['format', 'Format (LV2 / VST3 / AU / CLAP)'],
+  ['name', 'Name (A → Z)'],
+  ['installed', 'Installed First']
+];
+const ST_FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', 'WAV', 'FLAC'];
 
 (function () {
+  if (document.getElementById && document.getElementById('hxStoreEnhancements')) return;
   const st = document.createElement('style');
+  st.id = 'hxStoreEnhancements';
   st.textContent = `main:has(.store){max-width:min(calc(1120px * var(--ui-scale, 1)), 96vw)}
-  .store .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 6px}
+  .store .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
   .store .filters input[type=search]{flex:2 1 240px;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-  .store .filters select{flex:0 1 160px;min-width:120px}
+  .store .filters select{flex:0 1 180px;min-width:130px}
+  .store .filters select#stsort{flex:0 1 245px;min-width:190px}
+  .store .filters select#stptype{flex:0 1 210px;min-width:165px}
+  .store .st-type-pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 10px}
+  .store .st-pill{font-size:11.5px;font-weight:600;line-height:1.25;padding:5px 11px;min-height:0;border-radius:999px;border:1px solid var(--line);background:var(--bg2,var(--card));color:var(--ink2,var(--ink));cursor:pointer;transition:border-color .14s,background .14s,color .14s}
+  .store .st-pill:hover{border-color:var(--acc,var(--accent));color:var(--ink)}
+  .store .st-pill.on{background:var(--acc,var(--accent));border-color:var(--acc,var(--accent));color:var(--accent-ink,#141210)}
   .store .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 20rem),1fr));gap:12px;margin-top:12px}
+  .store .st-type-hdr{grid-column:1 / -1;margin:10px 0 2px;padding:4px 0;border-bottom:1px solid var(--line);font-size:.92rem;font-weight:700;color:var(--ink);display:flex;align-items:center;justify-content:space-between}
+  .store .st-type-hdr small{color:var(--mute);font-weight:500;font-size:11.5px}
   .store .it{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;min-width:0}
   .store .it.inst{border-color:var(--ok)}
   .store .it h3{margin:0;font-size:1.05rem;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
   .store .it h3 small{color:var(--mute);font-weight:400;font-size:.85rem}
-  .store .tags{display:flex;gap:6px;flex-wrap:wrap}.store .tag.oss{border-color:var(--ok);color:var(--ok)}.store .tag.free{border-color:var(--med);color:var(--med)}
+  .store .st-rating-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:1px 0 2px}
+  .store .st-stars{display:inline-flex;align-items:center;gap:1px}
+  .store .st-star{appearance:none;border:0;background:transparent;padding:1px 2px;min-height:0;font-size:14px;line-height:1;cursor:pointer;color:rgba(150,140,127,.38);border-radius:4px;transition:transform .1s,color .12s}
+  .store .st-star.full{color:#f2b84b}
+  .store .st-star.half{background:linear-gradient(90deg,#f2b84b 52%,rgba(150,140,127,.38) 52%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .store .st-star:hover{transform:scale(1.18);color:#f2b84b;background:transparent;-webkit-text-fill-color:#f2b84b}
+  .store .st-score{font-size:12px;font-weight:700;color:#f2b84b;font-variant-numeric:tabular-nums}
+  .store .st-pop-badge{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--bg2,transparent);color:var(--mute)}
+  .store .st-pop-badge.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}
+  .store .st-pop-badge.popular{border-color:color-mix(in srgb,var(--acc,var(--accent)) 45%,var(--line));color:var(--ink)}
+  .store .st-user-rate{font-size:11px;font-weight:650;padding:2px 7px;min-height:0;border-radius:999px;border:1px solid var(--acc,var(--accent));background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc,var(--accent));cursor:pointer}
+  .store .tags{display:flex;gap:6px;flex-wrap:wrap}.store .tag.ptype{border-color:color-mix(in srgb,var(--acc,var(--accent)) 55%,var(--line));color:var(--ink);font-weight:600}.store .tag.oss{border-color:var(--ok);color:var(--ok)}.store .tag.free{border-color:var(--med);color:var(--med)}
   .store .tag.ok{background:var(--ok);border-color:var(--ok);color:#fff}.store .tag.mpe{border-color:var(--accent);color:var(--accent);font-weight:600}.store .tag.mpe.partial{border-style:dashed;opacity:.88}.store .tag.note{border-style:dashed;color:var(--mute)}
   .store .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:auto;padding-top:6px}
   .store .prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.store .prog i{display:block;height:100%;background:var(--accent);transition:width .3s}
@@ -24,7 +62,7 @@ const ST = {data: null, q: '', kind: '', fmt: '', lic: '', mine: false, mpe: fal
   .store .msg.err{border-color:var(--hi)}.store .msg.good{border-color:var(--ok)}
   .store dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:4px 0 0;font-size:.88rem}.store dt{color:var(--mute)}.store dd{margin:0;overflow-wrap:anywhere}
   .store code{font-size:.8rem}.store .count{color:var(--mute);font-size:.9rem}`;
-  document.head.appendChild(st);
+  (document.head || document.documentElement).appendChild(st);
 })();
 
 const stRunning = () => ST.data && Object.values(ST.data.jobs || {}).some(j => !j.ended);
@@ -32,8 +70,73 @@ const stVerify = {pinned: 'Checked against a fingerprint (sha256) kept in the ca
   github: 'Checked against the fingerprint (sha256) GitHub publishes for the file. If GitHub gives none, the store says so and asks before installing.',
   none: 'NOT VERIFIED: the publisher gives no fingerprint (sha256) for this download, so the store cannot check it. It asks you to confirm before installing.'};
 const stMB = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+const stPluginType = it => it.plugin_type || 'Analyzer & Utility';
+const stRating = it => typeof it.rating === 'number' ? it.rating : 4.2;
+const stPop = it => typeof it.popularity === 'number' ? it.popularity : 50;
+const stTier = it => it.popularity_tier || (stPop(it) >= 88 ? 'Top Pick' : stPop(it) >= 62 ? 'Popular' : 'Niche');
+const stFmtRank = it => {
+  const fmts = Array.isArray(it.formats) ? it.formats : [];
+  let best = 999;
+  for (const f of fmts) {
+    const idx = ST_FMT_ORDER.indexOf(f);
+    if (idx >= 0 && idx < best) best = idx;
+  }
+  return best;
+};
+const stTypeList = D => {
+  const extra = (D.plugin_types || []).filter(t => !ST_PLUGIN_TYPES.includes(t));
+  return ST_PLUGIN_TYPES.concat(extra);
+};
+const stTypeCounts = D => {
+  const counts = {};
+  for (const it of (D.items || [])) {
+    const pt = stPluginType(it);
+    counts[pt] = (counts[pt] || 0) + 1;
+  }
+  return counts;
+};
+function stSortItems(list, D) {
+  const arr = list.slice();
+  const mode = ST.sort || 'best';
+  arr.sort((a, b) => {
+    if (mode === 'popular') return (stPop(b) - stPop(a)) || (stRating(b) - stRating(a)) || ((b.reviews || 0) - (a.reviews || 0)) || a.name.localeCompare(b.name);
+    if (mode === 'worst') return (stRating(a) - stRating(b)) || (stPop(a) - stPop(b)) || ((a.reviews || 0) - (b.reviews || 0)) || a.name.localeCompare(b.name);
+    if (mode === 'type') return stPluginType(a).localeCompare(stPluginType(b)) || (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || a.name.localeCompare(b.name);
+    if (mode === 'format') return (stFmtRank(a) - stFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || (stRating(b) - stRating(a)) || a.name.localeCompare(b.name);
+    if (mode === 'name') return a.name.localeCompare(b.name, undefined, {sensitivity: 'base'});
+    if (mode === 'installed') {
+      const ia = (D.status[a.id] || {}).installed ? 1 : 0, ib = (D.status[b.id] || {}).installed ? 1 : 0;
+      return (ib - ia) || (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || a.name.localeCompare(b.name);
+    }
+    return (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || ((b.reviews || 0) - (a.reviews || 0)) || a.name.localeCompare(b.name);
+  });
+  return arr;
+}
+function stStarsHtml(it) {
+  const score = stRating(it), tier = stTier(it);
+  const tierCls = tier === 'Top Pick' ? 'top' : tier === 'Popular' ? 'popular' : 'niche';
+  let stars = '';
+  for (let n = 1; n <= 5; n++) {
+    const cls = score >= n - 0.2 ? 'full' : score >= n - 0.7 ? 'half' : 'empty';
+    stars += `<button type="button" class="st-star ${cls}" data-strate="${esc(it.id)}" data-stars="${n}" title="Rate ${esc(it.name)} ${n} star${n === 1 ? '' : 's'}" aria-label="Rate ${esc(it.name)} ${n} star${n === 1 ? '' : 's'}">★</button>`;
+  }
+  const yours = it.user_rating
+    ? `<button type="button" class="st-user-rate" data-strate="${esc(it.id)}" data-stars="0" title="Click to clear your personal rating">Your rating: ${esc(String(it.user_rating))}★ ×</button>`
+    : '';
+  return `<div class="st-rating-row"><span class="st-stars" role="group" aria-label="Star rating for ${esc(it.name)}">${stars}</span>`
+    + `<span class="st-score">${score.toFixed(1)}</span><span class="st-pop-badge ${tierCls}">${esc(tier)}</span>${yours}</div>`;
+}
 
 async function storeLoad() { ST.data = await get('/api/store/state'); return ST.data; }
+
+function storePillsHtml() {
+  const D = ST.data;
+  if (!D) return '';
+  const counts = stTypeCounts(D);
+  const types = stTypeList(D).filter(t => counts[t]);
+  return `<button type="button" class="st-pill${!ST.ptype ? ' on' : ''}" data-stptype="">All Types (${D.items.length})</button>`
+    + types.map(t => `<button type="button" class="st-pill${ST.ptype === t ? ' on' : ''}" data-stptype="${esc(t)}">${esc(t)} (${counts[t] || 0})</button>`).join('');
+}
 
 async function storeView() {
   const D = await storeLoad();
@@ -42,10 +145,14 @@ async function storeView() {
     <div class="warn">${esc(D.platform_note || 'The Store works on macOS only for now.')}</div>
     <p class="note"><a href="#" data-wiki="store">How the store works</a></p></div>`;
   const test = D.targets.test_root ? `<div class="warn">Test mode (HYPNOMIX_STORE_ROOT): everything installs under <code>${esc(D.targets.test_root)}</code>, not into your Library.</div>` : '';
+  const counts = stTypeCounts(D);
+  const ptypes = stTypeList(D).filter(t => counts[t]);
   return `<div class="store"><h1>Store</h1>
   <p class="sub">Free plug-ins, synths, instruments, drum kits and sample packs, downloaded from their publishers. Nothing downloaded is ever run: when a publisher only ships an installer, it opens for you to read and run.</p>${test}
   <div class="filters">
     <input type="search" id="stq" placeholder="Search: reverb, piano, tape, drums…" value="${esc(ST.q)}" aria-label="Search the store">
+    <select id="stptype" aria-label="Plugin type">${opt('', ST.ptype, `All Types (${D.items.length})`)}${ptypes.map(t => opt(t, ST.ptype, `${t} (${counts[t] || 0})`)).join('')}</select>
+    <select id="stsort" aria-label="Sort by">${ST_SORTS.map(([v, label]) => opt(v, ST.sort, label)).join('')}</select>
     <select id="stkind" aria-label="Kind">${opt('', ST.kind, 'Every kind')}${D.kinds.map(k => opt(k, ST.kind, k[0].toUpperCase() + k.slice(1))).join('')}</select>
     <select id="stfmt" aria-label="Format">${opt('', ST.fmt, 'Any format')}${D.formats.map(f => opt(f, ST.fmt)).join('')}</select>
     <select id="stlic" aria-label="Licence">${opt('', ST.lic, 'Any licence')}${opt('open', ST.lic, 'Open source')}${opt('freeware', ST.lic, 'Freeware (not open source)')}${D.licences.map(l => opt(l, ST.lic)).join('')}</select>
@@ -53,6 +160,7 @@ async function storeView() {
     <label class="note" style="display:flex;gap:6px;align-items:center;margin:0" title="Only items marked MPE, MPE (partial) or MPE tool (per-note pitch bend, pressure and slide from controllers that send them); the mark says how far the maker's own pages go"><input type="checkbox" id="stmpe" ${ST.mpe ? 'checked' : ''}> MPE</label>
     <button id="stupd" ${ST.checking ? 'disabled' : ''}>${ST.checking ? 'Checking…' : 'Check for updates'}</button>
   </div>
+  <div class="st-type-pills" id="stpills" role="group" aria-label="Filter by plugin type">${storePillsHtml()}</div>
   <p class="note">The Store works on macOS only for now. Plug-ins go into <code>${esc(D.targets.plugins)}</code>, sounds into <code>${esc(D.targets.library)}</code>. SFZ instruments and drum kits play in <b>sfizz</b> (in this store). <a href="#" data-wiki="store">How the store works</a></p>
   <div id="stlist">${storeList()}</div>
   <h2>Not in the store, and why</h2><ul class="note">${(D.left_out || []).map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>
@@ -61,9 +169,11 @@ async function storeView() {
 
 function storeList() {
   const D = ST.data, words = ST.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = D.items.filter(it => {
-    const hay = [it.name, it.vendor, it.about, it.kind, it.formats.join(' '), it.licence].join(' ').toLowerCase();
+  const filtered = D.items.filter(it => {
+    const ptype = stPluginType(it);
+    const hay = [it.name, it.vendor, it.about, it.kind, ptype, it.formats.join(' '), it.licence, (it.tags || []).join(' ')].join(' ').toLowerCase();
     if (words.some(w => !hay.includes(w))) return false;
+    if (ST.ptype && ptype !== ST.ptype) return false;
     if (ST.kind && it.kind !== ST.kind) return false;
     if (ST.fmt && !it.formats.includes(ST.fmt)) return false;
     if (ST.lic === 'open' && !it.open_source || ST.lic === 'freeware' && it.open_source) return false;
@@ -72,7 +182,26 @@ function storeList() {
     if (ST.mpe && !it.mpe) return false;
     return true;
   });
-  return `<p class="count">${hits.length} of ${D.items.length}</p><div class="grid">${hits.map(storeCard).join('') || '<p class="note">Nothing matches.</p>'}</div>`;
+  const hits = stSortItems(filtered, D);
+  let cardsHtml = '';
+  if (!hits.length) {
+    cardsHtml = '<p class="note">Nothing matches.</p>';
+  } else if (ST.sort === 'type' && !ST.ptype) {
+    let lastType = null;
+    const typeTotals = {};
+    for (const it of hits) typeTotals[stPluginType(it)] = (typeTotals[stPluginType(it)] || 0) + 1;
+    for (const it of hits) {
+      const pt = stPluginType(it);
+      if (pt !== lastType) {
+        lastType = pt;
+        cardsHtml += `<div class="st-type-hdr"><span>${esc(pt)}</span><small>${typeTotals[pt]} item${typeTotals[pt] === 1 ? '' : 's'}</small></div>`;
+      }
+      cardsHtml += storeCard(it);
+    }
+  } else {
+    cardsHtml = hits.map(storeCard).join('');
+  }
+  return `<p class="count">${hits.length} of ${D.items.length}</p><div class="grid">${cardsHtml}</div>`;
 }
 
 function storeCard(it) {
@@ -128,12 +257,20 @@ function storeCard(it) {
     ${s.sfz_count ? `<dt>SFZ files</dt><dd>${s.sfz_count}: load one in sfizz</dd>` : ''}
     ${u.error ? `<dt>Updates</dt><dd>${esc(u.error)}</dd>` : u.latest ? `<dt>Newest</dt><dd>${esc(u.latest)}</dd>` : ''}</dl>` : '';
   return `<div class="it${s.installed ? ' inst' : ''}" id="st-${esc(it.id)}"><h3>${esc(it.name)} <small>${esc(it.vendor)}</small></h3>
-    <div class="tags"><span class="tag">${esc(it.kind)}</span><span class="tag ${it.open_source ? 'oss' : 'free'}">${it.open_source ? 'open source' : 'freeware'} · ${esc(it.licence)}</span>
+    ${stStarsHtml(it)}
+    <div class="tags"><span class="tag ptype">${esc(stPluginType(it))}</span><span class="tag">${esc(it.kind)}</span><span class="tag ${it.open_source ? 'oss' : 'free'}">${it.open_source ? 'open source' : 'freeware'} · ${esc(it.licence)}</span>
       <span class="tag">${esc(it.formats.join(' · '))}</span>${it.mpe ? (it.mpe_level === 'tool' ? '<span class="tag mpe" title="Not an instrument: a tool that works with MPE. Open Details to see what it does.">MPE tool</span>' : it.mpe_level === 'partial' ? '<span class="tag mpe partial" title="The maker only hints at MPE, or you build the MPE part yourself. Open Details to see what is known.">MPE (partial)</span>' : '<span class="tag mpe" title="The maker documents MPE (per-note pitch bend, pressure and slide). Open Details to see how it is switched on.">MPE</span>') : ''}${it.note ? '<span class="tag note" title="Read the note in Details before installing">note</span>' : ''}${it.verification === 'none' ? '<span class="tag free" title="No fingerprint to check this download against">not verified</span>' : ''}${inst}</div>
     <div>${esc(it.about)}</div>${more}${state}<div class="acts">${acts.join('')}</div></div>`;
 }
 
-function storeDraw() { const l = document.getElementById('stlist'); if (l && ST.data) l.innerHTML = storeList(); }
+function storeDraw() {
+  const l = document.getElementById('stlist');
+  if (l && ST.data) l.innerHTML = storeList();
+  const p = document.getElementById('stpills');
+  if (p && ST.data) p.innerHTML = storePillsHtml();
+  const sel = document.getElementById('stptype');
+  if (sel && sel.value !== ST.ptype) sel.value = ST.ptype;
+}
 
 async function storePoll() {
   if (S.view !== 'store') { ST.timer = null; return; }
@@ -147,19 +284,30 @@ function storeAfter() {
   const q = document.getElementById('stq');
   if (!q) return;
   q.addEventListener('input', () => { ST.q = q.value; storeDraw(); });
-  for (const [id, k] of [['stkind', 'kind'], ['stfmt', 'fmt'], ['stlic', 'lic']]) document.getElementById(id).addEventListener('change', e => { ST[k] = e.target.value; storeDraw(); });
+  for (const [id, k] of [['stptype', 'ptype'], ['stsort', 'sort'], ['stkind', 'kind'], ['stfmt', 'fmt'], ['stlic', 'lic']]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', e => { ST[k] = e.target.value; storeDraw(); });
+  }
   document.getElementById('stmine').addEventListener('change', e => { ST.mine = e.target.checked; storeDraw(); });
   document.getElementById('stmpe').addEventListener('change', e => { ST.mpe = e.target.checked; storeDraw(); });
   if (stRunning()) storeWatch();
 }
 
 document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-stinst],[data-stun],[data-stmore],[data-stpkg],[data-streveal],[data-stforget],[data-stcancel],#stupd');
+  const b = e.target.closest('[data-stinst],[data-stun],[data-stmore],[data-stpkg],[data-streveal],[data-stforget],[data-stcancel],[data-stptype],[data-strate],#stupd');
   if (!b || !document.querySelector('.store')) return;
   e.preventDefault();
   const d = b.dataset;
   try {
-    if (d.stmore) { ST.open[d.stmore] = !ST.open[d.stmore]; storeDraw(); }
+    if (d.stptype !== undefined) { ST.ptype = d.stptype; storeDraw(); }
+    else if (d.strate) {
+      const r = await post('/api/store/rate', {id: d.strate, stars: Number(d.stars || 0)});
+      if (ST.data && Array.isArray(ST.data.items)) {
+        const hit = ST.data.items.find(x => x.id === d.strate);
+        if (hit && r) Object.assign(hit, r);
+      }
+      storeDraw();
+    } else if (d.stmore) { ST.open[d.stmore] = !ST.open[d.stmore]; storeDraw(); }
     else if (d.stinst) {
       if (d.replace && !confirm('Replace what is already there? The old copies are moved to the store\'s trash folder, not deleted now; Disk care clears that trash after 60 days.')) return;
       if (d.unverified && !confirm('NOT VERIFIED.\n\nThis download has no fingerprint from its publisher to be checked against, so HypnoMix cannot tell whether the file is the one the publisher released. If it is an installer package, it will run with administrator rights once you click through Apple\'s Installer.\n\nInstall it anyway?')) return;

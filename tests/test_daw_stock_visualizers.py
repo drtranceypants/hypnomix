@@ -650,11 +650,12 @@ const expRoot = modal.modal.querySelector('.sv-expanded');
 const expStage = expRoot.querySelector('.sv-stage');
 const expCv = expRoot.querySelector('canvas');
 
-// Verify ResizeObserver observes stage and crisp 2x DPR redraw on resize
+// Verify ResizeObserver observes stage and crisp 2x DPR redraw on resize (flushing RAF-coalesced observer callback)
 expStage.clientWidth = 940;
 expStage.clientHeight = 410;
 const expObserver = _resizeObservers[_resizeObservers.length - 1];
 expObserver.trigger();
+for (const [id, fn] of Array.from(_rafQueue.entries())) { _rafQueue.delete(id); fn(1016); }
 const resizedBitmapW = expCv.width;
 const resizedBitmapH = expCv.height;
 

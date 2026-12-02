@@ -5,14 +5,18 @@
 .th.th-member .chip { opacity: .85; }
 .grp-fold { background: none; border: 0; color: var(--tx1); cursor: pointer; font: inherit; padding: 0 4px 0 0; line-height: 1; }
 .grp-fold:hover { color: var(--acc); }
-.grp-x { position: absolute; right: 6px; bottom: 4px; background: none; border: 1px solid var(--line); border-radius: 3px;
-  color: var(--tx2); font-size: var(--fs-2xs); padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.grp-x { position: static; flex-shrink: 0; white-space: nowrap; background: none; border: 1px solid var(--line); border-radius: 3px;
+  color: var(--tx2); font-size: var(--fs-2xs); line-height: 1.2; padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .th.th-group { position: relative; }
 .th.th-group:hover .grp-x, .grp-x:focus-visible { opacity: 1; }
-.grp-menu { position: absolute; right: 62px; bottom: 4px; background: none; border: 1px solid var(--line); border-radius: 3px;
-  color: var(--tx2); font-size: var(--fs-2xs); padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.grp-menu { position: static; flex-shrink: 0; white-space: nowrap; background: none; border: 1px solid var(--line); border-radius: 3px;
+  color: var(--tx2); font-size: var(--fs-2xs); line-height: 1.2; padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .th.th-group:hover .grp-menu, .grp-menu:focus-visible { opacity: 1; }
-.grp-menu.in-strip { position: static; opacity: .75; margin-left: auto; padding: 0 3px; }
+.grp-menu.in-strip { position: static; opacity: .75; margin-left: auto; padding: 0 3px; transition: opacity .12s, margin-right .12s; }
+.strip.strip-group:hover .grp-menu.in-strip,
+.strip.is-group:hover .grp-menu.in-strip,
+.strip.strip-group .s-name:hover .grp-menu.in-strip,
+.strip.is-group .s-name:hover .grp-menu.in-strip { margin-right: 18px; }
 .grp-menu.in-strip:hover, .grp-menu.in-strip:focus-visible { opacity: 1; color: var(--tx0); border-color: var(--acc); }
 .grp-pop { position: fixed; z-index: 90; min-width: 210px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .35); padding: 8px; display: grid; gap: 6px; font-size: 11px; color: var(--tx0); }
@@ -30,6 +34,8 @@
 .strip.strip-group { box-shadow: inset 0 3px 0 var(--acc); }
 /* a group bus strip: the accent bar on top and "group" in its name's hover info (no label over a narrow strip's name) */
 .strip.strip-member { box-shadow: inset 0 3px 0 var(--line2); }
+.sg .col-h.col-group { box-shadow: inset 0 3px 0 var(--acc); font-weight: 650; }
+.sg .col-h.col-member { box-shadow: inset 0 2px 0 var(--line2); }
 .grp-form { display: grid; gap: 8px; min-width: 260px; text-align: left; }
 .grp-form .grp-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; padding: 4px 0; }
 .grp-form input[type=text] { width: 100%; box-sizing: border-box; }

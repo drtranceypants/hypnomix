@@ -44,6 +44,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -221,7 +222,8 @@ def verify_signature(arc, digest, signature, public_key=None):
             else:
                 cmd = ["openssl", "dgst", "-sha256", "-verify", str(key_path),
                        "-signature", str(sig_path), str(arc)]
-            r = subprocess.run(cmd, capture_output=True, timeout=15)
+            from hypnomix.core import tools
+            r = subprocess.run(cmd, capture_output=True, timeout=15, **tools.no_window_kwargs())
             return r.returncode == 0
     except Exception:
         return False
@@ -585,8 +587,10 @@ def _install(progress, cancel):
     stage = root() / f".incoming-{secrets.token_hex(4)}"
     deadline = time.monotonic() + DEADLINE_S
     try:
+        from urllib.parse import urlsplit
         stage.mkdir(mode=0o700)
-        arc = stage / "engine.tar.gz"                               # the name picks the unpacker: a tar, whatever the server calls it
+        is_zip = urlsplit(e["url"]).path.lower().endswith(".zip")
+        arc = stage / ("engine.zip" if is_zip else "engine.tar.gz")
 
         def tick(what, got, total):
             JOB.update(got=got, size=total or e["size"])
@@ -613,7 +617,7 @@ def _install(progress, cancel):
             I.unpack(arc, kit, I.Budget(arc.stat().st_size, deadline, cancel, MAX_UNPACKED, MAX_ENTRIES))
         except I.StoreError as ex:
             raise AddonError(f"The engine archive was refused: {ex}")
-        except (KeyError, ValueError, EOFError, tarfile.TarError, zlib.error) as ex:    # a damaged archive that passed the fingerprint
+        except (KeyError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile, zlib.error) as ex:    # a damaged archive that passed the fingerprint
             raise AddonError(f"The engine archive was refused: it is damaged and could not be unpacked ({type(ex).__name__}).")
         _rm(arc)
         JOB.update(status="checking")

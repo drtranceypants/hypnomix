@@ -156,10 +156,24 @@ function jump(c) {
     app.call("show_view", "Arranger");
     app.call("focus_view", "Arranger");
     if (c.start === undefined || c.start === null) { flash("On track " + c.track); return; }
-    song.set("current_song_time", c.start);
+    var stBeat = Math.max(0, parseFloat(c.start) || 0);
+    try { song.set("current_song_time", stBeat); } catch (e) { }
     if (st.brace) {
-        song.set("loop_start", c.start);
-        song.set("loop_length", Math.max(1, c.end - c.start));
+        try {
+            var slen = parseFloat(song.get("song_length")) || 0;
+            var endBeat = (c.end !== undefined && c.end !== null) ? parseFloat(c.end) : (stBeat + 4);
+            var llen = Math.max(1, endBeat - stBeat);
+            if (slen > 0 && stBeat >= slen) stBeat = Math.max(0, slen - Math.min(llen, slen));
+            if (slen > 0 && stBeat + llen > slen) llen = Math.max(0.25, slen - stBeat);
+            var curStart = parseFloat(song.get("loop_start")) || 0;
+            if (stBeat < curStart) {
+                song.set("loop_start", stBeat);
+                song.set("loop_length", llen);
+            } else {
+                song.set("loop_length", llen);
+                song.set("loop_start", stBeat);
+            }
+        } catch (e) { }
     }
     var ids = t.get("arrangement_clips");          // ["id", 12, "id", 13, ...]
     for (i = 0; ids && i + 1 < ids.length; i += 2) {
@@ -419,16 +433,18 @@ def build_patch(patch):
                         "numinlets": 1, "numoutlets": 1, "outlettype": [""], "parameter_enable": 0,
                         "patching_rect": [0.0, 0.0, float(W), float(H)]}},
                box("obj-2", "live.thisdevice", [10.0, 200.0, 83.0, 22.0], 1, ["bang", "int", "int"]),
+               box("obj-8", "deferlow", [10.0, 224.0, 56.0, 22.0], 1, [""]),
                box("obj-3", "r ---hypnomixfloat", [110.0, 200.0, 110.0, 22.0], 0, [""]),
-               box("obj-4", "loadbang", [10.0, 240.0, 58.0, 22.0], 1, ["bang"]),
+               box("obj-4", "loadbang", [10.0, 250.0, 58.0, 22.0], 1, ["bang"]),
                {"box": {"id": "obj-5", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""],
-                        "patching_rect": [10.0, 270.0, 400.0, 22.0],
+                        "patching_rect": [10.0, 276.0, 400.0, 22.0],
                         "text": "window flags float, window flags nogrow, window flags nozoom, window flags nominimize, title HypnoMix, window exec"}},
-               box("obj-6", "thispatcher", [10.0, 300.0, 69.0, 22.0], 1, ["", ""], save=["#N", "thispatcher", ";", "#Q", "end", ";"]),
+               box("obj-6", "thispatcher", [10.0, 304.0, 69.0, 22.0], 1, ["", ""], save=["#N", "thispatcher", ";", "#Q", "end", ";"]),
                {"box": {"id": "obj-7", "maxclass": "inlet", "comment": "", "index": 1, "numinlets": 0, "numoutlets": 1,
                         "outlettype": [""], "patching_rect": [240.0, 200.0, 30.0, 30.0]}}],
-           "lines": [line("obj-2", 0, "obj-1"), line("obj-3", 0, "obj-1"), line("obj-4", 0, "obj-5"), line("obj-5", 0, "obj-6")]}
+           "lines": [line("obj-2", 0, "obj-8"), line("obj-8", 0, "obj-1"), line("obj-3", 0, "obj-1"), line("obj-4", 0, "obj-5"), line("obj-5", 0, "obj-6")]}
     extra = [toggle,
+             box("obj-31", "deferlow", [160.0, 52.0, 56.0, 22.0], 1, [""]),
              box("obj-23", "prepend floating", [640.0, 60.0, 98.0, 22.0], 1, [""]),
              box("obj-24", "s ---hypnomixfloat", [640.0, 90.0, 110.0, 22.0], 1, []),
              box("obj-25", "r ---hypnomixfloat", [300.0, 34.0, 110.0, 22.0], 0, [""]),
@@ -440,7 +456,7 @@ def build_patch(patch):
              box("obj-29", "pcontrol", [770.0, 120.0, 55.0, 22.0], 1, [""]),
              box("obj-30", "p hypnomix_panel", [770.0, 150.0, 104.0, 22.0], 1, [], patcher=sub)]
     p["boxes"] = extra + keep            # the toggle is listed first: it sits in front of the panel
-    p["lines"] = list(p["lines"]) + [line("obj-20", 0, "obj-21"), line("obj-25", 0, "obj-21"),
+    p["lines"] = list(p["lines"]) + [line("obj-20", 0, "obj-31"), line("obj-31", 0, "obj-21"), line("obj-25", 0, "obj-21"),
                                      line("obj-22", 0, "obj-23"), line("obj-23", 0, "obj-24"), line("obj-22", 0, "obj-26"),
                                      line("obj-26", 0, "obj-27"), line("obj-26", 1, "obj-28"),
                                      line("obj-27", 0, "obj-29"), line("obj-28", 0, "obj-29"), line("obj-29", 0, "obj-30")]

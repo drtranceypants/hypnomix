@@ -92,11 +92,21 @@ function popup() {
   p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Updates'); p.tabIndex = -1;
   document.body.appendChild(p);
   p.focus({preventScroll: true});                       // the keyboard goes into the popup; Escape closes it and gives the keyboard back
-  p.querySelector('#updauto').addEventListener('change', async e => { U = await post('/api/update/settings', { auto: e.target.checked }); });
+  p.querySelector('#updauto').addEventListener('change', async e => {
+    const prev = !!(U && U.auto);
+    try { U = await post('/api/update/settings', { auto: e.target.checked }); }
+    catch (err) { e.target.checked = prev; }
+  });
   p.querySelector('#updnow').addEventListener('click', async () => {
-    p.querySelector('#updnow').textContent = 'Checking…'; await load(true);
-    draw();
-    p.remove(); popup();
+    const btnNow = p.querySelector('#updnow');
+    btnNow.textContent = 'Checking…';
+    try {
+      await load(true);
+      draw();
+      p.remove(); popup();
+    } catch (e) {
+      btnNow.textContent = 'Check now';
+    }
   });
 }
 

@@ -1,5 +1,5 @@
 /* HypnoMix Studio · Generative Music Mode (Create tab + in-place + AI Part modal)
-   Discrete opt-in feature (off by default, enabled in Settings → Look & Feel → Generative Music Mode).
+   Discrete opt-in feature (off by default, enabled in Settings → Generative Music → Generative Music Mode).
    Supports:
      1. Full Song from Scratch (4 editable MIDI stems: Drums, Bass, Keys/Chords, Lead/Pad)
      2. Add Matching Instrument locked to open song's BPM, Key/Scale, and bar window

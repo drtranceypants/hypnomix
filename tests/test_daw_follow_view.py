@@ -243,12 +243,12 @@ class ViewToggleAndKeyBindingsTests(unittest.TestCase):
             "act('solo')",
             "case /^[1-8]$/.test(k) && S.ui.view === 'session':",
             "act('help')",
-            "if (mod && /^[1-6]$/.test(e.key))",
+            "if (mod && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key))",
             "act('undo')",
             "act('save')",
-            "if (mod && e.key.toLowerCase() === 'k')",
+            "if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k')",
             "if (mod && e.altKey && e.code === 'KeyA'",
-            "if (mod && !e.altKey && e.key.toLowerCase() === 'f')",
+            "if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f')",
             "act('browser')",
         ]
         for snippet in expected_cases:

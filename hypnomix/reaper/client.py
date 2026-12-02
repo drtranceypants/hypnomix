@@ -61,8 +61,9 @@ def reaper_running():
     taken for a bridge that is still working."""
     try:
         if platform.system() == "Windows":
+            from hypnomix.core import tools
             r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq reaper.exe", "/NH"], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=5)
+                               encoding="utf-8", errors="replace", timeout=5, **tools.no_window_kwargs())
             if r.returncode != 0:
                 return None
             return "reaper.exe" in r.stdout.lower()
@@ -86,8 +87,9 @@ def pid_running(pid):
         return None
     try:
         if platform.system() == "Windows":
+            from hypnomix.core import tools
             r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=5)
+                               encoding="utf-8", errors="replace", timeout=5, **tools.no_window_kwargs())
             if r.returncode != 0:
                 return None
             return "reaper" in r.stdout.lower()
@@ -199,8 +201,9 @@ class Reaper:
         lua_dir = str(self.dir).replace("\\", "/").replace('"', '\\"')
         lua_bridge = str(BRIDGE).replace("\\", "/").replace('"', '\\"')
         boot.write_bytes(f'HYPNOMIX_DIR = "{lua_dir}"\ndofile("{lua_bridge}")\n'.encode("utf-8", "surrogateescape"))      # UTF-8 bytes, plain \n, on every system; a folder name this computer could not decode keeps its own bytes
+        from hypnomix.core import tools
         subprocess.Popen([exe, "-nosplash", str(boot)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         start_new_session=True, **tools.no_window_kwargs())
         (self.dir / "busy").unlink(missing_ok=True)        # whatever it was, no REAPER is working on it now
         t0 = time.time()
         while time.time() - t0 < wait:

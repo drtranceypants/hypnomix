@@ -8,11 +8,35 @@
   const INS_DEFAULT_SLOTS = 4;
   const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : fn());
   let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
+  /* Mixer defaults to showing grouped tracks (group buses collapsed) rather than every child member strip */
+  let mxGroupsOnly = true;
+  if (S && S.ui) {
+    Object.defineProperty(S.ui, 'mxGroupsOnly', {
+      configurable: true,
+      enumerable: true,
+      get: () => mxGroupsOnly,
+      set: (v) => { mxGroupsOnly = !!v; },
+    });
+  }
+  const mxExpandedGroups = new Set();
+  function mxGroupKey(g) { return g ? String(g.groupId || g.busId || g.name || '') : ''; }
+  function isHiddenInMixer(t) {
+    if (!t || !HX.groups) return false;
+    const g = HX.groups.ofMember && HX.groups.ofMember(t);
+    if (g && g.busId) {
+      if (!mxGroupsOnly) return false;
+      return !mxExpandedGroups.has(mxGroupKey(g));
+    }
+    return !!(HX.groups.hidden && HX.groups.hidden(t));
+  }
+  if (HX.prefs && HX.prefs.get && HX.prefs.get('mixStripW', null) === 48) {
+    HX.prefs.set('mixStripW', null);   /* clear legacy auto-clamped 48px width so grouped mixer fits cleanly */
+  }
 
   function scrollToFaders() {
     const mx = root && root.querySelector('.mx');
     if (!mx) return;
-    mx.scrollTop = Math.max(0, mx.scrollHeight - mx.clientHeight);
+    mx.scrollTop = 0;
   }
 
   function formatSendLabels(rawName, letter) {
@@ -80,8 +104,11 @@
       if (HX.openDevicePicker) HX.openDevicePicker(t, anchor);
     };
     const addSlot = () => h('div.ins.empty', { onclick: addPluginHere, 'data-info': 'Add plugin to ' + t.name }, h('span.ins-lbl', null, '+ Add plugin'));
-    ins.append(addSlot());
-    if (needPager) {
+    if (!needPager) {
+      const emptyCount = Math.max(1, cap - slice.length);
+      for (let i = 0; i < emptyCount; i++) ins.append(addSlot());
+    } else {
+      ins.append(addSlot());
       const goPage = (delta) => (e) => {
         e.stopPropagation();
         insPages[t.id] = (page + delta + pages) % pages;
@@ -95,23 +122,45 @@
   }
 
   function syncStripGrid() {
+    const mx = root && root.querySelector('.mx');
     const mxRow = root && root.querySelector('.mx-row');
     if (!mxRow || !mxRow.style || !mxRow.style.setProperty) return;
+    const mh = mx ? (mx.clientHeight || 0) : 0;
+    if (mh > 60 && root && root.classList) {
+      const shortView = mh < 540;
+      const ultraShort = mh < 430;
+      root.classList.toggle('mx-short', shortView);
+      root.classList.toggle('mx-ultra-short', ultraShort);
+      const wantSlots = ultraShort ? 2 : shortView ? 3 : INS_DEFAULT_SLOTS;
+      if (wantSlots !== currentInsSlots && S.session) {
+        currentInsSlots = wantSlots;
+        for (const id in refs) {
+          const tr = HX.track(id);
+          if (tr && refs[id].ins) fillInserts(refs[id].ins, tr, currentInsSlots);
+        }
+      }
+    }
     if (mxRow.style.removeProperty) {
       mxRow.style.removeProperty('--ins-h');
       mxRow.style.removeProperty('--sends-h');
+      mxRow.style.removeProperty('--io-h');
       mxRow.style.removeProperty('--foot-h');
     }
     const insEls = mxRow.querySelectorAll('.s-ins');
     const sendsEls = mxRow.querySelectorAll('.s-sends');
+    const ioEls = mxRow.querySelectorAll('.s-io, .cue-sec');
     const footEls = mxRow.querySelectorAll('.s-foot');
-    let maxIn = 0, maxSp = 0, maxFt = 0;
+    let maxIn = 0, maxSp = 0, maxIo = 0, maxFt = 0;
     insEls.forEach((el) => { if (el.offsetHeight > maxIn) maxIn = el.offsetHeight; });
     sendsEls.forEach((el) => { if (el.offsetHeight > maxSp) maxSp = el.offsetHeight; });
+    ioEls.forEach((el) => { if (el.offsetHeight > maxIo) maxIo = el.offsetHeight; });
     footEls.forEach((el) => { if (el.offsetHeight > maxFt) maxFt = el.offsetHeight; });
     if (maxIn > 0) mxRow.style.setProperty('--ins-h', maxIn + 'px');
     if (maxSp > 0) mxRow.style.setProperty('--sends-h', maxSp + 'px');
+    if (maxIo > 0) mxRow.style.setProperty('--io-h', maxIo + 'px');
     if (maxFt > 0) mxRow.style.setProperty('--foot-h', maxFt + 'px');
+    for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
+    if (mx && mx.scrollTop > 0) mx.scrollTop = 0;
   }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
@@ -218,8 +267,10 @@
     if (badge) {
       r.latSlot.append(badge);
       r.latSlot.hidden = false;
+      if (r.latSlot.style) r.latSlot.style.display = 'flex';
     } else {
       r.latSlot.hidden = true;
+      if (r.latSlot.style) r.latSlot.style.display = 'none';
     }
   }
 
@@ -313,6 +364,8 @@
     root.innerHTML = ''; refs = {};
     const filterInp = h('input.arr-filter#mixTrackFilter', {
       type: 'search',
+      hidden: true,
+      style: { display: 'none' },
       placeholder: 'Filter mixer tracks…',
       value: S.ui.trackFilter || '',
       'aria-label': 'Filter mixer tracks by name',
@@ -323,51 +376,81 @@
         if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; HX.setTrackFilter && HX.setTrackFilter(''); e.target.blur(); }
       },
     });
+    const minStripW = () => {
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+      return Math.min(80, Math.round(64 * Math.min(1.25, Math.max(1, sc))));
+    };
+    const minW = minStripW();
     const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;
     let fixedStripW = !!(savedW && savedW >= 48 && savedW <= 320);
-    const defaultStripW = Math.round(Math.max(108, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
-    let curStripW = fixedStripW ? Math.round(savedW) : defaultStripW;
+    let defaultStripW = Math.round(Math.max(108, Math.min(168, 124 * (HX.getUiScaleValue ? HX.getUiScaleValue() : 1))));
+    if (!fixedStripW && root && root.clientWidth > 200 && S.session) {
+      const visTracks = Array.isArray(S.session.tracks)
+        ? S.session.tracks.filter((t) => !isHiddenInMixer(t) && !(HX.trackMatchesFilter && !HX.trackMatchesFilter(t))).length
+        : 0;
+      const visReturns = Array.isArray(S.session.returns)
+        ? S.session.returns.filter((t) => !(HX.trackMatchesFilter && !HX.trackMatchesFilter(t))).length
+        : 0;
+      const nonMasterCount = visTracks + visReturns;
+      if (nonMasterCount > 0) {
+        const availW = root.clientWidth - 20;
+        const masterW = S.session.master ? Math.min(180, Math.max(68, Math.floor(availW / (nonMasterCount + 1)) + 12)) : 0;
+        defaultStripW = HX.clamp(Math.floor((availW - masterW) / nonMasterCount), minW, 168);
+      }
+    }
+    let curStripW = fixedStripW ? Math.max(minW, Math.min(320, Math.round(savedW))) : defaultStripW;
     root.classList.toggle('fixed-w', fixedStripW);
-    root.classList.remove('mx-fit');
+    root.classList.toggle('mx-fit', !fixedStripW);
+    root.classList.toggle('mx-compact', curStripW < 86);
     if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
     const widthVal = h('span.hx-width-val', null, curStripW + 'px');
     const applyStripWidth = (rawW, persist) => {
-      const w = Math.max(48, Math.min(320, Math.round(rawW)));
+      const mw = minStripW();
+      const w = Math.max(mw, Math.min(320, Math.round(rawW)));
       curStripW = w;
       fixedStripW = true;
       root.classList.add('fixed-w');
       root.classList.toggle('mx-compact', w < 86);
       root.classList.remove('mx-fit');
       if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
+      widthSlider.min = String(mw);
       widthSlider.value = String(w);
       widthVal.textContent = w + 'px';
       if (persist !== false && HX.prefs) HX.prefs.set('mixStripW', w);
       raf(syncStripGrid);
     };
     const fitMixWidth = () => {
+      const mw = minStripW();
       const mxEl = root && root.querySelector('.mx');
       const strips = root ? root.querySelectorAll('.strip') : [];
+      const gaps = root ? root.querySelectorAll('.mx-gap') : [];
       const n = strips.length;
-      const avail = mxEl && mxEl.clientWidth > 60 ? (mxEl.clientWidth - 18) : 0;
+      const gapW = (gaps ? gaps.length : 2) * 8;
+      const avail = mxEl && mxEl.clientWidth > 60 ? (mxEl.clientWidth - gapW - 4) : (root && root.clientWidth > 60 ? root.clientWidth - gapW - 4 : 0);
       if (avail > 0 && n > 0) {
         const ideal = Math.floor(avail / n);
-        if (ideal >= 48) {
+        if (ideal >= mw) {
           fixedStripW = false;
+          curStripW = Math.min(220, ideal);
           root.classList.remove('fixed-w');
           root.classList.add('mx-fit');
           root.classList.toggle('mx-compact', ideal < 86);
           if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', Math.min(220, ideal) + 'px');
           if (HX.prefs) HX.prefs.set('mixStripW', null);
-          widthSlider.value = String(Math.max(48, Math.min(320, ideal)));
-          widthVal.textContent = ideal + 'px';
+          widthSlider.min = String(mw);
+          widthSlider.value = String(Math.max(mw, Math.min(320, ideal)));
+          widthVal.textContent = Math.min(220, ideal) + 'px';
+          if (mxEl) { mxEl.scrollLeft = 0; mxEl.scrollTop = 0; }
+          syncStripGrid();
           raf(() => { syncFitWidth(); syncStripGrid(); });
           return;
         }
-        /* Many tracks (e.g. 40+): fit as tightly as usable (52px compact) so maximum channels appear at once */
-        applyStripWidth(52, true);
-        if (mxEl) mxEl.scrollLeft = 0;
-        HX.toast && HX.toast('Fitted ' + n + ' channels at compact 52px width', 2200);
+        /* Many tracks (e.g. 40+): fit as tightly as usable (mw compact) for this view without overwriting saved prefs */
+        applyStripWidth(mw, false);
+        if (mxEl) { mxEl.scrollLeft = 0; mxEl.scrollTop = 0; }
+        syncStripGrid();
+        HX.toast && HX.toast('Fitted ' + n + ' channels at compact ' + mw + 'px width', 2200);
         return;
       }
       fixedStripW = false;
@@ -375,35 +458,48 @@
       root.classList.add('mx-fit');
       if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
       if (HX.prefs) HX.prefs.set('mixStripW', null);
+      if (mxEl) { mxEl.scrollLeft = 0; mxEl.scrollTop = 0; }
+      syncStripGrid();
       raf(syncFitWidth);
     };
+    HX.fitMixer = fitMixWidth;
     const widthSlider = h('input.hx-width-slider#mixWidthSlider', {
-      type: 'range', min: '48', max: '320', step: '2', value: String(curStripW),
+      type: 'range', min: String(minW), max: '320', step: '2', value: String(curStripW),
       'aria-label': 'Mixer track width',
-      title: 'Drag to narrow or widen mixer tracks (48px–320px) · double-click or click Fit to fill window',
-      'data-info': 'Narrow or widen mixer channel strips (48px–320px) · double-click or click Fit to fill window',
+      title: 'Drag to narrow or widen mixer tracks (' + minW + 'px–320px) · double-click or click Fit to fill window',
+      'data-info': 'Narrow or widen mixer channel strips (' + minW + 'px–320px) · double-click or click Fit to fill window',
       oninput: (e) => {
-        const w = Math.max(48, Math.min(320, parseInt(e.target.value, 10) || defaultStripW));
+        const mw = minStripW();
+        const w = Math.max(mw, Math.min(320, parseInt(e.target.value, 10) || defaultStripW));
         applyStripWidth(w, true);
       },
-      ondblclick: fitMixWidth,
+      ondblclick: () => HX.fitMixer(),
     });
     const widthFitBtn = h('button.hx-width-fit#mixWidthFitBtn', {
       type: 'button',
-      'aria-label': 'Fit all mixer channels to window width',
-      'data-info': 'Fit all mixer channels evenly across the viewer width',
-      onclick: (e) => { e.preventDefault(); e.stopPropagation(); fitMixWidth(); },
+      'aria-label': 'Fit all mixer channels and faders into view',
+      'data-info': 'Fit all mixer strips, knobs, and volume faders cleanly into view',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); HX.fitMixer(); },
     }, 'Fit');
     const syncFitWidth = () => {
+      const mw = minStripW();
+      widthSlider.min = String(mw);
       if (fixedStripW) return;
       const first = root && root.querySelector('.strip:not(.master)');
       const w = first ? Math.round(first.getBoundingClientRect().width) : 0;
       if (w >= 40) {
-        const clamped = Math.max(48, Math.min(320, w));
+        const clamped = Math.max(mw, Math.min(320, w));
         widthSlider.value = String(clamped);
         widthVal.textContent = w + 'px';
         root.classList.toggle('mx-compact', w < 86);
       }
+    };
+    const reclampStripWidth = () => {
+      const mw = minStripW();
+      widthSlider.min = String(mw);
+      widthSlider.title = 'Drag to narrow or widen mixer tracks (' + mw + 'px–320px) · double-click or click Fit to fill window';
+      if (fixedStripW && curStripW < mw) applyStripWidth(mw, false);
+      else syncFitWidth();
     };
     if (fixedStripW) root.classList.toggle('mx-compact', curStripW < 86);
     const widthCtl = h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Mixer track width' }, h('span.hx-width-lbl', null, 'Track Width'), widthSlider, widthVal, widthFitBtn);
@@ -444,7 +540,25 @@
       HX.prefs && HX.prefs.set('mxShowXf', showXf);
       raf(syncStripGrid);
     });
-    const secGrp = h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mixer sections' }, insTog, sendsTog, ioTog, dBtn, xfTog);
+    const hasAnyGroups = !!(HX.groups && Array.isArray(HX.groups.list) && HX.groups.list.some((g) => g && g.busId && (g.members || []).length > 0));
+    const allGroupedNow = mxGroupsOnly && mxExpandedGroups.size === 0;
+    const grpTog = hasAnyGroups ? secBtn('Groups', allGroupedNow, 'Collapse member tracks into their Group strips (default) or expand all individual tracks', () => {
+      if (mxGroupsOnly && mxExpandedGroups.size === 0) {
+        mxGroupsOnly = false;
+      } else {
+        mxGroupsOnly = true;
+        mxExpandedGroups.clear();
+        if (HX.groups) {
+          const selT = HX.track(S.ui.trackId);
+          const parentG = selT && HX.groups.ofMember && HX.groups.ofMember(selT);
+          if (parentG && parentG.busId && HX.track(parentG.busId)) HX.select(parentG.busId);
+        }
+      }
+      if (HX.prefs) HX.prefs.set('mixStripW', null);
+      render();
+      raf(() => HX.fitMixer && HX.fitMixer());
+    }) : null;
+    const secGrp = h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mixer sections' }, grpTog, insTog, sendsTog);
 
     const clearSoloBtn = h('button.btn.ghost.mx-bar-btn.mx-solo-clr#mxClearSolo', {
       type: 'button', title: 'Clear all soloed tracks', 'data-info': 'Clear Solo on all channels',
@@ -473,10 +587,10 @@
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
     const mxBar = h('div.mx-bar', null,
-      filterInp, widthCtl, secGrp, safetyGrp,
+      widthCtl, secGrp, ioTog, dBtn, xfTog, safetyGrp,
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       addGrp, streamAddEl, resetPkBtn);
-    const mxRow = h('div.mx-row');
+    const mxRow = h('div.mx-row.mx-strips');
     const mx = h('div.mx', null, mxRow);
     mx.addEventListener('wheel', (e) => {
       const isPinch = !!(e.ctrlKey || e.metaKey);
@@ -507,10 +621,45 @@
     });
     mx.addEventListener('gestureend', (e) => { e.preventDefault(); });
     S.session.tracks.forEach((t, i) => {
-      if (HX.groups && HX.groups.hidden(t)) return;
+      if (isHiddenInMixer(t)) return;
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
       const el = strip(t, i + 1, null, 'tracks');
-      if (HX.groups) HX.groups.decorateStrip(t, el);
+      if (HX.groups) {
+        HX.groups.decorateStrip(t, el);
+        const g = HX.groups.ofBus && HX.groups.ofBus(t);
+        if (g && (g.members || []).length > 0) {
+          const gk = mxGroupKey(g);
+          const expanded = !mxGroupsOnly || mxExpandedGroups.has(gk);
+          const memCount = (g.members || []).length;
+          const foldBtn = h('button.mx-grp-fold' + (expanded ? '.open' : ''), {
+            type: 'button',
+            'aria-expanded': String(expanded),
+            'aria-label': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' tracks)',
+            'data-info': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' member tracks) in Mixer',
+            onpointerdown: (e) => e.stopPropagation(),
+            onclick: (e) => {
+              e.stopPropagation();
+              if (!mxGroupsOnly) {
+                mxGroupsOnly = true;
+                mxExpandedGroups.clear();
+                (HX.groups.list || []).forEach((og) => {
+                  const ok = mxGroupKey(og);
+                  if (ok && ok !== gk) mxExpandedGroups.add(ok);
+                });
+              } else if (mxExpandedGroups.has(gk)) {
+                mxExpandedGroups.delete(gk);
+                const selT = HX.track(S.ui.trackId);
+                if (selT && HX.groups.ofMember && HX.groups.ofMember(selT) === g && HX.track(g.busId)) HX.select(g.busId);
+              } else {
+                mxExpandedGroups.add(gk);
+              }
+              render();
+            },
+          }, (expanded ? '▾ ' : '▸ ') + memCount);
+          const sName = el.querySelector('.s-name');
+          if (sName) sName.insertBefore(foldBtn, sName.firstChild);
+        }
+      }
       mxRow.append(el);
     });
     mxRow.append(h('div.mx-gap'));
@@ -520,15 +669,21 @@
     });
     mxRow.append(h('div.mx-gap'));
     mxRow.append(strip(S.session.master, 'M', 'master'));
-    root.append(mxBar, mx);
-    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(mxBar, { keepFirst: 2, label: 'More' });
+    root.append(filterInp, mxBar, mx);
+    if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(mxBar, { keepFirst: 1, label: 'More' });
     syncClearSolo();
     if (mxRO) { mxRO.disconnect(); mxRO = null; }
     if (typeof ResizeObserver !== 'undefined') {
-      mxRO = new ResizeObserver(() => { syncStripGrid(); syncFitWidth(); });
+      let mxRoPending = false;
+      mxRO = new ResizeObserver(() => {
+        if (mxRoPending) return;
+        mxRoPending = true;
+        raf(() => { mxRoPending = false; syncStripGrid(); syncFitWidth(); });
+      });
       mxRO.observe(mx);
     }
     root._syncFitWidth = syncFitWidth;
+    root._reclampStripWidth = reclampStripWidth;
     syncStripGrid();
     raf(syncFitWidth);
     mx.scrollLeft = sx;
@@ -580,6 +735,11 @@
     }
   });
   HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });
+  HX.on('scale', () => {
+    if (!root) return;
+    if (root._reclampStripWidth) root._reclampStripWidth();
+    if (S.ui.view === 'mixer') raf(() => { syncStripGrid(); if (root._reclampStripWidth) root._reclampStripWidth(); });
+  });
   HX.assignTrackColorToClips = function (t) {
     if (!t || !Array.isArray(t.clips)) return Promise.resolve(0);
     const ops = t.clips
@@ -652,7 +812,17 @@
 
   function strip(t, num, cls, group) {
     const r = {};
-    const el = h('div.strip' + (cls ? '.' + cls : ''), { style: { '--c': t.color }, 'data-group': group || null, role: 'group', 'aria-label': t.name, onpointerdown: (e) => HX.selectPress(e, t.id) });
+    const el = h('div.strip' + (cls ? '.' + cls : ''), {
+      style: { '--c': t.color },
+      'data-group': group || null,
+      role: 'group',
+      'aria-label': t.name,
+      onpointerdown: (e) => HX.selectPress(e, t.id),
+      ondblclick: t.isMaster ? (e) => {
+        if (e && e.target && e.target.closest && e.target.closest('.fader, .val, .knob, .xf-slider, button, input, select')) return;
+        if (HX.openMasterDevices) HX.openMasterDevices();
+      } : null,
+    });
     r.el = el;
     r.chip = h('button.chip', { 'data-info': 'Track colour · click to choose', 'aria-label': 'Colour of ' + t.name, onclick: (e) => { e.stopPropagation(); colourPicker(t, r.chip); } });
     r.freezeBadge = !t.isMaster && !t.isReturn ? h('span.freeze-badge', { title: 'Frozen track', 'aria-label': 'Frozen', hidden: !t.frozen }, '❄') : null;
@@ -823,12 +993,13 @@
       sp.append(rowTop, rowBot);
       r.sends.push({ k, v, setSendValText, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
     };
+    const visibleSends = (t.sends || []).filter((s) => !(HX.isInternalSidechainSend && HX.isInternalSidechainSend(s, sessionReturns)));
     if (!t.isMaster && !t.isReturn && sessionReturns.length) {
       const used = new Set();
       sessionReturns.forEach((ret, ri) => {
         const letter = String.fromCharCode(65 + ri);
         const retNorm = String(ret.name || '').trim().toLowerCase();
-        const match = t.sends.find((s) => !used.has(s.index) && (
+        const match = visibleSends.find((s) => !used.has(s.index) && (
           (s.targetId && s.targetId === ret.id) ||
           String(s.name || '').trim().toLowerCase() === retNorm ||
           String(s.name || '').trim().toLowerCase().endsWith(retNorm) ||
@@ -837,11 +1008,11 @@
         if (match) used.add(match.index);
         buildSendRow(match || null, letter, ret);
       });
-      t.sends.forEach((s, si) => {
+      visibleSends.forEach((s, si) => {
         if (!used.has(s.index)) buildSendRow(s, String.fromCharCode(65 + sessionReturns.length + si), null);
       });
-    } else if (t.sends.length) {
-      t.sends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
+    } else if (visibleSends.length) {
+      visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
     } else {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
       sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
@@ -938,7 +1109,7 @@
       }
     }
     if (!t.isReturn) {
-      r.latSlot = h('div.s-lat', { hidden: true, style: { display: 'flex', justifyContent: 'center', minWidth: '0' } });
+      r.latSlot = h('div.s-lat', { hidden: true, style: { display: 'none', justifyContent: 'center', minWidth: '0' } });
     }
     el.append(h('div.s-foot', null, r.peak, r.vol, r.latSlot || null, row, r.monPills || null, xfRow, r.delayRow || null, h('div.num-id', null, String(num))));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
@@ -1030,7 +1201,14 @@
   });
   HX.on('select', () => HX.allTracks().forEach(sync));
   HX.on('preview', () => HX.allTracks().forEach(sync));
-  HX.on('session', () => { hasAutoScrolled = false; syncClearSolo(); root && render(); });
+  HX.on('session', () => {
+    hasAutoScrolled = false;
+    mxGroupsOnly = true;
+    mxExpandedGroups.clear();
+    if (HX.prefs && HX.prefs.get && HX.prefs.get('mixStripW', null) === 48) HX.prefs.set('mixStripW', null);
+    syncClearSolo();
+    root && render();
+  });
   HX.on('session-light', syncClearSolo);
   HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
   HX.on('io-routing-vis', () => { root && render(); });
@@ -1053,17 +1231,29 @@
   const ctxs = new WeakMap();
   HX.onFrame((beat, dt, now) => {
     if (S.ui.view !== 'mixer' || !root) return;
+    /* Pass 1: read layout sizes only when not yet cached (prevents N-strip synchronous reflow thrashing) */
+    const visibleJobs = [];
     for (const id in refs) {
       const r = refs[id], t = HX.track(id); if (!t) continue;
       if (!HX.isVisible(r.el)) continue;               // a strip scrolled out of view costs nothing
-      const cv = r.meter, w = cv.clientWidth, hh = cv.clientHeight;
-      let c = ctxs.get(cv);
-      if (!c || cv._w !== w || cv._h !== hh) { c = HX.fitCanvas(cv, w, hh); ctxs.set(cv, c); cv._w = w; cv._h = hh; cv._ep = -1; }
-      HX.drawMeterIfChanged(cv, c, w, hh, t.meter);
+      const cv = r.meter;
+      const w = r._mw || (r._mw = cv.clientWidth);
+      const hh = r._mh || (r._mh = cv.clientHeight);
+      visibleJobs.push({ r, t, cv, w, hh });
+    }
+    /* Pass 2: draw canvases and write changed DOM/style values only */
+    for (let i = 0; i < visibleJobs.length; i++) {
+      const { r, t, cv, w, hh } = visibleJobs[i];
+      if (w > 0 && hh > 0) {
+        let c = ctxs.get(cv);
+        if (!c || cv._w !== w || cv._h !== hh) { c = HX.fitCanvas(cv, w, hh); ctxs.set(cv, c); cv._w = w; cv._h = hh; cv._ep = -1; }
+        HX.drawMeterIfChanged(cv, c, w, hh, t.meter);
+      }
       const pk = t.meter.pk;
       const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
       if (r.peak.textContent !== txt) r.peak.textContent = txt;
-      r.peak.classList.toggle('clip', pk > -0.1 || !!t.meter.clip);
+      const clipped = pk > -0.1 || !!t.meter.clip;
+      if (r._clipped !== clipped) { r._clipped = clipped; r.peak.classList.toggle('clip', clipped); }
       if (r.streamUpdate) r.streamUpdate(t);
     }
   });

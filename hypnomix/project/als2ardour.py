@@ -51,6 +51,7 @@ and locators.
 """
 import argparse
 import errno
+import json
 import math
 import os
 import re
@@ -93,7 +94,10 @@ DEVICE_NAMES = {
     "FilterDelay": "Filter Delay", "Saturator": "Saturator", "Limiter": "Limiter", "Gate": "Gate",
     "AudioEffectGroupDevice": "Audio Effect Rack", "InstrumentGroupDevice": "Instrument Rack",
     "DrumGroupDevice": "Drum Rack", "MidiEffectGroupDevice": "MIDI Effect Rack", "OriginalSimpler": "Simpler",
-    "MultiSampler": "Sampler", "MidiPitcher": "Pitch", "Tuner": "Tuner", "Echo": "Echo", "Chorus2": "Chorus-Ensemble",
+    "MultiSampler": "Sampler", "MidiPitcher": "Pitch", "MidiVelocity": "Velocity", "Tuner": "Tuner",
+    "Echo": "Echo", "Chorus2": "Chorus-Ensemble", "Drift": "Drift", "InstrumentVector": "Wavetable",
+    "Operator": "Operator", "UltraAnalog": "Analog", "Collision": "Collision", "StringStudio": "Tension",
+    "LoungeLizard": "Electric", "InstrumentMeld": "Meld",
     "PhaserNew": "Phaser-Flanger", "Redux2": "Redux", "DrumBuss": "Drum Buss", "Pedal": "Pedal", "Amp": "Amp",
     "Cabinet": "Cabinet", "Overdrive": "Overdrive", "Vinyl": "Vinyl Distortion", "Erosion": "Erosion",
     "ChannelEq": "Channel EQ", "SpectralTime": "Spectral Time", "Hybrid": "Hybrid Reverb", "Shifter": "Shifter",
@@ -418,10 +422,32 @@ def read_set(path):
     tempo = Tempo(bpm, tpts)
     from hypnomix.session import liveversion as LV
     ver = LV.version_of(root)
+    tp_el = root.find("./LiveSet/Transport")
+    lp_el = root.find("./LiveSet/Loop")
+    loop_on = _v(tp_el, "./LoopOn", _true, False) if tp_el is not None else False
+    loop_start = _v(tp_el, "./LoopStart", float, 0.0) if tp_el is not None else 0.0
+    loop_len = _v(tp_el, "./LoopLength", float, None) if tp_el is not None else None
+    tp_out = _v(tp_el, "./OutMarker", float, None) if tp_el is not None else None
+    loop_end = (loop_start + loop_len) if loop_len is not None else (
+        tp_out if tp_out is not None else _v(tp_el, "./LoopEnd", float, loop_start)
+    )
+    if lp_el is not None:
+        loop_on = _v(lp_el, "./LoopOn", _true, loop_on)
+        loop_start = _v(lp_el, "./LoopStart", float, loop_start)
+        lp_end = _v(lp_el, "./LoopEnd", float, None)
+        lp_len = _v(lp_el, "./LoopLength", float, None)
+        lp_out = _v(lp_el, "./OutMarker", float, None)
+        if lp_end is not None:
+            loop_end = lp_end
+        elif lp_len is not None:
+            loop_end = loop_start + lp_len
+        elif lp_out is not None:
+            loop_end = lp_out
     song = dict(path=path, name=path.stem, tempo=tempo, num=num, den=den, tracks=[], warnings=[], root=root,
                 live=ver[3] if ver else None, live_major=ver[0] if ver else None,
                 meter_changes=meter_changes(main, num, den),
-                locators=locators(root))
+                locators=locators(root),
+                loop_on=bool(loop_on), loop_start=float(loop_start or 0.0), loop_end=float(loop_end or 0.0))
     song["main"] = mixer(main, "Main") if main is not None else mixer(None, "Main")
     song["groove_amount"] = _v(main, "./DeviceChain/Mixer/GlobalGrooveAmount/Manual", float, 100.0) if main is not None else 100.0
     song["crossfader"] = _v(main, "./DeviceChain/Mixer/CrossFade/Manual", float, 0.0) if main is not None else 0.0
@@ -443,6 +469,11 @@ def read_set(path):
                   colour=_v(t, "./Color", int, None), devices=devices(t), el=t, delay=track_delay(t),
                   output=_v(t, "./DeviceChain/AudioOutputRouting/Target", str, "") or
                   _v(t, "./DeviceChain/MidiOutputRouting/Target", str, ""))
+        if kind == "group":
+            unfolded = _v(t, "./TrackUnfolded", _true, None)
+            if unfolded is None:
+                unfolded = _v(t, ".//TrackUnfolded", _true, True)
+            tr["folded"] = not unfolded
         tr["return_index"] = returns.index(t) if t in returns else None
         for s in tr["sends"]:
             s["pre"] = sends_pre[s["index"]] if s["index"] < len(sends_pre) else False
@@ -585,32 +616,55 @@ def build_warp_map(pairs, region_pos_s, region_start_s, src_len_s, sr, pad_s=0.5
     return anchors, None
 
 
-def clip_pieces(c, tempo):
+def clip_pieces(c, tempo, pre_beats=0.0):
     """How an audio clip plays: [(timeline seconds, length seconds, source seconds, content position, start beat)] at
     speed `rate` (source seconds per timeline second), plus notes about warping. Loops are unrolled, one piece per
-    pass. The content position is in the clip's own units: beats when warped, seconds when not (as Live keeps it)."""
+    pass. The content position is in the clip's own units: beats when warped, seconds when not (as Live keeps it).
+    When `pre_beats > 0` (an incoming Live crossfade), the clip's start and content start extend earlier by `pre_beats`."""
     s, e = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
     ls, le = _v(c, "./Loop/LoopStart", float, 0.0), _v(c, "./Loop/LoopEnd", float, 0.0)
     rel = _v(c, "./Loop/StartRelative", float, 0.0)
     loop_on = _v(c, "./Loop/LoopOn", _true, False)
     warped = _v(c, "./IsWarped", _true, False)
     markers = sorted((float(w.get("BeatTime")), float(w.get("SecTime"))) for w in c.findall("./WarpMarkers/WarpMarker"))
-    info = dict(warped=warped, markers=len(markers), rate=1.0, kind="unwarped", drift_ms=0.0)
-    t0, t1 = tempo.seconds(s), tempo.seconds(e)
+    info = dict(warped=warped, markers=len(markers), rate=1.0, kind="unwarped", drift_ms=0.0, pre_sec=0.0)
+    eff_s = max(0.0, s - max(0.0, float(pre_beats or 0.0))) if s is not None else s
+    actual_pre_beats = (s - eff_s) if s is not None else 0.0
+    t0_orig, t1 = tempo.seconds(s), tempo.seconds(e)
+    t0 = tempo.seconds(eff_s) if actual_pre_beats > 0 else t0_orig
+    pre_sec = max(0.0, t0_orig - t0)
     if warped and len(markers) >= 2:
         constant, slope, b0, s0, worst = warp_line(markers)
         spb = 60.0 / tempo.bpm_at(s)
         rate = slope / spb if spb > 0 else 1.0                    # source seconds per timeline second
-        info.update(rate=rate, drift_ms=worst, kind="straight" if constant else "bent",
-                    tempo_follow=not tempo.constant, warp_markers=markers)
         to_src = lambda cb: s0 + (cb - b0) * slope                 # clip beats -> source seconds
-        pos_unit, span_len = "beats", e - s                         # loop/start values are in beats
+        if actual_pre_beats > 0 and slope > 1e-9:
+            max_pre_b = max(0.0, to_src(ls + rel) / slope)
+            if actual_pre_beats > max_pre_b:
+                actual_pre_beats = max_pre_b
+                eff_s = s - actual_pre_beats
+                t0 = tempo.seconds(eff_s)
+                pre_sec = max(0.0, t0_orig - t0)
+        info.update(rate=rate, drift_ms=worst, kind="straight" if constant else "bent",
+                    tempo_follow=not tempo.constant, warp_markers=markers, pre_sec=pre_sec)
+        pos_unit, span_len = "beats", e - eff_s                     # loop/start values are in beats
+        start_pos = (ls + rel) - actual_pre_beats
     else:
         rate = 1.0
         to_src = lambda x: x
+        if pre_sec > 0:
+            max_pre_s = max(0.0, ls + rel)
+            if pre_sec > max_pre_s:
+                pre_sec = max_pre_s
+                t0 = t0_orig - pre_sec
+                spb0 = 60.0 / tempo.bpm_at(s)
+                actual_pre_beats = pre_sec / spb0 if spb0 > 0 else 0.0
+                eff_s = s - actual_pre_beats
+        info["pre_sec"] = pre_sec
         pos_unit, span_len = "seconds", t1 - t0
+        start_pos = (ls + rel) - pre_sec
     pieces = []
-    pos, need, done = ls + rel, span_len, 0.0
+    pos, need, done = start_pos, span_len, 0.0
     guard = 0
     while need > 1e-9 and guard < 10000:
         guard += 1
@@ -619,12 +673,12 @@ def clip_pieces(c, tempo):
         if take <= 1e-12:
             break
         if pos_unit == "beats":
-            ts, te = tempo.seconds(s + done), tempo.seconds(s + done + take)
+            ts, te = tempo.seconds(eff_s + done), tempo.seconds(eff_s + done + take)
             src = to_src(pos)
         else:
             ts, te = t0 + done, t0 + done + take
             src = pos
-        pieces.append([ts, te - ts, src, pos, s + done])   # + where the content is, and the beat it starts on
+        pieces.append([ts, te - ts, src, pos, eff_s + done])   # + where the content is, and the beat it starts on
         done += take
         need -= take
         pos = ls if loop_on else pos + take
@@ -632,10 +686,10 @@ def clip_pieces(c, tempo):
     return pieces, info
 
 
-def clip_fades(c, tempo):
+def clip_fades(c, tempo, pre_sec=0.0):
     s = _v(c, "./CurrentStart", float)
     spb = 60.0 / tempo.bpm_at(s)
-    fi = _v(c, "./Fades/FadeInLength", float, 0.0) * spb
+    fi = _v(c, "./Fades/FadeInLength", float, 0.0) * spb + max(0.0, float(pre_sec or 0.0))
     fo = _v(c, "./Fades/FadeOutLength", float, 0.0) * spb
     if _v(c, "./Fades/IsDefaultFadeIn", str, "true") != "false" or fi > 0:
         fi = max(fi, DEFAULT_FADE)
@@ -681,19 +735,48 @@ def _vlq(n):
 
 
 def write_smf(path, notes, length_beats):
-    """notes [(beat, duration beats, key, velocity)] -> a type-0 Standard MIDI File at 1920 ticks per beat."""
+    """notes [(beat, duration beats, key, velocity)] -> a type-0 Standard MIDI File at 1920 ticks per beat.
+    Tracks active notes per (channel, pitch): if a new NoteOn arrives while (channel, pitch) is still active,
+    emits a clean NoteOff at max(prev_on_tick, new_on_tick - 1) before the new NoteOn and suppresses the stale NoteOff."""
+    by_cp = {}
+    for idx, row in enumerate(notes):
+        b, d, k, vel = row[0], row[1], row[2], row[3]
+        ch = int(row[4]) & 0x0F if len(row) >= 5 and isinstance(row[4], int) else 0
+        pitch = int(k) & 0x7F
+        on = max(0, int(round(b * TICKS)))
+        off = max(on + 1, int(round((b + max(d, 1e-3)) * TICKS)))
+        vbyte = max(1, min(127, int(round(vel))))
+        by_cp.setdefault((ch, pitch), []).append((on, off, vbyte, idx))
     ev = []
-    for b, d, k, vel in notes:
-        on, off = int(round(b * TICKS)), int(round((b + max(d, 1e-3)) * TICKS))
-        ev.append((on, 1, bytes([0x90, k & 0x7F, max(1, min(127, int(round(vel))))])))
-        ev.append((max(off, on + 1), 0, bytes([0x80, k & 0x7F, 64])))
-    ev.sort(key=lambda x: (x[0], x[1]))
-    data, last = b"", 0
-    for t, _, msg in ev:
-        data += _vlq(t - last) + msg
+    for (ch, pitch), items in by_cp.items():
+        items.sort(key=lambda x: (x[0], x[1], x[3]))
+        active = None
+        seq = 0
+        for on, off, vbyte, _idx in items:
+            retrig_same_tick = False
+            if active is not None:
+                prev_on, prev_off = active
+                if prev_off > on:
+                    early_off = max(prev_on, on - 1)
+                    retrig_same_tick = (early_off == on)
+                    ev.append((early_off, 1 if retrig_same_tick else 0, seq, bytes([0x80 | ch, pitch, 64])))
+                    seq += 1
+                else:
+                    ev.append((prev_off, 0, seq, bytes([0x80 | ch, pitch, 64])))
+                    seq += 1
+            ev.append((on, 1, seq, bytes([0x90 | ch, pitch, vbyte])))
+            seq += 1
+            active = (on, max(on + 1, off))
+        if active is not None:
+            ev.append((active[1], 0, seq, bytes([0x80 | ch, pitch, 64])))
+    ev.sort(key=lambda x: (x[0], x[1], x[2]))
+    parts, last = [], 0
+    for t, _, _, msg in ev:
+        parts.append(_vlq(t - last) + msg)
         last = t
     end = max(last, int(round(length_beats * TICKS)))
-    data += _vlq(end - last) + b"\xff\x2f\x00"
+    parts.append(_vlq(end - last) + b"\xff\x2f\x00")
+    data = b"".join(parts)
     path.write_bytes(b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big") + (1).to_bytes(2, "big") +
                      TICKS.to_bytes(2, "big") + b"MTrk" + len(data).to_bytes(4, "big") + data)
 
@@ -725,13 +808,149 @@ def midi_notes(c, ids=False):
         take = min(need, stop - pos)
         if take <= 1e-12:
             break
+        first_pass = (guard == 1)
         for t, d, k, vel, nid in raw:
             if pos - 1e-9 <= t < pos + take - 1e-9:
-                out.append((done + t - pos, min(d, need - (t - pos)), k, vel) + ((nid,) if ids else ()))
+                eff_t = max(pos, t)
+                eff_d = d - (eff_t - t)
+            elif first_pass and (pos - 0.125 <= t < pos - 1e-9) and (t + d > pos + 1e-4):
+                eff_t = pos
+                eff_d = d - (pos - t)
+            else:
+                continue
+            if loop_on and le > eff_t:
+                eff_d = min(eff_d, max(1e-4, (le - eff_t) - 1e-4))
+            eff_d = min(eff_d, max(1e-4, need - (eff_t - pos)))
+            out.append((done + (eff_t - pos), eff_d, k, vel) + ((nid,) if ids else ()))
         done += take
         need -= take
         pos = ls if loop_on else pos + take
     return sorted(out, key=lambda n: n[:4])
+
+
+def _collect_midi_effects(track_el):
+    """Collect active MidiPitcher / MidiVelocity devices from a MidiTrack (including inside racks) in chain order."""
+    if track_el is None:
+        return []
+    devs = track_el.find("./DeviceChain/DeviceChain/Devices")
+    if devs is None:
+        return []
+    out = []
+
+    def walk(nodes):
+        for d in nodes:
+            if not _v(d, "./On/Manual", _true, True):
+                continue
+            if d.tag in ("MidiPitcher", "MidiVelocity"):
+                out.append(d)
+            elif d.tag == "MidiEffectGroupDevice":
+                for br in d.findall("./Branches/MidiEffectBranch"):
+                    mx = br.find("./MixerDevice")
+                    if mx is not None and not _v(mx, "./Speaker/Manual", _true, True):
+                        continue
+                    sub = br.find("./DeviceChain/MidiToMidiDeviceChain/Devices")
+                    if sub is not None:
+                        walk(list(sub))
+                        break
+            elif d.tag == "InstrumentGroupDevice":
+                for br in d.findall("./Branches/InstrumentBranch"):
+                    mx = br.find("./MixerDevice")
+                    if mx is not None and not _v(mx, "./Speaker/Manual", _true, True):
+                        continue
+                    sub = br.find("./DeviceChain/MidiToAudioDeviceChain/Devices")
+                    if sub is not None:
+                        walk(list(sub))
+                        break
+
+    walk(list(devs))
+    return out
+
+
+def _describe_midi_fx(d):
+    """Return (summary, label_override) for an active MidiPitcher or MidiVelocity device."""
+    if d.tag == "MidiPitcher":
+        pitch = int(round(_v(d, "./Pitch/Manual", float, 0.0)))
+        lowest = int(round(_v(d, "./Lowest/Manual", float, 0.0)))
+        rng = int(round(_v(d, "./Range/Manual", float, 127.0)))
+        lbl = f"Pitch ({pitch:+d} semitones)"
+        rng_txt = f"range {lowest}..{min(127, lowest + rng)}"
+        return rng_txt, lbl
+    min_out = _v(d, "./MinOut/Manual", float, None)
+    if min_out is None:
+        min_out = _v(d, "./OutLow/Manual", float, 1.0)
+    max_out = _v(d, "./MaxOut/Manual", float, None)
+    if max_out is None:
+        max_out = _v(d, "./OutHi/Manual", float, 127.0)
+    return f"out {int(round(min_out))}..{int(round(max_out))}", None
+
+
+def _apply_midi_effects(notes, midi_fx):
+    """Apply active MidiPitcher (range filter + pitch transpose) and MidiVelocity shaping to MIDI notes."""
+    if not midi_fx or not notes:
+        return notes
+    out = []
+    for n in notes:
+        b, d_t, k, vel = n[0], n[1], int(n[2]), float(n[3])
+        rest = n[4:]
+        keep = True
+        for fx in midi_fx:
+            if fx.tag == "MidiPitcher":
+                pitch = int(round(_v(fx, "./Pitch/Manual", float, 0.0)))
+                lowest = int(round(_v(fx, "./Lowest/Manual", float, 0.0)))
+                rng = int(round(_v(fx, "./Range/Manual", float, 127.0)))
+                if k < lowest or k > lowest + rng:
+                    keep = False
+                    break
+                k = k + pitch
+                if k < 0 or k > 127:
+                    keep = False
+                    break
+            elif fx.tag == "MidiVelocity":
+                lowest = int(round(_v(fx, "./Lowest/Manual", float, 1.0)))
+                rng = int(round(_v(fx, "./Range/Manual", float, 127.0)))
+                mode = int(round(_v(fx, "./Mode/Manual", float, 0.0)))
+                op = int(round(_v(fx, "./Operation/Manual", float, 2.0)))
+                if op == 1:
+                    continue
+                if mode == 1 and (vel < lowest or vel > lowest + rng):
+                    keep = False
+                    break
+                min_out = _v(fx, "./MinOut/Manual", float, None)
+                if min_out is None:
+                    min_out = _v(fx, "./OutLow/Manual", float, 1.0)
+                max_out = _v(fx, "./MaxOut/Manual", float, None)
+                if max_out is None:
+                    max_out = _v(fx, "./OutHi/Manual", float, 127.0)
+                add_v = _v(fx, "./Add/Manual", float, 0.0)
+                if mode == 2:
+                    vel = max(1.0, min(127.0, float(max_out) + add_v))
+                else:
+                    v_in = max(float(lowest), min(float(lowest + rng), vel)) if mode == 0 else vel
+                    x = min(1.0, max(0.0, (v_in - 1.0) / 126.0))
+                    compand = max(-1.0, min(1.0, _v(fx, "./Compand/Manual", float, 0.0)))
+                    if abs(compand) > 1e-6:
+                        u = 2.0 * x - 1.0
+                        s = 1.0 if u >= 0.0 else -1.0
+                        x = 0.5 + 0.5 * s * (abs(u) ** (2.0 ** (-2.0 * compand)))
+                    drive = max(-1.0, min(1.0, _v(fx, "./Drive/Manual", float, 0.0)))
+                    if abs(drive) > 1e-6:
+                        x = x ** (2.0 ** (-2.0 * drive))
+                    vel = max(1.0, min(127.0, float(min_out) + x * (float(max_out) - float(min_out)) + add_v))
+        if keep:
+            out.append((b, d_t, k, vel) + rest)
+    return out
+
+
+def _find_stock_synth_tag(track_el):
+    """Return the first Live stock synth tag in `track_el`'s active chain (or None)."""
+    if track_el is None:
+        return None
+    from hypnomix.project import drum_kit as DK
+    tags = set(DK.STOCK_SYNTH_TAGS)
+    for el in track_el.iter():
+        if el.tag in tags:
+            return el.tag
+    return None
 
 
 # ---------------------------------------------------------------- audio files
@@ -1115,9 +1334,12 @@ def sub(parent, tag, **attrs):
     return ET.SubElement(parent, tag, {k.replace("_", "-"): str(v) for k, v in attrs.items()})
 
 
-def alist(parent, ids, aid, pts=None, style="Linear", play=False):
-    al = sub(parent, "AutomationList", automation_id=aid, id=ids(), interpolation_style=style,
-             time_domain="AudioTime", state="Play" if (play and pts) else "Off")
+def alist(parent, ids, aid, pts=None, style="Linear", play=False, default=None):
+    attrs = dict(automation_id=aid, id=ids(), interpolation_style=style,
+                 time_domain="AudioTime", state="Play" if (play and pts) else "Off")
+    if default is not None:
+        attrs["default"] = str(default)
+    al = sub(parent, "AutomationList", **attrs)
     if pts:
         ev = sub(al, "events")
         ev.text = "".join(f"{a(t)} {v:.12g}\n" for t, v in pts)
@@ -1130,11 +1352,13 @@ def dedupe_points(pts):
 
 
 class Writer:
-    def __init__(self, song, out, sr, log, name=None, stems=None):
+    def __init__(self, song, out, sr, log, name=None, stems=None, dry_midi_stems=False, post_loop_filler=False):
         """`out` is the folder written into (a temporary one while building); `name` is the session's name (the final
         folder's name)."""
         self.song, self.out, self.sr, self.log = song, out, sr, log
         self.stems = Path(stems).expanduser() if stems else None   # folder of audio stems exported from Live
+        self.dry_midi_stems = bool(dry_midi_stems)
+        self.post_loop_filler = bool(post_loop_filler)
         self.name = name or out.name
         _SR[0] = int(sr)
         self.ids = Ids()
@@ -1143,7 +1367,8 @@ class Writer:
         self.outside = {}                             # sample outside the project folder -> clips that use it
         self.report = dict(tracks=[], warped=[], warp_carried=[], bent=[], missing=[], notes=[], uncarried_env=[],
                            clamped=[], pitch=[], repitch=[], fadeshape=[], delay=[], midi_extra=[], midi_mpe=[], mpe_tracks=[],
-                           split_pan=[], groove=[], crossfade=[], drum_kits=[], drum_kit_fallback=[])
+                           split_pan=[], groove=[], crossfade=[], drum_kits=[], drum_kit_fallback=[],
+                           filler=[], sidechains=[], midi_stems=[])
 
     # ---- small parts
     def controllables(self, rt, tr, kind):
@@ -1233,11 +1458,11 @@ class Writer:
                      type="trim")
             alist(sub(tp, "Automation"), self.ids, "trim", None, "Logarithmic")
             sub(tp, "Controllable", name="trimcontrol", id=self.ids(), flags="GainLike", value=1)
-        if kind != "midi" or tr.get("_inst"):   # carried devices and plug-ins: where Live has them, before the sends
+        if kind != "midi" or tr.get("_inst") or tr.get("_default_kit"):   # carried devices and plug-ins: where Live has them, before the sends
             from hypnomix.project import als_devices as AD
             for plan in tr.get("plans", []):
-                AD.write(rt, plan, self.ids, channels=2)
-        sends = tr.get("aux", []) if kind != "midi" or tr.get("_inst") else []   # no instrument: nothing to send yet
+                plan._proc_el = AD.write(rt, plan, self.ids, channels=2)
+        sends = tr.get("aux", []) if kind != "midi" or tr.get("_inst") or tr.get("_default_kit") else []   # no instrument: nothing to send yet
         for s in [s for s in sends if s["pre"]]:
             self.send(rt, s)
         amp = sub(rt, "Processor", id=self.ids(), name="Amp", active=1, user_latency=0, use_user_latency=0, type="amp")
@@ -1261,6 +1486,9 @@ class Writer:
             from hypnomix.project import drum_kit as DK
             if tr.get("_default_kit"):
                 DK.attach_default_kit(rt, self.ids, tr["_default_kit"], label=tr.get("_default_kit_label") or DK.DEFAULT_KIT_LABEL, session_dir=self.out)
+                if tr.get("_mpe_drum") and rt.find("MPE") is None:
+                    from hypnomix.project import live_mpe as LM
+                    sub(rt, "MPE", zone="lower", members=15, member_bend_range=LM.BEND_RANGE, global_bend_range=2)
             elif tr.get("_default_kit_fallback"):
                 DK.attach_silent_label(rt, tr["_default_kit_fallback"])
         return rt
@@ -1270,21 +1498,26 @@ class Writer:
                 own_input=1, own_output=1, type="intsend", role="Aux", bitslot=s["bitslot"], selfdestruct=0,
                 target=s["target_id"], allow_feedback=0)
         au = sub(p, "Automation")
-        pts = self.secs(s["auto"]) if s.get("auto") else None
-        alist(au, self.ids, "send", pts, "Exponential", play=True)
+        raw_pts = self.secs(s["auto"]) if s.get("auto") else None
+        pts = [(t, 0.0 if v <= SEND_OFF else min(2.0, v)) for t, v in raw_pts] if raw_pts else None
+        raw_val = pts[0][1] if pts else s["value"]
+        val = 0.0 if raw_val <= SEND_OFF else min(2.0, raw_val)
+        alist(au, self.ids, "send", pts, "Exponential", play=True, default=f"{val:.12g}")
         sh = sub(p, "PannerShell", bypassed=0, user_panner="", linked_to_route=1)
         sub(sh, "Panner", uri="http://ardour.org/plugin/panner_2in2out", type="Equal Power Stereo")
         self.pannable(p, 0.0)
         sub(p, "Controllable", name="polarity-invert", id=self.ids(), flags="Toggle", value=0)
-        val = pts[0][1] if pts else s["value"]
         sub(p, "Controllable", name="gaincontrol", id=self.ids(), flags="GainLike,InlineControl",
-            value=f"{min(2.0, val):.12g}")
+            value=f"{val:.12g}")
 
     # ---- regions
     def audio_regions(self, tr, playlist, sources_el, regions_el, srcs):
         als_dir = self.song["path"].parent
         made = 0
-        for c in tr["clips"]:
+        clips = list(tr["clips"])
+        prev_end = None
+        prev_fo_beats = 0.0
+        for idx, c in enumerate(clips):
             cname = _v(c, "./Name", str, "") or "clip"
             self.at = f"track {tr['name']!r}, clip {cname!r}"
             path = clip_source(c, als_dir)
@@ -1292,12 +1525,22 @@ class Writer:
             if s_beat is None or e_beat is None:
                 self.report["notes"].append(f"{tr['name']} / {cname}: the set gives it no readable start or end: left out")
                 continue
+            muted = _v(c, "./Disabled", _true, False)
+            fo_beats = _v(c, "./Fades/FadeOutLength", float, 0.0)
             where = f"{tr['name']} / {cname} (bar {s_beat / (self.song['num'] * 4 / self.song['den']) + 1:.0f})"
             self.groove_note(c, where)
             if path is None or not path.is_file():
                 self.report["missing"].append(f"{where}: {path.name if path else 'no file'}")
+                if not muted:
+                    prev_end, prev_fo_beats = e_beat, 0.0
                 continue
-            pieces, info = clip_pieces(c, self.tempo)
+            pre_beats = (
+                prev_fo_beats
+                if (not muted and _v(c, "./Fades/CrossfadeInState", int, 0) != 0
+                    and prev_end is not None and abs(prev_end - s_beat) <= 1e-3 and prev_fo_beats > 0)
+                else 0.0
+            )
+            pieces, info = clip_pieces(c, self.tempo, pre_beats=pre_beats)
             rate = info["rate"]
             straight = abs(rate - 1.0) <= 1e-6
             self.sound_changes(c, where, info, straight)
@@ -1333,14 +1576,35 @@ class Writer:
                     self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
                                                     rate=rate))
                 self.report["missing"].append(f"{where}: {path.name} could not be read")
+                if not muted:
+                    prev_end, prev_fo_beats = e_beat, 0.0
                 continue
+            next_is_xfade = False
+            if not muted and fo_beats > 0:
+                next_act = next(
+                    (nc for nc in clips[idx + 1:]
+                     if not _v(nc, "./Disabled", _true, False)
+                     and _v(nc, "./CurrentStart", float) is not None
+                     and _v(nc, "./CurrentEnd", float) is not None),
+                    None,
+                )
+                if next_act is not None:
+                    ns_beat = _v(next_act, "./CurrentStart", float)
+                    if (
+                        ns_beat is not None
+                        and abs(e_beat - ns_beat) <= 1e-3
+                        and _v(next_act, "./Fades/CrossfadeInState", int, 0) != 0
+                    ):
+                        np_src = clip_source(next_act, als_dir)
+                        if np_src is not None and np_src.is_file():
+                            _, n_info = clip_pieces(next_act, self.tempo, pre_beats=fo_beats)
+                            next_is_xfade = n_info.get("pre_sec", 0.0) > 0
             names, src_len = got
             sids = self.source_ids(names, sources_el, regions_el, src_len)
             if len(sids) == 1:
                 sids = sids * 2                      # a mono file plays on both sides of the stereo track, as in Live
-            fi, fo = clip_fades(c, self.tempo)
+            fi, fo = clip_fades(c, self.tempo, pre_sec=info.get("pre_sec", 0.0))
             gain = _v(c, "./SampleVolume", float, 1.0)
-            muted = _v(c, "./Disabled", _true, False)
             env = clip_volume_envelope(c, tr)
             if other_clip_envelopes(c, tr):
                 self.report["uncarried_env"].append(f"{where}: {other_clip_envelopes(c, tr)} clip envelope(s) "
@@ -1381,10 +1645,19 @@ class Writer:
                     else:
                         w_anc = anc
                         any_warp_stored = True
-                self.region(playlist, cname, sids, ts, length, src, gain, muted,
-                            fi if first else 0.0, fo if last else 0.0, renv, warp_anchors=w_anc,
-                            warp_sids=warp_sids)
+                xfade_in = first and info.get("pre_sec", 0.0) > 0
+                xfade_out = last and next_is_xfade
+                self.region(
+                    playlist, cname, sids, ts, length, src, gain, muted,
+                    fi if first else 0.0, fo if last else 0.0, renv,
+                    warp_anchors=w_anc, warp_sids=warp_sids,
+                    opaque=0 if xfade_in else 1,
+                    fi_shape="power" if xfade_in else "linear",
+                    fo_shape="power" if xfade_out else "linear",
+                )
                 made += 1
+            if not muted:
+                prev_end, prev_fo_beats = e_beat, fo_beats
             if info["warped"] and info["kind"] == "bent":
                 self.report["bent"].append(dict(where=where, markers=info["markers"], drift=info["drift_ms"],
                                                 rate=rate, why=warp_err))
@@ -1425,7 +1698,8 @@ class Writer:
                ("FadeInCurveSkew", "FadeInCurveSlope", "FadeOutCurveSkew", "FadeOutCurveSlope")):
             self.report["fadeshape"].append(f"{where}: fade curve shape (skew / slope): straight-line fades here")
         if _v(c, "./Fades/CrossfadeInState", int, 0):
-            self.report["fadeshape"].append(f"{where}: crossfade into the clip before it: plain fades here")
+            how = "equal-power fades here" if info.get("pre_sec", 0.0) > 0 else "plain fades here"
+            self.report["fadeshape"].append(f"{where}: crossfade into the clip before it: {how}")
 
     def region_envelope(self, env, warped, cpos, cbeat, ts, length):
         """Clip envelope points (in the clip's own time: beats when warped, seconds when not) -> region seconds.
@@ -1465,11 +1739,12 @@ class Writer:
         self.src_ids[key] = ids
         return list(ids)
 
-    def region(self, playlist, name, sids, ts, length, src, gain, muted, fi, fo, env, warp_anchors=None, warp_sids=None):
+    def region(self, playlist, name, sids, ts, length, src, gain, muted, fi, fo, env, warp_anchors=None, warp_sids=None,
+               opaque=1, fi_shape="linear", fo_shape="linear"):
         if fi + fo > length:                       # Live never lets the two fades overlap; keep their proportion
             k = length / (fi + fo)
             fi, fo = fi * k, fo * k
-        attrs = dict(name=name, muted=int(muted), opaque=1, locked=0, video_locked=0, automatic=0, whole_file=0,
+        attrs = dict(name=name, muted=int(muted), opaque=int(opaque), locked=0, video_locked=0, automatic=0, whole_file=0,
                      import_=0, external=0, sync_marked=0, left_of_split=0, right_of_split=0, hidden=0,
                      position_locked=0, valid_transients=0, start=a(src), length=f"{a(length)}@{a(ts)}",
                      sync_position="a0", ancestral_start="a0", ancestral_length="a0@a0", stretch=1, shift=1,
@@ -1488,13 +1763,18 @@ class Writer:
             alist(e, self.ids, "envelope", env, "Exponential")
         else:
             e.set("default", "yes")
-        for tag, L, rising in (("FadeIn", fi, True), ("FadeOut", fo, False)):
+        for tag, L, rising, shape in (("FadeIn", fi, True, fi_shape), ("FadeOut", fo, False, fo_shape)):
             node = sub(rg, tag)
             if L <= 0:
                 node.set("default", "yes")
                 continue
             from hypnomix.project.ardour_edit import fade_curve
-            pts = [(x * L, g if rising else 1.0 - g) for x, g in fade_curve("linear")]
+            curve = fade_curve(shape, n=17 if shape == "power" else 9)
+            pts = (
+                [(x * L, g) for x, g in curve]
+                if rising
+                else [(x * L, g) for (x, _), (_, g) in zip(curve, reversed(curve))]
+            )
             alist(node, self.ids, "fadein" if rising else "fadeout", pts, "Curved")
         if warp_anchors:
             wm = sub(rg, "WarpMap", original_sources=" ".join(warp_sids or sids))
@@ -1558,7 +1838,7 @@ class Writer:
                 if not tr.get("_plain"):
                     self.report["notes"].append(f"{tr['name']} / MIDI clip {k + 1}: its per-note pressure, slide and "
                                                    f"bend are not carried ({err}); the notes are")
-            notes = midi_notes(c, ids=bool(expr))
+            notes = _apply_midi_effects(midi_notes(c, ids=bool(expr)), tr.get("_midi_fx") or ())
             if not tr.get("_plain"):                    # the simple copy's clips were listed on the original
                 self.midi_extras(tr, c, k)
                 self.groove_note(c, f"{tr['name']} / MIDI clip {k + 1}")
@@ -1607,10 +1887,27 @@ class Writer:
         return made
 
     # ---- MPE tracks: a plain MIDI copy and an audio stem
+    def _is_mpe_capable_midi_track(self, tr):
+        if not isinstance(tr, dict) or tr.get("kind") != "midi":
+            return False
+        if tr.get("_inst") or tr.get("_mpe_drum"):
+            return True
+        from hypnomix.project import drum_kit as DK
+        if not DK.is_drum_track(tr):
+            return True
+        if tr.get("el") is not None:
+            from hypnomix.project import als_devices as AD
+            plans, _ = AD.chain(tr["el"], self.song.get("live_major"), tr.get("other_auto"), tempo=self.tempo.bpm)
+            if any(getattr(p, "instrument", False) for p in plans):
+                return True
+            if DK.sfizz_available() and DK.extract_ableton_drum_pads(tr.get("el"), include_synth_pads=True):
+                return True
+        return False
+
     def has_mpe(self, tr):
-        """True when at least one clip of this (non-drum) MIDI track is written as MPE (the same test midi_regions makes)."""
+        """True when at least one clip of this MIDI track is written as MPE (the same test midi_regions makes)."""
         from hypnomix.project import live_mpe as LM
-        if tr["kind"] != "midi" or _drum(tr):
+        if tr["kind"] != "midi" or tr.get("_plain") or not self._is_mpe_capable_midi_track(tr):
             return False
         for c in tr["clips"]:
             s, e = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
@@ -1619,11 +1916,40 @@ class Writer:
             try:
                 expr, _ = LM.clip_expression(c)
                 if expr:
-                    LM.smf(LM.events(midi_notes(c, ids=True), expr)[0], e - s)
+                    mnotes = _apply_midi_effects(midi_notes(c, ids=True), _collect_midi_effects(tr.get("el")))
+                    LM.smf(LM.events(mnotes, expr)[0], e - s)
                     return True
             except ValueError:
                 continue
         return False
+
+    def _match_stem_in_dir(self, folder, name):
+        """Find a readable audio stem matching `name` inside `folder`, or `(None, None)`."""
+        if folder is None or not Path(folder).is_dir():
+            return None, None
+        try:
+            have = {p.name.lower(): p for p in Path(folder).iterdir() if p.is_file()}
+        except OSError:
+            return None, None
+        stripped = re.sub(r"^\d+[-\s]+", "", name).strip()
+        cands = [name, name.replace("|", "_"), legal(name)]
+        if stripped and stripped != name:
+            cands.extend([stripped, legal(stripped)])
+        for base in dict.fromkeys(cands):
+            for sfx in ("", " (dry)", " (stem)", "_dry", "-dry"):
+                for ext in (".wav", ".aif", ".aiff", ".flac"):
+                    target = (base + sfx + ext).lower()
+                    p = have.get(target)
+                    if p is None:   # Live's "All Individual Tracks" export names each file "<export name> <track>.wav"
+                        hits = [q for k, q in have.items() if k.endswith((" " + base + sfx + ext).lower())]
+                        p = min(hits, key=lambda q: len(q.name)) if hits else None
+                    if p is not None:
+                        try:
+                            sf.info(str(p))
+                        except Exception as err:
+                            return None, f"{p.name} could not be read ({err})"
+                        return p, None
+        return None, None
 
     def find_stem(self, name):
         """(path, None) of the stem file for a Live track name in the --stems folder, (None, why) when there is none."""
@@ -1631,35 +1957,218 @@ class Writer:
             return None, None
         if not self.stems.is_dir():
             return None, f"the stems folder {self.stems} does not exist"
-        have = {p.name.lower(): p for p in self.stems.iterdir() if p.is_file()}
-        for base in dict.fromkeys([name, name.replace("|", "_"), legal(name)]):
-            for ext in (".wav", ".aif", ".aiff", ".flac"):
-                p = have.get((base + ext).lower())
-                if p is None:   # Live's "All Individual Tracks" export names each file "<export name> <track>.wav"
-                    hits = [q for k, q in have.items() if k.endswith((" " + base + ext).lower())]
-                    p = min(hits, key=lambda q: len(q.name)) if hits else None
-                if p is not None:
+        return self._match_stem_in_dir(self.stems, name)
+
+    def find_track_stem(self, tr):
+        """Locate an existing stem or freeze audio file for MIDI track `tr`.
+        Returns `(path, is_wet_export, why)`: checks `--stems`, FreezeSequencer clips, and project `Stems*`/`Renders*` dirs."""
+        name = tr["name"]
+        if self.stems is not None:
+            p, why = self.find_stem(name)
+            if p is not None or why is not None:
+                return p, True, why
+        als_dir = self.song["path"].parent
+        el = tr.get("el")
+        if el is not None:
+            for fc in el.findall(".//FreezeSequencer//AudioClip"):
+                fp = clip_source(fc, als_dir)
+                if fp is not None and fp.is_file():
                     try:
-                        sf.info(str(p))
-                    except Exception as err:
-                        return None, f"{p.name} could not be read ({err})"
-                    return p, None
-        return None, None
+                        if sf.info(str(fp)).frames > 0:
+                            return fp, True, None
+                    except Exception:
+                        pass
+        cand_dirs = []
+        try:
+            for item in als_dir.iterdir():
+                if item.is_dir() and re.match(r"^(stems?|renders?|exports?|bounces?)\b", item.name, re.I):
+                    try:
+                        mt = item.stat().st_mtime
+                    except OSError:
+                        mt = 0.0
+                    cand_dirs.append((mt, item))
+        except OSError:
+            pass
+        freeze_dir = als_dir / "Samples" / "Processed" / "Freeze"
+        if freeze_dir.is_dir():
+            try:
+                cand_dirs.append((freeze_dir.stat().st_mtime, freeze_dir))
+            except OSError:
+                pass
+        cand_dirs.sort(key=lambda x: x[0], reverse=True)
+        for _mt, d in cand_dirs:
+            p, _ = self._match_stem_in_dir(d, name)
+            if p is not None:
+                is_dry = bool(re.search(r"\bdry\b", d.name + " " + p.stem, re.I))
+                return p, not is_dry, None
+        return None, False, None
+
+    def _track_timeline_notes_sec(self, tr):
+        """Return `[(start_s, end_s, key, vel), ...]` across active main-lane MIDI clips on `tr`."""
+        clips = tr.get("_main_clips") if tr.get("_main_clips") is not None else tr.get("clips", ())
+        midi_fx = tr.get("_midi_fx") if tr.get("_midi_fx") is not None else _collect_midi_effects(tr.get("el"))
+        out = []
+        for c in clips:
+            if _v(c, "./Disabled", _true, False):
+                continue
+            s, e = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
+            if s is None or e is None or e <= s:
+                continue
+            for nb, nd, key, vel in _apply_midi_effects(midi_notes(c, ids=False), midi_fx):
+                t0 = self.tempo.seconds(s + nb)
+                t1 = self.tempo.seconds(s + nb + nd)
+                if t1 > t0:
+                    out.append((t0, t1, int(key), float(vel)))
+        out.sort(key=lambda x: (x[0], x[2]))
+        return out
+
+    def _render_dry_midi_track_wav(self, tr, tmp_dir):
+        """Synthesize or sample-render a dry stereo WAV stem for MIDI track `tr` into `tmp_dir`."""
+        from hypnomix.app import daw_sounds
+        from hypnomix.project import drum_kit as DK
+
+        notes_sec = self._track_timeline_notes_sec(tr)
+        arr_end_b = max(float(self.song.get("arrangement_end_beat") or 0.0), 4.0)
+        end_s = max([self.tempo.seconds(arr_end_b)] + [n[1] + 0.25 for n in notes_sec])
+        end_s = min(600.0, max(1.0, end_s))
+        n_frames = max(self.sr, int(round(end_s * self.sr)))
+        buf = np.zeros((n_frames, 2), dtype=np.float32)
+
+        sfz_regions = {}
+        kit_rel = tr.get("_default_kit")
+        if kit_rel and str(kit_rel).endswith(".sfz") and (self.out / kit_rel).is_file():
+            sfz_path = self.out / kit_rel
+            base_dir = sfz_path.parent
+            for ln in sfz_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                ln_s = ln.strip()
+                if not ln_s.startswith("<region>"):
+                    continue
+                ms = re.search(r"\bsample=([^\s]+)", ln_s)
+                mk = re.search(r"\bkey=(\d+)", ln_s)
+                if not ms or not mk:
+                    continue
+                wav_p = base_dir / ms.group(1)
+                if not wav_p.is_file():
+                    continue
+                key_i = int(mk.group(1))
+                lovel = int(re.search(r"\blovel=(\d+)", ln_s).group(1)) if re.search(r"\blovel=(\d+)", ln_s) else 1
+                hivel = int(re.search(r"\bhivel=(\d+)", ln_s).group(1)) if re.search(r"\bhivel=(\d+)", ln_s) else 127
+                vol_db = float(re.search(r"\bvolume=([+-]?\d+(?:\.\d+)?)", ln_s).group(1)) if re.search(r"\bvolume=([+-]?\d+(?:\.\d+)?)", ln_s) else 0.0
+                pan_pct = float(re.search(r"\bpan=([+-]?\d+(?:\.\d+)?)", ln_s).group(1)) if re.search(r"\bpan=([+-]?\d+(?:\.\d+)?)", ln_s) else 0.0
+                off_f = int(re.search(r"\boffset=(\d+)", ln_s).group(1)) if re.search(r"\boffset=(\d+)", ln_s) else 0
+                end_m = re.search(r"\bend=(\d+)", ln_s)
+                end_f = int(end_m.group(1)) if end_m else None
+                tr_semi = float(re.search(r"\btranspose=([+-]?\d+)", ln_s).group(1)) if re.search(r"\btranspose=([+-]?\d+)", ln_s) else 0.0
+                tn_cents = float(re.search(r"\btune=([+-]?\d+)", ln_s).group(1)) if re.search(r"\btune=([+-]?\d+)", ln_s) else 0.0
+                grp = int(re.search(r"\bgroup=(\d+)", ln_s).group(1)) if re.search(r"\bgroup=(\d+)", ln_s) else 0
+                sfz_regions.setdefault(key_i, []).append(
+                    (wav_p, lovel, hivel, vol_db, pan_pct, off_f, end_f, tr_semi + tn_cents / 100.0, grp)
+                )
+
+        wav_cache = {}
+        note_cache = {}
+        is_drum = bool(sfz_regions or DK.is_drum_track(tr))
+        events_rendered = []
+
+        for t0, t1, key, vel in notes_sec:
+            at = int(round(t0 * self.sr))
+            if at < 0 or at >= n_frames:
+                continue
+            v_int = max(1, min(127, int(round(vel))))
+            if key in sfz_regions:
+                reg = next((r for r in sfz_regions[key] if r[1] <= v_int <= r[2]), sfz_regions[key][0])
+                wav_p, _lo, _hi, vol_db, pan_pct, off_f, end_f, semi_tot, grp = reg
+                ckey = (str(wav_p), off_f, end_f, round(semi_tot, 3))
+                snd = wav_cache.get(ckey)
+                if snd is None:
+                    try:
+                        raw, w_sr = sf.read(str(wav_p), dtype="float32", always_2d=True)
+                        s1 = (end_f + 1) if end_f is not None else len(raw)
+                        snd = DK._slice_resample_f32(raw, w_sr, self.sr, off_f, s1, semi_tot)
+                        if snd is not None and snd.ndim == 1:
+                            snd = np.stack([snd, snd], axis=1)
+                    except Exception:
+                        snd = None
+                    wav_cache[ckey] = snd
+                if snd is None or len(snd) == 0:
+                    continue
+                gain = (10.0 ** (vol_db / 20.0)) * (0.3 + 0.7 * (v_int / 127.0))
+                pan = max(-1.0, min(1.0, pan_pct / 100.0))
+                gl = gain * (1.0 - max(0.0, pan))
+                gr = gain * (1.0 + min(0.0, pan))
+                seg = np.stack([snd[:, 0] * gl, snd[:, 1] * gr], axis=1)
+                events_rendered.append((at, grp, seg))
+            elif is_drum:
+                from hypnomix.project import stem_import as SI
+                voice = SI._drum_voice_for_pitch(key)
+                snd = note_cache.get(("drum", voice))
+                if snd is None:
+                    mono = daw_sounds.hit("clean", voice).astype(np.float32)
+                    if self.sr != daw_sounds.SR:
+                        mono = DK._resample_f32(mono, daw_sounds.SR, self.sr)
+                    snd = np.stack([mono, mono], axis=1)
+                    note_cache[("drum", voice)] = snd
+                amp = (v_int / 127.0) * 0.45
+                grp = 17 if key in (42, 44, 46) else 0
+                events_rendered.append((at, grp, snd * amp))
+            else:
+                dur_s = max(0.06, min(6.0, t1 - t0))
+                qdur = round(dur_s, 2)
+                ckey = ("keys", key, qdur)
+                snd = note_cache.get(ckey)
+                if snd is None:
+                    st = daw_sounds._note("keys", key, qdur).astype(np.float32)
+                    if self.sr != daw_sounds.SR:
+                        ch0 = DK._resample_f32(st[:, 0], daw_sounds.SR, self.sr)
+                        ch1 = DK._resample_f32(st[:, 1], daw_sounds.SR, self.sr)
+                        n_m = min(len(ch0), len(ch1))
+                        st = np.stack([ch0[:n_m], ch1[:n_m]], axis=1)
+                    snd = st
+                    note_cache[ckey] = snd
+                amp = (v_int / 127.0) * 0.40
+                events_rendered.append((at, 0, snd * amp))
+
+        for idx, (at, grp, seg) in enumerate(events_rendered):
+            avail = min(len(seg), n_frames - at)
+            if grp > 0:
+                for nxt_at, nxt_grp, _ in events_rendered[idx + 1:]:
+                    if nxt_grp == grp and nxt_at > at:
+                        avail = min(avail, nxt_at - at)
+                        break
+            if avail <= 0:
+                continue
+            chunk = seg[:avail]
+            if avail < len(seg) and avail > 8:
+                fn = min(avail, max(4, int(round(0.003 * self.sr))))
+                chunk = chunk.copy()
+                chunk[-fn:, :] *= np.linspace(1.0, 0.0, fn, dtype=np.float32)[:, None]
+            buf[at: at + avail] += chunk
+
+        np.clip(buf, -1.0, 1.0, out=buf)
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(tr.get("ardour_name") or tr["name"] or "midi")).strip("_") or "midi"
+        out_wav = Path(tmp_dir) / f"{safe}_dry_stem.wav"
+        i = 2
+        while out_wav.exists():
+            out_wav = Path(tmp_dir) / f"{safe}_dry_stem_{i}.wav"
+            i += 1
+        sf.write(str(out_wav), buf, self.sr, subtype="FLOAT")
+        return out_wav
 
     def add_mpe_extras(self, tracks):
-        """After each non-drum MIDI track with MPE clips: a muted plain-notes copy "<name> (simple)" and, when --stems
-        holds that track's export, an audio track "<name> (stem)" (the original is then muted: the stem plays it)."""
+        """After each MIDI track with MPE clips: when --stems holds that track's export (and dry_midi_stems is not
+        handling all MIDI stems), an audio track "<name> (stem)" with the MPE track muted; when no stem is present,
+        dry_midi_stems is off, and the track is not a drum track, a muted plain-notes copy "<name> (simple)"."""
+        from hypnomix.project import drum_kit as DK
         out = []
         for tr in tracks:
             out.append(tr)
             if not self.has_mpe(tr):
                 continue
-            row = dict(name=tr["name"], stem_file=None, why=None)
+            row = dict(name=tr["name"], stem_file=None, why=None, simple_made=False)
             self.report["mpe_tracks"].append(row)
-            simple = dict(tr, name=f"{tr['name']} (simple)", live_id=f"{tr['live_id']}-simple", muted=True, solo=False,
-                          _plain=True, _extra=True, devices=[], sends=[dict(s) for s in tr["sends"]],
-                          auto=dict(tr["auto"], speaker=None), regions=0, notes=0)
-            out.append(simple)
+            if self.dry_midi_stems:
+                tr["_mpe_report_row"] = row
+                continue
             path, why = self.find_stem(tr["name"])
             row["why"] = why
             if path is not None:
@@ -1668,10 +2177,768 @@ class Writer:
                             group=tr["group"], colour=tr["colour"], devices=[], el=None, delay=None,
                             output=tr["output"], clips=[], take_lanes=0, session_clips=0, return_index=None,
                             sends=[dict(s) for s in tr["sends"]], _extra=True, _stem_path=path, regions=0)
+                tr["_stem_track"] = stem
+                tr["_active_stem_track"] = stem
                 out.append(stem)
                 tr["muted"] = True                         # the stem plays it: not doubled
                 tr["auto"] = dict(tr["auto"], speaker=None)
+            elif not DK.is_drum_track(tr):
+                simple = dict(tr, name=f"{tr['name']} (simple)", live_id=f"{tr['live_id']}-simple", muted=True, solo=False,
+                              _plain=True, _extra=True, devices=[], sends=[dict(s) for s in tr["sends"]],
+                              auto=dict(tr["auto"], speaker=None), regions=0, notes=0)
+                out.append(simple)
+                row["simple_made"] = True
         tracks[:] = out
+
+    def _insert_dry_midi_stem_tracks(self, tracks, used, tmp_stem_dir):
+        """When `dry_midi_stems=True`, create a companion audio stem track below every MIDI track:
+        - Normal instrument MIDI tracks without a post-FX stem export: MIDI stays UNMUTED, `<Name> (Dry Stem)` is MUTED.
+        - Drum tracks or tracks with a post-FX stem export: MIDI is MUTED and `<Name> (Stem)` is UNMUTED."""
+        from hypnomix.project import drum_kit as DK
+        created = {}
+        for tr in tracks:
+            if tr["kind"] != "midi" or tr.get("_extra"):
+                continue
+            stem_path, is_wet_export, why = self.find_track_stem(tr)
+            if stem_path is None:
+                stem_path = self._render_dry_midi_track_wav(tr, tmp_stem_dir)
+                is_wet_export = False
+            needs_stem_play = bool(tr.get("_drum_needs_stem_playback") or is_wet_export or DK.is_drum_track(tr))
+            suffix = " (Stem)" if needs_stem_play else " (Dry Stem)"
+            stem_name = f"{tr['name']}{suffix}"
+            base = legal(stem_name)
+            aname, idx = base, 2
+            while aname.lower() in {u.lower() for u in used}:
+                aname, idx = f"{base} {idx}", idx + 1
+            used.add(aname)
+            stem_tr = dict(
+                mixer(None, stem_name),
+                kind="audio",
+                live_id=f"{tr['live_id']}-dry-stem",
+                ardour_name=aname,
+                parent=tr.get("parent"),
+                group=tr["group"],
+                colour=tr["colour"],
+                devices=[],
+                plans=[],
+                device_entries=[],
+                el=None,
+                delay=None,
+                output=tr["output"],
+                clips=[],
+                take_lanes=0,
+                session_clips=0,
+                return_index=None,
+                sends=[dict(s) for s in tr["sends"]],
+                muted=not needs_stem_play,
+                volume=1.0 if is_wet_export else tr["volume"],
+                pan=0.0 if is_wet_export else tr["pan"],
+                _extra=True,
+                _stem_path=stem_path,
+                regions=0,
+            )
+            if needs_stem_play:
+                tr["muted"] = True
+                tr["auto"] = dict(tr["auto"], speaker=None)
+                tr["_active_stem_track"] = stem_tr
+            tr["_stem_track"] = stem_tr
+            if tr.get("_mpe_report_row") is not None:
+                tr["_mpe_report_row"]["why"] = why
+                if needs_stem_play:
+                    tr["_mpe_report_row"]["stem_file"] = stem_path.name
+                    tr["_mpe_report_row"]["stem_track"] = aname
+            self.report["midi_stems"].append({
+                "midi_track": tr["name"],
+                "stem_track": aname,
+                "midi_muted": bool(tr["muted"]),
+                "stem_muted": bool(stem_tr["muted"]),
+                "source": stem_path.name,
+            })
+            created[id(tr)] = stem_tr
+
+        if not created:
+            return
+        new_tracks = []
+        i = 0
+        while i < len(tracks):
+            cur = tracks[i]
+            new_tracks.append(cur)
+            if id(cur) in created:
+                if i + 1 < len(tracks) and tracks[i + 1].get("_plain") and str(tracks[i + 1].get("live_id", "")).startswith(f"{cur['live_id']}-"):
+                    new_tracks.append(tracks[i + 1])
+                    i += 1
+                new_tracks.append(created[id(cur)])
+            i += 1
+        tracks[:] = new_tracks
+
+    def _prepare_post_loop_filler(self, tracks):
+        """Collect clips/recordings outside the active arrangement loop brace (Session View clips, TakeLanes comping
+        takes, Disabled clips, clips before LoopStart, and orphan Samples/Recorded or Samples/Processed files) and
+        place them sequentially starting 4 bars after bar-aligned max(loop_end, arrangement_end)."""
+        als_dir = self.song["path"].parent
+        bar_q = self.song["num"] * 4.0 / self.song["den"]
+        if bar_q <= 0:
+            bar_q = 4.0
+
+        referenced = set()
+        for el in self.song["root"].findall(".//SampleRef/FileRef"):
+            p_raw = _v(el, "./Path", str, "")
+            r_raw = _v(el, "./RelativePath", str, "")
+            for cand in ([Path(p_raw)] if p_raw else []) + ([als_dir / r_raw] if r_raw else []):
+                try:
+                    if cand.is_file():
+                        referenced.add(str(cand.resolve()))
+                except OSError:
+                    pass
+
+        arr_end = 0.0
+        for tr in tracks:
+            tr["_main_clips"] = list(tr["clips"])
+            for c in tr["clips"]:
+                eb = _v(c, "./CurrentEnd", float)
+                if eb is not None and eb > arr_end:
+                    arr_end = eb
+        self.song["arrangement_end_beat"] = arr_end
+
+        loop_on = bool(self.song.get("loop_on"))
+        loop_start = float(self.song.get("loop_start") or 0.0)
+        loop_end = float(self.song.get("loop_end") or 0.0)
+        has_brace = (loop_end > loop_start) and (loop_on or loop_start > 0.0)
+        brace_lo = loop_start if has_brace else 0.0
+        brace_hi = loop_end if (loop_on and loop_end > loop_start) else arr_end
+        base_end = max(loop_end if loop_end > loop_start else 0.0, arr_end)
+        aligned_end = math.ceil(max(0.0, base_end) / bar_q - 1e-9) * bar_q if base_end > 0 else 0.0
+        filler_start = aligned_end + 4.0 * bar_q
+
+        def _beats_for_seconds(start_beat, dur_sec):
+            t_start = self.tempo.seconds(start_beat)
+            t_goal = t_start + max(0.05, dur_sec)
+            lo_b, hi_b = start_beat, start_beat + max(4.0, dur_sec * max(self.tempo.bpm, 20.0) / 15.0)
+            while self.tempo.seconds(hi_b) < t_goal and hi_b - start_beat < 100000.0:
+                hi_b *= 2.0
+            for _ in range(32):
+                mid = 0.5 * (lo_b + hi_b)
+                if self.tempo.seconds(mid) < t_goal:
+                    lo_b = mid
+                else:
+                    hi_b = mid
+            return max(0.25, hi_b - start_beat)
+
+        def _audio_sig(c):
+            p = clip_source(c, als_dir)
+            if p is None or not p.is_file():
+                return None
+            ls = _v(c, "./Loop/LoopStart", float, 0.0)
+            le = _v(c, "./Loop/LoopEnd", float, 0.0)
+            return ("audio", str(p.resolve()), round(ls, 2), round(le, 2))
+
+        def _midi_sig(c):
+            s_c, e_c = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
+            ls = _v(c, "./Loop/LoopStart", float, 0.0)
+            le = _v(c, "./Loop/LoopEnd", float, 4.0)
+            if s_c is None or e_c is None or e_c <= s_c:
+                tmp_c = ET.fromstring(ET.tostring(c, encoding="unicode"))
+                for tag_nm, val in (("CurrentStart", ls), ("CurrentEnd", max(ls + 0.25, le))):
+                    node = tmp_c.find(f"./{tag_nm}")
+                    if node is None:
+                        node = ET.SubElement(tmp_c, tag_nm)
+                    node.set("Value", str(val))
+                ns = midi_notes(tmp_c, ids=False)
+            else:
+                ns = midi_notes(c, ids=False)
+            if not ns:
+                return None
+            return ("midi", tuple((round(n[0], 3), round(n[1], 3), int(n[2])) for n in ns[:64]))
+
+        any_filler = False
+        for tr in tracks:
+            if tr["kind"] not in ("audio", "midi") or tr.get("el") is None:
+                continue
+            seen_sigs = set()
+            pre_loop_outside = []
+            disabled_main = []
+            kept_main = []
+            for c in tr["clips"]:
+                sb = _v(c, "./CurrentStart", float)
+                eb = _v(c, "./CurrentEnd", float)
+                dis = _v(c, "./Disabled", _true, False)
+                if dis:
+                    disabled_main.append(("disabled clip", c))
+                    kept_main.append(c)
+                    continue
+                if has_brace and eb is not None and eb <= brace_lo + 1e-6:
+                    pre_loop_outside.append(("pre-loop clip", c))
+                    kept_main.append(c)
+                    continue
+                kept_main.append(c)
+                if sb is not None and eb is not None and eb > brace_lo and (not loop_on or sb < brace_hi or brace_hi <= brace_lo):
+                    sig = _audio_sig(c) if tr["kind"] == "audio" else _midi_sig(c)
+                    if sig is not None:
+                        seen_sigs.add(sig)
+            tr["clips"] = kept_main
+            tr["_main_clips"] = list(kept_main)
+
+            want_tag = "AudioClip" if tr["kind"] == "audio" else "MidiClip"
+            candidates = []
+            for cs in tr["el"].findall(".//ClipSlotList/ClipSlot"):
+                for sc in cs.findall(f".//{want_tag}"):
+                    candidates.append(("Session clip", sc))
+            for tl in tr["el"].findall("./TakeLanes/TakeLanes/TakeLane"):
+                for tc in tl.findall(f".//{want_tag}"):
+                    candidates.append(("take-lane clip", tc))
+            candidates.extend(pre_loop_outside)
+            candidates.extend(disabled_main)
+
+            cursor = filler_start
+            added_here = 0
+            for kind_lbl, raw_c in candidates:
+                if added_here >= 64:
+                    break
+                sig = _audio_sig(raw_c) if tr["kind"] == "audio" else _midi_sig(raw_c)
+                if sig is None or sig in seen_sigs:
+                    continue
+                seen_sigs.add(sig)
+                clone = ET.fromstring(ET.tostring(raw_c, encoding="unicode"))
+                s_old = _v(clone, "./CurrentStart", float)
+                e_old = _v(clone, "./CurrentEnd", float)
+                ls = _v(clone, "./Loop/LoopStart", float, 0.0)
+                le = _v(clone, "./Loop/LoopEnd", float, 0.0)
+                if s_old is not None and e_old is not None and e_old > s_old + 1e-4:
+                    dur_b = e_old - s_old
+                elif le > ls + 1e-4:
+                    if tr["kind"] == "audio" and not _v(clone, "./IsWarped", _true, False):
+                        dur_b = _beats_for_seconds(cursor, le - ls)
+                    else:
+                        dur_b = le - ls
+                elif tr["kind"] == "audio":
+                    p_src = clip_source(clone, als_dir)
+                    try:
+                        dur_s = float(sf.info(str(p_src)).duration) if p_src else 0.0
+                    except Exception:
+                        dur_s = _probe_seconds(p_src) or 0.0
+                    if dur_s <= 0.02:
+                        continue
+                    dur_b = _beats_for_seconds(cursor, dur_s)
+                    lp_node = clone.find("./Loop/LoopEnd")
+                    if lp_node is not None:
+                        lp_node.set("Value", str(dur_s))
+                else:
+                    dur_b = bar_q
+                dur_b = max(0.25, min(dur_b, 512.0))
+                clone.set("Time", f"{cursor:.6f}")
+                for tname, val in (("CurrentStart", cursor), ("CurrentEnd", cursor + dur_b)):
+                    node = clone.find(f"./{tname}")
+                    if node is None:
+                        node = ET.SubElement(clone, tname)
+                    node.set("Value", f"{val:.6f}")
+                dis_node = clone.find("./Disabled")
+                if dis_node is None:
+                    dis_node = ET.SubElement(clone, "Disabled")
+                dis_node.set("Value", "false")
+                nm_node = clone.find("./Name")
+                if nm_node is not None and not (nm_node.get("Value") or "").strip():
+                    nm_node.set("Value", kind_lbl)
+                tr["clips"].append(clone)
+                cursor = math.ceil((cursor + dur_b + 0.25) / bar_q - 1e-9) * bar_q
+                added_here += 1
+                any_filler = True
+            if added_here:
+                self.report["filler"].append(f"{tr['name']}: {added_here} outside-loop clip(s) placed from bar {int(filler_start // bar_q) + 1}")
+
+        # Scan Samples/Recorded and Samples/Processed for unreferenced orphan audio recordings
+        orphan_files = []
+        seen_orphans = set()
+        for sub_rel in ("Samples/Recorded", "Samples/Processed"):
+            base_d = als_dir / sub_rel
+            if not base_d.is_dir():
+                continue
+            try:
+                found_paths = sorted(base_d.rglob("*"))
+            except OSError:
+                continue
+            for fp in found_paths:
+                try:
+                    if not fp.is_file():
+                        continue
+                    if fp.suffix.lower() in (".asd", ".als", ".json", ".txt", ".md"):
+                        continue
+                    if "freeze" in [pt.lower() for pt in fp.relative_to(base_d).parts[:-1]]:
+                        continue
+                    rp = str(fp.resolve())
+                    if rp in referenced or rp in seen_orphans:
+                        continue
+                    if audio_container(fp) is None:
+                        continue
+                    seen_orphans.add(rp)
+                    orphan_files.append(fp)
+                except OSError:
+                    continue
+
+        if orphan_files:
+            orphan_clips = []
+            cursor = filler_start
+            for idx, fp in enumerate(orphan_files[:64], 1):
+                try:
+                    dur_s = float(sf.info(str(fp)).duration)
+                except Exception:
+                    dur_s = _probe_seconds(fp) or 0.0
+                if dur_s <= 0.02:
+                    continue
+                dur_b = _beats_for_seconds(cursor, dur_s)
+                c_el = ET.Element("AudioClip", {"Id": str(90000 + idx), "Time": f"{cursor:.6f}"})
+                ET.SubElement(c_el, "Name", {"Value": fp.stem})
+                ET.SubElement(c_el, "CurrentStart", {"Value": f"{cursor:.6f}"})
+                ET.SubElement(c_el, "CurrentEnd", {"Value": f"{cursor + dur_b:.6f}"})
+                lp = ET.SubElement(c_el, "Loop")
+                ET.SubElement(lp, "LoopStart", {"Value": "0"})
+                ET.SubElement(lp, "LoopEnd", {"Value": f"{dur_s:.6f}"})
+                ET.SubElement(lp, "StartRelative", {"Value": "0"})
+                ET.SubElement(lp, "LoopOn", {"Value": "false"})
+                ET.SubElement(c_el, "IsWarped", {"Value": "false"})
+                ET.SubElement(c_el, "SampleVolume", {"Value": "1"})
+                ET.SubElement(c_el, "Disabled", {"Value": "false"})
+                sr_el = ET.SubElement(c_el, "SampleRef")
+                fr_el = ET.SubElement(sr_el, "FileRef")
+                ET.SubElement(fr_el, "Path", {"Value": str(fp)})
+                try:
+                    rel_s = str(fp.relative_to(als_dir))
+                except ValueError:
+                    rel_s = fp.name
+                ET.SubElement(fr_el, "RelativePath", {"Value": rel_s})
+                orphan_clips.append(c_el)
+                cursor = math.ceil((cursor + dur_b + 0.25) / bar_q - 1e-9) * bar_q
+            if orphan_clips:
+                filler_tr = dict(
+                    mixer(None, "Recorded Filler (Outside Loop)"),
+                    kind="audio",
+                    live_id="filler-recorded-outside-loop",
+                    group="-1",
+                    colour=13,
+                    devices=[],
+                    el=None,
+                    delay=None,
+                    output="AudioOut/Main",
+                    clips=orphan_clips,
+                    _main_clips=[],
+                    take_lanes=0,
+                    session_clips=0,
+                    return_index=None,
+                    _extra=True,
+                )
+                tracks.append(filler_tr)
+                any_filler = True
+                self.report["filler"].append(
+                    f"Recorded Filler (Outside Loop): {len(orphan_clips)} unreferenced recording(s) from Samples/Recorded or Samples/Processed"
+                )
+
+        return filler_start if any_filler else None
+
+    @staticmethod
+    def _extract_sc_routing(d):
+        """Inspect `<SideChain>` / `<Sidechain>` on `Compressor2`, `GlueCompressor`, `Gate`, `MultibandDynamics`.
+        Returns `dict(target, track_id, upper, lower, gain, post_mixer)` when sidechain is enabled, else `None`."""
+        if d is None or d.tag not in ("Compressor2", "GlueCompressor", "Gate", "MultibandDynamics"):
+            return None
+        sc = d.find("./SideChain")
+        if sc is None:
+            sc = d.find("./Sidechain")
+        sc_on = False
+        if sc is not None:
+            for sw_name in ("OnOff", "On"):
+                sw = sc.find(f"./{sw_name}")
+                if sw is not None:
+                    man = sw.find("./Manual")
+                    raw = man.get("Value") if man is not None and man.get("Value") is not None else sw.get("Value")
+                    if raw is not None:
+                        sc_on = _true(raw)
+                        break
+        if not sc_on:
+            sc_on = _v(d, "./SideChainOn/Manual", _true, False)
+        if not sc_on or sc is None:
+            return None
+        target = (
+            _v(sc, ".//RoutedInput//Target", str, "")
+            or _v(sc, ".//AudioFrom//Target", str, "")
+            or _v(sc, "./RoutingTarget", str, "")
+            or _v(sc, ".//Target", str, "")
+        ).strip()
+        tid = (
+            _v(sc, "./TrackId", str, "")
+            or _v(sc, ".//TrackId", str, "")
+        ).strip()
+        if not tid and target:
+            m = re.search(r"Track\.(\d+)", target)
+            if m:
+                tid = m.group(1)
+        upper = (
+            _v(sc, ".//RoutedInput//UpperDisplayString", str, "")
+            or _v(sc, ".//AudioFrom//UpperDisplayString", str, "")
+            or _v(sc, ".//UpperDisplayString", str, "")
+        ).strip()
+        lower = (
+            _v(sc, ".//RoutedInput//LowerDisplayString", str, "")
+            or _v(sc, ".//AudioFrom//LowerDisplayString", str, "")
+            or _v(sc, ".//LowerDisplayString", str, "")
+        ).strip()
+        gain = _v(sc, "./Volume/Manual", float, None)
+        if gain is None:
+            gain = _v(sc, ".//RoutedInput/Volume/Manual", float, None)
+        if gain is None:
+            gain = _v(sc, ".//AudioFrom/Volume/Manual", float, 1.0)
+        post_mixer = bool(re.search(r"PostMixer|Post\s*Mixer", target + " " + lower, re.I))
+        return {
+            "target": target,
+            "track_id": tid,
+            "upper": upper,
+            "lower": lower,
+            "gain": max(0.0, float(gain if gain is not None else 1.0)),
+            "post_mixer": post_mixer,
+        }
+
+    @staticmethod
+    def _resolve_sc_source_track(sc_info, host_tr, by_live, tracks):
+        """Resolve `sc_info` to a source track dict in `tracks`, guarding against self-keying and bus feedback."""
+        if not sc_info:
+            return None
+        tgt = sc_info["target"]
+        upper = sc_info["upper"]
+        tid = sc_info["track_id"]
+        src_tr = None
+        if tid and tid in by_live:
+            src_tr = by_live[tid]
+        elif tgt and tgt != "AudioIn/None" and not tgt.endswith("/None"):
+            m = re.search(r"Track\.(\d+)", tgt)
+            if m and m.group(1) in by_live:
+                src_tr = by_live[m.group(1)]
+        if src_tr is None and upper and upper.lower() not in ("no input", "none", "ext. in", "external"):
+            u_low = upper.lower()
+            u_strip = re.sub(r"^\d+[-\s]+", "", u_low).strip()
+            for cand in tracks:
+                if cand.get("_extra"):
+                    continue
+                cn = cand["name"].lower()
+                if cn == u_low or (u_strip and re.sub(r"^\d+[-\s]+", "", cn).strip() == u_strip):
+                    src_tr = cand
+                    break
+        if src_tr is None or src_tr is host_tr:
+            return None
+        if src_tr.get("kind") == "group" and not src_tr.get("bus"):
+            return None
+        # Prevent feedback: host_tr must not feed src_tr (e.g. child keying its own parent group bus)
+        cur = host_tr.get("parent") if isinstance(host_tr, dict) else None
+        while cur is not None:
+            if cur is src_tr:
+                return None
+            cur = cur.get("parent")
+        return src_tr
+
+    @staticmethod
+    def _build_sidechain_ace_plan(d, src_tr, sc_info, live_major, macros=None):
+        """Convert a sidechain-keyed `Compressor2`, `GlueCompressor`, `Gate`, or `MultibandDynamics` into
+        `ACE Compressor (stereo)` (`urn:ardour:a-comp#stereo`) with `Sidechain=1` (`sidech` port 9 = 1)."""
+        from hypnomix.project import als_devices as AD
+
+        clone = ET.fromstring(ET.tostring(d, encoding="unicode"))
+        for sc_tag in ("SideChain", "Sidechain"):
+            sc_el = clone.find(f"./{sc_tag}")
+            if sc_el is not None:
+                for sw_tag in ("OnOff", "On"):
+                    sw_el = sc_el.find(f"./{sw_tag}")
+                    if sw_el is not None:
+                        m_el = sw_el.find("./Manual")
+                        if m_el is not None:
+                            m_el.set("Value", "false")
+                        else:
+                            sw_el.set("Value", "false")
+        scon = clone.find("./SideChainOn/Manual")
+        if scon is not None:
+            scon.set("Value", "false")
+
+        notes = []
+        active = AD._on(d)
+        if d.tag == "Compressor2":
+            # Force Peak/RMS compressor path (not Expand) so external sidechain maps to ACE Compressor (stereo)
+            mod_el = clone.find("./Model/Manual")
+            if mod_el is not None and AD._mman(clone, "Model", 0, macros) == 2:
+                mod_el.set("Value", "0")
+                notes.append("Expand mode with external sidechain approximated on ACE Compressor (stereo)")
+            ps, summary, ns = AD.compressor(clone, macros)
+            notes.extend(ns)
+        elif d.tag == "GlueCompressor":
+            ps, summary, ns = AD.glue(clone, macros)
+            notes.extend(ns)
+        elif d.tag == "Gate":
+            thr_db = max(-60.0, min(0.0, AD._lin_to_db(AD._mman(d, "Threshold", 0.01, macros), -60.0)))
+            att = max(0.1, min(100.0, AD._mman(d, "Attack", 1.0, macros)))
+            rel = max(1.0, min(2000.0, AD._mman(d, "Release", 150.0, macros)))
+            vals = {
+                "Threshold": round(thr_db, 3), "Ratio": 10.0, "Attack": round(att, 3),
+                "Release": round(rel, 3), "Knee": 0.0, "Makeup": 0.0, "Sidechain": 1, "Enable": 1,
+            }
+            ps = [AD.Plan("ACE Compressor (stereo)", vals, active)]
+            summary = f"threshold {thr_db:.1f} dB, 10:1, attack {att:g} ms, release {rel:g} ms"
+            notes.append("sidechain Gate carried on ACE Compressor (stereo)")
+        else:  # MultibandDynamics
+            thr_vals = [AD._mman(d, f"AboveThreshold{b}", -18.0, macros) for b in ("Low", "Mid", "High") if AD._on(d, f"Active{b}", True)]
+            thr_db = max(-60.0, min(0.0, min(thr_vals) if thr_vals else -18.0))
+            att = max(0.1, min(100.0, AD._mman(d, "AttackMid", 10.0, macros)))
+            rel = max(1.0, min(2000.0, AD._mman(d, "ReleaseMid", 120.0, macros)))
+            out_g = max(0.0, min(30.0, AD._mman(d, "OutputGain", 0.0, macros)))
+            amt = min(100.0, max(0.0, AD._mman(d, "GlobalAmount", 1.0, macros) * 100.0))
+            vals = {
+                "Threshold": round(thr_db, 3), "Ratio": 4.0, "Attack": round(att, 3),
+                "Release": round(rel, 3), "Knee": 1.0, "Makeup": round(out_g, 2),
+                "Sidechain": 1, "Enable": 1,
+            }
+            if amt < 99.95:
+                vals["Mix"] = round(amt, 2)
+            ps = [AD.Plan("ACE Compressor (stereo)", vals, active)]
+            summary = f"threshold {thr_db:.1f} dB, 4:1, attack {att:g} ms, release {rel:g} ms"
+            notes.append("sidechain Multiband Dynamics approximated broadband on ACE Compressor (stereo)")
+
+        if not ps:
+            return None, "", []
+        comp_plan = ps[0]
+        comp_plan.values["Sidechain"] = 1
+        raw_gain = float(sc_info["gain"])
+        if raw_gain > 2.0:
+            boost_db = 20.0 * math.log10(raw_gain / 2.0)
+            old_thr = float(comp_plan.values.get("Threshold", -18.0))
+            comp_plan.values["Threshold"] = round(max(-60.0, min(0.0, old_thr - boost_db)), 4)
+            send_gain = 2.0
+            notes.append(f"sidechain gain +{20.0 * math.log10(raw_gain):.1f} dB matched via +6.0 dB send and -{boost_db:.1f} dB threshold offset")
+        else:
+            send_gain = max(0.0, raw_gain)
+        comp_plan._sidechain = {
+            "src_tr": src_tr,
+            "gain": send_gain,
+            "post_mixer": bool(sc_info["post_mixer"]),
+            "src_name": src_tr["name"],
+        }
+        tap_lbl = "post-fader" if sc_info["post_mixer"] else "pre-fader"
+        summary = f"{summary}, keyed from '{src_tr['name']}' ({tap_lbl})"
+        return ps, summary, notes
+
+    def _plan_route_chain(self, el, host_tr, by_live, tracks, song, is_master=False):
+        """Plan devices for `host_tr`, carrying external sidechain compressors (`Compressor2`, `GlueCompressor`,
+        `Gate`, `MultibandDynamics`) and keeping any Limiter / Mastering processor at the very end of `Master`."""
+        from hypnomix.project import als_devices as AD
+
+        plans, entries = AD.chain(el, song.get("live_major"), host_tr.get("other_auto"), tempo=self.tempo.bpm)
+        devs_el = el.find("./DeviceChain/DeviceChain/Devices") if el is not None else None
+        top_devs = list(devs_el) if devs_el is not None else []
+
+        # Re-run chain element-by-element only if any sidechain device with a valid source track is present
+        has_sc_candidate = False
+        for td in top_devs:
+            for sub_d in ([td] if td.tag in ("Compressor2", "GlueCompressor", "Gate", "MultibandDynamics")
+                          else list(td.iter())):
+                sc_info = self._extract_sc_routing(sub_d)
+                if sc_info and self._resolve_sc_source_track(sc_info, host_tr, by_live, tracks) is not None:
+                    has_sc_candidate = True
+                    break
+            if has_sc_candidate:
+                break
+
+        if has_sc_candidate and len(top_devs) == len(entries):
+            new_plans = []
+            new_entries = []
+            for td in top_devs:
+                sc_info = self._extract_sc_routing(td)
+                src_tr = self._resolve_sc_source_track(sc_info, host_tr, by_live, tracks) if sc_info else None
+                if src_tr is not None:
+                    ps, sm, ns = self._build_sidechain_ace_plan(td, src_tr, sc_info, song.get("live_major"))
+                    if ps:
+                        if not AD._on(td):
+                            ns = ["switched off in Live: carried switched off"] + ns
+                        new_plans.extend(ps)
+                        new_entries.append({
+                            "label": device_label(td),
+                            "carried": True,
+                            "to": " + ".join(p.name for p in ps),
+                            "summary": sm,
+                            "notes": ns,
+                            "tag": td.tag,
+                        })
+                        self.report["sidechains"].append(f"{host_tr.get('name', 'Master')}: {device_label(td)} keyed from {src_tr['name']}")
+                        continue
+                elif td.tag in ("AudioEffectGroupDevice", "InstrumentGroupDevice"):
+                    # Handle sidechain compressors nested inside a single-branch Audio/Instrument Rack
+                    br_tag = "AudioEffectBranch" if td.tag == "AudioEffectGroupDevice" else "InstrumentBranch"
+                    ch_path = "./DeviceChain/AudioToAudioDeviceChain/Devices" if td.tag == "AudioEffectGroupDevice" else "./DeviceChain/MidiToAudioDeviceChain/Devices"
+                    macros = AD._rack_macros(td)
+                    sel = AD._mman(td, "ChainSelector", 0.0, macros)
+                    act_brs = []
+                    for br in td.findall(f"./Branches/{br_tag}"):
+                        g_br = AD._branch_gain(br, sel, macros) if hasattr(AD, "_branch_gain") else 1.0
+                        if g_br > 1e-4:
+                            act_brs.append((g_br, list(br.find(ch_path) or [])))
+                    if len(act_brs) == 1:
+                        sub_devs = act_brs[0][1]
+                        if any(self._resolve_sc_source_track(self._extract_sc_routing(sd), host_tr, by_live, tracks) is not None for sd in sub_devs):
+                            rack_on = AD._on(td)
+                            r_plans, r_sums, r_notes = [], [], []
+                            for sd in sub_devs:
+                                sd_sc = self._extract_sc_routing(sd)
+                                sd_src = self._resolve_sc_source_track(sd_sc, host_tr, by_live, tracks) if sd_sc else None
+                                if sd_src is not None:
+                                    sps, ssm, sns = self._build_sidechain_ace_plan(sd, sd_src, sd_sc, song.get("live_major"), macros=macros)
+                                    if sps:
+                                        for sp in sps:
+                                            if not rack_on:
+                                                sp.active = False
+                                        r_plans.extend(sps)
+                                        r_sums.append(f"{device_label(sd)} -> {' + '.join(sp.name for sp in sps)} ({ssm})")
+                                        r_notes.extend(sns)
+                                        self.report["sidechains"].append(f"{host_tr.get('name', 'Master')}: {device_label(sd)} keyed from {sd_src['name']}")
+                                        continue
+                                wrap = ET.Element("Track")
+                                dc1 = ET.SubElement(wrap, "DeviceChain")
+                                dc2 = ET.SubElement(dc1, "DeviceChain")
+                                dvs = ET.SubElement(dc2, "Devices")
+                                dvs.append(sd)
+                                sps, sents = AD.chain(wrap, song.get("live_major"), host_tr.get("other_auto"), tempo=self.tempo.bpm)
+                                for sp in sps:
+                                    if not rack_on:
+                                        sp.active = False
+                                r_plans.extend(sps)
+                                for se in sents:
+                                    if se.get("carried"):
+                                        r_sums.append(f"{se['label']} -> {se['to']}")
+                                        r_notes.extend(se.get("notes") or [])
+                            if r_plans:
+                                new_plans.extend(r_plans)
+                                new_entries.append({
+                                    "label": device_label(td),
+                                    "carried": True,
+                                    "to": " + ".join(p.name for p in r_plans),
+                                    "summary": "; ".join(r_sums),
+                                    "notes": r_notes,
+                                    "tag": td.tag,
+                                })
+                                continue
+                wrap = ET.Element(el.tag)
+                nm_el = el.find("./Name")
+                if nm_el is not None:
+                    wrap.append(ET.fromstring(ET.tostring(nm_el, encoding="unicode")))
+                dc1 = ET.SubElement(wrap, "DeviceChain")
+                dc2 = ET.SubElement(dc1, "DeviceChain")
+                dvs = ET.SubElement(dc2, "Devices")
+                dvs.append(td)
+                sub_p, sub_e = AD.chain(wrap, song.get("live_major"), host_tr.get("other_auto"), tempo=self.tempo.bpm)
+                new_plans.extend(sub_p)
+                new_entries.extend(sub_e)
+            plans, entries = new_plans, new_entries
+
+        if is_master and len(plans) > 1:
+            def _master_rank(p):
+                txt = f"{getattr(p, 'name', '')} {getattr(p, 'label', '')}"
+                if getattr(p, "name", "") == "Hypnomix Limiter" or re.search(r"\b(limit(er)?|brickwall)\b", txt, re.I):
+                    return 2
+                if re.search(r"\b(maxim[iu]z(er)?|master(ing)?|loudness|clipper)\b", txt, re.I):
+                    return 1
+                return 0
+
+            plans = [p for _, p in sorted(enumerate(plans), key=lambda ip: (_master_rank(ip[1]), ip[0]))]
+            if len(entries) > 1:
+                def _entry_rank(ent):
+                    if not ent.get("carried"):
+                        return 0
+                    txt = f"{ent.get('to', '')} {ent.get('label', '')}"
+                    if ent.get("tag") == "Limiter" or "Hypnomix Limiter" in txt or re.search(r"\b(limit(er)?|brickwall)\b", txt, re.I):
+                        return 2
+                    if re.search(r"\b(maxim[iu]z(er)?|master(ing)?|loudness|clipper)\b", txt, re.I):
+                        return 1
+                    return 0
+
+                entries = [e for _, e in sorted(enumerate(entries), key=lambda ie: (_entry_rank(ie[1]), ie[0]))]
+                if len(song.get("main_devices") or []) == len(entries):
+                    song["main_devices"] = [e["label"] + ("" if "switched off in Live" not in " ".join(e.get("notes") or []) else " (off)")
+                                            for e in entries]
+
+        return plans, entries
+
+    def _wire_sidechains(self, all_routes, start_slot=0):
+        """Wire `<Processor type="sidechain">` inside sidechained `ACE Compressor (stereo)` processors and
+        insert pre-fader `<Processor type="send" role="Send">` feeds on their source tracks."""
+        send_slot = int(start_slot)
+        sc_num = 0
+        for host_tr in all_routes:
+            host_rt = host_tr.get("route_el")
+            if host_rt is None:
+                continue
+            for plan in host_tr.get("plans") or ():
+                sc = getattr(plan, "_sidechain", None)
+                proc_el = getattr(plan, "_proc_el", None)
+                if not sc or proc_el is None:
+                    continue
+                src_tr = sc["src_tr"]
+                if src_tr.get("_active_stem_track") is not None:
+                    src_tr = src_tr["_active_stem_track"]
+                elif src_tr.get("kind") == "midi" and not (src_tr.get("_inst") or src_tr.get("_default_kit")):
+                    if src_tr.get("_stem_track") is not None:
+                        src_tr = src_tr["_stem_track"]
+                src_rt = src_tr.get("route_el")
+                if src_rt is None or src_rt is host_rt:
+                    continue
+
+                send_slot += 1
+                sc_num += 1
+                sc_io_name = f"SC {host_tr['ardour_name']}/{plan.name} {sc_num}"
+                send_name = f"send {send_slot}"
+                eff_gain = min(2.0, max(0.0, float(sc["gain"])))
+
+                # 1. Sidechain IO processor inside the compressor's <Processor type="lv2">
+                sc_proc = sub(
+                    proc_el, "Processor",
+                    id=self.ids(), name=sc_io_name, active=1,
+                    user_latency=0, use_user_latency=0,
+                    own_input=1, own_output=1, type="sidechain",
+                )
+                sc_io = sub(sc_proc, "IO", name=sc_io_name, id=self.ids(), direction="Input", default_type="audio")
+                sc_port = sub(sc_io, "Port", name=f"{sc_io_name}/audio_in 1", type="audio", direction="Input")
+                sub(sc_port, "Connection", other=f"{send_name}/audio_out 1")
+                sub(sc_port, "Connection", other=f"{send_name}/audio_out 2")
+
+                # 2. Pre-fader (or post-fader if Post Mixer) <Processor type="send"> on source route
+                snd_proc = ET.Element("Processor", {
+                    "id": str(self.ids()),
+                    "name": send_name,
+                    "active": "1",
+                    "user-latency": "0",
+                    "use-user-latency": "0",
+                    "own-input": "1",
+                    "own-output": "1",
+                    "type": "send",
+                    "role": "Send",
+                    "bitslot": str(send_slot),
+                    "selfdestruct": "1",
+                })
+                snd_io = sub(
+                    snd_proc, "IO",
+                    name=send_name, id=self.ids(), direction="Output", default_type="audio",
+                    pretty_name=f"SC {src_tr['ardour_name']} ({send_slot})",
+                )
+                for ch_idx in (1, 2):
+                    sp_el = sub(snd_io, "Port", name=f"{send_name}/audio_out {ch_idx}", type="audio", direction="Output")
+                    sub(sp_el, "Connection", other=f"{sc_io_name}/audio_in 1")
+                snd_au = sub(snd_proc, "Automation")
+                alist(snd_au, self.ids, "bus-send-level", None, "Exponential", play=False, default=f"{eff_gain:.12g}")
+                snd_sh = sub(snd_proc, "PannerShell", bypassed=0, user_panner="", linked_to_route=1)
+                sub(snd_sh, "Panner", uri="http://ardour.org/plugin/panner_2in2out", type="Equal Power Stereo")
+                self.pannable(snd_proc, 0.0)
+                sub(snd_proc, "Controllable", name="polarity-invert", id=self.ids(), flags="Toggle", value=0)
+                sub(snd_proc, "Controllable", name="gaincontrol", id=self.ids(), flags="GainLike,InlineControl",
+                    value=f"{eff_gain:.12g}")
+
+                children = list(src_rt)
+                amp_idx = next((idx for idx, ch in enumerate(children)
+                                if ch.tag == "Processor" and ch.get("type") == "amp"), None)
+                if amp_idx is not None:
+                    insert_at = (amp_idx + 1) if sc.get("post_mixer") else amp_idx
+                    src_rt.insert(insert_at, snd_proc)
+                else:
+                    src_rt.append(snd_proc)
 
     def stem_region(self, tr, playlist, sources_el, regions_el, srcs):
         path = tr["_stem_path"]
@@ -1699,7 +2966,13 @@ class Writer:
         self.src_ids = {}
         self.midi_names = set()
         self.layer = 0
+        tmp_stem_dir = Path(tempfile.mkdtemp(prefix="hypnomix-midi-stems-"))
+        try:
+            return self._build_session(song, out, audio_dir, midi_dir, srcs, tmp_stem_dir)
+        finally:
+            shutil.rmtree(tmp_stem_dir, ignore_errors=True)
 
+    def _build_session(self, song, out, audio_dir, midi_dir, srcs, tmp_stem_dir):
         root = ET.Element("Session", version="7004", sample_rate=str(self.sr))
         root.attrib = {"version": "7004", "sample-rate": str(self.sr), "name": self.name,
                        "uuid": str(uuid.uuid4()), "session-range-is-free": "1"}
@@ -1719,9 +2992,19 @@ class Writer:
         sub(root, "UnusedPlaylists")
         groups_el = sub(root, "RouteGroups")
 
+        tracks = song["tracks"]
+        arr_end = 0.0
+        for tr in tracks:
+            tr["_main_clips"] = list(tr["clips"])
+            for c in tr["clips"]:
+                eb = _v(c, "./CurrentEnd", float)
+                if eb is not None and eb > arr_end:
+                    arr_end = eb
+        song["arrangement_end_beat"] = arr_end
+        filler_beat = self._prepare_post_loop_filler(tracks) if self.post_loop_filler else None
+
         # names Ardour can use, unique
         used = {"Master"}
-        tracks = song["tracks"]
         self.add_mpe_extras(tracks)
         for tr in tracks:
             base = legal(tr["name"])
@@ -1736,9 +3019,9 @@ class Writer:
                                             f"({'later' if v > 0 else 'earlier'} than the others in Live)")
         for tr in tracks + [dict(self.song["main"], name="Main track")]:
             self.mixer_extras(tr)
-        by_live = {tr["live_id"]: tr for tr in tracks}
+        by_live = {str(tr["live_id"]): tr for tr in tracks if tr.get("live_id") is not None}
         for tr in tracks:
-            tr["parent"] = by_live.get(tr["group"]) if tr["group"] not in (None, "-1") else None
+            tr["parent"] = by_live.get(str(tr["group"])) if tr["group"] not in (None, "-1") else None
 
         # groups: a bus when the group does something to the sound of its own
         for tr in tracks:
@@ -1759,7 +3042,8 @@ class Writer:
                 p = p["parent"]
             return p
 
-        master = dict(song["main"], ardour_name="Master", colour=None, rid=self.ids(), inputs={}, devices=[])
+        master = dict(song["main"], name="Master", ardour_name="Master", kind="master", colour=None,
+                      rid=self.ids(), inputs={}, devices=[])
         # devices HypnoMix Studio's own plug-ins can take (`als_devices.py`) and the installed VST3 / AU plug-ins
         # (`als_plugins.py`): planned per route, listed in the report. A MIDI track gets its chain only when it holds a
         # plug-in instrument (the rest of a MIDI track's devices are not carried).
@@ -1771,15 +3055,210 @@ class Writer:
             if (tr.get("kind") == "group" and not tr.get("bus")) or el is None:
                 tr["plans"], tr["device_entries"] = [], []
                 continue
-            tr["plans"], tr["device_entries"] = AD.chain(el, song.get("live_major"), tr.get("other_auto"))
+            tr["plans"], tr["device_entries"] = self._plan_route_chain(
+                el, tr, by_live, tracks, song, is_master=(tr is master)
+            )
             if tr.get("kind") == "midi":
+                tr["_midi_fx"] = _collect_midi_effects(el)
+                devs_el = el.find("./DeviceChain/DeviceChain/Devices")
+                if devs_el is not None and len(devs_el) == len(tr["device_entries"]):
+                    for sub_d, ent in zip(list(devs_el), tr["device_entries"]):
+                        if sub_d.tag == "DrumGroupDevice":
+                            ent["tag"] = sub_d.tag
+                        elif sub_d.tag in ("MidiPitcher", "MidiVelocity") and _v(sub_d, "./On/Manual", _true, True):
+                            sm, lbl_ovr = _describe_midi_fx(sub_d)
+                            if lbl_ovr:
+                                ent["label"] = lbl_ovr
+                            ent["carried"] = True
+                            ent["to"] = "applied to MIDI notes"
+                            ent["summary"] = sm
+                            ent["tag"] = sub_d.tag
                 if any(getattr(p, "instrument", False) for p in tr["plans"]):
                     tr["_inst"] = True
-                else:
-                    tr["plans"], tr["device_entries"] = [], []
             if tr.get("_extra"):
                 tr["device_entries"] = []                  # listed once, on the original
         song["main_entries"] = master["device_entries"]
+
+        built_kits_by_live_id = {}
+        als_dir = song.get("project") or song["path"].parent
+        for tr in tracks:
+            if tr["kind"] == "group" and not tr["bus"]:
+                continue
+            if tr["kind"] == "midi" and not tr.get("_inst"):
+                from hypnomix.project import drum_kit as DK
+                from hypnomix.project import live_mpe as LM
+                if tr.get("_plain"):
+                    lid = str(tr.get("live_id") or "")
+                    base_id = lid[:-len("-simple")] if lid.endswith("-simple") else ""
+                    k_info = built_kits_by_live_id.get(base_id)
+                    if k_info:
+                        tr["_default_kit"] = k_info["kit_rel"]
+                        tr["_kit_kind"] = k_info["kit_kind"]
+                        if k_info.get("label"):
+                            tr["_default_kit_label"] = k_info["label"]
+                    else:
+                        tr["plans"] = []
+                        tr["_no_audio_out"] = True
+                else:
+                    has_mpe = _track_has_mpe_expr(tr)
+                    use_sfizz = DK.sfizz_available()
+                    pads = DK.extract_ableton_drum_pads(tr.get("el"), include_synth_pads=bool(use_sfizz))
+                    if pads or DK.is_drum_track(tr):
+                        try:
+                            stem_cand, _, _ = self.find_track_stem(tr)
+                            tl_notes = self._track_timeline_notes_sec(tr) if stem_cand is not None else None
+                            built_sfz = (
+                                LM.build_faithful_drum_sfz(
+                                    out, tr["ardour_name"], pads, als_dir=als_dir, mpe=has_mpe,
+                                    track_el=tr.get("el"), stem_path=stem_cand, timeline_notes=tl_notes,
+                                )
+                                if (pads and use_sfizz) else None
+                            )
+                            if built_sfz:
+                                kit_rel, n_ok, n_tot, n_undec, n_sliced = built_sfz
+                                n_syn = max(0, n_undec - n_sliced)
+                                tr["_default_kit"] = kit_rel
+                                tr["_kit_kind"] = "ableton_sfz_drum"
+                                if n_undec > 0 or n_ok < n_tot:
+                                    tr["_drum_needs_stem_playback"] = True
+                                if has_mpe:
+                                    tr["_mpe_drum"] = True
+                                if n_undec == 0:
+                                    tr["_default_kit_label"] = (
+                                        f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton kit samples, MPE sampler)"
+                                        if has_mpe else f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton kit samples)"
+                                    )
+                                elif n_sliced > 0:
+                                    tr["_default_kit_label"] = (
+                                        f"{tr['ardour_name']} ({n_ok}/{n_tot} pads, {n_sliced} stem-sliced, {n_syn} synthesized, MPE sampler)"
+                                        if has_mpe else f"{tr['ardour_name']} ({n_ok}/{n_tot} pads, {n_sliced} stem-sliced, {n_syn} synthesized)"
+                                    )
+                                else:
+                                    tr["_default_kit_label"] = (
+                                        f"{tr['ardour_name']} ({n_ok}/{n_tot} pads, {n_syn} synthesized, MPE sampler)"
+                                        if has_mpe else f"{tr['ardour_name']} ({n_ok}/{n_tot} pads, {n_syn} synthesized)"
+                                    )
+                                for ent in tr.get("device_entries", ()):
+                                    if ent.get("tag") == "DrumGroupDevice" or ent.get("label") == "Drum Rack":
+                                        ent["carried"] = True
+                                        ent["to"] = "sfizz MPE drum sampler (.sfz)" if has_mpe else "sfizz drum sampler (.sfz)"
+                                        extra_bits = []
+                                        if n_sliced:
+                                            extra_bits.append(f"{n_sliced} sliced from stem")
+                                        if n_syn:
+                                            extra_bits.append(f"{n_syn} synthesized")
+                                        ent["summary"] = f"{n_ok}/{n_tot} pads" + (f" ({', '.join(extra_bits)})" if extra_bits else "")
+                                if (
+                                    not tr.get("plans")
+                                    and re.search(r"(vintage|acoustic|dust|vinyl|lofi|soul|neo)", tr["name"], re.I)
+                                ):
+                                    tr["plans"].append(AD.Plan(
+                                        "Hypnomix Saturator",
+                                        {"Drive": 1.5, "Curve": 1, "Output": 0.0, "Mix": 25.0, "Enable": 1},
+                                        True,
+                                    ))
+                                built_kits_by_live_id[str(tr.get("live_id") or "")] = {
+                                    "kit_rel": kit_rel,
+                                    "kit_kind": "ableton_sfz_drum",
+                                    "label": tr["_default_kit_label"],
+                                }
+                            else:
+                                any_unreadable = False
+                                sliced_map = (
+                                    LM.slice_isolated_stem_hits(stem_cand, tl_notes or (), {p[0] for p in pads})
+                                    if stem_cand is not None else {}
+                                )
+                                clean_pads = []
+                                from hypnomix.app import daw_sounds
+                                kit_style = "dusty" if re.search(r"(fly|allee|swing|chop|lofi|vinyl|dust|vintage|soul|neo)", tr["name"], re.I) else "clean"
+                                for p_idx, item in enumerate(pads):
+                                    mn = item[0]
+                                    meta_i = dict(item[4]) if len(item) >= 5 and isinstance(item[4], dict) else {}
+                                    if meta_i.get("synth_pad"):
+                                        any_unreadable = True
+                                        rdata = None
+                                    else:
+                                        _, rdata, _ = LM.resolve_sample_path(item[1], item[2], als_dir=als_dir)
+                                        if rdata is None:
+                                            any_unreadable = True
+                                    if rdata is None:
+                                        if mn in sliced_map:
+                                            hit_st, hit_sr = sliced_map[mn]
+                                        else:
+                                            semi_i = float(meta_i.get("transpose_semi", 0.0)) + float(meta_i.get("transpose_cents", 0.0)) / 100.0
+                                            hit_st = DK._synth_pad_stereo_f32(daw_sounds, item[3], mn, semi=semi_i, kit_style=kit_style, meta=meta_i)
+                                            hit_sr = daw_sounds.SR
+                                        if hit_st is not None and len(hit_st) >= 32:
+                                            fb_wav = tmp_stem_dir / f"fb_pad_{tr['live_id']}_{mn}_{p_idx}.wav"
+                                            sf.write(str(fb_wav), hit_st, hit_sr, subtype="PCM_24")
+                                            fb_meta = dict(meta_i, synth_pad=False, sample_start=None, sample_end=None, parts=None)
+                                            clean_pads.append((mn, str(fb_wav), fb_wav.name, item[3], fb_meta))
+                                        continue
+                                    clean_pads.append(item)
+                                built = DK.build_ableton_drum_kit(out, tr["ardour_name"], clean_pads, als_dir=als_dir) if clean_pads else None
+                                if built:
+                                    kit_rel, n_ok, _n_clean = built
+                                    n_tot = len(pads)
+                                    tr["_default_kit"] = kit_rel
+                                    tr["_kit_kind"] = "ableton_drum"
+                                    if any_unreadable or n_ok < n_tot:
+                                        tr["_drum_needs_stem_playback"] = True
+                                    tr["_default_kit_label"] = f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton kit samples)"
+                                    self.report["drum_kits"].append(f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton samples)")
+                                else:
+                                    DK.ensure_session_kit(out)
+                                    tr["_default_kit"] = DK.DEFAULT_KIT_REL
+                                    tr["_kit_kind"] = "default_drum"
+                                    tr["_drum_needs_stem_playback"] = True
+                                    self.report["drum_kits"].append(tr["ardour_name"])
+                                built_kits_by_live_id[str(tr.get("live_id") or "")] = {
+                                    "kit_rel": tr["_default_kit"],
+                                    "kit_kind": tr["_kit_kind"],
+                                    "label": tr.get("_default_kit_label") or DK.DEFAULT_KIT_LABEL,
+                                }
+                        except RuntimeError as e:
+                            tr["_default_kit_fallback"] = str(e)
+                            tr["_drum_needs_stem_playback"] = True
+                            self.report["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
+                            tr["plans"] = []
+                            tr["device_entries"] = [
+                                ent if ent.get("tag") in ("MidiPitcher", "MidiVelocity") and ent.get("carried")
+                                else dict(ent, carried=False, to="", summary="", notes=[])
+                                for ent in tr["device_entries"]
+                            ]
+                            tr["_no_audio_out"] = True
+                    else:
+                        sparts = DK.extract_ableton_sampler_parts(tr.get("el"))
+                        built_s = DK.build_ableton_sampler_kit(out, tr["ardour_name"], sparts, als_dir=als_dir) if sparts else None
+                        if built_s:
+                            kit_rel, n_ok, n_tot = built_s
+                            tr["_default_kit"] = kit_rel
+                            tr["_kit_kind"] = "sampler"
+                            tr["_default_kit_label"] = f"{tr['ardour_name']} ({n_ok}/{n_tot} Simpler/Sampler)"
+                            built_kits_by_live_id[str(tr.get("live_id") or "")] = {
+                                "kit_rel": kit_rel, "kit_kind": "sampler", "label": tr["_default_kit_label"],
+                            }
+                        else:
+                            st = _find_stock_synth_tag(tr.get("el"))
+                            if st:
+                                kit_rel, voice = DK.build_stock_synth_kit(out, tr["ardour_name"], st)
+                                tr["_default_kit"] = kit_rel
+                                tr["_kit_kind"] = "synth"
+                                tr["_default_kit_label"] = f"{tr['ardour_name']} ({DEVICE_NAMES.get(st, st)} -> {voice} synth)"
+                                built_kits_by_live_id[str(tr.get("live_id") or "")] = {
+                                    "kit_rel": kit_rel, "kit_kind": "synth", "label": tr["_default_kit_label"],
+                                }
+                            else:
+                                tr["plans"] = []
+                                tr["device_entries"] = [
+                                    ent if ent.get("tag") in ("MidiPitcher", "MidiVelocity") and ent.get("carried")
+                                    else dict(ent, carried=False, to="", summary="", notes=[])
+                                    for ent in tr["device_entries"]
+                                ]
+                                tr["_no_audio_out"] = True
+
+        if self.dry_midi_stems:
+            self._insert_dry_midi_stem_tracks(tracks, used, tmp_stem_dir)
 
         master_ins = {0: [], 1: []}
         bus_ins = {}
@@ -1787,35 +3266,17 @@ class Writer:
         for tr in tracks:
             if tr["kind"] == "group" and not tr["bus"]:
                 continue
-            if tr["kind"] == "midi" and not tr.get("_inst"):
-                from hypnomix.project import drum_kit as DK
-                pads = DK.extract_ableton_drum_pads(tr.get("el"))
-                if pads or DK.is_drum_track(tr):
-                    try:
-                        als_dir = song.get("project") or (Path(song["als"]).parent if song.get("als") else None)
-                        built = DK.build_ableton_drum_kit(out, tr["ardour_name"], pads, als_dir=als_dir) if pads else None
-                        if built:
-                            kit_rel, n_ok, n_tot = built
-                            tr["_default_kit"] = kit_rel
-                            tr["_default_kit_label"] = f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton kit samples)"
-                            self.report["drum_kits"].append(f"{tr['ardour_name']} ({n_ok}/{n_tot} Ableton samples)")
-                        else:
-                            DK.ensure_session_kit(out)
-                            tr["_default_kit"] = DK.DEFAULT_KIT_REL
-                            self.report["drum_kits"].append(tr["ardour_name"])
-                    except RuntimeError as e:
-                        tr["_default_kit_fallback"] = str(e)
-                        self.report["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
-                        out_of[tr["ardour_name"]] = None
-                        continue
-                else:
-                    out_of[tr["ardour_name"]] = None
-                    continue
+            if tr.get("_no_audio_out"):
+                out_of[tr["ardour_name"]] = None
+                continue
             target = tr["output"] or ""
-            if tr["kind"] != "return" and target and not (target.startswith("AudioOut/GroupTrack") or
-                                                         target.startswith("AudioOut/Main") or
-                                                         target.startswith("AudioOut/Master") or
-                                                         target == "AudioOut/None"):
+            if tr["kind"] != "return" and not tr.get("_extra") and target and not (
+                target.startswith("AudioOut/GroupTrack")
+                or target.startswith("AudioOut/Main")
+                or target.startswith("AudioOut/Master")
+                or target == "AudioOut/None"
+                or target.startswith("MidiOut/")
+            ):
                 self.report["notes"].append(f"{tr['name']}: Live sends its output to {target!r}; here it feeds "
                                             f"the {'group' if dest(tr) else 'master'} like the others: check it")
             # a track in a group whose output Live sets to the Main track skips the group
@@ -1863,7 +3324,7 @@ class Writer:
                 k["route_group"] = tr["ardour_name"]
 
         # routes, in Live's order (master first)
-        self.route(routes, master, "master", 0, None)
+        master["route_el"] = self.route(routes, master, "master", 0, None)
         order = 1
         for tr in tracks:
             kind = tr["kind"]
@@ -1885,20 +3346,30 @@ class Writer:
                 else:
                     tr["regions"] = self.midi_regions(tr, pl, sources_el, midi_dir)
 
+        self._wire_sidechains([master] + tracks, start_slot=slot)
+
+        group_folded = {}
         for tr in tracks:
+            if tr.get("kind") == "group":
+                folded = bool(tr.get("folded", False))
+                group_folded[tr["ardour_name"]] = folded
+                if tr.get("rid"):
+                    group_folded[str(tr["rid"])] = folded
+                elif tr.get("rg_id"):
+                    group_folded[str(tr["rg_id"])] = folded
             if tr.get("rg_id"):
                 kids = [k for k in tracks if k["parent"] is tr and k.get("rid")]
                 rgba = (LIVE_COLOURS[tr["colour"]] << 8 | 0xFF) if tr.get("colour") is not None and \
                     0 <= tr["colour"] < len(LIVE_COLOURS) else 0
                 g = sub(groups_el, "RouteGroup", id=tr["rg_id"], rgba=rgba, used_to_share_gain=0, name=tr["ardour_name"],
-                        relative=1, active=1, hidden=1, gain=0, mute=0, solo=0, recenable=1, select=1,
-                        route_active=1, color=0, monitoring=1, group_master_number=-1,
+                        relative=1, active=1, hidden=int(bool(tr.get("folded", False))), gain=0, mute=0, solo=0,
+                        recenable=1, select=1, route_active=1, color=0, monitoring=1, group_master_number=-1,
                         routes=" ".join(k["rid"] for k in kids) + " ")
                 g.set("sursend_enable", "1")
                 if tr.get("bus"):
                     g.set("subgroup-bus", tr["rid"])
 
-        # session range, tempo map
+        # filler marker, session range, tempo map
         end = 0.0
         for pl in playlists.iter("Region"):
             L, at = pl.get("length").split("@")
@@ -1906,6 +3377,11 @@ class Writer:
                 end = max(end, (int(L[1:]) + int(at[1:])) / SCPS)
             else:
                 end = max(end, self.tempo.seconds((int(L[1:]) + int(at[1:])) / TICKS))
+        if filler_beat is not None:
+            t_fill = max(0.0, self.tempo.seconds(filler_beat))
+            sub(locations, "Location", id=self.ids(), name="Filler (Outside Loop)", start=a(t_fill), end=a(t_fill),
+                flags="IsMark", locked=0, timestamp=0, cue=0)
+            end = max(end, t_fill)
         sub(locations, "Location", id=self.ids(), name="session", start="a0", end=a(max(end, 1.0)),
             flags="IsSessionRange", locked=0, timestamp=0, cue=0)
         self.tempo_map(root)
@@ -1917,6 +3393,8 @@ class Writer:
         # (Locations, Sources) treat every child as an element
         f = out / f"{self.name}.ardour"
         atomic.write_text(f, '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n",
+                          backup=False)
+        atomic.write_text(out / "daw-meta.json", json.dumps({"groupFolded": group_folded}, indent=2) + "\n",
                           backup=False)
         self.master = master
         return f
@@ -2036,19 +3514,24 @@ def report_md(song, w, f, sr):
               *[f"- `{x}` ({w.outside[x]} clip(s))" for x in shown],
               *([f"- ... and {len(w.outside) - 40} more"] if len(w.outside) > 40 else []), ""]
     if w.report["mpe_tracks"]:
-        L += ["## MPE tracks", "",
-              "These MIDI tracks carry per-note expression (MPE) that only an MPE instrument plays. Each got a MUTED "
-              "plain copy (notes on one channel, no MPE) named \"(simple)\", with the same regions, instrument, "
-              "fader, pan and sends, to switch on for an instrument that is not MPE.", ""]
+        L += ["## MPE tracks", ""]
+        if any(r.get("simple_made") for r in w.report["mpe_tracks"]):
+            L += ["These MIDI tracks carry per-note expression (MPE) that only an MPE instrument plays. Tracks without "
+                  "a stem got a MUTED plain copy (notes on one channel, no MPE) named \"(simple)\", with the same "
+                  "regions, instrument, fader, pan and sends, to switch on for an instrument that is not MPE.", ""]
+        else:
+            L += ["These MIDI tracks carry per-note expression (MPE).", ""]
         for r in w.report["mpe_tracks"]:
             if r["stem_file"]:
-                what = (f"stem `{r['stem_file']}` used (audio track \"{r['name']} (stem)\", from bar 1, fader 0 dB, "
+                st_nm = r.get("stem_track") or f"{r['name']} (stem)"
+                what = (f"stem `{r['stem_file']}` used (audio track \"{st_nm}\", from bar 1, fader 0 dB, "
                         f"same sends); the MPE MIDI track is muted so it is not doubled")
             else:
                 what = ("no stem" + (f" ({r['why']})" if r["why"] else "") + "; the MPE track plays as it is. To hear it "
                         "as Live played it, export this track from Live (full length from the song start) and import "
                         "again with `--stems <folder>`, the file named after the track")
-            L.append(f"- **{r['name']}**: simple copy made (muted); {what}.")
+            prefix = "simple copy made (muted); " if r.get("simple_made") else ""
+            L.append(f"- **{r['name']}**: {prefix}{what}.")
         L.append("")
     L += ["## Tracks", "", "| # | Track | Kind | Here | Fader | Regions | Live devices (carried ones say what as) | Other |",
           "|---|---|---|---|---|---|---|---|"]
@@ -2056,7 +3539,14 @@ def report_md(song, w, f, sr):
         here = {"audio": "audio track", "midi": "MIDI track (plug-in instrument)" if tr.get("_inst") else "MIDI track (no instrument)", "return": "bus + aux sends",
                 "group": "route group + bus" if tr.get("bus") else "route group only"}[tr["kind"]]
         if tr["kind"] == "midi" and tr.get("_default_kit"):
-            here = "MIDI track (default drum kit)"
+            kk = tr.get("_kit_kind")
+            here = "MIDI track (Simpler/Sampler)" if kk == "sampler" else (
+                "MIDI track (stock synth)" if kk == "synth" else (
+                    "MIDI track (sfizz MPE drum sampler)" if kk == "ableton_sfz_drum" and tr.get("_mpe_drum") else (
+                        "MIDI track (sfizz drum sampler)" if kk == "ableton_sfz_drum" else "MIDI track (default drum kit)"
+                    )
+                )
+            )
         if tr.get("parent"):
             here += f", in {tr['parent']['name']}"
         other = []
@@ -2110,7 +3600,10 @@ def report_md(song, w, f, sr):
           "sounds a little different from Live's playback of the same clip.", ""] if w.report["warped"] else []
     from hypnomix.project import drum_kit as DK
     L += DK.report_section(w.report.get("drum_kits", []), w.report.get("drum_kit_fallback", []))
-    for key, title in (("missing", "Missing or unreadable audio (left out)"),
+    for key, title in (("midi_stems", "MIDI companion audio stems"),
+                       ("sidechains", "Sidechain relationships carried"),
+                       ("filler", "Outside-loop filler material placed after loop brace"),
+                       ("missing", "Missing or unreadable audio (left out)"),
                        ("clamped", "Clips longer than their file"),
                        ("uncarried_env", "Clip envelopes not carried"), ("notes", "Check these")):
         if w.report[key]:
@@ -2148,7 +3641,7 @@ def _move_up(tmp, out):
         raise
 
 
-def convert(als, out, sr=None, log=print, stems=None):
+def convert(als, out, sr=None, log=print, stems=None, dry_midi_stems=False, post_loop_filler=False):
     """Make the new session at `out`. It is built in a hidden folder next to `out` and renamed into place at the end:
     on any failure nothing is left behind (`out` is not created). Returns (the .ardour file, the report, the Writer)."""
     als = Path(als).expanduser().resolve()
@@ -2186,7 +3679,8 @@ def convert(als, out, sr=None, log=print, stems=None):
     except OSError as e:
         _remove_empty(made)
         raise SystemExit(f"{out}: cannot be created here ({e.strerror or e}); choose a folder you can write to") from e
-    w = Writer(song, tmp, rate, log, name=out.name, stems=stems)
+    w = Writer(song, tmp, rate, log, name=out.name, stems=stems,
+               dry_midi_stems=dry_midi_stems, post_loop_filler=post_loop_filler)
     try:
         f_tmp = w.build()
         atomic.write_text(tmp / "IMPORT-REPORT.md", report_md(song, w, out / f_tmp.name, rate), backup=False)
@@ -2250,8 +3744,31 @@ def main(argv=None):
 
 
 
+def _track_has_mpe_expr(tr):
+    """True when `tr` is a MIDI track with per-note MPE expression (in arrangement or session clips) or an MPE Drum Rack."""
+    if not isinstance(tr, dict) or tr.get("kind") != "midi":
+        return False
+    from hypnomix.project import live_mpe as LM
+    for c in tr.get("clips") or ():
+        try:
+            expr, _ = LM.clip_expression(c)
+            if expr:
+                return True
+        except ValueError:
+            continue
+    el = tr.get("el")
+    if el is not None and el.find(".//DrumGroupDevice") is not None:
+        if el.find(".//PerNoteEventList/Events/PerNoteEvent") is not None:
+            return True
+        if re.search(r"\bmpe\b", str(tr.get("name") or ""), re.I):
+            return True
+    return False
+
+
 def _drum(tr):
-    """A MIDI drum track with no carried instrument (it gets the default kit): its notes are written plainly."""
+    """A MIDI drum track with no MPE-capable instrument (it gets the default kit): its notes are written plainly."""
+    if tr.get("_inst") or tr.get("_mpe_drum"):
+        return False
     from hypnomix.project import drum_kit as DK
     return DK.is_drum_track(tr)
 

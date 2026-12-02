@@ -72,15 +72,18 @@ class TestHypnoMix11Plugins(unittest.TestCase):
         self.assertIn("align-content: flex-start;", app_css)
 
     def test_6_turnaround_m4l_7_presets(self):
-        expected = ("subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break")
+        expected = (
+            "subtle_groove", "club_build", "dub_throw", "glitch_hop", "trance_lift", "vinyl_dj", "wild_break",
+            "classic_snare_roll", "reverse_suck_back", "tape_stop_drop", "echo_throw_randomizer",
+            "ping_pong_scatter", "tape_echo_throws", "spiral_echo_riser", "gate_jet_turn", "four_bar_pocket_fill",
+        )
         self.assertEqual(TD.PRESET_NAMES, expected)
         preset_ctrls = [c for c in TD.controls() if c["param"] == "preset"]
         self.assertEqual(len(preset_ctrls), 1)
         self.assertEqual(preset_ctrls[0]["cls"], "live.menu")
         enum = preset_ctrls[0]["sat"]["valueof"]["parameter_enum"]
         self.assertEqual(enum[0], "Custom")
-        self.assertEqual(len(enum), 8)
-        self.assertNotIn("Param preset(", TD.GEN)
+        self.assertEqual(len(enum), 17)
         patch = TD.build_patch({"patcher": {
             "boxes": [
                 {"box": {"id": "obj-1", "maxclass": "newobj", "text": "plugin~", "numinlets": 2, "numoutlets": 2}},
@@ -88,6 +91,7 @@ class TestHypnoMix11Plugins(unittest.TestCase):
             ],
             "lines": [],
         }})
+        self.assertFalse(any(str(b["box"].get("text", "")).startswith("gen~") for b in patch["patcher"]["boxes"]))
         edges = {(l["patchline"]["source"][0], l["patchline"]["destination"][0]) for l in patch["patcher"]["lines"]}
         self.assertIn(("c-preset", "p-in-gate"), edges)
         self.assertIn(("p-in-gate", "p-trig"), edges)

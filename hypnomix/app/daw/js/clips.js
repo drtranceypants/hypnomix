@@ -73,8 +73,23 @@
   function editSceneName(scnEl, idx, currentName) {
     if (scnEl.classList.contains('editing')) return;
     scnEl.classList.add('editing');
+    const prevPos = scnEl.style ? scnEl.style.position : '';
+    const compPos = typeof getComputedStyle === 'function' ? getComputedStyle(scnEl).position : '';
+    const setRel = !!(scnEl.style && (!compPos || compPos === 'static'));
+    if (setRel) scnEl.style.position = 'relative';
     const inp = h('input.scene-edit', {
       type: 'text', value: currentName, 'aria-label': 'Edit scene ' + (idx + 1) + ' name',
+      style: {
+        position: 'absolute',
+        left: '4px',
+        right: '4px',
+        top: '2px',
+        bottom: '2px',
+        width: 'calc(100% - 8px)',
+        height: 'calc(100% - 4px)',
+        boxSizing: 'border-box',
+        zIndex: '3',
+      },
       onclick: (e) => e.stopPropagation(),
       onkeydown: (e) => {
         e.stopPropagation();
@@ -89,6 +104,7 @@
       done = true;
       const val = inp.value;
       scnEl.classList.remove('editing');
+      if (setRel && scnEl.style) scnEl.style.position = prevPos;
       inp.remove();
       if (commit && val.trim() && val.trim() !== currentName) HX.renameScene(idx, val);
     };
@@ -100,11 +116,60 @@
   HX.mountSession = function () {
     root = HX.$('#viewSession');
     root.innerHTML = '';
-    grid = h('div.sg');
+    grid = h('div.sg.sg-grid');
     mix = h('div.sg-mix');
     strip = h('div.cue-strip');
     propsPanel = h('div.cue-props', { role: 'region', 'aria-label': 'Selected cue slot settings' });
     propsPanel.hidden = true;
+    const mixBounds = () => {
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+      const djHost = inDjHost();
+      const sesH = (root && root.clientHeight) || 0;
+      if (djHost) {
+        const minH = 48;
+        const maxH = sesH > 0 ? Math.max(56, Math.min(260, Math.floor(sesH - 110))) : 140;
+        return [minH, Math.max(minH, maxH)];
+      }
+      const minH = Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
+      const maxH = sesH > 0 ? Math.max(104, Math.min(260, Math.floor(sesH - 110))) : 260;
+      return [minH, Math.max(minH, maxH)];
+    };
+    const applyMixHeight = (rawH, save) => {
+      if (!root || !root.style || !root.style.setProperty) return null;
+      const [minH, maxH] = mixBounds();
+      const nextH = HX.clamp(Math.round(rawH), minH, maxH);
+      root.style.setProperty('--sg-mix-h', nextH + 'px');
+      if (save && HX.prefs) HX.prefs.set('sesMixH', nextH);
+      return nextH;
+    };
+    const reclampMixHeight = () => {
+      if (!root || !root.style || !mix || root.classList.contains('sg-hide-mix')) return;
+      const djHost = inDjHost();
+      const saved = HX.prefs ? HX.prefs.get('sesMixH', null) : null;
+      const curProp = root.style.getPropertyValue ? parseFloat(root.style.getPropertyValue('--sg-mix-h')) : NaN;
+      if (djHost) {
+        if (Number.isFinite(curProp) && curProp > 0) applyMixHeight(curProp, false);
+        else if (root.style.removeProperty) root.style.removeProperty('--sg-mix-h');
+        return;
+      }
+      const cur = Number.isFinite(curProp) && curProp > 0 ? curProp : (saved != null ? Number(saved) : NaN);
+      if (Number.isFinite(cur) && cur > 0) {
+        applyMixHeight(cur, false);
+      } else if (mix.getBoundingClientRect) {
+        const [, maxH] = mixBounds();
+        const curH = mix.getBoundingClientRect().height || 0;
+        if (curH > maxH) applyMixHeight(maxH, false);
+      }
+    };
+    const syncMixScrollbar = () => {
+      if (!mix || !scrollBox || !mix.style) return;
+      const sbW = Math.max(0, (scrollBox.offsetWidth || 0) - (scrollBox.clientWidth || 0));
+      mix.style.paddingRight = sbW > 0 ? sbW + 'px' : '';
+    };
+    const savedMixH = HX.prefs ? HX.prefs.get('sesMixH', null) : null;
+    if (savedMixH && savedMixH >= 72 && savedMixH <= 260 && !inDjHost()) {
+      applyMixHeight(savedMixH, false);
+    }
     /* plain keys stay in the panel (Space, Enter and the arrows answer its controls, not the transport); Escape and
        the app's ⌘ / Ctrl shortcuts (save, views, assistant) still reach the page */
     propsPanel.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
@@ -113,9 +178,10 @@
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
+    const MIN_SES_COL_W = 84;
     const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
     fixedColW = !!(savedColW && savedColW >= 68 && savedColW <= 320);
-    colMinW = fixedColW ? Math.round(savedColW) : COL;
+    colMinW = fixedColW ? Math.max(MIN_SES_COL_W, Math.round(savedColW)) : COL;
     if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
     root.classList.toggle('fixed-w', fixedColW);
     const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
@@ -126,8 +192,8 @@
       const tracks = engine ? C().columns() : S.session.tracks;
       const n = Math.max(1, (tracks && tracks.length) || 1);
       const avail = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || 0;
-      if (avail <= SCN + 68) return COL;
-      return Math.max(68, Math.min(320, Math.floor((avail - SCN) / n)));
+      if (avail <= SCN + MIN_SES_COL_W) return COL;
+      return Math.max(MIN_SES_COL_W, Math.min(320, Math.floor((avail - SCN) / n)));
     };
     const syncFitSlider = () => {
       if (fixedColW) return;
@@ -136,7 +202,7 @@
       sesWidthVal.textContent = fw + 'px';
     };
     const applyColW = (w, save, useFixed) => {
-      colMinW = Math.max(68, Math.min(320, Math.round(w) || COL));
+      colMinW = Math.max(MIN_SES_COL_W, Math.min(320, Math.round(w) || COL));
       fixedColW = !!useFixed;
       root.classList.toggle('fixed-w', fixedColW);
       if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
@@ -148,22 +214,56 @@
       } else {
         syncFitSlider();
       }
+      syncMixScrollbar();
       if (save && HX.prefs) HX.prefs.set('sesColW', colMinW);
     };
     const resetSesWidth = () => { applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); };
+    const fitSceneRows = () => {
+      if (!grid || !scrollBox || !scrollBox.clientHeight) return;
+      const availH = scrollBox.clientHeight;
+      if (availH < 40) return;
+      const djHost = inDjHost();
+      const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+      const hdrEl = grid.querySelector && grid.querySelector('.col-h');
+      const stpEl = grid.querySelector && grid.querySelector('.stoprow');
+      const hdrH = (hdrEl && hdrEl.offsetHeight) || (djHost ? 20 : 24);
+      const stpH = (stpEl && stpEl.offsetHeight) || (djHost ? 18 : 22);
+      const domScenes = grid.querySelectorAll ? grid.querySelectorAll('.scene').length : 0;
+      const fallbackScenes = engine ? Math.max(djHost ? 4 : 1, (C() && C().rows) || 1) : Math.max(djHost ? 4 : 1, (S.scenes && S.scenes.length) || 1);
+      const sceneCount = Math.max(djHost ? 4 : 1, domScenes || fallbackScenes);
+      const gaps = sceneCount + 1;
+      const minRowH = djHost ? 20 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
+      const maxRowH = djHost ? 68 : 140;
+      const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 1) / sceneCount);
+      const rowH = HX.clamp(rawRowH, minRowH, maxRowH);
+      if (grid.style && grid.style.setProperty) {
+        grid.style.setProperty('--sg-row-h', rowH + 'px');
+        grid.style.gridTemplateRows = hdrH + 'px repeat(' + sceneCount + ', ' + rowH + 'px) ' + stpH + 'px';
+      }
+      if (djHost && scrollBox.scrollTop > 0) scrollBox.scrollTop = 0;
+      syncMixScrollbar();
+    };
+    HX.fitSession = function (opts) {
+      const auto = !!(opts && opts.auto);
+      reclampMixHeight();
+      if (!auto || !fixedColW) resetSesWidth();
+      else syncFitSlider();
+      fitSceneRows();
+      syncMixScrollbar();
+    };
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
-      type: 'range', min: '68', max: '320', step: '2', value: String(colMinW),
+      type: 'range', min: String(MIN_SES_COL_W), max: '320', step: '2', value: String(colMinW),
       'aria-label': 'Session track width',
-      title: 'Drag to narrow or widen Session track columns (68px–320px) · double-click or click Fit to fill window',
-      'data-info': 'Narrow or widen Session View columns (68px–320px) · double-click or click Fit to fill window',
+      title: 'Drag to narrow or widen Session track columns (84px–320px) · double-click or click Fit to fill window',
+      'data-info': 'Narrow or widen Session View columns (84px–320px) · double-click or click Fit to fill window',
       oninput: (e) => applyColW(parseInt(e.target.value, 10), true, true),
-      ondblclick: resetSesWidth,
+      ondblclick: () => HX.fitSession(),
     });
     const sesWidthFitBtn = h('button.hx-width-fit#sesWidthFitBtn', {
       type: 'button',
-      'aria-label': 'Fit all Session tracks to window width',
-      'data-info': 'Fit all Session track columns evenly across the viewer width',
-      onclick: (e) => { e.preventDefault(); e.stopPropagation(); resetSesWidth(); },
+      'aria-label': 'Fit all Session tracks and scenes to window',
+      'data-info': 'Fit all Session track columns and scene rows cleanly into view',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); HX.fitSession(); },
     }, 'Fit');
     let showSesMix = HX.prefs ? HX.prefs.get('sesShowMix', true) !== false : true;
     let showSesKnobs = HX.prefs ? HX.prefs.get('sesShowKnobs', true) !== false : true;
@@ -247,16 +347,68 @@
       const step = HX.clamp(Math.round(-raw * 0.22), -24, 24) || (raw < 0 ? 4 : -4);
       applyColW(baseW + step, true, true);
     }, { passive: false });
+    const mixResizer = h('div.sg-mix-resizer', {
+      role: 'separator',
+      'aria-orientation': 'horizontal',
+      'aria-label': 'Resize Session mixer height',
+      'data-info': 'Drag up or down to resize the Session mixer bar · double-click to reset',
+    });
+    mixResizer.ondblclick = () => {
+      if (root && root.style && root.style.removeProperty) root.style.removeProperty('--sg-mix-h');
+      if (HX.prefs) HX.prefs.set('sesMixH', null);
+      HX.fitSession && HX.fitSession({ auto: true });
+    };
+    mixResizer.onpointerdown = (e) => {
+      if (e.button !== 0 || !mix || !mix.getBoundingClientRect) return;
+      e.preventDefault();
+      mixResizer.classList.add('dragging');
+      const startY = e.clientY;
+      const startH = mix.getBoundingClientRect().height || 108;
+      const mv = (ev) => {
+        applyMixHeight(startH - (ev.clientY - startY), false);
+        fitSceneRows();
+      };
+      const up = () => {
+        mixResizer.classList.remove('dragging');
+        window.removeEventListener('pointermove', mv);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        if (mix && mix.getBoundingClientRect) {
+          applyMixHeight(mix.getBoundingClientRect().height, !inDjHost());
+        }
+        fitSceneRows();
+      };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    };
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(syncFitSlider).observe(scrollBox);
+      let sesRoRaf = 0;
+      const sesRO = new ResizeObserver(() => {
+        if (sesRoRaf) return;
+        if (typeof requestAnimationFrame === 'function') {
+          sesRoRaf = requestAnimationFrame(() => { sesRoRaf = 0; HX.fitSession({ auto: true }); });
+        } else {
+          HX.fitSession({ auto: true });
+        }
+      });
+      sesRO.observe(scrollBox);
+      if (root) sesRO.observe(root);
     }
-    root._syncFitSlider = syncFitSlider;
-    root.append(sgBar, scrollBox, propsPanel, strip, mix);
+    root._syncFitSlider = () => HX.fitSession({ auto: true });
+    root._fitSceneRows = fitSceneRows;
+    root._reclampMixHeight = reclampMixHeight;
+    root._syncMixScrollbar = syncMixScrollbar;
+    root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix);
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(sgBar, { keepFirst: 1, label: 'More' });
     render();
     if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncFitSlider);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => HX.fitSession({ auto: true }));
   };
+
+  function inDjHost() {
+    return !!(S.ui && S.ui.view === 'dj') || !!(root && root.closest && root.closest('#djTrackDeck'));
+  }
 
   function scenesHeaderCell() {
     return h('div.col-h.col-h-scenes', null,
@@ -269,20 +421,39 @@
     draw();
     rove();
     if (refocus) { const el = navEls[focusKey]; if (el) el.focus({ preventScroll: true }); }
+    if (root && root._fitSceneRows) {
+      root._fitSceneRows();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(root._fitSceneRows);
+    }
   }
+  function makeColHead(t, infoText) {
+    const grp = HX.groups && HX.groups.ofBus && HX.groups.ofBus(t);
+    const memGrp = !grp && HX.groups && HX.groups.ofMember && HX.groups.ofMember(t);
+    const cls = 'div.col-h' + (S.ui.trackId === t.id ? '.sel' : '') + (grp ? '.col-group.is-group' : '') + (memGrp ? '.col-member' : '');
+    const foldBtn = grp ? h('button.grp-fold', {
+      type: 'button',
+      tabindex: '-1',
+      'aria-expanded': String(!grp.folded),
+      'aria-label': (grp.folded ? 'Unfold ' : 'Fold ') + grp.name,
+      onclick: (e) => { e.stopPropagation(); HX.groups.toggleFold(grp); },
+    }, grp.folded ? '▸' : '▾') : null;
+    return h(cls, { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': infoText }, foldBtn, h('i', { style: { background: t.color } }), t.name);
+  }
+
   function draw() {
     cells = [];
     engine = live();
-    strip.hidden = !engine;
+    strip.hidden = !engine || inDjHost();
     if (!engine && propsPanel) propsPanel.hidden = true;
     if (engine) return renderEngine();
-    const tracks = S.session.tracks;
+    const allTracks = S.session.tracks;
+    const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
     grid.style.gridTemplateColumns = fixedColW
       ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
       : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => {
-      const colH = h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select (shift-click a range, ⌘-click one more)' }, h('i', { style: { background: t.color } }), t.name);
+      const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
       colH.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         if (!HX.openContextMenu) return;
@@ -303,9 +474,21 @@
       grid.append(colH);
     });
     grid.append(scenesHeaderCell());
-    S.scenes.forEach((sc, si) => {
+    const baseScenes = Array.isArray(S.scenes) ? S.scenes : [];
+    const minScenes = inDjHost() ? 4 : 0;
+    const sceneList = baseScenes.length >= minScenes
+      ? baseScenes
+      : baseScenes.concat(Array.from({ length: minScenes - baseScenes.length }, (_, idx) => ({
+          name: 'Scene ' + (baseScenes.length + idx + 1),
+          len: 16,
+          slots: allTracks.map(() => null),
+          _virtual: true,
+        })));
+    sceneList.forEach((sc, si) => {
       tracks.forEach((t, ti) => {
-        const s = sc.slots[ti];
+        const origIdx = allTracks.indexOf(t);
+        const s = sc.slots[origIdx >= 0 ? origIdx : ti];
+        const slotIdx = origIdx >= 0 ? origIdx : ti;
         let el;
         if (s) {
           el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click or Enter to launch (quantised to the next bar) · ' + sc.name },
@@ -322,9 +505,9 @@
               { sep: true },
               { label: 'Show Clip in Bottom Bar', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); S.ui.bottom = 'clip'; HX.emit('bottom'); } },
               { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
-              { label: 'Duplicate to Next Scene', run: () => { if (S.scenes[si + 1]) { S.scenes[si + 1].slots[ti] = Object.assign({}, s); render(); HX.toast('Duplicated ' + s.name); } else HX.toast('No scene below'); } },
+              { label: 'Duplicate to Next Scene', run: () => { if (S.scenes[si + 1]) { S.scenes[si + 1].slots[slotIdx] = Object.assign({}, s); render(); HX.toast('Duplicated ' + s.name); } else HX.toast('No scene below'); } },
               { sep: true },
-              { label: 'Remove Clip from Slot', danger: true, run: () => { sc.slots[ti] = null; render(); HX.toast('Removed ' + s.name); } },
+              { label: 'Remove Clip from Slot', danger: true, run: () => { sc.slots[slotIdx] = null; render(); HX.toast('Removed ' + s.name); } },
             ], s.name + ' slot actions');
           });
         } else {
@@ -336,7 +519,7 @@
             HX.select(t.id);
             HX.openContextMenu(e.clientX, e.clientY, [
               { header: t.name + ' · ' + sc.name },
-              { label: 'Insert Clip Here', run: () => { sc.slots[ti] = { name: t.name + ' ' + sc.name, clipId: t.id + '_s' + si + '_' + Date.now() }; render(); } },
+              { label: 'Insert Clip Here', run: () => { sc.slots[slotIdx] = { name: t.name + ' ' + sc.name, clipId: t.id + '_s' + si + '_' + Date.now() }; render(); } },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
             ], 'Empty slot actions');
           });
@@ -367,7 +550,7 @@
       cell(scn, null, si, tracks.length, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
       grid.append(scn);
     });
-    stopRow(tracks, S.scenes.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip));
+    stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip));
     renderMix(tracks);
     syncLaunch();
   }
@@ -375,12 +558,12 @@
   /* ── the engine's cue slots ── */
   const C = () => HX.cues;
   function renderEngine() {
-    const tracks = C().columns(), rows = C().rows;
+    const tracks = C().columns(), rows = Math.max(inDjHost() ? 4 : 1, C().rows || 0);
     grid.style.gridTemplateColumns = fixedColW
       ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
       : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
     grid.innerHTML = ''; slotEls = {}; navEls = {};
-    tracks.forEach((t) => grid.append(h('div.col-h' + (S.ui.trackId === t.id ? '.sel' : ''), { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)' }, h('i', { style: { background: t.color } }), t.name)));
+    tracks.forEach((t) => grid.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
     grid.append(scenesHeaderCell());
     for (let n = 0; n < rows; n++) {
       let filled = 0;
@@ -704,6 +887,11 @@
 
   function renderStrip() {
     if (!engine || !strip) return;
+    if (inDjHost()) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      return;
+    }
     strip.innerHTML = '';
     const t = HX.track(S.ui.trackId);
     const clips = t && t.real && t.clips ? t.clips.filter((c) => c.real && !c.temp && (c.kind === 'audio' || c.kind === 'midi')) : [];
@@ -725,6 +913,7 @@
     });
     if (clips.length > 60) strip.append(h('span.hint', null, '+ ' + (clips.length - 60) + ' more'));
     if (C().error) strip.append(h('span.hint.err', null, 'cue slots: ' + C().error));
+    strip.hidden = !t || !!t.isMaster || (!clips.length && !C().error);
   }
 
   function findSend(t, re, fallbackIdx) {
@@ -831,7 +1020,15 @@
       vol: h('span.val.sg-master-vol'),
     };
     HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
-    mix.append(h('div.cell.master-cell', { style: { width: SCN + 'px', flexBasis: SCN + 'px' } },
+    mix.append(h('div.cell.master-cell', {
+      style: { width: SCN + 'px', flexBasis: SCN + 'px' },
+      'data-info': 'Master output · double-click to open Master device chain',
+      onclick: () => { if (S.session && S.session.master && HX.select) HX.select(S.session.master.id); },
+      ondblclick: (e) => {
+        if (e && e.target && e.target.closest && e.target.closest('.sg-fader, .sg-master-vol, .val, button, input')) return;
+        if (HX.openMasterDevices) HX.openMasterDevices();
+      },
+    },
       h('div.sg-fader-row', null,
         h('div.sg-m-meta', null,
           h('span.label', null, 'Master'),
@@ -840,12 +1037,13 @@
         h('div.sg-fader-stage', null, r.meter, r.fader))));
     mixRefs[m.id] = r; sync(m);
     if (scrollBox) mix.scrollLeft = scrollBox.scrollLeft;
+    if (root && root._syncMixScrollbar) root._syncMixScrollbar();
   }
   function sync(t) {
     const r = mixRefs[t.id]; if (!r) return;
     r.vol.textContent = HX.fmtDb(t.faderDb);
     const pos = HX.dbToPos ? HX.dbToPos(t.faderDb) : 0.75;
-    if (r.cap) r.cap.style.top = ((1 - pos) * 100).toFixed(2) + '%';
+    if (r.cap) r.cap.style.top = 'calc(6px + (100% - 12px) * ' + (1 - pos).toFixed(4) + ')';
     if (r.fill) r.fill.style.height = (pos * 100).toFixed(2) + '%';
     HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     if (r.pan) r.pan.textContent = HX.fmtPan(t.pan);
@@ -877,7 +1075,7 @@
       const L = S.launched[tid], el = slotEls[tid + ':' + L.scene];
       if (el) el.classList.add(L.queued ? 'queued' : 'playing');
     }
-    S.scenes.forEach((sc, si) => S.session.tracks.forEach((t, ti) => { if (sc.slots[ti] && sc.slots[ti].clipId === S.ui.clipId) slotEls[t.id + ':' + si].classList.add('sel'); }));
+    S.scenes.forEach((sc, si) => S.session.tracks.forEach((t, ti) => { const el = slotEls[t.id + ':' + si]; if (sc.slots[ti] && sc.slots[ti].clipId === S.ui.clipId && el) el.classList.add('sel'); }));
     Object.values(slotEls).forEach(speak);
     HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
     HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
@@ -901,34 +1099,58 @@
   HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
   HX.on('param', (op) => { const t = HX.track(op.trackId); t && sync(t); });
   HX.on('session', () => root && render());
+  HX.on('session-light', () => root && render());
   HX.on('live', () => root && live() !== engine && render());
   HX.on('cues-structure', () => root && render());
   HX.on('regions', () => { if (grid && engine) renderStrip(); });
-  HX.on('view', (v) => { if (v === 'session' && grid) { if (engine) renderStrip(); if (root && root._syncFitSlider) requestAnimationFrame(root._syncFitSlider); } });
+  HX.on('view', (v) => {
+    if ((v === 'session' || v === 'dj') && grid) {
+      if (engine) renderStrip();
+      else if (strip) strip.hidden = true;
+      render();
+      if (HX.fitSession) requestAnimationFrame(() => HX.fitSession({ auto: true }));
+    }
+  });
   HX.on('cues-error', () => { if (grid && engine) renderStrip(); });
   HX.on('cues', () => { if (!grid) return; if (live() !== engine) render(); else syncLaunch(); });
+  HX.on('scale', () => {
+    if (!root) return;
+    if (root._reclampMixHeight) root._reclampMixHeight();
+    if (root._fitSceneRows) root._fitSceneRows();
+    if (root._syncMixScrollbar) root._syncMixScrollbar();
+  });
 
   const mctx = new WeakMap();
   HX.onFrame((beat) => {
     const djPeekSession = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'session';
     if ((S.ui.view !== 'session' && !djPeekSession) || !grid) return;
+    // Batch layout reads BEFORE style mutations so Session view never triggers 60fps synchronous reflow
+    const meterJobs = [];
+    for (const id in mixRefs) {
+      const cv = mixRefs[id].meter, t = HX.track(id);
+      if (!t || !cv) continue;
+      const mw = cv._mwCached || (cv._mwCached = Math.max(6, Math.round(cv.clientWidth || 7)));
+      const mh = cv._mhCached || (cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64)));
+      meterJobs.push({ cv, mw, mh, m: t.meter });
+    }
     if (engine) {
       for (const k in slotEls) {
         const i = k.lastIndexOf(':'), s = C().slot(k.slice(0, i), +k.slice(i + 1)), bar = slotEls[k].lastChild;
         const f = s && !s.empty ? C().fraction(s) : null;
-        if (bar && bar.classList.contains('prog')) bar.style.width = f == null ? '0' : (f * 100).toFixed(2) + '%';
+        if (bar && bar.classList.contains('prog')) {
+          const nextW = f == null ? '0' : (f * 100).toFixed(2) + '%';
+          if (bar._pw !== nextW) { bar._pw = nextW; bar.style.width = nextW; }
+        }
       }
     } else for (const tid in S.launched) {
       const L = S.launched[tid], el = slotEls[tid + ':' + L.scene];
       if (!el || L.queued) continue;
       const p = ((beat - L.startBeat) % L.len) / L.len;
-      el.lastChild.style.width = (p * 100).toFixed(2) + '%';
+      const nextW = (p * 100).toFixed(2) + '%';
+      if (el.lastChild._pw !== nextW) { el.lastChild._pw = nextW; el.lastChild.style.width = nextW; }
     }
-    for (const id in mixRefs) {
-      const cv = mixRefs[id].meter, t = HX.track(id);
-      if (!t || !cv) continue;
-      const mw = Math.max(6, Math.round(cv.clientWidth || 7));
-      const mh = Math.max(22, Math.round(cv.clientHeight || 64));
+    for (let i = 0; i < meterJobs.length; i++) {
+      const { cv, mw, mh, m } = meterJobs[i];
       let c = mctx.get(cv);
       if (!c || cv._mw !== mw || cv._mh !== mh) {
         cv.style.width = ''; cv.style.height = '';
@@ -937,7 +1159,7 @@
         cv._mw = mw; cv._mh = mh;
         mctx.set(cv, c); HX.watchVisible(cv); cv._ep = -1;
       }
-      HX.drawMeterIfChanged(cv, c, mw, mh, t.meter, { noTicks: true });
+      HX.drawMeterIfChanged(cv, c, mw, mh, m, { noTicks: true });
     }
   });
 })();

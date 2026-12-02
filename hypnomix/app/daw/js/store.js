@@ -62,13 +62,13 @@
       case 'solo': return [t, 'solo'];
       case 'arm': return [t, 'arm'];
       case 'name': return [t, 'name'];
-      case 'send': return [t.sends.find((s) => s.index === op.key), 'db'];
-      case 'sendPos': return [t.sends.find((s) => s.index === op.key), 'postFader'];
+      case 'send': return [t && t.sends && t.sends.find((s) => s.index === op.key), 'db'];
+      case 'sendPos': return [t && t.sends && t.sends.find((s) => s.index === op.key), 'postFader'];
       case 'frozen': return [t, 'frozen'];
       case 'crossfadeAssign': return [t, 'crossfadeAssign'];
       case 'crossfader': return [S.session, 'crossfader'];
-      case 'devOn': return [t.devices[op.key], 'on'];
-      case 'devParam': return [t.devices[op.key[0]].params[op.key[1]], 'v'];
+      case 'devOn': return [t && t.devices && t.devices[op.key], 'on'];
+      case 'devParam': { const d = t && t.devices && t.devices[op.key[0]]; return [d && d.params && d.params[op.key[1]], 'v']; }
       case 'clipGain': { const f = HX.findClip(op.key); return [f && f.clip, 'gainDb']; }
       case 'clipStart': { const f = HX.findClip(op.key); return [f && f.clip, 'start']; }
       case 'clipColor': { const f = HX.findClip(op.key); return [f && f.clip, 'color']; }
@@ -113,12 +113,16 @@
       return HX.log('mock', 'region_set_color ' + JSON.stringify({ id: op.key, color: value }));
     }
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return; }
+    const tr = HX.track(op.trackId);
     if (op.param === 'devParam' || op.param === 'devOn') {
-      const dv = HX.track(op.trackId).devices[op.param === 'devOn' ? op.key : op.key[0]];
+      const dv = tr && Array.isArray(tr.devices) ? tr.devices[op.param === 'devOn' ? op.key : op.key[0]] : null;
       if (!dv || !dv.real) { HX.log('err', d.tool + ' skipped: this device is mock-only'); return; }
     }
-    if (!HX.track(op.trackId).real && op.param !== 'clipGain' && op.param !== 'clipStart') { HX.log('err', d.tool + ' skipped: mock track'); return; }
-    if ((op.param === 'clipGain' || op.param === 'clipStart') && !HX.findClip(op.key).clip.real) { HX.log('err', 'region_set_gain_db skipped: mock clip'); return; }
+    if ((!tr || !tr.real) && op.param !== 'clipGain' && op.param !== 'clipStart') { HX.log('err', d.tool + ' skipped: mock track'); return; }
+    if (op.param === 'clipGain' || op.param === 'clipStart') {
+      const hit = HX.findClip(op.key);
+      if (!hit || !hit.clip || !hit.clip.real) { HX.log('err', 'region_set_gain_db skipped: mock clip'); return; }
+    }
     return HX.mcp.call(d.tool, d.args);
   }
 
@@ -141,19 +145,61 @@
     return true;
   };
 
-  /* throttled live sends while dragging */
-  const pending = new Map();
+  /* throttled live sends while dragging (at most one RPC in flight per key) */
+  const liveQueues = new Map();
+  const LIVE_MIN_MS = 16;
+  const opKey = (op) => op.trackId + '|' + op.param + '|' + JSON.stringify(op.key);
+  function flushLive(k) {
+    const entry = liveQueues.get(k);
+    if (!entry || entry.inflight || entry.timer) return;
+    const wait = Math.max(0, LIVE_MIN_MS - (Date.now() - (entry.lastSentAt || 0)));
+    const fire = () => {
+      entry.timer = null;
+      if (!HX.mcp || !HX.mcp.connected || (HX.editBlocked && HX.editBlocked())) {
+        liveQueues.delete(k);
+        return;
+      }
+      const val = entry.latest;
+      if (entry.hasSent && val === entry.sent) {
+        liveQueues.delete(k);
+        return;
+      }
+      entry.inflight = true;
+      entry.sent = val;
+      entry.hasSent = true;
+      entry.lastSentAt = Date.now();
+      Promise.resolve()
+        .then(() => send(entry.op, val))
+        .catch(() => {})
+        .finally(() => {
+          entry.inflight = false;
+          if (entry.latest !== entry.sent && HX.mcp && HX.mcp.connected && !(HX.editBlocked && HX.editBlocked())) {
+            flushLive(k);
+          } else {
+            liveQueues.delete(k);
+          }
+        });
+    };
+    if (wait > 0) entry.timer = setTimeout(fire, wait);
+    else fire();
+  }
   HX.live = function (op, v) {
     HX.setLocal(op, v);
     if (HX.editBlocked()) return;                       // shown while dragging, put back on release (HX.commit)
     if (HX.engineUndoOp && HX.engineUndoOp(op)) return; // one engine undo step per edit: sent once, on release
     if (HX.liveEngine) HX.liveEngine.touch(op.trackId);
-    const k = op.trackId + '|' + op.param + '|' + JSON.stringify(op.key);
+    const k = opKey(op);
     if (!HX.mcp.connected) return; // the mock logs only the committed value
-    if (pending.has(k)) { pending.get(k).v = v; return; }
-    const entry = { v };
-    pending.set(k, entry);
-    setTimeout(() => { pending.delete(k); send(op, entry.v).catch(() => {}); }, 40);
+    let entry = liveQueues.get(k);
+    if (!entry) {
+      entry = { op, latest: v, sent: undefined, hasSent: false, inflight: false, timer: null, lastSentAt: 0 };
+      liveQueues.set(k, entry);
+      flushLive(k);
+      return;
+    }
+    entry.op = op;
+    entry.latest = v;
+    if (!entry.inflight && !entry.timer) flushLive(k);
   };
 
   /* commit = record in history (+ send). ops carry before/after. */
@@ -178,7 +224,18 @@
       ops = ops.filter((o) => !heldOps.includes(o));
       if (!ops.length) return Promise.resolve();
     }
-    ops.forEach((o) => { HX.setLocal(o, o.after); if (HX.liveEngine) HX.liveEngine.touch(o.trackId); });   // a poll asked before this says the old state: ignored
+    ops.forEach((o) => {
+      const lq = liveQueues.get(opKey(o));
+      if (lq) {
+        if (lq.timer) { clearTimeout(lq.timer); lq.timer = null; }
+        lq.latest = o.after;
+        lq.sent = o.after;
+        lq.hasSent = true;
+        if (!lq.inflight) liveQueues.delete(opKey(o));
+      }
+      HX.setLocal(o, o.after);
+      if (HX.liveEngine) HX.liveEngine.touch(o.trackId);
+    });   // a poll asked before this says the old state: ignored
     const entry = { label, ops, source: source || 'you', t: Date.now() };
     S.history.push(entry);
     S.future = [];
@@ -413,8 +470,37 @@
   };
 
   /* ── connect: read the real session through MCP and build the same model ── */
-  /* calm, low-chroma track tints: enough hue to tell tracks apart, never louder than the waveforms */
-  const PALETTE = ['#d9967a', '#d6a98c', '#cdb48f', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4', '#9cbcb6', '#c99aa6', '#b3b98e'];
+  HX.RAINBOW_PALETTE = HX.RAINBOW_PALETTE || [
+    '#e05a54', '#e07b53', '#de9b52', '#d2ba57',
+    '#8cbe68', '#56b986', '#4fb3a9', '#56a6cf',
+    '#6488dc', '#8578de', '#ab75da', '#cf72b2',
+  ];
+  HX.STUDIO_COLORS = HX.RAINBOW_PALETTE;
+  HX.applyRainbowTrackColors = HX.applyRainbowTrackColors || function (sess) {
+    if (!sess) return sess;
+    const pal = HX.RAINBOW_PALETTE;
+    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    let ci = 0;
+    tracks.forEach((t) => {
+      if (!t || t.isMaster || t.isReturn || t.kind === 'bus') return;
+      t.color = pal[ci++ % pal.length];
+    });
+    return sess;
+  };
+  HX.isInternalSidechainSend = function (s, returnsList) {
+    if (!s) return false;
+    const rawName = String(s.rawName != null ? s.rawName : (s.name || '')).trim();
+    const targetName = s.targetRouteName != null ? String(s.targetRouteName).trim() : '';
+    const effName = targetName || String(s.name || '').trim();
+    if (s.targetRouteName !== undefined && !targetName && /^send\s+\d+$/i.test(rawName)) return true;
+    if (/^send\s+\d+$/i.test(effName)) {
+      const rets = Array.isArray(returnsList) ? returnsList : (S.session && Array.isArray(S.session.returns) ? S.session.returns : []);
+      const matchesReturn = rets.some((r) => r && String(r.name || '').trim().toLowerCase() === effName.toLowerCase());
+      if (!matchesReturn) return true;
+    }
+    return false;
+  };
+  const PALETTE = HX.RAINBOW_PALETTE;
   function roleOf(name) {
     const n = name.toLowerCase();
     if (/vox|vocal|voc|lead|harm|bgv|choir/.test(n)) return 'vocal';
@@ -444,7 +530,7 @@
         id: r.id, name: r.name, role, kind, color: isMaster ? '#bdb6aa' : kind === 'bus' ? '#9aa3ad' : PALETTE[ci++ % PALETTE.length],
         faderDb: ti.fader && ti.fader.db != null && isFinite(ti.fader.db) ? Math.max(-193, ti.fader.db) : ti.fader ? -193 : 0, pan: ti.pan ? 1 - 2 * ti.pan.position : 0,
         mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, monitor: ti.monitoring || 'auto', clips: [], height: 60,
-        sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: s.db, postFader: s.postFader !== false })),
+        sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, rawName: s.name || '', targetRouteName: s.targetRouteName || '', db: s.db, postFader: s.postFader !== false })),
         devices: (ti.plugins || []).map((p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader })),
         meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, real: true,
       };
@@ -462,6 +548,10 @@
       else if (kind === 'bus') { t.isReturn = true; sess.returns.push(t); }
       else sess.tracks.push(t);
     }
+    [...sess.tracks, ...sess.returns].forEach((t) => {
+      t.sends = (t.sends || []).filter((s) => !HX.isInternalSidechainSend(s, sess.returns));
+    });
+    HX.applyRainbowTrackColors(sess);
     if (!sess.master) sess.master = { id: 'master-local', name: 'Master', role: 'master', kind: 'master', color: '#bdb6aa', faderDb: 0, pan: 0, mute: false, solo: false, arm: false, clips: [], sends: [], devices: [], height: 60, meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false }, isMaster: true };
     sess.lengthBeats = Math.ceil(maxBeat / 4) * 4 + 16;
     sess.sections = [];

@@ -217,3 +217,38 @@ class Vst3InstallCheck(unittest.TestCase):
             p, how, notes = AP.plan(ET.fromstring(vst3_device()))
         self.assertEqual((p.fmt, p.unique_id), ("VST3", CID))
         self.assertTrue(any("moduleinfo.json" in n for n in notes))
+
+
+class CrossFormatTwinFallback(unittest.TestCase):
+    def test_missing_vst3_falls_back_to_vst3_by_name_or_au_twin(self):
+        alt_cid = "11111111222222223333333344444444"
+        with mock.patch.object(AP, "vst3_installed", lambda cid, name: ("/VST3/Big.vst3", "class id") if cid == alt_cid else None), \
+                mock.patch.object(AP, "_vst3_cid_for_name", lambda name: alt_cid if name == "Big Verb" else None):
+            p, _, notes = AP.plan(ET.fromstring(vst3_device()))
+        self.assertEqual((p.fmt, p.unique_id), ("VST3", alt_cid))
+        self.assertTrue(any("VST3 twin" in n for n in notes))
+
+        au_codes = {"type": "aufx", "subtype": "BVRB", "manufacturer": "Vend"}
+        with mock.patch.object(AP, "vst3_installed", lambda cid, name: None), \
+                mock.patch.object(AP, "_vst3_cid_for_name", lambda name: None), \
+                mock.patch.object(AP, "_au_by_name", lambda: {"big verb": (au_codes, "aufx-BVRB-Vend", False)}), \
+                mock.patch.object(AP, "au_installed", lambda codes: "/Comp/Big.component"):
+            p2, _, notes2 = AP.plan(ET.fromstring(vst3_device()))
+        self.assertEqual((p2.fmt, p2.unique_id), ("AU", "aufx-BVRB-Vend"))
+        self.assertTrue(any("AU twin" in n for n in notes2))
+
+    def test_vst2_falls_back_to_installed_vst3_or_au_twin(self):
+        alt_cid = "AAAABBBBCCCCDDDDEEEEFFFF00001111"
+        with mock.patch.object(AP, "_vst3_cid_for_name", lambda name: alt_cid if name == "Old Comp" else None), \
+                mock.patch.object(AP, "vst3_installed", lambda cid, name: ("/VST3/OldComp.vst3", "class id")):
+            p, _, notes = AP.plan(ET.fromstring(VST2))
+        self.assertEqual((p.fmt, p.unique_id), ("VST3", alt_cid))
+        self.assertTrue(any("VST2" in n and "VST3 twin" in n for n in notes))
+
+        au_codes = {"type": "aufx", "subtype": "OCMP", "manufacturer": "Vend"}
+        with mock.patch.object(AP, "_vst3_cid_for_name", lambda name: None), \
+                mock.patch.object(AP, "_au_by_name", lambda: {"old comp": (au_codes, "aufx-OCMP-Vend", False)}), \
+                mock.patch.object(AP, "au_installed", lambda codes: "/Comp/OldComp.component"):
+            p2, _, notes2 = AP.plan(ET.fromstring(VST2))
+        self.assertEqual((p2.fmt, p2.unique_id), ("AU", "aufx-OCMP-Vend"))
+        self.assertTrue(any("VST2" in n and "AU twin" in n for n in notes2))

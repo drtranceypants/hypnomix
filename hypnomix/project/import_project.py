@@ -27,6 +27,7 @@ import argparse
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -155,8 +156,13 @@ def read(path, kind, media):
     raise SystemExit(f"{Path(path).name}: not a project this can import")
 
 
-def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, stems=None):
+def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, stems=None, mode="full",
+            dry_midi_stems=None, post_loop_filler=None):
     """-> (the .ardour file, the report, a short summary line)."""
+    from hypnomix.project import stem_import
+    mode = stem_import.normalize_mode(mode)
+    if mode in ("stems-dry", "stems-wet"):
+        return stem_import.convert_stems(project, out, mode=mode, sr=sr, kind=kind, log=log, allow_outside=allow_outside)
     project = Path(project).expanduser().resolve()
     if not project.exists():
         raise SystemExit(f"{project}: no such project")
@@ -176,7 +182,13 @@ def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, st
         from hypnomix.project import als2ardour
         outp = Path(out).expanduser().resolve()
         existed = outp.exists()
-        f, rep, w = als2ardour.convert(project, out, sr, log=log, stems=stems)
+        in_stem_tmp = "hypnomix-stem-import-" in str(outp)
+        use_dry_stems = (mode == "full" and not in_stem_tmp) if dry_midi_stems is None else bool(dry_midi_stems)
+        use_filler = (mode == "full" and not in_stem_tmp) if post_loop_filler is None else bool(post_loop_filler)
+        f, rep, w = als2ardour.convert(
+            project, out, sr, log=log, stems=stems,
+            dry_midi_stems=use_dry_stems, post_loop_filler=use_filler,
+        )
         n = sum(t.get("regions", 0) for t in w.song["tracks"])
         try:                                              # read back, as every other kind is
             from hypnomix.project import ardour
@@ -257,8 +269,33 @@ def main(argv=None):
                          "(<name>.wav, .aif, .aiff or .flac, full length from the song start). A MIDI track with "
                          "per-note expression (MPE) gets a muted plain \"<name> (simple)\" copy, and with a stem "
                          "also an audio track \"<name> (stem)\" while the MPE track is muted")
+    ap.add_argument("--mode", choices=("full", "stems-dry", "stems-wet"), default=None,
+                    help="import mode: full (Full Import & Rebuild: clips, routing, automation & plugins), "
+                         "stems-wet (Stems Only — Wet / Effected: plugins active, printed to full-length stems), "
+                         "or stems-dry (Stems Only — Dry: no effects / plugins bypassed, raw stems at unity)")
     a = ap.parse_args(argv)
-    f, rep, summary = convert(a.project, a.out, a.sr, a.kind, allow_outside=a.allow_outside, stems=a.stems)
+    mode = a.mode
+    if mode is None:
+        in_tty = sys.stdin is not None and sys.stdin.isatty()
+        in_tests = bool(os.environ.get("HYPNOMIX_TESTS_ROOT")) and os.environ.get("HYPNOMIX_FORCE_PROMPT") != "1"
+        if in_tty and os.environ.get("HYPNOMIX_NO_PROMPT") != "1" and not in_tests:
+            print(f"How would you like to import {Path(a.project).name}?")
+            print("  [1] Full Import & Rebuild (recreate clips, routing, automation & plugins) [default]")
+            print("  [2] Stems Only — Wet / Effected (plugins active, printed to full-length stems)")
+            print("  [3] Stems Only — Dry (no effects / plugins bypassed, raw stems at unity)")
+            try:
+                ans = input("Choice [1/2/3]: ").strip().lower()
+            except EOFError:
+                ans = ""
+            if ans in ("2", "wet", "stems-wet"):
+                mode = "stems-wet"
+            elif ans in ("3", "dry", "stems-dry"):
+                mode = "stems-dry"
+            else:
+                mode = "full"
+        else:
+            mode = "full"
+    f, rep, summary = convert(a.project, a.out, a.sr, a.kind, allow_outside=a.allow_outside, stems=a.stems, mode=mode)
     print(f"wrote {f}")
     print(f"  {summary}; report: {rep}")
 

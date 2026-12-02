@@ -1210,7 +1210,7 @@ class Device(unittest.TestCase):
             self.assertIn("Float", kinds)                                             # the floating-panel toggle
             sub = next(b["box"]["patcher"] for b in patch["patcher"]["boxes"] if b["box"].get("text") == "p hypnomix_panel")
             self.assertEqual([b["box"].get("jsarguments") for b in sub["boxes"] if b["box"]["maxclass"] == "jsui"], [["float"]])
-            self.assertEqual(len(patch["patcher"]["lines"]), 11)
+            self.assertEqual(len(patch["patcher"]["lines"]), 12)
             js = (out / "hypnomix_device.js").read_text(encoding="utf-8")
             self.assertIn("127.0.0.1:8791", js)
             self.assertNotIn("__", js.replace("__PORT__", ""))                            # every placeholder filled

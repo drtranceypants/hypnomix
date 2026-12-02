@@ -106,8 +106,9 @@ def run(name, *args, watch=None):
                 c = min(c, soft)
             resource.setrlimit(resource.RLIMIT_FSIZE, (c, hard))
         try:
+            from hypnomix.core import tools
             proc = subprocess.Popen([str(exe), *map(str, args)], stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-                                    env=reader_env(), preexec_fn=limit if HAVE_RLIMIT else None)
+                                    env=reader_env(), preexec_fn=limit if HAVE_RLIMIT else None, **tools.no_window_kwargs())
         except (OSError, subprocess.SubprocessError) as e:
             raise SystemExit(f"{name} could not be started ({getattr(e, 'strerror', None) or type(e).__name__})") from e
         t0, why, look = time.monotonic(), None, time.monotonic() + 1.0

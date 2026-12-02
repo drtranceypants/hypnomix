@@ -21,6 +21,10 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const LANE_H = 44, TEMPO_H = 34, EPS = 1e-4, MIN_GAP = 0.05, EDGE = 1e-4;
+  const laneH = () => {
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+    return Math.round(46 * Math.min(1.3, Math.max(0.95, sc)));
+  };
   const LINE_DB = 3, TRIM_DB = 4, MAX_SLOPE = 7, S_PEAK = Math.PI / 2, ON_LINE = 0.1;
   const LEVEL = ['gain', 'trim', 'send'];
   const CURVE_STYLES = ['scurve', 'linear', 'step'];
@@ -38,7 +42,7 @@
     tempo: { shown: false, points: [], loaded: false },
     _recBuffer: {},        /* Automation Arm live recording buffer */
     _lastRows: [],         /* cached rendered automation lane rows for context menu hit testing */
-    LANE_H, rules: null,
+    get LANE_H() { return laneH(); }, laneH, rules: null,
   });
 
   /* Restore Lock Envelopes preference from localStorage if available */
@@ -839,7 +843,8 @@
   A.rows = function (t, y) {
     const d = A.data[t.id];
     if (!d) return [];
-    return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c)).map((c, i) => ({ t, y: y + i * LANE_H, hgt: LANE_H, autoLane: true, control: c }));
+    const lh = laneH();
+    return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c)).map((c, i) => ({ t, y: y + i * lh, hgt: lh, autoLane: true, control: c }));
   };
 
   A.toggle = function (t) {
@@ -946,7 +951,7 @@
           A.openParamPicker(rc.left, rc.bottom + 2, t, r.control);
         },
       }, (auto ? '● ' : '') + info.name);
-      const el = h('div.th.auto' + (lane.overridden ? '.overridden' : ''), { style: { height: LANE_H + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'auto:' + t.id + ':' + r.control,
+      const el = h('div.th.auto' + (lane.overridden ? '.overridden' : ''), { style: { height: r.hgt + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'auto:' + t.id + ':' + r.control,
         'aria-label': info.name + ' automation of ' + t.name + ', ' + n + ' point' + (n === 1 ? '' : 's') + (on ? ', ' + modeWord(lane.state) : ', off') + '. Left and right arrows pick a point, up and down move it, A adds one at the playhead, Delete removes it, P plays or stops',
         'data-info': info.name + ' automation of ' + t.name + ' · ← → pick a point, ↑ ↓ move it, A add at the playhead, Delete remove, P play/off · right-click for shapes & curve options',
         onpointerdown: () => HX.select(t.id),
@@ -1888,7 +1893,7 @@
         return true;
       }
     }
-    A.add(t, control, sec);
+    A.add(t, control, sec, { freeRange: true });
     return true;
   };
 
@@ -2039,10 +2044,10 @@
       done();
       if (cur < 0) return HX.toast('Pick a point first: ← or →');
       const p = lane.points[A.sel.i], d = step(info, e.shiftKey) * (e.key === 'ArrowUp' ? 1 : -1);
-      const c = A.propose(t, control, A.sel.i, p.t, (p.v == null ? -60 : p.v) + d);
+      const c = A.propose(t, control, A.sel.i, p.t, (p.v == null ? -60 : p.v) + d, { freeRange: true });
       if (!c.call) return HX.toast(c.held ? 'Not moved: ' + c.held : 'Not moved');
       const i = A.sel.i;
-      A.write(t, control, c.call, info.name + ' automation of ' + t.name + ': point to ' + fmt(info, c.v)).then(() => {
+      A.write(t, control, c.call, info.name + ' automation of ' + t.name + ': point to ' + fmt(info, c.v), { freeRange: true }).then(() => {
         const l2 = laneOf(t, control), an2 = l2 ? anchors(control, l2.points) : [];
         const j = an2.reduce((best, q) => (best < 0 || Math.abs(l2.points[q].t - c.t) < Math.abs(l2.points[best].t - c.t) ? q : best), -1);
         if (j >= 0) { A.sel = { trackId: t.id, control, i: j }; A.refreshHeaders(); }
@@ -2050,14 +2055,14 @@
       });
     } else if (e.key === 'a' || e.key === 'A' || e.key === '+' || e.key === '=' || e.key === 'Insert') {
       if (e.metaKey || e.ctrlKey) return;
-      done(); A.add(t, control, HX.beatsToSec(HX.pos()));
+      done(); A.add(t, control, HX.beatsToSec(HX.pos()), { freeRange: true });
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       done();
       if (cur < 0) return HX.toast('Pick a point first: ← or →');
-      A.remove(t, control, A.sel.i);
+      A.remove(t, control, A.sel.i, { freeRange: true });
     } else if (e.key === 'p' || e.key === 'P') {
       if (e.metaKey || e.ctrlKey) return;
-      done(); A.setState(t, control, lane.state && lane.state !== 'manual' ? 'manual' : 'play');
+      done(); A.setState(t, control, lane.state && lane.state !== 'manual' ? 'manual' : 'play', { freeRange: true });
     } else if ((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C')) {
       done(); A.copyRange(t, control);
     } else if ((e.metaKey || e.ctrlKey) && (e.key === 'v' || e.key === 'V')) {

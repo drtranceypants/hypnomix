@@ -100,14 +100,52 @@ jobs:
           if ($doc -notmatch "ffmpeg\s+.*\\hx\\bin\\ffmpeg") { throw "the installed app doesn't find its own ffmpeg" }
           & "$env:RUNNER_TEMP\hx\python\python.exe" -c "import hypnomix, sys; p = hypnomix.__file__; print(p); sys.exit(0 if 'hx' in p else 1)"
           if ($LASTEXITCODE) { throw "hypnomix was imported from somewhere other than the install folder" }
+          $tokPath = "$env:USERPROFILE\.hypnomix\app-token"
+          $hdrs = @{}
           Start-Process "$env:RUNNER_TEMP\hx\python\pythonw.exe" -ArgumentList "`"$env:RUNNER_TEMP\hx\launcher.pyw`""
           $ok = $false
           foreach ($i in 1..120) {
-            try { if ((Invoke-WebRequest http://127.0.0.1:8791/api/state -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
+            $hdrs = if (Test-Path $tokPath) { @{"X-Hypnomix" = (Get-Content $tokPath -Raw).Trim()} } else { @{} }
+            try { if ((Invoke-WebRequest http://127.0.0.1:8791/api/state -Headers $hdrs -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
             Start-Sleep -Milliseconds 500
           }
           if (-not $ok) { Get-Content "$env:LOCALAPPDATA\Hypnomix\server.log" -ErrorAction SilentlyContinue; throw "the app did not answer" }
           Write-Host "app answered on 8791"
+          $hdrs = if (Test-Path $tokPath) { @{"X-Hypnomix" = (Get-Content $tokPath -Raw).Trim()} } else { @{} }
+          if ((Invoke-WebRequest http://127.0.0.1:8791/api/daw/state -Headers $hdrs -UseBasicParsing -TimeoutSec 5).StatusCode -ne 200) {
+            throw "GET /api/daw/state failed"
+          }
+          $rootPage = Invoke-WebRequest http://127.0.0.1:8791/ -Headers $hdrs -UseBasicParsing -TimeoutSec 5
+          if ($rootPage.StatusCode -ne 200 -or $rootPage.Content -notmatch '--ui-scale:\s*1\.50?') {
+            throw "GET / failed or missing Studio Dark default --ui-scale:1.5"
+          }
+          $dawPage = Invoke-WebRequest http://127.0.0.1:8791/daw/ -Headers $hdrs -UseBasicParsing -TimeoutSec 5
+          if ($dawPage.StatusCode -ne 200 -or $dawPage.Content -notmatch 'id="topbarRow1"' -or $dawPage.Content -notmatch 'id="viewTabs"') {
+            throw "GET /daw/ failed or missing expected DOM ids"
+          }
+          foreach ($asset in @('/daw/js/app.js', '/daw/js/mixer.js', '/daw/js/devices.js', '/daw/css/app.css')) {
+            $r = Invoke-WebRequest "http://127.0.0.1:8791$asset" -Headers $hdrs -UseBasicParsing -TimeoutSec 5
+            if ($r.StatusCode -ne 200) { throw "GET $asset failed with $($r.StatusCode)" }
+            if ($asset -eq '/daw/css/app.css' -and $r.Content -notmatch '--ui-scale:\s*1\.50?') {
+              throw "/daw/css/app.css missing Studio Dark default --ui-scale: 1.5"
+            }
+          }
+          $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($edge) {
+            $domOut = Join-Path $env:RUNNER_TEMP "edge-dom.html"
+            $domErr = Join-Path $env:RUNNER_TEMP "edge-err.log"
+            $ep = Start-Process $edge -ArgumentList "--headless=new", "--disable-gpu", "--dump-dom", "http://127.0.0.1:8791/daw/" -RedirectStandardOutput $domOut -RedirectStandardError $domErr -PassThru
+            if (-not $ep.WaitForExit(20000)) {
+              try { $ep.Kill() } catch {}
+              throw "headless Edge timed out after 20s"
+            }
+            $dom = Get-Content $domOut -Raw -ErrorAction SilentlyContinue
+            if ($dom -notmatch 'id="topbarRow1"' -or $dom -notmatch 'id="viewTabs"') {
+              Get-Content $domErr -ErrorAction SilentlyContinue
+              throw "headless Edge DOM missing topbarRow1 or viewTabs"
+            }
+            Write-Host "headless Edge verified /daw/ live DOM"
+          }
           # in-place update, as the app's Update button does it: a helper (started outside the server's process tree)
           # runs the setup silently over this install, which stops the server, then starts hypnomix again
           $log = "$env:USERPROFILE\.hypnomix\updates\update.log"
@@ -121,7 +159,8 @@ jobs:
           if (-not $done) { Get-Content $log -ErrorAction SilentlyContinue; throw "the silent update didn't finish" }
           $ok = $false
           foreach ($i in 1..120) {
-            try { if ((Invoke-WebRequest http://127.0.0.1:8791/api/update/state -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
+            $hdrs = if (Test-Path $tokPath) { @{"X-Hypnomix" = (Get-Content $tokPath -Raw).Trim()} } else { @{} }
+            try { if ((Invoke-WebRequest http://127.0.0.1:8791/api/update/state -Headers $hdrs -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
             Start-Sleep -Milliseconds 500
           }
           if (-not $ok) { Get-Content $log; Get-Content "$env:LOCALAPPDATA\Hypnomix\server.log" -ErrorAction SilentlyContinue; throw "hypnomix didn't come back after the update" }

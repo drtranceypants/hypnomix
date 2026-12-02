@@ -12,8 +12,8 @@
     .filter((t) => t && !t.isMaster && !t.isReturn);
 
   function spb() {
-    const sr = (S.session && S.session.sr) || 48000;
-    const bpm = (S.session && S.session.bpm) || 120;
+    const sr = (S.session && (S.session.sampleRate || S.session.sr)) || 48000;
+    const bpm = (S.session && (S.session.tempo || S.session.bpm)) || 120;
     return (60 / bpm) * sr;
   }
 

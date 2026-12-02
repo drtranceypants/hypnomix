@@ -1,4 +1,4 @@
-"""Draw the HypnoMix app icon (continuous wavy rainbow spiral + plain subwoofer cone on cream craft paper) and write an .icns or Windows .ico. Usage: icon.py OUT.icns|OUT.ico"""
+"""Draw the HypnoMix app icon (continuous wavy rainbow spiral + subwoofer cone on a transparent background) and write an .icns or Windows .ico. Usage: icon.py OUT.icns|OUT.ico"""
 import subprocess, sys, tempfile
 from pathlib import Path
 
@@ -6,25 +6,27 @@ import numpy as np
 import soundfile  # noqa: F401  (proves the HypnoMix environment is the one running this)
 
 try:
-    from PIL import Image, ImageDraw, ImageFilter
+    from PIL import Image, ImageDraw
 except ImportError:
     sys.exit("Pillow is not installed: skipping the icon")
 
 PALETTE = (
-    (0x8E, 0x3F, 0x3F),  # wine
-    (0xD0, 0x83, 0x7D),  # rose
-    (0xC9, 0x9A, 0x3A),  # mustard
-    (0x5F, 0x8F, 0x92),  # sea teal
-    (0x6F, 0x93, 0xAB),  # dusty blue
-    (0xB0, 0x7A, 0xA1),  # mauve
-    (0x8E, 0x3F, 0x3F),  # loop back to wine
+    (0xEB, 0x34, 0x34),  # red
+    (0xF5, 0x7C, 0x20),  # orange
+    (0xF7, 0xC9, 0x26),  # yellow
+    (0x34, 0xC2, 0x64),  # green
+    (0x20, 0xBA, 0xD1),  # cyan
+    (0x3A, 0x76, 0xF0),  # blue
+    (0x9B, 0x4E, 0xE6),  # violet
+    (0xE6, 0x3B, 0x94),  # magenta
+    (0xEB, 0x34, 0x34),  # loop back to red
 )
 
 
 def _lerp_palette(t):
     x = (float(t) % 1.0) * (len(PALETTE) - 1)
     i = min(int(x), len(PALETTE) - 2)
-    f = x - i
+    f = 0.5 - 0.5 * float(np.cos(np.pi * (x - i)))
     c0, c1 = PALETTE[i], PALETTE[i + 1]
     return (
         int(round(c0[0] * (1.0 - f) + c1[0] * f)),
@@ -34,53 +36,22 @@ def _lerp_palette(t):
 
 
 def draw(n):
-    # Supersample so curves, cone rings and shadows anti-alias cleanly at every size.
+    # Supersample so curves and cone rings anti-alias cleanly on a 100% transparent RGBA canvas.
     s = 4 if n <= 256 else 2
     S = max(128, n * s)
     cx = cy = S * 0.5
     small = n <= 28
 
-    # Rounded cream craft-paper tile (standard macOS squircle inset; transparent outside).
-    m = int(round(S * 0.085))
-    rad = int(round(S * 0.215))
-
-    tile_mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(tile_mask).rounded_rectangle([m, m, S - m, S - m], radius=rad, fill=255)
-
-    rng = np.random.default_rng(42)
-    base = np.full((S, S, 3), (0xF2, 0xEE, 0xE6), dtype=np.float32)
-    if not small:
-        gh = max(32, S // 2)
-        g = rng.normal(0.0, 3.0, (gh, gh)).astype(np.float32)
-        g_img = Image.fromarray(np.clip(g + 128.0, 0, 255).astype(np.uint8)).resize((S, S), Image.BILINEAR)
-        g_arr = (np.asarray(g_img, dtype=np.float32) - 128.0)[:, :, None]
-        paper_rgb = np.clip(base + g_arr + np.array([1.0, 0.4, -0.7], dtype=np.float32), 0, 255).astype(np.uint8)
-    else:
-        paper_rgb = base.astype(np.uint8)
-        g_arr = None
-
     canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    if not small:
-        tile_sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        off = max(2, int(round(S * 0.012)))
-        ImageDraw.Draw(tile_sh).rounded_rectangle(
-            [m, m + off, S - m, S - m + off], radius=rad, fill=(40, 30, 26, 72)
-        )
-        tile_sh = tile_sh.filter(ImageFilter.GaussianBlur(radius=max(2, S * 0.016)))
-        canvas = Image.alpha_composite(canvas, tile_sh)
 
-    tile_rgba = Image.fromarray(paper_rgb).convert("RGBA")
-    tile_rgba.putalpha(tile_mask)
-    canvas = Image.alpha_composite(canvas, tile_rgba)
-
-    # Continuous wavy Archimedean spiral radiating around the center subwoofer cone.
+    # Continuous wavy Archimedean spiral radiating around the center subwoofer cone (generous outer radius, zero plate).
     turns = 2.65 if small else 3.85
-    r_in = S * (0.195 if small else 0.156)
-    r_out = S * (0.372 if small else 0.378)
-    half_w = max(2.0, S * (0.019 if small else 0.0112))
-    amp = S * (0.0055 if small else 0.0074)
+    r_in = S * (0.205 if small else 0.165)
+    r_out = S * (0.452 if small else 0.476)
+    half_w = max(2.2, S * (0.020 if small else 0.0152))
+    amp = S * (0.0058 if small else 0.0082)
 
-    n_pts = 900 if small else 2600
+    n_pts = 900 if small else 2800
     u = np.linspace(0.0, 1.0, n_pts)
     theta = -np.pi * 0.5 + u * (turns * 2.0 * np.pi)
     env = np.sin(np.pi * np.clip(u * 8.0, 0.0, 1.0) * 0.5) * np.sin(
@@ -91,45 +62,26 @@ def draw(n):
     ys = cy + r * np.sin(theta)
 
     art = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    if not small:
-        sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        shd = ImageDraw.Draw(sh)
-        dx, dy = S * 0.0038, S * 0.0055
-        for idx in range(0, n_pts, 4):
-            x, y = xs[idx], ys[idx]
-            shd.ellipse((x - half_w + dx, y - half_w + dy, x + half_w + dx, y + half_w + dy), fill=(59, 47, 43, 64))
-        sh = sh.filter(ImageFilter.GaussianBlur(radius=max(1.5, S * 0.005)))
-        art = Image.alpha_composite(art, sh)
 
     edge = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     ed = ImageDraw.Draw(edge)
-    ew = max(1.0, S * 0.0011)
+    ew = max(1.0, S * 0.0012)
     for idx in range(0, n_pts, 2 if small else 1):
         x, y = xs[idx], ys[idx]
-        ed.ellipse((x - half_w - ew, y - half_w - ew, x + half_w + ew, y + half_w + ew), fill=(59, 47, 43, 95))
+        ed.ellipse((x - half_w - ew, y - half_w - ew, x + half_w + ew, y + half_w + ew), fill=(28, 22, 20, 115))
 
     rib = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rib)
     for idx in range(0, n_pts, 2 if small else 1):
         x, y = xs[idx], ys[idx]
-        col = _lerp_palette(u[idx] * 1.65)
+        col = _lerp_palette(u[idx] * 1.25)
         rd.ellipse((x - half_w, y - half_w, x + half_w, y + half_w), fill=col + (255,))
 
     art = Image.alpha_composite(art, edge)
     art = Image.alpha_composite(art, rib)
 
-    # Center cut-paper subwoofer cone (plain domed dust cap).
+    # Center cut-paper subwoofer cone (plain domed dust cap, no exterior background halo).
     r_frame = S * (0.145 if small else 0.130)
-    if not small:
-        csh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        off_x, off_y = S * 0.0045, S * 0.0065
-        ImageDraw.Draw(csh).ellipse(
-            (cx - r_frame + off_x, cy - r_frame + off_y, cx + r_frame + off_x, cy + r_frame + off_y),
-            fill=(40, 30, 26, 95),
-        )
-        csh = csh.filter(ImageFilter.GaussianBlur(radius=max(1.5, S * 0.0065)))
-        art = Image.alpha_composite(art, csh)
-
     cone = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     cd = ImageDraw.Draw(cone)
     lw = max(1, int(round(S * 0.002)))
@@ -168,18 +120,7 @@ def draw(n):
     cd.arc((cx - r_cres, cy - r_cres, cx + r_cres, cy + r_cres), start=202, end=262, fill=(0xF2, 0xEE, 0xE6, 235), width=max(2, int(round(S * 0.0068))))
 
     art = Image.alpha_composite(art, cone)
-
-    # Clip artwork cleanly to the tile and draw a subtle warm paper border.
-    art_alpha = np.minimum(np.asarray(art)[:, :, 3], np.asarray(tile_mask))
-    art_rgb = np.asarray(art)[:, :, :3].astype(np.float32)
-    if g_arr is not None:
-        art_rgb = np.clip(art_rgb + g_arr * 0.55, 0, 255)
-    clipped = np.dstack([art_rgb.astype(np.uint8), art_alpha])
-    canvas = Image.alpha_composite(canvas, Image.fromarray(clipped, "RGBA"))
-
-    ImageDraw.Draw(canvas).rounded_rectangle(
-        [m, m, S - m, S - m], radius=rad, outline=(59, 47, 43, 62), width=max(1, int(round(S * 0.0035)))
-    )
+    canvas = Image.alpha_composite(canvas, art)
     return canvas.resize((n, n), Image.LANCZOS)
 
 

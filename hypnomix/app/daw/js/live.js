@@ -81,6 +81,7 @@
         if (g !== gen) return;
         applyMeters(r);
         applyTransport(r.rolling, r.sample, performance.now() - t0);
+        if (r && typeof r === 'object') HX.emit('meter-frame', Object.assign({ type: 'meters' }, r));
       } else {
         const s = await quiet('transport_get_state');
         if (g !== gen) return;
@@ -192,7 +193,7 @@
     if (st) st.hidden = !x;
     if (!x) { el.hidden = true; return; }
     el.hidden = false;
-    const f = (v, d) => (v == null || !isFinite(v) ? '–' : v.toFixed(d == null ? 1 : d));
+    const f = (v, d) => (v == null || !isFinite(v) || v <= -120 ? '–' : v.toFixed(d == null ? 1 : d));
     HX.$('#loudM').textContent = f(x.m);
     HX.$('#loudS').textContent = f(x.s);
     HX.$('#loudTP').textContent = f(x.tp);
@@ -219,7 +220,8 @@
     if (rolling !== T.playing) {
       T.playing = rolling;
       T.trim = 0; clk.s = null;
-      if (rolling) { T.anchorBeat = beat; T.anchorT = now; } else T.stopBeat = beat;
+      if (rolling) { T.anchorBeat = beat; T.anchorT = now; }
+      else { T.stopBeat = beat; if (L.on) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshLoop, 450); } }
       HX.emit('transport');
       return;
     }
@@ -297,7 +299,9 @@
       if (!!ti.mute !== !!t.mute) { t.mute = !!ti.mute; emit('mute'); }
       if (!!ti.solo !== !!t.solo) { t.solo = !!ti.solo; emit('solo'); }
       if (ti.recEnabled != null && !!ti.recEnabled !== !!t.arm) { t.arm = !!ti.recEnabled; emit('arm'); }
-      const sends = (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, db: dbOf({ db: s.db }), postFader: s.postFader !== false }));
+      const sends = (ti.sends || [])
+        .map((s) => ({ index: s.index, name: s.targetRouteName || s.name, rawName: s.name || '', targetRouteName: s.targetRouteName || '', db: dbOf({ db: s.db }), postFader: s.postFader !== false }))
+        .filter((s) => !(HX.isInternalSidechainSend && HX.isInternalSidechainSend(s, S.session && S.session.returns)));
       if (sends.length !== t.sends.length || sends.some((s, i) => s.index !== t.sends[i].index || s.name !== t.sends[i].name)) { t.sends = sends; structural = true; }
       else sends.forEach((s, i) => {
         if (Math.abs(s.db - t.sends[i].db) > 0.05) { t.sends[i].db = s.db; emit('send', s.index); }
@@ -399,11 +403,11 @@
   let refreshTimer = null, refreshing = false;
   async function refreshLoop() {
     if (!L.on) return;
-    if (!document.hidden && !HX.mcp._starting) {                         // nobody is looking or engine is starting: no round of requests
+    if (!document.hidden && !HX.mcp._starting && !(T.playing && !T.rec && streamFresh())) {   // nobody is looking, engine is starting, or streaming playback is running: don't hammer main-thread AU XPC
       await L.refresh().catch(() => {});
       if (!L.exporting) await L.readExport();
     }
-    if (L.on) refreshTimer = setTimeout(refreshLoop, REFRESH_MS);
+    if (L.on) refreshTimer = setTimeout(refreshLoop, T.playing ? REFRESH_MS * 3 : REFRESH_MS);
   }
   /* the tab is shown again: look at once, not up to 3 s later */
   document.addEventListener('visibilitychange', () => { if (!document.hidden && L.on) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshLoop, 50); } });
@@ -454,9 +458,11 @@
         const asked = performance.now();
         if (applyInfo(t, await quiet('track_get_info', { id: r.id }), false, asked)) structural = true;
       }
-      for (const r of autoSlice(routes, S.ui.trackId)) {   // a state changed elsewhere (the Assistant, a command)
-        if (g !== gen) return;
-        try { await L.readAuto(HX.track(r.id)); } catch (e) {}
+      if (!T.playing) {
+        for (const r of autoSlice(routes, S.ui.trackId)) {   // a state changed elsewhere (the Assistant, a command)
+          if (g !== gen) return;
+          try { await L.readAuto(HX.track(r.id)); } catch (e) {}
+        }
       }
       const info = await quiet('session_get_info');
       if (info && info.tempoBpm && Math.abs(info.tempoBpm - S.session.tempo) > 0.005) {
@@ -506,6 +512,7 @@
       arr.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e9) - (pos.has(b.id) ? pos.get(b.id) : 1e9));
       if (arr.map((t) => t.id).join() !== before) changed = true;
     }
+    if (changed) applyColours();
     return changed;
   }
 
@@ -553,14 +560,16 @@
     try { const k = colourKey(); const m = JSON.parse(localStorage.getItem(k) || '{}'); m[id] = c; localStorage.setItem(k, JSON.stringify(m)); } catch (e) {}
   }
   function applyColours() {
+    if (!S.session) return;
+    const prev = new Map(HX.allTracks().map((t) => [t.id, t.color]));
+    if (HX.applyRainbowTrackColors) HX.applyRainbowTrackColors(S.session);
     let set = {};
-    if (L.meta && L.meta.colors) set = Object.assign(set, L.meta.colors);
-    try { const m = JSON.parse(localStorage.getItem(colourKey()) || '{}'); if (L.meta && L.meta.saved) { /* the file is newer than nothing: keep both, ours last */ } set = Object.assign(set, m); } catch (e) {}
-    let any = false;
-    for (const id in set) { const t = HX.track(id); if (t && !t.isMaster && t.color !== set[id]) { t.color = set[id]; any = true; } }
+    try { const m = JSON.parse(localStorage.getItem(colourKey()) || '{}'); set = Object.assign(set, m); } catch (e) {}
+    for (const id in set) { const t = HX.track(id); if (t && !t.isMaster && set[id]) t.color = set[id]; }
+    const any = HX.allTracks().some((t) => prev.get(t.id) !== t.color);
     if (any) { HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true; }
   }
-  L.PALETTE = ['#d9967a', '#d6a98c', '#cdb48f', '#c8b37c', '#b3b98e', '#93b39a', '#9cbcb6', '#8eaab8', '#a9a0c4', '#c99aa6', '#c47c6a', '#7f9a86', '#6f8fa6', '#bdb6aa'];
+  L.PALETTE = HX.RAINBOW_PALETTE || ['#e05a54', '#e07b53', '#de9b52', '#d2ba57', '#8cbe68', '#56b986', '#4fb3a9', '#56a6cf', '#6488dc', '#8578de', '#ab75da', '#cf72b2', '#9aa3ad', '#bdb6aa'];
 
   /* time signature (and colours) from the saved session file */
   async function loadMeta() {
@@ -810,13 +819,14 @@
   async function devLoop() {
     if (!L.on) return;
     const t = HX.track(S.ui.trackId);
-    if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden && !HX.mcp._starting) {
+    if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden && !HX.mcp._starting && !(T.playing && streamFresh())) {
       for (const d of t.devices) {
         if (!d.loaded || !L.on) continue;
+        if (HX.isExternalPlugin && HX.isExternalPlugin(d) && !d._showRawParams) continue;
         try { applyDescription(t, d, await quiet('plugin_get_description', { id: t.id, pluginIndex: d.index })); } catch (e) {}
       }
     }
-    if (L.on) devTimer = setTimeout(devLoop, T.playing ? DEV_PLAY_MS : DEV_STOP_MS);
+    if (L.on) devTimer = setTimeout(devLoop, DEV_STOP_MS);
   }
 
   /* the device chain's structure: re-read it from the engine after an add, remove or move */
@@ -893,8 +903,20 @@
         try { r = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: p.pluginId }); }
         catch (e) { r = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: p.type }); }
       }
-      const devs = await rereadDevices(t);
-      const ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
+      let devs = await rereadDevices(t);
+      let ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
+      /* Keep Master end-of-chain limiter / mastering processor last unless adding another limiter */
+      const isEndMasterPlug = (nm) => /\b(limiter|maximizer|finalizer|master_me|matmlimo|brickwall)\b/i.test(nm || '') || (/^oz/i.test(nm || '') && /\b\d+\b/.test(nm || ''));
+      if (t.isMaster && ix != null && !isEndMasterPlug(p.name)) {
+        const limDev = devs.find((d) => d && d.real && d.index < ix && isEndMasterPlug(d.name));
+        if (limDev) {
+          try {
+            await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: ix, toIndex: limDev.index });
+            ix = limDev.index;
+            devs = await rereadDevices(t);
+          } catch (_) {}
+        }
+      }
       const nd = devs.find((d) => d.index === ix);
       if (nd) {
         L.plugShift(t, ix, 1, null);

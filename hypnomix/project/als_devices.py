@@ -264,8 +264,7 @@ def _man(el, name, default):
 
 
 def _on(el, name="On", default=True):
-    x = _v(el, f"./{name}/Manual")
-    return default if x is None else str(x).lower() == "true"
+    return _flag(el, name, default)
 
 
 def _flag(el, name, default=False):
@@ -676,25 +675,62 @@ def _delay_time_ms(raw):
     return raw * 1000.0
 
 
-def delay(d, macros=None):
+def _bw_to_q(bw_oct):
+    bw = max(0.1, float(bw_oct))
+    span = 2.0 ** bw
+    return min(10.0, max(0.5, math.sqrt(span) / max(0.05, span - 1.0)))
+
+
+def _delay_wandering_filter_plan(fc, bw, mod_amt, mod_rate, dw, active, notes):
+    """Carry Live Delay/Echo modulated bandpass filter via HypnoMix Filter (Band Pass + LFO)."""
+    freq = _clamp(fc, 20.0, 20000.0, "Filter Frequency", notes, "{:.0f} Hz")
+    q = round(_bw_to_q(bw), 4)
+    lfo_amt = round(min(4.0, max(0.0, float(mod_amt) * 2.5)), 3)
+    lfo_rate = round(_clamp(float(mod_rate), 0.05, 30.0, "Filter LFO Rate", notes, "{:.2f} Hz"), 3)
+    v = {
+        "Mode": 2, "Slope": 0, "Frequency": round(freq, 2), "Resonance": q, "Drive": 0.0,
+        "LFO Amount": lfo_amt, "LFO Rate": lfo_rate, "LFO Sync": 0, "LFO Division": 4,
+        "LFO Shape": 0, "LFO Stereo Phase": 0.0,
+        "Envelope Amount": 0.0, "Envelope Attack": 10.0, "Envelope Release": 100.0,
+        "Mix": round(dw, 2), "Enable": 1,
+    }
+    return Plan("HypnoMix Filter", v, active)
+
+
+def delay(d, macros=None, tempo=None, is_return=False):
     """Live Delay -> ([Plan], summary, [notes])."""
     notes = []
+    dev_on = _on(d)
     sync_l = _on(d, "DelayLine_SyncL", True)
     sync_r = _on(d, "DelayLine_SyncR", sync_l)
     linked = _on(d, "DelayLine_Link", True)
+    offset_l = _mman(d, "DelayLine_OffsetL", 0.0, macros)
     v = {"Invert": 0, "Output Gain": 0.0, "Enable": 1}
     if sync_l:
         idx_l = int(round(_mman(d, "DelayLine_SyncedSixteenthL", 2, macros)))
         idx_l = min(max(idx_l, 0), len(DELAY_SYNC_STEPS) - 1)
         div, dot, div_lbl, exact = DELAY_SYNC_STEPS[idx_l]
-        v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
-        time_txt = f"synced {div_lbl}"
-        if not exact:
-            notes.append(f"{div_lbl} synced delay has no exact divisor in ACE Delay: approximated as 1/4")
+        if tempo and tempo > 0 and (not exact or abs(offset_l) > 0.005):
+            # 5/16 or non-zero offset: compute exact ms at project tempo
+            base_beats = 1.25 if div_lbl == "5/16" else (4.0 / div) * (1.5 if dot else 1.0)
+            ms_l = base_beats * (60000.0 / float(tempo)) * (1.0 + offset_l)
+            v["Sync BPM"] = 0
+            v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
+            time_txt = f"{v['Time']:.0f} ms ({div_lbl})"
+        else:
+            v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
+            if tempo and tempo > 0:
+                ms_l = (4.0 / div) * (1.5 if dot else 1.0) * (60000.0 / float(tempo))
+                v["Time"] = round(min(8000.0, max(1.0, ms_l)), 3)
+            time_txt = f"synced {div_lbl}"
+            if not exact:
+                notes.append(f"{div_lbl} synced delay has no exact divisor in ACE Delay: approximated as 1/4")
+            if abs(offset_l) > 0.005:
+                notes.append("delay time offset is not carried")
         if not linked and (sync_r != sync_l or int(round(_mman(d, "DelayLine_SyncedSixteenthR", idx_l, macros))) != idx_l):
             notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
     else:
-        ms_l = _delay_time_ms(_mman(d, "DelayLine_TimeL", 0.16, macros))
+        ms_l = _delay_time_ms(_mman(d, "DelayLine_TimeL", 0.16, macros)) * (1.0 + offset_l)
         v["Sync BPM"] = 0
         v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
         time_txt = f"{v['Time']:.0f} ms"
@@ -703,26 +739,38 @@ def delay(d, macros=None):
             if sync_r or abs(ms_r - ms_l) > 2.0:
                 notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
     fb = _clamp(_mman(d, "Feedback", 0.2, macros) * 100.0, 0.0, 100.0, "Feedback", notes, "{:.0f}%")
-    dw = _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    dw = 100.0 if is_return else _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
     v["Feedback"], v["Dry/Wet"] = round(fb, 2), round(dw, 2)
+    mod_time = _mman(d, "Modulation_AmountTime", 0.0, macros)
+    mod_filt = _mman(d, "Modulation_AmountFilter", 0.0, macros)
+    mod_freq = _mman(d, "Modulation_Frequency", 0.5, macros)
+    plans = []
     if _on(d, "Filter_On", False):
         fc = _mman(d, "Filter_Frequency", 1000.0, macros)
         bw = max(0.0, _mman(d, "Filter_Bandwidth", 4.0, macros))
         hi_hz = fc * (2.0 ** (bw / 2.0))
-        v["LPF"] = round(_clamp(hi_hz, 20.0, 20000.0, "Filter LPF", notes, "{:.0f} Hz"), 2)
-        notes.append("the bandpass filter's high-pass side is not carried (ACE Delay has a low-pass filter only)")
+        if abs(mod_filt) > 0.1:
+            v["LPF"] = round(min(20000.0, max(hi_hz * 2.0, fc * 4.0)), 2)
+            plans = [
+                Plan("ACE Delay", v, dev_on),
+                _delay_wandering_filter_plan(fc, bw, abs(mod_filt), mod_freq, dw, dev_on, notes),
+            ]
+            notes.append("filter LFO modulation carried via HypnoMix Filter")
+        else:
+            v["LPF"] = round(_clamp(hi_hz, 20.0, 20000.0, "Filter LPF", notes, "{:.0f} Hz"), 2)
+            plans = [Plan("ACE Delay", v, dev_on)]
+            notes.append("the bandpass filter's high-pass side is not carried (ACE Delay has a low-pass filter only)")
     else:
         v["LPF"] = 20000.0
+        plans = [Plan("ACE Delay", v, dev_on)]
     if _on(d, "DelayLine_PingPong", False):
         notes.append("Ping Pong stereo bounce is not carried (ACE Delay runs dual-mono)")
-    if abs(_mman(d, "DelayLine_OffsetL", 0.0, macros)) > 0.005:
-        notes.append("delay time offset is not carried")
     if _on(d, "Freeze", False):
         notes.append("Freeze is not carried")
-    if abs(_mman(d, "Modulation_AmountTime", 0.0, macros)) > 0.005 or abs(_mman(d, "Modulation_AmountFilter", 0.0, macros)) > 0.005:
+    if abs(mod_time) > 0.005 or (abs(mod_filt) > 0.005 and not (_on(d, "Filter_On", False) and abs(mod_filt) > 0.1)):
         notes.append("delay LFO modulation is not carried")
     summary = f"{time_txt}, feedback {fb:.0f}%, dry/wet {dw:.0f}%"
-    return [Plan("ACE Delay", v, _on(d))], summary, notes
+    return plans, summary, notes
 
 
 def _echo_sync_division(mode, div_i, sixteenths, notes):
@@ -745,9 +793,10 @@ def _echo_sync_division(mode, div_i, sixteenths, notes):
     return div, dot, lbl
 
 
-def echo(d, macros=None):
+def echo(d, macros=None, tempo=None, is_return=False):
     """Live Echo -> ([Plan], summary, [notes])."""
     notes = []
+    dev_on = _on(d)
     sync_l = _on(d, "Delay_SyncL", True)
     sync_r = _on(d, "Delay_SyncR", sync_l)
     linked = _on(d, "Delay_TimeLink", True)
@@ -756,9 +805,19 @@ def echo(d, macros=None):
         mode_l = int(round(_mman(d, "Delay_SyncModeL", 0, macros)))
         div_l = _mman(d, "Delay_SyncedDivisionL", -3, macros)
         s16_l = _mman(d, "Delay_SyncedSixteenthL", 3, macros)
-        div, dot, div_lbl = _echo_sync_division(mode_l, div_l, s16_l, notes)
-        v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
-        time_txt = f"synced {div_lbl}"
+        s16_n = min(max(int(round(s16_l)), 1), 16)
+        if mode_l == 3 and s16_n not in ECHO_SIXTEENTHS and tempo and tempo > 0:
+            ms_l = s16_n * (60000.0 / (float(tempo) * 4.0))
+            v["Sync BPM"] = 0
+            v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
+            time_txt = f"{v['Time']:.0f} ms ({s16_n}/16)"
+        else:
+            div, dot, div_lbl = _echo_sync_division(mode_l, div_l, s16_l, notes)
+            v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
+            if tempo and tempo > 0:
+                ms_l = (4.0 / div) * (1.5 if dot else 1.0) * (60000.0 / float(tempo))
+                v["Time"] = round(min(8000.0, max(1.0, ms_l)), 3)
+            time_txt = f"synced {div_lbl}"
         mode_r = int(round(_mman(d, "Delay_SyncModeR", mode_l, macros)))
         div_r = _mman(d, "Delay_SyncedDivisionR", div_l, macros)
         if not linked or sync_r != sync_l or mode_r != mode_l or int(round(div_r)) != int(round(div_l)):
@@ -772,7 +831,7 @@ def echo(d, macros=None):
         if not linked and (sync_r or abs(ms_r - ms_l) > 2.0):
             notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
     fb = _clamp(_mman(d, "Feedback", 0.5, macros) * 100.0, 0.0, 100.0, "Feedback", notes, "{:.0f}%")
-    dw = _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    dw = 100.0 if is_return else _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
     out_db = _lin_to_db(_mman(d, "OutputGain", 1.0, macros), -60.0)
     out_db = _clamp(out_db, -60.0, 20.0, "Output Gain", notes, "{:+.1f} dB")
     v["Feedback"], v["Dry/Wet"], v["Output Gain"] = round(fb, 2), round(dw, 2), round(out_db, 2)
@@ -802,10 +861,10 @@ def echo(d, macros=None):
     summary = f"{time_txt}, feedback {fb:.0f}%, dry/wet {dw:.0f}%"
     if abs(out_db) > 0.1:
         summary += f", out {out_db:+.1f} dB"
-    return [Plan("ACE Delay", v, _on(d))], summary, notes
+    return [Plan("ACE Delay", v, dev_on)], summary, notes
 
 
-def reverb(d, macros=None):
+def reverb(d, macros=None, is_return=False):
     """Live Reverb -> ([Plan], summary, [notes])."""
     notes = []
     predelay = _clamp(_mman(d, "PreDelay", 2.5, macros), 0.0, 250.0, "Pre-delay", notes, "{:.1f} ms")
@@ -831,7 +890,13 @@ def reverb(d, macros=None):
     er_level = _clamp(_mman(d, "MixReflect", 1.0, macros) * 50.0, 0.0, 100.0, "Early Reflections", notes, "{:.0f}%")
     width = _clamp(_mman(d, "StereoSeparation", 100.0, macros), 0.0, 100.0, "Stereo Width", notes, "{:.0f}%")
     freeze = 1 if _on(d, "FreezeOn", False) else 0
-    dw = _clamp(_mman(d, "MixDirect", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    if is_return:
+        dw = 100.0
+    else:
+        dw_raw = _mman(d, "DryWet", None, macros)
+        if dw_raw is None:
+            dw_raw = _mman(d, "MixDirect", 0.5, macros)
+        dw = _clamp(dw_raw * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
     v = {
         "Pre-delay": round(predelay, 2), "Size": round(size, 3), "Decay Time": round(decay_s, 3),
         "Low Cut": round(low_cut, 1), "High Cut": round(high_cut, 1),
@@ -1068,6 +1133,535 @@ def chorus(d, macros=None):
     return [Plan("HypnoMix Chorus", v, _on(d))], summary, notes
 
 
+def _mx_params(d):
+    """Extract {name: float_or_str} from an MxDeviceAudioEffect's ParameterList."""
+    out = {}
+    for p in d.findall(".//ParameterList/*"):
+        nm = _v(p, "./Name")
+        if not nm:
+            continue
+        raw = _v(p, "./Timeable/Manual")
+        if raw is None:
+            raw = _v(p, "./Manual")
+        if raw is None:
+            continue
+        try:
+            v = float(raw)
+            if math.isfinite(v):
+                out[nm] = v
+                continue
+        except (TypeError, ValueError):
+            pass
+        out[nm] = raw
+    return out
+
+
+def _mx_param_ranges(d):
+    """Extract {name: (min, max)} from an MxDeviceAudioEffect's ParameterList when MidiControllerRange is present."""
+    ranges = {}
+    for p in d.findall(".//ParameterList/*"):
+        nm = _v(p, "./Name")
+        if not nm:
+            continue
+        rng = p.find("./Timeable/MidiControllerRange")
+        if rng is None:
+            rng = p.find("./MidiControllerRange")
+        if rng is not None:
+            lo = _num(rng, "./Min", None)
+            hi = _num(rng, "./Max", None)
+            if lo is not None and hi is not None:
+                ranges[nm] = (lo, hi)
+    return ranges
+
+
+def _mx_pct(params, ranges, key, default):
+    val = params.get(key)
+    if not isinstance(val, (int, float)):
+        return default
+    val = float(val)
+    rng = ranges.get(key)
+    if rng and rng[1] <= 1.05 and rng[0] >= 0.0:
+        return val * 100.0
+    if 0.0 <= val <= 1.0 and key in ("Dry/Wet", "Mix", "Width", "Shape", "Damping", "Feedback") and rng is None:
+        return val * 100.0
+    return val
+
+
+def _mx_labels(d, track_name=""):
+    patch = (_v(d, ".//PatchSlot//Path", "") or _v(d, ".//PatchSlot//RelativePath", "") or "").lower()
+    user = (_v(d, "./UserName", "") or "").lower()
+    trk = str(track_name or "").lower()
+    return patch, user, trk
+
+
+def _is_convolution_reverb(d):
+    """True when an MxDeviceAudioEffect is Convolution Reverb / Convolution Reverb Pro."""
+    if d is None or d.tag != "MxDeviceAudioEffect":
+        return False
+    patch, user, _ = _mx_labels(d)
+    if "convolution reverb" in patch or "convolution reverb" in user:
+        return True
+    params = _mx_params(d)
+    return "Dry/Wet" in params and len({"Predelay", "Decay", "Size", "EQ Hi Freq", "Shape"} & set(params)) >= 2
+
+
+def _is_mx_reverb(d, track_name=""):
+    """True when an MxDeviceAudioEffect is a Max for Live Reverb or Reverb-Echo."""
+    if d is None or d.tag != "MxDeviceAudioEffect":
+        return False
+    if _is_convolution_reverb(d):
+        return True
+    patch, user, trk = _mx_labels(d, track_name)
+    params = _mx_params(d)
+    if "reverb" in patch or "reverb" in user:
+        return True
+    if "Predelay" in params and ("Dry/Wet" in params or "Mix" in params) and (
+        {"Decay", "Size", "Width", "Shape", "Damping", "EQ Hi", "EQ Lo", "Mod Amount"} & set(params)
+    ):
+        return True
+    return "reverb" in trk and bool({"Decay", "Predelay", "Dry/Wet", "Mix", "Size", "Width", "Shape"} & set(params))
+
+
+def _is_mx_delay(d, track_name=""):
+    """True when an MxDeviceAudioEffect is a Max for Live Delay or Echo (non-reverb)."""
+    if d is None or d.tag != "MxDeviceAudioEffect" or _is_mx_reverb(d, track_name):
+        return False
+    patch, user, trk = _mx_labels(d, track_name)
+    params = _mx_params(d)
+    is_dly_name = any(w in s for s in (patch, user, trk) for w in ("delay", "echo"))
+    has_dly_params = bool({"Time", "Delay", "Delay Time", "Feedback"} & set(params))
+    return is_dly_name and has_dly_params
+
+
+def convolution_reverb(d, macros=None, track_name="", is_return=False):
+    """Max for Live Convolution Reverb / Reverb / Reverb-Echo -> ([Plan], summary, [notes]) or (None, None, [])."""
+    if not _is_mx_reverb(d, track_name):
+        return None, None, []
+    p = _mx_params(d)
+    ranges = _mx_param_ranges(d)
+    patch, user, trk = _mx_labels(d, track_name)
+    is_echo_hybrid = ("echo" in patch or "echo" in user or "echo" in trk or "delay" in patch or "delay" in user)
+    notes = []
+
+    dw_key = "Dry/Wet" if "Dry/Wet" in p else ("Mix" if "Mix" in p else "Dry/Wet")
+    dw_raw = _mx_pct(p, ranges, dw_key, 50.0)
+    dw = 100.0 if is_return else _clamp(dw_raw, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+
+    predelay_raw = p.get("Predelay", p.get("Pre-delay", 0.0))
+    predelay = _clamp(float(predelay_raw) if isinstance(predelay_raw, (int, float)) else 0.0, 0.0, 250.0, "Pre-delay", notes, "{:.1f} ms")
+    if is_echo_hybrid and "Predelay" not in p and "Pre-delay" not in p:
+        predelay = 28.0
+
+    decay_raw = p.get("Decay")
+    if isinstance(decay_raw, (int, float)) and decay_raw > 0:
+        decay_val = float(decay_raw) / 1000.0 if decay_raw > 60.0 else float(decay_raw)
+        decay_s = _clamp(decay_val, 0.2, 30.0, "Decay Time", notes, "{:.2f} s")
+    else:
+        decay_s = 2.2
+
+    size_raw = p.get("Size")
+    if isinstance(size_raw, (int, float)) and size_raw > 0:
+        size = min(2.0, max(0.25, size_raw / 100.0 if size_raw > 5.0 else float(size_raw)))
+    else:
+        size = 1.0
+
+    width_raw = _mx_pct(p, ranges, "Width", 100.0)
+    width = _clamp(width_raw, 0.0, 100.0, "Stereo Width", notes, "{:.0f}%")
+
+    # Map EQ Lo / EQ Hi / Damping / Shape to HypnoMix Reverb input filter & damping
+    low_cut = 20.0
+    if isinstance(p.get("Low Cut"), (int, float)):
+        low_cut = _clamp(float(p["Low Cut"]), 20.0, 2000.0, "Low Cut", notes, "{:.0f} Hz")
+    elif isinstance(p.get("EQ Lo"), (int, float)) and float(p["EQ Lo"]) > 20.0:
+        low_cut = _clamp(float(p["EQ Lo"]), 20.0, 2000.0, "Low Cut", notes, "{:.0f} Hz")
+
+    high_cut = 20000.0
+    if isinstance(p.get("High Cut"), (int, float)):
+        high_cut = _clamp(float(p["High Cut"]), 1000.0, 20000.0, "High Cut", notes, "{:.0f} Hz")
+
+    hd_freq = 4500.0
+    if isinstance(p.get("EQ Hi Freq"), (int, float)):
+        hd_freq = _clamp(float(p["EQ Hi Freq"]), 500.0, 16000.0, "High Damping Freq", notes, "{:.0f} Hz")
+    elif isinstance(p.get("EQ Hi"), (int, float)) and float(p["EQ Hi"]) > 200.0:
+        hd_freq = _clamp(float(p["EQ Hi"]), 500.0, 16000.0, "High Damping Freq", notes, "{:.0f} Hz")
+
+    hd_ratio = 0.5
+    if isinstance(p.get("Damping"), (int, float)):
+        damp_pct = _mx_pct(p, ranges, "Damping", 50.0)
+        hd_ratio = min(1.0, max(0.1, 1.0 - (damp_pct / 100.0) * 0.85))
+    elif isinstance(p.get("EQ Hi Gain"), (int, float)) and float(p["EQ Hi Gain"]) < -0.5:
+        hd_ratio = min(1.0, max(0.15, 0.65 + float(p["EQ Hi Gain"]) / 30.0))
+
+    er_level = 52.0 if is_echo_hybrid else 35.0
+    diffusion = 75.0
+    if isinstance(p.get("Shape"), (int, float)):
+        sh = float(p["Shape"])
+        if 0.0 <= sh <= 1.0:
+            diffusion = max(25.0, min(100.0, 50.0 + sh * 45.0))
+        elif 1.0 < sh <= 100.0:
+            diffusion = max(25.0, min(100.0, sh))
+
+    dev_on = _on(d)
+    plans = []
+    summary = []
+    # If the Max patch is a Reverb+Echo with explicit Time or Delay Time parameter, precede Reverb with ACE Delay
+    time_raw = p.get("Time", p.get("Delay Time", p.get("Delay")))
+    if is_echo_hybrid and isinstance(time_raw, (int, float)) and float(time_raw) > 0:
+        t_ms = float(time_raw) * 1000.0 if float(time_raw) < 10.0 else float(time_raw)
+        fb_pct = _mx_pct(p, ranges, "Feedback", 30.0)
+        dly_v = {
+            "Invert": 0, "Sync BPM": 0,
+            "Time": round(_clamp(t_ms, 1.0, 8000.0, "Echo time", notes, "{:.1f} ms"), 3),
+            "Divisor": 4, "Dotted": 0,
+            "Dry/Wet": 100.0 if is_return else round(dw, 2),
+            "Feedback": round(_clamp(fb_pct, 0.0, 95.0, "Echo feedback", notes, "{:.0f}%"), 2),
+            "LPF": round(_clamp(hd_freq, 20.0, 20000.0, "Echo LPF", notes, "{:.0f} Hz"), 2),
+            "Output Gain": 0.0, "Enable": 1,
+        }
+        plans.append(Plan("ACE Delay", dly_v, dev_on))
+        summary.append(f"echo {dly_v['Time']:.0f} ms")
+
+    v = {
+        "Pre-delay": round(predelay, 2), "Size": round(size, 3), "Decay Time": round(decay_s, 3),
+        "Low Cut": round(low_cut, 1), "High Cut": round(high_cut, 1),
+        "High Damping Freq": round(hd_freq, 1), "High Damping Ratio": round(hd_ratio, 3),
+        "Low Damping Ratio": 1.0, "Diffusion": round(diffusion, 1), "Early Reflections": round(er_level, 1),
+        "Stereo Width": round(width, 1), "Freeze": 0, "Dry/Wet": round(dw, 2), "Enable": 1,
+    }
+    plans.append(Plan("HypnoMix Reverb", v, dev_on))
+    summary.append(f"dry/wet {dw:.0f}%")
+    if predelay > 0.1:
+        summary.append(f"pre-delay {predelay:.0f} ms")
+    if p.get("EQ On", 1):
+        lo_g = float(p.get("EQ Lo Gain", 0.0)) if isinstance(p.get("EQ Lo Gain"), (int, float)) else 0.0
+        mid_g = float(p.get("EQ Mid Gain", 0.0)) if isinstance(p.get("EQ Mid Gain"), (int, float)) else 0.0
+        hi_g = float(p.get("EQ Hi Gain", 0.0)) if isinstance(p.get("EQ Hi Gain"), (int, float)) else 0.0
+        if abs(lo_g) > 0.1 or abs(mid_g) > 0.1 or abs(hi_g) > 0.1:
+            eq_v = {
+                "Master Gain": 0.0, "Enable": 1,
+                "Filter L": 1 if abs(lo_g) > 0.1 else 0,
+                "Frequency L": _clamp(float(p.get("EQ Lo Freq", 160.0)), 20.0, 20000.0, "EQ Lo Freq", notes, "{:.0f} Hz"),
+                "Gain L": _clamp(lo_g, -20.0, 20.0, "EQ Lo Gain", notes, "{:+.1f} dB"),
+                "Filter 1": 1 if abs(mid_g) > 0.1 else 0,
+                "Frequency 1": _clamp(float(p.get("EQ Mid Freq", 1000.0)), 20.0, 20000.0, "EQ Mid Freq", notes, "{:.0f} Hz"),
+                "Gain 1": _clamp(mid_g, -20.0, 20.0, "EQ Mid Gain", notes, "{:+.1f} dB"),
+                "Bandwidth 1": round(_clamp(q_to_octaves(float(p.get("EQ Mid Q", 0.71))), 0.1, 4.0, "EQ Mid Q", notes, "{:.2f}"), 4),
+                "Filter 2": 0, "Filter 3": 0, "Filter 4": 0,
+                "Filter H": 1 if abs(hi_g) > 0.1 else 0,
+                "Frequency H": _clamp(float(p.get("EQ Hi Freq", 8000.0)), 20.0, 20000.0, "EQ Hi Freq", notes, "{:.0f} Hz"),
+                "Gain H": _clamp(hi_g, -20.0, 20.0, "EQ Hi Gain", notes, "{:+.1f} dB"),
+            }
+            plans.append(Plan("ACE EQ", eq_v, dev_on))
+            summary.append("with EQ")
+    gain_db = float(p.get("Gain", 0.0)) if isinstance(p.get("Gain"), (int, float)) else 0.0
+    if abs(gain_db) > 0.25:
+        plans.append(_utility_gain_plan(gain_db, dev_on, notes, "Reverb gain"))
+        summary.append(f"gain {gain_db:+.1f} dB")
+    notes.append("Max reverb/echo approximated by HypnoMix Reverb's algorithmic tail: check by ear")
+    return plans, ", ".join(summary), notes
+
+
+def mx_delay(d, macros=None, track_name="", is_return=False):
+    """Max for Live Delay / Echo -> ([Plan], summary, [notes]) or (None, None, [])."""
+    if not _is_mx_delay(d, track_name):
+        return None, None, []
+    p = _mx_params(d)
+    ranges = _mx_param_ranges(d)
+    notes = []
+    time_raw = p.get("Time", p.get("Delay Time", p.get("Delay", 250.0)))
+    t_ms = float(time_raw) * 1000.0 if (isinstance(time_raw, (int, float)) and float(time_raw) < 10.0) else float(time_raw or 250.0)
+    ms = _clamp(t_ms, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms")
+    fb = _clamp(_mx_pct(p, ranges, "Feedback", 30.0), 0.0, 100.0, "Feedback", notes, "{:.0f}%")
+    dw_key = "Dry/Wet" if "Dry/Wet" in p else ("Mix" if "Mix" in p else "Dry/Wet")
+    dw = 100.0 if is_return else _clamp(_mx_pct(p, ranges, dw_key, 50.0), 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    lpf = _clamp(float(p.get("EQ Hi Freq", p.get("High Cut", 12000.0))), 20.0, 20000.0, "LPF", notes, "{:.0f} Hz")
+    v = {
+        "Invert": 0, "Sync BPM": 0, "Time": round(ms, 3), "Divisor": 4, "Dotted": 0,
+        "Dry/Wet": round(dw, 2), "Feedback": round(fb, 2), "LPF": round(lpf, 2),
+        "Output Gain": 0.0, "Enable": 1,
+    }
+    return [Plan("ACE Delay", v, _on(d))], f"{ms:.0f} ms, feedback {fb:.0f}%, dry/wet {dw:.0f}%", notes
+
+
+def mx_audio_effect(d, macros=None, track_name="", is_return=False):
+    if _is_mx_reverb(d, track_name):
+        return convolution_reverb(d, macros=macros, track_name=track_name, is_return=is_return)
+    if _is_mx_delay(d, track_name):
+        return mx_delay(d, macros=macros, track_name=track_name, is_return=is_return)
+    return None, None, []
+
+
+def hybrid_reverb(d, macros=None, is_return=False):
+    """Live 11/12 Hybrid Reverb -> ([Plan], summary, [notes])."""
+    notes = []
+    predelay = _clamp(_mman(d, "PreDelay_Time", 0.0, macros) * 1000.0, 0.0, 250.0, "Pre-delay", notes, "{:.1f} ms")
+    algo_dec = _mman(d, "Algorithm_Decay", 2.0, macros)
+    ir_dec = _mman(d, "Convolution_IrDecayTime", algo_dec, macros)
+    blend = min(1.0, max(0.0, _mman(d, "ConvoAlgoBlend", 0.5, macros)))
+    decay_s = _clamp(ir_dec * (1.0 - blend) + algo_dec * blend, 0.2, 30.0, "Decay Time", notes, "{:.2f} s")
+    size = min(2.0, max(0.25, 0.25 + _mman(d, "Algorithm_Size", 0.5, macros) * 1.75))
+    damp = min(1.0, max(0.0, _mman(d, "Algorithm_Damping", 0.5, macros)))
+    hd_ratio = min(1.0, max(0.1, 1.0 - damp * 0.85))
+    diff = _clamp(_mman(d, "Algorithm_Diffusion", 0.75, macros) * 100.0, 0.0, 100.0, "Diffusion", notes, "{:.0f}%")
+    width = _clamp(_mman(d, "StereoWidth", 1.0, macros) * 100.0, 0.0, 100.0, "Stereo Width", notes, "{:.0f}%")
+    freeze = 1 if _on(d, "Algorithm_Freeze", False) else 0
+    dw = 100.0 if is_return else _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    dev_on = _on(d)
+    v = {
+        "Pre-delay": round(predelay, 2), "Size": round(size, 3), "Decay Time": round(decay_s, 3),
+        "Low Cut": 20.0, "High Cut": 20000.0,
+        "High Damping Freq": 4500.0, "High Damping Ratio": round(hd_ratio, 3),
+        "Low Damping Ratio": 1.0, "Diffusion": round(diff, 1), "Early Reflections": 35.0,
+        "Stereo Width": round(width, 1), "Freeze": freeze, "Dry/Wet": round(dw, 2), "Enable": 1,
+    }
+    plans = [Plan("HypnoMix Reverb", v, dev_on)]
+    if _on(d, "Eq_On", False):
+        g_lo = _lin_to_db(_mman(d, "Eq_LowBandGain", 1.0, macros), -20.0)
+        g_p1 = _lin_to_db(_mman(d, "Eq_Peak1Gain", 1.0, macros), -20.0)
+        g_p2 = _lin_to_db(_mman(d, "Eq_Peak2Gain", 1.0, macros), -20.0)
+        g_hi = _lin_to_db(_mman(d, "Eq_HighBandGain", 1.0, macros), -20.0)
+        if any(abs(g) > 0.1 for g in (g_lo, g_p1, g_p2, g_hi)):
+            eq_v = {
+                "Master Gain": 0.0, "Enable": 1,
+                "Filter L": 1 if abs(g_lo) > 0.1 else 0,
+                "Frequency L": _clamp(_mman(d, "Eq_LowBandFrequency", 120.0, macros), 20.0, 20000.0, "EQ Lo Freq", notes, "{:.0f} Hz"),
+                "Gain L": _clamp(g_lo, -20.0, 20.0, "EQ Lo Gain", notes, "{:+.1f} dB"),
+                "Filter 1": 1 if abs(g_p1) > 0.1 else 0,
+                "Frequency 1": _clamp(_mman(d, "Eq_Peak1Frequency", 700.0, macros), 20.0, 20000.0, "EQ Peak 1 Freq", notes, "{:.0f} Hz"),
+                "Gain 1": _clamp(g_p1, -20.0, 20.0, "EQ Peak 1 Gain", notes, "{:+.1f} dB"),
+                "Bandwidth 1": round(_clamp(q_to_octaves(_mman(d, "Eq_Peak1Q", 0.71, macros)), 0.1, 4.0, "EQ Peak 1 Q", notes, "{:.2f}"), 4),
+                "Filter 2": 1 if abs(g_p2) > 0.1 else 0,
+                "Frequency 2": _clamp(_mman(d, "Eq_Peak2Frequency", 1500.0, macros), 20.0, 20000.0, "EQ Peak 2 Freq", notes, "{:.0f} Hz"),
+                "Gain 2": _clamp(g_p2, -20.0, 20.0, "EQ Peak 2 Gain", notes, "{:+.1f} dB"),
+                "Bandwidth 2": round(_clamp(q_to_octaves(_mman(d, "Eq_Peak2Q", 0.71, macros)), 0.1, 4.0, "EQ Peak 2 Q", notes, "{:.2f}"), 4),
+                "Filter 3": 0, "Filter 4": 0,
+                "Filter H": 1 if abs(g_hi) > 0.1 else 0,
+                "Frequency H": _clamp(_mman(d, "Eq_HighBandFrequency", 5000.0, macros), 20.0, 20000.0, "EQ Hi Freq", notes, "{:.0f} Hz"),
+                "Gain H": _clamp(g_hi, -20.0, 20.0, "EQ Hi Gain", notes, "{:+.1f} dB"),
+            }
+            plans.append(Plan("ACE EQ", eq_v, dev_on))
+    notes.append("Hybrid Reverb approximated by HypnoMix Reverb: check by ear")
+    summary = f"decay {decay_s:.2f} s, pre-delay {predelay:.0f} ms, dry/wet {dw:.0f}%"
+    return plans, summary, notes
+
+
+def filter_eq3(d, macros=None):
+    """Live EQ Three (FilterEQ3) -> ([Plan], summary, [notes])."""
+    notes = []
+    f_lo = _clamp(_mman(d, "FreqLo", 250.0, macros), 20.0, 20000.0, "FreqLo", notes, "{:.0f} Hz")
+    f_hi = _clamp(_mman(d, "FreqHi", 2500.0, macros), 20.0, 20000.0, "FreqHi", notes, "{:.0f} Hz")
+    low_on = _on(d, "LowOn", True)
+    mid_on = _on(d, "MidOn", True)
+    hi_on = _on(d, "HighOn", True)
+    low_db = -20.0 if not low_on else _clamp(_lin_to_db(_mman(d, "GainLo", 1.0, macros), -20.0), -20.0, 20.0, "GainLo", notes, "{:+.1f} dB")
+    mid_db = -20.0 if not mid_on else _clamp(_lin_to_db(_mman(d, "GainMid", 1.0, macros), -20.0), -20.0, 20.0, "GainMid", notes, "{:+.1f} dB")
+    hi_db = -20.0 if not hi_on else _clamp(_lin_to_db(_mman(d, "GainHi", 1.0, macros), -20.0), -20.0, 20.0, "GainHi", notes, "{:+.1f} dB")
+    if not (low_on and mid_on and hi_on):
+        notes.append("EQ Three band kill (-inf dB) is approximated at -20 dB on ACE EQ")
+    mid_fc = math.sqrt(max(20.0, f_lo) * max(f_lo * 1.1, f_hi))
+    mid_bw = min(4.0, max(0.1, math.log2(max(f_hi, f_lo * 1.1) / max(20.0, f_lo))))
+    v = {
+        "Master Gain": 0.0, "Enable": 1,
+        "Filter L": 1 if abs(low_db) > 0.05 else 0, "Frequency L": round(f_lo, 1), "Gain L": round(low_db, 3),
+        "Filter 1": 1 if abs(mid_db) > 0.05 else 0, "Frequency 1": round(mid_fc, 1), "Gain 1": round(mid_db, 3),
+        "Bandwidth 1": round(mid_bw, 3),
+        "Filter 2": 0, "Filter 3": 0, "Filter 4": 0,
+        "Filter H": 1 if abs(hi_db) > 0.05 else 0, "Frequency H": round(f_hi, 1), "Gain H": round(hi_db, 3),
+    }
+    summary = f"low {f_lo:.0f} Hz {low_db:+.1f} dB, mid {mid_db:+.1f} dB, high {f_hi:.0f} Hz {hi_db:+.1f} dB"
+    return [Plan("ACE EQ", v, _on(d))], summary, notes
+
+
+def tube(d, macros=None):
+    """Live Dynamic Tube -> ([Plan], summary, [notes])."""
+    notes = []
+    typ = min(2, max(0, int(round(_mman(d, "Type", 0, macros)))))
+    drive = _clamp(_mman(d, "PreDrive", 0.0, macros), -12.0, 36.0, "Drive", notes, "{:+.1f} dB")
+    out = _clamp(_mman(d, "PostDrive", 0.0, macros), -36.0, 12.0, "Output", notes, "{:+.1f} dB")
+    dw = _clamp(_mman(d, "DryWet", 1.0, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v = {"Drive": round(drive, 2), "Curve": typ, "Output": round(out, 2), "Mix": round(dw, 2), "Enable": 1}
+    notes.append("Dynamic Tube approximated by Hypnomix Saturator")
+    return [Plan("Hypnomix Saturator", v, _on(d))], f"{SAT_CURVE_NAMES[typ]}, drive {drive:+.1f} dB, dry/wet {dw:.0f}%", notes
+
+
+def overdrive(d, macros=None):
+    """Live Overdrive -> ([Plan], summary, [notes])."""
+    notes = []
+    drive_pct = min(100.0, max(0.0, _mman(d, "Drive", 50.0, macros)))
+    drive = _clamp(drive_pct * 0.24, -12.0, 36.0, "Drive", notes, "{:+.1f} dB")
+    dw = _clamp(_mman(d, "DryWet", 100.0, macros), 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v = {"Drive": round(drive, 2), "Curve": 1, "Output": 0.0, "Mix": round(dw, 2), "Enable": 1}
+    notes.append("Overdrive's bandpass stage is not carried; approximated by Hypnomix Saturator")
+    return [Plan("Hypnomix Saturator", v, _on(d))], f"Analog Clip, drive {drive:+.1f} dB, dry/wet {dw:.0f}%", notes
+
+
+def pedal(d, macros=None):
+    """Live Pedal -> ([Plan], summary, [notes])."""
+    notes = []
+    typ = min(2, max(0, int(round(_mman(d, "Type", 0, macros)))))
+    gain = min(1.0, max(0.0, _mman(d, "Gain", 0.25, macros)))
+    drive = _clamp(gain * 24.0, -12.0, 36.0, "Drive", notes, "{:+.1f} dB")
+    out = _clamp(_mman(d, "Output", 0.0, macros), -36.0, 12.0, "Output", notes, "{:+.1f} dB")
+    dw = _clamp(_mman(d, "DryWet", 1.0, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v = {"Drive": round(drive, 2), "Curve": typ, "Output": round(out, 2), "Mix": round(dw, 2), "Enable": 1}
+    notes.append("Pedal tone stack approximated by Hypnomix Saturator")
+    return [Plan("Hypnomix Saturator", v, _on(d))], f"{SAT_CURVE_NAMES[typ]}, drive {drive:+.1f} dB, dry/wet {dw:.0f}%", notes
+
+
+def vinyl(d, macros=None):
+    """Live Vinyl Distortion -> ([Plan], summary, [notes])."""
+    notes = []
+    drive_lin = min(1.0, max(0.0, _mman(d, "Drive", 0.5, macros)))
+    drive = _clamp(drive_lin * 18.0, -12.0, 36.0, "Drive", notes, "{:+.1f} dB")
+    curve = 2 if int(round(_mman(d, "SoftHard", 0, macros))) >= 1 else 0
+    v = {"Drive": round(drive, 2), "Curve": curve, "Output": 0.0, "Mix": 100.0, "Enable": 1}
+    notes.append("Vinyl Distortion crackle/tracing EQ approximated by Hypnomix Saturator")
+    return [Plan("Hypnomix Saturator", v, _on(d))], f"{SAT_CURVE_NAMES[curve]}, drive {drive:+.1f} dB", notes
+
+
+def redux(d, macros=None):
+    """Live Redux / Redux2 -> ([Plan], summary, [notes])."""
+    notes = []
+    bits = min(16.0, max(1.0, _mman(d, "BitDepth", 16.0, macros)))
+    qshape = min(1.0, max(0.0, _mman(d, "QuantizerShape", 0.0, macros)))
+    drive = _clamp((16.0 - bits) * 1.2 + qshape * 6.0, -12.0, 36.0, "Drive", notes, "{:+.1f} dB")
+    dw_tag = "DryWet" if d.find("./DryWet") is not None else "DryWet"
+    dw = _clamp(_mman(d, dw_tag, 1.0, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v = {"Drive": round(drive, 2), "Curve": 2, "Output": 0.0, "Mix": round(dw, 2), "Enable": 1}
+    notes.append("Redux sample-rate reduction / bitcrushing approximated by Hypnomix Saturator (Hard Clip)")
+    return [Plan("Hypnomix Saturator", v, _on(d))], f"Hard Clip, drive {drive:+.1f} dB, dry/wet {dw:.0f}%", notes
+
+
+def drum_buss(d, macros=None):
+    """Live Drum Buss -> ([Hypnomix Saturator, ACE Compressor (stereo)], summary, [notes])."""
+    notes = []
+    dev_on = _on(d)
+    trim_db = _lin_to_db(_mman(d, "InputTrim", 1.0, macros), -36.0)
+    drive_amt = min(1.0, max(0.0, _mman(d, "DriveAmount", 0.0, macros)))
+    drive = _clamp(trim_db + drive_amt * 18.0, -12.0, 36.0, "Drive", notes, "{:+.1f} dB")
+    curve = min(2, max(0, int(round(_mman(d, "DriveType", 0, macros)))))
+    out = _clamp(_lin_to_db(_mman(d, "OutputGain", 1.0, macros), -36.0), -36.0, 12.0, "Output", notes, "{:+.1f} dB")
+    dw = _clamp(_mman(d, "DryWet", 1.0, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    sat_v = {"Drive": round(drive, 2), "Curve": curve, "Output": round(out, 2), "Mix": round(dw, 2), "Enable": 1}
+    comp_on = _on(d, "EnableCompression", False)
+    comp_v = {
+        "Threshold": -18.0, "Ratio": 4.0, "Attack": 10.0, "Release": 100.0,
+        "Knee": 0.5, "Makeup": 2.0, "Mix": round(dw, 2), "Sidechain": 0, "Enable": 1,
+    }
+    if _mman(d, "BoomAmount", 0.0, macros) > 0.05:
+        notes.append("Drum Buss sub-harmonic Boom generator is not carried")
+    if abs(_mman(d, "TransientShaping", 0.0, macros)) > 0.05:
+        notes.append("Drum Buss Transient Shaping is not carried")
+    summary = f"{SAT_CURVE_NAMES[curve]}, drive {drive:+.1f} dB, dry/wet {dw:.0f}%" + (", comp on" if comp_on else "")
+    return [Plan("Hypnomix Saturator", sat_v, dev_on), Plan("ACE Compressor (stereo)", comp_v, dev_on and comp_on)], summary, notes
+
+
+def filter_delay(d, macros=None, tempo=None, is_return=False):
+    """Live Filter Delay -> ([Plan], summary, [notes])."""
+    notes = []
+    taps = [k for k in (2, 1, 3) if _on(d, f"On{k}", True)]
+    tap = taps[0] if taps else 1
+    sync = _on(d, f"DelayTimeSwitch{tap}", True)
+    v = {"Invert": 0, "Enable": 1}
+    if sync:
+        idx = min(max(int(round(_mman(d, f"BeatDelayEnum{tap}", 3, macros))), 0), len(DELAY_SYNC_STEPS) - 1)
+        div, dot, div_lbl, _ = DELAY_SYNC_STEPS[idx]
+        v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
+        if tempo and tempo > 0:
+            v["Time"] = round(min(8000.0, max(1.0, (4.0 / div) * (1.5 if dot else 1.0) * (60000.0 / float(tempo)))), 3)
+        time_txt = f"synced {div_lbl}"
+    else:
+        ms = _clamp(_mman(d, f"DelayTime{tap}", 160.0, macros), 1.0, 8000.0, "Delay time", notes, "{:.1f} ms")
+        v["Sync BPM"], v["Time"] = 0, round(ms, 3)
+        time_txt = f"{v['Time']:.0f} ms"
+    fb = _clamp(_mman(d, f"Feedback{tap}", 0.3, macros) * 100.0, 0.0, 100.0, "Feedback", notes, "{:.0f}%")
+    tap_vol = max(0.0, _mman(d, f"Volume{tap}", 1.0, macros))
+    dry_vol = max(0.0, _mman(d, "DryVolume", 1.0, macros))
+    tot = max(dry_vol + tap_vol, 1e-6)
+    dw = 100.0 if is_return else (round(100.0 * tap_vol / tot, 2) if taps else 0.0)
+    out_db = _clamp(_lin_to_db(tot, -60.0), -60.0, 20.0, "Output Gain", notes, "{:+.1f} dB")
+    v["Feedback"], v["Dry/Wet"], v["Output Gain"] = round(fb, 2), round(dw, 2), round(out_db, 2)
+    if _on(d, f"FilterOn{tap}", False):
+        fc = _mman(d, f"MidFreq{tap}", 1000.0, macros)
+        bw = max(0.0, _mman(d, f"BandWidth{tap}", 3.0, macros))
+        v["LPF"] = round(_clamp(fc * (2.0 ** (bw / 2.0)), 20.0, 20000.0, "Filter LPF", notes, "{:.0f} Hz"), 2)
+    else:
+        v["LPF"] = 20000.0
+    if len(taps) > 1:
+        notes.append(f"Filter Delay's {len(taps)} taps approximated by primary tap {tap} on ACE Delay")
+    return [Plan("ACE Delay", v, _on(d))], f"{time_txt}, feedback {fb:.0f}%, dry/wet {dw:.0f}%", notes
+
+
+def grain_delay(d, macros=None, tempo=None, is_return=False):
+    """Live Grain Delay -> ([Plan], summary, [notes])."""
+    notes = []
+    sync = _on(d, "SyncMode", False)
+    v = {"Invert": 0, "Output Gain": 0.0, "LPF": 20000.0, "Enable": 1}
+    if sync:
+        idx = min(max(int(round(_mman(d, "BeatDelayEnum", 2, macros))), 0), len(DELAY_SYNC_STEPS) - 1)
+        div, dot, div_lbl, _ = DELAY_SYNC_STEPS[idx]
+        v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
+        if tempo and tempo > 0:
+            v["Time"] = round(min(8000.0, max(1.0, (4.0 / div) * (1.5 if dot else 1.0) * (60000.0 / float(tempo)))), 3)
+        time_txt = f"synced {div_lbl}"
+    else:
+        ms = _clamp(_mman(d, "MsDelay", 50.0, macros), 1.0, 8000.0, "Delay time", notes, "{:.1f} ms")
+        v["Sync BPM"], v["Time"] = 0, round(ms, 3)
+        time_txt = f"{v['Time']:.0f} ms"
+    fb = _clamp(_mman(d, "Feedback", 0.3, macros) * 100.0, 0.0, 100.0, "Feedback", notes, "{:.0f}%")
+    dw_raw = _mman(d, "NewDryWet", _mman(d, "DryWet", 0.5, macros), macros)
+    dw = 100.0 if is_return else _clamp(dw_raw * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v["Feedback"], v["Dry/Wet"] = round(fb, 2), round(dw, 2)
+    pitch = _mman(d, "Pitch", 0.0, macros)
+    if abs(pitch) > 0.1 or _mman(d, "Spray", 0.0, macros) > 0.5:
+        notes.append("Grain Delay's granular pitch/spray is not carried (ACE Delay plays clean echoes)")
+    return [Plan("ACE Delay", v, _on(d))], f"{time_txt}, feedback {fb:.0f}%, dry/wet {dw:.0f}%", notes
+
+
+def phaser_new(d, macros=None):
+    """Live 11/12 Phaser-Flanger (PhaserNew) -> ([Plan], summary, [notes])."""
+    notes = []
+    mode_i = min(2, max(0, int(round(_mman(d, "Mode", 0, macros)))))
+    ch_mode = 1 if mode_i == 2 else 0
+    delay_s = _mman(d, "DoublerDelayTime", 0.03, macros) if mode_i == 2 else (
+        _mman(d, "FlangerDelayTime", 0.005, macros) if mode_i == 1 else 0.005)
+    delay_ms = _clamp(delay_s * 1000.0, 1.0, 30.0, "Delay", notes, "{:.1f} ms")
+    rate = _clamp(_mman(d, "Modulation_Frequency", 0.5, macros), 0.0, 20.0, "Rate", notes, "{:.2f} Hz")
+    amt = _clamp(_mman(d, "Modulation_Amount", 0.5, macros) * 100.0, 0.0, 100.0, "Amount", notes, "{:.0f}%")
+    fb = _mman(d, "Feedback", 0.0, macros) * 100.0
+    if _on(d, "InvertWet", False):
+        fb = -fb
+    fb = _clamp(fb, -95.0, 95.0, "Feedback", notes, "{:+.0f}%")
+    width = _clamp(_mman(d, "Spread", 1.0, macros) * 100.0, 0.0, 200.0, "Width", notes, "{:.0f}%")
+    warmth = _clamp(_mman(d, "Warmth", 0.0, macros) * 100.0, 0.0, 100.0, "Warmth", notes, "{:.0f}%")
+    dw = _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v = {
+        "Mode": ch_mode, "Delay": round(delay_ms, 2), "Rate": round(rate, 3), "Sync BPM": 0, "Sync Division": 4,
+        "Amount": round(amt, 1), "Feedback": round(fb, 1), "Width": round(width, 1),
+        "Warmth": round(warmth, 1), "Dry/Wet": round(dw, 2), "Enable": 1,
+    }
+    lbl = {0: "Phaser", 1: "Flanger", 2: "Doubler"}[mode_i]
+    notes.append(f"{lbl} approximated by HypnoMix Chorus")
+    return [Plan("HypnoMix Chorus", v, _on(d))], f"{lbl}, rate {rate:.2f} Hz, dry/wet {dw:.0f}%", notes
+
+
+def flanger_or_phaser(d, macros=None):
+    """Legacy Live Flanger / Phaser -> ([Plan], summary, [notes])."""
+    notes = []
+    delay_ms = _clamp(_mman(d, "DelayTime", 5.0, macros), 1.0, 30.0, "Delay", notes, "{:.1f} ms")
+    rate = _clamp(_mman(d, "LfoFrequency", _mman(d, "ModFreq", 0.5, macros), macros), 0.0, 20.0, "Rate", notes, "{:.2f} Hz")
+    amt = _clamp(_mman(d, "LfoAmount", _mman(d, "ModAmount", 0.5, macros), macros) * 100.0, 0.0, 100.0, "Amount", notes, "{:.0f}%")
+    fb = _clamp(_mman(d, "Feedback", 0.0, macros) * 100.0, -95.0, 95.0, "Feedback", notes, "{:+.0f}%")
+    dw = _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    v = {
+        "Mode": 0, "Delay": round(delay_ms, 2), "Rate": round(rate, 3), "Sync BPM": 0, "Sync Division": 4,
+        "Amount": round(amt, 1), "Feedback": round(fb, 1), "Width": 100.0, "Warmth": 0.0,
+        "Dry/Wet": round(dw, 2), "Enable": 1,
+    }
+    notes.append(f"{d.tag} approximated by HypnoMix Chorus")
+    return [Plan("HypnoMix Chorus", v, _on(d))], f"{d.tag}, rate {rate:.2f} Hz, dry/wet {dw:.0f}%", notes
+
+
 def _branch_selector_weight(branch, sel):
     """Equal-power chain-selector crossfade weight in [0, 1] for one AudioEffectBranch."""
     bsr = branch.find("./BranchSelectorRange")
@@ -1095,7 +1689,134 @@ def _branch_gain(branch, sel, macros=None):
     return max(0.0, vol) * _branch_selector_weight(branch, sel)
 
 
-def effect_rack(d, live_major=None, depth=0, outer_macros=None):
+def _plan_subdevice(sub, live_major, depth, macros, tempo=None, is_return=False, track_name=""):
+    """Plan one device inside a rack or chain -> (plans, summary, notes) or (None, None, why)."""
+    if sub.tag == "AudioEffectGroupDevice":
+        return effect_rack(sub, live_major, depth + 1, macros, tempo=tempo, is_return=is_return)
+    if sub.tag == "InstrumentGroupDevice":
+        return instrument_rack(sub, live_major, depth + 1, macros, tempo=tempo)
+    if sub.tag == "MxDeviceAudioEffect":
+        return mx_audio_effect(sub, macros, track_name=track_name, is_return=is_return)
+    if sub.tag == "Delay":
+        return delay(sub, macros, tempo=tempo, is_return=is_return)
+    if sub.tag == "Echo":
+        return echo(sub, macros, tempo=tempo, is_return=is_return)
+    if sub.tag == "FilterDelay":
+        return filter_delay(sub, macros, tempo=tempo, is_return=is_return)
+    if sub.tag == "GrainDelay":
+        return grain_delay(sub, macros, tempo=tempo, is_return=is_return)
+    if sub.tag == "Reverb":
+        return reverb(sub, macros, is_return=is_return)
+    if sub.tag == "Hybrid":
+        return hybrid_reverb(sub, macros, is_return=is_return)
+    if sub.tag in CARRIERS:
+        _, fn = CARRIERS[sub.tag]
+        return fn(sub, live_major, macros)
+    return None, None, []
+
+
+def instrument_rack(d, live_major=None, depth=0, outer_macros=None, tempo=None):
+    """Live Instrument Rack (InstrumentGroupDevice): extract carried plug-ins and post-instrument audio FX
+    from active InstrumentBranch chains."""
+    if depth >= 3:
+        return None, None, ["nested Instrument Rack is too deep to unpack safely"]
+    from hypnomix.project.als2ardour import device_label
+    macros = _rack_macros(d, outer_macros)
+    sel = _mman(d, "ChainSelector", 0.0, macros)
+    rack_on = _on(d)
+    branches = d.findall("./Branches/InstrumentBranch")
+    active = []
+    for br in branches:
+        g = _branch_gain(br, sel, macros)
+        if g > 1e-4:
+            devs = []
+            for pth in ("./DeviceChain/MidiToAudioDeviceChain/Devices", "./DeviceChain/AudioToAudioDeviceChain/Devices"):
+                el = br.find(pth)
+                if el is not None:
+                    devs.extend(list(el))
+            active.append((g, devs))
+    if not active:
+        return None, None, []
+    plans, summaries, notes = [], [], []
+    # Unwrap active branch(es); for layered instruments, keep first active branch's FX or all non-conflicting FX
+    for g, devs in active[:1]:
+        for sub in devs:
+            if sub.tag in ("DrumGroupDevice", "OriginalSimpler", "MultiSampler", "MidiPitcher", "MidiVelocity",
+                           "Drift", "InstrumentVector", "Operator", "UltraAnalog", "Collision",
+                           "StringStudio", "LoungeLizard", "InstrumentMeld", "InstrumentImpulse"):
+                if sub.tag == "DrumGroupDevice":
+                    dr_ps, dr_s, dr_ns = _drum_rack_return_plans(sub, live_major, tempo=tempo)
+                    if dr_ps:
+                        for p in dr_ps:
+                            if not rack_on:
+                                p.active = False
+                        plans += dr_ps
+                        summaries.append(dr_s)
+                        notes += dr_ns
+                continue
+            if sub.tag in ("PluginDevice", "AuPluginDevice"):
+                from hypnomix.project import als_plugins as AP
+                p, s, ns = AP.plan(sub, ())
+                if p is not None:
+                    if not rack_on:
+                        p.active = False
+                    plans.append(p)
+                    summaries.append(f"{device_label(sub)} -> {p.name}")
+                    notes += ns
+                continue
+            ps, s, ns = _plan_subdevice(sub, live_major, depth, macros, tempo=tempo)
+            if ps is None:
+                continue
+            for p in ps:
+                if not rack_on:
+                    p.active = False
+            plans += ps
+            summaries.append(f"{device_label(sub)} -> {' + '.join(p.name for p in ps)}")
+            notes += ns
+        if plans and abs(g - 1.0) > 0.005:
+            g_db = _lin_to_db(g, -70.0)
+            plans.append(_utility_gain_plan(g_db, rack_on, notes, "Rack chain gain"))
+            summaries.append(f"chain gain {g_db:+.1f} dB")
+    if not plans:
+        return None, None, []
+    return plans, "; ".join(summaries), notes
+
+
+def _drum_rack_return_plans(dg, live_major=None, tempo=None):
+    """Carry active internal ReturnBranches (Drum Buss / Saturator / Glue / Reverb / Delay) from a DrumGroupDevice."""
+    if dg is None or not _on(dg):
+        return [], "", []
+    from hypnomix.project.als2ardour import device_label
+    plans, summaries, notes = [], [], []
+    for rbr in dg.findall("./ReturnBranches/ReturnBranch"):
+        mx = rbr.find("./MixerDevice")
+        if mx is not None and not _on(mx, "Speaker", True):
+            continue
+        vol = _mman(mx, "Volume", 1.0) if mx is not None else 1.0
+        if vol <= 1e-4:
+            continue
+        devs = rbr.find("./DeviceChain/AudioToAudioDeviceChain/Devices")
+        if devs is None:
+            continue
+        for sub in list(devs):
+            if not _on(sub):
+                continue
+            ps, s, ns = _plan_subdevice(sub, live_major, 1, None, tempo=tempo, is_return=False)
+            if not ps:
+                continue
+            blend = min(0.5, max(0.15, vol * 0.35))
+            for p in ps:
+                if "Dry/Wet" in p.values and p.values["Dry/Wet"] > 75.0:
+                    p.values["Dry/Wet"] = round(p.values["Dry/Wet"] * blend, 2)
+                elif "Mix" in p.values and p.values["Mix"] > 75.0:
+                    p.values["Mix"] = round(p.values["Mix"] * blend, 2)
+                plans.append(p)
+            summaries.append(f"rack return {device_label(sub)} -> {' + '.join(p.name for p in ps)}")
+            notes.extend(ns)
+    return plans, "; ".join(summaries), notes
+
+
+def effect_rack(d, live_major=None, depth=0, outer_macros=None, tempo=None, is_return=False):
     """Live Audio Effect Rack (AudioEffectGroupDevice) -> ([Plan], summary, [notes]) or (None, None, [why]).
     Handles single-chain serial racks and 2-branch dry/wet parallel racks (like Dub Echo) around Echo/Delay/Reverb."""
     if depth >= 3:
@@ -1118,18 +1839,15 @@ def effect_rack(d, live_major=None, depth=0, outer_macros=None):
     if len(active_branches) == 1:
         g, devs = active_branches[0]
         plans, summaries, notes, skipped = [], [], [], []
+        wet_used = False
         for sub in devs:
-            if sub.tag == "AudioEffectGroupDevice":
-                ps, s, ns = effect_rack(sub, live_major, depth + 1, macros)
-            elif sub.tag in CARRIERS:
-                _, fn = CARRIERS[sub.tag]
-                ps, s, ns = fn(sub, live_major, macros)
-            else:
-                skipped.append(device_label(sub))
-                continue
+            sub_is_ret = bool(is_return and not wet_used and _is_wet_fx_device(sub))
+            ps, s, ns = _plan_subdevice(sub, live_major, depth, macros, tempo=tempo, is_return=sub_is_ret)
             if ps is None:
                 skipped.append(device_label(sub))
                 continue
+            if sub_is_ret and _on(sub):
+                wet_used = True
             for p in ps:
                 if not rack_on:
                     p.active = False
@@ -1154,31 +1872,53 @@ def effect_rack(d, live_major=None, depth=0, outer_macros=None):
             g_dry = empty[0][0]
             g_wet, wet_devs = wet[0]
             # Pick the primary active time-based effect in the wet branch (Echo, Delay, or Reverb)
-            primary = next((x for x in wet_devs if x.tag in ("Echo", "Delay", "Reverb") and _on(x)), None)
+            primary = next((x for x in wet_devs if (x.tag in ("Echo", "Delay", "Reverb", "FilterDelay", "GrainDelay", "Hybrid")
+                                                    or _is_mx_reverb(x) or _is_mx_delay(x)) and _on(x)), None)
             if primary is None:
                 return None, None, ["2-branch parallel Audio Effect Rack has no active Echo, Delay or Reverb to blend"]
             if primary.tag == "Echo":
-                ps, _, ns = echo(primary, macros)
+                ps, _, ns = echo(primary, macros, tempo=tempo)
                 dev_out = _mman(primary, "OutputGain", 1.0, macros)
                 dev_dw = min(1.0, max(0.0, _mman(primary, "DryWet", 0.5, macros)))
             elif primary.tag == "Delay":
-                ps, _, ns = delay(primary, macros)
+                ps, _, ns = delay(primary, macros, tempo=tempo)
                 dev_out = 1.0
                 dev_dw = min(1.0, max(0.0, _mman(primary, "DryWet", 0.5, macros)))
+            elif primary.tag == "FilterDelay":
+                ps, _, ns = filter_delay(primary, macros, tempo=tempo)
+                dev_out = 1.0
+                dev_dw = min(1.0, max(0.0, ps[0].values.get("Dry/Wet", 50.0) / 100.0))
+            elif primary.tag == "GrainDelay":
+                ps, _, ns = grain_delay(primary, macros, tempo=tempo)
+                dev_out = 1.0
+                dev_dw = min(1.0, max(0.0, ps[0].values.get("Dry/Wet", 50.0) / 100.0))
+            elif primary.tag == "Hybrid":
+                ps, _, ns = hybrid_reverb(primary, macros)
+                dev_out = 1.0
+                dev_dw = min(1.0, max(0.0, _mman(primary, "DryWet", 0.5, macros)))
+            elif primary.tag == "MxDeviceAudioEffect":
+                ps, _, ns = mx_audio_effect(primary, macros)
+                dev_out = 1.0
+                dev_dw = min(1.0, max(0.0, ps[0].values.get("Dry/Wet", 50.0) / 100.0))
             else:
                 ps, _, ns = reverb(primary, macros)
                 dev_out = 1.0
-                dev_dw = min(1.0, max(0.0, _mman(primary, "MixDirect", 0.5, macros)))
+                dw_raw = _mman(primary, "DryWet", None, macros)
+                if dw_raw is None:
+                    dw_raw = _mman(primary, "MixDirect", 0.5, macros)
+                dev_dw = min(1.0, max(0.0, dw_raw))
             pl = ps[0]
             pl.active = rack_on
             # Exact parallel-to-serial dry/wet + gain equivalence for a*dry + b*wet
             a = g_dry + g_wet * (1.0 - dev_dw) * dev_out
             b = g_wet * dev_dw * dev_out
             tot = max(a + b, 1e-6)
-            eff_dw = round(100.0 * b / tot, 2)
+            eff_dw = 100.0 if is_return else round(100.0 * b / tot, 2)
             pl.values["Dry/Wet"] = eff_dw
             notes = list(ns)
-            out_plans = [pl]
+            primary_plans = [pl] + list(ps[1:])
+            for extra_p in primary_plans[1:]:
+                extra_p.active = rack_on
             if pl.name == "ACE Delay":
                 out_db = _clamp(_lin_to_db(tot, -60.0), -60.0, 20.0, "Output Gain", notes, "{:+.1f} dB")
                 pl.values["Output Gain"] = round(out_db, 2)
@@ -1186,14 +1926,39 @@ def effect_rack(d, live_major=None, depth=0, outer_macros=None):
             else:
                 out_db = _lin_to_db(tot, -70.0)
                 if abs(out_db) > 0.05:
-                    out_plans.append(_utility_gain_plan(out_db, rack_on, notes, "Rack output gain"))
+                    primary_plans.append(_utility_gain_plan(out_db, rack_on, notes, "Rack output gain"))
                     summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%, out {out_db:+.1f} dB"
                 else:
                     summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%"
-            others = [device_label(x) for x in wet_devs if x is not primary and _on(x)]
-            if others:
-                notes.append("parallel rack approximated serially; other wet-chain devices ("
-                             + ", ".join(others) + ") were not carried")
+
+            # Carry all supported other wet-chain devices in chain order, scaling mix by wet blend fraction
+            wet_frac = g_wet / max(g_dry + g_wet, 1e-6)
+            out_plans = []
+            carried_others, uncarried = [], []
+            for sub in wet_devs:
+                if sub is primary:
+                    out_plans.extend(primary_plans)
+                    continue
+                sub_ps, _, sub_ns = _plan_subdevice(sub, live_major, depth, macros, tempo=tempo)
+                if sub_ps is None:
+                    if _on(sub):
+                        uncarried.append(device_label(sub))
+                    continue
+                sub_on = _on(sub)
+                for sp in sub_ps:
+                    sp.active = sp.active and rack_on and sub_on
+                    if "Dry/Wet" in sp.values:
+                        sp.values["Dry/Wet"] = round(min(100.0, max(0.0, sp.values["Dry/Wet"] * wet_frac)), 2)
+                    elif "Mix" in sp.values:
+                        sp.values["Mix"] = round(min(100.0, max(0.0, sp.values["Mix"] * wet_frac)), 2)
+                    out_plans.append(sp)
+                carried_others.append(f"{device_label(sub)} -> {' + '.join(sp.name for sp in sub_ps)}")
+                notes.extend(sub_ns)
+            if carried_others:
+                summary += "; wet chain: " + ", ".join(carried_others)
+            if uncarried:
+                notes.append("parallel rack approximated serially; uncarried wet-chain devices ("
+                             + ", ".join(uncarried) + ")")
             else:
                 notes.append("parallel dry/wet rack approximated serially")
             return out_plans, summary, notes
@@ -1201,14 +1966,35 @@ def effect_rack(d, live_major=None, depth=0, outer_macros=None):
     return None, None, [f"it is a parallel Audio Effect Rack ({len(active_branches)} active chains): rebuild by hand"]
 
 
+def _is_wet_fx_device(d, track_name=""):
+    if d is None:
+        return False
+    if d.tag in ("Delay", "FilterDelay", "GrainDelay", "Echo", "Reverb", "Hybrid"):
+        return True
+    if d.tag == "MxDeviceAudioEffect":
+        return _is_mx_reverb(d, track_name) or _is_mx_delay(d, track_name)
+    return False
+
+
 CARRIERS = {
     "Eq8": ("EQ Eight", lambda d, live, macros=None: eq8(d, macros)),
+    "FilterEQ3": ("EQ Three", lambda d, live, macros=None: filter_eq3(d, macros)),
     "Compressor2": ("Compressor", lambda d, live, macros=None: compressor(d, macros)),
     "GlueCompressor": ("Glue Compressor", lambda d, live, macros=None: glue(d, macros)),
     "Saturator": ("Saturator", lambda d, live, macros=None: saturator(d, live, macros)),
+    "Tube": ("Dynamic Tube", lambda d, live, macros=None: tube(d, macros)),
+    "Overdrive": ("Overdrive", lambda d, live, macros=None: overdrive(d, macros)),
+    "Pedal": ("Pedal", lambda d, live, macros=None: pedal(d, macros)),
+    "Vinyl": ("Vinyl Distortion", lambda d, live, macros=None: vinyl(d, macros)),
+    "Redux": ("Redux", lambda d, live, macros=None: redux(d, macros)),
+    "Redux2": ("Redux", lambda d, live, macros=None: redux(d, macros)),
+    "DrumBuss": ("Drum Buss", lambda d, live, macros=None: drum_buss(d, macros)),
     "Delay": ("Delay", lambda d, live, macros=None: delay(d, macros)),
+    "FilterDelay": ("Filter Delay", lambda d, live, macros=None: filter_delay(d, macros)),
+    "GrainDelay": ("Grain Delay", lambda d, live, macros=None: grain_delay(d, macros)),
     "Echo": ("Echo", lambda d, live, macros=None: echo(d, macros)),
     "Reverb": ("Reverb", lambda d, live, macros=None: reverb(d, macros)),
+    "Hybrid": ("Hybrid Reverb", lambda d, live, macros=None: hybrid_reverb(d, macros)),
     "ChannelEq": ("Channel EQ", lambda d, live, macros=None: channel_eq(d, macros)),
     "Gate": ("Gate", lambda d, live, macros=None: gate(d, macros)),
     "MultibandDynamics": ("Multiband Dynamics", lambda d, live, macros=None: multiband(d, macros)),
@@ -1216,16 +2002,30 @@ CARRIERS = {
     "AutoFilter2": ("Auto Filter", lambda d, live, macros=None: auto_filter2(d, macros)),
     "Chorus": ("Chorus (legacy)", lambda d, live, macros=None: chorus(d, macros)),
     "Chorus2": ("Chorus-Ensemble", lambda d, live, macros=None: chorus2(d, macros)),
+    "PhaserNew": ("Phaser-Flanger", lambda d, live, macros=None: phaser_new(d, macros)),
+    "Flanger": ("Flanger", lambda d, live, macros=None: flanger_or_phaser(d, macros)),
+    "Phaser": ("Phaser", lambda d, live, macros=None: flanger_or_phaser(d, macros)),
     "AudioEffectGroupDevice": ("Audio Effect Rack", lambda d, live, macros=None: effect_rack(d, live, 0, macros)),
 }
 AUTOMATABLE = {
     "Eq8": ("GlobalGain", "Scale"),
+    "FilterEQ3": ("GainLo", "GainMid", "GainHi", "FreqLo", "FreqHi"),
     "Compressor2": ("Threshold", "Ratio", "Attack", "Release", "Knee", "Gain", "DryWet", "AutoReleaseControlOnOff"),
     "GlueCompressor": ("Threshold", "Ratio", "Attack", "Release", "Range", "Makeup", "DryWet"),
     "Saturator": ("PreDrive", "PostDrive", "DryWet", "Type"),
+    "Tube": ("PreDrive", "PostDrive", "DryWet", "Type"),
+    "Overdrive": ("Drive", "DryWet"),
+    "Pedal": ("Gain", "Output", "DryWet", "Type"),
+    "Vinyl": ("Drive",),
+    "Redux": ("BitDepth", "DryWet"),
+    "Redux2": ("BitDepth", "DryWet"),
+    "DrumBuss": ("DriveAmount", "OutputGain", "DryWet"),
     "Delay": ("DelayLine_TimeL", "DelayLine_SyncedSixteenthL", "Feedback", "DryWet", "Filter_Frequency"),
+    "FilterDelay": ("Feedback1", "Feedback2", "Feedback3", "DryVolume"),
+    "GrainDelay": ("MsDelay", "Feedback", "NewDryWet"),
     "Echo": ("Delay_TimeL", "Delay_SyncedDivisionL", "Feedback", "DryWet", "OutputGain", "Filter_LowPassFrequency"),
     "Reverb": ("PreDelay", "DecayTime", "RoomSize", "BandFreq", "MixDirect", "FreezeOn"),
+    "Hybrid": ("PreDelay_Time", "Algorithm_Decay", "DryWet"),
     "ChannelEq": ("HighpassOn", "LowShelfGain", "MidGain", "MidFrequency", "HighShelfGain", "Gain"),
     "Gate": ("Threshold", "Attack", "Release"),
     "MultibandDynamics": ("SplitLowMid", "SplitMidHigh", "GlobalAmount", "GlobalTime", "OutputGain"),
@@ -1233,9 +2033,15 @@ AUTOMATABLE = {
     "AutoFilter2": ("Filter_Frequency", "Filter_Resonance", "Filter_Drive", "Lfo_Amount", "Envelope_Amount", "DryWet"),
     "Chorus": ("DelayTime1", "ModFreq", "ModAmount", "Feedback", "DryWet"),
     "Chorus2": ("Rate", "Amount", "Feedback", "Width", "Warmth", "DryWet"),
+    "PhaserNew": ("Modulation_Frequency", "Modulation_Amount", "Feedback", "DryWet"),
+    "Flanger": ("DelayTime", "LfoFrequency", "Feedback", "DryWet"),
+    "Phaser": ("LfoFrequency", "Feedback", "DryWet"),
     "AudioEffectGroupDevice": ("ChainSelector", "MacroControls.0", "MacroControls.1", "MacroControls.2",
                                "MacroControls.3", "MacroControls.4", "MacroControls.5", "MacroControls.6",
                                "MacroControls.7"),
+    "InstrumentGroupDevice": ("ChainSelector", "MacroControls.0", "MacroControls.1", "MacroControls.2",
+                              "MacroControls.3", "MacroControls.4", "MacroControls.5", "MacroControls.6",
+                              "MacroControls.7"),
 }
 
 
@@ -1255,11 +2061,14 @@ def _register_extra():
 _register_extra()
 
 
-def chain(track_el, live_major=None, automated=()):
+def chain(track_el, live_major=None, automated=(), tempo=None):
     """A Live track's device chain -> (plans in chain order, report entries). Each entry is a dict: label (the
     device's name in the set), carried (bool), to (the plug-in(s)), summary, notes."""
     from hypnomix.project.als2ardour import device_label
     devs = track_el.find("./DeviceChain/DeviceChain/Devices") if track_el is not None else None
+    is_return = bool(track_el is not None and track_el.tag == "ReturnTrack")
+    track_name = _v(track_el, "./Name/EffectiveName", "") or ""
+    return_wet_applied = False
     plans, entries = [], []
     automated = set(automated or ())
     for d in (list(devs) if devs is not None else []):
@@ -1273,15 +2082,42 @@ def chain(track_el, live_major=None, automated=()):
                 plans.append(p)
                 entries.append(dict(label=label, carried=True, to=p.name, summary=summary, notes=notes, kind="plugin"))
             continue
-        if d.tag not in CARRIERS:
+        dev_is_ret = bool(is_return and not return_wet_applied)
+        if d.tag == "InstrumentGroupDevice":
+            ps, summary, notes = instrument_rack(d, live_major, tempo=tempo)
+            if ps is None:
+                entries.append(dict(label=label, carried=False, to="", summary="", notes=[]))
+                continue
+        elif d.tag == "DrumGroupDevice":
+            ps, summary, notes = _drum_rack_return_plans(d, live_major, tempo=tempo)
+            if not ps:
+                entries.append(dict(label=label, carried=False, to="", summary="", notes=[], tag="DrumGroupDevice"))
+                continue
+        elif d.tag == "MxDeviceAudioEffect":
+            if not (_is_mx_reverb(d, track_name) or _is_mx_delay(d, track_name)):
+                entries.append(dict(label=label, carried=False, to="", summary="", notes=[]))
+                continue
+            ps, summary, notes = mx_audio_effect(d, track_name=track_name, is_return=dev_is_ret)
+            if ps and _on(d) and dev_is_ret:
+                return_wet_applied = True
+        elif d.tag == "AudioEffectGroupDevice":
+            ps, summary, notes = effect_rack(d, live_major, 0, None, tempo=tempo, is_return=dev_is_ret)
+            if ps and _on(d) and dev_is_ret:
+                return_wet_applied = True
+        elif d.tag in ("Delay", "FilterDelay", "GrainDelay", "Echo", "Reverb", "Hybrid"):
+            ps, summary, notes = _plan_subdevice(d, live_major, 0, None, tempo=tempo, is_return=dev_is_ret, track_name=track_name)
+            if ps and _on(d) and dev_is_ret:
+                return_wet_applied = True
+        elif d.tag not in CARRIERS:
             entries.append(dict(label=label, carried=False, to="", summary="", notes=[]))
             continue
-        _, fn = CARRIERS[d.tag]
-        ps, summary, notes = fn(d, live_major)
+        else:
+            _, fn = CARRIERS[d.tag]
+            ps, summary, notes = fn(d, live_major)
         if ps is None:
             entries.append(dict(label=label, carried=False, to="", summary="", notes=notes, why=True))
             continue
-        auto = [p for p in AUTOMATABLE[d.tag] if _aid(d, p) in automated]
+        auto = [p for p in AUTOMATABLE.get(d.tag, ()) if _aid(d, p) in automated]
         if d.tag == "Eq8":
             for i in range(8):
                 for p in ("Freq", "Gain", "Q", "IsOn"):
@@ -1298,7 +2134,7 @@ def chain(track_el, live_major=None, automated=()):
         new = sorted({k for p in ps for k in p.uses_new})
         if new:
             notes = notes + ["needs a HypnoMix Studio whose plug-in has " + ", ".join(new) + " (an older one ignores them)"]
-        entries.append(dict(label=label, carried=True, to=" + ".join(p.name for p in ps), summary=summary, notes=notes))
+        entries.append(dict(label=label, carried=True, to=" + ".join(p.name for p in ps), summary=summary, notes=notes, tag=d.tag))
     return plans, entries
 
 
@@ -1319,7 +2155,7 @@ def write(rt, plan, ids, channels=2):
     for idx, sym, name, dflt, lo, hi, toggle in ports:
         if name in NEW_CONTROLS and name not in plan.values:
             continue                                     # not needed: an older plug-in without it loads cleanly
-        val = plan.values.get(name, dflt)
+        val = 0 if (name == "Enable" and not plan.active) else plan.values.get(name, dflt)
         val = min(hi, max(lo, float(val)))
         txt = str(int(round(val))) if toggle or float(val).is_integer() else f"{val:.6g}"
         ET.SubElement(lv2, "Port", {"symbol": sym, "value": txt})

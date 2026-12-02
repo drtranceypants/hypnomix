@@ -56,19 +56,35 @@ var REFS = ["", "average", "lead"];
 function refNow() { return st.ref || (st.server && st.server.reference) || ""; }   // chosen here, else the saved answer
 var hits = [], dials = [], drag = null;
 var task = new Task(tick, this);
+var IS_FLOAT = typeof jsarguments != "undefined" && jsarguments.length > 1 && jsarguments[1] == "float";
+var floatOn = false;
+function floating(v) { floatOn = v ? true : false; redraw(); }
+function active() { return IS_FLOAT == floatOn; }
+var dead = false, pending = [];
+function redraw() { if (!dead) mgraphics.redraw(); }
 
-function bang() { st.ready = true; task.interval = 700; task.repeat(); }
-function loadbang() { mgraphics.redraw(); }
-function notifydeleted() { task.cancel(); }
+function bang() { if (dead) return; st.ready = true; task.interval = 700; task.repeat(); }
+function loadbang() { redraw(); }
+function notifydeleted() {
+    dead = true;
+    task.cancel();
+    for (var i = 0; i < pending.length; i++) { try { pending[i].onreadystatechange = null; pending[i].abort(); } catch (e) { } }
+    pending = [];
+}
 function now() { return new Date().getTime(); }
 function connected() { return now() - st.lastOk < 3000; }
-function flash(t) { st.flash = t; st.flashUntil = now() + 4000; mgraphics.redraw(); }
+function flash(t) { st.flash = t; st.flashUntil = now() + 4000; redraw(); }
 
 function request(method, path, body, done) {
+    if (dead) return;
     var r = new XMLHttpRequest();
+    pending.push(r);
     r.open(method, BASE + path);
     r.onreadystatechange = function () {
         if (this.readyState != 4) return;
+        var k = pending.indexOf(this);
+        if (k >= 0) pending.splice(k, 1);
+        if (dead) return;
         var d = null;
         try { d = JSON.parse(this.responseText); } catch (e) { d = null; }
         if (d) st.lastOk = now();
@@ -78,25 +94,34 @@ function request(method, path, body, done) {
     if (body) r.send(JSON.stringify(body)); else r.send();
 }
 function tick() {
+    if (dead) return;
     if (st.busy && now() - st.busyAt < 3000) return;
     st.busy = true; st.busyAt = now();
-    request("GET", "/api/align/state", null, function (d) { st.busy = false; if (d && !d.error) st.server = d; mgraphics.redraw(); });
+    request("GET", "/api/align/state", null, function (d) { st.busy = false; if (d && !d.error) st.server = d; redraw(); });
 }
 
 // ---------------------------------------------------------------- Live
 function nameOf(api) { var v = api.get("name"); return (v instanceof Array) ? v.join(" ") : String(v); }
 function selectedName() {
-    var t = new LiveAPI("live_set view selected_track");
-    return t && t.id != 0 ? nameOf(t) : "";
+    try {
+        var t = new LiveAPI("live_set view selected_track");
+        return t && t.id != 0 ? nameOf(t) : "";
+    } catch (e) { return ""; }
 }
-function tempo() { return parseFloat(new LiveAPI("live_set").get("tempo")); }
+function tempo() {
+    try { return parseFloat(new LiveAPI("live_set").get("tempo")) || 120.0; } catch (e) { return 120.0; }
+}
 function beatsToSec(b) { return b * 60.0 / tempo(); }
 function brace() {
-    var s = new LiveAPI("live_set");
-    var a = parseFloat(s.get("loop_start")), l = parseFloat(s.get("loop_length"));
-    return [beatsToSec(a), beatsToSec(a + l)];
+    try {
+        var s = new LiveAPI("live_set");
+        var a = Math.max(0, parseFloat(s.get("loop_start")) || 0), l = Math.max(0.25, parseFloat(s.get("loop_length")) || 4);
+        return [beatsToSec(a), beatsToSec(a + l)];
+    } catch (e) { return [0, 4]; }
 }
-function playhead() { return beatsToSec(parseFloat(new LiveAPI("live_set").get("current_song_time"))); }
+function playhead() {
+    try { return beatsToSec(Math.max(0, parseFloat(new LiveAPI("live_set").get("current_song_time")) || 0)); } catch (e) { return 0; }
+}
 function findTrack(name) {
     var s = new LiveAPI("live_set"), n = s.getcount("tracks");
     for (var i = 0; i < n; i++) { var t = new LiveAPI("live_set tracks " + i); if (nameOf(t) == name) return [t, i]; }
@@ -105,7 +130,10 @@ function findTrack(name) {
 function place() {
     var r = st.server && st.server.result, done = 0;
     if (!r || !r.rendered) { flash("Nothing rendered: use Pitch or Formant, then Align"); return; }
+    var s0 = null, wasPlaying = false;
+    try { s0 = new LiveAPI("live_set"); wasPlaying = parseInt(s0.get("is_playing")) == 1; if (wasPlaying) s0.call("stop_playing"); } catch (e) { }
     for (var name in r.rendered) {
+        if (!r.rendered.hasOwnProperty(name)) continue;
         var f = findTrack(name);
         if (!f) { flash("No track called " + name); continue; }
         try {
@@ -113,11 +141,13 @@ function place() {
             s.call("create_audio_track", f[1] + 1);
             var t = new LiveAPI("live_set tracks " + (f[1] + 1));
             t.set("name", name + " (matched)");
+            try { if (parseInt(t.get("can_be_armed")) == 1) t.set("arm", 0); } catch (e2) { }
             t.call("create_audio_clip", r.rendered[name], 0.0);
             f[0].set("mute", 1);
             done++;
         } catch (e) { flash("Could not place " + name + ": drag the file in at 1.1.1 (" + e + ")"); }
     }
+    if (wasPlaying && s0) { try { s0.call("continue_playing"); } catch (e) { } }
     if (done) flash("Placed " + done + " track(s); originals muted");
 }
 
@@ -132,7 +162,7 @@ function run() {
     request("POST", "/api/align/run", body, function (d) { if (d && d.job) flash("Aligning… (the app's log shows each step)"); });
 }
 function act(a) {
-    if (a == "choose") request("POST", "/api/align/choose", {}, function (d) { if (d && !d.error) st.server = d; mgraphics.redraw(); });
+    if (a == "choose") request("POST", "/api/align/choose", {}, function (d) { if (d && !d.error) st.server = d; redraw(); });
     else if (a == "guide") { st.guide = selectedName(); st.parts = st.parts.filter(function (p) { return p != st.guide; }); }
     else if (a == "part") { var n = selectedName(); if (n && n != st.guide && st.parts.indexOf(n) < 0) st.parts.push(n); }
     else if (a == "clear") { st.parts = []; st.protect = []; st.sync = []; flash("Parts, protected areas and sync points cleared"); }
@@ -146,7 +176,7 @@ function act(a) {
     else if (a == "open") request("POST", "/api/align/open", {}, function (d) { if (d && d.opened) flash("Opening the aligned set…"); });
     else if (a == "place") place();
     else if (a == "app") max.launchbrowser(BASE + "/");
-    mgraphics.redraw();
+    redraw();
 }
 
 // ---------------------------------------------------------------- drawing
@@ -269,13 +299,13 @@ function ondrag(x, y, but) {
     var d = drag.d, v = drag.v0 + (drag.y0 - y) / 120 * (d.hi - d.lo);
     st[d.key] = Math.max(d.lo, Math.min(d.hi, v));
     if (!but) drag = null;
-    mgraphics.redraw();
+    redraw();
 }
 function ondblclick(x, y) {          // double-click a dial: back to its default
     for (var i = 0; i < dials.length; i++) {
         var d = dials[i];
         if (x >= d.x && x <= d.x + d.w && y >= d.y && y <= d.y + d.h) {
-            st[d.key] = {tight: 0.5, pitch: 0, vibrato: 0, formant: 0}[d.key]; mgraphics.redraw(); return;
+            st[d.key] = {tight: 0.5, pitch: 0, vibrato: 0, formant: 0}[d.key]; redraw(); return;
         }
     }
 }
@@ -285,10 +315,23 @@ function ondblclick(x, y) {          // double-click a dial: back to its default
 def build_patch(patch):
     p = D.build_patch(patch)["patcher"]
     for b in p["boxes"]:
-        if b["box"].get("maxclass") == "jsui":
-            b["box"]["filename"] = "hypnomix_align.js"
-            b["box"]["patching_rect"] = [160.0, 70.0, float(W), float(H)]
-            b["box"]["presentation_rect"] = [0.0, 0.0, float(W), float(H)]
+        box = b["box"]
+        if box.get("maxclass") == "jsui":
+            box["filename"] = "hypnomix_align.js"
+            box["patching_rect"] = [160.0, 70.0, float(W), float(H)]
+            box["presentation_rect"] = [0.0, 0.0, float(W), float(H)]
+        elif box.get("id") == "obj-22":
+            box["presentation_rect"] = [float(W - 48), 4.0, 44.0, 15.0]
+        elif "patcher" in box:
+            sub = box["patcher"]
+            sub["rect"] = [560.0, 470.0, float(W), float(H)]
+            for sb in sub.get("boxes", []):
+                sbox = sb["box"]
+                if sbox.get("maxclass") == "jsui":
+                    sbox["filename"] = "hypnomix_align.js"
+                    sbox["patching_rect"] = [0.0, 0.0, float(W), float(H)]
+                elif sbox.get("id") == "obj-5":
+                    sbox["text"] = 'window flags float, window flags nogrow, window flags nozoom, window flags nominimize, title "Hypnomix Align", window exec'
     p["devicewidth"] = float(W)
     p["description"] = "Hypnomix Align: align a vocal stack (timing as warp markers, optional pitch match and formant)"
     return patch
@@ -302,7 +345,7 @@ def build(out, tpl=None):
     head, patch = D.read_amxd(tpl)
     out = Path(out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    js = JS.replace("__PORT__", str(PORT)).replace("__W__", str(W)).replace("__H__", str(H))
+    js = JS.replace("__PORT__", str(D.app_port())).replace("__W__", str(W)).replace("__H__", str(H))
     (out / "hypnomix_align.js").write_text(js, encoding="utf-8")           # UTF-8: Max reads the script as UTF-8
     D.write_amxd(out / "Hypnomix Align.amxd", head, build_patch(patch))
     return out

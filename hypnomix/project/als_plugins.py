@@ -26,6 +26,7 @@ import os
 import plistlib
 import re
 import struct
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -33,7 +34,13 @@ from hypnomix.project import als_devices as AD
 
 AU_DIRS = ["/Library/Audio/Plug-Ins/Components", "~/Library/Audio/Plug-Ins/Components",
            "/System/Library/Components"]
-VST3_DIRS = ["/Library/Audio/Plug-Ins/VST3", "~/Library/Audio/Plug-Ins/VST3"]
+if sys.platform == "win32":
+    VST3_DIRS = [
+        str(Path(os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")) / "VST3"),
+        str(Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "Programs" / "Common" / "VST3"),
+    ]
+else:
+    VST3_DIRS = ["/Library/Audio/Plug-Ins/VST3", "~/Library/Audio/Plug-Ins/VST3"]
 
 
 class PluginPlan(AD.Plan):
@@ -93,12 +100,85 @@ def _vst3_index(dirs=tuple(VST3_DIRS)):
     return by_cid, by_name
 
 
+@functools.lru_cache(maxsize=None)
+def _au_by_name(dirs=tuple(AU_DIRS)):
+    """{lower_name: (codes_dict, uid_str, is_instrument)} for installed macOS AU components."""
+    out = {}
+    for base in _dirs(dirs):
+        try:
+            comps = sorted(base.glob("*.component"))
+        except OSError:
+            continue
+        for c in comps:
+            try:
+                info = plistlib.loads((c / "Contents" / "Info.plist").read_bytes())
+            except Exception:
+                continue
+            for ac in info.get("AudioComponents") or []:
+                t = str(ac.get("type", ""))
+                s = str(ac.get("subtype", ""))
+                m = str(ac.get("manufacturer", ""))
+                if not (len(t) == 4 and len(s) == 4 and len(m) == 4):
+                    continue
+                codes = {"type": t, "subtype": s, "manufacturer": m}
+                uid = f"{t}-{s}-{m}"
+                val = (codes, uid, t == "aumu")
+                ac_name = str(ac.get("name") or "").strip()
+                keys = [c.stem.strip().lower()]
+                if ac_name:
+                    keys.append(ac_name.lower())
+                    if ": " in ac_name:
+                        keys.append(ac_name.split(": ", 1)[1].strip().lower())
+                for k in keys:
+                    if k:
+                        out.setdefault(k, val)
+    return out
+
+
+def _au_twin_for_name(name):
+    """Return (codes, uid, is_instrument) for an installed AU twin matching `name`, else None."""
+    if not name:
+        return None
+    hit = _au_by_name().get(name.strip().lower())
+    if hit and au_installed(hit[0]):
+        return hit
+    return None
+
+
+def _vst3_twin_for_name(name):
+    """Return VST3 class id for an installed VST3 twin matching `name`, else None."""
+    cid = _vst3_cid_for_name(name)
+    if cid and vst3_installed(cid, name):
+        return cid
+    return None
+
+
+def _vst3_state_from_au_raw(fb_cid, raw):
+    """Extract JUCE VST3 processor state from an AU plist buffer when present."""
+    if not raw:
+        return None, 0
+    try:
+        pl_obj = plistlib.loads(raw)
+        jstate = pl_obj.get("jucePluginState") if isinstance(pl_obj, dict) else None
+        if isinstance(jstate, (bytes, bytearray)) and len(jstate) > 0:
+            raw_bytes = bytes(jstate)
+            return vst3_chunk(fb_cid, raw_bytes), len(raw_bytes)
+    except Exception:
+        pass
+    return None, 0
+
+
 def au_installed(codes):
     """The component's path when an AU with these type / subtype / manufacturer codes is installed, else None."""
     return _au_index().get((codes["type"], codes["subtype"], codes["manufacturer"]))
 
 
-VST3_CACHES = ["~/Library/Caches/Hypnomix9", "~/Library/Caches/Ardour9", "~/Library/Caches/Ardour8"]
+_MAC_VST3_CACHES = ["~/Library/Caches/Hypnomix9", "~/Library/Caches/Ardour9", "~/Library/Caches/Ardour8"]
+if sys.platform == "win32":
+    _local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    VST3_CACHES = [str(Path(_local) / Path(p).name) for p in _MAC_VST3_CACHES]
+else:
+    VST3_CACHES = _MAC_VST3_CACHES
 
 
 @functools.lru_cache(maxsize=None)
@@ -278,61 +358,91 @@ def plan(d, automated=()):
                  "manufacturer": _fourcc(AD._v(au, "./ComponentManufacturer", 0))}
         if not all(len(c) == 4 for c in codes.values()):
             return None, "", ["its AU type, subtype or manufacturer code is unreadable"]
-        path = au_installed(codes)
-        if not path:
-            return None, "", [f"{name} (AU {codes['type']}-{codes['subtype']}-{codes['manufacturer']}) is not installed "
-                              "on this computer"]
-        raw = _hex(au.find("./Preset/AuPreset/Buffer"))
-        pl = au_plist(raw) if raw else None
-        if raw and pl is None:
-            return None, "", [f"{name}: its saved state is not a property list the engine can load"]
         uid = f"{codes['type']}-{codes['subtype']}-{codes['manufacturer']}"
-        scanned_au = _au_scanned()
-        if scanned_au and uid not in scanned_au:
-            fb_cid = _vst3_cid_for_name(name)
+        path = au_installed(codes)
+        raw = _hex(au.find("./Preset/AuPreset/Buffer"))
+        if not path:
+            fb_cid = _vst3_twin_for_name(name)
             if fb_cid:
-                fb_state = None
-                fb_bytes = 0
-                if raw:
-                    try:
-                        pl_obj = plistlib.loads(raw)
-                        jstate = pl_obj.get("jucePluginState") if isinstance(pl_obj, dict) else None
-                        if isinstance(jstate, (bytes, bytearray)) and len(jstate) > 0:
-                            fb_state = vst3_chunk(fb_cid, bytes(jstate))
-                            fb_bytes = len(jstate)
-                    except Exception:
-                        pass
+                fb_state, fb_bytes = _vst3_state_from_au_raw(fb_cid, raw)
                 p = PluginPlan(name, "VST3", fb_cid, fb_state, on, codes["type"] == "aumu", fb_bytes)
                 fmt = "VST3"
                 how = f"with carried JUCE patch ({fb_bytes} bytes)" if fb_bytes else "at defaults"
-                pre_notes = [f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin {how}"]
+                pre_notes = [f"{name} (AU {uid}) is not installed on this computer; loaded the installed VST3 twin {how}"]
+            else:
+                return None, "", [f"{name} (AU {uid}) is not installed on this computer"]
+        else:
+            pl = au_plist(raw) if raw else None
+            if raw and pl is None:
+                return None, "", [f"{name}: its saved state is not a property list the engine can load"]
+            scanned_au = _au_scanned()
+            if scanned_au and uid not in scanned_au:
+                fb_cid = _vst3_twin_for_name(name)
+                if fb_cid:
+                    fb_state, fb_bytes = _vst3_state_from_au_raw(fb_cid, raw)
+                    p = PluginPlan(name, "VST3", fb_cid, fb_state, on, codes["type"] == "aumu", fb_bytes)
+                    fmt = "VST3"
+                    how = f"with carried JUCE patch ({fb_bytes} bytes)" if fb_bytes else "at defaults"
+                    pre_notes = [f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin {how}"]
+                else:
+                    p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
+                    fmt = "AU"
             else:
                 p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
                 fmt = "AU"
-        else:
-            p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
-            fmt = "AU"
     else:
         v3 = d.find("./PluginDesc/Vst3PluginInfo")
         if v3 is None:
-            n = AD._v(d, "./PluginDesc/VstPluginInfo/PlugName") or "?"
-            return None, "", [f"{n} is a VST2 plug-in: HypnoMix Studio loads VST3 and AU only"]
-        name = AD._v(v3, "./Name") or "?"
-        pre = v3.find("./Preset/Vst3Preset")
-        cid = _class_id(v3, pre)
-        if not cid:
-            return None, "", [f"{name}: its VST3 class id is unreadable"]
-        found = vst3_installed(cid, name)
-        if not found:
-            return None, "", [f"{name} (VST3 {cid}) is not installed on this computer"]
-        pre_notes = ([f"no installed bundle lists class id {cid} (some ship no moduleinfo.json and HypnoMix Studio "
-                      "has not scanned them yet): carried anyway; if it is missing, the session keeps it as a "
-                      "stub with its state"] if found[1] == "unverified" else [])
-        comp = _hex(pre.find("./ProcessorState")) if pre is not None else b""
-        cont = _hex(pre.find("./ControllerState")) if pre is not None else b""
-        chunk = vst3_chunk(cid, comp, cont) if comp else None
-        p = PluginPlan(name, "VST3", cid, chunk, on, AD._v(v3, "./DeviceType") == "1", len(comp) + len(cont))
-        fmt = "VST3"
+            v2 = d.find("./PluginDesc/VstPluginInfo")
+            n = AD._v(v2, "./PlugName") or "?"
+            v2_inst = AD._v(v2, "./Category") == "2" or AD._v(v2, "./IsInstrument") == "true"
+            fb_cid = _vst3_twin_for_name(n)
+            if fb_cid:
+                p = PluginPlan(n, "VST3", fb_cid, None, on, v2_inst, 0)
+                fmt = "VST3"
+                pre_notes = [f"{n} (VST2) loaded via the installed VST3 twin ({fb_cid}) at defaults"]
+            else:
+                au_hit = _au_twin_for_name(n)
+                if au_hit:
+                    _, au_uid, au_inst = au_hit
+                    p = PluginPlan(n, "AU", au_uid, None, on, v2_inst or au_inst, 0)
+                    fmt = "AU"
+                    pre_notes = [f"{n} (VST2) loaded via the installed AU twin ({au_uid}) at defaults"]
+                else:
+                    return None, "", [f"{n} is a VST2 plug-in: HypnoMix Studio loads VST3 and AU only"]
+        else:
+            name = AD._v(v3, "./Name") or "?"
+            pre = v3.find("./Preset/Vst3Preset")
+            cid = _class_id(v3, pre)
+            if not cid:
+                return None, "", [f"{name}: its VST3 class id is unreadable"]
+            comp = _hex(pre.find("./ProcessorState")) if pre is not None else b""
+            cont = _hex(pre.find("./ControllerState")) if pre is not None else b""
+            is_inst = AD._v(v3, "./DeviceType") == "1"
+            found = vst3_installed(cid, name)
+            if not found:
+                fb_cid = _vst3_twin_for_name(name)
+                if fb_cid:
+                    chunk = vst3_chunk(fb_cid, comp, cont) if comp else None
+                    p = PluginPlan(name, "VST3", fb_cid, chunk, on, is_inst, len(comp) + len(cont))
+                    fmt = "VST3"
+                    pre_notes = [f"{name} (VST3 {cid}) was not matched by class id; loaded the installed VST3 twin ({fb_cid})"]
+                else:
+                    au_hit = _au_twin_for_name(name)
+                    if au_hit:
+                        _, au_uid, au_inst = au_hit
+                        p = PluginPlan(name, "AU", au_uid, None, on, is_inst or au_inst, 0)
+                        fmt = "AU"
+                        pre_notes = [f"{name} (VST3 {cid}) is not installed; loaded the installed AU twin ({au_uid}) at defaults"]
+                    else:
+                        return None, "", [f"{name} (VST3 {cid}) is not installed on this computer"]
+            else:
+                pre_notes = ([f"no installed bundle lists class id {cid} (some ship no moduleinfo.json and HypnoMix Studio "
+                              "has not scanned them yet): carried anyway; if it is missing, the session keeps it as a "
+                              "stub with its state"] if found[1] == "unverified" else [])
+                chunk = vst3_chunk(cid, comp, cont) if comp else None
+                p = PluginPlan(name, "VST3", cid, chunk, on, is_inst, len(comp) + len(cont))
+                fmt = "VST3"
     notes = pre_notes
     if not p.state_bytes:
         notes.append("the set holds no saved state (Live loads it at its defaults): it loads at its defaults here too")

@@ -44,6 +44,9 @@ SCALING = {
     "sidechain": ("blend", "each setting moves this share of the way toward the proposed value"),
     "cliplevel": ("blend", "the clip-gain raise is scaled (in dB)"),
     "edges": ("blend", "fade lengths and edge moves are scaled"),
+    "clips": ("blend", "fade lengths, cut eases and spike dips are scaled"),
+    "vocallevel": ("blend", "the vocal ride is scaled (in dB)"),
+    "mixer": ("blend", "the fader move is scaled (in dB)"),
 }
 NO_SCALE = {
     "name": "a rename is all or nothing", "order": "track order is all or nothing", "tidy": "retiring or merging "
@@ -85,14 +88,15 @@ def parse_decision(text):
     return text, amt
 
 
-def amount_of(entry):
-    """0-100 for a decisions.json entry (default 100)."""
+def amount_of(entry, default=100):
+    """0-100 for a decisions.json entry (default 100, or caller-supplied `default`)."""
+    fallback = 100 if default is None else max(0, min(100, int(round(float(default)))))
     if isinstance(entry, dict) and entry.get("amount") is not None:
         try:
             return max(0, min(100, int(round(float(entry["amount"])))))
         except (TypeError, ValueError):
-            return 100
-    return 100
+            return fallback
+    return fallback
 
 
 # The person's saved default for the two kinds they asked to set once: how much of a proposed timing nudge, and how

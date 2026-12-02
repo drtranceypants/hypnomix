@@ -70,20 +70,51 @@ def _apply_ace_controls(tr, pid, dev, values, optional=()):
     return to_write
 
 
+def can_write_vocallevel(f):
+    """True when a vocallevel finding carries a single audio-track phrase ride we can write into .ardour."""
+    if f.get("tool") != "vocallevel":
+        return False
+    t0, t1, ch = f.get("t0"), f.get("t1"), f.get("change_db")
+    if not (isinstance(t0, (int, float)) and not isinstance(t0, bool)
+            and isinstance(t1, (int, float)) and not isinstance(t1, bool)
+            and isinstance(ch, (int, float)) and not isinstance(ch, bool)):
+        return False
+    if float(t1) <= float(t0) or abs(float(ch)) <= 0.01:
+        return False
+    return str(f.get("track") or "").strip().lower() not in ("", "vocals", "mix", "(whole song)", "(vocal parts)")
+
+
 def apply_edits(p, items, dec, log, failed, skipped):
+    from hypnomix.workflow import oversight as O
     done = []
     rank = {"ace-comp": 0, "ace-sidechain": 0, "masking": 0, "fade": 0, "cut": 1, "dip": 1, "mixer": 2, "mpe-discrete": 3}
-    for f in sorted(items, key=lambda f: (rank.get((f.get("edit") or {}).get("op"), 9), f["id"])):
+    for f in sorted(items, key=lambda f: (1 if can_write_vocallevel(f) else rank.get((f.get("edit") or {}).get("op"), 9), f["id"])):
         ed = f.get("edit")
-        if not ed or ed.get("op") not in rank:
-            skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, mixer moves, ACE Compressor, "
-                               "sidechain, masking cuts and the MPE glide fix only: do this one by hand"))
-            continue
         kv = _kv(dec, f)
         try:
+            if can_write_vocallevel(f):
+                tr = _find_route(p, f.get("track")) or next(
+                    (t for t in p.tracks if t.name.lower() == str(f.get("track") or "").lower()), None
+                )
+                if tr is None or tr.kind != "audio":
+                    skipped.append((f, f"no audio track called '{f.get('track')}' in this session"))
+                    continue
+                share = O.amount_of(dec.get(f["id"])) / 100.0
+                delta_db = float(f["change_db"]) * share
+                n = E.ride(p, tr, float(f["t0"]), float(f["t1"]), delta_db, ramp=0.05)
+                if not n:
+                    skipped.append((f, "no sounding audio region is under this vocal phrase any more"))
+                    continue
+                log.append(f"- {f['id']}: {tr.name} {float(f['t0']):.2f}-{float(f['t1']):.2f} s: vocal ride {delta_db:+.1f} dB in {n} region(s)"
+                           + (f" ({share * 100:.0f}% of the way)" if share < 1 else ""))
+                done.append(f["id"])
+                continue
+            if not ed or ed.get("op") not in rank:
+                skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, mixer moves, ACE Compressor, "
+                                   "sidechain, masking cuts and the MPE glide fix only: do this one by hand"))
+                continue
             if ed["op"] == "ace-comp":
                 from hypnomix.workflow import devices_project as DP
-                from hypnomix.workflow import oversight as O
                 from hypnomix.workflow import sidechain_project as SCP
                 tr = _find_route(p, ed["track"], ed.get("route_id"))
                 dev, pid = _find_ace_comp(tr, ed) if tr is not None else (None, None)
@@ -109,7 +140,6 @@ def apply_edits(p, items, dec, log, failed, skipped):
                 done.append(f["id"])
                 continue
             if ed["op"] == "ace-sidechain":
-                from hypnomix.workflow import oversight as O
                 tr = _find_route(p, ed["track"], ed.get("route_id"))
                 dev, pid = _find_ace_comp(tr, ed) if tr is not None else (None, None)
                 if tr is None or dev is None or pid is None:
@@ -130,7 +160,6 @@ def apply_edits(p, items, dec, log, failed, skipped):
                 done.append(f["id"])
                 continue
             if ed["op"] == "masking":
-                from hypnomix.workflow import oversight as O
                 share = max(O.amount_of(dec.get(f["id"])), 1) / 100.0
                 tr = next((t for t in p.tracks if t.name == f["track"]), None)
                 if tr is None or tr.kind != "audio":
@@ -158,10 +187,12 @@ def apply_edits(p, items, dec, log, failed, skipped):
                 if tr is None or tr.name != f["track"]:
                     skipped.append((f, "its track is no longer in the session (changed since the scan?)"))
                     continue
+                share = O.amount_of(dec.get(f["id"])) / 100.0
                 parts = []
                 if ed.get("fader_db"):
-                    E.fader(tr, float(ed["fader_db"]))
-                    parts.append(f"fader {float(ed['fader_db']):+.1f} dB")
+                    f_db = float(ed["fader_db"]) * share
+                    E.fader(tr, f_db)
+                    parts.append(f"fader {f_db:+.1f} dB" + (f" ({share * 100:.0f}%)" if share < 1 else ""))
                 if ed.get("pan") is not None:
                     E.pan(tr, float(ed["pan"]))
                     parts.append(f"pan {float(ed['pan']):+.2f}")
@@ -176,29 +207,31 @@ def apply_edits(p, items, dec, log, failed, skipped):
             if tr is None or tr.name != f["track"] or (ed["op"] in ("fade", "cut") and hit is None):
                 skipped.append((f, "its region or track is no longer in the session (changed since the scan?)"))
                 continue
-            amount = float(kv.get("amount", ed.get("amount", 0.5)))
+            share = O.amount_of(dec.get(f["id"])) / 100.0
             shape = kv.get("shape", "linear")
             if ed["op"] == "fade":
-                ch = E.fade(p, hit[1], ed["which"], float(kv.get("fade-ms", ed["seconds"] * 1000)) / 1000, shape)
+                fade_s = float(kv["fade-ms"]) / 1000.0 if "fade-ms" in kv else max(0.001, float(ed["seconds"]) * share)
+                ch = E.fade(p, hit[1], ed["which"], fade_s, shape)
                 log.append(f"- {f['id']}: {tr.name} @ {hit[1].start:.3f} s: fade {ed['which']} "
                            + ("set" if ch else "already long enough, left as it was"))
             elif ed["op"] == "cut":
                 prev = E.locate(p, ed["prev"]) if ed.get("prev") else None
-                fs = float(kv.get("fade-ms", ed.get("fade", 0.005) * 1000)) / 1000
+                fs = float(kv["fade-ms"]) / 1000.0 if "fade-ms" in kv else max(0.001, float(ed.get("fade", 0.005)) * share)
+                cut_amt = float(kv["amount"]) if "amount" in kv else float(ed.get("amount", 0.5)) * share
                 if prev:
                     E.fade(p, prev[1], "out", fs, shape)
                 E.fade(p, hit[1], "in", fs, shape)
                 if kv.get("method") == "item":
-                    E.region_gain(hit[1], -ed["size"] * amount)
-                    log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: region gain {-ed['size'] * amount:+.1f} dB, "
+                    E.region_gain(hit[1], -ed["size"] * cut_amt)
+                    log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: region gain {-ed['size'] * cut_amt:+.1f} dB, "
                                f"{fs * 1000:.0f} ms fades at the cut")
                 else:
                     ease_s = float(kv.get("ease-ms", ed.get("ease", 0.3) * 1000)) / 1000
-                    E.ease(p, hit[1], -ed["size"] * amount, ease_s)
-                    log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: {-ed['size'] * amount:+.1f} dB at the start of "
+                    E.ease(p, hit[1], -ed["size"] * cut_amt, ease_s)
+                    log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: {-ed['size'] * cut_amt:+.1f} dB at the start of "
                                f"the region, back to normal over {ease_s * 1000:.0f} ms, {fs * 1000:.0f} ms fades at the cut")
             else:
-                db = float(ed["db"]) * (amount / 0.5)
+                db = float(ed["db"]) * (float(kv["amount"]) / 0.5 if "amount" in kv else share)
                 n = E.dip(p, tr, ed["t0"], ed["t1"], db, ed.get("ramp", 0.02))
                 if not n:
                     skipped.append((f, "no sounding region is under the burst any more"))
