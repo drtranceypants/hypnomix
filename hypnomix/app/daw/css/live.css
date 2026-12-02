@@ -37,7 +37,7 @@
 .dev-x:hover, .dev-x.arm { color: var(--bad); }
 .dev-x.arm { font-size: var(--fs-xs); font-weight: 600; }
 .dev.dragging { opacity: .5; }
-.param .ptog { height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 28px); min-width: clamp(50px, calc(56px * min(1.25, var(--ui-scale))), 74px); max-width: clamp(86px, calc(104px * min(1.25, var(--ui-scale))), 132px); padding: 0 8px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx2); font-size: clamp(10px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0; flex-shrink: 0; }
+.param .ptog { height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 28px); min-width: clamp(50px, calc(56px * min(1.25, var(--ui-scale))), 74px); max-width: clamp(86px, calc(104px * min(1.25, var(--ui-scale))), 132px); padding: 0 8px; border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3); color: var(--tx2); font-size: clamp(10.5px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0; flex-shrink: 0; }
 .param .ptog.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
 .pmore { height: 16px; border: 0; background: transparent; color: var(--tx2); font-size: var(--fs-xs); text-decoration: underline dotted; cursor: pointer; justify-self: start; }
 .pmore:hover { color: var(--tx0); }
@@ -98,7 +98,7 @@ button.pg-h:hover { color: var(--tx0); }
 .pg-h i { font-style: normal; color: var(--tx2); border: 1px solid var(--line2); border-radius: var(--r1); padding: 0 3px; }
 .pgroup.shut .pg-h { writing-mode: vertical-rl; height: auto; }
 .param.wide .label { cursor: default; }
-.psel { width: clamp(68px, calc(76px * var(--dev-scale, 1)), 112px); height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 26px); margin-top: 4px; padding: 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: clamp(10px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); }
+.psel { width: clamp(68px, calc(76px * var(--dev-scale, 1)), 112px); height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 26px); margin-top: 4px; padding: 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: clamp(10.5px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); }
 .psel:focus { outline: 1px solid var(--acc); }
 .dev-b .viz.real { flex: 1 1 clamp(160px, calc(190px * var(--dev-scale, 1)), 300px); min-width: 148px; width: auto; height: 100%; min-height: 0; }
 .hx-pick .pick-item.none { cursor: default; }
@@ -110,7 +110,7 @@ button.pg-h:hover { color: var(--tx0); }
 /* keep every mixer strip header on one clean aligned line (full name stays in tooltip) */
 .strip .s-name { height: calc(30px * var(--ui-scale)); min-height: calc(30px * var(--ui-scale)); box-sizing: border-box; }
 .view-mixer.mx-short .strip .s-name { height: calc(22px * min(1.25, var(--ui-scale))); min-height: calc(22px * min(1.25, var(--ui-scale))); }
-.view-mixer.mx-ultra-short .strip .s-name { height: 22px; min-height: 22px; font-size: clamp(10px, var(--fs-xs), 12.5px); }
+.view-mixer.mx-ultra-short .strip .s-name { height: 22px; min-height: 22px; font-size: clamp(10.5px, var(--fs-xs), 12.5px); }
 .strip .s-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .s-io, .strip .cue-sec { min-height: var(--io-h, auto); }
 .mx-bar .mx-delay-tog, .hx-more-pop .mx-delay-tog { width: auto; }
@@ -124,7 +124,7 @@ button.pg-h:hover { color: var(--tx0); }
 .dev.off .dev-act { color: var(--warn); }
 .param .label, .pgroup .param .label, .dev-b > .params .param .label { white-space: normal; text-align: center; line-height: 1.2; padding: 1px 0; flex-shrink: 0; overflow: hidden; overflow-wrap: normal; word-break: normal; hyphens: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* the lane's mode menu (Off, Read, Touch, Latch, Write) */
-.th.auto select.auto-state { height: auto; min-height: 18px; max-width: 64px; background: var(--bg2); font: inherit; font-size: clamp(10px, var(--fs-2xs), 12.5px); padding: 0 2px; }
+.th.auto select.auto-state { height: auto; min-height: 18px; max-width: 64px; background: var(--bg2); font: inherit; font-size: clamp(10.5px, var(--fs-2xs), 12.5px); padding: 0 2px; }
 /* MPE control on MIDI track headers and its dialog */
 :root .tog.mpe, .tog.mpe { width: auto !important; min-width: 0; padding: 0 5px; font-size: 10.5px; letter-spacing: .01em; white-space: nowrap; flex-shrink: 0; }
 :root .tog.mpe.on, .tog.mpe.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }

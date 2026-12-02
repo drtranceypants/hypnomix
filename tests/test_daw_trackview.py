@@ -192,11 +192,16 @@ class PageWiring(unittest.TestCase):
 
     def test_a_header_fits_its_row_at_every_tier(self):
         css = self.css
-        name_lh = float(re.search(r"\.th \.th-name b \{ line-height: (\d+)px", css).group(1))
-        sub_lh = float(re.search(r"\.th \.th-name small \{ line-height: (\d+)px", css).group(1))
+        m_name = re.search(r"\.th \.th-name b \{ line-height: ([\d.]+)(px)?", css)
+        m_sub = re.search(r"\.th \.th-name small \{ line-height: ([\d.]+)(px)?", css)
+        self.assertIsNotNone(m_name); self.assertIsNotNone(m_sub)
+        name_lh = float(m_name.group(1)) if m_name.group(2) else round(float(m_name.group(1)) * 12)
+        sub_lh = float(m_sub.group(1)) if m_sub.group(2) else round(float(m_sub.group(1)) * 10.5)
         self.assertRegex(css, r"\.th \.th-name \{[^}]*gap: var\(--s1\); padding: var\(--s2\) 0;")
         self.assertRegex(css, r"\.th \.th-ctl2 \{[^}]*padding-bottom: var\(--s2\);")
-        val_h = float(re.search(r"\.val \{\s*font:[^;]*; font-variant-numeric: tabular-nums; height: (\d+)px", css).group(1))
+        m_val = re.search(r"\.val \{\s*font:[^;]*; font-variant-numeric: tabular-nums; (?:height: (\d+)px|height: auto; min-height: clamp\((\d+)px)", css)
+        self.assertIsNotNone(m_val)
+        val_h = float(m_val.group(1) or m_val.group(2))
         self.assertRegex(css, r"\* \{ box-sizing: border-box; \}")
         border = 1
         name = 2 * self.px("s2") + name_lh

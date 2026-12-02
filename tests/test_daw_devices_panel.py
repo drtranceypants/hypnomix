@@ -96,7 +96,8 @@ class RackLayout(unittest.TestCase):
         css = read("css/live.css")
         self.assertIn(".dev-chain { overflow-y: auto; }", css)
         self.assertIn(".dev { min-height: min-content; }", css)
-        self.assertIn(".dev-t b { position: sticky; left: 4px;", css)
+        self.assertIn(".dev-t b { position: static;", css)
+        self.assertRegex(read("css/app.css"), r"\.dev-t b \{[^}]*overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto;")
         self.assertIn("-webkit-line-clamp: 2", css)
         self.assertIn("h('span.label', { title: p.n }, name)", read("js/devices.js"))
 

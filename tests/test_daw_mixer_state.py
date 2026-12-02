@@ -148,7 +148,8 @@ class StripWords(unittest.TestCase):
         self.assertIn("button.mx-grp-fold", mix_js)
 
         # 3. Device bar knobs never squish or slice parameter labels / values vertically
-        self.assertIn("const scRowH = hasScRow ?", dev_js)
+        self.assertIn("const scRowH =", dev_js)
+        self.assertIn("cardHasSc ? scRowH : 0", dev_js)
         self.assertIn("HX.clamp(Math.floor(availForKnobs / maxRows), 18, 34)", dev_js)
         self.assertIn(".param .label { flex-shrink: 0;", app_css)
         self.assertIn(".param .pv { flex-shrink: 0;", app_css)

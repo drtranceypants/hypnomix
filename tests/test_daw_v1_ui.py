@@ -66,8 +66,8 @@ class LeftColumn(unittest.TestCase):
         js = read("js/browser.js")
         self.assertIn("function sortRows(", js)
         self.assertIn("'Dynamics'", js)
-        self.assertIn("POP_MIN = 260, POP_MAX = 560", js)
-        self.assertIn("HX.clamp(Math.round(w0 + ev.clientX - x0), POP_MIN, POP_MAX)", js)
+        self.assertIn("function popBounds()", js)
+        self.assertIn("Math.round(HX.clamp(w0 + ev.clientX - x0, popMin, Math.max(popMin, maxAllowed)))", js)
 
     def test_controls_is_a_popup_from_the_bottom_bar(self):
         self.assertIn('id="togControls"', read("index.html"))
@@ -77,13 +77,15 @@ class LeftColumn(unittest.TestCase):
 
     def test_resize_edges_have_limits(self):
         js = read("js/browser.js")
-        self.assertIn("Math.max(240, Math.min(420,", js)          # column width
+        self.assertIn("function sidebarBounds()", js)          # column width
+        self.assertIn("Math.round(HX.clamp(startW + (ev.clientX - startX), minW, maxW))", js)
         a = read("js/assistant.js")
-        self.assertIn("Math.max(150, Math.min(Math.max(180, ch - 120), v))", a)  # Library / AI Chat split
+        self.assertIn("const clampAs = (v) =>", a)             # Library / AI Chat split
+        self.assertIn("return Math.round(Math.max(minH, Math.min(maxH, v)));", a)
         app = read("js/app.js")
-        self.assertIn("const minDevFit = () => Math.round(220 *", app)                               # Devices height floor
-        self.assertIn("const maxH = Math.max(minH + 20, window.innerHeight - 260);", app)            # Devices height ceiling
-        self.assertIn("return Math.round(Math.max(minH, Math.min(maxH, v)));", app)                  # Devices height clamp
+        self.assertIn("const minH = Math.round(220 *", app)    # Devices height floor
+        self.assertIn("const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH -", app)  # Devices height ceiling
+        self.assertIn("return Math.round(Math.max(minH, Math.min(maxH, Number(v))));", app)    # Devices height clamp
         self.assertIn("dev-resize", read("css/app.css"))
 
 

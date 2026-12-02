@@ -84,7 +84,7 @@
 
 .sv-readout {
   margin-left: auto;
-  font: 600 clamp(10px, calc(10.5px * min(1.15, var(--ui-scale, 1))), 11.5px)/1 var(--mono);
+  font: 600 clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale, 1))), 11.5px)/1 var(--mono);
   color: var(--tx1);
   white-space: nowrap;
   flex-shrink: 0;
