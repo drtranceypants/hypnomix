@@ -227,12 +227,21 @@
     return (c.peaks[i] || 0) * g;
   }
   const releaseDbPerSec = 28;
+  const PEAK_HOLD = 1600;
+  const PEAK_FALL = 18;
   function ballistics(m, l, r, dt, now) {
     if (!m) return;
+    if (m.pkT === 0 && m.pk <= -100) {
+      m.pkL = m.pk; m.pkR = m.pk; m.pkLT = 0; m.pkRT = 0;
+    }
+    if (m.pkL == null) { m.pkL = -100; m.pkLT = 0; }
+    if (m.pkR == null) { m.pkR = -100; m.pkRT = 0; }
     m.l = l > m.l ? l : Math.max(l, m.l - releaseDbPerSec * dt);
     m.r = r > m.r ? r : Math.max(r, m.r - releaseDbPerSec * dt);
     const pk = Math.max(l, r);
-    if (pk >= m.pk || now - m.pkT > 1600) { m.pk = pk > m.pk ? pk : Math.max(pk, m.pk - 18 * dt); if (pk >= m.pk) m.pkT = now; }
+    if (pk >= m.pk || now - m.pkT > PEAK_HOLD) { m.pk = pk > m.pk ? pk : Math.max(pk, m.pk - PEAK_FALL * dt); if (pk >= m.pk) m.pkT = now; }
+    if (l >= m.pkL || now - m.pkLT > PEAK_HOLD) { m.pkL = l > m.pkL ? l : Math.max(l, m.pkL - PEAK_FALL * dt); if (l >= m.pkL) m.pkLT = now; }
+    if (r >= m.pkR || now - m.pkRT > PEAK_HOLD) { m.pkR = r > m.pkR ? r : Math.max(r, m.pkR - PEAK_FALL * dt); if (r >= m.pkR) m.pkRT = now; }
     if (pk > 0) { m.clip = true; m.clipT = now; }
   }
   function panLR(db, pan) {
@@ -244,7 +253,7 @@
     const anySolo = sess.tracks.some((t) => t.solo);
     let mL = 0, mR = 0, rvIn = 0;
     for (const t of sess.tracks) {
-      if (!t.meter) t.meter = { l: -100, r: -100, pk: -100, pkT: 0, clip: false };
+      if (!t.meter) t.meter = { l: -100, r: -100, pk: -100, pkT: 0, pkL: -100, pkR: -100, pkLT: 0, pkRT: 0, clip: false };
       let l = -120, r = -120;
       if (T.playing && !t.mute && (!anySolo || t.solo)) {
         const a = ampAt(t, beat);
@@ -288,10 +297,13 @@
   let meterEpoch = 0;
   HX.drawMeterIfChanged = function (cv, ctx, w, h, m, opts) {
     if (!HX.isVisible(cv)) return;
-    const k = cv._mk || (cv._mk = [NaN, 0, 0, 0, 0, 0, 0, 0]);
+    const k = cv._mk || (cv._mk = [NaN, 0, 0, 0, 0, 0, -999, -999]);
     const rl = m.rmsL == null ? -999 : m.rmsL, rr = m.rmsR == null ? -999 : m.rmsR;
-    if (cv._ep === meterEpoch && cv._mw === w && cv._mh === h && Math.abs(k[0] - m.l) < 0.05 && Math.abs(k[1] - m.r) < 0.05 && Math.abs(k[2] - m.pk) < 0.05 && Math.abs(k[3] - rl) < 0.05 && Math.abs(k[4] - rr) < 0.05 && k[5] === !!m.clip) return;
-    k[0] = m.l; k[1] = m.r; k[2] = m.pk; k[3] = rl; k[4] = rr; k[5] = !!m.clip; cv._ep = meterEpoch; cv._mw = w; cv._mh = h;
+    const pkL = m.pkL != null ? m.pkL : m.pk, pkR = m.pkR != null ? m.pkR : m.pk;
+    const qPkL = isFinite(pkL) ? Math.round(pkL * 20) : -2400;
+    const qPkR = isFinite(pkR) ? Math.round(pkR * 20) : -2400;
+    if (cv._ep === meterEpoch && cv._mw === w && cv._mh === h && Math.abs(k[0] - m.l) < 0.05 && Math.abs(k[1] - m.r) < 0.05 && Math.abs(k[2] - m.pk) < 0.05 && Math.abs(k[3] - rl) < 0.05 && Math.abs(k[4] - rr) < 0.05 && k[5] === !!m.clip && k[6] === qPkL && k[7] === qPkR) return;
+    k[0] = m.l; k[1] = m.r; k[2] = m.pk; k[3] = rl; k[4] = rr; k[5] = !!m.clip; k[6] = qPkL; k[7] = qPkR; cv._ep = meterEpoch; cv._mw = w; cv._mh = h;
     HX.drawMeter(ctx, w, h, m, opts);
   };
   /* vertical stereo meter; w/h in CSS px */
@@ -318,13 +330,25 @@
       ctx.globalAlpha = 0.42; zones(x, top, rtop); ctx.globalAlpha = 1;
       zones(x, rtop, h);
     });
-    if (m.pk > -70) { const y = Math.round(h * (1 - HX.meterPos(m.pk))); ctx.fillStyle = m.pk > -6 ? C.hi : C.tx; ctx.fillRect(0, y, w, 1); }
+    if (h >= 60) {
+      ctx.fillStyle = 'rgba(0,0,0,.38)';
+      for (let y = 2; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+    }
     if (!opts || !opts.noTicks) {
       ctx.fillStyle = 'rgba(0,0,0,.55)';
       for (const d of [0, -6, -12, -24, -48]) ctx.fillRect(0, Math.round(h * (1 - HX.meterPos(d))), w, 1);
     }
+    const pkL = m.pkL != null ? m.pkL : m.pk;
+    const pkR = m.pkR != null ? m.pkR : m.pk;
+    [pkL, pkR].forEach((pkDb, i) => {
+      if (pkDb == null || pkDb <= -70) return;
+      const x = i * (bw + gap);
+      const y = Math.max(0, Math.min(h - 2, Math.round(h * (1 - HX.meterPos(pkDb)))));
+      ctx.fillStyle = pkDb > -6 ? C.hi : pkDb > -18 ? (C.acc || C.mid) : C.tx;
+      ctx.fillRect(x, y, bw, 2);
+    });
   };
-  function readMeterColors() { return { bg: HX.css('--m-bg'), lo: HX.css('--m-lo'), mid: HX.css('--m-mid'), hi: HX.css('--m-hi'), tx: HX.css('--tx1') }; }
+  function readMeterColors() { return { bg: HX.css('--m-bg'), lo: HX.css('--m-lo'), mid: HX.css('--m-mid'), hi: HX.css('--m-hi'), acc: HX.css('--acc'), tx: HX.css('--tx1') }; }
   HX.on('theme', () => { HX.meterColors = null; meterEpoch++; });
 
   /* metronome: a short WebAudio blip on each beat */

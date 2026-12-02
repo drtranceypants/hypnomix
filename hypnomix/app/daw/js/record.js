@@ -25,6 +25,29 @@
   let root = null, bridgeRefs = {}, clockEl = null, recTimerEl = null, diskTimeEl = null;
   const ctxs = new WeakMap();
 
+  function micSvg() {
+    if (typeof document === 'undefined' || !document.createElementNS) {
+      return h('svg', { viewBox: '0 0 24 24', width: '32', height: '32', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' });
+    }
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('width', '32');
+    s.setAttribute('height', '32');
+    s.setAttribute('fill', 'none');
+    s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '1.6');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+    s.setAttribute('aria-hidden', 'true');
+    ['M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5 11a7 7 0 0 0 14 0', 'M12 18v3', 'M8 21h8'].forEach((d) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      s.appendChild(p);
+    });
+    return s;
+  }
+
   async function callTool(name, args) {
     if (HX.mcp && HX.mcp.connected) {   /* a real session: the engine or nothing, never the demo's made-up inputs or tracks */
       if (HX.mcp.has && !HX.mcp.has(name)) throw new Error('This engine has no ' + name + ' yet');
@@ -375,7 +398,24 @@
     bridge.append(h('h3', null, 'Meter bridge (' + armedTracks.length + ' armed)'));
     const row = h('div.rec-bridge-row');
     if (!armedTracks.length) {
-      row.append(h('div.rec-empty', null, 'Arm tracks below to see them in the meter bridge.'));
+      const firstAudio = S.session.tracks.find((t) => !t.kind || t.kind === 'audio') || S.session.tracks[0] || null;
+      const canIo = R.ioReady('io_list_hardware', 'tracks_from_inputs');
+      row.append(h('div.rec-empty.hx-empty', null,
+        h('div.hx-empty-ico', null, micSvg()),
+        h('b.hx-empty-title', null, 'No tracks armed'),
+        h('p.hx-empty-sub', null, 'Arm a track below or map hardware inputs to populate the meter bridge.'),
+        h('div.hx-empty-acts', null,
+          h('button.btn.primary', {
+            type: 'button',
+            disabled: !firstAudio,
+            onclick: () => firstAudio && HX.edit({ trackId: firstAudio.id, param: 'arm' }, true, 'Arm ' + firstAudio.name),
+          }, 'Arm First Track'),
+          h('button.btn', {
+            type: 'button',
+            disabled: !canIo,
+            'data-info': canIo ? 'Open hardware audio input routing' : NO_IO,
+            onclick: () => said(R.openInputs()),
+          }, 'Hardware Inputs'))));
     } else {
       armedTracks.forEach((t) => {
         const cv = h('canvas.rec-meter');

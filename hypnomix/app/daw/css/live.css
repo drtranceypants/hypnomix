@@ -18,12 +18,14 @@
 .mx-drop, .dev-drop { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--acc); pointer-events: none; z-index: 5; }
 .dev-chain { position: relative; }
 
-.hx-swatches { position: fixed; z-index: 60; display: grid; grid-template-columns: repeat(7, 20px); gap: 4px; padding: 6px; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--shadow); }
+.hx-swatches { position: fixed; z-index: 60; display: grid; grid-template-columns: repeat(7, 20px); gap: 4px; padding: 6px; background: var(--glass-pop, var(--bg2)); backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--elev-2, var(--shadow)); }
+.hx-swatches:not([hidden]) { animation: hxPopIn 140ms var(--ease) both; }
 .hx-swatches button { width: 20px; height: 20px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); padding: 0; cursor: pointer; }
 .hx-swatches button.on, .hx-swatches button:hover { outline: 2px solid var(--tx0); outline-offset: 1px; }
 
 /* confirmation */
-.hx-confirm .confirm { background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s6) var(--s7); width: min(400px, 92vw); display: flex; flex-direction: column; gap: var(--s4); }
+.hx-confirm:not([hidden]) { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: hxFadeIn 140ms var(--ease) both; }
+.hx-confirm .confirm { background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--elev-3, var(--shadow)); padding: var(--s6) var(--s7); width: min(400px, 92vw); display: flex; flex-direction: column; gap: var(--s4); animation: hxModalIn 140ms var(--ease) both; }
 .hx-confirm h3 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
 .hx-confirm p { margin: 0; color: var(--tx2); line-height: 1.5; }
 .hx-confirm .row { display: flex; gap: var(--s3); justify-content: flex-end; }
@@ -48,7 +50,8 @@
 .dev-add.live b { display: block; font-size: 18px; color: var(--acc); font-weight: 500; }
 .dev-add.live:hover { border-color: var(--acc); color: var(--tx1); }
 
-.hx-pick { position: fixed; z-index: 60; width: 290px; max-height: 340px; display: flex; flex-direction: column; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s3); gap: var(--s3); }
+.hx-pick { position: fixed; z-index: 60; width: 290px; max-height: 340px; display: flex; flex-direction: column; background: var(--glass-pop, var(--bg2)); backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--elev-2, var(--shadow)); padding: var(--s3); gap: var(--s3); }
+.hx-pick:not([hidden]) { animation: hxPopIn 140ms var(--ease) both; }
 .hx-pick input { height: 22px; background: var(--bg0); border: 1px solid var(--line2); border-radius: var(--r2); padding: 0 var(--s4); color: var(--tx0); outline: none; }
 .hx-pick .pick-list { overflow: auto; flex: 1; }
 .hx-pick .pick-item { display: flex; flex-direction: column; padding: 3px var(--s3); border-radius: var(--r1); cursor: pointer; color: var(--tx1); }
@@ -91,12 +94,14 @@
 .dev-b > .params, .pgroup > .params { flex: 1 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(var(--dev-col-w, 74px), max-content); grid-template-rows: repeat(var(--eff-rows, var(--dev-rows, var(--rows, 2))), minmax(min-content, 1fr)); height: 100%; min-height: min-content; align-content: space-evenly; justify-content: start; column-gap: clamp(8px, calc(10px * var(--dev-scale, 1)), 18px); row-gap: clamp(3px, calc(5px * var(--dev-scale, 1)), 8px); }
 .pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(72px, calc(96px * var(--dev-scale, 1)), 136px); letter-spacing: 0; flex-shrink: 0; }
 .pgroup { display: flex; flex-direction: column; justify-content: center; gap: var(--s1); flex: 1 1 auto; align-self: stretch; min-height: 0; height: 100%; }
-.pgroup + .pgroup { border-left: 1px solid var(--line); padding-left: var(--s3); }
-.pg-h { display: flex; gap: var(--s2); align-items: center; height: 13px; flex: none; padding: 0; border: 0; background: transparent; color: var(--tx3); font-size: var(--fs-2xs); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-align: left; }
-button.pg-h { cursor: pointer; }
-button.pg-h:hover { color: var(--tx0); }
+.pgroup + .pgroup { border-left: 1px solid color-mix(in srgb, var(--line2) 72%, transparent); padding-left: var(--s3); }
+.pg-h { display: inline-flex; gap: 4px; align-items: center; min-height: 17px; height: auto; flex: none; padding: 1px 0; border: 0; background: transparent; color: var(--tx3); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-align: left; }
+button.pg-h { align-self: flex-start; cursor: pointer; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--line2) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--bg0) 58%, var(--bg2)); color: var(--tx2); transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
+button.pg-h:hover { background: var(--bg3); border-color: color-mix(in srgb, var(--dev-cat, var(--acc)) 65%, var(--line2)); color: var(--tx0); }
+button.pg-h .pg-chev { display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; line-height: 1; color: var(--tx3); transition: color 120ms ease; }
+button.pg-h:hover .pg-chev { color: var(--dev-cat, var(--acc)); }
 .pg-h i { font-style: normal; color: var(--tx2); border: 1px solid var(--line2); border-radius: var(--r1); padding: 0 3px; }
-.pgroup.shut .pg-h { writing-mode: vertical-rl; height: auto; }
+.pgroup.shut .pg-h { writing-mode: vertical-rl; height: auto; padding: 5px 2px; border-radius: var(--r2); }
 .param.wide .label { cursor: default; }
 .psel { width: clamp(68px, calc(76px * var(--dev-scale, 1)), 112px); height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 26px); margin-top: 4px; padding: 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: clamp(10.5px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); }
 .psel:focus { outline: 1px solid var(--acc); }

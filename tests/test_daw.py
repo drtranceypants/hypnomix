@@ -1434,7 +1434,7 @@ class Proxy(unittest.TestCase):
         with mock.patch.dict(DW.STATE, {"daw": True}), mock.patch.object(SU, "is_done", lambda: True):
             self.assertIn(b"const DAW_MODE = true", call(self.base, "/")[1])
         with mock.patch.dict(DW.STATE, {"daw": True}), mock.patch.object(SU, "is_done", lambda: False):
-            self.assertIn(b"const DAW_MODE = false", call(self.base, "/")[1])      # a first launch shows the guided setup
+            self.assertIn(b"const DAW_MODE = true", call(self.base, "/")[1])       # first launch opens /daw/ with setup as a modal overlay
 
 
     def test_5_the_page_is_served_only_at_its_own_address(self):

@@ -347,18 +347,59 @@
       const step = HX.clamp(Math.round(-raw * 0.22), -24, 24) || (raw < 0 ? 4 : -4);
       applyColW(baseW + step, true, true);
     }, { passive: false });
+    const syncMixPill = (isCompact) => {
+      if (mixPill.classList) mixPill.classList.toggle('compact', !!isCompact);
+      if (mixPill.setAttribute) mixPill.setAttribute('aria-pressed', String(!!isCompact));
+    };
+    const toggleMixHeight = () => {
+      const [minH] = mixBounds();
+      const propH = root && root.style && root.style.getPropertyValue
+        ? parseFloat(root.style.getPropertyValue('--sg-mix-h'))
+        : NaN;
+      const rectH = mix && mix.getBoundingClientRect ? mix.getBoundingClientRect().height : 0;
+      const curH = (Number.isFinite(propH) && propH > 0) ? propH : rectH;
+      const isCompact = Number.isFinite(curH) && curH > 0 && curH <= minH + 4;
+      if (isCompact) {
+        if (root && root.style && root.style.removeProperty) root.style.removeProperty('--sg-mix-h');
+        if (!inDjHost() && HX.prefs) HX.prefs.set('sesMixH', null);
+        HX.fitSession && HX.fitSession({ auto: true });
+        syncMixPill(false);
+      } else {
+        applyMixHeight(minH, !inDjHost());
+        fitSceneRows();
+        syncMixPill(true);
+      }
+    };
+    const mixPill = h('button.split-pill.split-pill-h', {
+      type: 'button',
+      'aria-label': 'Reset or toggle Session mixer height',
+      'aria-pressed': 'false',
+      title: 'Toggle Session mixer height',
+      'data-info': 'Click to toggle between compact and default Session mixer height',
+      onpointerdown: (e) => { e.stopPropagation(); },
+      ondblclick: (e) => { e.stopPropagation(); },
+      onclick: (e) => {
+        e.stopPropagation();
+        toggleMixHeight();
+      },
+    });
+    if (savedMixH != null && !inDjHost()) {
+      syncMixPill(savedMixH <= mixBounds()[0] + 4);
+    }
     const mixResizer = h('div.sg-mix-resizer', {
       role: 'separator',
       'aria-orientation': 'horizontal',
       'aria-label': 'Resize Session mixer height',
       'data-info': 'Drag up or down to resize the Session mixer bar · double-click to reset',
-    });
+    }, mixPill);
     mixResizer.ondblclick = () => {
       if (root && root.style && root.style.removeProperty) root.style.removeProperty('--sg-mix-h');
       if (HX.prefs) HX.prefs.set('sesMixH', null);
       HX.fitSession && HX.fitSession({ auto: true });
+      syncMixPill(false);
     };
     mixResizer.onpointerdown = (e) => {
+      if (e.target && e.target.closest && e.target.closest('.split-pill')) return;
       if (e.button !== 0 || !mix || !mix.getBoundingClientRect) return;
       e.preventDefault();
       mixResizer.classList.add('dragging');
@@ -374,7 +415,9 @@
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
         if (mix && mix.getBoundingClientRect) {
-          applyMixHeight(mix.getBoundingClientRect().height, !inDjHost());
+          const nextH = applyMixHeight(mix.getBoundingClientRect().height, !inDjHost());
+          const [minH] = mixBounds();
+          syncMixPill(nextH != null && nextH <= minH + 4);
         }
         fitSceneRows();
       };

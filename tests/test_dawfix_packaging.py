@@ -256,7 +256,11 @@ class DownloadWording(unittest.TestCase):
             SU.STATE.write_text('{"done": true, "version": 0}', encoding="utf-8")
             self.assertFalse(SU.is_done())                            # an older setup that gained a step is shown again
         server = (ROOT / "hypnomix/app/server.py").read_text(encoding="utf-8")
-        self.assertIn('"true" if DW.STATE["daw"] and SU.is_done() else "false"', server)
+        self.assertIn('"true" if DW.STATE["daw"] else "false"', server)
+        setup_js = (ROOT / "hypnomix/app/setup.js").read_text(encoding="utf-8")
+        self.assertIn("IN_DAW", setup_js)
+        self.assertIn("setup:closed", setup_js)
+        self.assertIn("open(false)", setup_js)
 
     def test_the_update_banner_says_plainly_a_release_has_no_installer_for_this_computer(self):
         js = (ROOT / "hypnomix/app/update.js").read_text(encoding="utf-8")

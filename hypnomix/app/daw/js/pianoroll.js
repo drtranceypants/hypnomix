@@ -18,6 +18,39 @@
   const MIN_LEN = 1 / 64;
   const TPQ = 480;
   const MIXED_REFUSAL = 'Adding and editing notes in one step is not supported yet.';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  /* Crisp 13x13 monochrome inline SVG micro-icon (gracefully degrades in mock DOM tests) */
+  function prIco(shapes) {
+    if (typeof document !== 'undefined' && typeof document.createElementNS === 'function') {
+      const s = document.createElementNS(SVG_NS, 'svg');
+      s.setAttribute('class', 'hx-ico');
+      s.setAttribute('width', '13');
+      s.setAttribute('height', '13');
+      s.setAttribute('viewBox', '0 0 16 16');
+      s.setAttribute('fill', 'none');
+      s.setAttribute('stroke', 'currentColor');
+      s.setAttribute('stroke-width', '1.4');
+      s.setAttribute('stroke-linecap', 'round');
+      s.setAttribute('stroke-linejoin', 'round');
+      s.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < shapes.length; i++) {
+        const [tag, attrs] = shapes[i];
+        const el = document.createElementNS(SVG_NS, tag);
+        for (const k in attrs) el.setAttribute(k, String(attrs[k]));
+        s.appendChild(el);
+      }
+      return s;
+    }
+    return h('svg.hx-ico', {
+      width: '13',
+      height: '13',
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      'aria-hidden': 'true',
+    });
+  }
 
   const state = {
     clipId: null,
@@ -1341,8 +1374,8 @@
     quantStrSel.value = String(state.quantStrength);
 
     const velEl = h('span.pr-vel', null, 'Vel: —');
-    const velDown = h('button.btn', { type: 'button', 'aria-label': 'Decrease velocity', onclick: () => adjustVelocitySelected(-10) }, '−');
-    const velUp = h('button.btn', { type: 'button', 'aria-label': 'Increase velocity', onclick: () => adjustVelocitySelected(10) }, '+');
+    const velDown = h('button.btn', { type: 'button', 'aria-label': 'Decrease velocity', title: 'Decrease velocity (−10)', onclick: () => adjustVelocitySelected(-10) }, '−');
+    const velUp = h('button.btn', { type: 'button', 'aria-label': 'Increase velocity', title: 'Increase velocity (+10)', onclick: () => adjustVelocitySelected(10) }, '+');
     const infoEl = h('span.pr-info', null, (c.notes ? c.notes.length : 0) + ' notes');
     const mpeEl = h('span.pr-mpe', null, '');
     mpeEl.style.display = 'none';
@@ -1391,6 +1424,7 @@
     const scaleHiBtn = h('button.btn.pr-scale-btn', {
       type: 'button',
       'aria-label': 'Highlight scale notes',
+      title: 'Highlight scale notes',
       'aria-pressed': String(!!(state.scaleHighlight && state.scaleId !== 'none')),
       'data-info': 'Toggle Ableton-style scale highlight on the Piano Roll grid',
       onclick: () => {
@@ -1408,11 +1442,16 @@
         state.dirty = true;
         draw();
       },
-    }, 'Scale');
+    }, prIco([
+      ['path', { d: 'M6 12V4.5l7-1.5v7.5' }],
+      ['circle', { cx: '4.5', cy: '12', r: '1.6' }],
+      ['circle', { cx: '11.5', cy: '10.5', r: '1.6' }],
+    ]), 'Scale');
 
     const foldUsedBtn = h('button.btn.pr-fold-used-btn', {
       type: 'button',
       'aria-label': 'Fold to used notes',
+      title: 'Fold to used notes',
       'aria-pressed': String(state.foldUsed),
       'data-info': 'Fold Piano Roll rows to only the pitches used in this clip',
       onclick: () => {
@@ -1429,6 +1468,7 @@
     const foldBtn = h('button.btn.pr-fold-btn', {
       type: 'button',
       'aria-label': 'Fold to scale',
+      title: 'Fold to scale',
       'aria-pressed': String(state.foldToScale),
       'data-info': 'Fold Piano Roll rows to only pitches in the selected scale',
       onclick: () => {
@@ -1630,13 +1670,17 @@
     if (!TOOL_DEFS.length) toolsSel.hidden = true;
 
     const drawOn = !!(HX.drawMode && HX.drawMode());
-    const drawBtn = h('button.btn.pr-draw-btn', {
+    const drawBtn = h('button.btn.pr-draw-btn' + (drawOn ? '.on' : ''), {
       type: 'button',
       'aria-label': 'Draw mode',
+      title: 'Draw mode (B)',
       'aria-pressed': String(drawOn),
       'data-info': 'Draw mode · B (single-click/drag draws notes directly)',
       onclick: () => { if (HX.toggleDrawMode) HX.toggleDrawMode(); },
-    }, '✎ Draw');
+    }, prIco([
+      ['path', { d: 'M11.6 2.4l2 2L6 12l-3 .8.8-3 7.8-7.4z' }],
+      ['path', { d: 'M9.8 4.2l2 2' }],
+    ]), 'Draw');
 
     const quantBtn = h('button.btn.pr-quant-btn', {
       type: 'button',
@@ -1667,6 +1711,7 @@
     const auditionBtn = h('button.btn.sm.pr-aud-btn' + (state.audition ? '.on' : ''), {
       type: 'button',
       'aria-label': 'Note preview audition',
+      title: 'Note preview audition',
       'aria-pressed': String(!!state.audition),
       'data-info': 'Toggle headphone note preview when clicking piano keys or editing notes',
       onclick: () => {
@@ -1675,18 +1720,31 @@
         if (auditionBtn.setAttribute) auditionBtn.setAttribute('aria-pressed', String(state.audition));
         if (state.audition) auditionPitch(60, 90);
       },
-    }, '🎧');
+    }, prIco([
+      ['path', { d: 'M3 9.5V8a5 5 0 0 1 10 0v1.5' }],
+      ['rect', { x: '2', y: '9', width: '2.8', height: '4.2', rx: '1' }],
+      ['rect', { x: '11.2', y: '9', width: '2.8', height: '4.2', rx: '1' }],
+    ]));
 
     const zoomOutBtn = h('button.btn.sm.pr-zoom-btn', {
-      type: 'button', 'aria-label': 'Zoom out horizontally', 'data-info': 'Zoom out Piano Roll (Shift+Scroll)',
+      type: 'button',
+      'aria-label': 'Zoom out horizontally',
+      title: 'Zoom out horizontally',
+      'data-info': 'Zoom out Piano Roll (Shift+Scroll)',
       onclick: () => { state.zoom = Math.max(16, state.zoom / 1.3); state.dirty = true; draw(); },
-    }, '−');
+    }, prIco([['path', { d: 'M3.5 8h9' }]]));
     const zoomInBtn = h('button.btn.sm.pr-zoom-btn', {
-      type: 'button', 'aria-label': 'Zoom in horizontally', 'data-info': 'Zoom in Piano Roll (Shift+Scroll)',
+      type: 'button',
+      'aria-label': 'Zoom in horizontally',
+      title: 'Zoom in horizontally',
+      'data-info': 'Zoom in Piano Roll (Shift+Scroll)',
       onclick: () => { state.zoom = Math.min(240, state.zoom * 1.3); state.dirty = true; draw(); },
-    }, '+');
+    }, prIco([['path', { d: 'M8 3.5v9M3.5 8h9' }]]));
     const zoomFitBtn = h('button.btn.sm.pr-zoom-btn', {
-      type: 'button', 'aria-label': 'Fit notes in view', 'data-info': 'Fit all clip notes horizontally and center vertically',
+      type: 'button',
+      'aria-label': 'Fit notes in view',
+      title: 'Fit notes in view',
+      'data-info': 'Fit all clip notes horizontally and center vertically',
       onclick: () => fitView(),
     }, 'Fit');
 
@@ -1708,12 +1766,24 @@
       }, '▶'));
 
     const prBar = h('div.pr-bar.pr-side-box', null,
-      h('div.pr-side-row', null, gridSel, drawBtn),
-      h('div.pr-side-row', null, quantBtn, quantStrSel),
-      h('div.pr-side-row', null, keySel, scaleSel),
-      h('div.pr-side-row.pr-ops-row', null, ...opBtns),
-      h('div.pr-side-row.pr-ops-row', null, ...opBtns2),
-      h('div.pr-side-row', null, toolsSel, velEl, velDown, velUp, mpeEl));
+      h('div.pr-side-row', null,
+        h('span.clip-lbl', null, 'Grid'),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Grid and draw mode' }, gridSel, drawBtn)),
+      h('div.pr-side-row', null,
+        h('span.clip-lbl', null, 'Quant'),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Quantize controls' }, quantBtn, quantStrSel)),
+      h('div.pr-side-row', null,
+        h('span.clip-lbl', null, 'Key'),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Scale key and mode' }, keySel, scaleSel)),
+      opBtns.length ? h('div.pr-side-row.pr-ops-row', null,
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Note timing and pitch transforms' }, ...opBtns)) : null,
+      opBtns2.length ? h('div.pr-side-row.pr-ops-row', null,
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Humanize, strum and duplicate' }, ...opBtns2)) : null,
+      h('div.pr-side-row', null,
+        toolsSel,
+        velEl,
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Velocity step controls' }, velDown, velUp),
+        mpeEl));
 
     let prSideTab = 'notes';
     const notesPane = h('div.clip-pane.on', null, prBar);
@@ -1744,14 +1814,10 @@
     const side = h('div.pr-side', null, clipHdr, sideTabs, h('div.clip-panes', null, notesPane, HX.clipEnv ? envPane : null));
 
     const prTopBar = h('div.pr-top-bar', { role: 'toolbar', 'aria-label': 'Piano roll view controls' },
-      auditionBtn,
-      scaleHiBtn,
-      foldUsedBtn,
-      foldBtn,
+      h('div.pr-cluster', { role: 'group', 'aria-label': 'Preview and scale' }, auditionBtn, scaleHiBtn),
+      h('div.pr-cluster', { role: 'group', 'aria-label': 'Fold view' }, foldUsedBtn, foldBtn),
       h('span.hx-bar-spacer.pr-top-spacer'),
-      zoomOutBtn,
-      zoomInBtn,
-      zoomFitBtn);
+      h('div.pr-cluster', { role: 'group', 'aria-label': 'Zoom' }, zoomOutBtn, zoomInBtn, zoomFitBtn));
 
     const prMain = h('div.pr-main', null, prTopBar, toolPanel, body);
     const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, side, prMain);
@@ -1764,7 +1830,7 @@
     container.append(root);
 
     if (HX.bindToolbarOverflow && typeof prTopBar.getBoundingClientRect === 'function') {
-      HX.bindToolbarOverflow(prTopBar, { keepFirst: 3, label: 'More' });
+      HX.bindToolbarOverflow(prTopBar, { keepFirst: 1, label: 'More' });
     }
 
     state.root = root;
@@ -1833,10 +1899,19 @@
             const mono = (HX.css && HX.css('--mono')) || 'monospace';
             const pad = 6;
             const plotH = Math.max(8, ch - pad * 2);
-            ctx.fillStyle = bg0;
-            ctx.fillRect(0, 0, w, ch);
-            ctx.fillStyle = grid1;
-            ctx.fillRect(0, Math.round(pad + plotH * 0.5), w, 1);
+            if (HX.prMpeMulti && HX.prMpeMulti.drawLaneGrid) {
+              HX.prMpeMulti.drawLaneGrid(ctx, w, ch, pad, plotH, {
+                clip: pair.clip,
+                zoom: state.zoom,
+                xOfBeat,
+                beatOfX,
+              }, 'chance', { min: 0, max: 100, unit: '%' });
+            } else {
+              ctx.fillStyle = bg0;
+              ctx.fillRect(0, 0, w, ch);
+              ctx.fillStyle = grid1;
+              ctx.fillRect(0, Math.round(pad + plotH * 0.5), w, 1);
+            }
             const notes = pair.clip.notes || [];
             for (let i = 0; i < notes.length; i++) {
               const n = notes[i];

@@ -620,6 +620,34 @@
       }
     });
     mx.addEventListener('gestureend', (e) => { e.preventDefault(); });
+    const resolveGroupMeta = (t) => {
+      const ofBus = HX.groups && HX.groups.ofBus && HX.groups.ofBus(t);
+      if (ofBus || t.isGroup || t.kind === 'group') {
+        const col = (ofBus && ofBus.color) || t.color || 'var(--acc)';
+        return { role: 'bus', key: ofBus ? mxGroupKey(ofBus) : String(t.groupId || t.id), color: col };
+      }
+      const ofMem = HX.groups && HX.groups.ofMember && HX.groups.ofMember(t);
+      if (ofMem) {
+        const busT = ofMem.busId && HX.track ? HX.track(ofMem.busId) : null;
+        const col = ofMem.color || (busT && busT.color) || t.color || 'var(--acc)';
+        return { role: 'child', key: mxGroupKey(ofMem), color: col };
+      }
+      if (t.groupId != null && t.groupId !== '') {
+        const gid = String(t.groupId);
+        const gMatch = HX.groups && Array.isArray(HX.groups.list)
+          ? HX.groups.list.find((g) => g && (String(g.groupId) === gid || String(g.busId) === gid))
+          : null;
+        const busT = (gMatch && gMatch.busId && HX.track ? HX.track(gMatch.busId) : null)
+          || (HX.track ? HX.track(t.groupId) : null)
+          || ((S.session && Array.isArray(S.session.tracks))
+            ? S.session.tracks.find((x) => x && (x.isGroup || x.kind === 'group') && (String(x.id) === gid || String(x.groupId) === gid))
+            : null);
+        const col = (gMatch && gMatch.color) || (busT && busT.color) || t.color || 'var(--acc)';
+        return { role: 'child', key: gid, color: col };
+      }
+      return null;
+    };
+    const visTrackStrips = [];
     S.session.tracks.forEach((t, i) => {
       if (isHiddenInMixer(t)) return;
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
@@ -660,8 +688,25 @@
           if (sName) sName.insertBefore(foldBtn, sName.firstChild);
         }
       }
+      const gm = resolveGroupMeta(t);
+      if (gm) {
+        el.setAttribute('data-group-role', gm.role);
+        if (el.style && el.style.setProperty) el.style.setProperty('--grp-c', gm.color);
+        if (refs[t.id]) refs[t.id].groupKey = gm.key;
+      }
+      visTrackStrips.push({ el, gm });
       mxRow.append(el);
     });
+    for (let idx = 0; idx < visTrackStrips.length; idx++) {
+      const cur = visTrackStrips[idx];
+      if (!cur.gm || cur.gm.role !== 'child') continue;
+      const prev = idx > 0 ? visTrackStrips[idx - 1] : null;
+      const next = idx + 1 < visTrackStrips.length ? visTrackStrips[idx + 1] : null;
+      const samePrev = !!(prev && prev.gm && prev.gm.role === 'child' && prev.gm.key === cur.gm.key);
+      const sameNext = !!(next && next.gm && next.gm.role === 'child' && next.gm.key === cur.gm.key);
+      cur.el.classList.toggle('grp-child-first', !samePrev);
+      cur.el.classList.toggle('grp-child-last', !sameNext);
+    }
     mxRow.append(h('div.mx-gap'));
     S.session.returns.forEach((t, i) => {
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
@@ -1035,15 +1080,22 @@
     // fader + meter
     const scale = h('div.scale');
     [6, 0, -6, -12, -24, -48].forEach((d) => scale.append(h('span', { style: { top: (100 - HX.dbToPos(d) * 100).toFixed(2) + '%' } }, d > 0 ? '+' + d : String(d))));
+    const faderScale = h('div.fader-scale', { 'aria-hidden': 'true', style: { pointerEvents: 'none' } });
+    [6, 0, -6, -12, -24, -48].forEach((db) => {
+      faderScale.append(h('span.fs-tick' + (db === 0 ? '.unity' : ''), {
+        'data-db': String(db),
+        style: { top: ((1 - HX.dbToPos(db)) * 100).toFixed(1) + '%' },
+      }));
+    });
     r.cap = h('div.cap');
     r.ghost = h('div.ghost');
     r.fader = h('div.fader', { 'data-info': t.name + ' volume · drag, shift = fine, double-click = 0 dB' }, h('div.track'), r.ghost, r.cap);
     r.meter = h('canvas.meter');
-    const fw = h('div.fader-wrap', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter));
+    const fw = h('div.fader-wrap', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale);
     el.append(fw);
     HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
     // foot
-    r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.clip = false; } }, '-∞');
+    r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false; } }, '-∞');
     r.vol = h('span.val', { 'data-info': 'Volume (dB)' });
     HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
     const row = h('div.row');
@@ -1122,6 +1174,14 @@
     const r = refs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
     r.el.style.setProperty('--c', t.color);
+    if (r.el.getAttribute && r.el.getAttribute('data-group-role') === 'bus' && t.color) {
+      r.el.style.setProperty('--grp-c', t.color);
+      if (r.groupKey) {
+        for (const id in refs) {
+          if (refs[id].groupKey === r.groupKey && refs[id].el !== r.el) refs[id].el.style.setProperty('--grp-c', t.color);
+        }
+      }
+    }
     const p = HX.dbToPos(t.faderDb);
     const capTop = (q) => 'calc(4px + ' + ((1 - q) * 100).toFixed(3) + '% - ' + ((1 - q) * 8).toFixed(2) + 'px)';
     r.cap.style.top = capTop(p);

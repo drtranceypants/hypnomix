@@ -250,7 +250,17 @@
       rmAppVar('--as-solo-h');
     }
     const vResizer = h('div.as-resize', { title: 'Drag up or down to resize AI Chat · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
-    vResizer.ondblclick = () => {
+    const asPill = h('button.split-pill.split-pill-h', {
+      type: 'button',
+      'aria-label': 'Collapse or expand AI Chat',
+      title: 'Collapse AI Chat',
+      onpointerdown: (e) => { e.stopPropagation(); },
+      ondblclick: (e) => { e.stopPropagation(); },
+      onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
+    }, '⌄');
+    vResizer.append(asPill);
+    vResizer.ondblclick = (e) => {
+      if (e && e.target && e.target.closest && e.target.closest('.split-pill')) return;
       if (app && app.classList.contains('as-bottom-dock')) {
         rmAppVar('--as-solo-h');
         HX.prefs && HX.prefs.set('assistantSoloH', null);
@@ -266,6 +276,7 @@
       if (HX.arrange) HX.arrange.dirty = true;
     };
     vResizer.onpointerdown = (e) => {
+      if (e.target && e.target.closest && e.target.closest('.split-pill')) return;
       if (e.button !== 0 || (app && app.classList.contains('as-floating'))) return;
       const solo = isBottomSolo();
       if (app && app.classList.contains('as-bottom-dock') && !solo) return;

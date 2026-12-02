@@ -502,8 +502,14 @@
   ui = domUI;
 
   /* ───────────────────────────── the first offer ───────────────────────────── */
+  let deferredOffer = false;
+  function setupBlocking() {
+    return !!(HX.setupPending || (typeof document !== 'undefined' && document.querySelector && document.querySelector('#su')));
+  }
   function showOffer() {
     if (offerEl || C.tour || P.offered || listEl) return;
+    if (setupBlocking()) { deferredOffer = true; return; }
+    deferredOffer = false;
     mountLive();
     offerEl = h('section.tour-offer', { role: 'region', 'aria-label': D.ui.offerTitle },
       h('b', null, D.ui.offerTitle), h('p', null, D.ui.offerText),
@@ -513,6 +519,11 @@
     document.body.append(offerEl);                       // never focused: the person is doing something else
     announce(D.ui.offerSpeak);
   }
+  HX.on('setup:closed', () => {
+    if (!deferredOffer) return;
+    deferredOffer = false;
+    if (!offerEl && !C.tour && !P.offered && !listEl && !setupBlocking()) setTimeout(showOffer, 500);
+  });
   function hideOffer() { if (offerEl) { offerEl.remove(); offerEl = null; } }
   function answer(a) {
     P.offered = a; persist(true); hideOffer();

@@ -1,39 +1,81 @@
 // The guided setup (hypnomix/app/setup.py): shown the first time the app opens, and from the Setup button.
-// Uses the page's own helpers: $, esc, get, post, go.
+// Runs in both the standalone app (/) and as a modal overlay inside HypnoMix Studio (/daw/).
 (() => {
+const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathname.startsWith('/daw'));
+const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
+const _esc = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+const _tok = () => (typeof TOKEN !== 'undefined' && TOKEN && !/^__/.test(TOKEN) ? TOKEN : (window.HX_TOKEN && !/^__/.test(window.HX_TOKEN) ? window.HX_TOKEN : ''));
+const _get = u => (typeof get === 'function' ? get(u) : (window.HX && HX.api && typeof HX.api.get === 'function' ? HX.api.get(u) : fetch(u, {cache:'no-store'}).then(r => r.json())));
+const _post = (u, body) => (typeof post === 'function' ? post(u, body) : (window.HX && HX.api && typeof HX.api.post === 'function' ? HX.api.post(u, body) : fetch(u, {
+  method:'POST', headers:{'Content-Type':'application/json','X-Hypnomix':_tok()}, body:JSON.stringify(body || {})
+}).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.statusText); e.fromServer = true; e.data = j; throw e; } return j; })));
+const _focusKey = (root) => {
+  if (typeof focusKey === 'function') return focusKey(root);
+  const a = document.activeElement;
+  if (!a || a === document.body || !root || !root.contains(a)) return null;
+  if (a.id) return '#' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(a.id) : a.id);
+  const at = [...a.attributes].find(x => x.name.startsWith('data-') && x.value !== '');
+  return at ? '[' + at.name + '="' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(at.value) : at.value) + '"]' : null;
+};
+const _restoreFocus = (root, key) => {
+  if (typeof restoreFocus === 'function') return restoreFocus(root, key);
+  if (!key || !root || (document.activeElement && document.activeElement !== document.body)) return false;
+  const el = root.querySelector(key);
+  if (el && el.focus) { el.focus({preventScroll: true}); return true; }
+  return false;
+};
+
 const css = `
-#su{position:fixed;inset:0;z-index:50;background:rgba(20,18,16,.62);display:flex;align-items:center;justify-content:center;overflow:hidden;padding:4vh 12px;scroll-padding-bottom:84px}
-#su .box{background:var(--card);color:var(--ink);width:min(calc(1080px * var(--ui-scale, 1)), 96vw);max-height:92vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.4);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line)}
-#su .su-head{flex:none;padding:16px 24px 12px;border-bottom:1px solid var(--line);background:var(--card)}
-#su .su-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 22px}
-#su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25}#su .sub{color:var(--mute);margin:0 0 16px;font-size:.94rem}
-#su .steps{display:flex;gap:6px;margin:0;flex-wrap:wrap}#su .steps span{font-size:.76rem;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
-#su .steps span.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+@keyframes su-fade{from{opacity:0}to{opacity:1}}
+@keyframes su-lift{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
+#su{position:fixed;inset:0;z-index:560;background:rgba(8,10,14,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;overflow:hidden;font:400 1rem/1.5 var(--ui,"Inter","SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);-webkit-font-smoothing:antialiased;padding:4vh 12px;scroll-padding-bottom:84px}
+#su.su-enter{animation:su-fade 140ms cubic-bezier(.2,.7,.2,1)}
+#su.su-enter .box{animation:su-lift 140ms cubic-bezier(.2,.7,.2,1)}
+@media (prefers-reduced-motion:reduce){#su.su-enter,#su.su-enter .box{animation:none}}
+#su .box{position:relative;background:var(--bg1,var(--card,#161a22));color:var(--tx0,var(--ink,#f2f5fa));width:min(calc(1080px * var(--ui-scale, 1)), 96vw);max-height:92vh;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line2,var(--line,#374357))}
+#su .box::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;background:linear-gradient(90deg,var(--btn-blue,#3b82f6),var(--acc,var(--accent,#f5a623)),var(--btn-blue-hi,#60a5fa));z-index:2}
+#su .su-head{flex:none;padding:16px 24px 12px;border-bottom:1px solid var(--line,#283140);background:var(--bg2,var(--card,#1d222c))}
+#su .su-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 22px;color:var(--tx1,var(--ink,#d2dae6))}
+#su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25;color:var(--tx0,var(--ink,#f2f5fa));letter-spacing:-.01em}#su h2:focus:not(:focus-visible){outline:none}#su .sub{color:var(--tx2,var(--mute,#9ca7b8));margin:0 0 16px;font-size:.94rem}
+#su p{margin:0 0 10px}
+#su button{font:inherit;color:var(--tx0,var(--ink,#f2f5fa));background:var(--bg3,#242b38);border:1px solid var(--line2,var(--line,#374357));border-radius:7px;padding:7px 14px;cursor:pointer;transition:background 140ms ease,border-color 140ms ease,box-shadow 140ms ease}
+#su button:hover:not(:disabled){background:var(--bg4,#2d3646);border-color:color-mix(in srgb,var(--acc,var(--accent,#f5a623)) 55%,var(--line2,#374357))}
+#su button:disabled{opacity:.45;cursor:default}
+#su .steps{display:flex;gap:6px;margin:0;flex-wrap:wrap}#su .steps span{font-size:.76rem;padding:3px 10px;border-radius:99px;border:1px solid var(--line,#283140);background:var(--bg1,var(--bg,#161a22));color:var(--tx2,var(--mute,#9ca7b8));white-space:nowrap}
+#su .steps span.on{background:var(--acc,var(--accent,#f5a623));color:var(--acc-ink,var(--accent-ink,#140d02));border-color:var(--acc,var(--accent,#f5a623));font-weight:650}
 #su .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:14px}
 #su .modes .mode:last-child:nth-child(odd){grid-column:1 / -1}
 @media (min-width: 1100px){#su .modes{grid-template-columns:repeat(5,minmax(0,1fr))}#su .modes .mode:last-child:nth-child(odd){grid-column:auto}#su .modes .two{grid-template-columns:1fr}}
-#su .mode{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit;min-width:0;gap:4px}
-#su .mode:hover{border-color:var(--accent)}#su .mode.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
-#su .mode b{font-size:1.02rem;line-height:1.3}#su .mode .tag{display:inline-block;align-self:flex-start;margin:2px 0 4px;padding:2px 9px;border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));border-radius:99px;font-size:.72rem;color:var(--accent);font-weight:600;line-height:1.35}
-#su .mode p{margin:4px 0;font-size:.88rem;line-height:1.45}#su .mode code{font:.86em ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px}
-#su .cost{font-size:.82rem;line-height:1.4;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:6px 0}
-#su ul{margin:2px 0 0 0;padding-left:16px;font-size:.83rem;line-height:1.4}#su li{margin:3px 0}#su .pro li::marker{content:"+ ";color:var(--ok)}#su .con li::marker{content:"− ";color:var(--hi)}
+#su .mode{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;border:1.5px solid var(--line,#283140);border-radius:10px;padding:14px 16px;background:var(--bg0,var(--bg,#0f1217));color:var(--tx0,var(--ink,#f2f5fa));cursor:pointer;font:inherit;min-width:0;gap:4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
+#su .mode:hover:not(:disabled){background:var(--bg2,#1d222c);border-color:var(--acc,var(--accent,#f5a623))}#su .mode.sel{background:var(--bg2,#1d222c);border-color:var(--acc,var(--accent,#f5a623));box-shadow:0 0 0 2px var(--acc,var(--accent,#f5a623)) inset}
+#su .mode b{font-size:1.02rem;line-height:1.3;color:var(--tx0,var(--ink,#f2f5fa))}#su .mode .tag{display:inline-block;align-self:flex-start;margin:2px 0 4px;padding:2px 9px;border:1px solid color-mix(in srgb,var(--acc,var(--accent,#f5a623)) 45%,var(--line,#283140));background:var(--acc-bg,rgba(245,166,35,.16));border-radius:99px;font-size:.72rem;color:var(--acc,var(--accent,#f5a623));font-weight:600;line-height:1.35}
+#su .mode p{margin:4px 0;font-size:.88rem;line-height:1.45;color:var(--tx1,var(--ink,#d2dae6))}#su .mode code,#su code{font:.86em var(--mono,"JetBrains Mono","SF Mono",ui-monospace,Menlo,Consolas,monospace);background:var(--bg2,var(--card,#1d222c));color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line,#283140);border-radius:4px;padding:0 4px}
+#su .cost{font-size:.82rem;line-height:1.4;color:var(--tx1,var(--ink,#d2dae6));background:var(--bg2,var(--card,#1d222c));border:1px solid var(--line,#283140);border-radius:8px;padding:7px 10px;margin:6px 0}
+#su ul{margin:2px 0 0 0;padding-left:16px;font-size:.83rem;line-height:1.4}#su li{margin:3px 0}#su .pro li::marker{content:"+ ";color:var(--ok,#60a5fa)}#su .con li::marker{content:"− ";color:var(--bad,var(--hi,#e2705f))}
 #su .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11.5rem),1fr));gap:8px 16px;margin-top:2px}
-#su .pills{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}#su .pills button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:99px;padding:5px 12px;cursor:pointer;font:inherit;font-size:.88rem}
-#su .pills button.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+#su .pills{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}#su .pills button{border:1px solid var(--line2,var(--line,#374357));background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa));border-radius:99px;padding:5px 12px;cursor:pointer;font:inherit;font-size:.88rem}
+#su .pills button:hover:not(:disabled){background:var(--bg4,#2d3646);border-color:var(--acc,var(--accent,#f5a623))}
+#su .pills button.sel{background:var(--acc,var(--accent,#f5a623));color:var(--acc-ink,var(--accent-ink,#140d02));border-color:var(--acc,var(--accent,#f5a623));font-weight:600}
 #su ol{padding-left:20px;margin:6px 0 12px}#su ol li{margin:4px 0}
-#su label.f{display:block;font-size:.8rem;color:var(--mute);margin:10px 0 3px}
-#su input[type=text],#su input[type=password]{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-#su .chk{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:.9rem}
-#su .msg{margin:10px 0;padding:9px 12px;border-radius:8px;font-size:.9rem}#su .msg.ok{background:rgba(47,111,79,.12);color:var(--ok)}#su .msg.bad{background:rgba(179,38,30,.1);color:var(--hi)}
-#su pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;font-size:.82rem;margin:6px 0}
-#su .nav{flex:none;position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:12px 24px;background:var(--card);margin:0}
+#su label.f{display:block;font-size:.8rem;color:var(--tx2,var(--mute,#9ca7b8));margin:10px 0 3px}
+#su input[type=text],#su input[type=password],#su select{width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--line2,var(--line,#374357));border-radius:7px;background:var(--bg0,var(--bg,#0f1217));color:var(--tx0,var(--ink,#f2f5fa));font:inherit;box-shadow:inset 0 1px 2px rgba(0,0,0,.22)}
+#su input[type=text]:focus,#su input[type=password]:focus,#su select:focus{outline:none;border-color:var(--acc,var(--accent,#f5a623));box-shadow:inset 0 1px 2px rgba(0,0,0,.22),0 0 0 2px var(--acc-bg,rgba(245,166,35,.16))}
+#su .chk{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:.9rem;color:var(--tx1,var(--ink,#d2dae6))}
+#su .msg{margin:10px 0;padding:9px 12px;border-radius:8px;font-size:.9rem;border:1px solid var(--line,#283140);background:var(--bg2,#1d222c)}#su .msg.ok{background:color-mix(in srgb,var(--ok,#60a5fa) 14%,transparent);border-color:color-mix(in srgb,var(--ok,#60a5fa) 35%,transparent);color:var(--ok,#60a5fa)}#su .msg.bad{background:color-mix(in srgb,var(--bad,var(--hi,#e2705f)) 14%,transparent);border-color:color-mix(in srgb,var(--bad,var(--hi,#e2705f)) 35%,transparent);color:var(--bad,var(--hi,#e2705f))}
+#su pre{background:var(--bg0,var(--bg,#0f1217));color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line,#283140);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;font:400 .82rem/1.45 var(--mono,"JetBrains Mono","SF Mono",ui-monospace,Menlo,Consolas,monospace);margin:6px 0}
+#su .nav{flex:none;position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line,#283140);padding:12px 24px;background:var(--bg2,var(--card,#1d222c));margin:0}
 #su .nav > div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#su .nav button,#su .act{border:0;border-radius:9px;padding:8px 16px;min-height:0;font:inherit;font-size:.92rem;cursor:pointer}
-#su .primary{background:var(--accent);color:var(--accent-ink);font-weight:600}#su .ghost{background:transparent;color:var(--mute);border:1px solid var(--line)!important}
-#su .act{background:var(--ink);color:var(--card);margin-top:4px}#su .act:disabled,#su .primary:disabled{opacity:.45;cursor:default}
-#su a{color:var(--accent)}#su .small{font-size:.84rem;color:var(--mute)}
-#su .bar{height:6px;background:var(--line);border-radius:4px;margin:6px 0;overflow:hidden}#su .bar i{display:block;height:100%;background:var(--accent)}`;
+#su .nav button,#su .act{border-radius:7px;padding:8px 16px;min-height:0;font:inherit;font-size:.92rem;cursor:pointer}
+#su .primary{background:var(--acc,var(--accent,#f5a623));color:var(--acc-ink,var(--accent-ink,#140d02));border:1px solid var(--acc,var(--accent,#f5a623));font-weight:650;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+#su .primary:hover:not(:disabled){filter:brightness(1.07)}
+#su .ghost{background:transparent;color:var(--tx2,var(--mute,#9ca7b8));border:1px solid var(--line,#283140)!important}
+#su .ghost:hover:not(:disabled){background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa));border-color:var(--line2,#374357)!important}
+#su .act{background:var(--btn-blue,#3b82f6);color:var(--btn-blue-ink,#ffffff);border:1px solid var(--btn-blue,#3b82f6);font-weight:600;margin-top:4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+#su .act:hover:not(:disabled){background:var(--btn-blue-hi,#60a5fa);border-color:var(--btn-blue-hi,#60a5fa)}
+#su .act:disabled,#su .primary:disabled{opacity:.45;cursor:default}
+#su a{color:var(--acc,var(--accent,#f5a623))}#su .small{font-size:.84rem;color:var(--tx2,var(--mute,#9ca7b8))}
+#su .bar{height:6px;background:var(--line,#283140);border-radius:4px;margin:6px 0;overflow:hidden}#su .bar i{display:block;height:100%;background:var(--acc,var(--accent,#f5a623))}
+#su :focus-visible{outline:2px solid var(--focus,#fbbf24);outline-offset:2px}`;
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
 let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
@@ -41,15 +83,28 @@ const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoMix Stu
 const STEPNAME = Object.assign({hypnomix: 'HypnoMix Studio'}, DAWNAME);
 const steps = () => ['Welcome', 'How you work', 'Standalone or Studio', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
 const LAST = 6, EXTRAS = 5, DAWSTEP = 4;
-let poll = null, engPoll = null, opener = null, inerted = [], lastStep = -1, tested = '';      // tested: the last connection test of this setup ('ok', 'bad', or '' when none was run)
-const ext =(u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t || u.replace(/^https?:\/\//, ''))}</a>`;
-const list = (xs, cls) => `<ul class="${cls}">${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+let poll = null, engPoll = null, opener = null, inerted = [], lastStep = -1, tested = '', closeAction = 'close';
+const ext = (u, t) => `<a href="${_esc(u)}" target="_blank" rel="noopener">${_esc(t || u.replace(/^https?:\/\//, ''))}</a>`;
+const list = (xs, cls) => `<ul class="${cls}">${xs.map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`;
+
+function clearDawPending(action) {
+  if (!IN_DAW || !window.HX) return;
+  HX.setupPending = false;
+  if (typeof HX.emit === 'function') HX.emit('setup:closed', { daw: daw || (U && U.daw) || '', action: action || 'close' });
+}
 
 async function open(force) {
-  try { U = await get('/api/setup/state'); } catch (e) { return; }
-  if (U.done && !force) return;
+  if (IN_DAW && window.HX) {
+    if (!force && HX.api && HX.api.inApp === false) { HX.setupPending = false; return; }
+    HX.setupPending = true;
+  }
+  try { U = await _get('/api/setup/state'); } catch (e) { clearDawPending('error'); return; }
+  if (U.done && !force) { clearDawPending('already-done'); return; }
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
+  if (IN_DAW && !daw && U.engine && (U.engine.available || (U.engine.versions && U.engine.versions.length))) {
+    daw = 'hypnomix'; U.daw = 'hypnomix';
+  }
   teach = U.teach_level || ''; step = force && U.done ? 1 : 0; msg = null; liveLog = ''; cliDone = null;
   const sp = U.settings.provider, saved = (U.settings.providers.find(p => p.id === sp) || {}).key_hint;
   prov = U.providers[sp] && saved ? sp : 'gemini';     // the recommended free start, unless a key is already saved
@@ -60,7 +115,8 @@ async function open(force) {
   tested = '';
   if (!document.getElementById('su')) {
     opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
-    const d = document.createElement('div'); d.id = 'su'; document.body.appendChild(d);
+    const d = document.createElement('div'); d.id = 'su'; d.className = 'su-enter'; document.body.appendChild(d);
+    setTimeout(() => d.classList.remove('su-enter'), 200);
     inerted = [...document.body.children].filter(x => x !== d && !['SCRIPT', 'STYLE'].includes(x.tagName) && !x.inert);
     inerted.forEach(x => { x.inert = true; });          // the page behind the dialog takes no focus and no clicks while it is open
     lastStep = -1;
@@ -71,14 +127,35 @@ async function open(force) {
 function close() {
   const d = document.getElementById('su'); if (d) d.remove(); clearTimeout(poll); poll = null; clearTimeout(engPoll); engPoll = null;
   inerted.forEach(x => { x.inert = false; }); inerted = [];
-  const back = opener && document.contains(opener) ? opener : document.getElementById('main'); opener = null;
+  clearDawPending(closeAction);
+  closeAction = 'close';
+  const back = opener && document.contains(opener) ? opener : (document.getElementById('main') || document.getElementById('app')); opener = null;
   if (back && back.focus) back.focus({preventScroll: true});
 }
 // Escape and "Skip setup" are the same thing: the setup is set aside for good, not just until the page is loaded again.
 async function finish(a) {
-  try { await post('/api/setup/finish', { done: true, mode, daw, teach_level: teach }); } catch (_) {}
+  try { await _post('/api/setup/finish', { done: true, mode, daw, teach_level: teach }); } catch (_) {}
+  if (U) { U.done = true; U.daw = daw; }
+  closeAction = a || 'finish';
   close();
   if (typeof window.teachChanged === 'function') window.teachChanged();
+  if (IN_DAW && window.HX) {
+    const chosen = daw || (U && U.daw) || '';
+    if (a === 'scan') {
+      if (chosen === 'hypnomix' || !chosen) { if (typeof HX.setView === 'function') HX.setView('review'); }
+      else if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('home');
+      else location.href = '/#home';
+    } else if (a === 'demo') {
+      if (typeof HX.showDemo === 'function') HX.showDemo();
+      else if (typeof HX.loadMock === 'function') HX.loadMock();
+    } else if (a === 'teach') {
+      if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('teach');
+      else location.href = '/#teach';
+    } else if (a === 'finish' && teach) {
+      if (typeof HX.openAppOverlay === 'function') HX.openAppOverlay('teach');
+    }
+    return;
+  }
   if (a === 'finish' && typeof go === 'function') go(teach ? 'teach' : mode === 'key' || mode === 'local' || mode === 'cli' ? 'chat' : 'home');
 }
 window.openSetup = () => open(true);
@@ -87,7 +164,7 @@ function draw() {
   const d = document.getElementById('su'); if (!d) return;
   const body = [welcome, choose, pickDaw, connect, dawStep, extras, done][step]();
   const canNext = (step !== 1 || mode) && (step !== 2 || daw);
-  const fk = typeof focusKey === 'function' ? focusKey(d) : null;
+  const fk = _focusKey(d);
   d.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="HypnoMix setup">
     <div class="su-head"><div class="steps">${steps().map((s, i) => `<span class="${i === step ? 'on' : ''}">${i + 1}. ${s}</span>`).join('')}</div></div>
     <div class="su-body">${body}</div>
@@ -95,7 +172,7 @@ function draw() {
       <button class="ghost" data-su="skip">${step === LAST ? 'Close' : 'Skip setup'}</button></div>
       <div>${step < LAST ? `<button class="primary" data-su="next" ${canNext ? '' : 'disabled'}>${step === 0 ? 'Start' : 'Next'}</button>` : '<button class="primary" data-su="finish">Finish</button>'}</div></div></div>`;
   // The keyboard stays in the dialog: on a new step it goes to the step's heading (a screen reader says where it is); within a step the control that had it gets it back.
-  const same = step === lastStep && fk && typeof restoreFocus === 'function' && restoreFocus(d, fk);
+  const same = step === lastStep && fk && _restoreFocus(d, fk);
   lastStep = step;
   if (!same) { const h = d.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } }
 }
@@ -117,12 +194,12 @@ function welcome() {
   <p>On the next steps you can turn on <b>teacher mode</b>: a guided tour of HypnoMix in your DAW if you already engineer, or a 101 crash course from an empty song to a finished master if you're new to audio.</p>`;
 }
 
-const fmtInline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const fmtInline = (s) => _esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 function choose() {
-  return `<h2>How do you want to work?</h2><p class="sub">Costs are rough estimates for one song, from scan to approved fixes (prices checked ${esc(U.prices_checked)}).</p>
+  return `<h2>How do you want to work?</h2><p class="sub">Costs are rough estimates for one song, from scan to approved fixes (prices checked ${_esc(U.prices_checked)}).</p>
   <div class="modes">${U.modes.map(m => `<button class="mode ${mode === m.id ? 'sel' : ''}" data-mode="${m.id}">
-    <b>${esc(m.title)}</b><span class="tag">${esc(m.tag)}</span><p>${fmtInline(m.what)}</p>
-    <div class="cost">${esc(m.cost)}</div><div class="two">${list(m.pros, 'pro')}${list(m.cons, 'con')}</div></button>`).join('')}</div>`;
+    <b>${_esc(m.title)}</b><span class="tag">${_esc(m.tag)}</span><p>${fmtInline(m.what)}</p>
+    <div class="cost">${_esc(m.cost)}</div><div class="two">${list(m.pros, 'pro')}${list(m.cons, 'con')}</div></button>`).join('')}</div>`;
 }
 
 function connect() {
@@ -133,11 +210,11 @@ function connect() {
     const g = U.providers[prov], saved = (U.settings.providers.find(p => p.id === prov) || {}).key_hint;
     if (!model) model = (U.settings.providers.find(p => p.id === prov) || {}).model || g.model;
     return `<h2>Connect an AI service</h2><p class="sub">The key stays on this computer (in ~/.hypnomix/ai.json, readable only by you) and goes only to that company.</p>
-    <div class="pills">${Object.entries(U.providers).map(([k, v]) => `<button data-prov="${k}" class="${k === prov ? 'sel' : ''}">${esc(v.label)}${k === 'gemini' ? ' · free tier' : ''}</button>`).join('')}</div>
-    <b>Get a ${esc(g.label)} key</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-    <label class="f" for="su-key">API key ${saved ? `(saved: ${esc(saved)}; paste a new one to replace it)` : ''}</label>
-    <input type="password" id="su-key" autocomplete="off" spellcheck="false" placeholder="paste your key" value="${esc(key)}">
-    <label class="f" for="su-model">Model</label><input type="text" id="su-model" value="${esc(model)}" spellcheck="false">
+    <div class="pills">${Object.entries(U.providers).map(([k, v]) => `<button data-prov="${k}" class="${k === prov ? 'sel' : ''}">${_esc(v.label)}${k === 'gemini' ? ' · free tier' : ''}</button>`).join('')}</div>
+    <b>Get a ${_esc(g.label)} key</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
+    <label class="f" for="su-key">API key ${saved ? `(saved: ${_esc(saved)}; paste a new one to replace it)` : ''}</label>
+    <input type="password" id="su-key" autocomplete="off" spellcheck="false" placeholder="paste your key" value="${_esc(key)}">
+    <label class="f" for="su-model">Model</label><input type="text" id="su-model" value="${_esc(model)}" spellcheck="false">
     ${g.listen ? `<label class="chk"><input type="checkbox" id="su-listen" ${listen ? 'checked' : ''}> <span>Also make it the <b>Listener</b>: the Assistant may offer to send a reduced mono copy of a bounce for notes by ear (about 1 to 5 cents a listen; free within Gemini's free-tier limits). Each listen waits for your click.</span></label>` : ''}
     <button class="act" data-su="test" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Save and test'}</button>${msgHtml()}`;
   }
@@ -145,10 +222,10 @@ function connect() {
     const g = U.local[loc];
     if (!model) model = g.model;
     return `<h2>Use a model on this computer</h2><p class="sub">Free and private. Ollama is the simplest; LM Studio has a point-and-click model browser.</p>
-    <div class="pills">${Object.entries(U.local).map(([k, v]) => `<button data-loc="${k}" class="${k === loc ? 'sel' : ''}">${esc(v.label)}</button>`).join('')}</div>
-    <b>Set up ${esc(g.label)}</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    <div class="pills">${Object.entries(U.local).map(([k, v]) => `<button data-loc="${k}" class="${k === loc ? 'sel' : ''}">${_esc(v.label)}</button>`).join('')}</div>
+    <b>Set up ${_esc(g.label)}</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
     <label class="f" for="su-model">Model name${loc === 'lmstudio' ? ' (as LM Studio shows it; empty = the first model it lists)' : ''}</label>
-    <input type="text" id="su-model" value="${esc(model)}" spellcheck="false">
+    <input type="text" id="su-model" value="${_esc(model)}" spellcheck="false">
     <button class="act" data-su="test" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Test the connection'}</button>${msgHtml()}
     <p class="small">Small models sometimes misread a report or call a command wrong; the Assistant still asks before anything changes a set.</p>`;
   }
@@ -156,10 +233,10 @@ function connect() {
     const clis = U.clis || [];
     const cur = clis.find(c => c.id === cliPick) || clis[0];
     return `<h2>Use an installed AI CLI</h2><p class="sub">Run your existing Claude Code, OpenAI Codex CLI, or Google Gemini CLI subscription directly inside HypnoMix — no API key needed. HypnoMix never reads or stores your CLI credentials.</p>
-    <div class="pills">${clis.map(c => `<button data-clipick="${esc(c.id)}" class="${c.id === cliPick ? 'sel' : ''}">${esc(c.name)} (${esc(c.executable)}) · ${c.available ? 'detected' : 'not found'}</button>`).join('')}</div>
+    <div class="pills">${clis.map(c => `<button data-clipick="${_esc(c.id)}" class="${c.id === cliPick ? 'sel' : ''}">${_esc(c.name)} (${_esc(c.executable)}) · ${c.available ? 'detected' : 'not found'}</button>`).join('')}</div>
     ${cur ? (cur.available
-      ? `<div class="msg ok">${esc(cur.name)} detected at <code>${esc(cur.path)}</code>.</div>`
-      : `<div class="msg bad">${esc(cur.name)} (<code>${esc(cur.executable)}</code>) was not found on this computer. Install it, run <code>${esc(cur.login_cmd)}</code> once in a terminal to sign in, then try again.</div>`) : ''}
+      ? `<div class="msg ok">${_esc(cur.name)} detected at <code>${_esc(cur.path)}</code>.</div>`
+      : `<div class="msg bad">${_esc(cur.name)} (<code>${_esc(cur.executable)}</code>) was not found on this computer. Install it, run <code>${_esc(cur.login_cmd)}</code> once in a terminal to sign in, then try again.</div>`) : ''}
     <button class="act" data-su="test" ${busy || !(cur && cur.available) ? 'disabled' : ''}>${busy ? 'Saving…' : 'Save and use this CLI'}</button>${msgHtml()}
     <p class="small">All HypnoMix safety gates stay active: read-only checks run automatically, and any mutating change still waits for your click.</p>`;
   }
@@ -170,27 +247,27 @@ function connect() {
   <ol><li>Choose a desktop agent (both start at $20 / month): <b>Claude Code (Opus 5.5)</b> via ${ext('https://claude.com/download', 'claude.com/download')} / ${ext('https://claude.com/product/claude-code', 'claude.com/product/claude-code')}, or <b>Google Antigravity (Neon 4)</b> via ${ext('https://antigravity.google', 'antigravity.google')}.</li>
   <li>Click the button below: it makes a <code>hypnomix</code> command that runs this app's own copy, and an <b>AI agent</b> folder with the instructions (<code>CLAUDE.md</code> and <code>AGENTS.md</code>) the agent reads.</li></ol>
   <button class="act" data-su="cli" ${busy ? 'disabled' : ''}>${c.agent_ready ? 'Make them again' : 'Make the command and folder'}</button>
-  ${c.agent_ready ? `<div class="msg ok">Ready. Command: <code>${esc(c.command || c.shim)}</code><br>Folder: <code>${esc(folder)}</code></div>
+  ${c.agent_ready ? `<div class="msg ok">Ready. Command: <code>${_esc(c.command || c.shim)}</code><br>Folder: <code>${_esc(folder)}</code></div>
   ${!c.on_path && !win ? `<p class="small">So that <code>hypnomix</code> works in Terminal, run this once, then open a new Terminal window:</p><pre>echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc</pre>` : ''}
-  <b>Then</b><ol><li><b>Claude Code (Opus 5.5)</b>: open the <b>Code</b> tab in the Claude desktop app (or run <code>cd "${esc(folder)}" && claude</code>), choose the folder above, and say: <i>"Read CLAUDE.md, run hypnomix doctor, then scan my song: (drag the .als file in)"</i>.</li>
+  <b>Then</b><ol><li><b>Claude Code (Opus 5.5)</b>: open the <b>Code</b> tab in the Claude desktop app (or run <code>cd "${_esc(folder)}" && claude</code>), choose the folder above, and say: <i>"Read CLAUDE.md, run hypnomix doctor, then scan my song: (drag the .als file in)"</i>.</li>
   <li><b>Google Antigravity (Neon 4)</b>: open the folder above as your workspace and say: <i>"Read AGENTS.md, run hypnomix doctor, then scan my song"</i>.</li>
   <li><b>Other agents (Codex, Cursor, etc.)</b>: open that folder in it; it reads <code>AGENTS.md</code>.</li></ol>` : ''}${msgHtml()}
-  ${c.agent_ready && c.skills && c.skills.length ? `<p class="small">Claude Code finds the HypnoMix skills in the folder on its own (${c.skills.map(esc).join(', ')}): for a new song, ask for a <b>first pass</b>.</p>` : ''}
+  ${c.agent_ready && c.skills && c.skills.length ? `<p class="small">Claude Code finds the HypnoMix skills in the folder on its own (${c.skills.map(_esc).join(', ')}): for a new song, ask for a <b>first pass</b>.</p>` : ''}
   <p class="small">The app stays useful alongside: review findings with the A/B players while the agent works. The optional extras (reference matching, your own plug-ins, stem separation) are on the <b>Extras</b> step.</p>`;
 }
 
 function pickDaw() {
-  const pick = d => `<button class="mode ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${esc(d.title)}</b><p>${esc(d.note)}</p></button>`;
+  const pick = d => `<button class="mode ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
   return `<h2>Standalone or Studio?</h2><p class="sub">It is one app either way, and you can change this later. A DAW is the program you record and mix in; the Wiki and the lessons follow your choice. Choose <b>HypnoMix Studio</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix Standalone</b> beside the DAW you already use.</p>
   <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>
   <h3 style="margin:20px 0 6px;font-size:1.05rem">Teacher mode</h3>
-  <p class="small" style="margin:0 0 8px">A guided course in the <b>Teacher</b> tab, in ${esc(DAWNAME[daw] || 'your DAW')}. No AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoMix Studio it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoMix Studio.'}</p>
+  <p class="small" style="margin:0 0 8px">A guided course in the <b>Teacher</b> tab, in ${_esc(DAWNAME[daw] || 'your DAW')}. No AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoMix Studio it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoMix Studio.'}</p>
   <div class="modes" style="grid-template-columns:1fr 1fr">${[
     ['', 'No thanks', 'Straight to the app. You can start a course later from the Teacher tab.'],
     ['tour', 'Show me HypnoMix', `For people who already record and mix: HypnoMix with ${DAWNAME[daw] || 'your DAW'}, the devices we've built for it, the song card, A/B inside the DAW, the mastering chain.`],
     ['101', 'The 101 crash course', 'New to audio? The words and the screen, recording to a click (with a drum beat to play over, if you like), arming a track and setting the input gain, each effect as you add it, mastering, then the HypnoMix tour.'],
     ['az', 'The complete course, A to Z', 'Everything, from what sound is: gear and rooms, recording, editing, mixing and mastering in depth, releasing a song, troubleshooting and cheat sheets, with audio examples, quizzes and a glossary. The 101 crash course is inside it.'],
-  ].map(([id, t, d]) => `<button class="mode ${teach === id ? 'sel' : ''}" data-teach="${id}" ${daw === 'other' && id ? 'disabled' : ''}><b>${t}</b><p>${esc(d)}</p></button>`).join('')}</div>`;
+  ].map(([id, t, d]) => `<button class="mode ${teach === id ? 'sel' : ''}" data-teach="${id}" ${daw === 'other' && id ? 'disabled' : ''}><b>${t}</b><p>${_esc(d)}</p></button>`).join('')}</div>`;
 }
 
 function dawStep() {
@@ -205,9 +282,9 @@ function dawStep() {
   if (daw === 'ardour') return `<h2>HypnoMix Studio</h2><p class="sub">Nothing to install for scanning.</p>
     <p>HypnoMix reads HypnoMix Studio sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
     ${teach ? '<p>The Teacher tab shows you where to click in HypnoMix Studio for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
-  if (daw === 'hypnomix') return `<h2>HypnoMix Studio</h2><p class="sub">${esc(U.engine.what)}</p>
+  if (daw === 'hypnomix') return `<h2>HypnoMix Studio</h2><p class="sub">${_esc(U.engine.what)}</p>
     ${engineAct(true)}${msgHtml()}
-    <p class="small">${esc(U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
+    <p class="small">${_esc(U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
   if (daw === 'other') return `<h2>Your DAW</h2><p class="sub">Nothing to install.</p>
     <p>Export every track as a WAV from the same start point (most DAWs call it "export stems" or "bounce tracks"), put them in one folder, and scan that folder on the Songs tab. Repaired audio comes back as new files.</p><p class="small">See Wiki → Any other DAW.</p>`;
   return live();
@@ -218,9 +295,9 @@ function live() {
   if (l.installed && teach && !l.teach_ready) return `<h2>Ableton Live</h2><div class="msg ok">Connected: the AbletonOSC remote script is installed.</div>
     <p>Teacher mode adds drum beats and new tracks in Live, which needs this version's copy of the script. Updating keeps a backup of the old one.</p>
     <button class="act" data-su="live" ${busy ? 'disabled' : ''}>${busy ? 'Copying…' : 'Update the connection'}</button>${msgHtml()}
-    <p class="small">Then restart Live.</p>${liveLog ? `<pre>${esc(liveLog)}</pre>` : ''}`;
+    <p class="small">Then restart Live.</p>${liveLog ? `<pre>${_esc(liveLog)}</pre>` : ''}`;
   if (l.installed) return `<h2>Ableton Live</h2><div class="msg ok">Connected: the AbletonOSC remote script is installed in Live's User Library.</div>
-    <p>If Live doesn't answer yet: restart Live, then <b>Settings → Link, Tempo &amp; MIDI → Control Surface: AbletonOSC</b>.</p>${liveLog ? `<pre>${esc(liveLog)}</pre>` : ''}`;
+    <p>If Live doesn't answer yet: restart Live, then <b>Settings → Link, Tempo &amp; MIDI → Control Surface: AbletonOSC</b>.</p>${liveLog ? `<pre>${_esc(liveLog)}</pre>` : ''}`;
   return `<h2>Connect to Ableton Live</h2><p class="sub">Optional: lets HypnoMix read and control the open set. Scanning set files works without it.</p>
     <p>This copies the AbletonOSC remote script into Live's User Library${l.ableton ? '' : ' (no Ableton folder was found on this computer: it will be created)'}. A different copy already there is backed up first. Nothing else in Live changes.</p>
     <button class="act" data-su="live" ${busy ? 'disabled' : ''}>${busy ? 'Copying…' : 'Connect to Live'}</button>${msgHtml()}
@@ -229,21 +306,21 @@ function live() {
 
 function extras() {
   const X = U.extras, rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included);
-  return `<h2>Optional extras</h2><p class="sub">HypnoMix Studio is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${esc(X.where)}</code>)`}.</p>
-  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.supported === false ? '' : ` <span class="small">· ${esc(U.engine.size_text)} · GNU GPL</span>`}
-    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${esc(U.engine.what)}</p>${engineAct(false)}
-    <p class="small" style="margin:4px 0">${esc(U.engine.licence)}</p>`}</div>
+  return `<h2>Optional extras</h2><p class="sub">HypnoMix Studio is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
+  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)} · GNU GPL</span>`}
+    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(U.engine.what)}</p>${engineAct(false)}
+    <p class="small" style="margin:4px 0">${_esc(U.engine.licence)}</p>`}</div>
   ${rows.map(e => `<div class="cost" style="padding:10px 12px">
-    <b>${esc(e.title)}</b> <span class="small">· ${esc(e.size)} · ${esc(e.license)}</span>
-    <p style="margin:4px 0">${esc(e.what)}${e.commands.length ? ` <span class="small">Commands: ${e.commands.map(c => `<code>${esc(c)}</code>`).join(', ')}</span>` : ''}</p>
+    <b>${_esc(e.title)}</b> <span class="small">· ${_esc(e.size)} · ${_esc(e.license)}</span>
+    <p style="margin:4px 0">${_esc(e.what)}${e.commands.length ? ` <span class="small">Commands: ${e.commands.map(c => `<code>${_esc(c)}</code>`).join(', ')}</span>` : ''}</p>
     ${e.installed ? '<div class="msg ok" style="margin:4px 0">Installed.</div>'
-      : `<button class="act" data-extra="${esc(e.id)}" ${e.running || !X.pip ? 'disabled' : ''}>${e.running ? 'Installing…' : e.ok === false ? 'Try again' : 'Install'}</button>`}
-    ${e.log && (e.running || e.ok === false) ? `<pre style="max-height:160px;overflow:auto">${esc(e.log.split('\n').slice(-14).join('\n'))}</pre>` : ''}
+      : `<button class="act" data-extra="${_esc(e.id)}" ${e.running || !X.pip ? 'disabled' : ''}>${e.running ? 'Installing…' : e.ok === false ? 'Try again' : 'Install'}</button>`}
+    ${e.log && (e.running || e.ok === false) ? `<pre style="max-height:160px;overflow:auto">${_esc(e.log.split('\n').slice(-14).join('\n'))}</pre>` : ''}
     ${e.ok === false && !e.running ? '<div class="msg bad" style="margin:4px 0">It did not install: the last lines are above. Nothing in the app changed.</div>' : ''}</div>`).join('')}
   ${!X.pip ? (X.bundled ? '<div class="msg bad">This copy of the app can\'t install extras. Download the newest installer from the HypnoMix site and install it over this one.</div>'
     : '<div class="msg bad">This Python has no pip, and uv isn\'t on the PATH. From source, in a terminal in the HypnoMix folder: <code>uv pip install -e ".[reference,plugins,ml]"</code> (or only the ones you want).</div>') : ''}
   ${msgHtml()}
-  <p class="small">The GPL-3.0 extras are separate projects, so HypnoMix itself stays MIT: you download them from their authors, and using them is fine for any music, commercial too. Stem separation may not install on Intel Macs (PyTorch has stopped building for them). Already included: ${inc.map(e => esc(e.title)).join(', ')}.</p>`;
+  <p class="small">The GPL-3.0 extras are separate projects, so HypnoMix itself stays MIT: you download them from their authors, and using them is fine for any music, commercial too. Stem separation may not install on Intel Macs (PyTorch has stopped building for them). Already included: ${inc.map(e => _esc(e.title)).join(', ')}.</p>`;
 }
 
 // HypnoMix Studio: what is added, the one button that adds it (only on a click), progress, and Remove. rich: the DAW step (says the
@@ -253,39 +330,40 @@ function engineAct(rich) {
   if (E.busy) {
     const pct = j.size ? Math.min(100, Math.round(100 * j.got / j.size)) : 0;
     const what = {downloading: `Downloading ${mb(j.got)} of ${mb(j.size)}…`, verifying: 'Checking the fingerprint…', unpacking: 'Unpacking…', checking: 'Checking the kit…'}[j.status] || 'Putting it in place…';
-    return `<div class="small">${esc(what)}</div><div class="bar"><i style="width:${pct}%"></i></div>`;
+    return `<div class="small">${_esc(what)}</div><div class="bar"><i style="width:${pct}%"></i></div>`;
   }
-  const err = j.status === 'error' && j.error ? `<div class="msg bad" style="margin:4px 0">${esc(j.error)}</div>` : '';
-  const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--ink);border:1px solid var(--line)" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoMix Studio</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
-  if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${esc(E.message)}</div>${err}${rm}`;
-  if (E.available) return `<p style="margin:4px 0">${esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;
-  if (E.supported === false) return `<p style="margin:4px 0">${esc(E.message)}</p>`;
-  return `<p style="margin:4px 0">${esc(E.message)}${rich ? ' Your choice is remembered, and nothing is downloaded. When one is published for this computer it is added from here, only when you click.' : ''}</p>${err}${rm}`;
+  const err = j.status === 'error' && j.error ? `<div class="msg bad" style="margin:4px 0">${_esc(j.error)}</div>` : '';
+  const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357))" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoMix Studio</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
+  if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${_esc(E.message)}</div>${err}${rm}`;
+  if (E.available) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;
+  if (E.supported === false) return `<p style="margin:4px 0">${_esc(E.message)}</p>`;
+  return `<p style="margin:4px 0">${_esc(E.message)}${rich ? ' Your choice is remembered, and nothing is downloaded. When one is published for this computer it is added from here, only when you click.' : ''}</p>${err}${rm}`;
 }
 
 async function refreshEngine() {
-  try { U.engine = await get('/api/setup/engine'); } catch (_) { return; }
+  try { U.engine = await _get('/api/setup/engine'); } catch (_) { return; }
   if (step === EXTRAS || (step === DAWSTEP && daw === 'hypnomix')) draw();
   clearTimeout(engPoll); engPoll = U.engine.busy ? setTimeout(refreshEngine, 1000) : null;
   if (!U.engine.busy && typeof dawTab === 'function') dawTab();      // the Studio tab appears (or goes) with the engine, without waiting for the page's own look
 }
 
 async function refreshExtras() {
-  try { U.extras = await get('/api/setup/extras'); } catch (_) { return; }
+  try { U.extras = await _get('/api/setup/extras'); } catch (_) { return; }
   if (step === EXTRAS) draw();
   clearTimeout(poll); poll = U.extras.extras.some(e => e.running) ? setTimeout(refreshExtras, 1500) : null;
 }
 
 function done() {
   const m = U.modes.find(x => x.id === mode);
-  const next = teach ? `Open the <b>Teacher</b> tab: ${teach === 'tour' ? `the tour starts with how HypnoMix works and connecting it to ${esc(DAWNAME[daw] || 'your DAW')}` : teach === 'az' ? 'the course starts with what sound is' : `the first lesson is the words and the screen of ${esc(DAWNAME[daw] || 'your DAW')}`}. Go at your own pace; it remembers where you are.` : { app: 'Open the <b>Songs</b> tab and scan your first song.', key: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.',
+  const next = teach ? `Open the <b>Teacher</b> tab: ${teach === 'tour' ? `the tour starts with how HypnoMix works and connecting it to ${_esc(DAWNAME[daw] || 'your DAW')}` : teach === 'az' ? 'the course starts with what sound is' : `the first lesson is the words and the screen of ${_esc(DAWNAME[daw] || 'your DAW')}`}. Go at your own pace; it remembers where you are.` : { app: 'Open the <b>Songs</b> tab and scan your first song.', key: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.',
     local: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', cli: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', desktop: 'Open your AI app in the AI agent folder and ask it to scan a song.' }[mode] || '';
   const ai = (mode === 'key' || mode === 'local' || mode === 'cli') && tested !== 'ok';      // asked for an AI, and no test of it passed here: do not say it is set
   const aiNote = !ai ? '' : tested === 'bad'
     ? `<div class="msg bad">The AI is not connected yet: the last connection test did not pass. Open the <b>Assistant</b> tab to ${mode === 'key' ? 'add or fix the key' : 'check the connection'}. Everything else works without it.</div>`
     : `<div class="msg">The AI connection was not tested in this setup. If you already added ${mode === 'key' ? 'a key' : 'a local model'}, it is still saved; to add or check ${mode === 'key' ? 'one' : 'it'}, open the <b>Assistant</b> tab. Everything else works without it.</div>`;      // an untested AI is not "not connected": an earlier session may have saved a working one
-  return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? esc(m.title) : 'Setup'}${daw ? ' · ' + esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' ? (U.engine.versions.length ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
-    <p>${next}</p><p class="small">Change any of this later: the <b>Setup</b> button at the top, or the Assistant tab's settings. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
+  const dawQuick = IN_DAW ? `<div class="pills" style="margin-top:12px"><button type="button" data-su="scan">${daw === 'hypnomix' || !daw ? 'Open Review &amp; Scan' : 'Scan a song'}</button><button type="button" data-su="demo">Load demo song</button>${teach ? '<button type="button" data-su="teach">Open Teacher</button>' : ''}</div>` : '';
+  return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? _esc(m.title) : 'Setup'}${daw ? ' · ' + _esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' ? (U.engine.versions.length ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
+    <p>${next}</p>${dawQuick}<p class="small">Change any of this later: the <b>Setup</b> button at the top, or the Assistant tab's settings. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
 }
 
 function msgHtml() { return msg ? `<div class="msg ${msg.ok ? 'ok' : 'bad'}">${msg.html}${msg.ok ? '' : ' <button type="button" data-report="banner">Report this</button>'}</div>` : ''; }
@@ -302,14 +380,14 @@ async function test() {
     ? { provider: 'cli', model: cliPick }
     : { provider: prov, key, model, ...(U.providers[prov].listen ? { listen_provider: listen ? prov : '' } : {}) };
   try {
-    const r = await fetch('/api/setup/connect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': TOKEN }, body: JSON.stringify(body) }).then(r => r.json());
+    const r = await fetch('/api/setup/connect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': _tok() }, body: JSON.stringify(body) }).then(r => r.json());
     if (r.settings) U.settings = r.settings;
     tested = r.ok ? 'ok' : 'bad';
     if (r.ok && r.model) model = r.model;       // none typed: the server used the first one the model server lists
-    msg = r.ok ? { ok: true, html: `Connected. ${r.count} model${r.count === 1 ? '' : 's'} available${model ? `; the Assistant will use <code>${esc(model)}</code>${r.model ? ' (the first one listed: type another name above to change it)' : ''}` : ''}.` }
-               : { ok: false, html: esc(r.error || 'It did not connect.') };
+    msg = r.ok ? { ok: true, html: `Connected. ${r.count} model${r.count === 1 ? '' : 's'} available${model ? `; the Assistant will use <code>${_esc(model)}</code>${r.model ? ' (the first one listed: type another name above to change it)' : ''}` : ''}.` }
+               : { ok: false, html: _esc(r.error || 'It did not connect.') };
     if (r.ok) key = '';
-  } catch (e) { tested = 'bad'; msg = { ok: false, html: esc(e.message) }; }
+  } catch (e) { tested = 'bad'; msg = { ok: false, html: _esc(e.message) }; }
   busy = false; draw();
 }
 
@@ -319,16 +397,16 @@ document.addEventListener('click', async e => {
   keep();
   if (t.dataset.engine) {                       // the one place anything is fetched or removed: a click on its button; the request carries nothing
     msg = null;
-    try { U.engine = await post('/api/setup/engine/' + t.dataset.engine, {}); } catch (err) { msg = { ok: false, html: esc(err.message) }; }
+    try { U.engine = await _post('/api/setup/engine/' + t.dataset.engine, {}); } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     draw(); return refreshEngine();
   }
-  if (t.dataset.teach !== undefined) { teach = t.dataset.teach; post('/api/setup/daw', { teach_level: teach }).catch(() => {}); return draw(); }
-  if (t.dataset.daw) { daw = t.dataset.daw; if (daw === 'other') teach = ''; msg = null; post('/api/setup/daw', { daw, teach_level: teach }).catch(() => {}); return draw(); }
+  if (t.dataset.teach !== undefined) { teach = t.dataset.teach; _post('/api/setup/daw', { teach_level: teach }).catch(() => {}); return draw(); }
+  if (t.dataset.daw) { daw = t.dataset.daw; if (daw === 'other') teach = ''; msg = null; _post('/api/setup/daw', { daw, teach_level: teach }).catch(() => {}); return draw(); }
   if (t.dataset.mode) { mode = t.dataset.mode; model = ''; msg = null; tested = ''; return draw(); }
   if (t.dataset.prov) { prov = t.dataset.prov; model = ''; key = ''; msg = null; tested = ''; return draw(); }
   if (t.dataset.extra) {
     msg = null;
-    try { U.extras = await post('/api/setup/extra', { name: t.dataset.extra }); } catch (err) { msg = { ok: false, html: esc(err.message) }; }
+    try { U.extras = await _post('/api/setup/extra', { name: t.dataset.extra }); } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     draw(); return refreshExtras();
   }
   if (t.dataset.loc) { loc = t.dataset.loc; model = ''; msg = null; tested = ''; return draw(); }
@@ -339,20 +417,21 @@ document.addEventListener('click', async e => {
   if (a === 'test') return test();
   if (a === 'cli') {
     busy = true; draw();
-    try { cliDone = await post('/api/setup/cli', {}); U.cli = cliDone; msg = cliDone.note ? { ok: false, html: esc(cliDone.note) } : null; } catch (err) { msg = { ok: false, html: esc(err.message) }; }
+    try { cliDone = await _post('/api/setup/cli', {}); U.cli = cliDone; msg = cliDone.note ? { ok: false, html: _esc(cliDone.note) } : null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
   if (a === 'reaper') {
     busy = true; draw();
-    try { const r = await post('/api/setup/reaper', {}); U.reaper = r.reaper; msg = null; } catch (err) { msg = { ok: false, html: esc(err.message) }; }
+    try { const r = await _post('/api/setup/reaper', {}); U.reaper = r.reaper; msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
   if (a === 'live') {
     busy = true; draw();
-    try { const r = await post('/api/setup/live', {}); U.live = r.live; liveLog = r.log; msg = null; } catch (err) { msg = { ok: false, html: esc(err.message) }; }
+    try { const r = await _post('/api/setup/live', {}); U.live = r.live; liveLog = r.log; msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
   if (a === 'skip' || a === 'finish') return finish(a);
+  if (a === 'scan' || a === 'demo' || a === 'teach') return finish(a);
 });
 document.addEventListener('keydown', e => {
   if (!document.getElementById('su')) return;

@@ -1065,6 +1065,7 @@
 
     /* Help ▾ */
     bindClick('btnHelpTour', () => { const b = HX.$('#btnTour'); if (b) b.click(); });
+    bindClick('btnHelpSetup', () => { if (typeof window.openSetup === 'function') window.openSetup(); else if (HX.openAppOverlay) HX.openAppOverlay('setup'); });
     bindClick('btnHelpShortcuts', () => HX.showHelp && HX.showHelp());
     bindClick('btnHelpEdmDemo', () => HX.openEdmDemoSession && HX.openEdmDemoSession());
     bindClick('btnHelpRestartEngine', () => HX.restartEngine && HX.restartEngine());
@@ -2057,7 +2058,8 @@
             HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.2.0') + ' · ' + (st.platform || 'macOS') + '.'),
             HX.h('div.hx-ov-card-acts', null,
               HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('audio'); } }, '⚙ Audio & Buffer Settings'),
-              HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('plugins'); } }, 'Plug-In Scanner'))),
+              HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('plugins'); } }, 'Plug-In Scanner'),
+              HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (typeof window.openSetup === 'function') window.openSetup(); } }, 'Guided Setup Wizard…'))),
           HX.h('div.hx-ov-card', null,
             HX.h('div.hx-ov-card-h', null,
               HX.h('b', null, 'Command-Line & Agent Skills'),
@@ -4465,7 +4467,17 @@
     const saved = HX.prefs.get('bottomH', null);
     if (saved != null && saved <= 1600) app.style.setProperty('--bottom-h', HX.clampBottomHeight(saved) + 'px');
     const hd = HX.h('div.dev-resize', { title: 'Drag up or down to resize the Devices / Clip panel · double-click: default height', role: 'separator', 'aria-orientation': 'horizontal' });
-    hd.ondblclick = () => {
+    const devPill = HX.h('button.split-pill.split-pill-h', {
+      type: 'button',
+      'aria-label': 'Collapse or expand Devices panel',
+      title: 'Collapse Devices panel',
+      onpointerdown: (e) => { e.stopPropagation(); },
+      ondblclick: (e) => { e.stopPropagation(); },
+      onclick: (e) => { e.stopPropagation(); HX.toggleBottom && HX.toggleBottom(); },
+    }, '⌄');
+    hd.append(devPill);
+    hd.ondblclick = (e) => {
+      if (e && e.target && e.target.closest && e.target.closest('.split-pill')) return;
       app.style.removeProperty('--bottom-h');
       bottomAutoClamped = false;
       HX.prefs.set('bottomH', null);
@@ -4475,6 +4487,7 @@
       HX.reflowToolbars && HX.reflowToolbars();
     };
     hd.onpointerdown = (e) => {
+      if (e.target && e.target.closest && e.target.closest('.split-pill')) return;
       if (e.button !== 0) return;
       e.preventDefault();
       hd.classList.add('dragging');

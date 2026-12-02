@@ -301,6 +301,102 @@
     return { kind: 'edit', label: 'Connect', edits, afterNotes: list };
   }
 
+  /* ── Expression Lane Backdrop: quartile shading, hairlines, beat/bar grid & scale ticks ── */
+  function laneScaleLabels(laneId, spec) {
+    if (laneId === 'bend' || (spec && spec.min < 0 && spec.max > 0)) {
+      const hi = spec && spec.max != null ? spec.max : 48;
+      const lo = spec && spec.min != null ? spec.min : -48;
+      return ['+' + hi, '0', String(lo)];
+    }
+    if (laneId === 'chance' || (spec && spec.unit === '%')) {
+      return ['100%', '50%', '0%'];
+    }
+    return ['127', '64', '0'];
+  }
+
+  function drawLaneGrid(ctx, w, ch, pad, plotH, data, laneId, spec) {
+    const bg0 = (HX.css && HX.css('--bg0')) || '#18181b';
+    const grid1 = (HX.css && HX.css('--grid1')) || '#2c2c34';
+    const grid2 = (HX.css && HX.css('--grid2')) || grid1;
+    const tx2 = (HX.css && HX.css('--tx2')) || '#a1a1aa';
+    const mono = (HX.css && HX.css('--mono')) || 'monospace';
+    const themeId = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || 'dark';
+    const isLight = themeId === 'light' || themeId === 'paper';
+
+    ctx.fillStyle = bg0;
+    ctx.fillRect(0, 0, w, ch);
+
+    /* Alternating horizontal quartile shading bands (top 25% and 50–75% band) */
+    const qH = plotH / 4;
+    ctx.fillStyle = isLight ? 'rgba(0,0,0,0.025)' : 'rgba(255,255,255,0.025)';
+    ctx.fillRect(0, pad, w, qH);
+    ctx.fillRect(0, pad + qH * 2, w, qH);
+
+    /* Subtle vertical bar/beat grid lines synced to data.xOfBeat */
+    if (data && typeof data.xOfBeat === 'function') {
+      const sig = (HX.S && HX.S.session && (HX.S.session.meter || HX.S.session.sig)) || [4, 4];
+      const bpb = Math.max(1, Number(sig[0]) || 4);
+      const pxPerBeat = Math.abs(data.xOfBeat(1) - data.xOfBeat(0)) || data.zoom || 48;
+      const step = pxPerBeat >= 28 ? 1 : (pxPerBeat >= 12 ? 2 : bpb);
+      const b0 = typeof data.beatOfX === 'function' ? Math.floor(data.beatOfX(0)) : 0;
+      const b1 = typeof data.beatOfX === 'function'
+        ? Math.ceil(data.beatOfX(w))
+        : Math.ceil(b0 + w / Math.max(1, pxPerBeat));
+      const startBeat = Math.max(0, Math.floor(b0 / step) * step);
+      let count = 0;
+      for (let b = startBeat; b <= b1 && count < 512; b += step, count++) {
+        const bx = Math.round(data.xOfBeat(b));
+        if (bx < 0 || bx > w) continue;
+        const isBar = (b % bpb) === 0;
+        ctx.fillStyle = isBar ? grid2 : grid1;
+        ctx.globalAlpha = isBar ? (isLight ? 0.55 : 0.6) : (isLight ? 0.28 : 0.32);
+        ctx.fillRect(bx, 0, 1, ch);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /* Crisp 25% / 50% / 75% horizontal hairline guides */
+    const y25 = Math.round(pad + plotH * 0.25);
+    const y50 = Math.round(pad + plotH * 0.5);
+    const y75 = Math.round(pad + plotH * 0.75);
+    ctx.fillStyle = grid1;
+    ctx.globalAlpha = isLight ? 0.45 : 0.5;
+    ctx.fillRect(0, y25, w, 1);
+    ctx.fillRect(0, y75, w, 1);
+    ctx.globalAlpha = 1;
+
+    const bipolar = laneId === 'bend' || !!(spec && spec.min < 0 && spec.max > 0);
+    if (bipolar) {
+      if (ctx.save) ctx.save();
+      ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1;
+      if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, y50 + 0.5);
+      ctx.lineTo(w, y50 + 0.5);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      if (ctx.restore) ctx.restore();
+    } else {
+      ctx.fillStyle = grid1;
+      ctx.globalAlpha = isLight ? 0.7 : 0.78;
+      ctx.fillRect(0, y50, w, 1);
+      ctx.globalAlpha = 1;
+    }
+
+    /* Crisp left-edge scale tick labels (10.5px monospace, muted alpha so stalks stay legible) */
+    const [topLbl, midLbl, botLbl] = laneScaleLabels(laneId, spec);
+    ctx.fillStyle = tx2;
+    ctx.globalAlpha = isLight ? 0.62 : 0.52;
+    ctx.font = '10.5px ' + mono;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(topLbl, 4, Math.max(10, pad + 7));
+    if (ch >= 42) ctx.fillText(midLbl, 4, y50 + 3.5);
+    ctx.fillText(botLbl, 4, Math.min(ch - 2, pad + plotH + 1));
+    ctx.globalAlpha = 1;
+  }
+
   /* ── Expression Lanes UI (mounted below the Piano Roll body) ── */
   function mountExpressionLanes(container, opts) {
     const h = HX.h;
@@ -350,21 +446,16 @@
       const ctx = HX.fitCanvas ? HX.fitCanvas(cv, w, ch) : cv.getContext('2d');
       if (!ctx) return;
 
-      const bg0 = (HX.css && HX.css('--bg0')) || '#18181b';
-      const grid1 = (HX.css && HX.css('--grid1')) || '#2c2c34';
       const acc = data.color || '#8eaab8';
       const tx0 = (HX.css && HX.css('--tx0')) || '#f4f4f5';
       const spec = laneSpec(laneState.activeLane);
-
-      ctx.fillStyle = bg0;
-      ctx.fillRect(0, 0, w, ch);
-      ctx.fillStyle = grid1;
-      ctx.fillRect(0, Math.round(ch / 2), w, 1);
 
       const notes = data.clip.notes || [];
       const pad = 6;
       const plotH = Math.max(8, ch - pad * 2);
       const yOfVal = (v) => pad + (1 - (clamp(v, spec.min, spec.max) - spec.min) / (spec.max - spec.min)) * plotH;
+
+      drawLaneGrid(ctx, w, ch, pad, plotH, data, laneState.activeLane, spec);
 
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i];
@@ -473,6 +564,7 @@
     ornament,
     span,
     connect,
+    drawLaneGrid,
     mountExpressionLanes,
   };
 })();

@@ -26,6 +26,47 @@
     folder: 'M2 4h5l1 1.5h6V13H2z', other: 'M2 5h12v8H2zM5 5V3h6v2M2 9h12',
   };
   const svg = (k) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', ICON[k] || ICON.folder); p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '1.3'); p.setAttribute('stroke-linejoin', 'round'); s.appendChild(p); return s; };
+  const EMPTY_ICON = {
+    search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z', 'M20 20l-4.2-4.2'],
+    folder: ['M3 6a2 2 0 0 1 2-2h4.2l1.8 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
+    plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0V8z', 'M12 17v4'],
+  };
+  function emptySvg(kind) {
+    if (typeof document === 'undefined' || !document.createElementNS) return h('span');
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('width', '32');
+    s.setAttribute('height', '32');
+    s.setAttribute('fill', 'none');
+    s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '1.6');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+    s.setAttribute('aria-hidden', 'true');
+    (EMPTY_ICON[kind] || EMPTY_ICON.folder).forEach((d) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      s.appendChild(p);
+    });
+    return s;
+  }
+  const openStore = () => (HX.openAppOverlay ? HX.openAppOverlay('store') : HX.leavePage('/#store'));
+  const clearSearch = () => {
+    if (HX.browserSearch) HX.browserSearch.value = '';
+    query = '';
+    if (popTitle) popTitle.textContent = popTitleFor(cat);
+    renderItems();
+  };
+  function emptyCard(kind, title, sub, acts) {
+    const subEl = sub ? (Array.isArray(sub) ? h('p.hx-empty-sub', null, ...sub) : h('p.hx-empty-sub', null, sub)) : null;
+    const actList = (acts || []).filter(Boolean);
+    return h('div.hx-empty', null,
+      h('div.hx-empty-ico', null, emptySvg(kind)),
+      h('b.hx-empty-title', null, title),
+      subEl,
+      actList.length ? h('div.hx-empty-acts', null, ...actList) : null);
+  }
 
   function fmtDur(sec) {
     if (sec == null || !isFinite(sec)) return '';
@@ -933,6 +974,15 @@
     const col = HX.$('#sidecol') || root;
     HX.$$('.br-resize', col).forEach((r) => r.remove());
     const resizer = h('div.br-resize', { title: 'Drag to resize the column · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
+    const collapsePill = h('button.split-pill.split-pill-v', {
+      type: 'button',
+      'aria-label': 'Collapse or expand Browser',
+      title: 'Collapse Browser',
+      onpointerdown: (e) => { e.stopPropagation(); },
+      ondblclick: (e) => { e.stopPropagation(); },
+      onclick: (e) => { e.stopPropagation(); HX.toggleBrowser && HX.toggleBrowser(); },
+    }, '‹');
+    resizer.append(collapsePill);
     resizer.ondblclick = () => {
       app.style.removeProperty('--browser-w');
       if (app.dataset) delete app.dataset.brAutoClamp;
@@ -1066,7 +1116,25 @@
         || (p.reason || '').toLowerCase().includes(query);
     });
     if (!filtered.length) {
-      list.append(h('div.br-item', { style: { color: 'var(--tx3)' } }, query ? 'No matching plug-ins' : 'No scanned plug-ins'));
+      if (query) {
+        list.append(emptyCard('search', 'No matching plug-ins',
+          'Nothing in your scanned plug-ins matched "' + query + '".',
+          [
+            h('button.btn', { type: 'button', onclick: clearSearch }, 'Clear Search'),
+            h('button.btn.ghost', { type: 'button', onclick: openStore }, 'Open Store ↗'),
+          ]));
+      } else {
+        list.append(emptyCard('plug', 'No scanned plug-ins',
+          'Scan installed plug-ins or grab free instruments and effects from the Store.',
+          [
+            hasTool('plugin_rescan') ? h('button.btn.primary', {
+              type: 'button',
+              disabled: !!scanStatus.scanning,
+              onclick: () => rescanPlugins(),
+            }, scanStatus.scanning ? 'Scanning…' : 'Rescan Plug-ins') : null,
+            h('button.btn', { type: 'button', onclick: openStore }, 'Get Free Plug-ins'),
+          ]));
+      }
       return;
     }
     const byFormat = new Map();
@@ -1217,22 +1285,89 @@
 
   /* what an empty list says: where its sounds come from */
   function emptyState() {
-    const note = (...kids) => list.append(h('div.br-note', null, ...kids));
+    const put = (el) => list.append(el);
     const d = SN.data, real = SOUND_CATS.includes(cat) ? HX.mcp.connected : placeKey(cat);
-    if (query) return note('No matches');
-    if (!real || !(HX.api && HX.api.inApp)) return note(HX.mcp.connected ? 'The engine lists nothing here yet' : 'No matches');
-    if (!d) return note(SN.error ? 'The sounds could not be listed: ' + SN.error : 'Listing sounds…');
-    if (cat === 'proj') return note(HX.mcp.connected ? 'No audio in this session yet. Record, drop files onto the lanes, or double-click a sound under Sounds or Drums.' : 'No session is open.');
-    if (cat === 'user') return note('Your own sounds. Put audio files (wav, aiff, flac, mp3, ogg) in this folder and they are listed here and in the categories above:', h('code', null, d.folders.user));
+    if (query) {
+      return put(emptyCard('search', 'No matches',
+        'No sounds, effects, or plug-ins matched "' + query + '".',
+        [
+          h('button.btn', { type: 'button', onclick: clearSearch }, 'Clear Search'),
+          h('button.btn.ghost', { type: 'button', onclick: openStore }, 'Open Store ↗'),
+        ]));
+    }
+    if (cat === 'plug') {
+      return put(emptyCard('plug', 'No scanned plug-ins',
+        'Scan installed plug-ins or grab free instruments and effects from the Store.',
+        [
+          hasTool('plugin_rescan') ? h('button.btn.primary', {
+            type: 'button',
+            disabled: !!scanStatus.scanning,
+            onclick: () => rescanPlugins(),
+          }, scanStatus.scanning ? 'Scanning…' : 'Rescan Plug-ins') : null,
+          h('button.btn', { type: 'button', onclick: openStore }, 'Get Free Plug-ins'),
+        ]));
+    }
+    if (!real || !(HX.api && HX.api.inApp)) {
+      if (cat === 'proj') {
+        return put(emptyCard('folder', 'No audio in this project yet',
+          'Record, drop files onto the lanes, or double-click a sound under Sounds or Drums.',
+          [
+            h('button.btn', { type: 'button', onclick: () => pick('sounds') }, 'Browse Sounds'),
+            h('button.btn', { type: 'button', onclick: () => pick('drums') }, 'Browse Drums'),
+          ]));
+      }
+      return put(emptyCard('folder', HX.mcp.connected ? 'Nothing here yet' : 'No matches',
+        HX.mcp.connected ? 'The engine lists nothing here yet.' : 'Try another category or browse free packs in the Store.',
+        [
+          h('button.btn', { type: 'button', onclick: () => pick('sounds') }, 'Browse Sounds'),
+          h('button.btn.ghost', { type: 'button', onclick: openStore }, 'Open Store ↗'),
+        ]));
+    }
+    if (!d) {
+      return put(emptyCard('folder', SN.error ? 'Could not list sounds' : 'Listing sounds…',
+        SN.error ? 'The sounds could not be listed: ' + SN.error : 'Scanning your folders for audio files…'));
+    }
+    if (cat === 'proj') {
+      return put(emptyCard('folder', HX.mcp.connected ? 'No audio in this session yet' : 'No session is open',
+        HX.mcp.connected
+          ? 'Record, drop files onto the lanes, or double-click a sound under Sounds or Drums.'
+          : 'Open a session or start exploring Sounds and Drums.',
+        [
+          h('button.btn', { type: 'button', onclick: () => pick('sounds') }, 'Browse Sounds'),
+          h('button.btn', { type: 'button', onclick: () => pick('drums') }, 'Browse Drums'),
+        ]));
+    }
+    if (cat === 'user') {
+      return put(emptyCard('folder', 'User Library is empty',
+        ['Your own sounds. Put audio files (wav, aiff, flac, mp3, ogg) in ', h('code', null, d.folders.user), ' and they are listed here and in the categories above.'],
+        [
+          h('button.btn', { type: 'button', onclick: () => pick('sounds') }, 'Browse Sounds'),
+          h('button.btn.ghost', { type: 'button', onclick: openStore }, 'Open Store ↗'),
+        ]));
+    }
     if (cat === 'other') {
       const o = d.other_apps;
-      if (!o.found.length) return note('No other music program’s loops or samples were found on this computer.');
-      if (!o.on) return note('Other music programs keep loops and samples on this computer (' + o.found.join(', ') + '). HypnoMix can list them here and under Sounds, Drums and Samples. It only reads them: nothing is copied, moved or changed until you put one on a track.',
-        h('button.btn', { type: 'button', onclick: () => SN.setting('other_apps', true) }, 'List them'));
-      return note('Nothing was found in: ' + o.found.join(', ') + '.');
+      if (!o.found.length) {
+        return put(emptyCard('folder', 'No other music libraries found',
+          'No other music program’s loops or samples were found on this computer.',
+          [h('button.btn', { type: 'button', onclick: openStore }, 'Open Store ↗')]));
+      }
+      if (!o.on) {
+        return put(emptyCard('folder', 'List loops from other apps',
+          'Other music programs keep loops and samples on this computer (' + o.found.join(', ') + '). HypnoMix can list them here and under Sounds, Drums and Samples. It only reads them: nothing is copied, moved or changed until you put one on a track.',
+          [h('button.btn.primary', { type: 'button', onclick: () => SN.setting('other_apps', true) }, 'List them')]));
+      }
+      return put(emptyCard('folder', 'Nothing found in other apps',
+        'Nothing was found in: ' + o.found.join(', ') + '.'));
     }
-    if (cat.startsWith('place:')) { const p = d.places.find((x) => x.id === cat); return note(p && p.missing ? 'This folder is not there now: ' + p.path : 'No audio files in this folder'); }
-    note('Nothing here yet.');
+    if (cat.startsWith('place:')) {
+      const p = d.places.find((x) => x.id === cat);
+      return put(emptyCard('folder', p && p.missing ? 'Folder not found' : 'No audio files in this folder',
+        p && p.missing ? 'This folder is not there now: ' + p.path : 'Add wav, aiff, flac, mp3, or ogg files to this folder to list them.'));
+    }
+    put(emptyCard('folder', 'Nothing here yet', 'Explore Sounds, Drums, or free packs in the Store.', [
+      h('button.btn', { type: 'button', onclick: () => pick('sounds') }, 'Browse Sounds'),
+    ]));
   }
   function footNote() {
     const d = SN.data, note = (...kids) => list.append(h('div.br-note', null, ...kids));

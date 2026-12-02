@@ -8,6 +8,196 @@
   const HX = window.HX, S = HX.S, h = HX.h;
   let root, headT, chain, tabs, chainsBtn, knobRefs = [];
 
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgNode(tag, attrs, kids) {
+    if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null;
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const k in attrs) {
+        if (attrs[k] != null) el.setAttribute(k, String(attrs[k]));
+      }
+    }
+    if (kids) {
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i]) el.appendChild(kids[i]);
+      }
+    }
+    return el;
+  }
+
+  let knobTicksProto = null;
+  function makeKnobTicks() {
+    if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null;
+    if (!knobTicksProto) {
+      const lines = [];
+      for (let i = 0; i < 11; i++) {
+        const deg = -135 + i * 27;
+        const rad = (deg * Math.PI) / 180;
+        const maj = i === 0 || i === 5 || i === 10;
+        const r1 = maj ? 15.2 : 16.4;
+        const r2 = maj ? 19.2 : 19.0;
+        const sx = Math.sin(rad);
+        const cy = -Math.cos(rad);
+        lines.push(svgNode('line', {
+          class: maj ? 'kt maj' : 'kt',
+          x1: (20 + sx * r1).toFixed(2),
+          y1: (20 + cy * r1).toFixed(2),
+          x2: (20 + sx * r2).toFixed(2),
+          y2: (20 + cy * r2).toFixed(2),
+        }));
+      }
+      knobTicksProto = svgNode('svg', {
+        class: 'knob-ticks',
+        viewBox: '0 0 40 40',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      }, lines);
+    }
+    return knobTicksProto ? knobTicksProto.cloneNode(true) : null;
+  }
+
+  function makeMicroIcon(shapes, size) {
+    const s = size || 12;
+    const kids = shapes.map((sh) => svgNode(sh[0], sh[1]));
+    return svgNode('svg', {
+      class: 'hx-ico',
+      viewBox: '0 0 ' + s + ' ' + s,
+      width: s,
+      height: s,
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': s > 14 ? '1.5' : '1.35',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    }, kids);
+  }
+
+  const CLIP_TAB_SHAPES = {
+    sample: [
+      ['path', { d: 'M1.5 5v2M3.75 3.2v5.6M6 1.8v8.4M8.25 3.2v5.6M10.5 5v2' }],
+    ],
+    trans: [
+      ['path', { d: 'M1.5 8.5h1.8l1.3-6 1.6 7 1.3-4.3 1 3.3h2' }],
+    ],
+    tune: [
+      ['path', { d: 'M3.5 2v3a2.5 2.5 0 0 0 5 0V2M6 7.5v2.8M4.5 10.3h3' }],
+    ],
+    env: [
+      ['path', { d: 'M1.5 9.5L4.2 3.5L7.8 6.8L10.5 2.5' }],
+      ['circle', { cx: '4.2', cy: '3.5', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '7.8', cy: '6.8', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ],
+    fx: [
+      ['path', { d: 'M1.5 3.5h1.7M6.3 3.5h4.2M1.5 8.5h4.2M8.8 8.5h1.7' }],
+      ['circle', { cx: '4.7', cy: '3.5', r: '1.3' }],
+      ['circle', { cx: '7.3', cy: '8.5', r: '1.3' }],
+    ],
+  };
+
+  function makeClipTabIcon(id) {
+    const shapes = CLIP_TAB_SHAPES[id];
+    return shapes ? makeMicroIcon(shapes, 12) : null;
+  }
+
+  function makeEmptyRackIcon() {
+    return makeMicroIcon([
+      ['rect', { x: '2.5', y: '3.5', width: '19', height: '7', rx: '1.5' }],
+      ['rect', { x: '2.5', y: '13.5', width: '19', height: '7', rx: '1.5' }],
+      ['circle', { cx: '6.5', cy: '7', r: '1.1' }],
+      ['path', { d: 'M10.5 7h7' }],
+      ['circle', { cx: '6.5', cy: '17', r: '1.1' }],
+      ['path', { d: 'M10.5 17h7' }],
+    ], 24);
+  }
+
+  function deviceCategory(d) {
+    if (!d) return 'mod';
+    const k = String(d.kind || '').toLowerCase();
+    const n = String(d.name || '').toLowerCase();
+    if (k === 'midifx' || k === 'midi_fx' || k === 'midi-fx') return 'midifx';
+    if (k === 'comp' || k === 'limiter' || k === 'deess' || k === 'dynamics' || k === 'gate' || k === 'expander') return 'dynamics';
+    if (k === 'eq' || k === 'filter') return 'eq';
+    if (k === 'reverb' || k === 'delay' || k === 'space') return 'space';
+    if (k === 'sat' || k === 'saturator' || k === 'drive' || k === 'distortion') return 'sat';
+    if (k === 'mod' || k === 'lfo' || k === 'chorus' || k === 'flanger' || k === 'phaser') return 'mod';
+    if (k === 'instrument' || k === 'inst' || k === 'synth' || k === 'sampler' || k === 'drum_rack' || d.isInstrument) return 'inst';
+    if (/\b(midi[\s_-]*fx|arpeggiator|chord|scale|note\s*length)\b/.test(n)) return 'midifx';
+    if (/\b(comp\w*|limit\w*|gate|expander|de-?ess\w*|dyn\w*|maxim\w*|sidechain|transient)\b/.test(n)) return 'dynamics';
+    if (/\b(eq|equaliz\w*|filter|pass|hpf|lpf|tilt|shelf)\b/.test(n)) return 'eq';
+    if (/\b(reverb\w*|delay|echo|space|plate|hall|room|spring|shimmer|ambient|chamber|slapback)\b/.test(n)) return 'space';
+    if (/\b(sat\w*|dist\w*|drive|overdrive|fuzz|amp|tape|tube|warm\w*|crunch|clipper|bitcrush\w*|lo-?fi|console|exciter)\b/.test(n)) return 'sat';
+    if (/\b(chorus|flang\w*|phas\w*|trem\w*|vibr\w*|lfo|rotar\w*|mod\w*|entrancer|turnaround|ring\s*mod|auto[\s-]*pan|ensemble|detune)\b/.test(n)) return 'mod';
+    if (/\b(synth\w*|piano|drum[\s_-]*rack|sampler|sfizz|instrument|bass|keys|organ|pad|strings|brass|fluidsynth|clean\s*kit)\b/.test(n)) return 'inst';
+    if (k === 'hx') return 'mod';
+    return 'eq';
+  }
+  HX.deviceCategory = deviceCategory;
+
+  const QUICK_STARTERS = [
+    {
+      id: 'eq',
+      label: '+ EQ',
+      info: 'Add stock EQ to this track',
+      exact: /^ace\s+eq$/i,
+      uid: 'urn:ardour:a-eq',
+      match: /\b(eq|equaliz\w*)\b/i,
+      fallback: {
+        name: 'ACE EQ',
+        params: [
+          { n: 'Low', v: 0, min: -15, max: 15, unit: 'dB', def: 0 },
+          { n: 'Mid', v: 0, min: -15, max: 15, unit: 'dB', def: 0 },
+          { n: 'High', v: 0, min: -15, max: 15, unit: 'dB', def: 0 },
+          { n: 'Out', v: 0, min: -12, max: 12, unit: 'dB', def: 0 },
+        ],
+      },
+    },
+    {
+      id: 'comp',
+      label: '+ Compressor',
+      info: 'Add stock Compressor to this track',
+      exact: /^ace\s+compressor$/i,
+      uid: 'urn:ardour:a-comp',
+      match: /\b(compressor|comp)\b/i,
+      fallback: {
+        name: 'ACE Compressor',
+        params: [
+          { n: 'Thresh', v: -18, min: -48, max: 0, unit: 'dB', def: -18 },
+          { n: 'Ratio', v: 3, min: 1, max: 20, unit: ':1', def: 3 },
+          { n: 'Attack', v: 10, min: 0.1, max: 100, unit: 'ms', def: 10 },
+          { n: 'Release', v: 80, min: 10, max: 500, unit: 'ms', def: 80 },
+        ],
+      },
+    },
+    {
+      id: 'reverb',
+      label: '+ Reverb',
+      info: 'Add stock Reverb to this track',
+      exact: /^ace\s+reverb$/i,
+      uid: 'urn:ardour:a-reverb',
+      match: /\breverb\b/i,
+      fallback: {
+        name: 'ACE Reverb',
+        params: [
+          { n: 'Room', v: 50, min: 0, max: 100, unit: '%', def: 50 },
+          { n: 'Decay', v: 1.8, min: 0.2, max: 8, unit: 's', def: 1.8 },
+          { n: 'Wet', v: 25, min: 0, max: 100, unit: '%', def: 25 },
+        ],
+      },
+    },
+  ];
+
+  function findQuickStarterPlugin(spec, isLive) {
+    const pool = isLive ? ((HX.liveEngine && HX.liveEngine.plugins) || []) : (HX.MOCK_FX_PLUGINS || []);
+    const fx = pool.filter((p) => p && !p.isInstrument && !p.needsMidiInput);
+    const hit = fx.find((p) => (p.uniqueId && p.uniqueId === spec.uid) || (p.pluginId && p.pluginId.includes(spec.uid)) || spec.exact.test(String(p.name || '')))
+      || fx.find((p) => spec.match.test(String(p.name || '')) && /^ace\b|^hypnomix\b/i.test(String(p.name || '')))
+      || fx.find((p) => spec.match.test(String(p.name || '')));
+    if (hit) return hit;
+    return isLive ? null : spec.fallback;
+  }
+
   /* ── live device displays (gated on engine tools device_watch, device_unwatch, device_response) ── */
   const MAX_WATCH = 4;
   const DYN_BLOCKS = 60;          /* 60 * 50 ms = 3.0 s scrolling trace */
@@ -410,10 +600,37 @@
       render();
       if (HX.toast) HX.toast('Added ' + p.name + ' to ' + t.name, 2200);
     };
-    const add = h('div.dev-add.live', {
-      onclick: () => picker(t, add, live ? null : addDeviceToTrack),
-      'data-info': live ? ('Add a plug-in from the engine\'s list to ' + t.name) : ('Add a device to ' + t.name + ' (or double-click one in the browser)'),
-    }, h('b', null, '+'), 'Add a plug-in', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
+    const add = totalDevs === 0
+      ? h('div.dev-add.live.hx-empty', {
+        onclick: () => picker(t, add, live ? null : addDeviceToTrack),
+        'data-info': live ? ('Add a plug-in from the engine\'s list to ' + t.name) : ('Add a device to ' + t.name + ' (or double-click one in the browser)'),
+      },
+        h('div.hx-empty-ico', null, makeEmptyRackIcon()),
+        h('b.hx-empty-title', null, 'No devices on ' + t.name),
+        h('p.hx-empty-sub', null, 'Drop in a starter below or double-click any plug-in in the browser.'),
+        h('div.hx-empty-acts', null,
+          ...QUICK_STARTERS.map((spec) => h('button.btn.sm', {
+            type: 'button',
+            'data-info': spec.info,
+            onclick: (e) => {
+              e.stopPropagation();
+              const found = findQuickStarterPlugin(spec, !!live);
+              if (found) addDeviceToTrack(found);
+              else picker(t, e.currentTarget, live ? null : addDeviceToTrack);
+            },
+          }, spec.label)),
+          h('button.btn.sm', {
+            type: 'button',
+            'data-info': 'Browse all available plug-ins for ' + t.name,
+            onclick: (e) => {
+              e.stopPropagation();
+              picker(t, add, live ? null : addDeviceToTrack);
+            },
+          }, '+ Browse All…')))
+      : h('div.dev-add.live', {
+        onclick: () => picker(t, add, live ? null : addDeviceToTrack),
+        'data-info': live ? ('Add a plug-in from the engine\'s list to ' + t.name) : ('Add a device to ' + t.name + ' (or double-click one in the browser)'),
+      }, h('b', null, '+'), 'Add a plug-in', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
     chain.append(add);
     if (root && root._syncDevScale) root._syncDevScale();
   }
@@ -493,6 +710,7 @@
       const card = h('div.dev.midi-fx-dev' + (fx.enabled ? '' : '.off'), {
         'data-midi-fx-id': fx.id,
         'data-midi-fx-type': fx.type,
+        'data-cat': 'midifx',
       });
       const title = h('div.dev-t', null,
         h('button.led', {
@@ -590,7 +808,7 @@
     lfoRaf = requestAnimationFrame(tick);
   }
   function lfoCard(t, mod) {
-    const el = h('div.dev.dev-lfo' + (mod.enabled ? '' : '.off'), { 'data-lfo': mod.id });
+    const el = h('div.dev.dev-lfo' + (mod.enabled ? '' : '.off'), { 'data-lfo': mod.id, 'data-cat': 'mod' });
     const led = h('button.led', {
       type: 'button',
       'aria-label': (mod.enabled ? 'Bypass ' : 'Enable ') + 'LFO on ' + t.name,
@@ -1532,7 +1750,7 @@
 
   function device(t, d, di) {
     const touched = HX.preview && HX.preview.touchesDevice(t.id, di);
-    const el = h('div.dev' + (d.on ? '' : '.off') + (touched ? '.ai-touch' : ''), { 'data-di': di });
+    const el = h('div.dev' + (d.on ? '' : '.off') + (touched ? '.ai-touch' : ''), { 'data-di': di, 'data-cat': deviceCategory(d) });
     const flip = () => HX.edit(Object.assign({ trackId: t.id, param: 'devOn', key: di }, d.real ? { pluginIndex: d.index } : null), !d.on, (d.on ? 'Bypass ' : 'Enable ') + d.name + ' on ' + t.name);
     const led = h('button.led', { 'aria-label': (d.on ? 'Bypass ' : 'Turn on ') + d.name + ' on ' + t.name, 'aria-pressed': String(!!d.on), 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name, onclick: flip });
     const del = h('button.dev-x', { 'aria-label': 'Remove ' + d.name + ' from ' + t.name + ' (press twice)', 'data-info': 'Remove ' + d.name + ' (click twice)' }, '×');
@@ -1707,13 +1925,25 @@
     groups.forEach((g, gi) => {
       const og = d.openGroups && d.openGroups[g.name];   // a group the person shut stays shut after "All"
       const open = !fold || gi === 0 || (og === undefined ? !!d.expanded : !!og);
-      const box = h('div.pgroup' + (open ? '' : '.shut'));
+      const collapsible = groups.length > 1 && (!!g.name || (fold && gi > 0));
+      const isOpen = collapsible && og !== undefined ? !!og : open;
+      const box = h('div.pgroup' + (isOpen ? '' : '.shut'));
       if (g.name || groups.length > 1) {
-        const hd = h(fold && gi > 0 ? 'button.pg-h' : 'div.pg-h', fold && gi > 0 ? { 'data-info': (open ? 'Hide ' : 'Show ') + (g.name || 'Other') + ' · ' + g.items.length + ' controls', onclick: () => { d.openGroups = d.openGroups || {}; d.openGroups[g.name] = !open; render(); } } : null,
-          g.name || 'Main', fold && gi > 0 ? h('i', null, open ? '−' : String(g.items.length)) : null);
+        const gLabel = g.name || 'Main';
+        const hd = collapsible
+          ? h('button.pg-h', {
+            type: 'button',
+            'aria-expanded': String(isOpen),
+            'data-info': (isOpen ? 'Hide ' : 'Show ') + (g.name || 'Other') + ' · ' + g.items.length + ' controls',
+            onclick: () => { d.openGroups = d.openGroups || {}; d.openGroups[g.name] = !isOpen; render(); },
+          },
+            h('span.pg-chev', { 'aria-hidden': 'true' }, isOpen ? '▾' : '▸'),
+            gLabel,
+            h('i', null, String(g.items.length)))
+          : h('div.pg-h', null, gLabel);
         box.append(hd);
       }
-      if (open) {
+      if (isOpen) {
         const rows = compactCard ? (g.items.length <= 3 ? 1 : 2) : (g.items.length <= 6 ? Math.min(2, g.items.length) : Math.min(ROWS, g.items.length));
         const ps = h('div.params', { 'data-max-rows': String(rows), style: { '--rows': rows, '--eff-rows': Math.min(rows, 2) } });
         g.items.forEach((x) => ps.append(control(t, d, di, x.p, x.pi, el, x.short || x.p.n)));
@@ -1815,6 +2045,8 @@
       return attachMapHook(h('div.param.wide' + (ai ? '.ai' : ''), null, lab, sel));
     }
     const k = h('div.knob' + (p.min < 0 && p.max > 0 ? '.bi' : ''), { 'data-info': tip(d, p, 'drag, shift = fine' + (p.def !== undefined ? ', double-click = ' + fmt(p, p.def) : '')) });
+    const knobTicks = makeKnobTicks();
+    if (knobTicks) k.append(knobTicks);
     const pv = h('span.pv');
     const wrap = h('div.param' + (ai ? '.ai' : ''), null, h('span.label', { title: p.n }, name), k, pv);
     const sync = () => { k.style.setProperty('--v', HX.clamp(toN(p, p.v), 0, 1)); pv.textContent = fmt(p, p.v); };
@@ -3121,7 +3353,7 @@
           h('small', null, 'Use for one phrase or one take; the rest of the track is untouched.')),
         h('div.clip-fx-list', null,
           ...fxList.map((fx) => {
-            const card = h('div.dev' + (fx.on ? '' : '.off'), { 'data-rfx-id': fx.id },
+            const card = h('div.dev' + (fx.on ? '' : '.off'), { 'data-rfx-id': fx.id, 'data-cat': deviceCategory(fx) },
               h('div.dev-h', null,
                 h('button.dev-on' + (fx.on ? '.on' : ''), {
                   'aria-label': (fx.on ? 'Bypass ' : 'Enable ') + fx.name,
@@ -3174,10 +3406,11 @@
       });
     };
     const mkSideTab = (id, label, info) => {
+      const ico = makeClipTabIcon(id);
       const b = h('button.clip-stab' + (clipSideTab === id ? '.on' : ''), {
         type: 'button', role: 'tab', 'data-ctab': id, 'aria-selected': String(clipSideTab === id),
         'data-info': info, onclick: () => switchSideTab(id),
-      }, label);
+      }, ico, label);
       tabBtns.push(b);
       return b;
     };

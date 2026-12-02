@@ -27,12 +27,12 @@ try {
   .wa .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wa .pair figure{margin:0}
   .wa ol.steps li,.wa ul.steps li{margin:6px 0}.wa a{color:var(--accent);overflow-wrap:anywhere}
   .wa code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:.9em;overflow-wrap:anywhere}
-  .wa pre{background:#1d1b18;color:#ece8df;border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:.84rem;line-height:1.5;position:relative;white-space:pre;max-height:none}
+  .wa pre{background:var(--bg0, #0f1217);color:var(--tx0, #f2f5fa);border:1px solid var(--line, #283140);border-radius:8px;padding:12px 14px;overflow-x:auto;font-family:var(--mono, ui-monospace, monospace);font-size:.84rem;line-height:1.5;position:relative;white-space:pre;max-height:none}
   .wa .term pre{padding-top:34px}
-  .wa pre code{background:none;border:0;padding:0;color:inherit}.wa pre .c{color:#a09a8e}.wa pre .p{color:#e9b4b0;user-select:none}
+  .wa pre code{background:none;border:0;padding:0;color:inherit}.wa pre .c{color:var(--tx2, #9ca7b8)}.wa pre .p{color:var(--acc, #f5a623);user-select:none}
   .wa .term{position:relative;margin:12px 0}.wa .term[data-label]::before{content:attr(data-label);position:absolute;top:-9px;left:12px;
     font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;background:var(--bg);color:var(--mute);padding:0 6px;border-radius:4px;z-index:1}
-  .wa .term .wcopy{position:absolute;top:8px;right:8px;z-index:2;font-size:.78rem;padding:3px 9px;background:#34322d;color:#ece8df;border-color:#4a4740}
+  .wa .term .wcopy{position:absolute;top:8px;right:8px;z-index:2;font-size:.78rem;padding:3px 9px;background:var(--bg3, #242b38);color:var(--tx0, #f2f5fa);border-color:var(--line2, #374357)}
   .wa table{border-collapse:collapse;width:100%;margin:12px 0}.wa td,.wa th{border-bottom:1px solid var(--line);padding:7px 8px;vertical-align:top;text-align:left}
   .wa details{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:8px 0;background:var(--card)}
   .wa summary{cursor:pointer;font-weight:600}.wa dt{margin-top:10px}.wa dt code{font-weight:600}.wa dd{margin:2px 0 0 18px;color:var(--ink)}

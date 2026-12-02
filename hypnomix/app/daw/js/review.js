@@ -936,6 +936,30 @@
     });
   }
   HX.on('view', () => closeLiveMore());
+  function reviewWaveSvg() {
+    if (typeof document === 'undefined' || !document.createElementNS) {
+      return h('svg', { viewBox: '0 0 24 24', width: '36', height: '36', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' });
+    }
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('width', '36');
+    s.setAttribute('height', '36');
+    s.setAttribute('fill', 'none');
+    s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '1.6');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+    s.setAttribute('aria-hidden', 'true');
+    ['M3 12h2.5l2-6.5 3 13 2.5-9 2 5.5 1.8-3H21', 'M4 5h3', 'M17 5h3', 'M4 19h3', 'M17 19h3'].forEach((d) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      s.appendChild(p);
+    });
+    return s;
+  }
+  HX.reviewWaveSvg = reviewWaveSvg;
+
   function draw() { root = root || HX.$('#viewReview'); if (root && S.ui.view === 'review') render(root); }
   function render(el) {
     ensureReviewPolishStyles();
@@ -1043,21 +1067,52 @@
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
     const clipWarn = R.data && R.data.clip_warning ? h('div.rv-confirm', { style: { borderColor: 'var(--warn)', background: 'transparent' } }, h('span', { style: { color: 'var(--warn)' } }, R.data.clip_warning)) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
-      const box = h('div.rv-empty', { style: { maxWidth: '440px' } });
-      if (R.busy === 'scan') add(box, h('h3', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
+      const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
+      const needKeys = HX.getMissingListenerKeys ? HX.getMissingListenerKeys() : [];
+      const firstModelId = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()[0]) || undefined;
+      const openSetup = (e) => { if (HX.openAppOverlay) { e.preventDefault(); HX.openAppOverlay('setup'); } };
+      const guideBtn = h('button.btn.ghost', {
+        type: 'button',
+        onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(firstModelId); },
+      }, 'AI Listener Guide');
+      const keyBtn = needKeys.length
+        ? h('a.btn', { href: '/#setup', style: { textDecoration: 'none' }, onclick: openSetup }, 'Connect AI Key')
+        : null;
+      add(box, h('div.hx-empty-ico', null, reviewWaveSvg()));
+      if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
         h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
-      else if (R.confirm === 'scan') add(box, h('h3', null, 'Save and scan?'), h('p', null, 'The scan saves the session, bounces the mix into the scan folder, then runs the HypnoMix scan on the saved session (a few minutes). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
-        R.st && R.st.dirty ? h('p', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
-        h('div.rv-actions', null, h('button.btn.primary', { onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
-      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Scan this one to hear and check what is left.'),
-        h('button.btn.ai', { onclick: () => scan() }, 'Scan session'));
-      else add(box, h('h3', null, 'Find what needs fixing'), h('p', null, 'HypnoMix scans the session the way an engineer would: track names and order, files, clicks and cuts, timing against the drums, vocal pitch with the chord, recordings (sibilance, breaths, noise), the mix and its stems.'),
-        R.loading ? h('span.stat', null, 'Reading…') : h('button.btn.ai', { onclick: () => scan() }, 'Scan session'));
+      else if (R.confirm === 'scan') add(box, h('h3.hx-empty-title', null, 'Save and scan?'), h('p.hx-empty-sub', null, 'The scan saves the session, bounces the mix into the scan folder, then runs the HypnoMix scan on the saved session (a few minutes). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
+        R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
+        h('div.rv-actions.hx-empty-acts', null,
+          h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
+          keyBtn,
+          guideBtn,
+          h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
+      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Scan this one to hear and check what is left.'),
+        h('div.hx-empty-acts', null,
+          h('button.btn.ai', { type: 'button', onclick: () => scan() }, 'Scan session'),
+          keyBtn,
+          guideBtn));
+      else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'HypnoMix scans the session the way an engineer would: track names and order, files, clicks and cuts, timing against the drums, vocal pitch with the chord, recordings (sibilance, breaths, noise), the mix and its stems.'),
+        R.loading ? h('span.stat', null, 'Reading…') : h('div.hx-empty-acts', null,
+          h('button.btn.ai', { type: 'button', onclick: () => scan() }, 'Scan session'),
+          keyBtn,
+          guideBtn));
       if (err) box.prepend(err);
       el.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
     }
-    if (!L.length) { el.append(h('div', { style: { flex: 1, display: 'flex' } }, h('div.rv-empty', null, err, clipWarn, h('h3', null, 'Nothing to fix'), h('p', null, 'The scan found nothing in this session.')))); return; }
+    if (!L.length) {
+      el.append(h('div', { style: { flex: 1, display: 'flex' } },
+        h('div.rv-empty.hx-empty', null, err, clipWarn,
+          h('div.hx-empty-ico', null, reviewWaveSvg()),
+          h('h3.hx-empty-title', null, 'Nothing to fix'),
+          h('p.hx-empty-sub', null, 'The scan found nothing in this session.'),
+          h('div.hx-empty-acts', null,
+            h('button.btn.ai', { type: 'button', onclick: () => scan() }, 'Rescan session'),
+            h('button.btn.ghost', { type: 'button', onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(); } }, 'AI Listener Guide')))));
+      return;
+    }
 
     const lst = h('div.rv-list');
     if (R.viewMode === 'list') {
@@ -2124,6 +2179,7 @@
   function missingKeyModels(models) {
     return (models || []).filter((m) => m.needsKey && !modelHasKey(m));
   }
+  HX.getMissingListenerKeys = () => { refreshKeyStatus(); return missingKeyModels(getSelectedListeners()); };
 
   /* ── TinyMU automatic Arrangement View song sections + chord/scale writer ── */
   function applyTinyMuSectionsToArrangement() {
@@ -2667,27 +2723,47 @@
     root.append(bar, listenerBar);
 
     if (!S.findings.length) {
-      const box = h('div.rv-empty');
-      if (scanning) box.append(h('h3', null, connectOn ? ('Scanning with ' + selectedModels.length + ' AI Listener' + (selectedModels.length === 1 ? '' : 's')) : 'Scanning'), h('div.scanbar', null, h('i')), h('span.scanstage', null, 'Starting…'));
+      const box = h('div.rv-empty.hx-empty');
+      const openSetup = (e) => { if (HX.openAppOverlay) { e.preventDefault(); HX.openAppOverlay('setup'); } };
+      const guideBtn = h('button.btn.ghost', {
+        type: 'button',
+        onclick: () => openListenerWiki(selectedModels[0] && selectedModels[0].id),
+      }, 'AI Listener Guide');
+      const keyBtn = needKeys.length
+        ? h('a.btn', { href: '/#setup', style: { textDecoration: 'none' }, onclick: openSetup }, 'Connect AI Key')
+        : null;
+      if (HX.reviewWaveSvg) box.append(h('div.hx-empty-ico', null, HX.reviewWaveSvg()));
+      if (scanning) box.append(h('h3.hx-empty-title', null, connectOn ? ('Scanning with ' + selectedModels.length + ' AI Listener' + (selectedModels.length === 1 ? '' : 's')) : 'Scanning'), h('div.scanbar', null, h('i')), h('span.scanstage', null, 'Starting…'));
       else if (confirm === 'scan') {
         const needsSetup = needKeys.length > 0;
         box.append(
-          h('h3', null, 'Save and scan?'),
-          h('p', null, connectOn
+          h('h3.hx-empty-title', null, 'Save and scan?'),
+          h('p.hx-empty-sub', null, connectOn
             ? ('Scan will save the session and run ' + activeNames + ' instead of only the token-less DSP scanner.' + (needsSetup ? (' Note: connect your API key in Setup for ' + needKeys.map((m) => m.chip).join(', ') + ' — or run a preview scan now.') : ''))
             : 'The scan saves the session first, then runs the built-in token-less DSP scanners on every track (a deep scan, as in Songs). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
-          h('div.rv-actions', null,
-            needsSetup ? h('a.btn.ai', { href: '/#setup', style: { textDecoration: 'none' } }, 'Connect API Key') : null,
-            needsSetup ? h('button.btn', { type: 'button', onclick: () => openListenerWiki(needKeys[0].id) }, 'Instructions') : null,
-            h('button.btn.primary', { onclick: () => HX.runScan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
-            h('button.btn', { onclick: () => { confirm = null; render(); } }, 'Cancel')));
-      } else if (S.scanned && HX.mcp.connected) box.append(h('h3', null, 'No findings to show'), h('p', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Scan a real session from Songs in the HypnoMix app.'));
-      else box.append(
-        h('h3', null, 'Find what needs fixing'),
-        h('p', null, connectOn
-          ? ('Active AI Listeners: ' + activeNames + '. Click Scan session to read each model’s individual comments + a combined summary, and auto-populate Arrangement View sections & chords via TinyMU.')
-          : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
-        h('button.btn.ai', { onclick: () => HX.runScan() }, 'Scan session'));
+          h('div.rv-actions.hx-empty-acts', null,
+            needsSetup ? h('a.btn.ai', { href: '/#setup', style: { textDecoration: 'none' }, onclick: openSetup }, 'Connect AI Key') : null,
+            needsSetup ? h('button.btn.ghost', { type: 'button', onclick: () => openListenerWiki(needKeys[0].id) }, 'AI Listener Guide') : guideBtn,
+            h('button.btn.primary', { type: 'button', onclick: () => HX.runScan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
+            h('button.btn', { type: 'button', onclick: () => { confirm = null; render(); } }, 'Cancel')));
+      } else if (S.scanned && HX.mcp.connected) {
+        box.append(
+          h('h3.hx-empty-title', null, 'No findings to show'),
+          h('p.hx-empty-sub', null, 'The session was saved. The findings in this view are scripted for the practice song, so they do not apply to this session. Scan a real session from Songs in the HypnoMix app.'),
+          h('div.hx-empty-acts', null,
+            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Rescan session'),
+            guideBtn));
+      } else {
+        box.append(
+          h('h3.hx-empty-title', null, 'Find what needs fixing'),
+          h('p.hx-empty-sub', null, connectOn
+            ? ('Active AI Listeners: ' + activeNames + '. Click Scan session to read each model’s individual comments + a combined summary, and auto-populate Arrangement View sections & chords via TinyMU.')
+            : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
+          h('div.hx-empty-acts', null,
+            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Scan session'),
+            keyBtn,
+            guideBtn));
+      }
       root.append(h('div', { style: { flex: 1, display: 'flex' } }, box));
       return;
     }

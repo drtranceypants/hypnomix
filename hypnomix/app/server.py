@@ -2176,14 +2176,14 @@ def make_handler(port):
             try:
                 from hypnomix.app import access as AC
                 if u.path == "/":
-                    from hypnomix.app import daw as DW, setup as SU
+                    from hypnomix.app import daw as DW
                     nonce = secrets.token_urlsafe(16)               # the page's one inline script carries this; nothing else may run
                     if AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
                         AC.issue_unlock_code(port=port)
                         return self.send(200, AC.unlock_page("/", nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
                     extra = None if AC.has_valid_cookie(self.headers) else {"Set-Cookie": AC.session_cookie_header(AC.new_session())}
-                    # the DAW view comes first only once the guided setup is done: on a first launch it must not be skipped
-                    html = PAGE.replace("__TOKEN__", TOKEN).replace("__DAWMODE__", "true" if DW.STATE["daw"] and SU.is_done() else "false")
+                    # DAW mode opens /daw/ directly; on a first launch /daw/ presents the guided setup as a modal overlay
+                    html = PAGE.replace("__TOKEN__", TOKEN).replace("__DAWMODE__", "true" if DW.STATE["daw"] else "false")
                     html = html.replace("<script>", f'<script nonce="{nonce}">')
                     return self.send(200, html.encode(), "text/html; charset=utf-8", extra=extra, nonce=nonce)
                 if u.path == "/favicon.ico":
@@ -2871,14 +2871,16 @@ def main():
     from hypnomix.app import diskcare as DC
     DC.start_in_background(lambda: JOB["status"] == "running")   # hourly look; cleans weekly or when the disk is nearly full
     import atexit, signal
-    from hypnomix.app import access as AC, daw as DW
+    from hypnomix.app import access as AC, daw as DW, setup as SU
     AC.write_token_file(TOKEN, port=a.port)                      # owner-only (0600 / Windows ACL); never in a URL or command line
     atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
     for sig in ("SIGTERM", "SIGHUP"):                            # (the Mac app quits its server with SIGTERM)
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), lambda *_: sys.exit(0))
-    if not a.daw and not a.no_daw and os.environ.get("HYPNOMIX_DAW") != "0" and DW.find_engine() is not None:
+    if not a.daw and not a.no_daw and os.environ.get("HYPNOMIX_DAW") != "0" and (
+        DW.find_engine() is not None or SU.load().get("daw") == "hypnomix"
+    ):
         a.daw = True
     if a.daw or a.session:
         DW.start_for_app(a.session)
