@@ -2054,7 +2054,7 @@
             HX.h('div.hx-ov-card-h', null,
               HX.h('b', null, 'HypnoMix Studio Engine'),
               HX.h('span.hx-ov-badge', null, eng.installed ? ('v' + eng.installed) : 'Ready')),
-            HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.1.0') + ' · ' + (st.platform || 'macOS') + '.'),
+            HX.h('p', null, (eng.message || 'Built-in multi-track audio engine.') + ' App v' + (window.HX_VERSION || '1.2.0') + ' · ' + (st.platform || 'macOS') + '.'),
             HX.h('div.hx-ov-card-acts', null,
               HX.h('button.btn.sm.primary', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('audio'); } }, '⚙ Audio & Buffer Settings'),
               HX.h('button.btn.sm', { type: 'button', onclick: () => { HX.closeAppOverlay(); if (HX.settings) HX.settings.open('plugins'); } }, 'Plug-In Scanner'))),

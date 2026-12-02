@@ -210,6 +210,36 @@ class EntrancerFxTests(unittest.TestCase):
             tail = y[-SR:]
             assert np.abs(tail).max() == 0.0 or 20 * np.log10(np.sqrt((tail ** 2).mean())) < -90, mode
 
+    def test_v12_pump_shift_beat_and_drums_dry(self):
+        # 2-bar signal at 120 BPM (0.5 s per beat = SR//2 samples per beat)
+        beat_n = SR // 2
+        x = self._sine(4.0, 330.0) * 0.4
+        y_norm = E.render(x, SR, BPM, trance=1.0, pump_depth=1.0, pump_mix=1.0, pump_shift_beat=False)
+        y_shift = E.render(x, SR, BPM, trance=1.0, pump_depth=1.0, pump_mix=1.0, pump_shift_beat=True)
+        # Beat 1 (downbeat: first 0.20 s) ducks strongly normally, but stays near full level with pump_shift_beat=True
+        b1_norm_rms = float(np.sqrt(np.mean(y_norm[:int(0.20 * SR)] ** 2)))
+        b1_shift_rms = float(np.sqrt(np.mean(y_shift[:int(0.20 * SR)] ** 2)))
+        b2_shift_rms = float(np.sqrt(np.mean(y_shift[beat_n:beat_n + int(0.20 * SR)] ** 2)))
+        assert b1_shift_rms > b1_norm_rms * 1.45, (b1_shift_rms, b1_norm_rms)
+        assert b2_shift_rms < b1_shift_rms * 0.72, (b2_shift_rms, b1_shift_rms)
+
+        # Drums Dry preserves percussive drum transients during pump ducking
+        t = np.arange(4 * beat_n) / SR
+        pad = 0.22 * np.sin(2 * np.pi * 440.0 * t)
+        hits = np.zeros_like(t)
+        for b in range(4):
+            i0 = b * beat_n + int(0.06 * SR)  # right inside the ducking trough!
+            i1 = min(len(t), i0 + int(0.035 * SR))
+            lt = np.arange(i1 - i0) / SR
+            hits[i0:i1] = 0.65 * np.exp(-lt * 85.0) * np.sin(2 * np.pi * 180.0 * lt)
+        mix_in = np.stack([pad + hits, pad + hits], axis=1)
+        y_pumped = E.render(mix_in, SR, BPM, trance=1.0, pump_depth=1.0, pump_drums_dry=False)
+        y_ddry = E.render(mix_in, SR, BPM, trance=1.0, pump_depth=1.0, pump_drums_dry=True)
+        hit_win = slice(beat_n + int(0.06 * SR), beat_n + int(0.095 * SR))
+        rms_pumped = float(np.sqrt(np.mean(y_pumped[hit_win] ** 2)))
+        rms_ddry = float(np.sqrt(np.mean(y_ddry[hit_win] ** 2)))
+        assert rms_ddry > rms_pumped * 1.35, (rms_ddry, rms_pumped)
+
 
 if __name__ == "__main__":
     unittest.main()

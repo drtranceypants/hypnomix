@@ -144,7 +144,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         """)
         self.assertEqual(len(out["add"]), 1)
         self.assertEqual(out["add"][0], ["plugin_add_by_plugin_id", {"id": "m", "pluginId": "lua:abc123"}])   # the Lua one, by its listed id
-        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 33)))      # 18 (fallback tempo) is never driven
+        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 35)))      # 18 (fallback tempo) is never driven
         self.assertTrue(out["all"])
         v = out["vals"]
         self.assertEqual(v["0"], 0.0)      # trance OFF in clean_flat
@@ -714,6 +714,11 @@ class TestDjEntrancerEngine(unittest.TestCase):
           const hasDelayDrums = !!root.querySelector('#djDelayDrums');
           const hasWideMidi = !!root.querySelector('#djMidi');
           const hasWideReset = !!root.querySelector('#djReset');
+          const hasPumpShift = !!root.querySelector('#djPumpShift');
+          const hasPumpDrumsDry = !!root.querySelector('#djPumpDrumsDry');
+          const hasKnobsRowTop = !!(root.children[1] && root.children[1].classList.contains('dj-knobs-panel'));
+          const hasFadersRowBottom = !!(root.children[root.children.length - 1] && root.children[root.children.length - 1].classList.contains('dj-faders-panel'));
+          const faderColsInBottomRow = root.querySelector('.dj-faders-row').querySelectorAll('.dj-fader-col').length;
 
           const knobCards = root.querySelectorAll('.dj-knob');
           const presetSelects = root.querySelectorAll('.dj-knob-preset');
@@ -730,6 +735,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
             initialWet, afterSlide, afterReset,
             initialPumpWet, afterPumpSlide, afterPumpReset,
             hasDelayFull, hasDelayDrums, hasWideMidi, hasWideReset,
+            hasPumpShift, hasPumpDrumsDry, hasKnobsRowTop, hasFadersRowBottom, faderColsInBottomRow,
             knobCount: knobCards.length, selectCount: presetSelects.length,
             hasFillMaster, hasFillDrums, hasLatch,
             bottomToggled, selectedTrack,
@@ -745,6 +751,11 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertTrue(out["hasDelayDrums"])
         self.assertTrue(out["hasWideMidi"])
         self.assertTrue(out["hasWideReset"])
+        self.assertTrue(out["hasPumpShift"])
+        self.assertTrue(out["hasPumpDrumsDry"])
+        self.assertTrue(out["hasKnobsRowTop"])
+        self.assertTrue(out["hasFadersRowBottom"])
+        self.assertEqual(out["faderColsInBottomRow"], 7)
         self.assertEqual(out["knobCount"], 29)     # 13 main + 16 custom macros
         self.assertEqual(out["selectCount"], 29)   # 1 per-knob preset <select> on every knob card
         self.assertTrue(out["hasFillMaster"])
@@ -908,7 +919,9 @@ class TestIndicesMatchTheLuaScripts(unittest.TestCase):
         self.assertEqual(n[30], "Pump Rate")
         self.assertEqual(n[31], "Saturation Mode")
         self.assertEqual(n[32], "Distortion Mode")
-        self.assertEqual(len(n), 33)
+        self.assertEqual(n[33], "Pump Shift +1 Beat")
+        self.assertEqual(n[34], "Pump Drums Dry")
+        self.assertEqual(len(n), 35)
         js = (JS / "dj.js").read_text(encoding="utf-8")
         self.assertIn("['washout', 15]", js)
         self.assertNotRegex(js, r"9fdf9cef|uniqueId:\s*'[0-9a-f]{40}'")    # never a hard-coded script hash

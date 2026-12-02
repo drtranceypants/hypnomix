@@ -593,8 +593,8 @@ def _space_reverb(x, sr, size=0.7, mode="hall"):
     return acc
 
 
-def _percussive_gate(x, sr):
-    """Fast-minus-slow transient envelope gate (2 ms attack / 90 ms decay) for Drums-Only delay."""
+def _drum_gate_env(x, sr):
+    """Fast-minus-slow transient envelope detector (2 ms attack / 90 ms decay) isolating percussive drum hits."""
     mono_abs = np.mean(np.abs(x), axis=1)
     a_fa = 1.0 - math.exp(-1.0 / max(0.0015 * sr, 1.0))
     a_fr = 1.0 - math.exp(-1.0 / max(0.0300 * sr, 1.0))
@@ -611,7 +611,12 @@ def _percussive_gate(x, sr):
         tgt = min(max((crest - 0.12) * 3.2, 0.0), 1.0)
         gate += (a_ga if tgt > gate else a_gr) * (tgt - gate)
         g_arr[i] = gate
-    return x * np.asarray(g_arr, dtype=np.float64)[:, None]
+    return np.asarray(g_arr, dtype=np.float64)
+
+
+def _percussive_gate(x, sr):
+    """Fast-minus-slow transient envelope gate (2 ms attack / 90 ms decay) for Drums-Only delay."""
+    return x * _drum_gate_env(x, sr)[:, None]
 
 
 def _tempo_delay(x, sr, bpm, mode="pingpong", div="3/16", fb=0.45, drums_only=False):
@@ -649,18 +654,28 @@ def _tempo_delay(x, sr, bpm, mode="pingpong", div="3/16", fb=0.45, drums_only=Fa
     return y
 
 
-def _pump_env(n, sr, bpm, downbeat_s, depth, rate="1/4"):
-    """Rhythmic sidechain bus pump envelope (1/4, 1/8, or 1/2) with C1 raised-cosine & 15 ms smoothing."""
+def _pump_env(n, sr, bpm, downbeat_s, depth, rate="1/4", shift_beat=False):
+    """Rhythmic sidechain bus pump envelope (1/4, 1/8, or 1/2) with optional +1 beat downbeat guard."""
     if np.max(depth) <= 1e-4:
         return np.ones((n, 1))
     depth = np.clip(depth, 0.0, 1.0)
     mult = PUMP_RATES.get(rate, 1.0) if isinstance(rate, str) else (2.0 if rate == 1 else (0.5 if rate == 2 else 1.0))
-    cyc = (sr * 60.0 / bpm) / mult
-    ph = (((np.arange(n) - downbeat_s * sr) % cyc) / cyc)
-    d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.12, 0.0, 1.0))
-    u = np.clip((ph - 0.12) / 0.88, 0.0, 1.0)
-    swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 0.85))
-    env = np.where(ph < 0.12, 1.0 - depth * d, (1.0 - depth) + depth * swell)
+    if shift_beat:
+        beats = ((np.arange(n) / sr) - downbeat_s) * (bpm / 60.0)
+        bar_beat = beats % 4.0
+        ph = ((bar_beat - 1.0) * mult) % 1.0
+        d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.12, 0.0, 1.0))
+        u = np.clip((ph - 0.12) / 0.88, 0.0, 1.0)
+        swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 0.85))
+        pumped = np.where(ph < 0.12, 1.0 - depth * d, (1.0 - depth) + depth * swell)
+        env = np.where(bar_beat < 1.0, 1.0, pumped)
+    else:
+        cyc = (sr * 60.0 / bpm) / mult
+        ph = (((np.arange(n) - downbeat_s * sr) % cyc) / cyc)
+        d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.12, 0.0, 1.0))
+        u = np.clip((ph - 0.12) / 0.88, 0.0, 1.0)
+        swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 0.85))
+        env = np.where(ph < 0.12, 1.0 - depth * d, (1.0 - depth) + depth * swell)
     env = _smooth(env, sr, ms=15.0)
     return np.clip(env, 0.0, 1.0)[:, None]
 
@@ -739,6 +754,8 @@ def _params(**kw):
         pump_depth=0.0,
         pump_mix=1.0,
         pump_rate="1/4",
+        pump_shift_beat=False,
+        pump_drums_dry=False,
         warmth=0.0,
         saturation=0.0,
         saturation_mode="tape",
@@ -892,7 +909,10 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
     proc = _stereo_width_breathe(proc, sr, bpm, p["drift_bars"], wmod * tr)
 
     # Parallel space sends (reverb wash + tempo-synced delay)
-    pump = _pump_env(n, sr, bpm, downbeat_s, pdep * tr, rate=p["pump_rate"])
+    pump = _pump_env(
+        n, sr, bpm, downbeat_s, pdep * tr,
+        rate=p["pump_rate"], shift_beat=bool(p["pump_shift_beat"]),
+    )
     send_wet = np.zeros_like(proc)
     wash_hi = float(np.max(wash))
     wash_pad = _col(1.0 / (1.0 + 0.52 * wash))
@@ -908,8 +928,21 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
         ) * _col(d_mix) * wash_pad
 
     dry_gain = _col(np.where(wash <= 0.45, 1.0, np.maximum(0.05, 1.0 - (wash - 0.45) * 1.75)))
-    proc = proc * dry_gain + send_wet * pump
-    lo = lo * dry_gain * (pump if np.max(pdep * tr) > 1e-4 else 1.0)
+    if np.max(pdep * tr) > 1e-4:
+        if p["pump_drums_dry"]:
+            d_gate = _drum_gate_env(lo + proc, sr)
+            drum_keep = np.clip(d_gate * 1.28, 0.0, 1.0)[:, None]
+            sub_keep = np.clip(0.45 + d_gate * 0.85, 0.0, 1.0)[:, None]
+            band_pump = pump + drum_keep * (1.0 - pump)
+            sub_pump = pump + sub_keep * (1.0 - pump)
+        else:
+            band_pump = pump
+            sub_pump = pump
+        proc = proc * dry_gain * band_pump + send_wet * pump
+        lo = lo * dry_gain * sub_pump
+    else:
+        proc = proc * dry_gain + send_wet
+        lo = lo * dry_gain
 
     warmth = warm * tr
     if np.max(warmth) > 1e-4:
@@ -951,6 +984,8 @@ def main():
     ap.add_argument("--pump-depth", type=float, default=0.0)
     ap.add_argument("--pump-mix", type=float, default=1.0)
     ap.add_argument("--pump-rate", choices=sorted(PUMP_RATES), default="1/4")
+    ap.add_argument("--pump-shift-beat", action="store_true")
+    ap.add_argument("--pump-drums-dry", action="store_true")
     ap.add_argument("--warmth", type=float, default=0.0)
     ap.add_argument("--saturation", type=float, default=0.0)
     ap.add_argument("--saturation-mode", choices=SAT_MODES, default="tape")
@@ -976,6 +1011,7 @@ def main():
         delay_fb=a.delay_fb, delay_drums_only=a.delay_drums_only,
         phaser_mix=a.phaser_mix, phaser_stages=a.phaser_stages, width_mod=a.width_mod,
         pump_depth=a.pump_depth, pump_mix=a.pump_mix, pump_rate=a.pump_rate,
+        pump_shift_beat=a.pump_shift_beat, pump_drums_dry=a.pump_drums_dry,
         warmth=a.warmth, saturation=a.saturation, saturation_mode=a.saturation_mode,
         distortion=a.distortion, distortion_mode=a.distortion_mode,
         washout=a.washout, iso_low=a.iso_low, iso_mid=a.iso_mid, iso_high=a.iso_high,

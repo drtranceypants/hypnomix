@@ -20,7 +20,7 @@
   ];
 
   const SCHEMES = [
-    { id: 'amber',   label: 'Amber',   swatch: '#e0895d' },
+    { id: 'amber',   label: 'Amber',   swatch: '#f5a623' },
     { id: 'cyan',    label: 'Cyan',    swatch: '#5cc8d8' },
     { id: 'emerald', label: 'Emerald', swatch: '#5bc98c' },
     { id: 'violet',  label: 'Violet',  swatch: '#b098f0' },

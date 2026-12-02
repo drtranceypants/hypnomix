@@ -67,6 +67,8 @@ ENTRANCER_EXPECTED_PARAMS = [
     "Pump Rate",
     "Saturation Mode",
     "Distortion Mode",
+    "Pump Shift +1 Beat",
+    "Pump Drums Dry",
 ]
 
 TURNAROUND_EXPECTED_PARAMS = [

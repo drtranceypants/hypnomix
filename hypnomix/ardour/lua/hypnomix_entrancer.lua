@@ -82,6 +82,8 @@ function dsp_params ()
 			["Velvet Fuzz"]    = 3,
 			["Wavefold Grit"]  = 4,
 		  } },
+		{ ["type"] = "input", name = "Pump Shift +1 Beat",   min = 0,    max = 1,     default = 0,    toggled = true },
+		{ ["type"] = "input", name = "Pump Drums Dry",       min = 0,    max = 1,     default = 0,    toggled = true },
 	}
 end
 
@@ -145,11 +147,11 @@ local sm_p = {
 	1.00, 1.00, 1.00, 1.00,
 }
 -- [1..8]=djf g/k/dry/wet, [9]=pre_samp, [10]=dly_samp, [11]=pump_env, [12]=rev_g, [13]=dly_g, [14]=klows,
--- [15]=iso_eng, [16]=f_ap_mix, [17]=dly_drums_mix, [18]=ceil_eng, [19]=fmode_wah, [20]=fmode_vowel
+-- [15]=iso_eng, [16]=f_ap_mix, [17]=dly_drums_mix, [18]=ceil_eng, [19]=fmode_wah, [20]=fmode_vowel, [21]=pump_ddry
 local cur_f = {
 	4.30, BW4_K1, BW4_K2, 0.0003, BW4_K1, BW4_K2, 1.0, 0.0,
 	750.0, 18000.0, 1.0, 0.0, 0.0, 1.0,
-	0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
 }
 local cf = {}
 
@@ -164,8 +166,8 @@ local drv_s = {
 }
 local ph_zl = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }
 local ph_zr = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }
--- [1..4]=ph_fb/lp, [5..8]=LFO phases, [9..12]=ph_out_hp/lp L&R
-local mod_s = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }
+-- [1..4]=ph_fb/lp, [5..8]=LFO phases, [9..12]=ph_out_hp/lp L&R, [13]=bar_beat_pos
+local mod_s = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }
 local spc_s = {
 	0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,
 	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0, 0.0,0.0,
@@ -547,9 +549,9 @@ function dsp_init (rate)
 	cur_f[12] = 0.0
 	cur_f[13] = 0.0
 	cur_f[14] = 1.0
-	for i = 15, 20 do cur_f[i] = 0.0 end
+	for i = 15, 21 do cur_f[i] = 0.0 end
 
-	for i = 1, 12 do mod_s[i] = 0.0 end
+	for i = 1, 13 do mod_s[i] = 0.0 end
 	for i = 1, 16 do djf_s[i] = 0.0 end
 	for i = 1, 8 do djf_ap[i] = 0.0; djf_w[i] = 0.0 end
 	for i = 1, 3 do dly_env[i] = 0.0 end
@@ -633,6 +635,8 @@ function dsp_run (ins, outs, n_samples)
 	local p_prate   = clamp(floor((ctrl[31] or 0) + 0.5), 0, 2)
 	local p_smode   = clamp(floor((ctrl[32] or 0) + 0.5), 0, 2)
 	local p_distm   = clamp(floor((ctrl[33] or 0) + 0.5), 0, 4)
+	local p_pshift  = (ctrl[34] or 0) >= 0.5
+	local p_pddry   = (ctrl[35] or 0) >= 0.5
 
 	-- Smooth preset / character crossfade window (~90 ms) whenever discrete mode enums change
 	if prev_modes[1] >= 0 then
@@ -644,7 +648,11 @@ function dsp_run (ins, outs, n_samples)
 	prev_modes[1], prev_modes[2], prev_modes[3], prev_modes[4], prev_modes[5] = p_fmode, p_dmode, p_rmode, p_smode, p_distm
 
 	local pump_mult = (p_prate == 1) and 2.0 or ((p_prate == 2) and 0.5 or 1.0)
+	local bar_beats = 4.0
 	if type(time) == "table" and n_samples > 0 then
+		if time.beats_per_bar ~= nil and time.beats_per_bar >= 1.0 and time.beats_per_bar <= 16.0 then
+			bar_beats = time.beats_per_bar
+		end
 		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then
 			bpm = time.tempo
 		elseif time.beat ~= nil and time.beat_end ~= nil then
@@ -659,12 +667,25 @@ function dsp_run (ins, outs, n_samples)
 		if rolling and time.beat ~= nil then
 			local cyc = time.beat * pump_mult
 			local host_ph = cyc - floor(cyc)
-			local err = host_ph - mod_s[8]
-			if err > 0.5 then err = err - 1.0 elseif err < -0.5 then err = err + 1.0 end
-			if abs(err) > 0.02 then
-				local nph = mod_s[8] + 0.04 * err
-				if nph >= 1.0 then nph = nph - 1.0 elseif nph < 0.0 then nph = nph + 1.0 end
-				mod_s[8] = nph
+			local hb = time.beat - floor(time.beat / bar_beats) * bar_beats
+			if first_run then
+				mod_s[8] = host_ph
+				mod_s[13] = hb
+			else
+				local err = host_ph - mod_s[8]
+				if err > 0.5 then err = err - 1.0 elseif err < -0.5 then err = err + 1.0 end
+				if abs(err) > 0.02 then
+					local nph = mod_s[8] + 0.04 * err
+					if nph >= 1.0 then nph = nph - 1.0 elseif nph < 0.0 then nph = nph + 1.0 end
+					mod_s[8] = nph
+				end
+				local b_err = hb - mod_s[13]
+				if b_err > 0.5 * bar_beats then b_err = b_err - bar_beats elseif b_err < -0.5 * bar_beats then b_err = b_err + bar_beats end
+				if abs(b_err) > 0.02 then
+					local nb = mod_s[13] + 0.08 * b_err
+					if nb >= bar_beats then nb = nb - bar_beats elseif nb < 0.0 then nb = nb + bar_beats end
+					mod_s[13] = nb
+				end
 			end
 			-- Tempo-lock fast synced Dubstep/Wah LFO wobble (<= 1/2 bar) cleanly to the beat grid
 			if p_dbars <= 0.5001 then
@@ -686,6 +707,8 @@ function dsp_run (ins, outs, n_samples)
 		c.drift_inc  = TWO_PI / math.max(p_dbars * bar_s * srate, 0.04 * srate)
 		c.phaser_inc = TWO_PI / math.max(bar_s * 0.85 * srate, 0.35 * srate)
 		c.pump_inc   = pump_mult / math.max((60.0 / bpm) * srate, 1.0)
+		c.beat_inc   = 1.0 / math.max((60.0 / bpm) * srate, 1.0)
+		c.bar_beats  = bar_beats
 
 		local g_kl = tan(PI * math.min(120.0, 0.45 * srate) / srate)
 		c.a1_kl = 1.0 / (1.0 + g_kl * (g_kl + 1.414213562))
@@ -982,6 +1005,8 @@ function dsp_run (ins, outs, n_samples)
 
 			c.eff_pdep = clamp(p[11], 0.0, 1.0)
 			c.pump_on  = c.eff_pdep > 0.0005
+			c.p_shift  = p_pshift
+			c.tgt_pump_ddry = p_pddry and 1.0 or 0.0
 
 			local rev_duck = (eff_rmix > 0.30) and (1.0 - 0.38 * ((eff_rmix - 0.30) / 0.70)) or 1.0
 			local wash_dry = (s_wash <= 0.40) and 1.0 or math.max(0.06, 1.0 - (s_wash - 0.40) * 1.55)
@@ -1008,6 +1033,7 @@ function dsp_run (ins, outs, n_samples)
 				_cf[18] = c.tgt_ceil_eng
 				_cf[19] = c.tgt_wah
 				_cf[20] = c.tgt_vowel
+				_cf[21] = c.tgt_pump_ddry
 				for k = 1, 8 do fdn_cur[k] = fdn_tgt[k] end
 			end
 		end
@@ -1456,29 +1482,43 @@ function dsp_run (ins, outs, n_samples)
 				if dl_idx > DLY_MAX then dl_idx = 1 end
 			end
 
-			local bus_l = proc_l * c.proc_dry + send_l
-			local bus_r = proc_r * c.proc_dry + send_r
-
-			-- Smooth C1 raised-cosine Pump ducking curve + 15ms audio-rate lowpass
+			-- Smooth C1 raised-cosine Pump ducking curve + +1 Beat downbeat guard + Drums Dry transient bypass
 			local tgt_penv = 1.0
 			if c.pump_on then
-				local ph = _ms[8]
-				local eff_pdep = c.eff_pdep
-				if ph < 0.12 then
-					local d = 0.5 - 0.5 * cos(PI * (ph / 0.12))
-					tgt_penv = 1.0 - eff_pdep * d
+				local bpos = _ms[13]
+				if c.p_shift and bpos < 1.0 then
+					tgt_penv = 1.0
 				else
-					local u = (ph - 0.12) / 0.88
-					local swell = 0.5 - 0.5 * cos(PI * (u ^ 0.85))
-					tgt_penv = 1.0 - eff_pdep * (1.0 - swell)
+					local ph = _ms[8]
+					if c.p_shift then
+						local scyc = (bpos - 1.0) * pump_mult
+						ph = scyc - floor(scyc)
+					end
+					local eff_pdep = c.eff_pdep
+					if ph < 0.12 then
+						local d = 0.5 - 0.5 * cos(PI * (ph / 0.12))
+						tgt_penv = 1.0 - eff_pdep * d
+					else
+						local u = (ph - 0.12) / 0.88
+						local swell = 0.5 - 0.5 * cos(PI * (u ^ 0.85))
+						tgt_penv = 1.0 - eff_pdep * (1.0 - swell)
+					end
 				end
 			end
 			_cf[11] = _cf[11] + pump_slew * (tgt_penv - _cf[11])
-			bus_l = bus_l * _cf[11]
-			bus_r = bus_r * _cf[11]
+			_cf[21] = _cf[21] + filt_slew * (c.tgt_pump_ddry - _cf[21])
+			local p_gain = _cf[11]
+			local drum_keep = _cf[21] * clamp(d_gate * 1.28, 0.0, 1.0)
+			local sub_keep  = _cf[21] * clamp(0.45 + d_gate * 0.85, 0.0, 1.0)
+			local band_pgain = p_gain + drum_keep * (1.0 - p_gain)
+			local sub_pgain  = p_gain + sub_keep * (1.0 - p_gain)
+			local bus_l = (band_l * band_pgain + sub_l * sub_pgain) * c.proc_dry + send_l * p_gain
+			local bus_r = (band_r * band_pgain + sub_r * sub_pgain) * c.proc_dry + send_r * p_gain
 
 			_ms[8] = _ms[8] + c.pump_inc
 			if _ms[8] >= 1.0 then _ms[8] = _ms[8] - 1.0 end
+			_ms[13] = _ms[13] + c.beat_inc
+			if _ms[13] >= c.bar_beats then _ms[13] = _ms[13] - c.bar_beats end
 
 			local mix_l = raw_l * c.mix_dry + bus_l * c.mix_wet
 			local mix_r = raw_r * c.mix_dry + bus_r * c.mix_wet
