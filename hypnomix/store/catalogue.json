@@ -4122,6 +4122,44 @@
       "rating": 4.6,
       "popularity": 82,
       "reviews": 1240
+    },
+    {
+      "id": "starlight-shimmer",
+      "name": "Starlight Shimmer",
+      "kind": "effect",
+      "category": "effect",
+      "plugin_type": "Reverb & Space",
+      "tags": [
+        "reverb",
+        "shimmer",
+        "ambient",
+        "space",
+        "pad"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "vendor": "Chaos Audio",
+      "licence": "freeware",
+      "open_source": false,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://chaosaudio.com/products/starlight",
+      "about": "Night Sky shimmer reverb plugin derived from the Stratus hardware pedal, adding octave-lifted ethereal tails to melodic dubstep pads, swells, and ambient atmospheres.",
+      "source": {
+        "type": "page",
+        "note": "Download the free macOS Starlight plugin (Starlight.component / VST3) from chaosaudio.com."
+      },
+      "method": "page",
+      "size": "5 MB",
+      "rating": 4.8,
+      "popularity": 84,
+      "reviews": 760
     }
   ]
 }

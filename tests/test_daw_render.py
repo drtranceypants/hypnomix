@@ -194,3 +194,65 @@ def test_stft_unmasking_reduces_1_to_4khz_pad_energy_when_host_vocal_tone_presen
     assert e_with_host < e_no_host - 2.0, (
         f"Expected STFT unmasking to cut 1-4 kHz pad energy: no_host={e_no_host:.2f} dB, with_host={e_with_host:.2f} dB"
     )
+
+
+def test_enforce_bass_mono_ms_collapses_sub120_side_preserves_highs():
+    """<120 Hz M/S Bass-Mono removes out-of-phase sub Side energy while keeping >120 Hz stereo width."""
+    sr = 48000
+    t = np.arange(sr * 2, dtype=np.float64) / sr
+
+    # Construct a stereo signal with:
+    # - 60 Hz inverted (100% Side) sub content -> should be crushed below 120 Hz
+    # - 1200 Hz wide stereo (out-of-phase L/R) -> should stay wide
+    # - 55 Hz mono Mid content -> should remain untouched
+    mid_sub = 0.35 * np.sin(2.0 * np.pi * 55.0 * t)
+    side_sub = 0.30 * np.sin(2.0 * np.pi * 60.0 * t)
+    side_hi = 0.25 * np.sin(2.0 * np.pi * 1200.0 * t)
+
+    stereo = np.stack([mid_sub + side_sub + side_hi, mid_sub - side_sub - side_hi], axis=1)
+    processed = DREN.enforce_bass_mono_ms(stereo, sr=sr, crossover_hz=120.0)
+
+    # Side channel below 90 Hz must be heavily attenuated (>= 18 dB reduction)
+    side_before = 0.5 * (stereo[:, 0] - stereo[:, 1])
+    side_after = 0.5 * (processed[:, 0] - processed[:, 1])
+    side_before_lo = _band_rms_db(np.stack([side_before, side_before], axis=1), sr, 35.0, 90.0)
+    side_after_lo = _band_rms_db(np.stack([side_after, side_after], axis=1), sr, 35.0, 90.0)
+    assert (side_before_lo - side_after_lo) >= 18.0, (
+        f"Expected >= 18 dB sub-90 Hz side cut, got {side_before_lo - side_after_lo:.2f} dB"
+    )
+
+    # Side channel at 1200 Hz must be preserved (< 0.5 dB change)
+    side_before_hi = _band_rms_db(np.stack([side_before, side_before], axis=1), sr, 900.0, 1600.0)
+    side_after_hi = _band_rms_db(np.stack([side_after, side_after], axis=1), sr, 900.0, 1600.0)
+    assert abs(side_before_hi - side_after_hi) < 0.5
+
+    # Mid channel must be bit-identical (zero phase smear on mono sum)
+    mid_before = 0.5 * (stereo[:, 0] + stereo[:, 1])
+    mid_after = 0.5 * (processed[:, 0] + processed[:, 1])
+    assert np.allclose(mid_before, mid_after, atol=1e-10)
+
+
+def test_align_sub_phase_to_host_fixes_inverted_and_delayed_sub():
+    """Sub-to-Host phase alignment flips inverted polarity and corrects sub-6 ms lag for constructive sum."""
+    sr = 48000
+    t = np.arange(sr * 2, dtype=np.float64) / sr
+    # Host has 65 Hz bass fundamental
+    host_mono = 0.4 * np.sin(2.0 * np.pi * 65.0 * t)
+    host_stereo = np.stack([host_mono, host_mono], axis=1)
+
+    # Case 1: Inverted polarity + 2.5 ms lag (120 samples) -> strongly destructive sum before alignment
+    lag_samples = 120
+    sub_mono = -0.35 * np.sin(2.0 * np.pi * 65.0 * (t - lag_samples / sr))
+    sub_stereo = np.stack([sub_mono, sub_mono], axis=1)
+
+    aligned, meta = DREN.align_sub_phase_to_host(sub_stereo, host_stereo, sr=sr, low_hz=120.0, max_shift_ms=6.0)
+    assert meta["applied"] is True
+    assert meta["corr_after"] > 0.90, f"Expected strong positive correlation after align, got {meta}"
+    assert meta["corr_after"] > meta["corr_before"] + 0.5
+
+    # Combined sum RMS with host must be louder after alignment (constructive interference)
+    sum_before_rms = float(np.sqrt(np.mean((host_stereo + sub_stereo) ** 2)))
+    sum_after_rms = float(np.sqrt(np.mean((host_stereo + aligned) ** 2)))
+    assert sum_after_rms > sum_before_rms * 1.4, (
+        f"Expected constructive sum boost: before={sum_before_rms:.4f}, after={sum_after_rms:.4f}"
+    )

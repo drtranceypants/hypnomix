@@ -1148,9 +1148,9 @@
       const baseDb = trRole === 'pad' ? -18 : -15;
       await writeCurve('gain', curves.sidechain_duck_db, (db) => Math.round((Math.max(-10, Math.min(0, db)) + baseDb) * 100) / 100);
     }
-    // Reverb wash mix on Pad / Risers (prefer ValhallaSupermassive / Reverb Mix over synth internal mix)
+    // Reverb wash mix on Pad / Risers (prefer Starlight Shimmer / ValhallaSupermassive / Reverb Mix over synth internal mix)
     if (curves.reverb_wash_send && (trRole === 'pad' || trRole === 'riser')) {
-      const mixCtrl = pickControlObj(/supermassive.*mix|reverb.*mix/i)
+      const mixCtrl = pickControlObj(/starlight.*mix|supermassive.*mix|reverb.*mix/i)
         || pickControlObj(/\bmix\b|wet|dry\/wet/i);
       if (mixCtrl) {
         await writeCurve(mixCtrl, curves.reverb_wash_send, (v, cMin, cMax) => {
@@ -1312,7 +1312,7 @@
           const synthDrumsFallback = _findAvailablePlugin(availInstruments, [/roli\s*studio\s*drums/i, /ace\s*fluid\s*synth/i, /bloom\s*drum/i]);
           const fxBassSplit = _findPluginFromPalette(availFx, selectedChain, ['color_fx'], [/bass\s*rift/i]);
           const fxFilter = _findPluginFromPalette(availFx, selectedChain, ['filter_fx'], [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i, /volcano/i]);
-          const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/valhalla\s*supermassive/i, /valhalla\s*vintage/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
+          const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/starlight/i, /valhalla\s*supermassive/i, /valhalla\s*vintage/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
           const fxGate = _findPluginFromPalette(availFx, selectedChain, ['sidechain_fx'], [/gate-?12/i, /shaperbox/i, /lfotool/i, /kickstart/i]);
 
           // Pre-fetch valid built-in drum kit SF2 (gen:kit:dub / gen:kit:punchy / gen:kit:clean)

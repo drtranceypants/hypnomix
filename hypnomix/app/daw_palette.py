@@ -357,6 +357,14 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
     },
     # --- Free / Open-Source FX ---
     {
+        "key": "starlight_shimmer",
+        "name": "Starlight Shimmer",
+        "tier": "free",
+        "licensed": False,
+        "category": "space_fx",
+        "patterns": ["starlight shimmer", "chaos audio: starlight", "starlight"],
+    },
+    {
         "key": "valhalla_supermassive",
         "name": "ValhallaSupermassive",
         "tier": "free",
@@ -558,6 +566,18 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "why": (
             "Open-source hybrid synth with 12 oscillator engines, dual filters, and deep "
             "modulation for clean subs, Reeses, and lush pads."
+        ),
+    },
+    "starlight_shimmer": {
+        "id": "starlight_shimmer",
+        "name": "Starlight Shimmer",
+        "license": "Freeware",
+        "url": "https://chaosaudio.com/products/starlight",
+        "roles": ["space_fx"],
+        "genres": ["dubstep", "ambient", "synthwave", "dnb", "lofi"],
+        "why": (
+            "Chaos Audio Night Sky shimmer reverb plugin for octave-lifted ethereal "
+            "pads, melodic dubstep breakdowns, and lush ambient swells."
         ),
     },
     "valhalla_supermassive": {
@@ -1007,6 +1027,12 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
                 "stock",
                 "Ableton Live Suite Hybrid Reverb blends convolution + shimmer algorithm for pro washouts",
                 "Hybrid Reverb Shimmer Mode, 5.5s Decay, Send 0.05->0.72->0.0",
+            ),
+            (
+                "starlight_shimmer",
+                "free",
+                "Chaos Audio Night Sky shimmer reverb for ethereal octave-lifted melodic dubstep pads & breakdown swells",
+                "Night Sky Shimmer, Warm Tail, 32% Mix -> Hard-Cut 0% on Drop",
             ),
             (
                 "valhalla_supermassive",

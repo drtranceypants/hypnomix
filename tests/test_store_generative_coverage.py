@@ -57,6 +57,7 @@ class StoreGenerativeCoverageTests(unittest.TestCase):
             "valhalla-supermassive": ("ValhallaSupermassive", "Reverb & Space", False),
             "valhalla-freq-echo": ("ValhallaFreqEcho", "Delay & Echo", False),
             "valhalla-space-modulator": ("ValhallaSpaceModulator", "Modulation & Stereo", False),
+            "starlight-shimmer": ("Starlight Shimmer", "Reverb & Space", False),
         }
         for item_id, (name, plugin_type, is_oss) in expected.items():
             it = C.get(item_id)

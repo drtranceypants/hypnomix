@@ -38,6 +38,8 @@ except Exception:  # pragma: no cover - optional accelerator
 DEFAULT_SR = 48000
 DEFAULT_HOST_LUFS = -16.0
 PEAK_CEILING_DBFS = -1.5
+BASS_MONO_CROSSOVER_HZ = 120.0
+PHASE_ALIGN_MAX_SHIFT_MS = 6.0
 
 # Strictly relative to host song integrated LUFS so stems blend smoothly underneath
 ROLE_LUFS_OFFSETS_DB: dict[str, float] = {
@@ -1011,17 +1013,168 @@ def unmask_stem_stft(
     return out
 
 
+def enforce_bass_mono_ms(
+    stereo: np.ndarray,
+    sr: int = DEFAULT_SR,
+    crossover_hz: float = BASS_MONO_CROSSOVER_HZ,
+) -> np.ndarray:
+    """Zero-phase Mid/Side Bass-Mono crossover: removes Side (L-R) energy below `crossover_hz`
+    while leaving Mid (L+R) untouched across the entire spectrum and preserving >crossover_hz width.
+    """
+    buf = np.asarray(stereo, dtype=np.float64)
+    if buf.size == 0 or buf.ndim != 2 or buf.shape[1] != 2:
+        return buf.copy()
+    n = buf.shape[0]
+    nyq = 0.5 * float(sr)
+    fc = float(np.clip(crossover_hz, 20.0, nyq * 0.45))
+
+    mid = 0.5 * (buf[:, 0] + buf[:, 1])
+    side = 0.5 * (buf[:, 0] - buf[:, 1])
+
+    # sosfiltfilt needs at least padlen + 1 samples (for 2nd-order SOS, padlen = 9)
+    if n < 32 or float(np.max(np.abs(side))) < 1e-12:
+        return buf.copy()
+
+    sos_hp = signal.butter(2, fc / nyq, btype="highpass", output="sos")
+    side_hp = signal.sosfiltfilt(sos_hp, side)
+
+    out = np.empty_like(buf, dtype=np.float64)
+    out[:, 0] = mid + side_hp
+    out[:, 1] = mid - side_hp
+    return out
+
+
+def align_sub_phase_to_host(
+    stem_stereo: np.ndarray,
+    host_stereo: np.ndarray | None,
+    sr: int = DEFAULT_SR,
+    low_hz: float = BASS_MONO_CROSSOVER_HZ,
+    max_shift_ms: float = PHASE_ALIGN_MAX_SHIFT_MS,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Align a low-end stem (`sub_bass`) to the host song's `<low_hz` low end via
+    cross-correlation polarity (+1/-1) and sub-6 ms integer-sample lag optimization so
+    added sub energy sums constructively with the host bass/kick rather than cancelling.
+    """
+    meta: dict[str, Any] = {
+        "applied": False,
+        "polarity": 1,
+        "shift_samples": 0,
+        "shift_ms": 0.0,
+        "corr_before": 0.0,
+        "corr_after": 0.0,
+    }
+    buf = np.asarray(stem_stereo, dtype=np.float64)
+    if host_stereo is None or buf.size == 0 or buf.ndim != 2 or buf.shape[1] != 2:
+        return buf.copy(), meta
+
+    n = buf.shape[0]
+    if n < 64:
+        return buf.copy(), meta
+
+    host = np.asarray(host_stereo, dtype=np.float64)
+    if host.shape[0] > n:
+        host = host[:n]
+    elif host.shape[0] < n:
+        host = np.vstack([host, np.zeros((n - host.shape[0], 2), dtype=np.float64)])
+
+    stem_mono = 0.5 * (buf[:, 0] + buf[:, 1])
+    host_mono = 0.5 * (host[:, 0] + host[:, 1])
+
+    nyq = 0.5 * float(sr)
+    lo = max(20.0, 28.0) / nyq
+    hi = min(float(low_hz), nyq * 0.45) / nyq
+    if lo >= hi:
+        return buf.copy(), meta
+
+    sos_bp = signal.butter(2, [lo, hi], btype="bandpass", output="sos")
+    stem_low = signal.sosfiltfilt(sos_bp, stem_mono)
+    host_low = signal.sosfiltfilt(sos_bp, host_mono)
+
+    stem_norm = float(np.linalg.norm(stem_low))
+    host_norm = float(np.linalg.norm(host_low))
+    if stem_norm < 1e-5 or host_norm < 1e-5:
+        return buf.copy(), meta
+
+    denom = stem_norm * host_norm
+    corr_zero = float(np.dot(stem_low, host_low) / denom)
+    meta["corr_before"] = round(corr_zero, 4)
+    meta["corr_after"] = round(corr_zero, 4)
+
+    max_lag = min(int(round(max_shift_ms * sr / 1000.0)), n // 4)
+    if max_lag < 1:
+        return buf.copy(), meta
+
+    # Compute normalized cross-correlation over [-max_lag, +max_lag] via FFT
+    # Convention: positive lag `k` shifts stem forward (delays stem by k samples: out[k:] = buf[:n-k])
+    # Cap FFT window to first 12 seconds (~576k samples) for speed while still capturing multiple bars
+    win_n = min(n, int(sr * 12))
+    s_w = stem_low[:win_n]
+    h_w = host_low[:win_n]
+    w_denom = float(np.linalg.norm(s_w) * np.linalg.norm(h_w))
+    if w_denom < 1e-8:
+        return buf.copy(), meta
+
+    fft_n = 1 << (win_n + 2 * max_lag).bit_length()
+    H_f = np.fft.rfft(h_w, n=fft_n)
+    S_f = np.fft.rfft(s_w, n=fft_n)
+    xcorr = np.fft.irfft(H_f * np.conj(S_f), n=fft_n) / w_denom
+
+    # Gather lags -max_lag .. +max_lag
+    lags = np.arange(-max_lag, max_lag + 1, dtype=np.int64)
+    vals = np.empty(lags.size, dtype=np.float64)
+    for i, lag in enumerate(lags):
+        vals[i] = float(xcorr[lag % fft_n])
+
+    idx_pos = int(np.argmax(vals))
+    idx_neg = int(np.argmin(vals))
+    best_pos_corr = float(vals[idx_pos])
+    best_neg_corr = float(-vals[idx_neg])
+
+    if best_neg_corr > best_pos_corr:
+        best_pol = -1
+        best_lag = int(lags[idx_neg])
+        best_corr = best_neg_corr
+    else:
+        best_pol = 1
+        best_lag = int(lags[idx_pos])
+        best_corr = best_pos_corr
+
+    # Only apply when improvement over (polarity=+1, lag=0) is meaningful (> 0.03)
+    if best_corr <= corr_zero + 0.03:
+        return buf.copy(), meta
+
+    aligned = np.zeros_like(buf, dtype=np.float64)
+    if best_lag > 0:
+        aligned[best_lag:] = buf[: n - best_lag] * best_pol
+    elif best_lag < 0:
+        shift = -best_lag
+        aligned[: n - shift] = buf[shift:] * best_pol
+    else:
+        aligned[:] = buf * best_pol
+
+    meta.update({
+        "applied": True,
+        "polarity": int(best_pol),
+        "shift_samples": int(best_lag),
+        "shift_ms": round(float(best_lag * 1000.0 / sr), 3),
+        "corr_after": round(float(best_corr), 4),
+    })
+    return aligned, meta
+
+
 def auto_blend_stems(
     raw_stems: dict[str, np.ndarray],
     host_audio: np.ndarray | None = None,
     host_lufs: float = DEFAULT_HOST_LUFS,
     sr: int = DEFAULT_SR,
     ceiling_dbfs: float = PEAK_CEILING_DBFS,
+    bass_mono_hz: float = BASS_MONO_CROSSOVER_HZ,
 ) -> dict[str, dict[str, Any]]:
-    """Level every stem strictly relative to `host_lufs`, apply STFT spectral unmasking
+    """Level every stem strictly relative to `host_lufs`, enforce `<120 Hz` M/S bass-mono,
+    phase-align `sub_bass` to the host song's low end, apply STFT spectral unmasking
     to `pad` and `wobble_bass`, and apply the -1.5 dBFS soft ceiling limiter.
 
-    Returns `{role: {"audio": ndarray, "lufs": float, "target_lufs": float, "peak_dbfs": float}}`.
+    Returns `{role: {"audio": ndarray, "lufs": float, "target_lufs": float, "peak_dbfs": float, "bass_mono_hz": float, "phase_alignment": dict}}`.
     """
     results: dict[str, dict[str, Any]] = {}
     for role, stereo in raw_stems.items():
@@ -1037,6 +1190,27 @@ def auto_blend_stems(
         # STFT cross-adaptive spectral unmasking on pad & wobble_bass when host audio is present
         if host_audio is not None and role in ("pad", "wobble_bass"):
             buf = unmask_stem_stft(buf, host_audio, sr=sr, max_cut_db=6.0, f_lo=300.0, f_hi=4500.0)
+
+        # Native <120 Hz M/S Bass-Mono pass on every stem so low end is strictly mono-compatible
+        buf = enforce_bass_mono_ms(buf, sr=sr, crossover_hz=bass_mono_hz)
+
+        # Sub-to-Host low-end phase alignment on sub_bass when host audio is present
+        phase_meta: dict[str, Any] = {
+            "applied": False,
+            "polarity": 1,
+            "shift_samples": 0,
+            "shift_ms": 0.0,
+            "corr_before": 0.0,
+            "corr_after": 0.0,
+        }
+        if host_audio is not None and role == "sub_bass":
+            buf, phase_meta = align_sub_phase_to_host(
+                buf,
+                host_audio,
+                sr=sr,
+                low_hz=bass_mono_hz,
+                max_shift_ms=PHASE_ALIGN_MAX_SHIFT_MS,
+            )
 
         # True-peak soft ceiling limiter (-1.5 dBFS)
         buf = _soft_ceiling_limiter(buf, ceiling_dbfs=ceiling_dbfs)
@@ -1056,6 +1230,8 @@ def auto_blend_stems(
             "lufs": round(float(final_lufs), 2),
             "target_lufs": round(float(target_lufs), 2),
             "peak_dbfs": round(float(peak_dbfs), 2),
+            "bass_mono_hz": round(float(bass_mono_hz), 1),
+            "phase_alignment": phase_meta,
         }
     return results
 
@@ -1196,6 +1372,8 @@ def render_remix_stems(
             "lufs": item["lufs"],
             "target_lufs": item["target_lufs"],
             "peak_dbfs": item["peak_dbfs"],
+            "bass_mono_hz": item.get("bass_mono_hz", BASS_MONO_CROSSOVER_HZ),
+            "phase_alignment": item.get("phase_alignment"),
         })
 
     return {
@@ -1206,5 +1384,7 @@ def render_remix_stems(
         "bpm": round(float(bpm), 2),
         "bars": int(bars),
         "unmasked": host_audio is not None,
+        "bass_mono_hz": BASS_MONO_CROSSOVER_HZ,
+        "sub_phase_alignment": (blended.get("sub_bass") or {}).get("phase_alignment"),
         "stems": stems_out,
     }
