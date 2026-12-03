@@ -111,7 +111,8 @@ engine add-on, 0.3.0) is for Apple-silicon Macs only in 0.4.3 (Intel Mac and Win
 6. **Known problem:** in a render, a Live clip with more than two warp markers plays out of tune by a few tens of
    cents wherever a stretch between two markers is not at the recorded speed. The tuning checks can then flag notes
    in such clips that are fine in Live, so listen before approving a tuning fix there. Nothing is written into a
-   project by this. A fix is being tested.
+   project by this. Fixed in 1.0.1: looped clips, systems without Rubber Band and a failed Rubber Band read now keep
+   the pitch, and a clip that still cannot is named in the render report.
 7. **Not yet tried:** the automation page in a real browser on a real song, the harmony buttons in the Live device
    and the REAPER panel, sound through a real interface, and MPE with real controllers.
 
@@ -307,7 +308,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
 - **Offline render with many warp markers:** `render` stretches each segment between warp markers with Rubber Band
   (when installed), keeping pitch, landing hits (including markers on hits at +-20%) within 3 ms of their markers,
   and keeping held notes (196 Hz and 55 Hz bass) within 2 dB across joins (looped clips and systems without
-  Rubber Band fall back to varying-speed reads). Verified by unit tests on synthetic audio; not yet judged by ear on
+  Rubber Band keep the pitch too, through a phase vocoder per segment; the old varying-speed read is a last resort that
+  says so in the render report). Verified by unit tests on synthetic audio; not yet judged by ear on
   real songs.
 
 ### Why the review is the product

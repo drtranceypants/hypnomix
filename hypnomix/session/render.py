@@ -31,7 +31,7 @@ with several warp markers that bend the timing will drift between markers. Unwar
 Output is 32-bit float, so nothing clips. Write re-renders to a NEW folder: Live caches audio by file
 path and keeps playing the old audio if you overwrite a file it has loaded.
 """
-import argparse, concurrent.futures, gzip, heapq, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, collections, concurrent.futures, gzip, heapq, os, re, shutil, subprocess, sys, tempfile, threading, time
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -265,14 +265,31 @@ def cache_trim(cap_mb=None):
         return ix.trim(_cap_bytes(cap_mb))
 
 
-_STRETCH = {}
+_STRETCH = collections.OrderedDict()      # whole-file stretches, least recently used first
+_STRETCH_BYTES = [0]
+_STRETCH_MAX_BYTES = 512 * 1024 * 1024    # the oldest stretches are dropped past this total
+_STRETCH_LOCK = threading.Lock()          # segments render in a thread pool
+
+
+def _stretch_put(key, a):
+    with _STRETCH_LOCK:
+        old = _STRETCH.pop(key, None)
+        if old is not None:
+            _STRETCH_BYTES[0] -= old.nbytes
+        _STRETCH[key] = a
+        _STRETCH_BYTES[0] += a.nbytes
+        while _STRETCH_BYTES[0] > _STRETCH_MAX_BYTES and len(_STRETCH) > 1:
+            _, dropped = _STRETCH.popitem(last=False)
+            _STRETCH_BYTES[0] -= dropped.nbytes
 
 
 def stretched(src, k, SR):
     """Whole source file (mono) time-stretched by factor k (output = k x input length), pitch unchanged, at SR."""
     key = (str(src), round(k, 6), SR)
-    if key in _STRETCH:
-        return _STRETCH[key]
+    with _STRETCH_LOCK:
+        if key in _STRETCH:
+            _STRETCH.move_to_end(key)
+            return _STRETCH[key]
     from hypnomix.core import dsp
     a, sr = dsp.load(src)                  # falls back to ffmpeg for formats soundfile can't read (some .aif loops)
     a = a.mean(1)
@@ -291,7 +308,7 @@ def stretched(src, k, SR):
     if sr != SR:
         ratio = Fraction(SR / sr).limit_denominator(2000)
         a = resample_poly(a, ratio.numerator, ratio.denominator)   # sample-rate change only: pitch-neutral
-    _STRETCH[key] = a
+    _stretch_put(key, a)
     return a
 
 
@@ -318,7 +335,83 @@ def song_end(root):
     return end, strays
 
 
-def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
+def _xfade_join(items, n, xf):
+    """Lay (start, audio, body_len) pieces end to end into n samples. audio may run xf samples past its body: that
+    tail fades out under the next piece's first xf samples (equal power), so the timing of every piece stays exact."""
+    out = np.zeros(n, dtype=np.float64)
+    last = len(items) - 1
+    for i, (start, audio, body) in enumerate(items):
+        a = np.array(audio, dtype=np.float64)
+        f = min(xf, body)
+        if i > 0 and f > 0:
+            a[:f] *= np.sin(np.linspace(0.0, np.pi / 2.0, f))
+        if i < last and len(a) > body:
+            t = len(a) - body
+            a[body:] *= np.cos(np.linspace(0.0, np.pi / 2.0, t))
+        end = min(n, start + len(a))
+        if end > start:
+            out[start:end] += a[:end - start]
+    return out
+
+
+def _grab(srcm, a, b):
+    """srcm[a:b] with zeros where it runs outside the file."""
+    out = np.zeros(max(0, b - a), dtype=np.float32)
+    c0, c1 = max(0, a), min(len(srcm), b)
+    if c1 > c0:
+        out[c0 - a:c1 - a] = srcm[c0:c1]
+    return out
+
+
+def _vocoder_read(srcm, SR, sec, mb, cb, spb, n):
+    """Pitch-kept stretch along the markers without Rubber Band: each stretch between two markers goes through
+    librosa's phase vocoder on its own, joined with short equal-power crossfades. Exactly n samples."""
+    import librosa
+    xf = 512
+    ys = [0]
+    for b_ in mb:
+        if cb[0] < b_ < cb[-1]:
+            y = int(round((float(b_) - float(cb[0])) * spb * SR))
+            if ys[-1] + 64 <= y <= n - 64:
+                ys.append(y)
+    ys.append(n)
+    step = float(sec[-1] - sec[-2]) if len(sec) > 1 else 0.0
+    xs = [float(sec[y]) * SR if y < len(sec) else (float(sec[-1]) + step) * SR for y in ys]
+    items = []
+    for i in range(len(ys) - 1):
+        L = ys[i + 1] - ys[i]
+        rate = (xs[i + 1] - xs[i]) / L                        # source samples per output sample
+        ext = xf if i < len(ys) - 2 else 0
+        want = L + ext
+        a0 = int(round(xs[i]))
+        if rate <= 0:
+            raise ValueError("markers run backwards")
+        if abs(rate - 1.0) < 1e-3 or int(round(want * rate)) < 2048:
+            piece = np.interp(xs[i] + np.arange(want) * rate, np.arange(len(srcm)), srcm, left=0.0, right=0.0)
+        else:
+            chunk = _grab(srcm, a0, a0 + int(round(want * rate)))
+            st = librosa.effects.time_stretch(chunk, rate=rate)
+            piece = np.pad(st, (0, max(0, want - len(st))))[:want]
+        items.append((ys[i], piece, L))
+    return _xfade_join(items, n, xf)
+
+
+def _pitch_kept_read(srcm, SR, sec, ms, mb, cb, spb, n, warn, name):
+    """n samples along the markers with the pitch kept: Rubber Band when there, else (or if it fails) the phase
+    vocoder per segment; only if that also fails the old varying-speed read, with a warning."""
+    seg = _timemap_read(srcm, SR, sec, ms, mb, cb, spb, n, warn, name) if _HAVE_RB[0] else None
+    if seg is None:
+        try:
+            seg = _vocoder_read(srcm, SR, sec, mb, cb, spb, n)
+        except Exception as e_:
+            if warn is not None:
+                warn.append(f"{name}: could not keep the pitch along the warp markers ({type(e_).__name__}); "
+                            f"the pitch of this clip may be off")
+            seg = np.interp(sec * SR, np.arange(len(srcm)), srcm, left=0.0, right=0.0)
+    return seg
+
+
+def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len, warn=None, name=""):
     """The clip's source stretched along its warp markers with Rubber Band, pitch kept, or None when it cannot be
     done (a start before the file, a stretch too short to map): the caller then reads at varying speed.
     Stretches each segment between consecutive markers individually (with window padding and a short crossfade at
@@ -399,7 +492,10 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len):
                     rendered = list(ex.map(_render_seg, enumerate(segs)))
             else:
                 rendered = [_render_seg(it) for it in enumerate(segs)]
-    except Exception:
+    except Exception as e_:
+        if warn is not None:
+            warn.append(f"{name}: Rubber Band could not follow the warp markers ({type(e_).__name__}); "
+                        f"the pitch of this clip may be off")
         return None
     out = np.zeros(clip_len, dtype=np.float64)
     for i, (x0, oy0, oy1, ext_l, ext_r, seg) in enumerate(rendered):
@@ -547,9 +643,8 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
     clip_len = int(span_beats * spb * SR)
     if multi is not None:
         # many warp markers (transient-warped drums, edited takes): every stretch between two markers keeps
-        # its own timing. Stretched along the marker map with Rubber Band (pitch kept); without Rubber Band, for a
-        # looped clip or a file that cannot be mapped, read straight from the source at varying speed (timing
-        # exact, but the pitch moves with the speed of each stretch)
+        # its own timing. Stretched along the marker map with the pitch kept (Rubber Band, else a phase vocoder per
+        # segment); a looped clip is rendered pass by pass and joined at the loop seams
         try:
             from hypnomix.core import dsp
             srcy, _ = dsp.load(src, SR)
@@ -569,16 +664,46 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
             cb = ls + start_rel + eb
         lo_slope = (ms[1] - ms[0]) / max(1e-9, mb[1] - mb[0])
         hi_slope = (ms[-1] - ms[-2]) / max(1e-9, mb[-1] - mb[-2])
-        sec = np.interp(cb, mb, ms)
-        sec = np.where(cb < mb[0], ms[0] + (cb - mb[0]) * lo_slope, sec)       # Live extends the end segments
-        sec = np.where(cb > mb[-1], ms[-1] + (cb - mb[-1]) * hi_slope, sec)
-        if actual_pre > 0 and len(sec) and -1e-7 < sec[0] < 0.0:
-            sec = np.maximum(0.0, sec)
-        # more than two markers: always along the markers with Rubber Band when it is there (the pitch stays); a
-        # plain read at varying speed moves the pitch of every stretch that is not at the recorded speed
-        seg = _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len) if (not loop_on and _HAVE_RB[0]) else None
-        if seg is None:
-            seg = np.interp(sec * SR, np.arange(len(srcm)), srcm, left=0.0, right=0.0)
+
+        def sec_of(cbx, first=False):
+            sx = np.interp(cbx, mb, ms)
+            sx = np.where(cbx < mb[0], ms[0] + (cbx - mb[0]) * lo_slope, sx)       # Live extends the end segments
+            sx = np.where(cbx > mb[-1], ms[-1] + (cbx - mb[-1]) * hi_slope, sx)
+            if first and len(sx) and -1e-7 < sx[0] < 0.0:
+                sx = np.maximum(0.0, sx)
+            return sx
+
+        # more than two markers: always along the markers with the pitch kept (Rubber Band, else a phase vocoder
+        # per segment); a plain read at varying speed moves the pitch of every stretch that is not at the
+        # recorded speed and is only the last resort (with a warning)
+        cname = Path(src).name
+        wraps = np.flatnonzero(np.diff(cb) < 0) + 1 if (loop_on and le > ls) else []
+        if len(wraps) == 0:
+            sec = sec_of(cb, actual_pre > 0)
+            seg = _pitch_kept_read(srcm, SR, sec, ms, mb, cb, spb, clip_len, warn, cname)
+        else:
+            # looped: render each pass between loop jumps along the markers, then join them at the seams
+            xf = 256
+            bounds = [0] + [int(w) for w in wraps] + [clip_len]
+            runs = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
+            memo = {}
+            body_n = max([b - a for (a, b) in runs[1:]] + [0])
+
+            def render_run(i):
+                a, b = runs[i]
+                nxt = i < len(runs) - 1
+                n_i = b - a
+                if i > 0:
+                    if "body" not in memo:              # every later pass starts at the loop start: render it once
+                        n_r = body_n + xf
+                        cbx = cb[a] + np.arange(n_r) / (spb * SR)
+                        memo["body"] = _pitch_kept_read(srcm, SR, sec_of(cbx), ms, mb, cbx, spb, n_r, warn, cname)
+                    return (a, memo["body"][:n_i + (xf if nxt else 0)], n_i)
+                n_r = n_i + (xf if nxt else 0)
+                cbx = cb[a] + np.arange(n_r) / (spb * SR)
+                return (a, _pitch_kept_read(srcm, SR, sec_of(cbx, actual_pre > 0), ms, mb, cbx, spb, n_r, warn, cname), n_i)
+
+            seg = _xfade_join([render_run(i) for i in range(len(runs))], clip_len, xf)
     else:
         try:
             a = stretched(src, k, SR)        # pitch-preserving stretch of the whole source
