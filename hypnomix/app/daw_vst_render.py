@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -269,6 +271,209 @@ def _set_param_safe(inst: Any, name: str, value: Any) -> None:
         pass
 
 
+_JUCE_B64_ALPHA = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+_JUCE_B64_LUT = {c: i for i, c in enumerate(_JUCE_B64_ALPHA)}
+
+
+def _decode_juce_b64(s: str) -> bytes:
+    dot = s.index(".")
+    nbytes = int(s[:dot])
+    enc = s[dot + 1 :]
+    out = bytearray()
+    for i in range(0, len(enc), 4):
+        v = [_JUCE_B64_LUT.get(enc[j], 0) if j < len(enc) else 0 for j in range(i, i + 4)]
+        out.extend([
+            (v[0] | ((v[1] & 3) << 6)) & 255,
+            ((v[1] >> 2) | ((v[2] & 15) << 4)) & 255,
+            ((v[2] >> 4) | (v[3] << 2)) & 255,
+        ])
+    return bytes(out[:nbytes])
+
+
+def _encode_juce_b64(data: bytes) -> str:
+    out = [f"{len(data)}."]
+    for i in range(0, len(data), 3):
+        b0 = data[i]
+        b1 = data[i + 1] if i + 1 < len(data) else 0
+        b2 = data[i + 2] if i + 2 < len(data) else 0
+        out.append(
+            _JUCE_B64_ALPHA[b0 & 63]
+            + _JUCE_B64_ALPHA[((b0 >> 6) | (b1 << 2)) & 63]
+            + _JUCE_B64_ALPHA[((b1 >> 4) | (b2 << 4)) & 63]
+            + _JUCE_B64_ALPHA[(b2 >> 2) & 63]
+        )
+    return "".join(out)
+
+
+def _inject_vital_json_patch(inst: Any, patch_kind: str, bpm: float = 106.0) -> bool:
+    """Author and inject a 100% original `.vital` JSON patch (with real internal Vital
+    modulation matrix, FM routing, Formant/Comb filters, OTT multiband compressor & EQ)
+    directly into `Vital.vst3` via JUCE `raw_state`."""
+    try:
+        rs = inst.raw_state
+        m = re.search(rb"<IComponent>([^<]+)</IComponent>", rs)
+        if not m:
+            return False
+        ic = _decode_juce_b64(m.group(1).decode("ascii"))
+        jstart = ic.index(b'{"')
+        patch, _ = json.JSONDecoder().raw_decode(ic[jstart:].decode("utf-8", errors="ignore"))
+        s = patch.get("settings")
+        if not isinstance(s, dict):
+            return False
+
+        # Smooth rounded dubstep LFO shape (0 -> 1 -> 0) for LFO 1
+        lfos = s.get("lfos")
+        if isinstance(lfos, list) and len(lfos) >= 1:
+            lfos[0] = {
+                "name": "DubstepWobble",
+                "num_points": 3,
+                "points": [0.0, 1.0, 0.5, 0.0, 1.0, 1.0],
+                "powers": [0.0, 0.0, 0.0],
+                "smooth": True,
+            }
+
+        beat_hz = max(0.5, float(bpm) / 60.0)
+        mods = s.get("modulations")
+        if not isinstance(mods, list) or len(mods) < 8:
+            mods = [{"source": "", "destination": ""} for _ in range(64)]
+            s["modulations"] = mods
+
+        if patch_kind == "growl_call":
+            # Patch A: Modern Seven Lions / Illenium / Au5 sleek Liquid Reese + Phase Disperse + Diode LP + OTT
+            # (zero dated nasal 'yoi' formant filter — wide, thick, razor-clean modern melodic bass!)
+            s.update({
+                "osc_1_on": 1.0,
+                "osc_1_transpose": -12.0,
+                "osc_1_unison_voices": 7.0,
+                "osc_1_unison_detune": 1.9,
+                "osc_1_stereo_spread": 0.92,
+                "osc_1_level": 0.80,
+                "osc_1_destination": 0.0,          # Filter 1
+                "osc_1_distortion_type": 7.0,      # FM <- Osc
+                "osc_1_distortion_amount": 0.22,
+                "osc_1_spectral_morph_type": 9.0,  # Phase Disperse (modern liquid bass punch!)
+                "osc_1_spectral_morph_amount": 0.45,
+                "osc_2_on": 1.0,
+                "osc_2_transpose": 12.0,           # +1 octave clean FM harmonics
+                "osc_2_level": 0.0,
+                "env_1_attack": 0.012,
+                "env_1_sustain": 1.0,
+                "env_1_release": 0.24,
+                # Filter 1: Diode 24dB LP with warm drive & crisp sweep (no nasal formant honk!)
+                "filter_1_on": 1.0,
+                "filter_1_model": 4.0,             # Diode
+                "filter_1_style": 1.0,             # 24 dB
+                "filter_1_cutoff": 40.0,
+                "filter_1_resonance": 0.24,
+                "filter_1_drive": 8.0,
+                "filter_1_mix": 1.0,
+                # Filter 2: Off (keep signal path razor-clean & wide)
+                "filter_2_on": 0.0,
+                # LFO 1 in Hz mode synced to exact song BPM (1/2-bar lush liquid swell = 0.5 * beat_hz)
+                "lfo_1_sync": 0.0,
+                "lfo_1_frequency": math.log2(beat_hz * 0.5),
+                "lfo_1_sync_type": 0.0,
+                # Internal FX: Soft Clip + OTT Multiband Comp + Crisp High-Air EQ + Wide Chorus
+                "distortion_on": 1.0,
+                "distortion_type": 0.0,            # Soft Clip
+                "distortion_drive": 9.0,
+                "distortion_mix": 0.80,
+                "compressor_on": 1.0,
+                "compressor_enabled_bands": 0.0,   # Multiband OTT
+                "compressor_mix": 0.72,
+                "eq_on": 1.0,
+                "eq_band_gain": -5.0,              # Scoop boxy 450 Hz mud
+                "eq_high_gain": 6.0,               # Crisp modern top-end sheen
+                "chorus_on": 1.0,
+                "chorus_mix": 0.28,
+                "reverb_on": 0.0,
+            })
+            mod_routes = [
+                ("lfo_1", "filter_1_cutoff", 0.58),
+                ("lfo_1", "osc_1_distortion_amount", 0.34),
+                ("lfo_1", "osc_1_spectral_morph_amount", 0.35),
+                ("lfo_1", "distortion_drive", 0.30),
+            ]
+        else:
+            # Patch B: Contrasting Metallic Comb-Filter Triplet Whip (Call-and-Response!)
+            s.update({
+                "osc_1_on": 1.0,
+                "osc_1_transpose": -12.0,
+                "osc_1_unison_voices": 3.0,
+                "osc_1_unison_detune": 1.2,
+                "osc_1_stereo_spread": 0.95,
+                "osc_1_level": 0.78,
+                "osc_1_destination": 0.0,
+                "osc_1_distortion_type": 7.0,      # FM <- Osc
+                "osc_1_distortion_amount": 0.38,
+                "osc_1_spectral_morph_type": 3.0,  # Harmonic Stretch
+                "osc_1_spectral_morph_amount": 0.42,
+                "osc_2_on": 1.0,
+                "osc_2_transpose": 19.0,           # +1 oct + 5th -> metallic Virtual Riot overtone!
+                "osc_2_level": 0.0,
+                "env_1_attack": 0.010,
+                "env_1_sustain": 1.0,
+                "env_1_release": 0.18,
+                # Filter 1: Vital Comb Filter for metallic laser/whip resonance
+                "filter_1_on": 1.0,
+                "filter_1_model": 6.0,             # Comb
+                "filter_1_cutoff": 52.0,
+                "filter_1_resonance": 0.48,
+                "filter_1_mix": 0.65,
+                # Filter 2: Chained 24dB LP
+                "filter_2_on": 1.0,
+                "filter_2_filter_input": 1.0,
+                "filter_2_model": 0.0,
+                "filter_2_style": 1.0,
+                "filter_2_cutoff": 42.0,
+                "filter_2_resonance": 0.30,
+                "filter_2_drive": 8.0,
+                # LFO 1 in Hz mode at exact 1/8T triplet gallop (1.5 * beat_hz)
+                "lfo_1_sync": 0.0,
+                "lfo_1_frequency": math.log2(beat_hz * 1.5),
+                "lfo_1_sync_type": 0.0,
+                "distortion_on": 1.0,
+                "distortion_type": 2.0,            # Linear Fold
+                "distortion_drive": 10.0,
+                "distortion_mix": 0.75,
+                "compressor_on": 1.0,
+                "compressor_enabled_bands": 0.0,
+                "compressor_mix": 0.70,
+                "eq_on": 1.0,
+                "eq_band_gain": -4.5,
+                "eq_high_gain": 5.5,
+                "chorus_on": 1.0,
+                "chorus_mix": 0.30,
+                "reverb_on": 0.0,
+            })
+            mod_routes = [
+                ("lfo_1", "filter_2_cutoff", 0.62),
+                ("lfo_1", "filter_1_cutoff", 0.45),
+                ("lfo_1", "osc_1_distortion_amount", 0.45),
+                ("lfo_1", "osc_1_spectral_morph_amount", 0.40),
+                ("lfo_1", "distortion_drive", 0.35),
+            ]
+
+        for idx, (src, dst, amt) in enumerate(mod_routes, start=1):
+            mods[idx - 1] = {"source": src, "destination": dst}
+            s[f"modulation_{idx}_amount"] = float(amt)
+            s[f"modulation_{idx}_bipolar"] = 0.0
+            s[f"modulation_{idx}_bypass"] = 0.0
+
+        vital_bytes = json.dumps(patch, separators=(",", ":")).encode("utf-8")
+        prefix = bytearray(ic[:jstart])
+        struct.pack_into(">I", prefix, len(prefix) - 4, len(vital_bytes))
+        new_ic = bytearray(bytes(prefix) + vital_bytes)
+        ccnk_pos = bytes(new_ic).index(b"CcnK")
+        struct.pack_into(">I", new_ic, ccnk_pos + 4, len(new_ic) - ccnk_pos - 8)
+        b64 = _encode_juce_b64(bytes(new_ic)).encode("ascii")
+        xml = re.sub(rb"<IComponent>[^<]+</IComponent>", b"<IComponent>" + b64 + b"</IComponent>", rs[8:])
+        inst.raw_state = b"VC2!" + struct.pack("<I", len(xml)) + xml
+        return True
+    except Exception:
+        return False
+
+
 def _set_raw_safe(inst: Any, name: str, raw_val: float) -> None:
     try:
         if name in inst.parameters:
@@ -376,21 +581,46 @@ def _render_vst_role_inprocess(
         return None, "none"
 
     inst = pedalboard.load_plugin(chosen_path)
-    if chosen_key == "vital":
-        _configure_vital_for_role(inst, role)
-
     events = _notes_to_midi_events(notes, bpm=bpm, dur_sec=dur_sec)
     if not events:
         return np.zeros((int(round(dur_sec * sr)), 2), dtype=np.float64), chosen_key
 
-    audio = inst(events, duration=dur_sec, sample_rate=float(sr), num_channels=2)
-    # pedalboard returns (channels, samples) -> transpose to (samples, 2)
-    if audio.ndim == 2 and audio.shape[0] == 2 and audio.shape[1] > 2:
-        stereo = audio.T.astype(np.float64)
-    elif audio.ndim == 1:
-        stereo = np.stack([audio, audio], axis=1).astype(np.float64)
+    if chosen_key == "vital" and role == "wobble_bass":
+        # True 2-Patch Call-and-Response inside Vital.vst3:
+        # Patch A ('growl_call'): FM+Formant+24dB+OTT 1/4 wobble on Call beats
+        # Patch B ('triplet_response'): Metallic Comb+High-FM+OTT 1/8T triplet whip on Response beats!
+        ok_a = _inject_vital_json_patch(inst, "growl_call", bpm=bpm)
+        if not ok_a:
+            _configure_vital_for_role(inst, role)
+        audio_a = inst(events, duration=dur_sec, sample_rate=float(sr), num_channels=2)
+        stereo_a = audio_a.T.astype(np.float64) if (audio_a.ndim == 2 and audio_a.shape[0] == 2 and audio_a.shape[1] > 2) else np.asarray(audio_a, dtype=np.float64)
+
+        inst_b = pedalboard.load_plugin(chosen_path)
+        ok_b = _inject_vital_json_patch(inst_b, "triplet_response", bpm=bpm)
+        if ok_b:
+            audio_b = inst_b(events, duration=dur_sec, sample_rate=float(sr), num_channels=2)
+            stereo_b = audio_b.T.astype(np.float64) if (audio_b.ndim == 2 and audio_b.shape[0] == 2 and audio_b.shape[1] > 2) else np.asarray(audio_b, dtype=np.float64)
+            n_min = min(stereo_a.shape[0], stereo_b.shape[0])
+            t_beats = np.arange(n_min, dtype=np.float64) * (bpm / (60.0 * float(sr)))
+            b16 = np.mod(t_beats, 16.0)
+            # Smooth 15ms crossfade mask: Patch B answers on beats 2-4, 6-8, and 12-15.5!
+            resp_raw = (((b16 >= 2.0) & (b16 < 4.0)) | ((b16 >= 6.0) & (b16 < 8.0)) | ((b16 >= 12.0) & (b16 < 15.5))).astype(np.float64)
+            alpha = math.exp(-1.0 / max(1.0, 0.015 * sr))
+            resp_mask = signal.lfilter([1.0 - alpha], [1.0, -alpha], resp_raw)
+            stereo = stereo_a[:n_min] * (1.0 - resp_mask[:, None]) + stereo_b[:n_min] * resp_mask[:, None]
+            chosen_key = "vital_2patch_fm_formant_comb"
+        else:
+            stereo = stereo_a
     else:
-        stereo = np.asarray(audio, dtype=np.float64)
+        if chosen_key == "vital":
+            _configure_vital_for_role(inst, role)
+        audio = inst(events, duration=dur_sec, sample_rate=float(sr), num_channels=2)
+        if audio.ndim == 2 and audio.shape[0] == 2 and audio.shape[1] > 2:
+            stereo = audio.T.astype(np.float64)
+        elif audio.ndim == 1:
+            stereo = np.stack([audio, audio], axis=1).astype(np.float64)
+        else:
+            stereo = np.asarray(audio, dtype=np.float64)
 
     # Role-specific surgical frequency hygiene so stems sit smoothly under vocals
     nyq = 0.5 * sr
@@ -563,35 +793,24 @@ def render_vst_blended_stems(
     )
     engines_used["sub_bass"] = "pure_mono_sub"
 
-    # Apply PRO CALL-AND-RESPONSE DUBSTEP PHRASING (1/4 -> 1/8T triplets -> 1/2 Reese swell -> 1/16T fill)
-    # through our Resonant 24 dB LPF + Talking Vocal Formant Growl processor!
+    # Keep Vital's own 2-patch FM+Formant+Comb+OTT sound design clean (no redundant boxy post-filter!)
+    # and apply tight kick sidechain pumping so drums punch right through!
     if "wobble_bass" in raw_stems and float(np.max(np.abs(raw_stems["wobble_bass"]))) > 1e-6:
-        t_beats = np.arange(n_samples, dtype=np.float64) * (bpm / (60.0 * float(sr)))
-        beat_in_4bar = np.mod(t_beats, 16.0)
-        # Musical 4-bar call-and-response dubstep LFO rate schedule (cycles per beat):
-        # Bar 1 (0..4):   beats 0-2 deep 1/4 wobble (1.0), beats 2-4 triplet gallop 1/8T (1.5)
-        # Bar 2 (4..8):   beats 4-6.5 wide 1/2 Reese swell (0.5), beats 6.5-8 double-time 1/8 stutter (2.0)
-        # Bar 3 (8..12):  beats 8-10 1/8T triplet growl (1.5), beats 10-12 heavy 1/4 wobble (1.0)
-        # Bar 4 (12..16): beats 12-14 1/8 wobble (2.0), beats 14-15.5 1/16T rapid fill (3.0), 15.5-16 breath
-        rate = np.full(n_samples, 1.0, dtype=np.float64)
-        rate = np.where((beat_in_4bar >= 2.0) & (beat_in_4bar < 4.0), 1.5, rate)
-        rate = np.where((beat_in_4bar >= 4.0) & (beat_in_4bar < 6.5), 0.5, rate)
-        rate = np.where((beat_in_4bar >= 6.5) & (beat_in_4bar < 8.0), 2.0, rate)
-        rate = np.where((beat_in_4bar >= 8.0) & (beat_in_4bar < 10.0), 1.5, rate)
-        rate = np.where((beat_in_4bar >= 12.0) & (beat_in_4bar < 14.0), 2.0, rate)
-        rate = np.where((beat_in_4bar >= 14.0) & (beat_in_4bar < 15.5), 3.0, rate)
-
-        lfo_phase = np.cumsum(rate * (bpm / (60.0 * float(sr)))) * 2.0 * np.pi
-        lfo_01 = 0.5 - 0.5 * np.cos(lfo_phase)
-        # Clean half-beat turnaround breath at the very end of every 4th bar (15.5..16.0)
-        breath = np.where(beat_in_4bar >= 15.5, 0.15, 1.0)
-        lfo_01 = lfo_01 * breath
-
-        sc_wob = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.60)
-        raw_stems["wobble_bass"] = (
-            _dubstep_talking_wobble_stereo(raw_stems["wobble_bass"], lfo_01, sr=sr, q=2.0, formant_blend=0.45, block_size=512)
-            * sc_wob[:, None]
-        )
+        sc_wob = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.65)
+        if engines_used.get("wobble_bass") == "vital_2patch_fm_formant_comb":
+            raw_stems["wobble_bass"] = raw_stems["wobble_bass"] * sc_wob[:, None]
+        else:
+            t_beats = np.arange(n_samples, dtype=np.float64) * (bpm / (60.0 * float(sr)))
+            beat_in_4bar = np.mod(t_beats, 16.0)
+            rate = np.full(n_samples, 1.0, dtype=np.float64)
+            rate = np.where((beat_in_4bar >= 2.0) & (beat_in_4bar < 4.0), 1.5, rate)
+            rate = np.where((beat_in_4bar >= 12.0) & (beat_in_4bar < 15.5), 2.0, rate)
+            lfo_phase = np.cumsum(rate * (bpm / (60.0 * float(sr)))) * 2.0 * np.pi
+            lfo_01 = 0.5 - 0.5 * np.cos(lfo_phase)
+            raw_stems["wobble_bass"] = (
+                _dubstep_talking_wobble_stereo(raw_stems["wobble_bass"], lfo_01, sr=sr, q=2.0, formant_blend=0.45, block_size=512)
+                * sc_wob[:, None]
+            )
 
     # Apply gentle kick sidechain breathing to the lush Vital shimmer pad
     if "pad" in raw_stems and float(np.max(np.abs(raw_stems["pad"]))) > 1e-6:

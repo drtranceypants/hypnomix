@@ -2116,7 +2116,7 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     scan_sources = harmonic_sources if harmonic_sources else fallback_audio_sources
     if scan_sources:
         try:
-            mix, _dur = _load_and_sum_audio(scan_sources, sr=22050, max_tracks=6)
+            mix, _dur = _load_and_sum_audio(scan_sources, sr=22050, max_tracks=96)
             if mix is not None and mix.size > 0:
                 used_subbar = False
                 if DH is not None and hasattr(DH, "analyze_harmony_subbar"):
