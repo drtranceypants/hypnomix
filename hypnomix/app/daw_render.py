@@ -41,13 +41,13 @@ PEAK_CEILING_DBFS = -1.5
 BASS_MONO_CROSSOVER_HZ = 120.0
 PHASE_ALIGN_MAX_SHIFT_MS = 6.0
 
-# Strictly relative to host song integrated LUFS so stems are clearly musical without overpowering
+# Strictly relative to host song integrated LUFS: drums locked where approved, melodic/sub stems clearly audible
 ROLE_LUFS_OFFSETS_DB: dict[str, float] = {
     "drums": -9.5,
-    "sub_bass": -11.0,
-    "wobble_bass": -14.5,
-    "pad": -17.0,
-    "fx": -16.5,
+    "sub_bass": -7.0,
+    "wobble_bass": -8.0,
+    "pad": -10.0,
+    "fx": -12.0,
 }
 
 _STEM_FILENAMES: dict[str, str] = {
@@ -493,11 +493,13 @@ def _synth_mono_sub_bass(
     freq_smooth = _smooth_onepole(freq_target, glide_alpha)
 
     # Continuous phase accumulator -> zero clicks on pitch glide!
+    # Add warm 2nd/3rd harmonic saturation so sub translates clearly on both subwoofers & laptop speakers
     phase = np.cumsum(2.0 * np.pi * freq_smooth / sr)
-    mono = (np.sin(phase) + 0.08 * np.sin(2.0 * phase)) * amp_env
+    mono = (0.76 * np.sin(phase) + 0.22 * np.sin(2.0 * phase) + 0.08 * np.sin(3.0 * phase)) * amp_env
+    mono = np.tanh(mono * 1.25) / np.tanh(1.25)
 
-    # Strict 110 Hz 4th-order Butterworth LPF
-    sos_lpf = signal.butter(4, min(110.0 / (0.5 * sr), 0.95), btype="lowpass", output="sos")
+    # 4th-order Butterworth LPF at 165 Hz keeps sub focused while letting warm harmonics punch through
+    sos_lpf = signal.butter(4, min(165.0 / (0.5 * sr), 0.95), btype="lowpass", output="sos")
     mono = signal.sosfilt(sos_lpf, mono)
 
     # Cleanly sidechained to kick

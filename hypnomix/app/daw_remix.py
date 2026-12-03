@@ -2803,7 +2803,7 @@ def _gen_wobble_bass(
     for b in range(bars):
         sec = _section_at_bar(sections, b)
         role = sec["role"]
-        if role not in ("drop", "buildup", "verse", "breakdown"):
+        if role not in ("drop", "buildup", "verse", "breakdown", "intro"):
             continue
         o = b * 4.0
         rel_bar = b - sec["start_bar"]
