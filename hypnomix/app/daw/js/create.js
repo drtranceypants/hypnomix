@@ -269,6 +269,9 @@
         body: JSON.stringify({
           mode, engine, prompt, style, bpm, root, scale, bars, instrument, energy, swing,
           seed: prompt + '|' + Date.now(),
+          /* This panel runs only inside HypnoMix Studio: say so, or the server falls back to the DAW picked in
+             Setup and refuses a person who picked REAPER there. */
+          daw: 'ardour',
         }),
       });
       const data = await res.json().catch(() => ({}));
