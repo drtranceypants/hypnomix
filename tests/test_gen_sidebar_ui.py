@@ -1174,10 +1174,10 @@ async function runScenario() {
 }
 """
         res = _run_node_harness(scenario)
-        self.assertEqual(res["defaultDeliveryMode"], "blended_stems")
-        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["blended_stems", "live_midi"])
-        self.assertIn("Blended Audio Stems", res["deliveryBtns"][0]["text"])
-        self.assertIn("session_import_audio", res["hintText"])
+        self.assertEqual(res["defaultDeliveryMode"], "vst_stems")
+        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["vst_stems", "blended_stems", "local_ai_audio", "live_midi"])
+        self.assertIn("Pro VST3 Stems", res["deliveryBtns"][0]["text"])
+        self.assertIn("Vital", res["hintText"])
 
         # Sub-bar harmonic fields forwarded from blueprint into /api/daw/remix/build
         bb = res["buildBody"]

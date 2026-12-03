@@ -588,6 +588,25 @@ def _viterbi_decode(
     return path
 
 
+def quantize_midi_to_scale(
+    pitch: int,
+    root_pc: int,
+    ivs: list[int] | tuple[int, ...],
+) -> int:
+    """Snap a MIDI pitch to the nearest note in the `(root_pc, ivs)` diatonic scale.
+    Eliminates half-step clashes (e.g. B natural in Bb Minor).
+    """
+    scale_pcs = {(int(root_pc) + int(iv)) % 12 for iv in (ivs or (0, 2, 3, 5, 7, 8, 10))}
+    p = int(pitch)
+    if (p % 12) in scale_pcs:
+        return p
+    for delta in (1, -1, 2, -2, 3, -3):
+        cand = p + delta
+        if (cand % 12) in scale_pcs:
+            return cand
+    return p
+
+
 def analyze_harmony_subbar(
     y_harm: np.ndarray,
     y_bass: np.ndarray | None,
@@ -595,6 +614,7 @@ def analyze_harmony_subbar(
     bpm: float | None = None,
     bars: int | None = None,
     cap_bars: bool = False,
+    strict_key_lock: bool = True,
 ) -> dict[str, Any]:
     """Run full V4 beat-aligned half-bar harmonic analysis and direct bassline extraction."""
     y_harm_mono = _to_mono(y_harm)
@@ -673,16 +693,39 @@ def analyze_harmony_subbar(
     root_pc, root_name, scale_name, ivs = _estimate_global_key(chroma, rms)
     scale_pcs = {(root_pc + iv) % 12 for iv in ivs}
 
+    if strict_key_lock:
+        for bn in bass_midi_notes:
+            if isinstance(bn, dict) and "pitch" in bn:
+                q_p = quantize_midi_to_scale(int(bn["pitch"]), root_pc, ivs)
+                bn["pitch"] = q_p
+                bn["pc"] = q_p % 12
+        half_bar_bass_pc = [
+            (quantize_midi_to_scale(36 + int(pc), root_pc, ivs) % 12) if pc is not None else None
+            for pc in half_bar_bass_pc
+        ]
+
     # Build 72 chord templates
     templates = _build_chord_templates()
     n_states = len(templates)
     template_mat = np.stack([t[2] for t in templates], axis=0)  # (72, 12)
     template_priors = np.asarray([t[3] for t in templates], dtype=np.float64)
     state_roots = np.asarray([t[0] for t in templates], dtype=np.int32)
-    diatonic_bonus = np.asarray(
-        [0.015 if set(t[4]).issubset(scale_pcs) else 0.0 for t in templates],
-        dtype=np.float64,
-    )
+    if strict_key_lock:
+        diatonic_scores = []
+        for t in templates:
+            tones_set = set(t[4])
+            if tones_set.issubset(scale_pcs):
+                diatonic_scores.append(0.06)
+            else:
+                out_count = len(tones_set - scale_pcs)
+                root_pen = -0.30 if t[0] not in scale_pcs else 0.0
+                diatonic_scores.append(root_pen - 0.12 * out_count)
+        diatonic_bonus = np.asarray(diatonic_scores, dtype=np.float64)
+    else:
+        diatonic_bonus = np.asarray(
+            [0.015 if set(t[4]).issubset(scale_pcs) else 0.0 for t in templates],
+            dtype=np.float64,
+        )
 
     # First pass: pool RMS & chroma per half-bar anchored to downbeat_offset_sec
     hb_rms_list: list[float] = []

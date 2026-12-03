@@ -1188,8 +1188,9 @@ def auto_blend_stems(
             buf *= _db_to_lin(gain_db)
 
         # STFT cross-adaptive spectral unmasking on pad & wobble_bass when host audio is present
+        # (gentle 3.5 dB ceiling prevents phasey halos while still opening a clean vocal pocket)
         if host_audio is not None and role in ("pad", "wobble_bass"):
-            buf = unmask_stem_stft(buf, host_audio, sr=sr, max_cut_db=6.0, f_lo=300.0, f_hi=4500.0)
+            buf = unmask_stem_stft(buf, host_audio, sr=sr, max_cut_db=3.5, f_lo=450.0, f_hi=4200.0)
 
         # Native <120 Hz M/S Bass-Mono pass on every stem so low end is strictly mono-compatible
         buf = enforce_bass_mono_ms(buf, sr=sr, crossover_hz=bass_mono_hz)

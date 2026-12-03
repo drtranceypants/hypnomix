@@ -68,14 +68,24 @@
 
   const DELIVERY_MODES = [
     {
+      id: 'vst_stems',
+      label: 'Pro VST3 Stems (Vital/Starlight) ★',
+      desc: 'Renders stems headlessly through real installed Vital/Surge/OB-Xd + Starlight Shimmer, strict key-lock, <120 Hz M/S Bass-Mono, LUFS match & STFT vocal unmasking.',
+    },
+    {
       id: 'blended_stems',
-      label: 'Blended Audio Stems ★',
-      desc: 'Renders studio-grade curated dubstep patches, auto-LUFS-matches & spectrally unmasks them to your song, and imports clean WAV stems via session_import_audio.',
+      label: 'Fast DSP Stems',
+      desc: 'Fast pure-DSP stems with strict key-lock, <120 Hz M/S Bass-Mono, LUFS match & STFT vocal unmasking (no VST3 host required).',
+    },
+    {
+      id: 'local_ai_audio',
+      label: 'Local AI Audio (Experimental)',
+      desc: 'Experimental local audio-conditioned AI model (ACE-Step 1.5 / MusicGen-Melody / Stable Audio) conditioned on your song audio.',
     },
     {
       id: 'live_midi',
       label: 'Live MIDI + Synth Folders',
-      desc: 'Creates editable MIDI tracks + foldable A/B synth folders (best when you want to tweak notes or pick custom VST presets).',
+      desc: 'Creates editable MIDI tracks + foldable A/B synth folders (Vital, Surge XT, Equator2 MPE, Starlight Shimmer).',
     },
   ];
 
@@ -144,7 +154,7 @@
       wobble_rate: 'Dynamic',
       mpe_enabled: true,
       grouped_alternatives: true,
-      delivery_mode: 'blended_stems',
+      delivery_mode: 'vst_stems',
     },
   };
 
@@ -1188,9 +1198,14 @@
       || null;
     const selectedChain = (paletteReport && paletteReport.recommendation && paletteReport.recommendation.selected_chain) || null;
 
-    // ── V4 Studio-Blended Audio Stems path: render LUFS-matched & spectrally unmasked WAVs and import via session_import_audio ──
+    // ── V5 Studio-Blended Audio Stems path (Pro VST3 / Fast DSP / Experimental Local AI Audio) ──
+    const isStemDelivery = (
+      state.prefs.delivery_mode === 'vst_stems' ||
+      state.prefs.delivery_mode === 'blended_stems' ||
+      state.prefs.delivery_mode === 'local_ai_audio'
+    );
     const canImportBlendedStems = !!(
-      state.prefs.delivery_mode === 'blended_stems' &&
+      isStemDelivery &&
       HX.mcp &&
       HX.mcp.connected &&
       typeof HX.mcp.call === 'function' &&
@@ -1201,7 +1216,11 @@
     if (canImportBlendedStems) {
       return (async () => {
         state.busy = true;
-        state.busyLabel = 'Rendering studio-blended WAV stems & matching LUFS…';
+        state.busyLabel = state.prefs.delivery_mode === 'local_ai_audio'
+          ? 'Running experimental Local AI Audio model…'
+          : (state.prefs.delivery_mode === 'vst_stems'
+            ? 'Rendering Pro VST3 stems (Vital + Starlight) & matching LUFS…'
+            : 'Rendering studio-blended WAV stems & matching LUFS…');
         state.error = '';
         state.notice = '';
         render();
@@ -1219,13 +1238,23 @@
             });
           });
 
+          const renderEngine = state.prefs.delivery_mode === 'local_ai_audio'
+            ? 'local_ai'
+            : (state.prefs.delivery_mode === 'vst_stems' ? 'vst3' : 'dsp');
+
           const res = await apiPost('/api/daw/remix/render_stems', {
             remix: state.remix,
+            render_engine: renderEngine,
             host_audio_paths: hostAudioPaths,
             session_dir: sources.session_dir || undefined,
             bpm: targetBpm,
             daw: state.activeDaw || 'ardour',
           });
+
+          if (res && res.needs_install) {
+            state.notice = res.message || 'Install a local AI audio model (ACE-Step 1.5 or MusicGen-Melody) to use Experimental Local AI Audio mode.';
+            return 0;
+          }
 
           const stems = Array.isArray(res && res.stems) ? res.stems : [];
           const stemPaths = stems.map((st) => st && st.path).filter(Boolean);

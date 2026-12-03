@@ -2487,6 +2487,20 @@ def handle_get(path, q, token):
     if path == "/api/daw/remix/status":
         from hypnomix.app import daw_remix as DR
         return 200, DR.get_remix_status(daw_name=_generative_daw_param(q))
+    if path == "/api/daw/remix/ai_audio_status":
+        from hypnomix.app import daw_remix as DR
+        allowed, active_daw = DR.is_generative_allowed(_generative_daw_param(q))
+        if not allowed:
+            return 403, {"ok": False, "error": _REAPER_GENERATIVE_ERROR, "disabled_for_daw": active_daw or "reaper"}
+        from hypnomix.app import daw_ai_audio as DAA
+        from hypnomix.app import daw_vst_render as DVR
+        st = DAA.get_local_ai_audio_status()
+        st["vst3_ready"] = bool(DVR.find_pedalboard_python() and (DVR.find_plugin_path("vital") or DVR.find_plugin_path("surge_xt") or DVR.find_plugin_path("ob_xd")))
+        st["equator2_presets_sample"] = {
+            "pad": DVR.scan_equator2_presets("pad", limit=4),
+            "wobble_bass": DVR.scan_equator2_presets("wobble_bass", limit=4),
+        }
+        return 200, st
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD
         return DGD.handle_get(path, q)

@@ -1386,50 +1386,170 @@ def _normalize_audio_sources(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+_ARDOUR_SUPERCLOCK_HZ = 282240000.0
+
+
+def _parse_ardour_time_sec(raw: str | None) -> float | None:
+    """Parse an Ardour 8/9 superclock timestamp like 'a5112271920' or 'a5112271920@a0'."""
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if s.startswith("a"):
+        s = s[1:]
+    try:
+        return float(int(s)) / _ARDOUR_SUPERCLOCK_HZ
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Read an Ardour/HypnoMix session's `.ardour` playlist so looped regions (e.g. 8-bar
+    guitar loops tiled 18x across a 4-minute song) are placed at every real timeline offset.
+    Returns `(harmonic_sources, drum_sources)`.
+    """
+    sdir = Path(str(session_dir)).expanduser()
+    if not sdir.is_dir():
+        return [], []
+    candidates = sorted(
+        list(sdir.glob("*.autosave.ardour")) + list(sdir.glob("*.ardour")),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if not candidates:
+        return [], []
+    audio_dirs = list(sdir.glob("interchange/*/audiofiles"))
+    if not audio_dirs:
+        return [], []
+    audio_dir = audio_dirs[0]
+
+    try:
+        root = ET.parse(str(candidates[0])).getroot()
+    except Exception:
+        return [], []
+
+    src_map: dict[str, Path] = {}
+    for src in root.findall(".//Source"):
+        sid = src.attrib.get("id")
+        sname = src.attrib.get("name")
+        if sid and sname:
+            cand = audio_dir / sname
+            if cand.exists():
+                src_map[sid] = cand
+
+    harm_primary: list[dict[str, Any]] = []
+    harm_fallback: list[dict[str, Any]] = []
+    drum_sources: list[dict[str, Any]] = []
+
+    for pl in root.findall(".//Playlist"):
+        pl_name = str(pl.attrib.get("name") or "")
+        low = pl_name.lower()
+        if any(v in low for v in ("vocal", "vox", "harm", "lead", "choir", "sing", "breath", "click", "01_dubstep", "02_mono", "03_melodic", "04_atmospheric", "05_risers")):
+            continue
+        is_drum = any(d in low for d in ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "tom"))
+        is_primary_harm = any(h in low for h in ("bass", "piano", "key", "rhodes", "wurli", "organ", "guitar", "gtr", "acoustic"))
+        is_secondary_harm = any(h in low for h in ("synth", "pad", "equator", "string", "chord", "vital", "surge"))
+
+        regs = pl.findall("./Region")
+        if not regs:
+            continue
+
+        target_list: list[dict[str, Any]] | None = None
+        if is_drum:
+            target_list = drum_sources
+        elif is_primary_harm:
+            target_list = harm_primary
+        elif is_secondary_harm:
+            target_list = harm_fallback
+        if target_list is None:
+            continue
+
+        for reg in regs[:24]:
+            sid = reg.attrib.get("source-0") or reg.attrib.get("master-source-0")
+            wav_p = src_map.get(sid or "")
+            if wav_p is None:
+                continue
+            raw_len = reg.attrib.get("length") or ""
+            raw_pos = reg.attrib.get("position")
+            start_sec = 0.0
+            length_sec: float | None = None
+            if "@" in raw_len:
+                l_part, p_part = raw_len.split("@", 1)
+                length_sec = _parse_ardour_time_sec(l_part)
+                parsed_pos = _parse_ardour_time_sec(p_part)
+                if parsed_pos is not None:
+                    start_sec = parsed_pos
+            else:
+                length_sec = _parse_ardour_time_sec(raw_len)
+                parsed_pos = _parse_ardour_time_sec(raw_pos)
+                if parsed_pos is not None:
+                    start_sec = parsed_pos
+            target_list.append({
+                "path": str(wav_p),
+                "start_sec": round(max(0.0, start_sec), 4),
+                "length_sec": round(length_sec, 4) if length_sec and length_sec > 0 else None,
+                "name": pl_name,
+            })
+
+    harm = harm_primary if harm_primary else harm_fallback
+    return harm[:96], drum_sources[:32]
+
+
 def _load_and_sum_audio(
     sources: list[dict[str, Any]],
     sr: int = 22050,
-    max_tracks: int = 6,
+    max_tracks: int = 96,
 ) -> tuple[Any, float]:
-    """Load and sum up to `max_tracks` audio files into mono float32 at `sr` Hz."""
+    """Load and sum audio region sources into mono float32 at `sr` Hz (caches files by path
+    so looped regions tiled across a session are loaded from disk only once)."""
     if not sources:
         return None, 0.0
     import numpy as np
 
+    file_cache: dict[str, Any] = {}
     tracks_data: list[tuple[int, Any]] = []
     max_end = 0
     for src in sources[:max_tracks]:
-        p = src["path"]
+        p = str(src["path"])
         start_sec = float(src.get("start_sec") or 0.0)
-        y = None
-        orig_sr = sr
-        try:
-            import soundfile as sf
-
-            data, orig_sr = sf.read(str(p), dtype="float32", always_2d=True)
-            if data.size > 0:
-                y = np.mean(data, axis=1, dtype=np.float32)
-        except Exception:
-            y = None
+        length_sec = src.get("length_sec")
+        y = file_cache.get(p)
         if y is None:
+            orig_sr = sr
             try:
+                import soundfile as sf
+
+                data, orig_sr = sf.read(p, dtype="float32", always_2d=True)
+                if data.size > 0:
+                    y = np.mean(data, axis=1, dtype=np.float32)
+            except Exception:
+                y = None
+            if y is None:
+                try:
+                    import librosa
+
+                    y, orig_sr = librosa.load(p, sr=sr, mono=True)
+                    y = np.asarray(y, dtype=np.float32)
+                except Exception:
+                    continue
+            if y is None or y.size == 0:
+                continue
+            if orig_sr != sr:
                 import librosa
 
-                y, orig_sr = librosa.load(str(p), sr=sr, mono=True)
-                y = np.asarray(y, dtype=np.float32)
-            except Exception:
-                continue
-        if y is None or y.size == 0:
-            continue
-        if orig_sr != sr:
-            import librosa
-
-            y = librosa.resample(y, orig_sr=orig_sr, target_sr=sr).astype(np.float32, copy=False)
+                y = librosa.resample(y, orig_sr=orig_sr, target_sr=sr).astype(np.float32, copy=False)
+            file_cache[p] = y
+        seg = y
+        if length_sec is not None:
+            try:
+                max_n = max(1, int(round(float(length_sec) * sr)))
+                seg = y[:max_n]
+            except (TypeError, ValueError):
+                seg = y
         offset = max(0, int(round(start_sec * sr)))
-        end = offset + int(y.shape[0])
+        end = offset + int(seg.shape[0])
         if end > max_end:
             max_end = end
-        tracks_data.append((offset, y))
+        tracks_data.append((offset, seg))
 
     if not tracks_data or max_end <= 0:
         return None, 0.0
@@ -1903,9 +2023,18 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     harmonic_sources = _normalize_audio_sources(body.get("harmonic_paths"))
     drum_sources = _normalize_audio_sources(body.get("drum_paths"))
 
+    # Prefer real `.ardour` playlist region tiling whenever `session_dir` is provided so looped
+    # 8-bar guitar/piano/bass regions stay active across the entire song instead of stopping at bar 8.
+    session_dir_raw = str(body.get("session_dir") or "").strip()
+    if session_dir_raw:
+        tiled_harm, tiled_drums = _extract_ardour_tiled_sources(session_dir_raw)
+        if tiled_harm:
+            harmonic_sources = tiled_harm
+        if tiled_drums and not drum_sources:
+            drum_sources = tiled_drums
+
     # Automatic session-directory fallback: prefer Bass, Piano/Keys, and Guitar WAVs first;
     # if none are labelled as such, fall back to any non-vocal, non-drum WAVs.
-    session_dir_raw = str(body.get("session_dir") or "").strip()
     if not harmonic_sources and not audio_path and session_dir_raw:
         sdir = Path(session_dir_raw).expanduser()
         if sdir.is_dir():
@@ -3752,6 +3881,38 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         },
     ]
 
+    # Strict diatonic key-lock: quantize audio-detected melodic notes to `(root_pc, ivs)` so
+    # stray half-step pitch glitches (like B natural in Bb Minor) are impossible, while
+    # respecting explicit caller-supplied `bar_chords` / `half_bar_chords` (e.g. borrowed chords).
+    caller_explicit_chords = bool(body.get("bar_chords")) or bool(body.get("half_bar_chords"))
+    strict_key_lock = bool(body.get("strict_key_lock", not caller_explicit_chords))
+    if strict_key_lock and DH is not None and hasattr(DH, "quantize_midi_to_scale"):
+        for tr in tracks:
+            if tr.get("role") in ("sub_bass", "wobble_bass", "pad"):
+                for n in tr.get("notes") or []:
+                    if isinstance(n, dict) and "pitch" in n:
+                        q_p = DH.quantize_midi_to_scale(int(n["pitch"]), root_pc, ivs)
+                        if tr.get("role") == "sub_bass":
+                            q_p = _clamp_sub_pitch(q_p)
+                        n["pitch"] = q_p
+
+    # Avoid double-layering two competing drum kits when the host session already has real drums
+    # (unless the user explicitly chose `ai_sets_groove` or `preserve_host_drums=False`).
+    has_host_drums = (
+        bool(drum_groove.get("source") == "host_audio")
+        or bool(body.get("drum_paths"))
+        or bool(drum_groove.get("kick_offsets_in_bar"))
+        or bool(body.get("session_dir") and _extract_ardour_tiled_sources(str(body.get("session_dir")))[1])
+    )
+    if "preserve_host_drums" in body and body["preserve_host_drums"] is not None:
+        preserve_host_drums = bool(body["preserve_host_drums"])
+    else:
+        preserve_host_drums = has_host_drums and (drum_groove_mode != "ai_sets_groove")
+    if preserve_host_drums:
+        for tr in tracks:
+            if tr.get("role") == "drums":
+                tr["muted_by_default"] = True
+
     mpe_enabled = bool(body.get("mpe_enabled", True))
     if mpe_enabled:
         _apply_mpe_to_tracks(tracks, sections)
@@ -4222,6 +4383,33 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         sr = 48000
 
     out_dir = body.get("out_dir") or body.get("output_dir")
+    render_engine = str(body.get("render_engine") or "vst3").strip().lower()
+
+    if render_engine in ("local_ai", "local_ai_audio", "ai_audio"):
+        from hypnomix.app import daw_ai_audio as DAA
+
+        return DAA.render_local_ai_audio_stem(
+            remix=remix,
+            host_audio_path=str(host_audio_path) if host_audio_path else (str(host_audio_paths[0]) if host_audio_paths else None),
+            model_id=str(body.get("ai_model_id") or "musicgen_melody"),
+            out_dir=str(out_dir) if out_dir else None,
+            sr=sr,
+        )
+
+    if render_engine in ("vst3", "vst", "vst3_pedalboard", "vst_stems"):
+        try:
+            from hypnomix.app import daw_vst_render as DVR
+
+            return DVR.render_vst_blended_stems(
+                remix=remix,
+                host_audio_paths=host_audio_paths or None,
+                host_audio_path=str(host_audio_path) if host_audio_path else None,
+                out_dir=str(out_dir) if out_dir else None,
+                sr=sr,
+            )
+        except Exception:
+            pass
+
     return render_mod.render_remix_stems(
         remix=remix,
         host_audio_paths=host_audio_paths or None,
