@@ -3899,6 +3899,7 @@
         );
       }
       if (k.id === 'delay_mix') {
+        const modeLbl = { pingpong: 'Ping', tape: 'Tape', dub: 'Dub', stereo: 'Stereo', slap: 'Slap', shimmer: 'Shim' };
         return wrap(
           h('div.dj-delay-opts', null,
             h('div.dj-knob-sub.delay-modes', { role: 'group', 'aria-label': 'Delay mode' },
@@ -3907,35 +3908,14 @@
                 class: cls(state.delay_mode === m && 'on'),
                 'data-dmode': m,
                 title: `Delay type: ${m}`,
-              }, m === 'pingpong' ? 'ping' : m === 'shimmer' ? 'shim' : m))),
+              }, modeLbl[m] || m))),
             h('div.dj-knob-sub.delay-divs', { role: 'group', 'aria-label': 'Delay time' },
               DELAY_DIVS.map(d => h('button', {
                 type: 'button',
                 class: cls(state.delay_div === d && 'on'),
                 'data-ddiv': d,
                 title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}`,
-              }, d === '1 bar' ? '1b' : d === '2 bar' ? '2b' : d)))),
-          h('div.dj-knob-sub.dj-delay-src', {
-            role: 'group',
-            'aria-label': 'Delay input source',
-            style: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
-            onpointerdown: (e) => e.stopPropagation(),
-            ondblclick: (e) => e.stopPropagation(),
-          },
-            h('button#djDelayFull', {
-              type: 'button',
-              class: cls(!state.delayDrumsOnly && 'on'),
-              'data-dsrc': 'full',
-              'aria-pressed': String(!state.delayDrumsOnly),
-              title: 'Full Mix: feed full audio signal into Delay',
-            }, 'Full Mix'),
-            h('button#djDelayDrums', {
-              type: 'button',
-              class: cls(state.delayDrumsOnly && 'on'),
-              'data-dsrc': 'drums',
-              'aria-pressed': String(!!state.delayDrumsOnly),
-              title: 'Drums Only: percussive transient gate sends only drum hits & crisp transients into Delay',
-            }, 'Drums Only'))
+              }, d === '1 bar' ? '1b' : d === '2 bar' ? '2b' : d))))
         );
       }
       if (k.id === 'delay_fb') {
@@ -4036,7 +4016,7 @@
       if (k.id === 'pump_depth') {
         const curRate = state.pump_rate || '1/4';
         return wrap(
-          h('div.dj-knob-sub.cols-4', { role: 'group', 'aria-label': 'Pump rate and auto beat' },
+          h('div.dj-knob-sub.cols-4.dj-pump-rate', { role: 'group', 'aria-label': 'Pump rate and auto beat' },
             ...['1/4', '1/8', '1/2'].map(r => h('button', {
               type: 'button',
               class: cls(curRate === r && 'on'),
@@ -4102,7 +4082,7 @@
       if (k.id === 'distortion') {
         const curDist = state.dist_mode || 'soft';
         return wrap(
-          h('div.dj-knob-sub.cols-4', { role: 'group', 'aria-label': 'Distortion circuit' },
+          h('div.dj-knob-sub.cols-4.dj-dist-modes', { role: 'group', 'aria-label': 'Distortion circuit' },
             [['soft', 'Soft'], ['tape_crunch', 'Crunch'], ['fuzz', 'Fuzz'], ['fold', 'Fold']].map(([m, lbl]) => h('button', {
               type: 'button',
               class: cls(curDist === m && 'on'),
@@ -4413,7 +4393,30 @@
                 'aria-label': `${knobLabel(k)} Slow-Mo Automation`,
                 title: kAuto ? `Slow-Mo Auto On for ${knobLabel(k)} (click to hold steady)` : `Enable Slow-Mo gentle automation for ${knobLabel(k)}`,
               }, 'Auto')),
-            makeDjKnobEl(k, idx, root),
+            k.id === 'delay_mix'
+              ? h('div.dj-knob-dial-row.has-side', null,
+                  makeDjKnobEl(k, idx, root),
+                  h('div.dj-delay-side-src', {
+                    role: 'group',
+                    'aria-label': 'Delay input source',
+                    onpointerdown: (e) => e.stopPropagation(),
+                    ondblclick: (e) => e.stopPropagation(),
+                  },
+                    h('button#djDelayFull', {
+                      type: 'button',
+                      class: cls(!state.delayDrumsOnly && 'on'),
+                      'data-dsrc': 'full',
+                      'aria-pressed': String(!state.delayDrumsOnly),
+                      title: 'Full Mix: feed full audio signal into Delay',
+                    }, 'Full Mix'),
+                    h('button#djDelayDrums', {
+                      type: 'button',
+                      class: cls(state.delayDrumsOnly && 'on'),
+                      'data-dsrc': 'drums',
+                      'aria-pressed': String(!!state.delayDrumsOnly),
+                      title: 'Drums Only: percussive transient gate sends only drum hits & crisp transients into Delay',
+                    }, 'Drums Only')))
+              : h('div.dj-knob-dial-row', null, makeDjKnobEl(k, idx, root)),
             makeKnobOptsEl(k, maps),
             makeKnobWetEl(k),
             mapSummary ? h('span.dj-map-chip', { title: 'Custom macro mapping · click to edit, × to unmap', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } },

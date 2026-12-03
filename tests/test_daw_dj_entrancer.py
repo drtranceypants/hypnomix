@@ -796,6 +796,21 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(out["bottomToggled"], 1)
         self.assertEqual(out["selectedTrack"], "m")
 
+    def test_performance_knobs_responsive_grid_and_condensed_delay_card(self):
+        css = (JS.parent / "css" / "app.css").read_text(encoding="utf-8")
+        js = (JS / "dj.js").read_text(encoding="utf-8")
+        self.assertIn(".dj-knobs-panel { container-type: inline-size; container-name: dj-knobs-panel; }", css)
+        self.assertIn("grid-template-columns: repeat(7, minmax(0, 1fr));", css)
+        self.assertIn("@container dj-knobs-panel (min-width: 1920px)", css)
+        self.assertIn("grid-template-columns: repeat(13, minmax(0, 1fr));", css)
+        self.assertIn(".dj-knob-dial-row", css)
+        self.assertIn(".dj-delay-side-src", css)
+        self.assertIn("delay-modes { grid-template-columns: repeat(3, minmax(0, 1fr));", css)
+        self.assertIn(".dj-knob-sub.dj-pump-rate", css)
+        self.assertIn(".dj-knob-sub.dj-dist-modes", css)
+        self.assertIn("div.dj-knob-dial-row.has-side", js)
+        self.assertIn("div.dj-delay-side-src", js)
+
     def test_no_companion_mount_while_playing_and_premount_on_stopped_session(self):
         out = self.run_js("""
           const drUri = 'urn:hypnomix:drive';
