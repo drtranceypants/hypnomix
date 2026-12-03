@@ -28,6 +28,7 @@ def run_js(scripts, body):
         "window.addEventListener = function () {};"
         "window.requestAnimationFrame = function () {};"
         "document.createElementNS = function (ns, tag) { return document.createElement(tag); };"
+        "if (!El.prototype.appendChild) El.prototype.appendChild = function (k) { this.append(k); return k; };"
         "El.prototype.prepend = function () { for (var i = arguments.length - 1; i >= 0; i--) { var k = arguments[i]; if (k == null) continue; if (typeof k === 'string') k = document.createTextNode(k); k.parent = this; this.kids.unshift(k); } };"
         "var _origSA = El.prototype.setAttribute; El.prototype.setAttribute = function (k, v) { _origSA.call(this, k, v); if (k === 'value') this.value = String(v); };"
         "var _origQSA = El.prototype.querySelectorAll; El.prototype.querySelectorAll = function (sel) { if (sel === 'input:checked') return this.all(function (el) { return el.tag === 'input' && el.checked; }); return _origQSA.call(this, sel); };"

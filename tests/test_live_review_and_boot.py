@@ -456,9 +456,9 @@ class TestDefaultBootAndUI(unittest.TestCase):
 
     def test_ui_studio_dark_tokens_and_sync(self):
         page = UI.PAGE
-        for tok in ("--bg:#181715", "--bg1:#201e1c", "--bg2:#282522", "--bg3:#332f2b",
-                    "--ink:#f2eee6", "--ink2:#c9c3b8", "--mute:#928d7d", "--acc:#e0895d",
-                    "--ok:#5bbd7e", "hx.theme", "hx_theme", "hx.uiZoom"):
+        for tok in ("--bg:#0f1217", "--bg1:#161a22", "--bg2:#1d222c", "--bg3:#242b38",
+                    "--ink:#f2f5fa", "--ink2:#d2dae6", "--mute:#9ca7b8", "--acc:#f5a623",
+                    "--ok:#60a5fa", "hx.theme", "hx_theme", "hx.uiZoom"):
             self.assertIn(tok, page)
 
     def test_review_js_live_controls_and_syntax(self):

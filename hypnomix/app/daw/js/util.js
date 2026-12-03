@@ -71,7 +71,21 @@
   /* event bus */
   const subs = {};
   HX.on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); return () => (subs[ev] = subs[ev].filter((f) => f !== fn)); };
-  HX.emit = (ev, data) => { (subs[ev] || []).forEach((f) => f(data)); (subs['*'] || []).forEach((f) => f(ev, data)); };
+  HX.tabTogglesView = (el, popOpen) => {
+    if (popOpen) return false;
+    if (!el || el === document.body || el === document.documentElement) return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'CANVAS') return true;
+    return !!(el.dataset && el.dataset.tabSurface);
+  };
+  const emitWarned = new Set();
+  const emitSafe = (ev, f, args) => {
+    try { f(...args); } catch (err) {
+      const k = ev + '|' + (f.name || String(f).slice(0, 80));
+      if (!emitWarned.has(k)) { emitWarned.add(k); if (typeof console !== 'undefined' && console.error) console.error('HX.emit ' + ev + ' handler failed:', err); }
+    }
+  };
+  HX.emit = (ev, data) => { (subs[ev] || []).slice().forEach((f) => emitSafe(ev, f, [data])); (subs['*'] || []).slice().forEach((f) => emitSafe('*', f, [ev, data])); };
 
   /* hi-dpi canvas sizing; returns ctx scaled to CSS pixels */
   HX.fitCanvas = function (cv, w, h) {

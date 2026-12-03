@@ -2298,7 +2298,7 @@
         abBtn.textContent = 'A/B Compare';
       }
       if (!silent && HX.toast) HX.toast('Mix A/B: A (processed mix restored)', 1600);
-      if (HX.emit) HX.emit('param');
+      if (HX.emit) HX.emit('param', { param: 'mixAB' });
     }
     if (HX.onEnd) HX.onEnd(() => restoreMixAB(true));
     HX.on('session', () => {
@@ -2328,7 +2328,7 @@
           abBtn.setAttribute('aria-pressed', 'true');
           abBtn.textContent = 'B · Dry';
           if (HX.toast) HX.toast('Mix A/B: B (insert FX bypassed)', 1600);
-          if (HX.emit) HX.emit('param');
+          if (HX.emit) HX.emit('param', { param: 'mixAB' });
         } else {
           restoreMixAB(false);
         }
@@ -2942,7 +2942,7 @@
     try {
       if (S.ui.monDim) HX.toggleMonitorDim(false);                /* never save a temporary -12 dB monitor dim into the session */
       if (HX.endAuditions) await HX.endAuditions('saving');       /* a tried value (Hear it) is put back first: it is never written into the file */
-      if (HX.api.inApp) await HX.api.post('/api/daw/save', {}); else await HX.mcp.save();
+      if (HX.api.inApp) await HX.api.post('/api/daw/save', {}, { timeoutMs: 120000 }); else await HX.mcp.save();
       HX.dirty = false; dirtyAt = performance.now();
       HX.toast('Saved ' + S.session.name);
       HX.emit('saved');
@@ -4134,6 +4134,8 @@
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
   async function watchEngine() {
     if (!HX.api.inApp) return;
+    if (watchEngine.inflight || document.hidden) return;
+    watchEngine.inflight = true;
     const t0 = performance.now();
     try {
       const st = await HX.api.get('/api/daw/state');
@@ -4200,6 +4202,7 @@
       }
       HX.emit('engine-app', st);
     } catch (e) { if (HX.mode === 'noengine') renderNoEngine({ state: 'stopped', binary: null, error: 'The HypnoMix app did not answer: ' + e.message }); }
+    finally { watchEngine.inflight = false; }
   }
   setInterval(watchEngine, 3000);
   setTimeout(watchEngine, 300);
@@ -4319,7 +4322,7 @@
       else app.classList.remove('browser-min');
       return HX.browserSearch.focus();
     }
-    if (!mod && !e.shiftKey && e.key === 'Tab') {
+    if (!mod && !e.shiftKey && e.key === 'Tab' && HX.tabTogglesView(document.activeElement, !!pop)) {
       e.preventDefault();
       if (e.repeat) return;
       const prevView = S.ui.view;
