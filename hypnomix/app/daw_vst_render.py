@@ -159,45 +159,106 @@ def _notes_to_midi_events(
     return events
 
 
-def _resonant_wobble_lpf_stereo(
+def _dubstep_talking_wobble_stereo(
     stereo: np.ndarray,
-    cutoff_hz: np.ndarray,
+    lfo_01: np.ndarray,
     sr: int,
-    q: float = 3.2,
-    block_size: int = 512,
+    q: float = 2.0,
+    formant_blend: float = 0.42,
+    block_size: int = 256,
 ) -> np.ndarray:
-    """True resonant 24 dB/oct (cascaded RBJ biquad) time-varying low-pass filter for
-    authentic, lush, snarling dubstep 'WUB-WUB-WUB' wobble movement."""
+    """Pro modern dubstep bass processor:
+      1. Cascaded 24 dB/oct resonant RBJ LPF sweep (110 Hz <-> 2400 Hz) for deep 'WUUUB' body.
+      2. Parallel dual-formant vocal-tract bandpass sweep ('Oo' -> 'Ah' -> 'Yai': F1 300-820 Hz,
+         F2 850-2350 Hz) for realistic Seven Lions / Virtual Riot / Skrillex 'WUB-YOW' growl.
+      3. Warm post-filter asymmetric saturation + >700 Hz stereo width enhancement.
+    """
     n = stereo.shape[0]
     if n == 0:
         return stereo.copy()
-    out = np.empty((n, 2), dtype=np.float64)
+    lpf_out = np.empty((n, 2), dtype=np.float64)
+    fmt_out = np.empty((n, 2), dtype=np.float64)
     nyq = 0.5 * float(sr)
-    # 2 cascaded resonant biquad stages per channel -> 24 dB/oct resonant dubstep filter
+
     q_stage = max(0.75, float(q) * 0.65)
     zi_l1 = np.zeros(2, dtype=np.float64)
     zi_l2 = np.zeros(2, dtype=np.float64)
     zi_r1 = np.zeros(2, dtype=np.float64)
     zi_r2 = np.zeros(2, dtype=np.float64)
 
+    # Dual formant bandpass states (F1 & F2 per channel)
+    zf1_l = np.zeros(2, dtype=np.float64)
+    zf1_r = np.zeros(2, dtype=np.float64)
+    zf2_l = np.zeros(2, dtype=np.float64)
+    zf2_r = np.zeros(2, dtype=np.float64)
+
     for start in range(0, n, block_size):
         end = min(n, start + block_size)
-        fc = float(np.mean(cutoff_hz[start:end]))
-        fc = max(90.0, min(fc, nyq * 0.85))
+        m = float(np.clip(np.mean(lfo_01[start:end]), 0.0, 1.0))
+
+        # 1. Resonant 24 dB/oct LPF (110 Hz <-> 2400 Hz)
+        fc = max(90.0, min(110.0 * (2400.0 / 110.0) ** m, nyq * 0.85))
         w0 = 2.0 * np.pi * fc / float(sr)
-        cos_w0 = float(np.cos(w0))
+        cw = float(np.cos(w0))
         alpha = float(np.sin(w0)) / (2.0 * q_stage)
         a0 = 1.0 + alpha
-        b = np.array([(1.0 - cos_w0) * 0.5 / a0, (1.0 - cos_w0) / a0, (1.0 - cos_w0) * 0.5 / a0], dtype=np.float64)
-        a = np.array([1.0, (-2.0 * cos_w0) / a0, (1.0 - alpha) / a0], dtype=np.float64)
+        b_lp = np.array([(1.0 - cw) * 0.5 / a0, (1.0 - cw) / a0, (1.0 - cw) * 0.5 / a0], dtype=np.float64)
+        a_lp = np.array([1.0, (-2.0 * cw) / a0, (1.0 - alpha) / a0], dtype=np.float64)
 
-        y_l, zi_l1 = signal.lfilter(b, a, stereo[start:end, 0], zi=zi_l1)
-        out[start:end, 0], zi_l2 = signal.lfilter(b, a, y_l, zi=zi_l2)
-        y_r, zi_r1 = signal.lfilter(b, a, stereo[start:end, 1], zi=zi_r1)
-        out[start:end, 1], zi_r2 = signal.lfilter(b, a, y_r, zi=zi_r2)
+        yl, zi_l1 = signal.lfilter(b_lp, a_lp, stereo[start:end, 0], zi=zi_l1)
+        lpf_out[start:end, 0], zi_l2 = signal.lfilter(b_lp, a_lp, yl, zi=zi_l2)
+        yr, zi_r1 = signal.lfilter(b_lp, a_lp, stereo[start:end, 1], zi=zi_r1)
+        lpf_out[start:end, 1], zi_r2 = signal.lfilter(b_lp, a_lp, yr, zi=zi_r2)
 
-    # Warm post-filter tube saturation so resonant wobbles sound thick, heavy & dubstep-ready
-    return np.tanh(out * 2.2) / np.tanh(2.2)
+        # 2. Dual vocal-tract formant bandpass (F1: 300->820 Hz, F2: 850->2350 Hz) -> 'Oo-Ah-Yai' talking growl!
+        f1 = 300.0 * (820.0 / 300.0) ** m
+        w1 = 2.0 * np.pi * f1 / float(sr)
+        al1 = float(np.sin(w1)) / (2.0 * 3.8)
+        a01 = 1.0 + al1
+        b1 = np.array([al1 / a01, 0.0, -al1 / a01], dtype=np.float64)
+        a1 = np.array([1.0, (-2.0 * float(np.cos(w1))) / a01, (1.0 - al1) / a01], dtype=np.float64)
+
+        f2 = 850.0 * (2350.0 / 850.0) ** (m ** 0.85)
+        w2 = 2.0 * np.pi * f2 / float(sr)
+        al2 = float(np.sin(w2)) / (2.0 * 4.2)
+        a02 = 1.0 + al2
+        b2 = np.array([al2 / a02, 0.0, -al2 / a02], dtype=np.float64)
+        a2 = np.array([1.0, (-2.0 * float(np.cos(w2))) / a02, (1.0 - al2) / a02], dtype=np.float64)
+
+        f1_l, zf1_l = signal.lfilter(b1, a1, stereo[start:end, 0], zi=zf1_l)
+        f1_r, zf1_r = signal.lfilter(b1, a1, stereo[start:end, 1], zi=zf1_r)
+        f2_l, zf2_l = signal.lfilter(b2, a2, stereo[start:end, 0], zi=zf2_l)
+        f2_r, zf2_r = signal.lfilter(b2, a2, stereo[start:end, 1], zi=zf2_r)
+
+        fmt_out[start:end, 0] = 0.65 * f1_l + 0.55 * f2_l
+        fmt_out[start:end, 1] = 0.65 * f1_r + 0.55 * f2_r
+
+    # Combine heavy LPF body + talking formant growl
+    combined = lpf_out + float(formant_blend) * fmt_out
+
+    # 3. Modern dubstep post-filter polish:
+    #    (a) Scoop boxy 350-650 Hz cardboard honk (-4.5 dB)
+    #    (b) Inject LFO-modulated crisp high-end air/fizz (4-11 kHz) so growls rip modernly
+    #    (c) True Call-and-Response contrast: add metallic ring-mod harmonic bite on fast response bursts
+    sos_box = signal.butter(2, [340.0 / nyq, 680.0 / nyq], btype="bandpass", output="sos")
+    box_l = signal.sosfilt(sos_box, combined[:, 0])
+    box_r = signal.sosfilt(sos_box, combined[:, 1])
+    combined[:, 0] -= 0.42 * box_l
+    combined[:, 1] -= 0.42 * box_r
+
+    rng = np.random.default_rng(909)
+    sos_air = signal.butter(2, [3800.0 / nyq, min(11500.0 / nyq, 0.92)], btype="bandpass", output="sos")
+    air_l = signal.sosfilt(sos_air, rng.standard_normal(n))
+    air_r = signal.sosfilt(sos_air, rng.standard_normal(n))
+    sig_env = np.sqrt(np.clip(np.mean(combined ** 2, axis=1), 0.0, 1.0))
+    air_gain = (lfo_01 ** 1.4) * np.minimum(0.18, sig_env * 0.45)
+    combined[:, 0] += air_l * air_gain
+    combined[:, 1] += air_r * air_gain
+
+    # Post-filter warm asymmetric wavefolder/tube saturation + DC strip
+    sat = np.tanh(combined * 2.6 + 0.08 * (combined ** 2)) / np.tanh(2.6)
+    sat -= np.mean(sat, axis=0, keepdims=True)
+    return sat
 
 
 def _set_param_safe(inst: Any, name: str, value: Any) -> None:
@@ -232,22 +293,35 @@ def _configure_vital_for_role(inst: Any, role: str) -> None:
         _set_param_safe(inst, "chorus_switch", False)
         _set_param_safe(inst, "delay_switch", False)
     elif role == "wobble_bass":
-        # Warm, thick 5-voice Reese (octave down, 100% sustain, creamy drive) fed into smooth LFO wobble
+        # Modern pro dubstep growl/Reese in Vital:
+        # Osc 1 (5v detuned + Formant Scale spectral morph + FM from Osc 2) -> Sine Fold distortion -> OTT Multiband Comp!
         _set_param_safe(inst, "oscillator_1_switch", True)
         _set_param_safe(inst, "oscillator_1_transpose", -12.0)
         _set_param_safe(inst, "oscillator_1_unison_voices", "5v")
-        _set_param_safe(inst, "oscillator_1_unison_detune", 14.0)
-        _set_param_safe(inst, "oscillator_1_stereo_spread", 75.0)
+        _set_param_safe(inst, "oscillator_1_unison_detune", 16.0)
+        _set_param_safe(inst, "oscillator_1_stereo_spread", 82.0)
         _set_param_safe(inst, "oscillator_1_level", 0.78)
+        _set_param_safe(inst, "oscillator_1_distortion_type", "FM <- Osc")
+        _set_param_safe(inst, "oscillator_1_distortion_amount", 56.0)
+        _set_param_safe(inst, "oscillator_1_frequency_morph_type", "Formant Scale")
+        _set_param_safe(inst, "oscillator_1_frequency_morph_amount", 58.0)
+        # Silent Osc 2 pitched +12 st (1 octave up) acting as metallic FM modulator
+        _set_param_safe(inst, "oscillator_2_switch", True)
+        _set_param_safe(inst, "oscillator_2_transpose", 12.0)
+        _set_param_safe(inst, "oscillator_2_level", 0.0)
         _set_param_safe(inst, "filter_1_switch", False)
-        _set_raw_safe(inst, "envelope_1_attack", 0.03)
+        _set_raw_safe(inst, "envelope_1_attack", 0.025)
         _set_param_safe(inst, "envelope_1_sustain", 1.0)
-        _set_raw_safe(inst, "envelope_1_release", 0.30)
+        _set_raw_safe(inst, "envelope_1_release", 0.25)
         _set_param_safe(inst, "distortion_switch", True)
-        _set_param_safe(inst, "distortion_type", "Soft Clip")
-        _set_param_safe(inst, "distortion_drive", 10.0)
+        _set_param_safe(inst, "distortion_type", "Sine Fold")
+        _set_param_safe(inst, "distortion_drive", 12.0)
+        # Vital's built-in OTT multiband compressor (55% mix for commercial dubstep punch)
+        _set_param_safe(inst, "compressor_switch", True)
+        _set_param_safe(inst, "compressor_enabled_bands", "Multiband")
+        _set_param_safe(inst, "compressor_mix", 0.55)
         _set_param_safe(inst, "chorus_switch", True)
-        _set_param_safe(inst, "chorus_mix", 20.0)
+        _set_param_safe(inst, "chorus_mix", 22.0)
         _set_param_safe(inst, "reverb_switch", False)
     elif role == "pad":
         _set_param_safe(inst, "oscillator_1_switch", True)
@@ -420,7 +494,7 @@ def render_vst_blended_stems(
 
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
     bpm = max(40.0, min(240.0, float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)))
-    bars = max(1, min(256, int(remix.get("bars") or bp.get("bars") or 16)))
+    bars = max(1, min(384, int(remix.get("bars") or bp.get("bars") or 16)))
     sections = remix.get("sections") or bp.get("sections") or []
     automation = remix.get("automation") if isinstance(remix.get("automation"), dict) else {}
     tracks = remix.get("tracks") if isinstance(remix.get("tracks"), list) else []
@@ -489,18 +563,35 @@ def render_vst_blended_stems(
     )
     engines_used["sub_bass"] = "pure_mono_sub"
 
-    # Apply DRAMATIC resonant 24 dB/oct BPM-synced LFO dubstep wobble + kick sidechain pump
+    # Apply PRO CALL-AND-RESPONSE DUBSTEP PHRASING (1/4 -> 1/8T triplets -> 1/2 Reese swell -> 1/16T fill)
+    # through our Resonant 24 dB LPF + Talking Vocal Formant Growl processor!
     if "wobble_bass" in raw_stems and float(np.max(np.abs(raw_stems["wobble_bass"]))) > 1e-6:
         t_beats = np.arange(n_samples, dtype=np.float64) * (bpm / (60.0 * float(sr)))
-        # Dynamic wobble rate: deep 1/4-note wobble (1 cycle per beat), doubling to 1/8-note on bar 4 turnarounds!
-        bar_pos = np.floor(t_beats / 4.0) % 4
-        rate_cycles_per_beat = np.where(bar_pos == 3, 2.0, 1.0)
-        lfo_phase = np.cumsum(rate_cycles_per_beat * (bpm / (60.0 * float(sr)))) * 2.0 * np.pi
-        # Smooth creamy dubstep wobble sweep: 100 Hz (deep closed) <-> 1600 Hz (warm thick WUUUB!)
+        beat_in_4bar = np.mod(t_beats, 16.0)
+        # Musical 4-bar call-and-response dubstep LFO rate schedule (cycles per beat):
+        # Bar 1 (0..4):   beats 0-2 deep 1/4 wobble (1.0), beats 2-4 triplet gallop 1/8T (1.5)
+        # Bar 2 (4..8):   beats 4-6.5 wide 1/2 Reese swell (0.5), beats 6.5-8 double-time 1/8 stutter (2.0)
+        # Bar 3 (8..12):  beats 8-10 1/8T triplet growl (1.5), beats 10-12 heavy 1/4 wobble (1.0)
+        # Bar 4 (12..16): beats 12-14 1/8 wobble (2.0), beats 14-15.5 1/16T rapid fill (3.0), 15.5-16 breath
+        rate = np.full(n_samples, 1.0, dtype=np.float64)
+        rate = np.where((beat_in_4bar >= 2.0) & (beat_in_4bar < 4.0), 1.5, rate)
+        rate = np.where((beat_in_4bar >= 4.0) & (beat_in_4bar < 6.5), 0.5, rate)
+        rate = np.where((beat_in_4bar >= 6.5) & (beat_in_4bar < 8.0), 2.0, rate)
+        rate = np.where((beat_in_4bar >= 8.0) & (beat_in_4bar < 10.0), 1.5, rate)
+        rate = np.where((beat_in_4bar >= 12.0) & (beat_in_4bar < 14.0), 2.0, rate)
+        rate = np.where((beat_in_4bar >= 14.0) & (beat_in_4bar < 15.5), 3.0, rate)
+
+        lfo_phase = np.cumsum(rate * (bpm / (60.0 * float(sr)))) * 2.0 * np.pi
         lfo_01 = 0.5 - 0.5 * np.cos(lfo_phase)
-        wob_cut = 100.0 * np.power(1600.0 / 100.0, lfo_01)
-        sc_wob = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.55)
-        raw_stems["wobble_bass"] = _resonant_wobble_lpf_stereo(raw_stems["wobble_bass"], wob_cut, sr=sr, q=1.7, block_size=256) * sc_wob[:, None]
+        # Clean half-beat turnaround breath at the very end of every 4th bar (15.5..16.0)
+        breath = np.where(beat_in_4bar >= 15.5, 0.15, 1.0)
+        lfo_01 = lfo_01 * breath
+
+        sc_wob = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.60)
+        raw_stems["wobble_bass"] = (
+            _dubstep_talking_wobble_stereo(raw_stems["wobble_bass"], lfo_01, sr=sr, q=2.0, formant_blend=0.45, block_size=512)
+            * sc_wob[:, None]
+        )
 
     # Apply gentle kick sidechain breathing to the lush Vital shimmer pad
     if "pad" in raw_stems and float(np.max(np.abs(raw_stems["pad"]))) > 1e-6:

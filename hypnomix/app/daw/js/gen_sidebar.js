@@ -242,7 +242,7 @@
       else if (typeof k.scale === 'string' && k.scale) scale = k.scale;
     }
     const beats = Number.isFinite(sess.lengthBeats) && sess.lengthBeats >= 16 ? sess.lengthBeats : 64;
-    const bars = Math.max(8, Math.min(128, Math.round(beats / 4)));
+    const bars = Math.max(8, Math.min(384, Math.ceil(beats / 4)));
     return {
       bpm,
       root,
@@ -1265,7 +1265,7 @@
           await HX.mcp.call('session_import_audio', {
             paths: stemPaths,
             mode: 'new_tracks',
-          });
+          }, { timeoutMs: 30000 });
 
           if (typeof HX.loadFromEngine === 'function') {
             await HX.loadFromEngine();

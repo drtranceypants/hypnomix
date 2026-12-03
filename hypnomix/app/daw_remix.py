@@ -2803,7 +2803,7 @@ def _gen_wobble_bass(
     for b in range(bars):
         sec = _section_at_bar(sections, b)
         role = sec["role"]
-        if role not in ("drop", "buildup", "verse", "breakdown", "intro"):
+        if role not in ("drop", "buildup", "verse", "breakdown", "intro", "outro"):
             continue
         o = b * 4.0
         rel_bar = b - sec["start_bar"]
@@ -2854,7 +2854,7 @@ def _gen_wobble_bass(
                 fifth_p += 12
             oct_p = min(74, base_p + 12)
 
-        if role in ("verse", "breakdown"):
+        if role in ("verse", "breakdown", "intro", "outro"):
             # Continuous sustained legato bar note so the resonant LFO wobble breathes smoothly
             notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98, "vel": 76})
             continue
