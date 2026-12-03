@@ -1470,8 +1470,10 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
                 continue
             raw_len = reg.attrib.get("length") or ""
             raw_pos = reg.attrib.get("position")
+            raw_src_start = reg.attrib.get("start")
             start_sec = 0.0
             length_sec: float | None = None
+            src_offset_sec = _parse_ardour_time_sec(raw_src_start) or 0.0
             if "@" in raw_len:
                 l_part, p_part = raw_len.split("@", 1)
                 length_sec = _parse_ardour_time_sec(l_part)
@@ -1486,8 +1488,10 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
             target_list.append({
                 "path": str(wav_p),
                 "start_sec": round(max(0.0, start_sec), 4),
+                "src_offset_sec": round(max(0.0, src_offset_sec), 4),
                 "length_sec": round(length_sec, 4) if length_sec and length_sec > 0 else None,
                 "name": pl_name,
+                "weight": 0.45 if is_primary_harm else 1.25,  # prevent 5 stacked guitars from drowning out bass/synth stems
             })
 
     # Combine primary harmonic tracks (Bass/Piano/Guitar) with synth/string beds (e.g. Equator2,
@@ -1541,12 +1545,19 @@ def _load_and_sum_audio(
                 y = librosa.resample(y, orig_sr=orig_sr, target_sr=sr).astype(np.float32, copy=False)
             file_cache[p] = y
         seg = y
+        src_off_sec = float(src.get("src_offset_sec") or 0.0)
+        s0 = max(0, int(round(src_off_sec * sr)))
+        if s0 < y.shape[0]:
+            seg = y[s0:]
         if length_sec is not None:
             try:
                 max_n = max(1, int(round(float(length_sec) * sr)))
-                seg = y[:max_n]
+                seg = seg[:max_n]
             except (TypeError, ValueError):
-                seg = y
+                pass
+        w = float(src.get("weight") or 1.0)
+        if w != 1.0:
+            seg = seg * w
         offset = max(0, int(round(start_sec * sr)))
         end = offset + int(seg.shape[0])
         if end > max_end:
@@ -2815,27 +2826,12 @@ def _gen_wobble_bass(
                 continue
             p0_set = _wobble_pitches_from_chord(hb0) if q0 != "rest" else None
             p1_set = _wobble_pitches_from_chord(hb1) if q1 != "rest" else None
-            if role in ("verse", "breakdown"):
-                if p0_set is not None:
-                    notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.85, "vel": 72})
-                if p1_set is not None:
-                    notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 1.85, "vel": 72})
-                continue
-            if role == "buildup":
-                if rel_bar == sec["bars"] - 1:
-                    if p0_set is not None:
-                        notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.85, "vel": 78})
-                    if p1_set is not None:
-                        notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 0.90, "vel": 88})
-                continue
-            # Drop: beat 1 uses half-bar 0, beat 2.0/2.5 uses half-bar 1
+            vel_base = 104 if role == "drop" else (86 if role == "buildup" else 76)
+            # Continuous sustained legato half-bar notes so the LFO filter sweeps smoothly ("WUB-WUB-WUB")
             if p0_set is not None:
-                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.75, "vel": 102})
+                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.98, "vel": vel_base})
             if p1_set is not None:
-                notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 0.45, "vel": 94})
-                notes.append({"pitch": p1_set[2], "start": round(o + 2.5, 4), "dur": 1.0, "vel": 96})
-                if rel_bar % 2 == 1:
-                    notes.append({"pitch": p1_set[3], "start": round(o + 3.5, 4), "dur": 0.40, "vel": 104})
+                notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 1.98, "vel": vel_base})
             continue
 
         if bar_chords and b < len(bar_chords):
@@ -2859,25 +2855,18 @@ def _gen_wobble_bass(
             oct_p = min(74, base_p + 12)
 
         if role in ("verse", "breakdown"):
-            # Warm, subtle Reese mid-bass foundation during verses/breakdowns (opens up boldly in Drops)
-            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.60, "vel": 72})
+            # Continuous sustained legato bar note so the resonant LFO wobble breathes smoothly
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98, "vel": 76})
             continue
         if role == "buildup":
-            # Filtered rising tease on final buildup bar, STRICTLY resting on 1-beat pre-drop vacuum [3.0, 4.0)
-            if rel_bar == sec["bars"] - 1:
-                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.85, "vel": 78})
-                notes.append({"pitch": fifth_p, "start": round(o + 2.0, 4), "dur": 0.90, "vel": 88})
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98 if rel_bar < sec["bars"] - 1 else 2.95, "vel": 86})
             continue
 
         steps = _wobble_steps_per_bar(wobble_rate, rel_bar)
         step_dur = 4.0 / steps
         if bass_style == "smooth_reese":
-            # Syncopated call-and-response Reese: swells in on beat 1 (0.0) & beat 2.5 (2.5)
-            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.75, "vel": 102})
-            resp_p = fifth_p if rel_bar % 2 == 0 else third_p
-            notes.append({"pitch": resp_p, "start": round(o + 2.5, 4), "dur": 1.0, "vel": 96})
-            if rel_bar % 2 == 1:
-                notes.append({"pitch": oct_p, "start": round(o + 3.5, 4), "dur": 0.40, "vel": 104})
+            # Full sustained legato notes so the BPM-synced resonant LFO creates continuous WUB-WUB movement
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98, "vel": 104})
         elif bass_style == "deep_sub":
             # Minimal mid-bass call-and-response stabs on beat 1 & 2.5
             notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.85, "vel": 92})

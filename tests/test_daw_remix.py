@@ -479,11 +479,11 @@ def test_four_bar_buildup_acceleration_and_pre_drop_vacuum():
     assert len(ghost_perc) > 0
     assert all(30 <= n["vel"] <= 55 for n in ghost_perc)
 
-    # Wobble bass syncopated call-and-response in Drop: beat 1 (0.0) & beat 2.5
+    # Wobble bass uses sustained legato notes in Drop so the LFO filter sweeps smoothly
     drop_wob = [n for n in wobble["notes"] if d0 <= n["start"] < d1]
     wob_beats = {round(n["start"] % 4.0, 2) for n in drop_wob}
     assert 0.0 in wob_beats
-    assert 2.5 in wob_beats
+    assert all(n["dur"] >= 1.9 for n in drop_wob)
 
 
 def test_washout_to_hard_cut_automation_curves():
