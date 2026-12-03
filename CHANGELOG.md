@@ -3,7 +3,7 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.1] - Unreleased
+## [1.0.1] - 2026-12-03
 
 A reliability release. It adds safer saving, a sturdier HypnoMix Studio engine and fixes found by a full review of 1.0.0.
 
