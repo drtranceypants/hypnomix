@@ -24,6 +24,7 @@ from hypnomix.ardour import (
     sync_studio_scripts,
 )
 from hypnomix.reaper import probes
+from tests.test_studio_lua_dsp import ENTRANCER_EXPECTED_PARAMS
 
 ROOT = Path(__file__).resolve().parents[1]
 JSFX_FILE = probes.JSFX / "hypnomix_entrancer.jsfx"
@@ -192,9 +193,14 @@ class TestEntrancerArdourLua(unittest.TestCase):
             "Trance Pump", "Warmth", "Washout", "Keep Lows (120 Hz)", "Wet/Dry Mix",
         ):
             self.assertIn(label, self.text)
-        self.assertIn("smooth_a", self.text)
-        self.assertIn("flush_denorm", self.text)
+        # Control smoothing: block-rate one-poles (8-sample blocks while the DJ filter sounds, 32 otherwise),
+        # with 5 ms crossfades into and out of the filter sub-stages and a fade-in on the delay line input.
+        for name in ("smooth_blk", "smooth_blk_f", "filt_blk_slew", "FILT_BLOCK", "XF_STEP", "DLY_WR_STEP"):
+            self.assertIn(name, self.text)
+        self.assertNotIn("smooth_a", self.text)
+        # Denormal guard now runs once per buffer over the filter/FX state tables (not per sample).
         self.assertIn("local DENORM = 1e-30", self.text)
+        self.assertIn("v ~= v or (v < DENORM and v > -DENORM)", self.text)
 
     def test_luac_syntax_if_available(self):
         luac = shutil.which("luac")
@@ -320,7 +326,7 @@ class TestEntrancerInstallers(unittest.TestCase):
         from hypnomix.app import daw_plugins
         meta = daw_plugins.lua_script(LUA_FILE)
         self.assertIsNotNone(meta)
-        self.assertEqual(len(meta["params"]), 33)
+        self.assertEqual(len(meta["params"]), len(ENTRANCER_EXPECTED_PARAMS))
         self.assertEqual(meta["params"]["18"].get("unit"), "BPM")
         what, src = daw_plugins.describe({"name": "HypnoMix Entrancer", "type": "lua"})
         self.assertEqual(src, "stock")
