@@ -127,7 +127,10 @@ def lock_saves(caching):
             except Exception:
                 pass
 
-    def save(self, key, data):
+    def save(self, *args, **kwargs):
+        if len(args) != 2 or kwargs:                  # another numba with a different save(): leave it as it is
+            return original(self, *args, **kwargs)
+        key, data = args
         with guard:
             pending.append((self, key, data))
             if not armed:
