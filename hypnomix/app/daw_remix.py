@@ -2830,11 +2830,22 @@ def _gen_wobble_bass(
             p0_set = _wobble_pitches_from_chord(hb0) if q0 != "rest" else None
             p1_set = _wobble_pitches_from_chord(hb1) if q1 != "rest" else None
             vel_base = 104 if role == "drop" else (86 if role == "buildup" else 76)
-            # Continuous sustained legato half-bar notes so the LFO filter sweeps smoothly ("WUB-WUB-WUB")
-            if p0_set is not None:
-                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.98, "vel": vel_base})
-            if p1_set is not None:
-                notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 1.98, "vel": vel_base})
+            # Clean 4-bar Call-and-Response phrasing (long sustained notes broken up by
+            # fast triplet & turnaround fills with micro-gaps of silence — zero mid-note slicing!)
+            bar_in_phrase = b % 4
+            if bar_in_phrase == 1 and p0_set is not None:
+                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 2.35, "vel": vel_base})
+                fill_p = (p1_set[2] if (p1_set and len(p1_set) > 2) else (p1_set[0] if p1_set else p0_set[0]))
+                notes.append({"pitch": fill_p, "start": round(o + 2.75, 4), "dur": 1.10, "vel": min(124, vel_base + 12), "voice": "triplet_wub"})
+            elif bar_in_phrase == 3 and p0_set is not None:
+                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.90, "vel": vel_base})
+                turn_p = (p1_set[0] if p1_set else p0_set[0])
+                notes.append({"pitch": turn_p, "start": round(o + 2.25, 4), "dur": 1.25, "vel": min(126, vel_base + 14), "voice": "bright_turn"})
+            else:
+                if p0_set is not None:
+                    notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.92, "vel": vel_base})
+                if p1_set is not None:
+                    notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 1.60, "vel": vel_base})
             continue
 
         if bar_chords and b < len(bar_chords):
@@ -2857,19 +2868,33 @@ def _gen_wobble_bass(
                 fifth_p += 12
             oct_p = min(74, base_p + 12)
 
+        bar_in_phrase = b % 4
         if role in ("verse", "breakdown", "intro", "outro"):
-            # Continuous sustained legato bar note so the resonant LFO wobble breathes smoothly
-            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98, "vel": 76})
+            if bar_in_phrase == 1:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 2.35, "vel": 78})
+                notes.append({"pitch": fifth_p, "start": round(o + 2.75, 4), "dur": 1.10, "vel": 88, "voice": "triplet_wub"})
+            elif bar_in_phrase == 3:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.90, "vel": 78})
+                notes.append({"pitch": base_p, "start": round(o + 2.25, 4), "dur": 1.25, "vel": 92, "voice": "bright_turn"})
+            else:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.55, "vel": 78})
             continue
         if role == "buildup":
-            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98 if rel_bar < sec["bars"] - 1 else 2.95, "vel": 86})
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.55 if rel_bar < sec["bars"] - 1 else 2.75, "vel": 88})
             continue
 
         steps = _wobble_steps_per_bar(wobble_rate, rel_bar)
         step_dur = 4.0 / steps
         if bass_style == "smooth_reese":
-            # Full sustained legato notes so the BPM-synced resonant LFO creates continuous WUB-WUB movement
-            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.98, "vel": 104})
+            # 4-bar Call-and-Response: long sustained Reese calls answered by fast triplet & turnaround fills
+            if bar_in_phrase == 1:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 2.35, "vel": 106})
+                notes.append({"pitch": fifth_p, "start": round(o + 2.75, 4), "dur": 1.10, "vel": 116, "voice": "triplet_wub"})
+            elif bar_in_phrase == 3:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.90, "vel": 106})
+                notes.append({"pitch": base_p, "start": round(o + 2.25, 4), "dur": 1.25, "vel": 118, "voice": "bright_turn"})
+            else:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.55, "vel": 106})
         elif bass_style == "deep_sub":
             # Minimal mid-bass call-and-response stabs on beat 1 & 2.5
             notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.85, "vel": 92})
