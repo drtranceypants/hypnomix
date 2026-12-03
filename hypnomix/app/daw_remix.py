@@ -2803,7 +2803,10 @@ def _gen_wobble_bass(
     for b in range(bars):
         sec = _section_at_bar(sections, b)
         role = sec["role"]
-        if role not in ("drop", "buildup", "verse", "breakdown", "intro", "outro"):
+        # Let full songs breathe during the intro — wobble bass enters AFTER the intro (bar 8+)!
+        if role == "intro" or (bars >= 24 and b < 8):
+            continue
+        if role not in ("drop", "buildup", "verse", "breakdown", "outro"):
             continue
         o = b * 4.0
         rel_bar = b - sec["start_bar"]

@@ -369,11 +369,11 @@ def _inject_vital_json_patch(inst: Any, patch_kind: str, bpm: float = 106.0) -> 
                 "filter_1_mix": 1.0,
                 # Filter 2: Off (keep signal path razor-clean & wide)
                 "filter_2_on": 0.0,
-                # LFO 1 in Hz mode synced to exact song BPM (1/2-bar lush liquid swell = 0.5 * beat_hz)
+                # LFO 1 in Hz mode: LONG, deep, hypnotic 1-bar / half-bar liquid swell (0.375 * beat_hz)
                 "lfo_1_sync": 0.0,
-                "lfo_1_frequency": math.log2(beat_hz * 0.5),
+                "lfo_1_frequency": math.log2(beat_hz * 0.375),
                 "lfo_1_sync_type": 0.0,
-                # Internal FX: Soft Clip + OTT Multiband Comp + Crisp High-Air EQ + Wide Chorus
+                # Internal FX: Soft Clip + OTT Multiband + Vital Stereo Phaser + Crisp High-Air EQ + Chorus
                 "distortion_on": 1.0,
                 "distortion_type": 0.0,            # Soft Clip
                 "distortion_drive": 9.0,
@@ -381,6 +381,9 @@ def _inject_vital_json_patch(inst: Any, patch_kind: str, bpm: float = 106.0) -> 
                 "compressor_on": 1.0,
                 "compressor_enabled_bands": 0.0,   # Multiband OTT
                 "compressor_mix": 0.72,
+                "phaser_on": 1.0,                  # Signature liquid dubstep phaser swirl on long notes!
+                "phaser_mix": 0.34,
+                "phaser_feedback": 0.45,
                 "eq_on": 1.0,
                 "eq_band_gain": -5.0,              # Scoop boxy 450 Hz mud
                 "eq_high_gain": 6.0,               # Crisp modern top-end sheen
@@ -428,20 +431,27 @@ def _inject_vital_json_patch(inst: Any, patch_kind: str, bpm: float = 106.0) -> 
                 "filter_2_cutoff": 42.0,
                 "filter_2_resonance": 0.30,
                 "filter_2_drive": 8.0,
-                # LFO 1 in Hz mode at exact 1/8T triplet gallop (1.5 * beat_hz)
+                # LFO 1 in Hz mode at fast 1/8T-to-1/8 triplet whip rate (1.75 * beat_hz)
                 "lfo_1_sync": 0.0,
-                "lfo_1_frequency": math.log2(beat_hz * 1.5),
+                "lfo_1_frequency": math.log2(beat_hz * 1.75),
                 "lfo_1_sync_type": 0.0,
                 "distortion_on": 1.0,
                 "distortion_type": 2.0,            # Linear Fold
-                "distortion_drive": 10.0,
-                "distortion_mix": 0.75,
+                "distortion_drive": 11.0,
+                "distortion_mix": 0.78,
                 "compressor_on": 1.0,
                 "compressor_enabled_bands": 0.0,
-                "compressor_mix": 0.70,
+                "compressor_mix": 0.72,
+                "flanger_on": 1.0,                 # Robotic glossy Virtual Riot / Au5 flanger sheen on fast whips!
+                "flanger_mix": 0.34,
+                "flanger_feedback": 0.55,
+                "delay_on": 1.0,                   # Stereo ping-pong throw on fast wobble fills!
+                "delay_style": 2.0,                # Ping Pong
+                "delay_mix": 0.26,
+                "delay_feedback": 0.32,
                 "eq_on": 1.0,
                 "eq_band_gain": -4.5,
-                "eq_high_gain": 5.5,
+                "eq_high_gain": 6.0,
                 "chorus_on": 1.0,
                 "chorus_mix": 0.30,
                 "reverb_on": 0.0,
@@ -603,11 +613,20 @@ def _render_vst_role_inprocess(
             n_min = min(stereo_a.shape[0], stereo_b.shape[0])
             t_beats = np.arange(n_min, dtype=np.float64) * (bpm / (60.0 * float(sr)))
             b16 = np.mod(t_beats, 16.0)
-            # Smooth 15ms crossfade mask: Patch B answers on beats 2-4, 6-8, and 12-15.5!
-            resp_raw = (((b16 >= 2.0) & (b16 < 4.0)) | ((b16 >= 6.0) & (b16 < 8.0)) | ((b16 >= 12.0) & (b16 < 15.5))).astype(np.float64)
+            # 75% LONG sustained Liquid Reese + Phaser (Patch A) broken up by punchy fast
+            # metallic Flanger+Comb+Ping-Pong wobble fills (Patch B) ONLY at phrase turnarounds:
+            #   - Bar 2 beat 3..4 (1-beat fast triplet whip: b16 in [7.0, 8.0))
+            #   - Bar 4 beat 2.5..3.75 (1.25-beat turnaround fill: b16 in [14.5, 15.75))
+            resp_raw = (
+                ((b16 >= 7.0) & (b16 < 8.0))
+                | ((b16 >= 14.5) & (b16 < 15.75))
+            ).astype(np.float64)
             alpha = math.exp(-1.0 / max(1.0, 0.015 * sr))
             resp_mask = signal.lfilter([1.0 - alpha], [1.0, -alpha], resp_raw)
-            stereo = stereo_a[:n_min] * (1.0 - resp_mask[:, None]) + stereo_b[:n_min] * resp_mask[:, None]
+            # Clean 0.25-beat turnaround breath right before every 4th bar slams back into bar 1
+            breath_raw = np.where(b16 >= 15.75, 0.12, 1.0)
+            breath = signal.lfilter([1.0 - alpha], [1.0, -alpha], breath_raw)
+            stereo = (stereo_a[:n_min] * (1.0 - resp_mask[:, None]) + stereo_b[:n_min] * resp_mask[:, None]) * breath[:, None]
             chosen_key = "vital_2patch_fm_formant_comb"
         else:
             stereo = stereo_a
