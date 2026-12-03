@@ -112,6 +112,7 @@ main:focus,main:focus-visible,h1:focus,h2:focus,.lesson h1:focus,.wa h1:focus{ou
 ::placeholder{color:var(--mute);opacity:1}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .skiplink{position:absolute;left:8px;top:-60px;background:var(--card);border:2px solid var(--focus);padding:6px 12px;border-radius:8px;z-index:20;color:var(--ink)}.skiplink:focus{top:8px}
+#conn{position:fixed;left:0;right:0;top:0;z-index:50;display:flex;gap:12px;justify-content:center;align-items:baseline;padding:10px 16px;background:var(--hi, #c0392b);color:#fff;font-size:14px;font-weight:600}#conn button{font:inherit}
 #msg{position:sticky;top:var(--hh,49px);z-index:6;margin:0 auto;max-width:min(calc(900px * var(--ui-scale, 1)), 96vw);padding:0 16px}#msg .banner{display:flex;gap:12px;align-items:baseline;margin:8px 0;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.15)}#msg .banner span{flex:1;overflow-wrap:anywhere}
 kbd{font:12px var(--mono);border:1px solid var(--line2,var(--line));border-bottom-width:2px;border-radius:var(--r2,5px);padding:0 5px;background:var(--bg2,var(--card))}
 table.keys td{border-top:0;padding:2px 10px 2px 0}.helpbox{margin:8px 0}
@@ -176,9 +177,38 @@ try {
 const TOKEN = "__TOKEN__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const get = (u) => fetch(u).then(r => r.json());
-const post = (u, body) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json','X-Hypnomix':TOKEN},
-  body: JSON.stringify(body || {})}).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.statusText); e.fromServer = true; e.data = j; e.errors = j.errors; throw e; } return j; });
+// BEGIN conn
+// Whether the app is still there. A fetch that fails outright for more than 3 s means HypnoMix has stopped; a 403 that says
+// "open the app's own page" means this page was loaded by an earlier start of the app (each start has its own token).
+const CONN = {lostAt: 0, stale: false, timer: null};
+function connBanner() {
+  const lost = !!CONN.lostAt && Date.now() - CONN.lostAt > 3000;
+  const text = CONN.stale ? 'HypnoMix was restarted. Reload this page.' : lost ? 'HypnoMix has stopped. Open the app again, then reload this page.' : '';
+  let b = document.getElementById('conn');
+  if (!text) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'conn'; b.setAttribute('role', 'alert'); document.body.appendChild(b); }
+  b.innerHTML = '<span>' + esc(text) + '</span>' + (CONN.stale ? '<button type="button" id="connreload">Reload</button>' : '');
+}
+function connLost() { if (!CONN.lostAt) CONN.lostAt = Date.now(); clearTimeout(CONN.timer); CONN.timer = setTimeout(connBanner, 3100); }
+function connUp() { if (CONN.lostAt) { CONN.lostAt = 0; clearTimeout(CONN.timer); connBanner(); } }
+document.addEventListener('click', e => { if (e.target.id === 'connreload') location.reload(); });
+async function apiJson(p, emptyOk) {
+  let r;
+  try { r = await p; } catch (e) { connLost(); throw e; }
+  connUp();
+  const j = await r.json().catch(() => null);
+  if (!r.ok) {
+    if (r.status === 403 && /own page/.test((j && j.error) || '')) { CONN.stale = true; connBanner(); }
+    const e = new Error((j && j.error) || r.statusText || 'The request failed (' + r.status + ')');
+    e.fromServer = true; e.status = r.status; e.data = j || {}; e.errors = j && j.errors; throw e;
+  }
+  if (j === null && !emptyOk) throw new Error('HypnoMix sent an answer this page cannot read.');
+  return j === null ? {} : j;
+}
+const get = (u) => apiJson(fetch(u));
+const post = (u, body) => apiJson(fetch(u, {method:'POST', headers:{'Content-Type':'application/json','X-Hypnomix':TOKEN},
+  body: JSON.stringify(body || {})}), true);
+// END conn
 // What the browser remembers for this person (it can come back empty, or refuse: nothing depends on it).
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -699,6 +729,7 @@ async function render() {
   }
   if (gen !== S.rgen || !S.state) return;
   const m = $('#main'), fk = focusKey(m), v0 = S.view;
+  try {
   if (S.view === 'home') m.innerHTML = homeView();
   else if (S.view === 'job') m.innerHTML = jobView();
   else if (S.view === 'review') { m.innerHTML = reviewView(); rvMounted(); }
@@ -710,9 +741,16 @@ async function render() {
   else if (S.view === 'teach') { const h = await teachView(); if (gen !== S.rgen) return; m.innerHTML = h; }
   else if (S.view === 'store') { const h = await storeView(); if (gen !== S.rgen) return; m.innerHTML = h; storeAfter(); }
   else if (S.view === 'live') { await pollProbe(); if (gen !== S.rgen) return; m.innerHTML = liveView(); }
+  } catch (e) {      // a tab that could not be built shows that, never the tab before it under the new tab's name
+    if (gen !== S.rgen) return;
+    const label = (document.querySelector('button.tab[data-view="' + v0 + '"]') || {}).textContent || 'This tab';
+    m.innerHTML = '<h1>' + esc(label) + '</h1><div class="banner bad"><p>' + (e && e.fromServer ? 'HypnoMix answered with an error: ' + esc(e.message) : 'This tab could not load. HypnoMix is not answering right now.') + '</p><button type="button" data-retry="1">Try again</button></div>';
+    return;
+  }
   if (S.view === v0) restoreFocus(m, fk);
   refresh();
 }
+document.addEventListener('click', e => { if (e.target.closest('button[data-retry]')) render(); });
 document.addEventListener('click', async e => {
   const b = e.target.closest('button, tr.cmd'); if (!b || b.closest('.wa')) return;   // an article's own markup never drives the app's buttons
   const ds = b.dataset;

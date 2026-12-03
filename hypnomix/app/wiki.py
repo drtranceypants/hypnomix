@@ -671,6 +671,51 @@ def index():
                                          for a in arts]}
 
 
+def _about():
+    if settings()["live"]:
+        refresh_live()
+    arts, about = current()
+    try:                                       # the DAW chosen in Setup: the Wiki puts its pages first
+        from hypnomix.app import setup as SU
+        about["daw"] = SU.load().get("daw", "")
+    except Exception:
+        about["daw"] = ""
+    return arts, about
+
+
+def light_index():
+    """The Wiki tab's list: titles, groups and a short summary, without every article's full text (that is /api/wiki,
+    which the Studio overlay still reads for its own search). An article comes from /api/wiki/article, a search from search()."""
+    arts, about = _about()
+    out = []
+    for a in arts:
+        row = {k: a.get(k, "") for k in ("id", "group", "title", "sub", "no", "url")}
+        row["summary"] = (a.get("teaser") or " ".join(str(a.get("text", "")).split())[:SUMMARY_LEN])[:SUMMARY_LEN]
+        out.append(row)
+    return {"about": about, "articles": out}
+
+
+SUMMARY_LEN = 160
+
+
+def search(query):
+    """The ids of the articles holding every word of the query (in the title, subtitle or text), each with a short
+    piece of text around the first word: the same matching the Wiki tab always did in the page, now here."""
+    q = str(query or "").strip().lower()
+    words = q.split()
+    if not words:
+        return []
+    arts, _ = current()
+    hits = []
+    for a in arts:
+        text = str(a.get("text", ""))
+        if all(w in (str(a.get("title", "")) + " " + str(a.get("sub", "")) + " " + text).lower() for w in words):
+            i = text.lower().find(words[0])
+            hit = "" if i < 0 else ("\u2026" if i > 30 else "") + text[max(0, i - 30):i + 70] + "\u2026"
+            hits.append({"id": a["id"], "hit": hit})
+    return hits
+
+
 def article(aid):
     arts, about = current()
     a = next((a for a in arts if a["id"] == aid), None)
@@ -802,6 +847,10 @@ def handle_get(path, q, headers=None):
         return 200, HERE.with_name("wiki.js").read_bytes(), "text/javascript; charset=utf-8"
     if path == "/api/wiki":
         return 200, json.dumps(index()).encode(), "application/json"
+    if path == "/api/wiki/index":
+        return 200, json.dumps(light_index()).encode(), "application/json"
+    if path == "/api/wiki/search":
+        return 200, json.dumps({"hits": search(q.get("q", ""))}).encode(), "application/json"
     if path == "/api/wiki/article":
         a = article(q.get("id", ""))
         if a is None:
