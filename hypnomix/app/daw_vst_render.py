@@ -27,9 +27,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from hypnomix.app import daw_render
-
-DEFAULT_SR = daw_render.DEFAULT_SR
+DEFAULT_SR = 48000
 
 _VST3_CANDIDATES: dict[str, list[str]] = {
     "vital": [
@@ -304,13 +302,16 @@ def _render_via_subprocess_worker(
         "roles": {r: (tracks_by_role.get(r) or {}).get("notes") or [] for r in roles_to_render},
     }), encoding="utf-8")
 
-    repo_root = str(Path(__file__).resolve().parents[2])
+    this_file = str(Path(__file__).resolve())
     worker_code = (
-        f"import json, sys; sys.path.insert(0, {repo_root!r}); "
-        "from pathlib import Path; import soundfile as sf; "
-        "from hypnomix.app import daw_vst_render as V; "
-        f"job = json.loads(Path({str(payload_path)!r}).read_text()); "
-        "res = {}; "
+        "import importlib.util, json, sys\n"
+        "from pathlib import Path\n"
+        "import soundfile as sf\n"
+        f"spec = importlib.util.spec_from_file_location('_hx_vst_worker', {this_file!r})\n"
+        "V = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(V)\n"
+        f"job = json.loads(Path({str(payload_path)!r}).read_text())\n"
+        "res = {}\n"
         "for role, notes in job['roles'].items():\n"
         "    st, eng = V._render_vst_role_inprocess(role, notes, job['bpm'], job['dur_sec'], job['sr'])\n"
         "    if st is not None:\n"
@@ -338,6 +339,8 @@ def render_vst_blended_stems(
     with `daw_render` drums/FX, and finish with LUFS matching, STFT vocal unmasking,
     `<120 Hz` M/S Bass-Mono, and Sub-to-Host phase alignment.
     """
+    from hypnomix.app import daw_render
+
     pb_python = find_pedalboard_python()
     if pb_python is None or not (find_plugin_path("vital") or find_plugin_path("surge_xt") or find_plugin_path("ob_xd")):
         # Graceful fallback to pure DSP renderer

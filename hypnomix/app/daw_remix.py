@@ -1490,7 +1490,9 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
                 "name": pl_name,
             })
 
-    harm = harm_primary if harm_primary else harm_fallback
+    # Combine primary harmonic tracks (Bass/Piano/Guitar) with synth/string beds (e.g. Equator2,
+    # Strings) so full-song bass/chord stems aren't discarded when guitars are present.
+    harm = (harm_primary[:64] + harm_fallback[:32]) if (harm_primary or harm_fallback) else []
     return harm[:96], drum_sources[:32]
 
 

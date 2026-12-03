@@ -41,13 +41,13 @@ PEAK_CEILING_DBFS = -1.5
 BASS_MONO_CROSSOVER_HZ = 120.0
 PHASE_ALIGN_MAX_SHIFT_MS = 6.0
 
-# Strictly relative to host song integrated LUFS so stems blend smoothly underneath
+# Strictly relative to host song integrated LUFS so stems blend subtly underneath unmastered mixes
 ROLE_LUFS_OFFSETS_DB: dict[str, float] = {
-    "drums": -6.5,
-    "sub_bass": -8.5,
-    "wobble_bass": -11.5,
-    "pad": -14.5,
-    "fx": -14.0,
+    "drums": -12.0,
+    "sub_bass": -14.0,
+    "wobble_bass": -18.5,
+    "pad": -21.0,
+    "fx": -20.0,
 }
 
 _STEM_FILENAMES: dict[str, str] = {
@@ -1361,6 +1361,8 @@ def render_remix_stems(
     stems_out: list[dict[str, Any]] = []
     for role, default_id, default_name in role_order:
         tr = tracks_by_role.get(role) or {}
+        if role == "drums" and tr.get("muted_by_default"):
+            continue
         item = blended[role]
         fname = _STEM_FILENAMES[role]
         wav_path = stem_dir / fname

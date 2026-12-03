@@ -1562,8 +1562,8 @@
                   }
                 }
 
-                // Set musical mix-ready fader level so raw synths sit comfortably under your song (never blasting at 0 dB!)
-                const roleFaderDb = trRole === 'drums' ? -11 : (trRole === 'sub' ? -15 : (trRole === 'wobble' ? -15 : (trRole === 'riser' ? -16 : -18)));
+                // Keep live init synth tracks gently tucked behind the song until custom presets are picked
+                const roleFaderDb = trRole === 'drums' ? -18 : (trRole === 'sub' ? -22 : (trRole === 'wobble' ? -24 : (trRole === 'riser' ? -24 : -26)));
                 if (!HX.mcp.tools || HX.mcp.tools.includes('track_set_fader_db')) {
                   try {
                     await HX.mcp.call('track_set_fader_db', { id: String(tid), db: roleFaderDb }, { quiet: true });
@@ -1573,8 +1573,8 @@
                 // Write real automation curves (filter sweeps, risers, sidechain ducking, reverb wash)
                 autoCount += await _writeEngineAutomation(tid, trRole, tr.automation || automation, targetBpm, warnings, fullName);
 
-                // Mute alternative options (optIdx > 0) so only the #1 best option plays by default
-                if (opt.muted && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
+                // Mute alternative options (optIdx > 0) AND tracks muted_by_default (e.g. drums when preserving host drums)
+                if ((opt.muted || tr.muted_by_default) && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
                   try {
                     await HX.mcp.call('track_set_mute', { id: String(tid), value: true }, { quiet: true });
                   } catch (err) {
