@@ -1811,6 +1811,29 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     audio_path = Path(str(audio_raw)).expanduser() if audio_raw else None
     harmonic_sources = _normalize_audio_sources(body.get("harmonic_paths"))
     drum_sources = _normalize_audio_sources(body.get("drum_paths"))
+
+    # Automatic session-directory fallback: if the Studio session didn't pass explicit clip paths,
+    # discover harmonic/drum WAVs directly in <session_dir>/interchange/*/audiofiles/
+    session_dir_raw = str(body.get("session_dir") or "").strip()
+    if not harmonic_sources and not audio_path and session_dir_raw:
+        sdir = Path(session_dir_raw).expanduser()
+        if sdir.is_dir():
+            wavs = sorted(sdir.glob("interchange/*/audiofiles/*.wav")) + sorted(sdir.glob("audiofiles/*.wav"))
+            harm_pick: list[dict[str, Any]] = []
+            drum_pick: list[dict[str, Any]] = []
+            for wf in wavs:
+                wl = wf.name.lower()
+                if any(v in wl for v in ("vocal", "vox", "harm", "lead", "choir", "sing", "breath", "click")):
+                    continue
+                if any(d in wl for d in ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "tom")):
+                    if len(drum_pick) < 4:
+                        drum_pick.append({"path": str(wf), "start_sec": 0.0, "name": wf.stem})
+                elif len(harm_pick) < 6:
+                    harm_pick.append({"path": str(wf), "start_sec": 0.0, "name": wf.stem})
+            if harm_pick:
+                harmonic_sources = harm_pick
+            if not drum_sources and drum_pick:
+                drum_sources = drum_pick
     fallback_audio_sources = _normalize_audio_sources(audio_raw)
 
     bpm_in = body.get("bpm")

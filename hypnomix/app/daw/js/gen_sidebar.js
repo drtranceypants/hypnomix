@@ -674,22 +674,36 @@
     const canQueryRegion = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
     let regionQueries = 0;
 
-    for (let ti = 0; ti < tracks.length; ti++) {
-      const tr = tracks[ti];
-      if (!tr || isGeneratedRemixTrack(tr)) continue;
-      const trType = String(tr.type || '').toLowerCase();
-      if (trType === 'midi' || trType === 'bus' || trType === 'master' || trType === 'return') continue;
+    // Prioritize harmonic and drum tracks FIRST so vocal tracks never burn the region_get_info budget
+    const orderedTracks = tracks
+      .filter((tr) => tr && !isGeneratedRemixTrack(tr) && !tr.mute)
+      .filter((tr) => {
+        const t = String(tr.type || '').toLowerCase();
+        return t !== 'midi' && t !== 'bus' && t !== 'master' && t !== 'return';
+      })
+      .sort((a, b) => {
+        const rank = (tr) => {
+          const bkt = classifyAudioTrack(tr);
+          return bkt === 'harmonic' ? 0 : (bkt === 'drum' ? 1 : 2);
+        };
+        return rank(a) - rank(b);
+      });
+
+    for (let ti = 0; ti < orderedTracks.length; ti++) {
+      const tr = orderedTracks[ti];
       const clips = Array.isArray(tr.clips) ? tr.clips : [];
       if (!clips.length) continue;
 
       const bucket = classifyAudioTrack(tr);
       const targetArr = bucket === 'drum' ? drum_paths : (bucket === 'vocal' ? vocal_paths : harmonic_paths);
+      const maxPerTrack = bucket === 'harmonic' ? 2 : (bucket === 'drum' ? 2 : 1);
+      let taken = 0;
 
-      for (let ci = 0; ci < clips.length; ci++) {
+      for (let ci = 0; ci < clips.length && taken < maxPerTrack; ci++) {
         const clip = clips[ci];
         if (!clip || clip.generated) continue;
         let path = String(clip.sourcePath || clip.filePath || clip.source || '').trim();
-        if ((!path || !/[\\/]/.test(path)) && canQueryRegion && clip.id != null && regionQueries < 8) {
+        if ((!path || !/[\\/]/.test(path)) && canQueryRegion && clip.id != null && regionQueries < 16 && bucket !== 'vocal') {
           regionQueries += 1;
           try {
             const info = await HX.mcp.call('region_get_info', { regionId: String(clip.id) }, { quiet: true });
@@ -709,6 +723,7 @@
         const key = bucket + '|' + path + '|' + start_sec;
         if (seen.has(key)) continue;
         seen.add(key);
+        taken += 1;
         targetArr.push({
           path,
           start_sec,
@@ -717,7 +732,8 @@
       }
     }
 
-    return { harmonic_paths, drum_paths, vocal_paths, bpm };
+    const session_dir = String(sess.dir || sess.folder || sess.path || '').replace(/\/[^/]+\.ardour$/i, '');
+    return { harmonic_paths, drum_paths, vocal_paths, bpm, session_dir };
   }
 
   function buildPayload() {
@@ -775,6 +791,7 @@
         harmonic_paths: sources.harmonic_paths,
         drum_paths: sources.drum_paths,
         vocal_paths: sources.vocal_paths.length ? sources.vocal_paths : undefined,
+        session_dir: sources.session_dir || undefined,
         auto_sections: !!state.prefs.auto_sections,
         daw: state.activeDaw || 'ardour',
       });
@@ -1026,31 +1043,33 @@
       }
     };
 
-    // Filter cutoff sweep on Wobble Bass, Pad, or Drums (prefer Hypnomix Filter / FILT-R over synth internal filter)
+    // Filter cutoff sweep on Wobble Bass, Pad, or Drums (warm chill-dubstep range: 180..2400 Hz, never harsh 18kHz buzz)
     if (curves.filter_cutoff_hz && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
       const cutoffCtrl = pickControlObj(/hypnomix\s*filter.*freq|filt-?r.*cutoff|auto\s*filter.*freq/i)
         || pickControlObj(/cutoff|freq(uency)?/i);
       if (cutoffCtrl) {
+        const maxHz = trRole === 'drums' ? 14000 : (trRole === 'pad' ? 2400 : 1800);
         await writeCurve(cutoffCtrl, curves.filter_cutoff_hz, (hz, cMin, cMax) => {
-          const clampedHz = Math.max(80, Math.min(18000, hz));
+          const clampedHz = Math.max(120, Math.min(maxHz, hz));
           if (cMax != null && cMax <= 1.05 && (cMin == null || cMin >= 0)) {
             const norm = (Math.log(clampedHz) - Math.log(40)) / (Math.log(18000) - Math.log(40));
-            return Math.max(0.05, Math.min(1, norm));
+            return Math.max(0.08, Math.min(0.85, norm));
           }
           return clampedHz;
         });
       }
     }
-    // Riser gain swell on Risers & FX track
+    // Riser gain swell on Risers & FX track (sits smoothly under mix: -32 dB -> -15 dB)
     if (curves.riser_gain && trRole === 'riser') {
       await writeCurve('gain', curves.riser_gain, (v) => {
         const clamped = Math.max(0.02, Math.min(1.0, v));
-        return Math.round((20 * Math.log10(clamped) - 2) * 100) / 100;
+        return Math.round((20 * Math.log10(clamped) - 15) * 100) / 100;
       });
     }
-    // Sidechain pump / dynamic ducking on Pad & Wobble Bass (clean audible pocket: -2 dB to -12 dB)
+    // Sidechain pump / dynamic ducking on Pad & Wobble Bass (sits cleanly under user mix: -16 dB -> -24 dB)
     if (curves.sidechain_duck_db && (trRole === 'pad' || trRole === 'wobble')) {
-      await writeCurve('gain', curves.sidechain_duck_db, (db) => Math.round((Math.max(-12, Math.min(0, db)) - 2) * 100) / 100);
+      const baseDb = trRole === 'pad' ? -18 : -15;
+      await writeCurve('gain', curves.sidechain_duck_db, (db) => Math.round((Math.max(-10, Math.min(0, db)) + baseDb) * 100) / 100);
     }
     // Reverb wash mix on Pad / Risers (prefer ValhallaSupermassive / Reverb Mix over synth internal mix)
     if (curves.reverb_wash_send && (trRole === 'pad' || trRole === 'riser')) {
@@ -1350,6 +1369,14 @@
                       } catch (_) {}
                     }
                   }
+                }
+
+                // Set musical mix-ready fader level so raw synths sit comfortably under your song (never blasting at 0 dB!)
+                const roleFaderDb = trRole === 'drums' ? -11 : (trRole === 'sub' ? -15 : (trRole === 'wobble' ? -15 : (trRole === 'riser' ? -16 : -18)));
+                if (!HX.mcp.tools || HX.mcp.tools.includes('track_set_fader_db')) {
+                  try {
+                    await HX.mcp.call('track_set_fader_db', { id: String(tid), db: roleFaderDb }, { quiet: true });
+                  } catch (_) {}
                 }
 
                 // Write real automation curves (filter sweeps, risers, sidechain ducking, reverb wash)
