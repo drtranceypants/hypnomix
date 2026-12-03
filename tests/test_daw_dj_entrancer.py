@@ -146,7 +146,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         """)
         self.assertEqual(len(out["add"]), 1)
         self.assertEqual(out["add"][0], ["plugin_add_by_plugin_id", {"id": "m", "pluginId": "lua:abc123"}])   # the Lua one, by its listed id
-        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 36)))      # 18 (fallback tempo) is never driven
+        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 38)))      # 18 (fallback tempo) is never driven
         self.assertTrue(out["all"])
         v = out["vals"]
         self.assertEqual(v["0"], 0.0)      # trance OFF in clean_flat
@@ -174,6 +174,8 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(v["32"], 0)       # dist mode soft/tube
         self.assertEqual(v["34"], 1)       # pump_drums_dry default on
         self.assertEqual(v["35"], 1)       # pump_auto_beat default on
+        self.assertEqual(v["36"], 0.0)     # trance gate OFF
+        self.assertEqual(v["37"], 7)       # trance gate default: Trance 1/16
         self.assertEqual(out["defaults"], {"fmix": 0.85, "pmix": 0.50, "pdd": True, "pab": True})
         self.assertTrue(out["connected"])
         self.assertEqual(out["post"]["preset"], "clean_flat")
@@ -584,7 +586,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         out = self.run_js("""
           const kp = HX.DJ_KNOB_PRESETS;
           const requiredKnobs = ['filter_pos', 'filter_res', 'filter_drift', 'washout', 'reverb_mix', 'reverb_size',
-            'delay_mix', 'delay_fb', 'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion', 'custom'];
+            'delay_mix', 'delay_fb', 'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion', 'gate_depth', 'custom'];
           const allHavePresets = requiredKnobs.every((k) => Array.isArray(kp[k]) && kp[k].length >= 3);
           const macroCount = Object.keys(HX.djState).filter((k) => /^macro_\\d+$/.test(k)).length;
 
@@ -788,8 +790,8 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertTrue(out["hasKnobsRowTop"])
         self.assertTrue(out["hasFadersRowBottom"])
         self.assertEqual(out["faderColsInBottomRow"], 7)
-        self.assertEqual(out["knobCount"], 29)     # 13 main + 16 custom macros
-        self.assertEqual(out["selectCount"], 29)   # 1 per-knob preset <select> on every knob card
+        self.assertEqual(out["knobCount"], 30)     # 14 main + 16 custom macros
+        self.assertEqual(out["selectCount"], 30)   # 1 per-knob preset <select> on every knob card
         self.assertTrue(out["hasFillMaster"])
         self.assertTrue(out["hasFillDrums"])
         self.assertFalse(out["hasLatch"])
@@ -801,8 +803,8 @@ class TestDjEntrancerEngine(unittest.TestCase):
         js = (JS / "dj.js").read_text(encoding="utf-8")
         self.assertIn(".dj-knobs-panel { container-type: inline-size; container-name: dj-knobs-panel; }", css)
         self.assertIn("grid-template-columns: repeat(7, minmax(0, 1fr));", css)
-        self.assertIn("@container dj-knobs-panel (min-width: 1920px)", css)
-        self.assertIn("grid-template-columns: repeat(13, minmax(0, 1fr));", css)
+        self.assertIn("@container dj-knobs-panel (min-width: 2040px)", css)
+        self.assertIn("grid-template-columns: repeat(14, minmax(0, 1fr));", css)
         self.assertIn(".dj-knob-dial-row", css)
         self.assertIn(".dj-delay-side-src", css)
         self.assertIn("delay-modes { grid-template-columns: repeat(3, minmax(0, 1fr));", css)
@@ -1007,9 +1009,9 @@ class TestDjEntrancerEngine(unittest.TestCase):
             pumpWetVal: pumpWetEl ? String(pumpWetEl.value) : null,
           }));
         """)
-        self.assertEqual(out["cardCount"], 29)
-        self.assertEqual(out["optsCount"], 29)
-        self.assertEqual(out["wetCount"], 29)
+        self.assertEqual(out["cardCount"], 30)
+        self.assertEqual(out["optsCount"], 30)
+        self.assertEqual(out["wetCount"], 30)
         self.assertEqual(out["filterWetVal"], "85")
         self.assertEqual(out["pumpWetVal"], "50")
 
@@ -1266,6 +1268,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(prio["delay_mix"], 3)
         self.assertEqual(prio["pump_depth"], 4)
         self.assertEqual(prio["distortion"], 13)
+        self.assertEqual(prio["gate_depth"], 14)
         self.assertGreaterEqual(prio["filter_drift"], 11)
         self.assertGreaterEqual(prio["phaser_mix"], 11)
         self.assertTrue(out["hasLoadSlider"])
@@ -1340,7 +1343,9 @@ class TestIndicesMatchTheLuaScripts(unittest.TestCase):
         self.assertEqual(n[33], "Pump Shift +1 Beat")
         self.assertEqual(n[34], "Pump Drums Dry")
         self.assertEqual(n[35], "Pump Auto Beat")
-        self.assertEqual(len(n), 36)
+        self.assertEqual(n[36], "Trance Gate")
+        self.assertEqual(n[37], "Gate Mode")
+        self.assertEqual(len(n), 38)
         js = (JS / "dj.js").read_text(encoding="utf-8")
         self.assertIn("['washout', 15]", js)
         self.assertNotRegex(js, r"9fdf9cef|uniqueId:\s*'[0-9a-f]{40}'")    # never a hard-coded script hash

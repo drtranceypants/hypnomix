@@ -1599,8 +1599,8 @@ button { cursor: default; }
   overflow: visible;
   padding-bottom: 0;
 }
-@container dj-knobs-panel (min-width: 1920px) {
-  .dj-knobs.dj-knobs-row { grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 5px; }
+@container dj-knobs-panel (min-width: 2040px) {
+  .dj-knobs.dj-knobs-row { grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 5px; }
 }
 @container dj-knobs-panel (max-width: 1120px) {
   .dj-knobs.dj-knobs-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
