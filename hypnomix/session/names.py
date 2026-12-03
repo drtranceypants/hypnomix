@@ -230,11 +230,9 @@ def rename_set(src, out, mapping, inplace=False):
         done.append((old, new))
     from hypnomix.session import liveversion as LV
     LV.guard_write(tree.getroot())                # refuses a set saved by a Live newer than the newest tested
-    tmp = Path(str(out) + ".tmp")
     data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(tree.getroot(), encoding="utf-8")
-    with gzip.open(tmp, "wb") as f:   # same serialisation as every other tool that writes sets
-        f.write(data)
-    shutil.move(tmp, out)
+    from hypnomix.core import safeio as SIO
+    SIO.write_set(out, data, keep_prev=not inplace)   # inplace: a set a tool just wrote, no earlier output to keep
     return done, skipped
 
 

@@ -20,6 +20,7 @@ the decisions so a note never counts as a decision.
 """
 import functools, gzip, json, math, re, time
 from hypnomix.core.gz import read_gz
+from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -206,8 +207,7 @@ def blend(old_als, new_als, out_als, p):
     s, k = blend_trees(old, new, p)
     from hypnomix.session import liveversion as LV
     LV.guard_write(new)                # refuses a set saved by a Live newer than the newest tested
-    with gzip.open(out_als, "wb") as fh:
-        fh.write(b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(new, encoding="utf-8"))
+    SIO.write_set(out_als, b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(new, encoding="utf-8"), source=new_als)
     return s, k
 
 
