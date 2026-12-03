@@ -35,6 +35,16 @@ try:
 except Exception:  # pragma: no cover - graceful fallback when daw_palette is unavailable
     DP = None  # type: ignore[assignment]
 
+try:
+    from hypnomix.app import daw_harmonic as DH
+except Exception:  # pragma: no cover - graceful fallback when daw_harmonic is unavailable
+    DH = None  # type: ignore[assignment]
+
+try:
+    from hypnomix.app import daw_render as DREN
+except Exception:  # pragma: no cover - graceful fallback when daw_render is unavailable
+    DREN = None  # type: ignore[assignment]
+
 # ---------------------------------------------------------------------------
 # 1. Strict DAW gating
 # ---------------------------------------------------------------------------
@@ -1261,6 +1271,87 @@ def _normalize_bar_chords(raw: Any, bars: int) -> list[dict[str, Any]] | None:
     return out[:bars]
 
 
+def _half_bar_chords_from_bar_chords(bar_chords: list[dict[str, Any]], bars: int) -> list[dict[str, Any]]:
+    """Expand per-bar `bar_chords` into 2-beat `half_bar_chords` (respecting `second_half`)."""
+    out: list[dict[str, Any]] = []
+    for b in range(bars):
+        bc = bar_chords[b] if b < len(bar_chords) else bar_chords[-1]
+        second = bc.get("second_half") if isinstance(bc.get("second_half"), dict) else None
+        for half_idx in (0, 1):
+            src = second if (half_idx == 1 and second is not None) else bc
+            h = b * 2 + half_idx
+            out.append({
+                "half_bar": h,
+                "bar": b,
+                "half": half_idx,
+                "start_beat": round(float(h * 2.0), 4),
+                "dur_beats": 2.0,
+                "root_pc": int(src.get("root_pc", 0)) % 12,
+                "quality": str(src.get("quality") or "maj").strip().lower(),
+                "label": str(src.get("label") or ""),
+                "tones": list(src.get("tones") or []),
+                "bass_pc": src.get("bass_pc"),
+                "energy": round(float(src.get("energy", bc.get("energy", 0.6))), 4),
+                "confidence": round(float(src.get("confidence", 1.0)), 4),
+            })
+    return out
+
+
+def _normalize_half_bar_chords(raw: Any, bars: int) -> list[dict[str, Any]] | None:
+    """Validate and normalize caller-supplied `half_bar_chords` (2-beat resolution)."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out: list[dict[str, Any]] = []
+    valid_q = ("maj", "min", "sus2", "sus4", "m7", "maj7", "5", "rest")
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        q = str(item.get("quality") or "maj").strip().lower()
+        if q not in valid_q:
+            q = "min" if "m" in q and "maj" not in q else "maj"
+        r_pc = int(item.get("root_pc", 0)) % 12
+        raw_tones = item.get("tones")
+        if q == "rest":
+            tones: list[int] = []
+        elif isinstance(raw_tones, list) and raw_tones:
+            tones = [int(t) % 12 for t in raw_tones]
+        else:
+            q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
+            tones = _tones_from_quality(r_pc, q_base)
+            if q == "m7":
+                tones.append((r_pc + 10) % 12)
+            elif q == "maj7":
+                tones.append((r_pc + 11) % 12)
+        label = str(item.get("label") or _chord_label_from_quality(r_pc, q if q not in ("m7", "maj7") else ("min" if q == "m7" else "maj")))
+        h_idx = int(item.get("half_bar", idx))
+        out.append({
+            "half_bar": h_idx,
+            "bar": int(item.get("bar", h_idx // 2)),
+            "half": int(item.get("half", h_idx % 2)),
+            "start_beat": round(float(item.get("start_beat", h_idx * 2.0)), 4),
+            "dur_beats": round(float(item.get("dur_beats", 2.0)), 4),
+            "root_pc": r_pc,
+            "quality": q,
+            "label": label,
+            "tones": tones,
+            "bass_pc": item.get("bass_pc"),
+            "energy": round(float(item.get("energy", 0.0 if q == "rest" else 0.7)), 4),
+            "confidence": round(float(item.get("confidence", 1.0)), 4),
+        })
+    if not out:
+        return None
+    target_n = bars * 2
+    while len(out) < target_n:
+        last = dict(out[-1])
+        h_idx = len(out)
+        last["half_bar"] = h_idx
+        last["bar"] = h_idx // 2
+        last["half"] = h_idx % 2
+        last["start_beat"] = round(float(h_idx * 2.0), 4)
+        out.append(last)
+    return out[:target_n]
+
+
 def _normalize_audio_sources(raw: Any) -> list[dict[str, Any]]:
     """Normalize string/Path or `{path, start_sec, name}` entries to existing files."""
     if not raw:
@@ -1874,6 +1965,9 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     detected_from_audio = False
     sections: list[dict[str, Any]] | None = None
     bar_chords: list[dict[str, Any]] | None = None
+    half_bar_chords: list[dict[str, Any]] | None = None
+    downbeat_offset_sec: float = 0.0
+    bass_midi_notes: list[dict[str, Any]] = []
     chords: list[str] | None = None
 
     # 1. Scan real harmonic audio (`harmonic_paths` preferred, else `audio_path`)
@@ -1882,24 +1976,63 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             mix, _dur = _load_and_sum_audio(scan_sources, sr=22050, max_tracks=6)
             if mix is not None and mix.size > 0:
-                scanned = _scan_harmonic_audio(
-                    mix=mix,
-                    sr=22050,
-                    bpm=bpm,
-                    explicit_bars=explicit_bars,
-                    cap_bars=cap_bars,
-                )
-                bpm = float(scanned["bpm"])
-                bars = int(scanned["bars"])
-                root_name = str(scanned["root"])
-                root_pc = int(scanned["root_pc"])
-                scale_name = str(scanned["scale"])
-                ivs = list(scanned["ivs"])
-                bar_chords = scanned["bar_chords"]
-                chords = scanned["chords"]
-                sections = scanned["sections"]
-                source = "audio"
-                detected_from_audio = True
+                used_subbar = False
+                if DH is not None and hasattr(DH, "analyze_harmony_subbar"):
+                    try:
+                        # Prefer dedicated bass track if present among harmonic_sources
+                        bass_only = [
+                            s for s in scan_sources
+                            if "bass" in str(s.get("name") or s.get("path") or "").lower()
+                        ]
+                        y_bass = None
+                        if bass_only:
+                            y_bass, _ = _load_and_sum_audio(bass_only, sr=22050, max_tracks=2)
+                        sub_res = DH.analyze_harmony_subbar(
+                            y_harm=mix,
+                            y_bass=y_bass,
+                            sr=22050,
+                            bpm=bpm,
+                            bars=explicit_bars,
+                            cap_bars=cap_bars,
+                        )
+                        bpm = float(sub_res["bpm"])
+                        bars = int(sub_res["bars"])
+                        root_name = str(sub_res["root"])
+                        root_pc = int(sub_res["root_pc"])
+                        scale_name = str(sub_res["scale"])
+                        ivs = list(sub_res["ivs"])
+                        bar_chords = list(sub_res["bar_chords"])
+                        half_bar_chords = list(sub_res.get("half_bar_chords") or [])
+                        downbeat_offset_sec = float(sub_res.get("downbeat_offset_sec") or 0.0)
+                        bass_midi_notes = list(sub_res.get("bass_midi_notes") or [])
+                        chords = list(sub_res.get("chords") or [c["label"] for c in bar_chords])
+                        bar_energies = [float(c.get("energy", 0.5)) for c in bar_chords]
+                        sections = _detect_sections_from_energy(bar_energies, bars)
+                        source = "audio"
+                        detected_from_audio = True
+                        used_subbar = True
+                    except Exception:
+                        used_subbar = False
+
+                if not used_subbar:
+                    scanned = _scan_harmonic_audio(
+                        mix=mix,
+                        sr=22050,
+                        bpm=bpm,
+                        explicit_bars=explicit_bars,
+                        cap_bars=cap_bars,
+                    )
+                    bpm = float(scanned["bpm"])
+                    bars = int(scanned["bars"])
+                    root_name = str(scanned["root"])
+                    root_pc = int(scanned["root_pc"])
+                    scale_name = str(scanned["scale"])
+                    ivs = list(scanned["ivs"])
+                    bar_chords = scanned["bar_chords"]
+                    chords = scanned["chords"]
+                    sections = scanned["sections"]
+                    source = "audio"
+                    detected_from_audio = True
         except Exception:
             source = "metadata"
             detected_from_audio = False
@@ -2024,11 +2157,24 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     elif sections is None:
         sections = _build_default_sections(bars)
 
-    # Caller-provided bar_chords override metadata fallback
+    # Caller-provided bar_chords / half_bar_chords / bass_midi_notes override metadata fallback
     if bar_chords is None and body.get("bar_chords"):
         bar_chords = _normalize_bar_chords(body["bar_chords"], bars)
     if bar_chords is None:
         bar_chords = _bar_chords_from_metadata(bars, root_pc, ivs, scale_name, sub)
+
+    if half_bar_chords is None and isinstance(body.get("half_bar_chords"), list) and body["half_bar_chords"]:
+        half_bar_chords = _normalize_half_bar_chords(body["half_bar_chords"], bars)
+    if not half_bar_chords:
+        half_bar_chords = _half_bar_chords_from_bar_chords(bar_chords, bars)
+
+    if not bass_midi_notes and isinstance(body.get("bass_midi_notes"), list):
+        bass_midi_notes = [dict(n) for n in body["bass_midi_notes"] if isinstance(n, dict) and "pitch" in n]
+    if downbeat_offset_sec == 0.0 and body.get("downbeat_offset_sec") is not None:
+        try:
+            downbeat_offset_sec = float(body["downbeat_offset_sec"])
+        except (TypeError, ValueError):
+            downbeat_offset_sec = 0.0
 
     if chords is None:
         raw_chords = body.get("chords")
@@ -2047,6 +2193,9 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "sections": sections,
         "chords": chords[:bars],
         "bar_chords": bar_chords[:bars],
+        "half_bar_chords": half_bar_chords[: bars * 2],
+        "downbeat_offset_sec": round(float(downbeat_offset_sec), 4),
+        "bass_midi_notes": bass_midi_notes,
         "detected_from_audio": detected_from_audio,
         "drum_groove": drum_groove,
     }
@@ -2056,6 +2205,9 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "detected_from_audio": detected_from_audio,
         "audio_path": str(audio_path) if audio_path else None,
         "bar_chords": bp["bar_chords"],
+        "half_bar_chords": bp["half_bar_chords"],
+        "downbeat_offset_sec": bp["downbeat_offset_sec"],
+        "bass_midi_notes": bp["bass_midi_notes"],
         "chords": bp["chords"],
         "drum_groove": drum_groove,
         "bpm": bp["bpm"],
@@ -2349,21 +2501,85 @@ def _gen_mono_sub_bass(
     sub: dict[str, Any],
     rng: random.Random,
     bar_chords: list[dict[str, Any]] | None = None,
+    half_bar_chords: list[dict[str, Any]] | None = None,
+    bass_midi_notes: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Pure mono legato sub-bass in 35-95 Hz range (MIDI 26-42), absent in buildups/vacuum/rests."""
+    """Pure mono legato sub-bass in 35-95 Hz range (MIDI 26-42), absent in buildups/vacuum/rests.
+
+    Follows `half_bar_chords` at 2-beat resolution when present, and anchors directly to
+    extracted `bass_midi_notes` when available.
+    """
     notes: list[dict[str, Any]] = []
+
+    # Index direct bassline notes by half-bar (2 beats) when present
+    bass_by_half: dict[int, int] = {}
+    if isinstance(bass_midi_notes, list) and bass_midi_notes:
+        for bn in bass_midi_notes:
+            if not isinstance(bn, dict) or "pitch" not in bn:
+                continue
+            st = float(bn.get("start", 0.0))
+            dur = max(0.25, float(bn.get("dur", 2.0)))
+            bpitch = _clamp_sub_pitch(int(bn["pitch"]))
+            h_start = max(0, int(math.floor(st / 2.0)))
+            h_end = max(h_start + 1, int(math.ceil((st + dur - 1e-4) / 2.0)))
+            for h in range(h_start, min(bars * 2, h_end)):
+                bass_by_half.setdefault(h, bpitch)
+
     for b in range(bars):
         sec = _section_at_bar(sections, b)
         role = sec["role"]
         if role in ("buildup", "intro"):
             continue  # Keep low end clean before drop (and silent through pre-drop vacuum)
 
+        o = b * 4.0
+        h0_idx = b * 2
+        h1_idx = b * 2 + 1
+        hb0 = half_bar_chords[h0_idx] if (half_bar_chords and h0_idx < len(half_bar_chords)) else None
+        hb1 = half_bar_chords[h1_idx] if (half_bar_chords and h1_idx < len(half_bar_chords)) else None
+
+        # Detect if this bar has a half-bar chord change, half-bar rest, or direct bassline pitch change
+        b0_direct = bass_by_half.get(h0_idx)
+        b1_direct = bass_by_half.get(h1_idx)
+
+        def _hb_pitch(hb: dict[str, Any] | None, direct_p: int | None) -> int | None:
+            if hb is not None and str(hb.get("quality") or "").lower() == "rest":
+                return None
+            if direct_p is not None:
+                return direct_p
+            if hb is not None:
+                return _clamp_sub_pitch(24 + (int(hb["root_pc"]) % 12))
+            return None
+
+        has_half_diff = False
+        if hb0 is not None and hb1 is not None:
+            q0 = str(hb0.get("quality") or "").lower()
+            q1 = str(hb1.get("quality") or "").lower()
+            p0_check = _hb_pitch(hb0, b0_direct)
+            p1_check = _hb_pitch(hb1, b1_direct)
+            if (q0 != q1) or (int(hb0.get("root_pc", 0)) % 12 != int(hb1.get("root_pc", 0)) % 12) or (p0_check != p1_check):
+                has_half_diff = True
+        elif b0_direct is not None or b1_direct is not None:
+            if b0_direct != b1_direct:
+                has_half_diff = True
+
+        if has_half_diff:
+            p0 = _hb_pitch(hb0, b0_direct)
+            p1 = _hb_pitch(hb1, b1_direct)
+            vel_base = 116 if role == "drop" else (86 + rng.randint(-3, 3) if role in ("verse", "breakdown") else 74)
+            if role == "outro" and b != sec["start_bar"]:
+                continue
+            if p0 is not None:
+                notes.append({"pitch": p0, "start": round(o, 4), "dur": 1.96, "vel": vel_base})
+            if p1 is not None:
+                notes.append({"pitch": p1, "start": round(o + 2.0, 4), "dur": 1.96, "vel": max(64, vel_base - 4)})
+            continue
+
         if bar_chords and b < len(bar_chords):
             bc = bar_chords[b]
             if str(bc.get("quality") or "").lower() == "rest":
                 continue
             c_root = int(bc["root_pc"]) % 12
-            pitch = _clamp_sub_pitch(24 + c_root)
+            pitch = b0_direct if b0_direct is not None else _clamp_sub_pitch(24 + c_root)
             glide_p = _clamp_sub_pitch(24 + ((c_root + 7) % 12))
             next_b = b + 1
             next_sec = _section_at_bar(sections, next_b) if next_b < bars else None
@@ -2371,17 +2587,16 @@ def _gen_mono_sub_bass(
             if next_b < bars and next_b < len(bar_chords):
                 nbc = bar_chords[next_b]
                 if str(nbc.get("quality") or "").lower() != "rest":
-                    next_pitch = _clamp_sub_pitch(24 + (int(nbc["root_pc"]) % 12))
+                    next_pitch = bass_by_half.get(next_b * 2, _clamp_sub_pitch(24 + (int(nbc["root_pc"]) % 12)))
         else:
             deg = prog[b % len(prog)]
-            pitch = _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, deg, 1))
+            pitch = b0_direct if b0_direct is not None else _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, deg, 1))
             glide_p = _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, deg + 4, 1))
             next_b = b + 1
             next_sec = _section_at_bar(sections, next_b) if next_b < bars else None
             next_deg = prog[next_b % len(prog)] if next_b < bars else deg
-            next_pitch = _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, next_deg, 1))
+            next_pitch = bass_by_half.get(next_b * 2, _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, next_deg, 1)))
 
-        o = b * 4.0
         if role == "drop":
             # Clean mono legato root notes with subtle glide transition into next chord
             if next_sec and next_sec["role"] == "drop" and next_pitch != pitch:
@@ -2398,6 +2613,30 @@ def _gen_mono_sub_bass(
     return _finalize_notes(notes, bars)
 
 
+def _wobble_pitches_from_chord(bc: dict[str, Any]) -> tuple[int, int, int, int]:
+    c_root = int(bc["root_pc"]) % 12
+    q = str(bc.get("quality") or "maj").strip().lower()
+    q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
+    c_tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(c_root, q_base)
+    base_p = 48 + c_root
+    while base_p < 48:
+        base_p += 12
+    while base_p > 60:
+        base_p -= 12
+    third_pc = c_tones[1] if len(c_tones) >= 2 else (c_root + 3) % 12
+    fifth_pc = c_tones[2] if len(c_tones) >= 3 else (c_root + 7) % 12
+    third_p = 48 + third_pc
+    while third_p <= base_p:
+        third_p += 12
+    third_p = min(72, third_p)
+    fifth_p = 48 + fifth_pc
+    while fifth_p <= base_p:
+        fifth_p += 12
+    fifth_p = min(72, fifth_p)
+    oct_p = min(74, base_p + 12)
+    return base_p, third_p, fifth_p, oct_p
+
+
 def _gen_wobble_bass(
     bars: int,
     sections: list[dict[str, Any]],
@@ -2408,8 +2647,12 @@ def _gen_wobble_bass(
     wobble_rate: str,
     rng: random.Random,
     bar_chords: list[dict[str, Any]] | None = None,
+    half_bar_chords: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """High-passed (>110 Hz) Reese / wobble mid-bass with syncopated call-and-response & pre-drop rest."""
+    """High-passed (>110 Hz) Reese / wobble mid-bass with syncopated call-and-response & pre-drop rest.
+
+    Follows `half_bar_chords` at 2-beat resolution when present so half-bar chord changes are tracked accurately.
+    """
     notes: list[dict[str, Any]] = []
     bass_style = sub["bass_style"]
 
@@ -2421,30 +2664,52 @@ def _gen_wobble_bass(
         o = b * 4.0
         rel_bar = b - sec["start_bar"]
 
+        hb0 = half_bar_chords[b * 2] if (half_bar_chords and b * 2 < len(half_bar_chords)) else None
+        hb1 = half_bar_chords[b * 2 + 1] if (half_bar_chords and b * 2 + 1 < len(half_bar_chords)) else None
+        has_half_diff = (
+            hb0 is not None
+            and hb1 is not None
+            and (
+                (int(hb0.get("root_pc", 0)) % 12 != int(hb1.get("root_pc", 0)) % 12)
+                or (str(hb0.get("quality") or "").lower() != str(hb1.get("quality") or "").lower())
+            )
+        )
+
+        if has_half_diff and hb0 is not None and hb1 is not None:
+            q0 = str(hb0.get("quality") or "").lower()
+            q1 = str(hb1.get("quality") or "").lower()
+            if q0 == "rest" and q1 == "rest":
+                continue
+            p0_set = _wobble_pitches_from_chord(hb0) if q0 != "rest" else None
+            p1_set = _wobble_pitches_from_chord(hb1) if q1 != "rest" else None
+            if role in ("verse", "breakdown"):
+                if p0_set is not None:
+                    notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.85, "vel": 72})
+                if p1_set is not None:
+                    notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 1.85, "vel": 72})
+                continue
+            if role == "buildup":
+                if rel_bar == sec["bars"] - 1:
+                    if p0_set is not None:
+                        notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.85, "vel": 78})
+                    if p1_set is not None:
+                        notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 0.90, "vel": 88})
+                continue
+            # Drop: beat 1 uses half-bar 0, beat 2.0/2.5 uses half-bar 1
+            if p0_set is not None:
+                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.75, "vel": 102})
+            if p1_set is not None:
+                notes.append({"pitch": p1_set[0], "start": round(o + 2.0, 4), "dur": 0.45, "vel": 94})
+                notes.append({"pitch": p1_set[2], "start": round(o + 2.5, 4), "dur": 1.0, "vel": 96})
+                if rel_bar % 2 == 1:
+                    notes.append({"pitch": p1_set[3], "start": round(o + 3.5, 4), "dur": 0.40, "vel": 104})
+            continue
+
         if bar_chords and b < len(bar_chords):
             bc = bar_chords[b]
             if str(bc.get("quality") or "").lower() == "rest":
                 continue
-            c_root = int(bc["root_pc"]) % 12
-            c_tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(
-                c_root, str(bc.get("quality") or "maj")
-            )
-            base_p = 48 + c_root
-            while base_p < 48:
-                base_p += 12
-            while base_p > 60:
-                base_p -= 12
-            third_pc = c_tones[1] if len(c_tones) >= 2 else (c_root + 3) % 12
-            fifth_pc = c_tones[2] if len(c_tones) >= 3 else (c_root + 7) % 12
-            third_p = 48 + third_pc
-            while third_p <= base_p:
-                third_p += 12
-            third_p = min(72, third_p)
-            fifth_p = 48 + fifth_pc
-            while fifth_p <= base_p:
-                fifth_p += 12
-            fifth_p = min(72, fifth_p)
-            oct_p = min(74, base_p + 12)
+            base_p, third_p, fifth_p, oct_p = _wobble_pitches_from_chord(bc)
         else:
             deg = prog[b % len(prog)]
             base_p = DG._degree_midi(root_pc, ivs, deg, 2)
@@ -2582,7 +2847,8 @@ def _open_spread_voicing_from_bar_chord(
     """Build an open spread 5-6 note voicing locked strictly to `bar_chords[bar_idx]`."""
     c_root = int(bc["root_pc"]) % 12
     q = str(bc.get("quality") or "maj").strip().lower()
-    tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(c_root, q)
+    q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
+    tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(c_root, q_base)
 
     low_root = 48 + c_root
     while low_root < 45:
@@ -2639,8 +2905,12 @@ def _gen_atmospheric_pad(
     prog: list[int],
     sub: dict[str, Any],
     bar_chords: list[dict[str, Any]] | None = None,
+    half_bar_chords: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Open spread 7th/9th/sus2 chord voicings with 10-20 ms upward strum & velocity shaping."""
+    """Open spread 7th/9th/sus2 chord voicings with 10-20 ms upward strum & velocity shaping.
+
+    Follows `half_bar_chords` at 2-beat resolution when a bar contains a half-bar chord change.
+    """
     notes: list[dict[str, Any]] = []
     seventh = bool(sub.get("seventh", True))
     wash = float(sub.get("pad_wash", 0.7))
@@ -2675,6 +2945,46 @@ def _gen_atmospheric_pad(
         rel_bar = b - sec["start_bar"]
         sec_len = max(1, sec["bars"])
         o = b * 4.0
+
+        hb0 = half_bar_chords[b * 2] if (half_bar_chords and b * 2 < len(half_bar_chords)) else None
+        hb1 = half_bar_chords[b * 2 + 1] if (half_bar_chords and b * 2 + 1 < len(half_bar_chords)) else None
+        has_half_diff = (
+            hb0 is not None
+            and hb1 is not None
+            and (
+                (int(hb0.get("root_pc", 0)) % 12 != int(hb1.get("root_pc", 0)) % 12)
+                or (str(hb0.get("quality") or "").lower() != str(hb1.get("quality") or "").lower())
+            )
+        )
+
+        if has_half_diff and hb0 is not None and hb1 is not None:
+            if role in ("intro", "verse", "breakdown", "outro"):
+                base_vel = int(62 + 18 * wash)
+                if role == "intro":
+                    base_vel = max(50, base_vel - 8)
+                elif role == "outro":
+                    base_vel = max(46, base_vel - 10)
+            elif role == "buildup":
+                prog_ratio = (rel_bar + 1) / sec_len
+                base_vel = int(72 + 26 * prog_ratio)
+            elif role == "drop":
+                if wash >= 0.55 or sub["bass_style"] == "supersaw_swell":
+                    base_vel = int(84 if sub["bass_style"] == "supersaw_swell" else 74)
+                elif rel_bar % 2 == 0:
+                    base_vel = 68
+                else:
+                    continue
+            else:
+                base_vel = 70
+
+            for half_idx, hb in ((0, hb0), (1, hb1)):
+                if str(hb.get("quality") or "").lower() == "rest":
+                    continue
+                hp = _open_spread_voicing_from_bar_chord(hb, seventh, b * 2 + half_idx)
+                if role == "buildup" and rel_bar == sec_len - 1:
+                    hp = sorted(set(min(92, p + 12 if idx == 0 else p) for idx, p in enumerate(hp)))
+                add_strummed_chord(hp, o + half_idx * 2.0, 1.88, base_vel)
+            continue
 
         if bar_chords and b < len(bar_chords):
             bc = bar_chords[b]
@@ -3279,11 +3589,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     daw_target_raw = str(body.get("daw_target") or "studio").strip().lower()
     daw_target = "ableton" if daw_target_raw in ("ableton", "live") else "studio"
 
-    # Reuse analyze_song for blueprint normalization (preserving audio scan & bar_chords)
+    # Reuse analyze_song for blueprint normalization (preserving audio scan, half_bar_chords & bassline)
     analysis = analyze_song({
         "audio_path": body.get("audio_path"),
         "harmonic_paths": body.get("harmonic_paths"),
         "drum_paths": body.get("drum_paths"),
+        "session_dir": body.get("session_dir"),
         "bpm": body.get("bpm"),
         "target_bpm": body.get("target_bpm"),
         "conform_tempo": conform_tempo,
@@ -3296,6 +3607,9 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "sections": body.get("sections") if not auto_sections or body.get("sections") else None,
         "chords": body.get("chords"),
         "bar_chords": body.get("bar_chords"),
+        "half_bar_chords": body.get("half_bar_chords"),
+        "downbeat_offset_sec": body.get("downbeat_offset_sec"),
+        "bass_midi_notes": body.get("bass_midi_notes"),
     })
     bp = analysis["blueprint"]
     target_bpm = float(bp["target_bpm"])
@@ -3305,9 +3619,11 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     sections = bp["sections"]
     chords = bp["chords"]
 
-    # Use explicit caller `bar_chords` or audio-scanned `bar_chords` for bar-by-bar locking
-    has_real_bar_chords = bool(body.get("bar_chords")) or bool(bp.get("detected_from_audio"))
+    # Use explicit caller or audio-scanned `bar_chords` / `half_bar_chords` / `bass_midi_notes`
+    has_real_bar_chords = bool(body.get("bar_chords")) or bool(body.get("half_bar_chords")) or bool(bp.get("detected_from_audio"))
     bar_chords_for_gen = bp.get("bar_chords") if has_real_bar_chords else None
+    half_bar_chords_for_gen = bp.get("half_bar_chords") if has_real_bar_chords else None
+    bass_midi_for_gen = bp.get("bass_midi_notes") if (bool(body.get("bass_midi_notes")) or bool(bp.get("detected_from_audio"))) else None
 
     # Use caller-supplied `drum_groove` if present, else the audio-extracted groove
     if isinstance(body.get("drum_groove"), dict) and body["drum_groove"]:
@@ -3366,7 +3682,16 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "devices": devices_map["Mono Sub-Bass"],
             "preset_hints": hints_map["Mono Sub-Bass"],
             "notes": _gen_mono_sub_bass(
-                bars, sections, root_pc, ivs, prog, sub, rng, bar_chords=bar_chords_for_gen
+                bars,
+                sections,
+                root_pc,
+                ivs,
+                prog,
+                sub,
+                rng,
+                bar_chords=bar_chords_for_gen,
+                half_bar_chords=half_bar_chords_for_gen,
+                bass_midi_notes=bass_midi_for_gen,
             ),
         },
         {
@@ -3382,7 +3707,16 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "devices": devices_map["Melodic Wobble Bass"],
             "preset_hints": hints_map["Melodic Wobble Bass"],
             "notes": _gen_wobble_bass(
-                bars, sections, root_pc, ivs, prog, sub, wobble_rate, rng, bar_chords=bar_chords_for_gen
+                bars,
+                sections,
+                root_pc,
+                ivs,
+                prog,
+                sub,
+                wobble_rate,
+                rng,
+                bar_chords=bar_chords_for_gen,
+                half_bar_chords=half_bar_chords_for_gen,
             ),
         },
         {
@@ -3396,7 +3730,14 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "devices": devices_map["Atmospheric Pad"],
             "preset_hints": hints_map["Atmospheric Pad"],
             "notes": _gen_atmospheric_pad(
-                bars, sections, root_pc, ivs, prog, sub, bar_chords=bar_chords_for_gen
+                bars,
+                sections,
+                root_pc,
+                ivs,
+                prog,
+                sub,
+                bar_chords=bar_chords_for_gen,
+                half_bar_chords=half_bar_chords_for_gen,
             ),
         },
         {
@@ -3489,6 +3830,9 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "sections": sections,
         "blueprint": bp,
         "bar_chords": bp["bar_chords"],
+        "half_bar_chords": bp["half_bar_chords"],
+        "downbeat_offset_sec": bp["downbeat_offset_sec"],
+        "bass_midi_notes": bp["bass_midi_notes"],
         "drum_groove": drum_groove,
         "user_drum_align_plan": user_drum_align_plan,
         "preferences": {
@@ -3821,3 +4165,67 @@ def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "bpm": round(bpm, 2),
         "daw_target": "live",
     }
+
+
+# ---------------------------------------------------------------------------
+# 8. V4 Studio-Grade Headless Stem Renderer & LUFS Auto-Blender Bridge
+# ---------------------------------------------------------------------------
+
+def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Render 5 studio-grade, LUFS-matched & STFT-unmasked stereo WAV stems in one call.
+
+    Accepts either a pre-built `remix` payload (`body["remix"]` or `body` containing
+    `tracks` + `automation`) or builds a remix on the fly via `build_remix(body)`.
+    """
+    body = body if isinstance(body, dict) else {}
+    if DREN is None:
+        from hypnomix.app import daw_render as render_mod
+    else:
+        render_mod = DREN
+
+    # 1. Resolve or build remix payload
+    if isinstance(body.get("remix"), dict) and body["remix"].get("tracks"):
+        remix = body["remix"]
+    elif body.get("tracks") and body.get("automation"):
+        remix = body
+    else:
+        remix = build_remix(body)
+
+    # 2. Gather host song audio paths for real integrated LUFS + STFT spectral unmasking
+    host_audio_paths: list[Any] = []
+    if isinstance(body.get("host_audio_paths"), list):
+        host_audio_paths.extend(body["host_audio_paths"])
+    if not host_audio_paths:
+        for key in ("harmonic_paths", "drum_paths", "vocal_paths"):
+            vals = body.get(key)
+            if isinstance(vals, list):
+                host_audio_paths.extend(vals)
+
+    host_audio_path = body.get("host_audio_path") or body.get("audio_path")
+    session_dir_raw = str(body.get("session_dir") or "").strip()
+    if not host_audio_paths and not host_audio_path and session_dir_raw:
+        sdir = Path(session_dir_raw).expanduser()
+        if sdir.is_dir():
+            wavs = sorted(sdir.glob("interchange/*/audiofiles/*.wav")) + sorted(sdir.glob("audiofiles/*.wav"))
+            for wf in wavs:
+                wl = wf.name.lower()
+                if any(skip in wl for skip in ("dubstep_drums", "mono_sub_bass", "melodic_wobble", "atmospheric_pad", "risers_fx", "click")):
+                    continue
+                host_audio_paths.append(str(wf))
+                if len(host_audio_paths) >= 12:
+                    break
+
+    sr_raw = body.get("sr", 48000)
+    try:
+        sr = max(16000, min(96000, int(sr_raw)))
+    except (TypeError, ValueError):
+        sr = 48000
+
+    out_dir = body.get("out_dir") or body.get("output_dir")
+    return render_mod.render_remix_stems(
+        remix=remix,
+        host_audio_paths=host_audio_paths or None,
+        host_audio_path=str(host_audio_path) if host_audio_path else None,
+        out_dir=str(out_dir) if out_dir else None,
+        sr=sr,
+    )

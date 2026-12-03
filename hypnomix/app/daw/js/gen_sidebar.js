@@ -66,6 +66,19 @@
     },
   ];
 
+  const DELIVERY_MODES = [
+    {
+      id: 'blended_stems',
+      label: 'Blended Audio Stems ★',
+      desc: 'Renders studio-grade curated dubstep patches, auto-LUFS-matches & spectrally unmasks them to your song, and imports clean WAV stems via session_import_audio.',
+    },
+    {
+      id: 'live_midi',
+      label: 'Live MIDI + Synth Folders',
+      desc: 'Creates editable MIDI tracks + foldable A/B synth folders (best when you want to tweak notes or pick custom VST presets).',
+    },
+  ];
+
   const GENERATED_REMIX_TRACK_RX = /^(dubstep\s+drums|mono\s+sub-?bass|melodic\s+wobble\s+bass|wobble\s+bass|atmospheric\s+pad|risers?\s*(&|and)?\s*fx|ai\s+dubstep)/i;
   const DRUM_TRACK_RX = /drum|kick|snare|hat|perc|kit|beat|tom|cym/i;
   const VOCAL_TRACK_RX = /vox|vocal|lead|harm|choir|sing|backing/i;
@@ -131,6 +144,7 @@
       wobble_rate: 'Dynamic',
       mpe_enabled: true,
       grouped_alternatives: true,
+      delivery_mode: 'blended_stems',
     },
   };
 
@@ -820,6 +834,9 @@
       sections: bp.sections || undefined,
       chords: bp.chords || undefined,
       bar_chords: bp.bar_chords || undefined,
+      half_bar_chords: bp.half_bar_chords || undefined,
+      downbeat_offset_sec: bp.downbeat_offset_sec != null ? bp.downbeat_offset_sec : undefined,
+      bass_midi_notes: bp.bass_midi_notes || undefined,
       drum_groove: bp.drum_groove || undefined,
       audio_path: ctx.audio_path || undefined,
       daw: state.activeDaw || 'ardour',
@@ -1171,6 +1188,91 @@
       || null;
     const selectedChain = (paletteReport && paletteReport.recommendation && paletteReport.recommendation.selected_chain) || null;
 
+    // ── V4 Studio-Blended Audio Stems path: render LUFS-matched & spectrally unmasked WAVs and import via session_import_audio ──
+    const canImportBlendedStems = !!(
+      state.prefs.delivery_mode === 'blended_stems' &&
+      HX.mcp &&
+      HX.mcp.connected &&
+      typeof HX.mcp.call === 'function' &&
+      Array.isArray(HX.mcp.tools) &&
+      HX.mcp.tools.includes('session_import_audio')
+    );
+
+    if (canImportBlendedStems) {
+      return (async () => {
+        state.busy = true;
+        state.busyLabel = 'Rendering studio-blended WAV stems & matching LUFS…';
+        state.error = '';
+        state.notice = '';
+        render();
+        try {
+          const sources = await collectSessionAudioSources();
+          const hostAudioPaths = [];
+          const seenHost = new Set();
+          [sources.harmonic_paths, sources.drum_paths, sources.vocal_paths].forEach((list) => {
+            (Array.isArray(list) ? list : []).forEach((item) => {
+              const p = typeof item === 'string' ? item : (item && item.path);
+              if (p && !seenHost.has(p)) {
+                seenHost.add(p);
+                hostAudioPaths.push(p);
+              }
+            });
+          });
+
+          const res = await apiPost('/api/daw/remix/render_stems', {
+            remix: state.remix,
+            host_audio_paths: hostAudioPaths,
+            session_dir: sources.session_dir || undefined,
+            bpm: targetBpm,
+            daw: state.activeDaw || 'ardour',
+          });
+
+          const stems = Array.isArray(res && res.stems) ? res.stems : [];
+          const stemPaths = stems.map((st) => st && st.path).filter(Boolean);
+          if (!stemPaths.length) {
+            throw new Error('No blended audio stems were returned by /api/daw/remix/render_stems');
+          }
+
+          await HX.mcp.call('session_import_audio', {
+            paths: stemPaths,
+            mode: 'new_tracks',
+          });
+
+          if (typeof HX.loadFromEngine === 'function') {
+            await HX.loadFromEngine();
+          }
+
+          const hostLufsStr = Number.isFinite(Number(res.host_lufs))
+            ? ('Host ' + Number(res.host_lufs).toFixed(1) + ' LUFS')
+            : '';
+          const stemSummary = stems
+            .filter((st) => st && st.path)
+            .map((st) => {
+              const label = st.name || st.role || st.id || 'Stem';
+              const lufsVal = Number(st.lufs);
+              return Number.isFinite(lufsVal) ? (label + ' ' + lufsVal.toFixed(1) + ' LUFS') : label;
+            })
+            .join(', ');
+
+          state.notice = 'Imported ' + stemPaths.length + ' studio-blended WAV stem'
+            + (stemPaths.length === 1 ? '' : 's')
+            + (hostLufsStr ? ' (' + hostLufsStr + ')' : '')
+            + (stemSummary ? ': ' + stemSummary : '')
+            + '. Hit Space to play with your song.';
+          if (HX.toast) HX.toast(state.notice, 4200);
+          return stemPaths.length;
+        } catch (err) {
+          state.error = 'Blended stem render/import failed: ' + (err && err.message ? err.message : String(err));
+          if (HX.log && typeof HX.log === 'function') HX.log('warn', 'genSidebar · ' + state.error);
+          return 0;
+        } finally {
+          state.busy = false;
+          state.busyLabel = '';
+          render();
+        }
+      })();
+    }
+
     // ── Live hypnomix-engine path: create REAL MIDI tracks, load real synths/drums/FX, import MIDI & automation ──
     const hasLiveEngine = !!(
       HX.mcp &&
@@ -1445,7 +1547,7 @@
                 // Mute alternative options (optIdx > 0) so only the #1 best option plays by default
                 if (opt.muted && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
                   try {
-                    await HX.mcp.call('track_set_mute', { id: String(tid), mute: true }, { quiet: true });
+                    await HX.mcp.call('track_set_mute', { id: String(tid), value: true }, { quiet: true });
                   } catch (err) {
                     _warnPush(warnings, 'track_set_mute on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
                   }
@@ -2037,8 +2139,24 @@
 
     // 4. Actions & Target DAW Output card
     const hasRemix = !!(state.remix && Array.isArray(state.remix.tracks) && state.remix.tracks.length);
+    const activeDeliveryMode = DELIVERY_MODES.find((m) => m.id === state.prefs.delivery_mode) || DELIVERY_MODES[0];
+    const deliveryModeSeg = h('div.gs-seg.gs-seg-2', {
+      id: 'gsDeliveryMode',
+      role: 'radiogroup',
+      'aria-label': 'Studio Delivery Mode',
+    }, DELIVERY_MODES.map((m) => h('button.gs-seg-btn' + (activeDeliveryMode.id === m.id ? '.on' : ''), {
+      type: 'button',
+      'data-delivery-mode': m.id,
+      'aria-pressed': activeDeliveryMode.id === m.id ? 'true' : 'false',
+      onclick: () => { state.prefs.delivery_mode = m.id; render(); },
+    }, m.label)));
+
     frag.append(h('div.gs-card', null,
       h('div.gs-card-h', null, h('span', null, 'Actions & DAW Output')),
+      h('div.gs-field', null,
+        h('span.gs-label', null, 'Studio Delivery Mode'),
+        deliveryModeSeg,
+        h('div.gs-hint', { id: 'gsDeliveryModeHint' }, activeDeliveryMode.desc)),
       h('div.gs-actions', null,
         h('button.gs-btn', {
           id: 'gsBtnAnalyze',

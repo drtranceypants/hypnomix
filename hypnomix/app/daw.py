@@ -3757,6 +3757,13 @@ def handle_post(path, body):
             return blocked
         from hypnomix.app import daw_remix as DR
         return 200, DR.export_ableton_als(payload)
+    if path == "/api/daw/remix/render_stems":
+        payload = body if isinstance(body, dict) else {}
+        blocked = _generative_reaper_gate(payload)
+        if blocked is not None:
+            return blocked
+        from hypnomix.app import daw_remix as DR
+        return 200, DR.render_blended_stems(payload)
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD
         return DGD.handle_post(path, body, session_ref())

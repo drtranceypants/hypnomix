@@ -1048,6 +1048,291 @@ async function runScenario() {
         gtr_calls = [c for c in res["mcpCalls"] if c["args"].get("track_id") == "tr-user-gtr" or c["args"].get("id") == "tr-user-gtr"]
         self.assertEqual(gtr_calls, [])
 
+    def test_v4_blended_stems_delivery_mode_and_subbar_forwarding(self):
+        scenario = """
+const mcpCalls = [];
+let loadFromEngineCalled = 0;
+
+window.HX.S.session = {
+  name: 'Hollow',
+  dir: '/sessions/Hollow',
+  tempo: 106,
+  lengthBeats: 64,
+  tracks: [
+    { id: 'tr-gtr', name: 'Acoustic Guitar', type: 'audio', clips: [{ id: 'c1', start: 0, source: '/sessions/Hollow/gtr.wav' }] },
+    { id: 'tr-drm', name: 'Drum Kit', type: 'audio', clips: [{ id: 'c2', start: 0, source: '/sessions/Hollow/drums.wav' }] },
+  ],
+  returns: [],
+};
+window.HX.loadFromEngine = async () => { loadFromEngineCalled += 1; };
+window.HX.mcp = {
+  connected: true,
+  tools: ['session_import_audio', 'track_add_midi', 'track_set_mute'],
+  call: async (tool, args) => {
+    mcpCalls.push({ tool, args });
+    return { ok: true };
+  },
+};
+
+async function fetch(url, opts) {
+  const method = (opts && opts.method) || 'GET';
+  const body = opts && opts.body ? JSON.parse(opts.body) : null;
+  fetchLog.push({ url, method, body });
+  if (url === '/api/daw/remix/status') {
+    return { ok: true, status: 200, json: async () => ({ ok: true, allowed: true, active_daw: 'ardour' }) };
+  }
+  if (url === '/api/daw/remix/analyze') {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        blueprint: {
+          bpm: 106,
+          root: 'F#',
+          scale: 'Minor',
+          bars: 16,
+          detected_from_audio: true,
+          bar_chords: [{ bar: 0, label: 'F#m' }],
+          half_bar_chords: [
+            { half_bar: 0, beat: 0.0, root_pc: 6, quality: 'min', label: 'F#m' },
+            { half_bar: 1, beat: 2.0, root_pc: 2, quality: 'maj', label: 'D' },
+          ],
+          downbeat_offset_sec: 0.125,
+          bass_midi_notes: [
+            { pitch: 42, start: 0.0, dur: 2.0, vel: 100 },
+            { pitch: 38, start: 2.0, dur: 2.0, vel: 98 },
+          ],
+        },
+      }),
+    };
+  }
+  if (url === '/api/daw/remix/build') {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        target_bpm: 106,
+        bars: 16,
+        tracks: [
+          { name: 'Dubstep Drums', role: 'drums', notes: [{ pitch: 36, start: 0, dur: 0.5, vel: 118 }] },
+          { name: 'Mono Sub-Bass', role: 'sub', notes: [{ pitch: 30, start: 0, dur: 4, vel: 110 }] },
+        ],
+      }),
+    };
+  }
+  if (url === '/api/daw/remix/render_stems') {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        stem_dir: '/tmp/stems',
+        host_lufs: -18.0,
+        stems: [
+          { id: 'drums', name: 'Dubstep Drums', role: 'drums', path: '/tmp/stems/01_drums.wav', lufs: -24.5, target_lufs: -24.5, peak_dbfs: -2.1 },
+          { id: 'sub_bass', name: 'Mono Sub-Bass', role: 'sub_bass', path: '/tmp/stems/02_sub.wav', lufs: -26.5, target_lufs: -26.5, peak_dbfs: -4.0 },
+          { id: 'wobble_bass', name: 'Melodic Wobble Bass', role: 'wobble_bass', path: '/tmp/stems/03_wobble.wav', lufs: -29.5, target_lufs: -29.5, peak_dbfs: -5.5 },
+          { id: 'pad', name: 'Atmospheric Pad', role: 'pad', path: '/tmp/stems/04_pad.wav', lufs: -32.5, target_lufs: -32.5, peak_dbfs: -7.2 },
+          { id: 'fx', name: 'Risers & FX', role: 'fx', path: '/tmp/stems/05_fx.wav', lufs: -32.0, target_lufs: -32.0, peak_dbfs: -6.8 },
+        ],
+      }),
+    };
+  }
+  return { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
+}
+
+async function runScenario() {
+  await window.HX.genSidebar.init();
+  window.HX.genSidebar.open();
+
+  const defaultDeliveryMode = window.HX.genSidebar.getState().prefs.delivery_mode;
+  const deliveryBtns = sidebarEl.querySelectorAll('[data-delivery-mode]').map(b => ({
+    mode: b.getAttribute('data-delivery-mode'),
+    text: b.textContent,
+  }));
+  const hintText = sidebarEl.querySelector('#gsDeliveryModeHint').textContent;
+
+  await window.HX.genSidebar.analyzeSong();
+  await window.HX.genSidebar.buildRemix();
+  const importedCount = await window.HX.genSidebar.applyToStudio();
+
+  const buildReq = fetchLog.find(f => f.url === '/api/daw/remix/build');
+  const renderReq = fetchLog.find(f => f.url === '/api/daw/remix/render_stems');
+  console.log(JSON.stringify({
+    defaultDeliveryMode,
+    deliveryBtns,
+    hintText,
+    importedCount,
+    loadFromEngineCalled,
+    noticeText: window.HX.genSidebar.getState().notice,
+    buildBody: buildReq ? buildReq.body : null,
+    renderBody: renderReq ? renderReq.body : null,
+    mcpCalls,
+  }));
+}
+"""
+        res = _run_node_harness(scenario)
+        self.assertEqual(res["defaultDeliveryMode"], "blended_stems")
+        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["blended_stems", "live_midi"])
+        self.assertIn("Blended Audio Stems", res["deliveryBtns"][0]["text"])
+        self.assertIn("session_import_audio", res["hintText"])
+
+        # Sub-bar harmonic fields forwarded from blueprint into /api/daw/remix/build
+        bb = res["buildBody"]
+        self.assertEqual(len(bb["half_bar_chords"]), 2)
+        self.assertAlmostEqual(bb["downbeat_offset_sec"], 0.125, places=3)
+        self.assertEqual(len(bb["bass_midi_notes"]), 2)
+
+        # /api/daw/remix/render_stems called with remix, host_audio_paths, session_dir, bpm, daw
+        rb = res["renderBody"]
+        self.assertIsNotNone(rb)
+        self.assertEqual(rb["bpm"], 106)
+        self.assertEqual(rb["daw"], "ardour")
+        self.assertEqual(rb["session_dir"], "/sessions/Hollow")
+        self.assertEqual(rb["host_audio_paths"], ["/sessions/Hollow/gtr.wav", "/sessions/Hollow/drums.wav"])
+        self.assertIn("tracks", rb["remix"])
+
+        # session_import_audio called with all 5 WAVs in new_tracks mode
+        self.assertEqual(res["importedCount"], 5)
+        self.assertEqual(res["loadFromEngineCalled"], 1)
+        self.assertEqual(len(res["mcpCalls"]), 1)
+        self.assertEqual(res["mcpCalls"][0]["tool"], "session_import_audio")
+        self.assertEqual(res["mcpCalls"][0]["args"]["mode"], "new_tracks")
+        self.assertEqual(len(res["mcpCalls"][0]["args"]["paths"]), 5)
+        self.assertIn("-18.0 LUFS", res["noticeText"])
+        self.assertIn("-24.5 LUFS", res["noticeText"])
+        self.assertIn("-32.5 LUFS", res["noticeText"])
+
+    def test_v4_live_midi_mode_mutes_alternative_synths_with_value_true(self):
+        scenario = """
+const mcpCalls = [];
+let trackSeq = 0;
+
+window.HX.S.session = {
+  name: 'Demo',
+  tempo: 140,
+  lengthBeats: 32,
+  tracks: [],
+  returns: [],
+};
+window.HX.loadFromEngine = async () => {};
+window.HX.mcp = {
+  connected: true,
+  tools: [
+    'session_import_audio',
+    'plugin_list_available',
+    'track_add_midi',
+    'midi_note_import_json_to_new_region_bbt',
+    'track_set_mute',
+    'group_create',
+    'automation_list',
+    'automation_write',
+  ],
+  call: async (tool, args) => {
+    mcpCalls.push({ tool, args });
+    if (tool === 'plugin_list_available') {
+      return {
+        plugins: [
+          { name: 'Equator2', pluginId: 'vst3:equator2', isInstrument: true },
+          { name: 'Surge XT', pluginId: 'vst3:surgext', isInstrument: true },
+          { name: 'Vital', pluginId: 'vst3:vital', isInstrument: true },
+        ],
+      };
+    }
+    if (tool === 'track_add_midi') {
+      trackSeq += 1;
+      return { track_id: 'tr-opt-' + trackSeq };
+    }
+    if (tool === 'automation_list') {
+      return { controls: [] };
+    }
+    return { ok: true };
+  },
+};
+
+async function fetch(url, opts) {
+  const method = (opts && opts.method) || 'GET';
+  const body = opts && opts.body ? JSON.parse(opts.body) : null;
+  fetchLog.push({ url, method, body });
+  if (url === '/api/daw/remix/status') {
+    return { ok: true, status: 200, json: async () => ({ ok: true, allowed: true, active_daw: 'ardour' }) };
+  }
+  if (url === '/api/daw/sounds/kit') {
+    return { ok: true, status: 200, json: async () => ({ path: '/tmp/dub.sf2', instrument: 'urn:hypnomix:sf2' }) };
+  }
+  if (url === '/api/daw/remix/build') {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        target_bpm: 140,
+        bars: 8,
+        tracks: [
+          {
+            name: 'Atmospheric Pad',
+            role: 'pad',
+            notes: [{ pitch: 60, start: 0, dur: 4, vel: 90 }],
+            options: [
+              { label: 'Equator2', instrument: 'Equator2' },
+              { label: 'Surge XT', instrument: 'Surge XT' },
+              { label: 'Vital', instrument: 'Vital' },
+            ],
+          },
+        ],
+      }),
+    };
+  }
+  return { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
+}
+
+async function runScenario() {
+  await window.HX.genSidebar.init();
+  window.HX.genSidebar.open();
+
+  // Switch delivery mode to live_midi via segmented button
+  const liveBtn = sidebarEl.querySelector('[data-delivery-mode="live_midi"]');
+  liveBtn.dispatchEvent({ type: 'click' });
+  const modeAfterClick = window.HX.genSidebar.getState().prefs.delivery_mode;
+  const hintAfterClick = sidebarEl.querySelector('#gsDeliveryModeHint').textContent;
+
+  await window.HX.genSidebar.buildRemix();
+  const createdCount = await window.HX.genSidebar.applyToStudio();
+
+  console.log(JSON.stringify({
+    modeAfterClick,
+    hintAfterClick,
+    createdCount,
+    renderStemsCalled: fetchLog.some(f => f.url === '/api/daw/remix/render_stems'),
+    mcpCalls,
+  }));
+}
+"""
+        res = _run_node_harness(scenario)
+        self.assertEqual(res["modeAfterClick"], "live_midi")
+        self.assertIn("editable MIDI tracks", res["hintAfterClick"])
+        self.assertFalse(res["renderStemsCalled"])
+        self.assertEqual(res["createdCount"], 3)
+
+        # No session_import_audio in live_midi mode
+        self.assertFalse(any(c["tool"] == "session_import_audio" for c in res["mcpCalls"]))
+
+        # CRITICAL MUTE BUG FIX: track_set_mute uses { id, value: true }, NOT { mute: true }
+        mute_calls = [c for c in res["mcpCalls"] if c["tool"] == "track_set_mute"]
+        self.assertEqual(len(mute_calls), 2)
+        for mc in mute_calls:
+            self.assertIn("value", mc["args"])
+            self.assertTrue(mc["args"]["value"])
+            self.assertNotIn("mute", mc["args"])
+        self.assertEqual([mc["args"]["id"] for mc in mute_calls], ["tr-opt-2", "tr-opt-3"])
+
+        # All 3 options grouped into a foldable folder
+        grp_calls = [c for c in res["mcpCalls"] if c["tool"] == "group_create"]
+        self.assertEqual(len(grp_calls), 1)
+        self.assertEqual(grp_calls[0]["args"]["track_ids"], ["tr-opt-1", "tr-opt-2", "tr-opt-3"])
+
 
 if __name__ == "__main__":
     unittest.main()

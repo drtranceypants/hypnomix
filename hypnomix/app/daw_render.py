@@ -1,0 +1,1210 @@
+"""HypnoMix Studio V4 · Headless Studio-Grade Synth Renderer, LUFS Auto-Blender & STFT Unmasker.
+
+Uses ONLY `numpy`, `scipy`, `soundfile`, and `pyloudnorm` (zero extra installs required
+inside `/Applications/HypnoMix.app`'s bundled Python; optionally integrates `vita` if present).
+
+Provides:
+  1. 48 kHz stereo studio-grade chill/melodic dubstep stem synthesis from `remix["tracks"]`
+     and `remix["automation"]`:
+       - Dubstep Drums (punchy 145->42 Hz sub-kick, 195 Hz layered snare + plate tail, crisp hats)
+       - Mono Sub-Bass (click-free mono sine + 8% 2nd harmonic, smooth glide, 110 Hz LPF, sidechain)
+       - Melodic Wobble Bass (5-voice detuned stereo Reese, 110 Hz HPF, sweeping LPF, tanh warmth)
+       - Atmospheric Pad (7-voice lush detuned pad, 180 ms/550 ms env, 180-1800 Hz, shimmer FDN reverb
+         with hard-cut washout on Drop Beat 1)
+       - Risers & FX (bandpass-swept noise uplifter, pitched swell, Drop Beat 1 sub-drop impact)
+  2. Automatic LUFS loudness matching (`pyloudnorm.Meter(sr)`) strictly relative to the host song.
+  3. STFT cross-adaptive spectral unmasking (`scipy.signal.stft`/`istft`) on `pad` and `wobble_bass`
+     carving 300 Hz - 4.5 kHz by up to -6 dB whenever the host song's midrange/vocals are active,
+     plus a true-peak soft ceiling at -1.5 dBFS.
+"""
+from __future__ import annotations
+
+import datetime
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyloudnorm as pyln
+import soundfile as sf
+from scipy import signal
+
+try:
+    import vita as _vita  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover - optional accelerator
+    _vita = None
+
+DEFAULT_SR = 48000
+DEFAULT_HOST_LUFS = -16.0
+PEAK_CEILING_DBFS = -1.5
+
+# Strictly relative to host song integrated LUFS so stems blend smoothly underneath
+ROLE_LUFS_OFFSETS_DB: dict[str, float] = {
+    "drums": -6.5,
+    "sub_bass": -8.5,
+    "wobble_bass": -11.5,
+    "pad": -14.5,
+    "fx": -14.0,
+}
+
+_STEM_FILENAMES: dict[str, str] = {
+    "drums": "01_dubstep_drums.wav",
+    "sub_bass": "02_mono_sub_bass.wav",
+    "wobble_bass": "03_melodic_wobble_bass.wav",
+    "pad": "04_atmospheric_pad.wav",
+    "fx": "05_risers_fx.wav",
+}
+
+
+# ---------------------------------------------------------------------------
+# Basic Helpers
+# ---------------------------------------------------------------------------
+
+def _midi_to_hz(midi_pitch: float) -> float:
+    return 440.0 * (2.0 ** ((float(midi_pitch) - 69.0) / 12.0))
+
+
+def _safe_slug(name: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name or "hypnomix_remix")).strip("_")
+    return slug or "hypnomix_remix"
+
+
+def _db_to_lin(db: float) -> float:
+    return float(10.0 ** (db / 20.0))
+
+
+def _lin_to_db(lin: float) -> float:
+    return float(20.0 * math.log10(max(1e-12, abs(lin))))
+
+
+def _eval_curve_samples(
+    curve: list[dict[str, Any]] | None,
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    default: float,
+) -> np.ndarray:
+    """Evaluate a beat-indexed automation curve onto a per-sample float64 array."""
+    if not curve:
+        return np.full(n_samples, float(default), dtype=np.float64)
+    pts = sorted(
+        [(float(pt.get("beat", 0.0)), float(pt.get("value", default))) for pt in curve if isinstance(pt, dict)],
+        key=lambda x: x[0],
+    )
+    if not pts:
+        return np.full(n_samples, float(default), dtype=np.float64)
+    beats_x = np.array([p[0] for p in pts], dtype=np.float64)
+    vals_y = np.array([p[1] for p in pts], dtype=np.float64)
+    t_beats = np.arange(n_samples, dtype=np.float64) * (bpm / (60.0 * sr))
+    return np.interp(t_beats, beats_x, vals_y)
+
+
+def _smooth_onepole(x: np.ndarray, coeff: float) -> np.ndarray:
+    """Fast 1-pole low-pass smoother via scipy.signal.lfilter."""
+    a = float(np.clip(coeff, 1e-5, 0.99999))
+    b = np.array([1.0 - a], dtype=np.float64)
+    den = np.array([1.0, -a], dtype=np.float64)
+    zi = np.array([x[0] * a], dtype=np.float64) if x.size > 0 else None
+    if zi is None:
+        return x.copy()
+    y, _ = signal.lfilter(b, den, x, zi=zi)
+    return y
+
+
+def _sidechain_gain_curve(
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    automation: dict[str, Any],
+    kick_beats: list[float] | None = None,
+    depth_scale: float = 1.0,
+) -> np.ndarray:
+    """Build a click-free linear sidechain gain envelope in (0, 1]."""
+    duck_db = _eval_curve_samples(automation.get("sidechain_duck_db"), n_samples, sr, bpm, 0.0)
+    duck_db = np.clip(duck_db * float(depth_scale), -18.0, 0.0)
+
+    # Supplement with tight kick-triggered ducking if kick_beats provided (especially for sub_bass)
+    if kick_beats:
+        kick_env = np.zeros(n_samples, dtype=np.float64)
+        beat_to_samp = 60.0 * sr / bpm
+        att_n = max(1, int(0.004 * sr))
+        rel_n = max(1, int(0.115 * sr))
+        shape = np.concatenate([
+            np.linspace(0.0, 1.0, att_n, endpoint=False),
+            np.exp(-np.linspace(0.0, 4.5, rel_n)),
+        ])
+        for kb in kick_beats:
+            i0 = int(round(float(kb) * beat_to_samp))
+            if 0 <= i0 < n_samples:
+                end = min(n_samples, i0 + shape.size)
+                seg = shape[: end - i0]
+                kick_env[i0:end] = np.maximum(kick_env[i0:end], seg)
+        kick_duck_db = -8.5 * float(depth_scale) * kick_env
+        duck_db = np.minimum(duck_db, kick_duck_db)
+
+    gain = np.power(10.0, duck_db / 20.0)
+    # 4 ms smoothing removes any sharp step clicks
+    alpha = math.exp(-1.0 / max(1.0, 0.004 * sr))
+    return _smooth_onepole(gain, alpha)
+
+
+def _sos_filter_stereo(stereo: np.ndarray, sos: np.ndarray) -> np.ndarray:
+    """Apply an SOS IIR filter independently to L and R channels."""
+    out = np.empty_like(stereo, dtype=np.float64)
+    out[:, 0] = signal.sosfilt(sos, stereo[:, 0])
+    out[:, 1] = signal.sosfilt(sos, stereo[:, 1])
+    return out
+
+
+def _time_varying_lpf_stereo(
+    stereo: np.ndarray,
+    cutoff_hz: np.ndarray,
+    sr: int,
+    block_size: int = 256,
+) -> np.ndarray:
+    """Click-free block-wise 2-pole Butterworth LPF with continuous filter state."""
+    n = stereo.shape[0]
+    out = np.empty((n, 2), dtype=np.float64)
+    nyq = 0.5 * sr
+    zi_l = np.zeros((1, 2), dtype=np.float64)
+    zi_r = np.zeros((1, 2), dtype=np.float64)
+
+    for start in range(0, n, block_size):
+        end = min(n, start + block_size)
+        fc = float(np.mean(cutoff_hz[start:end]))
+        fc = max(40.0, min(fc, nyq * 0.92))
+        sos = signal.butter(2, fc / nyq, btype="lowpass", output="sos")
+        out[start:end, 0], zi_l = signal.sosfilt(sos, stereo[start:end, 0], zi=zi_l)
+        out[start:end, 1], zi_r = signal.sosfilt(sos, stereo[start:end, 1], zi=zi_r)
+    return out
+
+
+def _shimmer_plate_reverb(
+    stereo: np.ndarray,
+    sr: int,
+    wet_curve: np.ndarray,
+    drop_cut_samples: list[int] | None = None,
+) -> np.ndarray:
+    """Lush modulated 4-tap Hadamard FDN shimmer/plate reverb with Drop Beat 1 hard-cut."""
+    n = stereo.shape[0]
+    if n == 0:
+        return stereo.copy()
+
+    # Prime-ish delay lengths in samples (~29, 37, 43, 53 ms) for dense, metallic-free plate tail
+    base_delays = [
+        max(64, int(round(0.0293 * sr))),
+        max(64, int(round(0.0371 * sr))),
+        max(64, int(round(0.0439 * sr))),
+        max(64, int(round(0.0537 * sr))),
+    ]
+    block = 256
+    buf_len = max(base_delays) + block + 32
+    lines = np.zeros((4, buf_len), dtype=np.float64)
+    write_pos = 0
+
+    # Pre-damp input slightly so reverb tail is silky warm
+    nyq = 0.5 * sr
+    sos_pre = signal.butter(2, min(4200.0 / nyq, 0.9), btype="lowpass", output="sos")
+    pre_in = _sos_filter_stereo(stereo, sos_pre)
+
+    # Sort drop cut points
+    cuts = sorted(int(c) for c in (drop_cut_samples or []) if 0 < int(c) < n)
+    cut_idx = 0
+
+    wet_out = np.zeros((n, 2), dtype=np.float64)
+    # 4x4 normalized Hadamard feedback matrix (energy-preserving orthogonal mixing)
+    H = 0.5 * np.array([
+        [1.0,  1.0,  1.0,  1.0],
+        [1.0, -1.0,  1.0, -1.0],
+        [1.0,  1.0, -1.0, -1.0],
+        [1.0, -1.0, -1.0,  1.0],
+    ], dtype=np.float64)
+
+    # 1-pole damping state per delay line
+    lp_state = np.zeros(4, dtype=np.float64)
+    damp_a = 0.42  # warm high-frequency absorption
+    fb_gain = 0.78
+
+    for start in range(0, n, block):
+        end = min(n, start + block)
+        blen = end - start
+
+        # Hard-cut reverb tail right at Drop Beat 1!
+        while cut_idx < len(cuts) and cuts[cut_idx] < end:
+            lines.fill(0.0)
+            lp_state.fill(0.0)
+            cut_idx += 1
+
+        # Read 4 delayed blocks with subtle chorus modulation on taps 1 & 3
+        t_sec = start / sr
+        mod1 = int(round(4.0 * math.sin(2.0 * math.pi * 0.43 * t_sec)))
+        mod3 = int(round(5.0 * math.cos(2.0 * math.pi * 0.31 * t_sec)))
+        delays = [
+            base_delays[0],
+            max(32, base_delays[1] + mod1),
+            base_delays[2],
+            max(32, base_delays[3] + mod3),
+        ]
+
+        idx_range = np.arange(blen)
+        read_vecs = np.empty((4, blen), dtype=np.float64)
+        for ch in range(4):
+            rpos = (write_pos - delays[ch] + idx_range) % buf_len
+            read_vecs[ch] = lines[ch, rpos]
+
+        # Apply Hadamard feedback mixing + warm damping
+        mixed = H @ read_vecs
+        # Simple block damping (1-pole approximation per channel)
+        damped = np.empty_like(mixed)
+        for ch in range(4):
+            prev = lp_state[ch]
+            b_coef = np.array([1.0 - damp_a], dtype=np.float64)
+            a_coef = np.array([1.0, -damp_a], dtype=np.float64)
+            damped[ch], zf = signal.lfilter(b_coef, a_coef, mixed[ch], zi=np.array([prev * damp_a]))
+            lp_state[ch] = float(damped[ch, -1]) if blen > 0 else prev
+
+        in_l = pre_in[start:end, 0]
+        in_r = pre_in[start:end, 1]
+        in_mid = 0.5 * (in_l + in_r)
+        in_side = 0.5 * (in_l - in_r)
+
+        wpos = (write_pos + idx_range) % buf_len
+        lines[0, wpos] = in_l * 0.5 + fb_gain * damped[0]
+        lines[1, wpos] = in_r * 0.5 + fb_gain * damped[1]
+        lines[2, wpos] = in_mid * 0.5 + fb_gain * damped[2]
+        lines[3, wpos] = in_side * 0.5 + fb_gain * damped[3]
+
+        wet_out[start:end, 0] = 0.5 * (read_vecs[0] + read_vecs[2])
+        wet_out[start:end, 1] = 0.5 * (read_vecs[1] - read_vecs[3])
+
+        write_pos = (write_pos + blen) % buf_len
+
+    # Subtle shimmer sheen (octave-up harmonic whisper blended at 8% into wet)
+    shimmer = np.tanh(wet_out * 1.4) * 0.08
+    wet_total = wet_out + shimmer
+
+    # Apply smooth drop-cut fade (2 ms) right at cut points so zero clicks occur
+    fade_n = max(1, int(0.002 * sr))
+    for c in cuts:
+        f0 = max(0, c - fade_n)
+        if c > f0:
+            ramp = np.linspace(1.0, 0.0, c - f0, dtype=np.float64)[:, None]
+            wet_total[f0:c] *= ramp
+
+    w = np.clip(wet_curve, 0.0, 0.85)[:, None]
+    return stereo * (1.0 - 0.35 * w) + wet_total * w
+
+
+def _soft_ceiling_limiter(stereo: np.ndarray, ceiling_dbfs: float = PEAK_CEILING_DBFS) -> np.ndarray:
+    """True-peak-safe soft ceiling limiter guaranteeing peak <= ceiling_dbfs."""
+    if stereo.size == 0:
+        return stereo.copy()
+    ceil_lin = _db_to_lin(ceiling_dbfs)
+    peak = float(np.max(np.abs(stereo)))
+    if peak <= ceil_lin:
+        return stereo.copy()
+
+    # Smooth envelope-following gain reduction for transparent peak control
+    abs_sig = np.max(np.abs(stereo), axis=1)
+    # Fast attack (1 ms), smooth release (60 ms) envelope via max-filter + smoothing
+    win = max(1, int(0.004 * DEFAULT_SR))
+    over = np.maximum(abs_sig, ceil_lin)
+    desired_gain = ceil_lin / np.maximum(over, 1e-12)
+    alpha = math.exp(-1.0 / max(1.0, 0.015 * DEFAULT_SR))
+    smooth_gain = _smooth_onepole(desired_gain, alpha)
+    # Never let smooth_gain exceed instant desired_gain on fast transients
+    gain = np.minimum(desired_gain, smooth_gain)
+    out = stereo * gain[:, None]
+
+    # Final soft tanh safety net strictly bounded by ceil_lin
+    final_peak = float(np.max(np.abs(out)))
+    if final_peak > ceil_lin:
+        out = ceil_lin * np.tanh(out / ceil_lin)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Studio-Grade Stem Synthesizers (48 kHz Stereo)
+# ---------------------------------------------------------------------------
+
+def _synth_dubstep_drums(
+    notes: list[dict[str, Any]],
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Punchy sub-kick (145->42 Hz), layered 195 Hz snare + plate tail, crisp HPF hats."""
+    out = np.zeros((n_samples, 2), dtype=np.float64)
+    beat_to_samp = 60.0 * sr / bpm
+    nyq = 0.5 * sr
+
+    # Pre-build reusable filter SOS coefficients
+    sos_click = signal.butter(2, [min(1600.0 / nyq, 0.9), min(4800.0 / nyq, 0.95)], btype="bandpass", output="sos")
+    sos_snare_noise = signal.butter(3, [min(1100.0 / nyq, 0.9), min(7800.0 / nyq, 0.95)], btype="bandpass", output="sos")
+    sos_snare_tail = signal.butter(2, [min(600.0 / nyq, 0.9), min(4200.0 / nyq, 0.95)], btype="bandpass", output="sos")
+    sos_hat = signal.butter(4, min(6800.0 / nyq, 0.95), btype="highpass", output="sos")
+
+    # Pre-synthesize canonical one-shots for speed (scaled by velocity per hit)
+    # 1. Sub-Kick: 145 -> 42 Hz exponential pitch sweep + soft transient click
+    kick_len = int(0.32 * sr)
+    tk = np.arange(kick_len, dtype=np.float64) / sr
+    # Integral of (42 + 103 * exp(-t / 0.032))
+    tau_k = 0.032
+    phase_k = 2.0 * np.pi * (42.0 * tk + 103.0 * tau_k * (1.0 - np.exp(-tk / tau_k)))
+    att_k = np.minimum(1.0, tk / 0.002)
+    env_k = att_k * np.exp(-tk / 0.105)
+    body_k = np.sin(phase_k) * env_k
+    click_raw = rng.standard_normal(kick_len) * np.exp(-tk / 0.004)
+    click_k = signal.sosfilt(sos_click, click_raw)
+    click_k /= max(1e-6, float(np.max(np.abs(click_k))))
+    kick_mono = np.tanh(1.35 * (body_k + 0.22 * click_k))
+    kick_mono /= max(1e-6, float(np.max(np.abs(kick_mono))))
+
+    # 2. Layered Dubstep Snare: 195 Hz punch body + bandpass crack + stereo damped plate tail
+    snare_len = int(0.42 * sr)
+    ts = np.arange(snare_len, dtype=np.float64) / sr
+    phase_s = 2.0 * np.pi * (185.0 * ts + 30.0 * 0.025 * (1.0 - np.exp(-ts / 0.025)))
+    body_s = np.sin(phase_s) * np.minimum(1.0, ts / 0.0015) * np.exp(-ts / 0.068)
+    crack_l = signal.sosfilt(sos_snare_noise, rng.standard_normal(snare_len)) * np.exp(-ts / 0.075)
+    crack_r = signal.sosfilt(sos_snare_noise, rng.standard_normal(snare_len)) * np.exp(-ts / 0.075)
+    tail_l = signal.sosfilt(sos_snare_tail, rng.standard_normal(snare_len)) * np.exp(-ts / 0.16) * (1.0 - np.exp(-ts / 0.015))
+    tail_r = signal.sosfilt(sos_snare_tail, rng.standard_normal(snare_len)) * np.exp(-ts / 0.16) * (1.0 - np.exp(-ts / 0.015))
+    snare_l = np.tanh(1.25 * (0.72 * body_s + 0.55 * crack_l + 0.28 * tail_l))
+    snare_r = np.tanh(1.25 * (0.72 * body_s + 0.55 * crack_r + 0.28 * tail_r))
+    snare_peak = max(1e-6, float(max(np.max(np.abs(snare_l)), np.max(np.abs(snare_r)))))
+    snare_stereo = np.stack([snare_l / snare_peak, snare_r / snare_peak], axis=1)
+
+    # 3. Ghost Rim / Woody Perc
+    rim_len = int(0.06 * sr)
+    tr = np.arange(rim_len, dtype=np.float64) / sr
+    rim_mono = (0.7 * np.sin(2.0 * np.pi * 820.0 * tr) + 0.3 * np.sin(2.0 * np.pi * 2350.0 * tr)) * np.exp(-tr / 0.012)
+    rim_mono /= max(1e-6, float(np.max(np.abs(rim_mono))))
+
+    # 4. Crisp High-Passed Hat & Open Hat / Ride
+    def _make_hat(dur_s: float, decay_s: float) -> np.ndarray:
+        hl = int(dur_s * sr)
+        th = np.arange(hl, dtype=np.float64) / sr
+        nl = signal.sosfilt(sos_hat, rng.standard_normal(hl))
+        nr = signal.sosfilt(sos_hat, rng.standard_normal(hl))
+        # Subtle metallic shimmer
+        metal = 0.15 * np.sin(2.0 * np.pi * 7820.0 * th) * np.sin(2.0 * np.pi * 11430.0 * th)
+        env_h = np.minimum(1.0, th / 0.001) * np.exp(-th / decay_s)
+        hl_s = (nl + metal) * env_h
+        hr_s = (nr + metal) * env_h
+        pk = max(1e-6, float(max(np.max(np.abs(hl_s)), np.max(np.abs(hr_s)))))
+        return np.stack([hl_s / pk, hr_s / pk], axis=1)
+
+    hat_closed = _make_hat(0.08, 0.022)
+    hat_open = _make_hat(0.32, 0.11)
+    crash_cym = _make_hat(1.10, 0.42)
+
+    for n in notes:
+        p = int(n.get("pitch", 36))
+        start_s = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+        if start_s < 0 or start_s >= n_samples:
+            continue
+        vel = max(1, min(127, int(n.get("vel", 100)))) / 127.0
+
+        if p in (35, 36):  # Kick
+            end_s = min(n_samples, start_s + kick_len)
+            seg = kick_mono[: end_s - start_s] * (0.95 * vel)
+            out[start_s:end_s, 0] += seg
+            out[start_s:end_s, 1] += seg
+        elif p in (38, 39, 40):  # Snare / Clap
+            end_s = min(n_samples, start_s + snare_len)
+            out[start_s:end_s] += snare_stereo[: end_s - start_s] * (0.90 * vel)
+        elif p == 37:  # Ghost rim / perc
+            end_s = min(n_samples, start_s + rim_len)
+            seg = rim_mono[: end_s - start_s] * (0.45 * vel)
+            out[start_s:end_s, 0] += seg * 0.82
+            out[start_s:end_s, 1] += seg * 1.15
+        elif p in (49, 57):  # Crash
+            end_s = min(n_samples, start_s + crash_cym.shape[0])
+            out[start_s:end_s] += crash_cym[: end_s - start_s] * (0.52 * vel)
+        elif p in (46, 51, 53):  # Open hat / Ride
+            end_s = min(n_samples, start_s + hat_open.shape[0])
+            out[start_s:end_s] += hat_open[: end_s - start_s] * (0.44 * vel)
+        else:  # Closed hat / shaker (42, 44, 54, etc.)
+            end_s = min(n_samples, start_s + hat_closed.shape[0])
+            pan = 0.45 if (p % 2 == 0) else 0.58
+            g_l = math.cos(pan * math.pi * 0.5)
+            g_r = math.sin(pan * math.pi * 0.5)
+            seg = hat_closed[: end_s - start_s] * (0.38 * vel)
+            out[start_s:end_s, 0] += seg[:, 0] * g_l * 1.4
+            out[start_s:end_s, 1] += seg[:, 1] * g_r * 1.4
+
+    return out
+
+
+def _synth_mono_sub_bass(
+    notes: list[dict[str, Any]],
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    automation: dict[str, Any],
+    kick_beats: list[float],
+) -> np.ndarray:
+    """Pure click-free mono sine + 8% 2nd harmonic warmth, smooth pitch glide, 110 Hz LPF, sidechain."""
+    if not notes or n_samples <= 0:
+        return np.zeros((n_samples, 2), dtype=np.float64)
+
+    beat_to_samp = 60.0 * sr / bpm
+    sorted_notes = sorted(notes, key=lambda x: float(x.get("start", 0.0)))
+
+    # Build target frequency & amplitude envelope arrays across the entire song
+    freq_target = np.zeros(n_samples, dtype=np.float64)
+    amp_env = np.zeros(n_samples, dtype=np.float64)
+    first_hz = _midi_to_hz(sorted_notes[0].get("pitch", 33))
+    freq_target.fill(first_hz)
+
+    att_n = max(1, int(0.008 * sr))
+    rel_n = max(1, int(0.015 * sr))
+
+    for n in sorted_notes:
+        st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+        dur = max(att_n + rel_n + 1, int(round(float(n.get("dur", 1.0)) * beat_to_samp)))
+        if st >= n_samples:
+            continue
+        en = min(n_samples, st + dur)
+        seg_len = en - st
+        if seg_len <= 0:
+            continue
+        hz = _midi_to_hz(int(n.get("pitch", 33)))
+        vel = max(1, min(127, int(n.get("vel", 110)))) / 127.0
+
+        # Hold target frequency through note (and slightly past into release)
+        freq_target[st:en] = hz
+
+        env = np.full(seg_len, vel, dtype=np.float64)
+        a_n = min(att_n, seg_len // 2)
+        r_n = min(rel_n, seg_len - a_n)
+        if a_n > 0:
+            env[:a_n] *= np.linspace(0.0, 1.0, a_n)
+        if r_n > 0:
+            env[-r_n:] *= np.linspace(1.0, 0.0, r_n)
+        amp_env[st:en] = np.maximum(amp_env[st:en], env)
+
+    # Smooth 45 ms pitch glide via 1-pole filter on frequency trajectory
+    glide_alpha = math.exp(-1.0 / max(1.0, 0.045 * sr))
+    freq_smooth = _smooth_onepole(freq_target, glide_alpha)
+
+    # Continuous phase accumulator -> zero clicks on pitch glide!
+    phase = np.cumsum(2.0 * np.pi * freq_smooth / sr)
+    mono = (np.sin(phase) + 0.08 * np.sin(2.0 * phase)) * amp_env
+
+    # Strict 110 Hz 4th-order Butterworth LPF
+    sos_lpf = signal.butter(4, min(110.0 / (0.5 * sr), 0.95), btype="lowpass", output="sos")
+    mono = signal.sosfilt(sos_lpf, mono)
+
+    # Cleanly sidechained to kick
+    sc = _sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.85)
+    mono *= sc
+
+    return np.stack([mono, mono], axis=1)
+
+
+def _synth_wobble_bass(
+    notes: list[dict[str, Any]],
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    automation: dict[str, Any],
+) -> np.ndarray:
+    """5-voice detuned stereo Reese (-12,-5,0,+5,+12 cents), 110 Hz HPF, sweeping LPF, tanh warmth."""
+    out = np.zeros((n_samples, 2), dtype=np.float64)
+    if not notes or n_samples <= 0:
+        return out
+
+    beat_to_samp = 60.0 * sr / bpm
+    detune_cents = (-12.0, -5.0, 0.0, 5.0, 12.0)
+    detune_ratios = [2.0 ** (c / 1200.0) for c in detune_cents]
+    pans = (-0.82, -0.38, 0.0, 0.38, 0.82)
+    pan_gains = [(math.cos((p + 1.0) * math.pi * 0.25), math.sin((p + 1.0) * math.pi * 0.25)) for p in pans]
+
+    att_n = max(1, int(0.018 * sr))
+    rel_n = max(1, int(0.055 * sr))
+
+    for n in notes:
+        st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+        dur = max(att_n + rel_n + 1, int(round(float(n.get("dur", 1.0)) * beat_to_samp)))
+        if st >= n_samples:
+            continue
+        en = min(n_samples, st + dur)
+        seg_len = en - st
+        if seg_len <= 0:
+            continue
+        f0 = _midi_to_hz(int(n.get("pitch", 52)))
+        vel = max(1, min(127, int(n.get("vel", 100)))) / 127.0
+
+        t = np.arange(seg_len, dtype=np.float64) / sr
+        env = np.full(seg_len, vel, dtype=np.float64)
+        a_n = min(att_n, seg_len // 2)
+        r_n = min(rel_n, seg_len - a_n)
+        if a_n > 0:
+            env[:a_n] *= 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, a_n)))
+        if r_n > 0:
+            env[-r_n:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, r_n)))
+
+        # Warm band-limited sawtooth harmonics (up to 8 harmonics, weighted 1/k^1.15 -> rich, never harsh)
+        seg_l = np.zeros(seg_len, dtype=np.float64)
+        seg_r = np.zeros(seg_len, dtype=np.float64)
+        n_harm = max(3, min(8, int(2400.0 / max(40.0, f0))))
+        for v_idx, ratio in enumerate(detune_ratios):
+            fv = f0 * ratio
+            ph0 = (v_idx * 1.37) % (2.0 * math.pi)  # decorrelated voice phase
+            base_ph = 2.0 * np.pi * fv * t + ph0
+            voice = np.zeros(seg_len, dtype=np.float64)
+            for k in range(1, n_harm + 1):
+                voice += np.sin(k * base_ph) / (k ** 1.15)
+            gl, gr = pan_gains[v_idx]
+            seg_l += voice * gl
+            seg_r += voice * gr
+
+        scale = 0.24
+        out[st:en, 0] += seg_l * env * scale
+        out[st:en, 1] += seg_r * env * scale
+
+    # Strict 110 Hz 4th-order Butterworth HPF
+    sos_hpf = signal.butter(4, min(110.0 / (0.5 * sr), 0.95), btype="highpass", output="sos")
+    out = _sos_filter_stereo(out, sos_hpf)
+
+    # Warm sweeping LPF (220 - 1600 Hz driven by filter_cutoff_hz + subtle LFO)
+    filt_raw = _eval_curve_samples(automation.get("filter_cutoff_hz"), n_samples, sr, bpm, 1200.0)
+    # Map broad automation (180..18000 Hz) smoothly onto warm Reese cutoff range (220..1600 Hz)
+    log_norm = np.clip((np.log10(np.maximum(filt_raw, 100.0)) - math.log10(180.0)) / (math.log10(16000.0) - math.log10(180.0)), 0.0, 1.0)
+    base_cut = 220.0 + log_norm * (1350.0 - 220.0)
+
+    lfo_hz = _eval_curve_samples(automation.get("wobble_lfo_rate"), n_samples, sr, bpm, bpm / 60.0)
+    lfo_phase = np.cumsum(2.0 * np.pi * np.clip(lfo_hz, 0.25, 16.0) / sr)
+    lfo_mod = 250.0 * (0.5 + 0.5 * np.sin(lfo_phase))
+    cutoff_hz = np.clip(base_cut + lfo_mod, 220.0, 1600.0)
+
+    out = _time_varying_lpf_stereo(out, cutoff_hz, sr, block_size=256)
+
+    # Warm tanh saturation
+    out = np.tanh(1.65 * out) / math.tanh(1.65)
+
+    # Sidechain ducking
+    sc = _sidechain_gain_curve(n_samples, sr, bpm, automation, depth_scale=0.95)
+    out *= sc[:, None]
+    return out
+
+
+def _synth_atmospheric_pad(
+    notes: list[dict[str, Any]],
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    automation: dict[str, Any],
+    drop_cut_samples: list[int],
+) -> np.ndarray:
+    """7-voice lush detuned stereo pad, 180 ms att / 550 ms rel, 180-1800 Hz, chorus, shimmer FDN."""
+    out = np.zeros((n_samples, 2), dtype=np.float64)
+    if not notes or n_samples <= 0:
+        return out
+
+    beat_to_samp = 60.0 * sr / bpm
+    detune_cents = (-18.0, -11.0, -5.0, 0.0, 5.0, 11.0, 18.0)
+    detune_ratios = [2.0 ** (c / 1200.0) for c in detune_cents]
+    pans = (-0.90, -0.60, -0.28, 0.0, 0.28, 0.60, 0.90)
+    pan_gains = [(math.cos((p + 1.0) * math.pi * 0.25), math.sin((p + 1.0) * math.pi * 0.25)) for p in pans]
+
+    att_n = max(1, int(0.180 * sr))  # 180 ms slow attack
+    rel_n = max(1, int(0.550 * sr))  # 550 ms lush release
+
+    for n in notes:
+        st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+        dur = max(1, int(round(float(n.get("dur", 2.0)) * beat_to_samp)))
+        if st >= n_samples:
+            continue
+        # Allow release tail to extend smoothly beyond note-off (up to end of song)
+        total_len = dur + rel_n
+        en = min(n_samples, st + total_len)
+        seg_len = en - st
+        if seg_len <= 0:
+            continue
+
+        f0 = _midi_to_hz(int(n.get("pitch", 60)))
+        vel = max(1, min(127, int(n.get("vel", 74)))) / 127.0
+
+        t = np.arange(seg_len, dtype=np.float64) / sr
+        env = np.ones(seg_len, dtype=np.float64) * vel
+        a_n = min(att_n, seg_len)
+        if a_n > 0:
+            env[:a_n] *= 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, a_n)))
+        rel_start = min(dur, seg_len)
+        r_len = seg_len - rel_start
+        if r_len > 0:
+            env[rel_start:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, r_len)))
+        elif seg_len > 16:
+            # Tiny anti-click tail if truncated at song end
+            tail = min(int(0.02 * sr), seg_len)
+            env[-tail:] *= np.linspace(1.0, 0.0, tail)
+
+        # Lush warm additive timbre (fundamental + soft 2nd/3rd/4th harmonics, zero harsh fizz)
+        seg_l = np.zeros(seg_len, dtype=np.float64)
+        seg_r = np.zeros(seg_len, dtype=np.float64)
+        for v_idx, ratio in enumerate(detune_ratios):
+            fv = f0 * ratio
+            ph0 = (v_idx * 2.13 + (st % 17) * 0.31) % (2.0 * math.pi)
+            base_ph = 2.0 * np.pi * fv * t + ph0
+            voice = (
+                1.00 * np.sin(base_ph)
+                + 0.42 * np.sin(2.0 * base_ph)
+                + 0.18 * np.sin(3.0 * base_ph)
+                + 0.08 * np.sin(4.0 * base_ph)
+            )
+            gl, gr = pan_gains[v_idx]
+            seg_l += voice * gl
+            seg_r += voice * gr
+
+        scale = 0.065
+        out[st:en, 0] += seg_l * env * scale
+        out[st:en, 1] += seg_r * env * scale
+
+    # Strict 180 Hz HPF + warm 1800 Hz LPF
+    nyq = 0.5 * sr
+    sos_hpf = signal.butter(4, min(180.0 / nyq, 0.95), btype="highpass", output="sos")
+    sos_lpf = signal.butter(4, min(1800.0 / nyq, 0.95), btype="lowpass", output="sos")
+    out = _sos_filter_stereo(out, sos_hpf)
+    out = _sos_filter_stereo(out, sos_lpf)
+
+    # Stereo chorus / width enhancement (short L/R modulated delay ~11 ms)
+    delay_base = int(0.011 * sr)
+    t_all = np.arange(n_samples, dtype=np.float64) / sr
+    mod_l = (delay_base + np.round(0.0022 * sr * np.sin(2.0 * np.pi * 0.35 * t_all))).astype(np.int64)
+    mod_r = (delay_base + np.round(0.0022 * sr * np.cos(2.0 * np.pi * 0.29 * t_all))).astype(np.int64)
+    idx_all = np.arange(n_samples, dtype=np.int64)
+    chorus_l = out[np.clip(idx_all - mod_l, 0, n_samples - 1), 0]
+    chorus_r = out[np.clip(idx_all - mod_r, 0, n_samples - 1), 1]
+    out[:, 0] = 0.72 * out[:, 0] + 0.28 * chorus_r
+    out[:, 1] = 0.72 * out[:, 1] + 0.28 * chorus_l
+
+    # Lush algorithmic shimmer/plate reverb tail with buildup washout hard-cut at Drop Beat 1
+    wash = _eval_curve_samples(automation.get("reverb_wash_send"), n_samples, sr, bpm, 0.30)
+    out = _shimmer_plate_reverb(out, sr, wet_curve=np.clip(wash + 0.18, 0.0, 0.82), drop_cut_samples=drop_cut_samples)
+
+    # Sidechain ducking during drops
+    sc = _sidechain_gain_curve(n_samples, sr, bpm, automation, depth_scale=0.80)
+    out *= sc[:, None]
+    return out
+
+
+def _synth_risers_fx(
+    notes: list[dict[str, Any]],
+    sections: list[dict[str, Any]],
+    n_samples: int,
+    sr: int,
+    bpm: float,
+    automation: dict[str, Any],
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Smooth bandpass-swept white-noise uplifter + soft pitched swell + Drop Beat 1 sub-drop impact."""
+    out = np.zeros((n_samples, 2), dtype=np.float64)
+    if n_samples <= 0:
+        return out
+
+    beat_to_samp = 60.0 * sr / bpm
+    nyq = 0.5 * sr
+    riser_gain = _eval_curve_samples(automation.get("riser_gain"), n_samples, sr, bpm, 0.0)
+
+    # 1. Bandpass-swept white-noise uplifter across buildups (driven by riser_gain)
+    has_riser_env = float(np.max(riser_gain)) > 0.02
+    if has_riser_env:
+        noise_l = rng.standard_normal(n_samples)
+        noise_r = rng.standard_normal(n_samples)
+        swept = np.zeros((n_samples, 2), dtype=np.float64)
+        block = 512
+        zi_l = np.zeros((2, 2), dtype=np.float64)
+        zi_r = np.zeros((2, 2), dtype=np.float64)
+        for start in range(0, n_samples, block):
+            end = min(n_samples, start + block)
+            g = float(np.mean(riser_gain[start:end]))
+            if g < 0.005:
+                zi_l.fill(0.0)
+                zi_r.fill(0.0)
+                continue
+            # Sweep center frequency smoothly 280 Hz -> 5200 Hz
+            fc = 280.0 * ((5200.0 / 280.0) ** min(1.0, max(0.0, g)))
+            f_lo = max(120.0, fc * 0.65)
+            f_hi = min(nyq * 0.92, fc * 1.45)
+            sos = signal.butter(2, [f_lo / nyq, f_hi / nyq], btype="bandpass", output="sos")
+            bl, zi_l = signal.sosfilt(sos, noise_l[start:end], zi=zi_l)
+            br, zi_r = signal.sosfilt(sos, noise_r[start:end], zi=zi_r)
+            swept[start:end, 0] = bl * (g ** 1.35) * 0.55
+            swept[start:end, 1] = br * (g ** 1.35) * 0.55
+        out += swept
+
+    # 2. Soft pitched swell & sub-drop impacts from MIDI notes in Risers & FX
+    drop_starts_added: set[int] = set()
+    for n in notes:
+        st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+        dur = max(1, int(round(float(n.get("dur", 1.0)) * beat_to_samp)))
+        if st < 0 or st >= n_samples:
+            continue
+        en = min(n_samples, st + dur)
+        seg_len = en - st
+        pitch = int(n.get("pitch", 60))
+        vel = max(1, min(127, int(n.get("vel", 100)))) / 127.0
+        t = np.arange(seg_len, dtype=np.float64) / sr
+
+        if pitch < 52:
+            # Sub-drop impact on Drop Beat 1: 95 -> 34 Hz exponential sweep + soft air burst
+            drop_starts_added.add(st)
+            tau = 0.28
+            ph = 2.0 * np.pi * (34.0 * t + 61.0 * tau * (1.0 - np.exp(-t / tau)))
+            env = np.minimum(1.0, t / 0.004) * np.exp(-t / 0.55) * vel
+            sub_imp = np.sin(ph) * env * 0.85
+            air_sos = signal.butter(2, [min(900.0 / nyq, 0.9), min(5500.0 / nyq, 0.95)], btype="bandpass", output="sos")
+            air_l = signal.sosfilt(air_sos, rng.standard_normal(seg_len)) * np.exp(-t / 0.22) * 0.18 * vel
+            air_r = signal.sosfilt(air_sos, rng.standard_normal(seg_len)) * np.exp(-t / 0.22) * 0.18 * vel
+            out[st:en, 0] += sub_imp + air_l
+            out[st:en, 1] += sub_imp + air_r
+        else:
+            # Soft pitched tonal swell (rising +12 st for long riser note, or gentle bell shimmer)
+            f0 = _midi_to_hz(pitch)
+            is_long = float(n.get("dur", 0.5)) >= 1.5
+            if is_long:
+                f_traj = f0 * (2.0 ** (t / max(0.25, seg_len / sr)))
+                ph = np.cumsum(2.0 * np.pi * f_traj / sr)
+                env = (np.linspace(0.0, 1.0, seg_len) ** 1.6) * vel * 0.35
+                # Smooth fade-out on final 10 ms to avoid click at Drop Beat 1
+                fn = min(int(0.01 * sr), seg_len)
+                if fn > 0:
+                    env[-fn:] *= np.linspace(1.0, 0.0, fn)
+            else:
+                ph = 2.0 * np.pi * f0 * t
+                env = np.minimum(1.0, t / 0.025) * np.exp(-t / 0.18) * vel * 0.22
+            sig = (0.75 * np.sin(ph) + 0.25 * np.sin(2.0 * ph)) * env
+            out[st:en, 0] += sig * 0.92
+            out[st:en, 1] += sig * 1.08
+
+    # Ensure every drop section has a clean impact even if notes were omitted
+    for sec in sections:
+        if sec.get("role") == "drop":
+            st = int(round(float(sec.get("start_beat", 0.0)) * beat_to_samp))
+            if 0 <= st < n_samples and not any(abs(st - ds) < sr // 4 for ds in drop_starts_added):
+                imp_len = min(n_samples - st, int(1.4 * sr))
+                t = np.arange(imp_len, dtype=np.float64) / sr
+                tau = 0.28
+                ph = 2.0 * np.pi * (34.0 * t + 61.0 * tau * (1.0 - np.exp(-t / tau)))
+                sub_imp = np.sin(ph) * np.minimum(1.0, t / 0.004) * np.exp(-t / 0.55) * 0.75
+                out[st : st + imp_len, 0] += sub_imp
+                out[st : st + imp_len, 1] += sub_imp
+
+    # Fallback gentle ambient air swell if Risers & FX track had zero events (e.g. minimal short clip)
+    if float(np.max(np.abs(out))) < 1e-6:
+        t = np.arange(n_samples, dtype=np.float64) / sr
+        env = np.sin(np.pi * np.linspace(0.0, 1.0, n_samples)) ** 2
+        air_sos = signal.butter(2, [min(600.0 / nyq, 0.9), min(3200.0 / nyq, 0.95)], btype="bandpass", output="sos")
+        out[:, 0] = signal.sosfilt(air_sos, rng.standard_normal(n_samples)) * env * 0.12
+        out[:, 1] = signal.sosfilt(air_sos, rng.standard_normal(n_samples)) * env * 0.12
+
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Loudness Measurement, Host Loader & STFT Cross-Adaptive Spectral Unmasking
+# ---------------------------------------------------------------------------
+
+def measure_lufs(audio: np.ndarray, sr: int = DEFAULT_SR) -> float:
+    """Measure integrated LUFS using `pyloudnorm.Meter(sr)` with safe short/quiet fallback."""
+    arr = np.asarray(audio, dtype=np.float64)
+    if arr.size == 0:
+        return -70.0
+    if arr.ndim == 1:
+        arr = np.stack([arr, arr], axis=1)
+    peak = float(np.max(np.abs(arr)))
+    if peak < 1e-7:
+        return -70.0
+
+    # pyloudnorm requires at least ~0.4 s (block_size=0.400)
+    min_len = int(0.45 * sr)
+    if arr.shape[0] < min_len:
+        pad = np.zeros((min_len - arr.shape[0], arr.shape[1]), dtype=np.float64)
+        arr_eval = np.vstack([arr, pad])
+    else:
+        arr_eval = arr
+
+    meter = pyln.Meter(sr)
+    try:
+        lufs = float(meter.integrated_loudness(arr_eval))
+    except Exception:
+        lufs = float("-inf")
+
+    if not math.isfinite(lufs) or lufs < -70.0:
+        # Fallback to RMS-derived loudness estimate for ultra-sparse stems
+        rms = float(np.sqrt(np.mean(arr ** 2)))
+        lufs = max(-70.0, _lin_to_db(rms) - 0.7)
+    return lufs
+
+
+def _normalize_host_sources(
+    host_audio_paths: list[Any] | None,
+    host_audio_path: str | None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    items: list[Any] = []
+    if isinstance(host_audio_paths, list):
+        items.extend(host_audio_paths)
+    if host_audio_path:
+        items.append(host_audio_path)
+
+    for item in items:
+        if isinstance(item, dict):
+            raw_p = item.get("path") or item.get("filePath") or item.get("sourcePath") or item.get("source")
+            start_sec = float(item.get("start_sec") or 0.0)
+        elif isinstance(item, (str, Path)):
+            raw_p = str(item)
+            start_sec = 0.0
+        else:
+            continue
+        if not raw_p:
+            continue
+        p = Path(str(raw_p)).expanduser()
+        if not p.is_file():
+            continue
+        key = f"{p.resolve()}|{start_sec:.3f}"
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"path": p, "start_sec": max(0.0, start_sec)})
+    return out
+
+
+def _load_and_sum_host_audio(
+    host_audio_paths: list[Any] | None,
+    host_audio_path: str | None,
+    sr: int,
+    target_len: int,
+) -> tuple[np.ndarray | None, float]:
+    """Load & sum host song audio to stereo `(target_len, 2)` and measure its integrated LUFS."""
+    sources = _normalize_host_sources(host_audio_paths, host_audio_path)
+    if not sources:
+        return None, DEFAULT_HOST_LUFS
+
+    raw_sum = np.zeros((max(target_len, sr), 2), dtype=np.float64)
+    max_written = 0
+    loaded_any = False
+
+    for src in sources[:12]:
+        try:
+            data, file_sr = sf.read(str(src["path"]), dtype="float64", always_2d=True)
+        except Exception:
+            continue
+        if data.size == 0:
+            continue
+        if data.shape[1] == 1:
+            stereo = np.repeat(data, 2, axis=1)
+        else:
+            stereo = data[:, :2]
+        if int(file_sr) != int(sr):
+            g = math.gcd(int(sr), int(file_sr))
+            up = int(sr) // g
+            down = int(file_sr) // g
+            stereo = signal.resample_poly(stereo, up, down, axis=0)
+
+        i0 = int(round(src["start_sec"] * sr))
+        end = i0 + stereo.shape[0]
+        if end > raw_sum.shape[0]:
+            grow = np.zeros((end - raw_sum.shape[0], 2), dtype=np.float64)
+            raw_sum = np.vstack([raw_sum, grow])
+        raw_sum[i0:end] += stereo
+        max_written = max(max_written, end)
+        loaded_any = True
+
+    if not loaded_any or max_written <= 0:
+        return None, DEFAULT_HOST_LUFS
+
+    host_full = raw_sum[:max_written]
+    host_lufs = measure_lufs(host_full, sr=sr)
+    if not math.isfinite(host_lufs) or host_lufs <= -65.0:
+        host_lufs = DEFAULT_HOST_LUFS
+
+    # Fit host audio to exact target_len for STFT alignment
+    if host_full.shape[0] >= target_len:
+        host_aligned = host_full[:target_len]
+    else:
+        pad = np.zeros((target_len - host_full.shape[0], 2), dtype=np.float64)
+        host_aligned = np.vstack([host_full, pad])
+    return host_aligned, host_lufs
+
+
+def unmask_stem_stft(
+    stem_stereo: np.ndarray,
+    host_stereo: np.ndarray | None,
+    sr: int = DEFAULT_SR,
+    max_cut_db: float = 6.0,
+    f_lo: float = 300.0,
+    f_hi: float = 4500.0,
+) -> np.ndarray:
+    """STFT cross-adaptive spectral unmasking: dynamically attenuates 300 Hz - 4.5 kHz
+    by up to `-max_cut_db` (-6 dB) whenever the host song's midrange/vocals are active.
+    """
+    if host_stereo is None or stem_stereo.size == 0:
+        return stem_stereo.copy()
+
+    n = stem_stereo.shape[0]
+    if host_stereo.shape[0] != n:
+        if host_stereo.shape[0] > n:
+            host = host_stereo[:n]
+        else:
+            host = np.vstack([host_stereo, np.zeros((n - host_stereo.shape[0], 2), dtype=np.float64)])
+    else:
+        host = host_stereo
+
+    host_mono = 0.5 * (host[:, 0] + host[:, 1])
+    if float(np.max(np.abs(host_mono))) < 1e-6:
+        return stem_stereo.copy()
+
+    nperseg = 2048
+    noverlap = 1536
+    freqs, _, Z_host = signal.stft(host_mono, fs=sr, window="hann", nperseg=nperseg, noverlap=noverlap)
+    host_mag = np.abs(Z_host)
+
+    # Smooth band mask covering 300 Hz - 4500 Hz (with gentle 50 Hz / 500 Hz cosine tapers)
+    band_weight = np.zeros_like(freqs, dtype=np.float64)
+    in_core = (freqs >= f_lo) & (freqs <= f_hi)
+    band_weight[in_core] = 1.0
+    lo_taper = (freqs >= max(100.0, f_lo - 80.0)) & (freqs < f_lo)
+    if np.any(lo_taper):
+        band_weight[lo_taper] = 0.5 * (1.0 - np.cos(np.pi * (freqs[lo_taper] - (f_lo - 80.0)) / 80.0))
+    hi_taper = (freqs > f_hi) & (freqs <= f_hi + 600.0)
+    if np.any(hi_taper):
+        band_weight[hi_taper] = 0.5 * (1.0 + np.cos(np.pi * (freqs[hi_taper] - f_hi) / 600.0))
+
+    # Measure host midrange presence per time-frequency bin (and per-frame midrange envelope)
+    mid_bins = host_mag[in_core, :]
+    if mid_bins.size == 0 or float(np.max(mid_bins)) < 1e-7:
+        return stem_stereo.copy()
+
+    # Reference threshold: sensitive enough to catch real vocals & midrange tones
+    frame_mid_rms = np.sqrt(np.mean(mid_bins ** 2, axis=0))
+    ref_level = max(1e-5, float(np.percentile(frame_mid_rms[frame_mid_rms > 1e-7], 75)) if np.any(frame_mid_rms > 1e-7) else 1e-5)
+
+    # Combine per-frame midrange activity (broad vocal pocket) + per-bin spectral mask
+    frame_act = np.clip(frame_mid_rms / (ref_level * 0.65), 0.0, 1.0)
+    bin_ref = max(1e-6, float(np.percentile(mid_bins[mid_bins > 1e-7], 85)) if np.any(mid_bins > 1e-7) else 1e-6)
+    bin_act = np.clip(host_mag / (bin_ref * 0.50), 0.0, 1.0)
+    activity = np.clip(0.65 * frame_act[None, :] + 0.35 * bin_act, 0.0, 1.0)
+
+    # Temporal smoothing across STFT frames (attack/release) to eliminate musical noise
+    if activity.shape[1] > 2:
+        kernel = np.array([0.2, 0.6, 0.2], dtype=np.float64)
+        activity = np.apply_along_axis(lambda row: np.convolve(row, kernel, mode="same"), 1, activity)
+
+    cut_db = -float(max_cut_db) * band_weight[:, None] * activity
+    gain_tf = np.power(10.0, cut_db / 20.0)
+
+    out = np.empty_like(stem_stereo, dtype=np.float64)
+    for ch in range(2):
+        _, _, Z_stem = signal.stft(stem_stereo[:, ch], fs=sr, window="hann", nperseg=nperseg, noverlap=noverlap)
+        _, y_rec = signal.istft(Z_stem * gain_tf, fs=sr, window="hann", nperseg=nperseg, noverlap=noverlap)
+        if y_rec.size >= n:
+            out[:, ch] = y_rec[:n]
+        else:
+            out[: y_rec.size, ch] = y_rec
+            out[y_rec.size :, ch] = 0.0
+    return out
+
+
+def auto_blend_stems(
+    raw_stems: dict[str, np.ndarray],
+    host_audio: np.ndarray | None = None,
+    host_lufs: float = DEFAULT_HOST_LUFS,
+    sr: int = DEFAULT_SR,
+    ceiling_dbfs: float = PEAK_CEILING_DBFS,
+) -> dict[str, dict[str, Any]]:
+    """Level every stem strictly relative to `host_lufs`, apply STFT spectral unmasking
+    to `pad` and `wobble_bass`, and apply the -1.5 dBFS soft ceiling limiter.
+
+    Returns `{role: {"audio": ndarray, "lufs": float, "target_lufs": float, "peak_dbfs": float}}`.
+    """
+    results: dict[str, dict[str, Any]] = {}
+    for role, stereo in raw_stems.items():
+        offset_db = ROLE_LUFS_OFFSETS_DB.get(role, -12.0)
+        target_lufs = float(host_lufs) + float(offset_db)
+
+        buf = np.asarray(stereo, dtype=np.float64).copy()
+        cur_lufs = measure_lufs(buf, sr=sr)
+        if float(np.max(np.abs(buf))) > 1e-7 and math.isfinite(cur_lufs) and cur_lufs > -68.0:
+            gain_db = float(np.clip(target_lufs - cur_lufs, -48.0, 36.0))
+            buf *= _db_to_lin(gain_db)
+
+        # STFT cross-adaptive spectral unmasking on pad & wobble_bass when host audio is present
+        if host_audio is not None and role in ("pad", "wobble_bass"):
+            buf = unmask_stem_stft(buf, host_audio, sr=sr, max_cut_db=6.0, f_lo=300.0, f_hi=4500.0)
+
+        # True-peak soft ceiling limiter (-1.5 dBFS)
+        buf = _soft_ceiling_limiter(buf, ceiling_dbfs=ceiling_dbfs)
+
+        final_lufs = measure_lufs(buf, sr=sr)
+        # Guarantee stem never exceeds target_lufs + 0.5 dB (and stays strictly below host_lufs)
+        if math.isfinite(final_lufs) and final_lufs > target_lufs + 0.35:
+            trim = _db_to_lin(target_lufs - final_lufs)
+            buf *= trim
+            final_lufs = measure_lufs(buf, sr=sr)
+
+        peak_lin = float(np.max(np.abs(buf))) if buf.size > 0 else 0.0
+        peak_dbfs = _lin_to_db(peak_lin) if peak_lin > 0.0 else -120.0
+
+        results[role] = {
+            "audio": buf,
+            "lufs": round(float(final_lufs), 2),
+            "target_lufs": round(float(target_lufs), 2),
+            "peak_dbfs": round(float(peak_dbfs), 2),
+        }
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Public Entry Point
+# ---------------------------------------------------------------------------
+
+def render_remix_stems(
+    remix: dict[str, Any],
+    host_audio_paths: list[Any] | None = None,
+    host_audio_path: str | None = None,
+    out_dir: str | None = None,
+    sr: int = DEFAULT_SR,
+) -> dict[str, Any]:
+    """Synthesize 5 studio-grade 48 kHz stereo stems, auto-LUFS-match & STFT-unmask them
+    against the host song, and write clean WAV files to `out_dir`.
+    """
+    bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
+    bpm = float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)
+    bpm = max(40.0, min(240.0, bpm))
+    bars = int(remix.get("bars") or bp.get("bars") or 16)
+    bars = max(1, min(256, bars))
+    sections = remix.get("sections") or bp.get("sections") or []
+    automation = remix.get("automation") if isinstance(remix.get("automation"), dict) else {}
+    tracks = remix.get("tracks") if isinstance(remix.get("tracks"), list) else []
+
+    total_beats = float(bars * 4)
+    dur_sec = total_beats * 60.0 / bpm
+    n_samples = max(int(round(dur_sec * sr)), int(sr * 1.0))
+
+    # Map tracks by role
+    tracks_by_role: dict[str, dict[str, Any]] = {}
+    for tr in tracks:
+        if isinstance(tr, dict):
+            role = str(tr.get("role") or "").strip().lower()
+            if role:
+                tracks_by_role[role] = tr
+
+    # Extract kick beats & Drop Beat 1 sample indices
+    drum_notes = (tracks_by_role.get("drums") or {}).get("notes") or []
+    kick_beats = [float(n["start"]) for n in drum_notes if int(n.get("pitch", 0)) in (35, 36)]
+    beat_to_samp = 60.0 * sr / bpm
+    drop_cut_samples = [
+        int(round(float(sec["start_beat"]) * beat_to_samp))
+        for sec in sections
+        if isinstance(sec, dict) and sec.get("role") == "drop" and float(sec.get("start_beat", 0.0)) > 0.0
+    ]
+
+    rng = np.random.default_rng(424242)
+
+    raw_stems: dict[str, np.ndarray] = {
+        "drums": _synth_dubstep_drums(
+            notes=drum_notes,
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            rng=rng,
+        ),
+        "sub_bass": _synth_mono_sub_bass(
+            notes=(tracks_by_role.get("sub_bass") or {}).get("notes") or [],
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+            kick_beats=kick_beats,
+        ),
+        "wobble_bass": _synth_wobble_bass(
+            notes=(tracks_by_role.get("wobble_bass") or {}).get("notes") or [],
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+        ),
+        "pad": _synth_atmospheric_pad(
+            notes=(tracks_by_role.get("pad") or {}).get("notes") or [],
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+            drop_cut_samples=drop_cut_samples,
+        ),
+        "fx": _synth_risers_fx(
+            notes=(tracks_by_role.get("fx") or {}).get("notes") or [],
+            sections=sections,
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+            rng=rng,
+        ),
+    }
+
+    host_audio, host_lufs = _load_and_sum_host_audio(
+        host_audio_paths=host_audio_paths,
+        host_audio_path=host_audio_path,
+        sr=sr,
+        target_len=n_samples,
+    )
+
+    blended = auto_blend_stems(
+        raw_stems=raw_stems,
+        host_audio=host_audio,
+        host_lufs=host_lufs,
+        sr=sr,
+        ceiling_dbfs=PEAK_CEILING_DBFS,
+    )
+
+    # Resolve output directory
+    if out_dir:
+        stem_dir = Path(str(out_dir)).expanduser()
+    else:
+        slug = _safe_slug(str(remix.get("substyle") or remix.get("genre") or "dubstep"))
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        stem_dir = Path.home() / "Documents" / "HypnoMix" / "remix_stems" / f"{slug}_{ts}"
+    stem_dir.mkdir(parents=True, exist_ok=True)
+
+    role_order = [
+        ("drums", "dubstep_drums", "Dubstep Drums"),
+        ("sub_bass", "mono_sub_bass", "Mono Sub-Bass"),
+        ("wobble_bass", "melodic_wobble_bass", "Melodic Wobble Bass"),
+        ("pad", "atmospheric_pad", "Atmospheric Pad"),
+        ("fx", "risers_fx", "Risers & FX"),
+    ]
+
+    stems_out: list[dict[str, Any]] = []
+    for role, default_id, default_name in role_order:
+        tr = tracks_by_role.get(role) or {}
+        item = blended[role]
+        fname = _STEM_FILENAMES[role]
+        wav_path = stem_dir / fname
+        sf.write(str(wav_path), item["audio"].astype(np.float32), sr, subtype="PCM_24")
+        stems_out.append({
+            "id": str(tr.get("id") or default_id),
+            "name": str(tr.get("name") or default_name),
+            "role": role,
+            "path": str(wav_path),
+            "lufs": item["lufs"],
+            "target_lufs": item["target_lufs"],
+            "peak_dbfs": item["peak_dbfs"],
+        })
+
+    return {
+        "ok": True,
+        "stem_dir": str(stem_dir),
+        "host_lufs": round(float(host_lufs), 2),
+        "sr": int(sr),
+        "bpm": round(float(bpm), 2),
+        "bars": int(bars),
+        "unmasked": host_audio is not None,
+        "stems": stems_out,
+    }

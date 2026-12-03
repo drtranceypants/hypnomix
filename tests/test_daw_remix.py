@@ -911,3 +911,101 @@ def test_build_remix_match_user_drums_vs_ai_sets_groove():
     assert len(plan["target_kick_beats"]) > 0
     assert len(plan["target_snare_beats"]) > 0
     assert isinstance(plan["summary"], str) and len(plan["summary"]) > 10
+
+
+# ---------------------------------------------------------------------------
+# 10. V4 Half-Bar Chords, Direct Bassline Anchoring & render_blended_stems
+# ---------------------------------------------------------------------------
+
+def test_build_remix_follows_half_bar_chords_and_anchors_bass_midi_notes():
+    """Verify 2-beat half_bar_chords changes (e.g. Bbm -> F# inside a single bar)
+    drive Mono Sub-Bass, Melodic Wobble Bass, and Atmospheric Pad, and that
+    bass_midi_notes anchor Mono Sub-Bass pitches directly."""
+    # 4-bar drop section with half-bar chord changes: Bbm (pc=10) -> F# (pc=6) in bar 0, Ab (pc=8) -> Eb (pc=3) in bar 1
+    half_bar_chords = [
+        {"half_bar": 0, "bar": 0, "half": 0, "start_beat": 0.0, "dur_beats": 2.0, "root_pc": 10, "quality": "min", "label": "Bbm", "tones": [10, 1, 5]},
+        {"half_bar": 1, "bar": 0, "half": 1, "start_beat": 2.0, "dur_beats": 2.0, "root_pc": 6, "quality": "maj", "label": "F#", "tones": [6, 10, 1]},
+        {"half_bar": 2, "bar": 1, "half": 0, "start_beat": 4.0, "dur_beats": 2.0, "root_pc": 8, "quality": "maj", "label": "Ab", "tones": [8, 0, 3]},
+        {"half_bar": 3, "bar": 1, "half": 1, "start_beat": 6.0, "dur_beats": 2.0, "root_pc": 3, "quality": "maj", "label": "Eb", "tones": [3, 7, 10]},
+        {"half_bar": 4, "bar": 2, "half": 0, "start_beat": 8.0, "dur_beats": 2.0, "root_pc": 10, "quality": "min", "label": "Bbm", "tones": [10, 1, 5]},
+        {"half_bar": 5, "bar": 2, "half": 1, "start_beat": 10.0, "dur_beats": 2.0, "root_pc": 6, "quality": "maj", "label": "F#", "tones": [6, 10, 1]},
+        {"half_bar": 6, "bar": 3, "half": 0, "start_beat": 12.0, "dur_beats": 2.0, "root_pc": 8, "quality": "maj", "label": "Ab", "tones": [8, 0, 3]},
+        {"half_bar": 7, "bar": 3, "half": 1, "start_beat": 14.0, "dur_beats": 2.0, "root_pc": 8, "quality": "rest", "label": "N.C.", "tones": []},
+    ]
+    sections = [
+        {"role": "drop", "label": "Drop", "start_bar": 0, "end_bar": 4, "bars": 4, "start_beat": 0.0, "end_beat": 16.0},
+    ]
+    # Direct bassline override: Bb1 (34) -> F#1 (30) -> Ab1 (32) -> Eb1 (27)
+    bass_midi_notes = [
+        {"pitch": 34, "start": 0.0, "dur": 2.0, "vel": 110},
+        {"pitch": 30, "start": 2.0, "dur": 2.0, "vel": 110},
+        {"pitch": 32, "start": 4.0, "dur": 2.0, "vel": 110},
+        {"pitch": 27, "start": 6.0, "dur": 2.0, "vel": 110},
+    ]
+
+    res = DR.build_remix({
+        "bpm": 120.0,
+        "bars": 4,
+        "root": "Bb",
+        "scale": "Minor",
+        "sections": sections,
+        "half_bar_chords": half_bar_chords,
+        "bass_midi_notes": bass_midi_notes,
+        "downbeat_offset_sec": 0.25,
+    })
+
+    assert res["ok"] is True
+    assert len(res["half_bar_chords"]) == 8
+    assert res["downbeat_offset_sec"] == pytest.approx(0.25)
+    assert len(res["bass_midi_notes"]) == 4
+
+    sub = next(t for t in res["tracks"] if t["name"] == "Mono Sub-Bass")["notes"]
+    wob = next(t for t in res["tracks"] if t["name"] == "Melodic Wobble Bass")["notes"]
+    pad = next(t for t in res["tracks"] if t["name"] == "Atmospheric Pad")["notes"]
+
+    # Sub-bass follows exact bass_midi_notes pitches on 2-beat half-bar boundaries
+    sub_b0_h0 = [n for n in sub if 0.0 <= n["start"] < 2.0]
+    sub_b0_h1 = [n for n in sub if 2.0 <= n["start"] < 4.0]
+    sub_b1_h0 = [n for n in sub if 4.0 <= n["start"] < 6.0]
+    sub_b1_h1 = [n for n in sub if 6.0 <= n["start"] < 8.0]
+    assert sub_b0_h0[0]["pitch"] == 34  # Bb1
+    assert sub_b0_h1[0]["pitch"] == 30  # F#1
+    assert sub_b1_h0[0]["pitch"] == 32  # Ab1
+    assert sub_b1_h1[0]["pitch"] == 27  # Eb1
+    # Rest half-bar (bar 3 second half: beats 14..16) stays silent!
+    assert not [n for n in sub if 14.0 <= n["start"] < 16.0]
+
+    # Wobble bass follows Bbm on beat 0 and F# on beat 2.0
+    wob_b0_h0 = [n for n in wob if 0.0 <= n["start"] < 2.0]
+    wob_b0_h1 = [n for n in wob if 2.0 <= n["start"] < 4.0]
+    assert wob_b0_h0[0]["pitch"] % 12 == 10  # Bb
+    assert any(n["pitch"] % 12 == 6 for n in wob_b0_h1)  # F#
+
+    # Atmospheric Pad re-voices on beat 0.0 (Bbm) and beat 2.0 (F#), silent on rest half-bar (14..16)
+    pad_b0_h0 = [n for n in pad if 0.0 <= n["start"] < 2.0]
+    pad_b0_h1 = [n for n in pad if 2.0 <= n["start"] < 4.0]
+    assert len(pad_b0_h0) >= 5 and min(n["pitch"] for n in pad_b0_h0) % 12 == 10
+    assert len(pad_b0_h1) >= 5 and min(n["pitch"] for n in pad_b0_h1) % 12 == 6
+    assert not [n for n in pad if 14.0 <= n["start"] < 16.0]
+
+
+def test_render_blended_stems_one_call_bridge(tmp_path):
+    """Verify daw_remix.render_blended_stems builds & renders 5 WAV stems in one call."""
+    out_dir = tmp_path / "one_call_stems"
+    res = DR.render_blended_stems({
+        "genre": "dubstep",
+        "substyle": "melodic_chill",
+        "root": "A",
+        "scale": "Minor",
+        "bpm": 140.0,
+        "bars": 8,
+        "out_dir": str(out_dir),
+    })
+    assert res["ok"] is True
+    assert Path(res["stem_dir"]) == out_dir
+    assert len(res["stems"]) == 5
+    for st in res["stems"]:
+        assert Path(st["path"]).is_file()
+        assert st["peak_dbfs"] <= -1.0
+        assert st["lufs"] < res["host_lufs"]
+

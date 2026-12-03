@@ -59,6 +59,7 @@ class DawRemixRoutesTests(unittest.TestCase):
             "/api/daw/remix/analyze",
             "/api/daw/remix/build",
             "/api/daw/remix/export_als",
+            "/api/daw/remix/render_stems",
         )
         for route in routes:
             code, body = DW.handle_post(route, {"daw": "reaper"})
@@ -135,6 +136,30 @@ class DawRemixRoutesTests(unittest.TestCase):
                 self.assertTrue(body.get("ok"))
                 self.assertTrue(body.get("path"))
                 self.assertTrue(Path(body["path"]).is_file())
+
+    def test_remix_render_stems_allowed_for_studio_and_live(self):
+        fake_res = {
+            "ok": True,
+            "stem_dir": "/tmp/fake_stems",
+            "host_lufs": -16.0,
+            "stems": [
+                {"id": "drums", "name": "Dubstep Drums", "role": "drums", "path": "/tmp/fake_stems/drums.wav", "lufs": -22.5, "target_lufs": -22.5, "peak_dbfs": -2.0},
+            ],
+        }
+        with mock.patch("hypnomix.app.daw_remix.render_blended_stems", return_value=fake_res, create=True) as mocked:
+            for allowed_daw in ("ardour", "live"):
+                payload = {
+                    "daw": allowed_daw,
+                    "bpm": 140,
+                    "host_audio_paths": ["/tmp/song.wav"],
+                    "remix": {"tracks": []},
+                }
+                code, body = DW.handle_post("/api/daw/remix/render_stems", payload)
+                self.assertEqual(code, 200, f"render_stems failed for {allowed_daw}: {body}")
+                self.assertTrue(body.get("ok"))
+                self.assertEqual(body.get("host_lufs"), -16.0)
+                self.assertEqual(len(body.get("stems", [])), 1)
+            self.assertEqual(mocked.call_count, 2)
 
     def test_generate_post_allowed_for_studio_and_live(self):
         for allowed_daw in ("ardour", "live"):
