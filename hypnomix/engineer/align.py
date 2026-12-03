@@ -13,7 +13,6 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import correlate
 
 from hypnomix.core import dsp
 from hypnomix.core.paths import out as out_dir
@@ -36,6 +35,7 @@ def offset(ref, other, sr, max_ms):
     band = dsp.butter(4, [60, 4000], "bandpass", fs=sr, output="sos")
     r, o = dsp.filt(r, band), dsp.filt(o, band)
     m = int(max_ms / 1000 * sr)
+    from scipy.signal import correlate
     c = correlate(o, r, "full", method="fft")
     mid = len(r) - 1
     seg = c[mid - m: mid + m + 1]

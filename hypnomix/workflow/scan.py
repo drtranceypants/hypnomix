@@ -95,11 +95,32 @@ SEV = {"high": 0, "medium": 1, "low": 2, "info": 3}
 VOCAL_LABELS = ("Lead Vocal", "Vocal", "Harmony", "Backing Vocal")
 
 
-def hx(*args, timeout=3600):
-    """Run a HypnoMix command; return (exit code, stdout+stderr text)."""
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+# a command that ended on a native crash (segmentation fault, abort, illegal instruction, bus error; the same on Windows)
+CRASH_CODES = {-11, -6, -4, -10, 139, 134, 132, 138, 3221225477, -1073741819}
+
+
+def hx_once(args, timeout, env=None):
+    try:
+        r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], env=env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, (f"hypnomix {args[0] if args else ''} was stopped after {timeout // 60} minutes without finishing "
+                     "(timed out)")
     return r.returncode, (r.stdout or "") + (("\n" + r.stderr) if r.stderr.strip() else "")
+
+
+def hx(*args, timeout=3600):
+    """Run a HypnoMix command; return (exit code, stdout+stderr text). A command that dies on a native crash is run
+    once more with a private, empty cache of librosa's compiled code, so a bad shared cache never costs a result;
+    a command that does not finish in `timeout` seconds is stopped and reported as such (exit code 124)."""
+    code, out = hx_once(args, timeout)
+    if code in CRASH_CODES:
+        from hypnomix.core import tmp
+        with tmp.workdir("work", big=False) as d:
+            code2, out2 = hx_once(args, timeout, env={**os.environ, "NUMBA_CACHE_DIR": str(d)})
+        if code2 not in CRASH_CODES:
+            return code2, out2
+    return code, out
 
 
 def save(path, text):
@@ -1123,14 +1144,15 @@ def measure_files(files, jobs):
     return parallel_map(check_one_file, files, jobs)
 
 
-def warm_one_file(p):
-    """Measure one unnamed file's sound once (what `hypnomix name` and the role guess need), so that the groups
-    that ask for it later read it from the cache. Never raises."""
+def warm_one_file(p, skip_named=True):
+    """Measure one file's sound once (what `hypnomix name` and the role guess need), so that the groups that ask for
+    it later read it from the cache. A file whose name already says what it is is left alone, unless `skip_named` is
+    False. Never raises."""
     try:
         import soundfile as sf
         from hypnomix.engineer import roles
         from hypnomix.session.names import audio_features
-        if roles.by_name(Path(p).stem):          # the name already says what it is: nothing to measure
+        if skip_named and roles.by_name(Path(p).stem):   # the name already says what it is: nothing to measure
             return False
         y, sr = sf.read(str(p), dtype="float32", always_2d=True)
         audio_features(y.mean(axis=1), sr)
@@ -1139,11 +1161,40 @@ def warm_one_file(p):
         return False
 
 
-def warm_features(files, jobs):
-    """Measure every unnamed file in parallel before the folder's groups start. They run side by side and would
-    each measure the same files one after the other (7 s a file); this does it once, N at a time."""
-    if len(files) > 1:
-        parallel_map(warm_one_file, files, jobs)
+def warm_features(files, jobs, skip_named=True, timeout=3600):
+    """Measure every file's sound in parallel before the groups start. They run side by side and would each measure
+    the same files one after the other (about 7 s a file); this does it once, `jobs` at a time.
+
+    In worker PROCESSES, not threads: the pitch tracking (librosa's pYIN, numba) keeps Python's lock while it runs, so
+    threads measured 6 files in 31 s against 39 s one after the other, and processes get close to `jobs` times
+    faster. (A process pool once lost to threads because every process compiled librosa's code again; the compiled
+    code is kept on disk now, see core/numbacache.py.) Any trouble with the pool falls back to threads, and the
+    groups measure for themselves whatever was not measured here."""
+    files = list(files)
+    if len(files) < 2:
+        return
+    import functools
+    fn = functools.partial(warm_one_file, skip_named=skip_named)
+    if jobs > 1:
+        ex = None
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            ex = ProcessPoolExecutor(max_workers=min(jobs, len(files)), mp_context=multiprocessing.get_context("spawn"))
+            futures = [ex.submit(fn, f) for f in files]
+            for fu in futures:
+                fu.result(timeout=timeout)
+            ex.shutdown()
+            return
+        except Exception:
+            if ex is not None:                        # a worker died or hung: stop them all, then do it with threads
+                for proc in list(getattr(ex, "_processes", {}).values()):
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                ex.shutdown(wait=False, cancel_futures=True)
+    parallel_map(fn, files, jobs)
 
 
 def g_recordings(folder, od, a):

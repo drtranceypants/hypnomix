@@ -50,7 +50,6 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from scipy.signal import resample_poly
 
 from hypnomix.core import dsp
 from hypnomix.core.paths import out_at
@@ -246,6 +245,7 @@ def to_sr(y, sr):
     if sr == SR:
         return y
     g = math.gcd(int(sr), SR)
+    from scipy.signal import resample_poly
     return resample_poly(y, SR // g, int(sr) // g)
 
 

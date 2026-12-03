@@ -10,6 +10,12 @@ __version__ = "1.0.1"
 # Set before numpy loads; an explicit setting wins.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
+# librosa's compiled code (numba) is kept in a folder named for the versions that built it, and saved one writer
+# at a time; see hypnomix/core/numbacache.py. Set before numba loads; your own NUMBA_CACHE_DIR wins.
+from hypnomix.core import numbacache as _numbacache  # noqa: E402
+
+_numbacache.setup()
+
 from hypnomix.extras import add_to_path as _add_extras  # noqa: E402
 
 _add_extras()      # the optional extras the app's Setup installed (~/.hypnomix/extras), when there are any
