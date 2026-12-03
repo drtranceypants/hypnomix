@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="css/record.css">
 <link rel="stylesheet" href="css/settings.css">
 <link rel="stylesheet" href="css/stock_visualizers.css">
+<link rel="stylesheet" href="css/gen_sidebar.css">
 <script>
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
@@ -131,6 +132,7 @@
           <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
           <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
           <button class="top-pop-item" id="btnViewToggleAssistant" type="button" role="menuitem"><span>Toggle AI Assistant</span><kbd>⌥⌘A</kbd></button>
+          <button class="top-pop-item" id="btnViewToggleGenSidebar" type="button" role="menuitem" hidden><span>Toggle Generative AI Studio</span><kbd>⌥⌘G</kbd></button>
           <button class="top-pop-item" id="btnViewFloatAssistant" type="button" role="menuitem"><span>Float / Dock Assistant Window</span></button>
           <button class="top-pop-item" id="btnViewFoldGroups" type="button" role="menuitem"><span>Fold / Unfold All Groups</span></button>
           <div class="top-pop-sep" role="separator"></div>
@@ -380,6 +382,9 @@
     <section class="view view-create" id="viewCreate" aria-label="Create — Generative Music"></section>
   </main>
 
+  <!-- ───────────── right-side generative AI sidebar (hidden when collapsed or for REAPER) ───────────── -->
+  <aside class="gen-sidebar" id="genSidebar" aria-label="Generative AI Studio" hidden></aside>
+
   <!-- ───────────── device chain ───────────── -->
   <section class="devices" id="devices"></section>
 
@@ -388,6 +393,7 @@
   <footer class="status">
     <div class="panel-toggles" id="panelToggles" role="group" aria-label="Show or hide DAW sections">
       <button type="button" class="ptog ai-pill on" id="togAssistant" aria-pressed="true" data-info="Ask AI · show or hide AI Chat · ⌥⌘A"><svg class="ai-spark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg><span>Ask AI</span></button>
+      <button type="button" class="ptog gen-pill" id="togGenSidebar" aria-pressed="false" hidden data-info="Generative AI Studio · Song-to-Dubstep Remixer, Compose &amp; Synth Engines · ⌥⌘G"><span class="gen-spark" aria-hidden="true">✦</span><span>Gen AI</span></button>
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
@@ -493,6 +499,7 @@
 <script src="js/cue_monitor.js"></script>
 <script src="js/midi_map.js"></script>
 <script src="js/settings.js"></script>
+<script src="js/gen_sidebar.js"></script>
 <script src="js/app.js"></script>
 <script src="js/tours.js"></script>
 <script src="js/tour.js"></script>

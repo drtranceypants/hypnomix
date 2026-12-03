@@ -2477,7 +2477,16 @@ def handle_get(path, q, token):
         return 200, daw_audio.get_audio_state(ENGINE, refresh_devices=refresh)
     if path == "/api/daw/generate/status":
         from hypnomix.app import daw_generate as DG
-        return 200, DG.get_status()
+        from hypnomix.app import daw_remix as DR
+        allowed, active_daw = DR.is_generative_allowed(_generative_daw_param(q))
+        st = dict(DG.get_status())
+        st["allowed"] = bool(allowed)
+        st["active_daw"] = active_daw
+        st["disabled_for_daw"] = None if allowed else (active_daw or "reaper")
+        return 200, st
+    if path == "/api/daw/remix/status":
+        from hypnomix.app import daw_remix as DR
+        return 200, DR.get_remix_status(daw_name=_generative_daw_param(q))
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD
         return DGD.handle_get(path, q)
@@ -3721,11 +3730,65 @@ def handle_post(path, body):
         st = daw_audio.get_audio_state(ENGINE)
         return 200, {**st, "ok": True, "state": st, "restarted": restarted}
     if path == "/api/daw/generate":
+        payload = body if isinstance(body, dict) else {}
+        blocked = _generative_reaper_gate(payload)
+        if blocked is not None:
+            return blocked
         from hypnomix.app import daw_generate as DG
-        return 200, DG.generate(body)
+        return 200, DG.generate(payload)
+    if path == "/api/daw/remix/analyze":
+        payload = body if isinstance(body, dict) else {}
+        blocked = _generative_reaper_gate(payload)
+        if blocked is not None:
+            return blocked
+        from hypnomix.app import daw_remix as DR
+        return 200, DR.analyze_song(payload)
+    if path == "/api/daw/remix/build":
+        payload = body if isinstance(body, dict) else {}
+        blocked = _generative_reaper_gate(payload)
+        if blocked is not None:
+            return blocked
+        from hypnomix.app import daw_remix as DR
+        return 200, DR.build_remix(payload)
+    if path == "/api/daw/remix/export_als":
+        payload = body if isinstance(body, dict) else {}
+        blocked = _generative_reaper_gate(payload)
+        if blocked is not None:
+            return blocked
+        from hypnomix.app import daw_remix as DR
+        return 200, DR.export_ableton_als(payload)
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD
         return DGD.handle_post(path, body, session_ref())
+    return None
+
+
+_REAPER_GENERATIVE_ERROR = (
+    "Generative AI tools are disabled for REAPER. Switch to HypnoMix Studio or Ableton Live."
+)
+
+
+def _generative_daw_param(q):
+    raw = q.get("daw") if isinstance(q, dict) else None
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else None
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    return s or None
+
+
+def _generative_reaper_gate(body):
+    from hypnomix.app import daw_remix as DR
+    raw = body.get("daw") if isinstance(body, dict) else None
+    daw_name = str(raw).strip() if raw not in (None, "") else None
+    allowed, active_daw = DR.is_generative_allowed(daw_name)
+    if not allowed:
+        return 403, {
+            "ok": False,
+            "error": _REAPER_GENERATIVE_ERROR,
+            "disabled_for_daw": active_daw or "reaper",
+        }
     return None
 
 

@@ -25,6 +25,7 @@
   --status-h: calc(28px * var(--chrome-scale));
   --browser-w: clamp(210px, calc(200px * min(1.4, var(--ui-scale))), 280px);   /* resizable left sidebar — defaults to minimum width */
   --dock-w: 0px;          /* legacy variable kept for compat; AI Chat now lives in bottom-left */
+  --gen-sidebar-w: 0px;   /* right-side Generative AI Studio sidebar (320px when .app.gen-open) */
   --bottom-h: clamp(240px, 38vh, 420px);
   --hdr-w: 244px;       /* arrangement track headers (right side, Live-style) */
   --hdr-col: clamp(210px, calc(var(--hdr-w) * min(1.3, var(--ui-scale)) / 1.15), 296px);
@@ -499,6 +500,111 @@ button { cursor: default; }
     "status status";
 }
 .app.browser-full-h:not(.browser-min) .sidecol > .browser { flex: 1 1 auto; max-height: none; }
+
+/* ───────────── right-side Generative AI Studio sidebar (.gen-sidebar) ───────────── */
+.gen-sidebar { grid-area: gen; min-width: 0; min-height: 0; }
+.app.gen-open {
+  --gen-sidebar-w: 320px;
+  grid-template-columns: var(--browser-w) minmax(0, 1fr) var(--gen-sidebar-w);
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "side dev gen"
+    "status status status";
+}
+.app.gen-open.dock-min {
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "side dev gen"
+    "status status status";
+}
+.app.gen-open.browser-min.dock-min {
+  --browser-w: 0px;
+  grid-template-columns: 0px minmax(0, 1fr) var(--gen-sidebar-w) !important;
+}
+.app.gen-open.browser-min.bottom-min.dock-min {
+  grid-template-columns: 0px minmax(0, 1fr) var(--gen-sidebar-w) !important;
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "main main gen"
+    "main main gen"
+    "status status status" !important;
+}
+.app.gen-open.bottom-min:not(.dock-min),
+.app.gen-open.browser-min.bottom-min:not(.dock-min),
+.app.gen-open[data-view="review"]:not(.dock-min) {
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "side main gen"
+    "status status status";
+}
+.app.gen-open:not(.browser-full-h).dock-min:not(.bottom-min):not(.as-bottom-dock),
+.app.gen-open:not(.browser-full-h).as-floating:not(.bottom-min):not(.as-bottom-dock) {
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "dev dev gen"
+    "status status status";
+}
+.app.gen-open.as-bottom-dock,
+.app.gen-open.as-bottom-dock.dock-min,
+.app.gen-open.as-bottom-dock.bottom-min:not(.dock-min),
+.app.gen-open.as-bottom-dock[data-view="review"]:not(.dock-min) {
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "bot bot gen"
+    "status status status";
+}
+.app.gen-open.as-bottom-dock.browser-min,
+.app.gen-open.as-bottom-dock.browser-min.dock-min,
+.app.gen-open.as-bottom-dock.browser-min:not(.dock-min),
+.app.gen-open.as-bottom-dock.browser-min.bottom-min:not(.dock-min) {
+  --browser-w: 0px;
+  grid-template-columns: 0px minmax(0, 1fr) var(--gen-sidebar-w) !important;
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "main main gen"
+    "bot bot gen"
+    "status status status";
+}
+.app.gen-open.as-bottom-dock.bottom-min.dock-min,
+.app.gen-open.as-bottom-dock[data-view="review"].dock-min {
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "side main gen"
+    "status status status";
+}
+.app.gen-open.as-bottom-dock.browser-min.bottom-min.dock-min,
+.app.gen-open.as-bottom-dock.browser-min[data-view="review"].dock-min {
+  grid-template-columns: 0px minmax(0, 1fr) var(--gen-sidebar-w) !important;
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "main main gen"
+    "main main gen"
+    "status status status" !important;
+}
+.app.gen-open.as-bottom-dock.browser-full-h:not(.browser-min):not(.bottom-min):not([data-view="review"]),
+.app.gen-open.as-bottom-dock.browser-full-h:not(.browser-min).dock-min:not(.bottom-min):not([data-view="review"]) {
+  grid-template-areas:
+    "appbar appbar appbar"
+    "top top top"
+    "side main gen"
+    "side bot gen"
+    "status status status";
+}
 .bottom-row {
   grid-area: bot; position: relative; display: flex; align-items: stretch; gap: 1px;
   min-width: 0; min-height: 0; height: 100%; background: var(--line); overflow: hidden;

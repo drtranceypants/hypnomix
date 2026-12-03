@@ -111,6 +111,15 @@ STYLES: dict[str, dict[str, Any]] = {
         "seventh": True,
         "drum_style": "funk",
     },
+    "dubstep": {
+        "label": "Melodic Dubstep",
+        "bpm": 140,
+        "prog_minor": [0, 5, 2, 6],   # i - VI - III - VII
+        "prog_major": [0, 4, 5, 3],   # I - V - vi - IV
+        "swing": 0.0,
+        "seventh": True,
+        "drum_style": "dubstep",
+    },
 }
 
 INSTRUMENT_META: dict[str, dict[str, str]] = {
@@ -243,6 +252,19 @@ def _gen_drums(bars: int, style_id: str, energy: float, swing: float, rng: rando
                 add(42, o + 3.0, 0.25, 48)
             if energy > 0.55:
                 add(39, o + 2.0, 0.3, 58)
+        elif ds == "dubstep":
+            # Half-time dubstep: heavy kick on beat 1, big snare+clap on beat 3
+            add(36, o, 0.35, 120)
+            if variant == 1 or (b % 2 == 1 and energy > 0.5):
+                add(36, o + 2.75, 0.25, 102)
+            add(38, o + 2.0, 0.3, 118)
+            add(39, o + 2.0, 0.25, 96)
+            for h in range(8):
+                is_open = (h == 6 and energy > 0.5)
+                add(46 if is_open else 42, o + h * 0.5, 0.16, 80 if h % 2 == 0 else 60)
+            if is_turn and energy > 0.5:
+                for fi in range(4):
+                    add(38, o + 3.0 + fi * 0.25, 0.18, 86 + fi * 8)
         else:  # indie / synthwave
             kicks = [0.0, 2.0, 2.5] if ds == "synthwave" else [0.0, 1.5, 2.5]
             if variant == 2:
@@ -277,6 +299,12 @@ def _gen_bass(bars: int, root_pc: int, ivs: list[int], prog: list[int], style_id
             pattern = [(i * 0.5, 0.42, oct_up if (variant == 1 and i % 2 == 1) else r_note) for i in range(8)]
         elif style_id == "ambient":
             pattern = [(0.0, 3.8, r_note)]
+        elif style_id == "dubstep":
+            # Half-time sub + wobble phrasing
+            if variant == 1:
+                pattern = [(0.0, 1.4, r_note), (1.5, 0.45, fifth), (2.0, 1.4, r_note), (3.5, 0.4, oct_up)]
+            else:
+                pattern = [(0.0, 1.85, r_note), (2.0, 1.85, fifth if b % 2 == 1 else r_note)]
         else:
             if variant == 2:
                 pattern = [(0.0, 1.8, r_note), (2.5, 1.3, fifth)]
@@ -401,17 +429,27 @@ def _build_track(instrument: str, bars: int, root_pc: int, ivs: list[int], prog:
 
 
 def _detect_local_model(name: str, pkg: str) -> bool:
-    models_dir = Path.home() / ".hypnomix" / "models" / name
-    if models_dir.exists() and any(models_dir.iterdir()):
-        return True
+    base = Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "models"
+    names = [name] if isinstance(name, str) else list(name)
+    for n in names:
+        models_dir = base / n
+        if models_dir.exists() and any(models_dir.iterdir()):
+            return True
     try:
         return importlib.util.find_spec(pkg) is not None
     except Exception:
         return False
 
 
-def get_status() -> dict[str, Any]:
+def is_generative_allowed(daw_name: str | None = None) -> tuple[bool, str]:
+    """Delegate DAW gating to `daw_remix.is_generative_allowed` (blocks REAPER)."""
+    from hypnomix.app import daw_remix as DR
+    return DR.is_generative_allowed(daw_name)
+
+
+def get_status(daw_name: str | None = None) -> dict[str, Any]:
     """Report available generative music engines (MIDI + Local Audio + Cloud Audio)."""
+    allowed, active_daw = is_generative_allowed(daw_name)
     gemini_key = bool(os.environ.get("GEMINI_API_KEY"))
     replicate_key = bool(os.environ.get("REPLICATE_API_TOKEN"))
     try:
@@ -424,7 +462,8 @@ def get_status() -> dict[str, Any]:
     except Exception:
         pass
 
-    ace_step = _detect_local_model("ace-step", "acestep")
+    ace_step = _detect_local_model("ace-step-1.5", "acestep") or _detect_local_model("ace-step", "acestep")
+    tangoflux = _detect_local_model("tangoflux", "tangoflux") or _detect_local_model("tango-flux", "tangoflux")
     musicgen = _detect_local_model("musicgen", "audiocraft")
     stable_audio = _detect_local_model("stable-audio", "stable_audio_tools")
 
@@ -439,11 +478,19 @@ def get_status() -> dict[str, Any]:
         },
         {
             "id": "ace-step",
-            "name": "ACE-Step (Local Audio)",
+            "name": "ACE-Step 1.5 (Local Audio)",
             "kind": "local-audio",
             "ready": ace_step,
             "tag": "ready" if ace_step else "optional local weights",
-            "desc": "Open-weight local audio generator for full songs, vocals, and stem inpainting (~3.5 GB weights in ~/.hypnomix/models/ace-step).",
+            "desc": "Open-weight local audio generator for full songs, remix accompaniment, vocals, and stem inpainting (~3.5 GB weights in ~/.hypnomix/models/ace-step-1.5).",
+        },
+        {
+            "id": "tangoflux",
+            "name": "TangoFlux (Local SFX / Risers)",
+            "kind": "local-audio",
+            "ready": tangoflux,
+            "tag": "ready" if tangoflux else "optional local weights",
+            "desc": "Fast open-weight local FX generator for risers, impacts, sweeps, and atmospheric transitions (~1.5 GB weights in ~/.hypnomix/models/tangoflux).",
         },
         {
             "id": "musicgen",
@@ -471,6 +518,9 @@ def get_status() -> dict[str, Any]:
         },
     ]
     return {
+        "allowed": allowed,
+        "active_daw": active_daw,
+        "disabled_for_daw": None if allowed else "reaper",
         "engines": engines,
         "styles": [{"id": k, "label": v["label"], "bpm": v["bpm"]} for k, v in STYLES.items()],
         "instruments": [{"id": k, **v} for k, v in INSTRUMENT_META.items()],

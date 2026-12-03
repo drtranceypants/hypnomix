@@ -1,0 +1,614 @@
+/* HypnoMix Studio · Right-Side Generative AI Studio Sidebar (.gen-sidebar)
+   Uses HypnoMix theme custom properties (--bg0..--bg4, --line, --tx0..--tx3, --acc, --ai)
+   and the studio type scale (--fs-2xs >= 10.5px floor). */
+
+.gen-sidebar {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg1);
+  color: var(--tx0);
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  user-select: none;
+}
+
+/* Status-bar toggle pill */
+.ptog.gen-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ptog.gen-pill .gen-spark {
+  color: var(--acc);
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+.ptog.gen-pill.on {
+  background: var(--acc-bg);
+  color: var(--acc);
+  border-color: var(--acc-dim);
+}
+
+/* Header & 3-tab switcher */
+.gs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px 6px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.gs-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--tx0);
+  letter-spacing: 0.01em;
+}
+.gs-title-spark {
+  color: var(--acc);
+  font-size: var(--fs-s);
+}
+.gs-daw-pill {
+  font-size: var(--fs-2xs);
+  font-family: var(--mono);
+  color: var(--tx2);
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+.gs-close {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--tx2);
+  border-radius: var(--r2);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: var(--fs-s);
+  line-height: 1;
+}
+.gs-close:hover {
+  background: var(--bg3);
+  color: var(--tx0);
+  border-color: var(--line);
+}
+
+.gs-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 6px 8px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.gs-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx2);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  padding: 5px 6px;
+  border-radius: var(--r2);
+  cursor: pointer;
+  text-align: center;
+  transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
+}
+.gs-tab:hover {
+  color: var(--tx0);
+  background: var(--bg3);
+}
+.gs-tab.on {
+  background: var(--acc-bg);
+  color: var(--acc);
+  border-color: var(--acc-dim);
+}
+
+/* Scrollable body */
+.gs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Cards & sections */
+.gs-card {
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gs-card-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tx2);
+}
+.gs-hint {
+  font-size: var(--fs-2xs);
+  color: var(--tx2);
+  line-height: 1.35;
+}
+
+/* Form rows & controls */
+.gs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gs-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gs-label {
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--tx1);
+}
+.gs-val {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--acc);
+  font-weight: 600;
+}
+
+.gs-select,
+.gs-input {
+  width: 100%;
+  background: var(--bg3);
+  color: var(--tx0);
+  border: 1px solid var(--line2);
+  border-radius: var(--r2);
+  padding: 5px 7px;
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  outline: none;
+}
+.gs-select:focus,
+.gs-input:focus {
+  border-color: var(--acc);
+}
+.gs-select option:disabled {
+  color: var(--tx3);
+}
+.gs-input-bpm {
+  width: 78px;
+  font-family: var(--mono);
+  text-align: right;
+  padding: 4px 6px;
+}
+
+/* Range sliders */
+.gs-range {
+  width: 100%;
+  accent-color: var(--acc);
+  cursor: pointer;
+  margin: 0;
+}
+
+/* Segmented controls */
+.gs-seg {
+  display: grid;
+  gap: 3px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  padding: 2px;
+}
+.gs-seg-2 { grid-template-columns: repeat(2, 1fr); }
+.gs-seg-3 { grid-template-columns: repeat(3, 1fr); }
+.gs-seg-4 { grid-template-columns: repeat(4, 1fr); }
+.gs-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx2);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  padding: 4px 4px;
+  border-radius: var(--r1);
+  cursor: pointer;
+  text-align: center;
+  line-height: 1.2;
+}
+.gs-seg-btn:hover {
+  color: var(--tx0);
+  background: var(--bg3);
+}
+.gs-seg-btn.on {
+  background: var(--acc-bg);
+  color: var(--acc);
+  border-color: var(--acc-dim);
+  font-weight: 600;
+}
+
+/* Stem toggles */
+.gs-stems {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+.gs-stem-btn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 7px;
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  color: var(--tx2);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+.gs-stem-btn:hover {
+  border-color: var(--line2);
+  color: var(--tx0);
+}
+.gs-stem-btn.on {
+  background: var(--acc-bg);
+  border-color: var(--acc-dim);
+  color: var(--tx0);
+}
+.gs-stem-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line2);
+  flex-shrink: 0;
+}
+.gs-stem-btn.on .gs-stem-dot {
+  background: var(--acc);
+}
+
+/* Checkboxes */
+.gs-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  color: var(--tx1);
+  cursor: pointer;
+}
+.gs-check input[type="checkbox"] {
+  accent-color: var(--acc);
+  margin: 0;
+  cursor: pointer;
+}
+
+/* Action buttons */
+.gs-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.gs-actions-full {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gs-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: var(--r2);
+  border: 1px solid var(--line2);
+  background: var(--bg3);
+  color: var(--tx0);
+  font-family: var(--ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
+}
+.gs-btn:hover:not(:disabled) {
+  background: var(--bg4);
+  border-color: var(--acc-dim);
+}
+.gs-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.gs-btn.primary {
+  background: var(--acc);
+  color: var(--acc-ink);
+  border-color: var(--acc-dim);
+}
+.gs-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.gs-btn.ai {
+  background: var(--ai-2);
+  color: var(--ai);
+  border-color: var(--ai);
+}
+.gs-btn.playing {
+  background: var(--acc-bg);
+  color: var(--acc);
+  border-color: var(--acc);
+}
+
+/* Blueprint sections & built tracks */
+.gs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gs-chip {
+  font-size: var(--fs-2xs);
+  font-family: var(--mono);
+  padding: 2px 6px;
+  border-radius: var(--r2);
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  color: var(--tx1);
+}
+.gs-chip.drop {
+  background: var(--acc-bg);
+  border-color: var(--acc-dim);
+  color: var(--acc);
+  font-weight: 600;
+}
+.gs-chip.buildup {
+  background: var(--ai-2);
+  border-color: var(--ai);
+  color: var(--ai);
+}
+
+.gs-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gs-track-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  font-size: var(--fs-2xs);
+}
+.gs-track-name {
+  font-weight: 600;
+  color: var(--tx0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-track-meta {
+  font-family: var(--mono);
+  color: var(--tx2);
+  white-space: nowrap;
+}
+
+/* Status / error / export banners */
+.gs-banner {
+  padding: 7px 9px;
+  border-radius: var(--r2);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  border: 1px solid var(--line);
+  background: var(--bg3);
+  color: var(--tx1);
+  word-break: break-word;
+}
+.gs-banner.ok {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg2));
+  color: var(--tx0);
+}
+.gs-banner.err {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, var(--bg2));
+  color: var(--tx0);
+}
+.gs-path {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--acc);
+  display: block;
+  margin-top: 3px;
+  user-select: text;
+}
+
+/* Engines palette rows */
+.gs-engine-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  font-size: var(--fs-2xs);
+}
+.gs-engine-name {
+  font-weight: 500;
+  color: var(--tx0);
+}
+.gs-badge {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  padding: 1px 6px;
+  border-radius: var(--r1);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx2);
+}
+.gs-badge.ready {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.gs-badge.scanned {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, var(--bg2));
+  color: var(--ok);
+  font-weight: 600;
+}
+.gs-chord-preview {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--tx0);
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  padding: 5px 7px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.gs-groove-summary {
+  font-size: var(--fs-2xs);
+  color: var(--tx1);
+  line-height: 1.35;
+}
+.gs-badge.missing {
+  color: var(--tx3);
+}
+.gs-badge.licensed {
+  border-color: var(--acc-dim);
+  background: var(--acc-bg);
+  color: var(--acc);
+  font-weight: 600;
+}
+.gs-badge.free {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg2));
+  color: var(--ok);
+  font-weight: 600;
+}
+.gs-badge.stock {
+  border-color: var(--line2);
+  background: var(--bg2);
+  color: var(--tx2);
+}
+
+/* Smart Plugin Advisor cards & compact Transform tip */
+.gs-advisor-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  font-size: var(--fs-2xs);
+}
+.gs-advisor-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gs-advisor-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.gs-advisor-role {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--tx2);
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+.gs-advisor-why {
+  font-size: var(--fs-2xs);
+  color: var(--tx1);
+  line-height: 1.35;
+}
+.gs-advisor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+.gs-dl-link {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--acc);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.gs-dl-link:hover {
+  text-decoration: underline;
+}
+.gs-tip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  font-size: var(--fs-2xs);
+}
+.gs-tip-text {
+  color: var(--tx1);
+  line-height: 1.35;
+  min-width: 0;
+}
+.gs-link-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--line2);
+  border-radius: var(--r1);
+  color: var(--acc);
+  font-family: var(--ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.gs-link-btn:hover {
+  background: var(--acc-bg);
+  border-color: var(--acc-dim);
+}

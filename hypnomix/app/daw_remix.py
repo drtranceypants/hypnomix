@@ -1,0 +1,3698 @@
+"""HypnoMix Studio · Genre-Extensible Dubstep/EDM Remix Engine & Ableton .als Exporter.
+
+Provides:
+  1. Strict DAW gating (`is_generative_allowed`): allowed in HypnoMix Studio ("ardour")
+     and Ableton Live ("live"), strictly disabled in REAPER ("reaper").
+  2. Declarative `GENRE_PROFILES` registry with Dubstep / EDM (4 sub-styles, default
+     `melodic_chill`) enabled in V1, plus coming-soon placeholders for future genres.
+  3. Local synth & AI model palette scanner (`scan_synth_palette`).
+  4. Song analysis (`analyze_song`) reusing `hypnomix.ears` when audio is given, with
+     a fast deterministic fallback when only BPM/key/bars are supplied.
+  5. Full remix builder (`build_remix`) emitting editable MIDI tracks, continuous
+     automation curves, DAW-tailored synth/FX recommendations, and hybrid/audio AI
+     accompaniment plans (with mandatory 120 Hz high-pass for AI bass/accompaniment).
+  6. Ableton Live `.als` exporter (`export_ableton_als`) writing valid gzipped Live 12
+     XML with tempo, MIDI tracks/notes, Arrangement locators, and `<AutomationEnvelopes>`
+     `<FloatEvent>` curves to a new file path (never overwriting originals).
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import importlib.util
+import math
+import os
+import random
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+from hypnomix.app import daw_generate as DG
+
+try:
+    from hypnomix.app import daw_palette as DP
+except Exception:  # pragma: no cover - graceful fallback when daw_palette is unavailable
+    DP = None  # type: ignore[assignment]
+
+# ---------------------------------------------------------------------------
+# 1. Strict DAW gating
+# ---------------------------------------------------------------------------
+
+_DAW_ALIASES: dict[str, str] = {
+    "ardour": "ardour",
+    "studio": "ardour",
+    "hypnomix": "ardour",
+    "hypnomix studio": "ardour",
+    "hypnomix daw": "ardour",
+    "live": "live",
+    "ableton": "live",
+    "ableton live": "live",
+    "reaper": "reaper",
+    "other": "other",
+}
+
+
+def _normalize_daw(raw: str | None) -> str:
+    if not raw:
+        return ""
+    low = str(raw).strip().lower()
+    return _DAW_ALIASES.get(low, low)
+
+
+def is_generative_allowed(daw_name: str | None = None) -> tuple[bool, str]:
+    """Return `(allowed, active_daw)`.
+
+    Strictly disabled for REAPER (`(False, "reaper")`).
+    Allowed for HypnoMix Studio (`"ardour"`), Ableton Live (`"live"`), or unset
+    (defaults to `"ardour"`).
+    """
+    active = _normalize_daw(daw_name)
+    if not active:
+        try:
+            from hypnomix.workflow import prefs as P
+            active = _normalize_daw(P.daw())
+        except Exception:
+            active = ""
+    if active == "reaper":
+        return False, "reaper"
+    return True, active or "ardour"
+
+
+# ---------------------------------------------------------------------------
+# 2. Declarative Genre Registry (V1: Dubstep / EDM + extensible placeholders)
+# ---------------------------------------------------------------------------
+
+GENRE_PROFILES: dict[str, dict[str, Any]] = {
+    "dubstep": {
+        "id": "dubstep",
+        "label": "Dubstep / EDM",
+        "enabled": True,
+        "coming_soon": False,
+        "default_substyle": "melodic_chill",
+        "default_bpm": 140,
+        "bpm_range": [138, 152],
+        "swing_pct": 8.0,
+        "bass_crossover_hz": 110,
+        "voicing_style": "open_spread_7th_9th_sus2",
+        "drum_grid": {
+            "feel": "half_time",
+            "kick_beats": [0.0, 1.5, 3.25],
+            "snare_beats": [2.0],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [30, 55],
+            "pre_drop_vacuum_beats": 1.0,
+        },
+        "plugin_roles": {
+            "drums": ["drums", "sidechain_fx", "color_fx"],
+            "sub_bass": ["sub_bass", "filter_fx", "sidechain_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "sidechain_fx", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "filter_fx", "sidechain_fx"],
+            "fx": ["lead_arp", "space_fx", "filter_fx"],
+        },
+        "substyles": {
+            "melodic_chill": {
+                "id": "melodic_chill",
+                "label": "Chill / Atmospheric Melodic Dubstep",
+                "bpm": 140,
+                "half_time": True,
+                "description": (
+                    "Lush spread 7th/9th pads, ValhallaSupermassive washout-to-hard-cut, "
+                    "110 Hz split mono sub + smooth Reese/wobble, 80% original stem preservation."
+                ),
+                "preserve_default": 0.80,
+                "filter_sweep_default": 0.65,
+                "sidechain_default": 0.55,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.62,
+                "drum_feel": "melodic_halftime",
+                "bass_style": "smooth_reese",
+                "pad_wash": 0.85,
+                "swing_pct": 8.0,
+                "bass_crossover_hz": 110,
+                "voicing_style": "open_spread_7th_9th_sus2",
+            },
+            "deep_atmospheric": {
+                "id": "deep_atmospheric",
+                "label": "Deep / Minimal Dubstep",
+                "bpm": 140,
+                "half_time": True,
+                "description": "Heavy mono sub, sparse rim/snare, dark filter sweeps.",
+                "preserve_default": 0.70,
+                "filter_sweep_default": 0.75,
+                "sidechain_default": 0.50,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 0, 5, 4],
+                "prog_major": [0, 5, 3, 4],
+                "seventh": False,
+                "energy": 0.52,
+                "drum_feel": "minimal_deep",
+                "bass_style": "deep_sub",
+                "pad_wash": 0.70,
+                "swing_pct": 6.0,
+                "bass_crossover_hz": 110,
+                "voicing_style": "open_spread_sus2_5th",
+            },
+            "future_bass": {
+                "id": "future_bass",
+                "label": "Future Bass / Melodic Drop",
+                "bpm": 145,
+                "half_time": True,
+                "description": "Supersaw 7th/9th chord swells, sidechain pump, vocal chops.",
+                "preserve_default": 0.75,
+                "filter_sweep_default": 0.70,
+                "sidechain_default": 0.82,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [5, 6, 0, 2],
+                "prog_major": [3, 4, 5, 0],
+                "seventh": True,
+                "energy": 0.78,
+                "drum_feel": "future_bass",
+                "bass_style": "supersaw_swell",
+                "pad_wash": 0.65,
+                "swing_pct": 9.0,
+                "bass_crossover_hz": 110,
+                "voicing_style": "open_spread_7th_9th_supersaw",
+            },
+            "heavy_brostep": {
+                "id": "heavy_brostep",
+                "label": "Heavy / Brostep",
+                "bpm": 150,
+                "half_time": True,
+                "description": "Aggressive mid-bass wobbles/growls, punchy snare, intense drops.",
+                "preserve_default": 0.45,
+                "filter_sweep_default": 0.90,
+                "sidechain_default": 0.85,
+                "wobble_rate_default": "dynamic",
+                "prog_minor": [0, 0, 5, 6],
+                "prog_major": [0, 5, 0, 6],
+                "seventh": False,
+                "energy": 0.95,
+                "drum_feel": "heavy_brostep",
+                "bass_style": "aggressive_growl",
+                "pad_wash": 0.35,
+                "swing_pct": 4.0,
+                "bass_crossover_hz": 110,
+                "voicing_style": "open_power_sus2",
+            },
+        },
+    },
+    "house": {
+        "id": "house",
+        "label": "House / Deep House",
+        "enabled": False,
+        "coming_soon": True,
+        "status_note": "Coming after Dubstep testing",
+        "default_substyle": "deep_house",
+        "default_bpm": 124,
+        "bpm_range": [118, 128],
+        "swing_pct": 12.0,
+        "bass_crossover_hz": 100,
+        "voicing_style": "jazzy_9th_house_stabs",
+        "drum_grid": {
+            "feel": "four_on_the_floor",
+            "kick_beats": [0.0, 1.0, 2.0, 3.0],
+            "snare_beats": [1.0, 3.0],
+            "hat_offbeats": [0.5, 1.5, 2.5, 3.5],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [32, 58],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "sidechain_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "sidechain_fx"],
+            "pad": ["chords_pad", "space_fx", "sidechain_fx"],
+            "fx": ["lead_arp", "space_fx", "filter_fx"],
+        },
+        "substyles": {
+            "deep_house": {
+                "id": "deep_house",
+                "label": "Deep / Melodic House",
+                "bpm": 124,
+                "half_time": False,
+                "preserve_default": 0.78,
+                "filter_sweep_default": 0.60,
+                "sidechain_default": 0.70,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 5, 3, 4],
+                "seventh": True,
+                "energy": 0.68,
+                "drum_feel": "four_on_the_floor",
+                "bass_style": "organ_sub_bounce",
+                "pad_wash": 0.72,
+            },
+        },
+    },
+    "dnb": {
+        "id": "dnb",
+        "label": "Drum & Bass",
+        "enabled": False,
+        "coming_soon": True,
+        "status_note": "Coming after Dubstep testing",
+        "default_substyle": "liquid_dnb",
+        "default_bpm": 174,
+        "bpm_range": [168, 178],
+        "swing_pct": 4.0,
+        "bass_crossover_hz": 110,
+        "voicing_style": "liquid_maj7_add9",
+        "drum_grid": {
+            "feel": "two_step_breakbeat",
+            "kick_beats": [0.0, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "ghost_snare_beats": [1.75, 2.25, 3.75],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [35, 60],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "filter_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "sidechain_fx"],
+            "fx": ["lead_arp", "space_fx", "filter_fx"],
+        },
+        "substyles": {
+            "liquid_dnb": {
+                "id": "liquid_dnb",
+                "label": "Liquid Drum & Bass",
+                "bpm": 174,
+                "half_time": False,
+                "preserve_default": 0.75,
+                "filter_sweep_default": 0.65,
+                "sidechain_default": 0.60,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.80,
+                "drum_feel": "two_step_breakbeat",
+                "bass_style": "liquid_reese",
+                "pad_wash": 0.80,
+            },
+        },
+    },
+    "lofi": {
+        "id": "lofi",
+        "label": "Lo-Fi Chill",
+        "enabled": False,
+        "coming_soon": True,
+        "status_note": "Coming after Dubstep testing",
+        "default_substyle": "dusty_chillhop",
+        "default_bpm": 82,
+        "bpm_range": [70, 92],
+        "swing_pct": 22.0,
+        "bass_crossover_hz": 90,
+        "voicing_style": "dusty_rhodes_m9_11",
+        "drum_grid": {
+            "feel": "swung_boom_bap",
+            "kick_beats": [0.0, 1.75, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [28, 48],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "color_fx", "space_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "dusty_chillhop": {
+                "id": "dusty_chillhop",
+                "label": "Dusty Chillhop / Study Beats",
+                "bpm": 82,
+                "half_time": False,
+                "preserve_default": 0.82,
+                "filter_sweep_default": 0.40,
+                "sidechain_default": 0.35,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [1, 4, 0, 5],
+                "prog_major": [1, 4, 0, 5],
+                "seventh": True,
+                "energy": 0.40,
+                "drum_feel": "swung_boom_bap",
+                "bass_style": "warm_sine_sub",
+                "pad_wash": 0.65,
+            },
+        },
+    },
+    "synthwave": {
+        "id": "synthwave",
+        "label": "Synthwave / Retrowave",
+        "enabled": False,
+        "coming_soon": True,
+        "status_note": "Coming after Dubstep testing",
+        "default_substyle": "outrun_night",
+        "default_bpm": 112,
+        "bpm_range": [96, 122],
+        "swing_pct": 2.0,
+        "bass_crossover_hz": 100,
+        "voicing_style": "analog_poly_sus4_add9",
+        "drum_grid": {
+            "feel": "gated_80s_drive",
+            "kick_beats": [0.0, 1.0, 2.0, 3.0],
+            "snare_beats": [1.0, 3.0],
+            "tom_fill_beats": [3.25, 3.5, 3.75],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [35, 58],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "space_fx", "color_fx"],
+            "sub_bass": ["sub_bass", "filter_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "color_fx"],
+            "fx": ["lead_arp", "space_fx"],
+        },
+        "substyles": {
+            "outrun_night": {
+                "id": "outrun_night",
+                "label": "Outrun / Midnight Analog",
+                "bpm": 112,
+                "half_time": False,
+                "preserve_default": 0.72,
+                "filter_sweep_default": 0.65,
+                "sidechain_default": 0.55,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.72,
+                "drum_feel": "gated_80s_drive",
+                "bass_style": "rolling_16th_analog",
+                "pad_wash": 0.75,
+            },
+        },
+    },
+    "trap": {
+        "id": "trap",
+        "label": "Trap / 808",
+        "enabled": False,
+        "coming_soon": True,
+        "status_note": "Coming after Dubstep testing",
+        "default_substyle": "melodic_trap",
+        "default_bpm": 140,
+        "bpm_range": [130, 160],
+        "swing_pct": 6.0,
+        "bass_crossover_hz": 95,
+        "voicing_style": "dark_minor_bell_triads_7th",
+        "drum_grid": {
+            "feel": "half_time_808",
+            "kick_beats": [0.0, 0.75, 2.5],
+            "snare_beats": [2.0],
+            "hat_subdivision": 16,
+            "hat_roll_subdivision": 32,
+            "ghost_perc_vel": [30, 52],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx"],
+            "pad": ["chords_pad", "space_fx"],
+            "fx": ["lead_arp", "space_fx"],
+        },
+        "substyles": {
+            "melodic_trap": {
+                "id": "melodic_trap",
+                "label": "Melodic / Atmospheric Trap",
+                "bpm": 140,
+                "half_time": True,
+                "preserve_default": 0.75,
+                "filter_sweep_default": 0.55,
+                "sidechain_default": 0.50,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 5, 4, 5],
+                "prog_major": [0, 5, 3, 4],
+                "seventh": True,
+                "energy": 0.74,
+                "drum_feel": "half_time_808",
+                "bass_style": "glide_808",
+                "pad_wash": 0.68,
+            },
+        },
+    },
+    "ambient": {
+        "id": "ambient",
+        "label": "Ambient / Cinematic",
+        "enabled": False,
+        "coming_soon": True,
+        "status_note": "Coming after Dubstep testing",
+        "default_substyle": "cinematic_drift",
+        "default_bpm": 76,
+        "bpm_range": [60, 90],
+        "swing_pct": 0.0,
+        "bass_crossover_hz": 80,
+        "voicing_style": "cinematic_open_5th_add9",
+        "drum_grid": {
+            "feel": "sparse_cinematic",
+            "kick_beats": [0.0],
+            "snare_beats": [],
+            "hat_subdivision": 4,
+            "ghost_perc_vel": [24, 42],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "space_fx"],
+            "sub_bass": ["sub_bass", "filter_fx"],
+            "wobble_bass": ["mid_bass", "space_fx"],
+            "pad": ["chords_pad", "space_fx", "filter_fx"],
+            "fx": ["space_fx", "filter_fx"],
+        },
+        "substyles": {
+            "cinematic_drift": {
+                "id": "cinematic_drift",
+                "label": "Cinematic / Shimmer Drift",
+                "bpm": 76,
+                "half_time": True,
+                "preserve_default": 0.88,
+                "filter_sweep_default": 0.50,
+                "sidechain_default": 0.15,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 3, 5, 4],
+                "seventh": True,
+                "energy": 0.30,
+                "drum_feel": "sparse_cinematic",
+                "bass_style": "deep_drone_sub",
+                "pad_wash": 0.95,
+            },
+        },
+    },
+}
+
+ENGINE_MODES = ["daw_native", "hybrid", "audio_accompaniment"]
+
+# ---------------------------------------------------------------------------
+# 3. Local Synth & AI Model Palette Scanner
+# ---------------------------------------------------------------------------
+
+_SYNTH_SPECS: list[dict[str, Any]] = [
+    {
+        "id": "ableton_live_12_suite",
+        "name": "Ableton Live 12 Suite",
+        "role": "DAW & Native Synths (Wavetable, Operator, Hybrid Reverb)",
+        "kind": "daw",
+        "patterns": ["ableton live 12 suite", "ableton live 12", "ableton live"],
+    },
+    {
+        "id": "surge_xt",
+        "name": "Surge XT",
+        "role": "Hybrid wavetable / Reese / wobble synth",
+        "kind": "synth",
+        "patterns": ["surge xt", "surgext"],
+    },
+    {
+        "id": "equator2",
+        "name": "Equator2",
+        "role": "Expressive atmospheric pads & MPE textures",
+        "kind": "synth",
+        "patterns": ["equator2", "equator 2"],
+    },
+    {
+        "id": "vital",
+        "name": "Vital",
+        "role": "Spectral wavetable bass & wobble synth",
+        "kind": "synth",
+        "patterns": ["vital"],
+    },
+    {
+        "id": "bassrift",
+        "name": "BassRift",
+        "role": "Dubstep sub / mid-bass shaper",
+        "kind": "fx",
+        "patterns": ["bassrift", "bass rift"],
+    },
+    {
+        "id": "valhalla_supermassive",
+        "name": "ValhallaSupermassive",
+        "role": "Lush atmospheric reverb & buildup washout",
+        "kind": "fx",
+        "patterns": ["valhallasupermassive", "valhalla supermassive"],
+    },
+    {
+        "id": "filt_r",
+        "name": "FILT-R",
+        "role": "Resonant filter sweeps & movement",
+        "kind": "fx",
+        "patterns": ["filt-r", "filtr"],
+    },
+    {
+        "id": "gate_12",
+        "name": "GATE-12",
+        "role": "Volume shaping & sidechain ducking pump",
+        "kind": "fx",
+        "patterns": ["gate-12", "gate12"],
+    },
+    {
+        "id": "neutron_5",
+        "name": "Neutron 5",
+        "role": "Dynamic EQ, transient shaping & stem sculpting",
+        "kind": "fx",
+        "patterns": ["neutron 5", "neutron5", "izotope neutron 5"],
+    },
+]
+
+_AI_MODEL_SPECS: list[dict[str, Any]] = [
+    {
+        "id": "ace_step_1_5",
+        "name": "ACE-Step 1.5",
+        "dirs": ["ace-step-1.5", "ace-step"],
+        "pkg": "acestep",
+        "role": "Full-stem audio accompaniment & remix conditioning",
+    },
+    {
+        "id": "tangoflux",
+        "name": "TangoFlux",
+        "dirs": ["tangoflux", "tango-flux"],
+        "pkg": "tangoflux",
+        "role": "Fast local risers, impacts, sweeps & dubstep FX generation",
+    },
+    {
+        "id": "stable_audio_open",
+        "name": "Stable Audio Open",
+        "dirs": ["stable-audio", "stable-audio-open"],
+        "pkg": "stable_audio_tools",
+        "role": "Atmospheric textures, soundscapes & rhythmic loops",
+    },
+    {
+        "id": "musicgen_melody",
+        "name": "MusicGen-Melody",
+        "dirs": ["musicgen", "musicgen-melody"],
+        "pkg": "audiocraft",
+        "role": "Melody-conditioned audio accompaniment",
+    },
+]
+
+
+def _hypnomix_home() -> Path:
+    return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser()
+
+
+def _safe_entries(directory: Path) -> list[Path]:
+    try:
+        if directory.exists() and directory.is_dir():
+            return list(directory.iterdir())
+    except OSError:
+        pass
+    return []
+
+
+def _matches_any(name_lower: str, patterns: list[str]) -> bool:
+    for pat in patterns:
+        if pat in name_lower:
+            return True
+    return False
+
+
+def scan_synth_palette(
+    plugin_dirs: list[Path] | None = None,
+    apps_dir: Path | None = None,
+    models_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Scan installed macOS synth/FX plugin folders and `~/.hypnomix/models/`."""
+    if plugin_dirs is None:
+        plugin_dirs = [
+            Path("/Library/Audio/Plug-Ins/VST3"),
+            Path.home() / "Library" / "Audio" / "Plug-Ins" / "VST3",
+            Path("/Library/Audio/Plug-Ins/Components"),
+        ]
+    if apps_dir is None:
+        apps_dir = Path("/Applications")
+    if models_dir is None:
+        models_dir = _hypnomix_home() / "models"
+
+    discovered: list[tuple[str, str, str]] = []  # (name_lower, format, path_str)
+    for pdir in plugin_dirs:
+        fmt = "AU" if pdir.name.lower() == "components" else "VST3"
+        for entry in _safe_entries(pdir):
+            discovered.append((entry.name.lower(), fmt, str(entry)))
+
+    for entry in _safe_entries(apps_dir):
+        if entry.name.lower().startswith("ableton live"):
+            discovered.append((entry.name.lower(), "App", str(entry)))
+
+    synths: list[dict[str, Any]] = []
+    installed_synths: list[str] = []
+    for spec in _SYNTH_SPECS:
+        matched_paths: list[str] = []
+        matched_formats: list[str] = []
+        for name_lower, fmt, path_str in discovered:
+            if _matches_any(name_lower, spec["patterns"]):
+                matched_paths.append(path_str)
+                if fmt not in matched_formats:
+                    matched_formats.append(fmt)
+        installed = bool(matched_paths)
+        if installed:
+            installed_synths.append(spec["name"])
+        synths.append({
+            "id": spec["id"],
+            "name": spec["name"],
+            "kind": spec["kind"],
+            "role": spec["role"],
+            "installed": installed,
+            "formats": matched_formats,
+            "paths": matched_paths,
+        })
+
+    ai_models: list[dict[str, Any]] = []
+    ready_models: list[str] = []
+    for mspec in _AI_MODEL_SPECS:
+        found_path = ""
+        ready = False
+        for sub in mspec["dirs"]:
+            cand = models_dir / sub
+            if _safe_entries(cand):
+                ready = True
+                found_path = str(cand)
+                break
+        if not ready:
+            try:
+                if importlib.util.find_spec(mspec["pkg"]) is not None:
+                    ready = True
+                    found_path = f"python:{mspec['pkg']}"
+            except Exception:
+                pass
+        if ready:
+            ready_models.append(mspec["name"])
+        ai_models.append({
+            "id": mspec["id"],
+            "name": mspec["name"],
+            "role": mspec["role"],
+            "ready": ready,
+            "path": found_path or str(models_dir / mspec["dirs"][0]),
+        })
+
+    return {
+        "synths": synths,
+        "ai_models": ai_models,
+        "installed_synths": installed_synths,
+        "ready_models": ready_models,
+        "models_dir": str(models_dir),
+    }
+
+
+def _palette_daw_key(daw_target: str | None) -> str:
+    low = str(daw_target or "studio").strip().lower()
+    return "live" if low in ("ableton", "live") else "ardour"
+
+
+def _fallback_palette_report(genre_id: str, daw_target: str) -> dict[str, Any]:
+    """Deterministic fallback palette_report when hypnomix.app.daw_palette is unavailable."""
+    is_live = _palette_daw_key(daw_target) == "live"
+    if is_live:
+        selected_chain = {
+            "drums": {
+                "plugin": "Drum Rack",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Ableton native Drum Rack for layered half-time kick/snare/hats.",
+                "preset_hint": "Half-Time Dubstep Kit (Kick beat 1, Layered Snare beat 3)",
+            },
+            "sub_bass": {
+                "plugin": "Operator",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Pure FM sine/sub with clean mono glide in 35-95 Hz range.",
+                "preset_hint": "Mono Sine Sub + 45 ms Glide (<110 Hz)",
+            },
+            "mid_bass": {
+                "plugin": "Wavetable",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Dual-oscillator Reese/wobble bass high-passed above 110 Hz.",
+                "preset_hint": "Detuned Reese / Sync LFO Wobble (HPF >110 Hz)",
+            },
+            "chords_pad": {
+                "plugin": "Wavetable",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Wide unison supersaw & atmospheric pad for spread 7th/9th chords.",
+                "preset_hint": "Warm Unison Supersaw / Atmospheric Pad",
+            },
+            "lead_arp": {
+                "plugin": "Wavetable",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Expressive risers, sweeps & top-line melodic accents.",
+                "preset_hint": "Pitch-Sweep Riser & Shimmer Pluck",
+            },
+            "filter_fx": {
+                "plugin": "Auto Filter",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Resonant 180 Hz -> 2400 Hz buildup sweep & drop snap.",
+                "preset_hint": "LP24 Buildup Sweep (180-2400 Hz -> Open)",
+            },
+            "space_fx": {
+                "plugin": "Hybrid Reverb",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Shimmering washout tail that hard-cuts to 0.0 on Drop Beat 1.",
+                "preset_hint": "Shimmer Washout (0.05 -> 0.72 -> Hard Cut 0.0)",
+            },
+            "sidechain_fx": {
+                "plugin": "Compressor",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Tight -10 dB ducking locked to half-time kick and snare.",
+                "preset_hint": "Sidechain Duck -10 dB (Kick 1 & Snare 3)",
+            },
+        }
+    else:
+        selected_chain = {
+            "drums": {
+                "plugin": "Drum Rack · Dubstep Kit",
+                "tier": "stock",
+                "installed": True,
+                "beats_free": False,
+                "why": "Built-in HypnoMix Studio SoundFont drum kit for punchy half-time grooves.",
+                "preset_hint": "Half-Time Dubstep Kit (Kick beat 1, Layered Snare beat 3)",
+            },
+            "sub_bass": {
+                "plugin": "Surge XT",
+                "tier": "free",
+                "installed": True,
+                "beats_free": False,
+                "why": "Clean mono sine + subtle 2nd harmonic saturation in 35-95 Hz range.",
+                "preset_hint": "Mono Sine Sub + 45 ms Glide (<110 Hz)",
+            },
+            "mid_bass": {
+                "plugin": "Surge XT",
+                "tier": "free",
+                "installed": True,
+                "beats_free": False,
+                "why": "Stereo Reese / wobble wavetable mid-bass high-passed above 110 Hz.",
+                "preset_hint": "Detuned Reese / LFO Wobble (HPF >110 Hz)",
+            },
+            "chords_pad": {
+                "plugin": "Equator2",
+                "tier": "licensed",
+                "installed": True,
+                "beats_free": True,
+                "why": "Expressive multi-engine atmospheric pads & wide supersaw voicings.",
+                "preset_hint": "Atmospheric Wide 7th/9th Pad (HPF >120 Hz)",
+            },
+            "lead_arp": {
+                "plugin": "Surge XT",
+                "tier": "free",
+                "installed": True,
+                "beats_free": False,
+                "why": "Pitch-swept risers and impact FX triggers.",
+                "preset_hint": "Buildup Pitch Riser & Sub-Impact",
+            },
+            "filter_fx": {
+                "plugin": "FILT-R",
+                "tier": "free",
+                "installed": True,
+                "beats_free": False,
+                "why": "Smooth resonant filter sweeps (180 Hz -> 2400 Hz -> open).",
+                "preset_hint": "LP24 Buildup Sweep (180-2400 Hz -> Open)",
+            },
+            "space_fx": {
+                "plugin": "ValhallaSupermassive",
+                "tier": "free",
+                "installed": True,
+                "beats_free": False,
+                "why": "Lush Scorpio washout send ramping 0.05 -> 0.72 then hard-cutting to 0.0.",
+                "preset_hint": "Scorpio Washout (0.05 -> 0.72 -> Hard Cut 0.0)",
+            },
+            "sidechain_fx": {
+                "plugin": "GATE-12",
+                "tier": "free",
+                "installed": True,
+                "beats_free": False,
+                "why": "Precision -10 dB volume-shaping ducking aligned to drop kick & snare.",
+                "preset_hint": "Half-Time Pump -10 dB (Beats 1 & 3)",
+            },
+        }
+    rec = {
+        "genre": genre_id,
+        "daw_target": _palette_daw_key(daw_target),
+        "selected_chain": selected_chain,
+        "licensed_upgrades": [],
+        "missing_free_recommendations": [],
+        "summary": f"Using default {daw_target} pro sound-design chain for {genre_id}.",
+    }
+    return {
+        "genre": genre_id,
+        "daw_target": daw_target,
+        "selected_chain": selected_chain,
+        "licensed_upgrades": [],
+        "missing_free_recommendations": [],
+        "summary": rec["summary"],
+        "recommendation": rec,
+    }
+
+
+def _build_palette_report(genre_id: str = "dubstep", daw_target: str = "studio") -> dict[str, Any]:
+    """Query `hypnomix.app.daw_palette` with graceful fallback and unified keys."""
+    mod = DP
+    if mod is None:
+        try:
+            from hypnomix.app import daw_palette as mod  # type: ignore[no-redef]
+        except Exception:
+            mod = None
+    if mod is None or not hasattr(mod, "get_full_palette_report"):
+        return _fallback_palette_report(genre_id, daw_target)
+
+    palette_daw = _palette_daw_key(daw_target)
+    try:
+        raw = mod.get_full_palette_report(genre_id=genre_id, daw_target=palette_daw)
+    except Exception:
+        return _fallback_palette_report(genre_id, daw_target)
+
+    if not isinstance(raw, dict):
+        return _fallback_palette_report(genre_id, daw_target)
+
+    rec = raw.get("recommendation") if isinstance(raw.get("recommendation"), dict) else {}
+    selected_chain = rec.get("selected_chain") or raw.get("selected_chain") or {}
+    licensed_upgrades = list(rec.get("licensed_upgrades") or raw.get("licensed_upgrades") or [])
+    missing_free = list(
+        rec.get("missing_free_recommendations")
+        or raw.get("missing_free_recommendations")
+        or []
+    )
+    summary = str(rec.get("summary") or raw.get("summary") or "")
+
+    merged = dict(raw)
+    merged["genre"] = genre_id
+    merged["daw_target"] = daw_target
+    merged["selected_chain"] = selected_chain
+    merged["licensed_upgrades"] = licensed_upgrades
+    merged["missing_free_recommendations"] = missing_free
+    merged["summary"] = summary
+    if "recommendation" not in merged or not isinstance(merged["recommendation"], dict):
+        merged["recommendation"] = {
+            "genre": genre_id,
+            "daw_target": palette_daw,
+            "selected_chain": selected_chain,
+            "licensed_upgrades": licensed_upgrades,
+            "missing_free_recommendations": missing_free,
+            "summary": summary,
+        }
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# 4. Remix Status
+# ---------------------------------------------------------------------------
+
+def get_remix_status(daw_name: str | None = None) -> dict[str, Any]:
+    """Return full remix capabilities, DAW gate status, genres, and synth palette."""
+    allowed, active_daw = is_generative_allowed(daw_name)
+    palette = scan_synth_palette()
+    daw_target = "ableton" if active_daw == "live" else "studio"
+    palette_report = _build_palette_report("dubstep", daw_target)
+    default_sub = GENRE_PROFILES["dubstep"]["substyles"]["melodic_chill"]
+    return {
+        "ok": True,
+        "allowed": allowed,
+        "active_daw": active_daw,
+        "disabled_for_daw": None if allowed else "reaper",
+        "genres": GENRE_PROFILES,
+        "default_genre": "dubstep",
+        "default_substyle": "melodic_chill",
+        "engines": list(ENGINE_MODES),
+        "palette": palette,
+        "palette_report": palette_report,
+        "defaults": {
+            "genre": "dubstep",
+            "substyle": "melodic_chill",
+            "engine_mode": "daw_native",
+            "preserve_amount": default_sub["preserve_default"],
+            "keep_stems": {
+                "vocals": True,
+                "other": True,
+                "bass": False,
+                "drums": False,
+            },
+            "target_bpm": float(default_sub["bpm"]),
+            "conform_tempo": False,
+            "drum_groove_mode": "match_user_drums",
+            "auto_sections": True,
+            "risers_impacts": True,
+            "filter_sweep_intensity": default_sub["filter_sweep_default"],
+            "sidechain_pump": default_sub["sidechain_default"],
+            "wobble_rate": default_sub["wobble_rate_default"],
+            "mpe_enabled": True,
+            "grouped_alternatives": True,
+            "daw_target": "live" if active_daw == "live" else "studio",
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. Song Analysis
+# ---------------------------------------------------------------------------
+
+def _clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, val))
+
+
+def _norm_unit(raw: Any, default: float) -> float:
+    """Accept either 0.0-1.0 or 0-100 percentage and normalize to [0.0, 1.0]."""
+    if raw is None:
+        return default
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if v > 1.0:
+        v = v / 100.0
+    return round(_clamp(v, 0.0, 1.0), 4)
+
+
+def _resolve_genre_substyle(
+    genre_raw: Any,
+    substyle_raw: Any,
+) -> tuple[str, dict[str, Any], str, dict[str, Any]]:
+    genre_id = str(genre_raw or "dubstep").strip().lower()
+    if genre_id not in GENRE_PROFILES:
+        genre_id = "dubstep"
+    genre = GENRE_PROFILES[genre_id]
+    if not genre.get("enabled"):
+        raise ValueError(
+            f"Genre '{genre['label']}' is not enabled yet ({genre.get('status_note', 'coming soon')}). "
+            "Use 'dubstep' for V1."
+        )
+    substyles = genre["substyles"]
+    sub_id = str(substyle_raw or genre["default_substyle"]).strip().lower()
+    if sub_id not in substyles:
+        sub_id = genre["default_substyle"]
+    return genre_id, genre, sub_id, substyles[sub_id]
+
+
+def _build_default_sections(total_bars: int) -> list[dict[str, Any]]:
+    """Create contiguous intro/verse/buildup/drop/breakdown/outro sections summing to `total_bars`."""
+    total_bars = max(8, int(total_bars))
+    if total_bars <= 12:
+        specs = [
+            ("intro", "Intro", 2, 0.30),
+            ("buildup", "Buildup", 2, 0.72),
+            ("drop", "Drop", max(2, total_bars - 6), 1.0),
+            ("outro", "Outro", 2, 0.25),
+        ]
+    elif total_bars <= 20:
+        intro_b = 2
+        verse_b = 2 if total_bars <= 16 else 4
+        build_b = 4
+        drop_b = max(4, total_bars - (intro_b + verse_b + build_b + 4))
+        brk_b = 2
+        outro_b = total_bars - (intro_b + verse_b + build_b + drop_b + brk_b)
+        specs = [
+            ("intro", "Intro", intro_b, 0.30),
+            ("verse", "Verse", verse_b, 0.50),
+            ("buildup", "Buildup", build_b, 0.78),
+            ("drop", "Drop", drop_b, 1.0),
+            ("breakdown", "Breakdown", brk_b, 0.42),
+            ("outro", "Outro", max(1, outro_b), 0.25),
+        ]
+    else:
+        # Proportional layout for 24, 32, 48, 64+ bars (guarantees >= 4-bar buildup)
+        intro_b = max(2, round(total_bars * 0.125))
+        verse_b = max(4, round(total_bars * 0.1875))
+        build_b = max(4, round(total_bars * 0.125))
+        drop_b = max(4, round(total_bars * 0.25))
+        brk_b = max(4, round(total_bars * 0.1875))
+        used = intro_b + verse_b + build_b + drop_b + brk_b
+        outro_b = max(2, total_bars - used)
+        # Adjust drop_b if rounding overshot
+        diff = (used + outro_b) - total_bars
+        if diff != 0:
+            drop_b = max(4, drop_b - diff)
+        specs = [
+            ("intro", "Intro", intro_b, 0.30),
+            ("verse", "Verse", verse_b, 0.50),
+            ("buildup", "Buildup", build_b, 0.78),
+            ("drop", "Drop", drop_b, 1.0),
+            ("breakdown", "Breakdown", brk_b, 0.42),
+            ("outro", "Outro", outro_b, 0.25),
+        ]
+
+    sections: list[dict[str, Any]] = []
+    cur = 0
+    for idx, (role, label, length, energy) in enumerate(specs):
+        if idx == len(specs) - 1:
+            end = total_bars
+        else:
+            end = min(total_bars, cur + max(1, length))
+        if end <= cur:
+            continue
+        sections.append({
+            "role": role,
+            "label": label,
+            "start_bar": cur,
+            "end_bar": end,
+            "bars": end - cur,
+            "start_beat": float(cur * 4),
+            "end_beat": float(end * 4),
+            "energy": energy,
+        })
+        cur = end
+    return sections
+
+
+def _normalize_sections(raw_sections: Any, total_bars: int) -> list[dict[str, Any]]:
+    if not isinstance(raw_sections, list) or not raw_sections:
+        return _build_default_sections(total_bars)
+    out: list[dict[str, Any]] = []
+    cur = 0
+    for idx, s in enumerate(raw_sections):
+        if not isinstance(s, dict):
+            continue
+        role = str(s.get("role") or s.get("type") or "verse").strip().lower()
+        if role not in ("intro", "verse", "buildup", "drop", "breakdown", "outro"):
+            role = "drop" if "chorus" in role or "drop" in role else "verse"
+        start_bar = int(s.get("start_bar", cur))
+        if "end_bar" in s:
+            end_bar = int(s["end_bar"])
+        else:
+            end_bar = start_bar + max(1, int(s.get("bars") or 4))
+        end_bar = max(start_bar + 1, end_bar)
+        out.append({
+            "role": role,
+            "label": str(s.get("label") or role.title()),
+            "start_bar": start_bar,
+            "end_bar": end_bar,
+            "bars": end_bar - start_bar,
+            "start_beat": float(start_bar * 4),
+            "end_beat": float(end_bar * 4),
+            "energy": float(s.get("energy", 1.0 if role == "drop" else 0.5)),
+        })
+        cur = end_bar
+    return out or _build_default_sections(total_bars)
+
+
+def _chords_for_bars(
+    bars: int,
+    root_pc: int,
+    ivs: list[int],
+    scale_name: str,
+    substyle: dict[str, Any],
+) -> list[str]:
+    minor = DG._is_minor_like(scale_name)
+    prog = substyle["prog_minor"] if minor else substyle["prog_major"]
+    seventh = bool(substyle.get("seventh", True))
+    return [DG._chord_label(root_pc, ivs, prog[b % len(prog)], seventh) for b in range(bars)]
+
+
+def _map_ears_sections(ears_secs: list[dict[str, Any]], total_bars: int) -> list[dict[str, Any]]:
+    """Map `hypnomix.ears.sections.analyse()` segments into remix roles."""
+    if not ears_secs:
+        return _build_default_sections(total_bars)
+    n = len(ears_secs)
+    mapped: list[dict[str, Any]] = []
+    cur = 0
+    for i, seg in enumerate(ears_secs):
+        bcount = max(1, int(seg.get("bars") or 4))
+        role_hint = str(seg.get("role") or "").lower()
+        if i == 0:
+            role = "intro"
+        elif i == n - 1 and n >= 3:
+            role = "outro"
+        elif "chorus" in role_hint:
+            role = "drop"
+        elif i == 1 and n >= 4:
+            role = "verse"
+        elif i == 2 and n >= 4:
+            role = "buildup"
+        elif i > 2 and mapped and mapped[-1]["role"] == "drop":
+            role = "breakdown"
+        else:
+            role = "drop" if i == n // 2 else "verse"
+        mapped.append({
+            "role": role,
+            "label": role.title(),
+            "start_bar": cur,
+            "end_bar": cur + bcount,
+            "bars": bcount,
+            "start_beat": float(cur * 4),
+            "end_beat": float((cur + bcount) * 4),
+            "energy": 1.0 if role == "drop" else (0.78 if role == "buildup" else 0.45),
+        })
+        cur += bcount
+    # Ensure at least one buildup and one drop exist for dubstep structure
+    roles = {s["role"] for s in mapped}
+    if "drop" not in roles and len(mapped) >= 2:
+        mid = len(mapped) // 2
+        mapped[mid]["role"] = "drop"
+        mapped[mid]["label"] = "Drop"
+        mapped[mid]["energy"] = 1.0
+    if "buildup" not in roles and len(mapped) >= 3:
+        drop_idx = next((i for i, s in enumerate(mapped) if s["role"] == "drop"), 1)
+        if drop_idx > 0:
+            mapped[drop_idx - 1]["role"] = "buildup"
+            mapped[drop_idx - 1]["label"] = "Buildup"
+            mapped[drop_idx - 1]["energy"] = 0.78
+    return mapped
+
+
+def _chord_label_from_quality(root_pc: int, quality: str) -> str:
+    q = str(quality or "maj").strip().lower()
+    if q == "rest":
+        return "N.C."
+    rname = DG.ROOT_NAMES[int(root_pc) % 12]
+    if q == "min":
+        return f"{rname}m"
+    if q == "sus2":
+        return f"{rname}sus2"
+    if q == "sus4":
+        return f"{rname}sus4"
+    if q == "5":
+        return f"{rname}5"
+    return rname
+
+
+def _tones_from_quality(root_pc: int, quality: str) -> list[int]:
+    q = str(quality or "maj").strip().lower()
+    r = int(root_pc) % 12
+    if q == "rest":
+        return []
+    ivs_map = {
+        "maj": (0, 4, 7),
+        "min": (0, 3, 7),
+        "sus2": (0, 2, 7),
+        "sus4": (0, 5, 7),
+        "5": (0, 7),
+    }
+    ivs = ivs_map.get(q, (0, 4, 7))
+    return [(r + iv) % 12 for iv in ivs]
+
+
+def _bar_chords_from_metadata(
+    bars: int,
+    root_pc: int,
+    ivs: list[int],
+    scale_name: str,
+    substyle: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build deterministic `bar_chords` list when operating from metadata only."""
+    minor = DG._is_minor_like(scale_name)
+    prog = substyle["prog_minor"] if minor else substyle["prog_major"]
+    seventh = bool(substyle.get("seventh", True))
+    out: list[dict[str, Any]] = []
+    for b in range(bars):
+        deg = prog[b % len(prog)]
+        c_root = (root_pc + ivs[deg % len(ivs)]) % 12
+        third_pc = (root_pc + ivs[(deg + 2) % len(ivs)]) % 12
+        fifth_pc = (root_pc + ivs[(deg + 4) % len(ivs)]) % 12
+        third_iv = (third_pc - c_root) % 12
+        quality = "min" if third_iv == 3 else "maj"
+        tones = [c_root, third_pc, fifth_pc]
+        label = DG._chord_label(root_pc, ivs, deg, seventh)
+        out.append({
+            "bar": b,
+            "root_pc": c_root,
+            "quality": quality,
+            "label": label,
+            "tones": tones,
+            "energy": 0.6,
+            "confidence": 1.0,
+        })
+    return out
+
+
+def _normalize_bar_chords(raw: Any, bars: int) -> list[dict[str, Any]] | None:
+    """Validate and normalize caller-supplied `bar_chords`."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        q = str(item.get("quality") or "maj").strip().lower()
+        if q not in ("maj", "min", "sus2", "sus4", "5", "rest"):
+            q = "min" if "m" in q and "maj" not in q else "maj"
+        r_pc = int(item.get("root_pc", 0)) % 12
+        raw_tones = item.get("tones")
+        if q == "rest":
+            tones: list[int] = []
+        elif isinstance(raw_tones, list) and raw_tones:
+            tones = [int(t) % 12 for t in raw_tones]
+        else:
+            tones = _tones_from_quality(r_pc, q)
+        label = str(item.get("label") or _chord_label_from_quality(r_pc, q))
+        out.append({
+            "bar": int(item.get("bar", idx)),
+            "root_pc": r_pc,
+            "quality": q,
+            "label": label,
+            "tones": tones,
+            "energy": round(float(item.get("energy", 0.0 if q == "rest" else 0.7)), 4),
+            "confidence": round(float(item.get("confidence", 1.0)), 4),
+        })
+    if not out:
+        return None
+    # Pad if fewer bars than requested by cycling last chord (or rest)
+    while len(out) < bars:
+        last = dict(out[-1])
+        last["bar"] = len(out)
+        out.append(last)
+    return out[:bars]
+
+
+def _normalize_audio_sources(raw: Any) -> list[dict[str, Any]]:
+    """Normalize string/Path or `{path, start_sec, name}` entries to existing files."""
+    if not raw:
+        return []
+    items = raw if isinstance(raw, (list, tuple)) else [raw]
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, (str, Path)):
+            p_str = str(item).strip()
+            start_sec = 0.0
+            name = Path(p_str).stem if p_str else ""
+        elif isinstance(item, dict):
+            p_str = str(
+                item.get("path")
+                or item.get("filePath")
+                or item.get("sourcePath")
+                or item.get("source")
+                or ""
+            ).strip()
+            try:
+                start_sec = max(0.0, float(item.get("start_sec") or 0.0))
+            except (TypeError, ValueError):
+                start_sec = 0.0
+            name = str(item.get("name") or (Path(p_str).stem if p_str else ""))
+        else:
+            continue
+        if not p_str:
+            continue
+        p = Path(p_str).expanduser()
+        if p.exists() and p.is_file():
+            out.append({"path": p, "start_sec": start_sec, "name": name})
+    return out
+
+
+def _load_and_sum_audio(
+    sources: list[dict[str, Any]],
+    sr: int = 22050,
+    max_tracks: int = 6,
+) -> tuple[Any, float]:
+    """Load and sum up to `max_tracks` audio files into mono float32 at `sr` Hz."""
+    if not sources:
+        return None, 0.0
+    import numpy as np
+
+    tracks_data: list[tuple[int, Any]] = []
+    max_end = 0
+    for src in sources[:max_tracks]:
+        p = src["path"]
+        start_sec = float(src.get("start_sec") or 0.0)
+        y = None
+        orig_sr = sr
+        try:
+            import soundfile as sf
+
+            data, orig_sr = sf.read(str(p), dtype="float32", always_2d=True)
+            if data.size > 0:
+                y = np.mean(data, axis=1, dtype=np.float32)
+        except Exception:
+            y = None
+        if y is None:
+            try:
+                import librosa
+
+                y, orig_sr = librosa.load(str(p), sr=sr, mono=True)
+                y = np.asarray(y, dtype=np.float32)
+            except Exception:
+                continue
+        if y is None or y.size == 0:
+            continue
+        if orig_sr != sr:
+            import librosa
+
+            y = librosa.resample(y, orig_sr=orig_sr, target_sr=sr).astype(np.float32, copy=False)
+        offset = max(0, int(round(start_sec * sr)))
+        end = offset + int(y.shape[0])
+        if end > max_end:
+            max_end = end
+        tracks_data.append((offset, y))
+
+    if not tracks_data or max_end <= 0:
+        return None, 0.0
+
+    mix = np.zeros(max_end, dtype=np.float32)
+    for offset, y in tracks_data:
+        mix[offset : offset + y.shape[0]] += y
+
+    peak = float(np.max(np.abs(mix))) if mix.size else 0.0
+    if peak > 1.0:
+        mix = mix / peak
+    return mix, float(max_end) / float(sr)
+
+
+# Krumhansl-Schmuckler tonal hierarchy profiles (C=0 .. B=11)
+_KS_MAJOR = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
+_KS_MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
+
+
+def _detect_sections_from_energy(
+    bar_energies: list[float],
+    bars: int,
+) -> list[dict[str, Any]]:
+    """Derive musical section boundaries (`intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`)
+    from the real per-bar RMS energy curve."""
+    if not bar_energies or len(bar_energies) < 8:
+        return _build_default_sections(bars)
+
+    e_min = min(bar_energies)
+    e_max = max(bar_energies)
+    if (e_max - e_min) < 0.12 or e_max < 1e-4:
+        return _build_default_sections(bars)
+
+    block_size = 4 if bars >= 16 else 2
+    blocks: list[dict[str, Any]] = []
+    cur = 0
+    while cur < bars:
+        end = min(bars, cur + block_size)
+        if bars - end > 0 and (bars - end) < max(2, block_size // 2):
+            end = bars
+        seg_e = sum(bar_energies[cur:end]) / max(1, end - cur)
+        blocks.append({"start_bar": cur, "end_bar": end, "energy": round(seg_e, 4)})
+        cur = end
+
+    if len(blocks) < 2:
+        return _build_default_sections(bars)
+
+    energies = sorted(b["energy"] for b in blocks)
+    hi_thresh = max(0.68, energies[int(round(0.65 * (len(energies) - 1)))])
+    lo_thresh = min(0.42, energies[int(round(0.30 * (len(energies) - 1)))])
+
+    roles: list[str] = []
+    seen_drop = False
+    for idx, blk in enumerate(blocks):
+        en = blk["energy"]
+        if en >= hi_thresh:
+            role = "drop"
+            seen_drop = True
+        elif idx == 0 and en <= max(lo_thresh, 0.50):
+            role = "intro"
+        elif idx == len(blocks) - 1 and en <= max(lo_thresh, 0.50):
+            role = "outro"
+        elif seen_drop and en <= max(lo_thresh, 0.50):
+            role = "breakdown"
+        else:
+            role = "verse"
+        roles.append(role)
+
+    # Guarantee at least one drop (highest-energy block)
+    if "drop" not in roles:
+        best_idx = max(range(len(blocks)), key=lambda i: blocks[i]["energy"])
+        roles[best_idx] = "drop"
+
+    # Mark the non-drop block immediately preceding each drop as buildup
+    for idx in range(1, len(roles)):
+        if roles[idx] == "drop" and roles[idx - 1] not in ("drop", "buildup"):
+            if idx - 1 == 0 and len(roles) > 2:
+                # Keep intro if song has >= 3 blocks, else promote to buildup
+                if blocks[0]["energy"] >= 0.35:
+                    roles[0] = "buildup"
+            else:
+                roles[idx - 1] = "buildup"
+
+    # Merge contiguous blocks sharing the same role
+    merged: list[dict[str, Any]] = []
+    for blk, role in zip(blocks, roles):
+        if merged and merged[-1]["role"] == role:
+            prev = merged[-1]
+            prev_bars = prev["bars"]
+            new_bars = blk["end_bar"] - blk["start_bar"]
+            prev["end_bar"] = blk["end_bar"]
+            prev["bars"] = prev["end_bar"] - prev["start_bar"]
+            prev["end_beat"] = float(prev["end_bar"] * 4)
+            prev["energy"] = round(
+                (prev["energy"] * prev_bars + blk["energy"] * new_bars) / max(1, prev["bars"]),
+                4,
+            )
+        else:
+            bcount = blk["end_bar"] - blk["start_bar"]
+            merged.append({
+                "role": role,
+                "label": role.title(),
+                "start_bar": blk["start_bar"],
+                "end_bar": blk["end_bar"],
+                "bars": bcount,
+                "start_beat": float(blk["start_bar"] * 4),
+                "end_beat": float(blk["end_bar"] * 4),
+                "energy": blk["energy"],
+            })
+    return merged
+
+
+def _scan_harmonic_audio(
+    mix: Any,
+    sr: int,
+    bpm: float | None,
+    explicit_bars: int | None,
+    cap_bars: bool = False,
+) -> dict[str, Any]:
+    """Scan full-song key, bar-by-bar chord progression, and energy sections from mono audio."""
+    import librosa
+    import numpy as np
+
+    hop = 512
+    dur_sec = float(mix.shape[0]) / float(sr)
+
+    # Estimate BPM if caller did not provide one
+    if bpm is None:
+        try:
+            tempo, _ = librosa.beat.beat_track(y=mix, sr=sr)
+            t_val = float(np.asarray(tempo).reshape(-1)[0])
+            bpm = _clamp(t_val, 40.0, 240.0) if t_val > 0 else 120.0
+        except Exception:
+            bpm = 120.0
+
+    bar_sec = 4.0 * 60.0 / float(bpm)
+    audio_bars = max(1, int(math.ceil(dur_sec / max(1e-6, bar_sec))))
+    if explicit_bars is None:
+        bars = max(8, min(256, audio_bars))
+    elif cap_bars:
+        bars = max(4, min(256, int(explicit_bars)))
+    else:
+        bars = max(int(explicit_bars), min(256, audio_bars))
+
+    # Pad very short audio so CQT never fails
+    y_work = mix
+    if y_work.shape[0] < 4096:
+        y_work = np.pad(y_work, (0, 4096 - y_work.shape[0]), mode="constant")
+
+    chroma = librosa.feature.chroma_cqt(y=y_work, sr=sr, hop_length=hop)
+    rms = librosa.feature.rms(y=y_work, frame_length=2048, hop_length=hop)[0]
+    n_frames = min(chroma.shape[1], rms.shape[0])
+    chroma = chroma[:, :n_frames]
+    rms = rms[:n_frames]
+
+    # Global key & scale via Krumhansl-Schmuckler correlation on RMS-weighted chroma
+    weights = np.maximum(rms, 0.0)
+    if float(np.sum(weights)) > 1e-6:
+        global_chroma = np.average(chroma, axis=1, weights=weights)
+    else:
+        global_chroma = np.mean(chroma, axis=1)
+
+    ks_maj = np.asarray(_KS_MAJOR, dtype=np.float64)
+    ks_min = np.asarray(_KS_MINOR, dtype=np.float64)
+    gc = np.asarray(global_chroma, dtype=np.float64)
+    gc_centered = gc - np.mean(gc)
+    gc_norm = float(np.linalg.norm(gc_centered))
+
+    best_corr = -2.0
+    best_root = 9  # A
+    best_scale = "Minor"
+    if gc_norm > 1e-8:
+        for r in range(12):
+            for prof, sname in ((ks_maj, "Major"), (ks_min, "Minor")):
+                rolled = np.roll(prof, r)
+                rc = rolled - np.mean(rolled)
+                corr = float(np.dot(gc_centered, rc) / (gc_norm * float(np.linalg.norm(rc)) + 1e-12))
+                if corr > best_corr:
+                    best_corr = corr
+                    best_root = r
+                    best_scale = sname
+
+    root_pc = best_root
+    root_name = DG.ROOT_NAMES[root_pc]
+    scale_name = best_scale
+    ivs = DG.SCALES[scale_name]
+    scale_pcs = {(root_pc + iv) % 12 for iv in ivs}
+
+    # Build 12 x {maj, min, sus2, sus4} L2-normalized templates
+    template_specs: list[tuple[int, str, Any, float, list[int]]] = []
+    q_defs = (
+        ("maj", (0, 4, 7), (1.0, 0.9, 0.9), 0.0),
+        ("min", (0, 3, 7), (1.0, 0.9, 0.9), 0.0),
+        ("sus2", (0, 2, 7), (1.0, 0.85, 0.9), -0.025),
+        ("sus4", (0, 5, 7), (1.0, 0.85, 0.9), -0.025),
+    )
+    for r in range(12):
+        for qname, q_ivs, q_w, prior in q_defs:
+            vec = np.zeros(12, dtype=np.float64)
+            tones = []
+            for iv, w in zip(q_ivs, q_w):
+                pc = (r + iv) % 12
+                vec[pc] = w
+                tones.append(pc)
+            vec /= float(np.linalg.norm(vec))
+            template_specs.append((r, qname, vec, prior, tones))
+
+    # First pass: compute per-bar RMS
+    bar_rms_list: list[float] = []
+    bar_frame_ranges: list[tuple[int, int]] = []
+    for b in range(bars):
+        t0 = b * bar_sec
+        t1 = (b + 1) * bar_sec
+        f0 = int(librosa.time_to_frames(t0, sr=sr, hop_length=hop))
+        f1 = int(librosa.time_to_frames(t1, sr=sr, hop_length=hop))
+        f0 = max(0, f0)
+        f1 = min(n_frames, max(f0, f1))
+        bar_frame_ranges.append((f0, f1))
+        if f1 > f0 and t0 < dur_sec:
+            bar_rms_list.append(float(np.mean(rms[f0:f1])))
+        else:
+            bar_rms_list.append(0.0)
+
+    max_bar_rms = max(bar_rms_list) if bar_rms_list else 0.0
+    silence_thresh = max(1e-4, 0.06 * max_bar_rms)
+
+    bar_chords: list[dict[str, Any]] = []
+    bar_energies: list[float] = []
+    prev_chord: tuple[int, str] | None = None
+
+    for b in range(bars):
+        f0, f1 = bar_frame_ranges[b]
+        b_rms = bar_rms_list[b]
+        energy = round(b_rms / max_bar_rms, 4) if max_bar_rms > 1e-6 else 0.0
+        bar_energies.append(energy)
+
+        if b_rms < silence_thresh or f1 <= f0:
+            bar_chords.append({
+                "bar": b,
+                "root_pc": root_pc,
+                "quality": "rest",
+                "label": "N.C.",
+                "tones": [],
+                "energy": energy,
+                "confidence": 1.0,
+            })
+            prev_chord = None
+            continue
+
+        bc = np.mean(chroma[:, f0:f1], axis=1).astype(np.float64)
+        bc_norm = float(np.linalg.norm(bc))
+        if bc_norm < 1e-8:
+            bar_chords.append({
+                "bar": b,
+                "root_pc": root_pc,
+                "quality": "rest",
+                "label": "N.C.",
+                "tones": [],
+                "energy": energy,
+                "confidence": 1.0,
+            })
+            prev_chord = None
+            continue
+        bc_unit = bc / bc_norm
+
+        best_score = -1e9
+        best_raw = 0.0
+        best_entry: tuple[int, str, list[int]] = (root_pc, "min" if scale_name == "Minor" else "maj", [])
+        for r, qname, vec, prior, tones in template_specs:
+            raw_cos = float(np.dot(bc_unit, vec))
+            score = raw_cos + prior
+            if prev_chord == (r, qname):
+                score += 0.035  # subtle continuity bias to avoid mid-phrase jitter
+            if set(tones).issubset(scale_pcs):
+                score += 0.015  # subtle diatonic tie-breaker
+            if score > best_score:
+                best_score = score
+                best_raw = raw_cos
+                best_entry = (r, qname, tones)
+
+        chosen_r, chosen_q, chosen_tones = best_entry
+        prev_chord = (chosen_r, chosen_q)
+        bar_chords.append({
+            "bar": b,
+            "root_pc": chosen_r,
+            "quality": chosen_q,
+            "label": _chord_label_from_quality(chosen_r, chosen_q),
+            "tones": list(chosen_tones),
+            "energy": energy,
+            "confidence": round(float(_clamp(best_raw, 0.0, 1.0)), 4),
+        })
+
+    sections = _detect_sections_from_energy(bar_energies, bars)
+    return {
+        "bpm": round(float(bpm), 2),
+        "bars": bars,
+        "root": root_name,
+        "root_pc": root_pc,
+        "scale": scale_name,
+        "ivs": ivs,
+        "bar_chords": bar_chords,
+        "chords": [c["label"] for c in bar_chords],
+        "sections": sections,
+    }
+
+
+def _dedup_beat_hits(offsets: list[float], min_gap: float = 0.08) -> list[float]:
+    if not offsets:
+        return []
+    out: list[float] = []
+    for pos in sorted(offsets):
+        p = round(float(pos), 3)
+        if not out or (p - out[-1]) >= min_gap:
+            out.append(p)
+    return out
+
+
+def _empty_drum_groove() -> dict[str, Any]:
+    return {
+        "has_user_drums": False,
+        "source": "none",
+        "total_kicks": 0,
+        "total_snares": 0,
+        "total_hats": 0,
+        "avg_offbeat_shift": 0.0,
+        "bars": [],
+    }
+
+
+def _extract_drum_groove(
+    drum_sources: list[dict[str, Any]],
+    fallback_sources: list[dict[str, Any]],
+    bpm: float,
+    bars: int,
+    sr: int = 22050,
+) -> dict[str, Any]:
+    """Extract per-bar kick/snare/hat transients and swing feel from drum (or full-mix) audio."""
+    sources = drum_sources if drum_sources else fallback_sources
+    source_kind = "drum_tracks" if drum_sources else ("full_mix" if fallback_sources else "none")
+    if not sources:
+        return _empty_drum_groove()
+
+    try:
+        import librosa
+        import numpy as np
+        from scipy.signal import butter, sosfiltfilt
+    except Exception:
+        return _empty_drum_groove()
+
+    mix, dur_sec = _load_and_sum_audio(sources, sr=sr, max_tracks=6)
+    if mix is None or mix.size < 256:
+        return _empty_drum_groove()
+
+    total_peak = float(np.max(np.abs(mix)))
+    if total_peak < 1e-4:
+        return _empty_drum_groove()
+
+    # Pad short clips slightly for stable filtering
+    y = mix.astype(np.float64, copy=False)
+    if y.size < 2048:
+        y = np.pad(y, (0, 2048 - y.size), mode="constant")
+
+    nyq = 0.5 * sr
+    sos_low = butter(4, min(150.0 / nyq, 0.99), btype="lowpass", output="sos")
+    sos_mid = butter(4, [min(150.0 / nyq, 0.95), min(4000.0 / nyq, 0.99)], btype="bandpass", output="sos")
+    sos_high = butter(4, min(5000.0 / nyq, 0.99), btype="highpass", output="sos")
+
+    band_low = sosfiltfilt(sos_low, y).astype(np.float32)
+    band_mid = sosfiltfilt(sos_mid, y).astype(np.float32)
+    band_high = sosfiltfilt(sos_high, y).astype(np.float32)
+
+    hop = 256
+    pad_sec = 0.10
+    pad_n = int(round(pad_sec * sr))
+    band_hits: dict[str, list[float]] = {"kicks": [], "snares": [], "hats": []}
+
+    for key, band, delta, min_ratio in (
+        ("kicks", band_low, 0.14, 0.03),
+        ("snares", band_mid, 0.14, 0.03),
+        ("hats", band_high, 0.12, 0.025),
+    ):
+        b_peak = float(np.max(np.abs(band)))
+        if b_peak < max(1e-4, min_ratio * total_peak):
+            continue
+        # Prepend 100 ms silence so transients right at t=0.0 (Bar 1 Beat 1) trigger clean spectral flux
+        band_padded = np.pad(band, (pad_n, 0), mode="constant")
+        oenv = librosa.onset.onset_strength(y=band_padded, sr=sr, hop_length=hop)
+        if oenv.size == 0 or float(np.max(oenv)) < 1e-5:
+            continue
+        oenv_norm = oenv / (float(np.max(oenv)) + 1e-9)
+        frames = librosa.onset.onset_detect(
+            onset_envelope=oenv_norm,
+            sr=sr,
+            hop_length=hop,
+            backtrack=False,
+            delta=delta,
+            wait=max(1, int(round(0.06 * sr / hop))),
+            units="frames",
+        )
+        # Keep only onsets with meaningful relative strength (>= 0.18 of band peak)
+        times: list[float] = []
+        for fr in frames:
+            idx = int(fr)
+            if 0 <= idx < oenv_norm.size and float(oenv_norm[idx]) >= 0.18:
+                t_raw = float(librosa.frames_to_time(idx, sr=sr, hop_length=hop))
+                t_sec = t_raw - pad_sec
+                if -0.05 <= t_sec <= dur_sec + 0.05:
+                    times.append(max(0.0, t_sec))
+        band_hits[key] = [t * bpm / 60.0 for t in times]
+
+    per_bar: list[dict[str, Any]] = [
+        {"bar": b, "kicks": [], "snares": [], "hats": []} for b in range(bars)
+    ]
+    for key in ("kicks", "snares", "hats"):
+        for beat in band_hits[key]:
+            if beat < -0.05:
+                continue
+            b_idx = int(math.floor(max(0.0, beat) / 4.0))
+            if 0 <= b_idx < bars:
+                off = max(0.0, beat - b_idx * 4.0)
+                if off >= 3.96 and b_idx + 1 < bars:
+                    # Snap beat that landed 40 ms early for next downbeat
+                    per_bar[b_idx + 1][key].append(0.0)
+                else:
+                    per_bar[b_idx][key].append(min(3.999, off))
+
+    total_kicks = 0
+    total_snares = 0
+    total_hats = 0
+    offbeat_shifts: list[float] = []
+
+    for row in per_bar:
+        row["kicks"] = _dedup_beat_hits(row["kicks"], min_gap=0.08)
+        row["snares"] = _dedup_beat_hits(row["snares"], min_gap=0.08)
+        row["hats"] = _dedup_beat_hits(row["hats"], min_gap=0.06)
+        total_kicks += len(row["kicks"])
+        total_snares += len(row["snares"])
+        total_hats += len(row["hats"])
+        # Measure offbeat swing shift (16th offbeats at x.25 / x.75 or 8th offbeats at x.5)
+        sample_hits = row["hats"] if row["hats"] else (row["kicks"] + row["snares"])
+        for h in sample_hits:
+            # Check proximity to 16th offbeats (0.25, 0.75, 1.25, ...)
+            frac_half = h % 0.5
+            if 0.13 <= frac_half <= 0.37:
+                offbeat_shifts.append(frac_half - 0.25)
+
+    avg_shift = (
+        float(_clamp(sum(offbeat_shifts) / len(offbeat_shifts), -0.12, 0.12))
+        if offbeat_shifts
+        else 0.0
+    )
+
+    return {
+        "has_user_drums": bool(total_kicks > 0 or total_snares > 0),
+        "source": source_kind,
+        "total_kicks": total_kicks,
+        "total_snares": total_snares,
+        "total_hats": total_hats,
+        "avg_offbeat_shift": round(avg_shift, 4),
+        "bars": per_bar,
+    }
+
+
+def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Analyze real audio stems/mix or open-session metadata and return a remix blueprint."""
+    body = body if isinstance(body, dict) else {}
+    _, _, _, sub = _resolve_genre_substyle(body.get("genre"), body.get("substyle"))
+
+    audio_raw = body.get("audio_path") or body.get("path")
+    audio_path = Path(str(audio_raw)).expanduser() if audio_raw else None
+    harmonic_sources = _normalize_audio_sources(body.get("harmonic_paths"))
+    drum_sources = _normalize_audio_sources(body.get("drum_paths"))
+    fallback_audio_sources = _normalize_audio_sources(audio_raw)
+
+    bpm_in = body.get("bpm")
+    bpm: float | None = None
+    if bpm_in is not None:
+        try:
+            bpm = _clamp(float(bpm_in), 40.0, 240.0)
+        except (TypeError, ValueError):
+            bpm = None
+
+    if "conform_tempo" in body and body["conform_tempo"] is not None:
+        conform_tempo = bool(body["conform_tempo"])
+    else:
+        # Default False when real session BPM or audio files are provided; True otherwise
+        conform_tempo = not bool(
+            bpm_in is not None or harmonic_sources or drum_sources or fallback_audio_sources
+        )
+
+    root_name, root_pc = DG._parse_root(body.get("root") or "A")
+    scale_name, ivs = DG._parse_scale(body.get("scale") or "Minor")
+
+    explicit_bars: int | None = None
+    if body.get("bars") is not None:
+        try:
+            explicit_bars = max(4, min(256, int(body["bars"])))
+        except (TypeError, ValueError):
+            explicit_bars = None
+    bars = explicit_bars if explicit_bars is not None else 32
+    cap_bars = bool(body.get("cap_bars", False))
+
+    source = "metadata"
+    detected_from_audio = False
+    sections: list[dict[str, Any]] | None = None
+    bar_chords: list[dict[str, Any]] | None = None
+    chords: list[str] | None = None
+
+    # 1. Scan real harmonic audio (`harmonic_paths` preferred, else `audio_path`)
+    scan_sources = harmonic_sources if harmonic_sources else fallback_audio_sources
+    if scan_sources:
+        try:
+            mix, _dur = _load_and_sum_audio(scan_sources, sr=22050, max_tracks=6)
+            if mix is not None and mix.size > 0:
+                scanned = _scan_harmonic_audio(
+                    mix=mix,
+                    sr=22050,
+                    bpm=bpm,
+                    explicit_bars=explicit_bars,
+                    cap_bars=cap_bars,
+                )
+                bpm = float(scanned["bpm"])
+                bars = int(scanned["bars"])
+                root_name = str(scanned["root"])
+                root_pc = int(scanned["root_pc"])
+                scale_name = str(scanned["scale"])
+                ivs = list(scanned["ivs"])
+                bar_chords = scanned["bar_chords"]
+                chords = scanned["chords"]
+                sections = scanned["sections"]
+                source = "audio"
+                detected_from_audio = True
+        except Exception:
+            source = "metadata"
+            detected_from_audio = False
+
+    if bpm is None:
+        bpm = 120.0
+
+    # 2. Extract user drum transients & groove feel (`drum_paths` preferred, else `audio_path`)
+    drum_groove = _extract_drum_groove(
+        drum_sources=drum_sources,
+        fallback_sources=fallback_audio_sources,
+        bpm=bpm,
+        bars=bars,
+        sr=22050,
+    )
+
+    target_bpm_in = body.get("target_bpm")
+    if target_bpm_in is not None:
+        try:
+            target_bpm = _clamp(float(target_bpm_in), 60.0, 200.0)
+        except (TypeError, ValueError):
+            target_bpm = float(sub["bpm"]) if conform_tempo else float(bpm)
+    else:
+        target_bpm = float(sub["bpm"]) if conform_tempo else float(bpm)
+
+    if body.get("sections"):
+        sections = _normalize_sections(body["sections"], bars)
+        bars = max(bars, sections[-1]["end_bar"])
+    elif sections is None:
+        sections = _build_default_sections(bars)
+
+    # Caller-provided bar_chords override metadata fallback
+    if bar_chords is None and body.get("bar_chords"):
+        bar_chords = _normalize_bar_chords(body["bar_chords"], bars)
+    if bar_chords is None:
+        bar_chords = _bar_chords_from_metadata(bars, root_pc, ivs, scale_name, sub)
+
+    if chords is None:
+        raw_chords = body.get("chords")
+        if isinstance(raw_chords, list) and len(raw_chords) >= bars:
+            chords = [str(c) for c in raw_chords[:bars]]
+        else:
+            chords = [c["label"] for c in bar_chords[:bars]]
+
+    bp = {
+        "bpm": round(bpm, 2),
+        "target_bpm": round(target_bpm, 2),
+        "conform_tempo": conform_tempo,
+        "root": root_name,
+        "scale": scale_name,
+        "bars": bars,
+        "sections": sections,
+        "chords": chords[:bars],
+        "bar_chords": bar_chords[:bars],
+        "detected_from_audio": detected_from_audio,
+        "drum_groove": drum_groove,
+    }
+    return {
+        "ok": True,
+        "source": source,
+        "detected_from_audio": detected_from_audio,
+        "audio_path": str(audio_path) if audio_path else None,
+        "bar_chords": bp["bar_chords"],
+        "chords": bp["chords"],
+        "drum_groove": drum_groove,
+        "bpm": bp["bpm"],
+        "target_bpm": bp["target_bpm"],
+        "blueprint": bp,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. Remix Builder (MIDI tracks, automation curves, DAW chains, Hybrid hooks)
+# ---------------------------------------------------------------------------
+
+def _section_at_bar(sections: list[dict[str, Any]], bar_idx: int) -> dict[str, Any]:
+    for s in sections:
+        if s["start_bar"] <= bar_idx < s["end_bar"]:
+            return s
+    return sections[-1]
+
+
+def _wobble_steps_per_bar(wobble_rate: str, bar_in_section: int) -> int:
+    rate = str(wobble_rate or "1/4").strip().lower()
+    if rate == "1/4":
+        return 4
+    if rate == "1/8":
+        return 8
+    if rate in ("1/8t", "1/8_triplet", "triplet"):
+        return 12
+    if rate == "dynamic":
+        cycle = [4, 8, 12, 16]
+        return cycle[bar_in_section % len(cycle)]
+    return 4
+
+
+def _wobble_lfo_hz(wobble_rate: str, bpm: float, bar_in_section: int) -> float:
+    bps = bpm / 60.0
+    rate = str(wobble_rate or "1/4").strip().lower()
+    if rate == "1/4":
+        mult = 1.0
+    elif rate == "1/8":
+        mult = 2.0
+    elif rate in ("1/8t", "1/8_triplet", "triplet"):
+        mult = 3.0
+    elif rate == "dynamic":
+        mult = [1.0, 2.0, 3.0, 4.0][bar_in_section % 4]
+    else:
+        mult = 1.0
+    return round(bps * mult, 3)
+
+
+def _finalize_notes(notes: list[dict[str, Any]], bars: int) -> list[dict[str, Any]]:
+    """Clamp all note starts strictly within [0, bars*4 - 0.125] and sort by (start, pitch)."""
+    max_beat = float(max(1, bars) * 4)
+    max_start = max(0.0, max_beat - 0.125)
+    cleaned: list[dict[str, Any]] = []
+    for n in notes:
+        start = round(_clamp(float(n["start"]), 0.0, max_start), 4)
+        dur = round(max(0.05, min(float(n["dur"]), max_beat - start)), 4)
+        pitch = max(0, min(127, int(n["pitch"])))
+        vel = max(1, min(127, int(n["vel"])))
+        cleaned.append({
+            "pitch": pitch,
+            "start": start,
+            "dur": dur,
+            "vel": vel,
+        })
+    cleaned.sort(key=lambda x: (x["start"], x["pitch"]))
+    return cleaned
+
+
+def _gen_dubstep_drums(
+    bars: int,
+    sections: list[dict[str, Any]],
+    sub: dict[str, Any],
+    risers_impacts: bool,
+    rng: random.Random,
+    drum_groove: dict[str, Any] | None = None,
+    drum_groove_mode: str = "match_user_drums",
+) -> list[dict[str, Any]]:
+    """Pro half-time & chillstep drums with 4-bar buildup acceleration, 1-beat vacuum,
+    and optional `match_user_drums` transient-locked layering."""
+    notes: list[dict[str, Any]] = []
+    feel = sub["drum_feel"]
+    energy = float(sub["energy"])
+    swing_pct = float(sub.get("swing_pct", 8.0))
+    swing_16 = round((swing_pct / 100.0) * 0.25, 4)  # subtle 16th-note pocket
+
+    use_user_drums = (
+        drum_groove_mode == "match_user_drums"
+        and isinstance(drum_groove, dict)
+        and bool(drum_groove.get("has_user_drums"))
+        and isinstance(drum_groove.get("bars"), list)
+        and len(drum_groove["bars"]) > 0
+    )
+    user_bar_map: dict[int, dict[str, Any]] = {}
+    if use_user_drums:
+        user_shift = float(_clamp(float(drum_groove.get("avg_offbeat_shift") or 0.0), -0.12, 0.12))
+        swing_16 = round(user_shift, 4)
+        for row in drum_groove["bars"]:
+            if isinstance(row, dict) and "bar" in row:
+                user_bar_map[int(row["bar"])] = row
+
+    def add(pitch: int, start: float, dur: float, vel: int, jitter: int = 3) -> None:
+        v = max(20, min(127, int(vel + (rng.randint(-jitter, jitter) if jitter > 0 else 0))))
+        if 0.0 <= start < bars * 4.0:
+            notes.append({
+                "pitch": pitch,
+                "start": round(start, 4),
+                "dur": round(max(0.05, dur), 4),
+                "vel": v,
+            })
+
+    for b in range(bars):
+        sec = _section_at_bar(sections, b)
+        role = sec["role"]
+        o = b * 4.0
+        rel_bar = b - sec["start_bar"]
+        sec_len = max(1, sec["bars"])
+
+        if role == "drop":
+            if rel_bar == 0 and risers_impacts:
+                add(49, o, 0.75, 118)  # Drop crash impact
+
+            if use_user_drums:
+                urow = user_bar_map.get(b) or {}
+                u_kicks = [float(x) for x in (urow.get("kicks") or []) if 0.0 <= float(x) < 4.0]
+                u_snares = [float(x) for x in (urow.get("snares") or []) if 0.0 <= float(x) < 4.0]
+                # Reinforce user's actual kick beats with sub-punch (no unaligned flams)
+                for idx_k, kb in enumerate(u_kicks):
+                    add(36, o + kb, 0.32, 122 if idx_k == 0 else 112, jitter=2)
+                # Layer big dubstep snare + clap on user's actual snare beats (avoid double-flam)
+                for sb in u_snares:
+                    add(38, o + sb, 0.30, 118 if feel == "heavy_brostep" else 114, jitter=2)
+                    if feel in ("melodic_halftime", "future_bass", "heavy_brostep"):
+                        add(39, o + sb, 0.24, 96, jitter=2)
+                # Place swung hi-hats & ghost fills in open pockets away from user kicks/snares
+                occupied = u_kicks + u_snares
+                for i in range(16):
+                    pos = i * 0.25 + (swing_16 if i % 2 == 1 else 0.0)
+                    if not (0.0 <= pos < 4.0):
+                        continue
+                    if any(abs(pos - occ) < 0.08 for occ in occupied):
+                        continue
+                    if feel == "minimal_deep" and i % 4 in (1, 3):
+                        continue
+                    is_open = (i in (6, 14) and feel != "minimal_deep")
+                    hat_vel = 80 if (i % 4 == 0) else (68 if i % 2 == 0 else 54)
+                    add(46 if is_open else 42, o + pos, 0.20 if is_open else 0.12, hat_vel)
+                # Subtle ghost fills in open 16th pockets matching user swing
+                for g_base, g_pitch, g_vel in ((0.75, 37, 40), (1.75, 44, 46), (2.75, 37, 38), (3.75, 54, 48)):
+                    g_pos = g_base + swing_16
+                    if 0.0 <= g_pos < 4.0 and not any(abs(g_pos - occ) < 0.10 for occ in occupied):
+                        clamped_gvel = max(30, min(55, g_vel + rng.randint(-4, 4)))
+                        add(g_pitch, o + g_pos, 0.12, clamped_gvel, jitter=0)
+                continue
+
+            # Punchy half-time kick on beat 1 (0.0) + syncopated ghost kick (1.5 or 3.25)
+            add(36, o, 0.35, 122, jitter=2)
+            if feel == "heavy_brostep":
+                add(36, o + 1.5, 0.25, 108)
+                if rel_bar % 2 == 1:
+                    add(36, o + 3.25, 0.22, 104)
+            elif feel == "future_bass":
+                add(36, o + 1.5, 0.25, 102)
+                add(36, o + 3.25, 0.22, 98)
+            elif feel == "minimal_deep":
+                if rel_bar % 2 == 1:
+                    add(36, o + 3.25, 0.22, 92)
+            else:  # melodic_halftime
+                if rel_bar % 2 == 0:
+                    add(36, o + 1.5, 0.24, 94)
+                else:
+                    add(36, o + 3.25, 0.24, 96)
+
+            # Big layered Snare (38) + Clap (39) EXCLUSIVELY on beat 3 (2.0)
+            add(38, o + 2.0, 0.30, 120 if feel == "heavy_brostep" else 114, jitter=2)
+            if feel in ("melodic_halftime", "future_bass", "heavy_brostep"):
+                add(39, o + 2.0, 0.25, 98, jitter=2)
+
+            # Swung 16th closed (42) / open (46) hi-hats
+            for i in range(16):
+                if feel == "minimal_deep" and i % 4 in (1, 3):
+                    continue
+                if feel == "melodic_halftime" and i in (1, 9):
+                    continue  # leave breathing room right after kick/snare transient
+                pos = i * 0.25 + (swing_16 if i % 2 == 1 else 0.0)
+                is_open = (i in (6, 14) and feel != "minimal_deep")
+                hat_vel = 84 if (i % 4 == 0) else (72 if i % 2 == 0 else 56)
+                add(46 if is_open else 42, o + pos, 0.22 if is_open else 0.12, hat_vel)
+
+            # Subtle ghost percussion (vel strictly 30-55) for liquid/chillstep pocket
+            for g_pos, g_pitch, g_vel in (
+                (0.75 + swing_16, 37, 40),
+                (1.75 + swing_16, 44, 46),
+                (2.75 + swing_16, 37, 38),
+                (3.75 + swing_16, 54, 48),
+            ):
+                if feel == "minimal_deep" and g_pos > 2.5:
+                    continue
+                clamped_gvel = max(30, min(55, g_vel + rng.randint(-4, 4)))
+                add(g_pitch, o + g_pos, 0.12, clamped_gvel, jitter=0)
+
+        elif role == "buildup":
+            # 4-Bar Buildup Acceleration:
+            #   Bars 1-2 (bars_left >= 2): half-time feel with rising snare
+            #   Bar 3    (bars_left == 1): 8th-note snare build
+            #   Bar 4    (bars_left == 0): 16th -> 32nd snare roll (vel 55->125)
+            #                              + 1-BEAT PRE-DROP VACUUM on beat 4 [3.0, 4.0)
+            bars_left = sec_len - 1 - rel_bar
+            if bars_left >= 2:
+                # Bars 1-2: half-time kick on 1, snare on 3, rising velocity
+                vel_s = int(58 + 14 * (rel_bar / max(1, sec_len - 2)))
+                add(36, o, 0.28, 96, jitter=2)
+                add(38, o + 2.0, 0.22, vel_s, jitter=0)
+                for h in range(8):
+                    add(42, o + h * 0.5, 0.12, 54 + h * 2, jitter=2)
+            elif bars_left == 1:
+                # Bar 3: 8th-note snare build (step = 0.5, vel 72 -> 96)
+                add(36, o, 0.24, 98, jitter=2)
+                add(36, o + 2.0, 0.24, 100, jitter=2)
+                for i in range(8):
+                    pos = i * 0.5
+                    vel_s = int(72 + (24 * i / 7.0))
+                    add(38, o + pos, 0.18, vel_s, jitter=0)
+            else:
+                # Bar 4 (final bar): beats 0..2 = 16th roll, beat 2..3 = 32nd roll,
+                # beat 3..4 = STRICT 1-BEAT PRE-DROP VACUUM (silent!)
+                for i in range(8):
+                    pos = i * 0.25
+                    vel_s = int(96 + (16 * i / 7.0))
+                    add(38, o + pos, 0.14, vel_s, jitter=0)
+                for i in range(8):
+                    pos = 2.0 + i * 0.125
+                    vel_s = int(113 + (12 * i / 7.0))
+                    add(38, o + pos, 0.09, min(125, vel_s), jitter=0)
+                # Beat 3.0..4.0 intentionally empty (pre-drop vacuum)
+
+        elif role in ("verse", "breakdown"):
+            if use_user_drums:
+                urow = user_bar_map.get(b) or {}
+                u_kicks = [float(x) for x in (urow.get("kicks") or []) if 0.0 <= float(x) < 4.0]
+                u_snares = [float(x) for x in (urow.get("snares") or []) if 0.0 <= float(x) < 4.0]
+                for kb in u_kicks:
+                    add(36, o + kb, 0.28, int(84 * energy + 20))
+                if role == "verse":
+                    for sb in u_snares:
+                        add(37 if feel == "minimal_deep" else 38, o + sb, 0.22, 82)
+                    occupied = u_kicks + u_snares
+                    for h in (0.5, 1.5, 2.5, 3.5):
+                        h_pos = h + swing_16
+                        if 0.0 <= h_pos < 4.0 and not any(abs(h_pos - occ) < 0.08 for occ in occupied):
+                            add(42, o + h_pos, 0.15, 56)
+                elif rel_bar % 2 == 0 and u_snares:
+                    add(37, o + u_snares[0], 0.20, 62)
+                continue
+
+            # Sparse atmospheric groove
+            add(36, o, 0.30, int(84 * energy + 20))
+            if role == "verse":
+                add(37 if feel == "minimal_deep" else 38, o + 2.0, 0.22, 82)
+                for h in (0.5, 1.5, 2.5, 3.5):
+                    add(42, o + h + swing_16, 0.15, 56)
+                add(37, o + 3.75, 0.12, 38, jitter=0)
+            elif rel_bar % 2 == 0:
+                add(37, o + 2.0, 0.20, 62)
+
+        else:  # intro / outro
+            if role == "intro" and rel_bar >= sec_len // 2:
+                add(42, o + 1.0, 0.15, 46)
+                add(42, o + 3.0, 0.15, 50)
+            elif role == "outro" and rel_bar == 0:
+                add(36, o, 0.35, 76)
+
+    return _finalize_notes(notes, bars)
+
+
+def _clamp_sub_pitch(pitch: int) -> int:
+    """Keep mono sub-bass strictly in octave 1-2 (MIDI 26..42 => 36.7-92.5 Hz, within 35-95 Hz)."""
+    while pitch < 26:
+        pitch += 12
+    while pitch > 42:
+        pitch -= 12
+    return pitch
+
+
+def _gen_mono_sub_bass(
+    bars: int,
+    sections: list[dict[str, Any]],
+    root_pc: int,
+    ivs: list[int],
+    prog: list[int],
+    sub: dict[str, Any],
+    rng: random.Random,
+    bar_chords: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Pure mono legato sub-bass in 35-95 Hz range (MIDI 26-42), absent in buildups/vacuum/rests."""
+    notes: list[dict[str, Any]] = []
+    for b in range(bars):
+        sec = _section_at_bar(sections, b)
+        role = sec["role"]
+        if role in ("buildup", "intro"):
+            continue  # Keep low end clean before drop (and silent through pre-drop vacuum)
+
+        if bar_chords and b < len(bar_chords):
+            bc = bar_chords[b]
+            if str(bc.get("quality") or "").lower() == "rest":
+                continue
+            c_root = int(bc["root_pc"]) % 12
+            pitch = _clamp_sub_pitch(24 + c_root)
+            glide_p = _clamp_sub_pitch(24 + ((c_root + 7) % 12))
+            next_b = b + 1
+            next_sec = _section_at_bar(sections, next_b) if next_b < bars else None
+            next_pitch = pitch
+            if next_b < bars and next_b < len(bar_chords):
+                nbc = bar_chords[next_b]
+                if str(nbc.get("quality") or "").lower() != "rest":
+                    next_pitch = _clamp_sub_pitch(24 + (int(nbc["root_pc"]) % 12))
+        else:
+            deg = prog[b % len(prog)]
+            pitch = _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, deg, 1))
+            glide_p = _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, deg + 4, 1))
+            next_b = b + 1
+            next_sec = _section_at_bar(sections, next_b) if next_b < bars else None
+            next_deg = prog[next_b % len(prog)] if next_b < bars else deg
+            next_pitch = _clamp_sub_pitch(DG._degree_midi(root_pc, ivs, next_deg, 1))
+
+        o = b * 4.0
+        if role == "drop":
+            # Clean mono legato root notes with subtle glide transition into next chord
+            if next_sec and next_sec["role"] == "drop" and next_pitch != pitch:
+                # 3.5-beat sustained root + 0.48-beat clean passing glide note (strictly mono)
+                notes.append({"pitch": pitch, "start": round(o, 4), "dur": 3.48, "vel": 116})
+                notes.append({"pitch": glide_p, "start": round(o + 3.5, 4), "dur": 0.48, "vel": 106})
+            else:
+                notes.append({"pitch": pitch, "start": round(o, 4), "dur": 1.96, "vel": 116})
+                notes.append({"pitch": pitch, "start": round(o + 2.0, 4), "dur": 1.96, "vel": 112})
+        elif role in ("verse", "breakdown"):
+            notes.append({"pitch": pitch, "start": round(o, 4), "dur": 3.92, "vel": 86 + rng.randint(-3, 3)})
+        elif role == "outro" and b == sec["start_bar"]:
+            notes.append({"pitch": pitch, "start": round(o, 4), "dur": 3.80, "vel": 74})
+    return _finalize_notes(notes, bars)
+
+
+def _gen_wobble_bass(
+    bars: int,
+    sections: list[dict[str, Any]],
+    root_pc: int,
+    ivs: list[int],
+    prog: list[int],
+    sub: dict[str, Any],
+    wobble_rate: str,
+    rng: random.Random,
+    bar_chords: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """High-passed (>110 Hz) Reese / wobble mid-bass with syncopated call-and-response & pre-drop rest."""
+    notes: list[dict[str, Any]] = []
+    bass_style = sub["bass_style"]
+
+    for b in range(bars):
+        sec = _section_at_bar(sections, b)
+        role = sec["role"]
+        if role not in ("drop", "buildup", "verse", "breakdown"):
+            continue
+        o = b * 4.0
+        rel_bar = b - sec["start_bar"]
+
+        if bar_chords and b < len(bar_chords):
+            bc = bar_chords[b]
+            if str(bc.get("quality") or "").lower() == "rest":
+                continue
+            c_root = int(bc["root_pc"]) % 12
+            c_tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(
+                c_root, str(bc.get("quality") or "maj")
+            )
+            base_p = 48 + c_root
+            while base_p < 48:
+                base_p += 12
+            while base_p > 60:
+                base_p -= 12
+            third_pc = c_tones[1] if len(c_tones) >= 2 else (c_root + 3) % 12
+            fifth_pc = c_tones[2] if len(c_tones) >= 3 else (c_root + 7) % 12
+            third_p = 48 + third_pc
+            while third_p <= base_p:
+                third_p += 12
+            third_p = min(72, third_p)
+            fifth_p = 48 + fifth_pc
+            while fifth_p <= base_p:
+                fifth_p += 12
+            fifth_p = min(72, fifth_p)
+            oct_p = min(74, base_p + 12)
+        else:
+            deg = prog[b % len(prog)]
+            base_p = DG._degree_midi(root_pc, ivs, deg, 2)
+            while base_p < 48:  # >= C3 (~130.8 Hz), cleanly above 110 Hz crossover
+                base_p += 12
+            while base_p > 60:
+                base_p -= 12
+            third_p = min(72, DG._degree_midi(root_pc, ivs, deg + 2, 2))
+            while third_p < base_p:
+                third_p += 12
+            fifth_p = min(72, DG._degree_midi(root_pc, ivs, deg + 4, 2))
+            while fifth_p < base_p:
+                fifth_p += 12
+            oct_p = min(74, base_p + 12)
+
+        if role in ("verse", "breakdown"):
+            # Warm, subtle Reese mid-bass foundation during verses/breakdowns (opens up boldly in Drops)
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.60, "vel": 72})
+            continue
+        if role == "buildup":
+            # Filtered rising tease on final buildup bar, STRICTLY resting on 1-beat pre-drop vacuum [3.0, 4.0)
+            if rel_bar == sec["bars"] - 1:
+                notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.85, "vel": 78})
+                notes.append({"pitch": fifth_p, "start": round(o + 2.0, 4), "dur": 0.90, "vel": 88})
+            continue
+
+        steps = _wobble_steps_per_bar(wobble_rate, rel_bar)
+        step_dur = 4.0 / steps
+        if bass_style == "smooth_reese":
+            # Syncopated call-and-response Reese: swells in on beat 1 (0.0) & beat 2.5 (2.5)
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.75, "vel": 102})
+            resp_p = fifth_p if rel_bar % 2 == 0 else third_p
+            notes.append({"pitch": resp_p, "start": round(o + 2.5, 4), "dur": 1.0, "vel": 96})
+            if rel_bar % 2 == 1:
+                notes.append({"pitch": oct_p, "start": round(o + 3.5, 4), "dur": 0.40, "vel": 104})
+        elif bass_style == "deep_sub":
+            # Minimal mid-bass call-and-response stabs on beat 1 & 2.5
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.85, "vel": 92})
+            notes.append({"pitch": fifth_p, "start": round(o + 2.5, 4), "dur": 0.65, "vel": 90})
+            if rel_bar % 2 == 1:
+                notes.append({"pitch": base_p, "start": round(o + 3.5, 4), "dur": 0.35, "vel": 86})
+        elif bass_style == "supersaw_swell":
+            # Future bass syncopated swells on beat 1, 1.5, 2.5, 3.5
+            for st, dur, p, vel in [
+                (0.0, 1.35, base_p, 108),
+                (1.5, 0.45, fifth_p, 98),
+                (2.5, 0.95, base_p, 106),
+                (3.5, 0.42, oct_p, 102),
+            ]:
+                notes.append({"pitch": p, "start": round(o + st, 4), "dur": dur, "vel": vel})
+        else:  # aggressive_growl
+            # Call-and-response wobble phrase locking to dynamic LFO steps
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.90, "vel": 118})
+            for i in range(steps):
+                pos = i * step_dur
+                if pos < 1.0:
+                    continue
+                if pos == 2.0 and rng.random() < 0.35:
+                    continue  # breathe around snare hit
+                p = oct_p if (i % 4 == 3) else (fifth_p if i % 4 == 1 else base_p)
+                vel = max(72, min(126, 114 - (i % 2) * 8 + rng.randint(-3, 3)))
+                notes.append({
+                    "pitch": p,
+                    "start": round(o + pos, 4),
+                    "dur": round(step_dur * 0.82, 4),
+                    "vel": vel,
+                })
+    return _finalize_notes(notes, bars)
+
+
+def _open_spread_voicing(
+    root_pc: int,
+    ivs: list[int],
+    deg: int,
+    seventh: bool,
+    bar_idx: int,
+) -> list[int]:
+    """Build an open spread 7th/9th/sus2 voicing spanning 2-3 octaves (>= 24 semitones).
+
+    Layout:
+      - Low anchor (45..56): root (above 110 Hz sub crossover)
+      - Low-mid anchor (52..63): open 5th
+      - Mid guide tones (60..73): 3rd (or sus2 on alternating bars) + 7th
+      - Upper color (72..83): 9th / sus2 extension
+      - +1 octave top-line melody (76..88): expressive upper melody voice
+    """
+    low_root = DG._degree_midi(root_pc, ivs, deg, 2)
+    while low_root < 45:
+        low_root += 12
+    while low_root > 56:
+        low_root -= 12
+
+    low_fifth = DG._degree_midi(root_pc, ivs, deg + 4, 2)
+    while low_fifth <= low_root + 4:
+        low_fifth += 12
+    while low_fifth > 65:
+        low_fifth -= 12
+
+    use_sus2 = (not seventh) or (bar_idx % 4 == 2)
+    mid_color_deg = deg + 1 if use_sus2 else deg + 2
+    mid_guide = DG._degree_midi(root_pc, ivs, mid_color_deg, 3)
+    while mid_guide <= low_fifth + 1:
+        mid_guide += 12
+    while mid_guide > 73:
+        mid_guide -= 12
+
+    upper_guide = DG._degree_midi(root_pc, ivs, deg + (6 if seventh else 4), 3)
+    while upper_guide <= mid_guide + 1:
+        upper_guide += 12
+    while upper_guide > 78:
+        upper_guide -= 12
+
+    ninth = DG._degree_midi(root_pc, ivs, deg + 1, 4)
+    while ninth <= upper_guide + 1:
+        ninth += 12
+    while ninth > 84:
+        ninth -= 12
+
+    # +1 octave top-line melody voice (ensures >= 2-octave spread from low_root)
+    top_deg = [deg, deg + 2, deg + 4, deg + 1][bar_idx % 4]
+    top_line = DG._degree_midi(root_pc, ivs, top_deg, 5)
+    while top_line < low_root + 24:
+        top_line += 12
+    while top_line > 89:
+        top_line -= 12
+
+    return sorted(set([low_root, low_fifth, mid_guide, upper_guide, ninth, top_line]))
+
+
+def _open_spread_voicing_from_bar_chord(
+    bc: dict[str, Any],
+    seventh: bool,
+    bar_idx: int,
+) -> list[int]:
+    """Build an open spread 5-6 note voicing locked strictly to `bar_chords[bar_idx]`."""
+    c_root = int(bc["root_pc"]) % 12
+    q = str(bc.get("quality") or "maj").strip().lower()
+    tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(c_root, q)
+
+    low_root = 48 + c_root
+    while low_root < 45:
+        low_root += 12
+    while low_root > 56:
+        low_root -= 12
+
+    fifth_pc = tones[2] if len(tones) >= 3 else (c_root + 7) % 12
+    low_fifth = 48 + fifth_pc
+    while low_fifth <= low_root + 4:
+        low_fifth += 12
+    while low_fifth > 65:
+        low_fifth -= 12
+
+    mid_pc = tones[1] if len(tones) >= 2 else fifth_pc
+    mid_guide = 60 + mid_pc
+    while mid_guide <= low_fifth + 1:
+        mid_guide += 12
+    while mid_guide > 73:
+        mid_guide -= 12
+
+    if seventh and q in ("maj", "min"):
+        sev_pc = (c_root + (11 if q == "maj" else 10)) % 12
+    else:
+        sev_pc = c_root
+    upper_guide = 60 + sev_pc
+    while upper_guide <= mid_guide + 1:
+        upper_guide += 12
+    while upper_guide > 78:
+        upper_guide -= 12
+
+    ninth_pc = (c_root + 2) % 12 if q != "sus4" else mid_pc
+    ninth = 72 + ninth_pc
+    while ninth <= upper_guide + 1:
+        ninth += 12
+    while ninth > 84:
+        ninth -= 12
+
+    top_pc = tones[bar_idx % len(tones)]
+    top_line = 72 + top_pc
+    while top_line < low_root + 24:
+        top_line += 12
+    while top_line > 89:
+        top_line -= 12
+
+    return sorted(set([low_root, low_fifth, mid_guide, upper_guide, ninth, top_line]))
+
+
+def _gen_atmospheric_pad(
+    bars: int,
+    sections: list[dict[str, Any]],
+    root_pc: int,
+    ivs: list[int],
+    prog: list[int],
+    sub: dict[str, Any],
+    bar_chords: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Open spread 7th/9th/sus2 chord voicings with 10-20 ms upward strum & velocity shaping."""
+    notes: list[dict[str, Any]] = []
+    seventh = bool(sub.get("seventh", True))
+    wash = float(sub.get("pad_wash", 0.7))
+    strum_step = 0.03  # ~12.8 ms upward stagger at 140 BPM (within 0.025-0.05 beat spec)
+
+    def add_strummed_chord(
+        pitches: list[int],
+        start_beat: float,
+        dur_beats: float,
+        base_vel: int,
+    ) -> None:
+        n_v = max(1, len(pitches))
+        # Expressive velocity curve: warm anchor -> balanced mids -> singing top-line
+        vel_offsets = [-10, -4, 0, 3, 7, 12]
+        for idx, p in enumerate(pitches):
+            st = start_beat + idx * strum_step
+            d = max(0.25, dur_beats - idx * strum_step)
+            off = vel_offsets[min(idx, len(vel_offsets) - 1)]
+            if idx == n_v - 1:
+                off = 12  # emphasize +1 octave top-line
+            v = max(32, min(124, base_vel + off))
+            notes.append({
+                "pitch": p,
+                "start": round(st, 4),
+                "dur": round(d, 4),
+                "vel": v,
+            })
+
+    for b in range(bars):
+        sec = _section_at_bar(sections, b)
+        role = sec["role"]
+        rel_bar = b - sec["start_bar"]
+        sec_len = max(1, sec["bars"])
+        o = b * 4.0
+
+        if bar_chords and b < len(bar_chords):
+            bc = bar_chords[b]
+            if str(bc.get("quality") or "").lower() == "rest":
+                continue
+            pitches = _open_spread_voicing_from_bar_chord(bc, seventh, b)
+        else:
+            deg = prog[b % len(prog)]
+            pitches = _open_spread_voicing(root_pc, ivs, deg, seventh, b)
+
+        if role in ("intro", "verse", "breakdown", "outro"):
+            base_vel = int(62 + 18 * wash)
+            if role == "intro":
+                base_vel = max(50, base_vel - 8)
+            elif role == "outro":
+                base_vel = max(46, base_vel - 10)
+            add_strummed_chord(pitches, o, 3.88, base_vel)
+        elif role == "buildup":
+            # Swelling high-energy spread tension across buildup into washout tail
+            prog_ratio = (rel_bar + 1) / sec_len
+            base_vel = int(72 + 26 * prog_ratio)
+            # Lift low anchor slightly on final buildup bar so low end clears for drop
+            build_pitches = [p + 12 if (rel_bar == sec_len - 1 and idx == 0) else p for idx, p in enumerate(pitches)]
+            build_pitches = sorted(set(min(92, p) for p in build_pitches))
+            add_strummed_chord(build_pitches, o, 3.85, base_vel)
+        elif role == "drop":
+            # Lush sidechained drop supersaw spread chords (strongest on melodic_chill & future_bass)
+            if wash >= 0.55 or sub["bass_style"] == "supersaw_swell":
+                base_vel = int(84 if sub["bass_style"] == "supersaw_swell" else 74)
+                add_strummed_chord(pitches, o, 3.82, base_vel)
+            elif rel_bar % 2 == 0:
+                # Heavy brostep gets punchy atmospheric accent stabs on even bars
+                add_strummed_chord(pitches[1:], o, 1.85, 68)
+
+    return _finalize_notes(notes, bars)
+
+
+def _gen_risers_fx(
+    bars: int,
+    sections: list[dict[str, Any]],
+    root_pc: int,
+    risers_impacts: bool,
+) -> list[dict[str, Any]]:
+    """Ascending riser notes across buildups and sub-drop impacts on drop downbeats."""
+    if not risers_impacts:
+        return []
+    notes: list[dict[str, Any]] = []
+    root_hi = 60 + root_pc
+    for sec in sections:
+        role = sec["role"]
+        if role == "buildup":
+            start_beat = sec["start_beat"]
+            dur_beats = max(2.0, sec["end_beat"] - start_beat - 0.125)
+            # Long pitch-sweep riser trigger + ascending tonal swell
+            notes.append({"pitch": root_hi, "start": round(start_beat, 4), "dur": round(dur_beats, 4), "vel": 100})
+            steps = max(2, sec["bars"] * 2)
+            for i in range(steps):
+                t = start_beat + i * (dur_beats / steps)
+                p = min(96, root_hi + i)
+                v = min(124, int(62 + 60 * (i / max(1, steps - 1))))
+                notes.append({"pitch": p, "start": round(t, 4), "dur": 0.4, "vel": v})
+        elif role == "drop":
+            # Sub-drop / white-noise impact trigger on drop beat 1
+            notes.append({"pitch": 36 + root_pc, "start": round(sec["start_beat"], 4), "dur": 2.0, "vel": 124})
+    return _finalize_notes(notes, bars)
+
+
+def _dedup_sorted_curve(pts: list[tuple[float, float]]) -> list[dict[str, float]]:
+    """Sort breakpoints by beat, deduplicating identical beats (keeping latest value)."""
+    pts_sorted = sorted(pts, key=lambda x: x[0])
+    out: list[dict[str, float]] = []
+    for beat, val in pts_sorted:
+        b = round(max(0.0, float(beat)), 4)
+        v = round(float(val), 4)
+        if out and abs(out[-1]["beat"] - b) < 1e-4:
+            out[-1]["value"] = v
+        else:
+            out.append({"beat": b, "value": v})
+    return out
+
+
+def _gen_automation_curves(
+    bars: int,
+    sections: list[dict[str, Any]],
+    sub: dict[str, Any],
+    target_bpm: float,
+    filter_sweep_intensity: float,
+    sidechain_pump: float,
+    wobble_rate: str,
+    risers_impacts: bool,
+    drum_groove: dict[str, Any] | None = None,
+    drum_groove_mode: str = "match_user_drums",
+) -> dict[str, list[dict[str, float]]]:
+    """Generate pro washout-to-hard-cut automation curves aligned to exact section boundaries.
+
+    - `filter_cutoff_hz`: sweeps smoothly 180 Hz -> 2400 Hz across buildups, snaps open on Drop Beat 1.
+    - `reverb_wash_send`: ramps 0.05 -> 0.72 across buildups (ValhallaSupermassive Scorpio / Hybrid Reverb),
+      then HARD-CUTS to 0.0 on Drop Beat 1!
+    - `sidechain_duck_db`: tight -10 dB ducking aligned to drop kick & snare (locked to real user
+      kick/snare beats when `drum_groove_mode == "match_user_drums"` and user drums are present).
+    - `riser_gain` & `wobble_lfo_rate`: aligned to exact section boundaries + drop syncopation.
+    """
+    total_beats = float(bars * 4)
+    filt: list[tuple[float, float]] = []
+    wash: list[tuple[float, float]] = []
+    duck: list[tuple[float, float]] = []
+    wobble: list[tuple[float, float]] = []
+    riser: list[tuple[float, float]] = []
+
+    use_user_sc = (
+        drum_groove_mode == "match_user_drums"
+        and isinstance(drum_groove, dict)
+        and bool(drum_groove.get("has_user_drums"))
+        and isinstance(drum_groove.get("bars"), list)
+        and len(drum_groove["bars"]) > 0
+    )
+    user_bar_map: dict[int, dict[str, Any]] = {}
+    if use_user_sc:
+        for row in drum_groove["bars"]:
+            if isinstance(row, dict) and "bar" in row:
+                user_bar_map[int(row["bar"])] = row
+
+    low_cut = round(180.0 + (1.0 - filter_sweep_intensity) * 140.0, 2)
+    mid_cut = round(1400.0 + (1.0 - filter_sweep_intensity) * 1200.0, 2)
+    hi_cut = round(14000.0 + filter_sweep_intensity * 4500.0, 2)
+    pad_wash = float(sub.get("pad_wash", 0.7))
+
+    # Tight -10 dB sidechain ducking at default pump, smoothly scaled for user slider
+    default_pump = max(0.05, float(sub.get("sidechain_default", 0.55)))
+    if sidechain_pump <= 0.0:
+        peak_duck = 0.0
+    else:
+        ratio = _clamp(sidechain_pump / default_pump, 0.25, 1.35)
+        peak_duck = round(-10.0 * ratio, 3)
+
+    for sec in sections:
+        s0 = float(sec["start_beat"])
+        s1 = float(sec["end_beat"])
+        role = sec["role"]
+        span = max(0.5, s1 - s0)
+
+        if role == "intro":
+            filt.extend([(s0, low_cut), (s1 - 0.05, mid_cut)])
+            wash.extend([(s0, round(0.45 * pad_wash, 3)), (s1 - 0.05, round(0.35 * pad_wash, 3))])
+            duck.extend([(s0, 0.0), (s1 - 0.05, 0.0)])
+            wobble.append((s0, _wobble_lfo_hz(wobble_rate, target_bpm, 0)))
+            riser.extend([(s0, 0.0), (s1 - 0.05, 0.0)])
+
+        elif role == "verse":
+            filt.extend([(s0, mid_cut), (s1 - 0.05, round(mid_cut * 1.15, 2))])
+            wash.extend([(s0, round(0.28 * pad_wash, 3)), (s1 - 0.05, round(0.32 * pad_wash, 3))])
+            duck.extend([(s0, round(-3.0 * sidechain_pump, 3)), (s1 - 0.05, round(-3.0 * sidechain_pump, 3))])
+            wobble.append((s0, _wobble_lfo_hz(wobble_rate, target_bpm, 0)))
+            riser.extend([(s0, 0.0), (s1 - 0.05, 0.0)])
+
+        elif role == "buildup":
+            # Smooth buildup sweep: 180 Hz -> 2400 Hz
+            q1 = s0 + span * 0.25
+            q2 = s0 + span * 0.50
+            q3 = s0 + span * 0.75
+            pre_cut = max(s0 + 0.05, s1 - 0.01)
+            filt.extend([
+                (s0, 180.0),
+                (q1, 460.0),
+                (q2, 980.0),
+                (q3, 1680.0),
+                (pre_cut, 2400.0),
+            ])
+            # Washout ramp: 0.05 -> 0.72 across buildup (hangs through 1-beat pre-drop vacuum!)
+            wash.extend([
+                (s0, 0.05),
+                (q2, 0.32),
+                (q3, 0.56),
+                (pre_cut, 0.72),
+            ])
+            duck.extend([(s0, 0.0), (pre_cut, 0.0)])
+            wobble.extend([
+                (s0, _wobble_lfo_hz(wobble_rate, target_bpm, 0)),
+                (q2, _wobble_lfo_hz(wobble_rate, target_bpm, 1)),
+            ])
+            if risers_impacts:
+                riser.extend([(s0, 0.05), (q2, 0.52), (pre_cut, 1.0)])
+            else:
+                riser.extend([(s0, 0.0), (pre_cut, 0.0)])
+
+        elif role == "drop":
+            # Snap filter wide open & HARD-CUT reverb washout to 0.0 on Drop Beat 1!
+            filt.extend([(s0, hi_cut), (s1 - 0.05, round(hi_cut * 0.94, 2))])
+            wash.extend([
+                (s0, 0.0),
+                (min(s1 - 0.05, s0 + 4.0), round(0.08 * pad_wash, 3)),
+                (s1 - 0.05, round(0.14 * pad_wash, 3)),
+            ])
+            riser.extend([(s0, 0.0), (s1 - 0.05, 0.0)])
+            # Tight -10 dB sidechain ducking on drop kick & snare (or exact user kick/snare beats)
+            snare_duck = round(peak_duck * 0.85, 3)
+            for b in range(sec["start_bar"], sec["end_bar"]):
+                bo = float(b * 4)
+                rel = b - sec["start_bar"]
+                wobble.append((bo, _wobble_lfo_hz(wobble_rate, target_bpm, rel)))
+                # Syncopated mid-bar LFO rate switch on beat 2.5 for call-and-response motion
+                wobble.append((bo + 2.5, _wobble_lfo_hz(wobble_rate, target_bpm, rel + 1)))
+                if use_user_sc:
+                    urow = user_bar_map.get(b) or {}
+                    u_events: list[tuple[float, float]] = []
+                    for kb in urow.get("kicks") or []:
+                        kf = float(kb)
+                        if 0.0 <= kf < 4.0:
+                            u_events.append((bo + kf, peak_duck))
+                    for sb in urow.get("snares") or []:
+                        sf_v = float(sb)
+                        if 0.0 <= sf_v < 4.0:
+                            u_events.append((bo + sf_v, snare_duck))
+                    u_events.sort(key=lambda x: x[0])
+                    if u_events:
+                        for idx_e, (ev_beat, ev_val) in enumerate(u_events):
+                            next_b = u_events[idx_e + 1][0] if idx_e + 1 < len(u_events) else (bo + 4.0)
+                            rel_t = min(ev_beat + 0.375, max(ev_beat + 0.05, next_b - 0.02))
+                            duck.append((ev_beat, ev_val))
+                            duck.append((rel_t, 0.0))
+                        continue
+                duck.extend([
+                    (bo, peak_duck),
+                    (bo + 0.375, 0.0),
+                    (bo + 2.0, snare_duck),
+                    (bo + 2.375, 0.0),
+                ])
+
+        elif role == "breakdown":
+            filt.extend([(s0, round(mid_cut * 0.85, 2)), (s1 - 0.05, round(low_cut * 1.4, 2))])
+            wash.extend([(s0, round(0.68 * pad_wash, 3)), (s1 - 0.05, round(0.58 * pad_wash, 3))])
+            duck.extend([(s0, 0.0), (s1 - 0.05, 0.0)])
+            wobble.append((s0, _wobble_lfo_hz(wobble_rate, target_bpm, 0)))
+            riser.extend([(s0, 0.0), (s1 - 0.05, 0.0)])
+
+        else:  # outro
+            filt.extend([(s0, round(mid_cut * 0.8, 2)), (s1, low_cut)])
+            wash.extend([(s0, round(0.55 * pad_wash, 3)), (s1, round(0.75 * pad_wash, 3))])
+            duck.extend([(s0, 0.0), (s1, 0.0)])
+            wobble.append((s0, _wobble_lfo_hz(wobble_rate, target_bpm, 0)))
+            riser.extend([(s0, 0.0), (s1, 0.0)])
+
+    # Ensure every curve terminates cleanly at total_beats
+    for curve in (filt, wash, duck, wobble, riser):
+        if not curve:
+            curve.append((0.0, 0.0))
+        if curve[-1][0] < total_beats:
+            curve.append((total_beats, curve[-1][1]))
+
+    return {
+        "filter_cutoff_hz": _dedup_sorted_curve(filt),
+        "reverb_wash_send": _dedup_sorted_curve(wash),
+        "sidechain_duck_db": _dedup_sorted_curve(duck),
+        "wobble_lfo_rate": _dedup_sorted_curve(wobble),
+        "riser_gain": _dedup_sorted_curve(riser),
+    }
+
+
+def _device_recommendations(daw_target: str, sub: dict[str, Any]) -> dict[str, list[str]]:
+    target = str(daw_target or "studio").strip().lower()
+    if target in ("ableton", "live"):
+        return {
+            "Dubstep Drums": ["Drum Rack", "Compressor"],
+            "Mono Sub-Bass": ["Operator", "Auto Filter", "Compressor"],
+            "Melodic Wobble Bass": ["Wavetable", "Auto Filter", "Compressor"],
+            "Atmospheric Pad": ["Wavetable", "Hybrid Reverb", "Auto Filter", "Compressor"],
+            "Risers & FX": ["Wavetable", "Auto Filter", "Hybrid Reverb"],
+        }
+    return {
+        "Dubstep Drums": ["Drum Rack · Dubstep Kit", "GATE-12"],
+        "Mono Sub-Bass": ["Surge XT", "FILT-R", "GATE-12"],
+        "Melodic Wobble Bass": ["Surge XT", "FILT-R", "GATE-12"],
+        "Atmospheric Pad": ["Equator2", "ValhallaSupermassive", "FILT-R", "GATE-12"],
+        "Risers & FX": ["Surge XT", "ValhallaSupermassive", "FILT-R"],
+    }
+
+
+_TRACK_PALETTE_ROLES: dict[str, list[str]] = {
+    "Dubstep Drums": ["drums", "sidechain_fx", "color_fx"],
+    "Mono Sub-Bass": ["sub_bass", "filter_fx", "sidechain_fx"],
+    "Melodic Wobble Bass": ["mid_bass", "filter_fx", "sidechain_fx", "color_fx"],
+    "Atmospheric Pad": ["chords_pad", "space_fx", "filter_fx", "sidechain_fx"],
+    "Risers & FX": ["lead_arp", "space_fx", "filter_fx"],
+}
+
+_DEFAULT_TRACK_PRESET_HINTS: dict[str, dict[str, str]] = {
+    "Dubstep Drums": {
+        "role_guide": "Half-time kick beat 1 + syncopated ghost (1.5/3.25), layered snare beat 3, swung 16th hats",
+    },
+    "Mono Sub-Bass": {
+        "role_guide": "Pure mono legato sub (35-95 Hz, <110 Hz crossover), 45 ms glide, silent on pre-drop vacuum",
+    },
+    "Melodic Wobble Bass": {
+        "role_guide": "High-pass >110 Hz, stereo Reese/wobble call-and-response (beats 1 & 2.5), rest on pre-drop vacuum",
+    },
+    "Atmospheric Pad": {
+        "role_guide": "Open spread 7th/9th/sus2 across 2-3 octaves, 10-20 ms strum, HPF >120 Hz, washout-to-hard-cut",
+    },
+    "Risers & FX": {
+        "role_guide": "Ascending buildup pitch riser into 1-beat pre-drop vacuum, sub-impact on Drop Beat 1",
+    },
+}
+
+
+def _resolve_track_devices_and_hints(
+    daw_target: str,
+    sub: dict[str, Any],
+    palette_report: dict[str, Any],
+) -> tuple[dict[str, list[str]], dict[str, dict[str, str]]]:
+    """Map each track's `devices` and `preset_hints` from the user's best installed plugins."""
+    defaults = _device_recommendations(daw_target, sub)
+    selected_chain = palette_report.get("selected_chain")
+    if not isinstance(selected_chain, dict):
+        rec = palette_report.get("recommendation")
+        selected_chain = rec.get("selected_chain", {}) if isinstance(rec, dict) else {}
+
+    devices_map: dict[str, list[str]] = {}
+    hints_map: dict[str, dict[str, str]] = {}
+
+    for track_name, default_devs in defaults.items():
+        chain_roles = _TRACK_PALETTE_ROLES.get(track_name, [])
+        picked: list[str] = []
+        hints: dict[str, str] = dict(_DEFAULT_TRACK_PRESET_HINTS.get(track_name, {}))
+
+        # 1. Prioritize best installed plugins selected by daw_palette for this track's roles
+        for role_key in chain_roles:
+            entry = selected_chain.get(role_key)
+            if not isinstance(entry, dict):
+                continue
+            pname = str(entry.get("plugin") or "").strip()
+            if pname and pname not in picked:
+                picked.append(pname)
+            phint = str(entry.get("preset_hint") or entry.get("why") or "").strip()
+            if pname and phint:
+                hints[pname] = phint
+
+        # 2. Ensure baseline DAW-appropriate chain items are included without duplicates
+        for dname in default_devs:
+            if dname not in picked:
+                picked.append(dname)
+
+        devices_map[track_name] = picked
+        hints_map[track_name] = hints
+
+    return devices_map, hints_map
+
+
+def _build_audio_accompaniment_plan(
+    engine_mode: str,
+    palette: dict[str, Any],
+    sub: dict[str, Any],
+    root_name: str,
+    scale_name: str,
+    target_bpm: float,
+    risers_impacts: bool,
+) -> dict[str, Any]:
+    if engine_mode == "daw_native":
+        return {
+            "requested_mode": "daw_native",
+            "active_model": None,
+            "ready_models": palette["ready_models"],
+            "fallback_to_daw_native": False,
+            "highpass_hz": 120,
+            "assets": [],
+            "note": "Pure DAW-native editable MIDI + synth/FX chain.",
+        }
+
+    models_by_id = {m["id"]: m for m in palette["ai_models"]}
+    if engine_mode == "hybrid":
+        preferred = ["tangoflux", "stable_audio_open", "ace_step_1_5"]
+    else:
+        preferred = ["ace_step_1_5", "stable_audio_open", "tangoflux"]
+
+    active = next((models_by_id[mid] for mid in preferred if models_by_id.get(mid, {}).get("ready")), None)
+    fallback = active is None
+
+    assets: list[dict[str, Any]] = []
+    if engine_mode == "hybrid":
+        if risers_impacts:
+            assets.append({
+                "kind": "riser_impact_fx",
+                "model": active["name"] if active else "TangoFlux",
+                "prompt": f"{sub['label']} buildup riser and sub-impact FX at {target_bpm:.0f} BPM",
+                "highpass_hz": 120,
+                "status": "ready_to_render" if not fallback else "fallback_daw_native",
+            })
+        assets.append({
+            "kind": "atmospheric_texture",
+            "model": active["name"] if active else "Stable Audio Open",
+            "prompt": f"Lush atmospheric pad texture in {root_name} {scale_name} at {target_bpm:.0f} BPM",
+            "highpass_hz": 120,
+            "status": "ready_to_render" if not fallback else "fallback_daw_native",
+        })
+    else:  # audio_accompaniment
+        assets.append({
+            "kind": "ai_accompaniment_stem",
+            "model": active["name"] if active else "ACE-Step 1.5",
+            "prompt": (
+                f"{sub['label']} accompaniment stem in {root_name} {scale_name} "
+                f"at {target_bpm:.0f} BPM, half-time feel, high-passed above 120 Hz for clean mono sub"
+            ),
+            "highpass_hz": 120,
+            "status": "ready_to_render" if not fallback else "fallback_daw_native",
+        })
+
+    if fallback:
+        note = (
+            f"No local AI weights found for {engine_mode} mode in {palette['models_dir']} "
+            "— fell back cleanly to DAW-native MIDI + synth/FX tracks (120 Hz high-pass reserved for AI stems)."
+        )
+    else:
+        note = (
+            f"Prepared {engine_mode} plan using local {active['name']} weights "
+            "(all AI accompaniment/bass assets high-passed at 120 Hz to protect mono sub-bass)."
+        )
+
+    return {
+        "requested_mode": engine_mode,
+        "active_model": active["name"] if active else None,
+        "ready_models": palette["ready_models"],
+        "fallback_to_daw_native": fallback,
+        "highpass_hz": 120,
+        "assets": assets,
+        "note": note,
+    }
+
+
+def _apply_mpe_to_tracks(tracks: list[dict[str, Any]], sections: list[dict[str, Any]]) -> None:
+    """Attach MPE Lower-Zone member channels (2..16) and per-note Equator2 expression curves.
+
+    Applies to expressive melodic/bass/FX tracks (Atmospheric Pad, Melodic Wobble Bass, Risers & FX).
+    Keeps Drums (ch 10) and Mono Sub-Bass (ch 1, strict mono) non-MPE.
+    """
+    mpe_roles = {"pad", "wobble_bass", "fx"}
+    for tr in tracks:
+        role = str(tr.get("role") or "")
+        if role not in mpe_roles:
+            continue
+        notes = tr.get("notes") or []
+        if not notes:
+            continue
+        tr["mpe"] = {
+            "enabled": True,
+            "zone": "lower",
+            "members": 15,
+            "member_bend_range": 48,
+            "global_bend_range": 2,
+            "target_synth": "Equator2",
+        }
+        # Round-robin MPE Lower-Zone member channels 2..16 (15 independent voices)
+        ch_end: dict[int, float] = {ch: -1.0 for ch in range(2, 17)}
+        rr = 0
+        for idx, note in enumerate(notes):
+            start = float(note.get("start", 0.0))
+            dur = max(0.0625, float(note.get("dur", 0.5)))
+            # Pick a free member channel (released before this note starts), else least-recently-used
+            chosen = None
+            for offset in range(15):
+                cand = 2 + ((rr + offset) % 15)
+                if ch_end[cand] <= start + 1e-4:
+                    chosen = cand
+                    rr = (rr + offset + 1) % 15
+                    break
+            if chosen is None:
+                chosen = min(ch_end, key=lambda c: ch_end[c])
+            ch_end[chosen] = start + dur
+            note["channel"] = chosen
+
+            if role == "pad":
+                # Expressive atmospheric Equator2 chord bloom: subtle voice detune + CC74 timbre + pressure swell
+                drift = round(((idx % 3) - 1) * 0.08, 3)
+                note["mpe"] = {
+                    "bend": [{"t": 0.0, "v": 0.0}, {"t": 0.5, "v": drift}, {"t": 1.0, "v": 0.0}],
+                    "slide": [{"t": 0.0, "v": 34}, {"t": 0.6, "v": 98}, {"t": 1.0, "v": 62}],
+                    "pressure": [{"t": 0.0, "v": 22}, {"t": 0.45, "v": 106}, {"t": 1.0, "v": 40}],
+                }
+            elif role == "wobble_bass":
+                # Dubstep MPE bass slide: -2 st pitch glide into note + CC74 wobble morph + pressure pump
+                note["mpe"] = {
+                    "bend": [{"t": 0.0, "v": -2.0}, {"t": 0.15, "v": 0.0}, {"t": 0.85, "v": 0.0}, {"t": 1.0, "v": -0.5}],
+                    "slide": [{"t": 0.0, "v": 24}, {"t": 0.25, "v": 118}, {"t": 0.5, "v": 36}, {"t": 0.75, "v": 112}, {"t": 1.0, "v": 28}],
+                    "pressure": [{"t": 0.0, "v": 45}, {"t": 0.35, "v": 122}, {"t": 1.0, "v": 32}],
+                }
+            else:  # fx / risers
+                # Continuous +12 st upward MPE riser bend + full CC74 brightness & pressure sweep
+                note["mpe"] = {
+                    "bend": [{"t": 0.0, "v": 0.0}, {"t": 0.5, "v": 5.0}, {"t": 1.0, "v": 12.0}],
+                    "slide": [{"t": 0.0, "v": 12}, {"t": 1.0, "v": 127}],
+                    "pressure": [{"t": 0.0, "v": 16}, {"t": 1.0, "v": 127}],
+                }
+
+
+def _attach_track_options(
+    tracks: list[dict[str, Any]],
+    palette_report: dict[str, Any] | None,
+    grouped_alternatives: bool,
+) -> None:
+    """Attach ranked synth/plugin options per component so each can become a foldable Group Track.
+
+    Option 0 is selected/unmuted by default (best installed plugin for that role);
+    options 1..2 are muted alternatives so the producer can A/B synths with one click.
+    """
+    installed_names: list[str] = []
+    if isinstance(palette_report, dict):
+        for bucket in ("licensed_installed", "free_installed"):
+            for item in palette_report.get(bucket) or []:
+                nm = item.get("name") if isinstance(item, dict) else str(item)
+                if nm and nm not in installed_names:
+                    installed_names.append(nm)
+
+    def _pick_options(preferred: list[str], limit: int = 3) -> list[dict[str, Any]]:
+        chosen: list[str] = []
+        low_inst = {n.lower(): n for n in installed_names}
+        for p in preferred:
+            pl = p.lower()
+            if pl.startswith("gen:kit:"):
+                if p not in chosen:
+                    chosen.append(p)
+                continue
+            for lk, orig in low_inst.items():
+                if pl in lk or lk in pl:
+                    if orig not in chosen:
+                        chosen.append(orig)
+                    break
+            if len(chosen) >= limit:
+                break
+        if not chosen:
+            chosen = preferred[:1]
+        max_n = limit if grouped_alternatives else 1
+        out = []
+        for idx, name in enumerate(chosen[:max_n]):
+            label = name.replace("gen:kit:", "").title() + " Kit" if name.startswith("gen:kit:") else name
+            out.append({
+                "index": idx,
+                "instrument": name,
+                "label": label,
+                "selected": idx == 0,
+                "muted": idx > 0,
+            })
+        return out
+
+    role_prefs = {
+        "drums": ["gen:kit:dub", "ROLI Studio Drums", "gen:kit:punchy", "Bloom Drum Percussion"],
+        "sub_bass": ["Vital", "Surge XT", "Six Sines", "OB-Xd", "Dexed"],
+        "wobble_bass": ["Vital", "Equator2", "Surge XT", "OB-Xd", "Dexed"],
+        "pad": ["Equator2", "Vital", "Surge XT", "OB-Xd", "Dexed"],
+        "fx": ["Equator2", "Vital", "Surge XT"],
+    }
+    for tr in tracks:
+        role = str(tr.get("role") or "pad")
+        prefs = role_prefs.get(role, ["Equator2", "Vital", "Surge XT"])
+        opts = _pick_options(prefs, limit=2 if role == "fx" else 3)
+        tr["group_name"] = f"AI · {tr.get('name', 'Track')}"
+        tr["options"] = opts
+
+
+def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
+    body = body if isinstance(body, dict) else {}
+    genre_id, genre_meta, sub_id, sub = _resolve_genre_substyle(
+        body.get("genre"), body.get("substyle")
+    )
+
+    engine_mode = str(body.get("engine_mode") or "daw_native").strip().lower()
+    if engine_mode not in ENGINE_MODES:
+        engine_mode = "daw_native"
+
+    preserve_amount = _norm_unit(body.get("preserve_amount"), sub["preserve_default"])
+    raw_keep = body.get("keep_stems") if isinstance(body.get("keep_stems"), dict) else {}
+    keep_stems = {
+        "vocals": bool(raw_keep.get("vocals", True)),
+        "other": bool(raw_keep.get("other", True)),
+        "bass": bool(raw_keep.get("bass", False)),
+        "drums": bool(raw_keep.get("drums", False)),
+    }
+
+    if "conform_tempo" in body and body["conform_tempo"] is not None:
+        conform_tempo = bool(body["conform_tempo"])
+    else:
+        conform_tempo = not bool(
+            body.get("bpm") is not None
+            or body.get("harmonic_paths")
+            or body.get("drum_paths")
+            or body.get("audio_path")
+        )
+
+    drum_groove_mode = str(body.get("drum_groove_mode") or "match_user_drums").strip().lower()
+    if drum_groove_mode not in ("match_user_drums", "ai_sets_groove"):
+        drum_groove_mode = "match_user_drums"
+
+    auto_sections = bool(body.get("auto_sections", True))
+    risers_impacts = bool(body.get("risers_impacts", True))
+    filter_sweep_intensity = _norm_unit(
+        body.get("filter_sweep_intensity"), sub["filter_sweep_default"]
+    )
+    sidechain_pump = _norm_unit(body.get("sidechain_pump"), sub["sidechain_default"])
+    wobble_rate = str(body.get("wobble_rate") or sub["wobble_rate_default"]).strip()
+
+    daw_target_raw = str(body.get("daw_target") or "studio").strip().lower()
+    daw_target = "ableton" if daw_target_raw in ("ableton", "live") else "studio"
+
+    # Reuse analyze_song for blueprint normalization (preserving audio scan & bar_chords)
+    analysis = analyze_song({
+        "audio_path": body.get("audio_path"),
+        "harmonic_paths": body.get("harmonic_paths"),
+        "drum_paths": body.get("drum_paths"),
+        "bpm": body.get("bpm"),
+        "target_bpm": body.get("target_bpm"),
+        "conform_tempo": conform_tempo,
+        "root": body.get("root"),
+        "scale": body.get("scale"),
+        "bars": body.get("bars"),
+        "cap_bars": body.get("cap_bars", False),
+        "genre": genre_id,
+        "substyle": sub_id,
+        "sections": body.get("sections") if not auto_sections or body.get("sections") else None,
+        "chords": body.get("chords"),
+        "bar_chords": body.get("bar_chords"),
+    })
+    bp = analysis["blueprint"]
+    target_bpm = float(bp["target_bpm"])
+    root_name, root_pc = DG._parse_root(bp["root"])
+    scale_name, ivs = DG._parse_scale(bp["scale"])
+    bars = int(bp["bars"])
+    sections = bp["sections"]
+    chords = bp["chords"]
+
+    # Use explicit caller `bar_chords` or audio-scanned `bar_chords` for bar-by-bar locking
+    has_real_bar_chords = bool(body.get("bar_chords")) or bool(bp.get("detected_from_audio"))
+    bar_chords_for_gen = bp.get("bar_chords") if has_real_bar_chords else None
+
+    # Use caller-supplied `drum_groove` if present, else the audio-extracted groove
+    if isinstance(body.get("drum_groove"), dict) and body["drum_groove"]:
+        drum_groove = dict(body["drum_groove"])
+        bp["drum_groove"] = drum_groove
+    else:
+        drum_groove = bp.get("drum_groove") or _empty_drum_groove()
+
+    minor = DG._is_minor_like(scale_name)
+    prog = list(sub["prog_minor"] if minor else sub["prog_major"])
+
+    seed_str = str(
+        body.get("seed")
+        or f"{genre_id}|{sub_id}|{root_name}|{scale_name}|{bars}|{target_bpm:.1f}|{wobble_rate}|{drum_groove_mode}"
+    )
+    seed_int = int(hashlib.sha256(seed_str.encode("utf-8")).hexdigest()[:12], 16)
+    rng = random.Random(seed_int)
+
+    palette_report = _build_palette_report(genre_id, daw_target)
+    devices_map, hints_map = _resolve_track_devices_and_hints(daw_target, sub, palette_report)
+    crossover_hz = int(sub.get("bass_crossover_hz", genre_meta.get("bass_crossover_hz", 110)))
+
+    drum_notes = _gen_dubstep_drums(
+        bars=bars,
+        sections=sections,
+        sub=sub,
+        risers_impacts=risers_impacts,
+        rng=rng,
+        drum_groove=drum_groove,
+        drum_groove_mode=drum_groove_mode,
+    )
+
+    tracks: list[dict[str, Any]] = [
+        {
+            "id": "dubstep_drums",
+            "name": "Dubstep Drums",
+            "kind": "midi",
+            "role": "drums",
+            "color": "#d4845a",
+            "drum_groove_mode": drum_groove_mode,
+            "devices": devices_map["Dubstep Drums"],
+            "preset_hints": hints_map["Dubstep Drums"],
+            "notes": drum_notes,
+        },
+        {
+            "id": "mono_sub_bass",
+            "name": "Mono Sub-Bass",
+            "kind": "midi",
+            "role": "sub_bass",
+            "color": "#4f8f82",
+            "mono": True,
+            "crossover_hz": crossover_hz,
+            "lowpass_hz": crossover_hz,
+            "freq_range_hz": [35, 95],
+            "glide_ms": 45,
+            "devices": devices_map["Mono Sub-Bass"],
+            "preset_hints": hints_map["Mono Sub-Bass"],
+            "notes": _gen_mono_sub_bass(
+                bars, sections, root_pc, ivs, prog, sub, rng, bar_chords=bar_chords_for_gen
+            ),
+        },
+        {
+            "id": "melodic_wobble_bass",
+            "name": "Melodic Wobble Bass",
+            "kind": "midi",
+            "role": "wobble_bass",
+            "color": "#7b6bd6",
+            "mono": False,
+            "crossover_hz": crossover_hz,
+            "highpass_hz": crossover_hz,
+            "stereo_width": "wide",
+            "devices": devices_map["Melodic Wobble Bass"],
+            "preset_hints": hints_map["Melodic Wobble Bass"],
+            "notes": _gen_wobble_bass(
+                bars, sections, root_pc, ivs, prog, sub, wobble_rate, rng, bar_chords=bar_chords_for_gen
+            ),
+        },
+        {
+            "id": "atmospheric_pad",
+            "name": "Atmospheric Pad",
+            "kind": "midi",
+            "role": "pad",
+            "color": "#a87fd4",
+            "voicing_style": str(sub.get("voicing_style", "open_spread_7th_9th_sus2")),
+            "highpass_hz": 120,
+            "devices": devices_map["Atmospheric Pad"],
+            "preset_hints": hints_map["Atmospheric Pad"],
+            "notes": _gen_atmospheric_pad(
+                bars, sections, root_pc, ivs, prog, sub, bar_chords=bar_chords_for_gen
+            ),
+        },
+        {
+            "id": "risers_fx",
+            "name": "Risers & FX",
+            "kind": "midi",
+            "role": "fx",
+            "color": "#d6a45b",
+            "devices": devices_map["Risers & FX"],
+            "preset_hints": hints_map["Risers & FX"],
+            "notes": _gen_risers_fx(bars, sections, root_pc, risers_impacts),
+        },
+    ]
+
+    mpe_enabled = bool(body.get("mpe_enabled", True))
+    if mpe_enabled:
+        _apply_mpe_to_tracks(tracks, sections)
+
+    grouped_alternatives = bool(body.get("grouped_alternatives", True))
+    _attach_track_options(tracks, palette_report, grouped_alternatives)
+
+    automation = _gen_automation_curves(
+        bars=bars,
+        sections=sections,
+        sub=sub,
+        target_bpm=target_bpm,
+        filter_sweep_intensity=filter_sweep_intensity,
+        sidechain_pump=sidechain_pump,
+        wobble_rate=wobble_rate,
+        risers_impacts=risers_impacts,
+        drum_groove=drum_groove,
+        drum_groove_mode=drum_groove_mode,
+    )
+
+    user_drum_align_plan: dict[str, Any] | None = None
+    if drum_groove_mode == "ai_sets_groove":
+        drop_secs = [s for s in sections if s["role"] == "drop"]
+        target_kick_beats = sorted(
+            {round(float(n["start"]), 4) for n in drum_notes if int(n["pitch"]) == 36}
+        )
+        target_snare_beats = sorted(
+            {round(float(n["start"]), 4) for n in drum_notes if int(n["pitch"]) == 38}
+        )
+        user_drum_align_plan = {
+            "mode": "ai_sets_groove",
+            "target_bpm": round(target_bpm, 2),
+            "action": "align_and_carve_user_drums",
+            "hpf_hz_during_drop": 180,
+            "duck_db_during_drop": -6.0,
+            "drop_sections": [
+                {
+                    "start_bar": s["start_bar"],
+                    "end_bar": s["end_bar"],
+                    "start_beat": s["start_beat"],
+                    "end_beat": s["end_beat"],
+                }
+                for s in drop_secs
+            ],
+            "target_kick_beats": target_kick_beats,
+            "target_snare_beats": target_snare_beats,
+            "summary": (
+                f"AI sets a fresh {sub['label']} groove at {target_bpm:.0f} BPM; "
+                f"high-pass user drums at 180 Hz and duck -6.0 dB during "
+                f"{len(drop_secs)} drop section(s) so user drums never clash or flam."
+            ),
+        }
+
+    palette = scan_synth_palette()
+    audio_plan = _build_audio_accompaniment_plan(
+        engine_mode=engine_mode,
+        palette=palette,
+        sub=sub,
+        root_name=root_name,
+        scale_name=scale_name,
+        target_bpm=target_bpm,
+        risers_impacts=risers_impacts,
+    )
+
+    return {
+        "ok": True,
+        "genre": genre_id,
+        "genre_label": genre_meta["label"],
+        "substyle": sub_id,
+        "substyle_label": sub["label"],
+        "engine_mode": engine_mode,
+        "daw_target": daw_target,
+        "drum_groove_mode": drum_groove_mode,
+        "bars": bars,
+        "target_bpm": target_bpm,
+        "sections": sections,
+        "blueprint": bp,
+        "bar_chords": bp["bar_chords"],
+        "drum_groove": drum_groove,
+        "user_drum_align_plan": user_drum_align_plan,
+        "preferences": {
+            "preserve_amount": preserve_amount,
+            "keep_stems": keep_stems,
+            "target_bpm": target_bpm,
+            "conform_tempo": conform_tempo,
+            "drum_groove_mode": drum_groove_mode,
+            "auto_sections": auto_sections,
+            "risers_impacts": risers_impacts,
+            "filter_sweep_intensity": filter_sweep_intensity,
+            "sidechain_pump": sidechain_pump,
+            "wobble_rate": wobble_rate,
+            "mpe_enabled": mpe_enabled,
+            "grouped_alternatives": grouped_alternatives,
+        },
+        "tracks": tracks,
+        "automation": automation,
+        "devices": devices_map,
+        "preset_hints": hints_map,
+        "palette_report": palette_report,
+        "audio_accompaniment": audio_plan,
+        "chords": chords,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7. Ableton Live .als Exporter (valid gzipped Live 12 XML)
+# ---------------------------------------------------------------------------
+
+def _safe_slug(name: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name or "HypnoMix_Remix")).strip("_")
+    return slug or "HypnoMix_Remix"
+
+
+def _unique_output_path(requested: str | Path | None, song_name: str, source_als: str | None = None) -> Path:
+    """Resolve a new `.als` output path, never overwriting an existing file."""
+    if requested:
+        p = Path(str(requested)).expanduser()
+        if p.suffix.lower() != ".als":
+            p = p.with_suffix(".als")
+    else:
+        slug = _safe_slug(song_name)
+        base_dir = Path.home() / "Desktop" / "HypnoMix" / slug
+        p = base_dir / f"{slug}_dubstep_remix.als"
+
+    p.parent.mkdir(parents=True, exist_ok=True)
+    src_resolved = Path(source_als).expanduser().resolve() if source_als else None
+
+    if not p.exists() and (src_resolved is None or p.resolve() != src_resolved):
+        return p
+
+    stem = p.stem
+    for idx in range(1, 1000):
+        cand = p.with_name(f"{stem}_{idx}.als")
+        if not cand.exists() and (src_resolved is None or cand.resolve() != src_resolved):
+            return cand
+    raise RuntimeError(f"Could not find an unused output path near {p}")
+
+
+class _IdGen:
+    def __init__(self, start: int = 100) -> None:
+        self._n = start
+
+    def next(self) -> str:
+        val = str(self._n)
+        self._n += 1
+        return val
+
+    @property
+    def current(self) -> int:
+        return self._n
+
+
+def _sub_val(parent: ET.Element, tag: str, value: Any) -> ET.Element:
+    el = ET.SubElement(parent, tag)
+    el.set("Value", str(value))
+    return el
+
+
+def _build_automation_envelope(
+    envelopes_el: ET.Element,
+    env_id: int,
+    pointee_id: str,
+    curve: list[dict[str, float]],
+) -> int:
+    """Append an `<AutomationEnvelope>` with `<FloatEvent>` points. Returns point count."""
+    env = ET.SubElement(envelopes_el, "AutomationEnvelope", {"Id": str(env_id)})
+    etarget = ET.SubElement(env, "EnvelopeTarget")
+    _sub_val(etarget, "PointeeId", pointee_id)
+    auto = ET.SubElement(env, "Automation")
+    events = ET.SubElement(auto, "Events")
+    for idx, pt in enumerate(curve):
+        ET.SubElement(
+            events,
+            "FloatEvent",
+            {
+                "Id": str(idx),
+                "Time": f"{float(pt['beat']):.4f}",
+                "Value": f"{float(pt['value']):.4f}",
+            },
+        )
+    return len(curve)
+
+
+def _build_midi_track_xml(
+    tracks_el: ET.Element,
+    track_idx: int,
+    track: dict[str, Any],
+    total_beats: float,
+    automation: dict[str, list[dict[str, float]]],
+    idgen: _IdGen,
+) -> int:
+    """Build one Ableton `<MidiTrack>` with notes, devices, and automation envelopes."""
+    mt = ET.SubElement(tracks_el, "MidiTrack", {"Id": str(track_idx + 1)})
+    name_el = ET.SubElement(mt, "Name")
+    _sub_val(name_el, "EffectiveName", track["name"])
+    _sub_val(name_el, "UserName", track["name"])
+    _sub_val(mt, "Color", str((track_idx * 7) % 69))
+    _sub_val(mt, "TrackGroupId", "-1")
+
+    # Allocate AutomationTarget IDs for mixer & device parameters
+    vol_at_id = idgen.next()
+    pan_at_id = idgen.next()
+    send_at_id = idgen.next()
+    cutoff_at_id = idgen.next()
+
+    auto_envelopes = ET.SubElement(mt, "AutomationEnvelopes")
+    envelopes_el = ET.SubElement(auto_envelopes, "Envelopes")
+
+    auto_points = 0
+    env_idx = 0
+    role = track.get("role", "")
+
+    # Attach relevant automation curves to each track
+    if role in ("wobble_bass", "pad", "sub_bass") and automation.get("filter_cutoff_hz"):
+        auto_points += _build_automation_envelope(
+            envelopes_el, env_idx, cutoff_at_id, automation["filter_cutoff_hz"]
+        )
+        env_idx += 1
+
+    if role in ("pad", "wobble_bass", "fx") and automation.get("reverb_wash_send"):
+        auto_points += _build_automation_envelope(
+            envelopes_el, env_idx, send_at_id, automation["reverb_wash_send"]
+        )
+        env_idx += 1
+
+    if role == "fx" and automation.get("riser_gain"):
+        auto_points += _build_automation_envelope(
+            envelopes_el, env_idx, vol_at_id, automation["riser_gain"]
+        )
+        env_idx += 1
+
+    if role in ("pad", "wobble_bass") and automation.get("sidechain_duck_db"):
+        # Convert dB ducking curve to linear gain (0.0..1.0) on track volume
+        lin_curve = [
+            {"beat": pt["beat"], "value": round(10.0 ** (float(pt["value"]) / 20.0), 4)}
+            for pt in automation["sidechain_duck_db"]
+        ]
+        auto_points += _build_automation_envelope(
+            envelopes_el, env_idx, vol_at_id, lin_curve
+        )
+        env_idx += 1
+
+    # DeviceChain
+    dc = ET.SubElement(mt, "DeviceChain")
+    main_seq = ET.SubElement(dc, "MainSequencer")
+    clip_timeable = ET.SubElement(main_seq, "ClipTimeable")
+    arr_auto = ET.SubElement(clip_timeable, "ArrangerAutomation")
+    clip_events = ET.SubElement(arr_auto, "Events")
+
+    # Single arrangement MidiClip spanning [0, total_beats]
+    mclip = ET.SubElement(clip_events, "MidiClip", {"Id": "0", "Time": "0"})
+    _sub_val(mclip, "CurrentStart", "0")
+    _sub_val(mclip, "CurrentEnd", f"{total_beats:.4f}")
+    _sub_val(mclip, "Name", track["name"])
+    _sub_val(mclip, "Disabled", "false")
+    loop_el = ET.SubElement(mclip, "Loop")
+    _sub_val(loop_el, "LoopStart", "0")
+    _sub_val(loop_el, "LoopEnd", f"{total_beats:.4f}")
+    _sub_val(loop_el, "StartRelative", "0")
+    _sub_val(loop_el, "LoopOn", "false")
+
+    notes_container = ET.SubElement(mclip, "Notes")
+    key_tracks = ET.SubElement(notes_container, "KeyTracks")
+    by_pitch: dict[int, list[dict[str, Any]]] = {}
+    for n in track.get("notes") or []:
+        p = max(0, min(127, int(n["pitch"])))
+        by_pitch.setdefault(p, []).append(n)
+
+    note_id = 1
+    for kt_idx, pitch in enumerate(sorted(by_pitch.keys())):
+        kt = ET.SubElement(key_tracks, "KeyTrack", {"Id": str(kt_idx)})
+        kt_notes = ET.SubElement(kt, "Notes")
+        for n in sorted(by_pitch[pitch], key=lambda x: float(x["start"])):
+            ET.SubElement(
+                kt_notes,
+                "MidiNoteEvent",
+                {
+                    "Time": f"{float(n['start']):.4f}",
+                    "Duration": f"{float(n['dur']):.4f}",
+                    "Velocity": str(max(1, min(127, int(n.get("vel", 100))))),
+                    "VelocityDeviation": "0",
+                    "OffVelocity": "64",
+                    "Probability": "1",
+                    "IsEnabled": "true",
+                    "NoteId": str(note_id),
+                },
+            )
+            note_id += 1
+        _sub_val(kt, "MidiKey", str(pitch))
+
+    # Mixer
+    mixer = ET.SubElement(dc, "Mixer")
+    speaker = ET.SubElement(mixer, "Speaker")
+    _sub_val(speaker, "Manual", "true")
+    vol = ET.SubElement(mixer, "Volume")
+    _sub_val(vol, "Manual", "0.85")
+    ET.SubElement(vol, "AutomationTarget", {"Id": vol_at_id})
+    pan = ET.SubElement(mixer, "Pan")
+    _sub_val(pan, "Manual", "0")
+    ET.SubElement(pan, "AutomationTarget", {"Id": pan_at_id})
+    sends = ET.SubElement(mixer, "Sends")
+    sh = ET.SubElement(sends, "TrackSendHolder", {"Id": "0"})
+    send = ET.SubElement(sh, "Send")
+    _sub_val(send, "Manual", "0.0")
+    ET.SubElement(send, "AutomationTarget", {"Id": send_at_id})
+
+    # Inner DeviceChain with AutoFilter (exposing Cutoff AutomationTarget)
+    inner_dc = ET.SubElement(dc, "DeviceChain")
+    devs = ET.SubElement(inner_dc, "Devices")
+    af = ET.SubElement(devs, "AutoFilter", {"Id": "0"})
+    _sub_val(af, "UserName", "Auto Filter")
+    af_on = ET.SubElement(af, "On")
+    _sub_val(af_on, "Manual", "true")
+    cutoff = ET.SubElement(af, "Cutoff")
+    _sub_val(cutoff, "Manual", "12000")
+    ET.SubElement(cutoff, "AutomationTarget", {"Id": cutoff_at_id})
+
+    return auto_points
+
+
+def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Generate a valid gzipped Ableton Live `.als` XML file with MIDI, locators, and automation."""
+    body = body if isinstance(body, dict) else {}
+
+    # Accept a pre-built remix payload or build one on the fly
+    if body.get("tracks") and body.get("blueprint") and body.get("automation"):
+        remix = body
+    else:
+        build_req = dict(body)
+        build_req["daw_target"] = "ableton"
+        remix = build_remix(build_req)
+
+    bp = remix["blueprint"]
+    bpm = float(bp.get("target_bpm") or bp.get("bpm") or 140.0)
+    bars = int(bp.get("bars") or 32)
+    total_beats = float(bars * 4)
+    sections = bp.get("sections") or _build_default_sections(bars)
+    tracks = remix.get("tracks") or []
+    automation = remix.get("automation") or {}
+
+    song_name = str(body.get("song_name") or body.get("title") or "HypnoMix_Dubstep_Remix")
+    out_path = _unique_output_path(
+        requested=body.get("output_path") or body.get("path"),
+        song_name=song_name,
+        source_als=body.get("source_als"),
+    )
+
+    idgen = _IdGen(start=100)
+    root = ET.Element(
+        "Ableton",
+        {
+            "MajorVersion": "5",
+            "MinorVersion": "12.0_12049",
+            "SchemaChangeCount": "3",
+            "Creator": "Ableton Live 12.0",
+            "Revision": "",
+        },
+    )
+    live_set = ET.SubElement(root, "LiveSet")
+    next_pid_el = ET.SubElement(live_set, "NextPointeeId", {"Value": "100"})
+
+    # Arrangement Locators (Intro / Verse / Buildup / Drop / Breakdown / Outro)
+    locators_wrap = ET.SubElement(live_set, "Locators")
+    locators = ET.SubElement(locators_wrap, "Locators")
+    for idx, sec in enumerate(sections):
+        loc = ET.SubElement(locators, "Locator", {"Id": str(idx)})
+        _sub_val(loc, "Time", f"{float(sec['start_beat']):.4f}")
+        _sub_val(loc, "Name", sec.get("label") or sec.get("role", "Section").title())
+        _sub_val(loc, "Annotation", sec.get("role", ""))
+        _sub_val(loc, "IsSongStart", "true" if idx == 0 else "false")
+
+    # MIDI Tracks + Automation Envelopes
+    tracks_el = ET.SubElement(live_set, "Tracks")
+    total_auto_points = 0
+    for idx, track in enumerate(tracks):
+        total_auto_points += _build_midi_track_xml(
+            tracks_el=tracks_el,
+            track_idx=idx,
+            track=track,
+            total_beats=total_beats,
+            automation=automation,
+            idgen=idgen,
+        )
+
+    # MainTrack with Tempo & 4/4 Time Signature
+    main_track = ET.SubElement(live_set, "MainTrack")
+    mt_dc = ET.SubElement(main_track, "DeviceChain")
+    mt_mixer = ET.SubElement(mt_dc, "Mixer")
+    tempo_el = ET.SubElement(mt_mixer, "Tempo")
+    _sub_val(tempo_el, "Manual", f"{bpm:.2f}")
+    ts_wrap = ET.SubElement(mt_mixer, "TimeSignatures")
+    rts = ET.SubElement(ts_wrap, "RemoteableTimeSignature", {"Id": "0"})
+    _sub_val(rts, "Numerator", "4")
+    _sub_val(rts, "Denominator", "4")
+
+    next_pid_el.set("Value", str(idgen.current + 10))
+
+    xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
+    with gzip.open(out_path, "wb") as gz:
+        gz.write(xml_bytes)
+
+    return {
+        "ok": True,
+        "path": str(out_path),
+        "tracks_written": len(tracks),
+        "automation_points": total_auto_points,
+        "locators_written": len(sections),
+        "bpm": round(bpm, 2),
+        "daw_target": "live",
+    }

@@ -1,0 +1,2327 @@
+/* HypnoMix Studio · Right-Side Generative AI Studio Sidebar (js/gen_sidebar.js)
+   Provides:
+     - Strict REAPER gate via GET /api/daw/remix/status (stays completely hidden for REAPER)
+     - 3-tab right sidebar: Transform (Song-to-Dubstep Remixer), Compose (Create bridge), Engines (Local Synth & AI palette)
+     - WebAudio preview audition for generated Dubstep drums, mono sub, wobble bass, atmospheric pad & risers
+     - 1-click Apply to HypnoMix Studio (editable MIDI tracks + clips + automation, undoable) and Export Ableton .als */
+(function () {
+  'use strict';
+
+  const HX = (window.HX = window.HX || {});
+  const FALLBACK_GENRES = [
+    { id: 'dubstep', label: 'Dubstep / EDM', enabled: true, coming_soon: false },
+    { id: 'house', label: 'House', enabled: false, coming_soon: true },
+    { id: 'dnb', label: 'Drum & Bass', enabled: false, coming_soon: true },
+    { id: 'lofi', label: 'Lo-Fi', enabled: false, coming_soon: true },
+    { id: 'synthwave', label: 'Synthwave', enabled: false, coming_soon: true },
+    { id: 'trap', label: 'Trap', enabled: false, coming_soon: true },
+    { id: 'ambient', label: 'Ambient', enabled: false, coming_soon: true },
+  ];
+
+  const FALLBACK_SUBSTYLES = [
+    {
+      id: 'melodic_chill',
+      label: 'Chill / Atmospheric Melodic Dubstep',
+      bpm: 140,
+      desc: '140 BPM half-time, lush pads, ValhallaSupermassive washout, smooth Reese/sub, 80% original preservation.',
+    },
+    {
+      id: 'deep_atmospheric',
+      label: 'Deep / Minimal Dubstep',
+      bpm: 140,
+      desc: '140 BPM, heavy mono sub-bass, sparse rim/snare, dark resonant filter sweeps.',
+    },
+    {
+      id: 'future_bass',
+      label: 'Future Bass / Melodic Drop',
+      bpm: 145,
+      desc: '145 BPM, supersaw chord swells, heavy sidechain pump, vocal-friendly melodic drop.',
+    },
+    {
+      id: 'heavy_brostep',
+      label: 'Heavy / Brostep',
+      bpm: 150,
+      desc: '150 BPM, aggressive mid-bass wobbles/growls, punchy snare, high-energy drops.',
+    },
+  ];
+
+  const ENGINE_MODES = [
+    { id: 'daw_native', label: 'DAW-Native (MIDI+FX)' },
+    { id: 'hybrid', label: 'Hybrid (DAW + AI FX)' },
+    { id: 'audio_accompaniment', label: 'Audio AI (ACE-Step)' },
+  ];
+
+  const WOBBLE_RATES = ['1/4', '1/8', '1/8T', 'Dynamic'];
+
+  const DRUM_GROOVE_MODES = [
+    {
+      id: 'match_user_drums',
+      label: 'Match User Drums',
+      desc: "Locks generated drums & sidechain to your drum track's transients & swing (best after running Drum Align first).",
+    },
+    {
+      id: 'ai_sets_groove',
+      label: 'AI Groove + Align',
+      desc: 'AI creates a fresh genre beat and aligns/carves your drum tracks during drops so they never clash.',
+    },
+  ];
+
+  const GENERATED_REMIX_TRACK_RX = /^(dubstep\s+drums|mono\s+sub-?bass|melodic\s+wobble\s+bass|wobble\s+bass|atmospheric\s+pad|risers?\s*(&|and)?\s*fx|ai\s+dubstep)/i;
+  const DRUM_TRACK_RX = /drum|kick|snare|hat|perc|kit|beat|tom|cym/i;
+  const VOCAL_TRACK_RX = /vox|vocal|lead|harm|choir|sing|backing/i;
+
+  const DEFAULT_SYNTHS = [
+    'Ableton Live 12 Suite',
+    'Surge XT',
+    'Equator2',
+    'ValhallaSupermassive',
+    'FILT-R',
+    'GATE-12',
+    'Vital',
+  ];
+
+  const DEFAULT_AI_MODELS = [
+    'ACE-Step 1.5',
+    'TangoFlux',
+    'Stable Audio Open',
+    'MusicGen-Melody',
+  ];
+
+  const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const SCALE_ID_TO_NAME = {
+    major: 'Major', minor: 'Minor', dorian: 'Dorian', phrygian: 'Phrygian',
+    lydian: 'Lydian', mixolydian: 'Mixolydian', harmonic_minor: 'Harmonic Minor',
+    pent_minor: 'Pentatonic Minor', pent_major: 'Pentatonic Major', blues: 'Blues',
+  };
+
+  const state = {
+    initialized: false,
+    allowed: false,
+    disabledForDaw: null,
+    activeDaw: 'ardour',
+    open: false,
+    tab: 'transform', // 'transform' | 'compose' | 'engines'
+    status: null,
+    busy: false,
+    busyLabel: '',
+    error: '',
+    notice: '',
+    exportResult: null,
+    blueprint: null,
+    remix: null,
+    auditioning: false,
+    prefs: {
+      genre: 'dubstep',
+      substyle: 'melodic_chill',
+      engine_mode: 'daw_native',
+      preserve_amount: 80,
+      keep_stems: {
+        vocals: true,
+        other: true,
+        bass: false,
+        drums: false,
+      },
+      target_bpm: 140,
+      conform_tempo: false,
+      drum_groove_mode: 'match_user_drums',
+      auto_sections: true,
+      risers_impacts: true,
+      filter_sweep_intensity: 75,
+      sidechain_pump: 65,
+      wobble_rate: 'Dynamic',
+      mpe_enabled: true,
+      grouped_alternatives: true,
+    },
+  };
+
+  let audioCtx = null;
+  let playTimers = [];
+  let activeNodes = [];
+  let keyListenerBound = false;
+  let initPromise = null;
+
+  /* ── DOM & API helpers ── */
+  function $(sel) {
+    return typeof document !== 'undefined' ? document.querySelector(sel) : null;
+  }
+
+  function h(tag, attrs, ...children) {
+    if (HX.h && typeof HX.h === 'function') return HX.h(tag, attrs, ...children);
+    const parts = tag.split('.');
+    const el = document.createElement(parts[0] || 'div');
+    if (parts.length > 1) el.className = parts.slice(1).join(' ');
+    if (attrs) {
+      for (const k in attrs) {
+        const v = attrs[k];
+        if (v == null || v === false) continue;
+        if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else if (k === 'text') el.textContent = v;
+        else if (k === 'html') el.innerHTML = v;
+        else el.setAttribute(k, v === true ? '' : String(v));
+      }
+    }
+    children.flat().forEach((c) => {
+      if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+    });
+    return el;
+  }
+
+  function authHeaders(extra) {
+    const hdrs = Object.assign({}, extra || {});
+    if (typeof window !== 'undefined' && window.HX_TOKEN && window.HX_TOKEN !== '__TOKEN__') {
+      hdrs['X-Hypnomix'] = window.HX_TOKEN;
+    }
+    return hdrs;
+  }
+
+  async function apiGet(url) {
+    if (HX.api && typeof HX.api.get === 'function') {
+      return HX.api.get(url);
+    }
+    if (typeof fetch !== 'function') throw new Error('fetch unavailable');
+    const res = await fetch(url, { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok && !data.disabled_for_daw) {
+      throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  async function apiPost(url, body) {
+    if (HX.api && typeof HX.api.post === 'function') {
+      return HX.api.post(url, body);
+    }
+    if (typeof fetch !== 'function') throw new Error('fetch unavailable');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  function getSessionContext() {
+    const S = HX.S || {};
+    const sess = S.session || {};
+    const bpm = Number.isFinite(sess.tempo) && sess.tempo > 0 ? Math.round(sess.tempo * 100) / 100 : 120;
+    let root = 'A';
+    let scale = 'Minor';
+    if (HX.getSongKey && typeof HX.getSongKey === 'function') {
+      const k = HX.getSongKey() || {};
+      if (typeof k.root === 'number') root = ROOTS[((k.root % 12) + 12) % 12] || 'A';
+      else if (typeof k.root === 'string' && k.root) root = k.root;
+      if (k.scaleId && SCALE_ID_TO_NAME[k.scaleId]) scale = SCALE_ID_TO_NAME[k.scaleId];
+      else if (typeof k.scale === 'string' && k.scale) scale = k.scale;
+    }
+    const beats = Number.isFinite(sess.lengthBeats) && sess.lengthBeats >= 16 ? sess.lengthBeats : 64;
+    const bars = Math.max(8, Math.min(128, Math.round(beats / 4)));
+    return {
+      bpm,
+      root,
+      scale,
+      bars,
+      session_name: sess.name || '',
+      audio_path: sess.audioPath || sess.sourcePath || '',
+      daw: state.activeDaw || 'ardour',
+    };
+  }
+
+  function normalizeGenres() {
+    const raw = state.status && state.status.genres;
+    if (!raw) return FALLBACK_GENRES;
+    if (Array.isArray(raw)) {
+      return raw.map((g) => ({
+        id: g.id || g.key || String(g),
+        label: g.label || g.name || g.id || String(g),
+        enabled: g.enabled !== false && !g.coming_soon,
+        coming_soon: !!g.coming_soon || g.enabled === false,
+        substyles: g.substyles || null,
+      }));
+    }
+    if (typeof raw === 'object') {
+      return Object.keys(raw).map((k) => {
+        const g = raw[k] || {};
+        return {
+          id: k,
+          label: g.label || g.name || k,
+          enabled: g.enabled !== false && !g.coming_soon,
+          coming_soon: !!g.coming_soon || g.enabled === false,
+          substyles: g.substyles || null,
+        };
+      });
+    }
+    return FALLBACK_GENRES;
+  }
+
+  function normalizeSubstyles() {
+    const genres = normalizeGenres();
+    const cur = genres.find((g) => g.id === state.prefs.genre);
+    const raw = cur && cur.substyles;
+    if (!raw) return FALLBACK_SUBSTYLES;
+    if (Array.isArray(raw) && raw.length) {
+      return raw.map((s) => ({
+        id: s.id || s.key,
+        label: s.label || s.name || s.id,
+        bpm: s.bpm || s.target_bpm || 140,
+        desc: s.description || s.desc || '',
+      }));
+    }
+    if (typeof raw === 'object' && Object.keys(raw).length) {
+      return Object.keys(raw).map((k) => {
+        const s = raw[k] || {};
+        return {
+          id: k,
+          label: s.label || s.name || k,
+          bpm: s.bpm || s.target_bpm || 140,
+          desc: s.description || s.desc || '',
+        };
+      });
+    }
+    return FALLBACK_SUBSTYLES;
+  }
+
+  function normalizePaletteEntries(raw, fallbackNames) {
+    if (!raw) {
+      return fallbackNames.map((name) => ({ name, available: false, detail: 'Not scanned' }));
+    }
+    if (Array.isArray(raw)) {
+      return raw.map((item) => {
+        if (typeof item === 'string') return { name: item, available: true, detail: 'Installed' };
+        const avail = !!(item.installed || item.available || item.ready || item.present);
+        return {
+          name: item.name || item.label || item.id || 'Unknown',
+          available: avail,
+          detail: item.detail || item.path || (avail ? 'Ready' : 'Not found'),
+        };
+      });
+    }
+    if (typeof raw === 'object') {
+      return Object.keys(raw).map((k) => {
+        const v = raw[k];
+        if (typeof v === 'boolean') {
+          return { name: k, available: v, detail: v ? 'Installed' : 'Not found' };
+        }
+        const avail = !!(v && (v.installed || v.available || v.ready || v.present));
+        return {
+          name: (v && (v.name || v.label)) || k,
+          available: avail,
+          detail: (v && (v.detail || v.status || v.path)) || (avail ? 'Ready' : 'Not found'),
+        };
+      });
+    }
+    return fallbackNames.map((name) => ({ name, available: false, detail: 'Not found' }));
+  }
+
+  /* ── Strict REAPER Gate & Visibility Sync ── */
+  function syncVisibility() {
+    const app = $('#app');
+    const sidebar = $('#genSidebar');
+    const tog = $('#togGenSidebar');
+    const viewItem = $('#btnViewToggleGenSidebar');
+
+    if (!state.allowed || state.disabledForDaw === 'reaper') {
+      state.open = false;
+      if (sidebar) sidebar.hidden = true;
+      if (tog) {
+        tog.hidden = true;
+        tog.classList.remove('on');
+        tog.setAttribute('aria-pressed', 'false');
+      }
+      if (viewItem) viewItem.hidden = true;
+      if (app) app.classList.remove('gen-open');
+      return;
+    }
+
+    if (tog) {
+      tog.hidden = false;
+      tog.classList.toggle('on', state.open);
+      tog.setAttribute('aria-pressed', state.open ? 'true' : 'false');
+    }
+    if (viewItem) {
+      viewItem.hidden = false;
+      viewItem.classList.toggle('on', state.open);
+    }
+    if (sidebar) sidebar.hidden = !state.open;
+    if (app) app.classList.toggle('gen-open', state.open);
+  }
+
+  function openSidebar() {
+    if (!state.allowed || state.disabledForDaw === 'reaper') return false;
+    state.open = true;
+    if (HX.prefs && HX.prefs.set) HX.prefs.set('genSidebarOpen', true);
+    syncVisibility();
+    render();
+    return true;
+  }
+
+  function closeSidebar() {
+    stopAudition(false);
+    state.open = false;
+    if (HX.prefs && HX.prefs.set) HX.prefs.set('genSidebarOpen', false);
+    syncVisibility();
+    return true;
+  }
+
+  function toggleSidebar() {
+    if (!state.allowed || state.disabledForDaw === 'reaper') return false;
+    return state.open ? closeSidebar() : openSidebar();
+  }
+
+  function setTab(tab) {
+    if (!['transform', 'compose', 'engines'].includes(tab)) return;
+    state.tab = tab;
+    render();
+  }
+
+  /* ── WebAudio Dubstep Preview Audition ── */
+  function stopAudition(closeCtx) {
+    playTimers.forEach((t) => clearTimeout(t));
+    playTimers = [];
+    activeNodes.forEach((n) => {
+      try { n.stop && n.stop(); n.disconnect && n.disconnect(); } catch (_) {}
+    });
+    activeNodes = [];
+    if (closeCtx && audioCtx) {
+      try { audioCtx.close(); } catch (_) {}
+      audioCtx = null;
+    }
+    if (state.auditioning) {
+      state.auditioning = false;
+      render();
+    }
+  }
+
+  function ensureAudioCtx() {
+    if (!audioCtx && typeof window !== 'undefined') {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try { audioCtx.resume(); } catch (_) {}
+    }
+    return audioCtx;
+  }
+
+  function midiToHz(m) {
+    return 440 * Math.pow(2, (m - 69) / 12);
+  }
+
+  function scheduleDrum(ctx, dest, pitch, when, vel) {
+    const g = (vel / 127) * 0.28;
+    if (pitch === 36) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(145, when);
+      osc.frequency.exponentialRampToValueAtTime(40, when + 0.14);
+      gain.gain.setValueAtTime(g * 1.45, when);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + 0.24);
+      osc.connect(gain); gain.connect(dest);
+      osc.start(when); osc.stop(when + 0.26);
+      activeNodes.push(osc, gain);
+    } else if (pitch === 38 || pitch === 39) {
+      const len = Math.floor(ctx.sampleRate * 0.16);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const flt = ctx.createBiquadFilter(); flt.type = 'bandpass'; flt.frequency.value = 1350;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(g * 1.0, when);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + 0.16);
+      src.connect(flt); flt.connect(gain); gain.connect(dest);
+      src.start(when); src.stop(when + 0.17);
+      activeNodes.push(src, flt, gain);
+    } else {
+      const dur = pitch === 49 ? 0.42 : 0.06;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.3));
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const flt = ctx.createBiquadFilter(); flt.type = 'highpass'; flt.frequency.value = 7200;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(g * 0.42, when);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + dur);
+      src.connect(flt); flt.connect(gain); gain.connect(dest);
+      src.start(when); src.stop(when + dur + 0.02);
+      activeNodes.push(src, flt, gain);
+    }
+  }
+
+  function scheduleSynthNote(ctx, dest, role, pitch, when, durSec, vel, bpm) {
+    const g = (vel / 127) * (role === 'sub' ? 0.28 : (role === 'wobble' ? 0.22 : 0.16));
+    const baseFreq = midiToHz(pitch);
+
+    if (role === 'sub' || role === 'wobble') {
+      const osc = ctx.createOscillator();
+      const flt = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.frequency.setValueAtTime(baseFreq, when);
+
+      if (role === 'sub') {
+        osc.type = 'sine';
+        flt.type = 'lowpass';
+        flt.frequency.setValueAtTime(140, when);
+      } else {
+        osc.type = 'sawtooth';
+        flt.type = 'lowpass';
+        const baseCut = 260 + (state.prefs.filter_sweep_intensity / 100) * 1400;
+        flt.frequency.setValueAtTime(baseCut, when);
+        flt.Q.value = 4.5;
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        const beatSec = 60 / (bpm || 140);
+        const div = state.prefs.wobble_rate === '1/4' ? 1 : (state.prefs.wobble_rate === '1/8T' ? 3 : 2);
+        lfo.frequency.value = div / beatSec;
+        lfoGain.gain.value = baseCut * 0.65;
+        lfo.connect(lfoGain); lfoGain.connect(flt.frequency);
+        lfo.start(when); lfo.stop(when + durSec + 0.05);
+        activeNodes.push(lfo, lfoGain);
+      }
+
+      gain.gain.setValueAtTime(0.001, when);
+      gain.gain.linearRampToValueAtTime(g, when + Math.min(0.04, durSec * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.001, when + Math.max(0.08, durSec));
+      osc.connect(flt); flt.connect(gain); gain.connect(dest);
+      osc.start(when); osc.stop(when + Math.max(0.1, durSec + 0.04));
+      activeNodes.push(osc, flt, gain);
+      return;
+    }
+
+    // Supersaw / Atmospheric Pad: 3 detuned sawtooth oscillators (+8 / 0 / -8 cents) through a sweeping low-pass filter
+    const flt = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    flt.type = 'lowpass';
+    flt.Q.value = 1.4;
+    const sweepStart = 620;
+    const sweepPeak = 2200 + (Number(state.prefs.filter_sweep_intensity || 75) / 100) * 2000;
+    flt.frequency.setValueAtTime(sweepStart, when);
+    flt.frequency.exponentialRampToValueAtTime(sweepPeak, when + Math.max(0.08, durSec * 0.65));
+    flt.frequency.exponentialRampToValueAtTime(Math.max(420, sweepStart * 0.9), when + Math.max(0.12, durSec));
+
+    gain.gain.setValueAtTime(0.001, when);
+    gain.gain.linearRampToValueAtTime(g * 0.42, when + Math.min(0.06, durSec * 0.28));
+    gain.gain.exponentialRampToValueAtTime(0.001, when + Math.max(0.1, durSec));
+    flt.connect(gain);
+    gain.connect(dest);
+    activeNodes.push(flt, gain);
+
+    const detunes = [-8, 0, 8];
+    detunes.forEach((cents) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(baseFreq, when);
+      if (osc.detune && typeof osc.detune.setValueAtTime === 'function') {
+        osc.detune.setValueAtTime(cents, when);
+      }
+      osc.connect(flt);
+      osc.start(when);
+      osc.stop(when + Math.max(0.12, durSec + 0.05));
+      activeNodes.push(osc);
+    });
+  }
+
+  function auditionRemix() {
+    if (state.auditioning) {
+      stopAudition(false);
+      return;
+    }
+    if (!state.remix || !Array.isArray(state.remix.tracks) || !state.remix.tracks.length) {
+      HX.toast && HX.toast('Build a remix first to audition', 1800);
+      return;
+    }
+    const ctx = ensureAudioCtx();
+    if (!ctx) {
+      HX.toast && HX.toast('WebAudio unavailable in this browser', 2000);
+      return;
+    }
+    stopAudition(false);
+    const bpm = Number(state.remix.target_bpm || state.remix.bpm || state.prefs.target_bpm || 140);
+    const secPerBeat = 60 / bpm;
+    const now = ctx.currentTime + 0.05;
+
+    // Jump to 2 bars before the first Drop so audition previews Buildup -> Drop (not just the quiet Intro)
+    const sections = state.remix.sections || (state.remix.blueprint && state.remix.blueprint.sections) || (state.blueprint && state.blueprint.sections) || [];
+    const dropSec = sections.find((s) => String(s.kind || s.role || s.label || s.name || '').toLowerCase().includes('drop'));
+    const dropStartBeat = dropSec
+      ? (dropSec.start_beat != null ? Number(dropSec.start_beat) : Number(dropSec.start_bar || 0) * 4)
+      : 0;
+    const previewStartBeat = Math.max(0, dropStartBeat >= 8 ? dropStartBeat - 8 : dropStartBeat);
+    const previewBeats = 24; // 6 bars: 2 bars buildup + 4 bars full drop
+    const previewEndBeat = previewStartBeat + previewBeats;
+
+    const master = ctx.createGain();
+    master.gain.value = 0.85;
+    master.connect(ctx.destination);
+    activeNodes.push(master);
+
+    // Synthesize white-noise filter riser sweep across the buildup window if risers are enabled
+    if (state.prefs.risers_impacts && dropStartBeat > previewStartBeat) {
+      const riserDur = Math.max(0.5, (dropStartBeat - previewStartBeat) * secPerBeat);
+      const len = Math.floor(ctx.sampleRate * riserDur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1);
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const flt = ctx.createBiquadFilter(); flt.type = 'bandpass'; flt.Q.value = 2.8;
+      flt.frequency.setValueAtTime(220, now);
+      flt.frequency.exponentialRampToValueAtTime(5400, now + riserDur);
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0.005, now);
+      rg.gain.exponentialRampToValueAtTime(0.18, now + riserDur);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + riserDur + 0.08);
+      src.connect(flt); flt.connect(rg); rg.connect(master);
+      src.start(now); src.stop(now + riserDur + 0.1);
+      activeNodes.push(src, flt, rg);
+    }
+
+    state.remix.tracks.forEach((tr) => {
+      const name = String(tr.name || tr.role || '').toLowerCase();
+      const isDrum = name.includes('drum') || tr.role === 'drums';
+      const role = name.includes('sub') ? 'sub' : (name.includes('wobble') || name.includes('bass') ? 'wobble' : 'pad');
+      (tr.notes || []).forEach((n) => {
+        const st = Number(n.start || 0);
+        if (st < previewStartBeat || st >= previewEndBeat) return;
+        const when = now + (st - previewStartBeat) * secPerBeat;
+        const durSec = Math.max(0.08, Number(n.dur || 0.5) * secPerBeat);
+        const vel = Number(n.vel || 100);
+        const pitch = Number(n.pitch || 60);
+        if (isDrum) scheduleDrum(ctx, master, pitch, when, vel);
+        else scheduleSynthNote(ctx, master, role, pitch, when, durSec, vel, bpm);
+      });
+    });
+
+    state.auditioning = true;
+    render();
+    const totalMs = Math.round(previewBeats * secPerBeat * 1000) + 250;
+    playTimers.push(setTimeout(() => stopAudition(false), totalMs));
+  }
+
+  /* ── Backend Actions ── */
+  async function refreshStatus() {
+    try {
+      const data = await apiGet('/api/daw/remix/status');
+      state.status = data || {};
+      state.activeDaw = data.active_daw || 'ardour';
+      state.disabledForDaw = data.disabled_for_daw || null;
+      state.allowed = !(data.disabled_for_daw === 'reaper' || data.allowed === false);
+
+      if (data.default_substyle && !state.initialized) {
+        state.prefs.substyle = data.default_substyle;
+      }
+      if (data.defaults && !state.initialized) {
+        if (Number.isFinite(data.defaults.target_bpm)) state.prefs.target_bpm = data.defaults.target_bpm;
+        if (Number.isFinite(data.defaults.preserve_amount)) state.prefs.preserve_amount = data.defaults.preserve_amount;
+      }
+      if (state.allowed && !state.initialized) {
+        const savedOpen = HX.prefs && HX.prefs.get ? !!HX.prefs.get('genSidebarOpen', false) : false;
+        state.open = savedOpen;
+      }
+      state.initialized = true;
+      syncVisibility();
+      if (state.open) render();
+      return data;
+    } catch (err) {
+      // Fail closed if status endpoint explicitly fails — keep sidebar hidden until allowed
+      state.status = null;
+      state.allowed = false;
+      syncVisibility();
+      return null;
+    }
+  }
+
+  function isGeneratedRemixTrack(tr) {
+    if (!tr) return false;
+    if (String(tr.id || '').startsWith('gen_remix_')) return true;
+    if (GENERATED_REMIX_TRACK_RX.test(String(tr.name || '').trim())) return true;
+    if (Array.isArray(tr.clips) && tr.clips.length > 0 && tr.clips.every((c) => c && c.generated)) return true;
+    return false;
+  }
+
+  function classifyAudioTrack(tr) {
+    const name = String((tr && tr.name) || '');
+    if (DRUM_TRACK_RX.test(name)) return 'drum';
+    if (VOCAL_TRACK_RX.test(name)) return 'vocal';
+    return 'harmonic';
+  }
+
+  function _resolveSessionRelativePath(sess, rawPath) {
+    const p = String(rawPath || '').trim();
+    if (!p) return '';
+    if (/[\\/]/.test(p)) return p;
+    const folder = String((sess && sess.folder) || '').replace(/[\\/]+$/, '');
+    if (!folder) return p;
+    const sep = folder.includes('\\') ? '\\' : '/';
+    const sessName = String((sess && sess.name) || '').replace(/\.ardour$/i, '').trim();
+    if (sessName) return folder + sep + 'interchange' + sep + sessName + sep + 'audiofiles' + sep + p;
+    return folder + sep + 'audiofiles' + sep + p;
+  }
+
+  async function collectSessionAudioSources() {
+    const S = HX.S || {};
+    const sess = S.session || {};
+    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    const bpm = Number.isFinite(sess.tempo) && sess.tempo > 0 ? Math.round(sess.tempo * 100) / 100 : 120;
+    const harmonic_paths = [];
+    const drum_paths = [];
+    const vocal_paths = [];
+    const seen = new Set();
+    const canQueryRegion = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+    let regionQueries = 0;
+
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const tr = tracks[ti];
+      if (!tr || isGeneratedRemixTrack(tr)) continue;
+      const trType = String(tr.type || '').toLowerCase();
+      if (trType === 'midi' || trType === 'bus' || trType === 'master' || trType === 'return') continue;
+      const clips = Array.isArray(tr.clips) ? tr.clips : [];
+      if (!clips.length) continue;
+
+      const bucket = classifyAudioTrack(tr);
+      const targetArr = bucket === 'drum' ? drum_paths : (bucket === 'vocal' ? vocal_paths : harmonic_paths);
+
+      for (let ci = 0; ci < clips.length; ci++) {
+        const clip = clips[ci];
+        if (!clip || clip.generated) continue;
+        let path = String(clip.sourcePath || clip.filePath || clip.source || '').trim();
+        if ((!path || !/[\\/]/.test(path)) && canQueryRegion && clip.id != null && regionQueries < 8) {
+          regionQueries += 1;
+          try {
+            const info = await HX.mcp.call('region_get_info', { regionId: String(clip.id) }, { quiet: true });
+            if (info) {
+              const found = info.sourcePath
+                || info.filePath
+                || (info.audio && (info.audio.sourcePath || info.audio.filePath))
+                || '';
+              if (found) path = String(found).trim();
+            }
+          } catch (_) {}
+        }
+        path = _resolveSessionRelativePath(sess, path);
+        if (!path) continue;
+        const startBeat = Number.isFinite(Number(clip.start)) ? Number(clip.start) : 0;
+        const start_sec = Math.round(((Math.max(0, startBeat) * 60) / Math.max(40, bpm)) * 1000) / 1000;
+        const key = bucket + '|' + path + '|' + start_sec;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        targetArr.push({
+          path,
+          start_sec,
+          name: String(tr.name || clip.name || ''),
+        });
+      }
+    }
+
+    return { harmonic_paths, drum_paths, vocal_paths, bpm };
+  }
+
+  function buildPayload() {
+    const ctx = getSessionContext();
+    const bp = state.blueprint || {};
+    return {
+      genre: state.prefs.genre,
+      substyle: state.prefs.substyle,
+      engine_mode: state.prefs.engine_mode,
+      preserve_amount: Number(state.prefs.preserve_amount),
+      keep_stems: Object.assign({}, state.prefs.keep_stems),
+      target_bpm: Number(state.prefs.target_bpm) || 140,
+      conform_tempo: !!state.prefs.conform_tempo,
+      drum_groove_mode: state.prefs.drum_groove_mode || 'match_user_drums',
+      auto_sections: !!state.prefs.auto_sections,
+      risers_impacts: !!state.prefs.risers_impacts,
+      filter_sweep_intensity: Number(state.prefs.filter_sweep_intensity),
+      sidechain_pump: Number(state.prefs.sidechain_pump),
+      wobble_rate: state.prefs.wobble_rate,
+      mpe_enabled: !!state.prefs.mpe_enabled,
+      grouped_alternatives: !!state.prefs.grouped_alternatives,
+      bpm: bp.bpm || ctx.bpm,
+      root: bp.root || ctx.root,
+      scale: bp.scale || ctx.scale,
+      bars: bp.bars || ctx.bars,
+      sections: bp.sections || undefined,
+      chords: bp.chords || undefined,
+      bar_chords: bp.bar_chords || undefined,
+      drum_groove: bp.drum_groove || undefined,
+      audio_path: ctx.audio_path || undefined,
+      daw: state.activeDaw || 'ardour',
+      daw_target: state.activeDaw === 'live' ? 'ableton' : 'studio',
+    };
+  }
+
+  async function analyzeSong() {
+    if (!state.allowed || state.busy) return null;
+    state.busy = true;
+    state.busyLabel = 'Scanning session audio & harmony…';
+    state.error = '';
+    state.notice = '';
+    render();
+    try {
+      const ctx = getSessionContext();
+      const sources = await collectSessionAudioSources();
+      const realBpm = sources.bpm || ctx.bpm;
+      const res = await apiPost('/api/daw/remix/analyze', {
+        bpm: realBpm,
+        target_bpm: Number(state.prefs.target_bpm) || 140,
+        conform_tempo: !!state.prefs.conform_tempo,
+        root: ctx.root,
+        scale: ctx.scale,
+        bars: ctx.bars,
+        audio_path: ctx.audio_path || undefined,
+        harmonic_paths: sources.harmonic_paths,
+        drum_paths: sources.drum_paths,
+        vocal_paths: sources.vocal_paths.length ? sources.vocal_paths : undefined,
+        auto_sections: !!state.prefs.auto_sections,
+        daw: state.activeDaw || 'ardour',
+      });
+      state.blueprint = res.blueprint || res;
+      const scannedTag = state.blueprint.detected_from_audio ? ' (Audio-Scanned)' : '';
+      state.notice = 'Analyzed ' + (state.blueprint.bars || ctx.bars) + ' bars · '
+        + (state.blueprint.root || ctx.root) + ' ' + (state.blueprint.scale || ctx.scale)
+        + ' @ ' + (state.blueprint.bpm || realBpm) + ' BPM' + scannedTag + '.';
+      return state.blueprint;
+    } catch (err) {
+      state.error = err && err.message ? err.message : 'Analysis failed';
+      return null;
+    } finally {
+      state.busy = false;
+      state.busyLabel = '';
+      render();
+    }
+  }
+
+  async function buildRemix() {
+    if (!state.allowed || state.busy) return null;
+    stopAudition(false);
+    state.busy = true;
+    state.busyLabel = 'Building Dubstep remix…';
+    state.error = '';
+    state.notice = '';
+    state.exportResult = null;
+    render();
+    try {
+      const res = await apiPost('/api/daw/remix/build', buildPayload());
+      state.remix = res;
+      if (res.blueprint && !state.blueprint) state.blueprint = res.blueprint;
+      const trCount = Array.isArray(res.tracks) ? res.tracks.length : 0;
+      state.notice = 'Built ' + trCount + ' editable MIDI track' + (trCount === 1 ? '' : 's')
+        + ' (' + state.prefs.substyle + ' · ' + (res.target_bpm || state.prefs.target_bpm) + ' BPM).';
+      return res;
+    } catch (err) {
+      state.error = err && err.message ? err.message : 'Remix build failed';
+      return null;
+    } finally {
+      state.busy = false;
+      state.busyLabel = '';
+      render();
+    }
+  }
+
+  function _notesToEngineEvents(notes, defaultChannel) {
+    const chFallback = Math.max(1, Math.min(16, Math.round(Number(defaultChannel || 1))));
+    const out = [];
+    (notes || []).forEach((n) => {
+      const startBeat = Math.max(0, Number(n.start != null ? n.start : (n.t || 0)));
+      const zeroBar = Math.floor(startBeat / 4 + 1e-9);
+      const bar = zeroBar + 1;
+      const rem = Math.max(0, startBeat - zeroBar * 4);
+      const b = Math.round((1 + rem) * 1000) / 1000;
+      const pitch = Math.max(0, Math.min(127, Math.round(Number(n.pitch != null ? n.pitch : 60))));
+      const vel = Math.max(1, Math.min(127, Math.round(Number(n.vel != null ? n.vel : 96))));
+      const dur = Math.max(0.0625, Math.round(Number(n.dur != null ? n.dur : (n.len || 0.5)) * 1000) / 1000);
+      const channel = typeof n.channel === 'number'
+        ? Math.max(1, Math.min(16, Math.round(n.channel)))
+        : chFallback;
+      out.push({ bar, b, n: pitch, v: vel, l: dur, channel });
+    });
+    out.sort((a, b) => (a.bar - b.bar) || (a.b - b.b));
+    return out;
+  }
+
+  function _escapeRx(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function _findAvailablePlugin(availList, patterns) {
+    if (!Array.isArray(availList) || !availList.length) return null;
+    for (let pi = 0; pi < patterns.length; pi++) {
+      const rx = patterns[pi];
+      const hit = availList.find((p) => rx.test(String(p.name || p.label || '')));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function _findPluginByName(availList, pluginName) {
+    if (!pluginName || !Array.isArray(availList) || !availList.length) return null;
+    const norm = String(pluginName).trim();
+    if (!norm) return null;
+    const exactRx = new RegExp('^' + _escapeRx(norm) + '$', 'i');
+    const flexRx = new RegExp(_escapeRx(norm).replace(/[\s-]+/g, '[\\s-]*'), 'i');
+    return availList.find((p) => exactRx.test(String(p.name || p.label || '')))
+      || availList.find((p) => flexRx.test(String(p.name || p.label || '')))
+      || null;
+  }
+
+  function _findPluginFromPalette(availList, selectedChain, roleKeys, fallbackPatterns) {
+    if (selectedChain && typeof selectedChain === 'object') {
+      for (let i = 0; i < roleKeys.length; i++) {
+        const entry = selectedChain[roleKeys[i]];
+        const pname = entry && (entry.plugin || entry.name);
+        if (pname) {
+          const hit = _findPluginByName(availList, pname);
+          if (hit) return hit;
+        }
+      }
+    }
+    return _findAvailablePlugin(availList, fallbackPatterns || []);
+  }
+
+  function _resolveTrackId(res) {
+    if (!res || typeof res !== 'object') return null;
+    if (res.trackId != null) return res.trackId;
+    if (res.track_id != null) return res.track_id;
+    if (res.id != null) return res.id;
+    if (res.routeId != null) return res.routeId;
+    if (res.route_id != null) return res.route_id;
+    if (res.track && res.track.id != null) return res.track.id;
+    if (res.route && res.route.id != null) return res.route.id;
+    if (res.created && res.created.route && res.created.route.id != null) return res.created.route.id;
+    if (res.created && Array.isArray(res.created.routes) && res.created.routes[0] && res.created.routes[0].id != null) {
+      return res.created.routes[0].id;
+    }
+    return null;
+  }
+
+  function _resolveProcessorId(res) {
+    if (!res || typeof res !== 'object') return null;
+    if (res.instrument && res.instrument.processorId != null) return res.instrument.processorId;
+    if (res.instrument && res.instrument.processor_id != null) return res.instrument.processor_id;
+    if (res.processorId != null) return res.processorId;
+    if (res.processor_id != null) return res.processor_id;
+    if (res.created && res.created.instrument && res.created.instrument.processorId != null) {
+      return res.created.instrument.processorId;
+    }
+    if (res.created && res.created.instrument && res.created.instrument.processor_id != null) {
+      return res.created.instrument.processor_id;
+    }
+    return null;
+  }
+
+  function _warnPush(warnings, msg) {
+    warnings.push(msg);
+    if (HX.log && typeof HX.log === 'function') HX.log('warn', 'genSidebar · ' + msg);
+  }
+
+  async function _fetchDrumKit(warnings) {
+    const preferred = (state.prefs.substyle === 'heavy_brostep' || state.prefs.substyle === 'future_bass')
+      ? 'gen:kit:punchy'
+      : 'gen:kit:dub';
+    const candidates = [preferred, 'gen:kit:clean'];
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        const info = await apiPost('/api/daw/sounds/kit', { id: candidates[i] });
+        if (info && info.path) return info;
+      } catch (_) {}
+    }
+    // Fallback: discover a built-in kit id from GET /api/daw/sounds or POST /api/daw/sounds/list
+    try {
+      const cat = await apiGet('/api/daw/sounds').catch(() => apiPost('/api/daw/sounds/list', {}));
+      const items = (cat && (cat.items || cat.kits || cat.drums)) || [];
+      const kitItem = Array.isArray(items)
+        ? items.find((it) => it && typeof it.id === 'string' && it.id.startsWith('gen:kit:'))
+        : null;
+      const info = await apiPost('/api/daw/sounds/kit', kitItem ? { id: kitItem.id } : {});
+      if (info && info.path) return info;
+    } catch (err) {
+      _warnPush(warnings, 'Drum kit lookup failed: ' + (err && err.message ? err.message : String(err)));
+    }
+    return null;
+  }
+
+  async function _addEnginePlugin(trackId, plugin, warnings, label) {
+    if (!plugin || !trackId || !HX.mcp || !HX.mcp.call) return null;
+    try {
+      if (plugin.pluginId) {
+        return await HX.mcp.call('plugin_add_by_plugin_id', { id: String(trackId), pluginId: plugin.pluginId }, { quiet: true });
+      }
+      if (plugin.uniqueId) {
+        return await HX.mcp.call('plugin_add_by_unique_id', { id: String(trackId), uniqueId: plugin.uniqueId, type: plugin.type || 'vst3' }, { quiet: true });
+      }
+    } catch (err) {
+      const pname = plugin.name || plugin.label || plugin.pluginId || 'plugin';
+      _warnPush(warnings, 'FX ' + pname + (label ? ' on ' + label : '') + ': ' + (err && err.message ? err.message : String(err)));
+    }
+    return null;
+  }
+
+  async function _writeEngineAutomation(trackId, trRole, curves, bpm, warnings, trName) {
+    if (!trackId || !curves || !HX.mcp || !HX.mcp.call) return 0;
+    const secPerBeat = 60 / Math.max(40, Number(bpm || 140));
+    let written = 0;
+
+    // 1. Discover automatable controls on the newly created track (filter cutoff, reverb mix, gain)
+    let controls = [];
+    try {
+      const lst = await HX.mcp.call('automation_list', { track_id: String(trackId) }, { quiet: true });
+      controls = (lst && (lst.controls || lst.lanes || lst.items)) || [];
+    } catch (err) {
+      _warnPush(warnings, 'automation_list on ' + (trName || trackId) + ': ' + (err && err.message ? err.message : String(err)));
+      controls = [];
+    }
+
+    const pickControlObj = (regex) => {
+      const hit = controls.find((c) => {
+        const label = String((c && (c.name || c.label || c.param || c.control || c.id)) || c || '');
+        return regex.test(label);
+      });
+      if (!hit) return null;
+      if (typeof hit === 'string') return { control: hit, min: null, max: null };
+      return {
+        control: hit.control || hit.id || hit.key || null,
+        min: typeof hit.min === 'number' ? hit.min : null,
+        max: typeof hit.max === 'number' ? hit.max : null,
+      };
+    };
+
+    const writeCurve = async (ctrlObj, rawPoints, transformFn) => {
+      const controlName = typeof ctrlObj === 'string' ? ctrlObj : (ctrlObj && ctrlObj.control);
+      if (!controlName || !Array.isArray(rawPoints) || rawPoints.length < 2) return;
+      const cMin = (ctrlObj && typeof ctrlObj.min === 'number') ? ctrlObj.min : null;
+      const cMax = (ctrlObj && typeof ctrlObj.max === 'number') ? ctrlObj.max : null;
+      const pts = rawPoints
+        .map((pt) => {
+          const beat = Number(pt.beat != null ? pt.beat : pt.time || 0);
+          const tSec = Math.round(Math.max(0, beat * secPerBeat) * 1000) / 1000;
+          let val = transformFn ? transformFn(Number(pt.value || 0), cMin, cMax) : Number(pt.value || 0);
+          if (cMin != null && val < cMin) val = cMin;
+          if (cMax != null && val > cMax) val = cMax;
+          return { time: tSec, value: Math.round(val * 10000) / 10000 };
+        })
+        .sort((a, b) => a.time - b.time);
+      // Deduplicate identical timestamps
+      const uniq = [];
+      pts.forEach((p) => {
+        if (!uniq.length || Math.abs(uniq[uniq.length - 1].time - p.time) > 0.002) uniq.push(p);
+      });
+      if (uniq.length < 2) return;
+      try {
+        await HX.mcp.call('automation_write', {
+          track_id: String(trackId),
+          control: controlName,
+          points: uniq,
+          mode: 'replace-all',
+          curve: 'linear',
+          state: 'play',
+          guard: false,
+          force: true,
+        }, { quiet: true });
+        written += 1;
+      } catch (err) {
+        _warnPush(warnings, 'automation_write (' + controlName + ') on ' + (trName || trackId) + ': ' + (err && err.message ? err.message : String(err)));
+      }
+    };
+
+    // Filter cutoff sweep on Wobble Bass, Pad, or Drums (prefer Hypnomix Filter / FILT-R over synth internal filter)
+    if (curves.filter_cutoff_hz && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
+      const cutoffCtrl = pickControlObj(/hypnomix\s*filter.*freq|filt-?r.*cutoff|auto\s*filter.*freq/i)
+        || pickControlObj(/cutoff|freq(uency)?/i);
+      if (cutoffCtrl) {
+        await writeCurve(cutoffCtrl, curves.filter_cutoff_hz, (hz, cMin, cMax) => {
+          const clampedHz = Math.max(80, Math.min(18000, hz));
+          if (cMax != null && cMax <= 1.05 && (cMin == null || cMin >= 0)) {
+            const norm = (Math.log(clampedHz) - Math.log(40)) / (Math.log(18000) - Math.log(40));
+            return Math.max(0.05, Math.min(1, norm));
+          }
+          return clampedHz;
+        });
+      }
+    }
+    // Riser gain swell on Risers & FX track
+    if (curves.riser_gain && trRole === 'riser') {
+      await writeCurve('gain', curves.riser_gain, (v) => {
+        const clamped = Math.max(0.02, Math.min(1.0, v));
+        return Math.round((20 * Math.log10(clamped) - 2) * 100) / 100;
+      });
+    }
+    // Sidechain pump / dynamic ducking on Pad & Wobble Bass (clean audible pocket: -2 dB to -12 dB)
+    if (curves.sidechain_duck_db && (trRole === 'pad' || trRole === 'wobble')) {
+      await writeCurve('gain', curves.sidechain_duck_db, (db) => Math.round((Math.max(-12, Math.min(0, db)) - 2) * 100) / 100);
+    }
+    // Reverb wash mix on Pad / Risers (prefer ValhallaSupermassive / Reverb Mix over synth internal mix)
+    if (curves.reverb_wash_send && (trRole === 'pad' || trRole === 'riser')) {
+      const mixCtrl = pickControlObj(/supermassive.*mix|reverb.*mix/i)
+        || pickControlObj(/\bmix\b|wet|dry\/wet/i);
+      if (mixCtrl) {
+        await writeCurve(mixCtrl, curves.reverb_wash_send, (v, cMin, cMax) => {
+          const clamped = Math.max(0, Math.min(1, v));
+          if (cMax != null && cMax > 2) return clamped * cMax;
+          return clamped;
+        });
+      }
+    }
+    return written;
+  }
+
+  function applyToStudio() {
+    if (!state.allowed) return 0;
+    const S = HX.S;
+    if (!state.remix || !Array.isArray(state.remix.tracks) || !state.remix.tracks.length) {
+      state.error = 'Build a remix first before applying to HypnoMix Studio.';
+      render();
+      return 0;
+    }
+    if (!S || !S.session) {
+      state.error = 'No active HypnoMix Studio session to receive tracks.';
+      render();
+      return 0;
+    }
+    stopAudition(false);
+    const bars = state.remix.bars
+      || (state.remix.blueprint && state.remix.blueprint.bars)
+      || (state.blueprint && state.blueprint.bars)
+      || 32;
+    const targetBpm = Number(state.remix.target_bpm || state.prefs.target_bpm || S.session.tempo || 140);
+    const automation = state.remix.automation || state.remix.automation_curves || {};
+    const paletteReport = (state.remix && state.remix.palette_report)
+      || (state.status && state.status.palette_report)
+      || null;
+    const selectedChain = (paletteReport && paletteReport.recommendation && paletteReport.recommendation.selected_chain) || null;
+
+    // ── Live hypnomix-engine path: create REAL MIDI tracks, load real synths/drums/FX, import MIDI & automation ──
+    const hasLiveEngine = !!(
+      HX.mcp &&
+      HX.mcp.connected &&
+      typeof HX.mcp.call === 'function' &&
+      (!HX.mcp.tools || HX.mcp.tools.includes('track_add_midi'))
+    );
+
+    if (hasLiveEngine) {
+      return (async () => {
+        state.busy = true;
+        state.busyLabel = 'Creating real MIDI tracks, synths & automation in Studio…';
+        state.error = '';
+        state.notice = '';
+        render();
+        const warnings = [];
+        try {
+          // 1. Query available plugins from live engine
+          let availPlugins = [];
+          try {
+            const pl = await HX.mcp.call('plugin_list_available', {}, { quiet: true });
+            availPlugins = (pl && (pl.plugins || pl.items || (Array.isArray(pl) ? pl : []))) || [];
+          } catch (err) {
+            _warnPush(warnings, 'plugin_list_available: ' + (err && err.message ? err.message : String(err)));
+          }
+
+          // Strictly split instruments vs audio FX so FX plugins (e.g. BassRift) are NEVER passed as track_add_midi instruments
+          const availInstruments = availPlugins.filter((p) => p && p.isInstrument !== false);
+          const availFx = availPlugins.filter((p) => p && p.isInstrument !== true);
+
+          // Prefer smart palette selections from palette_report.recommendation.selected_chain
+          const synthPad = _findPluginFromPalette(availInstruments, selectedChain, ['chords_pad', 'lead_arp'], [/equator\s*2/i, /strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /reasonable\s*synth/i]);
+          const synthEquator = _findAvailablePlugin(availInstruments, [/equator\s*2/i]);
+          const synthStrobe = _findAvailablePlugin(availInstruments, [/strobe\s*2/i]);
+          const synthSub = _findPluginFromPalette(availInstruments, selectedChain, ['sub_bass'], [/strobe\s*2/i, /six\s*sines/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /dexed/i, /reasonable\s*synth/i]);
+          const synthWobble = _findPluginFromPalette(availInstruments, selectedChain, ['mid_bass', 'sub_bass'], [/strobe\s*2/i, /surge\s*xt/i, /vital/i, /ob-?xd/i, /equator\s*2/i, /dexed/i, /reasonable\s*synth/i]);
+          const synthDrumsFallback = _findAvailablePlugin(availInstruments, [/roli\s*studio\s*drums/i, /ace\s*fluid\s*synth/i, /bloom\s*drum/i]);
+          const fxBassSplit = _findPluginFromPalette(availFx, selectedChain, ['color_fx'], [/bass\s*rift/i]);
+          const fxFilter = _findPluginFromPalette(availFx, selectedChain, ['filter_fx'], [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i, /volcano/i]);
+          const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/valhalla\s*supermassive/i, /valhalla\s*vintage/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
+          const fxGate = _findPluginFromPalette(availFx, selectedChain, ['sidechain_fx'], [/gate-?12/i, /shaperbox/i, /lfotool/i, /kickstart/i]);
+
+          // Pre-fetch valid built-in drum kit SF2 (gen:kit:dub / gen:kit:punchy / gen:kit:clean)
+          const drumKitInfo = await _fetchDrumKit(warnings);
+
+          let createdCount = 0;
+          let importedCount = 0;
+          let fxCount = 0;
+          let autoCount = 0;
+          let groupCount = 0;
+
+          for (let idx = 0; idx < state.remix.tracks.length; idx++) {
+            const tr = state.remix.tracks[idx];
+            const trName = tr.name || ('AI Dubstep ' + (idx + 1));
+            try {
+              const low = String(trName + ' ' + (tr.role || '')).toLowerCase();
+              const isDrum = low.includes('drum') || tr.role === 'drums';
+              const trRole = isDrum ? 'drums'
+                : low.includes('sub') ? 'sub'
+                : (low.includes('wobble') || low.includes('bass')) ? 'wobble'
+                : (low.includes('riser') || low.includes('fx')) ? 'riser'
+                : 'pad';
+
+              const isMpeTrack = !isDrum && trRole !== 'sub' && (
+                (tr.mpe && tr.mpe.enabled) ||
+                (!!state.prefs.mpe_enabled && (trRole === 'pad' || trRole === 'wobble' || trRole === 'riser'))
+              );
+
+              // Resolve ranked option list (up to 3 distinct installed synths/kits) when grouped_alternatives is enabled
+              const rawOpts = (state.prefs.grouped_alternatives && Array.isArray(tr.options) && tr.options.length > 1)
+                ? tr.options
+                : null;
+              const resolvedOpts = [];
+              const seenInstIds = new Set();
+
+              if (rawOpts) {
+                for (let oi = 0; oi < rawOpts.length; oi++) {
+                  const opt = rawOpts[oi] || {};
+                  const instName = String(opt.instrument || '');
+                  if (isDrum && instName.startsWith('gen:kit:')) {
+                    let kInfo = drumKitInfo;
+                    if (!kInfo || instName !== (state.prefs.substyle === 'heavy_brostep' ? 'gen:kit:punchy' : 'gen:kit:dub')) {
+                      try { kInfo = await apiPost('/api/daw/sounds/kit', { id: instName }); } catch (_) {}
+                    }
+                    if (kInfo && kInfo.path && !seenInstIds.has(kInfo.path)) {
+                      seenInstIds.add(kInfo.path);
+                      const iArg = typeof kInfo.instrument === 'string'
+                        ? kInfo.instrument
+                        : (kInfo.instrument && (kInfo.instrument.uri || kInfo.instrument.pluginId || kInfo.instrument.name));
+                      resolvedOpts.push({
+                        label: opt.label || kInfo.name || instName,
+                        instrumentArg: iArg,
+                        sf2Path: kInfo.path,
+                        muted: resolvedOpts.length > 0,
+                        isMpe: false,
+                      });
+                    }
+                  } else {
+                    const hit = _findPluginByName(availInstruments, instName);
+                    const key = hit && (hit.pluginId || hit.name);
+                    if (hit && key && !seenInstIds.has(key)) {
+                      seenInstIds.add(key);
+                      resolvedOpts.push({
+                        label: opt.label || hit.name,
+                        instrumentArg: key,
+                        sf2Path: null,
+                        muted: resolvedOpts.length > 0,
+                        isMpe: isMpeTrack && /equator|vital|surge|strobe/i.test(String(hit.name || '')),
+                      });
+                    }
+                  }
+                }
+              }
+
+              // Fallback to single best instrument when no multi-option group resolved
+              if (!resolvedOpts.length) {
+                let instrumentArg = undefined;
+                if (isDrum) {
+                  if (drumKitInfo && drumKitInfo.instrument) {
+                    instrumentArg = typeof drumKitInfo.instrument === 'string'
+                      ? drumKitInfo.instrument
+                      : (drumKitInfo.instrument.uri || drumKitInfo.instrument.pluginId || drumKitInfo.instrument.name);
+                  } else if (synthDrumsFallback) {
+                    instrumentArg = synthDrumsFallback.pluginId || synthDrumsFallback.name;
+                  }
+                } else if (isMpeTrack && trRole === 'wobble' && synthStrobe) {
+                  instrumentArg = synthStrobe.pluginId || synthStrobe.name;
+                } else if (isMpeTrack && synthEquator) {
+                  instrumentArg = synthEquator.pluginId || synthEquator.name;
+                } else if (trRole === 'sub' && synthSub) {
+                  instrumentArg = synthSub.pluginId || synthSub.name;
+                } else if (trRole === 'wobble' && synthWobble) {
+                  instrumentArg = synthWobble.pluginId || synthWobble.name;
+                } else if (synthPad) {
+                  instrumentArg = synthPad.pluginId || synthPad.name;
+                }
+                resolvedOpts.push({
+                  label: '',
+                  instrumentArg,
+                  sf2Path: (isDrum && drumKitInfo && drumKitInfo.path) ? drumKitInfo.path : null,
+                  muted: false,
+                  isMpe: isMpeTrack,
+                });
+              }
+
+              const memberIds = [];
+              for (let oi = 0; oi < resolvedOpts.length; oi++) {
+                const opt = resolvedOpts[oi];
+                const fullName = resolvedOpts.length > 1 && opt.label
+                  ? (trName + ' · ' + opt.label + (oi === 0 ? ' ★' : ''))
+                  : trName;
+
+                const addArgs = { name: fullName };
+                if (opt.instrumentArg) addArgs.instrument = String(opt.instrumentArg);
+                const res = await HX.mcp.call('track_add_midi', addArgs);
+                let tid = _resolveTrackId(res);
+                if (tid == null) {
+                  try {
+                    const tl = await HX.mcp.call('tracks_list', {}, { quiet: true });
+                    const list = (tl && (tl.tracks || tl.routes || tl.items || (Array.isArray(tl) ? tl : []))) || [];
+                    for (let li = list.length - 1; li >= 0; li--) {
+                      if (list[li] && String(list[li].name || '') === fullName) {
+                        tid = _resolveTrackId(list[li]);
+                        if (tid != null) break;
+                      }
+                    }
+                  } catch (err) {
+                    _warnPush(warnings, 'tracks_list fallback for ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                  }
+                }
+                if (tid == null) {
+                  _warnPush(warnings, 'Could not resolve track ID for ' + fullName);
+                  continue;
+                }
+                createdCount += 1;
+                memberIds.push(String(tid));
+
+                // Load drum kit SF2 onto the drum track's soundfont player
+                if (opt.sf2Path) {
+                  const pid = _resolveProcessorId(res);
+                  if (pid != null) {
+                    try {
+                      await HX.mcp.call('sf2_load', { track_id: String(tid), processor_id: String(pid), path: opt.sf2Path }, { quiet: true });
+                    } catch (err) {
+                      _warnPush(warnings, 'sf2_load on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                    }
+                  } else {
+                    _warnPush(warnings, 'Drum track ' + fullName + ' missing processor_id for sf2_load');
+                  }
+                }
+
+                // Enable MPE (Lower Zone, 15 member channels, 48-semitone bend) on Equator2 / Vital / MPE tracks
+                if (opt.isMpe && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mpe'))) {
+                  const mpeCfg = (tr.mpe && typeof tr.mpe === 'object') ? tr.mpe : {};
+                  try {
+                    await HX.mcp.call('track_set_mpe', {
+                      track_id: String(tid),
+                      zone: mpeCfg.zone || 'lower',
+                      members: Number(mpeCfg.members || 15),
+                      member_bend_range: Number(mpeCfg.member_bend_range || 48),
+                      global_bend_range: Number(mpeCfg.global_bend_range || 2),
+                    }, { quiet: true });
+                  } catch (err) {
+                    _warnPush(warnings, 'track_set_mpe on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                  }
+                }
+
+                // Import all generated MIDI notes as a real region on the track (matching pianoroll.js payload)
+                const midiCh = isDrum ? 10 : 1;
+                const events = _notesToEngineEvents(tr.notes, midiCh);
+                if (events.length) {
+                  const maxEventBar = events.reduce((m, e) => Math.max(m, e.bar || 1), 1);
+                  const endBar = Math.max(bars + 1, maxEventBar + 1);
+                  try {
+                    await HX.mcp.call('midi_note_import_json_to_new_region_bbt', {
+                      trackId: String(tid),
+                      name: fullName + ' · ' + state.prefs.substyle,
+                      startBar: 1,
+                      startBeat: 1,
+                      endBar,
+                      endBeat: 1,
+                      midi: {
+                        ticks_per_quarter: 960,
+                        time_signature: '4/4',
+                        channel_base: 'one',
+                        channel: midiCh,
+                        is_drum_mode: isDrum,
+                        midi_events: events,
+                      },
+                    });
+                    importedCount += 1;
+                  } catch (err) {
+                    _warnPush(warnings, 'MIDI import on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                  }
+                }
+
+                // Add real FX plugins (Bass splitter, Filter sweeps, Atmospheric Reverb, Sidechain Gate)
+                if (trRole === 'wobble' && fxBassSplit) {
+                  if (await _addEnginePlugin(tid, fxBassSplit, warnings, fullName)) fxCount += 1;
+                }
+                if (fxFilter && (trRole === 'wobble' || trRole === 'pad' || trRole === 'drums')) {
+                  if (await _addEnginePlugin(tid, fxFilter, warnings, fullName)) fxCount += 1;
+                }
+                if (fxReverb && (trRole === 'pad' || trRole === 'riser' || (trRole === 'wobble' && state.prefs.substyle === 'melodic_chill'))) {
+                  if (await _addEnginePlugin(tid, fxReverb, warnings, fullName)) fxCount += 1;
+                }
+                if (fxGate && Number(state.prefs.sidechain_pump || 0) >= 25 && (trRole === 'pad' || trRole === 'wobble')) {
+                  const gAdded = await _addEnginePlugin(tid, fxGate, warnings, fullName);
+                  if (gAdded) {
+                    fxCount += 1;
+                    const gIdx = gAdded.pluginIndex != null ? gAdded.pluginIndex : gAdded.index;
+                    if (gIdx != null && HX.mcp && HX.mcp.call) {
+                      try {
+                        await HX.mcp.call('plugin_set_parameter_by_index_value', { id: String(tid), pluginIndex: Number(gIdx), parameterIndex: 0, value: 0.35 }, { quiet: true });
+                      } catch (_) {}
+                    }
+                  }
+                }
+
+                // Write real automation curves (filter sweeps, risers, sidechain ducking, reverb wash)
+                autoCount += await _writeEngineAutomation(tid, trRole, tr.automation || automation, targetBpm, warnings, fullName);
+
+                // Mute alternative options (optIdx > 0) so only the #1 best option plays by default
+                if (opt.muted && (!HX.mcp.tools || HX.mcp.tools.includes('track_set_mute'))) {
+                  try {
+                    await HX.mcp.call('track_set_mute', { id: String(tid), mute: true }, { quiet: true });
+                  } catch (err) {
+                    _warnPush(warnings, 'track_set_mute on ' + fullName + ': ' + (err && err.message ? err.message : String(err)));
+                  }
+                }
+              }
+
+              // Wrap multi-option tracks into a foldable Group Track folder
+              if (memberIds.length > 1 && (!HX.mcp.tools || HX.mcp.tools.includes('group_create'))) {
+                try {
+                  await HX.mcp.call('group_create', {
+                    name: tr.group_name || ('AI · ' + trName),
+                    track_ids: memberIds,
+                  }, { quiet: true });
+                  groupCount += 1;
+                } catch (err) {
+                  _warnPush(warnings, 'group_create for ' + trName + ': ' + (err && err.message ? err.message : String(err)));
+                }
+              }
+            } catch (trErr) {
+              _warnPush(warnings, trName + ' failed: ' + (trErr && trErr.message ? trErr.message : String(trErr)));
+            }
+          }
+
+          // Apply non-destructive drop ducking / HPF carving to existing user drum tracks in AI Groove + Align mode
+          let carvedDrumsCount = 0;
+          const alignPlan = state.remix && state.remix.user_drum_align_plan;
+          if (state.prefs.drum_groove_mode === 'ai_sets_groove' && alignPlan) {
+            const existingTracks = Array.isArray(S.session.tracks) ? S.session.tracks : [];
+            const userDrumTracks = existingTracks.filter((tr) => {
+              if (!tr || isGeneratedRemixTrack(tr)) return false;
+              const trType = String(tr.type || '').toLowerCase();
+              if (trType === 'midi' || trType === 'bus' || trType === 'master' || trType === 'return') return false;
+              return classifyAudioTrack(tr) === 'drum' && tr.id != null;
+            });
+
+            if (userDrumTracks.length) {
+              const secPerBeat = 60 / Math.max(40, targetBpm);
+              const duckDb = Number.isFinite(Number(alignPlan.duck_db_during_drop))
+                ? Number(alignPlan.duck_db_during_drop)
+                : -6.0;
+              const sections = state.remix.sections
+                || (state.remix.blueprint && state.remix.blueprint.sections)
+                || (state.blueprint && state.blueprint.sections)
+                || [];
+              const dropSections = sections.filter((s) =>
+                String((s && (s.kind || s.role || s.type || s.name || s.label)) || '').toLowerCase().includes('drop')
+              );
+
+              const duckPts = [];
+              if (dropSections.length) {
+                dropSections.forEach((ds) => {
+                  const stBeat = ds.start_beat != null ? Number(ds.start_beat) : Math.max(0, (Number(ds.start_bar || 1) - 1) * 4);
+                  const enBeat = ds.end_beat != null ? Number(ds.end_beat) : Math.max(stBeat + 4, Number(ds.end_bar || 1) * 4);
+                  const stSec = Math.round(Math.max(0, stBeat * secPerBeat) * 1000) / 1000;
+                  const enSec = Math.round(Math.max(stSec + 0.1, enBeat * secPerBeat) * 1000) / 1000;
+                  const preSec = Math.round(Math.max(0, stSec - 0.05) * 1000) / 1000;
+                  const postSec = Math.round((enSec + 0.05) * 1000) / 1000;
+                  if (preSec < stSec) duckPts.push({ time: preSec, value: 0 });
+                  duckPts.push({ time: stSec, value: duckDb });
+                  duckPts.push({ time: enSec, value: duckDb });
+                  duckPts.push({ time: postSec, value: 0 });
+                });
+              } else {
+                const totalSec = Math.round(Math.max(4, bars * 4 * secPerBeat) * 1000) / 1000;
+                duckPts.push({ time: 0, value: duckDb }, { time: totalSec, value: duckDb });
+              }
+              duckPts.sort((a, b) => a.time - b.time);
+              const uniqDuck = [];
+              duckPts.forEach((p) => {
+                if (!uniqDuck.length || Math.abs(uniqDuck[uniqDuck.length - 1].time - p.time) > 0.002) uniqDuck.push(p);
+              });
+
+              const hpfPlugin = Number(alignPlan.hpf_hz_during_drop || 0) > 0
+                ? _findAvailablePlugin(availFx, [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i])
+                : null;
+
+              for (let udi = 0; udi < userDrumTracks.length; udi++) {
+                const uTr = userDrumTracks[udi];
+                let carvedThis = false;
+                if (uniqDuck.length >= 2) {
+                  try {
+                    await HX.mcp.call('automation_write', {
+                      track_id: String(uTr.id),
+                      control: 'gain',
+                      points: uniqDuck,
+                      mode: 'replace-all',
+                      curve: 'linear',
+                      state: 'play',
+                      guard: false,
+                      force: true,
+                    }, { quiet: true });
+                    autoCount += 1;
+                    carvedThis = true;
+                  } catch (err) {
+                    _warnPush(warnings, 'User drum drop ducking on ' + (uTr.name || uTr.id) + ': ' + (err && err.message ? err.message : String(err)));
+                  }
+                }
+                if (hpfPlugin) {
+                  const hasFilterAlready = Array.isArray(uTr.devices)
+                    && uTr.devices.some((d) => /filter|filt-?r|eq/i.test(String((d && d.name) || d || '')));
+                  if (!hasFilterAlready) {
+                    if (await _addEnginePlugin(uTr.id, hpfPlugin, warnings, uTr.name || String(uTr.id))) {
+                      fxCount += 1;
+                      carvedThis = true;
+                    }
+                  }
+                }
+                if (carvedThis) carvedDrumsCount += 1;
+              }
+            }
+          }
+
+          if (typeof HX.loadFromEngine === 'function') {
+            await HX.loadFromEngine();
+          }
+          let msg = 'Added ' + createdCount + ' live MIDI track' + (createdCount === 1 ? '' : 's')
+            + ' (' + importedCount + ' MIDI clip' + (importedCount === 1 ? '' : 's')
+            + ', ' + fxCount + ' FX plugins, ' + autoCount + ' automation lane' + (autoCount === 1 ? '' : 's')
+            + (carvedDrumsCount ? ', carved ' + carvedDrumsCount + ' user drum track' + (carvedDrumsCount === 1 ? '' : 's') : '')
+            + ') to your session! Hit Space to play with your song.';
+          if (warnings.length) {
+            const shown = warnings.slice(0, 3).join('; ');
+            const more = warnings.length > 3 ? ' (+' + (warnings.length - 3) + ' more)' : '';
+            msg += ' Warnings: ' + shown + more;
+          }
+          state.notice = msg;
+          if (HX.toast) HX.toast(state.notice, warnings.length ? 5200 : 3600);
+          return createdCount;
+        } catch (err) {
+          state.error = 'Engine apply failed: ' + (err && err.message ? err.message : String(err));
+          if (HX.log && typeof HX.log === 'function') HX.log('warn', 'genSidebar · ' + state.error);
+          return 0;
+        } finally {
+          state.busy = false;
+          state.busyLabel = '';
+          render();
+        }
+      })();
+    }
+
+    // ── Offline / Mock fallback (when engine is not connected) ──
+    const tracks = S.session.tracks || (S.session.tracks = []);
+    const startBeat = 0;
+    const clipLen = bars * 4;
+    const prevTempo = S.session.tempo;
+    const addedTracks = [];
+
+    state.remix.tracks.forEach((tr, idx) => {
+      const tid = 'gen_remix_' + Date.now() + '_' + idx;
+      const cid = 'gen_clip_' + Date.now() + '_' + idx;
+      const notes = (tr.notes || []).map((n, ni) => ({
+        id: cid + '_n' + ni,
+        pitch: n.pitch,
+        start: n.start,
+        dur: n.dur,
+        vel: n.vel,
+      }));
+      const clip = {
+        id: cid,
+        name: (tr.name || 'Remix Track') + ' · ' + state.prefs.substyle,
+        start: startBeat,
+        len: clipLen,
+        gainDb: 0,
+        color: tr.color || '#8b7ae6',
+        notes,
+        generated: {
+          genre: state.prefs.genre,
+          substyle: state.prefs.substyle,
+          bpm: targetBpm,
+          engine_mode: state.prefs.engine_mode,
+        },
+      };
+      const devices = (tr.devices || tr.recommended_devices || []).map((d, di) => ({
+        id: tid + '_dev_' + di,
+        name: typeof d === 'string' ? d : (d.name || 'Synth'),
+        type: (typeof d === 'object' && d.type) || 'instrument',
+        bypass: false,
+      }));
+      addedTracks.push({
+        id: tid,
+        name: tr.name || ('Remix ' + (idx + 1)),
+        type: 'midi',
+        color: tr.color || '#8b7ae6',
+        faderDb: -5.0,
+        pan: 0,
+        mute: false,
+        solo: false,
+        arm: false,
+        height: 60,
+        meter: { l: -60, r: -60, pk: -60, clip: false },
+        sends: (S.session.returns || []).map((r, ri) => ({ index: ri, name: r.name, db: ri === 0 ? -16 : -22 })),
+        devices,
+        clips: [clip],
+        automation: tr.automation || automation,
+        slots: [],
+      });
+    });
+
+    const doApply = () => {
+      addedTracks.forEach((t) => tracks.push(t));
+      if (state.prefs.conform_tempo && Number.isFinite(targetBpm) && targetBpm > 0) {
+        S.session.tempo = targetBpm;
+        const tEl = $('#tempo');
+        if (tEl) tEl.textContent = targetBpm.toFixed(2);
+      }
+      if (!S.session.lengthBeats || S.session.lengthBeats < startBeat + clipLen + 16) {
+        S.session.lengthBeats = startBeat + clipLen + 16;
+      }
+      if (HX.select && addedTracks[0]) HX.select(addedTracks[0].id);
+      if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+      if (HX.mountMixer) HX.mountMixer();
+      if (HX.mountSession) HX.mountSession();
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.emit) {
+        HX.emit('session-light');
+        HX.emit('select');
+      }
+    };
+
+    const doUndo = () => {
+      addedTracks.forEach((t) => {
+        const i = tracks.indexOf(t);
+        if (i >= 0) tracks.splice(i, 1);
+      });
+      if (Number.isFinite(prevTempo)) {
+        S.session.tempo = prevTempo;
+        const tEl = $('#tempo');
+        if (tEl) tEl.textContent = prevTempo.toFixed(2);
+      }
+      if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+      if (HX.mountMixer) HX.mountMixer();
+      if (HX.mountSession) HX.mountSession();
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.emit) HX.emit('session-light');
+    };
+
+    doApply();
+    if (S.history) {
+      S.history.push({
+        label: 'Remix: ' + state.prefs.substyle + ' (' + addedTracks.length + ' tracks)',
+        undo: doUndo,
+        redo: doApply,
+      });
+      S.future = [];
+      if (HX.syncUndoRedo) HX.syncUndoRedo();
+      if (HX.emit) HX.emit('history');
+    }
+
+    state.error = '';
+    state.notice = 'Applied ' + addedTracks.length + ' editable MIDI track'
+      + (addedTracks.length === 1 ? '' : 's') + ' to HypnoMix Studio (⌘Z to undo).';
+    if (HX.toast) HX.toast(state.notice, 2600);
+    render();
+    return addedTracks.length;
+  }
+
+  async function exportAls() {
+    if (!state.allowed || state.busy) return null;
+    state.busy = true;
+    state.busyLabel = 'Exporting Ableton Live .als…';
+    state.error = '';
+    render();
+    try {
+      const payload = buildPayload();
+      payload.daw_target = 'live';
+      if (state.remix) payload.remix = state.remix;
+      const res = await apiPost('/api/daw/remix/export_als', payload);
+      state.exportResult = res;
+      state.notice = 'Exported Ableton Live project (.als).';
+      if (HX.toast) HX.toast('Saved Ableton .als: ' + (res.path || 'done'), 3000);
+      return res;
+    } catch (err) {
+      state.error = err && err.message ? err.message : 'Ableton .als export failed';
+      return null;
+    } finally {
+      state.busy = false;
+      state.busyLabel = '';
+      render();
+    }
+  }
+
+  const ROLE_LABELS = {
+    sub_bass: 'Sub Bass',
+    mid_bass: 'Mid / Wobble Bass',
+    chords_pad: 'Chords / Pad',
+    lead_arp: 'Lead / Arp',
+    drums: 'Drums',
+    filter_fx: 'Filter FX',
+    space_fx: 'Space / Reverb',
+    sidechain_fx: 'Sidechain Pump',
+    color_fx: 'Bass Split / Color',
+  };
+
+  function humanizeRole(role) {
+    if (!role) return 'General';
+    const key = String(role).toLowerCase();
+    if (ROLE_LABELS[key]) return ROLE_LABELS[key];
+    return key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  function getPaletteReport() {
+    if (state.remix && state.remix.palette_report) return state.remix.palette_report;
+    if (state.status && state.status.palette_report) return state.status.palette_report;
+    return null;
+  }
+
+  function getCurrentGenreLabel() {
+    const genres = normalizeGenres();
+    const cur = genres.find((g) => g.id === state.prefs.genre);
+    return (cur && cur.label) || state.prefs.genre || 'Dubstep / EDM';
+  }
+
+  function renderTierBadge(tier) {
+    const t = String(tier || 'stock').toLowerCase();
+    if (t === 'licensed' || t === 'commercial' || t === 'pro') {
+      return h('span.gs-badge.licensed', { 'data-tier': 'licensed' }, 'Licensed VST');
+    }
+    if (t === 'free' || t === 'oss' || t === 'open_source') {
+      return h('span.gs-badge.free', { 'data-tier': 'free' }, 'Free / OSS');
+    }
+    return h('span.gs-badge.stock', { 'data-tier': 'stock' }, 'Stock');
+  }
+
+  function isSafeExternalUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+  }
+
+  function formatChordProgression(bp) {
+    if (!bp || typeof bp !== 'object') return '';
+    let rawLabels = [];
+    if (Array.isArray(bp.bar_chords) && bp.bar_chords.length) {
+      rawLabels = bp.bar_chords.map((bc) => {
+        if (typeof bc === 'string') return bc.trim();
+        if (!bc || typeof bc !== 'object') return '';
+        if (String(bc.quality || '').toLowerCase() === 'rest') return '—';
+        return String(bc.label || '').trim();
+      }).filter(Boolean);
+    } else if (Array.isArray(bp.chords) && bp.chords.length) {
+      rawLabels = bp.chords.map((c) => String(c || '').trim()).filter(Boolean);
+    }
+    if (!rawLabels.length) return '';
+
+    // Collapse consecutive identical chords into a compact progression preview
+    const nonRest = rawLabels.some((lbl) => lbl !== '—' && lbl.toLowerCase() !== 'rest');
+    const compact = [];
+    rawLabels.forEach((lbl) => {
+      const clean = (lbl.toLowerCase() === 'rest') ? '—' : lbl;
+      if (nonRest && !compact.length && clean === '—') return;
+      if (!compact.length || compact[compact.length - 1] !== clean) {
+        compact.push(clean);
+      }
+    });
+    if (!compact.length) return '';
+    const maxShown = 12;
+    const shown = compact.slice(0, maxShown).join(' → ');
+    return compact.length > maxShown ? (shown + ' …') : shown;
+  }
+
+  function formatDrumGrooveSummary(bp) {
+    const dg = bp && bp.drum_groove;
+    if (!dg || !dg.has_user_drums) return '';
+    let kicks = Number.isFinite(Number(dg.total_kicks)) ? Number(dg.total_kicks) : 0;
+    let snares = Number.isFinite(Number(dg.total_snares)) ? Number(dg.total_snares) : 0;
+    if (!kicks && !snares && Array.isArray(dg.bars)) {
+      dg.bars.forEach((b) => {
+        if (b && Array.isArray(b.kicks)) kicks += b.kicks.length;
+        if (b && Array.isArray(b.snares)) snares += b.snares.length;
+      });
+    }
+    return 'User drums: ' + kicks + ' kick' + (kicks === 1 ? '' : 's') + ', '
+      + snares + ' snare' + (snares === 1 ? '' : 's') + ' detected';
+  }
+
+  /* ── Render Views ── */
+  function renderTransformTab() {
+    const genres = normalizeGenres();
+    const substyles = normalizeSubstyles();
+    const activeSub = substyles.find((s) => s.id === state.prefs.substyle) || substyles[0];
+    const frag = h('div.gs-tab-body');
+
+    // 1. Genre & Sub-Style card
+    const genreSel = h('select.gs-select', {
+      id: 'gsGenre',
+      'aria-label': 'Target Genre',
+      onchange: (e) => {
+        state.prefs.genre = e.target.value;
+        render();
+      },
+    }, genres.map((g) => h('option', {
+      value: g.id,
+      disabled: !g.enabled,
+      selected: g.id === state.prefs.genre,
+    }, g.enabled ? g.label : (g.label + ' — Coming after Dubstep testing'))));
+
+    const subSel = h('select.gs-select', {
+      id: 'gsSubstyle',
+      'aria-label': 'Dubstep Sub-Style',
+      onchange: (e) => {
+        state.prefs.substyle = e.target.value;
+        const found = substyles.find((s) => s.id === state.prefs.substyle);
+        if (found && found.bpm) state.prefs.target_bpm = found.bpm;
+        render();
+      },
+    }, substyles.map((s) => h('option', {
+      value: s.id,
+      selected: s.id === state.prefs.substyle,
+    }, s.label)));
+
+    const engineSeg = h('div.gs-seg.gs-seg-3', { role: 'radiogroup', 'aria-label': 'Engine Mode' },
+      ENGINE_MODES.map((m) => h('button.gs-seg-btn' + (state.prefs.engine_mode === m.id ? '.on' : ''), {
+        type: 'button',
+        'data-engine-mode': m.id,
+        'aria-pressed': state.prefs.engine_mode === m.id ? 'true' : 'false',
+        onclick: () => { state.prefs.engine_mode = m.id; render(); },
+      }, m.label)));
+
+    frag.append(h('div.gs-card', null,
+      h('div.gs-card-h', null, h('span', null, 'Genre & Style')),
+      h('div.gs-field', null,
+        h('label.gs-label', { for: 'gsGenre' }, 'Genre'),
+        genreSel),
+      h('div.gs-field', null,
+        h('label.gs-label', { for: 'gsSubstyle' }, 'Sub-Style'),
+        subSel,
+        activeSub && activeSub.desc ? h('div.gs-hint', null, activeSub.desc) : null),
+      h('div.gs-field', null,
+        h('span.gs-label', null, 'Engine Mode'),
+        engineSeg)));
+
+    // 2. Original Instrumentation card
+    const stemDefs = [
+      { key: 'vocals', label: 'Vocals' },
+      { key: 'other', label: 'Melody / Other' },
+      { key: 'bass', label: 'Original Bass' },
+      { key: 'drums', label: 'Original Drums' },
+    ];
+    frag.append(h('div.gs-card', null,
+      h('div.gs-card-h', null,
+        h('span', null, 'Original Instrumentation'),
+        h('span.gs-val', { id: 'gsPreserveVal' }, state.prefs.preserve_amount + '%')),
+      h('div.gs-field', null,
+        h('label.gs-label', { for: 'gsPreserve' }, 'Preserve Original'),
+        h('input.gs-range', {
+          id: 'gsPreserve',
+          type: 'range',
+          min: '0',
+          max: '100',
+          step: '5',
+          value: String(state.prefs.preserve_amount),
+          oninput: (e) => {
+            state.prefs.preserve_amount = Number(e.target.value);
+            const v = $('#gsPreserveVal');
+            if (v) v.textContent = state.prefs.preserve_amount + '%';
+          },
+        })),
+      h('div.gs-stems', { role: 'group', 'aria-label': 'Keep Original Stems' },
+        stemDefs.map((st) => {
+          const on = !!state.prefs.keep_stems[st.key];
+          return h('button.gs-stem-btn' + (on ? '.on' : ''), {
+            type: 'button',
+            'data-stem': st.key,
+            'aria-pressed': on ? 'true' : 'false',
+            onclick: () => {
+              state.prefs.keep_stems[st.key] = !state.prefs.keep_stems[st.key];
+              render();
+            },
+          }, h('span', null, st.label), h('i.gs-stem-dot', { 'aria-hidden': 'true' }));
+        }))));
+
+    // 3. Dubstep Feel & Transitions card
+    const wobbleSeg = h('div.gs-seg.gs-seg-4', { role: 'radiogroup', 'aria-label': 'Wobble LFO Rate' },
+      WOBBLE_RATES.map((rate) => h('button.gs-seg-btn' + (state.prefs.wobble_rate === rate ? '.on' : ''), {
+        type: 'button',
+        'data-wobble-rate': rate,
+        'aria-pressed': state.prefs.wobble_rate === rate ? 'true' : 'false',
+        onclick: () => { state.prefs.wobble_rate = rate; render(); },
+      }, rate)));
+
+    const activeGrooveMode = DRUM_GROOVE_MODES.find((m) => m.id === state.prefs.drum_groove_mode) || DRUM_GROOVE_MODES[0];
+    const drumGrooveSeg = h('div.gs-seg.gs-seg-2', {
+      id: 'gsDrumGrooveMode',
+      role: 'radiogroup',
+      'aria-label': 'Drum Groove Sync',
+    }, DRUM_GROOVE_MODES.map((m) => h('button.gs-seg-btn' + (activeGrooveMode.id === m.id ? '.on' : ''), {
+      type: 'button',
+      'data-drum-groove-mode': m.id,
+      'aria-pressed': activeGrooveMode.id === m.id ? 'true' : 'false',
+      onclick: () => { state.prefs.drum_groove_mode = m.id; render(); },
+    }, m.label)));
+
+    frag.append(h('div.gs-card', null,
+      h('div.gs-card-h', null, h('span', null, 'Dubstep Feel & Transitions')),
+      h('div.gs-field', null,
+        h('span.gs-label', null, 'Drum Groove Sync'),
+        drumGrooveSeg,
+        h('div.gs-hint', { id: 'gsDrumGrooveHint' }, activeGrooveMode.desc)),
+      h('div.gs-field-row', null,
+        h('label.gs-label', { for: 'gsTargetBpm' }, 'Target BPM'),
+        h('input.gs-input.gs-input-bpm', {
+          id: 'gsTargetBpm',
+          type: 'number',
+          min: '60',
+          max: '200',
+          step: '1',
+          value: String(state.prefs.target_bpm),
+          onchange: (e) => {
+            const v = Math.max(60, Math.min(200, Number(e.target.value) || 140));
+            state.prefs.target_bpm = v;
+            e.target.value = String(v);
+          },
+        })),
+      h('label.gs-check', null,
+        h('input', {
+          id: 'gsConformTempo',
+          type: 'checkbox',
+          checked: state.prefs.conform_tempo,
+          onchange: (e) => { state.prefs.conform_tempo = !!e.target.checked; },
+        }),
+        h('span', null, 'Conform Tempo to Target BPM')),
+      h('label.gs-check', null,
+        h('input', {
+          id: 'gsAutoSections',
+          type: 'checkbox',
+          checked: state.prefs.auto_sections,
+          onchange: (e) => { state.prefs.auto_sections = !!e.target.checked; },
+        }),
+        h('span', null, 'Auto-Detect Sections (Verse→Build→Drop)')),
+      h('label.gs-check', null,
+        h('input', {
+          id: 'gsRisersImpacts',
+          type: 'checkbox',
+          checked: state.prefs.risers_impacts,
+          onchange: (e) => { state.prefs.risers_impacts = !!e.target.checked; },
+        }),
+        h('span', null, 'Risers & Impacts')),
+      h('label.gs-check', null,
+        h('input', {
+          id: 'gsMpeEnabled',
+          type: 'checkbox',
+          checked: !!state.prefs.mpe_enabled,
+          onchange: (e) => { state.prefs.mpe_enabled = !!e.target.checked; },
+        }),
+        h('span', null, 'MPE Expressive Clips (Equator2 / Vital)')),
+      h('label.gs-check', null,
+        h('input', {
+          id: 'gsGroupedAlts',
+          type: 'checkbox',
+          checked: !!state.prefs.grouped_alternatives,
+          onchange: (e) => { state.prefs.grouped_alternatives = !!e.target.checked; },
+        }),
+        h('span', null, 'Group Synth Alternatives (A/B Folders)')),
+      h('div.gs-field', null,
+        h('div.gs-field-row', null,
+          h('label.gs-label', { for: 'gsFilterSweep' }, 'Filter Sweeps'),
+          h('span.gs-val', { id: 'gsFilterSweepVal' }, state.prefs.filter_sweep_intensity + '%')),
+        h('input.gs-range', {
+          id: 'gsFilterSweep',
+          type: 'range',
+          min: '0',
+          max: '100',
+          step: '5',
+          value: String(state.prefs.filter_sweep_intensity),
+          oninput: (e) => {
+            state.prefs.filter_sweep_intensity = Number(e.target.value);
+            const v = $('#gsFilterSweepVal');
+            if (v) v.textContent = state.prefs.filter_sweep_intensity + '%';
+          },
+        })),
+      h('div.gs-field', null,
+        h('div.gs-field-row', null,
+          h('label.gs-label', { for: 'gsSidechainPump' }, 'Sidechain Pump'),
+          h('span.gs-val', { id: 'gsSidechainPumpVal' }, state.prefs.sidechain_pump + '%')),
+        h('input.gs-range', {
+          id: 'gsSidechainPump',
+          type: 'range',
+          min: '0',
+          max: '100',
+          step: '5',
+          value: String(state.prefs.sidechain_pump),
+          oninput: (e) => {
+            state.prefs.sidechain_pump = Number(e.target.value);
+            const v = $('#gsSidechainPumpVal');
+            if (v) v.textContent = state.prefs.sidechain_pump + '%';
+          },
+        })),
+      h('div.gs-field', null,
+        h('span.gs-label', null, 'Wobble LFO Rate'),
+        wobbleSeg)));
+
+    // 4. Actions & Target DAW Output card
+    const hasRemix = !!(state.remix && Array.isArray(state.remix.tracks) && state.remix.tracks.length);
+    frag.append(h('div.gs-card', null,
+      h('div.gs-card-h', null, h('span', null, 'Actions & DAW Output')),
+      h('div.gs-actions', null,
+        h('button.gs-btn', {
+          id: 'gsBtnAnalyze',
+          type: 'button',
+          disabled: state.busy,
+          onclick: () => analyzeSong(),
+        }, 'Analyze Song'),
+        h('button.gs-btn.primary', {
+          id: 'gsBtnBuild',
+          type: 'button',
+          disabled: state.busy,
+          onclick: () => buildRemix(),
+        }, 'Build Remix')),
+      h('div.gs-actions', null,
+        h('button.gs-btn' + (state.auditioning ? '.playing' : ''), {
+          id: 'gsBtnAudition',
+          type: 'button',
+          disabled: state.busy || !hasRemix,
+          onclick: () => auditionRemix(),
+        }, state.auditioning ? '■ Stop Preview' : '▶ Audition'),
+        h('button.gs-btn.ai', {
+          id: 'gsBtnApplyStudio',
+          type: 'button',
+          disabled: state.busy || !hasRemix,
+          onclick: () => applyToStudio(),
+        }, 'Apply to Studio')),
+      h('div.gs-actions-full', null,
+        h('button.gs-btn', {
+          id: 'gsBtnExportAls',
+          type: 'button',
+          disabled: state.busy,
+          onclick: () => exportAls(),
+        }, 'Export Ableton .als'))));
+
+    // Status / Error / Export feedback
+    if (state.busy && state.busyLabel) {
+      frag.append(h('div.gs-banner', { role: 'status' }, state.busyLabel));
+    }
+    if (state.error) {
+      frag.append(h('div.gs-banner.err', { id: 'gsError', role: 'alert' }, state.error));
+    }
+    if (state.notice) {
+      frag.append(h('div.gs-banner.ok', { id: 'gsNotice', role: 'status' }, state.notice));
+    }
+    if (state.exportResult && state.exportResult.path) {
+      frag.append(h('div.gs-banner.ok', { id: 'gsExportBanner' },
+        h('strong', null, 'Saved Ableton Live Set (.als)'),
+        h('span.gs-path', null, state.exportResult.path),
+        h('div.gs-hint', null,
+          (state.exportResult.tracks_written || 0) + ' tracks · '
+          + (state.exportResult.automation_points || 0) + ' automation points')));
+    }
+
+    // Blueprint summary (Detected Key, Real BPM, Audio-Scanned badge, Chord Progression & User Drum Groove)
+    if (state.blueprint) {
+      const bp = state.blueprint;
+      const chordPreview = formatChordProgression(bp);
+      const drumGrooveText = formatDrumGrooveSummary(bp);
+      const bpBpm = bp.bpm || (getSessionContext().bpm);
+      const hasSections = Array.isArray(bp.sections) && bp.sections.length > 0;
+      if (hasSections || chordPreview || drumGrooveText || bp.root || bp.detected_from_audio) {
+        frag.append(h('div.gs-card', { id: 'gsBlueprintCard' },
+          h('div.gs-card-h', null,
+            h('span', null, 'Scanned Song Blueprint'),
+            bp.detected_from_audio
+              ? h('span.gs-badge.scanned', { id: 'gsAudioScannedBadge' }, 'Audio-Scanned')
+              : null),
+          h('div.gs-field-row', { id: 'gsBlueprintKeyBpm' },
+            h('span.gs-val', null, (bp.root || 'A') + ' ' + (bp.scale || 'Minor') + ' · ' + bpBpm + ' BPM'),
+            bp.bars ? h('span.gs-track-meta', null, bp.bars + ' bars') : null),
+          chordPreview
+            ? h('div.gs-chord-preview', { id: 'gsChordPreview' }, chordPreview)
+            : null,
+          drumGrooveText
+            ? h('div.gs-groove-summary', { id: 'gsDrumGrooveSummary' }, drumGrooveText)
+            : null,
+          hasSections
+            ? h('div.gs-chips', null,
+              bp.sections.map((sec) => {
+                const name = String(sec.name || sec.type || 'Section');
+                const cls = name.toLowerCase().includes('drop') ? '.drop'
+                  : (name.toLowerCase().includes('build') ? '.buildup' : '');
+                const range = (sec.start_bar != null && sec.end_bar != null)
+                  ? (' b' + sec.start_bar + '–' + sec.end_bar) : '';
+                return h('span.gs-chip' + cls, null, name + range);
+              }))
+            : null));
+      }
+    }
+
+    // Built tracks preview
+    if (hasRemix) {
+      const autoCurves = state.remix.automation || state.remix.automation_curves || {};
+      const curveCount = Object.keys(autoCurves).length;
+      frag.append(h('div.gs-card', { id: 'gsRemixPreview' },
+        h('div.gs-card-h', null,
+          h('span', null, 'Generated Remix Tracks'),
+          h('span.gs-val', null, state.remix.tracks.length + ' MIDI')),
+        h('div.gs-track-list', null,
+          state.remix.tracks.map((tr) => h('div.gs-track-row', null,
+            h('span.gs-track-name', null, tr.name || tr.role || 'Track'),
+            h('span.gs-track-meta', null, ((tr.notes && tr.notes.length) || 0) + ' notes')))),
+        curveCount > 0 ? h('div.gs-hint', null, curveCount + ' continuous automation curves ready (filter, wash, sidechain, wobble, risers).') : null));
+    }
+
+    // Compact Smart Plugin Advisor tip in Transform tab
+    const palReport = getPaletteReport();
+    const palRec = palReport && palReport.recommendation;
+    if (palRec) {
+      const upgrades = Array.isArray(palRec.licensed_upgrades) ? palRec.licensed_upgrades : [];
+      const missingFree = Array.isArray(palRec.missing_free_recommendations) ? palRec.missing_free_recommendations : [];
+      const tipParts = [];
+      if (upgrades.length) {
+        tipParts.push('Using ' + upgrades.slice(0, 2).map((u) => u.plugin).join(' + ') + ' (Licensed VST)');
+      } else if (palRec.summary) {
+        tipParts.push(palRec.summary);
+      }
+      if (missingFree.length) {
+        const firstFree = missingFree[0].name || missingFree[0].id;
+        tipParts.push(missingFree.length + ' free/OSS upgrade' + (missingFree.length === 1 ? '' : 's') + ' available (' + firstFree + ')');
+      }
+      if (tipParts.length) {
+        frag.append(h('div.gs-tip-bar', { id: 'gsAdvisorTip' },
+          h('div.gs-tip-text', null, tipParts.join(' · ')),
+          h('button.gs-link-btn', {
+            id: 'gsBtnViewEnginesTip',
+            type: 'button',
+            onclick: () => setTab('engines'),
+          }, 'Engines →')));
+      }
+    }
+
+    return frag;
+  }
+
+  function renderComposeTab() {
+    const ctx = getSessionContext();
+    return h('div.gs-tab-body', null,
+      h('div.gs-card', null,
+        h('div.gs-card-h', null,
+          h('span', null, 'Compose & Add Instrument'),
+          h('span.gs-val', null, ctx.root + ' ' + ctx.scale + ' · ' + ctx.bpm + ' BPM')),
+        h('div.gs-hint', null,
+          'Launch HypnoMix Studio’s built-in Generative Music composer or insert a key- and tempo-locked MIDI instrument part at the playhead.'),
+        h('div.gs-actions-full', null,
+          h('button.gs-btn.primary', {
+            id: 'gsBtnOpenCreate',
+            type: 'button',
+            onclick: () => {
+              const tabCreate = $('#tabCreate');
+              if (tabCreate) tabCreate.hidden = false;
+              if (HX.setView) HX.setView('create');
+              else if (HX.toast) HX.toast('Create Studio view unavailable', 1800);
+            },
+          }, '✦ Open Full Create Studio'),
+          h('button.gs-btn.ai', {
+            id: 'gsBtnAddAiPart',
+            type: 'button',
+            onclick: () => {
+              if (HX.openAiPartModal) HX.openAiPartModal();
+              else if (HX.toast) HX.toast('Add Instrument Part tool unavailable', 1800);
+            },
+          }, '+ Add Instrument Part at Playhead'))));
+  }
+
+  function renderEnginesTab() {
+    const pal = (state.status && state.status.palette) || {};
+    const palReport = getPaletteReport();
+    const rec = palReport && palReport.recommendation;
+    const synths = normalizePaletteEntries(pal.synths || pal.plugins || (palReport && palReport.synths), DEFAULT_SYNTHS);
+    const models = normalizePaletteEntries(pal.models || pal.ai_models || (palReport && palReport.models), DEFAULT_AI_MODELS);
+    const genreLabel = getCurrentGenreLabel();
+    const nodes = [];
+
+    // 1. Smart Plugin Advisor: Best Installed Tools for [Genre]
+    if (rec) {
+      const chain = (rec.selected_chain && typeof rec.selected_chain === 'object') ? rec.selected_chain : {};
+      const upgrades = Array.isArray(rec.licensed_upgrades) ? rec.licensed_upgrades : [];
+      const upgradeByRole = {};
+      upgrades.forEach((u) => {
+        if (u && u.role) upgradeByRole[String(u.role)] = u;
+      });
+      const chainKeys = Object.keys(chain);
+      const toolRows = [];
+
+      if (chainKeys.length) {
+        chainKeys.forEach((role) => {
+          const entry = chain[role];
+          if (!entry || !entry.plugin) return;
+          const upg = upgradeByRole[role];
+          const tier = entry.tier || (upg ? 'licensed' : 'stock');
+          const whyText = (upg && upg.why) || (entry.beats_free || tier === 'licensed' ? entry.why : '') || entry.why || '';
+          toolRows.push(h('div.gs-advisor-row', { 'data-advisor-role': role },
+            h('div.gs-advisor-top', null,
+              h('div.gs-advisor-left', null,
+                h('span.gs-advisor-role', null, humanizeRole(role)),
+                h('span.gs-engine-name', null, entry.plugin)),
+              renderTierBadge(tier)),
+            whyText ? h('div.gs-advisor-why', null, whyText) : null));
+        });
+      } else if (upgrades.length) {
+        upgrades.forEach((upg) => {
+          if (!upg || !upg.plugin) return;
+          toolRows.push(h('div.gs-advisor-row', { 'data-advisor-role': upg.role || '' },
+            h('div.gs-advisor-top', null,
+              h('div.gs-advisor-left', null,
+                h('span.gs-advisor-role', null, humanizeRole(upg.role)),
+                h('span.gs-engine-name', null, upg.plugin)),
+              renderTierBadge('licensed')),
+            upg.why ? h('div.gs-advisor-why', null, upg.why) : null));
+        });
+      }
+
+      if (toolRows.length || rec.summary) {
+        nodes.push(h('div.gs-card', { id: 'gsBestToolsCard' },
+          h('div.gs-card-h', null,
+            h('span', null, 'Best Installed Tools for ' + genreLabel)),
+          rec.summary ? h('div.gs-hint', null, rec.summary) : null,
+          toolRows.length ? h('div.gs-track-list', null, toolRows) : null));
+      }
+
+      // 2. Recommended Free / Open-Source Downloads
+      const missingFree = Array.isArray(rec.missing_free_recommendations) ? rec.missing_free_recommendations : [];
+      nodes.push(h('div.gs-card', { id: 'gsFreeDownloadsCard' },
+        h('div.gs-card-h', null,
+          h('span', null, 'Recommended Free / Open-Source Downloads'),
+          h('span.gs-val', null, String(missingFree.length))),
+        missingFree.length
+          ? h('div.gs-track-list', null,
+            missingFree.map((item) => {
+              const safeUrl = isSafeExternalUrl(item.url) ? item.url.trim() : '';
+              return h('div.gs-advisor-row.gs-rec-row', { 'data-free-id': item.id || item.name || '' },
+                h('div.gs-advisor-top', null,
+                  h('div.gs-advisor-left', null,
+                    h('span.gs-engine-name', null, item.name || item.id || 'Free Plugin'),
+                    item.role ? h('span.gs-advisor-role', null, humanizeRole(item.role)) : null),
+                  renderTierBadge('free')),
+                item.why ? h('div.gs-advisor-why', null, item.why) : null,
+                safeUrl ? h('div.gs-advisor-foot', null,
+                  item.license ? h('span.gs-hint', null, item.license) : h('span'),
+                  h('a.gs-dl-link', {
+                    href: safeUrl,
+                    target: '_blank',
+                    rel: 'noopener',
+                  }, 'Download ↗')) : null);
+            }))
+          : h('div.gs-hint', null, 'All recommended Free / Open-Source plugins for ' + genreLabel + ' are installed.')));
+    }
+
+    nodes.push(
+      h('div.gs-card', null,
+        h('div.gs-card-h', null,
+          h('span', null, 'Local Synth & FX Palette'),
+          h('button.gs-btn', {
+            id: 'gsBtnRefreshEngines',
+            type: 'button',
+            onclick: () => refreshStatus(),
+          }, 'Refresh')),
+        h('div.gs-track-list', null,
+          synths.map((item) => h('div.gs-engine-row', null,
+            h('span.gs-engine-name', null, item.name),
+            h('span.gs-badge' + (item.available ? '.ready' : '.missing'), null, item.available ? 'Installed' : 'Not found'))))),
+      h('div.gs-card', null,
+        h('div.gs-card-h', null, h('span', null, 'Local & Cloud AI Models')),
+        h('div.gs-track-list', null,
+          models.map((item) => h('div.gs-engine-row', null,
+            h('span.gs-engine-name', null, item.name),
+            h('span.gs-badge' + (item.available ? '.ready' : '.missing'), null, item.available ? 'Ready' : 'Fallback'))))),
+      h('div.gs-hint', null,
+        'Active DAW target: ' + (state.activeDaw === 'live' ? 'Ableton Live' : 'HypnoMix Studio') + '.'));
+
+    return h('div.gs-tab-body', null, nodes);
+  }
+
+  function render() {
+    const sidebar = $('#genSidebar');
+    if (!sidebar || !state.allowed || state.disabledForDaw === 'reaper') return;
+    sidebar.innerHTML = '';
+
+    const dawLabel = state.activeDaw === 'live' ? 'Ableton Live' : 'Studio';
+    const head = h('div.gs-head', null,
+      h('div.gs-title', null,
+        h('span.gs-title-spark', { 'aria-hidden': 'true' }, '✦'),
+        h('span', null, 'Generative AI')),
+      h('span.gs-daw-pill', null, dawLabel),
+      h('button.gs-close', {
+        id: 'gsBtnClose',
+        type: 'button',
+        'aria-label': 'Close Generative AI Sidebar',
+        onclick: () => closeSidebar(),
+      }, '×'));
+
+    const tabs = h('div.gs-tabs', { role: 'tablist', 'aria-label': 'Generative AI Studio tabs' }, [
+      { id: 'transform', label: 'Transform' },
+      { id: 'compose', label: 'Compose' },
+      { id: 'engines', label: 'Engines' },
+    ].map((t) => h('button.gs-tab' + (state.tab === t.id ? '.on' : ''), {
+      type: 'button',
+      role: 'tab',
+      'data-gs-tab': t.id,
+      'aria-selected': state.tab === t.id ? 'true' : 'false',
+      onclick: () => setTab(t.id),
+    }, t.label)));
+
+    const body = h('div.gs-body', null,
+      state.tab === 'transform' ? renderTransformTab()
+        : (state.tab === 'compose' ? renderComposeTab() : renderEnginesTab()));
+
+    sidebar.append(head, tabs, body);
+  }
+
+  /* ── Wiring & Initialization ── */
+  function bindControls() {
+    const tog = $('#togGenSidebar');
+    if (tog && !tog._gsBound) {
+      tog._gsBound = true;
+      tog.addEventListener('click', () => toggleSidebar());
+    }
+    const viewItem = $('#btnViewToggleGenSidebar');
+    if (viewItem && !viewItem._gsBound) {
+      viewItem._gsBound = true;
+      viewItem.addEventListener('click', () => {
+        toggleSidebar();
+        const pop = $('#viewPop');
+        if (pop) pop.hidden = true;
+      });
+    }
+    if (!keyListenerBound && typeof document !== 'undefined') {
+      keyListenerBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (!state.allowed || state.disabledForDaw === 'reaper') return;
+        const isG = e.code === 'KeyG' || e.key === 'g' || e.key === 'G' || e.key === '©';
+        if (e.altKey && (e.metaKey || e.ctrlKey) && isG) {
+          e.preventDefault();
+          toggleSidebar();
+        }
+      });
+    }
+  }
+
+  async function init() {
+    bindControls();
+    syncVisibility();
+    if (!initPromise) {
+      initPromise = refreshStatus().finally(() => { initPromise = null; });
+    }
+    return initPromise;
+  }
+
+  HX.genSidebar = {
+    init,
+    open: openSidebar,
+    close: closeSidebar,
+    toggle: toggleSidebar,
+    setTab,
+    getState: () => state,
+    refreshStatus,
+    collectSessionAudioSources,
+    analyzeSong,
+    buildRemix,
+    audition: auditionRemix,
+    stopAudition,
+    applyToStudio,
+    exportAls,
+  };
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => { init(); });
+    } else {
+      init();
+    }
+  }
+})();
