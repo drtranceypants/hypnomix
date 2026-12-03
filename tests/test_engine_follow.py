@@ -141,5 +141,69 @@ class RecoveryAfterEngineStops(unittest.TestCase):
         self.assertNotIn("HX.dirty = false; dirtyAt = performance.now(); syncSave();\n          setConn('on', 'Engine');", src)
 
 
+def run_meter(body):
+    """cpu_meter.js against stand-in page elements."""
+    pre = r"""
+var window = globalThis;
+var mk = function () { return { hidden: false, textContent: '', title: '', style: {}, dataset: {}, classList: { toggle: function () {}, add: function () {}, remove: function () {}, contains: function () { return false; } },
+  setAttribute: function () {}, addEventListener: function () {} }; };
+var els = { '#cpuMeter': mk(), '#cpuBar': mk(), '#cpuPct': mk(), '#cpuDisk': mk(), '#cpuDrops': mk() };
+window.HX = { S: {}, $: function (q) { return els[q] || null; }, on: function () {}, mcp: { connected: false }, T: {} };
+var document = { readyState: 'complete', addEventListener: function () {} }; window.document = document;
+var performance = { now: function () { return 0; } };
+var print = function (s) { console.log(s); };
+var setInterval = function () { return 0; };
+"""
+    return run_with(pre, ["cpu_meter.js"], body)
+
+
+def run_with(pre, files, body):
+    from tests import _jscheck
+    import subprocess
+    cmd = _jscheck.runner()
+    if not cmd:
+        raise unittest.SkipTest(_jscheck.NO_RUNNER)
+    js = Path(DW.__file__).parent / "daw" / "js"
+    src = [pre] + [(js / f).read_text(encoding="utf-8") for f in files] + [body]
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+        f.write("\n;\n".join(src))
+        path = Path(f.name)
+    try:
+        r = subprocess.run([*cmd, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        if r.returncode != 0:
+            raise AssertionError(f"JS failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
+        return r.stdout
+    finally:
+        path.unlink(missing_ok=True)
+
+
+class HealthMeter(unittest.TestCase):
+    def test_dsp_load_is_always_a_percent(self):
+        out = run_meter(r"""
+var r = [];
+[0.4, 0.5, 1, 12.5, 100, 250].forEach(function (v) { HX.cpuMeter.ingest({ dsp_load: v, xruns: 0 }, 'x'); r.push(els['#cpuPct'].textContent); });
+HX.cpuMeter.ingest({ dspLoad: 0.4 }, 'x'); r.push(els['#cpuPct'].textContent);
+print(r.join(','));
+""")
+        self.assertEqual(out.strip(), "0%,1%,1%,13%,100%,100%,0%")
+
+    def test_dropout_count_shows_only_above_zero(self):
+        out = run_meter(r"""
+var d = els['#cpuDrops'], r = [];
+HX.cpuMeter.ingest({ dsp_load: 5, xruns: 0 }, 'x'); r.push(d.hidden);
+HX.cpuMeter.ingest({ dsp_load: 5, xruns: 1 }, 'x'); r.push(d.hidden + ' ' + d.title);
+HX.cpuMeter.ingest({ dsp_load: 5, xruns: 3 }, 'x'); r.push(d.hidden + ' ' + d.title + ' ' + d.textContent);
+print(r.join('|'));
+""")
+        self.assertEqual(out.strip(), "true|false 1 dropout since the engine started|false 3 dropouts since the engine started 3 drops")
+
+    def test_markup_and_font_floor(self):
+        root = Path(DW.__file__).parent / "daw"
+        self.assertIn('id="cpuDrops"', (root / "index.html").read_text(encoding="utf-8"))
+        css = (root / "css" / "app.css").read_text(encoding="utf-8")
+        line = [l for l in css.splitlines() if l.startswith(".cpu-drops {")][0]
+        self.assertIn("var(--fs-2xs)", line)
+
+
 if __name__ == "__main__":
     unittest.main()

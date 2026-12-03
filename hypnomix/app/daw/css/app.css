@@ -1044,6 +1044,8 @@ button { cursor: default; }
 .cpu[data-level="warn"] .cpu-pct, .cpu.is-warn .cpu-pct { color: var(--warn); }
 .cpu[data-level="high"] .cpu-bar i, .cpu.is-high .cpu-bar i { background: var(--bad); }
 .cpu[data-level="high"] .cpu-pct, .cpu.is-high .cpu-pct { color: var(--bad); }
+.cpu-drops { font: 600 var(--fs-2xs)/1 var(--mono); color: var(--warn); white-space: nowrap; cursor: default; }
+.cpu-drops[hidden] { display: none; }
 .cpu-disk { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg1); color: var(--tx3); font: 700 var(--fs-2xs)/1 var(--mono); display: grid; place-items: center; cursor: pointer; opacity: .6; transition: background-color .15s, color .15s, border-color .15s, opacity .15s; }
 .cpu-disk:hover { opacity: 1; color: var(--tx1); border-color: var(--tx3); }
 .cpu-disk.overload { opacity: 1; background: var(--bad); border-color: var(--bad); color: #fff; box-shadow: 0 0 0 2px rgba(239, 68, 68, .22); }
