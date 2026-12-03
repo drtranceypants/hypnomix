@@ -127,7 +127,7 @@ def test_scan_synth_palette_detects_plugins_and_models(tmp_path):
     synth_names = {s["name"] for s in pal["synths"]}
     for expected in (
         "Ableton Live 12 Suite", "Surge XT", "Equator2", "Vital",
-        "BassRift", "ValhallaSupermassive", "FILT-R", "GATE-12", "Neutron 5",
+        "BassRift", "ValhallaSupermassive", "FILT-R", "GATE-12",
     ):
         assert expected in synth_names
 
@@ -1033,7 +1033,6 @@ def test_transform_existing_tracks_fx_all_seven_genres():
         {"name": "ValhallaSupermassive", "pluginId": "vst3:supermassive", "type": "vst3"},
         {"name": "GATE-12", "pluginId": "vst3:gate12", "type": "vst3"},
         {"name": "FILT-R", "pluginId": "vst3:filtr", "type": "vst3"},
-        {"name": "Neutron 5 Transient Shaper", "pluginId": "vst3:n5ts", "type": "vst3"},
         {"name": "Starlight", "pluginId": "au:starlight", "type": "au"},
         {"name": "ACE Compressor", "pluginId": "lv2:acecomp", "type": "lv2"},
     ]

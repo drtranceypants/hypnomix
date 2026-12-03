@@ -535,11 +535,11 @@ _SYNTH_SPECS: list[dict[str, Any]] = [
         "patterns": ["bassrift", "bass rift"],
     },
     {
-        "id": "valhalla_supermassive",
+        "id": "supermassive",
         "name": "ValhallaSupermassive",
         "role": "Lush atmospheric reverb & buildup washout",
         "kind": "fx",
-        "patterns": ["valhallasupermassive", "valhalla supermassive"],
+        "patterns": ["valhallasupermassive"],
     },
     {
         "id": "filt_r",
@@ -554,13 +554,6 @@ _SYNTH_SPECS: list[dict[str, Any]] = [
         "role": "Volume shaping & sidechain ducking pump",
         "kind": "fx",
         "patterns": ["gate-12", "gate12"],
-    },
-    {
-        "id": "neutron_5",
-        "name": "Neutron 5",
-        "role": "Dynamic EQ, transient shaping & stem sculpting",
-        "kind": "fx",
-        "patterns": ["neutron 5", "neutron5", "izotope neutron 5"],
     },
 ]
 
@@ -1390,7 +1383,7 @@ _ARDOUR_SUPERCLOCK_HZ = 282240000.0
 
 
 def _parse_ardour_time_sec(raw: str | None) -> float | None:
-    """Parse an Ardour 8/9 superclock timestamp like 'a5112271920' or 'a5112271920@a0'."""
+    """Parse a HypnoMix Studio superclock timestamp like 'a5112271920' or 'a5112271920@a0'."""
     if not raw:
         return None
     s = str(raw).strip()
@@ -1403,7 +1396,7 @@ def _parse_ardour_time_sec(raw: str | None) -> float | None:
 
 
 def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Read an Ardour/HypnoMix session's `.ardour` playlist so looped regions (e.g. 8-bar
+    """Read a HypnoMix Studio session's `.ardour` playlist so looped regions (e.g. 8-bar
     guitar loops tiled 18x across a 4-minute song) are placed at every real timeline offset.
     Returns `(harmonic_sources, drum_sources)`.
     """
@@ -4444,6 +4437,8 @@ def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
     next_pid_el.set("Value", str(idgen.current + 10))
 
+    from hypnomix.session import liveversion as LV
+    LV.guard_write(root)                          # refuses a set saved by a Live newer than the newest tested
     xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
     with gzip.open(out_path, "wb") as gz:
         gz.write(xml_bytes)
@@ -4621,7 +4616,7 @@ _FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
                 ],
             },
             {
-                "candidates": ["GATE-12", "FILT-R", "Neutron 5 Transient Shaper", "ACE EQ"],
+                "candidates": ["GATE-12", "FILT-R", "ACE EQ"],
                 "why": "Adds rhythmic half-time sidechain pump & tight transient carve for dubstep drop energy.",
                 "params": [],
             },
@@ -4661,7 +4656,7 @@ _FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
         ],
         "drums": [
             {
-                "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
+                "candidates": ["wolf-shaper", "ACE Compressor"],
                 "why": "Snaps drum transients forward for heavy half-time dubstep punch.",
                 "params": [],
             },
@@ -4706,7 +4701,7 @@ _FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
         ],
         "drums": [
             {
-                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor"],
+                "candidates": ["ACE Compressor"],
                 "why": "Tightens house kick/clap groove and club punch.",
                 "params": [],
             },
@@ -4746,7 +4741,7 @@ _FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
         ],
         "drums": [
             {
-                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor"],
+                "candidates": ["ACE Compressor"],
                 "why": "Sharpens crisp 2-step breakbeat snare & kick snap.",
                 "params": [],
             },
@@ -4858,7 +4853,7 @@ _FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
         ],
         "drums": [
             {
-                "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
+                "candidates": ["wolf-shaper", "ACE Compressor"],
                 "why": "Hard-hitting trap kick/snare transient snap.",
                 "params": [],
             },

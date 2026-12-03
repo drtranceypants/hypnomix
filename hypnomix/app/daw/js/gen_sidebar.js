@@ -185,7 +185,6 @@
         if (v == null || v === false) continue;
         if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
         else if (k === 'text') el.textContent = v;
-        else if (k === 'html') el.innerHTML = v;
         else el.setAttribute(k, v === true ? '' : String(v));
       }
     }
@@ -1479,7 +1478,7 @@
           const synthDrumsFallback = _findAvailablePlugin(availInstruments, [/roli\s*studio\s*drums/i, /ace\s*fluid\s*synth/i, /bloom\s*drum/i]);
           const fxBassSplit = _findPluginFromPalette(availFx, selectedChain, ['color_fx'], [/bass\s*rift/i]);
           const fxFilter = _findPluginFromPalette(availFx, selectedChain, ['filter_fx'], [/hypnomix\s*filter/i, /hx.*auto.*filter/i, /filt-?r/i, /auto\s*filter/i, /volcano/i]);
-          const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/starlight/i, /valhalla\s*supermassive/i, /valhalla\s*vintage/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
+          const fxReverb = _findPluginFromPalette(availFx, selectedChain, ['space_fx'], [/starlight/i, /valhallasupermassive/i, /hx.*reverb/i, /galactic\s*reverb/i, /neoverb/i]);
           const fxGate = _findPluginFromPalette(availFx, selectedChain, ['sidechain_fx'], [/gate-?12/i, /shaperbox/i, /lfotool/i, /kickstart/i]);
 
           // Pre-fetch valid built-in drum kit SF2 (gen:kit:dub / gen:kit:punchy / gen:kit:clean)
@@ -2663,6 +2662,7 @@
     if (!keyListenerBound && typeof document !== 'undefined') {
       keyListenerBound = true;
       document.addEventListener('keydown', (e) => {
+        if (HX.modalOpen() || HX.noEngineScreen()) return;
         if (!state.allowed || state.disabledForDaw === 'reaper') return;
         const isG = e.code === 'KeyG' || e.key === 'g' || e.key === 'G' || e.key === '©';
         if (e.altKey && (e.metaKey || e.ctrlKey) && isG) {

@@ -137,6 +137,8 @@ const prefsStore = {{}};
 const window = {{
   HX_TOKEN: 'test-token-123',
   HX: {{
+    modalOpen: () => false,
+    noEngineScreen: () => false,
     S: {{
       session: {{ name: 'Demo Song', tempo: 120, lengthBeats: 64, tracks: [], returns: [] }},
       history: [],
@@ -211,7 +213,7 @@ class TestGenSidebarMarkupAndCss(unittest.TestCase):
 
     @unittest.skipUnless(NODE, "node is required to syntax-check gen_sidebar.js")
     def test_gen_sidebar_js_node_syntax_check(self):
-        proc = subprocess.run([NODE, "--check", str(GEN_JS)], capture_output=True, text=True, timeout=10)
+        proc = subprocess.run([NODE, "--check", str(GEN_JS)], capture_output=True, text=True, encoding="utf-8", timeout=10)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
@@ -797,7 +799,7 @@ async function runScenario() {
         scenario = """
 const mcpCalls = [];
 window.HX.S.session = {
-  name: 'Hollow',
+  name: 'Demo',
   tempo: 106,
   lengthBeats: 64,
   tracks: [
@@ -932,7 +934,7 @@ async function runScenario() {
         scenario = """
 const mcpCalls = [];
 window.HX.S.session = {
-  name: 'Hollow',
+  name: 'Demo',
   tempo: 106,
   lengthBeats: 64,
   tracks: [
@@ -951,7 +953,7 @@ window.HX.mcp = {
       return {
         plugins: [
           { name: 'Surge XT', pluginId: 'vst3:surgext', isInstrument: true },
-          { name: 'Hypnomix Filter', pluginId: 'lv2:hx_filter', isInstrument: false },
+          { name: 'HypnoMix Filter', pluginId: 'lv2:hx_filter', isInstrument: false },
         ],
       };
     }
@@ -1033,7 +1035,7 @@ async function runScenario() {
         self.assertEqual(res["buildMode"], "ai_sets_groove")
         self.assertIn("carved 1 user drum track", res["noticeText"])
 
-        # Verify drop ducking automation_write (-6 dB) and Hypnomix Filter added on user drum track only
+        # Verify drop ducking automation_write (-6 dB) and HypnoMix Filter added on user drum track only
         user_auto = [c for c in res["mcpCalls"] if c["tool"] == "automation_write" and c["args"]["track_id"] == "tr-user-drums"]
         self.assertEqual(len(user_auto), 1)
         self.assertEqual(user_auto[0]["args"]["control"], "gain")
@@ -1054,13 +1056,13 @@ const mcpCalls = [];
 let loadFromEngineCalled = 0;
 
 window.HX.S.session = {
-  name: 'Hollow',
-  dir: '/sessions/Hollow',
+  name: 'Demo',
+  dir: '/sessions/Demo',
   tempo: 106,
   lengthBeats: 64,
   tracks: [
-    { id: 'tr-gtr', name: 'Acoustic Guitar', type: 'audio', clips: [{ id: 'c1', start: 0, source: '/sessions/Hollow/gtr.wav' }] },
-    { id: 'tr-drm', name: 'Drum Kit', type: 'audio', clips: [{ id: 'c2', start: 0, source: '/sessions/Hollow/drums.wav' }] },
+    { id: 'tr-gtr', name: 'Acoustic Guitar', type: 'audio', clips: [{ id: 'c1', start: 0, source: '/sessions/Demo/gtr.wav' }] },
+    { id: 'tr-drm', name: 'Drum Kit', type: 'audio', clips: [{ id: 'c2', start: 0, source: '/sessions/Demo/drums.wav' }] },
   ],
   returns: [],
 };
@@ -1190,8 +1192,8 @@ async function runScenario() {
         self.assertIsNotNone(rb)
         self.assertEqual(rb["bpm"], 106)
         self.assertEqual(rb["daw"], "ardour")
-        self.assertEqual(rb["session_dir"], "/sessions/Hollow")
-        self.assertEqual(rb["host_audio_paths"], ["/sessions/Hollow/gtr.wav", "/sessions/Hollow/drums.wav"])
+        self.assertEqual(rb["session_dir"], "/sessions/Demo")
+        self.assertEqual(rb["host_audio_paths"], ["/sessions/Demo/gtr.wav", "/sessions/Demo/drums.wav"])
         self.assertIn("tracks", rb["remix"])
 
         # session_import_audio called with all 5 WAVs in new_tracks mode

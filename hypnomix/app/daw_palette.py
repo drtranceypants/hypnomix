@@ -67,7 +67,7 @@ def _is_ableton_target(daw_target: str) -> bool:
 # ---------------------------------------------------------------------------
 # Known Plugin Registry (Licensed / Commercial Pro + Free / Open-Source)
 # ---------------------------------------------------------------------------
-# Ordered so more specific patterns (e.g. `serum_2` before `serum`) match first.
+# Ordered so more specific patterns match first.
 
 _PLUGIN_SPECS: list[dict[str, Any]] = [
     # --- Licensed / Commercial Pro Synths ---
@@ -78,22 +78,6 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
         "licensed": True,
         "category": "synth",
         "patterns": ["strobe2", "strobe 2", "strobe_2"],
-    },
-    {
-        "key": "serum_2",
-        "name": "Serum 2",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "synth",
-        "patterns": ["serum 2", "serum2", "serum_2"],
-    },
-    {
-        "key": "serum",
-        "name": "Serum",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "synth",
-        "patterns": ["serum"],
     },
     {
         "key": "phase_plant",
@@ -118,14 +102,6 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
         "licensed": True,
         "category": "synth",
         "patterns": ["massive x", "massivex"],
-    },
-    {
-        "key": "omnisphere",
-        "name": "Omnisphere",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "synth",
-        "patterns": ["omnisphere"],
     },
     {
         "key": "equator2",
@@ -186,38 +162,6 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
         "patterns": ["kickstart"],
     },
     {
-        "key": "fabfilter_pro_q",
-        "name": "FabFilter Pro-Q",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "filter_fx",
-        "patterns": ["fabfilter pro-q", "pro-q 3", "pro-q 4", "pro-q"],
-    },
-    {
-        "key": "fabfilter_volcano",
-        "name": "FabFilter Volcano",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "filter_fx",
-        "patterns": ["fabfilter volcano", "volcano 3", "volcano 2", "volcano"],
-    },
-    {
-        "key": "valhalla_vintage_verb",
-        "name": "ValhallaVintageVerb",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "space_fx",
-        "patterns": ["valhallavintageverb", "valhalla vintage verb", "vintageverb"],
-    },
-    {
-        "key": "valhalla_shimmer",
-        "name": "ValhallaShimmer",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "space_fx",
-        "patterns": ["valhallashimmer", "valhalla shimmer"],
-    },
-    {
         "key": "neoverb",
         "name": "Neoverb",
         "tier": "licensed",
@@ -248,22 +192,6 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
         "licensed": True,
         "category": "bass_fx",
         "patterns": ["bassroom"],
-    },
-    {
-        "key": "neutron_5",
-        "name": "Neutron 5",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "dynamics",
-        "patterns": ["neutron 5", "neutron5", "izneutron5"],
-    },
-    {
-        "key": "ozone_12",
-        "name": "Ozone 12",
-        "tier": "licensed",
-        "licensed": True,
-        "category": "mastering",
-        "patterns": ["ozone 12", "ozone12", "izozone12"],
     },
     {
         "key": "rc_20",
@@ -365,28 +293,28 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
         "patterns": ["starlight shimmer", "chaos audio: starlight", "starlight"],
     },
     {
-        "key": "valhalla_supermassive",
+        "key": "supermassive",
         "name": "ValhallaSupermassive",
         "tier": "free",
         "licensed": False,
         "category": "space_fx",
-        "patterns": ["valhallasupermassive", "valhalla supermassive"],
+        "patterns": ["valhallasupermassive"],
     },
     {
-        "key": "valhalla_freq_echo",
+        "key": "freq_echo",
         "name": "ValhallaFreqEcho",
         "tier": "free",
         "licensed": False,
         "category": "space_fx",
-        "patterns": ["valhallafreqecho", "valhalla freq echo", "freqecho"],
+        "patterns": ["valhallafreqecho", "freqecho"],
     },
     {
-        "key": "valhalla_space_modulator",
+        "key": "space_modulator",
         "name": "ValhallaSpaceModulator",
         "tier": "free",
         "licensed": False,
         "category": "color_fx",
-        "patterns": ["valhallaspacemodulator", "valhalla space modulator"],
+        "patterns": ["valhallaspacemodulator"],
     },
     {
         "key": "filt_r",
@@ -552,7 +480,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["mid_bass", "sub_bass", "chords_pad", "lead_arp"],
         "genres": ["dubstep", "house", "dnb", "synthwave", "trap", "ambient"],
         "why": (
-            "Visual spectral-warping wavetable synth rivaling Serum for wobble basses, "
+            "Visual spectral-warping wavetable synth for wobble basses, "
             "supersaw stacks, and modern EDM leads."
         ),
     },
@@ -580,8 +508,8 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
             "pads, melodic dubstep breakdowns, and lush ambient swells."
         ),
     },
-    "valhalla_supermassive": {
-        "id": "valhalla_supermassive",
+    "supermassive": {
+        "id": "supermassive",
         "name": "ValhallaSupermassive",
         "license": "Freeware",
         "url": "https://valhalladsp.com/shop/reverb/valhalla-supermassive/",
@@ -592,8 +520,8 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
             "shimmering dubstep pads, and ambient tails."
         ),
     },
-    "valhalla_freq_echo": {
-        "id": "valhalla_freq_echo",
+    "freq_echo": {
+        "id": "freq_echo",
         "name": "ValhallaFreqEcho",
         "license": "Freeware",
         "url": "https://valhalladsp.com/shop/delay/valhalla-freq-echo/",
@@ -604,8 +532,8 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
             "buildup risers, and dark ear-candy throws."
         ),
     },
-    "valhalla_space_modulator": {
-        "id": "valhalla_space_modulator",
+    "space_modulator": {
+        "id": "space_modulator",
         "name": "ValhallaSpaceModulator",
         "license": "Freeware",
         "url": "https://valhalladsp.com/shop/modulation/valhalla-space-modulator/",
@@ -660,7 +588,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["lead_arp", "chords_pad", "mid_bass"],
         "genres": ["lofi", "synthwave", "house", "ambient", "dnb"],
         "why": (
-            "Cycle-accurate 6-operator FM synth (DX7) for electric pianos, glassy bells, "
+            "Cycle-accurate 6-operator FM synth for electric pianos, glassy bells, "
             "and punchy house/synthwave FM bass."
         ),
     },
@@ -672,7 +600,7 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "roles": ["chords_pad", "lead_arp", "mid_bass"],
         "genres": ["synthwave", "house", "ambient", "lofi"],
         "why": (
-            "Lush Oberheim-style analog polysynth for wide 80s brass pads, retro arps, "
+            "Lush vintage-style analog polysynth for wide 80s brass pads, retro arps, "
             "and warm analog basslines."
         ),
     },
@@ -735,18 +663,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     "dubstep": {
         "sub_bass": [
             (
-                "serum_2",
-                "licensed",
-                "Phase-locked sine/triangle sub oscillator with clean glide and zero phase drift",
-                "Init Sine Sub, Mono Legato 35ms, Direct Out",
-            ),
-            (
-                "serum",
-                "licensed",
-                "Industry-standard phase-locked mono sub with clean saturation",
-                "Sine Sub + Soft Clip 10%, Mono Legato",
-            ),
-            (
                 "strobe2",
                 "licensed",
                 "FXpansion/ROLI MPE analog-modeled synth delivers massive warm sub-bass with expressive per-note MPE glide",
@@ -797,18 +713,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
                 "Melodic Reese Split: Crossover 115 Hz, Wide Mid Drive",
             ),
             (
-                "serum_2",
-                "licensed",
-                "Flagship spectral/wavetable morphing and FM wobble engine for pro dubstep drops",
-                "Melodic Reese / Neuro Wobble, HPF 110 Hz, LFO1->Cutoff",
-            ),
-            (
-                "serum",
-                "licensed",
-                "Benchmark wavetable synth for articulated dubstep growls and liquid Reeses",
-                "Detuned Reese Saw + FM-B Wobble, HPF 110 Hz",
-            ),
-            (
                 "phase_plant",
                 "licensed",
                 "Modular multi-lane bass architecture with per-band distortion and snapins",
@@ -847,12 +751,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
                 "Cinematic Lush Swell Pad, Slow Attack 120ms, Stereo Spread",
             ),
             (
-                "omnisphere",
-                "licensed",
-                "Deep acoustic-hybrid pad library for atmospheric melodic dubstep breakdowns",
-                "Warm Granular Atmosphere Pad, LP 4.5 kHz",
-            ),
-            (
                 "pigments",
                 "licensed",
                 "Granular + wavetable dual engine ideal for shimmering future-bass/melodic pads",
@@ -879,7 +777,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             (
                 "ob_xd",
                 "free",
-                "Warm Oberheim-style analog poly chords for emotional breakdowns",
+                "Warm vintage-style analog poly chords for emotional breakdowns",
                 "Warm Poly Swell, Spread 65%",
             ),
             (
@@ -890,12 +788,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ),
         ],
         "lead_arp": [
-            (
-                "serum_2",
-                "licensed",
-                "Crisp high-definition wavetable & pluck leads that cut cleanly over dense dubstep drops",
-                "Melodic Pluck Arp, Short Decay 180ms + Dotted-8th Delay",
-            ),
             (
                 "pigments",
                 "licensed",
@@ -941,12 +833,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "drums": [
             (
-                "neutron_5",
-                "licensed",
-                "Surgical multiband transient shaping and unmasking gives half-time dubstep kicks & snares stadium punch",
-                "Transient Shaper +3dB Attack on Kick/Snare + Unmask vs Bass",
-            ),
-            (
                 "roli_studio_drums",
                 "licensed",
                 "Layered electronic drum kits with built-in macro shaping for punchy half-time grooves",
@@ -972,18 +858,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ),
         ],
         "filter_fx": [
-            (
-                "fabfilter_volcano",
-                "licensed",
-                "Zero-latency analog-modeled multi-filter with drag-and-drop LFOs for silky sweeps",
-                "24dB Clean LP Sweep 180 Hz->2.4 kHz, 15% Resonance",
-            ),
-            (
-                "fabfilter_pro_q",
-                "licensed",
-                "Dynamic surgical EQ and smooth linear-phase high-pass sweeps on buildup buses",
-                "Dynamic HPF Sweep + 110 Hz Bass Split",
-            ),
             (
                 "ableton_auto_filter",
                 "stock",
@@ -1011,18 +885,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "space_fx": [
             (
-                "valhalla_shimmer",
-                "licensed",
-                "Pitch-shifted ethereal shimmer reverb for massive melodic dubstep breakdown washes",
-                "Big Stereo Shimmer +12st, 6s Decay, Hard-Cut on Drop",
-            ),
-            (
-                "valhalla_vintage_verb",
-                "licensed",
-                "Lush 1980s/Now concert halls with clean low-cut that sit behind dense drops",
-                "Concert Hall 3.8s, Low-Cut 250 Hz, 28% Mix",
-            ),
-            (
                 "ableton_hybrid_reverb",
                 "stock",
                 "Ableton Live Suite Hybrid Reverb blends convolution + shimmer algorithm for pro washouts",
@@ -1035,7 +897,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
                 "Night Sky Shimmer, Warm Tail, 32% Mix -> Hard-Cut 0% on Drop",
             ),
             (
-                "valhalla_supermassive",
+                "supermassive",
                 "free",
                 "Benchmark massive modulated reverb for dubstep buildup washouts and pad space",
                 "Scorpio / Gemini Mode, 72% Wash Buildup -> Hard-Cut 0% Drop",
@@ -1047,7 +909,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
                 "Smooth Hall + Unmask Vocal, Low-Cut 220 Hz",
             ),
             (
-                "valhalla_freq_echo",
+                "freq_echo",
                 "free",
                 "Frequency-shifted dub echo for atmospheric throws and riser tails",
                 "Dotted-8th Echo, Subtle +4 Hz Shift",
@@ -1123,18 +985,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
                 "Depth 25%, Time 120%, Upward/Downward Balanced",
             ),
             (
-                "ozone_12",
-                "licensed",
-                "Pro multiband exciter, stabilizer, and maximizer for commercial-loudness EDM polish",
-                "Exciter Warm Tape + Impact + Maximizer IRC IV",
-            ),
-            (
-                "neutron_5",
-                "licensed",
-                "Dynamic Exciter + Sculptor keeps dense drops polished and unmasked",
-                "Multiband Exciter 20% + Dynamic Sculptor",
-            ),
-            (
                 "wolf_shaper",
                 "free",
                 "Custom spline waveshaper for crisp harmonic distortion on mid-bass",
@@ -1165,7 +1015,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "mid_bass": [
             ("diva", "licensed", "Authentic analog filter-envelope house basslines", "SH/Moog Plucky House Bass"),
-            ("serum_2", "licensed", "Crisp modern tech-house & bass-house FM/wavetable grooves", "FM Donk / Tech-House Pluck"),
             ("bassrift", "licensed", "Mono-sub / wide-mid split keeps club basslines centered and punchy", "House Bass Split 120 Hz"),
             ("ableton_wavetable", "stock", "Tight resonant house bass stabs with native filter drive", "Wavetable Pluck Bass"),
             ("vital", "free", "Punchy FM & wavetable bass-house grooves", "FM Tech-House Bass"),
@@ -1183,7 +1032,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_pad_synth", "stock", "Built-in chord pad fallback", "Warm Poly Chords"),
         ],
         "lead_arp": [
-            ("serum_2", "licensed", "Sparkling progressive house leads and crisp top-line hooks", "Bright House Pluck Lead"),
             ("diva", "licensed", "Classic analog acid & melodic house leads", "Resonant Analog Lead"),
             ("ableton_wavetable", "stock", "Clean melodic house plucks and rolling arps", "Melodic House Arp"),
             ("vital", "free", "Crisp modern house leads and plucks", "Melodic Pluck Arp"),
@@ -1192,23 +1040,20 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_lead_synth", "stock", "Built-in lead fallback", "Pluck Lead"),
         ],
         "drums": [
-            ("neutron_5", "licensed", "Tight transient shaping and kick/bass unmasking for club translation", "4-on-the-Floor Punch + Unmask"),
             ("roli_studio_drums", "licensed", "Groovy electronic 909/house kits with crisp off-beat hats", "909 Club House Kit"),
             ("ableton_drum_rack", "stock", "Classic 909 Core Kit with Drum Buss glue", "909 Core Kit + Swing 58%"),
             ("chow_kick", "free", "Punchy 909-style resonant house kick synthesis", "Tight 909 Club Kick"),
             ("stock_drum_kit", "stock", "Built-in SF2 drum kit fallback", "House 4-on-the-Floor Kit"),
         ],
         "filter_fx": [
-            ("fabfilter_volcano", "licensed", "Creamy French-house resonant low-pass filter sweeps", "24dB Cream LP Sweep"),
             ("ableton_auto_filter", "stock", "Classic club filter rides with OSR warmth", "Auto Filter OSR Sweep"),
             ("filt_r", "free", "Synced house filter automation & resonant sweeps", "4-Bar LP Filter Ride"),
             ("stock_filter", "stock", "Built-in filter fallback", "Resonant LP Sweep"),
         ],
         "space_fx": [
-            ("valhalla_vintage_verb", "licensed", "Silky club plates & rooms that keep house grooves tight", "1980s Bright Plate 1.8s"),
             ("ableton_hybrid_reverb", "stock", "Clean short plates & wide breakdown washes", "Bright Plate 1.6s"),
-            ("valhalla_supermassive", "free", "Wide breakdown sweeps and vocal delay throws", "Small-to-Large House Wash"),
-            ("valhalla_freq_echo", "free", "Groovy dub-house echo throws", "1/8 Dotted Dub Throw"),
+            ("supermassive", "free", "Wide breakdown sweeps and vocal delay throws", "Small-to-Large House Wash"),
+            ("freq_echo", "free", "Groovy dub-house echo throws", "1/8 Dotted Dub Throw"),
             ("stock_reverb", "stock", "Built-in reverb fallback", "Short Club Plate"),
         ],
         "sidechain_fx": [
@@ -1220,7 +1065,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_sidechain", "stock", "Built-in sidechain fallback", "1/4 Sidechain Pump"),
         ],
         "color_fx": [
-            ("ozone_12", "licensed", "Club-ready bus glue, stereo imaging, and loudness", "Warm Club Master Polish"),
             ("decapitator", "licensed", "Warm analog console & tape drive on house drum/bass buses", "Style A Gentle Warmth"),
             ("ableton_roar", "stock", "Warm parallel saturation for house groove energy", "Roar Subtle Tape Parallel"),
             ("chow_tape_model", "free", "Warm analog tape glue for deep-house cohesion", "Subtle 15 IPS Tape Glue"),
@@ -1231,7 +1075,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     "dnb": {
         "sub_bass": [
             ("bass_xxl", "licensed", "Ultra-tight rolling 174 BPM sub-bass weight", "Rolling Liquid Sub 50 Hz"),
-            ("serum_2", "licensed", "Precision phase-locked DnB sub with smooth pitch glides", "Rolling Sine Sub + Glide 60ms"),
             ("ableton_operator", "stock", "Iconic liquid & neuro DnB sine/FM sub engine", "Operator Rolling Sub"),
             ("vital", "free", "Clean, tight 174 BPM rolling sub-bass", "Tight Liquid Sine Sub"),
             ("surge_xt", "free", "Clean mono sub with smooth portamento", "Mono Liquid Sub"),
@@ -1240,7 +1083,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         "mid_bass": [
             ("bassrift", "licensed", "Splits mono sub from wide neuro/liquid Reese mids cleanly at 110 Hz", "Neuro Reese Split 110 Hz"),
             ("phase_plant", "licensed", "Deep neurofunk Reese & filter-movement powerhouse", "Neurofunk Morphing Reese"),
-            ("serum_2", "licensed", "Crisp rolling foghorns and liquid Reese mid-basses", "Liquid Reese + Notch Sweep"),
             ("ableton_wavetable", "stock", "Liquid & jump-up Reese basses with built-in unison", "Wavetable Liquid Reese"),
             ("vital", "free", "Spectral Reese warping and notch-filter movement", "Neuro Reese + Spectral Warp"),
             ("surge_xt", "free", "Classic dual-filter DnB Reese machine", "Detuned Reese + Notch Sweep"),
@@ -1248,7 +1090,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "chords_pad": [
             ("equator2", "licensed", "Lush, liquid DnB atmospheric pads & vocal-like textures", "Liquid Atmosphere Pad"),
-            ("omnisphere", "licensed", "Floating ethereal liquid-funk soundscapes", "Floating Liquid Pad"),
             ("ableton_wavetable", "stock", "Warm, wide liquid DnB pads", "Lush Liquid Pad"),
             ("vital", "free", "Airy atmospheric pads with subtle stereo motion", "Liquid Shimmer Pad"),
             ("surge_xt", "free", "Warm 90s-inspired jungle/liquid pads", "Lush Atmospheric Pad"),
@@ -1256,7 +1097,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "lead_arp": [
             ("equator2", "licensed", "Expressive Rhodes/bell/vocal-style liquid top-lines", "Liquid Rhodes Pluck"),
-            ("serum_2", "licensed", "Crisp rolling arps & neuro stabs", "Fast 1/16 Liquid Arp"),
             ("ableton_wavetable", "stock", "Clean liquid plucks & arps", "Liquid Pluck Arp"),
             ("vital", "free", "Sparkling liquid arpeggios", "Airy Pluck Arp"),
             ("dexed", "free", "Classic liquid DnB FM electric pianos & bells", "Liquid FM Rhodes"),
@@ -1264,23 +1104,20 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_lead_synth", "stock", "Built-in lead fallback", "Pluck Arp"),
         ],
         "drums": [
-            ("neutron_5", "licensed", "Razor-sharp transient shaping on fast 174 BPM two-step breaks", "Snappy Breakbeat Transients"),
             ("roli_studio_drums", "licensed", "Tight, snappy electronic DnB kits", "Tight 174 BPM Two-Step Kit"),
             ("ableton_drum_rack", "stock", "Tight sliced breakbeats & layered snappy snares", "DnB Two-Step Kit + Drum Buss"),
             ("chow_kick", "free", "Short, punchy high-tempo DnB kicks (90–110 Hz punch)", "Short Punchy DnB Kick"),
             ("stock_drum_kit", "stock", "Built-in SF2 drum kit fallback", "Two-Step DnB Kit"),
         ],
         "filter_fx": [
-            ("fabfilter_volcano", "licensed", "Surgical notch/bandpass sweeps essential for neuro/liquid Reeses", "Dual Notch Reese Movement"),
             ("ableton_auto_filter", "stock", "Snappy bandpass & notch filter automation", "Auto Filter Notch Sweep"),
             ("filt_r", "free", "Fast synced LFO filter modulation for rolling DnB motion", "1/8 Rolling Notch/LP Sweep"),
             ("stock_filter", "stock", "Built-in filter fallback", "Notch/LP Sweep"),
         ],
         "space_fx": [
-            ("valhalla_vintage_verb", "licensed", "Airy liquid spaces with tight low-cut to keep 174 BPM breaks crisp", "Airy Liquid Hall 2.8s"),
             ("ableton_hybrid_reverb", "stock", "Crisp convolution rooms + wide atmospheric tails", "Liquid Shimmer Hall"),
-            ("valhalla_supermassive", "free", "Lush liquid atmospheric tails and intro washes", "Liquid Cloud Reverb"),
-            ("valhalla_freq_echo", "free", "Classic jungle/DnB dub delay throws", "1/8 Dub Echo Throw"),
+            ("supermassive", "free", "Lush liquid atmospheric tails and intro washes", "Liquid Cloud Reverb"),
+            ("freq_echo", "free", "Classic jungle/DnB dub delay throws", "1/8 Dub Echo Throw"),
             ("stock_reverb", "stock", "Built-in reverb fallback", "Airy Hall Reverb"),
         ],
         "sidechain_fx": [
@@ -1295,7 +1132,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("ableton_roar", "stock", "Multiband neuro bass distortion and breakbeat parallel warmth", "Roar Neuro Multiband Drive"),
             ("ott", "free", "Tight multiband snap for neuro basses and crisp breaks", "OTT 20% Punch"),
             ("wolf_shaper", "free", "Aggressive waveshaping for neuro mid-bass harmonics", "Neuro Waveshape Grit"),
-            ("ozone_12", "licensed", "Loud, punchy DnB master bus translation", "Tight DnB Master Polish"),
             ("stock_saturator", "stock", "Built-in saturator fallback", "Parallel Break Saturation"),
         ],
     },
@@ -1318,9 +1154,8 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "chords_pad": [
             ("equator2", "licensed", "Expressive dusty Rhodes, felt pianos, and warm jazz-7th/9th pads", "Dusty Felt Rhodes + Warm Pad"),
-            ("omnisphere", "licensed", "Nostalgic tape-warped keys and warm ambient beds", "Nostalgic Tape Keys"),
             ("ableton_drift", "stock", "Warm drifting lo-fi synth chords", "Drift Dusty Poly Chords"),
-            ("dexed", "free", "Classic warm DX7 electric piano chords for jazzy lo-fi progressions", "Warm Lo-Fi E-Piano, LP 3.2 kHz"),
+            ("dexed", "free", "Classic warm FM electric piano chords for jazzy lo-fi progressions", "Warm Lo-Fi E-Piano, LP 3.2 kHz"),
             ("ob_xd", "free", "Warm vintage analog poly chords", "Dusty Analog Pad"),
             ("surge_xt", "free", "Warm detuned keys & jazz-chord pads", "Lo-Fi Warm Keys"),
             ("stock_pad_synth", "stock", "Built-in chord fallback", "Warm Rhodes/Pad"),
@@ -1334,23 +1169,20 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_lead_synth", "stock", "Built-in lead fallback", "Soft Bell Lead"),
         ],
         "drums": [
-            ("neutron_5", "licensed", "Softens harsh transients and glues dusty boom-bap kits", "Soften Attack -2dB + Warm Glue"),
             ("roli_studio_drums", "licensed", "Organic dusty hip-hop/lo-fi percussion kits", "Dusty Boom-Bap Kit"),
             ("ableton_drum_rack", "stock", "Swung 85 BPM dusty boom-bap kit", "Lo-Fi Boom-Bap Kit, Swing 64%"),
             ("chow_kick", "free", "Soft, round, muffled lo-fi kicks", "Warm Muffled Lo-Fi Kick"),
             ("stock_drum_kit", "stock", "Built-in SF2 drum kit fallback", "Dusty Boom-Bap Kit"),
         ],
         "filter_fx": [
-            ("fabfilter_volcano", "licensed", "Warm analog low-pass tone shaping for nostalgic lo-fi warmth", "Warm 12dB LP 3.5 kHz"),
             ("ableton_auto_filter", "stock", "Gentle warm low-pass filtering", "Auto Filter Clean LP 3.8 kHz"),
             ("filt_r", "free", "Subtle warm filter motion and intros", "Gentle LP 3.5 kHz"),
             ("stock_filter", "stock", "Built-in filter fallback", "Warm LP 3.5 kHz"),
         ],
         "space_fx": [
-            ("valhalla_vintage_verb", "licensed", "Warm 1970s dark rooms and spring-like lo-fi ambience", "1970s Dark Room 1.6s, Hi-Cut 4 kHz"),
             ("ableton_hybrid_reverb", "stock", "Warm vintage spring & room spaces", "Vintage Spring Room"),
-            ("valhalla_supermassive", "free", "Dreamy, nostalgic ambient washes behind dusty keys", "Warm Lo-Fi Room, Hi-Cut 3.8 kHz"),
-            ("valhalla_freq_echo", "free", "Warm wobbly tape-echo throws", "Warm Tape Echo"),
+            ("supermassive", "free", "Dreamy, nostalgic ambient washes behind dusty keys", "Warm Lo-Fi Room, Hi-Cut 3.8 kHz"),
+            ("freq_echo", "free", "Warm wobbly tape-echo throws", "Warm Tape Echo"),
             ("stock_reverb", "stock", "Built-in reverb fallback", "Warm Dark Room"),
         ],
         "sidechain_fx": [
@@ -1372,7 +1204,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("diva", "licensed", "Iconic 80s Moog/Prophet rolling 1/8th-note analog bass", "Rolling 80s Minimoog 1/8th Sub"),
             ("bass_xxl", "licensed", "Solidifies retro analog basslines for modern speakers", "Warm Retro Sub Reinforcement"),
             ("ableton_drift", "stock", "Classic analog drifting 80s bass", "Drift 80s Rolling Bass"),
-            ("ob_xd", "free", "Fat Oberheim-style analog bass fundamentals", "Fat 80s Analog Sub"),
+            ("ob_xd", "free", "Fat vintage-style analog bass fundamentals", "Fat 80s Analog Sub"),
             ("surge_xt", "free", "Classic analog-modeled 80s rolling sub", "80s Saw/Sub Bass"),
             ("stock_sub_synth", "stock", "Built-in sub fallback", "Warm Analog Sub"),
         ],
@@ -1380,7 +1212,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("diva", "licensed", "Authentic 80s Juno/Prophet driving 1/8th-note arp bass", "Prophet/Juno 1/8th Driving Bass"),
             ("pigments", "licensed", "Rich virtual-analog + wavetable modern synthwave bass", "Modern Retrowave Saw Bass"),
             ("ableton_drift", "stock", "Punchy analog 80s basslines native to Live 12", "Drift Driving 1/8th Bass"),
-            ("ob_xd", "free", "Lush Oberheim-style driving analog bass", "OB-Xd 80s Driving Bass"),
+            ("ob_xd", "free", "Lush vintage-style driving analog bass", "OB-Xd 80s Driving Bass"),
             ("vital", "free", "Punchy modern darksynth/retrowave saw bass", "Retrowave Analog Saw Bass"),
             ("surge_xt", "free", "Rich vintage saw bass with chorus", "80s Analog Chorus Bass"),
             ("stock_bass_synth", "stock", "Built-in mid-bass fallback", "80s Saw Bass"),
@@ -1388,9 +1220,8 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         "chords_pad": [
             ("diva", "licensed", "Authentic Juno/Jupiter 80s poly brass and lush chorus pads", "Juno-60 Chorus Pad"),
             ("equator2", "licensed", "Wide cinematic 80s soundtrack brass & nostalgic pads", "Cinematic 80s Brass Pad"),
-            ("omnisphere", "licensed", "Massive cinematic retro-futuristic pads", "Blade Runner Brass Pad"),
             ("ableton_drift", "stock", "Warm vintage analog polysynth pads", "Drift 80s Poly Brass"),
-            ("ob_xd", "free", "Iconic Oberheim OB-X brass stabs and wide 80s string pads", "OB-X Warm Brass Pad"),
+            ("ob_xd", "free", "Iconic vintage analog brass stabs and wide 80s string pads", "Warm Brass Pad"),
             ("surge_xt", "free", "Rich dual-layer 80s poly pads with ensemble chorus", "Retro Ensemble Pad"),
             ("stock_pad_synth", "stock", "Built-in pad fallback", "80s Analog Pad"),
         ],
@@ -1399,28 +1230,25 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("pigments", "licensed", "Sparkling retro-modern arps and bell leads", "Neon 1/16th Arp"),
             ("ableton_wavetable", "stock", "Crisp neon synthwave arps and leads", "Neon Sync Lead"),
             ("ob_xd", "free", "Authentic 80s brassy leads and warm arpeggios", "80s Neon Lead"),
-            ("dexed", "free", "Iconic 80s DX7 FM bells, tubular leads, and arps", "80s DX7 Bell Arp"),
+            ("dexed", "free", "Iconic 80s FM bells, tubular leads, and arps", "80s FM Bell Arp"),
             ("vital", "free", "Bright modern outrun leads and arps", "Outrun Pluck Arp"),
             ("stock_lead_synth", "stock", "Built-in lead fallback", "80s Neon Arp"),
         ],
         "drums": [
-            ("neutron_5", "licensed", "Punchy gated-snare transient & body shaping for 80s LinnDrum punch", "80s Gated Snare Punch"),
             ("roli_studio_drums", "licensed", "Punchy retro electronic drums", "80s LinnDrum/707 Kit"),
             ("ableton_drum_rack", "stock", "Classic 707/LinnDrum retro kit with gated reverb snare", "80s Retro Kit + Gated Snare"),
             ("chow_kick", "free", "Punchy retro electronic kick synthesis", "Punchy 80s Electronic Kick"),
             ("stock_drum_kit", "stock", "Built-in SF2 drum kit fallback", "80s Synthwave Kit"),
         ],
         "filter_fx": [
-            ("fabfilter_volcano", "licensed", "Warm analog filter sweeps for dramatic 80s builds", "Warm Analog LP Sweep"),
             ("ableton_auto_filter", "stock", "Classic analog-modeled filter sweeps", "Auto Filter PRD Sweep"),
             ("filt_r", "free", "Synced retro filter swells and sweeps", "Synced Analog LP Sweep"),
             ("stock_filter", "stock", "Built-in filter fallback", "Analog LP Sweep"),
         ],
         "space_fx": [
-            ("valhalla_vintage_verb", "licensed", "Iconic 1980s gated snare reverb & lush Lexicon-style halls", "1980s Nonlin Gated Snare / Lush Hall"),
             ("ableton_hybrid_reverb", "stock", "Lush 80s halls & gated drum spaces", "80s Big Hall"),
-            ("valhalla_supermassive", "free", "Massive nostalgic neon halls and wide pad washes", "Neon 80s Hall"),
-            ("valhalla_space_modulator", "free", "Lush 80s chorus/flanger stereo widening", "80s Stereo Chorus"),
+            ("supermassive", "free", "Massive nostalgic neon halls and wide pad washes", "Neon 80s Hall"),
+            ("space_modulator", "free", "Lush 80s chorus/flanger stereo widening", "80s Stereo Chorus"),
             ("stock_reverb", "stock", "Built-in reverb fallback", "80s Big Hall"),
         ],
         "sidechain_fx": [
@@ -1434,7 +1262,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("rc_20", "licensed", "VHS tape warmth, subtle pitch drift, and retro analog sheen", "VHS Retro Sheen"),
             ("decapitator", "licensed", "Warm 80s console saturation on drums and bass", "Warm Console Drive"),
             ("chow_tape_model", "free", "Authentic 1980s 15 IPS analog tape saturation & glue", "80s Studio Tape Glue"),
-            ("valhalla_space_modulator", "free", "Classic 80s chorus/ensemble shimmer", "80s Chorus Shimmer"),
+            ("space_modulator", "free", "Classic 80s chorus/ensemble shimmer", "80s Chorus Shimmer"),
             ("ableton_roar", "stock", "Warm analog tape-style drive", "Roar Warm 80s Tape"),
             ("stock_saturator", "stock", "Built-in saturator fallback", "Warm Tape Glue"),
         ],
@@ -1442,7 +1270,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     "trap": {
         "sub_bass": [
             ("bass_xxl", "licensed", "Massive, speaker-translating 808 sub harmonics below 80 Hz", "Heavy 808 Sub Boost 48 Hz"),
-            ("serum_2", "licensed", "Precision gliding 808s with built-in saturation & pitch envelope", "Gliding 808 Sub, Mono Portamento 55ms"),
             ("ableton_operator", "stock", "Clean, punchy pitch-envelope 808 sub synthesis", "Operator 808 Glide Sub"),
             ("chow_kick", "free", "Purpose-built resonant 808 kick & sustained sub synthesizer", "Long Gliding 808 Sub"),
             ("vital", "free", "Punchy pitch-env 808s with harmonic distortion", "808 Sub + Soft Clip"),
@@ -1451,14 +1278,12 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "mid_bass": [
             ("bassrift", "licensed", "Keeps 808 fundamental rock-solid mono while distorting upper harmonics for phone/club cut", "808 Harmonic Split 100 Hz"),
-            ("serum_2", "licensed", "Aggressive distorted 808 mid layers & brassy trap stabs", "Distorted 808 Mid Layer"),
             ("ableton_wavetable", "stock", "Gritty trap bass & brassy low-mid stabs", "Gritty Trap Mid-Bass"),
             ("vital", "free", "Punchy distorted trap mid-bass & brass stabs", "Gritty Trap Saw/808 Mid"),
             ("surge_xt", "free", "Rich distorted mid-bass layers", "Trap Mid-Bass"),
             ("stock_bass_synth", "stock", "Built-in mid-bass fallback", "Distorted 808 Mid"),
         ],
         "chords_pad": [
-            ("omnisphere", "licensed", "The industry-standard dark trap bells, choirs, and cinematic pads", "Dark Trap Choir / Bell Pad"),
             ("equator2", "licensed", "Dark, atmospheric minor pads and cinematic textures", "Dark Atmospheric Minor Pad"),
             ("ableton_wavetable", "stock", "Dark moody trap pads & moody keys", "Dark Minor Pad"),
             ("vital", "free", "Moody atmospheric trap pads", "Dark Detuned Minor Pad"),
@@ -1466,7 +1291,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_pad_synth", "stock", "Built-in pad fallback", "Dark Minor Pad"),
         ],
         "lead_arp": [
-            ("omnisphere", "licensed", "Iconic trap bells, flutes, and dark plucks", "Dark Trap Bell / Flute"),
             ("equator2", "licensed", "Expressive dark plucks, ethnic strings, and bells", "Dark Plucked Bell"),
             ("ableton_wavetable", "stock", "Clean trap bells and moody plucks", "Dark Bell Pluck"),
             ("dexed", "free", "Eerie FM bells and metallic trap counter-melodies", "Dark FM Trap Bell"),
@@ -1475,22 +1299,19 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_lead_synth", "stock", "Built-in lead fallback", "Dark Bell Pluck"),
         ],
         "drums": [
-            ("neutron_5", "licensed", "Surgical punch on crispy 808/trap snares and rapid hi-hat rolls", "Crisp Trap Snare + Unmask 808"),
             ("roli_studio_drums", "licensed", "Modern hard-hitting trap drum kits", "Modern Trap 808 Kit"),
             ("ableton_drum_rack", "stock", "Crisp 808/trap kit with rapid hi-hat roll phrasing", "Trap 808 Kit + 1/32 Hat Rolls"),
             ("chow_kick", "free", "Punchy tuned trap kicks that lock with 808 subs", "Short Punchy Trap Kick"),
             ("stock_drum_kit", "stock", "Built-in SF2 drum kit fallback", "Trap 808 Drum Kit"),
         ],
         "filter_fx": [
-            ("fabfilter_pro_q", "licensed", "Clean low-cut on melodies so 808s dominate the low end", "Clean HPF 160 Hz on Melodies"),
             ("ableton_auto_filter", "stock", "Underwater intro/bridge low-pass sweeps", "Underwater LP 600 Hz Sweep"),
             ("filt_r", "free", "Dramatic trap intro filter sweeps & half-time transitions", "Intro Underwater LP Sweep"),
             ("stock_filter", "stock", "Built-in filter fallback", "Underwater LP Sweep"),
         ],
         "space_fx": [
-            ("valhalla_vintage_verb", "licensed", "Dark, wide trap spaces for haunting bells and ad-libs", "Dark Trap Hall 2.8s"),
             ("ableton_hybrid_reverb", "stock", "Dark cinematic trap spaces", "Dark Trap Space"),
-            ("valhalla_supermassive", "free", "Huge haunting spaces for dark trap melodies and transitions", "Haunting Dark Hall"),
+            ("supermassive", "free", "Huge haunting spaces for dark trap melodies and transitions", "Haunting Dark Hall"),
             ("stock_reverb", "stock", "Built-in reverb fallback", "Dark Hall Reverb"),
         ],
         "sidechain_fx": [
@@ -1512,7 +1333,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
     "ambient": {
         "sub_bass": [
             ("equator2", "licensed", "Deep, slowly breathing cinematic sub-drones", "Deep Breathing Sub Drone"),
-            ("omnisphere", "licensed", "Warm cinematic sub-bass beds", "Cinematic Deep Sub Bed"),
             ("ableton_operator", "stock", "Pure, warm sine drone fundamentals", "Pure Warm Sub Drone"),
             ("surge_xt", "free", "Deep, smooth slowly evolving sine/triangle sub-drones", "Slow Evolving Sub Drone"),
             ("vital", "free", "Smooth harmonic sub-drones", "Warm Harmonic Sub"),
@@ -1520,7 +1340,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "mid_bass": [
             ("equator2", "licensed", "Warm bowed-bass and evolving low-mid harmonic swells", "Bowed Ambient Low-Mid"),
-            ("omnisphere", "licensed", "Deep textural low-mid drones", "Warm Textural Drone"),
             ("ableton_wavetable", "stock", "Slowly morphing low-mid swells", "Slow Morphing Low Swell"),
             ("surge_xt", "free", "Warm filtered analog/wavetable drone swells", "Warm Evolving Low-Mid"),
             ("vital", "free", "Slow spectral low-mid beds", "Spectral Low Bed"),
@@ -1528,7 +1347,6 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         ],
         "chords_pad": [
             ("equator2", "licensed", "Unmatched MPE granular, wavetable, and acoustic-hybrid evolving ambient soundscapes", "Evolving Granular Soundscape, Attack 1.5s"),
-            ("omnisphere", "licensed", "World-class cinematic ambient pads and organic textures", "Infinite Cinematic Soundscape"),
             ("pigments", "licensed", "Granular + harmonic engine for shimmering ambient clouds", "Granular Cloud Pad"),
             ("ableton_wavetable", "stock", "Slowly morphing stereo ambient pads", "Wavetable Infinite Pad"),
             ("vital", "free", "Slowly evolving spectral pads and harmonic clouds", "Spectral Ambient Cloud"),
@@ -1552,16 +1370,14 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("stock_drum_kit", "stock", "Built-in SF2 percussion fallback", "Soft Ambient Percussion"),
         ],
         "filter_fx": [
-            ("fabfilter_volcano", "licensed", "Ultra-smooth, slow-moving organic filter breathing", "Slow 8-Bar Organic LP Breath"),
             ("ableton_auto_filter", "stock", "Gentle slow-LFO filter swells", "Slow LFO Filter Breath"),
             ("filt_r", "free", "Slow evolving filter contours for organic movement", "Slow 8-Bar Filter Drift"),
             ("stock_filter", "stock", "Built-in filter fallback", "Slow LP Breath"),
         ],
         "space_fx": [
-            ("valhalla_shimmer", "licensed", "Iconic octave-up ethereal shimmer clouds for infinite ambient decay", "Infinite Shimmer +12st, 14s Decay"),
             ("ableton_hybrid_reverb", "stock", "Lush convolution + shimmer algorithm for infinite spaces", "Infinite Shimmer Space"),
-            ("valhalla_supermassive", "free", "World-class free infinite ambient cloud reverb & delay", "Massive Cloud 12s Decay, 65% Mix"),
-            ("valhalla_freq_echo", "free", "Dreamy pitch-drifting ambient echo washes", "Dreamy Drift Echo"),
+            ("supermassive", "free", "World-class free infinite ambient cloud reverb & delay", "Massive Cloud 12s Decay, 65% Mix"),
+            ("freq_echo", "free", "Dreamy pitch-drifting ambient echo washes", "Dreamy Drift Echo"),
             ("reev_r", "free", "Lush convolution halls and cathedrals", "Cathedral IR 8s"),
             ("stock_reverb", "stock", "Built-in reverb fallback", "Infinite Hall Reverb"),
         ],
@@ -1574,7 +1390,7 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
         "color_fx": [
             ("rc_20", "licensed", "Organic tape flutter, subtle air noise, and analog warmth", "Organic Tape Air"),
             ("chow_tape_model", "free", "Warm, gently wobbling analog tape patina for ambient beds", "Warm Ambient Tape Drift"),
-            ("valhalla_space_modulator", "free", "Lush through-zero chorus & dreamy stereo swirl", "Dreamy Stereo Swirl"),
+            ("space_modulator", "free", "Lush through-zero chorus & dreamy stereo swirl", "Dreamy Stereo Swirl"),
             ("vinyl", "free", "Subtle nostalgic dust and atmospheric texture", "Subtle Ambient Dust"),
             ("ableton_roar", "stock", "Gentle harmonic warmth on ambient buses", "Roar Subtle Warmth"),
             ("stock_saturator", "stock", "Built-in color fallback", "Gentle Analog Warmth"),
@@ -1634,7 +1450,6 @@ def _collect_plugin_bundles(roots: list[Path]) -> list[tuple[Path, str]]:
 
 def _match_plugin_spec(stem_lower: str) -> dict[str, Any] | None:
     """Match a plugin filename stem (lowercase) against `_PLUGIN_SPECS`."""
-    # Clean iZotope AU hook naming: `iZNeutron5AUHook` -> `izneutron5auhook`
     cleaned = stem_lower.strip()
     for spec in _PLUGIN_SPECS:
         excludes = spec.get("exclude") or []

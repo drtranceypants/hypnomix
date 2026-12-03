@@ -50,8 +50,8 @@ def test_free_plugin_catalog_required_entries_and_schema():
     required = {
         "vital",
         "surge_xt",
-        "valhalla_supermassive",
-        "valhalla_freq_echo",
+        "supermassive",
+        "freq_echo",
         "filt_r",
         "gate_12",
         "chow_tape_model",
@@ -114,19 +114,13 @@ def test_scan_installed_plugins_recognizes_licensed_and_free_bundles(tmp_path: P
     for d in (vst3, au, clap, apps, models):
         d.mkdir()
 
-    # Licensed VSTs (including multi-format + Serum vs Serum 2 + vendor subdir)
-    (vst3 / "Serum 2.vst3").mkdir()
-    (vst3 / "Serum.vst3").mkdir()
+    # Licensed VSTs (including multi-format + vendor subdir)
     (vst3 / "Equator2.vst3").mkdir()
     (au / "Equator2.component").mkdir()
     (vst3 / "BassRift.vst3").mkdir()
-    (vst3 / "Neutron 5.vst3").mkdir()
-    (au / "iZNeutron5AUHook.component").mkdir()
-    (vst3 / "FabFilter Pro-Q 3.vst3").mkdir()
     (vst3 / "ShaperBox 3.vst3").mkdir()
-    (vst3 / "ValhallaVintageVerb.vst3").mkdir()
     (vst3 / "RC-20 Retro Color.vst3").mkdir()
-    vendor = vst3 / "Soundtoys"
+    vendor = vst3 / "Vendor Subfolder"
     vendor.mkdir()
     (vendor / "Decapitator.vst3").mkdir()
 
@@ -164,14 +158,9 @@ def test_scan_installed_plugins_recognizes_licensed_and_free_bundles(tmp_path: P
 
     # Licensed checks
     for k in (
-        "serum_2",
-        "serum",
         "equator2",
         "bassrift",
-        "neutron_5",
-        "fabfilter_pro_q",
         "shaperbox",
-        "valhalla_vintage_verb",
         "rc_20",
         "decapitator",
     ):
@@ -181,13 +170,12 @@ def test_scan_installed_plugins_recognizes_licensed_and_free_bundles(tmp_path: P
 
     # Multi-format consolidation
     assert by_key["equator2"]["formats"] == ["AU", "VST3"]
-    assert by_key["neutron_5"]["formats"] == ["AU", "VST3"]
 
     # Free/OSS checks
     for k in (
         "vital",
         "surge_xt",
-        "valhalla_supermassive",
+        "supermassive",
         "filt_r",
         "gate_12",
         "chow_tape_model",
@@ -225,13 +213,13 @@ def test_licensed_vsts_outrank_free_and_stock_in_dubstep():
     installed = _make_installed([
         "equator2",
         "bassrift",
-        "neutron_5",
+        "roli_studio_drums",
         "shaperbox",
         "vital",
         "surge_xt",
         "gate_12",
         "filt_r",
-        "valhalla_supermassive",
+        "supermassive",
     ])
     rec = DP.recommend_for_genre("dubstep", daw_target="ardour", installed=installed)
     chain = rec["selected_chain"]
@@ -244,7 +232,7 @@ def test_licensed_vsts_outrank_free_and_stock_in_dubstep():
     assert chain["mid_bass"]["tier"] == "licensed"
     assert chain["mid_bass"]["beats_free"] is True
 
-    assert chain["drums"]["plugin"] == "Neutron 5"
+    assert chain["drums"]["plugin"] == "ROLI Studio Drums"
     assert chain["drums"]["tier"] == "licensed"
     assert chain["drums"]["beats_free"] is True
 
@@ -285,7 +273,7 @@ def test_empty_machine_gets_free_download_recommendations_with_urls():
     ids = [m["id"] for m in missing]
     assert len(ids) == len(set(ids)), "Duplicate free recommendations found"
     assert "vital" in ids
-    assert "valhalla_supermassive" in ids
+    assert "supermassive" in ids
     assert "filt_r" in ids
     assert "gate_12" in ids
     for m in missing:
@@ -311,7 +299,7 @@ def test_never_recommends_already_installed_free_plugins(genre: str):
 
 @pytest.mark.parametrize("genre", DP.GENRE_IDS)
 def test_all_7_genres_produce_complete_chains_and_summaries(genre: str):
-    installed = _make_installed(["equator2", "surge_xt", "valhalla_supermassive", "filt_r", "gate_12"])
+    installed = _make_installed(["equator2", "surge_xt", "supermassive", "filt_r", "gate_12"])
     rec = DP.recommend_for_genre(genre, daw_target="ardour", installed=installed)
     assert set(rec["selected_chain"].keys()) == set(DP.SOUND_ROLES)
     for role, info in rec["selected_chain"].items():
@@ -325,12 +313,12 @@ def test_all_7_genres_produce_complete_chains_and_summaries(genre: str):
 
 
 # ---------------------------------------------------------------------------
-# 5. Ableton vs HypnoMix Studio (Ardour) Target Handling
+# 5. Ableton vs HypnoMix Studio Target Handling
 # ---------------------------------------------------------------------------
 
 def test_ableton_target_uses_live_suite_devices_while_studio_never_does():
     installed = _make_installed(
-        ["equator2", "surge_xt", "filt_r", "valhalla_supermassive", "gate_12"],
+        ["equator2", "surge_xt", "filt_r", "supermassive", "gate_12"],
         ableton_edition="Ableton Live 12 Suite",
     )
 
@@ -348,9 +336,9 @@ def test_ableton_target_uses_live_suite_devices_while_studio_never_does():
     # Licensed Equator2 still beats Ableton Wavetable for chords_pad
     assert ableton_rec["selected_chain"]["chords_pad"]["plugin"] == "Equator2"
 
-    # Studio/Ardour NEVER selects Ableton-only devices
+    # Studio NEVER selects Ableton-only devices
     for role, info in studio_rec["selected_chain"].items():
-        assert not info["plugin"].startswith("Ableton "), f"Ardour chain leaked Ableton device in {role}"
+        assert not info["plugin"].startswith("Ableton "), f"Studio chain leaked Ableton device in {role}"
     assert studio_rec["selected_chain"]["sub_bass"]["plugin"] == "Surge XT"
     assert studio_rec["selected_chain"]["filter_fx"]["plugin"] == "FILT-R"
     assert studio_rec["selected_chain"]["space_fx"]["plugin"] == "ValhallaSupermassive"
@@ -361,7 +349,7 @@ def test_ableton_target_uses_live_suite_devices_while_studio_never_does():
 # ---------------------------------------------------------------------------
 
 def test_get_full_palette_report_structure_and_coverage():
-    installed = _make_installed(["equator2", "bassrift", "surge_xt", "valhalla_supermassive", "filt_r", "gate_12"])
+    installed = _make_installed(["equator2", "bassrift", "surge_xt", "supermassive", "filt_r", "gate_12"])
     rep = DP.get_full_palette_report("dubstep", daw_target="ardour", installed=installed)
 
     assert "synths" in rep

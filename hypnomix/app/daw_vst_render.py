@@ -49,7 +49,7 @@ _VST3_CANDIDATES: dict[str, list[str]] = {
         str(Path.home() / "Library/Audio/Plug-Ins/Components/Starlight.component"),
         "/Library/Audio/Plug-Ins/Components/Starlight.component",
     ],
-    "valhalla_supermassive": [
+    "supermassive": [
         str(Path.home() / "Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3"),
         "/Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3",
     ],
@@ -1004,7 +1004,7 @@ def render_vst_blended_stems(
                     raw_stems[role] = np.vstack([st, np.zeros((n_samples - st.shape[0], 2), dtype=np.float64)])
                 engines_used[role] = eng
     else:
-        with tempfile.TemporaryDirectory(prefix="hx-vst-") as td:
+        with tempfile.TemporaryDirectory(prefix="hypnomix-vst-") as td:
             rendered = _render_via_subprocess_worker(pb_python, remix, vst_roles, dur_sec, sr, Path(td))
             for role, (wpath, eng) in rendered.items():
                 data, _ = sf.read(str(wpath), dtype="float64", always_2d=True)

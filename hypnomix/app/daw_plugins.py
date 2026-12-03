@@ -135,6 +135,11 @@ KNOWN = {
     "drumgroovepro": [("drumgroovepro", "drum groove sequencer")],
     "ordrumbox": [("ordrumbox", "drum machine")],
     "hydrogen": [("hydrogen", "drum machine")],
+    "vitalium": [("vitalium", "wavetable synth")],
+    "valhalla-supermassive": [("valhallasupermassive", "reverb and delay")],
+    "valhalla-freq-echo": [("valhallafreqecho", "frequency-shift echo")],
+    "valhalla-space-modulator": [("valhallaspacemodulator", "chorus and flanger")],
+    "starlight-shimmer": [("starlight shimmer", "shimmer reverb"), ("starlight", "shimmer reverb")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU

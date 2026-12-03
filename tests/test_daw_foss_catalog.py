@@ -4,7 +4,7 @@ Verifies:
 - js/foss_catalog.js extends window.HX.BROWSER cleanly after js/mock.js with zero duplicates
 - every Browser category meets generous target item counts and accurate HX.BROWSER.cats[i].n
 - every item carries clean non-empty name/cat/type/sub metadata
-- all 100 curated items from hypnomix/store/catalogue.json are represented with their storeId
+- every curated item from hypnomix/store/catalogue.json are represented with their storeId
 - hypnomix/app/daw_sounds.py synthesizes every new kit, pattern, melodic synth loop, and clip cleanly
 - our catalog and sound modules contain zero repo-rule violations (banned names, old spellings, home paths)
 """
@@ -145,7 +145,7 @@ console.log(JSON.stringify({{ before, first, second, meta: HX.FOSS_CATALOG }}));
     def test_all_100_store_catalogue_items_are_represented(self):
         store = json.loads(STORE_CATALOGUE.read_text(encoding="utf-8"))
         expected_ids = {it["id"] for it in store["items"]}
-        self.assertEqual(len(expected_ids), 104)
+        self.assertEqual(len(expected_ids), 109)
         present_ids = {
             it["storeId"]
             for cat_id in TARGET_MINIMUMS

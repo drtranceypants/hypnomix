@@ -179,6 +179,7 @@
     inst: [
       /* Enrich the 6 existing mock.js store items in-place (deduped by name) + all remaining 19 from catalogue.json */
       { name: 'Surge XT', cat: 'Synths · Hybrid & Wavetable', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU/CLAP', vendor: 'Surge Synth Team', license: 'GPL-3.0', storeId: 'surge-xt', foss: true },
+      { name: 'Vitalium', cat: 'Synths · Hybrid & Wavetable', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/LV2', vendor: 'DISTRHO', license: 'GPL-3.0', storeId: 'vitalium', foss: true },
       { name: 'Six Sines', cat: 'Synths · FM & Additive', type: 'Free / Open Source', sub: 'FOSS · MIT · VST3/AU/CLAP', vendor: 'Six Sines project', license: 'MIT', storeId: 'six-sines', foss: true },
       { name: 'JS80P', cat: 'Synths · FM & Additive', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3', vendor: 'JS80P project', license: 'GPL-3.0', storeId: 'js80p', foss: true },
       { name: 'Overtonium', cat: 'Synths · FM & Additive', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · VST3/AU', vendor: 'Overtonium project', license: 'AGPL-3.0', storeId: 'overtonium', foss: true },
@@ -316,6 +317,10 @@
 
       /* Chorus, Flanger & Phaser */
       { name: 'TAL-Chorus-LX', cat: 'Modulation', type: 'Freeware', sub: 'Freeware · Analog Stereo Chorus', vendor: 'TAL Software', license: 'freeware', storeId: 'tal-chorus-lx', foss: false },
+      { name: 'ValhallaSupermassive', cat: 'Reverbs & Convolvers', type: 'Freeware', sub: 'Freeware · VST3/AU · Reverb & Delay', vendor: 'ValhallaDSP', license: 'freeware', storeId: 'valhalla-supermassive', foss: false },
+      { name: 'ValhallaFreqEcho', cat: 'Delays & Echoes', type: 'Freeware', sub: 'Freeware · VST3/AU · Frequency-Shift Echo', vendor: 'ValhallaDSP', license: 'freeware', storeId: 'valhalla-freq-echo', foss: false },
+      { name: 'ValhallaSpaceModulator', cat: 'Modulation', type: 'Freeware', sub: 'Freeware · VST3/AU · Chorus & Flanger', vendor: 'ValhallaDSP', license: 'freeware', storeId: 'valhalla-space-modulator', foss: false },
+      { name: 'Starlight Shimmer', cat: 'Reverbs & Convolvers', type: 'Freeware', sub: 'Freeware · AU · Shimmer Reverb', vendor: 'Chaos Audio', license: 'freeware', storeId: 'starlight-shimmer', foss: false },
       { name: 'Calf Flanger', cat: 'Modulation', type: 'Free / Open Source', sub: 'FOSS · LGPL-2.1 · LV2 Flanger', vendor: 'Calf Studio Gear', license: 'LGPL-2.1', foss: true },
       { name: 'Calf Multi Chorus', cat: 'Modulation', type: 'Free / Open Source', sub: 'FOSS · LGPL-2.1 · 8-Voice', vendor: 'Calf Studio Gear', license: 'LGPL-2.1', foss: true },
 
