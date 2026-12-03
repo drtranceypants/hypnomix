@@ -332,7 +332,8 @@ const nameAfterEsc = t1.name;
 HX.S.ui.trackId = HX.S.session.master.id;
 const masterAllowed = HX.renameSelectedTrack();
 
-Promise.resolve().then(() => Promise.resolve().then(() => {
+/* setImmediate runs after every waiting promise step, however many the call chain takes on this Node version. */
+setImmediate(() => setImmediate(() => {
   const mockLogHasRename = HX.S.log.some((l) => l.text.includes('track_rename') && l.text.includes('Lead Vox'));
   console.log(JSON.stringify({
     origName, started, inputPresent, nameAfterEnter, mockLogHasRename,
