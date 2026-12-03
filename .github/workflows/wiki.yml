@@ -36,6 +36,8 @@ on:
       - "CONTRIBUTING.md"
       - "CLAUDE.md"
       - "THIRD_PARTY.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
       - "pyproject.toml"
       - ".github/workflows/wiki.yml"
   workflow_dispatch:
