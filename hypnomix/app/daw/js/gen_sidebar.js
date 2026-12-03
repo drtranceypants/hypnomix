@@ -1242,8 +1242,38 @@
             ? 'local_ai'
             : (state.prefs.delivery_mode === 'vst_stems' ? 'vst3' : 'dsp');
 
+          // Compact remix payload for /api/daw/remix/render_stems (strip MPE envelopes & palette_report
+          // so even 200+ bar songs stay well under the 1000 KB HTTP body limit)
+          const slimRemix = {
+            genre: state.remix.genre,
+            substyle: state.remix.substyle,
+            target_bpm: state.remix.target_bpm,
+            bars: state.remix.bars,
+            sections: state.remix.sections,
+            automation: state.remix.automation,
+            blueprint: state.remix.blueprint ? {
+              bpm: state.remix.blueprint.bpm,
+              target_bpm: state.remix.blueprint.target_bpm,
+              root: state.remix.blueprint.root,
+              scale: state.remix.blueprint.scale,
+              bars: state.remix.blueprint.bars,
+            } : undefined,
+            tracks: (state.remix.tracks || []).map((t) => ({
+              id: t.id,
+              name: t.name,
+              role: t.role,
+              muted_by_default: !!t.muted_by_default,
+              notes: (t.notes || []).map((n) => ({
+                pitch: n.pitch,
+                start: n.start,
+                dur: n.dur,
+                vel: n.vel,
+              })),
+            })),
+          };
+
           const res = await apiPost('/api/daw/remix/render_stems', {
-            remix: state.remix,
+            remix: slimRemix,
             render_engine: renderEngine,
             host_audio_paths: hostAudioPaths,
             session_dir: sources.session_dir || undefined,
