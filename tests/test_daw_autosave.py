@@ -170,7 +170,7 @@ class TimeoutTable(unittest.TestCase):
 class RestartKeepsRecovery(unittest.TestCase):
     def test_lost_notice_not_set_when_a_newer_autosave_is_offered(self):
         src = Path(DW.__file__).read_text(encoding="utf-8")
-        self.assertIn('autosave_info(self.session).get("recovery_available")', src)
+        XX
         self.assertIn("self._autosave_probe = None", src)
 
 
