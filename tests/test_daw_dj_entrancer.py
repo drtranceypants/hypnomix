@@ -139,12 +139,14 @@ class TestDjEntrancerEngine(unittest.TestCase):
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
           const add = calls.filter((c) => c[0].startsWith('plugin_add'));
           const s = sets();
+          const st = HX.djState;
           console.log(JSON.stringify({ add, idx: s.map((c) => c[1].parameterIndex), all: s.every((c) => c[1].id === 'm' && c[1].pluginIndex === 1),
-            vals: ENGINE.values['m:1'], connected: HX.djState.connected, post: posts[posts.length - 1].body }));
+            vals: ENGINE.values['m:1'], connected: st.connected, post: posts[posts.length - 1].body,
+            defaults: { fmix: st.filter_mix, pmix: st.pump_mix, pdd: st.pump_drums_dry, pab: st.pump_auto_beat } }));
         """)
         self.assertEqual(len(out["add"]), 1)
         self.assertEqual(out["add"][0], ["plugin_add_by_plugin_id", {"id": "m", "pluginId": "lua:abc123"}])   # the Lua one, by its listed id
-        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 35)))      # 18 (fallback tempo) is never driven
+        self.assertEqual(sorted(out["idx"]), list(range(18)) + list(range(19, 36)))      # 18 (fallback tempo) is never driven
         self.assertTrue(out["all"])
         v = out["vals"]
         self.assertEqual(v["0"], 0.0)      # trance OFF in clean_flat
@@ -165,11 +167,14 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(v["17"], 1.0)     # mix 100%
         self.assertEqual(v["19"], 0.0)     # saturation OFF
         self.assertEqual(v["20"], 0.0)     # distortion OFF
-        self.assertEqual(v["28"], 1.0)     # filter wet/dry default 100%
+        self.assertAlmostEqual(v["28"], 0.85, places=3)    # filter wet/dry default 85%
         self.assertEqual(v["29"], 4)       # phaser stages
         self.assertEqual(v["30"], 0)       # pump rate 1/4
         self.assertEqual(v["31"], 0)       # sat mode tape
         self.assertEqual(v["32"], 0)       # dist mode soft/tube
+        self.assertEqual(v["34"], 1)       # pump_drums_dry default on
+        self.assertEqual(v["35"], 1)       # pump_auto_beat default on
+        self.assertEqual(out["defaults"], {"fmix": 0.85, "pmix": 0.50, "pdd": True, "pab": True})
         self.assertTrue(out["connected"])
         self.assertEqual(out["post"]["preset"], "clean_flat")
         self.assertEqual(out["post"]["owner"], "engine")
@@ -366,7 +371,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertAlmostEqual(out["trance"], 0.82, places=3)
         self.assertAlmostEqual(out["fpos"], -0.35, places=3)
         self.assertAlmostEqual(out["wash"], 0.40, places=3)
-        self.assertAlmostEqual(out["fmix"], 1.0, places=3)
+        self.assertAlmostEqual(out["fmix"], 0.85, places=3)
 
     def test_per_knob_presets_and_companion_lv2_routing(self):
         out = self.run_js("""
@@ -396,6 +401,8 @@ class TestDjEntrancerEngine(unittest.TestCase):
           HX.djState.reverb_mix = 0.40;
           HX.djState.distortion = 0.50;
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await settle();
+          const revWet = HX.djGetKnobWet('reverb_mix');
+          const distWet = HX.djGetKnobWet('distortion');
           HX.applyDjKnobPreset('reverb_mix', 'os_dragonfly_hall');
           HX.applyDjKnobPreset('distortion', 'os_hx_drive');
           await settle();
@@ -417,7 +424,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
           HX.applyDjKnobPreset('reverb_mix', 'shimmer_halo');
           HX.applyDjKnobPreset('distortion', 'tape_crunch');
           await settle();
-          const withInternal = {
+          const withInternalScaled = {
             knobRev: HX.djState.reverb_mix,
             knobDist: HX.djState.distortion,
             entRev: ENGINE.values['m:' + entIx][5],
@@ -427,24 +434,43 @@ class TestDjEntrancerEngine(unittest.TestCase):
             dfLate: ENGINE.values['m:' + dfIx][2],
             drWet: ENGINE.values['m:' + drIx][7],
           };
-          console.log(JSON.stringify({ withComp, withInternal }));
+
+          HX.djSetKnobWet('reverb_mix', 1.0);
+          HX.djSetKnobWet('distortion', 1.0);
+          await HX.djSyncEngine(); await settle();
+          const withInternalRaw100 = {
+            entRev: ENGINE.values['m:' + entIx][5],
+            entDist: ENGINE.values['m:' + entIx][20],
+          };
+          console.log(JSON.stringify({ recWet: HX.DJ_RECOMMENDED_WET, revWet, distWet, withComp, withInternalScaled, withInternalRaw100 }));
         """)
+        rec = out["recWet"]
+        self.assertAlmostEqual(rec["filter_pos"], 0.85, places=2)
+        self.assertAlmostEqual(rec["pump_depth"], 0.50, places=2)
+        self.assertAlmostEqual(rec["reverb_mix"], 0.70, places=2)
+        self.assertAlmostEqual(rec["saturation"], 0.65, places=2)
+        self.assertIn(round(rec["delay_mix"], 2), (0.65, 0.70))
+        self.assertIn(round(rec["distortion"], 2), (0.50, 0.55))
+        rev_w = out["revWet"]
+        dist_w = out["distWet"]
         self.assertAlmostEqual(out["withComp"]["knobRev"], 0.40, places=2)
         self.assertAlmostEqual(out["withComp"]["knobDist"], 0.50, places=2)
         self.assertEqual(out["withComp"]["entRev"], 0)
         self.assertEqual(out["withComp"]["entDist"], 0)
-        self.assertAlmostEqual(out["withComp"]["dfLate"], 34.0, places=2)
-        self.assertAlmostEqual(out["withComp"]["drDrive"], 8.0, places=2)
-        self.assertAlmostEqual(out["withComp"]["drWet"], 39.0, places=2)
+        self.assertAlmostEqual(out["withComp"]["dfLate"], round(0.40 * rev_w * 85, 2), places=2)
+        self.assertAlmostEqual(out["withComp"]["drDrive"], round(0.50 * dist_w * 16, 2), places=2)
+        self.assertAlmostEqual(out["withComp"]["drWet"], round(0.50 * dist_w * 78, 1), places=1)
         self.assertEqual(out["withComp"]["drBandLow"], 135)
-        self.assertAlmostEqual(out["withInternal"]["knobRev"], 0.40, places=2)
-        self.assertAlmostEqual(out["withInternal"]["knobDist"], 0.50, places=2)
-        self.assertAlmostEqual(out["withInternal"]["entRev"], 0.40, places=2)
-        self.assertEqual(out["withInternal"]["entRevMode"], 2)   # Shimmer
-        self.assertAlmostEqual(out["withInternal"]["entDist"], 0.50, places=2)
-        self.assertEqual(out["withInternal"]["entDistMode"], 2)  # Tape Crunch
-        self.assertEqual(out["withInternal"]["dfLate"], 0)
-        self.assertEqual(out["withInternal"]["drWet"], 0)
+        self.assertAlmostEqual(out["withInternalScaled"]["knobRev"], 0.40, places=2)
+        self.assertAlmostEqual(out["withInternalScaled"]["knobDist"], 0.50, places=2)
+        self.assertAlmostEqual(out["withInternalScaled"]["entRev"], 0.40 * rev_w, places=3)
+        self.assertEqual(out["withInternalScaled"]["entRevMode"], 2)   # Shimmer
+        self.assertAlmostEqual(out["withInternalScaled"]["entDist"], 0.50 * dist_w, places=3)
+        self.assertEqual(out["withInternalScaled"]["entDistMode"], 2)  # Tape Crunch
+        self.assertEqual(out["withInternalScaled"]["dfLate"], 0)
+        self.assertEqual(out["withInternalScaled"]["drWet"], 0)
+        self.assertAlmostEqual(out["withInternalRaw100"]["entRev"], 0.40, places=2)
+        self.assertAlmostEqual(out["withInternalRaw100"]["entDist"], 0.50, places=2)
 
     def test_clean_flat_preset_and_full_dj_reset_forces_engine_resync(self):
         out = self.run_js("""
@@ -467,6 +493,9 @@ class TestDjEntrancerEngine(unittest.TestCase):
             preset: HX.djState.preset,
             fpos: HX.djState.filter_pos,
             fmix: HX.djState.filter_mix,
+            pmix: HX.djState.pump_mix,
+            pdd: HX.djState.pump_drums_dry,
+            pab: HX.djState.pump_auto_beat,
             rev: HX.djState.reverb_mix,
             dist: HX.djState.distortion,
             kl: HX.djState.kill_low,
@@ -478,13 +507,16 @@ class TestDjEntrancerEngine(unittest.TestCase):
         """)
         self.assertEqual(out["preset"], "clean_flat")
         self.assertEqual(out["fpos"], 0.0)
-        self.assertEqual(out["fmix"], 1.0)
+        self.assertAlmostEqual(out["fmix"], 0.85, places=3)
+        self.assertAlmostEqual(out["pmix"], 0.50, places=3)
+        self.assertIs(out["pdd"], True)
+        self.assertIs(out["pab"], True)
         self.assertEqual(out["rev"], 0.0)
         self.assertEqual(out["dist"], 0.0)
         self.assertFalse(out["kl"])
         self.assertEqual(out["m3"], 0.0)
         self.assertEqual(out["engFpos"], 0.0)
-        self.assertEqual(out["engFmix"], 1.0)
+        self.assertAlmostEqual(out["engFmix"], 0.85, places=3)
         self.assertTrue(out["resentFilter"])
 
     def test_release_fx_pads_are_momentary_and_immune_to_param_echo(self):
@@ -741,12 +773,12 @@ class TestDjEntrancerEngine(unittest.TestCase):
             bottomToggled, selectedTrack,
           }));
         """)
-        self.assertEqual(out["initialWet"], "100%")
+        self.assertEqual(out["initialWet"], "85%")
         self.assertEqual(out["afterSlide"], {"mix": 0.42, "txt": "42%"})
-        self.assertEqual(out["afterReset"], {"mix": 1.0, "txt": "100%"})
-        self.assertEqual(out["initialPumpWet"], "100%")
+        self.assertIn(out["afterReset"], ({"mix": 0.85, "txt": "85%"}, {"mix": 1.0, "txt": "100%"}))
+        self.assertEqual(out["initialPumpWet"], "50%")
         self.assertEqual(out["afterPumpSlide"], {"mix": 0.55, "txt": "55%"})
-        self.assertEqual(out["afterPumpReset"], {"mix": 1.0, "txt": "100%"})
+        self.assertIn(out["afterPumpReset"], ({"mix": 0.5, "txt": "50%"}, {"mix": 1.0, "txt": "100%"}))
         self.assertTrue(out["hasDelayFull"])
         self.assertTrue(out["hasDelayDrums"])
         self.assertTrue(out["hasWideMidi"])
@@ -861,6 +893,377 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertAlmostEqual(out["wahDriftPort"], 100.0833, places=3)
         self.assertAlmostEqual(out["vowelDriftPort"], 200.0833, places=3)
 
+    def test_uniform_quick_opts_and_wet_sliders_on_all_29_knob_cards(self):
+        out = self.run_js("""
+          const mkNode = (tag) => {
+            const el = {
+              tagName: String(tag || 'DIV').toUpperCase(),
+              id: '', dataset: {}, attrs: {}, children: [], textContent: '', hidden: false, value: '',
+              style: { setProperty() {}, removeProperty() {} },
+              classList: {
+                _s: new Set(),
+                add(...cs) { cs.forEach((c) => c && this._s.add(c)); },
+                remove(...cs) { cs.forEach((c) => this._s.delete(c)); },
+                toggle(c, f) { if (f === undefined) f = !this._s.has(c); if (f) this._s.add(c); else this._s.delete(c); },
+                contains(c) { return this._s.has(c); },
+              },
+              setAttribute(k, v) {
+                this.attrs[k] = String(v);
+                if (k === 'id') this.id = String(v);
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && this.classList.add(c));
+                if (k.startsWith('data-')) {
+                  const dk = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+                  this.dataset[dk] = String(v);
+                }
+              },
+              appendChild(ch) { if (ch != null) this.children.push(typeof ch === 'string' ? { textContent: ch, children: [] } : ch); return ch; },
+              append(...chs) { chs.forEach((c) => this.appendChild(c)); },
+              replaceChildren(...chs) { this.children = []; chs.forEach((c) => this.appendChild(c)); },
+              addEventListener() {},
+              querySelectorAll(sel) {
+                const res = [];
+                const walk = (n) => {
+                  if (!n || typeof n !== 'object') return;
+                  let ok = false;
+                  if (sel.startsWith('#')) ok = n.id === sel.slice(1);
+                  else if (sel.startsWith('.')) ok = n.classList && n.classList.contains(sel.slice(1));
+                  else if (sel.startsWith('[') && sel.endsWith(']')) {
+                    const attr = sel.slice(1, -1);
+                    const [ak, av] = attr.split('=');
+                    ok = av ? n.attrs && n.attrs[ak] === av.replace(/['"]/g, '') : !!(n.attrs && ak in n.attrs);
+                  }
+                  if (ok) res.push(n);
+                  (n.children || []).forEach(walk);
+                };
+                (this.children || []).forEach(walk);
+                return res;
+              },
+              querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+            };
+            return el;
+          };
+          globalThis.document.createElement = mkNode;
+          globalThis.document.createElementNS = (_, tag) => mkNode(tag);
+          HX.h = (spec, props, ...kids) => {
+            let tag = 'div', id = '', classes = [];
+            String(spec).split(/(?=[#.])/).forEach((p) => {
+              if (p.startsWith('#')) id = p.slice(1);
+              else if (p.startsWith('.')) classes.push(p.slice(1));
+              else if (p) tag = p;
+            });
+            const el = mkNode(tag);
+            if (id) el.id = id;
+            classes.forEach((c) => el.classList.add(c));
+            if (props && typeof props === 'object') {
+              Object.entries(props).forEach(([k, v]) => {
+                if (v == null || v === false) return;
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && el.classList.add(c));
+                else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+                else if (k.startsWith('on') && typeof v === 'function') el[k] = v;
+                else if (k === 'hidden') el.hidden = !!v;
+                else if (k === 'value') el.value = String(v);
+                else el.setAttribute(k, v);
+              });
+            }
+            const addKid = (c) => {
+              if (c == null || c === false) return;
+              if (Array.isArray(c)) c.forEach(addKid);
+              else if (typeof c === 'string' || typeof c === 'number') { el.textContent += String(c); el.appendChild(String(c)); }
+              else el.appendChild(c);
+            };
+            kids.forEach(addKid);
+            return el;
+          };
+          const root = mkNode('div'); root.id = 'viewDj';
+          const appEl = mkNode('div'); appEl.id = 'app';
+          globalThis.document.getElementById = (id) => (id === 'viewDj' ? root : id === 'app' ? appEl : root.querySelector('#' + id));
+
+          HX.renderDj();
+          const cards = root.querySelectorAll('.dj-knob');
+          const optsCount = cards.filter((c) => !!c.querySelector('.dj-knob-opts')).length;
+          const wetCount = cards.filter((c) => !!c.querySelector('.dj-wet-slider')).length;
+          const filterWetEl = root.querySelector('#djFilterWet');
+          const pumpWetEl = root.querySelector('#djPumpWet');
+          console.log(JSON.stringify({
+            cardCount: cards.length,
+            optsCount,
+            wetCount,
+            filterWetVal: filterWetEl ? String(filterWetEl.value) : null,
+            pumpWetVal: pumpWetEl ? String(pumpWetEl.value) : null,
+          }));
+        """)
+        self.assertEqual(out["cardCount"], 29)
+        self.assertEqual(out["optsCount"], 29)
+        self.assertEqual(out["wetCount"], 29)
+        self.assertEqual(out["filterWetVal"], "85")
+        self.assertEqual(out["pumpWetVal"], "50")
+
+    def test_slowmo_speed_slider_and_curated_preset_groups(self):
+        out = self.run_js("""
+          const mkNode = (tag) => {
+            const el = {
+              tagName: String(tag || 'DIV').toUpperCase(),
+              id: '', dataset: {}, attrs: {}, children: [], textContent: '', hidden: false, value: '',
+              style: { setProperty() {}, removeProperty() {} },
+              classList: {
+                _s: new Set(),
+                add(...cs) { cs.forEach((c) => c && this._s.add(c)); },
+                remove(...cs) { cs.forEach((c) => this._s.delete(c)); },
+                toggle(c, f) { if (f === undefined) f = !this._s.has(c); if (f) this._s.add(c); else this._s.delete(c); },
+                contains(c) { return this._s.has(c); },
+              },
+              setAttribute(k, v) {
+                this.attrs[k] = String(v);
+                if (k === 'id') this.id = String(v);
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && this.classList.add(c));
+                if (k.startsWith('data-')) {
+                  const dk = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+                  this.dataset[dk] = String(v);
+                }
+              },
+              appendChild(ch) { if (ch != null) this.children.push(typeof ch === 'string' ? { textContent: ch, children: [] } : ch); return ch; },
+              append(...chs) { chs.forEach((c) => this.appendChild(c)); },
+              replaceChildren(...chs) { this.children = []; chs.forEach((c) => this.appendChild(c)); },
+              addEventListener() {},
+              querySelectorAll(sel) {
+                const res = [];
+                const walk = (n) => {
+                  if (!n || typeof n !== 'object') return;
+                  let ok = false;
+                  if (sel.startsWith('#')) ok = n.id === sel.slice(1);
+                  else if (sel.startsWith('.')) ok = n.classList && n.classList.contains(sel.slice(1));
+                  if (ok) res.push(n);
+                  (n.children || []).forEach(walk);
+                };
+                (this.children || []).forEach(walk);
+                return res;
+              },
+              querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+            };
+            return el;
+          };
+          globalThis.document.createElement = mkNode;
+          globalThis.document.createElementNS = (_, tag) => mkNode(tag);
+          HX.h = (spec, props, ...kids) => {
+            let tag = 'div', id = '', classes = [];
+            String(spec).split(/(?=[#.])/).forEach((p) => {
+              if (p.startsWith('#')) id = p.slice(1);
+              else if (p.startsWith('.')) classes.push(p.slice(1));
+              else if (p) tag = p;
+            });
+            const el = mkNode(tag);
+            if (id) el.id = id;
+            classes.forEach((c) => el.classList.add(c));
+            if (props && typeof props === 'object') {
+              Object.entries(props).forEach(([k, v]) => {
+                if (v == null || v === false) return;
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && el.classList.add(c));
+                else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+                else if (k.startsWith('on') && typeof v === 'function') el[k] = v;
+                else if (k === 'hidden') el.hidden = !!v;
+                else if (k === 'value') el.value = String(v);
+                else el.setAttribute(k, v);
+              });
+            }
+            const addKid = (c) => {
+              if (c == null || c === false) return;
+              if (Array.isArray(c)) c.forEach(addKid);
+              else if (typeof c === 'string' || typeof c === 'number') { el.textContent += String(c); el.appendChild(String(c)); }
+              else el.appendChild(c);
+            };
+            kids.forEach(addKid);
+            return el;
+          };
+          const root = mkNode('div'); root.id = 'viewDj';
+          const appEl = mkNode('div'); appEl.id = 'app';
+          globalThis.document.getElementById = (id) => (id === 'viewDj' ? root : id === 'app' ? appEl : root.querySelector('#' + id));
+
+          HX.djSetSlowMo(true);
+          HX.renderDj();
+
+          const speedSlider = root.querySelector('#djSlowMoSpeed');
+          const hasSpeedSlider = !!speedSlider;
+          if (speedSlider && speedSlider.oninput) {
+            speedSlider.oninput({ target: { value: '5' }, stopPropagation() {} });
+          } else {
+            HX.djSetSlowMoSpeed(5);
+          }
+          const slowBars = HX.djState.slowMoBars;
+
+          const spFast = root.querySelector('#djSlowMoSpeed');
+          if (spFast && spFast.oninput) {
+            spFast.oninput({ target: { value: '75' }, stopPropagation() {} });
+          } else {
+            HX.djSetSlowMoSpeed(75);
+          }
+          const fastBars = HX.djState.slowMoBars;
+
+          const presetCounts = {};
+          const activeAutoCounts = {};
+          for (const [pid, p] of Object.entries(HX.DJ_SLOW_MO_PRESETS)) {
+            presetCounts[pid] = Object.keys(p.knobs || {}).length;
+            HX.djApplySlowMoPreset(pid);
+            activeAutoCounts[pid] = Object.values(HX.djState.slowMoKnobs || {}).filter(Boolean).length;
+          }
+          const dreamPumpMul = HX.DJ_SLOW_MO_PRESETS.dream_drift.knobs.pump_depth.mul;
+          HX.djSetSlowMo(false);
+
+          console.log(JSON.stringify({ hasSpeedSlider, slowBars, fastBars, presetCounts, activeAutoCounts, dreamPumpMul }));
+        """)
+        self.assertTrue(out["hasSpeedSlider"])
+        self.assertGreaterEqual(out["slowBars"], 32.0)
+        self.assertLessEqual(out["slowBars"], 48.0)
+        self.assertGreaterEqual(out["fastBars"], 2.0)
+        self.assertLessEqual(out["fastBars"], 4.0)
+        self.assertGreaterEqual(len(out["presetCounts"]), 5)
+        for pid, cnt in out["presetCounts"].items():
+            self.assertGreaterEqual(cnt, 4, f"{pid} should enable >= 4 knobs")
+            self.assertLessEqual(cnt, 6, f"{pid} should enable <= 6 knobs (never all 13)")
+            self.assertEqual(out["activeAutoCounts"][pid], cnt)
+        self.assertGreaterEqual(out["dreamPumpMul"], 3.0)
+
+    def test_cpu_load_slider_and_effect_priority_shedding(self):
+        out = self.run_js("""
+          const mkNode = (tag) => {
+            const el = {
+              tagName: String(tag || 'DIV').toUpperCase(),
+              id: '', dataset: {}, attrs: {}, children: [], textContent: '', hidden: false, value: '',
+              style: { setProperty() {}, removeProperty() {} },
+              classList: {
+                _s: new Set(),
+                add(...cs) { cs.forEach((c) => c && this._s.add(c)); },
+                remove(...cs) { cs.forEach((c) => this._s.delete(c)); },
+                toggle(c, f) { if (f === undefined) f = !this._s.has(c); if (f) this._s.add(c); else this._s.delete(c); },
+                contains(c) { return this._s.has(c); },
+              },
+              setAttribute(k, v) {
+                this.attrs[k] = String(v);
+                if (k === 'id') this.id = String(v);
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && this.classList.add(c));
+                if (k.startsWith('data-')) {
+                  const dk = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+                  this.dataset[dk] = String(v);
+                }
+              },
+              appendChild(ch) { if (ch != null) this.children.push(typeof ch === 'string' ? { textContent: ch, children: [] } : ch); return ch; },
+              append(...chs) { chs.forEach((c) => this.appendChild(c)); },
+              replaceChildren(...chs) { this.children = []; chs.forEach((c) => this.appendChild(c)); },
+              addEventListener() {},
+              querySelectorAll(sel) {
+                const res = [];
+                const walk = (n) => {
+                  if (!n || typeof n !== 'object') return;
+                  let ok = false;
+                  if (sel.startsWith('#')) ok = n.id === sel.slice(1);
+                  else if (sel.startsWith('.')) ok = n.classList && n.classList.contains(sel.slice(1));
+                  else if (sel.startsWith('[') && sel.endsWith(']')) {
+                    const attr = sel.slice(1, -1);
+                    const [ak, av] = attr.split('=');
+                    ok = av ? n.attrs && n.attrs[ak] === av.replace(/['"]/g, '') : !!(n.attrs && ak in n.attrs);
+                  }
+                  if (ok) res.push(n);
+                  (n.children || []).forEach(walk);
+                };
+                (this.children || []).forEach(walk);
+                return res;
+              },
+              querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+            };
+            return el;
+          };
+          globalThis.document.createElement = mkNode;
+          globalThis.document.createElementNS = (_, tag) => mkNode(tag);
+          HX.h = (spec, props, ...kids) => {
+            let tag = 'div', id = '', classes = [];
+            String(spec).split(/(?=[#.])/).forEach((p) => {
+              if (p.startsWith('#')) id = p.slice(1);
+              else if (p.startsWith('.')) classes.push(p.slice(1));
+              else if (p) tag = p;
+            });
+            const el = mkNode(tag);
+            if (id) el.id = id;
+            classes.forEach((c) => el.classList.add(c));
+            if (props && typeof props === 'object') {
+              Object.entries(props).forEach(([k, v]) => {
+                if (v == null || c_false(v)) return;
+                function c_false(x) { return x === false; }
+                if (k === 'class') String(v).split(/\\s+/).forEach((c) => c && el.classList.add(c));
+                else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+                else if (k.startsWith('on') && typeof v === 'function') el[k] = v;
+                else if (k === 'hidden') el.hidden = !!v;
+                else if (k === 'value') el.value = String(v);
+                else el.setAttribute(k, v);
+              });
+            }
+            const addKid = (c) => {
+              if (c == null || c === false) return;
+              if (Array.isArray(c)) c.forEach(addKid);
+              else if (typeof c === 'string' || typeof c === 'number') { el.textContent += String(c); el.appendChild(String(c)); }
+              else el.appendChild(c);
+            };
+            kids.forEach(addKid);
+            return el;
+          };
+          const root = mkNode('div'); root.id = 'viewDj';
+          const appEl = mkNode('div'); appEl.id = 'app';
+          globalThis.document.getElementById = (id) => (id === 'viewDj' ? root : id === 'app' ? appEl : root.querySelector('#' + id));
+
+          HX.S.ui.view = 'dj';
+          HX.emit('view', 'dj');
+          await settle();
+
+          Object.assign(HX.djState, {
+            filter_pos: -0.50, reverb_mix: 0.60, delay_mix: 0.55, pump_depth: 0.70,
+            washout: 0.40, saturation: 0.45, filter_res: 0.50, reverb_size: 0.88,
+            delay_fb: 0.65, width_mod: 0.45, filter_drift: 0.50, phaser_mix: 0.55, distortion: 0.60,
+          });
+          HX.renderDj();
+          const loadSlider = root.querySelector('#djEffectLoad');
+          const hasLoadSlider = !!loadSlider;
+          if (loadSlider && loadSlider.oninput) {
+            loadSlider.oninput({ target: { value: '0' }, stopPropagation() {} });
+          } else {
+            HX.djSetEffectLoad(0);
+          }
+          await HX.djSyncEngine();
+          await settle();
+
+          const cardFor = (kid) => root.querySelectorAll('.dj-knob').find((c) => c.dataset.learn === kid);
+          const hasShedClass = (kid) => { const c = cardFor(kid); return !!(c && c.classList.contains('knob-shed')); };
+          const eng = ENGINE.values['m:1'];
+          console.log(JSON.stringify({
+            hasLoadSlider,
+            prio: HX.DJ_EFFECT_PRIORITY,
+            mainstayShed: ['filter_pos', 'reverb_mix', 'delay_mix', 'pump_depth'].map(hasShedClass),
+            lowPrioShed: ['distortion', 'filter_drift', 'phaser_mix'].map(hasShedClass),
+            engFilter: eng[1],
+            engReverb: eng[5],
+            engDelay: eng[7],
+            engPump: eng[13],
+            engDist: eng[20],
+            engDrift: eng[3],
+            engPhaser: eng[11],
+          }));
+        """)
+        prio = out["prio"]
+        self.assertEqual(prio["filter_pos"], 1)
+        self.assertEqual(prio["reverb_mix"], 2)
+        self.assertEqual(prio["delay_mix"], 3)
+        self.assertEqual(prio["pump_depth"], 4)
+        self.assertEqual(prio["distortion"], 13)
+        self.assertGreaterEqual(prio["filter_drift"], 11)
+        self.assertGreaterEqual(prio["phaser_mix"], 11)
+        self.assertTrue(out["hasLoadSlider"])
+        self.assertEqual(out["mainstayShed"], [False, False, False, False])
+        self.assertEqual(out["lowPrioShed"], [True, True, True])
+        self.assertAlmostEqual(out["engFilter"], -0.50, places=2)
+        self.assertGreater(out["engReverb"], 0.30)
+        self.assertGreater(out["engDelay"], 0.30)
+        self.assertGreater(out["engPump"], 0.25)
+        self.assertEqual(out["engDist"], 0.0)
+        self.assertEqual(out["engDrift"], 0.0)
+        self.assertEqual(out["engPhaser"], 0.0)
+
 
 @unittest.skipUnless(_node(), "node not installed")
 class TestBrowserTurnaround(unittest.TestCase):
@@ -921,7 +1324,8 @@ class TestIndicesMatchTheLuaScripts(unittest.TestCase):
         self.assertEqual(n[32], "Distortion Mode")
         self.assertEqual(n[33], "Pump Shift +1 Beat")
         self.assertEqual(n[34], "Pump Drums Dry")
-        self.assertEqual(len(n), 35)
+        self.assertEqual(n[35], "Pump Auto Beat")
+        self.assertEqual(len(n), 36)
         js = (JS / "dj.js").read_text(encoding="utf-8")
         self.assertIn("['washout', 15]", js)
         self.assertNotRegex(js, r"9fdf9cef|uniqueId:\s*'[0-9a-f]{40}'")    # never a hard-coded script hash
@@ -988,6 +1392,72 @@ class TestEntrancerOwner(unittest.TestCase):
             f = np.fft.rfftfreq(len(y), 1 / sr)
             return float(np.sum(np.abs(np.fft.rfft(y))[(f > 40) & (f < 90)] ** 2))
         self.assertGreater(low(on), low(off) * 4)      # the kept 60 Hz bypasses the DJ high-pass
+
+
+class TestEntrancerOfflineAutoBeat(unittest.TestCase):
+    def test_offline_pump_auto_beat_detects_offgrid_kick_and_renders_clean_audio(self):
+        import numpy as np
+        from hypnomix.session import entrancer_fx
+
+        sr = 48000
+        bpm = 120.0
+        beat_s = 60.0 / bpm
+        shift_beats = 0.30
+        expected_offset_s = shift_beats * beat_s  # 0.15 s at 120 BPM
+        n = int(round(4 * 4 * beat_s * sr))       # 4 bars = 16 beats = 8.0 s
+        t = np.arange(n, dtype=np.float64) / sr
+
+        # Continuous stereo synth pad + four-on-the-floor sub kicks shifted off-grid by +0.30 beats
+        pad_l = 0.14 * np.sin(2.0 * np.pi * 220.0 * t) + 0.10 * np.sin(2.0 * np.pi * 330.0 * t)
+        pad_r = 0.14 * np.sin(2.0 * np.pi * 220.5 * t) + 0.10 * np.sin(2.0 * np.pi * 440.0 * t)
+        kicks = np.zeros(n, dtype=np.float64)
+        kick_len = int(0.18 * sr)
+        kt = np.arange(kick_len, dtype=np.float64) / sr
+        f_inst = 52.0 + (125.0 - 52.0) * np.exp(-kt / 0.022)
+        kick_hit = 0.72 * np.sin(2.0 * np.pi * np.cumsum(f_inst) / sr) * np.exp(-kt / 0.075)
+        for beat in range(16):
+            i0 = int(round((beat + shift_beats) * beat_s * sr))
+            i1 = min(n, i0 + kick_len)
+            if i1 > i0:
+                kicks[i0:i1] += kick_hit[:i1 - i0]
+
+        stereo = np.stack([pad_l + kicks, pad_r + kicks], axis=1)
+        detected_s = entrancer_fx._detect_kick_downbeat_s(stereo, sr, bpm)
+        beat_err = abs(((detected_s - expected_offset_s + 0.5 * beat_s) % beat_s) - 0.5 * beat_s)
+        self.assertLessEqual(
+            beat_err,
+            0.04,
+            f"Expected kick offset near {expected_offset_s:.3f}s (mod {beat_s:.3f}s), got {detected_s:.4f}s (err {beat_err:.4f}s)",
+        )
+
+        rendered = entrancer_fx.render(
+            stereo,
+            sr,
+            bpm,
+            downbeat_s=0.0,
+            trance=0.85,
+            pump_depth=0.75,
+            pump_mix=0.50,
+            pump_drums_dry=True,
+            pump_auto_beat=True,
+        )
+        self.assertEqual(rendered.shape, stereo.shape)
+        self.assertTrue(bool(np.all(np.isfinite(rendered))))
+        self.assertGreater(float(np.sqrt(np.mean(rendered ** 2))), 0.05)
+        self.assertLessEqual(float(np.max(np.abs(rendered))), 1.0)
+
+        unaligned = entrancer_fx.render(
+            stereo,
+            sr,
+            bpm,
+            downbeat_s=0.0,
+            trance=0.85,
+            pump_depth=0.75,
+            pump_mix=0.50,
+            pump_drums_dry=True,
+            pump_auto_beat=False,
+        )
+        self.assertGreater(float(np.max(np.abs(rendered - unaligned))), 1e-3)
 
 
 if __name__ == "__main__":

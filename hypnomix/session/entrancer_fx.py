@@ -654,6 +654,42 @@ def _tempo_delay(x, sr, bpm, mode="pingpong", div="3/16", fb=0.45, drums_only=Fa
     return y
 
 
+def _detect_kick_downbeat_s(x2, sr, bpm):
+    """Detect the song's real kick beat + 4-beat bar phase offset (in seconds) from low-frequency (<155 Hz) onset flux."""
+    n = len(x2)
+    beat_s = 60.0 / max(20.0, float(bpm))
+    if n < int(0.8 * sr) or beat_s <= 0.0:
+        return 0.0
+    mono = np.mean(x2, axis=1)
+    # Decimate to ~1500 Hz (mirrors Lua CTRL_BLOCK=32 @ 48 kHz) for fast, noise-immune kick detection
+    step = max(1, int(round(sr / 1500.0)))
+    dec = mono[::step]
+    dsr = sr / float(step)
+    lp = _one_pole_lp(dec[:, None], dsr, 145.0)[:, 0]
+    ke = np.abs(lp)
+    fast = _one_pole_lp(ke[:, None], dsr, 38.0)[:, 0]
+    slow = _one_pole_lp(ke[:, None], dsr, 3.2)[:, 0]
+    flux = np.maximum(0.0, fast - 1.18 * slow)
+    mask = flux > 0.008
+    if int(np.count_nonzero(mask)) < 4:
+        return 0.0
+    t_sec = (np.arange(len(dec), dtype=np.float64) / dsr)[mask]
+    w = flux[mask]
+    ang = 2.0 * math.pi * ((t_sec / beat_s) % 1.0)
+    csum = float(np.sum(w * np.cos(ang)))
+    ssum = float(np.sum(w * np.sin(ang)))
+    if math.hypot(csum, ssum) < 0.02 * float(np.sum(w)) + 1e-6:
+        return 0.0
+    beat_off = ((math.atan2(ssum, csum) / (2.0 * math.pi)) - 0.05) % 1.0
+    # 4-beat bar accent histogram for +1 Beat downbeat guard
+    adj_beats = (t_sec / beat_s) - beat_off
+    slots = np.floor(adj_beats + 0.5).astype(np.int64) % 4
+    bins = np.bincount(slots, weights=w, minlength=4)
+    order = np.argsort(bins)[::-1]
+    bar_off = int(order[0]) if (bins[order[0]] > 0.03 and bins[order[0]] > bins[order[1]] * 1.18) else 0
+    return float((bar_off + beat_off) * beat_s)
+
+
 def _pump_env(n, sr, bpm, downbeat_s, depth, rate="1/4", shift_beat=False):
     """Rhythmic sidechain bus pump envelope (1/4, 1/8, or 1/2) with optional +1 beat downbeat guard."""
     if np.max(depth) <= 1e-4:
@@ -756,6 +792,7 @@ def _params(**kw):
         pump_rate="1/4",
         pump_shift_beat=False,
         pump_drums_dry=False,
+        pump_auto_beat=False,
         warmth=0.0,
         saturation=0.0,
         saturation_mode="tape",
@@ -909,8 +946,11 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
     proc = _stereo_width_breathe(proc, sr, bpm, p["drift_bars"], wmod * tr)
 
     # Parallel space sends (reverb wash + tempo-synced delay)
+    eff_downbeat_s = downbeat_s
+    if bool(p.get("pump_auto_beat")) and abs(downbeat_s) <= 1e-6 and np.max(pdep * tr) > 1e-4:
+        eff_downbeat_s = _detect_kick_downbeat_s(x2, sr, bpm)
     pump = _pump_env(
-        n, sr, bpm, downbeat_s, pdep * tr,
+        n, sr, bpm, eff_downbeat_s, pdep * tr,
         rate=p["pump_rate"], shift_beat=bool(p["pump_shift_beat"]),
     )
     send_wet = np.zeros_like(proc)

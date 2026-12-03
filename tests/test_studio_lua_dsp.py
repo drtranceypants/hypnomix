@@ -69,6 +69,7 @@ ENTRANCER_EXPECTED_PARAMS = [
     "Distortion Mode",
     "Pump Shift +1 Beat",
     "Pump Drums Dry",
+    "Pump Auto Beat",
 ]
 
 TURNAROUND_EXPECTED_PARAMS = [
@@ -211,10 +212,22 @@ class TestStudioLuaDspStatic(unittest.TestCase):
             self.assertIn("time.tempo", src, f"{fname} must prefer exact time.tempo over tick-quantized dbeat")
 
     def test_parameter_tables_and_stock_registration(self):
-        ent_meta = daw_plugins.lua_script(LUA_DSP_DIR / "hypnomix_entrancer.lua")
+        ent_path = LUA_DSP_DIR / "hypnomix_entrancer.lua"
+        ent_meta = daw_plugins.lua_script(ent_path)
         self.assertIsNotNone(ent_meta)
+        self.assertEqual(len(ENTRANCER_EXPECTED_PARAMS), 36)
         ent_names = [ent_meta["params"][str(i)]["name"] for i in range(len(ENTRANCER_EXPECTED_PARAMS))]
         self.assertEqual(ent_names, ENTRANCER_EXPECTED_PARAMS)
+        self.assertEqual(ent_meta["params"]["34"]["name"], "Pump Drums Dry")
+        self.assertEqual(ent_meta["params"]["34"]["def"], 1)
+        self.assertEqual(ent_meta["params"]["35"]["name"], "Pump Auto Beat")
+        self.assertEqual(ent_meta["params"]["35"]["def"], 1)
+        raw_params = daw_plugins._lua_table(ent_path.read_text(encoding="utf-8"), "dsp_params")
+        self.assertIsNotNone(raw_params)
+        self.assertEqual(raw_params[34]["default"], 1)
+        self.assertIs(raw_params[34]["toggled"], True)
+        self.assertEqual(raw_params[35]["default"], 1)
+        self.assertIs(raw_params[35]["toggled"], True)
         self.assertEqual(daw_plugins.describe({"name": "HypnoMix Entrancer", "type": "lua"}), ("hypnotic bus FX", "stock"))
 
         trn_meta = daw_plugins.lua_script(LUA_DSP_DIR / "hypnomix_turnaround.lua")

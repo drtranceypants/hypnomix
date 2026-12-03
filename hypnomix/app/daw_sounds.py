@@ -166,6 +166,27 @@ def added_places():
     return out
 
 
+def external_project_audio_folders():
+    """Audio folders of registered External DAW Projects: [(key, label, folder)]."""
+    from hypnomix.app import daw as DW
+    out = []
+    for ep in DW.external_projects_list():
+        epid = str(ep.get("id") or "")
+        af_raw = str(ep.get("audio_folder") or "").strip()
+        if not af_raw or not re.fullmatch(r"[\w-]{1,40}", epid):
+            continue
+        try:
+            af = Path(af_raw).expanduser()
+            if af.is_dir():
+                daw_lbl = str(ep.get("daw") or "").strip()
+                nm = str(ep.get("name") or af.name)[:60]
+                label = f"{nm} ({daw_lbl})" if daw_lbl else nm
+                out.append(("xprj:" + epid, label[:80], af))
+        except OSError:
+            continue
+    return out
+
+
 def roots(session=None):
     """{key: (label, folder)} of every folder files may be listed from and read in."""
     out = {"user": ("User Library", user_dir())}
@@ -182,6 +203,8 @@ def roots(session=None):
     for key, name, folder, there in added_places():
         if there:
             out[key] = (name, folder)
+    for key, label, af in external_project_audio_folders():
+        out[key] = (label, af)
     if settings().get("other_apps"):
         for key, label, p in other_app_folders():
             out[key] = (label, p)
@@ -233,7 +256,7 @@ def walk(folder, fresh=False):
                 continue
             try:
                 if e.is_dir(follow_symlinks=False):
-                    if depth < MAX_DEPTH and e.name not in ("peaks", "analysis", "dead", "plugins", "midifiles"):
+                    if depth < MAX_DEPTH and e.name not in ("peaks", "analysis", "dead", "plugins", "midifiles", "Ableton Project Info", "Backup", "Session File Backups"):
                         subs.append((Path(e.path), depth + 1))
                 elif os.path.splitext(e.name)[1].lower() in AUDIO and 0 < e.stat(follow_symlinks=False).st_size <= MAX_FILE:
                     if len(found) >= MAX_FILES:
@@ -887,10 +910,22 @@ def catalogue(session=None):
     cats = built_in()
     cats.update(proj=[], user=[], other=[])
     packs, cut_any = [], False
+    from hypnomix.app import daw as DW
+    try:
+        ext_dir_res = DW.external_projects_dir().resolve(strict=False)
+    except OSError:
+        ext_dir_res = None
+    ext_places = []
     places = [dict(id="proj", name="This Project", kind="session"), dict(id="user", name="User Library", kind="library", path=str(user_dir()))]
     for key, name, folder, there in added_places():
         places.append(dict(id=key, name=name, kind="user", path=str(folder), removable=True, missing=not there))
         cats[key] = []
+        if there and ext_dir_res is not None:
+            try:
+                if folder.resolve(strict=False) == ext_dir_res:
+                    ext_places.append(key)
+            except OSError:
+                pass
     places.append(dict(id="other", name="Other Apps", kind="other"))
     for key, (label, folder) in roots(session).items():
         files, cut = walk(folder, fresh=key == "proj")       # the session's own folder changes with every import
@@ -900,6 +935,9 @@ def catalogue(session=None):
             packs.append(dict(info, files=len(files)))
         note = (" · ".join(x for x in (info["licence"], info["credit"]) if x) or label) if info else label
         ext = key.startswith("ext")
+        is_xprj = key.startswith("xprj:")
+        if is_xprj:
+            cats.setdefault(key, [])
         for i, rel in enumerate(files):
             cat, loop = classify(rel, loops_root=ext and "loops" in label.lower())
             stem = rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -918,6 +956,11 @@ def catalogue(session=None):
                     it["rate"] = rate
             if key == "proj":
                 cats["proj"].append(it)
+                continue
+            if is_xprj:
+                cats[key].append(it)
+                for ep_key in ext_places:
+                    cats[ep_key].append(it)
                 continue
             if key in cats:                                   # User Library and each added folder: its own list too
                 cats[key].append(it)

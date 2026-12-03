@@ -156,11 +156,12 @@
       const sc = getScale();
       return Math.round(Math.max(248, Math.min(340, 210 * sc)));
     };
+    let isResizingAs = false;
     const clampAs = (v) => {
       const sc = getScale();
       const ch = (col && col.getBoundingClientRect && col.getBoundingClientRect().height) || (typeof window !== 'undefined' && window.innerHeight) || 720;
       const minH = Math.round(150 * Math.min(1.2, Math.max(0.85, sc)));
-      const minLib = Math.round(130 * Math.min(1.15, Math.max(0.85, sc)));
+      const minLib = Math.max(121, Math.round(122 * Math.min(1.15, Math.max(0.85, sc))));
       const maxH = Math.max(minH, Math.floor(ch - minLib));
       return Math.round(Math.max(minH, Math.min(maxH, v)));
     };
@@ -175,6 +176,7 @@
       return Math.round(Math.max(minH, Math.min(maxH, v)));
     };
     const fitDefaultHeight = () => {
+      if (isResizingAs) return;
       if (!col || !app || app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating')) return 0;
       const fitted = clampAs(measureBottomBarHeight());
       if (col.style && col.style.setProperty) col.style.setProperty('--as-default-h', fitted + 'px');
@@ -208,6 +210,7 @@
       return Math.round(Math.max(minW, Math.min(maxW, w)));
     };
     const reclampDocked = () => {
+      if (isResizingAs) return;
       if (!app) return;
       const savedAsVal = HX.prefs ? HX.prefs.get('assistantUserH', null) : null;
       if (savedAsVal != null && Number.isFinite(Number(savedAsVal)) && Number(savedAsVal) >= 100 && Number(savedAsVal) <= 1600) {
@@ -228,8 +231,13 @@
     if (typeof ResizeObserver === 'function') {
       let asRoRaf = 0;
       asRo = new ResizeObserver(() => {
-        if (asRoRaf) return;
-        const run = () => { asRoRaf = 0; fitDefaultHeight(); reclampDocked(); };
+        if (isResizingAs || asRoRaf) return;
+        const run = () => {
+          asRoRaf = 0;
+          if (isResizingAs) return;
+          fitDefaultHeight();
+          reclampDocked();
+        };
         if (typeof requestAnimationFrame === 'function') asRoRaf = requestAnimationFrame(run);
         else run();
       });
@@ -262,11 +270,17 @@
     vResizer.ondblclick = (e) => {
       if (e && e.target && e.target.closest && e.target.closest('.split-pill')) return;
       if (app && app.classList.contains('as-bottom-dock')) {
-        rmAppVar('--as-solo-h');
-        HX.prefs && HX.prefs.set('assistantSoloH', null);
-        if (isReviewCompactEligible()) {
-          soloChatExpanded = !soloChatExpanded;
-          syncSoloCompactState();
+        if (isBottomSolo()) {
+          rmAppVar('--as-solo-h');
+          HX.prefs && HX.prefs.set('assistantSoloH', null);
+          if (isReviewCompactEligible()) {
+            soloChatExpanded = !soloChatExpanded;
+            syncSoloCompactState();
+          }
+        } else {
+          rmAppVar('--bottom-h');
+          HX.prefs && HX.prefs.set('bottomH', null);
+          if (HX.clampBottomHeight) HX.clampBottomHeight();
         }
       } else {
         rmAppVar('--as-h');
@@ -279,15 +293,26 @@
       if (e.target && e.target.closest && e.target.closest('.split-pill')) return;
       if (e.button !== 0 || (app && app.classList.contains('as-floating'))) return;
       const solo = isBottomSolo();
-      if (app && app.classList.contains('as-bottom-dock') && !solo) return;
+      const botSplit = !!(app && app.classList.contains('as-bottom-dock') && !solo);
       e.preventDefault();
       e.stopPropagation();
+      isResizingAs = true;
       vResizer.classList.add('dragging');
-      const startY = e.clientY, startH = root.getBoundingClientRect().height;
+      try { if (vResizer.setPointerCapture && e.pointerId != null) vResizer.setPointerCapture(e.pointerId); } catch (_) {}
+      if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'row-resize';
+      }
+      const targetBox = (botSplit && (bottomRow || HX.$('#bottomRow'))) ? (bottomRow || HX.$('#bottomRow')) : root;
+      const startY = e.clientY, startH = targetBox.getBoundingClientRect().height;
+      let lastClamped = Math.round(startH);
       const inReview = isReviewCompactEligible();
       const move = (ev) => {
         const nextH = startH + (startY - ev.clientY);
-        if (solo) {
+        if (botSplit) {
+          lastClamped = Math.round(HX.clampBottomHeight ? HX.clampBottomHeight(nextH) : Math.max(180, Math.min(560, nextH)));
+          setAppVar('--bottom-h', lastClamped + 'px');
+        } else if (solo) {
           if (inReview) {
             if (nextH < 68) {
               if (soloChatExpanded) {
@@ -301,21 +326,33 @@
               syncSoloCompactState();
             }
           }
-          setAppVar('--as-solo-h', clampSoloH(nextH) + 'px');
+          lastClamped = clampSoloH(nextH);
+          setAppVar('--as-solo-h', lastClamped + 'px');
         } else {
-          setAppVar('--as-h', clampAs(nextH) + 'px');
+          lastClamped = clampAs(nextH);
+          setAppVar('--as-h', lastClamped + 'px');
         }
         if (HX.arrange) HX.arrange.dirty = true;
       };
-      const up = () => {
+      const up = (ev) => {
+        const pid = (ev && ev.pointerId != null) ? ev.pointerId : e.pointerId;
+        try { if (vResizer.releasePointerCapture && pid != null) vResizer.releasePointerCapture(pid); } catch (_) {}
+        if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+          document.body.style.userSelect = '';
+          document.body.style.cursor = '';
+        }
         vResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
-        if (HX.prefs && !(inReview && !soloChatExpanded)) {
-          const hNow = Math.round(root.getBoundingClientRect().height);
-          if (hNow >= 140) HX.prefs.set(solo ? 'assistantSoloH' : 'assistantUserH', solo ? clampSoloH(hNow) : clampAs(hNow));
+        if (HX.prefs && !(inReview && !soloChatExpanded) && lastClamped >= 140) {
+          HX.prefs.set(botSplit ? 'bottomH' : (solo ? 'assistantSoloH' : 'assistantUserH'), lastClamped);
         }
+        if (botSplit) {
+          HX.autoFitActiveView && HX.autoFitActiveView();
+          HX.reflowToolbars && HX.reflowToolbars();
+        }
+        isResizingAs = false;
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -329,17 +366,35 @@
     wResizer.onpointerdown = (e) => {
       if (e.button !== 0 || !app || !app.classList.contains('as-bottom-dock') || app.classList.contains('as-floating')) return;
       e.preventDefault();
+      e.stopPropagation();
+      isResizingAs = true;
       wResizer.classList.add('dragging');
+      try { if (wResizer.setPointerCapture && e.pointerId != null) wResizer.setPointerCapture(e.pointerId); } catch (_) {}
+      if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'col-resize';
+      }
       const startX = e.clientX, startW = root.getBoundingClientRect().width;
-      const move = (ev) => { setAppVar('--as-bot-w', clampBotW(startW + (ev.clientX - startX)) + 'px'); };
-      const up = () => {
+      let lastClampedW = clampBotW(startW);
+      const move = (ev) => {
+        lastClampedW = clampBotW(startW + (ev.clientX - startX));
+        setAppVar('--as-bot-w', lastClampedW + 'px');
+        if (HX.arrange) HX.arrange.dirty = true;
+      };
+      const up = (ev) => {
+        const pid = (ev && ev.pointerId != null) ? ev.pointerId : e.pointerId;
+        try { if (wResizer.releasePointerCapture && pid != null) wResizer.releasePointerCapture(pid); } catch (_) {}
+        if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+          document.body.style.userSelect = '';
+          document.body.style.cursor = '';
+        }
         wResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
-        const wNow = clampBotW(root.getBoundingClientRect().width);
-        setAppVar('--as-bot-w', wNow + 'px');
-        if (HX.prefs) HX.prefs.set('assistantBotW', wNow);
+        setAppVar('--as-bot-w', lastClampedW + 'px');
+        if (HX.prefs) HX.prefs.set('assistantBotW', lastClampedW);
+        isResizingAs = false;
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -367,11 +422,16 @@
       const bottomPad = 12;
       const maxW = Math.max(minW, vw - 12);
       const maxH = Math.max(minH, vh - topFloor - bottomPad);
-      const w = Math.round(Math.max(minW, Math.min(maxW, Number(rect && rect.w) || 400)));
-      const hVal = Math.round(Math.max(minH, Math.min(maxH, Number(rect && rect.h) || 380)));
-      const x = Math.round(Math.max(6, Math.min(Math.max(6, vw - w - 6), Number(rect && rect.x) || Math.round((vw - w) / 2))));
+      const numOr = (val, fb) => {
+        if (val == null || val === '') return fb;
+        const n = Number(val);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const w = Math.round(Math.max(minW, Math.min(maxW, numOr(rect && rect.w, 400))));
+      const hVal = Math.round(Math.max(minH, Math.min(maxH, numOr(rect && rect.h, 380))));
+      const x = Math.round(Math.max(6, Math.min(Math.max(6, vw - w - 6), numOr(rect && rect.x, Math.round((vw - w) / 2)))));
       const maxY = Math.max(topFloor, vh - hVal - bottomPad);
-      const y = Math.round(Math.max(topFloor, Math.min(maxY, Number(rect && rect.y) || Math.round((vh - hVal) / 2))));
+      const y = Math.round(Math.max(topFloor, Math.min(maxY, numOr(rect && rect.y, Math.round((vh - hVal) / 2)))));
       return { x, y, w, h: hVal };
     };
     let floatRect = clampFloatRect((HX.prefs && HX.prefs.get('asFloatRect', null)) || {
@@ -462,12 +522,14 @@
       }
     };
     headEl.onpointerdown = (e) => {
+      if (isResizingAs) return;
       if (e.button !== 0) return;
-      if (e.target && e.target.closest && e.target.closest('#asFloatBtn, #asMenuBtn, #asMinBtn, input, select')) return;
+      if (e.target && e.target.closest && e.target.closest('#asFloatBtn, #asMenuBtn, #asMinBtn, .as-resize, .as-w-resize, .as-float-resize, input, select')) return;
       if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
       const startX = e.clientX, startY = e.clientY;
       const wasFloating = !!(app && app.classList.contains('as-floating'));
       const curR = root.getBoundingClientRect ? root.getBoundingClientRect() : { left: floatRect.x, top: floatRect.y, width: floatRect.w, height: floatRect.h };
+      if (!wasFloating && (startY - curR.top) < 8) return;
       const initW = wasFloating ? floatRect.w : Math.max(320, Math.min(540, Math.round(curR.width || 400)));
       const initH = wasFloating ? floatRect.h : Math.max(260, Math.min(520, Math.round(curR.height || 360)));
       const relX = curR.width > 0 ? Math.max(0, Math.min(1, (startX - curR.left) / curR.width)) : 0.5;
@@ -510,14 +572,22 @@
       ['s', 'ns-resize'],
       ['n', 'ns-resize'],
       ['w', 'ew-resize'],
-    ].forEach(([edge]) => {
+    ].forEach(([edge, cur]) => {
       const rh = h('div.as-float-resize.as-float-resize-' + edge, { 'aria-hidden': 'true' });
       rh.onpointerdown = (e) => {
         if (e.button !== 0 || !app || !app.classList.contains('as-floating')) return;
         e.preventDefault();
         e.stopPropagation();
+        isResizingAs = true;
+        try { if (rh.setPointerCapture && e.pointerId != null) rh.setPointerCapture(e.pointerId); } catch (_) {}
+        if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+          document.body.style.userSelect = 'none';
+          document.body.style.cursor = cur || '';
+        }
         const startX = e.clientX, startY = e.clientY;
         const r0 = Object.assign({}, floatRect);
+        const rightEdge = r0.x + r0.w;
+        const bottomEdge = r0.y + r0.h;
         const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
         const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
         const { minW, minH } = floatMinDims();
@@ -525,25 +595,36 @@
         const move = (ev) => {
           const dx = ev.clientX - startX, dy = ev.clientY - startY;
           let { x, y, w, h: hv } = r0;
-          if (edge.includes('e')) w = Math.max(minW, Math.min(vw - x - 6, r0.w + dx));
-          if (edge.includes('s')) hv = Math.max(minH, Math.min(vh - y - 12, r0.h + dy));
+          if (edge.includes('e')) w = Math.round(Math.max(minW, Math.min(vw - r0.x - 6, r0.w + dx)));
+          if (edge.includes('s')) hv = Math.round(Math.max(minH, Math.min(vh - r0.y - 12, r0.h + dy)));
           if (edge.includes('w')) {
-            const nx = Math.max(6, Math.min(r0.x + r0.w - minW, r0.x + dx));
-            w = r0.w + (r0.x - nx);
-            x = nx;
+            x = Math.round(Math.max(6, Math.min(rightEdge - minW, r0.x + dx)));
+            w = Math.round(rightEdge - x);
           }
           if (edge.includes('n')) {
-            const ny = Math.max(topFloor, Math.min(r0.y + r0.h - minH, r0.y + dy));
-            hv = r0.h + (r0.y - ny);
-            y = ny;
+            y = Math.round(Math.max(topFloor, Math.min(bottomEdge - minH, r0.y + dy)));
+            hv = Math.round(bottomEdge - y);
           }
-          applyFloatRect({ x, y, w, h: hv });
+          floatRect = { x, y, w, h: hv };
+          if (root.style) {
+            root.style.left = x + 'px';
+            root.style.top = y + 'px';
+            root.style.width = w + 'px';
+            root.style.height = hv + 'px';
+          }
         };
-        const up = () => {
+        const up = (ev) => {
+          const pid = (ev && ev.pointerId != null) ? ev.pointerId : e.pointerId;
+          try { if (rh.releasePointerCapture && pid != null) rh.releasePointerCapture(pid); } catch (_) {}
+          if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+            document.body.style.userSelect = '';
+            document.body.style.cursor = '';
+          }
           window.removeEventListener('pointermove', move);
           window.removeEventListener('pointerup', up);
           window.removeEventListener('pointercancel', up);
           saveFloatRect();
+          isResizingAs = false;
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
@@ -554,6 +635,7 @@
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', () => {
+        if (isResizingAs) return;
         if (app && app.classList.contains('as-floating')) applyFloatRect(floatRect);
         else reclampDocked();
       });

@@ -4515,7 +4515,7 @@
       window.addEventListener('pointercancel', end);
     };
     dev.style.position = dev.style.position || 'relative';
-    dev.append(hd);
+    (HX.$('#bottomRow') || dev).append(hd);
     const reclampBottom = () => {
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => HX.clampBottomHeight());
       else HX.clampBottomHeight();

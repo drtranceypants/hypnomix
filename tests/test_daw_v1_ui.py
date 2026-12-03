@@ -79,9 +79,17 @@ class LeftColumn(unittest.TestCase):
         js = read("js/browser.js")
         self.assertIn("function sidebarBounds()", js)          # column width
         self.assertIn("Math.round(HX.clamp(startW + (ev.clientX - startX), minW, maxW))", js)
+        sync_blk = js[js.index("function syncSidebarWidth()"):js.index("function popBounds()")]
+        self.assertIn(": minW;", sync_blk)                     # sidebar width defaults to minW
+        pop_blk = js[js.index("function popWidth()"):js.index("function placePopout()")]
+        self.assertIn(": popMin)", pop_blk)                    # popout width defaults to popMin
         a = read("js/assistant.js")
         self.assertIn("const clampAs = (v) =>", a)             # Library / AI Chat split
         self.assertIn("return Math.round(Math.max(minH, Math.min(maxH, v)));", a)
+        ro_blk = a[a.index("const fitDefaultHeight"):a.index("const vResizer =")]
+        self.assertIn("isResizingAs", ro_blk)                  # ResizeObserver / reclampDocked guarded during drag
+        drag_blk = a[a.index("vResizer.onpointerdown"):a.index("root.append(vResizer)")]
+        self.assertIn("isResizingAs", drag_blk)
         app = read("js/app.js")
         self.assertIn("const minH = Math.round(220 *", app)    # Devices height floor
         self.assertIn("const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH -", app)  # Devices height ceiling

@@ -94,6 +94,67 @@
       }
     },
 
+    /* Send multiple tools/call updates in a single HTTP round-trip via /mcp JSON-RPC batching (up to 50 per chunk). */
+    async callBatch(calls, opts) {
+      if (!calls || !calls.length) return [];
+      if (!viaProxy || mcp.endpoint !== '/mcp' || calls.length === 1) {
+        const out = [];
+        for (let i = 0; i < calls.length; i++) out.push(await mcp.call(calls[i].name, calls[i].args, opts));
+        return out;
+      }
+      if (mcp._starting) throw new Error('engine is starting; try again');
+      if (mcp._importing) throw new Error('busy importing; try again');
+      const results = [];
+      let anyWrite = false;
+      for (let off = 0; off < calls.length; off += 45) {
+        const chunk = calls.slice(off, off + 45);
+        const batch = chunk.map((c) => {
+          if (!READS.test(c.name)) anyWrite = true;
+          return { jsonrpc: '2.0', id: ++mcp._id, method: 'tools/call', params: { name: c.name, arguments: c.args || {} } };
+        });
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), mcp.timeoutMs);
+        const t0 = performance.now();
+        let res;
+        try {
+          res = await fetch(mcp.endpoint, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+              token ? { 'X-Hypnomix': token } : {}),
+            body: JSON.stringify(batch),
+            signal: ctl.signal,
+          });
+        } catch (e) {
+          throw new Error(e.name === 'AbortError' ? 'timed out after ' + mcp.timeoutMs + ' ms' : 'cannot reach ' + mcp.endpoint);
+        } finally {
+          clearTimeout(timer);
+        }
+        if (res.status === 403) throw new Error('the app refused the call: reload the page from the HypnoMix app');
+        const text = await res.text();
+        let arr;
+        try { arr = JSON.parse(text); } catch (e) { throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
+        if (!Array.isArray(arr)) {
+          if (arr && arr.error) throw new Error(arr.error.message || 'Engine request failed');
+          arr = [arr];
+        }
+        if (!(opts && opts.quiet)) HX.log('mcp', 'batch(' + chunk.length + ') · ' + Math.round(performance.now() - t0) + ' ms');
+        for (let i = 0; i < arr.length; i++) {
+          const msg = arr[i];
+          if (msg && msg.error) throw new Error(msg.error.message || 'Engine request failed');
+          const r = msg && msg.result;
+          if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
+          if (r && r.structuredContent !== undefined) results.push(r.structuredContent);
+          else {
+            const txt = r && r.content && r.content[0] && r.content[0].text;
+            try { results.push(JSON.parse(txt)); } catch (e) { results.push(txt); }
+          }
+        }
+      }
+      if (anyWrite && HX.markDirty) HX.markDirty();
+      return results;
+    },
+
     async connect() {
       const init = await mcp.rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'hypnomix-daw-view', version: clientVersion } });
       mcp.serverInfo = init && init.serverInfo;

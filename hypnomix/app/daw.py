@@ -189,15 +189,90 @@ def find_engine():
 RECENT_MAX = 20
 _ABLETON_BACKUP_RE = re.compile(r"\[\d{4}-\d{2}-\d{2}\s+\d{6}\]\.als$", re.I)
 _DISCOVER_SKIP_DIRS = {
-    "backup", "library", "node_modules", ".git", ".venv", "__pycache__",
+    "backup", "backups", "session file backups", "library", "node_modules", ".git", ".venv", "__pycache__",
     "ableton factory packs", "factory packs", "core library", "user library",
+    "peaks", "interchange", "trash",
 }
-_DISCOVER_EXTS = {".als", ".logicx", ".dawproject", ".rpp"}
+_DAW_PROJECT_SPECS = {
+    ".als": (".als Set", True, False),
+    ".logicx": (".logicx Project", True, False),
+    ".band": (".band Project", True, False),
+    ".ptx": (".ptx Session", True, False),
+    ".ptf": (".ptf Session", True, False),
+    ".pts": (".pts Session", True, False),
+    ".rpp": (".rpp Project", True, False),
+    ".dawproject": (".dawproject File", True, False),
+    ".aaf": (".aaf Export", True, False),
+    ".flp": (".flp Project", False, False),
+    ".cpr": (".cpr Project", False, False),
+    ".npr": (".npr Project", False, False),
+    ".bwproject": (".bwproject Set", False, False),
+    ".song": (".song Project", False, False),
+    ".reason": (".reason Project", False, False),
+    ".ardour": ("HypnoMix Studio", False, True),
+}
+_DAW_PACKAGE_EXTS = {".logicx", ".band"}
+_DAW_DEDICATED_FOLDER_EXTS = {
+    ".als", ".rpp", ".ptx", ".ptf", ".pts", ".flp", ".cpr", ".npr", ".song", ".bwproject", ".ardour",
+}
+_DISCOVER_EXTS = {ext for ext, (_, imp, _) in _DAW_PROJECT_SPECS.items() if imp}
+EXTERNAL_COPY_CAP_BYTES = 250 * 1024 * 1024
 
 
 def default_sessions_dir():
     """Default folder where new HypnoMix Studio sessions live (~/Music/HypnoMix)."""
     return Path("~/Music/HypnoMix").expanduser()
+
+
+def external_projects_dir():
+    """Folder where linked or copied external DAW projects live."""
+    if os.environ.get("HYPNOMIX_HOME"):
+        return Path(os.environ["HYPNOMIX_HOME"]).expanduser() / "external_projects"
+    return default_sessions_dir() / "External Projects"
+
+
+def external_projects_file():
+    """JSON registry of External Projects inside the HypnoMix config folder."""
+    return conf_path().parent / "external-projects.json"
+
+
+def _shared_top_dirs():
+    h = Path.home()
+    cands = [
+        h,
+        h / "Music",
+        h / "Desktop",
+        h / "Documents",
+        h / "Downloads",
+        Path("/tmp"),
+        Path(tempfile.gettempdir()),
+        default_sessions_dir(),
+        external_projects_dir(),
+    ]
+    out = set()
+    for c in cands:
+        try:
+            out.add(c.expanduser().resolve(strict=False))
+        except OSError:
+            pass
+    return out
+
+
+def _project_audio_folder(p_obj):
+    """Dedicated folder containing audio stems/recordings for `p_obj`, or None if `p_obj` sits in a shared top folder."""
+    suf = p_obj.suffix.lower()
+    if suf in _DAW_PACKAGE_EXTS and p_obj.is_dir():
+        return p_obj
+    if suf in _DAW_DEDICATED_FOLDER_EXTS:
+        parent = p_obj.parent
+        try:
+            pres = parent.resolve(strict=False)
+        except OSError:
+            return None
+        if pres in _shared_top_dirs() or parent.parent == parent:
+            return None
+        return parent
+    return None
 
 
 def _is_autosave_or_backup(path_obj):
@@ -259,16 +334,59 @@ def remember(path):
         pass
 
 
-def discover_imports(limit=60, budget_sec=0.8):
-    """Safely scan ~/Music, ~/Desktop and ~/Documents (depth <= 4) for DAW projects (.als, .logicx, .dawproject, .rpp)."""
-    roots = [Path("~/Music").expanduser(), Path("~/Desktop").expanduser(), Path("~/Documents").expanduser()]
+def _scan_projects_tree(roots, specs, max_depth=4, limit=60, budget_sec=0.8, skip_default_sessions=True, skip_external_dir=True):
     deadline = time.monotonic() + float(budget_sec)
     found = []
     seen = set()
+    try:
+        def_sess_res = default_sessions_dir().resolve(strict=False) if skip_default_sessions else None
+    except OSError:
+        def_sess_res = None
+    try:
+        ext_dir_res = external_projects_dir().resolve(strict=False) if skip_external_dir else None
+    except OSError:
+        ext_dir_res = None
+
+    def _record_entry(p, suf, mtime):
+        spec = specs.get(suf)
+        if not spec:
+            return
+        daw_name, importable, openable = spec
+        try:
+            rp_obj = p.resolve()
+        except OSError:
+            return
+        if suf == ".ardour":
+            if _is_autosave_or_backup(p):
+                return
+            if def_sess_res is not None and (rp_obj == def_sess_res or def_sess_res in rp_obj.parents):
+                return
+        rp = str(rp_obj)
+        if rp in seen:
+            return
+        seen.add(rp)
+        af = _project_audio_folder(p)
+        found.append({
+            "path": str(p),
+            "name": p.stem,
+            "ext": suf,
+            "folder": str(p.parent),
+            "mtime": float(mtime),
+            "daw": daw_name,
+            "importable": bool(importable),
+            "openable": bool(openable),
+            "audio_folder": str(af) if af else "",
+        })
 
     def walk(dir_path, depth, in_ableton_lib=False):
-        if len(found) >= limit or time.monotonic() > deadline or depth > 4:
+        if len(found) >= limit or time.monotonic() > deadline or depth > max_depth:
             return
+        if ext_dir_res is not None:
+            try:
+                if dir_path.resolve(strict=False) == ext_dir_res:
+                    return
+            except OSError:
+                pass
         try:
             with os.scandir(dir_path) as it:
                 entries = list(it)
@@ -278,7 +396,7 @@ def discover_imports(limit=60, budget_sec=0.8):
             if len(found) >= limit or time.monotonic() > deadline:
                 return
             name = ent.name
-            if not name or name.startswith("."):
+            if not name or name.startswith(".") or ent.is_symlink():
                 continue
             low = name.lower()
             if low in _DISCOVER_SKIP_DIRS:
@@ -288,43 +406,67 @@ def discover_imports(limit=60, budget_sec=0.8):
             p = Path(ent.path)
             suf = p.suffix.lower()
             try:
-                if suf == ".logicx" and ent.is_dir(follow_symlinks=False):
-                    rp = str(p.resolve())
-                    if rp not in seen:
-                        seen.add(rp)
+                if suf in _DAW_PACKAGE_EXTS and ent.is_dir(follow_symlinks=False):
+                    if suf in specs:
                         st = ent.stat(follow_symlinks=False)
-                        found.append({
-                            "path": str(p),
-                            "name": p.stem,
-                            "ext": ".logicx",
-                            "folder": str(p.parent),
-                            "mtime": float(st.st_mtime),
-                        })
+                        _record_entry(p, suf, st.st_mtime)
                     continue
                 if ent.is_dir(follow_symlinks=False):
                     walk(p, depth + 1, in_ableton_lib or low == "ableton")
-                elif suf in _DISCOVER_EXTS and ent.is_file(follow_symlinks=False):
+                elif suf in specs and ent.is_file(follow_symlinks=False):
                     if suf == ".als" and _ABLETON_BACKUP_RE.search(name):
                         continue
-                    rp = str(p.resolve())
-                    if rp not in seen:
-                        seen.add(rp)
-                        st = ent.stat(follow_symlinks=False)
-                        found.append({
-                            "path": str(p),
-                            "name": p.stem,
-                            "ext": suf,
-                            "folder": str(p.parent),
-                            "mtime": float(st.st_mtime),
-                        })
+                    st = ent.stat(follow_symlinks=False)
+                    _record_entry(p, suf, st.st_mtime)
             except OSError:
                 continue
 
     for r in roots:
-        if r.is_dir():
-            walk(r, 0, False)
+        try:
+            if not r.exists():
+                continue
+            rsuf = r.suffix.lower()
+            if rsuf in specs and ((rsuf in _DAW_PACKAGE_EXTS and r.is_dir()) or r.is_file()):
+                _record_entry(r, rsuf, r.stat().st_mtime)
+            elif r.is_dir():
+                walk(r, 0, r.name.lower() == "ableton")
+        except OSError:
+            continue
     found.sort(key=lambda x: x["mtime"], reverse=True)
     return found[:limit]
+
+
+def discover_imports(limit=60, budget_sec=0.8):
+    """Safely scan ~/Music, ~/Desktop and ~/Documents (depth <= 4) for importable DAW projects."""
+    roots = [Path("~/Music").expanduser(), Path("~/Desktop").expanduser(), Path("~/Documents").expanduser()]
+    imp_specs = {ext: spec for ext, spec in _DAW_PROJECT_SPECS.items() if spec[1]}
+    return _scan_projects_tree(roots, imp_specs, max_depth=4, limit=limit, budget_sec=budget_sec)
+
+
+def scan_daw_projects(custom_folder=None, limit=250, budget_sec=3.0):
+    """Scan a custom folder or ~/Music, ~/Desktop, ~/Documents and ~/Downloads (depth <= 5) for all major DAW projects."""
+    if custom_folder is not None and str(custom_folder).strip():
+        raw = str(custom_folder).strip()
+        _fits(raw)
+        cf = Path(raw).expanduser()
+        if not cf.exists():
+            raise ValueError(f"folder not found: {raw}")
+        roots = [cf]
+        try:
+            ext_res = external_projects_dir().resolve(strict=False)
+            cf_res = cf.resolve(strict=False)
+            skip_ext = not (cf_res == ext_res or ext_res in cf_res.parents)
+        except OSError:
+            skip_ext = True
+        return _scan_projects_tree(roots, _DAW_PROJECT_SPECS, max_depth=5, limit=limit, budget_sec=budget_sec,
+                                   skip_default_sessions=True, skip_external_dir=skip_ext)
+    roots = [
+        Path("~/Music").expanduser(),
+        Path("~/Desktop").expanduser(),
+        Path("~/Documents").expanduser(),
+        Path("~/Downloads").expanduser(),
+    ]
+    return _scan_projects_tree(roots, _DAW_PROJECT_SPECS, max_depth=5, limit=limit, budget_sec=budget_sec)
 
 
 def recent_sessions(limit=20, include_discovered_imports=None):
@@ -1821,8 +1963,28 @@ class Engine:
                     self._imports -= 1
 
     def _rpc_send(self, url, payload, timeout, edits0):
+        batch = payload if isinstance(payload, list) else None
+        if batch is None and isinstance(payload, (bytes, bytearray, str)):
+            s = payload.strip()
+            if (isinstance(s, (bytes, bytearray)) and s.startswith(b"[")) or (isinstance(s, str) and s.startswith("[")):
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, list):
+                        batch = parsed
+                except ValueError:
+                    batch = None
         try:
-            code, raw = post_json(url, payload, timeout)
+            if batch is not None:
+                replies = []
+                code = 200
+                for item in batch:
+                    c_i, r_i = post_json(url, item, timeout)
+                    if c_i != 200 and code == 200:
+                        code = c_i
+                    replies.append(r_i if isinstance(r_i, (bytes, bytearray)) else str(r_i).encode())
+                raw = b"[" + b",".join(replies) + b"]"
+            else:
+                code, raw = post_json(url, payload, timeout)
         except Exception as e:
             refused = isinstance(e, (ConnectionRefusedError, ValueError)) or isinstance(getattr(e, "reason", None), ConnectionRefusedError)
             if not refused:                                    # it may have got there: count the change
@@ -2299,6 +2461,8 @@ def handle_get(path, q, token):
         return 200, {"recent": recent_sessions(include_discovered_imports=discovered), "ableton_projects": discovered, "default_dir": str(default_sessions_dir())}
     if path == "/api/daw/discover-imports":
         return 200, {"projects": discover_imports()}
+    if path == "/api/daw/external-projects":
+        return external_projects_handle({"action": "list"})
     if path == "/api/daw/import":
         return 200, import_status(str(q.get("job") or ""))
     if path == "/api/daw/mpe":
@@ -3469,7 +3633,7 @@ def handle_post(path, body):
         return export_prepare_handle(body)
     if path == "/api/daw/export-finalize":
         return export_finalize_handle(body)
-    if path == "/api/daw/pick-path":
+    if path in ("/api/daw/pick-path", "/api/daw/pick"):
         return 200, pick_path(_text(body, "mode", required=False) or "open", initial_dir=_text(body, "initial_dir", required=False))
     if path == "/api/daw/reveal":
         return 200, reveal_path(_text(body, "path", required=False))
@@ -3540,6 +3704,8 @@ def handle_post(path, body):
         if action == "remove":
             return 200, place_remove(_text(body, "id"))
         raise ValueError("action must be \"add\" or \"remove\"")
+    if path == "/api/daw/external-projects":
+        return external_projects_handle(body)
     if path == "/api/daw/audio":
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
@@ -3603,9 +3769,10 @@ _ENTRANCER_STATE = {
     "phaser_mix": 0.0,
     "width_mod": 0.0,
     "pump_depth": 0.0,
-    "pump_mix": 1.0,
+    "pump_mix": 0.50,
     "pump_shift_beat": False,
-    "pump_drums_dry": False,
+    "pump_drums_dry": True,
+    "pump_auto_beat": True,
     "saturation": 0.0,
     "distortion": 0.0,
     "warmth": 0.0,
@@ -3733,6 +3900,7 @@ def entrancer_post(body):
                 "pump_mix": float(_ENTRANCER_STATE["pump_mix"]),
                 "pump_shift_beat": bool(_ENTRANCER_STATE["pump_shift_beat"]),
                 "pump_drums_dry": bool(_ENTRANCER_STATE["pump_drums_dry"]),
+                "pump_auto_beat": bool(_ENTRANCER_STATE["pump_auto_beat"]),
                 "saturation": float(_ENTRANCER_STATE["saturation"]),
                 "distortion": float(_ENTRANCER_STATE["distortion"]),
                 "warmth": float(_ENTRANCER_STATE["warmth"]),
@@ -3797,21 +3965,381 @@ def place_add(path_str, name=None):
     for existing in items:
         try:
             if Path(existing["path"]).expanduser().resolve(strict=True) == p:
-                return {"places": places_list()}
+                return {"places": places_list(), "place_id": existing["id"]}
         except (OSError, RuntimeError):
             pass
     if len(items) >= MAX_PLACES:
         raise ValueError(f"at most {MAX_PLACES} Places can be added")
     label = (name.strip() if isinstance(name, str) and name.strip() else p.name) or str(p)
-    items.append({"id": "u" + secrets.token_hex(4), "name": label, "path": str(p)})
+    new_id = "u" + secrets.token_hex(4)
+    items.append({"id": new_id, "name": label, "path": str(p)})
     _save_user_places(items)
-    return {"places": places_list()}
+    return {"places": places_list(), "place_id": new_id}
 
 
 def place_remove(place_id):
     items = [p for p in _user_places() if p["id"] != place_id]
     _save_user_places(items)
     return {"places": places_list()}
+
+
+# ---------------------------------------------------------------- External DAW Projects registry & safe Link/Copy
+_AUDIO_SUBFOLDER_NAMES = {
+    "samples", "recorded", "audio files", "bounces", "media", "interchange",
+    "processed", "imported", "audio", "stems", "freeze",
+}
+
+
+def _load_external_projects_raw():
+    from hypnomix.core import atomic
+    raw = atomic.load_json(external_projects_file(), {}, warn=False)
+    if isinstance(raw, dict) and isinstance(raw.get("items"), list):
+        items = raw["items"]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        items = []
+    out = []
+    for it in items:
+        if isinstance(it, dict) and isinstance(it.get("id"), str) and (it.get("source_path") or it.get("path")):
+            out.append(dict(it))
+    return out
+
+
+def _save_external_projects_raw(items):
+    from hypnomix.core import atomic
+    fp = external_projects_file()
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    atomic.write_json(fp, {"items": list(items)})
+
+
+def external_projects_list():
+    """Return External Projects entries with live `exists` / `source_exists` status."""
+    out = []
+    for it in _load_external_projects_raw():
+        src_s = str(it.get("source_path") or it.get("path") or "")
+        ext_s = str(it.get("external_path") or "")
+        pth_s = str(it.get("path") or src_s)
+        src_ok = bool(src_s and Path(src_s).expanduser().exists())
+        ext_ok = bool(ext_s and (Path(ext_s).expanduser().exists() or Path(ext_s).expanduser().is_symlink() and Path(ext_s).expanduser().exists()))
+        pth_ok = bool(pth_s and Path(pth_s).expanduser().exists())
+        rec = dict(it)
+        rec["exists"] = bool(pth_ok or ext_ok or src_ok)
+        rec["source_exists"] = src_ok
+        out.append(rec)
+    return out
+
+
+def _safe_slug(text, fallback="Project"):
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned[:80] or fallback
+
+
+def _copy_or_link_file(src_file, dst_file, budget_state):
+    """Copy `src_file` to `dst_file` if within `budget_state['remaining']` bytes, else symlink `dst_file -> src_file`.
+    Never modifies `src_file`."""
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if src_file.is_symlink():
+            os.symlink(os.readlink(src_file), str(dst_file))
+            return
+        sz = src_file.stat().st_size
+    except OSError:
+        return
+    if sz <= budget_state["remaining"]:
+        shutil.copyfile(str(src_file), str(dst_file))
+        budget_state["remaining"] -= sz
+    else:
+        os.symlink(str(src_file), str(dst_file))
+
+
+def _copy_package_capped(src_dir, dst_dir, budget_state, depth=0):
+    """Copy a `.logicx` or `.band` bundle directory up to `budget_state['remaining']` bytes, symlinking huge files."""
+    if depth > 8:
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with os.scandir(src_dir) as it:
+            entries = list(it)
+    except OSError:
+        return
+    for ent in entries:
+        if ent.name in (".", ".."):
+            continue
+        sp = Path(ent.path)
+        dp = dst_dir / ent.name
+        try:
+            if ent.is_symlink():
+                os.symlink(os.readlink(sp), str(dp))
+            elif ent.is_dir(follow_symlinks=False):
+                _copy_package_capped(sp, dp, budget_state, depth + 1)
+            elif ent.is_file(follow_symlinks=False):
+                _copy_or_link_file(sp, dp, budget_state)
+        except OSError:
+            continue
+
+
+def _copy_project_audio_capped(audio_dir, dest_dir, skip_project_file, budget_state):
+    """Copy audio stems/recordings from a dedicated project folder into `dest_dir` up to 250 MB total."""
+    audio_exts = UPLOAD_TYPES | {".m4a", ".opus"}
+
+    def walk_audio(cur_dir, depth, inside_audio_sub):
+        if depth > 4:
+            return
+        try:
+            with os.scandir(cur_dir) as it:
+                entries = list(it)
+        except OSError:
+            return
+        for ent in entries:
+            if ent.name.startswith(".") or ent.is_symlink():
+                continue
+            sp = Path(ent.path)
+            low = ent.name.lower()
+            try:
+                if ent.is_dir(follow_symlinks=False):
+                    if low in ("backup", "backups", "session file backups", "peaks", "ableton project info"):
+                        continue
+                    is_aud_sub = inside_audio_sub or (low in _AUDIO_SUBFOLDER_NAMES)
+                    walk_audio(sp, depth + 1, is_aud_sub)
+                elif ent.is_file(follow_symlinks=False):
+                    if sp == skip_project_file:
+                        continue
+                    if sp.suffix.lower() in audio_exts and (inside_audio_sub or depth <= 2):
+                        rel = sp.relative_to(audio_dir)
+                        _copy_or_link_file(sp, dest_dir / rel, budget_state)
+            except OSError:
+                continue
+
+    walk_audio(audio_dir, 0, False)
+
+
+def _cleanup_external_entry(entry, ext_root):
+    """Safely remove ONLY our symlink/subfolder inside `external_projects_dir()`, NEVER touching source files."""
+    try:
+        root_res = ext_root.resolve(strict=False)
+    except OSError:
+        return
+    src_raw = entry.get("source_path") or ""
+    src_res = None
+    if src_raw:
+        try:
+            src_res = Path(src_raw).expanduser().resolve(strict=False)
+        except OSError:
+            src_res = None
+
+    sub_raw = entry.get("external_subdir") or ""
+    if not sub_raw and entry.get("external_path"):
+        ep = Path(str(entry["external_path"])).expanduser()
+        sub_raw = str(ep.parent)
+    if not sub_raw:
+        return
+    cand = Path(sub_raw).expanduser()
+    try:
+        if cand.is_symlink():
+            if cand.parent.resolve(strict=False) == root_res:
+                cand.unlink()
+            return
+        if not cand.exists():
+            return
+        cand_res = cand.resolve(strict=False)
+        if cand_res == root_res or cand_res.parent != root_res:
+            return
+        if src_res is not None and (cand_res == src_res or cand_res in src_res.parents):
+            return
+        # Unlink all symlinks inside `cand` first so symlink targets can never be traversed
+        for dirpath, dirnames, filenames in os.walk(str(cand), topdown=True, followlinks=False):
+            dp = Path(dirpath)
+            for dn in list(dirnames):
+                child_d = dp / dn
+                if child_d.is_symlink():
+                    child_d.unlink(missing_ok=True)
+                    dirnames.remove(dn)
+            for fn in filenames:
+                child_f = dp / fn
+                if child_f.is_symlink():
+                    child_f.unlink(missing_ok=True)
+        shutil.rmtree(cand, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def external_projects_handle(body):
+    """GET/POST /api/daw/external-projects: list | scan | add | remove external DAW projects safely."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    action = (_text(body, "action", required=False) or "list").strip().lower()
+    ext_dir = external_projects_dir()
+
+    if action == "list":
+        return 200, {"ok": True, "items": external_projects_list(), "external_dir": str(ext_dir)}
+
+    if action == "scan":
+        folder = _text(body, "folder", required=False) or _text(body, "path", required=False)
+        if not folder and isinstance(body.get("roots"), list) and body["roots"]:
+            first_root = body["roots"][0]
+            if isinstance(first_root, str) and first_root.strip():
+                folder = first_root.strip()
+        existing_items = external_projects_list()
+        existing_resolved = set()
+        for it in existing_items:
+            for k in ("source_path", "path"):
+                v = it.get(k)
+                if isinstance(v, str) and v:
+                    try:
+                        existing_resolved.add(str(Path(v).expanduser().resolve(strict=False)))
+                    except OSError:
+                        existing_resolved.add(v)
+        scanned = scan_daw_projects(custom_folder=folder)
+        for proj in scanned:
+            try:
+                rp = str(Path(proj["path"]).expanduser().resolve(strict=False))
+            except OSError:
+                rp = proj["path"]
+            proj["already_added"] = rp in existing_resolved
+        return 200, {
+            "ok": True,
+            "projects": scanned,
+            "items": existing_items,
+            "external_dir": str(ext_dir),
+        }
+
+    if action == "add":
+        raw_paths = body.get("paths")
+        if raw_paths is None and isinstance(body.get("path"), str) and body["path"].strip():
+            raw_paths = [body["path"].strip()]
+        if not isinstance(raw_paths, list):
+            raise ValueError("paths must be a list of project paths")
+        mode = str(body.get("mode") or "link").strip().lower()
+        if mode not in ("link", "copy"):
+            raise ValueError('mode must be "link" or "copy"')
+        ext_dir.mkdir(parents=True, exist_ok=True)
+        items = _load_external_projects_raw()
+        by_src = {}
+        for idx, it in enumerate(items):
+            sp_s = it.get("source_path") or it.get("path") or ""
+            if sp_s:
+                try:
+                    by_src[str(Path(sp_s).expanduser().resolve(strict=False))] = idx
+                except OSError:
+                    by_src[sp_s] = idx
+
+        added_count = 0
+        for raw_p in raw_paths[:250]:
+            if not isinstance(raw_p, str) or not raw_p.strip() or "\x00" in raw_p:
+                continue
+            _fits(raw_p)
+            try:
+                p = Path(raw_p.strip()).expanduser().resolve(strict=True)
+            except (OSError, RuntimeError):
+                continue
+            suf = p.suffix.lower()
+            spec = _DAW_PROJECT_SPECS.get(suf)
+            if spec is None:
+                continue
+            if suf in _DAW_PACKAGE_EXTS:
+                if not (p.is_dir() or p.is_file()):
+                    continue
+            elif not p.is_file():
+                continue
+
+            src_key = str(p)
+            if src_key in by_src:
+                ex = items[by_src[src_key]]
+                ex_ext = Path(str(ex.get("external_path") or "")).expanduser()
+                if ex_ext.exists() or ex_ext.is_symlink():
+                    continue
+                # Previously added entry whose link folder was deleted on disk: recreate cleanly
+                items.pop(by_src[src_key])
+                by_src = {
+                    str(Path(x.get("source_path") or x.get("path") or "").expanduser().resolve(strict=False)): i
+                    for i, x in enumerate(items)
+                }
+
+            daw_name, importable, openable = spec
+            name = p.stem or p.name
+            audio_folder = _project_audio_folder(p)
+            daw_slug = _safe_slug(daw_name.replace("/", " "), "DAW")
+            safe_name = _safe_slug(name, "Project")
+            base_folder_name = f"{daw_slug} - {safe_name}"
+            dest_dir = ext_dir / base_folder_name
+            dup = 2
+            while dest_dir.exists() or dest_dir.is_symlink():
+                dest_dir = ext_dir / f"{base_folder_name} ({dup})"
+                dup += 1
+
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest_target = dest_dir / p.name
+
+            if mode == "copy":
+                budget = {"remaining": EXTERNAL_COPY_CAP_BYTES}
+                if p.is_dir():
+                    _copy_package_capped(p, dest_target, budget)
+                else:
+                    _copy_or_link_file(p, dest_target, budget)
+                    if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
+                        _copy_project_audio_capped(audio_folder, dest_dir, p, budget)
+            else:
+                os.symlink(str(p), str(dest_target))
+                if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
+                    proj_link = dest_dir / "Project Folder"
+                    if not proj_link.exists() and not proj_link.is_symlink():
+                        os.symlink(str(audio_folder), str(proj_link))
+
+            target_or_source = str(p) if (mode == "link" and openable) else str(dest_target)
+            entry = {
+                "id": "ep_" + secrets.token_hex(5),
+                "name": name,
+                "path": target_or_source,
+                "source_path": str(p),
+                "external_path": str(dest_target),
+                "external_subdir": str(dest_dir),
+                "audio_folder": str(audio_folder) if audio_folder else "",
+                "daw": daw_name,
+                "ext": suf,
+                "importable": bool(importable),
+                "openable": bool(openable),
+                "link_mode": mode,
+                "added_at": round(time.time(), 3),
+            }
+            items.append(entry)
+            by_src[src_key] = len(items) - 1
+            added_count += 1
+
+        _save_external_projects_raw(items)
+        return 200, {
+            "ok": True,
+            "added": added_count,
+            "items": external_projects_list(),
+            "external_dir": str(ext_dir),
+        }
+
+    if action == "remove":
+        target_id = _text(body, "id", required=False)
+        target_path = _text(body, "path", required=False)
+        if not target_id and not target_path:
+            raise ValueError('remove needs "id" or "path"')
+        items = _load_external_projects_raw()
+        kept = []
+        removed = 0
+        for it in items:
+            match_id = bool(target_id and it.get("id") == target_id)
+            match_path = bool(target_path and target_path in (it.get("path"), it.get("source_path"), it.get("external_path")))
+            if match_id or match_path:
+                _cleanup_external_entry(it, ext_dir)
+                removed += 1
+            else:
+                kept.append(it)
+        _save_external_projects_raw(kept)
+        return 200, {
+            "ok": True,
+            "removed": removed,
+            "items": external_projects_list(),
+            "external_dir": str(ext_dir),
+        }
+
+    raise ValueError('action must be "list", "scan", "add", or "remove"')
 
 
 def _audio_meta(path):

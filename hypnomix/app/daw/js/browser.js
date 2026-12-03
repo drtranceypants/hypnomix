@@ -90,7 +90,37 @@
   const PREVIEW_GAIN = 0.7;      // on top of the app's own cap (a preview never peaks above -6 dBFS): about -9 dBFS at most
   const ROWS_MAX = 400;          // rows drawn in one list: the rest is reached by typing in Search
   const SN = (HX.sounds = { data: null, error: '', at: 0, busy: null, byId: new Map() });
-  const placeKey = (k) => k === 'proj' || k === 'user' || k === 'other' || k.startsWith('place:');
+  const placeKey = (k) => k === 'proj' || k === 'user' || k === 'other' || k.startsWith('place:') || k.startsWith('xprj:');
+  let extProjects = [], extProjectsDir = '~/Music/HypnoMix/External Projects', extLoading = false;
+  const MOCK_SCAN_PROJECTS = [
+    { path: '~/Music/Sets/Midnight Echoes Project/Midnight Echoes.als', name: 'Midnight Echoes', ext: '.als', daw: '.als Set', folder: '~/Music/Sets/Midnight Echoes Project', audio_folder: '~/Music/Sets/Midnight Echoes Project', importable: true, openable: false },
+    { path: '~/Music/Projects/Velvet Horizon.logicx', name: 'Velvet Horizon', ext: '.logicx', daw: '.logicx Project', folder: '~/Music/Projects', audio_folder: '~/Music/Projects/Velvet Horizon.logicx', importable: true, openable: false },
+    { path: '~/Documents/Media/Analog Drift/Analog Drift.rpp', name: 'Analog Drift', ext: '.rpp', daw: '.rpp Project', folder: '~/Documents/Media/Analog Drift', audio_folder: '~/Documents/Media/Analog Drift', importable: true, openable: false },
+    { path: '~/Music/Sessions/Studio Vocal Session/Studio Vocal Session.ptx', name: 'Studio Vocal Session', ext: '.ptx', daw: '.ptx Session', folder: '~/Music/Sessions/Studio Vocal Session', audio_folder: '~/Music/Sessions/Studio Vocal Session', importable: true, openable: false },
+    { path: '~/Music/Projects/Neon Trap 140/Neon Trap 140.flp', name: 'Neon Trap 140', ext: '.flp', daw: '.flp Project', folder: '~/Music/Projects/Neon Trap 140', audio_folder: '~/Music/Projects/Neon Trap 140', importable: false, openable: false },
+    { path: '~/Music/Projects/Modular Pulse/Modular Pulse.bwproject', name: 'Modular Pulse', ext: '.bwproject', daw: '.bwproject Set', folder: '~/Music/Projects/Modular Pulse', audio_folder: '~/Music/Projects/Modular Pulse', importable: false, openable: false },
+    { path: '~/Documents/Songs/Warm Keys Quartet/Warm Keys Quartet.song', name: 'Warm Keys Quartet', ext: '.song', daw: '.song Project', folder: '~/Documents/Songs/Warm Keys Quartet', audio_folder: '~/Documents/Songs/Warm Keys Quartet', importable: false, openable: false },
+    { path: '~/Documents/Projects/Film Score Cue/Film Score Cue.cpr', name: 'Film Score Cue', ext: '.cpr', daw: '.cpr Project', folder: '~/Documents/Projects/Film Score Cue', audio_folder: '~/Documents/Projects/Film Score Cue', importable: false, openable: false },
+  ];
+  let mockExtProjects = [];
+  function loadExternalProjects(force) {
+    if (!HX.api || !HX.api.inApp) {
+      extProjects = mockExtProjects.slice();
+      if (root) { renderCats(); if (cat === 'extproj' || query) renderItems(); }
+      return Promise.resolve(extProjects);
+    }
+    if (extLoading && !force) return Promise.resolve(extProjects);
+    extLoading = true;
+    const req = typeof HX.api.get === 'function'
+      ? HX.api.get('/api/daw/external-projects')
+      : (typeof HX.api.post === 'function' ? HX.api.post('/api/daw/external-projects', { action: 'list' }) : Promise.resolve(null));
+    return Promise.resolve(req).then((r) => {
+      if (r && Array.isArray(r.items)) extProjects = r.items;
+      if (r && r.external_dir) extProjectsDir = r.external_dir;
+      if (root) { renderCats(); if (cat === 'extproj' || query) renderItems(); }
+      return extProjects;
+    }, () => extProjects).then((res) => { extLoading = false; return res; });
+  }
   /* put the app's lists into the browser. Places are real wherever the app is; Sounds, Drums, Clips and Samples only
      beside an engine (the practice song keeps its own made-up lists) */
   SN.fill = function () {
@@ -244,6 +274,385 @@
       HX.toast(e.message || 'Could not remove folder', 3200);
     }
   }
+
+  function shortPath(p) {
+    const s = String(p || '');
+    if (!s) return '';
+    const parts = s.split(/[\\/]/).filter(Boolean);
+    return parts.length <= 3 ? s : '…/' + parts.slice(-3).join('/');
+  }
+
+  async function openOrImportExtProject(it) {
+    if (!it) return;
+    const targetPath = it.source_path || it.path;
+    if (it.openable) {
+      if (!HX.api || !HX.api.inApp) {
+        HX.toast('Demo mode: opening session ' + it.name, 3000);
+        return;
+      }
+      if (HX.menuSession) await HX.menuSession({ op: 'open', path: it.path });
+      return;
+    }
+    if (it.importable) {
+      if (!HX.api || !HX.api.inApp) {
+        HX.toast('Demo mode: importing ' + it.name + ' (' + (it.daw || it.ext) + ') into a new HypnoMix Studio session', 3400);
+        return;
+      }
+      if (HX.importProject) {
+        await HX.importProject(targetPath, true).catch((e) => HX.toast('Could not import: ' + e.message, 6000));
+      }
+      return;
+    }
+    if (it.audio_folder) {
+      await browseExternalProjectAudio(it);
+      return;
+    }
+    HX.toast((it.daw || it.ext) + ' project linked in External Projects — export stems, AAF, or .dawproject to import tracks', 4200);
+  }
+
+  async function browseExternalProjectAudio(it) {
+    if (!it || !it.audio_folder) return;
+    if (!HX.api || !HX.api.inApp) {
+      pick('samples');
+      HX.toast('Browsing project audio stems for ' + it.name, 3000);
+      return;
+    }
+    try {
+      const r = await HX.api.post('/api/daw/places', {
+        action: 'add',
+        path: it.audio_folder,
+        name: it.name + ' Audio',
+      });
+      const pid = (r && r.place_id)
+        || (r && Array.isArray(r.places) && r.places.length ? r.places[r.places.length - 1].id : null);
+      await SN.load(true);
+      if (pid) {
+        pick('place:' + pid);
+        HX.toast('Browsing audio in ' + it.name + ' — press ▶ to preview or drag stems onto tracks', 3400);
+      }
+    } catch (e) {
+      const xkey = it.id ? ('xprj:' + it.id) : null;
+      if (xkey && SN.data && SN.data.cats && SN.data.cats[xkey]) {
+        pick(xkey);
+        return;
+      }
+      HX.toast(e.message || 'Could not open project audio folder', 3600);
+    }
+  }
+
+  async function removeExternalProject(it) {
+    if (!it) return;
+    if (!HX.api || !HX.api.inApp) {
+      mockExtProjects = mockExtProjects.filter((x) => x.id !== it.id && x.path !== it.path);
+      await loadExternalProjects(true);
+      HX.toast('Removed ' + it.name + ' from External Projects', 2400);
+      return;
+    }
+    try {
+      const r = await HX.api.post('/api/daw/external-projects', { action: 'remove', id: it.id, path: it.path });
+      if (r && Array.isArray(r.items)) extProjects = r.items;
+      await SN.load(true);
+      if (root) { renderCats(); renderItems(); }
+      HX.toast('Removed ' + it.name + ' from External Projects', 2400);
+    } catch (e) {
+      HX.toast(e.message || 'Could not remove project', 3200);
+    }
+  }
+
+  async function askScanDawProjects() {
+    let scannedProjects = [];
+    const selectedPaths = new Set();
+    let filterQ = '';
+    let dawFilter = 'all';
+    let scanning = false;
+    let primaryBtn = null;
+    let cancelBtnEl = null;
+
+    const searchIn = h('input', {
+      type: 'search',
+      placeholder: 'Filter projects by name, DAW, or folder…',
+      'aria-label': 'Filter DAW projects',
+      oninput: (e) => {
+        filterQ = String(e.target.value || '').trim().toLowerCase();
+        drawList();
+      },
+    });
+    const folderIn = h('input', {
+      type: 'text',
+      placeholder: 'Custom folder path (optional)…',
+      'aria-label': 'Custom folder path to scan',
+      spellcheck: 'false',
+    });
+    const scanCustomBtn = h('button.btn.sm', {
+      type: 'button',
+      onclick: () => {
+        const f = String(folderIn.value || '').trim();
+        runScan(f || null);
+      },
+    }, 'Scan');
+    const scanFolderBtn = h('button.btn.sm', {
+      type: 'button',
+      onclick: async () => {
+        if (HX.api && HX.api.inApp) {
+          let chosen = '';
+          if (typeof HX.pickPath === 'function') {
+            chosen = await HX.pickPath('folder').catch(() => '');
+          }
+          if (!chosen) {
+            const res = await HX.api.post('/api/daw/pick', { mode: 'folder' }).catch(() => null);
+            chosen = (res && res.path) ? String(res.path).trim() : '';
+          }
+          if (chosen) {
+            folderIn.value = chosen;
+            await runScan(chosen);
+            return;
+          }
+        }
+        const typed = String(folderIn.value || '').trim();
+        if (typed) {
+          await runScan(typed);
+        } else {
+          folderIn.focus();
+          if (!HX.api || !HX.api.inApp) {
+            folderIn.value = '~/Music';
+            await runScan('~/Music');
+          } else {
+            HX.toast('Type a folder path and click Scan', 2800);
+          }
+        }
+      },
+    }, 'Scan Folder…');
+
+    const pillsWrap = h('div.dlg-daw-pills');
+    const modeSel = h('select', { 'aria-label': 'External Projects storage mode' },
+      h('option', { value: 'link' }, 'Link in External Projects (fast, 0 MB)'),
+      h('option', { value: 'copy' }, 'Copy into External Projects'));
+
+    const statusMeta = h('span.dlg-daw-meta', { style: { marginLeft: 'auto' } }, 'Scanning…');
+    const listWrap = h('div.dlg-daw-list');
+
+    function visibleProjects() {
+      return scannedProjects.filter((p) => {
+        if (dawFilter !== 'all' && (p.daw || 'Other DAW') !== dawFilter) return false;
+        if (!filterQ) return true;
+        const hay = ((p.name || '') + ' ' + (p.daw || '') + ' ' + (p.ext || '') + ' ' + (p.folder || '') + ' ' + (p.path || '')).toLowerCase();
+        return hay.includes(filterQ);
+      });
+    }
+
+    const selAllBtn = h('button.btn.sm', {
+      type: 'button',
+      onclick: () => {
+        visibleProjects().forEach((p) => selectedPaths.add(p.path));
+        drawList();
+      },
+    }, 'Select All');
+    const selNoneBtn = h('button.btn.sm', {
+      type: 'button',
+      onclick: () => {
+        const vis = visibleProjects();
+        if (vis.length && vis.length < scannedProjects.length) vis.forEach((p) => selectedPaths.delete(p.path));
+        else selectedPaths.clear();
+        drawList();
+      },
+    }, 'Select None');
+
+    function syncStatus() {
+      statusMeta.textContent = scanning
+        ? 'Scanning computer for DAW projects…'
+        : (selectedPaths.size + ' selected · ' + scannedProjects.length + ' found');
+      if (primaryBtn) {
+        primaryBtn.textContent = selectedPaths.size > 0
+          ? 'Bring into External Projects (' + selectedPaths.size + ')'
+          : 'Bring into External Projects';
+      }
+    }
+
+    function drawPills() {
+      pillsWrap.replaceChildren();
+      const counts = new Map();
+      scannedProjects.forEach((p) => {
+        const dName = p.daw || 'Other DAW';
+        counts.set(dName, (counts.get(dName) || 0) + 1);
+      });
+      if (dawFilter !== 'all' && !counts.has(dawFilter)) dawFilter = 'all';
+      pillsWrap.append(h('button.dlg-daw-pill' + (dawFilter === 'all' ? '.on' : ''), {
+        type: 'button',
+        onclick: () => { dawFilter = 'all'; drawPills(); drawList(); },
+      }, 'All (' + scannedProjects.length + ')'));
+      Array.from(counts.keys()).sort().forEach((dName) => {
+        pillsWrap.append(h('button.dlg-daw-pill' + (dawFilter === dName ? '.on' : ''), {
+          type: 'button',
+          onclick: () => { dawFilter = dName; drawPills(); drawList(); },
+        }, dName + ' (' + counts.get(dName) + ')'));
+      });
+    }
+
+    function drawList() {
+      listWrap.replaceChildren();
+      syncStatus();
+      if (scanning) {
+        listWrap.append(h('div.dlg-daw-empty', null, 'Scanning ~/Music, ~/Desktop, ~/Documents, and ~/Downloads for DAW projects…'));
+        return;
+      }
+      const vis = visibleProjects();
+      if (!vis.length) {
+        listWrap.append(h('div.dlg-daw-empty', null,
+          scannedProjects.length
+            ? 'No DAW projects match your current filter.'
+            : 'No DAW projects found in default folders yet — type a folder path above or click Scan Folder…'));
+        return;
+      }
+      vis.forEach((proj) => {
+        const isChecked = selectedPaths.has(proj.path);
+        const chk = h('input', { type: 'checkbox', 'aria-label': 'Select ' + proj.name });
+        chk.checked = isChecked;
+        const toggle = () => {
+          if (selectedPaths.has(proj.path)) selectedPaths.delete(proj.path);
+          else selectedPaths.add(proj.path);
+          const nowOn = selectedPaths.has(proj.path);
+          chk.checked = nowOn;
+          row.classList.toggle('sel', nowOn);
+          syncStatus();
+        };
+        chk.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+
+        const canAct = !!(proj.importable || proj.openable);
+        const impBtn = canAct ? h('button.snap-go.br-imp-go', {
+          type: 'button',
+          title: (proj.openable ? 'Open ' : 'Import ') + proj.name + ' directly in HypnoMix Studio now',
+          onclick: (e) => {
+            e.stopPropagation();
+            if (cancelBtnEl) cancelBtnEl.click();
+            openOrImportExtProject(proj);
+          },
+        }, 'Import Now') : null;
+
+        const row = h('div.dlg-daw-row' + (isChecked ? '.sel' : ''), {
+          onclick: toggle,
+        },
+          chk,
+          h('div.dlg-daw-main', null,
+            h('div.dlg-daw-title', null,
+              h('b', null, proj.name),
+              h('span.br-daw-badge', null, proj.daw || proj.ext),
+              proj.already_added ? h('span.br-daw-badge.added', null, 'Already added') : null),
+            h('div.dlg-daw-meta', { title: proj.path }, (proj.ext || '') + ' · ' + shortPath(proj.folder || proj.path))),
+          impBtn);
+        listWrap.append(row);
+      });
+    }
+
+    async function runScan(customFolder) {
+      scanning = true;
+      drawList();
+      try {
+        if (HX.api && HX.api.inApp) {
+          const payload = customFolder ? { action: 'scan', folder: customFolder } : { action: 'scan' };
+          const r = await HX.api.post('/api/daw/external-projects', payload);
+          scannedProjects = (r && Array.isArray(r.projects)) ? r.projects : [];
+          if (r && Array.isArray(r.items)) extProjects = r.items;
+          if (r && r.external_dir) extProjectsDir = r.external_dir;
+        } else {
+          const existingSet = new Set(mockExtProjects.map((x) => x.source_path || x.path));
+          scannedProjects = MOCK_SCAN_PROJECTS.map((p) => Object.assign({}, p, {
+            already_added: existingSet.has(p.path),
+          }));
+        }
+        selectedPaths.clear();
+        scannedProjects.forEach((p) => {
+          if (!p.already_added) selectedPaths.add(p.path);
+        });
+      } catch (e) {
+        HX.toast(e.message || 'Scan failed', 3600);
+      } finally {
+        scanning = false;
+        drawPills();
+        drawList();
+      }
+    }
+
+    const wrap = h('div.dlg-daw-scan', null,
+      h('div.dlg-daw-toolbar', null, searchIn, folderIn, scanCustomBtn, scanFolderBtn),
+      pillsWrap,
+      h('div.dlg-daw-toolbar', null, selAllBtn, selNoneBtn, modeSel, statusMeta),
+      listWrap);
+
+    const dlgPromise = HX.dialog({
+      title: 'Scan Computer for DAW Projects',
+      cancel: null,
+      body: wrap,
+      buttons: [
+        { label: 'Cancel', value: null },
+        { label: 'Bring into External Projects', value: 'add', kind: 'primary', focus: true },
+      ],
+    });
+
+    const ovEl = wrap.closest ? wrap.closest('.hx-confirm') : null;
+    if (ovEl) {
+      cancelBtnEl = ovEl.querySelector('.row .btn:not(.primary)');
+      primaryBtn = ovEl.querySelector('.row .btn.primary');
+      if (primaryBtn) {
+        primaryBtn.addEventListener('click', (ev) => {
+          if (!selectedPaths.size) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            HX.toast('Select at least one DAW project first', 2800);
+          }
+        }, true);
+      }
+    }
+
+    runScan(null);
+
+    const choice = await dlgPromise;
+    if (choice !== 'add' || !selectedPaths.size) return null;
+    const paths = Array.from(selectedPaths);
+    const mode = modeSel.value || 'link';
+    if (HX.api && HX.api.inApp) {
+      try {
+        const res = await HX.api.post('/api/daw/external-projects', { action: 'add', paths, mode });
+        if (res && Array.isArray(res.items)) extProjects = res.items;
+        if (res && res.external_dir) extProjectsDir = res.external_dir;
+        const addedN = (res && typeof res.added === 'number') ? res.added : paths.length;
+        await SN.load(true);
+        pick('extproj');
+        HX.toast('Added ' + addedN + ' DAW project' + (addedN === 1 ? '' : 's') + ' to External Projects', 3600);
+        return res;
+      } catch (e) {
+        HX.toast('Could not add DAW projects: ' + e.message, 4000);
+        return null;
+      }
+    } else {
+      let addedN = 0;
+      paths.forEach((pth) => {
+        if (mockExtProjects.some((x) => x.source_path === pth || x.path === pth)) return;
+        const src = scannedProjects.find((x) => x.path === pth);
+        if (!src) return;
+        mockExtProjects.push({
+          id: 'ep_mock_' + Math.random().toString(36).slice(2, 8),
+          name: src.name,
+          path: src.path,
+          source_path: src.path,
+          external_path: extProjectsDir + '/' + (src.daw || 'DAW') + ' - ' + src.name + '/' + src.name + src.ext,
+          audio_folder: src.audio_folder || '',
+          daw: src.daw,
+          ext: src.ext,
+          importable: !!src.importable,
+          openable: !!src.openable,
+          link_mode: mode,
+          exists: true,
+        });
+        addedN++;
+      });
+      await loadExternalProjects(true);
+      pick('extproj');
+      HX.toast('Added ' + addedN + ' DAW project' + (addedN === 1 ? '' : 's') + ' to External Projects', 3600);
+      return { ok: true, added: addedN, items: extProjects };
+    }
+  }
+  HX.openDawProjectScanner = askScanDawProjects;
+  HX.loadExternalProjects = loadExternalProjects;
 
   function hasTool(name) {
     if (HX.mcp && HX.mcp.connected) return HX.mcp.has(name);
@@ -475,7 +884,7 @@
      below them is AI Chat's). It stays open until ×, Esc, the folder is clicked again or a click lands elsewhere; its
      right edge resizes it (scale- and viewport-aware, kept), and its items are sorted by type (Live's way) or by name. ── */
   let pop = null, popTitle = null, popCount = null, popOpen = false, sortMode = 'type';
-  let popDragW = null, sidecolRo = null;
+  let popDragW = null, sessionPopW = null, sessionBrowserW = null, sidecolRo = null;
   function sidebarBounds() {
     const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.5;
     const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
@@ -487,24 +896,11 @@
     const app = HX.$('#app');
     if (!app || !app.style) return;
     const { minW, maxW } = sidebarBounds();
-    const savedW = HX.prefs ? HX.prefs.get('browserW', null) : null;
-    if (savedW != null && Number.isFinite(Number(savedW)) && Number(savedW) > 0) {
-      if (app.dataset) delete app.dataset.brAutoClamp;
-      app.style.setProperty('--browser-w', Math.round(HX.clamp(Number(savedW), minW, maxW)) + 'px');
-      return;
-    }
-    const col = HX.$('#sidecol');
-    if (col && col.getBoundingClientRect && !app.classList.contains('browser-min')) {
-      if (app.dataset && app.dataset.brAutoClamp === '1') {
-        app.style.removeProperty('--browser-w');
-        delete app.dataset.brAutoClamp;
-      }
-      const curW = col.getBoundingClientRect().width;
-      if (curW > maxW + 1) {
-        app.style.setProperty('--browser-w', maxW + 'px');
-        if (app.dataset) app.dataset.brAutoClamp = '1';
-      }
-    }
+    if (app.dataset) delete app.dataset.brAutoClamp;
+    const targetW = sessionBrowserW != null && Number.isFinite(Number(sessionBrowserW)) && Number(sessionBrowserW) > 0
+      ? Math.round(HX.clamp(Number(sessionBrowserW), minW, maxW))
+      : minW;
+    app.style.setProperty('--browser-w', targetW + 'px');
   }
   function popBounds() {
     const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1.5;
@@ -514,8 +910,8 @@
   }
   function popWidth() {
     const { popMin, popMax } = popBounds();
-    const saved = popDragW != null ? popDragW : (HX.prefs ? +HX.prefs.get('browserPopW', 0) : 0);
-    return HX.clamp(saved || 420, popMin, popMax);
+    const target = popDragW != null ? popDragW : (sessionPopW != null ? sessionPopW : popMin);
+    return HX.clamp(target, popMin, popMax);
   }
   function placePopout() {
     if (!pop || !popOpen) return;
@@ -533,6 +929,7 @@
   }
   function popTitleFor(id) {
     if (query) return 'Search';
+    if (id === 'extproj') return 'External Projects';
     const c = HX.BROWSER.cats.concat(HX.BROWSER.places).find((c) => c.id === id);
     return placeName(id) || (c ? c.name : id);
   }
@@ -931,8 +1328,10 @@
       h('option', { value: 'type' }, 'By type'), h('option', { value: 'name' }, 'A–Z'));
     sortMode = (HX.prefs && HX.prefs.get('browserSort', 'type')) === 'name' ? 'name' : 'type';
     sortSel.value = sortMode;
-    const popResize = h('div.br-pop-resize', { title: 'Drag to resize · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
-    popResize.ondblclick = () => { popDragW = null; HX.prefs && HX.prefs.set('browserPopW', null); placePopout(); };
+    sessionPopW = null;
+    sessionBrowserW = null;
+    const popResize = h('div.br-pop-resize', { title: 'Drag to resize · double-click: minimum width', role: 'separator', 'aria-orientation': 'vertical' });
+    popResize.ondblclick = () => { popDragW = null; sessionPopW = null; HX.prefs && HX.prefs.set('browserPopW', null); placePopout(); };
     popResize.onpointerdown = (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -956,7 +1355,7 @@
         window.removeEventListener('pointerup', end);
         window.removeEventListener('pointercancel', end);
         popDragW = null;
-        if (HX.prefs) HX.prefs.set('browserPopW', latestW);
+        sessionPopW = latestW;
         placePopout();
       };
       window.addEventListener('pointermove', mv);
@@ -973,7 +1372,7 @@
     /* the column's right edge: its width (Library and AI Chat together), scale- and viewport-aware */
     const col = HX.$('#sidecol') || root;
     HX.$$('.br-resize', col).forEach((r) => r.remove());
-    const resizer = h('div.br-resize', { title: 'Drag to resize the column · double-click: default width', role: 'separator', 'aria-orientation': 'vertical' });
+    const resizer = h('div.br-resize', { title: 'Drag to resize the column · double-click: minimum width', role: 'separator', 'aria-orientation': 'vertical' });
     const collapsePill = h('button.split-pill.split-pill-v', {
       type: 'button',
       'aria-label': 'Collapse or expand Browser',
@@ -984,7 +1383,7 @@
     }, '‹');
     resizer.append(collapsePill);
     resizer.ondblclick = () => {
-      app.style.removeProperty('--browser-w');
+      sessionBrowserW = null;
       if (app.dataset) delete app.dataset.brAutoClamp;
       HX.prefs && HX.prefs.set('browserW', null);
       syncSidebarWidth();
@@ -1001,6 +1400,7 @@
       const move = (ev) => {
         const { minW, maxW } = sidebarBounds();
         const w = Math.round(HX.clamp(startW + (ev.clientX - startX), minW, maxW));
+        sessionBrowserW = w;
         if (app.dataset) delete app.dataset.brAutoClamp;
         app.style.setProperty('--browser-w', w + 'px');
         HX.arrange.dirty = true;
@@ -1014,8 +1414,8 @@
         window.removeEventListener('pointercancel', end);
         const { minW, maxW } = sidebarBounds();
         const wNow = Math.round(HX.clamp(col.getBoundingClientRect().width, minW, maxW));
+        sessionBrowserW = wNow;
         app.style.setProperty('--browser-w', wNow + 'px');
-        if (HX.prefs) HX.prefs.set('browserW', wNow);
         HX.arrange.dirty = true;
         placePopout();
         if (HX.reflowToolbars) HX.reflowToolbars();
@@ -1037,6 +1437,7 @@
     else syncSidebarWidth();
     renderCats(); renderItems(); updatePreviewUI();
     SN.load();
+    loadExternalProjects();
     refreshPlugins();
   };
 
@@ -1046,6 +1447,7 @@
     if (query && HX.browserSearch) { HX.browserSearch.value = ''; query = ''; }
     renderCats(); renderItems(); updatePreviewUI();
     if (SOUND_CATS.includes(id) || placeKey(id)) SN.load();
+    if (id === 'extproj') loadExternalProjects();
     openPopout();
     const row = cats && cats.querySelector('[data-cat="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
     if (row) row.classList.add('open');
@@ -1070,11 +1472,22 @@
           'data-info': p.name + (p.path ? ' · ' + p.path : '') + (p.missing ? ' · this folder is not there now' : ''),
         }, svg(p.kind === 'session' ? 'proj' : p.kind === 'library' ? 'user' : p.kind === 'other' ? 'other' : 'folder'), p.name, h('small', null, p.missing ? '?' : String((d.cats[p.id] || []).length)), rm));
       });
+    }
+    cats.append(h('div.br-cat' + (cat === 'extproj' ? '.on' : '') + (popOpen && cat === 'extproj' ? '.open' : ''), {
+      'data-cat': 'extproj', tabIndex: 0, role: 'button',
+      onclick: (e) => pick('extproj', e.currentTarget), onkeydown: keyPick('extproj'),
+      'data-info': 'External Projects · ' + extProjectsDir + ' · external DAW project files (.als, .logicx, .rpp, .ptx, .dawproject, .flp, .cpr, .bwproject, .song, .aaf)',
+    }, svg('other'), 'External Projects', h('small', null, String(extProjects.length))));
+    if (d) {
       cats.append(h('button.br-cat.br-add-place', {
         type: 'button', onclick: askAddPlace,
         'data-info': 'Add a folder of audio files to Places',
       }, svg('folder'), 'Add folder…'));
     }
+    cats.append(h('button.br-cat.br-scan-daws#btnScanDawProjects', {
+      type: 'button', onclick: () => askScanDawProjects(),
+      'data-info': 'Scan your computer for external DAW projects (.als, .logicx, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring into External Projects and import into HypnoMix Studio',
+    }, svg('other'), 'Scan DAW Projects…'));
     /* the app's Store tab (hypnomix/app/store.js): free and open-source plug-ins, instruments, drum kits, sample packs */
     cats.append(h('div.br-cat', { onclick: () => HX.leavePage('/#store'), 'data-info': 'Store · get free plug-ins, instruments, drum kits and sample packs' }, svg('plug'), 'Store', h('small', null, '↗')));
   }
@@ -1183,9 +1596,111 @@
     });
   }
 
-  const placeName = (k) => { const p = SN.data && SN.data.places.find((x) => x.id === k); return p ? p.name : null; };
+  function renderExternalProjectsSection() {
+    const bar = h('div.br-plug-bar', null,
+      h('span.br-plug-status', null, extProjects.length + ' external project' + (extProjects.length === 1 ? '' : 's')),
+      h('button.btn.ghost.br-rescan', {
+        type: 'button',
+        onclick: () => askScanDawProjects(),
+        'data-info': 'Scan your computer for DAW projects to bring into External Projects',
+      }, 'Scan DAWs…'));
+    list.append(bar);
+    if (!extProjects.length) {
+      if (popCount) popCount.textContent = '';
+      list.append(emptyCard('folder', 'No external DAW projects yet',
+        'Scan your computer for external DAW project files (.als, .logicx, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring them into External Projects and import into a new HypnoMix Studio session.',
+        [h('button.btn.primary', { type: 'button', onclick: () => askScanDawProjects() }, 'Scan DAW Projects…')]));
+      return;
+    }
+    const filtered = extProjects.filter((it) => {
+      if (!query) return true;
+      const hay = ((it.name || '') + ' ' + (it.daw || '') + ' ' + (it.ext || '') + ' ' + (it.source_path || '') + ' ' + (it.path || '')).toLowerCase();
+      return hay.includes(query);
+    });
+    if (popCount) popCount.textContent = filtered.length ? String(filtered.length) : '';
+    if (!filtered.length) {
+      list.append(emptyCard('search', 'No matching external projects',
+        'Nothing in External Projects matched "' + query + '".',
+        [
+          h('button.btn', { type: 'button', onclick: clearSearch }, 'Clear Search'),
+          h('button.btn.ghost', { type: 'button', onclick: () => askScanDawProjects() }, 'Scan DAWs…'),
+        ]));
+      return;
+    }
+    const byDaw = new Map();
+    filtered.forEach((it) => {
+      const g = it.daw || 'Other DAW';
+      if (!byDaw.has(g)) byDaw.set(g, []);
+      byDaw.get(g).push(it);
+    });
+    Array.from(byDaw.keys()).sort().forEach((dawLabel) => {
+      list.append(h('div.br-item.folder', { title: dawLabel }, dawLabel));
+      byDaw.get(dawLabel).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base', numeric: true })).forEach((it) => {
+        const key = it.id || it.path || it.name;
+        const acts = h('div.br-extproj-acts');
+        if (it.openable) {
+          acts.append(h('button.snap-go.br-imp-go', {
+            type: 'button',
+            title: 'Open ' + it.name + ' in HypnoMix Studio',
+            onclick: (e) => { e.stopPropagation(); openOrImportExtProject(it); },
+          }, 'Open'));
+        } else if (it.importable) {
+          acts.append(h('button.snap-go.br-imp-go', {
+            type: 'button',
+            title: 'Create a new HypnoMix Studio session imported from ' + it.name,
+            onclick: (e) => { e.stopPropagation(); openOrImportExtProject(it); },
+          }, 'Import'));
+        }
+        if (it.audio_folder) {
+          acts.append(h('button.snap-go', {
+            type: 'button',
+            title: 'Browse audio stems & recordings in this project folder',
+            onclick: (e) => { e.stopPropagation(); browseExternalProjectAudio(it); },
+          }, 'Audio'));
+        }
+        acts.append(h('button.br-place-rm', {
+          type: 'button',
+          'aria-label': 'Remove ' + it.name,
+          title: 'Remove from External Projects (original files stay untouched)',
+          onclick: (e) => { e.stopPropagation(); removeExternalProject(it); },
+        }, '×'));
+
+        const info = it.name + ' (' + dawLabel + ' ' + (it.ext || '') + ')'
+          + (it.source_path ? ' · ' + it.source_path : '')
+          + (it.importable ? ' · double-click or click Import to create a HypnoMix Studio session' : it.openable ? ' · double-click or click Open' : '');
+        const row = h('div.br-item.br-extproj-row' + (selItem === key ? '.sel' : '') + (it.exists === false ? '.off' : ''), {
+          tabIndex: 0,
+          role: 'button',
+          'data-extproj-id': it.id || '',
+          'data-info': info,
+          onkeydown: (e) => {
+            if (e.target !== row) return;
+            if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); select(row, key); openOrImportExtProject(it); }
+          },
+        }, h('i.ico'), h('span.br-name', null, it.name), it.ext ? h('small', null, it.ext) : null, acts);
+        row.addEventListener('click', () => select(row, key));
+        row.addEventListener('dblclick', () => openOrImportExtProject(it));
+        list.append(row);
+      });
+    });
+    if (!query) {
+      list.append(h('div.br-note', null,
+        'Stored safely in External Projects (original DAW projects are only read, never altered):',
+        h('code', null, extProjectsDir)));
+    }
+  }
+
+  const placeName = (k) => {
+    if (k === 'extproj') return 'External Projects';
+    const p = SN.data && SN.data.places.find((x) => x.id === k);
+    return p ? p.name : null;
+  };
   function renderItems() {
     list.innerHTML = '';
+    if (cat === 'extproj') {
+      renderExternalProjectsSection();
+      return;
+    }
     if (cat === 'plug' && pluginsFeatureEnabled()) {
       renderPluginsSection();
       /* plug-ins on the disk the engine does not list (SN.fill): greyed, never insertable */
