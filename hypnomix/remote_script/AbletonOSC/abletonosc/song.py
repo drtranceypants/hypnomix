@@ -1,3 +1,4 @@
+import traceback
 import os
 import sys
 import tempfile
@@ -287,10 +288,13 @@ class SongHandler(AbletonOSCHandler):
         #--------------------------------------------------------------------------------
         # If song has rewound or skipped to next beat, sent a /live/beat message
         #--------------------------------------------------------------------------------
-        if (self.song.current_song_time < self.last_song_time) or \
-                (int(self.song.current_song_time) > int(self.last_song_time)):
-            self.osc_server.send("/live/song/get/beat", (int(self.song.current_song_time),))
-        self.last_song_time = self.song.current_song_time
+        try:     # hypnomix patch: an error here must not travel into Live's listener dispatcher
+            if (self.song.current_song_time < self.last_song_time) or \
+                    (int(self.song.current_song_time) > int(self.last_song_time)):
+                self.osc_server.send("/live/song/get/beat", (int(self.song.current_song_time),))
+            self.last_song_time = self.song.current_song_time
+        except Exception:
+            self.logger.warning("AbletonOSC: listener error: %s" % traceback.format_exc())
 
     def clear_api(self):
         super().clear_api()

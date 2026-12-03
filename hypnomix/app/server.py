@@ -80,6 +80,21 @@ def safe(name):
     return re.sub(r'[\\/:*?"<>|]', "-", name).strip() or "song"
 
 
+def _windows():
+    return os.name == "nt"
+
+
+def split_options(text):
+    """The words of the options box of a tool form. POSIX rules everywhere except Windows, where a backslash is part
+    of a path and not an escape: there only double quotes group words and they are not kept ("C:\\My Song\\x.als"
+    is one word, C:\\My Song\\x.als). An unclosed quote raises ValueError, as shlex does."""
+    if not _windows():
+        return shlex.split(text)
+    if text.count('"') % 2:
+        raise ValueError("No closing quotation")
+    return [w.replace('"', "") for w in re.findall(r'(?:[^\s"]|"[^"]*")+', text)]
+
+
 def need(body, *keys):
     """The request must carry each of these as non-empty text: or a plain sentence (a 400), never a Python KeyError."""
     for k in keys:
@@ -2780,7 +2795,7 @@ def make_handler(port):
                     if not isinstance(body.get("cmd"), str) or body["cmd"] not in cli.COMMANDS or body["cmd"] in HIDDEN:
                         return self.send(400, {"error": "unknown command"})
                     try:
-                        argv = [body["cmd"]] + shlex.split(str(body.get("args", "")))
+                        argv = [body["cmd"]] + split_options(str(body.get("args", "")))
                     except ValueError:
                         return self.send(400, {"error": "the options have a quote that is never closed"})
                     run_job("tool", f"hypnomix {body['cmd']}", [(body["cmd"], argv, True)])

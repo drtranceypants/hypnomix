@@ -167,7 +167,8 @@ class Install(Temp):
         scripts = self.d / "Remote Scripts"; scripts.mkdir()
         out = io.StringIO()
         with mock.patch.object(install, "SCRIPT_SRC", src), mock.patch.object(install, "remote_scripts_dir", lambda: scripts), \
-                mock.patch.object(install, "live_prefs_dir", lambda: None), contextlib.redirect_stdout(out):
+                mock.patch.object(install, "live_prefs_dir", lambda: None), \
+                mock.patch.object(install, "backups_dir", lambda: self.d / "backups"), contextlib.redirect_stdout(out):
             install.install([])                                      # first install
             dest = scripts / "AbletonOSC"
             self.assertTrue((dest / "abletonosc" / "track.py").exists())
@@ -181,8 +182,8 @@ class Install(Temp):
             self.assertEqual([p.name for p in scripts.iterdir()], ["AbletonOSC"])
             (src / "abletonosc" / "track.py").write_text("x = 2\n", encoding="utf-8")  # a real change still backs up, once
             install.install([])
-            names = sorted(p.name for p in scripts.iterdir())
-            self.assertEqual(len(names), 2, names)
+            self.assertEqual([p.name for p in scripts.iterdir()], ["AbletonOSC"])      # the backup is not left in Live's folder
+            self.assertEqual(len(list((self.d / "backups").iterdir())), 1)
             self.assertEqual((dest / "abletonosc" / "track.py").read_text(encoding="utf-8"), "x = 2\n")
             self.assertFalse((dest / "logs").exists())
 
