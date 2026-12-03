@@ -92,6 +92,9 @@ local PI = math.pi
 local TWO_PI = 2.0 * math.pi
 local DENORM = 1e-30
 local CTRL_BLOCK = 32
+local FILT_BLOCK = 8   -- control block while the DJ filter is sounding: coefficient steps stay inaudible (no zipper)
+local DLY_WR_STEP = 1.0 / 480.0  -- ~10 ms delay-line input fade-in after the delay wakes
+local XF_STEP = 1.0 / 240.0   -- LP/HP sub-stage crossfade: ~5 ms at 48 kHz
 local HADAMARD4_NORM = 0.50
 local BW4_K1 = 1.8477590650225735
 local BW4_K2 = 0.7653668647301796
@@ -127,6 +130,10 @@ local rrate = 24000.0
 local smooth_blk = 0.032
 local smooth_pump_blk = 0.020
 local filt_blk_slew = 0.12
+local filt_was_active = false
+local smooth_blk_f = 0.0080
+local smooth_pump_blk_f = 0.0050
+local filt_blk_slew_f = 0.035
 local filt_slew = 0.004
 local pump_slew = 0.0014
 local len_slew  = 0.0008
@@ -174,7 +181,7 @@ local sm_p = {
 local cur_f = {
 	4.30, BW4_K1, BW4_K2, 0.0003, BW4_K1, BW4_K2, 1.0, 0.0,
 	375.0, 18000.0, 1.0, 0.0, 0.0, 1.0,
-	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
 }
 local cf = {}
 
@@ -529,6 +536,9 @@ function dsp_init (rate)
 	smooth_blk      = 1.0 - math.exp(-CTRL_BLOCK / math.max(0.022 * srate, 1.0))
 	smooth_pump_blk = 1.0 - math.exp(-CTRL_BLOCK / math.max(0.034 * srate, 1.0))
 	filt_blk_slew   = 1.0 - math.exp(-CTRL_BLOCK / math.max(0.0050 * srate, 1.0))
+	smooth_blk_f      = 1.0 - math.exp(-FILT_BLOCK / math.max(0.022 * srate, 1.0))
+	smooth_pump_blk_f = 1.0 - math.exp(-FILT_BLOCK / math.max(0.034 * srate, 1.0))
+	filt_blk_slew_f   = 1.0 - math.exp(-FILT_BLOCK / math.max(0.0050 * srate, 1.0))
 	filt_slew       = 1.0 - math.exp(-1.0 / math.max(0.0050 * srate, 1.0))
 	pump_slew       = 1.0 - math.exp(-1.0 / math.max(0.0150 * srate, 1.0))
 	len_slew        = 1.0 - math.exp(-1.0 / math.max(0.0200 * srate, 1.0))
@@ -545,6 +555,7 @@ function dsp_init (rate)
 	first_run = true
 	iso_hold_samp = 0
 	dly_hold_samp = 0
+	filt_was_active = false
 	mode_xfade_rem = 0
 	for i = 1, 5 do prev_modes[i] = -1 end
 	was_iso_on, was_filt_on, was_kl_on = false, false, false
@@ -577,7 +588,7 @@ function dsp_init (rate)
 	cur_f[11] = 1.0
 	cur_f[12], cur_f[13] = 0.0, 0.0
 	cur_f[14] = 1.0
-	for i = 15, 21 do cur_f[i] = 0.0 end
+	for i = 15, 24 do cur_f[i] = 0.0 end
 
 	for i = 1, 13 do mod_s[i] = 0.0 end
 	for i = 1, 16 do djf_s[i] = 0.0 end
@@ -837,7 +848,8 @@ function dsp_run (ins, outs, n_samples)
 	local hp2_a1, hp2_a2, hp2_a3 = 0.0, 0.0, 0.0
 	local apl_a1, apl_a2, apl_a3, kap_l = 0.0, 0.0, 0.0, 1.0
 	local aph_a1, aph_a2, aph_a3, kap_h = 0.0, 0.0, 0.0, 1.0
-	local filt_active = false
+	local filt_active = filt_was_active
+	local filt_seed   = false
 	local iso_active  = false
 	local kl_active   = false
 	local dly_run     = false
@@ -847,15 +859,23 @@ function dsp_run (ins, outs, n_samples)
 	local pos = 1
 	while pos <= n_samples do
 		local blk = n_samples - pos + 1
-		if blk > CTRL_BLOCK then blk = CTRL_BLOCK end
+		local blk_max = filt_active and FILT_BLOCK or CTRL_BLOCK
+		if blk > blk_max then blk = blk_max end
 		local blk_end = pos + blk - 1
 
 		do
 			local tau_s = (mode_xfade_rem > 0) and 0.048 or 0.022
 			if mode_xfade_rem > 0 then mode_xfade_rem = math.max(0, mode_xfade_rem - blk) end
-			local sm = (blk == CTRL_BLOCK and tau_s == 0.022) and smooth_blk or (1.0 - math.exp(-blk / math.max(tau_s * srate, 1.0)))
-			local sm_p11 = (blk == CTRL_BLOCK and tau_s == 0.022) and smooth_pump_blk or (1.0 - math.exp(-blk / math.max(0.036 * srate, 1.0)))
-			local fslew_blk = (blk == CTRL_BLOCK) and filt_blk_slew or (1.0 - math.exp(-blk / math.max(0.0050 * srate, 1.0)))
+			local sm, sm_p11, fslew_blk
+			if tau_s == 0.022 and blk == CTRL_BLOCK then
+				sm, sm_p11, fslew_blk = smooth_blk, smooth_pump_blk, filt_blk_slew
+			elseif tau_s == 0.022 and blk == FILT_BLOCK then
+				sm, sm_p11, fslew_blk = smooth_blk_f, smooth_pump_blk_f, filt_blk_slew_f
+			else
+				sm = 1.0 - math.exp(-blk / math.max(tau_s * srate, 1.0))
+				sm_p11 = 1.0 - math.exp(-blk / math.max(0.036 * srate, 1.0))
+				fslew_blk = 1.0 - math.exp(-blk / math.max(0.0050 * srate, 1.0))
+			end
 
 			p[1]  = p[1]  + sm * ((ctrl[1]  or 0.00) - p[1])
 			p[2]  = p[2]  + sm * ((ctrl[2]  or 0.00) - p[2])
@@ -1086,7 +1106,7 @@ function dsp_run (ins, outs, n_samples)
 			c.tgt_dly_gain = (eff_dmix > 0.0002) and ((eff_dmix ^ 0.92) * 1.05 * wash_pad) or 0.0
 			c.dly_active   = (c.tgt_dly_gain > 0.0001) or (_cf[13] > 0.0001)
 			if c.dly_active then
-				dly_hold_samp = math.ceil(0.30 * srate)
+				dly_hold_samp = math.ceil(math.max(_cf[10], c.tgt_dly_samp) + 0.05 * srate)
 			elseif dly_hold_samp > 0 then
 				dly_hold_samp = math.max(0, dly_hold_samp - blk)
 			end
@@ -1236,10 +1256,8 @@ function dsp_run (ins, outs, n_samples)
 
 			if filt_active and not was_filt_on then
 				was_filt_on = true
-				local sl, sr = in_l[pos] or 0.0, in_r[pos] or 0.0
-				_djf[1], _djf[2], _djf[3], _djf[4] = 0.0, sl, 0.0, sl
-				_djf[5], _djf[6], _djf[7], _djf[8] = 0.0, sr, 0.0, sr
-				for i = 9, 16 do _djf[i] = 0.0 end
+				filt_seed = true
+				for i = 1, 16 do _djf[i] = 0.0 end
 				for i = 1, 8 do _djf_ap[i] = 0.0; _djf_w[i] = 0.0 end
 			elseif not filt_active and was_filt_on then
 				was_filt_on = false
@@ -1264,6 +1282,7 @@ function dsp_run (ins, outs, n_samples)
 			if dly_run and not was_dly_on then
 				was_dly_on = true
 				_spc[3], _spc[4], _spc[5], _spc[6] = 0.0, 0.0, 0.0, 0.0
+				_cf[24] = 0.0  -- fade the input into the line so its first echo does not start with a step
 			elseif not dly_run and was_dly_on then
 				was_dly_on = false
 			end
@@ -1300,29 +1319,50 @@ function dsp_run (ins, outs, n_samples)
 
 				local proc_l, proc_r = dry_l, dry_r
 				if filt_active then
+					if filt_seed then
+						-- Seed the LP states from the post-isolator sample the filter actually sees (DC steady state)
+						filt_seed = false
+						_djf[1], _djf[2], _djf[3], _djf[4] = 0.0, dry_l, 0.0, dry_l
+						_djf[5], _djf[6], _djf[7], _djf[8] = 0.0, dry_r, 0.0, dry_r
+						_djf_ap[1], _djf_ap[2], _djf_ap[5], _djf_ap[6] = 0.0, dry_l, 0.0, dry_r
+					end
 					local v3, v1, v2
 					local lpf_l, lpf_r = dry_l, dry_r
+					-- LP / HP sub-stages are crossfaded in and out (~5 ms) instead of hard-bypassed, so the
+					-- stage never steps the output when it wakes or sleeps (no state jump, no click).
+					local lp_xf, hp_xf = _cf[23], _cf[22]
 					if _cf[1] < 4.15 then
+						lp_xf = (lp_xf + XF_STEP < 1.0) and (lp_xf + XF_STEP) or 1.0
+					else
+						lp_xf = (lp_xf - XF_STEP > 0.0) and (lp_xf - XF_STEP) or 0.0
+					end
+					if _cf[4] > 0.0003 then
+						hp_xf = (hp_xf + XF_STEP < 1.0) and (hp_xf + XF_STEP) or 1.0
+					else
+						hp_xf = (hp_xf - XF_STEP > 0.0) and (hp_xf - XF_STEP) or 0.0
+					end
+					_cf[23], _cf[22] = lp_xf, hp_xf
+					if lp_xf > 0.0 then
 						local s1, s2, s3, s4 = _djf[1], _djf[2], _djf[3], _djf[4]
 						v3 = dry_l - s2; v1 = lp1_a1 * s1 + lp1_a2 * v3; v2 = s2 + lp1_a2 * s1 + lp1_a3 * v3
 						_djf[1] = 2.0 * v1 - s1; _djf[2] = 2.0 * v2 - s2
 						v3 = v2 - s4; v1 = lp2_a1 * s3 + lp2_a2 * v3; v2 = s4 + lp2_a2 * s3 + lp2_a3 * v3
 						_djf[3] = 2.0 * v1 - s3; _djf[4] = 2.0 * v2 - s4
-						lpf_l = v2
+						lpf_l = dry_l + lp_xf * (v2 - dry_l)
 
 						local s5, s6, s7, s8 = _djf[5], _djf[6], _djf[7], _djf[8]
 						v3 = dry_r - s6; v1 = lp1_a1 * s5 + lp1_a2 * v3; v2 = s6 + lp1_a2 * s5 + lp1_a3 * v3
 						_djf[5] = 2.0 * v1 - s5; _djf[6] = 2.0 * v2 - s6
 						v3 = v2 - s8; v1 = lp2_a1 * s7 + lp2_a2 * v3; v2 = s8 + lp2_a2 * s7 + lp2_a3 * v3
 						_djf[7] = 2.0 * v1 - s7; _djf[8] = 2.0 * v2 - s8
-						lpf_r = v2
+						lpf_r = dry_r + lp_xf * (v2 - dry_r)
 					else
 						_djf[1], _djf[2], _djf[3], _djf[4] = 0.0, dry_l, 0.0, dry_l
 						_djf[5], _djf[6], _djf[7], _djf[8] = 0.0, dry_r, 0.0, dry_r
 					end
 
 					local filt_l, filt_r = lpf_l, lpf_r
-					if _cf[4] > 0.0004 then
+					if hp_xf > 0.0 then
 						local k1h, k2h = _cf[5], _cf[6]
 						local s9, s10, s11, s12 = _djf[9], _djf[10], _djf[11], _djf[12]
 						v3 = lpf_l - s10; v1 = hp1_a1 * s9 + hp1_a2 * v3; v2 = s10 + hp1_a2 * s9 + hp1_a3 * v3
@@ -1330,7 +1370,7 @@ function dsp_run (ins, outs, n_samples)
 						local hp1_l = lpf_l - k1h * v1 - v2
 						v3 = hp1_l - s12; v1 = hp2_a1 * s11 + hp2_a2 * v3; v2 = s12 + hp2_a2 * s11 + hp2_a3 * v3
 						_djf[11] = 2.0 * v1 - s11; _djf[12] = 2.0 * v2 - s12
-						filt_l = hp1_l - k2h * v1 - v2
+						filt_l = lpf_l + hp_xf * ((hp1_l - k2h * v1 - v2) - lpf_l)
 
 						local s13, s14, s15, s16 = _djf[13], _djf[14], _djf[15], _djf[16]
 						v3 = lpf_r - s14; v1 = hp1_a1 * s13 + hp1_a2 * v3; v2 = s14 + hp1_a2 * s13 + hp1_a3 * v3
@@ -1338,37 +1378,38 @@ function dsp_run (ins, outs, n_samples)
 						local hp1_r = lpf_r - k1h * v1 - v2
 						v3 = hp1_r - s16; v1 = hp2_a1 * s15 + hp2_a2 * v3; v2 = s16 + hp2_a2 * s15 + hp2_a3 * v3
 						_djf[15] = 2.0 * v1 - s15; _djf[16] = 2.0 * v2 - s16
-						filt_r = hp1_r - k2h * v1 - v2
+						filt_r = lpf_r + hp_xf * ((hp1_r - k2h * v1 - v2) - lpf_r)
 					else
-						_djf[9], _djf[10], _djf[11], _djf[12] = 0.0, lpf_l, 0.0, lpf_l
-						_djf[13], _djf[14], _djf[15], _djf[16] = 0.0, lpf_r, 0.0, lpf_r
+						-- Bypassed HP (fc < ~6 Hz) tracks the zero-mean DC state so re-engaging never steps the output
+						_djf[9], _djf[10], _djf[11], _djf[12] = 0.0, 0.0, 0.0, 0.0
+						_djf[13], _djf[14], _djf[15], _djf[16] = 0.0, 0.0, 0.0, 0.0
 					end
 
 					local ap_dry_l, ap_dry_r = dry_l, dry_r
 					if (_cf[16] * _cf[7]) > 0.0005 then
-						if _cf[1] < 4.15 then
+						if lp_xf > 0.0 then
 							local a1, a2, a5, a6 = _djf_ap[1], _djf_ap[2], _djf_ap[5], _djf_ap[6]
 							v3 = dry_l - a2; v1 = apl_a1 * a1 + apl_a2 * v3; v2 = a2 + apl_a2 * a1 + apl_a3 * v3
 							_djf_ap[1] = 2.0 * v1 - a1; _djf_ap[2] = 2.0 * v2 - a2
-							ap_dry_l = dry_l - 2.0 * kap_l * v1
+							ap_dry_l = dry_l + lp_xf * (-2.0 * kap_l * v1)
 
 							v3 = dry_r - a6; v1 = apl_a1 * a5 + apl_a2 * v3; v2 = a6 + apl_a2 * a5 + apl_a3 * v3
 							_djf_ap[5] = 2.0 * v1 - a5; _djf_ap[6] = 2.0 * v2 - a6
-							ap_dry_r = dry_r - 2.0 * kap_l * v1
+							ap_dry_r = dry_r + lp_xf * (-2.0 * kap_l * v1)
 						else
 							_djf_ap[1], _djf_ap[2], _djf_ap[5], _djf_ap[6] = 0.0, dry_l, 0.0, dry_r
 						end
-						if _cf[4] > 0.0004 then
+						if hp_xf > 0.0 then
 							local a3, a4, a7, a8 = _djf_ap[3], _djf_ap[4], _djf_ap[7], _djf_ap[8]
 							v3 = ap_dry_l - a4; v1 = aph_a1 * a3 + aph_a2 * v3; v2 = a4 + aph_a2 * a3 + aph_a3 * v3
 							_djf_ap[3] = 2.0 * v1 - a3; _djf_ap[4] = 2.0 * v2 - a4
-							ap_dry_l = ap_dry_l - 2.0 * kap_h * v1
+							ap_dry_l = ap_dry_l + hp_xf * (-2.0 * kap_h * v1)
 
 							v3 = ap_dry_r - a8; v1 = aph_a1 * a7 + aph_a2 * v3; v2 = a8 + aph_a2 * a7 + aph_a3 * v3
 							_djf_ap[7] = 2.0 * v1 - a7; _djf_ap[8] = 2.0 * v2 - a8
-							ap_dry_r = ap_dry_r - 2.0 * kap_h * v1
+							ap_dry_r = ap_dry_r + hp_xf * (-2.0 * kap_h * v1)
 						else
-							_djf_ap[3], _djf_ap[4], _djf_ap[7], _djf_ap[8] = 0.0, ap_dry_l, 0.0, ap_dry_r
+							_djf_ap[3], _djf_ap[4], _djf_ap[7], _djf_ap[8] = 0.0, 0.0, 0.0, 0.0
 						end
 					end
 
@@ -1669,7 +1710,10 @@ function dsp_run (ins, outs, n_samples)
 					local dly_hp_a, dly_lp_a = c.dly_hp_a, c.dly_lp_a
 					cf17 = cf17 + filt_slew * (tgt_dly_drums - cf17)
 					cf13 = cf13 + filt_slew * (tgt_dly_gain - cf13)
-					local dly_in_gain = 1.0 + cf17 * (d_gate - 1.0)
+					local wr = _cf[24] + DLY_WR_STEP
+					if wr > 1.0 then wr = 1.0 end
+					_cf[24] = wr
+					local dly_in_gain = (1.0 + cf17 * (d_gate - 1.0)) * wr
 					local dly_in_l = fx_in_l * dly_in_gain
 					local dly_in_r = fx_in_r * dly_in_gain
 
@@ -1812,5 +1856,6 @@ function dsp_run (ins, outs, n_samples)
 		local fh = fdn_hp[k]; if fh ~= fh or (fh < DENORM and fh > -DENORM) then fdn_hp[k] = 0.0 end
 	end
 
+	filt_was_active = filt_active
 	dly_idx = dl_idx
 end

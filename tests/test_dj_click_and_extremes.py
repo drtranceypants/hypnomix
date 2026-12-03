@@ -29,43 +29,11 @@ import soundfile as sf
 
 from hypnomix.ardour import LUA_FILES, sync_studio_scripts
 from hypnomix.session import entrancer_fx
+from tests.test_studio_lua_dsp import ENTRANCER_EXPECTED_PARAMS
 
 
-EXPECTED_33_PARAMS = [
-    "Trance Amount",
-    "Filter Pos (-LP/+HP)",
-    "Filter Resonance",
-    "Filter Drift",
-    "Drift Bars",
-    "Reverb Wash",
-    "Reverb Size",
-    "Delay Mix",
-    "Delay Mode",
-    "Delay Division",
-    "Delay Feedback",
-    "Slow Phaser",
-    "Width Breathe",
-    "Trance Pump",
-    "Warmth",
-    "Washout",
-    "Keep Lows (120 Hz)",
-    "Wet/Dry Mix",
-    "Tempo (BPM)",
-    "Saturation",
-    "Distortion",
-    "Reverb Mode",
-    "Iso Low (dB)",
-    "Iso Mid (dB)",
-    "Iso High (dB)",
-    "Kill Low",
-    "Kill Mid",
-    "Kill High",
-    "Filter Wet/Dry",
-    "Phaser Stages",
-    "Pump Rate",
-    "Saturation Mode",
-    "Distortion Mode",
-]
+# One list of record: the Lua plug-in's real port order (shared with test_studio_lua_dsp).
+EXPECTED_PARAMS = ENTRANCER_EXPECTED_PARAMS
 
 
 def _find_engine_kit():
@@ -616,10 +584,10 @@ class TestLiveEngineDjClickAndExtremes(unittest.TestCase):
         y, _ = sf.read(str(out_wav), dtype="float64", always_2d=True)
         return y
 
-    def test_01_all_33_parameters_exposed_on_master(self):
+    def test_01_all_parameters_exposed_on_master(self):
         labels = [p["label"] for p in self.desc["parameters"]]
-        self.assertEqual(labels, EXPECTED_33_PARAMS)
-        self.assertEqual(len(self.ctrl_by_param), 33)
+        self.assertEqual(labels, EXPECTED_PARAMS)
+        self.assertEqual(len(self.ctrl_by_param), len(EXPECTED_PARAMS))
 
     def test_02_continuous_dj_sweeps_and_kills_on_master_click_free(self):
         self.cli.tool("track_set_mute", {"id": self.chord_tid, "value": False})
