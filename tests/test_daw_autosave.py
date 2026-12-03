@@ -39,14 +39,14 @@ class FakeEngine:
             return {"isError": True, "content": [{"type": "text", "text": "disk is on fire"}]}
         if name == "session_autosave":
             if how == "ok":
-                Path(params["arguments"]["path"]).write_text(XML % "<edits/>")
+                Path(params["arguments"]["path"]).write_text(XML % "<edits/>", encoding="utf-8")
             return {"content": [{"type": "text", "text": "ok"}]}
         snap = time.strftime("%Y-%m-%dT%H.%M.%S")
         if how == "ok":
-            (self.folder / f"{snap}.ardour").write_text(XML % "<edits/>")
-            (self.folder / f"{snap}.ardour.bak").write_text("x")
+            (self.folder / f"{snap}.ardour").write_text(XML % "<edits/>", encoding="utf-8")
+            (self.folder / f"{snap}.ardour.bak").write_text("x", encoding="utf-8")
         elif how == "empty":
-            (self.folder / f"{snap}.ardour").write_text("")
+            (self.folder / f"{snap}.ardour").write_text("", encoding="utf-8")
         return {"content": [{"type": "text", "text": "Quick snapshot requested"}], "structuredContent": {"snapshotName": snap}}
 
 
@@ -56,7 +56,7 @@ class AutosaveTests(unittest.TestCase):
         self.addCleanup(self.td.cleanup)
         self.dir = Path(self.td.name)
         self.main = self.dir / "Song.ardour"
-        self.main.write_text(XML % "<saved/>")
+        self.main.write_text(XML % "<saved/>", encoding="utf-8")
         os.utime(self.main, (time.time() - 100, time.time() - 100))
         self.auto = self.dir / "Song.autosave.ardour"
 
@@ -89,8 +89,8 @@ class AutosaveTests(unittest.TestCase):
         r = self.tick()
         self.assertTrue(r["saved"])
         self.assertEqual(e.calls, ["session_autosave", "session_quick_snapshot"])
-        self.assertIn("<edits/>", self.auto.read_text())          # the engine's current state, not the saved file
-        self.assertEqual(self.main.read_text(), XML % "<saved/>")  # the user's saved file is untouched
+        self.assertIn("<edits/>", self.auto.read_text(encoding="utf-8"))          # the engine's current state, not the saved file
+        self.assertEqual(self.main.read_text(encoding="utf-8"), XML % "<saved/>")  # the user's saved file is untouched
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Song.ardour", "Song.autosave.ardour"])   # no snapshot or .bak left
         e.calls.clear()
         self.assertTrue(self.tick()["saved"])
@@ -122,32 +122,32 @@ class AutosaveTests(unittest.TestCase):
         e = self.eng(session_quick_snapshot="ok")
         old = time.strftime("%Y-%m-%dT%H.%M.%S")
         stale = self.dir / f"{old}.ardour"
-        stale.write_text(XML % "<old/>")
+        stale.write_text(XML % "<old/>", encoding="utf-8")
         os.utime(stale, (time.time() - 500, time.time() - 500))
         with mock.patch.object(e, "call", return_value={"content": [], "structuredContent": {"snapshotName": old}}):
             self.assertFalse(self.tick()["saved"])
 
     def test_recovery_offered_only_for_a_newer_valid_autosave(self):
         self.eng()
-        self.auto.write_text(XML % "<edits/>")
+        self.auto.write_text(XML % "<edits/>", encoding="utf-8")
         info = DW.autosave_info(str(self.main))
         self.assertTrue(info["recovery_available"])
-        self.auto.write_text("")                                   # empty / broken: not offered
+        self.auto.write_text("", encoding="utf-8")                                   # empty / broken: not offered
         self.assertFalse(DW.autosave_info(str(self.main))["recovery_available"])
-        self.auto.write_text("garbage")
+        self.auto.write_text("garbage", encoding="utf-8")
         self.assertFalse(DW.autosave_info(str(self.main))["recovery_available"])
         old = time.time() - 1000                                   # older than the saved file: not offered
-        self.auto.write_text(XML % "<edits/>")
+        self.auto.write_text(XML % "<edits/>", encoding="utf-8")
         os.utime(self.auto, (old, old))
         self.assertFalse(DW.autosave_info(str(self.main))["recovery_available"])
 
     def test_recover_opens_the_autosave_and_keeps_a_backup(self):
         self.eng()
-        self.auto.write_text(XML % "<edits/>")
+        self.auto.write_text(XML % "<edits/>", encoding="utf-8")
         code, res = DW.autosave_handle({"action": "recover", "session": str(self.main)})
         self.assertTrue(res["recovered"])
-        self.assertIn("<edits/>", self.main.read_text())
-        self.assertIn("<saved/>", (self.dir / "Song.pre-recover.ardour").read_text())
+        self.assertIn("<edits/>", self.main.read_text(encoding="utf-8"))
+        self.assertIn("<saved/>", (self.dir / "Song.pre-recover.ardour").read_text(encoding="utf-8"))
 
 
 class TimeoutTable(unittest.TestCase):
@@ -169,7 +169,7 @@ class TimeoutTable(unittest.TestCase):
 
 class RestartKeepsRecovery(unittest.TestCase):
     def test_lost_notice_not_set_when_a_newer_autosave_is_offered(self):
-        src = Path(DW.__file__).read_text()
+        src = Path(DW.__file__).read_text(encoding="utf-8")
         self.assertIn('autosave_info(self.session).get("recovery_available")', src)
         self.assertIn("self._autosave_probe = None", src)
 
