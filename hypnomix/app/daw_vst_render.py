@@ -165,47 +165,69 @@ def _set_param_safe(inst: Any, name: str, value: Any) -> None:
         pass
 
 
+def _set_raw_safe(inst: Any, name: str, raw_val: float) -> None:
+    try:
+        if name in inst.parameters:
+            inst.parameters[name].raw_value = float(raw_val)
+    except Exception:
+        pass
+
+
 def _configure_vital_for_role(inst: Any, role: str) -> None:
-    """Dial Vital's real VST3 synth parameters cleanly per musical role (never raw buzzsaw)."""
+    """Dial Vital.vst3's REAL pedalboard parameter names per musical role."""
     if role == "sub_bass":
-        _set_param_safe(inst, "osc_1_on", True)
-        _set_param_safe(inst, "osc_1_unison_voices", 1.0)
-        _set_param_safe(inst, "osc_1_level", 0.85)
-        _set_param_safe(inst, "filter_1_on", True)
-        _set_param_safe(inst, "filter_1_cutoff", 36.0)   # warm low-pass ~110 Hz
-        _set_param_safe(inst, "filter_1_resonance", 0.05)
-        _set_param_safe(inst, "env_1_attack", 0.012)
-        _set_param_safe(inst, "env_1_release", 0.14)
-        _set_param_safe(inst, "reverb_on", False)
-        _set_param_safe(inst, "chorus_on", False)
+        _set_param_safe(inst, "oscillator_1_switch", True)
+        _set_param_safe(inst, "oscillator_1_unison_voices", "1v")
+        _set_param_safe(inst, "oscillator_1_level", 0.78)
+        _set_param_safe(inst, "filter_1_switch", True)
+        _set_param_safe(inst, "filter_1_style", "24dB")
+        _set_raw_safe(inst, "filter_1_cutoff", 0.24)
+        _set_param_safe(inst, "filter_1_resonance", 5.0)
+        _set_raw_safe(inst, "envelope_1_attack", 0.08)
+        _set_raw_safe(inst, "envelope_1_release", 0.28)
+        _set_param_safe(inst, "reverb_switch", False)
+        _set_param_safe(inst, "chorus_switch", False)
+        _set_param_safe(inst, "delay_switch", False)
     elif role == "wobble_bass":
-        _set_param_safe(inst, "osc_1_on", True)
-        _set_param_safe(inst, "osc_1_unison_voices", 5.0)
-        _set_param_safe(inst, "osc_1_unison_detune", 14.0)
-        _set_param_safe(inst, "osc_1_level", 0.72)
-        _set_param_safe(inst, "filter_1_on", True)
-        _set_param_safe(inst, "filter_1_cutoff", 56.0)   # silky warm Reese ~450-650 Hz
-        _set_param_safe(inst, "filter_1_resonance", 0.15)
-        _set_param_safe(inst, "env_1_attack", 0.025)
-        _set_param_safe(inst, "env_1_release", 0.25)
-        _set_param_safe(inst, "chorus_on", True)
-        _set_param_safe(inst, "chorus_dry_wet", 0.28)
-        _set_param_safe(inst, "reverb_on", False)
+        _set_param_safe(inst, "oscillator_1_switch", True)
+        _set_param_safe(inst, "oscillator_1_unison_voices", "5v")
+        _set_param_safe(inst, "oscillator_1_unison_detune", 16.0)
+        _set_param_safe(inst, "oscillator_1_stereo_spread", 85.0)
+        _set_param_safe(inst, "oscillator_1_level", 0.65)
+        _set_param_safe(inst, "filter_1_switch", True)
+        _set_param_safe(inst, "filter_1_style", "24dB")
+        _set_raw_safe(inst, "filter_1_cutoff", 0.68)
+        _set_param_safe(inst, "filter_1_resonance", 18.0)
+        _set_param_safe(inst, "filter_1_drive", 4.0)
+        _set_raw_safe(inst, "envelope_1_attack", 0.10)
+        _set_raw_safe(inst, "envelope_1_release", 0.34)
+        _set_param_safe(inst, "distortion_switch", True)
+        _set_param_safe(inst, "distortion_type", "Soft Clip")
+        _set_param_safe(inst, "distortion_drive", 8.0)
+        _set_param_safe(inst, "chorus_switch", True)
+        _set_param_safe(inst, "chorus_mix", 32.0)
+        _set_param_safe(inst, "reverb_switch", False)
     elif role == "pad":
-        _set_param_safe(inst, "osc_1_on", True)
-        _set_param_safe(inst, "osc_1_unison_voices", 7.0)
-        _set_param_safe(inst, "osc_1_unison_detune", 18.0)
-        _set_param_safe(inst, "osc_1_level", 0.55)
-        _set_param_safe(inst, "filter_1_on", True)
-        _set_param_safe(inst, "filter_1_cutoff", 62.0)   # warm low-passed pad ~950 Hz (out of vocal range!)
-        _set_param_safe(inst, "filter_1_resonance", 0.08)
-        _set_param_safe(inst, "env_1_attack", 0.35)
-        _set_param_safe(inst, "env_1_release", 0.95)
-        _set_param_safe(inst, "chorus_on", True)
-        _set_param_safe(inst, "chorus_dry_wet", 0.35)
-        _set_param_safe(inst, "reverb_on", True)
-        _set_param_safe(inst, "reverb_dry_wet", 0.42)
-        _set_param_safe(inst, "reverb_decay_time", 3.2)
+        _set_param_safe(inst, "oscillator_1_switch", True)
+        _set_param_safe(inst, "oscillator_1_unison_voices", "7v")
+        _set_param_safe(inst, "oscillator_1_unison_detune", 20.0)
+        _set_param_safe(inst, "oscillator_1_stereo_spread", 100.0)
+        _set_param_safe(inst, "oscillator_1_level", 0.48)
+        _set_param_safe(inst, "filter_1_switch", True)
+        _set_param_safe(inst, "filter_1_style", "24dB")
+        _set_raw_safe(inst, "filter_1_cutoff", 0.66)
+        _set_param_safe(inst, "filter_1_resonance", 10.0)
+        _set_raw_safe(inst, "envelope_1_attack", 0.42)
+        _set_raw_safe(inst, "envelope_1_release", 0.62)
+        _set_param_safe(inst, "chorus_switch", True)
+        _set_param_safe(inst, "chorus_mix", 38.0)
+        _set_param_safe(inst, "delay_switch", True)
+        _set_param_safe(inst, "delay_style", "Ping Pong")
+        _set_param_safe(inst, "delay_mix", 20.0)
+        _set_param_safe(inst, "reverb_switch", True)
+        _set_param_safe(inst, "reverb_mix", 48.0)
+        _set_param_safe(inst, "reverb_size", 82.0)
+        _set_raw_safe(inst, "reverb_decay_time", 0.72)
 
 
 def _render_vst_role_inprocess(
@@ -263,13 +285,13 @@ def _render_vst_role_inprocess(
         stereo = np.stack([mono, mono], axis=1)
     elif role == "wobble_bass":
         sos_hp = signal.butter(2, 115.0 / nyq, btype="highpass", output="sos")
-        sos_lp = signal.butter(2, 1400.0 / nyq, btype="lowpass", output="sos")
+        sos_lp = signal.butter(2, 2600.0 / nyq, btype="lowpass", output="sos")
         for ch in range(2):
             stereo[:, ch] = signal.sosfilt(sos_lp, signal.sosfilt(sos_hp, stereo[:, ch]))
     elif role == "pad":
-        # Keep pad lush & warm (280 Hz HPF clears 200-300 Hz mud; 1.4 kHz LPF leaves vocal presence wide open)
-        sos_hp = signal.butter(2, 280.0 / nyq, btype="highpass", output="sos")
-        sos_lp = signal.butter(2, 1400.0 / nyq, btype="lowpass", output="sos")
+        # Open lush Vital shimmer pad (220 Hz HPF clears mud; 4.2 kHz LPF keeps airy shimmer without fizz)
+        sos_hp = signal.butter(2, 220.0 / nyq, btype="highpass", output="sos")
+        sos_lp = signal.butter(2, 4200.0 / nyq, btype="lowpass", output="sos")
         for ch in range(2):
             stereo[:, ch] = signal.sosfilt(sos_lp, signal.sosfilt(sos_hp, stereo[:, ch]))
 
@@ -365,7 +387,9 @@ def render_vst_blended_stems(
     dur_sec = float(bars * 4) * 60.0 / bpm
     n_samples = max(int(round(dur_sec * sr)), sr)
 
-    vst_roles = ["sub_bass", "wobble_bass", "pad"]
+    # Render melodic wobble & atmospheric pad through real Vital/Surge/OB-Xd VST3;
+    # use pure mono sine sub (`daw_render._synth_mono_sub_bass`) for clean, chest-rattling 35-90 Hz sub weight.
+    vst_roles = ["wobble_bass", "pad"]
     raw_stems: dict[str, np.ndarray] = {}
     engines_used: dict[str, str] = {}
 
@@ -393,21 +417,51 @@ def render_vst_blended_stems(
                     raw_stems[role] = np.vstack([data, np.zeros((n_samples - data.shape[0], 2), dtype=np.float64)])
                 engines_used[role] = eng
 
-    # Synthesize drums (unless muted_by_default to preserve host drums) & FX
+    # Synthesize grid-locked dubstep drums, pure mono sine sub-bass, and FX
     rng = np.random.default_rng(424242)
     drum_tr = tracks_by_role.get("drums") or {}
+    drum_notes = drum_tr.get("notes") or []
+    kick_beats = [float(n["start"]) for n in drum_notes if int(n.get("pitch", 0)) in (35, 36)]
+
     if drum_tr.get("muted_by_default"):
         raw_stems["drums"] = np.zeros((n_samples, 2), dtype=np.float64)
         engines_used["drums"] = "preserved_host_drums"
     else:
         raw_stems["drums"] = daw_render._synth_dubstep_drums(
-            notes=drum_tr.get("notes") or [],
+            notes=drum_notes,
             n_samples=n_samples,
             sr=sr,
             bpm=bpm,
             rng=rng,
         )
         engines_used["drums"] = "dsp_drums"
+
+    # Pure chest-rattling 35-90 Hz mono sine sub with tight kick sidechain ducking
+    raw_stems["sub_bass"] = daw_render._synth_mono_sub_bass(
+        notes=(tracks_by_role.get("sub_bass") or {}).get("notes") or [],
+        n_samples=n_samples,
+        sr=sr,
+        bpm=bpm,
+        automation=automation,
+        kick_beats=kick_beats,
+    )
+    engines_used["sub_bass"] = "pure_mono_sub"
+
+    # Apply real rhythmic LFO filter wobble & kick sidechain pump to the Vital wobble_bass stem
+    if "wobble_bass" in raw_stems and float(np.max(np.abs(raw_stems["wobble_bass"]))) > 1e-6:
+        t_sec = np.arange(n_samples, dtype=np.float64) / float(sr)
+        base_cut = daw_render._eval_curve_samples(automation.get("filter_cutoff_hz"), n_samples, sr, bpm, 700.0)
+        # Rhythmic 1/4-note triplet / half-beat melodic wobble LFO synced to BPM
+        lfo_hz = (bpm / 60.0) * 1.5
+        lfo = 0.5 + 0.5 * np.sin(2.0 * np.pi * lfo_hz * t_sec)
+        wob_cut = np.clip(220.0 + (base_cut * 0.85) * (0.25 + 0.75 * lfo), 180.0, 2600.0)
+        sc_wob = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.85)
+        raw_stems["wobble_bass"] = daw_render._time_varying_lpf_stereo(raw_stems["wobble_bass"], wob_cut, sr=sr) * sc_wob[:, None]
+
+    # Apply gentle kick sidechain breathing to the lush Vital shimmer pad
+    if "pad" in raw_stems and float(np.max(np.abs(raw_stems["pad"]))) > 1e-6:
+        sc_pad = daw_render._sidechain_gain_curve(n_samples, sr, bpm, automation, kick_beats=kick_beats, depth_scale=0.65)
+        raw_stems["pad"] = raw_stems["pad"] * sc_pad[:, None]
 
     raw_stems["fx"] = daw_render._synth_risers_fx(
         notes=(tracks_by_role.get("fx") or {}).get("notes") or [],

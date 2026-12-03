@@ -3707,9 +3707,9 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             or body.get("audio_path")
         )
 
-    drum_groove_mode = str(body.get("drum_groove_mode") or "match_user_drums").strip().lower()
+    drum_groove_mode = str(body.get("drum_groove_mode") or "ai_sets_groove").strip().lower()
     if drum_groove_mode not in ("match_user_drums", "ai_sets_groove"):
-        drum_groove_mode = "match_user_drums"
+        drum_groove_mode = "ai_sets_groove"
 
     auto_sections = bool(body.get("auto_sections", True))
     risers_impacts = bool(body.get("risers_impacts", True))
@@ -3900,18 +3900,9 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
                             q_p = _clamp_sub_pitch(q_p)
                         n["pitch"] = q_p
 
-    # Avoid double-layering two competing drum kits when the host session already has real drums
-    # (unless the user explicitly chose `ai_sets_groove` or `preserve_host_drums=False`).
-    has_host_drums = (
-        str(drum_groove.get("source") or "") in ("host_audio", "drum_tracks", "midi_drums")
-        or bool(body.get("drum_paths"))
-        or bool(drum_groove.get("kick_offsets_in_bar"))
-        or bool(body.get("session_dir") and _extract_ardour_tiled_sources(str(body.get("session_dir")))[1])
-    )
-    if "preserve_host_drums" in body and body["preserve_host_drums"] is not None:
-        preserve_host_drums = bool(body["preserve_host_drums"])
-    else:
-        preserve_host_drums = has_host_drums and (drum_groove_mode != "ai_sets_groove")
+    # By default, always include the grid-locked AI drum kit unless the user explicitly passes
+    # `preserve_host_drums=True` to mute/skip AI drums.
+    preserve_host_drums = bool(body.get("preserve_host_drums", False))
     if preserve_host_drums:
         for tr in tracks:
             if tr.get("role") == "drums":

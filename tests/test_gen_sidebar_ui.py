@@ -413,7 +413,7 @@ async function runScenario() {
         self.assertEqual(res["defaultPreserve"], 80)
         self.assertEqual(res["defaultBpm"], 140)
         self.assertFalse(res["defaultConformTempo"])
-        self.assertEqual(res["defaultDrumGrooveMode"], "match_user_drums")
+        self.assertEqual(res["defaultDrumGrooveMode"], "ai_sets_groove")
         self.assertEqual(res["defaultWobble"], "Dynamic")
         self.assertEqual(res["stemBtns"], ["vocals", "other", "bass", "drums"])
 
@@ -924,7 +924,7 @@ async function runScenario() {
         self.assertEqual(bb["scale"], "Minor")
         self.assertEqual(bb["bars"], 16)
         self.assertFalse(bb["conform_tempo"])
-        self.assertEqual(bb["drum_groove_mode"], "match_user_drums")
+        self.assertEqual(bb["drum_groove_mode"], "ai_sets_groove")
         self.assertEqual(len(bb["bar_chords"]), 5)
         self.assertTrue(bb["drum_groove"]["has_user_drums"])
 
@@ -1027,7 +1027,7 @@ async function runScenario() {
 }
 """
         res = _run_node_harness(scenario)
-        self.assertIn("transients", res["initialHint"])
+        self.assertIn("carves your drum tracks", res["initialHint"])
         self.assertIn("carves your drum tracks", res["updatedHint"])
         self.assertEqual(res["modeAfterClick"], "ai_sets_groove")
         self.assertEqual(res["buildMode"], "ai_sets_groove")

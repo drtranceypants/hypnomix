@@ -41,13 +41,13 @@ PEAK_CEILING_DBFS = -1.5
 BASS_MONO_CROSSOVER_HZ = 120.0
 PHASE_ALIGN_MAX_SHIFT_MS = 6.0
 
-# Strictly relative to host song integrated LUFS so stems blend subtly underneath unmastered mixes
+# Strictly relative to host song integrated LUFS so stems are clearly musical without overpowering
 ROLE_LUFS_OFFSETS_DB: dict[str, float] = {
-    "drums": -12.0,
-    "sub_bass": -14.0,
-    "wobble_bass": -18.5,
-    "pad": -21.0,
-    "fx": -20.0,
+    "drums": -9.5,
+    "sub_bass": -11.0,
+    "wobble_bass": -14.5,
+    "pad": -17.0,
+    "fx": -16.5,
 }
 
 _STEM_FILENAMES: dict[str, str] = {
