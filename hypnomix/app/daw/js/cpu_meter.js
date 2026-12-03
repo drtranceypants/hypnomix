@@ -19,6 +19,7 @@
   let barEl = null;
   let pctEl = null;
   let diskEl = null;
+  let dropsEl = null;
 
   let initialized = false;
   let pollTimer = null;
@@ -52,9 +53,10 @@
     if (!obj || typeof obj !== 'object') return null;
     if (obj.cpuPct != null && Number.isFinite(Number(obj.cpuPct))) return clampPct(obj.cpuPct);
     if (obj.cpu_pct != null && Number.isFinite(Number(obj.cpu_pct))) return clampPct(obj.cpu_pct);
+    /* the engine's dsp_load is always a percent (0-100, maybe fractional): 0.4 means 0.4 %, never 40 % */
+    const dsp = obj.dspLoad != null ? obj.dspLoad : obj.dsp_load;
+    if (dsp != null && Number.isFinite(Number(dsp))) return clampPct(dsp);
     const raw =
-      obj.dspLoad != null ? obj.dspLoad :
-      obj.dsp_load != null ? obj.dsp_load :
       obj.cpuLoad != null ? obj.cpuLoad :
       obj.cpu_load != null ? obj.cpu_load :
       obj.cpu != null ? obj.cpu : null;
@@ -104,6 +106,12 @@
     if (pctEl) {
       pctEl.textContent = rounded + '%';
     }
+    if (dropsEl) {
+      const n = lastXruns || 0;
+      dropsEl.hidden = !(n > 0);
+      dropsEl.textContent = n > 0 ? n + (n === 1 ? ' drop' : ' drops') : '';
+      dropsEl.title = n > 0 ? n + (n === 1 ? ' dropout' : ' dropouts') + ' since the engine started' : '';
+    }
     if (diskEl) {
       diskEl.classList.toggle('overload', overloadLatched);
       diskEl.setAttribute('aria-pressed', overloadLatched ? 'true' : 'false');
@@ -146,6 +154,7 @@
     if (xruns !== null) {
       const prev = lastXruns === null ? baselineXruns : lastXruns;
       lastXruns = xruns;
+      render();
       if (xruns > prev) {
         const delta = xruns - prev;
         latchOverload(delta + ' xrun' + (delta === 1 ? '' : 's'));
@@ -215,6 +224,7 @@
     barEl = HX.$('#cpuBar');
     pctEl = HX.$('#cpuPct');
     diskEl = HX.$('#cpuDisk');
+    dropsEl = HX.$('#cpuDrops');
     if (!rootEl) return;
     initialized = true;
 
