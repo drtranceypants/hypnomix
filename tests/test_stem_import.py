@@ -16,7 +16,7 @@ import soundfile as sf
 
 from hypnomix.app import daw
 from hypnomix.project import ardour, import_project, stem_import
-from tests import test_als2ardour
+from tests import _isolate, test_als2ardour
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_TYPES = {"lv2", "vst3", "lxvst", "macvst", "mac-vst", "windows-vst", "vst", "audiounit", "luaproc"}
@@ -195,24 +195,13 @@ class OfflineStemImportTest(unittest.TestCase):
 
 
 def _real_engine_binary() -> Path | None:
-    cand = Path("~/.hypnomix/engine/0.3.0/bin/hypnomix-engine").expanduser()
-    if cand.is_file() and os.access(cand, os.X_OK):
-        return cand
-    try:
-        import pwd
-        real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-        cand2 = real_home / ".hypnomix" / "engine" / "0.3.0" / "bin" / "hypnomix-engine"
-        if cand2.is_file() and os.access(cand2, os.X_OK):
-            return cand2
-    except Exception:
-        pass
-    return None
+    return _isolate.real_engine_binary()
 
 
 class LiveEngineStemImportTest(unittest.TestCase):
     ENGINE = _real_engine_binary()
 
-    @unittest.skipUnless(ENGINE is not None, "headless engine binary not installed")
+    @unittest.skipUnless(ENGINE is not None, _isolate.NO_ENGINE)
     def test_live_engine_stems_export_dry_vs_wet(self):
         d = Path(tempfile.mkdtemp(prefix="hx-stem-eng-"))
         try:

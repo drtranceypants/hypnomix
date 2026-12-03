@@ -6,7 +6,8 @@
 # Which Pythons: pyproject.toml says requires-python >=3.9. 3.9 is the oldest (the Assistant extra installs without
 # Anthropic's library there, because it needs 3.10, and the tests use their stand-ins: tests/_isolate.py) and 3.12 is the
 # newest. 3.10 and 3.11 would add jobs and no code path that those two do not already run (3.10 and later all have the real
-# library), so they are left out: four jobs, not eight, keeps the run short.
+# library), so they are left out: four combinations, each split into three slices (twelve jobs), keeps the run short.
+# The release gate (publish-release.yml) reads this whole workflow's run for the tag's commit, so all twelve must pass.
 #
 # CI=true makes the tests that need an optional extra (the Assistant's SDKs) or a tool (Node.js, which runs the page and
 # device scripts and parses every page script) fail when it is missing instead of skipping: a skipped safety test says
@@ -44,6 +45,9 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
         python: ["3.9", "3.12"]
+        # three slices of the test files per system and Python, dealt by tools/fasttest.py from tests/.durations.json (the same
+        # slices on every run): each job runs a third of the suite, so the whole run takes about a third of the time
+        shard: [1, 2, 3]
     env:
       CI: "true"
       # where `uv venv` puts the interpreter: bin on a Mac, Scripts on Windows
@@ -101,4 +105,6 @@ jobs:
       - name: Run the tests
         shell: bash
         run: |
-          "$PY" -m unittest discover -s tests -v
+          # one slice of the files (tools/fasttest.py --shard i/3), two parallel groups inside it, each with its own scratch home;
+          # it uses unittest here (pytest is not installed on the runners). Locally, `python tools/fasttest.py` runs it all.
+          "$PY" tools/fasttest.py --runner unittest --jobs 2 --shard ${{ matrix.shard }}/3
