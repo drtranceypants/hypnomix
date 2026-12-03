@@ -14,7 +14,6 @@ Exercises both:
 import json
 import math
 import os
-import pwd
 import shutil
 import socket
 import subprocess
@@ -29,6 +28,7 @@ import soundfile as sf
 
 from hypnomix.ardour import LUA_FILES, sync_studio_scripts
 from hypnomix.session import entrancer_fx
+from tests import _isolate
 from tests.test_studio_lua_dsp import ENTRANCER_EXPECTED_PARAMS
 
 
@@ -37,24 +37,10 @@ EXPECTED_PARAMS = ENTRANCER_EXPECTED_PARAMS
 
 
 def _find_engine_kit():
-    """Locate an installed Studio engine kit even when tests isolate HOME."""
-    candidates = []
-    env_bin = os.environ.get("HYPNOMIX_ENGINE")
-    if env_bin:
-        p = Path(env_bin)
-        if p.is_file() and p.parent.name == "bin":
-            candidates.append(p.parent.parent)
-    roots = [Path.home() / ".hypnomix" / "engine"]
-    try:
-        pw_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-        roots.append(pw_home / ".hypnomix" / "engine")
-    except Exception:
-        pass
-    for base in roots:
-        if base.is_dir():
-            for child in sorted(base.iterdir(), reverse=True):
-                if child.is_dir() and (child / "bin" / "hypnomix-engine").is_file():
-                    candidates.append(child)
+    """The installed Studio engine kit named by HYPNOMIX_TEST_ENGINE (the path of its bin/hypnomix-engine), or None.
+    Nothing is looked for in any home folder: a test run must not start the developer's own engine (tests/_isolate.py)."""
+    eng = _isolate.real_engine_binary()
+    candidates = [eng.parent.parent] if eng is not None and eng.parent.name == "bin" else []
     for kit in candidates:
         if (kit / "bin" / "hypnomix-engine").is_file() and (
             (kit / "ADDON.json").is_file()
@@ -416,7 +402,7 @@ class TestLiveEngineDjClickAndExtremes(unittest.TestCase):
     def setUpClass(cls):
         cls.src_kit = _find_engine_kit()
         if cls.src_kit is None:
-            raise unittest.SkipTest("No local Studio engine kit installed for live DJ DSP torture test")
+            raise unittest.SkipTest(_isolate.NO_ENGINE)
 
         cls._td_obj = tempfile.TemporaryDirectory(prefix="hx-test-dj-click-")
         cls.td = Path(cls._td_obj.name)

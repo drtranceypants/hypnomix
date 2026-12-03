@@ -86,6 +86,26 @@ def _bind_without_dns():
     http.server.HTTPServer.server_bind = server_bind
 
 
+TEST_ENGINE = "HYPNOMIX_TEST_ENGINE"      # opt in to the tests that run a real Studio engine: the path of a hypnomix-engine program
+
+
+def real_engine_binary():
+    """The Studio engine program the live-engine tests may run, or None.
+
+    Those tests used to look in the developer's own ~/.hypnomix/engine (found through the password database, which a
+    redirected HOME does not move), so a test run started the real engine, loaded the real plug-ins and competed with a
+    running HypnoMix Studio. They now run only when HYPNOMIX_TEST_ENGINE names the program (a path to `hypnomix-engine`,
+    inside its kit's bin folder); otherwise they are skipped with a line that says so. Nothing is looked for in any home."""
+    p = os.environ.get(TEST_ENGINE)
+    if not p:
+        return None
+    cand = Path(p).expanduser()
+    return cand if cand.is_file() and os.access(cand, os.X_OK) else None
+
+
+NO_ENGINE = f"SKIPPED: no Studio engine named (set {TEST_ENGINE} to the path of a hypnomix-engine program), so this test was NOT run"
+
+
 def find_bash():
     """Git Bash (or any real bash), never Windows' System32 bash.exe, which is the WSL launcher: it finds no distribution
     and prints a sentence in UTF-16 instead of running the script."""

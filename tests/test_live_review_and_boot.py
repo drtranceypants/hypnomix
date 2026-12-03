@@ -23,6 +23,7 @@ from hypnomix.app import dawreview as DR
 from hypnomix.app import server as SV
 from hypnomix.app import ui as UI
 from hypnomix.project import ardour as AR
+from tests import _isolate
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -498,20 +499,14 @@ class TestEdmDemoBuilder(unittest.TestCase):
             self.assertEqual(len(sess.tracks), 8)  # Master + 7 stems
 
             # If real hypnomix-engine binary is present on this machine, load and export audio
-            eng_bins = []
-            try:
-                import pwd
-                user_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-                eng_bins = sorted((user_home / ".hypnomix" / "engine").glob("*/bin/hypnomix-engine"))
-            except Exception:
-                pass
-            if eng_bins:
+            eng = _isolate.real_engine_binary()          # only when HYPNOMIX_TEST_ENGINE names one (tests/_isolate.py)
+            if eng is not None:
                 import urllib.request
                 with socket.socket() as s:
                     s.bind(("127.0.0.1", 0))
                     port = s.getsockname()[1]
                 proc = subprocess.Popen(
-                    [str(eng_bins[-1]), "--port", str(port), "-b", "None (Dummy)", "--", str(ard_path.parent), "Midnight_Pulse_EDM"],
+                    [str(eng), "--port", str(port), "-b", "None (Dummy)", "--", str(ard_path.parent), "Midnight_Pulse_EDM"],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                 )
                 try:
