@@ -27,15 +27,16 @@
     _id: 0,
     timeoutMs: 4000,
 
-    async rpc(method, params, isNotification) {
+    async rpc(method, params, isNotification, timeoutMs) {
       const body = { jsonrpc: '2.0', method };
       if (params !== undefined) body.params = params;
       if (mcp._starting && method === 'tools/call') throw new Error('engine is starting; try again');
       if (mcp._importing && method === 'tools/call' && params && params.name !== 'session_import_audio') throw new Error('busy importing; try again');   // the engine's one thread is copying files: the app would only answer 503
 
       if (!isNotification) body.id = ++mcp._id;
+      const limit = timeoutMs > 0 ? timeoutMs : mcp.timeoutMs;
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), mcp.timeoutMs);
+      const timer = setTimeout(() => ctl.abort(), limit);
       let res;
       try {
         res = await fetch(mcp.endpoint, {
@@ -47,7 +48,7 @@
           signal: ctl.signal,
         });
       } catch (e) {
-        throw new Error(e.name === 'AbortError' ? 'timed out after ' + mcp.timeoutMs + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from the HypnoMix app, /daw/)' : ''));
+        throw new Error(e.name === 'AbortError' ? 'timed out after ' + limit + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from the HypnoMix app, /daw/)' : ''));
       } finally {
         clearTimeout(timer);
       }
@@ -81,7 +82,7 @@
       const t0 = performance.now();
       try {
         if (name === 'session_save' && HX.endAuditions) await HX.endAuditions('saving').catch(() => {});   // whoever saves: a tried value (Hear it) is put back first, never written into the file
-        const r = await mcp.rpc('tools/call', { name, arguments: args || {} });
+        const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, opts && opts.timeoutMs);
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(args || {}) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
@@ -206,9 +207,19 @@
   HX.api = {
     inApp: !!token,
     /* a refusal throws an Error with .status and .body (the app's JSON): "unsaved" (409) is asked about, not shown */
-    async get(u) { const r = await fetch(u, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },
-    async post(u, body) {
-      const r = await fetch(u, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': token }, body: JSON.stringify(body || {}) });
+    timeoutMs: 15000,   /* GET only: a POST has no limit unless the caller passes { timeoutMs } (pick dialogs, scans and exports are long and user-driven) */
+    async _fetch(u, init, timeoutMs) {
+      if (!(timeoutMs > 0)) return fetch(u, init);
+      const limit = timeoutMs;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), limit);
+      try { return await fetch(u, Object.assign({}, init, { signal: ctl.signal })); }
+      catch (e) { throw e && e.name === 'AbortError' ? new Error('the HypnoMix app did not answer within ' + Math.round(limit / 1000) + ' s') : e; }
+      finally { clearTimeout(timer); }
+    },
+    async get(u, opts) { const r = await HX.api._fetch(u, { cache: 'no-store' }, (opts && opts.timeoutMs) || HX.api.timeoutMs); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },
+    async post(u, body, opts) {
+      const r = await HX.api._fetch(u, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': token }, body: JSON.stringify(body || {}) }, opts && opts.timeoutMs);
       const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j;
     },
   };

@@ -1048,11 +1048,9 @@
     /* the engine copies the files before it answers: minutes, not seconds (counted, so two imports at once
        put the usual timeout back only when both are done) */
     const M = HX.mcp;
-    if (!M._longCalls) M._baseTimeout = M.timeoutMs;
-    M._longCalls = (M._longCalls || 0) + 1; M.timeoutMs = 600000;
     M._importing = (M._importing || 0) + 1;                 /* the engine answers nothing else meanwhile: mcp.js sends no other call */
     let r;
-    try { r = await M.call('session_import_audio', args); } finally { M._importing--; if (--M._longCalls === 0) M.timeoutMs = M._baseTimeout; }
+    try { r = await M.call('session_import_audio', args, { timeoutMs: 600000 }); } finally { M._importing--; }
     const ok = (r && r.imported) || [];
     if (ok.length) {
       await reloadKeepingHistory();

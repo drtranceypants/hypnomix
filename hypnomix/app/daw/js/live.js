@@ -552,7 +552,7 @@
     }
     return undefined;
   };
-  HX.on('param', (op) => { if (op.param === 'color') { HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true; } });
+  HX.on('param', (op) => { if (op && op.param === 'color') { HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true; } });
 
   /* colours: the saved file says what was saved; this page remembers what it set since (per session, this browser) */
   const colourKey = () => 'hx.colors:' + ((HX.engineState && HX.engineState.session) || S.session.name);
