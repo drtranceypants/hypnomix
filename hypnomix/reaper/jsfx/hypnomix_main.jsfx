@@ -46,17 +46,19 @@ help_hit = ui_help(ui_w - 22, 18);
 ly = 46;
 ui_card(10, ly, 300, 162);
 ui_c_muted(); ui_font(3); ui_text(22, ly + 10, "MIX LOUDNESS  (LUFS)");
-ui_c_text(); ui_font(4); ui_num(22, ly + 26, d_st, 1);
-ui_c_muted(); ui_font(3); ui_text(112, ly + 30, "short-term");
+ui_c_text(); ui_font(4); ui_num(22, ly + 26, d_int, 1);
+ui_c_muted(); ui_font(3); ui_text(22, ly + 58, "integrated (gated, since play)");
+ui_text(112, ly + 30, "short-term");
 ui_text(112, ly + 44, "momentary"); ui_c_text(); ui_font(2); ui_num(180, ly + 28, d_st, 1); ui_num(180, ly + 42, d_mom, 1);
-mx_t = ui_bar(22, ly + 76, 276, 8, d_st, -36, -4, target - 1, target + 1.5);
+ui_button(28, 236, ly + 26, 62, 20, "Reset", 0) ? ( d_reset_req = 1; );
+mx_t = ui_bar(22, ly + 76, 276, 8, d_int, -36, -4, target - 1, target + 1.5);
 ui_marker(22 + 276 * (target + 36) / 32, ly + 76, 8);
-ui_c_muted(); ui_font(3); ui_text(22, ly + 90, sprintf(#mn_t, "target %.1f", target));
-ui_textr(298, ly + 90, d_st > target + 1 ? "over the target" : d_st > target - 1 ? "on target" : d_st > -80 ? "under the target" : "silent");
-ui_bar(22, ly + 118, 200, 6, d_pk0, -24, 0, ceiling - 3, ceiling); ui_bar(22, ly + 128, 200, 6, d_pk1, -24, 0, ceiling - 3, ceiling);
+ui_c_muted(); ui_font(3); ui_text(22, ly + 90, sprintf(#mn_t, "target %.1f (integrated)", target));
+ui_textr(298, ly + 90, d_int > target + 1 ? "over the target" : d_int > target - 1 ? "on target" : d_int > -80 ? "under the target" : "play to measure");
+ui_bar(22, ly + 118, 200, 6, d_tp0, -24, 0, ceiling - 3, ceiling); ui_bar(22, ly + 128, 200, 6, d_tp1, -24, 0, ceiling - 3, ceiling);
 ui_marker(22 + 200 * (ceiling + 24) / 24, ly + 117, 18);
-max(d_ph0, d_ph1) > ceiling ? ui_c_red() : ui_c_text(); ui_font(3);
-ui_text(232, ly + 115, sprintf(#mn_p, "peak %.1f", max(d_ph0, d_ph1)));
+max(d_th0, d_th1) > ceiling ? ui_c_red() : ui_c_text(); ui_font(3);
+ui_text(232, ly + 115, sprintf(#mn_p, "true peak %.1f", max(d_th0, d_th1)));
 ui_c_muted(); ui_text(232, ly + 127, sprintf(#mn_c, "ceiling %.1f", ceiling));
 
 // ---- the song card: click a chip for its menu; - and + (or the mouse wheel) for the numbers
@@ -176,10 +178,10 @@ ui_tour_i == 0 ? (
   strcpy(#tour_b, "Click a chip to choose genre, key, scale and limiter; use - and + (or the mouse wheel) for target, ceiling and amount. Match target, the mastering chain and the review of a recorded pass use your target and ceiling. Scan and tuning on a REAPER project do not read the key yet: give it on the Songs tab or with --key.");
 ) : ui_tour_i == 3 ? (
   tour_x = 10; tour_y = ly; tour_w = 300; tour_h = 102; strcpy(#tour_t, "Loudness against the target");
-  strcpy(#tour_b, "Short-term (3 s) is the big number. The white tick is your target: teal under it, amber close, red well over. Judge the loudest chorus, not the intro.");
+  strcpy(#tour_b, "Integrated loudness (gated, from when playback started; Reset starts it again) is the big number, with short-term (3 s) and momentary beside it. The white tick is your target: teal under it, amber close, red well over. Play the whole song, then judge.");
 ) : ui_tour_i == 4 ? (
   tour_x = 10; tour_y = ly + 106; tour_w = 300; tour_h = 40; strcpy(#tour_t, "Peaks and the ceiling");
-  strcpy(#tour_b, "Sample peaks per side; the tick is your true-peak ceiling. A peak over it turns red. Leave about 1 dB of room: encoders add peaks.");
+  strcpy(#tour_b, "True peaks per side (4x oversampled, dBTP); the tick is your ceiling. A peak over it turns red. Leave about 1 dB of room: encoders add peaks.");
 ) : ui_tour_i == 5 ? (
   tour_x = 10; tour_y = ry; tour_w = 250; tour_h = 34; strcpy(#tour_t, "Record and review before export");
   strcpy(#tour_b, "Put the edit cursor where to start and press it: REAPER plays while every probe listens. Press again (or stop REAPER): the app renders that stretch and reviews it, with findings by bar.");

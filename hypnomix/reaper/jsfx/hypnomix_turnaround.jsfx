@@ -37,11 +37,16 @@ out_pin:left output
 out_pin:right output
 
 @init
-buf_n = 524288;
+// Buffers are sized from the sample rate so that reverse and rearrange (which read back one bar plus up to 8 sixteenth
+// steps) work down to TA_MIN_BPM at any rate: 12 s holds 4/4 at 40 BPM (6 s bar + 3 s). Below that tempo, or in a longer
+// bar, the read-back is clamped to the buffer (the effect repeats the oldest audio it has) instead of wrapping to wrong audio.
+// The echo buffer holds 1.6 s: its 3/16 delay is 1.125 s at 40 BPM.
+TA_MIN_BPM = 40;
+buf_n = ceil(max(srate, 8000) * 8 * 60 / TA_MIN_BPM);   // 8 beats at the lowest tempo = 12 s
 buf_l = 0;
 buf_r = buf_n;
 
-ebuf_n = 131072;
+ebuf_n = ceil(max(srate, 8000) * 1.6);
 ebuf_l = buf_r + buf_n;
 ebuf_r = ebuf_l + ebuf_n;
 
@@ -78,7 +83,10 @@ hl = 0; hr = 0; hcount = 0;
 // Echo 4 kHz low-pass state
 elp_l = 0; elp_r = 0;
 
-last_preset = 0;
+// The preset slider is applied only when the user moves it: on load (and when @init runs again) the saved slider values
+// stand, and last_preset starts at the saved preset so @slider does not re-apply it.
+last_preset = preset;
+steps_bar = 16;                           // sixteenth steps in a bar; set from the time signature in @block
 
 function clamp(v, lo, hi) (
   v < lo ? lo : v > hi ? hi : v;
@@ -173,7 +181,11 @@ sync_weights();
 @slider
 preset != last_preset ? (
   last_preset = preset;
-  preset > 0 ? apply_preset(preset);
+  preset > 0 ? (
+    apply_preset(preset);
+    // tell REAPER which sliders the preset wrote: 1-5, 7, 10 and 12-22 (bit n-1 of the mask is slider n)
+    sliderchange(4192863);
+  );
 );
 sync_weights();
 update_lp150();
@@ -183,7 +195,8 @@ running = (play_state & 1) || (play_state & 4);
 cur_bpm = tempo > 1 ? tempo : 120;
 spb = srate * 60 / cur_bpm;
 stp = spb * 0.25;
-bar = stp * 16;
+steps_bar = (ts_num > 0 && ts_denom > 0) ? 16 * ts_num / ts_denom : 16;   // the project's real bar, not always 4/4
+bar = stp * steps_bar;
 beat_inc = 1 / spb;
 cur_beat = beat_position;
 echo_lpa = 1 - exp(-2 * $pi * 4000 / srate);
@@ -210,8 +223,8 @@ buf_l[widx] = hil;
 buf_r[widx] = hir;
 
 // --- phrase window or manual "Fill Now" window
-cyc = max(1, floor(phrase)) * 16;
-rel = posst - floor(offset) * 16;
+cyc = max(1, floor(phrase)) * steps_bar;
+rel = posst - floor(offset) * steps_bar;
 cidx = floor(rel / cyc);
 pin = rel - cidx * cyc;
 k1 = cidx + 1;
@@ -417,7 +430,7 @@ jenv = 1;
 wl = hil;
 wr = hir;
 usebuf ? (
-  ri = widx - max(0, dl);
+  ri = widx - clamp(dl, 0, buf_n - 4);   // never read further back than the buffer holds
   wl = read_buf(buf_l, buf_n, ri) * gain * jenv;
   wr = read_buf(buf_r, buf_n, ri) * gain * jenv;
 );
