@@ -81,6 +81,10 @@ def _land(path, fill, source, keep_prev):
 
 def write_set(path, data, source=None, keep_prev=True):
     def fill(f):
+        # The last line of defence: every writer checks the Live version itself first (with the parsed set), and this
+        # repeats the check on the header of what is about to be written, so a new writer cannot forget it.
+        from hypnomix.session import liveversion as LV
+        LV.check_text(bytes(data[:8192]).decode("utf-8", "replace"))
         with gzip.GzipFile(fileobj=f, mode="wb", filename="") as g:
             g.write(data)
     _land(path, fill, source, keep_prev)

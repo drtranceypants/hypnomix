@@ -1,6 +1,8 @@
 """safeio: a set is written whole or not at all, and an earlier output is kept as .prev."""
 import gzip
 import os
+import unittest
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -110,3 +112,20 @@ def test_oversight_blend_and_names_keep_prev(tmp_path):
     names.rename_set(a, n, {})
     names.rename_set(a, n, {})
     assert (tmp_path / "n.als.prev").exists()
+
+
+class VersionGuard(unittest.TestCase):
+    def test_write_set_refuses_a_set_from_a_newer_live_and_leaves_no_file(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from hypnomix.core import safeio
+        from hypnomix.session import liveversion as LV
+        data = (f'<?xml version="1.0" encoding="UTF-8"?>\n<Ableton MajorVersion="5" MinorVersion="{LV.NEWEST_TESTED + 1}.0_1" '
+                f'Creator="Ableton Live {LV.NEWEST_TESTED + 1}.0"><LiveSet/></Ableton>').encode()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(LV, "FORCE", False), \
+                mock.patch.dict(os.environ, {LV.ENV_FORCE: ""}):
+            out = Path(d) / "new.als"
+            with self.assertRaises(LV.NewerLive):
+                safeio.write_set(out, data)
+            self.assertEqual(os.listdir(d), [])
