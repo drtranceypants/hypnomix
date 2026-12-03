@@ -4043,7 +4043,7 @@
   });
 
   /* ── Crash Autosave & Recovery ── */
-  let autosaveSec = 60, lastAutosaveRunAt = 0, autosaveBusy = false, recoveryPromptKey = '', recoveryBannerActive = false;
+  let autosaveSec = 60, lastAutosaveRunAt = 0, autosaveBusy = false, recoveryPromptKey = '', recoveryBannerActive = false, autosaveNoticeActive = false;
   HX.getAutosaveIntervalSec = () => autosaveSec;
   HX.setAutosaveIntervalSec = async function (sec) {
     const val = Math.max(0, Math.min(3600, Number(sec) || 0));
@@ -4063,6 +4063,13 @@
       setTimeout(() => { if (el.textContent === 'Autosaved') el.textContent = prev; }, 2500);
     }
   }
+  /* an engine with no way to save the current state aside: say so once, quietly, and never show an "Autosaved" time */
+  function showAutosaveUnavailable() {
+    if (autosaveNoticeActive || recoveryBannerActive) return;
+    autosaveNoticeActive = true;
+    showEngineNotice('Autosave is not available with this engine version. Save often.');
+  }
+  HX.on('saved', () => { autosaveNoticeActive = false; });   /* the banner goes on Save; it comes back with the next edit's tick */
   async function maybeRunAutosave() {
     if (!HX.api.inApp || autosaveSec <= 0 || autosaveBusy || watchEngine.busy) return;
     if (!HX.mcp.connected || !HX.dirty || HX.dragging) return;
@@ -4074,6 +4081,7 @@
       const r = await HX.api.post('/api/daw/autosave', { action: 'tick' });
       lastAutosaveRunAt = Date.now();
       if (r && r.saved) showAutosaveHint(true);
+      else if (r && r.reason === 'engine_cannot_autosave') showAutosaveUnavailable();
     } catch (e) {}
     finally { autosaveBusy = false; }
   }
@@ -4144,7 +4152,7 @@
       }
       if (typeof st.dirty === 'boolean' && t0 > dirtyAt && HX.mcp.connected) { HX.dirty = st.dirty; syncSave(); }   // the app's count, unless an edit was made since this was asked
       if (watchEngine.busy) return;           /* a connect (or File → Open / New Session) is under way */
-      if (!st.notice && !recoveryBannerActive) { watchEngine.said = ''; clearEngineNotice(); }
+      if (!st.notice && !recoveryBannerActive && !autosaveNoticeActive) { watchEngine.said = ''; clearEngineNotice(); }
       if (st.state === 'crashed') {
         HX.mcp._starting = true;
         HX.freezeTransport();
