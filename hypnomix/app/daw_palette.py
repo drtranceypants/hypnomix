@@ -27,6 +27,15 @@ GENRE_IDS: tuple[str, ...] = (
     "synthwave",
     "trap",
     "ambient",
+    "rock",
+    "alternative",
+    "country",
+    "jazz",
+    "pop",
+    "rnb",
+    "funk",
+    "metal",
+    "hiphop",
 )
 
 SOUND_ROLES: tuple[str, ...] = (
@@ -134,6 +143,71 @@ _PLUGIN_SPECS: list[dict[str, Any]] = [
         "licensed": True,
         "category": "synth",
         "patterns": ["equator2", "equator 2"],
+    },
+    # --- Free / Open-Source Band, Acoustic & Classic Instruments / Kits / Amps ---
+    {
+        "key": "neural_amp_modeler",
+        "name": "Neural Amp Modeler (NAM)",
+        "tier": "free",
+        "licensed": False,
+        "category": "fx",
+        "patterns": ["neural amp modeler", "neuralampmodeler", "nam"],
+    },
+    {
+        "key": "avl_drumkits",
+        "name": "AVL Drumkits",
+        "tier": "free",
+        "licensed": False,
+        "category": "drums",
+        "patterns": ["avl drumkits", "avldrumkits", "black pearl", "red zeppelin", "blonde bop"],
+    },
+    {
+        "key": "mt_power_drumkit",
+        "name": "MT Power Drum Kit 2",
+        "tier": "free",
+        "licensed": False,
+        "category": "drums",
+        "patterns": ["mt power drum", "mt-powerdrumkit", "mtpowerdrumkit"],
+    },
+    {
+        "key": "ample_bass_p_lite",
+        "name": "Ample Bass P Lite II",
+        "tier": "free",
+        "licensed": False,
+        "category": "synth",
+        "patterns": ["ample bass p", "abpl", "amplebass"],
+    },
+    {
+        "key": "ample_guitar_m_lite",
+        "name": "Ample Guitar M Lite II",
+        "tier": "free",
+        "licensed": False,
+        "category": "synth",
+        "patterns": ["ample guitar m", "agml", "ampleguitar"],
+    },
+    {
+        "key": "decent_sampler",
+        "name": "Decent Sampler",
+        "tier": "free",
+        "licensed": False,
+        "category": "synth",
+        "patterns": ["decent sampler", "decentsampler"],
+    },
+    {
+        "key": "dexed",
+        "name": "Dexed",
+        "tier": "free",
+        "licensed": False,
+        "category": "synth",
+        "patterns": ["dexed"],
+    },
+    {
+        "key": "dragonfly_reverb",
+        "name": "Dragonfly Reverb",
+        "tier": "free",
+        "licensed": False,
+        "category": "fx",
+        "patterns": ["dragonfly room", "dragonfly hall", "dragonfly plate", "dragonfly reverb"],
     },
     {
         "key": "diva",
@@ -718,10 +792,106 @@ FREE_PLUGIN_CATALOG: dict[str, dict[str, Any]] = {
         "license": "GPL-3.0",
         "url": "https://github.com/wolf-plugins/wolf-shaper",
         "roles": ["color_fx"],
-        "genres": ["dubstep", "dnb", "trap"],
+        "genres": ["dubstep", "dnb", "trap", "rock", "metal", "hiphop"],
         "why": (
             "Spline-curve waveshaper for aggressive mid-bass harmonic grit and "
             "controlled sub saturation."
+        ),
+    },
+    "neural_amp_modeler": {
+        "id": "neural_amp_modeler",
+        "name": "Neural Amp Modeler (NAM)",
+        "license": "MIT",
+        "url": "https://www.neuralampmodeler.com/",
+        "roles": ["color_fx"],
+        "genres": ["rock", "alternative", "metal", "country", "funk"],
+        "why": (
+            "Open-source neural guitar & bass amplifier modeler delivering studio-grade "
+            "tube crunch, clean Fender twang, and high-gain metal tone."
+        ),
+    },
+    "avl_drumkits": {
+        "id": "avl_drumkits",
+        "name": "AVL Drumkits",
+        "license": "GPL-2.0",
+        "url": "https://x42-plugins.com/x42/x42-avldrumkits",
+        "roles": ["drums"],
+        "genres": ["rock", "alternative", "country", "jazz", "funk", "metal", "hiphop", "pop"],
+        "why": (
+            "Open-source multi-sampled acoustic drum kits (Black Pearl Rock, Red Zeppelin, "
+            "Blonde Bop Jazz) for authentic live band drum tracks."
+        ),
+    },
+    "mt_power_drumkit": {
+        "id": "mt_power_drumkit",
+        "name": "MT Power Drum Kit 2",
+        "license": "Freeware",
+        "url": "https://www.powerdrumkit.com/",
+        "roles": ["drums"],
+        "genres": ["rock", "alternative", "country", "metal", "pop"],
+        "why": (
+            "Free punchy acoustic rock/pop/country drum kit VST3/AU with built-in "
+            "mix-ready compression and groove library."
+        ),
+    },
+    "ample_bass_p_lite": {
+        "id": "ample_bass_p_lite",
+        "name": "Ample Bass P Lite II",
+        "license": "Freeware",
+        "url": "https://www.amplesound.net/en/pro-pd.asp?id=19",
+        "roles": ["sub_bass", "mid_bass"],
+        "genres": ["rock", "alternative", "country", "jazz", "funk", "pop", "rnb", "metal"],
+        "why": (
+            "Free realistic Fender Precision electric bass instrument for authentic "
+            "rock, indie, country, funk, pop, and R&B basslines."
+        ),
+    },
+    "ample_guitar_m_lite": {
+        "id": "ample_guitar_m_lite",
+        "name": "Ample Guitar M Lite II",
+        "license": "Freeware",
+        "url": "https://www.amplesound.net/en/pro-pd.asp?id=7",
+        "roles": ["chords_pad", "lead_arp"],
+        "genres": ["country", "alternative", "rock", "pop"],
+        "why": (
+            "Free realistic Martin D-41 acoustic guitar instrument for country, "
+            "alternative, folk-rock, and acoustic pop strumming & picking."
+        ),
+    },
+    "decent_sampler": {
+        "id": "decent_sampler",
+        "name": "Decent Sampler",
+        "license": "Freeware",
+        "url": "https://www.decentsamples.com/product/decent-sampler-plugin/",
+        "roles": ["chords_pad", "sub_bass", "lead_arp"],
+        "genres": ["jazz", "country", "rnb", "lofi", "ambient", "alternative", "pop"],
+        "why": (
+            "Free sample player unlocking thousands of free acoustic pianos, upright "
+            "jazz basses, pedal steel guitars, Rhodes EPs, and strings on Pianobook."
+        ),
+    },
+    "dexed": {
+        "id": "dexed",
+        "name": "Dexed",
+        "license": "GPL-3.0",
+        "url": "https://asb2m10.github.io/dexed/",
+        "roles": ["chords_pad", "lead_arp"],
+        "genres": ["jazz", "rnb", "pop", "funk", "synthwave", "hiphop"],
+        "why": (
+            "Open-source Yamaha DX7 FM synthesizer for classic electric pianos, "
+            "funk clavinets, neo-soul Rhodes, and 80s pop/synthwave bells."
+        ),
+    },
+    "dragonfly_reverb": {
+        "id": "dragonfly_reverb",
+        "name": "Dragonfly Reverb",
+        "license": "GPL-3.0",
+        "url": "https://michaelwillis.github.io/dragonfly-reverb/",
+        "roles": ["space_fx"],
+        "genres": ["rock", "country", "jazz", "alternative", "rnb", "funk", "pop", "ambient"],
+        "why": (
+            "Open-source Room, Hall, and Plate reverb suite for natural acoustic drum "
+            "rooms, jazz clubs, Nashville vocal plates, and concert halls."
         ),
     },
 }
@@ -1578,6 +1748,407 @@ GENRE_ROLE_RANKINGS: dict[str, dict[str, list[tuple[str, str, str, str]]]] = {
             ("vinyl", "free", "Subtle nostalgic dust and atmospheric texture", "Subtle Ambient Dust"),
             ("ableton_roar", "stock", "Gentle harmonic warmth on ambient buses", "Roar Subtle Warmth"),
             ("stock_saturator", "stock", "Built-in color fallback", "Gentle Analog Warmth"),
+        ],
+    },
+    "rock": {
+        "sub_bass": [
+            ("ample_bass_p_lite", "free", "Realistic electric P-Bass low end", "Picked Rock P-Bass"),
+            ("surge_xt", "free", "Warm analog bass foundation", "Rock Sub Foundation"),
+            ("stock_sub", "stock", "Built-in sub bass", "Clean Bass Foundation"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Gritty picked electric rock bass", "Ampeg Rock Bass"),
+            ("vital", "free", "Driven rock synth-bass layer", "Rock Grit Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass fallback", "Rock Bass"),
+        ],
+        "chords_pad": [
+            ("ample_guitar_m_lite", "free", "Acoustic/rhythm guitar strums & power chords", "Open Rock Strums"),
+            ("decent_sampler", "free", "Hammond organ / rock piano chords", "Rock Organ & Piano"),
+            ("ob_xd", "free", "Warm classic rock analog synth pad", "Arena Rock Pad"),
+            ("stock_pad", "stock", "Built-in chord fallback", "Rock Chords"),
+        ],
+        "lead_arp": [
+            ("ample_guitar_m_lite", "free", "Acoustic/lead guitar arpeggios", "Rock Arp"),
+            ("surge_xt", "free", "Classic rock lead synth", "Lead Synth"),
+            ("stock_lead", "stock", "Built-in lead fallback", "Rock Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Open-source Black Pearl / Red Zeppelin acoustic rock kit", "Acoustic Rock Kit"),
+            ("mt_power_drumkit", "free", "Mix-ready punchy acoustic rock drum kit", "Arena Rock Kit"),
+            ("stock_drums", "stock", "Built-in drum kit", "Rock Backbeat Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Clean tone sculpting filter", "Rock Tone Filter"),
+            ("stock_filter", "stock", "Built-in filter", "Tone Filter"),
+        ],
+        "space_fx": [
+            ("dragonfly_reverb", "free", "Natural acoustic rock drum room & plate", "Studio Drum Room"),
+            ("valhalla_supermassive", "free", "Arena rock ambient space", "Arena Room"),
+            ("stock_reverb", "stock", "Built-in reverb", "Rock Room"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Subtle kick-to-bass pocket ducking", "Tight Bass Pocket"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Subtle Duck"),
+        ],
+        "color_fx": [
+            ("neural_amp_modeler", "free", "Open-source tube guitar & bass amp crunch", "Marshall / Ampeg Crunch"),
+            ("chow_tape", "free", "Analog studio tape glue & warmth", "2-Inch Rock Tape"),
+            ("wolf_shaper", "free", "Harmonic overdrive grit", "Tube Drive"),
+            ("stock_saturator", "stock", "Built-in saturation", "Warm Overdrive"),
+        ],
+    },
+    "alternative": {
+        "sub_bass": [
+            ("ample_bass_p_lite", "free", "Driving indie electric bass low end", "Indie P-Bass"),
+            ("surge_xt", "free", "Warm analog indie bass", "Warm Indie Bass"),
+            ("stock_sub", "stock", "Built-in sub bass", "Indie Sub"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Melodic driving indie bassline", "Chorus Indie Bass"),
+            ("vital", "free", "Textured indie synth bass", "Analog Indie Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Indie Bass"),
+        ],
+        "chords_pad": [
+            ("ample_guitar_m_lite", "free", "Shimmering indie acoustic/jangle chords", "Jangle Add9 Chords"),
+            ("decent_sampler", "free", "Felt piano & atmospheric indie textures", "Felt Piano & Wash"),
+            ("ob_xd", "free", "Lush shoegaze analog pad", "Shoegaze Pad"),
+            ("stock_pad", "stock", "Built-in pad", "Indie Pad"),
+        ],
+        "lead_arp": [
+            ("ample_guitar_m_lite", "free", "Indie guitar arpeggio motifs", "Indie Guitar Arp"),
+            ("surge_xt", "free", "Dreamy alt-rock synth lead", "Indie Synth Lead"),
+            ("stock_lead", "stock", "Built-in lead", "Indie Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Natural acoustic indie drum kit", "Indie Studio Kit"),
+            ("mt_power_drumkit", "free", "Tight modern alt-rock drum kit", "Alt Rock Kit"),
+            ("stock_drums", "stock", "Built-in drum kit", "Indie Drum Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Warm lo-fi/alt filter movement", "Indie Tone Filter"),
+            ("stock_filter", "stock", "Built-in filter", "Tone Filter"),
+        ],
+        "space_fx": [
+            ("valhalla_supermassive", "free", "Shoegaze dream-pop shimmer & cavernous trails", "Shoegaze Cloud"),
+            ("dragonfly_reverb", "free", "Spring/hall indie guitar & drum space", "Indie Hall"),
+            ("stock_reverb", "stock", "Built-in reverb", "Indie Space"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Gentle rhythmic pocket", "Light Pocket Duck"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Light Duck"),
+        ],
+        "color_fx": [
+            ("neural_amp_modeler", "free", "Fender Twin / Vox AC30 indie guitar chime", "Edge-of-Breakup Amp"),
+            ("chow_tape", "free", "Warm indie cassette/reel-to-reel saturation", "Indie Tape Saturation"),
+            ("stock_saturator", "stock", "Built-in saturation", "Warm Grit"),
+        ],
+    },
+    "country": {
+        "sub_bass": [
+            ("ample_bass_p_lite", "free", "Warm round country P-Bass root-5th foundation", "Nashville P-Bass"),
+            ("decent_sampler", "free", "Acoustic upright bass for Americana/folk", "Upright Folk Bass"),
+            ("stock_sub", "stock", "Built-in bass", "Clean Country Bass"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Classic alternating root-5th country electric bass", "Country Two-Beat Bass"),
+            ("decent_sampler", "free", "Warm upright bass", "Americana Upright"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Country Bass"),
+        ],
+        "chords_pad": [
+            ("ample_guitar_m_lite", "free", "Realistic Martin D-41 acoustic guitar strumming", "Acoustic Dreadnought"),
+            ("decent_sampler", "free", "Pedal steel, mandolin, banjo & Nashville piano", "Nashville Acoustic & Steel"),
+            ("stock_pad", "stock", "Built-in pad", "Warm Acoustic Chords"),
+        ],
+        "lead_arp": [
+            ("ample_guitar_m_lite", "free", "Fingerpicked acoustic country arpeggios", "Acoustic Picking"),
+            ("decent_sampler", "free", "Pedal steel swells & fiddle melodies", "Pedal Steel Swell"),
+            ("stock_lead", "stock", "Built-in lead", "Country Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Warm acoustic country/Americana drum kit", "Nashville Studio Kit"),
+            ("mt_power_drumkit", "free", "Crisp modern country drum kit", "Modern Country Kit"),
+            ("stock_drums", "stock", "Built-in drums", "Country Train Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Gentle acoustic tone shaping", "Warm Acoustic EQ"),
+            ("stock_filter", "stock", "Built-in filter", "Warm Filter"),
+        ],
+        "space_fx": [
+            ("dragonfly_reverb", "free", "Warm Nashville vocal plate & wood studio room", "Nashville Plate"),
+            ("valhalla_supermassive", "free", "Subtle slapback echo & pedal-steel wash", "Slapback & Plate"),
+            ("stock_reverb", "stock", "Built-in reverb", "Warm Plate"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Subtle acoustic kick-to-bass ducking", "Gentle Acoustic Duck"),
+            ("stock_sidechain", "stock", "Transparent dynamic leveling", "Gentle Leveling"),
+        ],
+        "color_fx": [
+            ("neural_amp_modeler", "free", "Clean Fender Deluxe twang & country amp warmth", "Clean Fender Twang"),
+            ("chow_tape", "free", "Warm Nashville analog console tape glue", "Analog Tape Glue"),
+            ("stock_saturator", "stock", "Built-in saturation", "Warm Console"),
+        ],
+    },
+    "jazz": {
+        "sub_bass": [
+            ("decent_sampler", "free", "Acoustic upright jazz double bass", "Upright Jazz Bass"),
+            ("ample_bass_p_lite", "free", "Warm flatwound electric jazz bass", "Warm Jazz Bass"),
+            ("stock_sub", "stock", "Built-in bass", "Warm Sub"),
+        ],
+        "mid_bass": [
+            ("decent_sampler", "free", "Walking upright jazz double bass", "Walking Upright Bass"),
+            ("ample_bass_p_lite", "free", "Mellow flatwound walking bass", "Walking Jazz Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Walking Bass"),
+        ],
+        "chords_pad": [
+            ("decent_sampler", "free", "Grand piano & vintage Rhodes for 9th/13th jazz voicings", "Jazz Grand / Rhodes"),
+            ("dexed", "free", "Warm vintage FM electric piano", "Warm DX7 Rhodes"),
+            ("stock_pad", "stock", "Built-in keys", "Jazz Chords"),
+        ],
+        "lead_arp": [
+            ("dexed", "free", "Classic jazz-fusion electric piano & bell leads", "Fusion Keys"),
+            ("decent_sampler", "free", "Soft horns, vibraphone & jazz guitar", "Jazz Vibes / Horn"),
+            ("stock_lead", "stock", "Built-in lead", "Jazz Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Open-source Blonde Bop acoustic jazz kit with ride & brushes", "Blonde Bop Jazz Kit"),
+            ("stock_drums", "stock", "Built-in drum kit", "Jazz Swing Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Warm vintage tone roll-off", "Warm Jazz Tone"),
+            ("stock_filter", "stock", "Built-in filter", "Warm Filter"),
+        ],
+        "space_fx": [
+            ("dragonfly_reverb", "free", "Intimate acoustic jazz club room ambience", "Jazz Club Room"),
+            ("valhalla_supermassive", "free", "Lush jazz ballad hall", "Jazz Hall"),
+            ("stock_reverb", "stock", "Built-in reverb", "Club Room"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Subtle dynamic room breathing", "Subtle Room Duck"),
+            ("stock_sidechain", "stock", "Natural acoustic dynamics", "Transparent"),
+        ],
+        "color_fx": [
+            ("chow_tape", "free", "Vintage Blue Note analog tape warmth", "Vintage Jazz Tape"),
+            ("stock_saturator", "stock", "Built-in warmth", "Tape Warmth"),
+        ],
+    },
+    "pop": {
+        "sub_bass": [
+            ("vital", "free", "Clean glossy modern pop sub bass", "Radio Pop Sub"),
+            ("ample_bass_p_lite", "free", "Tight pop electric bass", "Modern Pop Bass"),
+            ("stock_sub", "stock", "Built-in sub", "Clean Pop Sub"),
+        ],
+        "mid_bass": [
+            ("vital", "free", "Punchy synth-pop bass", "Modern Pop Synth Bass"),
+            ("ample_bass_p_lite", "free", "Funky/crisp live pop electric bass", "Pop Electric Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Pop Bass"),
+        ],
+        "chords_pad": [
+            ("dexed", "free", "Glossy pop electric pianos & bright FM keys", "Pop FM Keys"),
+            ("decent_sampler", "free", "Modern pop piano & acoustic strums", "Pop Piano"),
+            ("vital", "free", "Wide glossy pop synth pads", "Glossy Pop Pad"),
+            ("stock_pad", "stock", "Built-in pad", "Pop Chords"),
+        ],
+        "lead_arp": [
+            ("vital", "free", "Bright modern pop plucks & vocal-chop leads", "Pop Pluck Arp"),
+            ("dexed", "free", "Sparkling FM pop bells", "FM Pop Bells"),
+            ("stock_lead", "stock", "Built-in lead", "Pop Lead"),
+        ],
+        "drums": [
+            ("mt_power_drumkit", "free", "Punchy modern pop acoustic/hybrid kit", "Radio Pop Kit"),
+            ("avl_drumkits", "free", "Crisp live pop drums", "Studio Pop Kit"),
+            ("stock_drums", "stock", "Built-in drums", "Pop Drum Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Clean radio pop pre-chorus filter sweeps", "Pop Filter Sweep"),
+            ("stock_filter", "stock", "Built-in filter", "Pop Filter"),
+        ],
+        "space_fx": [
+            ("valhalla_supermassive", "free", "Lush modern pop vocal/synth shimmer", "Pop Vocal Shimmer"),
+            ("dragonfly_reverb", "free", "Crisp modern pop plate reverb", "Pop Plate"),
+            ("stock_reverb", "stock", "Built-in reverb", "Pop Plate"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Clean radio pop sidechain pump", "Pop Pump"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Pop Sidechain"),
+        ],
+        "color_fx": [
+            ("chow_tape", "free", "Warm analog pop bus polish", "Pop Bus Glue"),
+            ("stock_saturator", "stock", "Built-in saturator", "Warm Sheen"),
+        ],
+    },
+    "rnb": {
+        "sub_bass": [
+            ("vital", "free", "Deep silky neo-soul glide sub", "Silky R&B Sub"),
+            ("ample_bass_p_lite", "free", "Warm fingerstyle R&B electric bass", "Neo-Soul P-Bass"),
+            ("stock_sub", "stock", "Built-in sub", "Smooth Sub"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Smooth pocket R&B bass guitar", "Neo-Soul Bass"),
+            ("surge_xt", "free", "Warm Moog-style R&B synth bass", "Moog R&B Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "R&B Bass"),
+        ],
+        "chords_pad": [
+            ("dexed", "free", "Silky DX7 Rhodes & neo-soul electric piano", "Neo-Soul Rhodes"),
+            ("decent_sampler", "free", "Lush felt piano, Wurlitzer & warm strings", "Warm R&B Keys"),
+            ("ob_xd", "free", "Silky analog R&B pad", "Velvet R&B Pad"),
+            ("stock_pad", "stock", "Built-in pad", "R&B Chords"),
+        ],
+        "lead_arp": [
+            ("dexed", "free", "Glass bells & silky R&B FM keys", "R&B FM Bells"),
+            ("surge_xt", "free", "Smooth mono R&B glide lead", "R&B Glide Lead"),
+            ("stock_lead", "stock", "Built-in lead", "R&B Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Laid-back pocket acoustic neo-soul drums", "Neo-Soul Pocket Kit"),
+            ("stock_drums", "stock", "Built-in drums", "R&B Pocket Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Warm silky low-pass sweeps", "Silky LP Filter"),
+            ("stock_filter", "stock", "Built-in filter", "Warm Filter"),
+        ],
+        "space_fx": [
+            ("valhalla_supermassive", "free", "Dreamy R&B vocal & Rhodes clouds", "Silky R&B Hall"),
+            ("dragonfly_reverb", "free", "Smooth R&B vocal plate", "Velvet Plate"),
+            ("stock_reverb", "stock", "Built-in reverb", "R&B Space"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Subtle laid-back groove duck", "Soft Pocket Duck"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Soft Duck"),
+        ],
+        "color_fx": [
+            ("chow_tape", "free", "Warm analog R&B tape saturation & flutter", "Neo-Soul Tape"),
+            ("stock_saturator", "stock", "Built-in warmth", "Velvet Drive"),
+        ],
+    },
+    "funk": {
+        "sub_bass": [
+            ("ample_bass_p_lite", "free", "Tight slapped/fingered funk electric bass", "Funk P-Bass"),
+            ("surge_xt", "free", "Punchy Minimoog funk synth bass", "Minimoog Funk Bass"),
+            ("stock_sub", "stock", "Built-in bass", "Funk Sub"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Syncopated octave funk bassline", "Slap Octave Funk Bass"),
+            ("surge_xt", "free", "Resonant analog synth-funk bass", "Synth Funk Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Funk Bass"),
+        ],
+        "chords_pad": [
+            ("dexed", "free", "Crisp funk clavinet & DX7 stabs", "Funk Clavinet"),
+            ("ob_xd", "free", "Classic 70s/80s analog funk brass & poly stabs", "Funk Poly Brass"),
+            ("stock_pad", "stock", "Built-in keys", "Funk Stabs"),
+        ],
+        "lead_arp": [
+            ("dexed", "free", "Funky FM lead & clav riffs", "Funk FM Lead"),
+            ("ob_xd", "free", "Analog funk synth lead", "Analog Funk Lead"),
+            ("stock_lead", "stock", "Built-in lead", "Funk Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Tight dry pocket acoustic funk drums", "Tight Pocket Funk Kit"),
+            ("stock_drums", "stock", "Built-in drums", "Funk Groove Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Resonant auto-wah / envelope filter for funk bass & guitar", "Funk Auto-Wah"),
+            ("stock_filter", "stock", "Built-in filter", "Envelope Filter"),
+        ],
+        "space_fx": [
+            ("dragonfly_reverb", "free", "Tight dry studio funk room", "Dry Studio Room"),
+            ("stock_reverb", "stock", "Built-in reverb", "Tight Room"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Nu-disco / funk groove bounce", "Disco Bounce"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Tight Pump"),
+        ],
+        "color_fx": [
+            ("neural_amp_modeler", "free", "Clean punchy funk guitar & bass amp", "Clean Funk Amp"),
+            ("chow_tape", "free", "70s analog studio funk glue", "70s Analog Tape"),
+            ("stock_saturator", "stock", "Built-in saturation", "Analog Punch"),
+        ],
+    },
+    "metal": {
+        "sub_bass": [
+            ("ample_bass_p_lite", "free", "Heavy tight picked metal bass low end", "Metal Picked Bass"),
+            ("vital", "free", "Sub-drop & heavy modern metal sub layer", "Metal Sub Drop"),
+            ("stock_sub", "stock", "Built-in sub", "Tight Metal Sub"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Aggressive clanky picked metal bass", "Clank Metal Bass"),
+            ("vital", "free", "Distorted modern metal bass grit", "Metal Grit Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Metal Bass"),
+        ],
+        "chords_pad": [
+            ("ample_guitar_m_lite", "free", "Heavy rhythm power-chord guitar layer", "Metal Power Chords"),
+            ("vital", "free", "Dark cinematic modern-metal synth bed", "Dark Metal Synth"),
+            ("stock_pad", "stock", "Built-in pad", "Dark Fifths"),
+        ],
+        "lead_arp": [
+            ("vital", "free", "Industrial/modern metal synth arps", "Metal Synth Arp"),
+            ("stock_lead", "stock", "Built-in lead", "Metal Lead"),
+        ],
+        "drums": [
+            ("mt_power_drumkit", "free", "Explosive double-kick rock/metal acoustic kit", "Modern Metal Kit"),
+            ("avl_drumkits", "free", "Heavy acoustic Red Zeppelin drum kit", "Heavy Acoustic Kit"),
+            ("stock_drums", "stock", "Built-in drums", "Metal Double-Kick Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Tight low-end high-pass & breakdown filter", "Breakdown Filter"),
+            ("stock_filter", "stock", "Built-in filter", "Tight Filter"),
+        ],
+        "space_fx": [
+            ("dragonfly_reverb", "free", "Tight dark metal drum room", "Dark Metal Room"),
+            ("stock_reverb", "stock", "Built-in reverb", "Tight Room"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Tight kick-to-bass clarity", "Metal Kick Gate"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Tight Duck"),
+        ],
+        "color_fx": [
+            ("neural_amp_modeler", "free", "High-gain 5150 / Rectifier neural guitar & bass amp", "High-Gain 5150 Amp"),
+            ("wolf_shaper", "free", "Aggressive metal bass overdrive & clank", "Metal Clank Drive"),
+            ("stock_saturator", "stock", "Built-in saturation", "High-Gain Drive"),
+        ],
+    },
+    "hiphop": {
+        "sub_bass": [
+            ("chow_kick", "free", "Punchy tuned 808 / boom-bap sub bass", "Boom-Bap 808 Sub"),
+            ("vital", "free", "Deep warm hip-hop sub bass", "Warm Hip-Hop Sub"),
+            ("stock_sub", "stock", "Built-in sub", "Hip-Hop Sub"),
+        ],
+        "mid_bass": [
+            ("ample_bass_p_lite", "free", "Warm sampled-style boom-bap electric bass", "Boom-Bap Bass"),
+            ("vital", "free", "Saturated modern hip-hop bass", "Hip-Hop Bass"),
+            ("stock_mid_bass", "stock", "Built-in bass", "Hip-Hop Bass"),
+        ],
+        "chords_pad": [
+            ("dexed", "free", "Soulful sampled-style Rhodes & DX7 chords", "Boom-Bap Rhodes"),
+            ("decent_sampler", "free", "Dusty piano, strings & vintage soul samples", "Soul Sample Keys"),
+            ("stock_pad", "stock", "Built-in keys", "Boom-Bap Chords"),
+        ],
+        "lead_arp": [
+            ("dexed", "free", "Classic G-funk / hip-hop synth whistle & keys", "Hip-Hop Lead"),
+            ("surge_xt", "free", "West-coast / modern hip-hop synth lead", "Synth Lead"),
+            ("stock_lead", "stock", "Built-in lead", "Hip-Hop Lead"),
+        ],
+        "drums": [
+            ("avl_drumkits", "free", "Punchy acoustic breakbeat / boom-bap drum kit", "Boom-Bap Break Kit"),
+            ("chow_kick", "free", "Hard-hitting hip-hop kick synthesizer", "Hip-Hop Kick"),
+            ("stock_drums", "stock", "Built-in drums", "Boom-Bap Kit"),
+        ],
+        "filter_fx": [
+            ("filt_r", "free", "Classic MPC low-pass sample filter", "MPC Sample Filter"),
+            ("stock_filter", "stock", "Built-in filter", "Sample Filter"),
+        ],
+        "space_fx": [
+            ("dragonfly_reverb", "free", "Warm vintage studio room for boom-bap", "Vintage Room"),
+            ("valhalla_supermassive", "free", "Spacious modern hip-hop ad-lib throws", "Ad-Lib Space"),
+            ("stock_reverb", "stock", "Built-in reverb", "Studio Room"),
+        ],
+        "sidechain_fx": [
+            ("gate_12", "free", "Classic J Dilla / boom-bap kick pump", "Boom-Bap Pump"),
+            ("stock_sidechain", "stock", "Built-in sidechain", "Kick Pump"),
+        ],
+        "color_fx": [
+            ("chow_tape", "free", "Dusty SP-1200 / vinyl tape crunch & warmth", "Vinyl Tape Warmth"),
+            ("wolf_shaper", "free", "Punchy drum & 808 saturation", "808 Grit"),
+            ("stock_saturator", "stock", "Built-in saturation", "Warm Crunch"),
         ],
     },
 }

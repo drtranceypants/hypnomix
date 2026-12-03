@@ -291,16 +291,29 @@ def test_build_remix_hybrid_and_audio_accompaniment_highpass_and_fallback(monkey
     assert any(a["kind"] == "ai_accompaniment_stem" for a in plan_acc["assets"])
 
 
-def test_build_remix_all_seven_genres_and_unknown_fallback():
+ALL_16_GENRES = (
+    "dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient",
+    "rock", "alternative", "country", "jazz", "pop", "rnb", "funk", "metal", "hiphop",
+)
+
+
+def test_build_remix_all_sixteen_genres_and_unknown_fallback():
+    from hypnomix.app import daw_palette as DP
+
     fb = DR.build_remix({"genre": "polka_metal", "bars": 8})
     assert fb["ok"] is True and fb["genre"] == "dubstep"
 
-    for gid in ("dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient"):
+    for gid in ALL_16_GENRES:
         res = DR.build_remix({"genre": gid, "bars": 16, "root": "A", "scale": "Minor"})
         assert res["ok"] is True
         assert res["genre"] == gid
         assert len(res["tracks"]) == 5
         assert all(len(t["notes"]) > 0 for t in res["tracks"])
+        # Verify per-genre free/OSS instrument, drum-kit & FX recommendations exist
+        rec = DP.recommend_for_genre(gid, daw_target="studio", installed={"plugins": [], "models": {}, "ableton_edition": None})
+        assert rec["genre"] == gid
+        assert len(rec["missing_free_recommendations"]) >= 3
+        assert all(m.get("url") and m.get("name") for m in rec["missing_free_recommendations"])
 
 
 # ---------------------------------------------------------------------------
@@ -539,9 +552,9 @@ def test_washout_to_hard_cut_automation_curves():
 
 def test_multi_genre_profiles_complete_for_future_flag_flip():
     enabled = [gid for gid, g in DR.GENRE_PROFILES.items() if g["enabled"]]
-    assert enabled == ["dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient"]
+    assert enabled == list(ALL_16_GENRES)
 
-    for gid in ("dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient"):
+    for gid in ALL_16_GENRES:
         g = DR.GENRE_PROFILES[gid]
         assert isinstance(g["bpm_range"], list) and len(g["bpm_range"]) == 2
         assert g["bpm_range"][0] <= g["default_bpm"] <= g["bpm_range"][1]

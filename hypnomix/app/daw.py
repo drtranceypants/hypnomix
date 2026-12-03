@@ -2693,7 +2693,9 @@ def handle_get(path, q, token):
         return 200, st
     if path == "/api/daw/remix/status":
         from hypnomix.app import daw_remix as DR
-        return 200, DR.get_remix_status(daw_name=_generative_daw_param(q))
+        g_raw = q.get("genre") if isinstance(q, dict) else None
+        g_param = g_raw[0] if isinstance(g_raw, (list, tuple)) and g_raw else (str(g_raw) if g_raw else None)
+        return 200, DR.get_remix_status(daw_name=_generative_daw_param(q), genre_id=g_param)
     if path == "/api/daw/remix/ai_audio_status":
         from hypnomix.app import daw_remix as DR
         allowed, active_daw = DR.is_generative_allowed(_generative_daw_param(q))

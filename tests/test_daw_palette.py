@@ -75,7 +75,10 @@ def test_free_plugin_catalog_required_entries_and_schema():
 
 
 def test_genre_role_rankings_cover_all_7_genres_and_9_roles():
-    expected_genres = {"dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient"}
+    expected_genres = {
+        "dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient",
+        "rock", "alternative", "country", "jazz", "pop", "rnb", "funk", "metal", "hiphop",
+    }
     expected_roles = {
         "sub_bass",
         "mid_bass",

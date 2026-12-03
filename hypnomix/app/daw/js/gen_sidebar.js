@@ -16,6 +16,15 @@
     { id: 'synthwave', label: 'Synthwave / Retrowave', enabled: true, coming_soon: false },
     { id: 'trap', label: 'Trap / 808', enabled: true, coming_soon: false },
     { id: 'ambient', label: 'Ambient / Cinematic', enabled: true, coming_soon: false },
+    { id: 'rock', label: 'Rock / Classic Rock', enabled: true, coming_soon: false },
+    { id: 'alternative', label: 'Alternative / Indie Rock', enabled: true, coming_soon: false },
+    { id: 'country', label: 'Country / Americana', enabled: true, coming_soon: false },
+    { id: 'jazz', label: 'Jazz / Swing', enabled: true, coming_soon: false },
+    { id: 'pop', label: 'Pop / Modern Pop', enabled: true, coming_soon: false },
+    { id: 'rnb', label: 'R&B / Neo-Soul', enabled: true, coming_soon: false },
+    { id: 'funk', label: 'Funk / Disco', enabled: true, coming_soon: false },
+    { id: 'metal', label: 'Metal / Hard Rock', enabled: true, coming_soon: false },
+    { id: 'hiphop', label: 'Hip-Hop / Boom-Bap', enabled: true, coming_soon: false },
   ];
 
   const FALLBACK_SUBSTYLES = [
@@ -2110,6 +2119,13 @@
         }
         state.remix = null;
         render();
+        // Refresh genre-specific free/OSS instrument, drum-kit & FX recommendations live
+        fetchJSON('/api/daw/remix/status?genre=' + encodeURIComponent(state.prefs.genre)).then((st) => {
+          if (st && st.ok && st.palette_report) {
+            state.status = Object.assign({}, state.status || {}, { palette_report: st.palette_report });
+            render();
+          }
+        }).catch(() => {});
       },
     }, genres.map((g) => h('option', {
       value: g.id,
@@ -2126,6 +2142,13 @@
         if (state.prefs.conform_tempo && found && found.bpm) state.prefs.target_bpm = found.bpm;
         state.remix = null;
         render();
+        // Refresh genre-specific free/OSS instrument, drum-kit & FX recommendations live
+        fetchJSON('/api/daw/remix/status?genre=' + encodeURIComponent(state.prefs.genre)).then((st) => {
+          if (st && st.ok && st.palette_report) {
+            state.status = Object.assign({}, state.status || {}, { palette_report: st.palette_report });
+            render();
+          }
+        }).catch(() => {});
       },
     }, substyles.map((s) => h('option', {
       value: s.id,
@@ -2451,8 +2474,10 @@
         tipParts.push(palRec.summary);
       }
       if (missingFree.length) {
-        const firstFree = missingFree[0].name || missingFree[0].id;
-        tipParts.push(missingFree.length + ' free/OSS upgrade' + (missingFree.length === 1 ? '' : 's') + ' available (' + firstFree + ')');
+        const names = missingFree.slice(0, 3).map((m) => m.name || m.id).join(', ');
+        const more = missingFree.length > 3 ? (' +' + (missingFree.length - 3) + ' more') : '';
+        const gLabel = getCurrentGenreLabel();
+        tipParts.push('Install free/OSS tools for ' + gLabel + ': ' + names + more);
       }
       if (tipParts.length) {
         frag.append(h('div.gs-tip-bar', { id: 'gsAdvisorTip' },
@@ -2461,7 +2486,7 @@
             id: 'gsBtnViewEnginesTip',
             type: 'button',
             onclick: () => setTab('engines'),
-          }, 'Engines →')));
+          }, missingFree.length ? 'Install Free Tools →' : 'Engines →')));
       }
     }
 

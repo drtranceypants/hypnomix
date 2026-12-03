@@ -490,6 +490,420 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "rock": {
+        "id": "rock",
+        "label": "Rock / Classic Rock",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "classic_rock",
+        "default_bpm": 120,
+        "bpm_range": [95, 145],
+        "swing_pct": 2.0,
+        "bass_crossover_hz": 100,
+        "voicing_style": "open_power_5th_triads",
+        "drum_grid": {
+            "feel": "rock_backbeat",
+            "kick_beats": [0.0, 2.0, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [35, 60],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "color_fx"],
+            "fx": ["lead_arp", "space_fx"],
+        },
+        "substyles": {
+            "classic_rock": {
+                "id": "classic_rock",
+                "label": "Classic / Arena Rock",
+                "bpm": 120,
+                "half_time": False,
+                "preserve_default": 0.78,
+                "filter_sweep_default": 0.35,
+                "sidechain_default": 0.25,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 6, 4],
+                "prog_major": [0, 3, 4, 0],
+                "seventh": False,
+                "energy": 0.80,
+                "drum_feel": "rock_backbeat",
+                "bass_style": "rock_picked",
+                "pad_wash": 0.45,
+            },
+        },
+    },
+    "alternative": {
+        "id": "alternative",
+        "label": "Alternative / Indie Rock",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "indie_alt",
+        "default_bpm": 116,
+        "bpm_range": [92, 138],
+        "swing_pct": 4.0,
+        "bass_crossover_hz": 100,
+        "voicing_style": "indie_add9_sus2",
+        "drum_grid": {
+            "feel": "indie_alt",
+            "kick_beats": [0.0, 1.5, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [32, 56],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "space_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "color_fx"],
+            "fx": ["lead_arp", "space_fx"],
+        },
+        "substyles": {
+            "indie_alt": {
+                "id": "indie_alt",
+                "label": "Indie / Shoegaze Alternative",
+                "bpm": 116,
+                "half_time": False,
+                "preserve_default": 0.80,
+                "filter_sweep_default": 0.40,
+                "sidechain_default": 0.25,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.72,
+                "drum_feel": "indie_alt",
+                "bass_style": "indie_driving",
+                "pad_wash": 0.70,
+            },
+        },
+    },
+    "country": {
+        "id": "country",
+        "label": "Country / Americana",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "modern_country",
+        "default_bpm": 108,
+        "bpm_range": [82, 132],
+        "swing_pct": 8.0,
+        "bass_crossover_hz": 95,
+        "voicing_style": "country_open_add9",
+        "drum_grid": {
+            "feel": "country_train",
+            "kick_beats": [0.0, 2.0],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [30, 52],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "space_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "modern_country": {
+                "id": "modern_country",
+                "label": "Modern Country / Americana",
+                "bpm": 108,
+                "half_time": False,
+                "preserve_default": 0.84,
+                "filter_sweep_default": 0.25,
+                "sidechain_default": 0.15,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 3, 4, 0],
+                "seventh": False,
+                "energy": 0.65,
+                "drum_feel": "country_train",
+                "bass_style": "country_root_fifth",
+                "pad_wash": 0.50,
+            },
+        },
+    },
+    "jazz": {
+        "id": "jazz",
+        "label": "Jazz / Swing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "modern_jazz",
+        "default_bpm": 118,
+        "bpm_range": [75, 165],
+        "swing_pct": 28.0,
+        "bass_crossover_hz": 90,
+        "voicing_style": "jazz_shell_9th_13th",
+        "drum_grid": {
+            "feel": "jazz_swing",
+            "kick_beats": [0.0, 2.0],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [26, 48],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "space_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "color_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "modern_jazz": {
+                "id": "modern_jazz",
+                "label": "Jazz Trio / Smooth Swing",
+                "bpm": 118,
+                "half_time": False,
+                "preserve_default": 0.82,
+                "filter_sweep_default": 0.20,
+                "sidechain_default": 0.10,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [1, 4, 0, 5],
+                "prog_major": [1, 4, 0, 5],
+                "seventh": True,
+                "energy": 0.55,
+                "drum_feel": "jazz_swing",
+                "bass_style": "jazz_walking",
+                "pad_wash": 0.55,
+            },
+        },
+    },
+    "pop": {
+        "id": "pop",
+        "label": "Pop / Modern Pop",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "modern_pop",
+        "default_bpm": 118,
+        "bpm_range": [95, 132],
+        "swing_pct": 4.0,
+        "bass_crossover_hz": 100,
+        "voicing_style": "glossy_pop_add9",
+        "drum_grid": {
+            "feel": "modern_pop",
+            "kick_beats": [0.0, 1.5, 2.0, 3.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [32, 54],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "sidechain_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "sidechain_fx"],
+            "pad": ["chords_pad", "space_fx", "sidechain_fx"],
+            "fx": ["lead_arp", "space_fx"],
+        },
+        "substyles": {
+            "modern_pop": {
+                "id": "modern_pop",
+                "label": "Radio / Synth Pop",
+                "bpm": 118,
+                "half_time": False,
+                "preserve_default": 0.80,
+                "filter_sweep_default": 0.50,
+                "sidechain_default": 0.55,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.74,
+                "drum_feel": "modern_pop",
+                "bass_style": "pop_punch",
+                "pad_wash": 0.65,
+            },
+        },
+    },
+    "rnb": {
+        "id": "rnb",
+        "label": "R&B / Neo-Soul",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "neo_soul",
+        "default_bpm": 88,
+        "bpm_range": [70, 108],
+        "swing_pct": 18.0,
+        "bass_crossover_hz": 90,
+        "voicing_style": "neosoul_m9_11",
+        "drum_grid": {
+            "feel": "rnb_pocket",
+            "kick_beats": [0.0, 1.75, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [28, 48],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "color_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "neo_soul": {
+                "id": "neo_soul",
+                "label": "Smooth R&B / Neo-Soul",
+                "bpm": 88,
+                "half_time": False,
+                "preserve_default": 0.82,
+                "filter_sweep_default": 0.35,
+                "sidechain_default": 0.35,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [1, 4, 0, 5],
+                "prog_major": [1, 4, 0, 5],
+                "seventh": True,
+                "energy": 0.56,
+                "drum_feel": "rnb_pocket",
+                "bass_style": "rnb_smooth_glide",
+                "pad_wash": 0.72,
+            },
+        },
+    },
+    "funk": {
+        "id": "funk",
+        "label": "Funk / Disco",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "groove_funk",
+        "default_bpm": 112,
+        "bpm_range": [98, 126],
+        "swing_pct": 14.0,
+        "bass_crossover_hz": 95,
+        "voicing_style": "funk_dom9_stabs",
+        "drum_grid": {
+            "feel": "funk_16th",
+            "kick_beats": [0.0, 0.75, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [32, 56],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "color_fx"],
+            "pad": ["chords_pad", "filter_fx", "color_fx"],
+            "fx": ["filter_fx", "space_fx"],
+        },
+        "substyles": {
+            "groove_funk": {
+                "id": "groove_funk",
+                "label": "Pocket Funk / Nu-Disco",
+                "bpm": 112,
+                "half_time": False,
+                "preserve_default": 0.78,
+                "filter_sweep_default": 0.55,
+                "sidechain_default": 0.45,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 3, 0, 4],
+                "prog_major": [0, 3, 4, 3],
+                "seventh": True,
+                "energy": 0.78,
+                "drum_feel": "funk_16th",
+                "bass_style": "funk_slap_octave",
+                "pad_wash": 0.45,
+            },
+        },
+    },
+    "metal": {
+        "id": "metal",
+        "label": "Metal / Hard Rock",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "modern_metal",
+        "default_bpm": 148,
+        "bpm_range": [115, 190],
+        "swing_pct": 0.0,
+        "bass_crossover_hz": 110,
+        "voicing_style": "heavy_power_5th",
+        "drum_grid": {
+            "feel": "metal_double_kick",
+            "kick_beats": [0.0, 0.25, 0.5, 2.0, 2.25, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [45, 70],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "color_fx"],
+            "fx": ["color_fx", "space_fx"],
+        },
+        "substyles": {
+            "modern_metal": {
+                "id": "modern_metal",
+                "label": "Modern Metal / Heavy Rock",
+                "bpm": 148,
+                "half_time": False,
+                "preserve_default": 0.76,
+                "filter_sweep_default": 0.20,
+                "sidechain_default": 0.25,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 6, 1],
+                "prog_major": [0, 5, 6, 4],
+                "seventh": False,
+                "energy": 0.94,
+                "drum_feel": "metal_double_kick",
+                "bass_style": "metal_chug",
+                "pad_wash": 0.30,
+            },
+        },
+    },
+    "hiphop": {
+        "id": "hiphop",
+        "label": "Hip-Hop / Boom-Bap",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "classic_boombap",
+        "default_bpm": 92,
+        "bpm_range": [78, 106],
+        "swing_pct": 16.0,
+        "bass_crossover_hz": 90,
+        "voicing_style": "boombap_minor7_chops",
+        "drum_grid": {
+            "feel": "hiphop_boombap",
+            "kick_beats": [0.0, 1.75, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [30, 52],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "color_fx", "space_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "classic_boombap": {
+                "id": "classic_boombap",
+                "label": "Boom-Bap / Modern Hip-Hop",
+                "bpm": 92,
+                "half_time": False,
+                "preserve_default": 0.80,
+                "filter_sweep_default": 0.35,
+                "sidechain_default": 0.40,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 5, 3, 4],
+                "seventh": True,
+                "energy": 0.72,
+                "drum_feel": "hiphop_boombap",
+                "bass_style": "hiphop_808",
+                "pad_wash": 0.50,
+            },
+        },
+    },
 }
 
 ENGINE_MODES = ["daw_native", "hybrid", "audio_accompaniment"]
@@ -917,12 +1331,15 @@ def _build_palette_report(genre_id: str = "dubstep", daw_target: str = "studio")
 # 4. Remix Status
 # ---------------------------------------------------------------------------
 
-def get_remix_status(daw_name: str | None = None) -> dict[str, Any]:
+def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -> dict[str, Any]:
     """Return full remix capabilities, DAW gate status, genres, and synth palette."""
     allowed, active_daw = is_generative_allowed(daw_name)
     palette = scan_synth_palette()
     daw_target = "ableton" if active_daw == "live" else "studio"
-    palette_report = _build_palette_report("dubstep", daw_target)
+    gid = str(genre_id or "dubstep").strip().lower()
+    if gid not in GENRE_PROFILES:
+        gid = "dubstep"
+    palette_report = _build_palette_report(gid, daw_target)
     default_sub = GENRE_PROFILES["dubstep"]["substyles"]["melodic_chill"]
     return {
         "ok": True,
@@ -2582,6 +2999,100 @@ def _gen_dubstep_drums(
                 add(54, o + 3.0, 0.20, 42, jitter=2)
                 if rel_bar % 4 == 3:
                     add(37, o + 2.0, 0.20, 48, jitter=2)
+            elif feel == "rock_backbeat":
+                # Classic / Arena Rock: strong kick (0, 2, 2.5), cracking snare (1, 3), 8th hats + bar-4 tom fill
+                for kb in (0.0, 2.0, 2.5):
+                    add(36, o + kb, 0.30, 118 if kb == 0.0 else 108, jitter=2)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.28, 116, jitter=2)
+                for i in range(8):
+                    add(46 if i == 6 else 42, o + i * 0.5, 0.16, 84 if i % 2 == 0 else 66)
+                if rel_bar % 4 == 3:
+                    add(45, o + 3.25, 0.20, 102, jitter=2)
+                    add(43, o + 3.50, 0.20, 106, jitter=2)
+                    add(41, o + 3.75, 0.22, 112, jitter=2)
+            elif feel == "indie_alt":
+                # Alternative / Indie: syncopated kick (0, 1.5, 2.5), snare (1, 3) + ghost snare, driving 8th hats
+                for kb in (0.0, 1.5, 2.5):
+                    add(36, o + kb, 0.28, 112 if kb == 0.0 else 102, jitter=2)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.26, 110, jitter=2)
+                add(38, o + 3.75, 0.12, 48, jitter=2)
+                for i in range(8):
+                    add(46 if i in (2, 6) else 42, o + i * 0.5, 0.16, 78 if i % 2 == 0 else 60)
+            elif feel == "country_train":
+                # Country / Americana: steady 2-step kick (0, 2), snappy snare backbeat (1, 3) + train-beat ghost brushes
+                add(36, o + 0.0, 0.30, 108, jitter=2)
+                add(36, o + 2.0, 0.30, 106, jitter=2)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.24, 106, jitter=2)
+                for i in range(8):
+                    pos = i * 0.5 + (swing_16 if i % 2 == 1 else 0.0)
+                    if 0.0 <= pos < 4.0:
+                        add(42, o + pos, 0.14, 74 if i % 2 == 0 else 54)
+                        if i % 2 == 1:
+                            add(38, o + pos, 0.10, 42, jitter=2)
+            elif feel == "jazz_swing":
+                # Jazz / Swing: classic spang-a-lang ride (51), hi-hat chick on 2 & 4 (44), feathered kick + comping snare
+                for rp, rv in ((0.0, 84), (1.0, 88), (1.66, 72), (2.0, 84), (3.0, 88), (3.66, 74)):
+                    add(51, o + rp, 0.24, rv, jitter=3)
+                add(44, o + 1.0, 0.16, 78, jitter=2)
+                add(44, o + 3.0, 0.16, 78, jitter=2)
+                add(36, o + 0.0, 0.30, 68, jitter=3)
+                add(36, o + 2.0, 0.30, 64, jitter=3)
+                if rel_bar % 2 == 1:
+                    add(38, o + 2.66, 0.14, 56, jitter=3)
+            elif feel == "modern_pop":
+                # Modern Pop: crisp syncopated kick, tight snare/clap on 2 & 4, bright 16th hats
+                for kb in (0.0, 1.5, 2.0, 3.5):
+                    add(36, o + kb, 0.28, 118 if kb in (0.0, 2.0) else 102, jitter=1)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.24, 112, jitter=1)
+                    add(39, o + sb, 0.22, 104, jitter=1)
+                for i in range(16):
+                    add(46 if i in (6, 14) else 42, o + i * 0.25, 0.12, 76 if i % 4 == 0 else 54)
+            elif feel == "rnb_pocket":
+                # R&B / Neo-Soul: laid-back swung pocket kick, silky snare/rim on 2 & 4, swung 16th hats
+                add(36, o + 0.0, 0.34, 110, jitter=3)
+                add(36, o + 1.75 + swing_16, 0.28, 92, jitter=3)
+                add(36, o + 2.5, 0.30, 104, jitter=3)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.24, 98, jitter=2)
+                    add(37, o + sb, 0.18, 76, jitter=2)
+                for i in range(8):
+                    pos = i * 0.5 + (swing_16 * 1.3 if i % 2 == 1 else 0.0)
+                    if 0.0 <= pos < 4.0:
+                        add(42, o + pos, 0.14, 68 if i % 2 == 0 else 46)
+            elif feel == "funk_16th":
+                # Funk / Disco: syncopated 16th pocket kick, tight snare on 2 & 4 + ghost notes, 16th hats
+                for kb in (0.0, 0.75, 2.5):
+                    add(36, o + kb, 0.28, 118 if kb == 0.0 else 108, jitter=2)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.24, 114, jitter=2)
+                for gs in (1.75, 2.25, 3.75):
+                    add(38, o + gs, 0.10, 48, jitter=2)
+                for i in range(16):
+                    pos = i * 0.25 + (swing_16 if i % 2 == 1 else 0.0)
+                    add(46 if i in (6, 14) else 42, o + pos, 0.12, 82 if i % 4 == 0 else 56)
+            elif feel == "metal_double_kick":
+                # Metal / Hard Rock: driving double-kick bursts, aggressive snare (1, 3), crash/open hats
+                for kb in (0.0, 0.25, 0.5, 2.0, 2.25, 2.5):
+                    add(36, o + kb, 0.22, 122 if kb in (0.0, 2.0) else 112, jitter=1)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.28, 124, jitter=1)
+                for i in range(8):
+                    add(49 if (i == 0 and rel_bar % 2 == 0) else 46, o + i * 0.5, 0.22, 96 if i % 2 == 0 else 82)
+            elif feel == "hiphop_boombap":
+                # Hip-Hop / Boom-Bap: heavy swung kick (0, 1.75, 2.5), punchy boom-bap snare (1, 3), swung hats
+                add(36, o + 0.0, 0.34, 120, jitter=2)
+                add(36, o + 1.75 + swing_16, 0.28, 102, jitter=2)
+                add(36, o + 2.5, 0.32, 114, jitter=2)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.26, 116, jitter=2)
+                for i in range(8):
+                    pos = i * 0.5 + (swing_16 * 1.2 if i % 2 == 1 else 0.0)
+                    if 0.0 <= pos < 4.0:
+                        add(42, o + pos, 0.14, 76 if i % 2 == 0 else 54)
             else:
                 # Dubstep half-time kick on beat 1 (0.0) + syncopated ghost kick (1.5 or 3.25)
                 add(36, o, 0.35, 122, jitter=2)
@@ -3018,6 +3529,41 @@ def _gen_wobble_bass(
         elif bass_style == "deep_drone_sub":
             # Ambient cinematic lush drone bass
             notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.95, "vel": 72})
+        elif bass_style in ("rock_picked", "indie_driving"):
+            # Driving 8th-note rock / indie electric bass with root-5th turnaround
+            for i in range(8):
+                p = fifth_p if (bar_in_phrase == 3 and i >= 6) else base_p
+                notes.append({"pitch": p, "start": round(o + i * 0.5, 4), "dur": 0.44, "vel": 106 if i % 2 == 0 else 94})
+        elif bass_style == "country_root_fifth":
+            # Classic Country alternating root (beat 1) -> 5th (beat 3) two-beat bass
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.85, "vel": 100})
+            notes.append({"pitch": fifth_p, "start": round(o + 2.0, 4), "dur": 1.85, "vel": 96})
+        elif bass_style == "jazz_walking":
+            # Walking quarter-note jazz upright bassline (root -> 3rd -> 5th -> chromatic approach)
+            walk = [base_p, third_p, fifth_p, max(36, base_p - 1 if bar_in_phrase % 2 == 0 else fifth_p + 2)]
+            for i, p in enumerate(walk):
+                notes.append({"pitch": p, "start": round(o + i * 1.0, 4), "dur": 0.90, "vel": 92 if i in (0, 2) else 84})
+        elif bass_style == "pop_punch":
+            # Crisp syncopated modern pop bass
+            for st, dur, p, vel in [(0.0, 1.35, base_p, 108), (1.5, 0.45, fifth_p, 96), (2.0, 1.35, base_p, 106), (3.5, 0.45, oct_p, 100)]:
+                notes.append({"pitch": p, "start": round(o + st, 4), "dur": dur, "vel": vel})
+        elif bass_style == "rnb_smooth_glide":
+            # Smooth Neo-Soul / R&B pocket bass with subtle 5th pickup
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 2.35, "vel": 98})
+            notes.append({"pitch": fifth_p, "start": round(o + 2.5, 4), "dur": 1.35, "vel": 92})
+        elif bass_style == "funk_slap_octave":
+            # Syncopated slap/pop octave funk bassline
+            for st, dur, p, vel in [(0.0, 0.45, base_p, 114), (0.75, 0.35, oct_p, 106), (1.5, 0.40, fifth_p, 102), (2.5, 0.45, base_p, 112), (3.25, 0.35, oct_p, 108)]:
+                notes.append({"pitch": p, "start": round(o + st, 4), "dur": dur, "vel": vel})
+        elif bass_style == "metal_chug":
+            # Heavy palm-muted 8th-note chug locked to double kick
+            for i in range(8):
+                notes.append({"pitch": base_p, "start": round(o + i * 0.5, 4), "dur": 0.40, "vel": 118 if i in (0, 4) else 106})
+        elif bass_style == "hiphop_808":
+            # Punchy Boom-Bap / Hip-Hop bass locked to kick
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 1.65, "vel": 112})
+            notes.append({"pitch": base_p, "start": round(o + 1.75, 4), "dur": 0.65, "vel": 98})
+            notes.append({"pitch": fifth_p if bar_in_phrase == 3 else base_p, "start": round(o + 2.5, 4), "dur": 1.35, "vel": 108})
         else:  # aggressive_growl
             # Call-and-response wobble phrase locking to dynamic LFO steps
             notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.90, "vel": 118})
@@ -3922,6 +4468,15 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "synthwave": ("Synthwave Drums", "Analog Outrun Bass"),
         "trap": ("Trap Drums", "808 Glide Bass"),
         "ambient": ("Ambient Perc", "Cinematic Drone Bass"),
+        "rock": ("Rock Drums", "Rock Electric Bass"),
+        "alternative": ("Alternative Drums", "Indie Driving Bass"),
+        "country": ("Country Kit", "Country Bass"),
+        "jazz": ("Jazz Swing Kit", "Walking Jazz Bass"),
+        "pop": ("Pop Drums", "Modern Pop Bass"),
+        "rnb": ("R&B Pocket Kit", "Neo-Soul Bass"),
+        "funk": ("Funk Groove Kit", "Slap Octave Bass"),
+        "metal": ("Metal Double-Kick Kit", "Heavy Chug Bass"),
+        "hiphop": ("Hip-Hop Boom-Bap Kit", "Hip-Hop Bass"),
     }
     drums_track_name, bass_track_name = _GENRE_TRACK_NAMES.get(genre_id, ("Dubstep Drums", "Melodic Wobble Bass"))
 
@@ -4860,6 +5415,213 @@ _FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
             {
                 "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
                 "why": "Hard-hitting trap kick/snare transient snap.",
+                "params": [],
+            },
+        ],
+    },
+    "hiphop": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Bass XXL", "wolf-shaper", "ACE Compressor"],
+                "why": "Adds warm punchy boom-bap / 808 tube weight and mono-safe low end.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 38.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["FILT-R", "ValhallaSupermassive", "ACE EQ"],
+                "why": "Warm sampled-style tone shaping for Hip-Hop / Boom-Bap.",
+                "params": [],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
+                "why": "Classic dusty boom-bap drum smack and glue.",
+                "params": [],
+            },
+        ],
+    },
+    "rock": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Neural Amp Modeler", "wolf-shaper", "ACE Compressor"],
+                "why": "Adds gritty amp-like rock tube growl while keeping low end tight and mono.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 42.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["Neural Amp Modeler", "wolf-shaper", "ValhallaSupermassive", "ACE Compressor"],
+                "why": "Adds classic rock amp saturation, crunch, and arena room depth.",
+                "params": [{"match": "mix", "value": 0.22}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor", "ValhallaSupermassive"],
+                "why": "Punches up acoustic rock kick/snare snap with tight room glue.",
+                "params": [],
+            },
+        ],
+    },
+    "alternative": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "wolf-shaper", "ACE Compressor"],
+                "why": "Adds warm indie overdrive and crisp midrange pick definition.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 34.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Surge XT Effects", "ACE Reverb"],
+                "why": "Adds lush indie/shoegaze chorus and atmospheric spring/hall wash.",
+                "params": [{"match": "mix", "value": 0.34}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor"],
+                "why": "Tight, dry-to-roomy indie rock drum punch.",
+                "params": [],
+            },
+        ],
+    },
+    "country": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "ACE Compressor", "ACE EQ"],
+                "why": "Clean, warm, round country bass leveling with gentle tube warmth.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 20.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Dragonfly", "ACE Reverb", "ACE Compressor"],
+                "why": "Warm Nashville slapback/plate shimmer and acoustic sparkle.",
+                "params": [{"match": "mix", "value": 0.22}],
+            },
+        ],
+        "vocals": [
+            {
+                "candidates": ["ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
+                "why": "Natural warm plate reverb for upfront country vocals.",
+                "params": [{"match": "mix", "value": 0.18}],
+            },
+        ],
+    },
+    "jazz": {
+        "bass": [
+            {
+                "candidates": ["ACE Compressor", "BassRift", "ACE EQ"],
+                "why": "Warm acoustic upright-style low-end leveling and wood resonance.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 14.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["Dragonfly", "ValhallaSupermassive", "ACE Reverb"],
+                "why": "Intimate warm jazz club room ambience.",
+                "params": [{"match": "mix", "value": 0.20}],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["Dragonfly", "ValhallaSupermassive", "ACE Reverb"],
+                "why": "Warm jazz club room for piano/Rhodes comping.",
+                "params": [{"match": "mix", "value": 0.22}],
+            },
+        ],
+    },
+    "pop": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "GATE-12", "ACE Compressor"],
+                "why": "Radio-ready tight mono sub + clean pop bass presence.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 28.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "GATE-12", "ACE Compressor"],
+                "why": "Glossy modern pop width and clean rhythmic pocket.",
+                "params": [{"match": "mix", "value": 0.24}],
+            },
+        ],
+        "vocals": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
+                "why": "Bright modern pop vocal sheen & air.",
+                "params": [{"match": "mix", "value": 0.20}],
+            },
+        ],
+    },
+    "rnb": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "ACE Compressor"],
+                "why": "Silky, deep neo-soul warm low end with smooth mono foundation.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 24.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["ValhallaSupermassive", "Surge XT Effects", "ACE Reverb"],
+                "why": "Lush neo-soul chorus & silky stereo room.",
+                "params": [{"match": "mix", "value": 0.30}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Surge XT Effects", "ACE Reverb"],
+                "why": "Warm glassy R&B guitar chorus & space.",
+                "params": [{"match": "mix", "value": 0.26}],
+            },
+        ],
+    },
+    "funk": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "FILT-R", "ACE Compressor"],
+                "why": "Tight, punchy funk bass compression + resonant envelope bite.",
+                "params": [{"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 0.0}, {"match": "amount_heat", "value": 30.0}, {"match": "mono_safe_bass", "value": 100.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["FILT-R", "Surge XT Effects", "ACE Compressor"],
+                "why": "Funky auto-filter / phaser groove & crisp 16th-note transient snap.",
+                "params": [],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor"],
+                "why": "Tight dry pocket funk drum snap.",
+                "params": [],
+            },
+        ],
+    },
+    "metal": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Neural Amp Modeler", "wolf-shaper"],
+                "why": "Split-band metal bass grit: clean mono sub + aggressive distorted top clank.",
+                "params": [{"match": "freq_split", "value": 180.0}, {"match": "enable_heat", "value": 100.0}, {"match": "type_heat", "value": 2.0}, {"match": "amount_heat", "value": 58.0}, {"match": "mono_safe_bass", "value": 100.0}, {"match": "demud_merge", "value": 45.0}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["Neural Amp Modeler", "wolf-shaper", "ACE EQ"],
+                "why": "High-gain metal amp saturation and tight midrange aggression.",
+                "params": [],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
+                "why": "Explosive modern metal kick click and snare crack.",
                 "params": [],
             },
         ],
