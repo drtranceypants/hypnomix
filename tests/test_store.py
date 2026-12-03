@@ -1897,7 +1897,7 @@ vm.runInNewContext(code + '\\n' + driver, ctx);
 console.log(ctx.__result);
 """
             r = subprocess.run(
-                ["node", "-e", probe],
+                ["node", "-"], input=probe,                                  # on stdin: a long script is too long for a Windows command line
                 capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
             )
             out = json.loads(r.stdout.strip())

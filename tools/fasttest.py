@@ -140,7 +140,10 @@ def changed_tests(base, files):
 
 # ------------------------------------------------------------------ running a group
 PYTEST_LINE = re.compile(r"^(tests/test_\w+\.py)::(\S.*?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
-UNIT_LINE = re.compile(r"\((tests\.test_\w+)[\w.]*\)?.*\.\.\. (ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)\s*$")
+# The result of one test (unittest -v). Usually it ends the line that names the test ("name (tests.test_x.C.name) ... ok"), but a test that
+# prints puts its own text between the two ("name (id) ... " / "sections: [...]" / "ok"), so the result may also stand alone on a line.
+UNIT_RESULT = re.compile(r"(?:\.\.\. |^)(ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$")
+UNIT_RAN = re.compile(r"^Ran (\d+) tests? in ")
 UNIT_ID = re.compile(r"\((tests\.test_\w+[\w.]*)\)")
 
 
@@ -177,6 +180,16 @@ def command(runner, files):
 
 
 def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files):
+    """run_group_inner, but a crash of this reader is a failure in the summary, never a silent pass."""
+    try:
+        run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files)
+    except Exception as e:                                  # noqa: BLE001
+        import traceback
+        g.failures.append(f"{g.name}::(fasttest itself failed: {e!r}) " + traceback.format_exc().replace("\n", " | "))
+        g.counts["failed"] += 1
+
+
+def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files):
     scratch = scratch_root / g.name
     scratch.mkdir(parents=True, exist_ok=True)
     env = child_env(scratch, numba_dir, numba_dir.parent / "matplotlib")
@@ -184,6 +197,7 @@ def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files):
     t0 = time.time()
     cur, cur_t = None, t0
     seen = set()
+    ran = None                     # unittest's own count ("Ran N tests"), to compare with the results this reader found
 
     def finish(f, now):
         nonlocal cur
@@ -209,11 +223,14 @@ def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files):
                 mi = UNIT_ID.search(line)
                 if mi:
                     last_id = mi.group(1)
-                mu = UNIT_LINE.search(line)
+                mr = UNIT_RAN.match(line)
+                if mr:
+                    ran = int(mr.group(1))
+                mu = UNIT_RESULT.search(line) if last_id else None
                 if mu and last_id:
                     f, test = last_id.split(".")[1] + ".py", last_id
-                    status = {"ok": "PASSED", "FAIL": "FAILED", "ERROR": "ERROR"}.get(mu.group(2), "SKIPPED")
-                    if mu.group(2) in ("expected failure",):
+                    status = {"ok": "PASSED", "FAIL": "FAILED", "ERROR": "ERROR"}.get(mu.group(1), "SKIPPED")
+                    if mu.group(1) in ("expected failure",):
                         status = "PASSED"
                     last_id = None
             if f is None:
@@ -229,8 +246,13 @@ def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files):
             else:
                 g.counts["failed"] += 1
                 g.failures.append(f"{f}::{test}")
+        proc.stdout.close()
         g.rc = proc.wait()
     finish(cur, time.time())
+    counted = sum(g.counts.values())
+    if ran is not None and counted != ran:             # a result line this reader did not see (or saw twice): never pass quietly
+        g.failures.append(f"{g.name}::(unittest ran {ran} tests but {counted} results were read; see {g.logfile})")
+        g.counts["failed"] += 1
     for f in g.files:                                      # a file that never reported (it crashed on import or the child died)
         if f not in seen:
             g.failures.append(f"{f}::(no test of this file reported; see {g.logfile})")

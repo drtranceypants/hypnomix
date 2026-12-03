@@ -556,7 +556,7 @@ class FindingIt(Base):
             self.assertEqual(DW.find_engine(), override)                           # a developer's override wins
         c = Path(self.td.name).resolve() / "Hypnomix.app" / "Contents"
         py = c / "Resources" / "python" / "bin" / "python3"
-        bundled = c / "Resources" / "engine" / "bin" / "hypnomix-engine"
+        bundled = c / "Resources" / "engine" / "bin" / DW.NAME
         with mock.patch.object(DW.sys, "executable", str(py)):
             cand = DW.candidates()
             self.assertEqual(cand[0], prog)                                         # the add-on before the bundle

@@ -593,7 +593,7 @@ class OneNamePerPlatform(Base):
         with tempfile.TemporaryDirectory() as td:
             app = Path(td).resolve() / "Hypnomix.app"
             py = app / "Contents" / "Resources" / "python" / "bin" / "python3"
-            kit = app / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine"
+            kit = app / "Contents" / "Resources" / "engine" / "bin" / daw.NAME
             kit.parent.mkdir(parents=True)
             kit.write_text("#!/bin/sh\n", encoding="utf-8")
             kit.chmod(0o755)
