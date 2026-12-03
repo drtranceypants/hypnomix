@@ -78,6 +78,8 @@
     if (tag === 'CANVAS') return true;
     return !!(el.dataset && el.dataset.tabSurface);
   };
+  /* a crash autosave waits while the transport plays or records, unless the engine has session_autosave (0.4.0: safe during playback) */
+  HX.autosaveWaitsForTransport = (T, toolList) => !!(T && (T.playing || T.recording)) && !(Array.isArray(toolList) && toolList.includes('session_autosave'));
   const emitWarned = new Set();
   const emitSafe = (ev, f, args) => {
     try { f(...args); } catch (err) {

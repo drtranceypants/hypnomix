@@ -4073,7 +4073,7 @@
   async function maybeRunAutosave() {
     if (!HX.api.inApp || autosaveSec <= 0 || autosaveBusy || watchEngine.busy) return;
     if (!HX.mcp.connected || !HX.dirty || HX.dragging) return;
-    if (HX.T && (HX.T.playing || HX.T.recording)) return;   /* never stall the engine's main thread mid-playback */
+    if (HX.autosaveWaitsForTransport(HX.T, HX.mcp.tools)) return;   /* older engines: never stall the main thread mid-playback; session_autosave is safe while playing */
     const now = Date.now();
     if (now - lastAutosaveRunAt < autosaveSec * 1000) return;
     autosaveBusy = true;
