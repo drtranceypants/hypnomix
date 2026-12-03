@@ -80,6 +80,21 @@ def safe(name):
     return re.sub(r'[\\/:*?"<>|]', "-", name).strip() or "song"
 
 
+def _windows():
+    return os.name == "nt"
+
+
+def split_options(text):
+    """The words of the options box of a tool form. POSIX rules everywhere except Windows, where a backslash is part
+    of a path and not an escape: there only double quotes group words and they are not kept ("C:\\My Song\\x.als"
+    is one word, C:\\My Song\\x.als). An unclosed quote raises ValueError, as shlex does."""
+    if not _windows():
+        return shlex.split(text)
+    if text.count('"') % 2:
+        raise ValueError("No closing quotation")
+    return [w.replace('"', "") for w in re.findall(r'(?:[^\s"]|"[^"]*")+', text)]
+
+
 def need(body, *keys):
     """The request must carry each of these as non-empty text: or a plain sentence (a 400), never a Python KeyError."""
     for k in keys:
@@ -2034,11 +2049,43 @@ def state_reply(state, had=None):
 
 
 GZIP_MIN = 4096                                   # a smaller answer is not worth compressing
-GZIP_TYPES = ("application/json", "text/javascript", "text/css", "text/plain")
+GZIP_TYPES = ("application/json", "text/javascript", "text/css", "text/plain", "text/html", "image/svg+xml")
 
 
 def is_text_type(ctype):
     return str(ctype or "").split(";")[0].strip().lower() in GZIP_TYPES
+
+
+STATIC_TYPES = ("text/javascript", "application/javascript", "text/css")
+
+
+def static_etag(path, code, ctype, body, extra, gzipped):
+    """The strong ETag (a hash of the file's bytes) for a page's own script, style sheet or picture, else None.
+    Pages (HTML, which carry the per-start token), every /api/ answer and anything with a Cache-Control of its own
+    (other than no-cache) are left out: they stay no-store. The hash changes with the content, so an update shows at once."""
+    p = urlparse(path).path
+    if code != 200 or p.startswith("/api/") or p in ("/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/"):
+        return None
+    base = str(ctype or "").split(";")[0].strip().lower()
+    if base not in STATIC_TYPES and not base.startswith(("image/", "font/")):
+        return None
+    for k, v in (extra or {}).items():
+        if k.lower() in ("content-range", "set-cookie", "content-encoding") or (k.lower() == "cache-control" and str(v).strip() != "no-cache"):
+            return None
+    import hashlib
+    h = hashlib.blake2b(bytes(body), digest_size=16).hexdigest()
+    return '"%s%s"' % (h, "-gz" if gzipped else "")
+
+
+def static_unchanged(header, etag):
+    """Does an If-None-Match header name this ETag (or *)?"""
+    if not header:
+        return False
+    for part in str(header).split(","):
+        part = part.strip()
+        if part == "*" or part == etag or (part.startswith("W/") and part[2:] == etag):
+            return True
+    return False
 
 
 def gzip_body(body, ctype, accept):
@@ -2137,6 +2184,15 @@ def make_handler(port):
             packed = None
             if code == 200 and not any(k.lower() in ("content-encoding", "content-range") for k in (extra or {})):
                 packed = gzip_body(body, ctype, self.headers.get("Accept-Encoding"))
+            etag = static_etag(self.path, code, ctype, body, extra, packed is not None) if self.command == "GET" else None
+            if etag and static_unchanged(self.headers.get("If-None-Match"), etag):
+                self.send_response(304)                  # the browser's copy is the file: no body
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Vary", "Accept-Encoding")
+                self._nonce = nonce
+                self.end_headers()
+                return
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             if packed is not None:                      # a big text answer, to a browser that said it takes gzip
@@ -2145,7 +2201,12 @@ def make_handler(port):
             if is_text_type(ctype):
                 self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if etag:                                    # a page's own script, style or picture: kept, but asked about every time
+                self.send_header("ETag", etag)
+            if not any(k.lower() == "cache-control" for k in (extra or {})) and not etag:
+                self.send_header("Cache-Control", "no-store")
+            elif etag and not any(k.lower() == "cache-control" for k in (extra or {})):
+                self.send_header("Cache-Control", "no-cache")
             self._nonce = nonce
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
@@ -2293,7 +2354,7 @@ def make_handler(port):
                     r = AL.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
-                if u.path in ("/wiki.js", "/api/wiki", "/api/wiki/article") or u.path.startswith("/wiki/assets/"):
+                if u.path in ("/wiki.js", "/api/wiki", "/api/wiki/index", "/api/wiki/search", "/api/wiki/article") or u.path.startswith("/wiki/assets/"):
                     from hypnomix.app import wiki as WK             # the Wiki tab: the site's articles, offline
                     r = WK.handle_get(u.path, q, self.headers)
                     if r:
@@ -2734,7 +2795,7 @@ def make_handler(port):
                     if not isinstance(body.get("cmd"), str) or body["cmd"] not in cli.COMMANDS or body["cmd"] in HIDDEN:
                         return self.send(400, {"error": "unknown command"})
                     try:
-                        argv = [body["cmd"]] + shlex.split(str(body.get("args", "")))
+                        argv = [body["cmd"]] + split_options(str(body.get("args", "")))
                     except ValueError:
                         return self.send(400, {"error": "the options have a quote that is never closed"})
                     run_job("tool", f"hypnomix {body['cmd']}", [(body["cmd"], argv, True)])

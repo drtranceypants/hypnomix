@@ -273,7 +273,7 @@ What `fix` checks itself, and stops on:
 | check | what happens |
 |---|---|
 | the set was saved again after the scan | stops; re-scan (or `--stale-ok` if you know the change is unrelated) |
-| the output name already exists, or is the original | stops; nothing is ever overwritten |
+| the output name already exists, or is the original | stops; nothing is ever overwritten. The single-tool commands that write a set swap it in whole, and keep a file already under that name as `NAME.prev` |
 | a repaired copy of a recording would take the name of one already in `fixed/` | it gets a number (`Harmony (dehiss 2).wav`); the earlier file is left as it is |
 | an approved finding has no step in `fix` | listed under FAILED with what to do, exit code 1; nothing is logged as a version if nothing was written |
 | an id was recorded as skip or change | stops; record the new decision first |

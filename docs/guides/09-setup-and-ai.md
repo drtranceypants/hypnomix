@@ -48,7 +48,9 @@ Intel" is Intel.
 The installed app tells you when a new version is out: a banner at the top says what's new, with **Update
 now**. The app downloads the new installer, checks its SHA-256 fingerprint against the one published with the
 release (a mismatch is deleted, never installed), and with **Install and restart** it closes, puts the new
-version in place and opens again. Your songs, settings and keys stay as they are.
+version in place and opens again. Your songs, settings and keys stay as they are. On Windows, if the installer
+fails, HypnoMix does not open a half-installed app: a message names the downloaded installer so you can run it
+again. An offered version that is not newer than the one you have is refused.
 
 - It checks GitHub once a day at most. Click the version number at the top right to check now, or to switch
   the daily check off.
@@ -286,7 +288,7 @@ Assistant and the Listener are already included. In a source install the same bu
 ## Connecting Ableton Live
 
 The setup's **Ableton Live** step copies the AbletonOSC remote script into Live's User Library (a different copy
-already there is backed up first). Then **restart Live** and choose **Settings → Link, Tempo & MIDI → Control
+already there is backed up first, in the HypnoMix folder under `backups`, never inside Live's folder). Then **restart Live** and choose **Settings → Link, Tempo & MIDI → Control
 Surface: AbletonOSC**. Scanning set files works without it; reading and controlling the open set needs it.
 REAPER needs nothing installed: see the guide "HypnoMix in REAPER". HypnoMix Studio sessions are read without it too; HypnoMix Studio itself is the add-on described at the top of this guide.
 

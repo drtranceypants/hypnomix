@@ -113,7 +113,7 @@ sandbox.HX = {
     has: (name) => name === 'engine_get_latency' || name === 'session_get_info',
     call: async (name) => {
       mcpCalls.push(name);
-      if (name === 'engine_get_latency') return { dspLoad: 0.68, xruns: 2 };
+      if (name === 'engine_get_latency') return { dspLoad: 68, xruns: 2 };
       return {};
     },
   },
@@ -140,9 +140,9 @@ const cm = sandbox.HX.cpuMeter;
   out.demoPct = cm.state().pct;
   out.demoMode = cm.state().mode;
 
-  // Fractional dspLoad + meter-frame
+  // dspLoad is a percent + meter-frame
   sandbox.HX.mcp.connected = true;
-  sandbox.HX.emit('meter-frame', { dspLoad: 0.42, xruns: 0 });
+  sandbox.HX.emit('meter-frame', { dspLoad: 42, xruns: 0 });
   out.streamNormal = {
     pct: els['#cpuPct'].textContent,
     bar: els['#cpuBar'].style.width,
@@ -178,7 +178,7 @@ const cm = sandbox.HX.cpuMeter;
 
   // Clear again, same xrun count should not re-latch
   els['#cpuDisk'].click();
-  cm.ingest({ dspLoad: 0.25, xruns: 2 }, 'stream');
+  cm.ingest({ dspLoad: 25, xruns: 2 }, 'stream');
   out.sameXrunsNoRelatch = els['#cpuDisk'].classList.contains('overload');
 
   console.log(JSON.stringify(out));

@@ -606,7 +606,11 @@ class Environment(unittest.TestCase):
 
     def test_a_workflow_runs_this_suite_on_the_pythons_the_package_supports(self):
         wf = read(".github/workflows/tests.yml")
-        self.assertIn("unittest discover -s tests", wf)
+        # the suite runs through tools/fasttest.py (the same tests as `unittest discover -s tests`), in as many slices as the matrix lists
+        self.assertIn("tools/fasttest.py --runner unittest", wf)
+        n = re.search(r"shard:\s*\[([^\]]*)\]", wf).group(1).replace(" ", "").split(",")
+        self.assertEqual(n, [str(i) for i in range(1, len(n) + 1)], "the shard numbers must be 1..n")
+        self.assertIn(f"--shard ${{{{ matrix.shard }}}}/{len(n)}", wf, "every slice must be run, and each of the n slices named")
         self.assertRegex(wf, r"(?m)^\s*push:")
         self.assertRegex(wf, r"(?m)^\s*pull_request:")
         oldest = re.search(r'requires-python\s*=\s*">=(\d+\.\d+)"', read("pyproject.toml")).group(1)

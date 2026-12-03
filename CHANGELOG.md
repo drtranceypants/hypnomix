@@ -1,0 +1,92 @@
+# Changelog
+
+All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the version numbers follow [Semantic Versioning](https://semver.org/).
+
+## [1.0.1] - 2026-12-03
+
+A reliability release. It adds safer saving, a sturdier HypnoMix Studio engine and fixes found by a full review of 1.0.0.
+
+### Fixed
+
+- Sets that HypnoMix writes are saved safely: a crash or a full disk can no longer leave half a file. An older file with the same name is kept as `.prev`, and the set you started from is never written over.
+- Every set HypnoMix writes now gets the same Live version check, not only the first.
+- `render` keeps the pitch of looped clips with several warp markers, on a computer without Rubber Band and when Rubber Band fails. A clip that still cannot is named in the render report.
+- Scans no longer crash with exit 139 when several commands run together. Compiled code is cached once per library version, one command writes it at a time, a command that crashes is run once more, and one that hangs is stopped after an hour.
+- Studio crash autosave now saves for real. It writes a checked file, says "Autosaved" only when the file exists, and is offered when the engine starts again. Slow tools get 35 seconds before they time out.
+- The Studio CPU meter shows a percent, not 100 times too much, and shows a count of dropouts next to it.
+- Studio says why the engine stopped, keeps recovered work marked as unsaved, and never offers the same work twice.
+- Studio text prompts work in the Mac app. Tab switches views only when no field is focused. A broken panel no longer stops the others from updating. The metronome stays in time.
+- The app's pages load faster and show clear "stopped" and "restarted" banners and an error state per tab.
+- The Entrancer in HypnoMix Studio no longer clicks when its filters, delay or reverb change.
+- Entrancer for REAPER: the reverb never adds gain, the output has a soft ceiling at 0 dBFS, and bar length follows the time signature.
+- Turnaround for REAPER: a preset applies only when you move the Preset slider, not when a project loads. Buffers follow the sample rate, and 3/4 and 6/8 work.
+- HypnoMix Main for REAPER shows integrated loudness and true peak.
+- The Live remote script is sturdier: it limits its work per tick, keeps running after an error, and answers the program that asked.
+- Windows: if the installer fails, HypnoMix does not open a half-installed app, and an offered version that is not newer is refused. Backups of the Live remote script are kept in the HypnoMix folder, not in Live's.
+
+### Changed
+
+- The wiki now includes the changelog and the security notes, and its links from the docs to the guides work.
+- Publishing a release now checks that the tests and installers passed for that commit.
+
+### Added
+
+- DJ Mode: a Wet/Dry level for each knob, with recommended starting values, and Slow-Mo refinements.
+- Wiki articles for the tempo follower and the Live chat device.
+- Studio's browser lists External Projects from other DAWs, linked or copied.
+- The Studio assistant panel can be resized by dragging.
+- A security policy and a licence list for the bundled libraries.
+
+### Studio engine 0.4.0 (Apple-silicon Macs only)
+
+- Before the engine stops by itself (device lost, sample-rate change, a hung plug-in, an error), it writes a recovery copy. Your unsaved work is back when it restarts.
+- Autosave now runs during playback too.
+- A very long track name no longer crashes the engine, and a tool that fails now answers with an error instead of taking the engine down.
+- CPU load and the dropout count are reported to the app.
+- Looped MPE notes no longer stick or keep old expression when a loop wraps.
+- A metronome and count-in.
+- MIDI note add and edit, MIDI controllers, pitch bend and pressure, and MIDI file import.
+- Session templates, Save As that leaves linked audio where it is, and time insert and delete.
+- Region tools: rename, reverse, slip, consolidate and track delay.
+- Plug-in presets: list, load and save. Track gain in dB.
+- A map of how each plug-in format reads per-note expression.
+- Moving or switching off the loop while playing no longer leaves stuck or doubled MIDI notes, and notes you are playing live are not cut when the loop wraps.
+- Editing a session from the assistant or the app while it plays is safer: every edit now runs on the engine's main thread.
+- Audio meters and devices that are removed are no longer freed while the audio thread may still use them.
+
+### Known limits
+
+- The installers are not code-signed. See the release notes for how to open the app.
+- Studio's engine 0.4.0 is for Apple-silicon Macs only. Intel Macs and Windows keep HypnoMix Standalone.
+- Without Rubber Band, hits on clips with several warp markers can land up to about 15 ms off. The pitch is kept.
+- The REAPER JSFX changes and the Live remote script changes were checked by tests and models, not all by ear in the DAW.
+
+## [1.0.0] - 2026-12-02
+
+- DJ Mode drives the real HypnoMix Entrancer Lua plug-in, with Turnaround presets and Fill Now in the Browser.
+- HypnoMix Studio gets an Arranger panel and an assistant tool that drives it.
+- Importing a Live set now carries Compressor, Delay, Echo, Reverb, Channel EQ, Gate, Multiband, Auto Filter, Chorus and racks, and the default drum kit plays.
+- Loop sets find song parts, fill 8-scene rows, and score tune and timing.
+- Studio settings, reactive stock visualisers, an opt-in generative music mode and a low-latency mode.
+- Review offers several AI Listeners, with the Hybrid listener as the default, and per-model reports.
+- Studio gets clip and MIDI editors, a Session mixer, marquee selection and a 145% default zoom.
+- The installed AI CLI provider supports the Antigravity (Neon) CLI.
+- Mac app: live engine fixes and a WKWebView test harness.
+- Publishing a release checks the publisher signature before the draft goes public.
+
+## [0.4.5] - 2026-11-29
+
+- Version bump.
+
+## [0.4.4] - 2026-11-29
+
+- Version bump.
+
+## [0.4.3] - 2026-11-29
+
+- Engine 0.3.0 manifest for Apple silicon updated, with sfizz.lv2 included.
+
+## [0.4.2] - 2026-11-27
+
+- Automation and tempo round, harmony tools, top bar; engine 0.2.0.

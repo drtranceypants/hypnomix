@@ -68,6 +68,19 @@ MAX_RESTARTS = 3                 # within RESTART_WINDOW seconds; then it stays 
 RESTART_WINDOW = 60.0
 READY_TIMEOUT = 120.0            # a big session can take a while to load
 RPC_TIMEOUT = 8.0
+# Tools the engine itself waits on for up to 30 s (its UI-thread hand-off), and the ones that first let queued changes
+# settle for up to 10 s: the app waits a little longer than the engine, so it never reports a failure for work that
+# then completes (and a retry never does it twice).
+SLOW_TOOL_TIMEOUT = 35.0
+SLOW_EXPORT_TIMEOUT = 45.0     # 10 s of settling + the 30 s wait
+SLOW_TOOLS = {
+    "track_remove": SLOW_TOOL_TIMEOUT, "plugin_remove": SLOW_TOOL_TIMEOUT, "comp_range": SLOW_TOOL_TIMEOUT,
+    "group_create": SLOW_TOOL_TIMEOUT, "group_add": SLOW_TOOL_TIMEOUT, "group_remove": SLOW_TOOL_TIMEOUT,
+    "group_delete": SLOW_TOOL_TIMEOUT,
+    "session_export_mix": SLOW_EXPORT_TIMEOUT, "stems_export": SLOW_EXPORT_TIMEOUT, "track_bounce": SLOW_EXPORT_TIMEOUT,
+    "track_freeze": SLOW_EXPORT_TIMEOUT,
+}
+AUTOSAVE_TOOLS = ("session_autosave", "session_quick_snapshot")   # tried in this order, once per engine connection
 ENGINE_DIRTY_TTL = 2.0         # how old the engine's own unsaved flag may be (the page polls GET /api/daw/state; Stop and quit read it too)
 ENGINE_DIRTY_TIMEOUT = 3.0     # how long a look at it may take (an engine busy exporting keeps the last answer)
 
@@ -624,6 +637,146 @@ def autosave_clear(session_path=None):
             pass
 
 
+def pending_path_for(session_path):
+    """The engine's own recovery copy (<SessionDir>/<Stem>.pending), or None."""
+    ap = autosave_path_for(session_path)
+    return ap.parent / (ap.name[:-len(".autosave.ardour")] + ".pending") if ap is not None else None
+
+
+def recovery_choice(session_path):
+    """Which copy of unsaved work wins when both the engine's recovery copy (.pending) and the app's autosave exist:
+    "pending" (the engine loads it by itself on its next start), "autosave" (the app offers it), or None. The newest
+    valid copy wins: the autosave only beats the .pending when it is more than 2 s newer. A copy that is not valid
+    XML, or older than the saved file, is not a copy."""
+    ap = autosave_path_for(session_path)
+    pp = pending_path_for(session_path)
+    if ap is None or pp is None:
+        return None
+    try:
+        main = ap.parent / (ap.name[:-len(".autosave.ardour")] + ".ardour")
+        m_mt = main.stat().st_mtime if main.is_file() else 0.0
+        a_mt = ap.stat().st_mtime if autosave_file_ok(ap) else 0.0
+        p_mt = pp.stat().st_mtime if autosave_file_ok(pp) else 0.0
+    except OSError:
+        return None
+    a_ok, p_ok = a_mt > m_mt + 2.0, p_mt >= m_mt - 2.0 and p_mt > 0
+    if p_ok and not (a_ok and a_mt > p_mt + 2.0):
+        return "pending"
+    return "autosave" if a_ok else None
+
+
+EXIT_CAUSES = {3: "The audio device was disconnected.", 4: "The audio device changed its sample rate.",
+               9: "The engine hit a fatal error.", 70: "The engine hit an unexpected error.",
+               75: "A plug-in hung the audio thread."}
+EXIT_LINE = re.compile(r"hypnomix-engine exiting with code (\d+)")
+CRASH_LINE = re.compile(r"hypnomix-engine crashed: signal (\d+)")
+
+
+def exit_cause(code, line_code=None, signal_no=None):
+    """The plain cause of an engine stop (the exit code, or the signal it died by) -> sentence, or "" when unknown."""
+    if signal_no is None and isinstance(code, int) and code < 0:
+        signal_no = -code
+    if signal_no:
+        return f"The engine crashed (signal {signal_no})."
+    return EXIT_CAUSES.get(line_code if line_code is not None else code, "")
+
+
+def restart_notice(cause, choice, lost, autosave_mtime=0.0):
+    """What the person is told after the engine stopped by itself and was started again. Never says work was lost
+    when a recovery copy exists; says what was recovered, and from where."""
+    head = (cause + " ") if cause else "The engine stopped and was started again. "
+    if choice == "pending":
+        if "crashed" in (cause or "") or not cause:      # a crash writes nothing as it dies: the copy is the last autosave
+            return head + ("Your unsaved work up to the last autosave is back; anything after that may be missing. "
+                           "Save (Ctrl/Cmd+S) to keep it.")
+        return head + "Your unsaved work was kept and is back. Save (Ctrl/Cmd+S) to keep it."
+    if choice == "autosave":
+        when = time.strftime("%H:%M", time.localtime(autosave_mtime)) if autosave_mtime else "earlier"
+        return head + f"Your newest autosave (from {when}) can be restored with Restore Unsaved Changes."
+    return LOST_NOTICE if lost else ""       # no recovery copy: say plainly it was lost, or say nothing when nothing was unsaved
+
+
+def autosave_file_ok(p):
+    """Is `p` a session file the engine could open: it exists, is not empty, and starts like a session's XML."""
+    try:
+        p = Path(p)
+        if not p.is_file() or p.stat().st_size <= 0:
+            return False
+        with open(p, "rb") as f:
+            head = f.read(4096)
+        return b"<Session" in head or b"<?xml" in head
+    except OSError:
+        return False
+
+
+_NO_TOOL = re.compile(r"unknown tool|no such tool|tool not found|method not found|not available|-32601|not implemented", re.I)
+
+
+def _tool_text(res):
+    return ((res.get("content") or [{}])[0].get("text") or "") if isinstance(res, dict) else ""
+
+
+def autosave_write(main_p, auto_p):
+    """Write the engine's CURRENT state to auto_p without touching the saved main session. Returns a dict: saved True
+    (a file with the edits was verified written), or saved False with a reason ("exporting", "engine_cannot_autosave",
+    "autosave_failed"). The tool that works is found once per engine connection (session_autosave, then
+    session_quick_snapshot, which writes <time>.ardour beside the session and leaves the open session as it was) and
+    remembered. The stale saved file is never copied in its place."""
+    started = time.time()
+    url = ENGINE.url() if hasattr(ENGINE, "url") else None
+    probe = getattr(ENGINE, "_autosave_probe", None)
+    if not (isinstance(probe, tuple) and probe[0] == url):
+        probe = (url, "")                                  # "" not tried yet
+    known = probe[1]
+    if known == "none":
+        return {"saved": False, "reason": "engine_cannot_autosave"}
+    tools = [known] if known else list(AUTOSAVE_TOOLS)
+    missing = 0
+    failed = False
+    for tool in tools:
+        args = {"path": str(auto_p)} if tool == "session_autosave" else {"switchToSnapshot": False}
+        try:
+            res = ENGINE.call("tools/call", {"name": tool, "arguments": args}, timeout=30) or {}
+            txt = _tool_text(res) if res.get("isError") else ""
+            is_err = bool(res.get("isError"))
+        except Exception as e:
+            txt, is_err = str(e), True
+        if is_err:
+            if "-32003" in txt or "export" in txt.lower():
+                return {"saved": False, "reason": "exporting"}
+            if _NO_TOOL.search(txt):
+                missing += 1
+            else:
+                failed = True
+            continue
+        if tool == "session_autosave":
+            written = Path(auto_p)
+        else:
+            sc = res.get("structuredContent") if isinstance(res, dict) else None
+            name = (sc or {}).get("snapshotName") if isinstance(sc, dict) else None
+            written = Path(main_p).parent / f"{name}.ardour" if isinstance(name, str) and name and "/" not in name and "\\" not in name else None
+        if written is None or not autosave_file_ok(written) or written.stat().st_mtime < started - 1.0:
+            failed = True                                  # said yes, but no file with the edits is there: not saved
+            continue
+        if tool != "session_autosave":
+            try:
+                os.replace(str(written), str(auto_p))
+                for extra in (str(written) + ".bak", str(written) + ".pending"):
+                    Path(extra).unlink(missing_ok=True)
+            except OSError:
+                failed = True
+                continue
+        if not autosave_file_ok(auto_p):
+            failed = True
+            continue
+        ENGINE._autosave_probe = (url, tool)
+        return {"saved": True, "tool": tool}
+    if missing == len(tools) and not failed:
+        ENGINE._autosave_probe = (url, "none")
+        return {"saved": False, "reason": "engine_cannot_autosave"}
+    return {"saved": False, "reason": "autosave_failed"}
+
+
 def autosave_info(session_path=None):
     """Current crash-autosave configuration and recovery status (stat-only, zero engine calls)."""
     interval_sec = autosave_interval_sec()
@@ -642,13 +795,14 @@ def autosave_info(session_path=None):
             pass
     recovery_available = False
     recovery_mtime = 0.0
-    if main_p is not None and auto_p is not None and main_p.is_file() and auto_p.is_file():
+    if main_p is not None and auto_p is not None and main_p.is_file() and autosave_file_ok(auto_p):
         try:
             a_mt = float(auto_p.stat().st_mtime)
             m_mt = float(main_p.stat().st_mtime)
             recovery_mtime = a_mt
-            if a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False):
-                recovery_available = True
+            if (a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False)
+                    and not getattr(ENGINE, "_pending_expected", False) and not getattr(ENGINE, "_pending_loaded", False)):
+                recovery_available = True      # (not when the engine loads its own newer .pending copy: one offer, never two)
         except OSError:
             pass
     return {
@@ -657,7 +811,9 @@ def autosave_info(session_path=None):
         "recovery_path": str(auto_p) if (auto_p and auto_p.is_file()) else "",
         "recovery_mtime": recovery_mtime,
         "session_path": str(main_p) if main_p else "",
+        "note": str(getattr(ENGINE, "_recovery_notice", "") or "") if recovery_available else "",
         "last_saved_at": float(getattr(ENGINE, "_last_autosave_at", 0.0) or 0.0),
+        "unavailable": bool((getattr(ENGINE, "_autosave_probe", None) or ("", ""))[1] == "none"),
     }
 
 
@@ -710,6 +866,9 @@ def autosave_handle(body):
             tmp.write_bytes(data)
             os.replace(str(tmp), str(main_p))
             auto_p.unlink(missing_ok=True)
+            pp = pending_path_for(main_p)
+            if pp is not None:
+                pp.unlink(missing_ok=True)         # the engine's older recovery copy is superseded: it must not load over this
             ENGINE._autosave_live = False
         except OSError as e:
             return 500, {"error": f"could not restore autosave file: {e}"}
@@ -722,25 +881,10 @@ def autosave_handle(body):
             return 200, {"ok": True, "saved": False, "skipped": "clean_or_disconnected", **autosave_info(sp)}
         if not main_p or not auto_p:
             return 200, {"ok": True, "saved": False, "skipped": "no_session", **autosave_info(sp)}
-        used_fallback = False
-        try:
-            res = ENGINE.call("tools/call", {"name": "session_autosave", "arguments": {"path": str(auto_p)}}, timeout=12) or {}
-            if res.get("isError"):
-                txt = ((res.get("content") or [{}])[0].get("text")) or ""
-                if "-32003" in txt or "export" in txt.lower():
-                    return 200, {"ok": True, "saved": False, "skipped": "exporting", **autosave_info(sp)}
-                used_fallback = True
-        except Exception as e:
-            if "-32003" in str(e):
-                return 200, {"ok": True, "saved": False, "skipped": "exporting", **autosave_info(sp)}
-            used_fallback = True
-        if used_fallback and main_p.is_file():
-            try:
-                tmp = auto_p.parent / f".{auto_p.name}.{secrets.token_hex(4)}.tmp"
-                tmp.write_bytes(main_p.read_bytes())
-                os.replace(str(tmp), str(auto_p))
-            except OSError as e:
-                return 500, {"error": f"could not write autosave file: {e}"}
+        res = autosave_write(main_p, auto_p)
+        if not res.get("saved"):
+            return 200, {"ok": True, "saved": False, "skipped" if res["reason"] == "exporting" else "reason": res["reason"],
+                         **autosave_info(sp)}
         ENGINE._autosave_live = True
         ENGINE._last_autosave_at = time.time()
         return 200, {"ok": True, "saved": True, "path": str(auto_p), "saved_at": ENGINE._last_autosave_at, **autosave_info(sp)}
@@ -1354,6 +1498,13 @@ class Engine:
         self._meters_wanted = False                # the view's RMS meter switch, held back while the session is clean
         self._autosave_live = False                # True after an autosave tick in this live process (prevents false recovery prompt while running)
         self._last_autosave_at = 0.0
+        self._autosave_probe = None                # (engine url, tool that autosaves, or "none") for this connection
+        self._pending_expected = False             # a .pending copy was there at start: an engine 0.4.0+ loads it by itself
+        self._pending_loaded = False               # ... and this engine does (it has session_autosave): the unsaved badge stays on
+        self._exit_line = None                     # (exit code, signal) the engine said on stderr before it stopped
+        self._recovery_notice = ""                  # the restart note, cleared by the next Save like LOST_NOTICE
+        self._last_exit = None                     # plain cause of the last stop by itself, shown after the restart
+        self._drained = threading.Event()          # set when the engine's stderr has been read to its end
 
     # ---------------------------------------------------------------- where
     def binary(self):
@@ -1425,12 +1576,35 @@ class Engine:
             self._stopping = False
             self._failed = ""
             lost = bool(_restart_gen is not None and (self.dirty or self.edirty))   # the engine died with changes the file does not have
-            if _restart_gen is None and (session is not None or new is not None) and self.notice == LOST_NOTICE:
+            choice = recovery_choice(self.session) if (self.session and not self.new) else None
+            cause_note, self._last_exit = (self._last_exit if _restart_gen is not None else None), None
+            self._exit_line, self._drained = None, threading.Event()
+            if _restart_gen is None and (session is not None or new is not None) and self.notice in (LOST_NOTICE, self._recovery_notice):
                 self.notice = ""                       # another session was opened on purpose: the note is about the old one
             self._clean()                              # a session just loaded has nothing unsaved
             self._autosave_live = False                # any older .autosave.ardour from a prior run is eligible for recovery check
-            if lost:
-                self.notice = LOST_NOTICE              # kept until the next Save or Restart: never lose work silently
+            self._autosave_probe = None                # a new process: find the autosave tool again
+            self._pending_expected = self._pending_loaded = False
+            if choice == "autosave":
+                pp = pending_path_for(self.session)    # the newest valid copy wins: the older .pending must not load over the autosave
+                if pp is not None:
+                    pp.unlink(missing_ok=True)
+            elif choice == "pending":
+                self._pending_expected = True          # decided after READY, by what this engine can do (see _check_pending)
+            if cause_note is not None:
+                amt = 0.0
+                if choice == "autosave":
+                    try:
+                        amt = autosave_path_for(self.session).stat().st_mtime
+                    except OSError:
+                        pass
+                note = restart_notice(cause_note, choice, lost, amt)
+                if note:
+                    self.notice = note
+                self._recovery_notice = note if choice is not None else ""
+            elif lost and choice != "autosave":
+                self.notice = LOST_NOTICE if choice is None else restart_notice("", choice, lost)
+                self._recovery_notice = self.notice if choice is not None else ""
             args = extra_args()
             port = free_port()
             base = [str(b), "--port", str(port), "--parent-pid", str(os.getpid())]         # stops if the app dies
@@ -1744,8 +1918,10 @@ class Engine:
         if r.get("isError"):
             raise RuntimeError(((r.get("content") or [{}])[0].get("text")) or "the engine could not save the session")
         with self.lock:
-            if self.notice == LOST_NOTICE:
+            rn = getattr(self, "_recovery_notice", "")
+            if self.notice == LOST_NOTICE or (rn and self.notice == rn):
                 self.notice = ""
+            self._pending_expected = self._pending_loaded = False      # saved: the engine removes its recovery copy
             self._autosave_live = False
         autosave_clear(self.session)
         return self.status()                           # (the session's path was read back in _rpc_send, after the session_save)
@@ -1818,14 +1994,41 @@ class Engine:
         """The engine's own log (standard error): kept for the engine panel, never read for READY or ERROR."""
         try:
             for line in proc.stderr:
-                self._say(line.rstrip("\r\n"))
+                line = line.rstrip("\r\n")
+                self._say(line)
+                m, c = EXIT_LINE.search(line), CRASH_LINE.search(line)
+                if m or c:
+                    self._exit_line = (int(m.group(1)), None) if m else (None, int(c.group(1)))
         except Exception:
             pass
         finally:
+            self._drained.set()
             try:
                 proc.stderr.close()
             except Exception:
                 pass
+
+    def _check_pending(self, gen):
+        """A .pending copy was there at start. An engine that has session_autosave (0.4.0+) loaded it by itself: the work
+        is back but not saved, so the unsaved badge stays on until a save, and the app's own recovery banner stays
+        quiet (one offer, never two). An older engine ignored the file: the app's banner works as before."""
+        if not self._pending_expected:
+            return
+        names = []
+        for _ in range(3):
+            names = [t.get("name") for t in self.tools(ttl=0) if isinstance(t, dict)]
+            if names:
+                break
+            time.sleep(1.0)
+        with self.lock:
+            if gen != self._gen:
+                return
+            loaded = "session_autosave" in names
+            self._pending_loaded = loaded
+            self._pending_expected = False
+            if loaded:
+                self.dirty = True
+                self._edits += 1
 
     def _read(self, proc, gen):
         try:
@@ -1858,6 +2061,7 @@ class Engine:
                         threading.Thread(target=engine_addon.note_ran, args=(ran,), daemon=True).start()   # removing old versions can take a moment
                     except Exception:
                         pass
+                    threading.Thread(target=self._check_pending, args=(gen,), daemon=True).start()
                     threading.Thread(target=self.restore_click, daemon=True).start()
                     threading.Thread(target=self._ensure_macos_au_scanned, daemon=True).start()
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
@@ -1868,6 +2072,7 @@ class Engine:
             except Exception:
                 pass
         code = proc.wait()
+        self._drained.wait(2.0)                        # its last stderr line says why it stopped
         try:
             from hypnomix.app import engine_addon
             engine_addon.clear_running(proc.pid)
@@ -1921,6 +2126,8 @@ class Engine:
                 return
             self.restarts.append(now)
             self.state = "crashed"
+            line_code, line_sig = self._exit_line or (None, None)
+            self._last_exit = exit_cause(code, line_code, line_sig)
             if code == 75:
                 self.hung_plugin, self.hung_at = True, round(time.time(), 3)
                 self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
@@ -2194,7 +2401,7 @@ class Engine:
                         backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
                         hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
                         paused_for_m4l=bool(_PAUSED_FOR_M4L),
-                        dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
+                        dirty=bool((self.dirty or self._pending_expected or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)
 
@@ -4695,15 +4902,26 @@ def check_rpc(raw):
 
 def rpc_timeout(raw):
     """Import blocks until every file is copied: give it minutes, not the usual seconds. A clip put into a cue slot
-    (cue_set_clip) is copied and loaded before the engine answers: up to a minute and a half."""
+    (cue_set_clip) is copied and loaded before the engine answers: up to a minute and a half. The tools in SLOW_TOOLS
+    get a little longer than the engine's own 30 s wait; every read keeps RPC_TIMEOUT."""
     raw = raw or b""
     if isinstance(raw, (dict, list)):
         raw = json.dumps(raw).encode()
     if b"session_import_audio" in raw:
         return 600.0
+    wait = RPC_TIMEOUT
+    try:
+        msgs = json.loads(raw)
+    except (ValueError, TypeError):
+        msgs = None
+    for m in (msgs if isinstance(msgs, list) else [msgs]):
+        pr = m.get("params") if isinstance(m, dict) else None
+        name = pr.get("name") if isinstance(pr, dict) else None
+        if isinstance(name, str):
+            wait = max(wait, SLOW_TOOLS.get(name.replace("/", "_"), RPC_TIMEOUT))
     if b"cue_set_clip" in raw:
-        return max(RPC_TIMEOUT, 90.0)
-    return RPC_TIMEOUT
+        wait = max(wait, 90.0)
+    return wait
 
 
 def start_for_app(session=None):

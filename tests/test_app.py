@@ -924,7 +924,7 @@ history: logged as v1 (`hypnomix history "x"`)
                ("POST", "/api/note", {}), ("POST", "/api/note", dict(dir=str(d), id="smooth-1")), ("POST", "/api/scan", {}),
                ("POST", "/api/reveal", {}), ("POST", "/api/fix", {}), ("POST", "/api/ab/build", {}), ("POST", "/api/probe/report", {}),
                ("POST", "/api/live/jump", {}), ("POST", "/api/ab/state", {}), ("POST", "/api/probe/card", {}),
-               ("POST", "/api/tool", dict(cmd="scan", args="'never closed")),
+               ("POST", "/api/tool", dict(cmd="scan", args='"never closed')),
                # a field of the wrong kind (a list where text belongs) is a sentence too, never a dropped connection
                ("POST", "/api/tool", dict(cmd=["scan"])), ("POST", "/api/decide-low", dict(dir=str(d), ids=[["a"]], dry_run=False)),
                ("POST", "/api/decide-low", dict(dir=str(d), ids="smooth-1", dry_run=False)), ("POST", "/api/decide-low", dict(dir=[1])),

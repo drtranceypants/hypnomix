@@ -363,6 +363,25 @@ class TimingWithoutRubberBand(TimingBase):
         self.assertIn("Rubber Band", m["timing-1"]["note"])
 
 
+class VocoderFallbackTradeOff(unittest.TestCase):
+    # Pins the cost of the no-Rubber-Band fallback: pitch is kept, hits move by about 12 ms (bound: 25 ms)
+    def test_pitch_kept_and_hits_move_less_than_25_ms(self):
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, True)
+        wav = td / "d.wav"
+        hits_wav(wav, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], length=0.15, seconds=8.0)
+        mk = [(0.0, 0.0), (1.0, 2.0), (2.0, 3.2), (3.0, 5.8), (4.0, 7.0), (5.0, 9.8), (6.0, 12.0), (7.0, 14.0), (8.0, 16.0)]
+        als = write_set(td / "m.als", [track_xml(1, "Keys", wav, mk)])
+        with mock.patch.object(R, "_HAVE_RB", [False]):
+            y, _, _ = ab.render_tracks(als, ["Keys"], SR)
+        for exp in (1.0, 1.6, 2.9, 3.5, 4.9, 6.0, 7.0):
+            self.assertAlmostEqual(onset(y["Keys"], exp - 0.15), exp, delta=0.025)
+        seg = y["Keys"][int(1.62 * SR):int(1.62 * SR) + 2048]
+        f = np.fft.rfftfreq(len(seg), 1 / SR)
+        peak = f[int(np.argmax(np.abs(np.fft.rfft(seg * np.hanning(len(seg))))))]
+        self.assertAlmostEqual(peak, 440.0, delta=440 * 0.04)
+
+
 @unittest.skipUnless(HAVE_RB, _isolate.NO_RUBBERBAND)
 class TimingPairs(TimingBase):
     def test_the_pair_plays_the_nudged_hit_late_and_everything_else_where_it_was(self):
@@ -401,7 +420,8 @@ class TimingPairs(TimingBase):
         # default path (no WARP_TIMEMAP): every hit lands within 3 ms of its marker and of the varying-speed read
         self.assertFalse(R.WARP_TIMEMAP[0])
         y_tm, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
-        with mock.patch.object(R, "_HAVE_RB", [False]):
+        with mock.patch.object(R, "_HAVE_RB", [False]), \
+                mock.patch.object(R, "_ALLOW_VOCODER", [False]):  # true varying-speed reference, not the phase vocoder
             y_vs, _, _ = ab.render_tracks(self.after, ["Keys"], SR)
         for exp in (2.0, 4.04, 6.0):
             o_tm = onset(y_tm["Keys"], exp - 0.15)
@@ -416,7 +436,8 @@ class TimingPairs(TimingBase):
                 (5.0, 9.8), (6.0, 12.0), (7.0, 14.0), (8.0, 16.0)]
         als2 = write_set(self.td / "map2.als", [track_xml(1, "Keys", wav2, map2)])
         y2_tm, _, _ = ab.render_tracks(als2, ["Keys"], SR)
-        with mock.patch.object(R, "_HAVE_RB", [False]):
+        with mock.patch.object(R, "_HAVE_RB", [False]), \
+                mock.patch.object(R, "_ALLOW_VOCODER", [False]):  # true varying-speed reference, not the phase vocoder
             y2_vs, _, _ = ab.render_tracks(als2, ["Keys"], SR)
         for exp in (1.0, 1.6, 2.9, 3.5, 4.9, 6.0, 7.0):
             o_tm = onset(y2_tm["Keys"], exp - 0.15)
@@ -444,7 +465,8 @@ class TimingPairs(TimingBase):
             mk.append((0.5 * (i + 1), cur_b))
         als = write_set(self.td / "drums_on_markers.als", [track_xml(1, "Keys", wav, mk, end=cur_b)])
         y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
-        with mock.patch.object(R, "_HAVE_RB", [False]):
+        with mock.patch.object(R, "_HAVE_RB", [False]), \
+                mock.patch.object(R, "_ALLOW_VOCODER", [False]):  # true varying-speed reference, not the phase vocoder
             y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
         for exp in (b / 2.0 for _, b in mk[1:-1]):
             o_tm = onset(y_tm["Keys"], exp - 0.15)
@@ -498,7 +520,8 @@ class TimingPairs(TimingBase):
                     mk.append((cur_s, (i + 1) * 1.0))
                 als = write_set(self.td / f"held_{int(freq)}_{n}.als", [track_xml(1, "Keys", wav, mk)])
                 y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
-                with mock.patch.object(R, "_HAVE_RB", [False]):
+                with mock.patch.object(R, "_HAVE_RB", [False]), \
+                        mock.patch.object(R, "_ALLOW_VOCODER", [False]):  # true varying-speed reference, not the phase vocoder
                     y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
                 times = [0.5 * i for i in range(1, 16)]
                 d_tm = marker_dips(y_tm["Keys"], times, win)
@@ -559,7 +582,8 @@ class TimingPairs(TimingBase):
                 sf.write(wav, sig.astype(np.float32), SR, subtype="PCM_24")
                 als = write_set(self.td / f"mix_{bed_name}_{p_idx}.als", [track_xml(1, "Keys", wav, mk)])
                 y_tm, _, _ = ab.render_tracks(als, ["Keys"], SR)
-                with mock.patch.object(R, "_HAVE_RB", [False]):
+                with mock.patch.object(R, "_HAVE_RB", [False]), \
+                        mock.patch.object(R, "_ALLOW_VOCODER", [False]):  # true varying-speed reference, not the phase vocoder
                     y_vs, _, _ = ab.render_tracks(als, ["Keys"], SR)
                 # High-pass both renders (1st difference) and cross-correlate their 3 ms energy envelopes around each hit
                 k_env = np.ones(int(0.003 * SR)) / int(0.003 * SR)

@@ -71,7 +71,23 @@
   /* event bus */
   const subs = {};
   HX.on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); return () => (subs[ev] = subs[ev].filter((f) => f !== fn)); };
-  HX.emit = (ev, data) => { (subs[ev] || []).forEach((f) => f(data)); (subs['*'] || []).forEach((f) => f(ev, data)); };
+  HX.tabTogglesView = (el, popOpen) => {
+    if (popOpen) return false;
+    if (!el || el === document.body || el === document.documentElement) return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'CANVAS') return true;
+    return !!(el.dataset && el.dataset.tabSurface);
+  };
+  /* a crash autosave waits while the transport plays or records, unless the engine has session_autosave (0.4.0: safe during playback) */
+  HX.autosaveWaitsForTransport = (T, toolList) => !!(T && (T.playing || T.recording)) && !(Array.isArray(toolList) && toolList.includes('session_autosave'));
+  const emitWarned = new Set();
+  const emitSafe = (ev, f, args) => {
+    try { f(...args); } catch (err) {
+      const k = ev + '|' + (f.name || String(f).slice(0, 80));
+      if (!emitWarned.has(k)) { emitWarned.add(k); if (typeof console !== 'undefined' && console.error) console.error('HX.emit ' + ev + ' handler failed:', err); }
+    }
+  };
+  HX.emit = (ev, data) => { (subs[ev] || []).slice().forEach((f) => emitSafe(ev, f, [data])); (subs['*'] || []).slice().forEach((f) => emitSafe('*', f, [ev, data])); };
 
   /* hi-dpi canvas sizing; returns ctx scaled to CSS pixels */
   HX.fitCanvas = function (cv, w, h) {
@@ -110,11 +126,34 @@
     });
   };
 
-  HX.toast = function (msg, ms) {
+  HX.toast = function (msg, ms, opts) {
     const t = HX.$('#toast');
-    t.textContent = msg; t.hidden = false;
+    if (!t) return;
+    const o = (opts && typeof opts === 'object') ? opts : null;
+    const act = o && o.action && o.action.label ? o.action : null;
+    if (t.classList && t.classList.toggle) {
+      t.classList.toggle('subtle', !!(o && o.subtle));
+      t.classList.toggle('has-action', !!act);
+    }
+    if (act) {
+      t.textContent = '';
+      const span = HX.h('span.toast-msg', null, String(msg));
+      const btn = HX.h('button.toast-act', {
+        type: 'button',
+        onclick: (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          clearTimeout(HX.toast._t);
+          t.hidden = true;
+          if (typeof act.onClick === 'function') act.onClick();
+        },
+      }, String(act.label));
+      t.append(span, btn);
+    } else {
+      t.textContent = msg;
+    }
+    t.hidden = false;
     clearTimeout(HX.toast._t);
-    HX.toast._t = setTimeout(() => (t.hidden = true), ms || 1800);
+    HX.toast._t = setTimeout(() => { t.hidden = true; }, ms || (act ? 4000 : 1800));
   };
 
   /* ── dialogs ──

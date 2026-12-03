@@ -17,7 +17,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.signal import resample_poly
 
 from hypnomix.core import dsp
 
@@ -314,6 +313,7 @@ def _os_map(x, fn, factor=4, chunk_s=10.0, sr=44100):
     """Apply a sample-wise curve at `factor`× oversampling, in chunks (keeps memory small on whole songs)."""
     n, pad = int(chunk_s * sr), 256
     out = np.empty_like(x)
+    from scipy.signal import resample_poly
     for a in range(0, len(x), n):
         b = min(len(x), a + n)
         lo, hi = max(0, a - pad), min(len(x), b + pad)

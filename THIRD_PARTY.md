@@ -15,7 +15,7 @@ numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) �
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).
 
 Optional extras install separately and keep their own licences: matchering (GPL-3.0),
-audio-separator (MIT), basic-pitch (Apache-2.0), google-genai (Apache-2.0),
+audio-separator (MIT), basic-pitch (Apache-2.0),
 pedalboard (GPL-3.0; the `plugins` extra, used by `hypnomix plugrender` to host VST3 and AU plug-ins).
 
 ## In the installers (packaging/)
@@ -25,8 +25,15 @@ The Mac .dmg and Windows setup .exe also carry, unchanged, each under its own li
 - an FFmpeg program (`bin/ffmpeg`) from [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg)'s builds. FFmpeg is
   LGPL/GPL software run as a separate program; its source is at https://ffmpeg.org/download.html and the build scripts
   at https://github.com/imageio/imageio-binaries
+- libsndfile (LGPL-2.1 or later), inside the soundfile wheel (`_soundfile_data`); its licence text is `COPYING` there
+- soxr (LGPL-2.1 or later), a librosa dependency
+- PortAudio (MIT), inside the sounddevice wheel (`_sounddevice_data`)
+- numba and llvmlite (BSD-2-Clause), with librosa
+- Pillow (HPND licence), a matplotlib dependency
+- DejaVu fonts (Bitstream Vera licence, with DejaVu's additions in the public domain), shipped in matplotlib's `mpl-data`
+- pip (MIT), so Setup's extras install with the app's own Python
 
-## HypnoMix Studio: built on Ardour (the add-on; engine 0.3.0, Apple-silicon Macs only)
+## HypnoMix Studio: built on Ardour (the add-on; engine 0.4.0, Apple-silicon Macs only)
 HypnoMix Studio is HypnoMix's own DAW, built on **Ardour** (https://ardour.org), a free open-source DAW under the GNU General
 Public License. This is the notice of that origin and of its licence. HypnoMix Studio is an add-on to the one HypnoMix app,
 not a second download: its engine is published as an archive of its own and added from Setup on a click. The engine is a
@@ -44,7 +51,7 @@ licences of the libraries in its kit, GPL and LGPL ones among them). HypnoMix it
   source notice (`SOURCE.txt`), and refuses a kit with the builder's home path or login name inside it; the app checks the
   licence text and the source notice again on what it downloaded, and does not put the engine in place without them.
 - **Source:** the engine's source is public at https://github.com/drtranceypants/hypnomix-daw (GNU General Public
-  License, version 2 or later). The archive, engine 0.3.0, is on the HypnoMix release page for Apple-silicon Macs
+  License, version 2 or later). The archive, engine 0.4.0, is on the HypnoMix release page for Apple-silicon Macs
   (`mac-arm64`) only; there is no engine for Intel Macs, Windows or Linux yet. Its `SOURCE.txt` says where the exact
   source of that build is.
 - Not checked yet, and said so in the docs: playback and recording through a real sound card, real MPE controllers, signing and

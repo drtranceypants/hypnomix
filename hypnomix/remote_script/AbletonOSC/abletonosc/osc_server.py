@@ -9,6 +9,11 @@ import errno
 import socket
 import logging
 import traceback
+import time
+
+# hypnomix patch: most work done per tick, so a flood of datagrams cannot hold Live's main thread
+MAX_DATAGRAMS_PER_TICK = 200
+MAX_SECONDS_PER_TICK = 0.005
 
 class OSCServer:
     def __init__(self,
@@ -37,6 +42,8 @@ class OSCServer:
         self._socket.setblocking(0)
         self._socket.bind(self._local_addr)
         self._callbacks = {}
+        self._current_reply = None      # hypnomix patch: reply address of the request being answered right now
+        self._clock = time.monotonic
 
         self.logger = logging.getLogger("abletonosc")
         self.logger.info("Starting OSC server (local %s, response port %d)",
@@ -79,12 +86,15 @@ class OSCServer:
         try:
             msg = msg_builder.build()
             if remote_addr is None:
-                remote_addr = self._remote_addr
+                remote_addr = self._current_reply or self._remote_addr
             self._socket.sendto(msg.dgram, remote_addr)
         except BuildError:
             self.logger.error("AbletonOSC: OSC build error: %s" % (traceback.format_exc()))
 
     def process_message(self, message, remote_addr):
+        if "start_listen" in message.address:
+            # hypnomix patch: later listener updates go to whoever asked for them, not to whoever sent last
+            self._remote_addr = (remote_addr[0], OSC_RESPONSE_PORT)
         if message.address in self._callbacks:
             callback = self._callbacks[message.address]
             rv = callback(message.params)
@@ -150,20 +160,23 @@ class OSCServer:
         Synchronously process all data queued on the OSC socket.
         """
         try:
-            repeats = 0
-            while True:
+            started, handled = self._clock(), 0
+            while handled < MAX_DATAGRAMS_PER_TICK and self._clock() - started < MAX_SECONDS_PER_TICK:
                 #--------------------------------------------------------------------------------
                 # Loop until no more data is available.
                 #--------------------------------------------------------------------------------
                 data, remote_addr = self._socket.recvfrom(65536)
+                handled += 1
                 #--------------------------------------------------------------------------------
-                # Update the default reply address to the most recent client. Used when
-                # sending (e.g) /live/song/beat messages and listen updates.
-                #
-                # This is slightly ugly and prevents registering listeners from different IPs.
+                # hypnomix patch: anything sent while this request is handled (answers, errors, the first
+                # value of a listener) goes to the sender of this request. The default address for
+                # later listener updates is only changed by a start_listen request (process_message).
                 #--------------------------------------------------------------------------------
-                self._remote_addr = (remote_addr[0], OSC_RESPONSE_PORT)
-                self.parse_bundle(data, remote_addr)
+                self._current_reply = (remote_addr[0], OSC_RESPONSE_PORT)
+                try:
+                    self.parse_bundle(data, remote_addr)
+                finally:
+                    self._current_reply = None
 
         except socket.error as e:
             if e.errno == errno.ECONNRESET:

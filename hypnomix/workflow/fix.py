@@ -996,7 +996,8 @@ def main():
                 print("no set changes could be applied; see fix-log.md")
                 out = None
             else:
-                shutil.copyfile(cur, out)
+                from hypnomix.core import safeio as SIO
+                SIO.copy_set(cur, out, source=src)
                 print(f"wrote {out}")
         finally:
             for t in temps:
@@ -1010,7 +1011,7 @@ def main():
                                    allow_removed="tidy" in applied_tools)
             if errs:
                 bad = out.with_name(out.stem + " (BROKEN, do not open).als")
-                out.rename(bad)
+                os.replace(out, bad)
                 failed += [f"structure check: {e}" for e in errs]
                 log += ["### structure check: FAILED", ""] + [f"- {e}" for e in errs] + [""]
                 print(f"check      FAILED: the written set is not sound. Renamed to {bad.name}; keep using the original.")

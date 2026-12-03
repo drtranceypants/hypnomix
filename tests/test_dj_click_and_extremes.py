@@ -14,7 +14,6 @@ Exercises both:
 import json
 import math
 import os
-import pwd
 import shutil
 import socket
 import subprocess
@@ -29,64 +28,19 @@ import soundfile as sf
 
 from hypnomix.ardour import LUA_FILES, sync_studio_scripts
 from hypnomix.session import entrancer_fx
+from tests import _isolate
+from tests.test_studio_lua_dsp import ENTRANCER_EXPECTED_PARAMS
 
 
-EXPECTED_33_PARAMS = [
-    "Trance Amount",
-    "Filter Pos (-LP/+HP)",
-    "Filter Resonance",
-    "Filter Drift",
-    "Drift Bars",
-    "Reverb Wash",
-    "Reverb Size",
-    "Delay Mix",
-    "Delay Mode",
-    "Delay Division",
-    "Delay Feedback",
-    "Slow Phaser",
-    "Width Breathe",
-    "Trance Pump",
-    "Warmth",
-    "Washout",
-    "Keep Lows (120 Hz)",
-    "Wet/Dry Mix",
-    "Tempo (BPM)",
-    "Saturation",
-    "Distortion",
-    "Reverb Mode",
-    "Iso Low (dB)",
-    "Iso Mid (dB)",
-    "Iso High (dB)",
-    "Kill Low",
-    "Kill Mid",
-    "Kill High",
-    "Filter Wet/Dry",
-    "Phaser Stages",
-    "Pump Rate",
-    "Saturation Mode",
-    "Distortion Mode",
-]
+# One list of record: the Lua plug-in's real port order (shared with test_studio_lua_dsp).
+EXPECTED_PARAMS = ENTRANCER_EXPECTED_PARAMS
 
 
 def _find_engine_kit():
-    """Locate an installed Studio engine kit even when tests isolate HOME."""
-    candidates = []
-    env_bin = os.environ.get("HYPNOMIX_ENGINE")
-    if env_bin:
-        p = Path(env_bin)
-        if p.is_file() and p.parent.name == "bin":
-            candidates.append(p.parent.parent)
-    roots = [Path.home() / ".hypnomix" / "engine"]
-    try:
-        pw_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-        roots.append(pw_home / ".hypnomix" / "engine")
-    except Exception:
-        pass
-    for base in roots:
-        if base.is_dir():
-            for child in sorted(base.iterdir(), reverse=True):
-                if child.is_dir() and (child / "bin" / "hypnomix-engine").is_file():
-                    candidates.append(child)
+    """The installed Studio engine kit named by HYPNOMIX_TEST_ENGINE (the path of its bin/hypnomix-engine), or None.
+    Nothing is looked for in any home folder: a test run must not start the developer's own engine (tests/_isolate.py)."""
+    eng = _isolate.real_engine_binary()
+    candidates = [eng.parent.parent] if eng is not None and eng.parent.name == "bin" else []
     for kit in candidates:
         if (kit / "bin" / "hypnomix-engine").is_file() and (
             (kit / "ADDON.json").is_file()
@@ -448,7 +402,7 @@ class TestLiveEngineDjClickAndExtremes(unittest.TestCase):
     def setUpClass(cls):
         cls.src_kit = _find_engine_kit()
         if cls.src_kit is None:
-            raise unittest.SkipTest("No local Studio engine kit installed for live DJ DSP torture test")
+            raise unittest.SkipTest(_isolate.NO_ENGINE)
 
         cls._td_obj = tempfile.TemporaryDirectory(prefix="hx-test-dj-click-")
         cls.td = Path(cls._td_obj.name)
@@ -616,10 +570,10 @@ class TestLiveEngineDjClickAndExtremes(unittest.TestCase):
         y, _ = sf.read(str(out_wav), dtype="float64", always_2d=True)
         return y
 
-    def test_01_all_33_parameters_exposed_on_master(self):
+    def test_01_all_parameters_exposed_on_master(self):
         labels = [p["label"] for p in self.desc["parameters"]]
-        self.assertEqual(labels, EXPECTED_33_PARAMS)
-        self.assertEqual(len(self.ctrl_by_param), 33)
+        self.assertEqual(labels, EXPECTED_PARAMS)
+        self.assertEqual(len(self.ctrl_by_param), len(EXPECTED_PARAMS))
 
     def test_02_continuous_dj_sweeps_and_kills_on_master_click_free(self):
         self.cli.tool("track_set_mute", {"id": self.chord_tid, "value": False})

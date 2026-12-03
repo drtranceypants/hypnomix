@@ -185,7 +185,7 @@ class AppServer(unittest.TestCase):
         self.assertIsNone(G(big, "application/json", None))
         self.assertIsNone(G(big, "application/json", "identity"))
         self.assertIsNone(G(big, "audio/wav", "gzip"))                                      # audio and pictures are never touched
-        self.assertIsNone(G(big, "text/html; charset=utf-8", "gzip"))
+        self.assertEqual(gzip.decompress(G(big, "text/html; charset=utf-8", "gzip")), big)          # the HTML shells are compressed too
         self.assertIsNone(G(big, "application/json", "gzip;q=0"))
 
     def test_an_unchanged_state_costs_a_few_bytes(self):

@@ -49,6 +49,7 @@ so one approved fix costs one track's analysis instead of every track's.
 """
 import argparse, gzip, json, math, os, re, subprocess, sys, tempfile
 from hypnomix.core.gz import read_gz
+from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -800,8 +801,7 @@ def main():
         data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
         from hypnomix.session import liveversion as LV
         LV.guard_write(root)                # refuses a set saved by a Live newer than the newest tested
-        with gzip.open(a.apply, "wb") as fh:
-            fh.write(data)
+        SIO.write_set(a.apply, data, source=src)
         print(f"wrote {a.apply}: {done} device(s) changed")
 
 

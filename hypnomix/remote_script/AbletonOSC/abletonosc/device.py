@@ -1,3 +1,4 @@
+import traceback
 from .resolve import resolve_track
 from typing import Tuple, Any
 from .handler import AbletonOSCHandler
@@ -98,13 +99,16 @@ class DeviceHandler(AbletonOSCHandler):
         def device_get_parameter_value_listener(device, params: Tuple[Any] = ()):
 
             def property_changed_callback():
-                value = device.parameters[params[2]].value
-                self.logger.info("Property %s changed of %s %s: %s" % ('value', 'device parameter', str(params), value))
-                self.osc_server.send("/live/device/get/parameter/value", (*params, value,))
+                try:     # hypnomix patch: an error here must not travel into Live's listener dispatcher
+                    value = device.parameters[params[2]].value
+                    self.logger.info("Property %s changed of %s %s: %s" % ('value', 'device parameter', str(params), value))
+                    self.osc_server.send("/live/device/get/parameter/value", (*params, value,))
 
-                value_string = device.parameters[params[2]].str_for_value(device.parameters[params[2]].value)
-                self.logger.info("Property %s changed of %s %s: %s" % ('value_string', 'device parameter', str(params), value_string))
-                self.osc_server.send("/live/device/get/parameter/value_string", (*params, value_string,))
+                    value_string = device.parameters[params[2]].str_for_value(device.parameters[params[2]].value)
+                    self.logger.info("Property %s changed of %s %s: %s" % ('value_string', 'device parameter', str(params), value_string))
+                    self.osc_server.send("/live/device/get/parameter/value_string", (*params, value_string,))
+                except Exception:
+                    self.logger.warning("AbletonOSC: listener error: %s" % traceback.format_exc())
 
             listener_key = ('device_parameter_value', tuple(params))
             if listener_key in self.listener_functions:

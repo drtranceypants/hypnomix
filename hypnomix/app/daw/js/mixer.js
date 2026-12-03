@@ -1101,20 +1101,22 @@
     const row = h('div.row');
     let xfRow = null;
     if (!t.isMaster) {
-      r.m = h('button.tog.m', { onclick: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name), 'data-info': 'Mute', 'aria-label': 'Mute ' + t.name }, 'M');
-      r.s = h('button.tog.s', { onclick: (e) => HX.soloTrack(t, !!e.altKey), 'data-info': 'Solo · Alt-click for exclusive solo', 'aria-label': 'Solo ' + t.name }, 'S');
+      r.m = h('button.tog.m', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); }, 'data-info': 'Mute', 'aria-label': 'Mute ' + t.name }, 'M');
+      r.s = h('button.tog.s', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey)); }, 'data-info': 'Solo · Alt-click for exclusive solo', 'aria-label': 'Solo ' + t.name }, 'S');
       row.append(r.m, r.s);
       if (!t.isReturn) {
-        r.r = h('button.tog.r', { onclick: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name), 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●');
-        r.frz = h('button.tog.frz', { onclick: () => HX.toggleFreeze(t), 'data-info': 'Freeze / unfreeze track', 'aria-label': (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name, 'aria-pressed': String(!!t.frozen) }, '❄');
+        r.r = h('button.tog.r', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); }, 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●');
+        r.frz = h('button.tog.frz', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.toggleFreeze(t); }, 'data-info': 'Freeze / unfreeze track', 'aria-label': (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name, 'aria-pressed': String(!!t.frozen) }, '❄');
         row.append(r.r, r.frz);
       }
       r.xfA = h('button.tog.xf-a', {
-        onclick: () => { const next = t.crossfadeAssign === 'A' ? null : 'A'; HX.edit({ trackId: t.id, param: 'crossfadeAssign' }, next, t.name + (next ? ' → Crossfader A' : ' unassigned from crossfader')); },
+        type: 'button',
+        onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); const next = t.crossfadeAssign === 'A' ? null : 'A'; HX.edit({ trackId: t.id, param: 'crossfadeAssign' }, next, t.name + (next ? ' → Crossfader A' : ' unassigned from crossfader')); },
         'data-info': 'Assign ' + t.name + ' to crossfader A', 'aria-label': 'Crossfader A for ' + t.name, 'aria-pressed': String(t.crossfadeAssign === 'A'),
       }, 'A');
       r.xfB = h('button.tog.xf-b', {
-        onclick: () => { const next = t.crossfadeAssign === 'B' ? null : 'B'; HX.edit({ trackId: t.id, param: 'crossfadeAssign' }, next, t.name + (next ? ' → Crossfader B' : ' unassigned from crossfader')); },
+        type: 'button',
+        onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); const next = t.crossfadeAssign === 'B' ? null : 'B'; HX.edit({ trackId: t.id, param: 'crossfadeAssign' }, next, t.name + (next ? ' → Crossfader B' : ' unassigned from crossfader')); },
         'data-info': 'Assign ' + t.name + ' to crossfader B', 'aria-label': 'Crossfader B for ' + t.name, 'aria-pressed': String(t.crossfadeAssign === 'B'),
       }, 'B');
       xfRow = h('div.row.xf-assign', null, r.xfA, r.xfB);
@@ -1170,6 +1172,13 @@
     return el;
   }
 
+  function setTextIfChanged(el, next) {
+    if (el && el.textContent !== next) el.textContent = next;
+  }
+  function setAttrIfChanged(el, k, v) {
+    if (el && el.getAttribute && el.getAttribute(k) !== v) el.setAttribute(k, v);
+  }
+
   function sync(t) {
     const r = refs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
@@ -1188,7 +1197,7 @@
     const g = HX.preview && HX.preview.target(t.id, 'fader');
     r.ghost.classList.toggle('on', g != null);
     if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
-    r.vol.textContent = HX.fmtDb(t.faderDb);
+    setTextIfChanged(r.vol, HX.fmtDb(t.faderDb));
     HX.markHeld(r.fader, { trackId: t.id, param: 'fader' }); HX.markHeld(r.vol, { trackId: t.id, param: 'fader' });
     HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     r.fader.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
@@ -1197,7 +1206,7 @@
       const s = x.index != null ? t.sends.find((s) => s.index === x.index) : null;
       if (!s) {
         x.k._set(0);
-        if (x.setSendValText) x.setSendValText(-193); else x.v.textContent = '-∞';
+        if (x.setSendValText) x.setSendValText(-193); else setTextIfChanged(x.v, '-∞');
         if (x.rowTop) x.rowTop.classList.add('unassigned');
         if (x.rowBot) x.rowBot.classList.add('unassigned');
         return;
@@ -1206,48 +1215,50 @@
       if (x.rowBot) x.rowBot.classList.remove('unassigned');
       HX.markHeld(x.k, { trackId: t.id, param: 'send', key: s.index });
       x.k._set(HX.dbToPos(s.db));
-      if (x.setSendValText) x.setSendValText(s.db); else x.v.textContent = s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB');
+      if (x.setSendValText) x.setSendValText(s.db); else setTextIfChanged(x.v, s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB'));
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
       if (x.pos) {
         const post = s.postFader !== false;
-        x.pos.textContent = post ? 'Post' : 'Pre';
+        setTextIfChanged(x.pos, post ? 'Post' : 'Pre');
         x.pos.classList.toggle('pre', !post);
-        x.pos.setAttribute('aria-pressed', String(!post));
-        x.pos.setAttribute('aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));
+        setAttrIfChanged(x.pos, 'aria-pressed', String(!post));
+        setAttrIfChanged(x.pos, 'aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));
       }
     });
-    if (r.pan) { r.pan._set((t.pan + 1) / 2); r.panV.textContent = HX.fmtPan(t.pan); }
-    r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
+    if (r.pan) { r.pan._set((t.pan + 1) / 2); setTextIfChanged(r.panV, HX.fmtPan(t.pan)); }
+    r.m && (r.m.classList.toggle('on', t.mute), setAttrIfChanged(r.m, 'aria-pressed', String(!!t.mute)));
     if (r.s) {
       const isCueMode = !!(HX.cueMon && typeof HX.cueMon.getState === 'function' && HX.cueMon.getState().soloMode === 'cue');
       r.s.classList.toggle('on', !!t.solo);
       r.s.classList.toggle('cue-mode', isCueMode);
-      r.s.setAttribute('aria-pressed', String(!!t.solo));
-      r.s.textContent = isCueMode ? '🎧' : 'S';
+      setAttrIfChanged(r.s, 'aria-pressed', String(!!t.solo));
+      /* Guard textContent writes: unconditionally rewriting textContent during strip pointerdown detaches the child
+         Text node before mouseup and causes WebKit / WKWebView to drop the button's click event. */
+      setTextIfChanged(r.s, isCueMode ? '🎧' : 'S');
       const soloTip = isCueMode
         ? 'Headphone Cue / PFL preview · click to audition in headphones · Alt-click for exclusive cue'
         : 'Solo · Alt-click for exclusive solo';
-      r.s.setAttribute('data-info', soloTip);
-      r.s.setAttribute('title', soloTip);
-      r.s.setAttribute('aria-label', (isCueMode ? 'Headphone Cue ' : 'Solo ') + t.name);
+      setAttrIfChanged(r.s, 'data-info', soloTip);
+      setAttrIfChanged(r.s, 'title', soloTip);
+      setAttrIfChanged(r.s, 'aria-label', (isCueMode ? 'Headphone Cue ' : 'Solo ') + t.name);
     }
-    r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
+    r.r && (r.r.classList.toggle('on', t.arm), setAttrIfChanged(r.r, 'aria-pressed', String(!!t.arm)));
     if (r.monPills && typeof r.monPills._sync === 'function') r.monPills._sync(t);
     if (r.cueSec && typeof r.cueSec._sync === 'function') r.cueSec._sync();
     syncTrackLatencyBadge(t, r);
     r.el.classList.toggle('frozen', !!t.frozen);
     if (r.frz) {
       r.frz.classList.toggle('on', !!t.frozen);
-      r.frz.setAttribute('aria-pressed', String(!!t.frozen));
-      r.frz.setAttribute('aria-label', (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name);
+      setAttrIfChanged(r.frz, 'aria-pressed', String(!!t.frozen));
+      setAttrIfChanged(r.frz, 'aria-label', (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name);
     }
     if (r.freezeBadge) r.freezeBadge.hidden = !t.frozen;
-    if (r.xfA) { r.xfA.classList.toggle('on', t.crossfadeAssign === 'A'); r.xfA.setAttribute('aria-pressed', String(t.crossfadeAssign === 'A')); }
-    if (r.xfB) { r.xfB.classList.toggle('on', t.crossfadeAssign === 'B'); r.xfB.setAttribute('aria-pressed', String(t.crossfadeAssign === 'B')); }
+    if (r.xfA) { r.xfA.classList.toggle('on', t.crossfadeAssign === 'A'); setAttrIfChanged(r.xfA, 'aria-pressed', String(t.crossfadeAssign === 'A')); }
+    if (r.xfB) { r.xfB.classList.toggle('on', t.crossfadeAssign === 'B'); setAttrIfChanged(r.xfB, 'aria-pressed', String(t.crossfadeAssign === 'B')); }
     if (r.xfSlider) {
       const xf = S.session && S.session.crossfader != null ? S.session.crossfader : 0;
       r.xfSlider.value = String(xf);
-      if (r.xfVal) r.xfVal.textContent = fmtCrossfader(xf);
+      if (r.xfVal) setTextIfChanged(r.xfVal, fmtCrossfader(xf));
     }
     if (r.delayInp) r.delayInp.value = String(t.delayMs || 0);
     if (r.delayRow) r.delayRow.hidden = !showDelay;

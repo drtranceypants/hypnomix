@@ -571,6 +571,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
         done(a.runModal() == .alertFirstButtonReturn)
     }
+    func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame f: WKFrameInfo, completionHandler done: @escaping (String?) -> Void) {
+        let a = NSAlert(); a.messageText = prompt
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = defaultText ?? ""
+        a.accessoryView = field
+        a.window.initialFirstResponder = field
+        field.selectText(nil)
+        done(a.runModal() == .alertFirstButtonReturn ? field.stringValue : nil)
+    }
     // links with target=_blank (the setup's "get a key" links): the browser, not a new window
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
         if let u = action.request.url { NSWorkspace.shared.open(u) }

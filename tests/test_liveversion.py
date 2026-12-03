@@ -211,7 +211,9 @@ class Writing(Tmp):
             for name, guarded in fns:
                 self.assertTrue(guarded, f"{rel}: {name}() gzips a set without calling the Live version guard "
                                          f"(add LV.guard_write(root) before the write, or list the file in NOT_SETS with a reason)")
-        self.assertTrue({"session/automation.py", "workflow/fix.py", "workflow/oversight.py", "workflow/abset.py"} <= set(found))
+        # Since 1.0.1 the set writers no longer gzip by themselves: they all write through core/safeio.py, which
+        # repeats the check on the header of what it is about to write.
+        self.assertIn("core/safeio.py", found)
         self.assertEqual(set(NOT_SETS) - set(found), set(), "a listed file no longer writes gzip")
 
     def test_the_flag_on_a_command_sets_the_allowance(self):

@@ -135,7 +135,9 @@ class StripWords(unittest.TestCase):
         live_css = read("css/live.css")
 
         # 1. Playback freeze guards (no mid-playback autosave, AU XPC storm, or WebKit NetworkCache disk writes)
-        self.assertIn("if (HX.T && (HX.T.playing || HX.T.recording)) return;", app_js)
+        # engine without session_autosave: still no autosave mid-playback; with it (0.4.0) the save is safe and runs
+        self.assertIn("if (HX.autosaveWaitsForTransport(HX.T, HX.mcp.tools)) return;", app_js)
+        self.assertIn("(T.playing || T.recording)) && !(Array.isArray(toolList) && toolList.includes('session_autosave'))", read("js/util.js"))
         self.assertIn("!(T.playing && !T.rec && streamFresh())", live_js)
         self.assertIn("if (!T.playing)", live_js)
         self.assertGreaterEqual(mcp_js.count("cache: 'no-store'"), 3)

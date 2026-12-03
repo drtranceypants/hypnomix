@@ -45,12 +45,12 @@ ratio, Range, a soft knee; its Auto release is modelled as a fixed 300 ms). Chec
 """
 import argparse, gzip, math, os, re, sys
 from hypnomix.core.gz import read_gz
+from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from scipy.signal import resample_poly
 
 from hypnomix.core import dsp
 from hypnomix.core.paths import out_at
@@ -246,6 +246,7 @@ def to_sr(y, sr):
     if sr == SR:
         return y
     g = math.gcd(int(sr), SR)
+    from scipy.signal import resample_poly
     return resample_poly(y, SR // g, int(sr) // g)
 
 
@@ -1038,8 +1039,7 @@ def main():
             sys.exit("refusing to overwrite the source set")
         from hypnomix.session import liveversion as LV
         LV.guard_write(root)                # refuses a set saved by a Live newer than the newest tested
-        with gzip.open(out, "wb") as f:
-            f.write(data)
+        SIO.write_set(out, data, source=src)
         print(f"wrote {out} ({changed} compressor(s) changed). Close the original in Live, then open this one.")
 
 

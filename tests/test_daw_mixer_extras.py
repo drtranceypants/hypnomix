@@ -57,6 +57,7 @@ class El {
     this.classList = new ClassList(this);
     this.listeners = {};
     this._text = '';
+    this.textWrites = 0;
     this.disabled = false;
     this.checked = false;
     this.value = '';
@@ -71,7 +72,7 @@ class El {
     String(v || '').split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
   }
   get className() { return [...this.classList._set].join(' '); }
-  set textContent(v) { this._text = String(v == null ? '' : v); this.children = []; }
+  set textContent(v) { this.textWrites++; this._text = String(v == null ? '' : v); this.children = []; }
   get textContent() { return this._text + this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); }
   set innerHTML(v) { this._text = String(v || ''); this.children = []; }
   append(...nodes) {
@@ -118,7 +119,13 @@ class El {
     if (node === this) return true;
     return this.children.some((c) => c && typeof c === 'object' && c.contains(node));
   }
-  closest() { return null; }
+  closest(sel) {
+    const parts = String(sel || '').split(',').map((s) => s.trim()).filter(Boolean);
+    for (let cur = this; cur; cur = cur.parentNode) {
+      if (parts.some((p) => cur._matches(p))) return cur;
+    }
+    return null;
+  }
   getBoundingClientRect() { return { left: 20, top: 20, right: 100, bottom: 40, width: 80, height: 20 }; }
   _matches(sel) {
     if (sel.startsWith('#')) return this.id === sel.slice(1);
@@ -155,6 +162,26 @@ class El {
     const ev = Object.assign({ altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, stopPropagation() {}, preventDefault() {}, target: this }, extra || {});
     if (typeof this.onclick === 'function') this.onclick(ev);
     (this.listeners.click || []).forEach((fn) => fn(ev));
+  }
+  /* WebKit / WKWebView pointer click: fires pointerdown bubbling up to .strip (HX.selectPress -> sync).
+     If any handler rewrites this.textContent during pointerdown, the hit-tested child Text node is detached
+     before mouseup and WebKit suppresses the click event. */
+  webkitPointerClick(extra) {
+    const writesBefore = this.textWrites;
+    let stopped = false;
+    const downEv = Object.assign({
+      button: 0, altKey: false, shiftKey: false, metaKey: false, ctrlKey: false,
+      target: this,
+      stopPropagation() { stopped = true; },
+      preventDefault() {},
+    }, extra || {});
+    for (let cur = this; cur && !stopped; cur = cur.parentNode) {
+      if (typeof cur.onpointerdown === 'function') cur.onpointerdown(downEv);
+      (cur.listeners.pointerdown || []).forEach((fn) => fn(downEv));
+    }
+    if (this.textWrites > writesBefore) return false;
+    this.click(extra);
+    return true;
   }
   triggerChange() {
     const ev = { target: this, stopPropagation() {}, preventDefault() {} };
@@ -236,6 +263,25 @@ HX.mountMixer();
 async function run() {
   const results = {};
 
+  // 0. Real WebKit pointerdown -> click sequence on Mixer Solo & Pre/Post Send buttons
+  const soloBtnsInit = viewMixer.querySelectorAll('.tog.s');
+  const firstPosInit = viewMixer.querySelectorAll('.send-pos')[0];
+  calls.length = 0;
+  results.webkitSoloUnselectedClicked = soloBtnsInit[1].webkitPointerClick();
+  await new Promise((r) => setImmediate(r));
+  results.webkitSoloUnselectedState = HX.track('t2').solo;
+  results.webkitSoloSelectedClicked = soloBtnsInit[1].webkitPointerClick();
+  await new Promise((r) => setImmediate(r));
+  results.webkitSoloSelectedState = HX.track('t2').solo;
+  results.webkitSendPosClicked = firstPosInit.webkitPointerClick();
+  await new Promise((r) => setImmediate(r));
+  // Restore send pos back to Post so section 1 starts clean
+  if (firstPosInit.textContent === 'Pre') {
+    firstPosInit.click();
+    await new Promise((r) => setImmediate(r));
+  }
+  calls.length = 0;
+
   // 1. Pre/post fader send toggle
   const firstPos = () => viewMixer.querySelectorAll('.send-pos')[0];
   results.initialSendPosText = firstPos().textContent;
@@ -274,6 +320,20 @@ async function run() {
   results.afterClearSoloLit = btnClearSolo.classList.contains('on');
   results.afterClearSoloDisabled = btnClearSolo.disabled;
   results.clearSoloCalls = calls.slice();
+
+  // 3b. Exclusive (Alt-click) solo on a group bus solos bus + its members and unsolos others
+  const gSolo = { groupId: 'gs', name: 'DrumBus', busId: 'r1', folded: false, members: [{ trackId: 't1' }, { trackId: 't2' }] };
+  HX.groups.list = [gSolo];
+  HX.groups.byBus = new Map([['r1', gSolo]]);
+  HX.groups.byMember = new Map([['t1', gSolo], ['t2', gSolo]]);
+  HX.track('t3').solo = true;
+  HX.track('r1').solo = false;
+  HX.track('t1').solo = false;
+  HX.track('t2').solo = false;
+  calls.length = 0;
+  await HX.soloTrack(HX.track('r1'), true);
+  results.groupBusExclusiveSoloIds = HX.allTracks().filter((t) => t.solo).map((t) => t.id).sort();
+  await HX.clearAllSolos();
 
   // 3 & 4. Groups: shared flags (group_set), add member (group_add), remove member with confirm (group_remove)
   const g = { groupId: 'g1', name: 'Vocals', busId: 'r1', folded: false, gain: false, relative: false, mute: false, solo: false, members: [{ trackId: 't1' }] };
@@ -334,6 +394,14 @@ class MixerExtrasTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.res = _run_node(HARNESS % json.dumps(str(ROOT)))
+
+    def test_mixer_solo_and_send_pos_survive_webkit_pointerdown_sync(self):
+        self.assertTrue(self.res["webkitSoloUnselectedClicked"])
+        self.assertTrue(self.res["webkitSoloUnselectedState"])
+        self.assertTrue(self.res["webkitSoloSelectedClicked"])
+        self.assertFalse(self.res["webkitSoloSelectedState"])
+        self.assertTrue(self.res["webkitSendPosClicked"])
+        self.assertEqual(self.res["groupBusExclusiveSoloIds"], ["r1", "t1", "t2"])
 
     def test_send_pre_post_fader_toggle(self):
         self.assertEqual(self.res["initialSendPosText"], "Post")

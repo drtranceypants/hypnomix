@@ -1,0 +1,19 @@
+<!--
+title: The AI Chat device in Ableton Live
+sub: chatdevice · a floating HypnoMix assistant inside Live · writes a Max for Live device
+group: Tools
+teaser: Makes the HypnoMix AI Chat device for Ableton Live. Drop it on a track and a floating window opens with the HypnoMix assistant, which can read and change your open Live set. The audio passes through unchanged.
+-->
+<div class="prose paper">
+      <p>The AI Chat device lets you ask the HypnoMix assistant about the set you have open in Live, without leaving Live. It is a Max for Live audio effect, so you need Max for Live.</p>
+    </div>
+    <div class="term" data-label="chatdevice"><pre><span class="p">$</span> hypnomix chatdevice                       <span class="c"># writes into your Live User Library</span>
+<span class="p">$</span> hypnomix chatdevice --out "Test folder"       <span class="c"># writes into a folder you choose</span></pre></div>
+    <p class="lead">Drag <b>HypnoMix AI Chat</b> from the User Library (Presets, Audio Effects, Max Audio Effect) onto Master or any audio or return track. Audio passes through bit for bit. A resizable window opens by itself and hosts the assistant.</p>
+    <h3 class="sub-h">Options</h3>
+    <ul>
+      <li><code>--out FOLDER</code> writes the device into a folder you choose instead of your Live User Library. Use it to try the command without touching your own library.</li>
+      <li><code>--template</code> names a blank <b>Max Audio Effect</b> file to start from. The default is the one inside your Live.</li>
+      <li><code>--port</code> is the port of the HypnoMix app that the window talks to (the default is HYPNOMIX_PORT, or 8791).</li>
+    </ul>
+    <p><b>Writes into Live's User Library.</b> Without <code>--out</code> the command adds the device to the library Live reads, so run it on purpose. The window reads and writes your open set through Live's own API.</p>

@@ -169,6 +169,7 @@
       entry.hasSent = true;
       entry.lastSentAt = Date.now();
       Promise.resolve()
+        .then(() => awaitPendingAutoRelease(entry.op))
         .then(() => send(entry.op, val))
         .catch(() => {})
         .finally(() => {
@@ -216,13 +217,25 @@
     ops = ops.filter((o) => o.before !== o.after);
     if (!ops.length) return Promise.resolve();
     if (HX.refuseEdit(ops)) return Promise.resolve();
-    const heldOps = ops.filter((o) => HX.autoHeld(o));   // a control that follows its automation: not sent, said why
+    const heldOps = ops.filter((o) => HX.autoHeld(o));   // a control that follows its automation
+    let releasePromises = [];
     if (heldOps.length) {
-      heldOps.forEach((o) => HX.setLocal(o, o.before));
-      HX.log('err', 'edit refused · ' + HX.heldReason(heldOps[0]));
-      if (source && source !== 'you') HX.toast(HX.heldReason(heldOps[0]), 4200); else HX.askHeld(heldOps[0]);
-      ops = ops.filter((o) => !heldOps.includes(o));
-      if (!ops.length) return Promise.resolve();
+      if (source && source !== 'you') {
+        heldOps.forEach((o) => HX.setLocal(o, o.before));
+        HX.log('err', 'edit refused · ' + HX.heldReason(heldOps[0]));
+        HX.toast(HX.heldReason(heldOps[0]), 4200, { subtle: true });
+        ops = ops.filter((o) => !heldOps.includes(o));
+        if (!ops.length) return Promise.resolve();
+      } else {
+        const seen = new Set();
+        heldOps.forEach((o) => {
+          const rk = autoReleaseKey(o);
+          if (rk && !seen.has(rk)) {
+            seen.add(rk);
+            releasePromises.push(HX.releaseHeld(o));
+          }
+        });
+      }
     }
     ops.forEach((o) => {
       const lq = liveQueues.get(opKey(o));
@@ -242,8 +255,10 @@
     HX.emit('history');
     HX.emit('edit', entry);                            // one change made (the guided tours listen for it)
     return serial(async () => {
+      if (releasePromises.length) await Promise.all(releasePromises);
       for (const o of ops) {
         try {
+          await awaitPendingAutoRelease(o);
           const r = await send(o, o.after);
           /* the engine answered without an error but kept another value (js/live.js): not done, and said so */
           const why = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(o, r) : '';
@@ -267,16 +282,22 @@
     const more = HX.groups && HX.groups.withMembers ? HX.groups.withMembers(op, after) : [];   // a group bus's solo / mute is its members' too
     return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...more]);
   };
-  /* solo: plain click toggles one track; Alt/Option-click solos only that track (unsolos the others in one batch) */
+  /* solo: plain click toggles one track; Alt/Option-click solos only that track (and its group members if a group bus) */
   HX.soloTrack = function (t, exclusive) {
     if (!t || t.isMaster) return Promise.resolve();
     if (!exclusive) return HX.edit({ trackId: t.id, param: 'solo' }, !t.solo, (t.solo ? 'Unsolo ' : 'Solo ') + t.name);
+    const keepIds = new Set([t.id]);
+    const members = HX.groups && typeof HX.groups.members === 'function' ? HX.groups.members(t) : [];
+    members.forEach((m) => { if (m && m.id) keepIds.add(m.id); });
     const ops = [];
     HX.allTracks().forEach((x) => {
       if (x.isMaster) return;
-      if (x.id !== t.id && x.solo) ops.push({ trackId: x.id, param: 'solo', before: true, after: false });
+      if (!keepIds.has(x.id) && x.solo) ops.push({ trackId: x.id, param: 'solo', before: true, after: false });
     });
     if (!t.solo) ops.push({ trackId: t.id, param: 'solo', before: false, after: true });
+    members.forEach((m) => {
+      if (m && m.id !== t.id && !m.solo) ops.push({ trackId: m.id, param: 'solo', before: false, after: true });
+    });
     return ops.length ? HX.commit('Solo only ' + t.name, ops) : Promise.resolve();
   };
   /* clear every soloed track in one batch */
@@ -305,18 +326,22 @@
     const ops = dir === 'undo' ? [...h.ops].reverse() : h.ops, key = dir === 'undo' ? 'before' : 'after', back = dir === 'undo' ? 'after' : 'before';
     const done = [], bad = [];
     let why = '';
-    const held = ops.find((o) => !viaEngine(o) && HX.autoHeld(o));   // a control that follows its automation now: not sent, said why, history as it was
-    if (held) {
-      from.push(h); HX.emit('history');
-      HX.log('err', dir + ' refused · ' + HX.heldReason(held));
-      HX.askHeld(held);
-      return;
+    const heldOps = ops.filter((o) => !viaEngine(o) && HX.autoHeld(o));   // disable automation on that control instead of blocking with a modal
+    if (heldOps.length) {
+      const seen = new Set();
+      const rels = [];
+      heldOps.forEach((o) => {
+        const rk = autoReleaseKey(o);
+        if (rk && !seen.has(rk)) { seen.add(rk); rels.push(HX.releaseHeld(o)); }
+      });
+      if (rels.length) await Promise.all(rels);
     }
     for (const o of ops) {
       if (viaEngine(o)) { done.push(o); continue; }
       HX.setLocal(o, o[key]);
       if (HX.liveEngine && HX.liveEngine.touch) HX.liveEngine.touch(o.trackId);
       try {
+        await awaitPendingAutoRelease(o);
         const r = await send(o, o[key]);
         const no = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(Object.assign({}, o, { before: o[back], after: o[key] }), r) : '';
         if (no) throw new Error(no);
@@ -625,7 +650,8 @@
     t.auto = Object.assign({}, old, states);
     if (Object.keys(t.auto).some((k) => AUTO_HOLDS.includes(t.auto[k]) !== AUTO_HOLDS.includes(old[k]))) HX.emit('param', { trackId, param: 'auto' });
   };
-  /* a held control (el) shows it: dimmed, a no-drag cursor and the reason in the info line */
+  /* a control that follows its automation shows a subtle cue; dragging or editing it disables automation for that
+     track's control automatically (keeping points) and shows a discreet bottom popup with a Re-enable button. */
   HX.markHeld = function (el, op) {
     if (!el) return;
     const why = HX.heldReason(op);
@@ -633,54 +659,97 @@
     if (!el._hxHeld) el._hxInfo = el.getAttribute('data-info') || '';
     el._hxHeld = !!why;
     el.classList.toggle('held', !!why);
-    el.setAttribute('data-info', why ? why + ' · click to switch the automation off' : el._hxInfo);
-    el.setAttribute('aria-disabled', why ? 'true' : 'false');
+    el.setAttribute('data-info', why ? why + ' · move to disable automation for this track (points kept)' : el._hxInfo);
+    el.setAttribute('aria-disabled', 'false');
   };
-  /* a press on a held control: say why, and offer the way on. Yes switches that automation to manual in the engine. */
-  let asking = false;
-  HX.askHeld = async function (op) {
-    const why = HX.heldReason(op); if (!why) return false;
-    if (asking) return true;
-    if (!HX.mcp.connected || !HX.dialog) { HX.toast(why, 4200); return true; }
-    asking = true;
-    try {
-      const t = HX.track(op.trackId), control = HX.autoControl(op);
-      const yes = await HX.dialog({ title: t.name + ': the ' + AUTO_WORD[op.param] + ' is automated', cancel: false,
-        body: [why + '.', 'Switch its automation off to set it by hand. The automation points are kept' + (t.isMaster ? '.' : ', and it can be switched on again in the track\u2019s automation lane (the A button on its header).')],
-        buttons: [{ label: 'Leave it', value: false, focus: true }, { label: 'Switch the automation off', value: true }] });
-      if (!yes) return true;
-      try {
-        await HX.mcp.call('automation_set_state', { track_id: op.trackId, control, state: 'manual' });
-        HX.setAuto(op.trackId, { [control]: 'manual' });
-        if (HX.auto && HX.auto.stateChanged) HX.auto.stateChanged(op.trackId, control, 'manual');
-        HX.toast(t.name + ' ' + AUTO_WORD[op.param] + ' automation is off: move it by hand', 3200);
-      } catch (e) { HX.toast('Engine refused: ' + e.message, 3600); }
-    } finally { asking = false; }
-    return true;
+  const pendingAutoRelease = new Map();
+  function autoReleaseKey(op) {
+    const c = op && HX.autoControl(op);
+    return c ? (op.trackId + '|' + c) : '';
+  }
+  async function awaitPendingAutoRelease(op) {
+    const rk = autoReleaseKey(op);
+    const p = rk && pendingAutoRelease.get(rk);
+    if (p) { try { await p; } catch (e) {} }
+  }
+  /* Automatically disable automation for one track's control when moved by hand (no fullscreen modal). */
+  HX.releaseHeld = function (op) {
+    const prevState = HX.autoHeld(op);
+    if (!prevState) return Promise.resolve(false);
+    const t = HX.track(op.trackId), control = HX.autoControl(op);
+    if (!t || !control) return Promise.resolve(false);
+    const rk = autoReleaseKey(op);
+    if (pendingAutoRelease.has(rk)) return pendingAutoRelease.get(rk);
+    const word = AUTO_WORD[op.param] || op.param;
+    const label = t.name + ' ' + word;
+    HX.setAuto(op.trackId, { [control]: 'manual' });
+    if (HX.auto && HX.auto.stateChanged) HX.auto.stateChanged(op.trackId, control, 'manual');
+    const reenable = () => {
+      HX.setAuto(op.trackId, { [control]: prevState });
+      if (HX.auto && HX.auto.stateChanged) HX.auto.stateChanged(op.trackId, control, prevState);
+      if (HX.mcp && HX.mcp.connected) {
+        return HX.mcp.call('automation_set_state', { track_id: op.trackId, control, state: prevState })
+          .then(() => { HX.toast(label + ' automation re-enabled', 2400, { subtle: true }); })
+          .catch((e) => {
+            HX.setAuto(op.trackId, { [control]: 'manual' });
+            if (HX.auto && HX.auto.stateChanged) HX.auto.stateChanged(op.trackId, control, 'manual');
+            HX.toast('Engine refused: ' + e.message, 3600, { subtle: true });
+          });
+      }
+      HX.toast(label + ' automation re-enabled', 2400, { subtle: true });
+      return Promise.resolve();
+    };
+    const showSubtleToast = () => {
+      HX.toast(label + ' automation disabled (points kept)', 4200, {
+        subtle: true,
+        action: { label: 'Re-enable', onClick: reenable },
+      });
+    };
+    if (!HX.mcp || !HX.mcp.connected) {
+      showSubtleToast();
+      return Promise.resolve(true);
+    }
+    const p = Promise.resolve()
+      .then(() => HX.mcp.call('automation_set_state', { track_id: op.trackId, control, state: 'manual' }))
+      .then(() => {
+        showSubtleToast();
+        return true;
+      })
+      .catch((e) => {
+        HX.setAuto(op.trackId, { [control]: prevState });
+        if (HX.auto && HX.auto.stateChanged) HX.auto.stateChanged(op.trackId, control, prevState);
+        HX.toast('Engine refused: ' + e.message, 3600, { subtle: true });
+        return false;
+      })
+      .finally(() => {
+        if (pendingAutoRelease.get(rk) === p) pendingAutoRelease.delete(rk);
+      });
+    pendingAutoRelease.set(rk, p);
+    return p;
   };
+  HX.askHeld = function (op) { return HX.releaseHeld(op); };
 
   /* ── drag-to-edit binding shared by headers, mixer and devices ──
      getOp() → op; opts: min, max, sens (units/px), toPos/fromPos (drag in another space), reset, label */
   HX.bindDrag = function (el, getOp, opts) {
-    let before, cur, op, held;
+    let before, cur, op;
     HX.dragY(el, () => {
-      op = getOp(); held = !!HX.autoHeld(op);
-      if (held) { HX.askHeld(op); return; }               // it follows its automation: nothing moves, the reason is said
+      op = getOp();
       before = HX.getVal(op); cur = opts.toPos ? opts.toPos(before) : before;
       document.body.style.cursor = 'ns-resize'; HX.dragging = true;
     }, (dy, fine) => {
-      if (held) return;
+      if (!dy) return;
+      if (HX.autoHeld(op)) HX.releaseHeld(op);            // disable automation for this track's control on first move
       const sens = (opts.sens || 1) * (fine ? 0.1 : 1);
       cur = HX.clamp(cur + dy * sens, opts.toPos ? 0 : opts.min, opts.toPos ? 1 : opts.max);
       let v = opts.fromPos ? opts.fromPos(cur) : cur;
       if (opts.step) v = Math.round(v / opts.step) * opts.step;
       HX.live(op, v);
     }, () => {
-      if (held) return;
       document.body.style.cursor = ''; HX.dragging = false;
       const after = HX.getVal(op);
       if (after !== before) HX.commit(opts.label ? opts.label(op, after) : (HX.track(op.trackId).name + ' ' + op.param), [Object.assign({}, op, { before, after })]);
     });
-    if (opts.reset !== undefined) el.addEventListener('dblclick', () => { const o = getOp(); if (HX.autoHeld(o)) return; HX.edit(o, opts.reset, (opts.label ? opts.label(o, opts.reset) : 'reset')); });
+    if (opts.reset !== undefined) el.addEventListener('dblclick', () => { const o = getOp(); HX.edit(o, opts.reset, (opts.label ? opts.label(o, opts.reset) : 'reset')); });
   };
 })();

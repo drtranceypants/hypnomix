@@ -2298,7 +2298,7 @@
         abBtn.textContent = 'A/B Compare';
       }
       if (!silent && HX.toast) HX.toast('Mix A/B: A (processed mix restored)', 1600);
-      if (HX.emit) HX.emit('param');
+      if (HX.emit) HX.emit('param', { param: 'mixAB' });
     }
     if (HX.onEnd) HX.onEnd(() => restoreMixAB(true));
     HX.on('session', () => {
@@ -2328,7 +2328,7 @@
           abBtn.setAttribute('aria-pressed', 'true');
           abBtn.textContent = 'B · Dry';
           if (HX.toast) HX.toast('Mix A/B: B (insert FX bypassed)', 1600);
-          if (HX.emit) HX.emit('param');
+          if (HX.emit) HX.emit('param', { param: 'mixAB' });
         } else {
           restoreMixAB(false);
         }
@@ -2942,7 +2942,7 @@
     try {
       if (S.ui.monDim) HX.toggleMonitorDim(false);                /* never save a temporary -12 dB monitor dim into the session */
       if (HX.endAuditions) await HX.endAuditions('saving');       /* a tried value (Hear it) is put back first: it is never written into the file */
-      if (HX.api.inApp) await HX.api.post('/api/daw/save', {}); else await HX.mcp.save();
+      if (HX.api.inApp) await HX.api.post('/api/daw/save', {}, { timeoutMs: 120000 }); else await HX.mcp.save();
       HX.dirty = false; dirtyAt = performance.now();
       HX.toast('Saved ' + S.session.name);
       HX.emit('saved');
@@ -4043,7 +4043,7 @@
   });
 
   /* ── Crash Autosave & Recovery ── */
-  let autosaveSec = 60, lastAutosaveRunAt = 0, autosaveBusy = false, recoveryPromptKey = '', recoveryBannerActive = false;
+  let autosaveSec = 60, lastAutosaveRunAt = 0, autosaveBusy = false, recoveryPromptKey = '', recoveryBannerActive = false, autosaveNoticeActive = false;
   HX.getAutosaveIntervalSec = () => autosaveSec;
   HX.setAutosaveIntervalSec = async function (sec) {
     const val = Math.max(0, Math.min(3600, Number(sec) || 0));
@@ -4063,10 +4063,17 @@
       setTimeout(() => { if (el.textContent === 'Autosaved') el.textContent = prev; }, 2500);
     }
   }
+  /* an engine with no way to save the current state aside: say so once, quietly, and never show an "Autosaved" time */
+  function showAutosaveUnavailable() {
+    if (autosaveNoticeActive || recoveryBannerActive) return;
+    autosaveNoticeActive = true;
+    showEngineNotice('Autosave is not available with this engine version. Save often.');
+  }
+  HX.on('saved', () => { autosaveNoticeActive = false; });   /* the banner goes on Save; it comes back with the next edit's tick */
   async function maybeRunAutosave() {
     if (!HX.api.inApp || autosaveSec <= 0 || autosaveBusy || watchEngine.busy) return;
     if (!HX.mcp.connected || !HX.dirty || HX.dragging) return;
-    if (HX.T && (HX.T.playing || HX.T.recording)) return;   /* never stall the engine's main thread mid-playback */
+    if (HX.autosaveWaitsForTransport(HX.T, HX.mcp.tools)) return;   /* older engines: never stall the main thread mid-playback; session_autosave is safe while playing */
     const now = Date.now();
     if (now - lastAutosaveRunAt < autosaveSec * 1000) return;
     autosaveBusy = true;
@@ -4074,6 +4081,7 @@
       const r = await HX.api.post('/api/daw/autosave', { action: 'tick' });
       lastAutosaveRunAt = Date.now();
       if (r && r.saved) showAutosaveHint(true);
+      else if (r && r.reason === 'engine_cannot_autosave') showAutosaveUnavailable();
     } catch (e) {}
     finally { autosaveBusy = false; }
   }
@@ -4120,12 +4128,14 @@
         HX.toast('Discarded autosave snapshot', 2200);
       },
     }, 'Discard Autosave');
-    showEngineNotice('Crash autosave found newer unsaved changes for this session.', [restoreBtn, discardBtn]);
+    showEngineNotice((asInfo && asInfo.note) || 'Crash autosave found newer unsaved changes for this session.', [restoreBtn, discardBtn]);
   }
 
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
   async function watchEngine() {
     if (!HX.api.inApp) return;
+    if (watchEngine.inflight || document.hidden) return;
+    watchEngine.inflight = true;
     const t0 = performance.now();
     try {
       const st = await HX.api.get('/api/daw/state');
@@ -4144,7 +4154,7 @@
       }
       if (typeof st.dirty === 'boolean' && t0 > dirtyAt && HX.mcp.connected) { HX.dirty = st.dirty; syncSave(); }   // the app's count, unless an edit was made since this was asked
       if (watchEngine.busy) return;           /* a connect (or File → Open / New Session) is under way */
-      if (!st.notice && !recoveryBannerActive) { watchEngine.said = ''; clearEngineNotice(); }
+      if (!st.notice && !recoveryBannerActive && !autosaveNoticeActive) { watchEngine.said = ''; clearEngineNotice(); }
       if (st.state === 'crashed') {
         HX.mcp._starting = true;
         HX.freezeTransport();
@@ -4169,7 +4179,7 @@
         try {
           await connectNow();
           watchEngine.pid = st.pid;
-          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
+          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; if (!recoveryBannerActive) showEngineNotice(st.notice); }
         } catch (e) { HX.mcp.disconnect(); setConn('err', idleLabel()); HX.log('err', 'connect · ' + e.message); }
         watchEngine.busy = false;
       }
@@ -4177,9 +4187,9 @@
         /* the engine was started again (after a crash): it reopened the saved session, so read it again */
         try {
           await HX.loadFromEngine();
-          HX.dirty = false; dirtyAt = performance.now(); syncSave();
+          HX.dirty = !!st.dirty; dirtyAt = performance.now(); syncSave();   /* recovered work stays unsaved until a save */
           setConn('on', 'Engine');
-          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
+          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; if (!recoveryBannerActive) showEngineNotice(st.notice); }
           else HX.toast('The engine was started again: the session was read again', 3600);
         } catch (e) { HX.log('err', 'reload · ' + e.message); }
       } else if (st.connected && HX.mcp.connected && !btnC.classList.contains('on')) {
@@ -4192,6 +4202,7 @@
       }
       HX.emit('engine-app', st);
     } catch (e) { if (HX.mode === 'noengine') renderNoEngine({ state: 'stopped', binary: null, error: 'The HypnoMix app did not answer: ' + e.message }); }
+    finally { watchEngine.inflight = false; }
   }
   setInterval(watchEngine, 3000);
   setTimeout(watchEngine, 300);
@@ -4311,7 +4322,7 @@
       else app.classList.remove('browser-min');
       return HX.browserSearch.focus();
     }
-    if (!mod && !e.shiftKey && e.key === 'Tab') {
+    if (!mod && !e.shiftKey && e.key === 'Tab' && HX.tabTogglesView(document.activeElement, !!pop)) {
       e.preventDefault();
       if (e.repeat) return;
       const prevView = S.ui.view;

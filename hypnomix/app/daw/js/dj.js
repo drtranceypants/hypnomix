@@ -11,7 +11,7 @@
     {
       genre: 'Neutral / Bypass',
       items: [
-        { id: 'clean_flat',     label: 'Clean Flat (Off)',     cfg: { filter_pos: 0.0,   filter_mix: 0.85, filter_mode: 'lp_hp', filter_res: 0.0,  filter_drift: 0.0,  drift_bars: 16, washout: 0.0,  reverb_mix: 0.0,  reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.0,  delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', delayDrumsOnly: false, phaser_mix: 0.0,  phaser_stages: 4, width_mod: 0.0,  pump_depth: 0.0,  pump_mix: 0.50, pump_rate: '1/4', pump_drums_dry: true, pump_auto_beat: true, saturation: 0.0,  sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', warmth: 0.0,  mix: 1.0, trance: 0.0 } },
+        { id: 'clean_flat',     label: 'Clean Flat (Off)',     cfg: { filter_pos: 0.0,   filter_mix: 0.85, filter_mode: 'lp_hp', filter_res: 0.0,  filter_drift: 0.0,  drift_bars: 16, washout: 0.0,  reverb_mix: 0.0,  reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.0,  delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', delayDrumsOnly: false, phaser_mix: 0.0,  phaser_stages: 4, width_mod: 0.0,  pump_depth: 0.0,  pump_mix: 0.50, pump_rate: '1/4', pump_drums_dry: true, pump_auto_beat: true, saturation: 0.0,  sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'trance', warmth: 0.0,  mix: 1.0, trance: 0.0 } },
       ],
     },
     {
@@ -96,6 +96,7 @@
     { id: 'pump_depth',   label: 'Pump 1/4',     min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
     { id: 'saturation',   label: 'Saturation',   min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
     { id: 'distortion',   label: 'Distortion',   min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
+    { id: 'gate_depth',   label: 'Trance Gate',  min: 0,   max: 1,   step: 0.01, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
     ...Array.from({ length: 16 }, (_, idx) => ({
       id: 'macro_' + (idx + 1),
       label: 'Custom',
@@ -200,6 +201,13 @@
       { id: 'os_hx_fuzz',     label: '4x Velvet Fuzz (LV2)',  companion: 'hx_drive',    set: { dist_mode: 'fuzz' } },
       { id: 'os_wolf_shaper', label: 'Wolf Shaper (LV2)',     companion: 'wolf_shaper', set: { dist_mode: 'hard' } },
     ],
+    gate_depth: [
+      { id: 'trance_1_16',   label: 'Classic 1/16 Trance', set: { gate_rate: '1/16', gate_pattern: 'trance' } },
+      { id: 'pulse_1_8',     label: 'Hypnotic 1/8 Pulse',  set: { gate_rate: '1/8',  gate_pattern: 'pulse' } },
+      { id: 'triplet_1_8t',  label: 'Triplet 1/8T Gate',   set: { gate_rate: '1/8T', gate_pattern: 'trance' } },
+      { id: 'stutter_chop',  label: 'Hard Stutter Chop',   set: { gate_rate: '1/16', gate_pattern: 'chop' } },
+      { id: 'quarter_pulse', label: 'Quarter-Note Throb',  set: { gate_rate: '1/4',  gate_pattern: 'pulse' } },
+    ],
     custom: [
       { id: 'custom_idle', label: 'Unmapped / Custom' },
       { id: 'pick_map',    label: '+ Pick in Device View…' },
@@ -230,6 +238,7 @@
     pump_depth:   0.50,
     saturation:   0.65,
     distortion:   0.50,
+    gate_depth:   0.75,
   };
 
   const PRESET_KNOB_WET = HX.DJ_PRESET_WET = {
@@ -276,6 +285,7 @@
     filter_drift: 11,
     phaser_mix:   12,
     distortion:   13,
+    gate_depth:   14,
   };
 
   function recommendedWetForKnob(knobId, presetId) {
@@ -407,6 +417,7 @@
     pump_depth:   { lo: 0.12,  hi: 0.52, mul: 3.2,  mul2: 5.5,  phase: 2.7 },
     saturation:   { lo: 0.08,  hi: 0.58, mul: 2.0,  mul2: 3.5,  phase: 0.9 },
     distortion:   { lo: 0.04,  hi: 0.52, mul: 2.2,  mul2: 3.4,  phase: 2.9 },
+    gate_depth:   { lo: 0.08,  hi: 0.62, mul: 1.5,  mul2: 2.5,  phase: 3.3 },
   };
 
   function defaultSlowMoKnobs(presetId) {
@@ -480,6 +491,7 @@
     pump_depth: 0.0, pump_mix: 0.50, pump_shift_beat: false, pump_drums_dry: true, pump_auto_beat: true,
     warmth: 0.0,
     saturation: 0.0, distortion: 0.0,
+    gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'trance',
     knobWet: defaultKnobWet('clean_flat'),
     showCustomMacros: false,
     macro_1: 0.0, macro_2: 0.0, macro_3: 0.0, macro_4: 0.0,
@@ -543,7 +555,7 @@
 
   function maxActiveEffectsForLoad(loadPct) {
     const p = Math.max(0, Math.min(100, Number.isFinite(+loadPct) ? +loadPct : 75));
-    return Math.max(4, Math.min(13, Math.round(4 + (p / 100) * 9)));
+    return Math.max(4, Math.min(14, Math.round(4 + (p / 100) * 10)));
   }
   HX.djMaxActiveEffectsForLoad = maxActiveEffectsForLoad;
 
@@ -561,7 +573,7 @@
   function activeLoadShedSet(stObj) {
     const src = stObj || state;
     const maxAct = maxActiveEffectsForLoad(src.effectLoad);
-    if (maxAct >= 13) return new Set();
+    if (maxAct >= 14) return new Set();
     const engaged = Object.keys(EFFECT_PRIORITY_RANK)
       .filter((kid) => isEffectActivelyEngaged(kid, src))
       .sort((a, b) => EFFECT_PRIORITY_RANK[a] - EFFECT_PRIORITY_RANK[b]);
@@ -603,7 +615,7 @@
       key === 'filter_res' || key === 'filter_drift' || key === 'washout'
       || key === 'reverb_mix' || key === 'delay_mix' || key === 'delay_fb'
       || key === 'phaser_mix' || key === 'width_mod'
-      || key === 'saturation' || key === 'distortion'
+      || key === 'saturation' || key === 'distortion' || key === 'gate_depth'
       || (typeof key === 'string' && key.startsWith('macro_'))
     ) {
       return +((+raw || 0) * getKnobWet(key, src)).toFixed(4);
@@ -619,7 +631,7 @@
       key === 'filter_res' || key === 'filter_drift' || key === 'washout'
       || key === 'reverb_mix' || key === 'delay_mix' || key === 'delay_fb'
       || key === 'phaser_mix' || key === 'width_mod'
-      || key === 'saturation' || key === 'distortion'
+      || key === 'saturation' || key === 'distortion' || key === 'gate_depth'
     ) {
       const w = getKnobWet(key);
       return w > 0.01 ? Math.max(0, Math.min(1, +(baseVal / w).toFixed(2))) : state[key];
@@ -672,6 +684,22 @@
   const ENGINE_PUMP_RATES = ['1/4', '1/8', '1/2'];
   const ENGINE_SAT_MODES = ['tape', 'tube', 'warm'];
   const ENGINE_DIST_MODES = ['soft', 'hard', 'tape_crunch', 'fuzz', 'fold'];
+  const ENGINE_GATE_RATES = ['1/4', '1/8', '1/8T', '1/16'];
+  const ENGINE_GATE_PATTERNS = ['pulse', 'trance', 'chop'];
+  const gateModeToEngine = (srcObj) => {
+    const s = (srcObj && typeof srcObj === 'object') ? srcObj : state;
+    const ri = ENGINE_GATE_RATES.indexOf(s.gate_rate || '1/16');
+    const pi = ENGINE_GATE_PATTERNS.indexOf(s.gate_pattern || 'trance');
+    return (pi >= 0 ? pi : 1) * 4 + (ri >= 0 ? ri : 3);
+  };
+  const gateModeFromEngine = (v) => {
+    const iv = Math.max(0, Math.min(11, Math.round(+v || 0)));
+    const pi = Math.floor(iv / 4);
+    const ri = iv % 4;
+    state.gate_pattern = ENGINE_GATE_PATTERNS[pi] || 'trance';
+    state.gate_rate = ENGINE_GATE_RATES[ri] || '1/16';
+    return iv;
+  };
   const distModeToEngine = (v) => {
     if (v === 'soft' || v === 'tube' || v === 'tube_drive') return 0;
     if (v === 'hard' || v === 'overdrive' || v === 'soft_clip') return 1;
@@ -763,6 +791,8 @@
     ['pump_shift_beat', 33, (v) => (v ? 1 : 0), (v) => v >= 0.5],
     ['pump_drums_dry', 34, (v) => (v ? 1 : 0), (v) => v >= 0.5],
     ['pump_auto_beat', 35, (v) => (v ? 1 : 0), (v) => v >= 0.5],
+    ['gate_depth', 36],
+    ['gate_mode', 37, () => gateModeToEngine(state), gateModeFromEngine],
   ];
   const BUS_NAMES = { master: 'Master', drums: 'Drums Group', music: 'Music Group', vocals: 'Vocals Group' };
   const BUS_MATCH = { drums: /drum|perc|beat|kit/i, music: /music|inst|band|keys|synth|guitar/i, vocals: /vox|vocal|voice/i };
@@ -833,6 +863,7 @@
       pump_depth: 'house_1_4',
       saturation: 'tape_warm',
       distortion: 'tube_drive',
+      gate_depth: 'trance_1_16',
     };
   }
   state.knobPresets = defaultKnobPresets();
@@ -1070,6 +1101,9 @@
       const i = ENGINE_DELAY_MODES.indexOf(raw);
       const base = i >= 0 ? i : 0;
       return src.delayDrumsOnly ? (base + 6) : base;
+    }
+    if (key === 'gate_mode') {
+      return gateModeToEngine(src);
     }
     const m = ENGINE_MAP.find((x) => x[0] === key);
     return m && m[2] ? m[2](raw) : +raw;
@@ -1515,6 +1549,9 @@
         sat_mode: state.sat_mode,
         distortion: effectiveParamValue('distortion', state, null),
         dist_mode: state.dist_mode,
+        gate_depth: effectiveParamValue('gate_depth', state, null),
+        gate_rate: state.gate_rate,
+        gate_pattern: state.gate_pattern,
         drop_armed: state.dropArmed,
       };
       if (!HX.api || !HX.api.post) return;
@@ -2467,6 +2504,7 @@
     pump_depth:   [{ dev: /entrancer/i, param: /pump/i }, { dev: /sidechain|comp|dyn/i, param: /depth|ratio|thresh|duck|mix/i }],
     saturation:   [{ dev: /entrancer/i, param: /warmth|sat/i }, { dev: /sat|drive|tape|dist|warm|comp/i, param: /drive|sat|warm|gain|makeup/i }],
     distortion:   [{ dev: /entrancer/i, param: /warmth|dist/i }, { dev: /dist|sat|drive|tape/i, param: /drive|dist|amount|gain/i }],
+    gate_depth:   [{ dev: /entrancer/i, param: /trance\s*gate|gate/i }, { dev: /gate|tremolo|chop/i, param: /depth|mix|amount/i }],
     warmth:       [{ dev: /entrancer/i, param: /warmth/i }, { dev: /sat|tape|warm|comp|limiter/i, param: /drive|warm|makeup|ceiling|gain/i }],
     mix:          [{ dev: /entrancer/i, param: /^mix$|dry.*wet/i }, { dev: /limiter|comp|eq/i, param: /mix|wet|ceiling|out/i }],
     trance:       [{ dev: /entrancer/i, param: /trance/i }, { dev: /limiter|comp|reverb|eq/i, param: /ceiling|thresh|mix|gain/i }],
@@ -2853,16 +2891,16 @@
   }
   HX.openDeviceForDjControl = openDeviceForControl;
 
-  const CONTINUOUS_ENGINE_INDICES = new Set([0, 1, 2, 3, 5, 6, 7, 10, 11, 12, 13, 14, 15, 17, 19, 20, 22, 23, 24, 28]);
+  const CONTINUOUS_ENGINE_INDICES = new Set([0, 1, 2, 3, 5, 6, 7, 10, 11, 12, 13, 14, 15, 17, 19, 20, 22, 23, 24, 28, 36]);
   const PROTECTED_KNOB_KEYS = [
     'filter_pos', 'filter_res', 'filter_drift', 'washout',
     'reverb_mix', 'reverb_size', 'delay_mix', 'delay_fb',
-    'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion',
+    'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion', 'gate_depth',
     'warmth', 'mix', 'trance', 'iso_low', 'iso_mid', 'iso_high',
   ];
   const UNIPOLAR_PRESET_KEYS = [
     'filter_res', 'filter_drift', 'washout', 'reverb_mix', 'delay_mix',
-    'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion',
+    'phaser_mix', 'width_mod', 'pump_depth', 'saturation', 'distortion', 'gate_depth',
     'warmth', 'trance',
   ];
 
@@ -2951,6 +2989,9 @@
       else if (state.dist_mode === 'hard') state.knobPresets.distortion = 'soft_clip';
       else state.knobPresets.distortion = 'tube_drive';
     }
+    if (state.gate_pattern === 'chop') state.knobPresets.gate_depth = 'stutter_chop';
+    else if (state.gate_pattern === 'pulse') state.knobPresets.gate_depth = state.gate_rate === '1/4' ? 'quarter_pulse' : 'pulse_1_8';
+    else state.knobPresets.gate_depth = state.gate_rate === '1/8T' ? 'triplet_1_8t' : 'trance_1_16';
   }
 
   function applyKnobPreset(knobId, presetId) {
@@ -3899,6 +3940,7 @@
         );
       }
       if (k.id === 'delay_mix') {
+        const modeLbl = { pingpong: 'Ping', tape: 'Tape', dub: 'Dub', stereo: 'Stereo', slap: 'Slap', shimmer: 'Shim' };
         return wrap(
           h('div.dj-delay-opts', null,
             h('div.dj-knob-sub.delay-modes', { role: 'group', 'aria-label': 'Delay mode' },
@@ -3907,35 +3949,14 @@
                 class: cls(state.delay_mode === m && 'on'),
                 'data-dmode': m,
                 title: `Delay type: ${m}`,
-              }, m === 'pingpong' ? 'ping' : m === 'shimmer' ? 'shim' : m))),
+              }, modeLbl[m] || m))),
             h('div.dj-knob-sub.delay-divs', { role: 'group', 'aria-label': 'Delay time' },
               DELAY_DIVS.map(d => h('button', {
                 type: 'button',
                 class: cls(state.delay_div === d && 'on'),
                 'data-ddiv': d,
                 title: d === '1/8T' ? '1/8 Triplet delay' : `Delay time: ${d}`,
-              }, d === '1 bar' ? '1b' : d === '2 bar' ? '2b' : d)))),
-          h('div.dj-knob-sub.dj-delay-src', {
-            role: 'group',
-            'aria-label': 'Delay input source',
-            style: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
-            onpointerdown: (e) => e.stopPropagation(),
-            ondblclick: (e) => e.stopPropagation(),
-          },
-            h('button#djDelayFull', {
-              type: 'button',
-              class: cls(!state.delayDrumsOnly && 'on'),
-              'data-dsrc': 'full',
-              'aria-pressed': String(!state.delayDrumsOnly),
-              title: 'Full Mix: feed full audio signal into Delay',
-            }, 'Full Mix'),
-            h('button#djDelayDrums', {
-              type: 'button',
-              class: cls(state.delayDrumsOnly && 'on'),
-              'data-dsrc': 'drums',
-              'aria-pressed': String(!!state.delayDrumsOnly),
-              title: 'Drums Only: percussive transient gate sends only drum hits & crisp transients into Delay',
-            }, 'Drums Only'))
+              }, d === '1 bar' ? '1b' : d === '2 bar' ? '2b' : d))))
         );
       }
       if (k.id === 'delay_fb') {
@@ -4036,7 +4057,7 @@
       if (k.id === 'pump_depth') {
         const curRate = state.pump_rate || '1/4';
         return wrap(
-          h('div.dj-knob-sub.cols-4', { role: 'group', 'aria-label': 'Pump rate and auto beat' },
+          h('div.dj-knob-sub.cols-4.dj-pump-rate', { role: 'group', 'aria-label': 'Pump rate and auto beat' },
             ...['1/4', '1/8', '1/2'].map(r => h('button', {
               type: 'button',
               class: cls(curRate === r && 'on'),
@@ -4102,7 +4123,7 @@
       if (k.id === 'distortion') {
         const curDist = state.dist_mode || 'soft';
         return wrap(
-          h('div.dj-knob-sub.cols-4', { role: 'group', 'aria-label': 'Distortion circuit' },
+          h('div.dj-knob-sub.cols-4.dj-dist-modes', { role: 'group', 'aria-label': 'Distortion circuit' },
             [['soft', 'Soft'], ['tape_crunch', 'Crunch'], ['fuzz', 'Fuzz'], ['fold', 'Fold']].map(([m, lbl]) => h('button', {
               type: 'button',
               class: cls(curDist === m && 'on'),
@@ -4117,6 +4138,40 @@
               },
             }, lbl))),
           valRow([[0.14, 'Edge'], [0.35, 'Bite'], [0.64, 'Crush']])
+        );
+      }
+      if (k.id === 'gate_depth') {
+        const curRate = state.gate_rate || '1/16';
+        const curPat = state.gate_pattern || 'trance';
+        return wrap(
+          h('div.dj-knob-sub.cols-4', { role: 'group', 'aria-label': 'Trance Gate rate' },
+            ['1/4', '1/8', '1/8T', '1/16'].map((r) => h('button', {
+              type: 'button',
+              class: cls(curRate === r && 'on'),
+              title: `Trance Gate rate: ${r}`,
+              onclick: (e) => {
+                e.stopPropagation();
+                markUserInput('gate_rate', true);
+                state.gate_rate = r;
+                syncKnobPresetsToState();
+                render();
+                pushState();
+              },
+            }, r))),
+          h('div.dj-knob-sub', { role: 'group', 'aria-label': 'Trance Gate pattern' },
+            [['pulse', 'Pulse'], ['trance', 'Trance'], ['chop', 'Chop']].map(([pat, lbl]) => h('button', {
+              type: 'button',
+              class: cls(curPat === pat && 'on'),
+              title: `Trance Gate shape: ${lbl}`,
+              onclick: (e) => {
+                e.stopPropagation();
+                markUserInput('gate_pattern', true);
+                state.gate_pattern = pat;
+                syncKnobPresetsToState();
+                render();
+                pushState();
+              },
+            }, lbl)))
         );
       }
       return wrap(
@@ -4287,7 +4342,7 @@
             'aria-label': 'DJ effect CPU load Minimal to Maximum',
           }),
           h('span.dj-pill-lbl.dj-pill-edge', null, 'Max'),
-          h('span#val_effect_load.dj-pill-val', null, maxActiveEffectsForLoad(state.effectLoad) >= 13 ? 'Max' : (maxActiveEffectsForLoad(state.effectLoad) + ' FX'))),
+          h('span#val_effect_load.dj-pill-val', null, maxActiveEffectsForLoad(state.effectLoad) >= 14 ? 'Max' : (maxActiveEffectsForLoad(state.effectLoad) + ' FX'))),
         h('label', null, 'Gear Theme: ', h('select#djTheme', null,
           opt('analog', 'Classic Analog', state.theme), opt('retro', 'Retro Console', state.theme),
           opt('club', 'Modern Club', state.theme), opt('neon', 'Neon Rack', state.theme),
@@ -4413,7 +4468,30 @@
                 'aria-label': `${knobLabel(k)} Slow-Mo Automation`,
                 title: kAuto ? `Slow-Mo Auto On for ${knobLabel(k)} (click to hold steady)` : `Enable Slow-Mo gentle automation for ${knobLabel(k)}`,
               }, 'Auto')),
-            makeDjKnobEl(k, idx, root),
+            k.id === 'delay_mix'
+              ? h('div.dj-knob-dial-row.has-side', null,
+                  makeDjKnobEl(k, idx, root),
+                  h('div.dj-delay-side-src', {
+                    role: 'group',
+                    'aria-label': 'Delay input source',
+                    onpointerdown: (e) => e.stopPropagation(),
+                    ondblclick: (e) => e.stopPropagation(),
+                  },
+                    h('button#djDelayFull', {
+                      type: 'button',
+                      class: cls(!state.delayDrumsOnly && 'on'),
+                      'data-dsrc': 'full',
+                      'aria-pressed': String(!state.delayDrumsOnly),
+                      title: 'Full Mix: feed full audio signal into Delay',
+                    }, 'Full Mix'),
+                    h('button#djDelayDrums', {
+                      type: 'button',
+                      class: cls(state.delayDrumsOnly && 'on'),
+                      'data-dsrc': 'drums',
+                      'aria-pressed': String(!!state.delayDrumsOnly),
+                      title: 'Drums Only: percussive transient gate sends only drum hits & crisp transients into Delay',
+                    }, 'Drums Only')))
+              : h('div.dj-knob-dial-row', null, makeDjKnobEl(k, idx, root)),
             makeKnobOptsEl(k, maps),
             makeKnobWetEl(k),
             mapSummary ? h('span.dj-map-chip', { title: 'Custom macro mapping · click to edit, × to unmap', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } },

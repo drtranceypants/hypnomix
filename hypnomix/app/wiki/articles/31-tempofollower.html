@@ -1,0 +1,26 @@
+<!--
+title: Follow the tempo of a drummer
+sub: tempofollower · how fast is the human playing, and where does it drift? · reads only, changes nothing
+group: Tools
+teaser: Point it at a drum stem or a live take. It finds the hits, works out the tempo and how it moves over the song, and writes a tempo map you can read or save.
+-->
+<div class="prose paper">
+      <p>People who play live drift. <code>tempofollower</code> listens to a drum stem or a take and follows the tempo as it moves, the way a tempo follower in a DAW does. It only reads the file.</p>
+    </div>
+    <div class="term" data-label="tempofollower"><pre><span class="p">$</span> hypnomix tempofollower "Drums.wav"
+<span class="p">$</span> hypnomix tempofollower "Drums.wav" --out "Drums-tempo.json"   <span class="c"># the tempo map as JSON</span>
+<span class="p">$</span> hypnomix tempofollower "Drums.wav" --json                    <span class="c"># the whole report on stdout</span></pre></div>
+    <p class="lead">It reads WAV, FLAC and AIFF files. It finds the onsets (the hits), works out the beat spacing between them, and keeps only tempos inside its range.</p>
+    <h3 class="sub-h">What you get</h3>
+    <ul>
+      <li>The <b>median</b> tempo, the lowest and highest tempo it saw, and the <b>final</b> tempo at the end of the file.</li>
+      <li><b>LOCKED</b> or <b>UNLOCKED</b>, with a confidence from 0 to 1. Locked means the hits agree on one tempo; unlocked means the file has no steady tempo it can trust.</li>
+      <li>A <b>tempo map</b>: a list of (time in seconds, BPM) points, one for each frame it followed. With <code>--out</code> it is written as JSON.</li>
+    </ul>
+    <h3 class="sub-h">Options</h3>
+    <ul>
+      <li><code>--min-bpm</code> and <code>--max-bpm</code> (60 and 180 by default) set the range. A tempo that is a power of two away from it is folded into the range, so a half-time or double-time reading is not reported as wrong.</li>
+      <li><code>--smooth</code> (0.35 by default, 0 to 0.98) sets how slowly the tempo may move. Higher is steadier and slower to follow a real change.</li>
+    </ul>
+    <p>The REAPER version of the same follower ships as a JSFX plug-in (<b>hypnomix_tempofollower.jsfx</b>).</p>
+    <p><b>Measured, not heard.</b> The numbers show what the hits say. Check the tempo map against the song by ear before you use it to set a grid or a tempo change.</p>

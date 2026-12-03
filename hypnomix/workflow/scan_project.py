@@ -226,9 +226,10 @@ def roles(p, R):
 
 
 # ---------------------------------------------------------------- names and order (Live's `name` and `order`, fed from the model)
-def name_rows(p, R):
+def name_rows(p, R, jobs=4):
     """Per-track guesses in `hypnomix name`'s format (rows by track index), from the project and its renders."""
     from hypnomix.session import names as NM
+    SC.warm_features([R.files[t.name] for t in p.tracks if t.kind not in ("folder", "midi") and t.name in R.files], jobs, skip_named=False)  # every track's sound measured side by side first (kept on disk), not one after the other
     rows, parent = {}, {}
     for t in p.tracks:
         tid = str(t.index)
@@ -358,7 +359,7 @@ def g_names(p, R, od, a):
     (drums, bass, keys/guitar/synth, vocals, other melodic; low to high), as for a Live set."""
     from hypnomix.session import order as OR
     from hypnomix.workflow import prefs as P
-    rows, parent = name_rows(p, R)
+    rows, parent = name_rows(p, R, a.jobs)
     nd = od / "raw" / "names"
     nd.mkdir(parents=True, exist_ok=True)
     AT.write_text(nd / "names.json", json.dumps({"set": str(p.path), "tracks": list(rows.values())}, indent=1,

@@ -143,7 +143,7 @@ def to_html(text):
 
 
 DOCS_GROUP = "Docs"
-ROOT_FILES = ("README.md", "GUIDE.md", "AGENTS.md", "CONTRIBUTING.md", "CLAUDE.md", "THIRD_PARTY.md")          # read from the top of the repo (bundled into wiki/docs/ when installed)
+ROOT_FILES = ("README.md", "GUIDE.md", "AGENTS.md", "CONTRIBUTING.md", "CLAUDE.md", "THIRD_PARTY.md", "CHANGELOG.md", "SECURITY.md")          # read from the top of the repo (bundled into wiki/docs/ when installed)
 REPO = "https://github.com/drtranceypants/hypnomix/blob/main/"
 
 
@@ -221,6 +221,8 @@ def link_files(arts):
 
     def to(m):
         path = m.group(1)
+        if path.startswith("guides/"):            # a link written inside docs/ (docs/APP.md): the guides are in docs/guides/
+            path = "docs/" + path
         if path in by:
             return f'<a data-wiki="{by[path]}" href="#">'
         return f'<a href="{REPO}{path}{m.group(2) or ""}" target="_blank" rel="noopener">'

@@ -352,19 +352,35 @@
   HX.on('theme', () => { HX.meterColors = null; meterEpoch++; });
 
   /* metronome: a short WebAudio blip on each beat */
-  let actx = null, lastBeatInt = -1;
+  let actx = null, lastBeatInt = -1, clickedUpTo = -1;
+  const CLICK_AHEAD = 0.1;
+  function clickAt(when, accent) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = accent ? 1760 : 1320;
+    g.gain.setValueAtTime(0.12, when); g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+    o.connect(g).connect(actx.destination); o.start(when); o.stop(when + 0.06);
+  }
   function metronome(beat) {
     const bi = Math.floor(beat);
-    if (!T.playing || !T.metro || (HX.mcp.connected && HX.batchd && HX.batchd.canClick())) { lastBeatInt = bi; return; }   // the engine clicks itself
-    if (bi === lastBeatInt) return;
+    if (!T.playing || !T.metro || (HX.mcp.connected && HX.batchd && HX.batchd.canClick())) { lastBeatInt = bi; clickedUpTo = -1; return; }   // the engine clicks itself
+    if (bi < lastBeatInt) clickedUpTo = -1;
     lastBeatInt = bi;
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      const o = actx.createOscillator(), g = actx.createGain();
-      o.frequency.value = bi % 4 === 0 ? 1760 : 1320;
-      g.gain.setValueAtTime(0.12, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.05);
-      o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.06);
+      startClickTimer();
+      if (actx.state === 'suspended' && actx.resume) actx.resume();
+      const bps = (S.session.tempo / 60) * (T.speed || 1) * (1 + (T.trim || 0));
+      const next = bi + 1;
+      if (next > clickedUpTo && bps > 0 && (next - beat) / bps <= CLICK_AHEAD) {
+        clickAt(actx.currentTime + (next - beat) / bps, next % 4 === 0);
+        clickedUpTo = next;
+      }
     } catch (e) {}
+  }
+  let clickTimer = null;
+  function startClickTimer() {
+    if (clickTimer || typeof setInterval !== 'function') return;
+    clickTimer = setInterval(() => { try { if (T.playing && T.metro && S.session) metronome(HX.pos()); } catch (e) {} }, 25);
   }
 
   /* ── tempo, tap tempo and time signature editing (kept in its own block for clean merges) ── */

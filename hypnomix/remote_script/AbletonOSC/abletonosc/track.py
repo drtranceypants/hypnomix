@@ -1,3 +1,4 @@
+import traceback
 from .resolve import resolve_track
 from typing import Tuple, Any, Callable, Optional
 from .handler import AbletonOSCHandler
@@ -349,10 +350,13 @@ class TrackHandler(AbletonOSCHandler):
     def _start_mixer_listen(self, target, prop, params: Optional[Tuple] = ()) -> None:
         parameter_object = getattr(target.mixer_device, prop)
         def property_changed_callback():
-            value = parameter_object.value
-            self.logger.info("Property %s changed of %s %s: %s" % (prop, self.class_identifier, str(params), value))
-            osc_address = "/live/%s/get/%s" % (self.class_identifier, prop)
-            self.osc_server.send(osc_address, (*params, value,))
+            try:     # hypnomix patch: an error here must not travel into Live's listener dispatcher
+                value = parameter_object.value
+                self.logger.info("Property %s changed of %s %s: %s" % (prop, self.class_identifier, str(params), value))
+                osc_address = "/live/%s/get/%s" % (self.class_identifier, prop)
+                self.osc_server.send(osc_address, (*params, value,))
+            except Exception:
+                self.logger.warning("AbletonOSC: listener error: %s" % traceback.format_exc())
 
         listener_key = (prop, tuple(params))
         if listener_key in self.listener_functions:

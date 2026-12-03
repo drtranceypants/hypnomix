@@ -53,18 +53,76 @@ cl.xo_set(120); cr.xo_set(120);
 c0.xo_set(60); c1.xo_set(120); c2.xo_set(250); c3.xo_set(500); c4.xo_set(2000); c5.xo_set(4000); c6.xo_set(8000);
 
 function clear() (
-  sk0 = sk1 = pk0 = pk1 = s0 = s1 = smid = sside = slr = sl0 = sl1 = sllr = 0;
+  sk0 = sk1 = pk0 = pk1 = tpk0 = tpk1 = s0 = s1 = smid = sside = slr = sl0 = sl1 = sllr = 0;
   b0 = b1 = b2 = b3 = b4 = b5 = b6 = b7 = 0;
 );
 clear();
+
+// ---- true peak (BS.1770 Annex 2): 4x oversampling with a 48-tap windowed-sinc FIR as 4 polyphase branches of 12 taps.
+// Phase 0 is the sample itself (the sinc is 1 at the centre tap and 0 at the other taps of its branch); phases 1 to 3 are
+// the points a quarter, half and three quarters of a sample later. Each branch is scaled to unity gain at DC.
+// A fs/4 sine at 45 degrees (every sample at 0.7071 of its peak) reads its true +3.01 dB over the sample peak.
+// Only Main shows it (it alone has the `target` slider, never 0 there), so Probes on every track do not pay for it.
+tp_on = target != 0 ? 1 : 0;
+tp_h = 2300; tp_bl = 2400; tp_br = 2430;  // 48 taps; two 12-sample histories, each written twice (24) so a read never wraps
+memset(tp_bl, 0, 24); memset(tp_br, 0, 24); tp_i = 0;
+tp_t = 0; loop(48,
+  tp_x = (tp_t - 24) / 4;
+  tp_h[tp_t] = (tp_x == 0 ? 1 : sin($pi * tp_x) / ($pi * tp_x)) * (0.42 - 0.5 * cos(2 * $pi * tp_t / 48) + 0.08 * cos(4 * $pi * tp_t / 48));
+  tp_t += 1;
+);
+tp_t = 0; loop(4,
+  tp_s = 0; tp_k = 0; loop(12, tp_s += tp_h[tp_t + 4 * tp_k]; tp_k += 1;);
+  tp_k = 0; loop(12, tp_h[tp_t + 4 * tp_k] /= tp_s; tp_k += 1;);
+  tp_t += 1;
+);
+// the largest of the 3 in-between phases at this moment (phase 0 is the sample, already counted), from the history
+// starting at index i (newest first)
+function tp_peak(buf, i) local(ph, tk, acc, best) (
+  best = 0; ph = 1;
+  loop(3,
+    acc = 0; tk = 0;
+    loop(12, acc += tp_h[ph + 4 * tk] * buf[i + tk]; tk += 1;);
+    best = max(best, abs(acc));
+    ph += 1;
+  );
+  best;
+);
 
 match_g = 1;                              // A/B loudness match (Main's hidden slider9 `abgain`; 1 on probes)
 
 // what the effect's own window shows (hypnomix_ui.jsfx-inc draws it): kept per 100 ms block in local memory
 d_ring = 2000; d_n = 0;                   // the last 30 blocks' K-weighted mean square (momentary = 4, short-term = 30)
 d_band = 2100;                            // the 8 bands in dB, falling slowly
-d_mom = d_st = d_pk0 = d_pk1 = d_ph0 = d_ph1 = -150; d_corr = d_lcorr = 1; d_width = -60;
+d_mom = d_st = d_pk0 = d_pk1 = d_ph0 = d_ph1 = d_tp0 = d_tp1 = d_th0 = d_th1 = d_int = -150; d_corr = d_lcorr = 1; d_width = -60;
 memset(d_ring, 0, 30); memset(d_band, -150, 8);
+// integrated loudness (BS.1770 gated): every 100 ms the last 400 ms (75 % overlap) is one block. Blocks above -70 LUFS go
+// into a 0.1 LU histogram (a count and the summed power per bin, 800 bins from -70 to +10, so a whole song needs no list);
+// the relative gate is 10 LU under the mean power of those, and the integrated value is the mean power of the blocks
+// above it. Reset when playback starts and by Main's button (d_reset_req).
+d_hc = 3000; d_hp = 4000;
+d_since = 0; d_prevps = 0; d_reset_req = 0;
+function d_int_reset() ( memset(d_hc, 0, 800); memset(d_hp, 0, 800); d_since = 0; d_int = -150; d_reset_req = 0; );
+function d_int_add(z) local(lv, b) (
+  lv = -0.691 + 10 * log10(z + 0.000000000000000001);
+  lv > -70 ? (
+    b = min(799, floor((lv + 70) * 10));
+    d_hc[b] += 1; d_hp[b] += z;
+  );
+);
+function d_int_calc() local(i, c, p, g, from) (
+  c = 0; p = 0; i = 0;
+  loop(800, c += d_hc[i]; p += d_hp[i]; i += 1;);
+  d_int = -150;
+  c > 0 ? (
+    g = -0.691 + 10 * log10(p / c) - 10;               // the relative gate, in LUFS
+    from = max(0, floor((g + 70) * 10 - 0.5) + 1);      // the first bin whose centre is above it
+    c = 0; p = 0; i = from;
+    loop(800 - from, c += d_hc[i]; p += d_hp[i]; i += 1;);
+    c > 0 ? d_int = -0.691 + 10 * log10(p / c);
+  );
+);
+d_int_reset();
 function d_db(x) ( x > 0.0000000001 ? 20 * log10(x) : -150; );
 function d_band_set(bi, ms) local(bv) ( bv = 10 * log10(ms + 0.000000000000000001); d_band[bi] = max(bv, d_band[bi] - 1.5); );
 
@@ -77,6 +135,10 @@ kl = kl2.bq(kl1.bq(L, k1b0, k1b1, k1b2, k1a1, k1a2), k2b0, k2b1, k2b2, k2a1, k2a
 kr = kr2.bq(kr1.bq(R, k1b0, k1b1, k1b2, k1a1, k1a2), k2b0, k2b1, k2b2, k2a1, k2a2);
 sk0 += kl * kl; sk1 += kr * kr;
 pk0 = max(pk0, abs(L)); pk1 = max(pk1, abs(R));
+tp_i = tp_i > 0 ? tp_i - 1 : 11;                                    // true peak: push the sample, read the 4 phases
+tp_on ? ( tp_bl[tp_i] = tp_bl[tp_i + 12] = L; tp_br[tp_i] = tp_br[tp_i + 12] = R; );
+tpk0 = max(tpk0, abs(L)); tpk1 = max(tpk1, abs(R));
+tp_on ? ( tpk0 = max(tpk0, tp_peak(tp_bl, tp_i)); tpk1 = max(tpk1, tp_peak(tp_br, tp_i)); );
 s0 += L * L; s1 += R * R;
 mid = 0.5 * (L + R); side = 0.5 * (L - R);
 smid += mid * mid; sside += side * side; slr += L * R;
@@ -110,10 +172,17 @@ fill >= blocklen ? (
   d_ring[d_n] = (sk0 + sk1) / fill; d_n = (d_n + 1) % 30;
   d_i = 0; d_sum = 0; loop(4, d_sum += d_ring[(d_n + 29 - d_i) % 30]; d_i += 1;);
   d_mom = d_sum > 0 ? -0.691 + 10 * log10(d_sum / 4) : -150;
+  (play_state & 1) && d_prevps == 0 ? d_reset_req = 1;   // playback starts from stopped
+  d_prevps = play_state;
+  d_reset_req ? d_int_reset();
+  d_since += 1;
+  d_since >= 4 ? ( d_int_add(d_sum / 4); d_int_calc(); );
   d_i = 0; d_sum = 0; loop(30, d_sum += d_ring[d_i]; d_i += 1;);
   d_st = d_sum > 0 ? -0.691 + 10 * log10(d_sum / 30) : -150;
   d_pk0 = max(d_db(pk0), d_pk0 - 2); d_pk1 = max(d_db(pk1), d_pk1 - 2);           // bars fall 20 dB a second
   d_ph0 = max(d_db(pk0), d_ph0 - 0.2); d_ph1 = max(d_db(pk1), d_ph1 - 0.2);       // the numbers hold, then fall slowly
+  d_tp0 = max(d_db(tpk0), d_tp0 - 2); d_tp1 = max(d_db(tpk1), d_tp1 - 2);         // the same for the true peak (dBTP)
+  d_th0 = max(d_db(tpk0), d_th0 - 0.2); d_th1 = max(d_db(tpk1), d_th1 - 0.2);
   s0 * s1 > 0.0000000001 ? d_corr = 0.7 * d_corr + 0.3 * slr / sqrt(s0 * s1);
   sl0 * sl1 > 0.0000000001 ? d_lcorr = 0.7 * d_lcorr + 0.3 * sllr / sqrt(sl0 * sl1);
   smid > 0.0000000001 ? d_width = 0.7 * d_width + 0.3 * 10 * log10((sside + 0.000000000001) / smid);

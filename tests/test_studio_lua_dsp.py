@@ -70,6 +70,8 @@ ENTRANCER_EXPECTED_PARAMS = [
     "Pump Shift +1 Beat",
     "Pump Drums Dry",
     "Pump Auto Beat",
+    "Trance Gate",
+    "Gate Mode",
 ]
 
 TURNAROUND_EXPECTED_PARAMS = [
@@ -215,7 +217,7 @@ class TestStudioLuaDspStatic(unittest.TestCase):
         ent_path = LUA_DSP_DIR / "hypnomix_entrancer.lua"
         ent_meta = daw_plugins.lua_script(ent_path)
         self.assertIsNotNone(ent_meta)
-        self.assertEqual(len(ENTRANCER_EXPECTED_PARAMS), 36)
+        self.assertEqual(len(ENTRANCER_EXPECTED_PARAMS), 38)
         ent_names = [ent_meta["params"][str(i)]["name"] for i in range(len(ENTRANCER_EXPECTED_PARAMS))]
         self.assertEqual(ent_names, ENTRANCER_EXPECTED_PARAMS)
         self.assertEqual(ent_meta["params"]["34"]["name"], "Pump Drums Dry")

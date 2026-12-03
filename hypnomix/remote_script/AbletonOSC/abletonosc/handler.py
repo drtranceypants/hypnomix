@@ -1,6 +1,7 @@
 from ableton.v2.control_surface.component import Component
 from typing import Optional, Tuple, Any
 import logging
+import traceback
 from .osc_server import OSCServer
 
 class AbletonOSCHandler(Component):
@@ -59,15 +60,19 @@ class AbletonOSCHandler(Component):
             getter:
         """
         def property_changed_callback():
-            if getter is None:
-                value = getattr(target, prop)
-            else:
-                value = getter(params)
-            if type(value) is not tuple:
-                value = (value,)
-            self.logger.info("Property %s changed of %s %s: %s" % (prop, self.class_identifier, str(params), value))
-            osc_address = "/live/%s/get/%s" % (self.class_identifier, prop)
-            self.osc_server.send(osc_address, (*params, *value,))
+            # hypnomix patch: an error here must not travel into Live's listener dispatcher
+            try:
+                if getter is None:
+                    value = getattr(target, prop)
+                else:
+                    value = getter(params)
+                if type(value) is not tuple:
+                    value = (value,)
+                self.logger.info("Property %s changed of %s %s: %s" % (prop, self.class_identifier, str(params), value))
+                osc_address = "/live/%s/get/%s" % (self.class_identifier, prop)
+                self.osc_server.send(osc_address, (*params, *value,))
+            except Exception:
+                self.logger.warning("AbletonOSC: listener error: %s" % traceback.format_exc())
 
         listener_key = (prop, tuple(params))
         if listener_key in self.listener_functions:

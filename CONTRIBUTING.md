@@ -43,7 +43,7 @@ bring the songs, the ears and the judgement.
    [`help wanted`](https://github.com/drtranceypants/hypnomix/labels/help%20wanted), or describe the bug or chore
    in your own words. Comment on the issue so nobody duplicates the work.
 4. **Test first.** Ask your agent to write a test that shows the bug or the missing feature
-   (`python -m unittest discover -s tests` runs them all), then make it pass.
+   (`python tools/fasttest.py` runs them all in parallel; `python -m unittest discover -s tests` runs them one by one), then make it pass.
 5. **Try it on your own music, in report mode.** Run it on a *copy* of a real song and listen. Compare the
    numbers before and after. This is the part only you can do: the agent measures, you hear.
 6. **Open a pull request.** The [template](.github/PULL_REQUEST_TEMPLATE.md) asks what changed, how you tested it,
@@ -111,11 +111,38 @@ Library. To try a change safely, run it in an instance that cannot reach any of 
    or `python -m unittest discover -s tests -t . -p 'test_NAME.py'`. Leave out the `-t .` and the run is NOT isolated: it
    writes into your real `~/.hypnomix` and `~/Documents/Hypnomix`.
 
+   **The fast runner.** The whole suite takes about 30 minutes in one process. `python tools/fasttest.py` runs the same
+   tests in parallel (about a quarter of the time on a quiet machine). It needs only the standard library; it uses pytest
+   when that is installed and unittest when not (`--runner unittest|pytest` picks). It deals the test files into groups
+   by how long each took last time (`tests/.durations.json`), and every group gets its own scratch `HOME`,
+   `HYPNOMIX_HOME` and `HYPNOMIX_APP_HOME`, so it never touches your own folders. It prints one line per file and a
+   summary at the end: totals, each failure as `file::test`, the 15 slowest files, the wall time. The exit status is
+   not 0 when a test failed.
+
+   - `python tools/fasttest.py --only render align` runs the files whose name holds one of those words.
+   - `python tools/fasttest.py --changed` runs only the tests the changes against `origin/main` can touch: test files that
+     changed, tests named after a changed module (`hypnomix/session/render.py` finds `tests/test_render*.py`) and tests that
+     import it. `--changed BASE` uses another base. Run the whole suite before you open the pull request.
+   - `--jobs N` sets the number of groups (default: CPU count minus 2, at most 8). `--list` shows the groups and stops.
+   - `--record` runs everything and rewrites `tests/.durations.json`. Do it now and then, so the groups stay balanced.
+   - `--shard i/n` runs slice i of n of the files. CI runs three slices per system and Python.
+   - **A test that cannot run beside others** goes in the `SERIAL` table at the top of `tools/fasttest.py`, with a one-line
+     reason. Try to fix it first: bind port 0 instead of a fixed port, and use a temporary folder instead of a fixed file
+     name. Files in `SERIAL` run one at a time after the parallel groups. `--serial FILE` does the same for one run.
+   - The tests that run a real Studio engine are skipped unless you name one:
+     `HYPNOMIX_TEST_ENGINE=/path/to/bin/hypnomix-engine`. They never look in your own `~/.hypnomix/engine`.
+
 ### Making it easier to use
 
 Clearer wording, better error messages, a missing step in a guide, a confusing button: these are some of the
 most valuable changes, and a good first one to make with an agent. If something took you a while to figure
 out, it'll take the next person a while too.
+
+## Releases
+
+- The release gate: `publish-release` makes a release public only when the `tests` and `installers` runs for the tag's exact commit both succeeded; otherwise the release stays a draft.
+- The manual `skip_checks` input overrides that gate and prints a warning, so use it only on purpose.
+- To run the tests locally, first point `HOME`, `HYPNOMIX_HOME`, `HYPNOMIX_APP_HOME` and `HYPNOMIX_USER_HOME` at a scratch folder, as step 1 under "Testing without touching your own setup" shows.
 
 ## Licence
 

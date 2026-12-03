@@ -382,7 +382,7 @@ class TestDjSlowMoAndKnobOnOffAuto(unittest.TestCase):
           // 3. Activate Slow-Mo: Auto buttons appear on every knob, presets & tempo sync work, never maxing out
           HX.djSetSlowMo(true);
           const autoBtnsDuringSlowMo = root.querySelectorAll('.dj-knob-auto');
-          const allAutoVisibleWhenOn = autoBtnsDuringSlowMo.length === 29 && autoBtnsDuringSlowMo.every((b) => !b.hidden);
+          const allAutoVisibleWhenOn = autoBtnsDuringSlowMo.length === 30 && autoBtnsDuringSlowMo.every((b) => !b.hidden);
           const slowMoCtlsVisible = !root.querySelector('.dj-slowmo-ctls').hidden;
 
           // Check across all Slow-Mo presets & 128 beats that no knob ever maxes out
@@ -430,7 +430,7 @@ class TestDjSlowMoAndKnobOnOffAuto(unittest.TestCase):
             anyAutoVisibleAfterOff,
           }));
         """)
-        self.assertEqual(out["onOffCount"], 29)
+        self.assertEqual(out["onOffCount"], 30)
         self.assertFalse(out["anyAutoVisibleWhenOff"])
         self.assertLess(abs(out["revOnEngine"] - 0.336), 0.01)
         self.assertAlmostEqual(out["revStoredWhileOff"], 0.48, places=2)

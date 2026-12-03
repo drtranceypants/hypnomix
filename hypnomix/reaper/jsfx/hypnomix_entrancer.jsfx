@@ -1,12 +1,17 @@
 desc:HypnoMix Entrancer
 //tags: filter reverb delay phaser stereo master bus hypnomix
 //author: HypnoMix
-// Master & group-bus song-evolution processor matching hypnomix/session/entrancer_fx.py:
+// Master & group-bus song-evolution processor in the spirit of hypnomix/session/entrancer_fx.py. This REAPER build is a
+// smaller twin, not a port: one DJ filter (2-pole), a 4-comb reverb (not the offline 8-line Hadamard FDN with Hall, Plate
+// and Shimmer), 3 delay modes and 3 divisions, one phaser, width breathing, pump and warmth. Isolator, kills, distortion
+// and the wah filter are not in it. Defaults and ranges differ from the other builds. What it has:
 //   - Bipolar TPT SVF DJ Filter (-1.0 warm LP <- 0.0 bypass -> +1.0 airy HP) with slow multi-bar drift
 //   - Lush 4-comb diffuse Space Reverb Wash (4.5 kHz damped, stereo decorrelated)
 //   - Tempo-Synced Delay (Ping-Pong, Tape, Dub; 1/8, 3/16, 1/4)
 //   - Slow 2-stage Allpass Phaser, M/S Stereo Width Breathing, 1/4-Note Trance Pump
 //   - Warmth saturation (unity-gain normalized), One-Knob Washout, Keep Lows (120 Hz), Wet/Dry Mix
+//   - The reverb send is normalised to unity gain for a steady tone (its peak gain never exceeds 0 dB at any size), and
+//     the output has a transparent soft ceiling: unity below -1 dBFS, a smooth knee above, never over 0 dBFS.
 
 slider1:trance=0.5<0,1,0.01>Trance Amount
 slider2:filter_pos=0<-1,1,0.01>Filter Pos (-LP / +HP)
@@ -88,6 +93,20 @@ function flush_denorm(v) (
   abs(v) < DENORM ? 0.0 : v;
 );
 
+// Output ceiling: unity (bit-exact) at or below -1 dBFS, then a smooth knee (slope 1 at the join, no kink) that
+// approaches 0 dBFS and never reaches it. No lookahead, so no latency.
+CEIL_KNEE = 0.8912509381337456;           // 10 ^ (-1 / 20)
+CEIL_SPAN = 1.0 - CEIL_KNEE;
+function soft_ceiling(x) local(ax, over, y) (
+  ax = abs(x);
+  y = ax;
+  ax > CEIL_KNEE ? (
+    over = ax - CEIL_KNEE;
+    y = min(1.0, CEIL_KNEE + CEIL_SPAN * over / (CEIL_SPAN + over));
+  );
+  x < 0 ? -y : y;
+);
+
 function soft_tanh(v) local(e) (
   v = max(-6.0, min(6.0, v));
   e = exp(2.0 * v);
@@ -99,8 +118,10 @@ function soft_tanh(v) local(e) (
 
 @block
 bpm = tempo > 0 ? tempo : 120.0;
-bar_s = (60.0 / bpm) * 4.0;
 beat_s = 60.0 / bpm;
+// A bar in quarter notes from the project's time signature (4/4 when the host gives none)
+bar_q = (ts_num > 0 && ts_denom > 0) ? 4.0 * ts_num / ts_denom : 4.0;
+bar_s = beat_s * bar_q;
 
 // LFO phase increments per sample
 drift_inc = TWO_PI / max(drift_bars * bar_s * srate, srate);
@@ -248,6 +269,10 @@ eff_rmix = min(1.0, s_rmix * s_trance + 0.75 * s_wash);
 eff_rsize = min(1.0, max(0.1, s_rsize + 0.25 * s_wash));
 r_scale = 0.7 + 0.6 * eff_rsize;
 r_fb = 0.62 + 0.24 * eff_rsize;
+// Each comb has a steady-state (DC) gain of 1 / (1 - r_fb). Scaling the send by (1 - r_fb) makes that exactly unity, and
+// since the four combs are averaged and the damping filter is a low-pass, the reverb's gain at any frequency is <= 1 (0 dB)
+// at every size (the old send peaked at +9.9 dB at the default size and +12.5 dB at the maximum).
+rev_norm = 1.0 - r_fb;
 
 d0 = max(32, min(COMB_MAX - 1, floor(0.0313 * srate * r_scale + 0.5)));
 d1 = max(32, min(COMB_MAX - 1, floor(0.0397 * srate * r_scale + 0.5)));
@@ -278,8 +303,8 @@ c3_l[c3_idx] = flush_denorm(proc_l + r_fb * o3_l);
 c3_r[c3_idx] = flush_denorm(proc_r + r_fb * o3_r);
 c3_idx += 1; c3_idx >= d3 ? c3_idx = 0;
 
-rev_raw_l = 0.25 * (o0_l + o1_r + o2_l + o3_r);
-rev_raw_r = 0.25 * (o0_r + o1_l + o2_r + o3_l);
+rev_raw_l = 0.25 * rev_norm * (o0_l + o1_r + o2_l + o3_r);
+rev_raw_r = 0.25 * rev_norm * (o0_r + o1_l + o2_r + o3_l);
 rev_lp_l = flush_denorm(rev_lp_l + rev_lp_a * (rev_raw_l - rev_lp_l));
 rev_lp_r = flush_denorm(rev_lp_r + rev_lp_a * (rev_raw_r - rev_lp_r));
 
@@ -337,5 +362,5 @@ eff_warm > 0.0001 ? (
 wet_l = lo_l_out + proc_l;
 wet_r = lo_r_out + proc_r;
 
-spl0 = flush_denorm(dry_l * (1.0 - s_mix) + wet_l * s_mix);
-spl1 = flush_denorm(dry_r * (1.0 - s_mix) + wet_r * s_mix);
+spl0 = soft_ceiling(flush_denorm(dry_l * (1.0 - s_mix) + wet_l * s_mix));
+spl1 = soft_ceiling(flush_denorm(dry_r * (1.0 - s_mix) + wet_r * s_mix));

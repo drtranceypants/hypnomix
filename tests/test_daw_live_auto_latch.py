@@ -100,6 +100,7 @@ let activeEl = null;
 const edits = [];
 
 const HX = {{
+  tabTogglesView: () => true,
   S: {{
     ui: {{ view: 'arrange', trackId: 't1', zoom: 10, scrollX: 0 }},
     session: {{ name: 'Test', tempo: 120, lengthBeats: 64, tracks }},
