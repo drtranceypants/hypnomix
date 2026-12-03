@@ -42,5 +42,104 @@ print([W(play, ['session_autosave']), W(rec, ['session_autosave']), W(play, ['se
         self.assertIn("HX.autosaveWaitsForTransport(HX.T, HX.mcp.tools)", src)
 
 
+class _Proc:
+    def __init__(self, lines):
+        import io
+        self.stderr = io.StringIO("\n".join(lines) + "\n")
+
+
+class RecoveryAfterEngineStops(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.dir = Path(self.td.name)
+        self.main = self.dir / "Song.ardour"
+        self.main.write_text(XML % "<saved/>", encoding="utf-8")
+        os.utime(self.main, (time.time() - 100, time.time() - 100))
+        self.auto = self.dir / "Song.autosave.ardour"
+        self.pend = self.dir / "Song.pending"
+
+    def write(self, path, age):
+        path.write_text(XML % "<edits/>", encoding="utf-8")
+        os.utime(path, (time.time() - age, time.time() - age))
+
+    def test_newest_valid_copy_wins(self):
+        c = lambda: DW.recovery_choice(str(self.main))
+        self.assertIsNone(c())
+        self.write(self.pend, 10)
+        self.assertEqual(c(), "pending")
+        self.write(self.auto, 10)                       # same age: the engine's copy, which it loads by itself
+        self.assertEqual(c(), "pending")
+        self.write(self.auto, 2)                        # clearly newer: the autosave
+        self.assertEqual(c(), "autosave")
+        self.pend.write_text("", encoding="utf-8")      # a broken .pending is not a copy
+        self.assertEqual(c(), "autosave")
+        self.pend.unlink()
+        self.write(self.auto, 500)                      # older than the saved file
+        self.assertIsNone(c())
+
+    def test_causes_are_plain_and_never_say_lost_when_a_copy_exists(self):
+        for code, word in ((3, "disconnected"), (4, "sample rate"), (9, "fatal"), (70, "unexpected"), (75, "plug-in")):
+            n = DW.restart_notice(DW.exit_cause(code), "pending", True)
+            self.assertIn(word, n)
+            self.assertIn("kept and is back", n)
+            self.assertNotIn("lost", n)
+        self.assertIn("signal 11", DW.exit_cause(-11))
+        self.assertIn("signal 6", DW.exit_cause(None, None, 6))
+        self.assertIn("newest autosave", DW.restart_notice(DW.exit_cause(-11), "autosave", True, time.time()))
+        self.assertNotIn("were lost", DW.restart_notice("", "autosave", True))
+        self.assertIn("were lost", DW.restart_notice(DW.exit_cause(-11), None, True))   # only with no copy at all
+        self.assertIn("Nothing was unsaved", DW.restart_notice(DW.exit_cause(3), None, False))
+
+    def test_the_engines_stderr_line_is_read(self):
+        e = DW.Engine()
+        e._say = lambda line: None
+        e._drain(_Proc(['[ERROR]: hypnomix-engine exiting with code 75: plug-in hung; unsaved work kept in "/x/Song.pending" ...']), 0)
+        self.assertEqual(e._exit_line, (75, None))
+        e._drain(_Proc(["[FATAL]: hypnomix-engine crashed: signal 11"]), 0)
+        self.assertEqual(e._exit_line, (None, 11))
+        self.assertTrue(e._drained.is_set())
+
+    def _engine_with(self, tools):
+        e = DW.Engine()
+        e.session, e.mode, e.state, e.port, e.gen = str(self.main), "engine", "running", 1, 0
+        e._pending_expected = True
+        e.tools = lambda ttl=30.0: [{"name": t} for t in tools]
+        return e
+
+    def test_040_loads_the_pending_copy_so_the_badge_stays_on_and_the_banner_stays_quiet(self):
+        self.write(self.pend, 10)
+        self.write(self.auto, 10)
+        e = self._engine_with(["session_autosave"])
+        with mock.patch.object(DW, "ENGINE", e):
+            self.assertFalse(DW.autosave_info(str(self.main))["recovery_available"])    # while it starts
+            e._check_pending(e._gen)
+            self.assertTrue(e._pending_loaded and e.dirty)
+            self.assertFalse(DW.autosave_info(str(self.main))["recovery_available"])    # the engine restored it: no second offer
+
+    def test_030_ignores_the_pending_copy_so_the_app_banner_still_works(self):
+        self.write(self.pend, 10)
+        self.write(self.auto, 10)
+        e = self._engine_with(["session_quick_snapshot"])
+        with mock.patch.object(DW, "ENGINE", e):
+            e._check_pending(e._gen)
+            self.assertFalse(e._pending_loaded or e.dirty)
+            self.assertTrue(DW.autosave_info(str(self.main))["recovery_available"])
+
+    def test_recover_removes_the_older_pending_copy(self):
+        self.write(self.pend, 30)
+        self.write(self.auto, 2)
+        e = FakeEngine(self.dir, {})
+        with mock.patch.object(DW, "ENGINE", e):
+            code, res = DW.autosave_handle({"action": "recover", "session": str(self.main)})
+        self.assertTrue(res["recovered"])
+        self.assertFalse(self.pend.exists())
+
+    def test_the_page_keeps_recovered_work_unsaved(self):
+        src = (Path(DW.__file__).parent / "daw" / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("HX.dirty = !!st.dirty; dirtyAt = performance.now(); syncSave();   /* recovered work", src)
+        self.assertNotIn("HX.dirty = false; dirtyAt = performance.now(); syncSave();\n          setConn('on', 'Engine');", src)
+
+
 if __name__ == "__main__":
     unittest.main()

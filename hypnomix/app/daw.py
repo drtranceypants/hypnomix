@@ -637,6 +637,64 @@ def autosave_clear(session_path=None):
             pass
 
 
+def pending_path_for(session_path):
+    """The engine's own recovery copy (<SessionDir>/<Stem>.pending), or None."""
+    ap = autosave_path_for(session_path)
+    return ap.parent / (ap.name[:-len(".autosave.ardour")] + ".pending") if ap is not None else None
+
+
+def recovery_choice(session_path):
+    """Which copy of unsaved work wins when both the engine's recovery copy (.pending) and the app's autosave exist:
+    "pending" (the engine loads it by itself on its next start), "autosave" (the app offers it), or None. The newest
+    valid copy wins: the autosave only beats the .pending when it is more than 2 s newer. A copy that is not valid
+    XML, or older than the saved file, is not a copy."""
+    ap = autosave_path_for(session_path)
+    pp = pending_path_for(session_path)
+    if ap is None or pp is None:
+        return None
+    try:
+        main = ap.parent / (ap.name[:-len(".autosave.ardour")] + ".ardour")
+        m_mt = main.stat().st_mtime if main.is_file() else 0.0
+        a_mt = ap.stat().st_mtime if autosave_file_ok(ap) else 0.0
+        p_mt = pp.stat().st_mtime if autosave_file_ok(pp) else 0.0
+    except OSError:
+        return None
+    a_ok, p_ok = a_mt > m_mt + 2.0, p_mt >= m_mt - 2.0 and p_mt > 0
+    if p_ok and not (a_ok and a_mt > p_mt + 2.0):
+        return "pending"
+    return "autosave" if a_ok else None
+
+
+EXIT_CAUSES = {3: "The audio device was disconnected.", 4: "The audio device changed its sample rate.",
+               9: "The engine hit a fatal error.", 70: "The engine hit an unexpected error.",
+               75: "A plug-in hung the audio thread."}
+EXIT_LINE = re.compile(r"hypnomix-engine exiting with code (\d+)")
+CRASH_LINE = re.compile(r"hypnomix-engine crashed: signal (\d+)")
+
+
+def exit_cause(code, line_code=None, signal_no=None):
+    """The plain cause of an engine stop (the exit code, or the signal it died by) -> sentence, or "" when unknown."""
+    if signal_no is None and isinstance(code, int) and code < 0:
+        signal_no = -code
+    if signal_no:
+        return f"The engine crashed (signal {signal_no})."
+    return EXIT_CAUSES.get(line_code if line_code is not None else code, "")
+
+
+def restart_notice(cause, choice, lost, autosave_mtime=0.0):
+    """What the person is told after the engine stopped by itself and was started again. Never says work was lost
+    when a recovery copy exists; says what was recovered, and from where."""
+    head = (cause + " ") if cause else "The engine stopped and was started again. "
+    if choice == "pending":
+        return head + "Your unsaved work was kept and is back. Save (Ctrl/Cmd+S) to keep it."
+    if choice == "autosave":
+        when = time.strftime("%H:%M", time.localtime(autosave_mtime)) if autosave_mtime else "earlier"
+        return head + f"Your newest autosave (from {when}) can be restored with Restore Unsaved Changes."
+    if lost:
+        return head + "No recovery copy was found, so the changes you made since your last save were lost. Save (Ctrl/Cmd+S) as you go."
+    return head + "Nothing was unsaved."
+
+
 def autosave_file_ok(p):
     """Is `p` a session file the engine could open: it exists, is not empty, and starts like a session's XML."""
     try:
@@ -741,8 +799,9 @@ def autosave_info(session_path=None):
             a_mt = float(auto_p.stat().st_mtime)
             m_mt = float(main_p.stat().st_mtime)
             recovery_mtime = a_mt
-            if a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False):
-                recovery_available = True
+            if (a_mt > m_mt + 2.0 and not getattr(ENGINE, "_autosave_live", False)
+                    and not getattr(ENGINE, "_pending_expected", False) and not getattr(ENGINE, "_pending_loaded", False)):
+                recovery_available = True      # (not when the engine loads its own newer .pending copy: one offer, never two)
         except OSError:
             pass
     return {
@@ -751,6 +810,7 @@ def autosave_info(session_path=None):
         "recovery_path": str(auto_p) if (auto_p and auto_p.is_file()) else "",
         "recovery_mtime": recovery_mtime,
         "session_path": str(main_p) if main_p else "",
+        "note": str(getattr(ENGINE, "_recovery_notice", "") or "") if recovery_available else "",
         "last_saved_at": float(getattr(ENGINE, "_last_autosave_at", 0.0) or 0.0),
         "unavailable": bool((getattr(ENGINE, "_autosave_probe", None) or ("", ""))[1] == "none"),
     }
@@ -805,6 +865,9 @@ def autosave_handle(body):
             tmp.write_bytes(data)
             os.replace(str(tmp), str(main_p))
             auto_p.unlink(missing_ok=True)
+            pp = pending_path_for(main_p)
+            if pp is not None:
+                pp.unlink(missing_ok=True)         # the engine's older recovery copy is superseded: it must not load over this
             ENGINE._autosave_live = False
         except OSError as e:
             return 500, {"error": f"could not restore autosave file: {e}"}
@@ -1435,6 +1498,12 @@ class Engine:
         self._autosave_live = False                # True after an autosave tick in this live process (prevents false recovery prompt while running)
         self._last_autosave_at = 0.0
         self._autosave_probe = None                # (engine url, tool that autosaves, or "none") for this connection
+        self._pending_expected = False             # a .pending copy was there at start: an engine 0.4.0+ loads it by itself
+        self._pending_loaded = False               # ... and this engine does (it has session_autosave): the unsaved badge stays on
+        self._exit_line = None                     # (exit code, signal) the engine said on stderr before it stopped
+        self._recovery_notice = ""                  # the restart note, cleared by the next Save like LOST_NOTICE
+        self._last_exit = None                     # plain cause of the last stop by itself, shown after the restart
+        self._drained = threading.Event()          # set when the engine's stderr has been read to its end
 
     # ---------------------------------------------------------------- where
     def binary(self):
@@ -1506,13 +1575,32 @@ class Engine:
             self._stopping = False
             self._failed = ""
             lost = bool(_restart_gen is not None and (self.dirty or self.edirty))   # the engine died with changes the file does not have
-            if _restart_gen is None and (session is not None or new is not None) and self.notice == LOST_NOTICE:
+            choice = recovery_choice(self.session) if (self.session and not self.new) else None
+            cause_note, self._last_exit = (self._last_exit if _restart_gen is not None else None), None
+            self._exit_line, self._drained = None, threading.Event()
+            if _restart_gen is None and (session is not None or new is not None) and self.notice in (LOST_NOTICE, self._recovery_notice):
                 self.notice = ""                       # another session was opened on purpose: the note is about the old one
             self._clean()                              # a session just loaded has nothing unsaved
             self._autosave_live = False                # any older .autosave.ardour from a prior run is eligible for recovery check
             self._autosave_probe = None                # a new process: find the autosave tool again
-            if lost and not (self.session and autosave_info(self.session).get("recovery_available")):
-                self.notice = LOST_NOTICE              # kept until the next Save or Restart: never lose work silently
+            self._pending_expected = self._pending_loaded = False
+            if choice == "autosave":
+                pp = pending_path_for(self.session)    # the newest valid copy wins: the older .pending must not load over the autosave
+                if pp is not None:
+                    pp.unlink(missing_ok=True)
+            elif choice == "pending":
+                self._pending_expected = True          # decided after READY, by what this engine can do (see _check_pending)
+            if cause_note is not None:
+                amt = 0.0
+                if choice == "autosave":
+                    try:
+                        amt = autosave_path_for(self.session).stat().st_mtime
+                    except OSError:
+                        pass
+                self.notice = self._recovery_notice = restart_notice(cause_note, choice, lost, amt)
+            elif lost and choice != "autosave":
+                self.notice = LOST_NOTICE if choice is None else restart_notice("", choice, lost)
+                self._recovery_notice = self.notice if choice is not None else ""
             args = extra_args()
             port = free_port()
             base = [str(b), "--port", str(port), "--parent-pid", str(os.getpid())]         # stops if the app dies
@@ -1826,8 +1914,9 @@ class Engine:
         if r.get("isError"):
             raise RuntimeError(((r.get("content") or [{}])[0].get("text")) or "the engine could not save the session")
         with self.lock:
-            if self.notice == LOST_NOTICE:
+            if self.notice == LOST_NOTICE or (self._recovery_notice and self.notice == self._recovery_notice):
                 self.notice = ""
+            self._pending_expected = self._pending_loaded = False      # saved: the engine removes its recovery copy
             self._autosave_live = False
         autosave_clear(self.session)
         return self.status()                           # (the session's path was read back in _rpc_send, after the session_save)
@@ -1900,14 +1989,41 @@ class Engine:
         """The engine's own log (standard error): kept for the engine panel, never read for READY or ERROR."""
         try:
             for line in proc.stderr:
-                self._say(line.rstrip("\r\n"))
+                line = line.rstrip("\r\n")
+                self._say(line)
+                m, c = EXIT_LINE.search(line), CRASH_LINE.search(line)
+                if m or c:
+                    self._exit_line = (int(m.group(1)), None) if m else (None, int(c.group(1)))
         except Exception:
             pass
         finally:
+            self._drained.set()
             try:
                 proc.stderr.close()
             except Exception:
                 pass
+
+    def _check_pending(self, gen):
+        """A .pending copy was there at start. An engine that has session_autosave (0.4.0+) loaded it by itself: the work
+        is back but not saved, so the unsaved badge stays on until a save, and the app's own recovery banner stays
+        quiet (one offer, never two). An older engine ignored the file: the app's banner works as before."""
+        if not self._pending_expected:
+            return
+        names = []
+        for _ in range(3):
+            names = [t.get("name") for t in self.tools(ttl=0) if isinstance(t, dict)]
+            if names:
+                break
+            time.sleep(1.0)
+        with self.lock:
+            if gen != self._gen:
+                return
+            loaded = "session_autosave" in names
+            self._pending_loaded = loaded
+            self._pending_expected = False
+            if loaded:
+                self.dirty = True
+                self._edits += 1
 
     def _read(self, proc, gen):
         try:
@@ -1940,6 +2056,7 @@ class Engine:
                         threading.Thread(target=engine_addon.note_ran, args=(ran,), daemon=True).start()   # removing old versions can take a moment
                     except Exception:
                         pass
+                    threading.Thread(target=self._check_pending, args=(gen,), daemon=True).start()
                     threading.Thread(target=self.restore_click, daemon=True).start()
                     threading.Thread(target=self._ensure_macos_au_scanned, daemon=True).start()
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
@@ -1950,6 +2067,7 @@ class Engine:
             except Exception:
                 pass
         code = proc.wait()
+        self._drained.wait(2.0)                        # its last stderr line says why it stopped
         try:
             from hypnomix.app import engine_addon
             engine_addon.clear_running(proc.pid)
@@ -2003,6 +2121,8 @@ class Engine:
                 return
             self.restarts.append(now)
             self.state = "crashed"
+            line_code, line_sig = self._exit_line or (None, None)
+            self._last_exit = exit_cause(code, line_code, line_sig)
             if code == 75:
                 self.hung_plugin, self.hung_at = True, round(time.time(), 3)
                 self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
@@ -2276,7 +2396,7 @@ class Engine:
                         backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
                         hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
                         paused_for_m4l=bool(_PAUSED_FOR_M4L),
-                        dirty=bool((self.dirty or (self.edirty and self.mode == "engine"))
+                        dirty=bool((self.dirty or self._pending_expected or (self.edirty and self.mode == "engine"))
                                    and self.state in ("running", "attached")),
                         log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)
 

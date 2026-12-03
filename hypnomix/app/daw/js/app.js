@@ -4128,7 +4128,7 @@
         HX.toast('Discarded autosave snapshot', 2200);
       },
     }, 'Discard Autosave');
-    showEngineNotice('Crash autosave found newer unsaved changes for this session.', [restoreBtn, discardBtn]);
+    showEngineNotice((asInfo && asInfo.note) || 'Crash autosave found newer unsaved changes for this session.', [restoreBtn, discardBtn]);
   }
 
   /* in the app: connect by itself once the engine is up (unless you chose the demo), and say when it goes */
@@ -4179,7 +4179,7 @@
         try {
           await connectNow();
           watchEngine.pid = st.pid;
-          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
+          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; if (!recoveryBannerActive) showEngineNotice(st.notice); }
         } catch (e) { HX.mcp.disconnect(); setConn('err', idleLabel()); HX.log('err', 'connect · ' + e.message); }
         watchEngine.busy = false;
       }
@@ -4187,9 +4187,9 @@
         /* the engine was started again (after a crash): it reopened the saved session, so read it again */
         try {
           await HX.loadFromEngine();
-          HX.dirty = false; dirtyAt = performance.now(); syncSave();
+          HX.dirty = !!st.dirty; dirtyAt = performance.now(); syncSave();   /* recovered work stays unsaved until a save */
           setConn('on', 'Engine');
-          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
+          if (st.notice && watchEngine.said !== st.notice) { watchEngine.said = st.notice; if (!recoveryBannerActive) showEngineNotice(st.notice); }
           else HX.toast('The engine was started again: the session was read again', 3600);
         } catch (e) { HX.log('err', 'reload · ' + e.message); }
       } else if (st.connected && HX.mcp.connected && !btnC.classList.contains('on')) {
