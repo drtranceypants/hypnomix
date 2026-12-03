@@ -51,8 +51,9 @@ A reliability release. It adds safer saving, a sturdier HypnoMix Studio engine a
 - Region tools: rename, reverse, slip, consolidate and track delay.
 - Plug-in presets: list, load and save. Track gain in dB.
 - A map of how each plug-in format reads per-note expression.
-- <!-- CONFIRM --> Loop edits while playing no longer stop the sound.
-- <!-- CONFIRM --> Audio meters and devices that are removed are no longer freed while the audio thread may still use them.
+- Moving or switching off the loop while playing no longer leaves stuck or doubled MIDI notes, and notes you are playing live are not cut when the loop wraps.
+- Editing a session from the assistant or the app while it plays is safer: every edit now runs on the engine's main thread.
+- Audio meters and devices that are removed are no longer freed while the audio thread may still use them.
 
 ### Known limits
 

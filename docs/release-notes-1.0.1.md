@@ -32,8 +32,9 @@ HypnoMix 1.0.1 is a reliability release on top of 1.0.0. It makes saving safer, 
 - CPU load and the dropout count are shown in the app.
 - Looped MPE notes no longer stick or keep old expression when a loop wraps.
 - New tools: metronome and count-in, MIDI note add and edit, MIDI controllers, pitch bend and pressure, MIDI file import, session templates, region tools (rename, reverse, slip, consolidate), ripple time insert and delete, plug-in presets, and a map of how plug-ins read per-note expression.
-- <!-- CONFIRM --> Loop edits while playing no longer stop the sound.
-- <!-- CONFIRM --> Audio meters and devices that are removed are not freed while the audio thread may still use them.
+- Moving or switching off the loop while playing no longer leaves stuck or doubled MIDI notes, and notes you are playing live are not cut when the loop wraps.
+- Editing a session from the assistant or the app while it plays is safer: every edit now runs on the engine's main thread.
+- Audio meters and devices that are removed are not freed while the audio thread may still use them.
 
 ## Known limits
 
