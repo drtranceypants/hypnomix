@@ -213,9 +213,9 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
     "house": {
         "id": "house",
         "label": "House / Deep House",
-        "enabled": False,
-        "coming_soon": True,
-        "status_note": "Coming after Dubstep testing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
         "default_substyle": "deep_house",
         "default_bpm": 124,
         "bpm_range": [118, 128],
@@ -260,9 +260,9 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
     "dnb": {
         "id": "dnb",
         "label": "Drum & Bass",
-        "enabled": False,
-        "coming_soon": True,
-        "status_note": "Coming after Dubstep testing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
         "default_substyle": "liquid_dnb",
         "default_bpm": 174,
         "bpm_range": [168, 178],
@@ -307,9 +307,9 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
     "lofi": {
         "id": "lofi",
         "label": "Lo-Fi Chill",
-        "enabled": False,
-        "coming_soon": True,
-        "status_note": "Coming after Dubstep testing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
         "default_substyle": "dusty_chillhop",
         "default_bpm": 82,
         "bpm_range": [70, 92],
@@ -353,9 +353,9 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
     "synthwave": {
         "id": "synthwave",
         "label": "Synthwave / Retrowave",
-        "enabled": False,
-        "coming_soon": True,
-        "status_note": "Coming after Dubstep testing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
         "default_substyle": "outrun_night",
         "default_bpm": 112,
         "bpm_range": [96, 122],
@@ -400,9 +400,9 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
     "trap": {
         "id": "trap",
         "label": "Trap / 808",
-        "enabled": False,
-        "coming_soon": True,
-        "status_note": "Coming after Dubstep testing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
         "default_substyle": "melodic_trap",
         "default_bpm": 140,
         "bpm_range": [130, 160],
@@ -447,9 +447,9 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
     "ambient": {
         "id": "ambient",
         "label": "Ambient / Cinematic",
-        "enabled": False,
-        "coming_soon": True,
-        "status_note": "Coming after Dubstep testing",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
         "default_substyle": "cinematic_drift",
         "default_bpm": 76,
         "bpm_range": [60, 90],
@@ -2507,51 +2507,127 @@ def _gen_dubstep_drums(
                         add(g_pitch, o + g_pos, 0.12, clamped_gvel, jitter=0)
                 continue
 
-            # Punchy half-time kick on beat 1 (0.0) + syncopated ghost kick (1.5 or 3.25)
-            add(36, o, 0.35, 122, jitter=2)
-            if feel == "heavy_brostep":
-                add(36, o + 1.5, 0.25, 108)
-                if rel_bar % 2 == 1:
-                    add(36, o + 3.25, 0.22, 104)
-            elif feel == "future_bass":
-                add(36, o + 1.5, 0.25, 102)
-                add(36, o + 3.25, 0.22, 98)
-            elif feel == "minimal_deep":
-                if rel_bar % 2 == 1:
-                    add(36, o + 3.25, 0.22, 92)
-            else:  # melodic_halftime
+            # Genre-authentic drop grooves for all 7 genres
+            if feel == "four_on_the_floor":
+                # Deep / Melodic House: 4-on-the-floor kick, clap on 2 & 4, signature offbeat open hats
+                for kb in (0.0, 1.0, 2.0, 3.0):
+                    add(36, o + kb, 0.30, 118 if kb == 0.0 else 112, jitter=2)
+                for cb in (1.0, 3.0):
+                    add(39, o + cb, 0.22, 108, jitter=2)
+                    add(38, o + cb, 0.20, 84, jitter=2)
+                for i in range(16):
+                    pos = i * 0.25 + (swing_16 if i % 2 == 1 else 0.0)
+                    if i in (2, 6, 10, 14):
+                        add(46, o + pos, 0.24, 92)
+                    elif i % 2 == 1:
+                        add(42, o + pos, 0.10, 56)
+                for g_pos, g_vel in ((0.75 + swing_16, 42), (2.75 + swing_16, 46)):
+                    add(54, o + g_pos, 0.12, g_vel, jitter=0)
+            elif feel == "two_step_breakbeat":
+                # Liquid Drum & Bass: classic 2-step kick (0, 2.5), crisp snare (1, 3), ghost snares, 16th hats
+                add(36, o + 0.0, 0.26, 120, jitter=2)
+                add(36, o + 2.5, 0.24, 112, jitter=2)
+                add(38, o + 1.0, 0.24, 118, jitter=2)
+                add(38, o + 3.0, 0.24, 118, jitter=2)
+                for gs in (1.75, 2.25, 3.75):
+                    add(38, o + gs, 0.12, 52, jitter=2)
+                for i in range(16):
+                    pos = i * 0.25
+                    add(46 if i in (2, 10) else 42, o + pos, 0.16 if i in (2, 10) else 0.10, 82 if i % 2 == 0 else 58)
+            elif feel == "swung_boom_bap":
+                # Lo-Fi Chill: lazy swung boom-bap kick (0, 1.75, 2.5), warm snare/rim (1, 3), dusty swung 8th hats
+                add(36, o + 0.0, 0.34, 104, jitter=3)
+                add(36, o + 1.75 + swing_16, 0.28, 86, jitter=3)
+                add(36, o + 2.5, 0.30, 96, jitter=3)
+                add(38, o + 1.0, 0.24, 92, jitter=3)
+                add(37, o + 1.0, 0.18, 72, jitter=2)
+                add(38, o + 3.0, 0.24, 94, jitter=3)
+                for i in range(8):
+                    pos = i * 0.5 + (swing_16 * 1.4 if i % 2 == 1 else 0.0)
+                    if 0.0 <= pos < 4.0:
+                        add(42, o + pos, 0.14, 68 if i % 2 == 0 else 48, jitter=3)
+            elif feel == "gated_80s_drive":
+                # Synthwave / Retrowave: driving 4-on-the-floor kick, big gated 80s snare (1, 3), tom fills on bar 4
+                for kb in (0.0, 1.0, 2.0, 3.0):
+                    add(36, o + kb, 0.30, 118, jitter=1)
+                for sb in (1.0, 3.0):
+                    add(38, o + sb, 0.30, 116, jitter=1)
+                    add(39, o + sb, 0.22, 92, jitter=1)
+                for i in range(16):
+                    add(46 if i in (2, 10) else 42, o + i * 0.25, 0.14, 78 if i % 4 == 0 else 58)
+                if rel_bar % 4 == 3:
+                    add(45, o + 3.25, 0.22, 104, jitter=1)
+                    add(43, o + 3.50, 0.22, 108, jitter=1)
+                    add(41, o + 3.75, 0.24, 114, jitter=1)
+            elif feel == "half_time_808":
+                # Trap / 808: syncopated 808 kick, half-time snare on beat 3, 16th hats + 32nd-note trap rolls
+                add(36, o + 0.0, 0.36, 122, jitter=2)
+                add(36, o + 0.75, 0.28, 108, jitter=2)
+                add(36, o + 2.5, 0.32, 114, jitter=2)
+                add(38, o + 2.0, 0.26, 116, jitter=2)
+                add(39, o + 2.0, 0.22, 104, jitter=2)
+                for i in range(16):
+                    pos = i * 0.25
+                    if rel_bar % 2 == 1 and i in (12, 13, 14):
+                        # Signature 32nd-note trap hi-hat roll!
+                        add(42, o + pos, 0.08, 72)
+                        add(42, o + pos + 0.125, 0.08, 64)
+                    else:
+                        add(46 if i == 6 else 42, o + pos, 0.12, 78 if i % 4 == 0 else 58)
+            elif feel == "sparse_cinematic":
+                # Ambient / Cinematic: minimal deep cinematic pulse + soft atmospheric shaker/rim
                 if rel_bar % 2 == 0:
-                    add(36, o + 1.5, 0.24, 94)
-                else:
-                    add(36, o + 3.25, 0.24, 96)
+                    add(36, o + 0.0, 0.45, 84, jitter=2)
+                add(54, o + 1.0, 0.20, 38, jitter=2)
+                add(54, o + 3.0, 0.20, 42, jitter=2)
+                if rel_bar % 4 == 3:
+                    add(37, o + 2.0, 0.20, 48, jitter=2)
+            else:
+                # Dubstep half-time kick on beat 1 (0.0) + syncopated ghost kick (1.5 or 3.25)
+                add(36, o, 0.35, 122, jitter=2)
+                if feel == "heavy_brostep":
+                    add(36, o + 1.5, 0.25, 108)
+                    if rel_bar % 2 == 1:
+                        add(36, o + 3.25, 0.22, 104)
+                elif feel == "future_bass":
+                    add(36, o + 1.5, 0.25, 102)
+                    add(36, o + 3.25, 0.22, 98)
+                elif feel == "minimal_deep":
+                    if rel_bar % 2 == 1:
+                        add(36, o + 3.25, 0.22, 92)
+                else:  # melodic_halftime
+                    if rel_bar % 2 == 0:
+                        add(36, o + 1.5, 0.24, 94)
+                    else:
+                        add(36, o + 3.25, 0.24, 96)
 
-            # Big layered Snare (38) + Clap (39) EXCLUSIVELY on beat 3 (2.0)
-            add(38, o + 2.0, 0.30, 120 if feel == "heavy_brostep" else 114, jitter=2)
-            if feel in ("melodic_halftime", "future_bass", "heavy_brostep"):
-                add(39, o + 2.0, 0.25, 98, jitter=2)
+                # Big layered Snare (38) + Clap (39) EXCLUSIVELY on beat 3 (2.0)
+                add(38, o + 2.0, 0.30, 120 if feel == "heavy_brostep" else 114, jitter=2)
+                if feel in ("melodic_halftime", "future_bass", "heavy_brostep"):
+                    add(39, o + 2.0, 0.25, 98, jitter=2)
 
-            # Swung 16th closed (42) / open (46) hi-hats
-            for i in range(16):
-                if feel == "minimal_deep" and i % 4 in (1, 3):
-                    continue
-                if feel == "melodic_halftime" and i in (1, 9):
-                    continue  # leave breathing room right after kick/snare transient
-                pos = i * 0.25 + (swing_16 if i % 2 == 1 else 0.0)
-                is_open = (i in (6, 14) and feel != "minimal_deep")
-                hat_vel = 84 if (i % 4 == 0) else (72 if i % 2 == 0 else 56)
-                add(46 if is_open else 42, o + pos, 0.22 if is_open else 0.12, hat_vel)
+                # Swung 16th closed (42) / open (46) hi-hats
+                for i in range(16):
+                    if feel == "minimal_deep" and i % 4 in (1, 3):
+                        continue
+                    if feel == "melodic_halftime" and i in (1, 9):
+                        continue  # leave breathing room right after kick/snare transient
+                    pos = i * 0.25 + (swing_16 if i % 2 == 1 else 0.0)
+                    is_open = (i in (6, 14) and feel != "minimal_deep")
+                    hat_vel = 84 if (i % 4 == 0) else (72 if i % 2 == 0 else 56)
+                    add(46 if is_open else 42, o + pos, 0.22 if is_open else 0.12, hat_vel)
 
-            # Subtle ghost percussion (vel strictly 30-55) for liquid/chillstep pocket
-            for g_pos, g_pitch, g_vel in (
-                (0.75 + swing_16, 37, 40),
-                (1.75 + swing_16, 44, 46),
-                (2.75 + swing_16, 37, 38),
-                (3.75 + swing_16, 54, 48),
-            ):
-                if feel == "minimal_deep" and g_pos > 2.5:
-                    continue
-                clamped_gvel = max(30, min(55, g_vel + rng.randint(-4, 4)))
-                add(g_pitch, o + g_pos, 0.12, clamped_gvel, jitter=0)
+                # Subtle ghost percussion (vel strictly 30-55) for liquid/chillstep pocket
+                for g_pos, g_pitch, g_vel in (
+                    (0.75 + swing_16, 37, 40),
+                    (1.75 + swing_16, 44, 46),
+                    (2.75 + swing_16, 37, 38),
+                    (3.75 + swing_16, 54, 48),
+                ):
+                    if feel == "minimal_deep" and g_pos > 2.5:
+                        continue
+                    clamped_gvel = max(30, min(55, g_vel + rng.randint(-4, 4)))
+                    add(g_pitch, o + g_pos, 0.12, clamped_gvel, jitter=0)
 
         elif role == "buildup":
             # 4-Bar Buildup Acceleration:
@@ -2910,6 +2986,38 @@ def _gen_wobble_bass(
                 (3.5, 0.42, oct_p, 102),
             ]:
                 notes.append({"pitch": p, "start": round(o + st, 4), "dur": dur, "vel": vel})
+        elif bass_style == "organ_sub_bounce":
+            # Deep House bouncy syncopated bass pluck
+            for st, dur, p, vel in [
+                (0.0, 0.65, base_p, 108),
+                (0.75, 0.60, base_p, 96),
+                (1.5, 0.45, fifth_p, 102),
+                (2.5, 0.65, base_p, 104),
+                (3.25, 0.55, oct_p if bar_in_phrase == 3 else fifth_p, 100),
+            ]:
+                notes.append({"pitch": p, "start": round(o + st, 4), "dur": dur, "vel": vel})
+        elif bass_style == "liquid_reese":
+            # Liquid Drum & Bass smooth flowing Reese glide
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.85 if bar_in_phrase < 3 else 2.5, "vel": 106})
+            if bar_in_phrase == 3:
+                notes.append({"pitch": fifth_p, "start": round(o + 2.5, 4), "dur": 1.35, "vel": 102})
+        elif bass_style == "warm_sine_sub":
+            # Lo-Fi Chill warm relaxed jazzy bass
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 2.4, "vel": 82})
+            notes.append({"pitch": fifth_p, "start": round(o + 2.5, 4), "dur": 1.35, "vel": 76})
+        elif bass_style == "rolling_16th_analog":
+            # Synthwave driving 8th-note analog bass with octave bounce
+            for i in range(8):
+                p = oct_p if (i % 2 == 1) else base_p
+                notes.append({"pitch": p, "start": round(o + i * 0.5, 4), "dur": 0.42, "vel": 104 if i % 2 == 0 else 92})
+        elif bass_style == "glide_808":
+            # Trap syncopated 808 glide pattern locked to kick
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.70, "vel": 116})
+            notes.append({"pitch": base_p, "start": round(o + 0.75, 4), "dur": 1.65, "vel": 108})
+            notes.append({"pitch": fifth_p if bar_in_phrase == 3 else base_p, "start": round(o + 2.5, 4), "dur": 1.35, "vel": 112})
+        elif bass_style == "deep_drone_sub":
+            # Ambient cinematic lush drone bass
+            notes.append({"pitch": base_p, "start": round(o, 4), "dur": 3.95, "vel": 72})
         else:  # aggressive_growl
             # Call-and-response wobble phrase locking to dynamic LFO steps
             notes.append({"pitch": base_p, "start": round(o, 4), "dur": 0.90, "vel": 118})
@@ -3806,10 +3914,21 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         drum_groove_mode=drum_groove_mode,
     )
 
+    _GENRE_TRACK_NAMES: dict[str, tuple[str, str]] = {
+        "dubstep": ("Dubstep Drums", "Melodic Wobble Bass"),
+        "house": ("House Drums", "Deep House Bass"),
+        "dnb": ("DnB Breakbeat", "Liquid Reese Bass"),
+        "lofi": ("Lo-Fi Kit", "Warm Lo-Fi Bass"),
+        "synthwave": ("Synthwave Drums", "Analog Outrun Bass"),
+        "trap": ("Trap Drums", "808 Glide Bass"),
+        "ambient": ("Ambient Perc", "Cinematic Drone Bass"),
+    }
+    drums_track_name, bass_track_name = _GENRE_TRACK_NAMES.get(genre_id, ("Dubstep Drums", "Melodic Wobble Bass"))
+
     tracks: list[dict[str, Any]] = [
         {
             "id": "dubstep_drums",
-            "name": "Dubstep Drums",
+            "name": drums_track_name,
             "kind": "midi",
             "role": "drums",
             "color": "#d4845a",
@@ -3846,7 +3965,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         },
         {
             "id": "melodic_wobble_bass",
-            "name": "Melodic Wobble Bass",
+            "name": bass_track_name,
             "kind": "midi",
             "role": "wobble_bass",
             "color": "#7b6bd6",

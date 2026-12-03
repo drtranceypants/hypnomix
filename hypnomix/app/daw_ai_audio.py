@@ -72,12 +72,16 @@ def _python_has_module(py_exe: str, mod: str) -> bool:
         return False
     if py_exe == sys.executable:
         try:
-            __import__(mod)
-            return True
+            import importlib.util
+            return importlib.util.find_spec(mod) is not None
         except Exception:
             return False
     try:
-        r = subprocess.run([py_exe, "-c", f"import {mod}"], capture_output=True, timeout=4)
+        r = subprocess.run(
+            [py_exe, "-c", f"import importlib.util, sys; sys.exit(0 if importlib.util.find_spec({mod!r}) else 1)"],
+            capture_output=True,
+            timeout=5,
+        )
         return r.returncode == 0
     except Exception:
         return False
@@ -185,7 +189,7 @@ def render_local_ai_audio_stem(
 
     if chosen["id"] == "musicgen_melody":
         code = (
-            "import torch, soundfile as sf, numpy as np\n"
+            "import torch, torchaudio, soundfile as sf, numpy as np\n"
             "from transformers import AutoProcessor, MusicgenMelodyForConditionalGeneration\n"
             "device = 'mps' if torch.backends.mps.is_available() else 'cpu'\n"
             "proc = AutoProcessor.from_pretrained('facebook/musicgen-melody')\n"
@@ -195,12 +199,16 @@ def render_local_ai_audio_stem(
             "if host_p:\n"
             "    y, hsr = sf.read(host_p, dtype='float32')\n"
             "    if y.ndim == 2: y = y.mean(axis=1)\n"
-            "    inputs = proc(audio=y[:int(hsr*15)], sampling_rate=hsr, text=[prompt], padding=True, return_tensors='pt').to(device)\n"
+            "    y_seg = y[:int(hsr*15)]\n"
+            "    if hsr != 32000:\n"
+            "        y_seg = torchaudio.functional.resample(torch.from_numpy(y_seg), int(hsr), 32000).numpy()\n"
+            "    inputs = proc(audio=y_seg, sampling_rate=32000, text=[prompt], padding=True, return_tensors='pt').to(device)\n"
             "else:\n"
             "    inputs = proc(text=[prompt], padding=True, return_tensors='pt').to(device)\n"
             f"max_tok = max(256, min(1500, int({dur_sec!r} * 50)))\n"
-            "vals = model.generate(**inputs, max_new_tokens=max_tok)\n"
-            "audio = vals[0].cpu().numpy().T\n"
+            "with torch.no_grad():\n"
+            "    vals = model.generate(**inputs, max_new_tokens=max_tok)\n"
+            "audio = vals[0, 0].cpu().numpy()\n"
             f"sf.write({str(raw_wav)!r}, audio, model.config.audio_encoder.sampling_rate)\n"
         )
         try:

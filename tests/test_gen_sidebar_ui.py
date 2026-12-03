@@ -417,12 +417,12 @@ async function runScenario() {
         self.assertEqual(res["defaultWobble"], "Dynamic")
         self.assertEqual(res["stemBtns"], ["vocals", "other", "bass", "drums"])
 
-        # Verify genre dropdown has dubstep enabled and future genres disabled
+        # Verify genre dropdown reflects enabled/disabled flags from /api/daw/remix/status
         dub = next(o for o in res["genreOptions"] if o["value"] == "dubstep")
         house = next(o for o in res["genreOptions"] if o["value"] == "house")
         self.assertFalse(dub["disabled"])
         self.assertTrue(house["disabled"])
-        self.assertIn("Coming after Dubstep testing", house["text"])
+        self.assertIn("Coming soon", house["text"])
 
         # Verify Apply to Studio + Export .als (conform_tempo defaults to false -> keeps song's real 120 BPM)
         self.assertEqual(res["appliedCount"], 3)

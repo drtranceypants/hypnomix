@@ -10,12 +10,12 @@
   const HX = (window.HX = window.HX || {});
   const FALLBACK_GENRES = [
     { id: 'dubstep', label: 'Dubstep / EDM', enabled: true, coming_soon: false },
-    { id: 'house', label: 'House', enabled: false, coming_soon: true },
-    { id: 'dnb', label: 'Drum & Bass', enabled: false, coming_soon: true },
-    { id: 'lofi', label: 'Lo-Fi', enabled: false, coming_soon: true },
-    { id: 'synthwave', label: 'Synthwave', enabled: false, coming_soon: true },
-    { id: 'trap', label: 'Trap', enabled: false, coming_soon: true },
-    { id: 'ambient', label: 'Ambient', enabled: false, coming_soon: true },
+    { id: 'house', label: 'House / Deep House', enabled: true, coming_soon: false },
+    { id: 'dnb', label: 'Drum & Bass', enabled: true, coming_soon: false },
+    { id: 'lofi', label: 'Lo-Fi Chill', enabled: true, coming_soon: false },
+    { id: 'synthwave', label: 'Synthwave / Retrowave', enabled: true, coming_soon: false },
+    { id: 'trap', label: 'Trap / 808', enabled: true, coming_soon: false },
+    { id: 'ambient', label: 'Ambient / Cinematic', enabled: true, coming_soon: false },
   ];
 
   const FALLBACK_SUBSTYLES = [
@@ -1993,21 +1993,30 @@
       'aria-label': 'Target Genre',
       onchange: (e) => {
         state.prefs.genre = e.target.value;
+        const nextSubs = normalizeSubstyles();
+        if (nextSubs.length) {
+          state.prefs.substyle = nextSubs[0].id;
+          if (state.prefs.conform_tempo && nextSubs[0].bpm) {
+            state.prefs.target_bpm = nextSubs[0].bpm;
+          }
+        }
+        state.remix = null;
         render();
       },
     }, genres.map((g) => h('option', {
       value: g.id,
       disabled: !g.enabled,
       selected: g.id === state.prefs.genre,
-    }, g.enabled ? g.label : (g.label + ' — Coming after Dubstep testing'))));
+    }, g.enabled ? g.label : (g.label + ' — Coming soon'))));
 
     const subSel = h('select.gs-select', {
       id: 'gsSubstyle',
-      'aria-label': 'Dubstep Sub-Style',
+      'aria-label': 'Sub-Style',
       onchange: (e) => {
         state.prefs.substyle = e.target.value;
         const found = substyles.find((s) => s.id === state.prefs.substyle);
-        if (found && found.bpm) state.prefs.target_bpm = found.bpm;
+        if (state.prefs.conform_tempo && found && found.bpm) state.prefs.target_bpm = found.bpm;
+        state.remix = null;
         render();
       },
     }, substyles.map((s) => h('option', {

@@ -732,6 +732,7 @@ def _render_vst_role_inprocess(
     bpm: float,
     dur_sec: float,
     sr: int,
+    genre: str = "dubstep",
 ) -> tuple[np.ndarray | None, str]:
     """Render one MIDI role through Vital / OB-Xd / Surge XT in-process via `pedalboard`."""
     import pedalboard
@@ -760,7 +761,7 @@ def _render_vst_role_inprocess(
     if not events:
         return np.zeros((int(round(dur_sec * sr)), 2), dtype=np.float64), chosen_key
 
-    if chosen_key == "vital" and role == "wobble_bass":
+    if chosen_key == "vital" and role == "wobble_bass" and genre in ("dubstep", "dnb"):
         # True Note-Level 3-Voice Call-and-Response inside Vital.vst3 (ZERO mid-note slicing!):
         #   - Voice 1 ('reese_call'): Wide warm 7-voice Reese-Wobble on sustained calls
         #   - Voice 2 ('triplet_wub'): Fast 1/8T bouncy liquid FM + Flanger + Ping-Pong fill
@@ -912,8 +913,10 @@ def _render_via_subprocess_worker(
     }
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
     bpm = float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)
+    genre_id = str(remix.get("genre") or "dubstep").lower()
     payload_path.write_text(json.dumps({
         "bpm": bpm,
+        "genre": genre_id,
         "dur_sec": dur_sec,
         "sr": sr,
         "out_dir": str(tmp_dir),
@@ -931,7 +934,7 @@ def _render_via_subprocess_worker(
         f"job = json.loads(Path({str(payload_path)!r}).read_text())\n"
         "res = {}\n"
         "for role, notes in job['roles'].items():\n"
-        "    st, eng = V._render_vst_role_inprocess(role, notes, job['bpm'], job['dur_sec'], job['sr'])\n"
+        "    st, eng = V._render_vst_role_inprocess(role, notes, job['bpm'], job['dur_sec'], job['sr'], genre=job.get('genre', 'dubstep'))\n"
         "    if st is not None:\n"
         "        p = Path(job['out_dir']) / f'vst_{role}.wav'\n"
         "        sf.write(str(p), st.astype('float32'), job['sr'], subtype='PCM_24')\n"
@@ -992,7 +995,9 @@ def render_vst_blended_stems(
     if pb_python == sys.executable:
         for role in vst_roles:
             notes = (tracks_by_role.get(role) or {}).get("notes") or []
-            st, eng = _render_vst_role_inprocess(role, notes, bpm=bpm, dur_sec=dur_sec, sr=sr)
+            st, eng = _render_vst_role_inprocess(
+                role, notes, bpm=bpm, dur_sec=dur_sec, sr=sr, genre=str(remix.get("genre") or "dubstep").lower()
+            )
             if st is not None:
                 # Fit exact sample length
                 if st.shape[0] >= n_samples:
