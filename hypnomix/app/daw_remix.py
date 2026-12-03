@@ -3094,17 +3094,20 @@ def _attach_track_options(
             })
         return out
 
+    # Put instant-sound synths (Vital, Surge XT, OB-Xd, Six Sines, Dexed) FIRST so Option 0 (ACTIVE)
+    # always plays immediately out of the box; Equator2 sits right underneath as a muted MPE alternative
+    # (freshly inserted Equator2 VST3 instances stay silent until a preset is picked in its UI).
     role_prefs = {
-        "drums": ["gen:kit:dub", "ROLI Studio Drums", "gen:kit:punchy", "Bloom Drum Percussion"],
+        "drums": ["gen:kit:dub", "ROLI Studio Drums", "gen:kit:punchy", "Bloom Drum Percussion", "gen:kit:clean"],
         "sub_bass": ["Vital", "Surge XT", "Six Sines", "OB-Xd", "Dexed"],
-        "wobble_bass": ["Vital", "Equator2", "Surge XT", "OB-Xd", "Dexed"],
-        "pad": ["Equator2", "Vital", "Surge XT", "OB-Xd", "Dexed"],
-        "fx": ["Equator2", "Vital", "Surge XT"],
+        "wobble_bass": ["Vital", "Surge XT", "OB-Xd", "Dexed", "Equator2", "Six Sines"],
+        "pad": ["Vital", "Surge XT", "OB-Xd", "Equator2", "Dexed"],
+        "fx": ["Vital", "Surge XT", "OB-Xd", "Equator2", "Dexed"],
     }
     for tr in tracks:
         role = str(tr.get("role") or "pad")
-        prefs = role_prefs.get(role, ["Equator2", "Vital", "Surge XT"])
-        opts = _pick_options(prefs, limit=2 if role == "fx" else 3)
+        prefs = role_prefs.get(role, ["Vital", "Surge XT", "OB-Xd", "Equator2", "Dexed"])
+        opts = _pick_options(prefs, limit=5 if grouped_alternatives else 1)
         tr["group_name"] = f"AI · {tr.get('name', 'Track')}"
         tr["options"] = opts
 

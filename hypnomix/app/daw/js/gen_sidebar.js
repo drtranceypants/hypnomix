@@ -1168,7 +1168,8 @@
               const seenInstIds = new Set();
 
               if (rawOpts) {
-                for (let oi = 0; oi < rawOpts.length; oi++) {
+                const maxGroupOpts = trRole === 'riser' ? 2 : 3;
+                for (let oi = 0; oi < rawOpts.length && resolvedOpts.length < maxGroupOpts; oi++) {
                   const opt = rawOpts[oi] || {};
                   const instName = String(opt.instrument || '');
                   if (isDrum && instName.startsWith('gen:kit:')) {
@@ -1219,14 +1220,14 @@
                   }
                 } else if (isMpeTrack && trRole === 'wobble' && synthStrobe) {
                   instrumentArg = synthStrobe.pluginId || synthStrobe.name;
-                } else if (isMpeTrack && synthEquator) {
-                  instrumentArg = synthEquator.pluginId || synthEquator.name;
                 } else if (trRole === 'sub' && synthSub) {
                   instrumentArg = synthSub.pluginId || synthSub.name;
                 } else if (trRole === 'wobble' && synthWobble) {
                   instrumentArg = synthWobble.pluginId || synthWobble.name;
                 } else if (synthPad) {
                   instrumentArg = synthPad.pluginId || synthPad.name;
+                } else if (isMpeTrack && synthEquator) {
+                  instrumentArg = synthEquator.pluginId || synthEquator.name;
                 }
                 resolvedOpts.push({
                   label: '',
