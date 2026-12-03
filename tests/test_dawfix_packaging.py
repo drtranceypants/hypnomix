@@ -244,7 +244,7 @@ class DownloadWording(unittest.TestCase):
             with mock.patch.object(daw.sys, "executable", str(py)), mock.patch.dict(os.environ, {"HYPNOMIX_ENGINE": ""}), \
                     mock.patch.object(daw, "_conf", lambda: {}):
                 inside = [p for p in daw.candidates() if c in p.parents]
-                self.assertEqual(inside, [c / "Resources" / "engine" / "bin" / "hypnomix-engine"])
+                self.assertEqual(inside, [c / "Resources" / "engine" / "bin" / daw.NAME])
                 self.assertNotIn(eng, daw.candidates())                   # a program in another place is not found
 
     def test_an_app_in_daw_mode_opens_on_the_setup_the_first_time(self):

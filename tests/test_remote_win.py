@@ -1,5 +1,5 @@
 """Remote Script hardening and the Windows update path, run against fakes (no Live, no Windows needed)."""
-import contextlib, errno, importlib.util, io, logging, os, sys, tempfile, types, unittest
+import contextlib, errno, importlib.util, io, logging, os, shutil, sys, tempfile, types, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -161,7 +161,9 @@ class Manager(RemoteScriptCase):
         m = self.make()
         m.log_level = "info"
         m.show_message = lambda x: None
-        with tempfile.TemporaryDirectory() as d, mock.patch("os.path.realpath", lambda p: os.path.join(d, "manager.py")):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)                     # runs after stop_logging: Windows cannot delete a log file that is open
+        with mock.patch("os.path.realpath", lambda p: os.path.join(d, "manager.py")):
             m.start_logging()
         self.addCleanup(m.stop_logging)
         log = logging.getLogger("abletonosc")
