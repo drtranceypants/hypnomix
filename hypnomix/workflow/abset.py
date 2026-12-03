@@ -29,6 +29,7 @@ return track other than its devices (a copy of a return would not get the sends)
 """
 import argparse, copy, difflib, gzip, json, os, shutil, subprocess, sys, tempfile, time
 from hypnomix.core.gz import read_gz
+from hypnomix.core import safeio as SIO
 from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -45,8 +46,7 @@ def save(tree, out):
     from hypnomix.session import liveversion as LV
     LV.guard_write(tree.getroot())                # refuses a set saved by a Live newer than the newest tested
     data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(tree.getroot(), encoding="utf-8")
-    with gzip.open(out, "wb") as f:
-        f.write(data)
+    SIO.write_set(out, data)
 
 
 def main_track(root):

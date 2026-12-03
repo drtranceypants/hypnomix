@@ -41,6 +41,7 @@ Usage:
 """
 import argparse, copy, gzip, json, math, os, re, shutil, sys
 from hypnomix.core.gz import read_gz
+from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -518,13 +519,11 @@ def main():
                 _tr = _aa.load(arch)
                 if _SRC.repoint_moved_als(_tr, orig.parent, arch.parent):
                     data_a = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(_tr.getroot(), encoding="utf-8")
-                    with gzip.open(arch, "wb") as fh:
-                        fh.write(data_a)
+                    SIO.write_set(arch, data_a, keep_prev=False)
             print(f"archived the full set as {arch.name}")
             gone = retire(root, rplan, a.mode)
         data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
-        with gzip.open(a.apply, "wb") as fh:
-            fh.write(data)
+        SIO.write_set(a.apply, data, source=src)
         print(f"wrote {a.apply}: {len(gone)} track(s) {'removed' if a.mode == 'remove' else 'moved down'}, "
               f"{moved} clip(s) consolidated from {', '.join(merged) or 'no tracks'}. "
               f"Check: hypnomix check NEW --against OLD --allow-removed")

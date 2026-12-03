@@ -1,0 +1,93 @@
+"""Writing a Live set so a crash or a full disk never leaves half a file under the real name.
+
+The new set is written to a temporary file in the same folder, flushed to disk, read back and parsed, and only then
+swapped in with `os.replace`. If the name is already taken, the old file is kept as "<name>.prev" (one generation,
+replaced each time), so no earlier output is silently lost. The set the person gave as input is never written over.
+
+    write_set(path, data, source=None, keep_prev=True)   gzip the XML bytes `data` and write them as `path`
+    copy_set(src, dst, source=None, keep_prev=True)      the same for a finished file (a copy)
+    refuse_same(path, source)                            exits with one sentence if both name the same file
+"""
+import gzip
+import os
+import shutil
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from hypnomix.core import atomic
+from hypnomix.core.gz import read_gz
+
+PREV = ".prev"
+
+
+def same_file(a, b):
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def refuse_same(path, source):
+    if source is not None and same_file(path, source):
+        sys.exit(f"refusing to overwrite the set you gave ({Path(path).name}); give a new file name")
+
+
+def _tmp(path):
+    return path.with_name(f".{path.name}.{os.getpid()}.part")
+
+
+def _parses(tmp):
+    with open(tmp, "rb") as f:
+        head = f.read(8).lstrip()
+    if head[:2] != b"\x1f\x8b" and head[:1] != b"<":
+        if tmp.stat().st_size == 0:
+            raise ValueError("empty file")
+        return                              # a text project (REAPER .rpp): only its size is checked
+    root = ET.fromstring(read_gz(tmp) if head[:2] == b"\x1f\x8b" else tmp.read_bytes())
+    if root is None or not root.tag:
+        raise ValueError("empty project")
+
+
+def _keep_prev(path):
+    prev = path.with_name(path.name + PREV)
+    part = path.with_name(f".{prev.name}.{os.getpid()}.part")
+    try:
+        shutil.copy2(path, part)
+        atomic.replace(part, prev)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _land(path, fill, source, keep_prev):
+    path = Path(path)
+    refuse_same(path, source)
+    tmp = _tmp(path)
+    try:
+        with open(tmp, "wb") as f:
+            fill(f)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            _parses(tmp)
+        except Exception as e:
+            raise ValueError(f"{path.name} was not written: what was produced does not read back as a project ({e})") from e
+        if keep_prev and path.exists():
+            _keep_prev(path)
+        atomic.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_set(path, data, source=None, keep_prev=True):
+    def fill(f):
+        with gzip.GzipFile(fileobj=f, mode="wb", filename="") as g:
+            g.write(data)
+    _land(path, fill, source, keep_prev)
+
+
+def copy_set(src, dst, source=None, keep_prev=True):
+    def fill(f):
+        with open(src, "rb") as r:
+            shutil.copyfileobj(r, f)
+    _land(dst, fill, source, keep_prev)
