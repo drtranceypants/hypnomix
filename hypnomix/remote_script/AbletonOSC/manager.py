@@ -52,11 +52,13 @@ class Manager(ControlSurface):
 
         class LiveOSCErrorLogHandler(logging.StreamHandler):
             def emit(handler, record):
-                message = record.getMessage()
-                message = message[message.index(":") + 2:]
                 try:
+                    message = record.getMessage()
+                    # hypnomix patch: a message without a colon is sent whole (it used to raise here)
+                    head, colon, rest = message.partition(":")
+                    message = rest.lstrip() if colon else message
                     self.osc_server.send("/live/error", (message,))
-                except OSError:
+                except Exception:
                     # If the connection is dead, silently ignore errors as there's not much more we can do
                     pass
         self.live_osc_error_handler = LiveOSCErrorLogHandler()
@@ -114,9 +116,17 @@ class Manager(ControlSurface):
         and beachballs when a thread is started. Instead, this approach allows long-running
         processes such as the OSC server to perform operations.
         """
-        logger.debug("Tick...")
-        self.osc_server.process()
-        self.schedule_message(1, self.tick)
+        # hypnomix patch: whatever happens, the next tick is scheduled, so one error never stops the script
+        try:
+            logger.debug("Tick...")
+            self.osc_server.process()
+        except Exception:
+            try:
+                logger.warning("AbletonOSC: error in tick: %s" % traceback.format_exc())
+            except Exception:
+                pass
+        finally:
+            self.schedule_message(1, self.tick)
 
     def reload_imports(self):
         try:

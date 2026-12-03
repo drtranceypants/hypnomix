@@ -55,6 +55,30 @@ def remote_scripts_dir():
     return user_library() / "Remote Scripts"
 
 
+def backups_dir():
+    """Where the previous remote script is kept when it is replaced: under the HypnoMix home, never inside Live's
+    Remote Scripts folder (Live lists every folder there as a control surface)."""
+    from hypnomix.core import paths
+    return paths.HOME / "backups"
+
+
+def _move_old_backups(scripts, dry):
+    """Earlier versions left "AbletonOSC (backup ...)" folders next to the script, where Live lists them as a second
+    control surface. Move each one to backups_dir(). Returns the names found."""
+    found = sorted(p for p in scripts.glob("AbletonOSC (backup *)") if p.is_dir()) if scripts.is_dir() else []
+    for old in found:
+        if dry:
+            continue
+        dest = backups_dir() / old.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while dest.exists():
+            n += 1
+            dest = backups_dir() / f"{old.name} {n}"
+        shutil.move(str(old), str(dest))
+    return [p.name for p in found]
+
+
 def live_prefs_dir():
     """The folder that holds Live's Preferences.cfg and Options.txt, newest Live version first. On a Mac that is
     ~/Library/Preferences/Ableton/Live x.y.z; on Windows it is the Preferences folder inside %APPDATA%\\Ableton\\Live x.y.z."""
@@ -97,7 +121,8 @@ def _same_tree(a, b):
 
 INSTALL_HELP = """usage: hypnomix install [--dry-run] [--plugin-params]
 
-Copies the bundled AbletonOSC remote script into Live's User Library (an existing copy is backed up first)
+Copies the bundled AbletonOSC remote script into Live's User Library (an existing copy is backed up first,
+under the HypnoMix home, not inside Live's folder)
 and prints the remaining setup steps. --plugin-params also adds one line to Live's Options.txt so plug-ins
 expose up to 128 parameters. --dry-run shows what would happen and changes nothing."""
 
@@ -111,14 +136,19 @@ def install(argv):
     dry = "--dry-run" in argv
     dest = remote_scripts_dir() / "AbletonOSC"
     print(f"1. Live remote script → {dest}")
+    moved = _move_old_backups(dest.parent, dry)
+    if moved:
+        print(f"   {'would move' if dry else 'moved'} {len(moved)} old backup folder(s) out of Live's Remote Scripts "
+              f"folder to {backups_dir()} (Live listed them as extra control surfaces)")
     if dest.exists() and _same_tree(SCRIPT_SRC, dest):
         print("   already up to date")
     else:
         if dest.exists():
-            bak = dest.with_name(f"AbletonOSC (backup {time.strftime('%Y%m%d-%H%M%S')})")
-            print(f"   {'would move the existing copy to' if dry else 'existing copy moved to'} {bak.name}")
+            bak = backups_dir() / f"AbletonOSC (backup {time.strftime('%Y%m%d-%H%M%S')})"
+            print(f"   {'would move the existing copy to' if dry else 'existing copy moved to'} {bak}")
             if not dry:
-                dest.rename(bak)
+                bak.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(dest), str(bak))
         if not dry:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(SCRIPT_SRC, dest, ignore=shutil.ignore_patterns(*COPY_IGNORE))

@@ -23,7 +23,8 @@ What the check protects against, and what it does not
   It does NOT protect against someone who holds the publisher's offline signing key itself, or against a build
   compromised before SHA256SUMS.txt is signed. The signed list names no version, so someone who controls the GitHub
   release could re-upload an older release's installer, list and signature together under a newer release name: on
-  a Mac the version check above refuses it, on Windows the older version would be installed. On a Mac the helper also runs "codesign --verify" on the new
+  a Mac the version check above refuses it; on Windows the app refuses an offered version that is not newer than the
+  running one, and the helper compares the version the setup states (when it states one) with the release's. On a Mac the helper also runs "codesign --verify" on the new
   app, which only shows the bundle is whole and unmodified since it was signed (ad hoc or not): it does not show who
   made it. If you want to inspect changes before updating, update from source with git pull.
 
@@ -482,16 +483,42 @@ else open "$APP"; fi
 '''
 
 WIN_HELPER = r'''# HypnoMix update helper: run the new setup silently over this install, then start HypnoMix again.
-param([string]$Setup, [string]$App, [string]$Log, [string]$Sha)
+# If the setup fails, HypnoMix is NOT started (the install may be half done); a message names the file to run again.
+param([string]$Setup, [string]$App, [string]$Log, [string]$Sha, [string]$Ver = "-")
 Start-Transcript -Path $Log -Append | Out-Null
+function Show-Problem([string]$Text) {
+  Write-Host $Text
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show($Text, "HypnoMix update")
+  } catch { Write-Host "could not show the message: $_" }
+}
 if (-not $Sha -or (Get-FileHash -Algorithm SHA256 -LiteralPath $Setup).Hash.ToLower() -ne $Sha.ToLower()) {
-  Write-Host "the setup is not the file that was checked; nothing was installed"
+  Show-Problem "HypnoMix was not updated: the downloaded installer is not the file that was checked. Download the update again."
   Stop-Transcript | Out-Null
   exit 1
+}
+# The setup must say it is the version the release claimed ("1.2.0" equals "1.2"), so an older setup can't be installed
+# under a newer release name. "-" means a file named on the command line (no claim to compare with). A setup that does
+# not state a version at all (empty or all zeros) can't be compared and is let through.
+function Norm([string]$v) { return (($v -replace '^v', '') -replace '(\.0+)+$', '') }
+if ($Ver -ne "-") {
+  $pv = ""
+  try { $pv = [string](Get-Item -LiteralPath $Setup).VersionInfo.ProductVersion } catch { }
+  if ($pv -and ($pv -notmatch '^[0.]+$') -and ((Norm $pv) -ne (Norm $Ver))) {
+    Show-Problem "HypnoMix was not updated: the installer says it is version $pv, not $Ver. Nothing was installed."
+    Stop-Transcript | Out-Null
+    exit 1
+  }
 }
 Start-Sleep -Seconds 1
 $p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$App`"" -Wait -PassThru
 Write-Host "setup exit $($p.ExitCode)"
+if ($p.ExitCode -ne 0) {
+  Show-Problem "HypnoMix could not finish updating (setup exit $($p.ExitCode)). Run the installer again to finish: $Setup"
+  Stop-Transcript | Out-Null
+  exit 1
+}
 if (Test-Path "$App\python\pythonw.exe") {
   Start-Process -FilePath "$App\python\pythonw.exe" -ArgumentList "`"$App\launcher.pyw`"", "--quiet" -WorkingDirectory $App
 }
@@ -553,6 +580,8 @@ def install(path=None):
         if not re.fullmatch(r"[0-9a-f]{64}", want or ""):
             raise ValueError("download the update first")
         ver = v["latest"]
+        if vkey(ver) <= vkey(current()):       # the signed list names no version: never go back to an older release, on any platform
+            raise ValueError("that isn't a newer version than the one you have, so nothing was installed")
     if _sha(f) != want:
         f.unlink(missing_ok=True)
         JOB.update(status="error", error="the downloaded file changed after it was checked, so it was deleted. Download it again")
@@ -573,7 +602,7 @@ def install(path=None):
         helper = DIR / "update-helper.ps1"
         paths.write_private(helper, WIN_HELPER, 0o600, encoding="utf-8")
         cmd = (f'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{helper}" '
-               f'-Setup "{f}" -App "{app_root()}" -Log "{log}" -Sha "{want}"')
+               f'-Setup "{f}" -App "{app_root()}" -Log "{log}" -Sha "{want}" -Ver "{ver}"')
         # started through WMI so it isn't a child of this server: the setup stops the server's whole process tree
         ps = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=" +
               "'" + cmd.replace("'", "''") + "'}; exit $r.ReturnValue")
