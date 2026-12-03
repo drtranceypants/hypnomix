@@ -690,9 +690,7 @@ def restart_notice(cause, choice, lost, autosave_mtime=0.0):
     if choice == "autosave":
         when = time.strftime("%H:%M", time.localtime(autosave_mtime)) if autosave_mtime else "earlier"
         return head + f"Your newest autosave (from {when}) can be restored with Restore Unsaved Changes."
-    if lost:
-        return head + "No recovery copy was found, so the changes you made since your last save were lost. Save (Ctrl/Cmd+S) as you go."
-    return head + "Nothing was unsaved."
+    return LOST_NOTICE if lost else ""       # no recovery copy: say plainly it was lost, or say nothing when nothing was unsaved
 
 
 def autosave_file_ok(p):
@@ -1597,7 +1595,10 @@ class Engine:
                         amt = autosave_path_for(self.session).stat().st_mtime
                     except OSError:
                         pass
-                self.notice = self._recovery_notice = restart_notice(cause_note, choice, lost, amt)
+                note = restart_notice(cause_note, choice, lost, amt)
+                if note:
+                    self.notice = note
+                self._recovery_notice = note if choice is not None else ""
             elif lost and choice != "autosave":
                 self.notice = LOST_NOTICE if choice is None else restart_notice("", choice, lost)
                 self._recovery_notice = self.notice if choice is not None else ""
@@ -1914,7 +1915,8 @@ class Engine:
         if r.get("isError"):
             raise RuntimeError(((r.get("content") or [{}])[0].get("text")) or "the engine could not save the session")
         with self.lock:
-            if self.notice == LOST_NOTICE or (self._recovery_notice and self.notice == self._recovery_notice):
+            rn = getattr(self, "_recovery_notice", "")
+            if self.notice == LOST_NOTICE or (rn and self.notice == rn):
                 self.notice = ""
             self._pending_expected = self._pending_loaded = False      # saved: the engine removes its recovery copy
             self._autosave_live = False

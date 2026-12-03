@@ -88,8 +88,8 @@ class RecoveryAfterEngineStops(unittest.TestCase):
         self.assertIn("signal 6", DW.exit_cause(None, None, 6))
         self.assertIn("newest autosave", DW.restart_notice(DW.exit_cause(-11), "autosave", True, time.time()))
         self.assertNotIn("were lost", DW.restart_notice("", "autosave", True))
-        self.assertIn("were lost", DW.restart_notice(DW.exit_cause(-11), None, True))   # only with no copy at all
-        self.assertIn("Nothing was unsaved", DW.restart_notice(DW.exit_cause(3), None, False))
+        self.assertEqual(DW.restart_notice(DW.exit_cause(-11), None, True), DW.LOST_NOTICE)   # no copy at all: plainly lost
+        self.assertEqual(DW.restart_notice(DW.exit_cause(3), None, False), "")              # nothing unsaved: no notice
 
     def test_the_engines_stderr_line_is_read(self):
         e = DW.Engine()
