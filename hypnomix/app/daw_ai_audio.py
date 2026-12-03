@@ -28,7 +28,6 @@ MODELS_ROOT = Path.home() / ".hypnomix" / "models"
 
 _ML_PYTHONS: tuple[str, ...] = (
     sys.executable,
-    str(Path.home() / "ai-producer/.venv-ml/bin/python"),
     str(Path.home() / "hypnomix/.venv-ml/bin/python"),
     str(Path.home() / "hypnomix/.venv/bin/python"),
 )
