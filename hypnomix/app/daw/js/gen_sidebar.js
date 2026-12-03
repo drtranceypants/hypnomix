@@ -631,7 +631,7 @@
     try {
       const data = await apiGet('/api/daw/remix/status');
       state.status = data || {};
-      state.activeDaw = data.active_daw || 'ardour';
+      state.activeDaw = (HX.mcp && HX.mcp.connected) ? 'ardour' : (data.active_daw || 'ardour');
       state.disabledForDaw = data.disabled_for_daw || null;
       state.allowed = !(data.disabled_for_daw === 'reaper' || data.allowed === false);
 
@@ -827,7 +827,7 @@
       engine_mode: state.prefs.engine_mode,
       preserve_amount: Number(state.prefs.preserve_amount),
       keep_stems: Object.assign({}, state.prefs.keep_stems),
-      target_bpm: Number(state.prefs.target_bpm) || 140,
+      target_bpm: state.prefs.conform_tempo ? (Number(state.prefs.target_bpm) || 140) : Number(bp.bpm || ctx.bpm || 140),
       conform_tempo: !!state.prefs.conform_tempo,
       drum_groove_mode: state.prefs.drum_groove_mode || 'match_user_drums',
       auto_sections: !!state.prefs.auto_sections,

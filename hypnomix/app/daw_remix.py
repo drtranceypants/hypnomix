@@ -2274,13 +2274,15 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
             }
 
     target_bpm_in = body.get("target_bpm")
-    if target_bpm_in is not None:
+    if not conform_tempo:
+        target_bpm = float(bpm)
+    elif target_bpm_in is not None:
         try:
             target_bpm = _clamp(float(target_bpm_in), 60.0, 200.0)
         except (TypeError, ValueError):
-            target_bpm = float(sub["bpm"]) if conform_tempo else float(bpm)
+            target_bpm = float(sub["bpm"])
     else:
-        target_bpm = float(sub["bpm"]) if conform_tempo else float(bpm)
+        target_bpm = float(sub["bpm"])
 
     if body.get("sections"):
         sections = _normalize_sections(body["sections"], bars)
@@ -3901,7 +3903,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     # Avoid double-layering two competing drum kits when the host session already has real drums
     # (unless the user explicitly chose `ai_sets_groove` or `preserve_host_drums=False`).
     has_host_drums = (
-        bool(drum_groove.get("source") == "host_audio")
+        str(drum_groove.get("source") or "") in ("host_audio", "drum_tracks", "midi_drums")
         or bool(body.get("drum_paths"))
         or bool(drum_groove.get("kick_offsets_in_bar"))
         or bool(body.get("session_dir") and _extract_ardour_tiled_sources(str(body.get("session_dir")))[1])
