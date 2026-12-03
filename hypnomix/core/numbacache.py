@@ -68,7 +68,7 @@ def file_lock(path):
     folder cannot hold a lock file the work goes ahead without it, as numba did before."""
     fh = None
     try:
-        fh = open(path, "a+")
+        fh = open(path, "a+b")
         try:
             import fcntl
             fcntl.flock(fh, fcntl.LOCK_EX)
