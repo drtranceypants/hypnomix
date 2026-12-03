@@ -117,6 +117,12 @@ Clearer wording, better error messages, a missing step in a guide, a confusing b
 most valuable changes, and a good first one to make with an agent. If something took you a while to figure
 out, it'll take the next person a while too.
 
+## Releases
+
+- The release gate: `publish-release` makes a release public only when the `tests` and `installers` runs for the tag's exact commit both succeeded; otherwise the release stays a draft.
+- The manual `skip_checks` input overrides that gate and prints a warning, so use it only on purpose.
+- To run the tests locally, first point `HOME`, `HYPNOMIX_HOME`, `HYPNOMIX_APP_HOME` and `HYPNOMIX_USER_HOME` at a scratch folder, as step 1 under "Testing without touching your own setup" shows.
+
 ## Licence
 
 HypnoMix is MIT licensed. By opening a pull request you agree your contribution is released under the same
