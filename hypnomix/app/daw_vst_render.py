@@ -632,9 +632,19 @@ def render_vst_blended_stems(
     if out_dir:
         stem_dir = Path(str(out_dir)).expanduser()
     else:
+        base_root = Path.home() / "Documents" / "HypnoMix" / "remix_stems"
+        if base_root.is_dir():
+            # Keep disk tidy: prune old auto-generated stem runs beyond the 2 most recent
+            old_dirs = sorted([d for d in base_root.iterdir() if d.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in old_dirs[2:]:
+                try:
+                    import shutil
+                    shutil.rmtree(old, ignore_errors=True)
+                except Exception:
+                    pass
         slug = daw_render._safe_slug(str(remix.get("substyle") or remix.get("genre") or "dubstep"))
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        stem_dir = Path.home() / "Documents" / "HypnoMix" / "remix_stems" / f"vst_{slug}_{ts}"
+        stem_dir = base_root / f"vst_{slug}_{ts}"
     stem_dir.mkdir(parents=True, exist_ok=True)
 
     role_order = [
