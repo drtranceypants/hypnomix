@@ -57,9 +57,7 @@ _VST3_CANDIDATES: dict[str, list[str]] = {
 
 _PEDALBOARD_PYTHONS: tuple[str, ...] = (
     sys.executable,
-    "/Users/nicholasbradfield/hypnomix/.venv/bin/python",
     str(Path.home() / "hypnomix/.venv/bin/python"),
-    str(Path.home() / "ai-producer/.venv/bin/python"),
 )
 
 _EQUATOR2_PRESET_ROOTS: tuple[Path, ...] = (
@@ -1108,8 +1106,9 @@ def render_vst_blended_stems(
     else:
         base_root = Path.home() / "Documents" / "HypnoMix" / "remix_stems"
         if base_root.is_dir():
-            # Keep disk tidy: prune old auto-generated stem runs beyond the 2 most recent
-            old_dirs = sorted([d for d in base_root.iterdir() if d.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
+            # Keep disk tidy: prune old auto-generated stem runs beyond the 2 most recent. Only this renderer's own
+            # folders (vst_*): the other render modes' runs and anything a person put here are left alone.
+            old_dirs = sorted([d for d in base_root.iterdir() if d.is_dir() and d.name.startswith("vst_")], key=lambda p: p.stat().st_mtime, reverse=True)
             for old in old_dirs[2:]:
                 try:
                     import shutil

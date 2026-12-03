@@ -5,7 +5,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [1.0.1] - 2026-12-03
 
-A reliability release. It adds safer saving, a sturdier HypnoMix Studio engine and fixes found by a full review of 1.0.0.
+A reliability release with one new experimental feature, the Generative AI sidebar. It adds safer saving, a sturdier HypnoMix Studio engine and fixes found by a full review of 1.0.0.
 
 ### Fixed
 
@@ -32,6 +32,7 @@ A reliability release. It adds safer saving, a sturdier HypnoMix Studio engine a
 
 ### Added
 
+- Generative AI sidebar in HypnoMix Studio (experimental): analyses a song and builds a remix around it in seven styles, as key-locked stems blended to the song's loudness, as editable MIDI tracks, or by transforming the existing tracks with effects. Works with installed synth plug-ins or with built-in sound. Not offered for REAPER.
 - DJ Mode: a Wet/Dry level for each knob, with recommended starting values, and Slow-Mo refinements.
 - Wiki articles for the tempo follower and the Live chat device.
 - Studio's browser lists External Projects from other DAWs, linked or copied.

@@ -3952,7 +3952,9 @@ def handle_post(path, body):
         return 200, {**st, "ok": True, "state": st, "restarted": restarted}
     if path == "/api/daw/generate":
         payload = body if isinstance(body, dict) else {}
-        blocked = _generative_reaper_gate(payload)
+        # The Create panel inside HypnoMix Studio sends no "daw": it must keep working whatever DAW was picked in
+        # Setup, so this route is closed only when the request itself names REAPER.
+        blocked = _generative_reaper_gate(payload) if payload.get("daw") not in (None, "") else None
         if blocked is not None:
             return blocked
         from hypnomix.app import daw_generate as DG

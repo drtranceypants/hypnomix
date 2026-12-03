@@ -80,7 +80,7 @@
     {
       id: 'local_ai_audio',
       label: 'Local AI Audio (Experimental)',
-      desc: 'Experimental local audio-conditioned AI model (MusicGen-Melody / ACE-Step 1.5 / Stable Audio) conditioned on your song audio.',
+      desc: 'Experimental local audio-conditioned AI model (MusicGen-Melody / ACE-Step 1.5 / Stable Audio) conditioned on your song audio. You install the model yourself; MusicGen-Melody downloads several GB on first use and its licence is non-commercial.',
     },
     {
       id: 'live_midi',
