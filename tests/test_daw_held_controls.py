@@ -26,10 +26,10 @@ def read(name):
 
 
 ENGINE = r"""
-var sent = [], toasts = [], asked = [];
-HX.toast = function (m) { toasts.push(m); };
-HX.mcp.connected = true; HX.mcp.tools = ['automation_list'];
-HX.mcp.call = function (tool, args) { sent.push([tool, args]); return Promise.resolve({ db: args.db }); };
+var sent = [], toasts = [], toastOpts = [], asked = [];
+HX.toast = function (m, ms, opts) { toasts.push(m); toastOpts.push(opts || null); };
+HX.mcp.connected = true; HX.mcp.tools = ['automation_list', 'automation_set_state'];
+HX.mcp.call = function (tool, args) { sent.push([tool, args]); return Promise.resolve(tool === 'track_set_fader_db' ? { db: args.db } : { ok: true }); };
 HX.dialog = function (o) { asked.push(o.title); return Promise.resolve(answer); };
 var answer = false;
 HX.describeOp = function (op) { return { tool: 'track_set_fader_db', args: { id: op.trackId, db: op.after } }; };   /* js/mcp.js */
@@ -37,48 +37,73 @@ HX.describeOp = function (op) { return { tool: 'track_set_fader_db', args: { id:
 
 
 class AFaderThatFollowsItsAutomation(unittest.TestCase):
-    def test_a_held_fader_is_not_sent_and_stays_where_it_is(self):
+    def test_editing_an_automated_fader_disables_only_that_tracks_automation_with_subtle_toast(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.setAuto('m', { gain: 'play', pan_azimuth: 'manual' });
+HX.setAuto('a', { gain: 'play' });
+var stateChanges = [];
+HX.auto = { stateChanged: function (tid, ctl, st) { stateChanges.push([tid, ctl, st]); } };
 var out = { held: HX.autoHeld({ trackId: 'm', param: 'fader' }), panHeld: HX.autoHeld({ trackId: 'm', param: 'pan' }),
-  otherHeld: HX.autoHeld({ trackId: 'a', param: 'fader' }), why: HX.heldReason({ trackId: 'm', param: 'fader' }) };
+  why: HX.heldReason({ trackId: 'm', param: 'fader' }) };
 HX.edit({ trackId: 'm', param: 'fader' }, -12, 'Master volume').then(function () {
-  out.local = HX.track('m').faderDb; out.sent = sent.length; out.history = HX.S.history.length; out.asked = asked.slice();
-  return HX.edit({ trackId: 'a', param: 'fader' }, -6, 'Drums volume');
+  out.local = HX.track('m').faderDb;
+  out.autoAfter = HX.track('m').auto.gain;
+  out.otherTrackAuto = HX.track('a').auto.gain;
+  out.sent = sent.slice();
+  out.history = HX.S.history.length;
+  out.asked = asked.slice();
+  out.toasts = toasts.slice();
+  out.subtle = !!(toastOpts[0] && toastOpts[0].subtle);
+  out.actionLabel = toastOpts[0] && toastOpts[0].action && toastOpts[0].action.label;
+  out.stateChanges = stateChanges.slice();
+  // Clicking the discreet toast's Re-enable button restores automation on that track
+  return toastOpts[0] && toastOpts[0].action && toastOpts[0].action.onClick();
 }).then(function () {
-  out.freeLocal = HX.track('a').faderDb; out.freeSent = sent.map(function (s) { return s[0]; }); out.freeHistory = HX.S.history.length;
+  out.reenabledState = HX.track('m').auto.gain;
+  out.lastSent = sent[sent.length - 1];
   print(JSON.stringify(out));
 });
 """, ["store.js"])
         self.assertEqual(r["held"], "play")
         self.assertEqual(r["panHeld"], "")
-        self.assertEqual(r["otherHeld"], "")
         self.assertIn("Master volume follows its automation", r["why"])
-        self.assertEqual((r["local"], r["sent"], r["history"]), (0, 0, 0))       # never shown moved, never sent
-        self.assertEqual(len(r["asked"]), 1)                                      # the reason and the way on are offered
-        self.assertEqual(r["freeLocal"], -6)                                      # a fader with no automation still moves
-        self.assertEqual(r["freeSent"], ["track_set_fader_db"])
-        self.assertEqual(r["freeHistory"], 1)
+        self.assertEqual(r["asked"], [])                                          # NEVER takes over the screen with a modal
+        self.assertEqual(r["local"], -12)                                         # volume change applies immediately
+        self.assertEqual(r["autoAfter"], "manual")                                # automation disabled for that track's volume
+        self.assertEqual(r["otherTrackAuto"], "play")                             # other tracks stay untouched
+        self.assertEqual(r["history"], 1)
+        self.assertEqual(r["sent"], [
+            ["automation_set_state", {"track_id": "m", "control": "gain", "state": "manual"}],
+            ["track_set_fader_db", {"id": "m", "db": -12}],
+        ])
+        self.assertEqual(r["stateChanges"], [["m", "gain", "manual"]])
+        self.assertTrue(r["subtle"])
+        self.assertEqual(r["actionLabel"], "Re-enable")
+        self.assertTrue(any("Master" in t and "automation" in t.lower() for t in r["toasts"]))
+        self.assertEqual(r["reenabledState"], "play")
+        self.assertEqual(r["lastSent"], ["automation_set_state", {"track_id": "m", "control": "gain", "state": "play"}])
 
-    def test_undo_and_redo_of_a_control_now_held_are_refused_and_history_stays(self):
+    def test_undo_and_redo_of_a_control_now_automated_disable_automation_without_modal(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 var out = {};
 HX.edit({ trackId: 'a', param: 'fader' }, -6, 'Drums volume').then(function () {
+  HX.setAuto('a', { gain: 'play' }); sent.length = 0; asked.length = 0; toasts.length = 0;
+  return HX.undo();
+}).then(function () {
+  out.hist = HX.S.history.length; out.fut = HX.S.future.length; out.local = HX.track('a').faderDb;
+  out.asked = asked.length; out.tools1 = sent.map(function (s) { return s[0]; });
   HX.setAuto('a', { gain: 'play' }); sent.length = 0; asked.length = 0;
-  return HX.undo();
-}).then(function () {
-  out.hist = HX.S.history.length; out.fut = HX.S.future.length; out.sent = sent.length; out.local = HX.track('a').faderDb; out.asked = asked.length;
-  HX.setAuto('a', { gain: 'manual' });
-  return HX.undo();
-}).then(function () {
-  out.hist2 = HX.S.history.length; out.fut2 = HX.S.future.length; out.sent2 = sent.length;
-  HX.setAuto('a', { gain: 'play' }); asked.length = 0;
   return HX.redo();
-}).then(function () { out.hist3 = HX.S.history.length; out.fut3 = HX.S.future.length; out.asked3 = asked.length; print(JSON.stringify(out)); });
+}).then(function () {
+  out.hist2 = HX.S.history.length; out.fut2 = HX.S.future.length; out.local2 = HX.track('a').faderDb;
+  out.asked2 = asked.length; out.tools2 = sent.map(function (s) { return s[0]; });
+  print(JSON.stringify(out));
+});
 """, ["store.js"])
-        self.assertEqual((r["hist"], r["fut"], r["sent"], r["local"], r["asked"]), (1, 0, 0, -6, 1))
-        self.assertEqual((r["hist2"], r["fut2"], r["sent2"]), (0, 1, 1))
-        self.assertEqual((r["hist3"], r["fut3"], r["asked3"]), (0, 1, 1))
+        self.assertEqual((r["hist"], r["fut"], r["local"], r["asked"]), (0, 1, 0, 0))
+        self.assertEqual(r["tools1"], ["automation_set_state", "track_set_fader_db"])
+        self.assertEqual((r["hist2"], r["fut2"], r["local2"], r["asked2"]), (1, 0, -6, 0))
+        self.assertEqual(r["tools2"], ["automation_set_state", "track_set_fader_db"])
 
     def test_a_fader_the_engine_clamped_is_kept_not_reverted(self):
         live = read("live.js")
@@ -112,12 +137,12 @@ print(JSON.stringify(out));
 """, [])
         self.assertEqual((r["fresh"], r["stale"], r["loading"], r["audio"]), (0, 1, 0, 0))
 
-    def test_switching_the_automation_off_frees_the_fader(self):
+    def test_switching_the_automation_off_frees_the_fader_without_dialog(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.setAuto('r', { gain: 'play' });
-answer = true;
 var out = {};
 HX.askHeld({ trackId: 'r', param: 'fader' }).then(function () {
+  out.asked = asked.length;
   out.call = sent[0]; out.state = HX.track('r').auto.gain; out.held = HX.autoHeld({ trackId: 'r', param: 'fader' });
   return HX.edit({ trackId: 'r', param: 'fader' }, -9, 'Verb volume');
 }).then(function () {
@@ -125,6 +150,7 @@ HX.askHeld({ trackId: 'r', param: 'fader' }).then(function () {
   print(JSON.stringify(out));
 });
 """, ["store.js"])
+        self.assertEqual(r["asked"], 0)
         self.assertEqual(r["call"], ["automation_set_state", {"track_id": "r", "control": "gain", "state": "manual"}])
         self.assertEqual((r["state"], r["held"]), ("manual", ""))
         self.assertEqual(r["local"], -9)
@@ -143,13 +169,82 @@ HX.edit({ trackId: 'b', param: 'fader' }, -20, 'Bass volume').then(function () {
         self.assertEqual((r["local"], r["history"]), (0, 0))
         self.assertEqual(r["toast"], "Bass volume stayed at 0.0 dB")
 
-    def test_a_drag_on_a_held_control_never_starts(self):
-        s = read("store.js")
-        drag = s[s.index("HX.bindDrag = function"):]
-        self.assertIn("held = !!HX.autoHeld(op);", drag)
-        self.assertIn("if (held) { HX.askHeld(op); return; }", drag)
-        self.assertEqual(drag.count("if (held) return;"), 2)                      # neither the move nor the release does anything
-        self.assertIn("if (HX.autoHeld(o)) return; HX.edit(", drag)               # nor the double-click reset
+    def test_a_drag_on_an_automated_control_disables_automation_and_moves_immediately(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+var dragCbs = {};
+HX.dragY = function (el, onStart, onDelta, onEnd) { dragCbs = { onStart: onStart, onDelta: onDelta, onEnd: onEnd }; };
+HX.clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
+document.body = { style: {} };
+HX.setAuto('a', { gain: 'play' });
+var el = document.createElement('div');
+HX.bindDrag(el, function () { return { trackId: 'a', param: 'fader' }; }, { min: -60, max: 6, sens: 1, reset: 0 });
+dragCbs.onStart();
+var autoOnPressOnly = HX.track('a').auto.gain;
+dragCbs.onDelta(-6, false);
+var duringLocal = HX.track('a').faderDb;
+var duringAuto = HX.track('a').auto.gain;
+dragCbs.onEnd();
+HX.serial(function () {}).then(function () {
+  var afterDragSent = sent.slice();
+  // Double-click reset on an automated track also disables automation and resets to 0
+  HX.setAuto('a', { gain: 'play' });
+  sent.length = 0; asked.length = 0;
+  el.fire('dblclick', {});
+  return HX.serial(function () {}).then(function () {
+    print(JSON.stringify({
+      asked: asked.length,
+      autoOnPressOnly: autoOnPressOnly,
+      duringLocal: duringLocal,
+      duringAuto: duringAuto,
+      afterDragTools: afterDragSent.map(function (s) { return s[0]; }),
+      afterDblLocal: HX.track('a').faderDb,
+      afterDblAuto: HX.track('a').auto.gain,
+      afterDblTools: sent.map(function (s) { return s[0]; }),
+    }));
+  });
+});
+""", ["store.js"])
+        self.assertEqual(r["asked"], 0)
+        self.assertEqual(r["autoOnPressOnly"], "play")
+        self.assertEqual(r["duringLocal"], -6)
+        self.assertEqual(r["duringAuto"], "manual")
+        self.assertEqual(r["afterDragTools"][0], "automation_set_state")
+        self.assertIn("track_set_fader_db", r["afterDragTools"])
+        self.assertEqual(r["afterDblLocal"], 0)
+        self.assertEqual(r["afterDblAuto"], "manual")
+        self.assertEqual(r["afterDblTools"], ["automation_set_state", "track_set_fader_db"])
+
+    def test_subtle_bottom_toast_supports_inline_action_without_modal(self):
+        r = run_js(self, r"""
+var toastEl = document.createElement('div');
+toastEl.id = 'toast'; toastEl.hidden = true;
+document.querySelector = function (s) { return s === '#toast' ? toastEl : null; };
+var clicked = 0;
+HX.toast('3-Group volume automation disabled (points kept)', 4000, {
+  subtle: true,
+  action: { label: 'Re-enable', onClick: function () { clicked++; } },
+});
+var hasSubtle = toastEl.classList.contains('subtle');
+var hasAction = toastEl.classList.contains('has-action');
+var hiddenBefore = toastEl.hidden;
+var btn = toastEl.kids.find(function (k) { return k.tag === 'button'; });
+var btnLabel = btn ? btn.kids.map(function (c) { return c.text || ''; }).join('') : '';
+if (btn) btn.click();
+print(JSON.stringify({
+  hasSubtle: hasSubtle,
+  hasAction: hasAction,
+  hiddenBefore: hiddenBefore,
+  btnLabel: btnLabel,
+  clicked: clicked,
+  hiddenAfter: toastEl.hidden,
+}));
+""", ["util.js"])
+        self.assertTrue(r["hasSubtle"])
+        self.assertTrue(r["hasAction"])
+        self.assertFalse(r["hiddenBefore"])
+        self.assertEqual(r["btnLabel"], "Re-enable")
+        self.assertEqual(r["clicked"], 1)
+        self.assertTrue(r["hiddenAfter"])
 
     def test_the_states_are_read_from_the_engine_and_every_view_draws_them(self):
         live = read("live.js")
@@ -164,7 +259,8 @@ HX.edit({ trackId: 'b', param: 'fader' }, -20, 'Bass volume').then(function () {
         auto = read("automation.js")
         self.assertGreaterEqual(auto.count("HX.setAuto("), 3)                     # the lane's own Play / Off button keeps it true
         css = (JS.parent / "css" / "app.css").read_text(encoding="utf-8")
-        self.assertIn(".held { cursor: not-allowed !important;", css)
+        self.assertNotIn(".held { cursor: not-allowed !important;", css)
+        self.assertIn(".toast.subtle", css)
 
 
 ON_OFF = r"""

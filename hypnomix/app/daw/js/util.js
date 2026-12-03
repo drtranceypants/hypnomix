@@ -126,11 +126,34 @@
     });
   };
 
-  HX.toast = function (msg, ms) {
+  HX.toast = function (msg, ms, opts) {
     const t = HX.$('#toast');
-    t.textContent = msg; t.hidden = false;
+    if (!t) return;
+    const o = (opts && typeof opts === 'object') ? opts : null;
+    const act = o && o.action && o.action.label ? o.action : null;
+    if (t.classList && t.classList.toggle) {
+      t.classList.toggle('subtle', !!(o && o.subtle));
+      t.classList.toggle('has-action', !!act);
+    }
+    if (act) {
+      t.textContent = '';
+      const span = HX.h('span.toast-msg', null, String(msg));
+      const btn = HX.h('button.toast-act', {
+        type: 'button',
+        onclick: (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          clearTimeout(HX.toast._t);
+          t.hidden = true;
+          if (typeof act.onClick === 'function') act.onClick();
+        },
+      }, String(act.label));
+      t.append(span, btn);
+    } else {
+      t.textContent = msg;
+    }
+    t.hidden = false;
     clearTimeout(HX.toast._t);
-    HX.toast._t = setTimeout(() => (t.hidden = true), ms || 1800);
+    HX.toast._t = setTimeout(() => { t.hidden = true; }, ms || (act ? 4000 : 1800));
   };
 
   /* ── dialogs ──
