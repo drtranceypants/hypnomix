@@ -63,4 +63,4 @@ Pass a list of `sections=[{"name": "intro", "start_bar": 0, "end_bar": 8}, ...]`
 ## 4. Live Plugin Targets (Roadmap)
 - **Max for Live**: `HypnoMix Entrancer.amxd` (Master / Group bus device)
 - **HypnoMix Studio (LV2)**: `entrancer.lv2` (C++ DSP matching `entrancer_fx.py`)
-- **REAPER (JSFX)**: `hypnomix_entrancer.jsfx` (portable EEL2 bus plugin)
+- **REAPER (JSFX)**: `hypnomix_entrancer.jsfx` (portable EEL2 bus plugin; a smaller twin, not a port: 4-comb reverb scaled to unity gain, soft output ceiling at 0 dBFS, bar length from the time signature)

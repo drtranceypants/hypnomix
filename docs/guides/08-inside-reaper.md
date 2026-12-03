@@ -222,10 +222,10 @@ whether the bridge runs and the app listens (**bridge on · app on**), and a **?
   *What it is* (lead vocal, harmony, kick, bass, guitar … or *auto*: the app works it out by sound while you play; a scan of the .rpp goes by the track name and the sound), *Priority*
   (focus: others give way to it; background: it gives way) and *Protect* (the app's review of what it heard lists the
   track as protected; see below for what does not read it yet). Click a chip: Protect switches on and off, the others open a menu.
-- **HypnoMix Main** shows the mix against the card (short-term loudness with your target marked, peaks with your
+- **HypnoMix Main** shows the mix against the card (integrated loudness, gated as BS.1770 describes, with your target marked, and short-term and momentary beside it; it starts again when playback starts from stop and with the **Reset** button. True peaks, 4x oversampled, in dBTP with your
   ceiling marked) and **the song card**: genre, key, scale and limiter character as chips; target, ceiling and amount
   with **-** and **+** (or the mouse wheel). Record and review (section 9) and the mastering chain (section 10) use
-  the target, ceiling, limiter character and amount. The genre, key and scale are saved with the project, but
+  the target, ceiling, limiter character and amount (Match target still sets the loudest part's short-term loudness to the target, so a whole song reads a little lower on the integrated number). The genre, key and scale are saved with the project, but
   nothing uses them for a REAPER project yet: for tuning, give the key on the Songs tab or with `--key`. Below: **Record and review** (section 9) and the mastering chain (section 10).
 
 **The built-in guide.** The first time you open a HypnoMix Probe, HypnoMix Main, the Review panel or the Align panel
