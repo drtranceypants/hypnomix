@@ -87,6 +87,11 @@
       label: 'Live MIDI + Synth Folders',
       desc: 'Creates editable MIDI tracks + foldable A/B synth folders (Vital, Surge XT, Equator2 MPE).',
     },
+    {
+      id: 'transform_existing_fx',
+      label: 'Transform Existing Tracks (Insert FX)',
+      desc: 'Transforms your existing bass, guitar, keys, vocals & drums with installed FX plugins (BassRift wobble/sub-split, ValhallaSupermassive, GATE-12, FILT-R) — no new tracks added.',
+    },
   ];
 
   const GENERATED_REMIX_TRACK_RX = /^(dubstep\s+drums|mono\s+sub-?bass|melodic\s+wobble\s+bass|wobble\s+bass|atmospheric\s+pad|risers?\s*(&|and)?\s*fx|ai\s+dubstep)/i;
@@ -1176,13 +1181,116 @@
   function applyToStudio() {
     if (!state.allowed) return 0;
     const S = HX.S;
-    if (!state.remix || !Array.isArray(state.remix.tracks) || !state.remix.tracks.length) {
-      state.error = 'Build a remix first before applying to HypnoMix Studio.';
+    if (!S || !S.session) {
+      state.error = 'No active HypnoMix Studio session to receive tracks.';
       render();
       return 0;
     }
-    if (!S || !S.session) {
-      state.error = 'No active HypnoMix Studio session to receive tracks.';
+
+    // ── Transform Existing Tracks (Insert Genre-Tailored FX Chains, No New Tracks) ──
+    if (state.prefs.delivery_mode === 'transform_existing_fx') {
+      return (async () => {
+        state.busy = true;
+        state.busyLabel = 'Analyzing existing tracks & inserting genre FX chains…';
+        state.error = '';
+        state.notice = '';
+        render();
+        try {
+          const sessionTracks = (S.session.tracks || []).map((t) => ({
+            id: String(t.id),
+            name: String(t.name || ''),
+            kind: String(t.kind || t.type || 'audio'),
+            devices: (t.devices || []).map((d) => String(d.name || d.title || '')),
+          }));
+          let availPlugins = [];
+          if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+            try {
+              const pl = await HX.mcp.call('plugin_list_available', {}, { quiet: true });
+              const rawList = (pl && (pl.plugins || pl.items || pl.list)) || (Array.isArray(pl) ? pl : []);
+              availPlugins = rawList.map((p) => ({
+                name: String(p.name || p.label || ''),
+                pluginId: String(p.pluginId || p.id || ''),
+                uniqueId: String(p.uniqueId || p.unique_id || ''),
+                type: String(p.type || p.format || ''),
+              }));
+            } catch (_e) { /* fallback */ }
+          }
+          const plan = await postJSON('/api/daw/remix/transform_existing_fx', {
+            genre: state.prefs.genre,
+            substyle: state.prefs.substyle,
+            tracks: sessionTracks,
+            available_plugins: availPlugins,
+          });
+          if (!plan || !plan.ok) {
+            throw new Error((plan && plan.error) || 'Could not build FX transform plan.');
+          }
+          const list = Array.isArray(plan.tracks_transformed) ? plan.tracks_transformed : [];
+          if (!list.length) {
+            state.notice = 'No matching user tracks or installed FX plugins found to insert for ' + (plan.genre_label || state.prefs.genre) + '.';
+            return 0;
+          }
+          let insertedCount = 0;
+          const summaryBits = [];
+          for (const item of list) {
+            const addedOnTrack = [];
+            for (const ins of (item.inserts || [])) {
+              let addRes = null;
+              if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+                try {
+                  if (ins.pluginId) {
+                    addRes = await HX.mcp.call('plugin_add_by_plugin_id', { id: String(item.track_id), pluginId: ins.pluginId }, { quiet: true });
+                  } else if (ins.uniqueId) {
+                    addRes = await HX.mcp.call('plugin_add_by_unique_id', { id: String(item.track_id), uniqueId: ins.uniqueId, type: ins.type || 'vst3' }, { quiet: true });
+                  }
+                } catch (_err) { addRes = null; }
+                const pIdx = addRes && (addRes.pluginIndex ?? addRes.index ?? addRes.plugin_index);
+                if (pIdx != null && Array.isArray(ins.params) && ins.params.length) {
+                  try {
+                    const desc = await HX.mcp.call('plugin_get_description', { id: String(item.track_id), pluginIndex: Number(pIdx) }, { quiet: true });
+                    const pList = (desc && (desc.parameters || desc.params)) || [];
+                    for (const want of ins.params) {
+                      const needle = String(want.match || '').toLowerCase();
+                      const hit = pList.find((pp) => String(pp.name || pp.label || pp.id || '').toLowerCase().includes(needle));
+                      if (hit && hit.index != null) {
+                        await HX.mcp.call('plugin_set_parameter_by_index_value', {
+                          id: String(item.track_id),
+                          pluginIndex: Number(pIdx),
+                          parameterIndex: Number(hit.index),
+                          value: Number(want.value),
+                        }, { quiet: true }).catch(() => {});
+                      }
+                    }
+                  } catch (_pe) { /* best-effort param tuning */ }
+                }
+              }
+              insertedCount += 1;
+              addedOnTrack.push(ins.plugin_name);
+            }
+            if (addedOnTrack.length) {
+              summaryBits.push(addedOnTrack.join(' + ') + ' on ' + item.track_name);
+            }
+          }
+          if (typeof HX.refreshFromEngine === 'function') {
+            await HX.refreshFromEngine('all').catch(() => {});
+          }
+          state.notice = 'Transformed ' + list.length + ' existing track' + (list.length === 1 ? '' : 's')
+            + ' for ' + (plan.genre_label || state.prefs.genre)
+            + ' (' + insertedCount + ' FX inserted: ' + summaryBits.slice(0, 4).join(', ')
+            + (summaryBits.length > 4 ? ', …' : '') + ').';
+          return insertedCount;
+        } catch (err) {
+          state.error = (err && err.message) || 'Failed to transform existing tracks.';
+          return 0;
+        } finally {
+          state.busy = false;
+          state.busyLabel = '';
+          render();
+        }
+      })();
+    }
+
+    if (!state.remix || !Array.isArray(state.remix.tracks) || !state.remix.tracks.length) {
+      state.error = 'Build a remix first before applying to HypnoMix Studio.';
       render();
       return 0;
     }
@@ -2248,9 +2356,9 @@
         h('button.gs-btn.ai', {
           id: 'gsBtnApplyStudio',
           type: 'button',
-          disabled: state.busy || !hasRemix,
+          disabled: state.busy || (!hasRemix && state.prefs.delivery_mode !== 'transform_existing_fx'),
           onclick: () => applyToStudio(),
-        }, 'Apply to Studio')),
+        }, state.prefs.delivery_mode === 'transform_existing_fx' ? 'Transform Existing FX' : 'Apply to Studio')),
       h('div.gs-actions-full', null,
         h('button.gs-btn', {
           id: 'gsBtnExportAls',

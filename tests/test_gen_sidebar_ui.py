@@ -1175,7 +1175,7 @@ async function runScenario() {
 """
         res = _run_node_harness(scenario)
         self.assertEqual(res["defaultDeliveryMode"], "vst_stems")
-        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["vst_stems", "blended_stems", "local_ai_audio", "live_midi"])
+        self.assertEqual([b["mode"] for b in res["deliveryBtns"]], ["vst_stems", "blended_stems", "local_ai_audio", "live_midi", "transform_existing_fx"])
         self.assertIn("Pro VST3 Stems", res["deliveryBtns"][0]["text"])
         self.assertIn("Vital", res["hintText"])
 

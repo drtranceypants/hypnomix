@@ -4548,3 +4548,440 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         out_dir=str(out_dir) if out_dir else None,
         sr=sr,
     )
+
+
+# ---------------------------------------------------------------------------
+# Transform Existing Tracks (Insert Genre-Tailored FX Chains, No New Tracks)
+# ---------------------------------------------------------------------------
+
+_GENERATED_TRACK_SKIP_TOKENS = (
+    "dubstep drums",
+    "house drums",
+    "dnb breakbeat",
+    "lo-fi kit",
+    "synthwave drums",
+    "trap drums",
+    "ambient perc",
+    "mono sub-bass",
+    "melodic wobble bass",
+    "deep house bass",
+    "liquid reese bass",
+    "warm lo-fi bass",
+    "analog outrun bass",
+    "808 glide bass",
+    "cinematic drone bass",
+    "atmospheric pad",
+    "risers & fx",
+    "master",
+    "monitor",
+    "auditioner",
+    "click",
+)
+
+
+def _classify_existing_track_role(name: str) -> str | None:
+    """Classify an existing user track into a musical role, or None if it should be skipped."""
+    low = str(name or "").strip().lower()
+    if not low or any(tok in low for tok in _GENERATED_TRACK_SKIP_TOKENS):
+        return None
+    if re.search(r"\b(bass|808|sub)\b", low):
+        return "bass"
+    if re.search(r"\b(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal)\b", low):
+        return "drums"
+    if re.search(r"\b(vox|vocal|voice|lead vox|bgv|harm|sing|choir)\b", low):
+        return "vocals"
+    if re.search(r"\b(guitar|gtr|acoustic|electric|riff|strum|pluck)\b", low):
+        return "guitar"
+    if re.search(r"\b(string|violin|cello|viola|orch)\b", low):
+        return "strings"
+    if re.search(r"\b(key|piano|rhodes|synth|pad|organ|equator|ep|wurl|arp|bell|lead)\b", low):
+        return "keys_pad"
+    return "other"
+
+
+# Priority FX recipes per (genre, instrument_role):
+# Each entry: {"candidates": [plugin name substrings], "why": str, "params": [{"match": str, "value": float|str}]}
+_FX_TRANSFORM_RECIPES: dict[str, dict[str, list[dict[str, Any]]]] = {
+    "dubstep": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Surge XT Effects", "FILT-R", "wolf-shaper", "ACE Compressor"],
+                "why": "Splits <150 Hz mono sub and applies tempo-synced dubstep wobble + fold saturation to your real bass.",
+                "params": [
+                    {"match": "freq_split", "value": 150.0},
+                    {"match": "enable_flow", "value": 100.0},
+                    {"match": "type_flow", "value": 3.0},      # WOBBLE
+                    {"match": "amount_flow", "value": 68.0},
+                    {"match": "enable_heat", "value": 100.0},
+                    {"match": "type_heat", "value": 2.0},      # FOLD
+                    {"match": "amount_heat", "value": 45.0},
+                    {"match": "mono_safe_bass", "value": 100.0},
+                    {"match": "demud_merge", "value": 40.0},
+                    {"match": "maximize_merge", "value": 45.0},
+                ],
+            },
+            {
+                "candidates": ["GATE-12", "FILT-R", "Neutron 5 Transient Shaper", "ACE EQ"],
+                "why": "Adds rhythmic half-time sidechain pump & tight transient carve for dubstep drop energy.",
+                "params": [],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
+                "why": "Transforms dry guitars into lush, cinematic melodic dubstep atmosphere.",
+                "params": [{"match": "mix", "value": 0.28}],
+            },
+            {
+                "candidates": ["GATE-12", "FILT-R", "ACE Compressor"],
+                "why": "Carves rhythmic half-time sidechain breathing room around the dubstep kick & snare.",
+                "params": [],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
+                "why": "Expands keys/pads into wide, shimmering melodic dubstep wash.",
+                "params": [{"match": "mix", "value": 0.35}],
+            },
+        ],
+        "strings": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
+                "why": "Adds dramatic cinematic dubstep depth to strings.",
+                "params": [{"match": "mix", "value": 0.32}],
+            },
+        ],
+        "vocals": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
+                "why": "Adds ethereal dubstep vocal space & tail throws without muddying the dry vocal.",
+                "params": [{"match": "mix", "value": 0.22}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
+                "why": "Snaps drum transients forward for heavy half-time dubstep punch.",
+                "params": [],
+            },
+        ],
+    },
+    "house": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "FILT-R", "Surge XT Effects", "ACE Compressor"],
+                "why": "Locks sub mono while adding warm deep-house tube drive and lush stereo chorus above 150 Hz.",
+                "params": [
+                    {"match": "freq_split", "value": 150.0},
+                    {"match": "enable_flow", "value": 100.0},
+                    {"match": "type_flow", "value": 0.0},      # CHORUS
+                    {"match": "amount_flow", "value": 34.0},
+                    {"match": "enable_heat", "value": 100.0},
+                    {"match": "type_heat", "value": 0.0},      # TUBE
+                    {"match": "amount_heat", "value": 32.0},
+                    {"match": "mono_safe_bass", "value": 100.0},
+                    {"match": "demud_merge", "value": 35.0},
+                ],
+            },
+            {
+                "candidates": ["GATE-12", "ACE Compressor"],
+                "why": "Classic 4-on-the-floor deep house sidechain pump.",
+                "params": [],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["FILT-R", "GATE-12", "ValhallaSupermassive", "ACE EQ"],
+                "why": "Warm resonant filter + 4-on-the-floor house groove pump.",
+                "params": [],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["GATE-12", "ValhallaSupermassive", "ACE Reverb"],
+                "why": "Pumping deep-house chord wash.",
+                "params": [{"match": "mix", "value": 0.26}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor"],
+                "why": "Tightens house kick/clap groove and club punch.",
+                "params": [],
+            },
+        ],
+    },
+    "dnb": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Surge XT Effects", "FILT-R", "wolf-shaper"],
+                "why": "Turns your existing bass into a swirling Liquid/Neuro DnB Reese with phased movement & fold drive.",
+                "params": [
+                    {"match": "freq_split", "value": 160.0},
+                    {"match": "enable_flow", "value": 100.0},
+                    {"match": "type_flow", "value": 2.0},      # PHASE
+                    {"match": "amount_flow", "value": 52.0},
+                    {"match": "enable_heat", "value": 100.0},
+                    {"match": "type_heat", "value": 2.0},      # FOLD
+                    {"match": "amount_heat", "value": 42.0},
+                    {"match": "mono_safe_bass", "value": 100.0},
+                    {"match": "demud_merge", "value": 42.0},
+                ],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Dragonfly", "ACE Reverb"],
+                "why": "Liquid DnB wide atmospheric sheen.",
+                "params": [{"match": "mix", "value": 0.30}],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
+                "why": "Lush Liquid DnB pad atmosphere.",
+                "params": [{"match": "mix", "value": 0.36}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "ACE Compressor"],
+                "why": "Sharpens crisp 2-step breakbeat snare & kick snap.",
+                "params": [],
+            },
+        ],
+    },
+    "lofi": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "FILT-R", "ACE EQ"],
+                "why": "Warms and gently rounds your bass for cozy dusty Lo-Fi chillhop.",
+                "params": [
+                    {"match": "enable_heat", "value": 100.0},
+                    {"match": "type_heat", "value": 0.0},      # TUBE
+                    {"match": "amount_heat", "value": 26.0},
+                    {"match": "lp_merge", "value": 1800.0},
+                    {"match": "mono_safe_bass", "value": 100.0},
+                ],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["FILT-R", "ValhallaSupermassive", "Surge XT Effects", "ACE EQ"],
+                "why": "Rolls off harsh highs for warm vintage vinyl/tape Lo-Fi tone.",
+                "params": [],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["FILT-R", "ValhallaSupermassive", "ACE Reverb"],
+                "why": "Dusty warm Lo-Fi chillhop room & tone shaping.",
+                "params": [{"match": "mix", "value": 0.24}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["wolf-shaper", "ACE Compressor"],
+                "why": "Soft tape-style saturation and boom-bap glue.",
+                "params": [],
+            },
+        ],
+    },
+    "synthwave": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Surge XT Effects", "FILT-R"],
+                "why": "Adds 80s analog chorus thickness & warm tube drive to your bass.",
+                "params": [
+                    {"match": "enable_flow", "value": 100.0},
+                    {"match": "type_flow", "value": 0.0},      # CHORUS
+                    {"match": "amount_flow", "value": 42.0},
+                    {"match": "enable_heat", "value": 100.0},
+                    {"match": "type_heat", "value": 0.0},      # TUBE
+                    {"match": "amount_heat", "value": 36.0},
+                    {"match": "mono_safe_bass", "value": 100.0},
+                ],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "Surge XT Effects", "ACE Reverb"],
+                "why": "Big neon 80s chorus & cavernous outrun reverb.",
+                "params": [{"match": "mix", "value": 0.34}],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
+                "why": "Lush midnight 80s retrowave shimmer.",
+                "params": [{"match": "mix", "value": 0.38}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["ValhallaSupermassive", "ACE Reverb"],
+                "why": "Classic 80s big gated snare/drum room.",
+                "params": [{"match": "mix", "value": 0.22}],
+            },
+        ],
+    },
+    "trap": {
+        "bass": [
+            {
+                "candidates": ["BassRift", "Bass XXL", "wolf-shaper", "ACE Compressor"],
+                "why": "Supercharges your bass with saturated 808 tube punch, safe mono sub & maximizer.",
+                "params": [
+                    {"match": "freq_split", "value": 140.0},
+                    {"match": "enable_heat", "value": 100.0},
+                    {"match": "type_heat", "value": 0.0},      # TUBE
+                    {"match": "amount_heat", "value": 48.0},
+                    {"match": "enhance_safe_bass", "value": 65.0},
+                    {"match": "mono_safe_bass", "value": 100.0},
+                    {"match": "maximize_merge", "value": 55.0},
+                ],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
+                "why": "Dark, moody atmospheric trap guitar space.",
+                "params": [{"match": "mix", "value": 0.30}],
+            },
+        ],
+        "vocals": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "ACE Reverb"],
+                "why": "Atmospheric melodic-trap vocal space.",
+                "params": [{"match": "mix", "value": 0.24}],
+            },
+        ],
+        "drums": [
+            {
+                "candidates": ["Neutron 5 Transient Shaper", "wolf-shaper", "ACE Compressor"],
+                "why": "Hard-hitting trap kick/snare transient snap.",
+                "params": [],
+            },
+        ],
+    },
+    "ambient": {
+        "bass": [
+            {
+                "candidates": ["ValhallaSupermassive", "Starlight", "BassRift", "ACE Reverb"],
+                "why": "Blends your bass into a deep, enveloping cinematic ambient drone.",
+                "params": [{"match": "mix", "value": 0.32}],
+            },
+        ],
+        "guitar": [
+            {
+                "candidates": ["Starlight", "ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
+                "why": "Transforms guitars into massive, infinite cinematic shimmer clouds.",
+                "params": [{"match": "mix", "value": 0.52}],
+            },
+        ],
+        "keys_pad": [
+            {
+                "candidates": ["Starlight", "ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
+                "why": "Expansive cinematic shimmer & ambient drift.",
+                "params": [{"match": "mix", "value": 0.55}],
+            },
+        ],
+        "strings": [
+            {
+                "candidates": ["Starlight", "ValhallaSupermassive", "Dragonfly", "ACE Reverb"],
+                "why": "Orchestral cinematic hall & shimmer wash.",
+                "params": [{"match": "mix", "value": 0.48}],
+            },
+        ],
+        "vocals": [
+            {
+                "candidates": ["Starlight", "ValhallaSupermassive", "ACE Reverb"],
+                "why": "Dreamy ethereal ambient vocal halo.",
+                "params": [{"match": "mix", "value": 0.38}],
+            },
+        ],
+    },
+}
+
+
+def _match_available_plugin(candidates: list[str], available: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for cand in candidates:
+        cl = cand.lower()
+        for pl in available:
+            pname = str(pl.get("name") or "").lower()
+            if cl in pname:
+                return pl
+    return None
+
+
+def build_track_fx_transform_plan(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build a genre-tailored FX plugin insert plan for existing session tracks (no new tracks created).
+
+    Works across all 7 genres (`dubstep`, `house`, `dnb`, `lofi`, `synthwave`, `trap`, `ambient`)
+    and matches against the user's actually-installed plugins.
+    """
+    body = body if isinstance(body, dict) else {}
+    genre_id = str(body.get("genre") or "dubstep").strip().lower()
+    if genre_id not in GENRE_PROFILES:
+        genre_id = "dubstep"
+    g_spec = GENRE_PROFILES[genre_id]
+    recipes_for_genre = _FX_TRANSFORM_RECIPES.get(genre_id, _FX_TRANSFORM_RECIPES["dubstep"])
+
+    raw_tracks = body.get("tracks") if isinstance(body.get("tracks"), list) else []
+    available = body.get("available_plugins") if isinstance(body.get("available_plugins"), list) else []
+
+    tracks_out: list[dict[str, Any]] = []
+    total_inserts = 0
+
+    for tr in raw_tracks:
+        if not isinstance(tr, dict):
+            continue
+        tid = str(tr.get("id") or "")
+        tname = str(tr.get("name") or "").strip()
+        tkind = str(tr.get("kind") or "audio").strip().lower()
+        if tkind in ("bus", "master", "return", "folder"):
+            continue
+        role = _classify_existing_track_role(tname)
+        if not role:
+            continue
+
+        existing_devs = {str(d).lower() for d in (tr.get("devices") or [])}
+        slots = recipes_for_genre.get(role) or recipes_for_genre.get("keys_pad") or recipes_for_genre.get("guitar") or []
+        inserts: list[dict[str, Any]] = []
+        used_names: set[str] = set()
+
+        for slot in slots:
+            matched = _match_available_plugin(slot["candidates"], available)
+            if matched is None:
+                continue
+            pname = str(matched.get("name") or "")
+            pl_low = pname.lower()
+            if pl_low in used_names or any(pl_low in ex for ex in existing_devs):
+                continue
+            used_names.add(pl_low)
+            inserts.append({
+                "plugin_name": pname,
+                "pluginId": matched.get("pluginId") or "",
+                "uniqueId": matched.get("uniqueId") or "",
+                "type": matched.get("type") or "",
+                "why": slot["why"],
+                "params": list(slot.get("params") or []),
+            })
+            total_inserts += 1
+
+        if inserts:
+            tracks_out.append({
+                "track_id": tid,
+                "track_name": tname,
+                "role": role,
+                "inserts": inserts,
+            })
+
+    return {
+        "ok": True,
+        "genre": genre_id,
+        "genre_label": g_spec["label"],
+        "tracks_transformed": tracks_out,
+        "total_tracks": len(tracks_out),
+        "total_inserts": total_inserts,
+    }
