@@ -205,5 +205,36 @@ print(r.join('|'));
         self.assertIn("var(--fs-2xs)", line)
 
 
+class NameErrorsAreShown(unittest.TestCase):
+    """Engine 0.4.0 refuses bad session, snapshot and template names with a plain error: the page passes that text on."""
+    PRE = r"""
+var window = globalThis; window.HX = { S: {}, log: function () {}, markDirty: function () {} };
+var location = { protocol: 'http:', port: '1234' }; window.HX_TOKEN = 'tok'; window.HX_VERSION = '1';
+var performance = { now: function () { return 0; } };
+var print = function (s) { console.log(s); };
+var reply;
+var fetch = function () { return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve(JSON.stringify(reply)); } }); };
+var AbortController = function () { this.signal = {}; this.abort = function () {}; };
+"""
+
+    def test_both_kinds_of_engine_error_reach_the_person(self):
+        out = run_with(self.PRE, ["mcp.js"], r"""
+(async function () {
+  var r = [];
+  reply = { jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'new_name must not contain / or a backslash' } };
+  try { await HX.mcp.call('session_rename', { new_name: 'a/b' }); } catch (e) { r.push(e.message); }
+  reply = { jsonrpc: '2.0', id: 2, result: { isError: true, content: [{ type: 'text', text: 'Snapshot name is too long (300 bytes; the limit is 255)' }] } };
+  try { await HX.mcp.save('x'.repeat(300)); } catch (e) { r.push(e.message); }
+  print(r.join('|'));
+})();
+""")
+        self.assertEqual(out.strip(), "new_name must not contain / or a backslash|Snapshot name is too long (300 bytes; the limit is 255)")
+
+    def test_save_as_and_templates_show_the_error_text(self):
+        root = Path(DW.__file__).parent / "daw" / "js"
+        self.assertIn("HX.toast('Not saved: ' + e.message, 5000)", (root / "app.js").read_text(encoding="utf-8"))
+        self.assertIn("'Could not save template: ' + e.message", (root / "batchd.js").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
