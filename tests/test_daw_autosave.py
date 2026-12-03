@@ -170,7 +170,7 @@ class TimeoutTable(unittest.TestCase):
 class RestartKeepsRecovery(unittest.TestCase):
     def test_lost_notice_not_set_when_a_newer_autosave_is_offered(self):
         src = Path(DW.__file__).read_text(encoding="utf-8")
-        XX
+        self.assertIn("choice = recovery_choice(self.session)", src)      # the newest valid copy decides; no notice when an autosave is offered
         self.assertIn("self._autosave_probe = None", src)
 
 
