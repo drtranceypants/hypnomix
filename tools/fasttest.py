@@ -250,7 +250,9 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
         g.rc = proc.wait()
     finish(cur, time.time())
     counted = sum(g.counts.values())
-    if ran is not None and counted != ran:             # a result line this reader did not see (or saw twice): never pass quietly
+    # A result line this reader did not see must never pass quietly. More lines than tests is allowed: Python 3.12
+    # prints extra result lines (sub-tests) that 3.9 does not, and every one of them is still read as pass or fail.
+    if ran is not None and counted < ran:
         g.failures.append(f"{g.name}::(unittest ran {ran} tests but {counted} results were read; see {g.logfile})")
         g.counts["failed"] += 1
     for f in g.files:                                      # a file that never reported (it crashed on import or the child died)

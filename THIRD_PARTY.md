@@ -33,7 +33,7 @@ The Mac .dmg and Windows setup .exe also carry, unchanged, each under its own li
 - DejaVu fonts (Bitstream Vera licence, with DejaVu's additions in the public domain), shipped in matplotlib's `mpl-data`
 - pip (MIT), so Setup's extras install with the app's own Python
 
-## HypnoMix Studio: built on Ardour (the add-on; engine 0.3.0, Apple-silicon Macs only)
+## HypnoMix Studio: built on Ardour (the add-on; engine 0.4.0, Apple-silicon Macs only)
 HypnoMix Studio is HypnoMix's own DAW, built on **Ardour** (https://ardour.org), a free open-source DAW under the GNU General
 Public License. This is the notice of that origin and of its licence. HypnoMix Studio is an add-on to the one HypnoMix app,
 not a second download: its engine is published as an archive of its own and added from Setup on a click. The engine is a
@@ -51,7 +51,7 @@ licences of the libraries in its kit, GPL and LGPL ones among them). HypnoMix it
   source notice (`SOURCE.txt`), and refuses a kit with the builder's home path or login name inside it; the app checks the
   licence text and the source notice again on what it downloaded, and does not put the engine in place without them.
 - **Source:** the engine's source is public at https://github.com/drtranceypants/hypnomix-daw (GNU General Public
-  License, version 2 or later). The archive, engine 0.3.0, is on the HypnoMix release page for Apple-silicon Macs
+  License, version 2 or later). The archive, engine 0.4.0, is on the HypnoMix release page for Apple-silicon Macs
   (`mac-arm64`) only; there is no engine for Intel Macs, Windows or Linux yet. Its `SOURCE.txt` says where the exact
   source of that build is.
 - Not checked yet, and said so in the docs: playback and recording through a real sound card, real MPE controllers, signing and

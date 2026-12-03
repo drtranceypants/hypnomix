@@ -686,6 +686,9 @@ def restart_notice(cause, choice, lost, autosave_mtime=0.0):
     when a recovery copy exists; says what was recovered, and from where."""
     head = (cause + " ") if cause else "The engine stopped and was started again. "
     if choice == "pending":
+        if "crashed" in (cause or "") or not cause:      # a crash writes nothing as it dies: the copy is the last autosave
+            return head + ("Your unsaved work up to the last autosave is back; anything after that may be missing. "
+                           "Save (Ctrl/Cmd+S) to keep it.")
         return head + "Your unsaved work was kept and is back. Save (Ctrl/Cmd+S) to keep it."
     if choice == "autosave":
         when = time.strftime("%H:%M", time.localtime(autosave_mtime)) if autosave_mtime else "earlier"
