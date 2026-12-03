@@ -1,7 +1,7 @@
 // The Wiki tab (served at /wiki.js; uses the page's own helpers: $, esc, get, S, render).
 // One set of articles for the app and the website (hypnomix/app/wiki/articles/): the app shows the newest of
 // this computer's files and the website's copy; Edit and Publish change both.
-const W = {index: null, id: null, art: null, q: ''};
+const W = {index: null, id: null, art: null, q: '', cache: {}, cacheKey: '', hits: null, hitsFor: '', st: 0};
 try {
   const m = location.hash.match(/^#wiki\/(.+)$/);
   W.id = (m && decodeURIComponent(m[1])) || localStorage.getItem('hypnomix.wiki') || null;
@@ -125,7 +125,18 @@ function wikiClean(html) {
   return doc.body.innerHTML;
 }
 
-async function wikiLoad() { W.index = await get('/api/wiki'); return W.index; }
+// The list is small (titles, groups, a short summary); an article is fetched when opened and kept for the visit,
+// and a search is asked of the server, so the Wiki tab never downloads every article's text.
+async function wikiLoad() {
+  W.index = await get('/api/wiki/index');
+  const key = (W.index.about.source || '') + '|' + (W.index.about.updated || '');
+  if (key !== W.cacheKey) { W.cache = {}; W.cacheKey = key; W.hits = null; W.hitsFor = ''; }     // a newer copy of the articles: forget the kept ones
+  return W.index;
+}
+async function wikiArticle(id) {
+  if (!W.cache[id]) W.cache[id] = await get('/api/wiki/article?id=' + encodeURIComponent(id));
+  return W.cache[id];
+}
 function wikiAbout() {
   const a = W.index.about, when = a.updated ? new Date(a.updated * 1000).toLocaleDateString() : '';
   const src = a.source === 'the website' ? `the website's copy${when ? ', updated ' + when : ''}` : `this computer's copy${when ? ' (' + when + ')' : ''}`;
@@ -153,9 +164,21 @@ function wikiMatches() {
   const q = W.q.trim().toLowerCase(), all = wikiOrdered();
   if (!q) return all.map(a => ({a, hit: ''}));
   const words = q.split(/\s+/);
-  return all.filter(a => words.every(w => (a.title + ' ' + a.sub + ' ' + a.text).toLowerCase().includes(w)))
-    .map(a => { const t = a.text, i = t.toLowerCase().indexOf(words[0]);
-      return {a, hit: i < 0 ? '' : (i > 30 ? '…' : '') + t.slice(Math.max(0, i - 30), i + 70) + '…'}; });
+  if (W.hits && W.hitsFor === q) return all.filter(a => a.id in W.hits).map(a => ({a, hit: W.hits[a.id]}));   // the server searched every article's text
+  return all.filter(a => words.every(w => (a.title + ' ' + a.sub + ' ' + (a.summary || '')).toLowerCase().includes(w))).map(a => ({a, hit: ''}));   // until it answers: the titles
+}
+function wikiSearch() {
+  const q = W.q.trim().toLowerCase(), n = ++W.st;
+  if (!q) { W.hits = null; W.hitsFor = ''; return; }
+  setTimeout(async () => {
+    if (n !== W.st) return;
+    try {
+      const r = await get('/api/wiki/search?q=' + encodeURIComponent(q));
+      if (n !== W.st) return;
+      W.hits = {}; r.hits.forEach(h => { W.hits[h.id] = h.hit; }); W.hitsFor = q;
+      const l = $('#wlist'); if (l && S.view === 'wiki') l.innerHTML = wikiList();
+    } catch (e) { /* the title matches stay */ }
+  }, 150);
 }
 
 function wikiList() {
@@ -175,13 +198,13 @@ function wikiList() {
 }
 
 async function wikiView() {
-  if (!(W.keep && W.index)) await wikiLoad();       // the list of articles (2 MB with their text) is fetched when the Wiki is opened, not again for each article opened from it
+  if (!(W.keep && W.index)) await wikiLoad();       // the list of articles (titles and summaries) is fetched when the Wiki is opened, not again for each article opened from it
   W.keep = false;
   const all = W.index.articles;
   if (!all.length) return `<h1>Wiki</h1><p class="sub">No articles yet. From the HypnoMix folder run
     <code>python -m hypnomix.app.wiki_sync</code> to copy them from the website.</p>`;
   if (!W.id || !all.some(a => a.id === W.id)) W.id = all[0].id;
-  W.art = await get('/api/wiki/article?id=' + encodeURIComponent(W.id));
+  W.art = await wikiArticle(W.id);
   const a = W.art, i = all.findIndex(x => x.id === a.id), prev = all[i - 1], next = all[i + 1];
   return `<div class="wiki"><aside><input type="search" id="wq" placeholder="Search the wiki" value="${esc(W.q)}" aria-label="Search the wiki">
     <nav id="wlist">${wikiList()}</nav></aside>
@@ -275,11 +298,11 @@ document.addEventListener('click', e => {
 document.addEventListener('click', async e => {
   const t = e.target;
   try {
-    if (t.id === 'wedit') { await post('/api/wiki/edit', {id: W.id}); setTimeout(() => S.view === 'wiki' && render(), 4000); }
+    if (t.id === 'wedit') { W.cache = {}; await post('/api/wiki/edit', {id: W.id}); setTimeout(() => S.view === 'wiki' && render(), 4000); }
     else if (t.id === 'wpub') {
       const m = prompt('What changed? (a few words for the history)', ''); if (m === null) return;
       t.disabled = true; t.textContent = 'Publishing…';
-      const r = await post('/api/wiki/publish', {message: m}); alert(r.done || 'Published.'); render();
+      const r = await post('/api/wiki/publish', {message: m}); W.cache = {}; alert(r.done || 'Published.'); render();
     }
   } catch (err) { alert(err.message); render(); }
 });
@@ -291,6 +314,7 @@ document.addEventListener('input', e => {
   if (e.target.id !== 'wq') return;
   W.q = e.target.value;
   const l = $('#wlist'); if (l) l.innerHTML = wikiList();
+  wikiSearch();
 });
 document.addEventListener('keydown', e => {
   if (e.target && e.target.id === 'wq' && e.key === 'Enter') { const first = wikiMatches()[0]; if (first) wikiOpen(first.a.id); return; }
