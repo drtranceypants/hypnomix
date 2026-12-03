@@ -643,11 +643,14 @@
     return false;
   }
 
+  const PRIMARY_HARMONIC_RX = /(bass|piano|keys?|rhodes|wurli|organ|guitar|gtr|acoustic)/i;
+
   function classifyAudioTrack(tr) {
     const name = String((tr && tr.name) || '');
     if (DRUM_TRACK_RX.test(name)) return 'drum';
+    if (PRIMARY_HARMONIC_RX.test(name)) return 'primary_harmonic';
     if (VOCAL_TRACK_RX.test(name)) return 'vocal';
-    return 'harmonic';
+    return 'fallback_harmonic';
   }
 
   function _resolveSessionRelativePath(sess, rawPath) {
@@ -667,15 +670,20 @@
     const sess = S.session || {};
     const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
     const bpm = Number.isFinite(sess.tempo) && sess.tempo > 0 ? Math.round(sess.tempo * 100) / 100 : 120;
-    const harmonic_paths = [];
+    const primary_harmonic_paths = [];
+    const fallback_harmonic_paths = [];
     const drum_paths = [];
     const vocal_paths = [];
+    const primary_midi_notes = [];
+    const fallback_midi_notes = [];
+    const drum_midi_notes = [];
     const seen = new Set();
     const canQueryRegion = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
     let regionQueries = 0;
+    let midiQueries = 0;
 
-    // Prioritize harmonic and drum tracks FIRST so vocal tracks never burn the region_get_info budget
-    const orderedTracks = tracks
+    // 1. Collect Audio tracks: prioritize labelled Bass/Piano/Guitar first; fallback to any non-vocal/non-drum if none exist
+    const audioTracks = tracks
       .filter((tr) => tr && !isGeneratedRemixTrack(tr) && !tr.mute)
       .filter((tr) => {
         const t = String(tr.type || '').toLowerCase();
@@ -684,19 +692,27 @@
       .sort((a, b) => {
         const rank = (tr) => {
           const bkt = classifyAudioTrack(tr);
-          return bkt === 'harmonic' ? 0 : (bkt === 'drum' ? 1 : 2);
+          if (bkt === 'primary_harmonic') return 0;
+          if (bkt === 'drum') return 1;
+          if (bkt === 'fallback_harmonic') return 2;
+          return 3;
         };
         return rank(a) - rank(b);
       });
 
-    for (let ti = 0; ti < orderedTracks.length; ti++) {
-      const tr = orderedTracks[ti];
+    const hasPrimaryAudio = audioTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic' && Array.isArray(tr.clips) && tr.clips.length);
+
+    for (let ti = 0; ti < audioTracks.length; ti++) {
+      const tr = audioTracks[ti];
       const clips = Array.isArray(tr.clips) ? tr.clips : [];
       if (!clips.length) continue;
 
       const bucket = classifyAudioTrack(tr);
-      const targetArr = bucket === 'drum' ? drum_paths : (bucket === 'vocal' ? vocal_paths : harmonic_paths);
-      const maxPerTrack = bucket === 'harmonic' ? 2 : (bucket === 'drum' ? 2 : 1);
+      if (bucket === 'fallback_harmonic' && hasPrimaryAudio) continue; // Only use Bass/Piano/Guitar when present
+      const targetArr = bucket === 'drum' ? drum_paths
+        : (bucket === 'vocal' ? vocal_paths
+        : (bucket === 'primary_harmonic' ? primary_harmonic_paths : fallback_harmonic_paths));
+      const maxPerTrack = bucket === 'vocal' ? 1 : 2;
       let taken = 0;
 
       for (let ci = 0; ci < clips.length && taken < maxPerTrack; ci++) {
@@ -732,8 +748,50 @@
       }
     }
 
+    // 2. Collect MIDI tracks too (Bass/Piano/Guitar MIDI for exact chords + Drum MIDI for exact groove)
+    const canQueryMidi = !!(canQueryRegion && (!HX.mcp.tools || HX.mcp.tools.includes('midi_note_list')));
+    const midiTracks = tracks
+      .filter((tr) => tr && !isGeneratedRemixTrack(tr) && !tr.mute)
+      .filter((tr) => String(tr.type || '').toLowerCase() === 'midi');
+    const hasPrimaryMidi = midiTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic' && Array.isArray(tr.clips) && tr.clips.length);
+    for (let mi = 0; mi < midiTracks.length; mi++) {
+      const tr = midiTracks[mi];
+      const bucket = classifyAudioTrack(tr);
+      if (bucket === 'fallback_harmonic' && (hasPrimaryAudio || hasPrimaryMidi)) continue;
+      const clips = Array.isArray(tr.clips) ? tr.clips : [];
+      for (let ci = 0; ci < clips.length && ci < 2; ci++) {
+        const clip = clips[ci];
+        if (!clip || clip.generated) continue;
+        let notes = Array.isArray(clip.notes) && clip.notes.length ? clip.notes : null;
+        if (!notes && canQueryMidi && clip.id != null && midiQueries < 6) {
+          midiQueries += 1;
+          try {
+            const r = await HX.mcp.call('midi_note_list', { regionId: String(clip.id) }, { quiet: true });
+            const raw = (r && (r.notes || r.items)) || [];
+            if (Array.isArray(raw) && raw.length) {
+              const offsetBeat = Number(clip.start || 0);
+              notes = raw.map((n) => ({
+                pitch: Number(n.note != null ? n.note : n.pitch || 60),
+                start: offsetBeat + Number(n.startRegionBeats != null ? n.startRegionBeats : (n.start || 0)),
+                dur: Number(n.lengthBeats != null ? n.lengthBeats : (n.dur || 0.5)),
+                vel: Number(n.velocity != null ? n.velocity : (n.vel || 96)),
+              }));
+            }
+          } catch (_) {}
+        }
+        if (!notes || !notes.length) continue;
+        const dest = bucket === 'drum' ? drum_midi_notes
+          : (bucket === 'primary_harmonic' ? primary_midi_notes : fallback_midi_notes);
+        for (let ni = 0; ni < notes.length && dest.length < 2000; ni++) {
+          dest.push(notes[ni]);
+        }
+      }
+    }
+
+    const harmonic_paths = primary_harmonic_paths.length ? primary_harmonic_paths : fallback_harmonic_paths;
+    const harmonic_midi_notes = primary_midi_notes.length ? primary_midi_notes : fallback_midi_notes;
     const session_dir = String(sess.dir || sess.folder || sess.path || '').replace(/\/[^/]+\.ardour$/i, '');
-    return { harmonic_paths, drum_paths, vocal_paths, bpm, session_dir };
+    return { harmonic_paths, drum_paths, vocal_paths, harmonic_midi_notes, drum_midi_notes, bpm, session_dir };
   }
 
   function buildPayload() {
@@ -791,6 +849,8 @@
         harmonic_paths: sources.harmonic_paths,
         drum_paths: sources.drum_paths,
         vocal_paths: sources.vocal_paths.length ? sources.vocal_paths : undefined,
+        harmonic_midi_notes: sources.harmonic_midi_notes && sources.harmonic_midi_notes.length ? sources.harmonic_midi_notes : undefined,
+        drum_midi_notes: sources.drum_midi_notes && sources.drum_midi_notes.length ? sources.drum_midi_notes : undefined,
         session_dir: sources.session_dir || undefined,
         auto_sections: !!state.prefs.auto_sections,
         daw: state.activeDaw || 'ardour',

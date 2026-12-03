@@ -1812,14 +1812,15 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     harmonic_sources = _normalize_audio_sources(body.get("harmonic_paths"))
     drum_sources = _normalize_audio_sources(body.get("drum_paths"))
 
-    # Automatic session-directory fallback: if the Studio session didn't pass explicit clip paths,
-    # discover harmonic/drum WAVs directly in <session_dir>/interchange/*/audiofiles/
+    # Automatic session-directory fallback: prefer Bass, Piano/Keys, and Guitar WAVs first;
+    # if none are labelled as such, fall back to any non-vocal, non-drum WAVs.
     session_dir_raw = str(body.get("session_dir") or "").strip()
     if not harmonic_sources and not audio_path and session_dir_raw:
         sdir = Path(session_dir_raw).expanduser()
         if sdir.is_dir():
             wavs = sorted(sdir.glob("interchange/*/audiofiles/*.wav")) + sorted(sdir.glob("audiofiles/*.wav"))
-            harm_pick: list[dict[str, Any]] = []
+            harm_primary: list[dict[str, Any]] = []
+            harm_fallback: list[dict[str, Any]] = []
             drum_pick: list[dict[str, Any]] = []
             for wf in wavs:
                 wl = wf.name.lower()
@@ -1828,10 +1829,15 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 if any(d in wl for d in ("drum", "kick", "snare", "hat", "perc", "kit", "beat", "tom")):
                     if len(drum_pick) < 4:
                         drum_pick.append({"path": str(wf), "start_sec": 0.0, "name": wf.stem})
-                elif len(harm_pick) < 6:
-                    harm_pick.append({"path": str(wf), "start_sec": 0.0, "name": wf.stem})
-            if harm_pick:
-                harmonic_sources = harm_pick
+                elif any(h in wl for h in ("bass", "piano", "key", "rhodes", "wurli", "organ", "guitar", "gtr", "acoustic")):
+                    if len(harm_primary) < 6:
+                        harm_primary.append({"path": str(wf), "start_sec": 0.0, "name": wf.stem})
+                elif len(harm_fallback) < 6:
+                    harm_fallback.append({"path": str(wf), "start_sec": 0.0, "name": wf.stem})
+            if harm_primary:
+                harmonic_sources = harm_primary
+            elif harm_fallback:
+                harmonic_sources = harm_fallback
             if not drum_sources and drum_pick:
                 drum_sources = drum_pick
     fallback_audio_sources = _normalize_audio_sources(audio_raw)
@@ -1898,10 +1904,73 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
             source = "metadata"
             detected_from_audio = False
 
+    # 1b. Scan MIDI harmonic tracks (Bass/Piano/Guitar MIDI) if no audio harmonic stems were found
+    harm_midi = body.get("harmonic_midi_notes")
+    if bar_chords is None and isinstance(harm_midi, list) and harm_midi:
+        try:
+            max_beat = max(float(n.get("start", 0.0)) + float(n.get("dur", 0.5)) for n in harm_midi if isinstance(n, dict))
+            midi_bars = max(bars, min(256, int(math.ceil(max_beat / 4.0)))) if not cap_bars else bars
+            pc_totals = [0.0] * 12
+            per_bar_chroma: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars)]
+            for n in harm_midi:
+                if not isinstance(n, dict):
+                    continue
+                st = max(0.0, float(n.get("start", 0.0)))
+                dur = max(0.0625, float(n.get("dur", 0.5)))
+                vel = max(1.0, float(n.get("vel", 96.0))) / 127.0
+                pc = int(n.get("pitch", 60)) % 12
+                w = dur * vel * (1.4 if int(n.get("pitch", 60)) < 52 else 1.0)  # bass notes anchor root
+                b_idx = int(st // 4.0)
+                if 0 <= b_idx < midi_bars:
+                    per_bar_chroma[b_idx][pc] += w
+                    pc_totals[pc] += w
+            if sum(pc_totals) > 0:
+                # Pick global key via best major/minor correlation
+                best_k = (0, "Minor", -1e9)
+                for r in range(12):
+                    for sname, prof in (("Major", _KS_MAJOR), ("Minor", _KS_MINOR)):
+                        sc = sum(pc_totals[(r + i) % 12] * prof[i] for i in range(12))
+                        if sc > best_k[2]:
+                            best_k = (r, sname, sc)
+                root_pc = best_k[0]
+                root_name = DG.ROOT_NAMES[root_pc]
+                scale_name = best_k[1]
+                ivs = list(DG.SCALES[scale_name])
+                midi_bar_chords: list[dict[str, Any]] = []
+                for b_idx in range(midi_bars):
+                    vec = per_bar_chroma[b_idx]
+                    tot = sum(vec)
+                    if tot <= 1e-6:
+                        midi_bar_chords.append({
+                            "bar": b_idx, "root_pc": root_pc, "quality": "rest",
+                            "label": "Rest", "tones": [], "energy": 0.0, "confidence": 1.0,
+                        })
+                        continue
+                    best_c = (root_pc, "min", -1e9)
+                    for cr in range(12):
+                        for q, iv_t in (("maj", (0, 4, 7)), ("min", (0, 3, 7)), ("sus2", (0, 2, 7)), ("sus4", (0, 5, 7))):
+                            s_val = sum(vec[(cr + t) % 12] for t in iv_t) - 0.15 * (tot - sum(vec[(cr + t) % 12] for t in iv_t))
+                            if s_val > best_c[2]:
+                                best_c = (cr, q, s_val)
+                    cr, q, _ = best_c
+                    tones = _tones_from_quality(cr, q)
+                    midi_bar_chords.append({
+                        "bar": b_idx, "root_pc": cr, "quality": q,
+                        "label": _format_chord_label(cr, q), "tones": tones,
+                        "energy": round(min(1.0, tot / 6.0), 3), "confidence": 0.9,
+                    })
+                bars = midi_bars
+                bar_chords = midi_bar_chords
+                chords = [bc["label"] for bc in midi_bar_chords]
+                source = "midi"
+                detected_from_audio = True
+        except Exception:
+            pass
+
     if bpm is None:
         bpm = 120.0
 
-    # 2. Extract user drum transients & groove feel (`drum_paths` preferred, else `audio_path`)
+    # 2. Extract user drum transients & groove feel (`drum_paths` preferred, else MIDI drums, else `audio_path`)
     drum_groove = _extract_drum_groove(
         drum_sources=drum_sources,
         fallback_sources=fallback_audio_sources,
@@ -1909,6 +1978,36 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
         bars=bars,
         sr=22050,
     )
+    drum_midi = body.get("drum_midi_notes")
+    if not drum_groove.get("has_user_drums") and isinstance(drum_midi, list) and drum_midi:
+        per_bar: list[dict[str, Any]] = [{"bar": i, "kicks": [], "snares": [], "hats": []} for i in range(bars)]
+        k_cnt = s_cnt = 0
+        for n in drum_midi:
+            if not isinstance(n, dict):
+                continue
+            st = max(0.0, float(n.get("start", 0.0)))
+            b_idx = int(st // 4.0)
+            if not (0 <= b_idx < bars):
+                continue
+            off = round(st % 4.0, 4)
+            p = int(n.get("pitch", 0))
+            if p in (35, 36):
+                per_bar[b_idx]["kicks"].append(off)
+                k_cnt += 1
+            elif p in (37, 38, 39, 40):
+                per_bar[b_idx]["snares"].append(off)
+                s_cnt += 1
+            elif p in (42, 44, 46, 49, 51):
+                per_bar[b_idx]["hats"].append(off)
+        if k_cnt > 0 or s_cnt > 0:
+            drum_groove = {
+                "has_user_drums": True,
+                "source": "midi",
+                "total_kicks": k_cnt,
+                "total_snares": s_cnt,
+                "avg_offbeat_shift": 0.0,
+                "bars": per_bar,
+            }
 
     target_bpm_in = body.get("target_bpm")
     if target_bpm_in is not None:
