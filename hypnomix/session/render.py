@@ -73,6 +73,9 @@ CACHE_VERSION = 2        # 2: clips with many warp markers keep their pitch
 CACHE_STATS = {"hits": 0, "misses": 0, "writes": 0, "scans": 0}      # scans: full listings of the cache folder
 _PUTS = [0]
 _HAVE_RB = [bool(shutil.which("rubberband"))]       # the stretcher in use is part of every key
+# Set to [False] (tests only) to skip the phase-vocoder fallback, so a multi-marker clip without Rubber Band takes
+# the plain varying-speed read (exact timing, pitch moves). Left at True, nothing changes.
+_ALLOW_VOCODER = [True]
 # A preview of timing nudges (`hypnomix ab`) turns this on so two-marker clips also go through `_timemap_read`
 # (the same way for the clip before and after a nudge). Clips with more than two markers now always use
 # `_timemap_read` when Rubber Band is installed, so for those clips this switch is redundant (kept for `ab`).
@@ -402,6 +405,8 @@ def _pitch_kept_read(srcm, SR, sec, ms, mb, cb, spb, n, warn, name):
     seg = _timemap_read(srcm, SR, sec, ms, mb, cb, spb, n, warn, name) if _HAVE_RB[0] else None
     if seg is None:
         try:
+            if not _ALLOW_VOCODER[0]:
+                raise RuntimeError("phase vocoder switched off")
             seg = _vocoder_read(srcm, SR, sec, mb, cb, spb, n)
         except Exception as e_:
             if warn is not None:
