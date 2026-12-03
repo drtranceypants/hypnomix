@@ -274,19 +274,6 @@ def _render_vst_role_inprocess(
         sos_lp = signal.butter(2, 1400.0 / nyq, btype="lowpass", output="sos")
         for ch in range(2):
             stereo[:, ch] = signal.sosfilt(sos_lp, signal.sosfilt(sos_hp, stereo[:, ch]))
-        # Optionally wash pad subtly through Starlight Shimmer or ValhallaSupermassive
-        fx_path = find_plugin_path("starlight") or find_plugin_path("valhalla_supermassive")
-        if fx_path:
-            try:
-                fx = pedalboard.load_plugin(fx_path)
-                wet = fx(stereo.T.astype(np.float32), sample_rate=float(sr))
-                if wet.ndim == 2 and wet.shape[0] == 2:
-                    wet = wet.T.astype(np.float64)
-                n = min(stereo.shape[0], wet.shape[0])
-                stereo[:n] = 0.65 * stereo[:n] + 0.35 * wet[:n]
-                chosen_key = f"{chosen_key}+{Path(fx_path).stem}"
-            except Exception:
-                pass
 
     return stereo, str(chosen_key)
 

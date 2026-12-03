@@ -69,23 +69,23 @@
   const DELIVERY_MODES = [
     {
       id: 'vst_stems',
-      label: 'Pro VST3 Stems (Vital/Starlight) ★',
-      desc: 'Renders stems headlessly through real installed Vital/Surge/OB-Xd + Starlight Shimmer, strict key-lock, <120 Hz M/S Bass-Mono, LUFS match & STFT vocal unmasking.',
+      label: 'Pro VST3 Stems (Vital / Surge XT) ★',
+      desc: 'Renders stems headlessly through your installed Vital/Surge XT/OB-Xd synths with strict key-lock, LUFS auto-blending & vocal pocket carving.',
     },
     {
       id: 'blended_stems',
       label: 'Fast DSP Stems',
-      desc: 'Fast pure-DSP stems with strict key-lock, <120 Hz M/S Bass-Mono, LUFS match & STFT vocal unmasking (no VST3 host required).',
+      desc: 'Fast pure-DSP stems with strict key-lock, LUFS auto-blending & vocal pocket carving (no VST3 host required).',
     },
     {
       id: 'local_ai_audio',
       label: 'Local AI Audio (Experimental)',
-      desc: 'Experimental local audio-conditioned AI model (ACE-Step 1.5 / MusicGen-Melody / Stable Audio) conditioned on your song audio.',
+      desc: 'Experimental local audio-conditioned AI model (MusicGen-Melody / ACE-Step 1.5 / Stable Audio) conditioned on your song audio.',
     },
     {
       id: 'live_midi',
       label: 'Live MIDI + Synth Folders',
-      desc: 'Creates editable MIDI tracks + foldable A/B synth folders (Vital, Surge XT, Equator2 MPE, Starlight Shimmer).',
+      desc: 'Creates editable MIDI tracks + foldable A/B synth folders (Vital, Surge XT, Equator2 MPE).',
     },
   ];
 
@@ -1219,7 +1219,7 @@
         state.busyLabel = state.prefs.delivery_mode === 'local_ai_audio'
           ? 'Running experimental Local AI Audio model…'
           : (state.prefs.delivery_mode === 'vst_stems'
-            ? 'Rendering Pro VST3 stems (Vital + Starlight) & matching LUFS…'
+            ? 'Rendering Pro VST3 stems (Vital / Surge XT) & matching LUFS…'
             : 'Rendering studio-blended WAV stems & matching LUFS…');
         state.error = '';
         state.notice = '';
