@@ -28,6 +28,9 @@ def test_dubstep_lua_bundled_and_registered():
     assert txt.count("add_pattern(") >= 20
     assert "local function track_pitch()" in txt
     assert 'name = "Note Follow"' in txt
+    assert '["Follow Chords"] = 2' in txt
+    assert 'name = "Root Note"' in txt
+    assert 'name = "Vocal Room"' in txt
 
 
 def test_rhythmic_auto_wobble_downbeat_and_last_upbeat():

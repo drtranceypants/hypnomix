@@ -259,9 +259,14 @@ function dsp_params()
 		{ ["type"] = "input", name = "Replace Bass",     min = 0.0,  max = 1.0,   default = 0.60 }, -- 43
 		{ ["type"] = "input", name = "Bass Level",       min = 0.0,  max = 1.0,   default = 0.50 }, -- 44
 		{ ["type"] = "input", name = "Bite",             min = 0.0,  max = 1.0,   default = 0.45 }, -- 45
-		{ ["type"] = "input", name = "Note Follow",      min = 0,    max = 1,     default = 0, integer = true, scalepoints = {
-			["Key Note"] = 0, ["Follow Bass Line"] = 1
+		{ ["type"] = "input", name = "Note Follow",      min = 0,    max = 2,     default = 2, integer = true, scalepoints = {
+			["Key Note"] = 0, ["Follow Bass Line"] = 1, ["Follow Chords"] = 2
 		}}, -- 46
+		{ ["type"] = "input", name = "Root Note",        min = 0,    max = 12,    default = 0, integer = true, scalepoints = {
+			["Auto"] = 0, ["C"] = 1, ["C#"] = 2, ["D"] = 3, ["D#"] = 4, ["E"] = 5, ["F"] = 6,
+			["F#"] = 7, ["G"] = 8, ["G#"] = 9, ["A"] = 10, ["A#"] = 11, ["B"] = 12
+		}}, -- 47
+		{ ["type"] = "input", name = "Vocal Room",       min = 0.0,  max = 1.0,   default = 0.60 }, -- 48
 	}
 end
 
@@ -307,8 +312,10 @@ local prev_g, prev_side_g, prev_low_g = 0.0, 1.0, 1.0
 --  73 tracker armed   74 tracker peak   75 FM feedback   76 fill smooth   77 lfo smooth
 --  78 gate smooth   79 note decay env   80 current note   81 note counter   82 last lfo phase
 --  83-84 OTT gains   85 sample-hold counter   86 sample-hold value   87 low-gate smooth
---  88-91 high-band phase match   92 limiter gain
-local NST = 100
+--  88-91 high-band phase match   92 limiter gain   100 chord bin   101 chord-root Hz
+--  103-110 vocal room: synth / song voice band, envelopes, depth   111-116 air band
+local NST = 120
+local ROOT_HZ = { 65.406, 34.648, 36.708, 38.891, 41.203, 43.654, 46.249, 48.999, 51.913, 55.0, 58.270, 61.735 }
 local st = {}
 for i = 1, NST do st[i] = 0.0 end
 local dz = {}
@@ -321,7 +328,8 @@ local YN, YW = 160, 96
 local Y = { buf = {}, d = {}, h = {}, hf = {}, w = 1, cnt = 0, dec = 32, hop = 24, lmin = 13, lmax = 50, cand = 55.0, run = 0 }
 for i = 1, YN * 2 do Y.buf[i] = 0.0 end
 for i = 1, 64 do Y.d[i] = 1.0 end
-for i = 1, 12 do Y.h[i] = 0.0; Y.hf[i] = 0.0 end
+Y.hc = {}
+for i = 1, 12 do Y.h[i] = 0.0; Y.hf[i] = 0.0; Y.hc[i] = 0.0 end
 
 local function track_pitch()
 	local buf, d = Y.buf, Y.d
@@ -378,9 +386,13 @@ local function track_pitch()
 		local lg = math.log(Y.cand / 55.0) * 17.3123405
 		local k = floor(lg + 0.5) % 12 + 1
 		local h, hf = Y.h, Y.hf
+		-- fold by note name (C#1..C2), so a note that sits near an octave edge never flips octave
+		local cen = 55.0 * 2.0 ^ (floor(lg + 0.5) / 12.0)
 		local fz = Y.cand
-		while fz > 65.41 do fz = fz * 0.5 end
-		while fz < 32.70 do fz = fz * 2.0 end
+		while cen >= 67.32 do cen = cen * 0.5; fz = fz * 0.5 end
+		while cen < 33.66 do cen = cen * 2.0; fz = fz * 2.0 end
+		local hc = Y.hc
+		local ci, cv = 1, -1.0
 		local bi, bv = 1, -1.0
 		for i = 1, 12 do
 			h[i] = h[i] * 0.9988
@@ -389,7 +401,14 @@ local function track_pitch()
 				if hf[i] <= 0.0 or abs(hf[i] - fz) > 0.2 * fz then hf[i] = fz else hf[i] = hf[i] + 0.08 * (fz - hf[i]) end
 			end
 			if h[i] > bv then bv = h[i]; bi = i end
+			-- chord root: a short-memory vote (about 100 ms), so one wrong frame never moves the note
+			hc[i] = hc[i] * 0.85
+			if i == k then hc[i] = hc[i] + 1.0 end
+			if hc[i] > cv then cv = hc[i]; ci = i end
 		end
+		local cc = st[100]
+		if cc < 1.0 or (ci ~= cc and cv > hc[cc] * 1.15 + 1.0) then st[100] = ci; cc = ci end
+		st[101] = hf[cc]
 		-- stay on the current key note unless another is clearly ahead
 		local cur = st[98]
 		if cur < 1.0 or h[bi] > h[cur] * 1.25 + 2.0 then st[98] = bi; cur = bi end
@@ -415,7 +434,7 @@ local function reset_state()
 	st[95] = 0.18
 	for i = 1, YN * 2 do Y.buf[i] = 0.0 end
 	Y.w, Y.cnt, Y.cand, Y.run = 1, 0, 55.0, 0
-	for i = 1, 12 do Y.h[i] = 0.0; Y.hf[i] = 0.0 end
+	for i = 1, 12 do Y.h[i] = 0.0; Y.hf[i] = 0.0; Y.hc[i] = 0.0 end
 	beat_phase = 0.0
 	prev_g, prev_side_g, prev_low_g = 0.0, 1.0, 1.0
 end
@@ -514,7 +533,13 @@ local function read_params(ctrl)
 	P.replace   = clamp(ctrl[43] or 0.60, 0.0, 1.0)
 	P.level     = clamp(ctrl[44] or 0.50, 0.0, 1.0)
 	P.bite      = clamp(ctrl[45] or 0.45, 0.0, 1.0)
-	P.follow    = (ctrl[46] or 0) >= 0.5
+	P.follow    = clamp(floor((ctrl[46] or 2) + 0.5), 0, 2)
+	P.root      = clamp(floor((ctrl[47] or 0) + 0.5), 0, 12)
+	P.room      = clamp(ctrl[48] or 0.60, 0.0, 1.0)
+	C.room_r    = 10.0 ^ (-P.room * 14.0 / 20.0)
+	C.room_rh   = 10.0 ^ (-P.room * 24.0 / 20.0)
+	C.air_a     = 1.0 - exp(-TWO_PI * 4500.0 / srate)
+	C.ra1, C.ra2, C.ra3 = svf_coeff(2000.0, 1.4)    -- vocal room: wide voice band
 	if time ~= nil then
 		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then P.bpm = time.tempo end
 		if time.beat ~= nil and time.beat_end ~= nil and time.beat_end > time.beat then beat_phase = time.beat end
@@ -634,8 +659,10 @@ local function eval_block(blk)
 
 	-- Pitch: follow the tracked bass note, folded into the growl register
 	local ftgt = st[61]
-	if not P.follow and st[97] > 20.0 then ftgt = st[97] end
-	local f = st[60] + 0.07 * (ftgt - st[60])
+	if P.root > 0 then ftgt = ROOT_HZ[P.root]
+	elseif P.follow == 0 and st[97] > 20.0 then ftgt = st[97]
+	elseif P.follow == 2 and st[101] > 20.0 then ftgt = st[101] end
+	local f = st[60] + 0.12 * (ftgt - st[60])
 	st[60] = f
 	local fs = f
 	if fs > 72.0 then fs = fs * 0.5 end
@@ -886,7 +913,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				if Y.cnt >= Y.hop then
 					Y.cnt = 0
 					if st[96] <= 0.0 then track_pitch() else Y.run = 0; Y.lastd = -2.0 end
-					if DUB_DBG then DUB_DBG(Y.cand, Y.run, Y.lastd, drum_hit) end
+					if DUB_DBG then DUB_DBG(Y.cand, Y.run, Y.lastd, drum_hit, st[60], st[43], st[30]) end
 				end
 			end
 
@@ -1051,6 +1078,45 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			gl = soft_tanh(gl * 1.15) * 0.88
 			gr = soft_tanh(gr * 1.15) * 0.88
 
+			-- 13b. Vocal room: hold the synth under the song in the voice band (about 1-4 kHz) and in the air above
+			if master and P.room > 0.01 then
+				v3 = mid_s - st[109]; v1 = C.ra1 * st[108] + C.ra2 * v3; v2 = st[109] + C.ra2 * st[108] + C.ra3 * v3
+				st[108] = 2.0 * v1 - st[108]; st[109] = 2.0 * v2 - st[109]
+				local ea = abs(v1) * 1.4
+				st[110] = st[110] + ((ea > st[110]) and 0.008 or 0.0006) * (ea - st[110])
+				st[106] = st[106] + 0.00002 * (st[110] - st[106])
+				local gm = 0.5 * (gl + gr)
+				v3 = gm - st[104]; v1 = C.ra1 * st[103] + C.ra2 * v3; v2 = st[104] + C.ra2 * st[103] + C.ra3 * v3
+				st[103] = 2.0 * v1 - st[103]; st[104] = 2.0 * v2 - st[104]
+				local bp = v1 * 1.4
+				ea = abs(bp)
+				st[105] = st[105] + ((ea > st[105]) and 0.008 or 0.0006) * (ea - st[105])
+				local allow = (st[110] + 0.3 * st[106]) * C.room_r
+				local dt = 0.0
+				if st[105] > allow then dt = 1.0 - allow / (st[105] + 1.0e-9) end
+				if dt > 0.9 then dt = 0.9 end
+				st[107] = st[107] + ((dt > st[107]) and 0.01 or 0.0008) * (dt - st[107])
+				gm = bp * st[107]
+				gl = gl - gm; gr = gr - gm
+				-- air band
+				st[111] = st[111] + C.air_a * (mid_s - st[111])
+				ea = abs(mid_s - st[111])
+				st[112] = st[112] + ((ea > st[112]) and 0.008 or 0.0006) * (ea - st[112])
+				st[116] = st[116] + 0.00002 * (st[112] - st[116])
+				gm = 0.5 * (gl + gr)
+				st[113] = st[113] + C.air_a * (gm - st[113])
+				local gh = gm - st[113]
+				ea = abs(gh)
+				st[114] = st[114] + ((ea > st[114]) and 0.008 or 0.0006) * (ea - st[114])
+				allow = (st[112] + 0.15 * st[116]) * C.room_rh
+				dt = 0.0
+				if st[114] > allow then dt = 1.0 - allow / (st[114] + 1.0e-9) end
+				if dt > 0.9 then dt = 0.9 end
+				st[115] = st[115] + ((dt > st[115]) and 0.01 or 0.0008) * (dt - st[115])
+				gh = gh * st[115]
+				gl = gl - gh; gr = gr - gh
+			end
+
 			-- 14. Recombine with the song
 			--   sub: the song's own sub, gated by the pattern, plus a clean sine on the tracked note
 			local keep = drum_hit * 0.88
@@ -1062,7 +1128,10 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[93] = st[93] + 0.004 * (st[78] - st[93])
 			local sb = sin(TWO_PI * ps)
 			sb = sb * (1.5 - 0.5 * sb * sb)
-			local sub_out = sub_m * low_env * (1.0 - 0.92 * replace * act * (1.0 - keep))
+			-- when the pattern rests the synth, most of the song's own bass comes back (no hole in the mix)
+			local rpl = replace * (0.30 + 0.70 * st[93])
+			low_env = 0.5 + 0.5 * low_env
+			local sub_out = sub_m * low_env * (1.0 - 0.92 * rpl * act * (1.0 - keep))
 				+ sb * sub_wt * (0.10 + in_lvl * 0.9) * 1.25 * st[93] * act * (1.0 - keep * 0.7)
 
 			--   low-mids: wobble-filtered and thinned so the synth owns the mid-bass
@@ -1073,7 +1142,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[45] = 2.0 * v1 - st[45]; st[46] = 2.0 * v2 - st[46]
 			local wr = v2 + v1 * C.mbp
 			local ww = wob_wet * (1.0 - drum_hit * 0.85)
-			local thin = low_env * (1.0 - replace * 0.85 * pres * (1.0 - keep))
+			local thin = low_env * (1.0 - rpl * 0.85 * pres * (1.0 - keep))
 			local low_l = sub_out + (lm_l * (1.0 - ww) + wl * ww) * thin
 			local low_r = sub_out + (lm_r * (1.0 - ww) + wr * ww) * thin
 

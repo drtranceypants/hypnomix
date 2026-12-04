@@ -43,8 +43,9 @@
   const FILTER_LABELS = ['Low-Pass 24', 'Band-Pass', 'Notch Phaser'];
   const FEELS = ['auto', 'half', 'normal', 'double'];
   const FEEL_LABELS = ['Auto', 'Half', 'Normal', 'Double'];
-  const FOLLOWS = ['key', 'bass'];
-  const FOLLOW_LABELS = ['Key Note (steady)', 'Follow Bass Line'];
+  const FOLLOWS = ['key', 'bass', 'chords'];
+  const FOLLOW_LABELS = ['Key Note (steady)', 'Follow Bass Line', 'Follow Chords'];
+  const ROOTS = ['auto', 'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const B_WAVES = ['same'].concat(WAVES);
   const B_WAVE_LABELS = ['Same'].concat(WAVE_LABELS);
   const B_PITCHES = ['same', 'fifth', 'oct', 'oct_fifth'];
@@ -62,7 +63,8 @@
     auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
     synth: 0.7, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
     b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-    dive: 0, replace: 0.6, level: 0.5, bite: 0.45, follow: 'key',
+    dive: 0, replace: 0.6, level: 0.5, bite: 0.45, follow: 'chords',
+    root: 'auto', room: 0.6,
   };
   const PRESETS = HX.DUBSTEP_PRESETS = [
     {
@@ -78,7 +80,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
         synth: 0.85, wave: 'reese', detune: 0.35, fm: 0.5, octave: 0,
         b_wave: 'fm', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0, replace: 0.7, level: 0.5, bite: 0.7, follow: 'key',
+        dive: 0, replace: 0.7, level: 0.5, bite: 0.7, follow: 'chords',
       },
     },
     {
@@ -94,7 +96,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Rate Climber',
         synth: 0.9, wave: 'reese', detune: 0.3, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.6, b_pitch: 'same', b_tone: 0.3, filter: 'lp',
-        dive: 0, replace: 0.75, level: 0.5, bite: 0.6, follow: 'key',
+        dive: 0, replace: 0.75, level: 0.5, bite: 0.6, follow: 'chords',
       },
     },
     {
@@ -110,7 +112,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Half-Time Wob',
         synth: 0.9, wave: 'reese', detune: 0.4, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.75, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.75, level: 0.5, bite: 0.65, follow: 'key',
+        dive: 0, replace: 0.75, level: 0.5, bite: 0.65, follow: 'chords',
       },
     },
     {
@@ -126,7 +128,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Talking',
         synth: 0.95, wave: 'fm', detune: 0.35, fm: 0.6, octave: 0,
         b_wave: 'square', b_vowel: 0.9, b_pitch: 'oct', b_tone: 0.7, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.5, bite: 0.8, follow: 'key',
+        dive: 0, replace: 0.8, level: 0.5, bite: 0.8, follow: 'chords',
       },
     },
     {
@@ -142,7 +144,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Yoi Bounce',
         synth: 0.95, wave: 'reese', detune: 0.2, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'bp',
-        dive: 0, replace: 0.8, level: 0.42, bite: 0.7, follow: 'key',
+        dive: 0, replace: 0.8, level: 0.42, bite: 0.7, follow: 'chords',
       },
     },
     {
@@ -158,7 +160,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.8, feel: 'auto', pattern: 'Wow Chords',
         synth: 0.95, wave: 'square', detune: 0.35, fm: 0.5, octave: 0,
         b_wave: 'same', b_vowel: 0.85, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.42, bite: 0.65, follow: 'key',
+        dive: 0, replace: 0.8, level: 0.42, bite: 0.65, follow: 'chords',
       },
     },
     {
@@ -174,7 +176,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
         synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.8, octave: 0,
         b_wave: 'fm', b_vowel: 0.8, b_pitch: 'fifth', b_tone: 0.85, filter: 'notch',
-        dive: 0, replace: 0.85, level: 0.5, bite: 0.8, follow: 'key',
+        dive: 0, replace: 0.85, level: 0.5, bite: 0.8, follow: 'chords',
       },
     },
     {
@@ -190,7 +192,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Bass Cannon',
         synth: 1.0, wave: 'square', detune: 0.35, fm: 0.3, octave: 0,
         b_wave: 'same', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.85, level: 0.5, bite: 0.85, follow: 'key',
+        dive: 0, replace: 0.85, level: 0.5, bite: 0.85, follow: 'chords',
       },
     },
     {
@@ -206,7 +208,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Drawn Sweeps',
         synth: 1.0, wave: 'reese', detune: 0.65, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'notch',
-        dive: 0, replace: 0.85, level: 0.5, bite: 0.7, follow: 'key',
+        dive: 0, replace: 0.85, level: 0.5, bite: 0.7, follow: 'chords',
       },
     },
     {
@@ -222,7 +224,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Neuro Stabs',
         synth: 1.0, wave: 'reese', detune: 0.5, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.7, filter: 'notch',
-        dive: 0.12, replace: 0.85, level: 0.5, bite: 0.75, follow: 'key',
+        dive: 0.12, replace: 0.85, level: 0.5, bite: 0.75, follow: 'chords',
       },
     },
     {
@@ -238,7 +240,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim Quarters',
         synth: 1.0, wave: 'square', detune: 0.35, fm: 0.5, octave: 0,
         b_wave: 'same', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.75, follow: 'key',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.75, follow: 'chords',
       },
     },
     {
@@ -254,7 +256,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim 3-3-2',
         synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.45, octave: 0,
         b_wave: 'square', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.72, follow: 'key',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.72, follow: 'chords',
       },
     },
     {
@@ -270,7 +272,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim Triplet Swing',
         synth: 1.0, wave: 'square', detune: 0.35, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0.2, replace: 0.9, level: 0.5, bite: 0.72, follow: 'key',
+        dive: 0.2, replace: 0.9, level: 0.5, bite: 0.72, follow: 'chords',
       },
     },
     {
@@ -286,7 +288,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Tearout Stutter',
         synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.9, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'oct', b_tone: 0.9, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.88, follow: 'key',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.88, follow: 'chords',
       },
     },
     {
@@ -302,7 +304,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.95, feel: 'auto', pattern: 'Machine Gun',
         synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.7, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.8, follow: 'key',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.8, follow: 'chords',
       },
     },
     {
@@ -318,7 +320,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
         synth: 0.95, wave: 'reese', detune: 0.5, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'fifth', b_tone: 0.7, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.5, bite: 0.85, follow: 'key',
+        dive: 0, replace: 0.8, level: 0.5, bite: 0.85, follow: 'chords',
       },
     },
     {
@@ -334,7 +336,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.8, feel: 'auto', pattern: 'Dungeon 140',
         synth: 0.7, wave: 'sine', detune: 0.35, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.6, level: 0.5, bite: 0.2, follow: 'key',
+        dive: 0, replace: 0.6, level: 0.5, bite: 0.2, follow: 'chords',
       },
     },
     {
@@ -350,7 +352,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.0, feel: 'auto', pattern: 'Melodic Swell',
         synth: 0.9, wave: 'reese', detune: 0.8, fm: 0.4, octave: 1,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.5, level: 0.5, bite: 0.72, follow: 'key',
+        dive: 0, replace: 0.5, level: 0.5, bite: 0.72, follow: 'chords',
       },
     },
     {
@@ -366,7 +368,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Growl / Screech',
         synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.6, octave: 0,
         b_wave: 'square', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
-        dive: 0.25, replace: 0.85, level: 0.5, bite: 0.8, follow: 'key',
+        dive: 0.25, replace: 0.85, level: 0.5, bite: 0.8, follow: 'chords',
       },
     },
     {
@@ -382,7 +384,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Roller',
         synth: 1.0, wave: 'reese', detune: 0.25, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0.6, replace: 0.85, level: 0.5, bite: 0.8, follow: 'key',
+        dive: 0.6, replace: 0.85, level: 0.5, bite: 0.8, follow: 'chords',
       },
     },
     {
@@ -398,7 +400,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Roller',
         synth: 1.0, wave: 'square', detune: 0.35, fm: 0.2, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.3, filter: 'bp',
-        dive: 0.1, replace: 0.85, level: 0.42, bite: 0.5, follow: 'key',
+        dive: 0.1, replace: 0.85, level: 0.42, bite: 0.5, follow: 'chords',
       },
     },
     {
@@ -414,7 +416,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Drop Fill',
         synth: 0.9, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
         b_wave: 'fm', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.5, bite: 0.7, follow: 'key',
+        dive: 0, replace: 0.8, level: 0.5, bite: 0.7, follow: 'chords',
       },
     },
     {
@@ -430,7 +432,7 @@
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Steady',
         synth: 0.85, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
         b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.75, level: 0.5, bite: 0.68, follow: 'key',
+        dive: 0, replace: 0.75, level: 0.5, bite: 0.68, follow: 'chords',
       },
     },
   ];
@@ -587,7 +589,8 @@
     st.wave = pickId(WAVES, st.wave, d.wave);
     st.filter = pickId(FILTERS, st.filter, d.filter);
     st.feel = pickId(FEELS, st.feel, d.feel);
-    st.follow = pickId(FOLLOWS, st.follow, 'key');
+    st.follow = pickId(FOLLOWS, st.follow, 'chords');
+    st.root = pickId(ROOTS, st.root, 'auto');
     st.b_wave = pickId(B_WAVES, st.b_wave, d.b_wave);
     st.b_pitch = pickId(B_PITCHES, st.b_pitch, d.b_pitch);
     st.pattern = pickId(PATTERN_NAMES, st.pattern, d.pattern);
@@ -692,7 +695,9 @@
       num('replace', 0, 1),
       num('level', 0, 1),
       num('bite', 0, 1),
-      idxOf(FOLLOWS, c.follow, 0),
+      idxOf(FOLLOWS, c.follow, 2),
+      idxOf(ROOTS, c.root, 0),
+      num('room', 0, 1),
     ];
   }
 
@@ -1268,8 +1273,11 @@
         h('span.dub-subbar-lbl', { title: 'Auto picks half-time or normal from the song tempo' }, 'Tempo Feel:'),
         ctlSelect({ key: 'feel', label: 'Tempo Feel', opts: FEELS.map((f, i) => ({ id: f, label: FEEL_LABELS[i] })) })),
       h('div.dub-subbar-grp', null,
-        h('span.dub-subbar-lbl', { title: 'Key Note keeps the bass on the note your song sits on most. Follow Bass Line moves it with your song\'s bass.' }, 'Note Follow:'),
-        ctlSelect({ key: 'follow', label: 'Note Follow', opts: FOLLOWS.map((f, i) => ({ id: f, label: FOLLOW_LABELS[i] })) })));
+        h('span.dub-subbar-lbl', { title: 'Follow Chords moves the bass to each new chord. Follow Bass Line copies every bass note. Key Note stays on the note your song sits on most.' }, 'Note Follow:'),
+        ctlSelect({ key: 'follow', label: 'Note Follow', opts: FOLLOWS.map((f, i) => ({ id: f, label: FOLLOW_LABELS[i] })) })),
+      h('div.dub-subbar-grp', null,
+        h('span.dub-subbar-lbl', { title: 'Auto listens to the song. Pick a note to hold the bass on it.' }, 'Root Note:'),
+        ctlSelect({ key: 'root', label: 'Root Note', opts: ROOTS.map(r => ({ id: r, label: r === 'auto' ? 'Auto' : r })) })));
 
     const synthPanel = h('div.dj-panel.dub-group-panel', null,
       h('h3', null,
@@ -1284,6 +1292,7 @@
         ctlSelect({ key: 'filter', label: 'Filter Mode', opts: FILTERS.map((f, i) => ({ id: f, label: FILTER_LABELS[i] })) }),
         ctlSlider({ key: 'dive', label: 'Pitch Dive', tip: 'Each note starts high and drops into place' }),
         ctlSlider({ key: 'bite', label: 'Bite', tip: 'Sharpness at the start of each note' }),
+        ctlSlider({ key: 'room', label: 'Vocal Room', tip: 'Holds the bass under the song where the singer sits, so the voice stays clear (0% = off)' }),
         ctlSlider({ key: 'replace', label: 'Replace Bass', tip: 'How much of the original bass is swapped out for the synth' }),
         ctlSlider({ key: 'level', label: 'Bass Level', tip: 'Overall loudness of the bass after processing' })));
 
