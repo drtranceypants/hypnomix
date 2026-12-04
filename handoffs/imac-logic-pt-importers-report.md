@@ -170,7 +170,7 @@ For each line:
 
 ## Follow-up on this branch (2026-12-04): .ptx / session-info hardening
 
-Seven commits, each with its tests, after the report above.
+Six commits of code and tests after the report above, plus the updates to this report.
 
 | Commit | What |
 |---|---|
@@ -266,8 +266,8 @@ HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m un
 #   per suite: test_session_info 13 OK; test_import_project 114 OK;
 #              test_import_native_format 3 OK (skipped=1); test_repo_rules 36 OK (skipped=1)
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
-  tests.test_stem_import tests.test_wiki
-#   Ran 45 tests, OK (skipped=1)       (stem_import and the article were both changed)
+  tests.test_stem_import tests.test_wiki tests.test_session_info
+#   Ran 58 tests, OK (skipped=1)       (stem_import, the article and the reader were all changed)
 
 # the same wider sets the section above this one lists, since session_info.read also feeds `scan` and project load:
 #   the 12 import suites (test_als2ardour test_export_project test_drum_kit_state test_import_expression
@@ -281,7 +281,12 @@ HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m un
 All counts above are from runs at the last commit of this section, the four-suite one checked by its exit code
 (0), not only by reading its last line.
 
-Each new test was mutation-checked: the track `STATE` tokenising, the clip `STATE` column tokenising and the
+The tempo-table test was mutation-checked path by path: the header-less "exactly one candidate" rule, the old
+first-number scan restored in `extras` alone, the named column falling back to the first candidate, and the
+warning's own condition widened to any numeric row -- each turned exactly the case meant for it red, and green
+again when restored.
+
+Each earlier new test was mutation-checked: the track `STATE` tokenising, the clip `STATE` column tokenising and the
 threading of `session_info` into a stems mode were each broken on purpose, the test went red, and it went green
 again when restored. One mutation did **not** go red: an extra early `kind not in SIDECAR_KINDS` refusal inside
 `convert_stems` made no difference, because the inner full import raises the same `SystemExit` anyway, so that

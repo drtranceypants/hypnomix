@@ -339,7 +339,8 @@ class TestSessionInfoReader(unittest.TestCase):
             self.assertAlmostEqual(pc.tempo, 120.0, places=4)       # nothing read, the fallback kept, and said so
             self.assertFalse(SI.extras(c)["tempo_given"])
             self.assertTrue(any("tempo table" in w for w in pc.warnings), pc.warnings)
-            for other in (p, pb, pd):                               # and only there: a row it read, or a readable
+            for other in (p, pb, pd):                               # and only there: not on a row it read, and
+                # not when a named column simply held nothing readable
                 self.assertFalse(any("tempo table" in w for w in other.warnings), other.warnings)
 
     def test_scan_folder_uses_session_info_reader(self):
