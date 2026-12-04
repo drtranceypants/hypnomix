@@ -7,6 +7,80 @@
   'use strict';
   const HX = window.HX = window.HX || {};
 
+  /* Genre Modes menu: "Genres ▾" folder menu (Dubstep first, then every genre by group). */
+  function genreList() {
+    const d = HX.GENRE_DATA;
+    return Array.isArray(d) ? d : ((d && Array.isArray(d.genres)) ? d.genres : []);
+  }
+  function genreById(id) { return genreList().find(g => g && g.id === id) || null; }
+  HX.djGenreList = genreList;
+  HX.djGenreById = genreById;
+  HX.djGenresMenu = function (setRackMode, rackMode, genreId) {
+    const h = HX.h;
+    const active = rackMode === 'genre' ? genreById(genreId) : null;
+    const label = active ? active.name : (rackMode === 'dubstep' ? 'Dubstep' : 'Genres');
+    const menu = h('div.dj-genres-menu', { role: 'menu', 'aria-label': 'Genres', hidden: true });
+    const wrap = h('div.dj-genres-wrap', null);
+    const btn = h('button#djModeBtnGenres', {
+      type: 'button',
+      class: (rackMode === 'genre' || rackMode === 'dubstep') ? 'active' : '',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      'aria-pressed': String(rackMode === 'genre' || rackMode === 'dubstep'),
+      title: 'Genre Modes: Dubstep Mode and genre FX racks',
+    }, label + ' ▾');
+    const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]'));
+    const onDoc = (e) => { if (!wrap.contains(e.target)) close(false); };
+    function close(refocus) {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', onDoc, true);
+      if (refocus) btn.focus();
+    }
+    function open(focusIdx) {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', onDoc, true);
+      const it = items();
+      if (it.length && focusIdx != null) (it[focusIdx < 0 ? it.length - 1 : focusIdx]).focus();
+    }
+    function pick(fn) { close(false); fn(); }
+    const mkItem = (txt, on, isActive, title) => h('button.dj-genres-item', {
+      type: 'button', role: 'menuitem', tabindex: '-1', title: title || null,
+      class: isActive ? 'active' : '', onclick: () => pick(on),
+    }, txt);
+    menu.append(mkItem('⚡ Dubstep Mode', () => setRackMode('dubstep'), rackMode === 'dubstep', 'Open Dubstep Mode (HypnoMix Dubstep FX rack)'));
+    const groups = [];
+    genreList().forEach(g => {
+      const gn = g.group || 'Genres';
+      let grp = groups.find(x => x.name === gn);
+      if (!grp) groups.push(grp = { name: gn, list: [] });
+      grp.list.push(g);
+    });
+    groups.forEach(grp => {
+      menu.append(h('div.dj-genres-head', { role: 'presentation' }, grp.name));
+      grp.list.forEach(g => menu.append(mkItem(g.name, () => setRackMode('genre', g.id), rackMode === 'genre' && genreId === g.id, g.blurb || null)));
+    });
+    btn.addEventListener('click', () => { if (menu.hidden) open(null); else close(false); });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(0); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); open(-1); }
+      else if (e.key === 'Escape') close(false);
+    });
+    menu.addEventListener('keydown', (e) => {
+      const it = items();
+      const i = it.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); it[(i + 1) % it.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); it[(i - 1 + it.length) % it.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); it[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); it[it.length - 1].focus(); }
+      else if (e.key === 'Tab') close(false);
+    });
+    wrap.append(btn, menu);
+    return wrap;
+  };
+
   const PRESET_GROUPS = HX.DJ_PRESET_GROUPS = [
     {
       genre: 'Neutral / Bypass',
@@ -684,7 +758,8 @@
     rhythmicLastUpbeat: 0.90,
     rhythmicRest: 0.22,
     rhythmicReturn: '1&3',  // '1&3' | '1'
-    rackMode: 'dj',         // 'dj' | 'dubstep' (integrated mode switcher inside DJ Mode)
+    rackMode: 'dj',         // 'dj' | 'dubstep' | 'genre' (integrated mode switcher inside DJ Mode)
+    genreId: null,          // active genre id while rackMode is 'genre'
     djEnabled: false,       // Default OFF when importing songs — user clicks DJ: ON to engage Entrancer FX
     _slowMoBias: {},
     dropArmed: false,
@@ -4949,8 +5024,12 @@
         h('span.dj-wet-val#' + valId, null, curPct + '%'));
     };
 
-    function setRackMode(mode) {
-      const next = mode === 'dubstep' ? 'dubstep' : 'dj';
+    function setRackMode(mode, genreId) {
+      const next = (mode === 'dubstep' || mode === 'genre') ? mode : 'dj';
+      if (next === 'genre') {
+        if (genreId) state.genreId = genreId;
+        if (!state.genreId || !genreById(state.genreId)) { state.rackMode = 'dj'; HX.djRackMode = 'dj'; render(); return; }
+      }
       state.rackMode = next;
       HX.djRackMode = next;
       if (next === 'dubstep' && HX.dubstep && HX.dubstep.state && HX.dubstep.state.enabled && typeof HX.dubstep.attachToEngine === 'function') {
@@ -4965,6 +5044,10 @@
       HX.dubstep.renderInto(root, setRackMode);
       return;
     }
+    if (state.rackMode === 'genre' && HX.genres && typeof HX.genres.renderInto === 'function' && genreById(state.genreId)) {
+      HX.genres.renderInto(root, setRackMode, state.genreId);
+      return;
+    }
 
     root.replaceChildren(
       h('div.dj-bar', null,
@@ -4975,12 +5058,7 @@
             'aria-pressed': 'true',
             onclick: () => setRackMode('dj'),
           }, 'DJ'),
-          h('button#djModeBtnDubstep', {
-            type: 'button',
-            'aria-pressed': 'false',
-            title: 'Switch to Dubstep Mode (HypnoMix Dubstep FX rack)',
-            onclick: () => setRackMode('dubstep'),
-          }, '⚡ Dubstep')),
+          HX.djGenresMenu(setRackMode, state.rackMode, state.genreId)),
         h('button#djPowerToggle', {
           type: 'button',
           class: cls('dj-power-btn', state.djEnabled && 'on'),
