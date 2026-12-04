@@ -48,8 +48,12 @@ Output routing (@0x5c and @0x5e of AuCO, u16 each: the bus id this strip's outpu
 it; 0xffff = nothing assigned, and 0 = the main output, which is INFERRED, not read from a figure) was measured on the
 sumstack-A / sumstack-B pair (version 13.0). B differs from A by one change: one of two audio tracks folded into a
 summing stack. The child's @0x5c went 0 -> 1 and the parent aux's @0x5e went 0xffff -> 1, the same id at both ends, so
-a child is matched to its parent by that number. Stacking and routing changed together in that pair, so this is read
-as output routing in general, not as "a stack": a one-track stack cannot tell the two apart. Which strip is a bus is
+a child is matched to its parent by that number. Stacking and routing changed together in that pair, so a second,
+control pair settles it: routeout-A/-B (version 13.0) differ by one change, Audio 2's output slot set to Bus 1, with no
+stack and NO new track row, and the same two ids move. So the field is the output destination and has nothing to do
+with stacks; a stack is a strip plus a row (its own Envi and Trak records), not a kind of routing. In that pair the
+aux Logic made has an Envi object but no Trak row, so there is no row to become a bus and the track is left feeding
+the master with a warning -- the refusal path, on a real package. Which strip is a bus is
 NOT read, because nothing found yet tells an aux from an audio strip -- @0x56 is set on two plain audio tracks and
 clear on one aux of the 2021 project, and every Envi object is cls 0x14 -- and @0x5e is the physical input number on
 an audio strip, so the ids alone would route a track that records from input 7 into a track whose output feeds bus 7.

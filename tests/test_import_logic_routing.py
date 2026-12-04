@@ -164,6 +164,23 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(got["Audio 1"]["output"], got["Sum 1"]["key"])
         self.assertIsNone(got["Audio 2"].get("output"))
 
+    @need_fixtures
+    def test_the_control_pair_shows_the_field_is_output_routing_and_not_stacking(self):
+        # routeout-B is routeout-A (byte-identical to sumstack-A) with ONE change: Audio 2's output slot set to
+        # Bus 1, no stack and no new track row. The same two ids move, so the field is the output destination.
+        a, b = import_logic.Reader(FIXTURES / "routeout-A.logicx"), import_logic.Reader(FIXTURES / "routeout-B.logicx")
+        sa, sb = a.strips(), b.strips()
+        self.assertEqual((sa[1]["out"], sa[7]["src"]), (0, 0xffff))      # before: main output, nothing arriving
+        self.assertEqual((sb[1]["out"], sb[7]["src"]), (1, 1))           # after: the same id at both ends
+
+    @need_fixtures
+    def test_a_bus_with_no_track_row_is_refused_and_warned_about(self):
+        # Logic made the Bus 1 aux a channel strip but NOT a track row, so there is no row to become a bus here.
+        got = self.read("routeout-B.logicx")
+        self.assertEqual([t["name"] for t in got["tracks"] if t["kind"] == "bus"], [])
+        self.assertIsNone(next(t for t in got["tracks"] if t["name"] == "Audio 2").get("output"))
+        self.assertTrue([w for w in got["warnings"] if "not a track row of its own" in w])
+
 
 if __name__ == "__main__":
     unittest.main()
