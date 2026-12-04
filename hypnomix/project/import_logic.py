@@ -14,7 +14,10 @@ community notes on the format as a guide (no code taken). It only reads.
             name is the audio channel number, which picks the mixer strip (AuCO, group 0x24, index channel - 1)
   mixer     AuCO: fader u32 @0x74 / 2^24 on Logic's 0..127 scale, dB = 40 log10(v / 90) (90 = 0 dB, 127 = +6 dB);
             pan byte @0x59 (0..127, 64 = centre); mute byte @0x5a
-  plug-ins  AuCU records of a strip (header index) starting ?? 01 00 00 01 00: name, insert position (u16 @6)
+  plug-ins  AuCU records of a strip (header index) starting ?? 01 00 00 01 00: name, insert position (u16 @6); a
+            third-party AU insert's record then holds, from @172, the XML class-info property list the AU saves of
+            itself (keys type, subtype, manufacturer as four-character codes, data, name, version: an .aupreset's
+            contents), which is its state; stock plug-ins have none there
   audio     AuFl (group g): file name (UTF-16, u16 count @8, text @0x0a); AuRg (group g, index i): start in the file
             (u64 @6) and length (u64 @0x16) in samples, name (u16 + text @0x4a)
   placement the arrangement EvSq: 80-byte events of type 0x24 (audio): position (u32 @4 ticks + u16 @2 / 65536,
@@ -27,9 +30,21 @@ community notes on the format as a guide (no code taken). It only reads.
   MIDI      notes in that EvSq: 32-byte events of type 0x90: position (u32 @4, ticks + 38400, from the region's
             start), velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note
 
+The record walk (header, records, end) also read, without an error, the templates and demo projects that come with
+the program, saved by versions 10.0.5 to 11.0.0: structure only, no value in them was compared with anything.
+
+Where a value not read yet is kept (region gain, fades, solo, markers, automation, plug-in settings) is found the A/B
+way: save a small package, change only that one thing, save it again, and list what differs with
+`python tools/logicx_abdiff.py A.logicx B.logicx` (ab_diff below). An offset goes into this docstring only with the
+version that saved the two packages; none has been found this way yet.
+
 Not carried yet (the report says so): region gain and fades, Flex Time and Flex Pitch, take folders other than the
-active comp, sends and bus routing, solo, markers, automation, software instruments and plug-in settings (listed by
-name; a name is the first readable text of its record). Packages saved by other versions may differ: the record walk
+active comp, sends and bus routing, solo, markers, automation, software instruments and the settings of Logic's own
+plug-ins (an engine plug-in stands in for one of Logic's effects, switched off and at its defaults; the rest are
+listed by name). A plug-in's name, its maker and whether it is one of Logic's own are read from fixed fields of its
+record (0x78, 0x84, 0x88), which hold in every version checked. A third-party AU insert that is installed on this
+computer is carried as that AU with its saved state, written switched on (whether it was switched off is not read);
+one not installed is listed with its codes. Packages saved by other versions may differ: the record walk
 and the header are checked, and the report warns when the package was saved by a version this was not checked on.
 """
 import math
@@ -198,7 +213,8 @@ class Reader:
         return out
 
     def plugins(self):
-        """Strip index -> its insert plug-ins' names, in insert order. A plug-in record of a strip (AuCU, the strip's
+        """Strip index -> its insert plug-ins, in insert order, each dict(name, vendor, kind, stock, preset) and, for a
+        third-party AU, au=codes and state=its class-info plist bytes. A plug-in record of a strip (AuCU, the strip's
         index in the header) starts with ?? 01 00 00 01 00 and holds its insert position (u16 @6); records starting
         otherwise are the strip's own settings (Smart Controls, the channel strip patch)."""
         out = {}
@@ -206,10 +222,23 @@ class Reader:
             d = r.data
             if r.tag != "AuCU" or r.group != 0x24 or len(d) < 16 or d[1:6] != b"\x01\x00\x00\x01\x00":
                 continue
-            words = [w.decode("latin1") for w in re.findall(rb"[\x20-\x7e]{3,}", d[:600])]
-            words = [w for w in words if not re.search(r"\.(aupreset|pst|patch|cst)$|^#|^GAME|^Untitled|^bplist", w)]
-            if words:
-                out.setdefault(r.index, {})[_u16(d, 6)] = words[0].strip()
+            au = au_class_info(d)
+            ident = plugin_identity(d)
+            name = ident["name"]
+            if not name:                                      # the field could not be read: the old guess by text
+                words = [w.decode("latin1") for w in re.findall(rb"[\x20-\x7e]{3,}", d[:600])]
+                words = [w for w in words
+                         if not re.search(r"\.(aupreset|pst|patch|cst)$|^#|^GAME|^Untitled|^bplist", w)]
+                name = words[0].strip() if words else ""
+                if name:
+                    self.guessed_names = True
+            if not name:
+                continue
+            x = dict(name=name, vendor=ident["vendor"], kind=ident["kind"], stock=ident["stock"],
+                     preset=ident["preset"])
+            if au is not None:
+                x.update(au=au[0], state=au[1])
+            out.setdefault(r.index, {})[_u16(d, 6)] = x
         return {k: [v[s] for s in sorted(v)] for k, v in out.items()}
 
     def channels(self):
@@ -307,7 +336,19 @@ class Reader:
             if strip is not None:
                 tr.update(volume=fader_gain(strip["fader"]), pan=max(-1.0, min(1.0, (strip["pan"] - 64) / 63.0)),
                           muted=strip["mute"])
-                tr["plugins"] = plugs.get(number - 1, [])
+                carried_plugs, stock_notes = [], []
+                for x in plugs.get(number - 1, []):
+                    got, note = carry_au(x)
+                    if got is not None:
+                        carried_plugs.append(got)
+                    if note:
+                        stock_notes.append(note)
+                tr["plugins"] = carried_plugs
+                carried = [x["name"] for x in tr["plugins"] if isinstance(x, dict) and x.get("au")]
+                if carried:
+                    tr["notes"].append(f"carried as the installed AU with its saved state, switched on: "
+                                       f"{', '.join(carried)}")
+                tr["notes"].extend(stock_notes)
             else:
                 tr["notes"].append("its mixer strip could not be found: fader, pan and mute left at their defaults")
             tracks.append(tr)
@@ -409,10 +450,15 @@ class Reader:
         self.not_carried += [
             "MIDI controllers and per-note expression are not read from .logicx projects",
             "region gain and fades, Flex Time and Flex Pitch, take folders other than the active comp",
-            "sends, buses and output routing, solo, automation, plug-in and instrument settings (each track's "
-            "plug-ins are listed by name)",
-            "markers: not read from .logicx projects yet",
-            "plug-in names are the first readable text of each insert's record: they may be wrong"]
+            "sends, buses and output routing, solo, automation, and the settings of Logic's own plug-ins and "
+            "instruments (where an engine plug-in stands in for one of Logic's effects it is put in the same slot "
+            "SWITCHED OFF and at its defaults, so the chain is there to dial in but nothing invented is in the mix; "
+            "a Logic plug-in with no stand-in, and an instrument, are listed by name; third-party AUs installed here "
+            "are carried with their saved state, switched on: whether one was switched off is not read)",
+            "markers: not read from .logicx projects yet"]
+        if getattr(self, "guessed_names", False):              # only then is a name a guess, and able to be wrong
+            self.not_carried.append("some insert records do not hold the plug-in name where it is read from, so those "
+                                    "names are guessed from the text of the record: they may be wrong")
         saved = self.last_saved()
         if not any(v in saved for v in CHECKED_VERSIONS):
             self.warn.append(f"saved by {saved!r}: this reader was checked on packages saved by version "
@@ -459,3 +505,159 @@ def read(path):
     if not path.is_dir():
         raise SystemExit(f"{path.name}: a .logicx project is a folder (package)")
     return Reader(path).read()
+
+
+def _keyed(recs):
+    """Records keyed by (tag, class, group, index, sub, n): n counts records that share the rest of the key."""
+    seen, out = {}, {}
+    for r in recs:
+        k = (r.tag, r.cls, r.group, r.index, r.sub)
+        n = seen.get(k, 0)
+        seen[k] = n + 1
+        out[k + (n,)] = r
+    return out
+
+
+def au_class_info(d):
+    """A third-party AU insert's record -> (codes {type, subtype, manufacturer}, the class-info plist bytes), or None
+    (a stock plug-in, whose record holds no such property list)."""
+    i = d.find(b"<?xml")
+    j = d.find(b"</plist>", i) if i >= 0 else -1
+    if j < 0:
+        return None
+    raw = d[i:j + len(b"</plist>")]
+    try:
+        info = plistlib.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(info, dict):
+        return None
+    from hypnomix.project import als_plugins as P
+    codes = {k: P._fourcc(info.get(k, 0)) if isinstance(info.get(k), int) else "" for k in ("type", "subtype",
+                                                                                           "manufacturer")}
+    if not all(len(c) == 4 and c.isprintable() for c in codes.values()):
+        return None
+    return codes, raw
+
+
+# A plug-in insert record carries its own identity at fixed offsets, in every Logic version checked (10.6.2 and
+# 13.0, 85 records): the plug-in name in a 12-byte NUL-padded field at 0x78, so 11 characters at most. That is the
+# name LOGIC keeps, not always the full one: a third-party AU whose name is longer is cut to fit, and
+# Logic's own missing-plug-in dialog shows exactly the same cut, while Logic's own plug-ins have a short name that is not a cut at all
+# ("Space D" for Space Designer, which would be "Space Desig" if it were). So match on what is read, never on a
+# spelling worked out from the full name. Then two little-endian four-character codes,
+# the manufacturer at 0x84 and the AU type at 0x88. "EMAG" is Emagic, the maker of Logic before Apple, and marks a
+# plug-in built into Logic; those carry no class-info property list and leave the type code zero. For a third-party AU
+# both codes repeat what its property list says: checked on 8 records (the codes "iZtp" and "Roli") with no mismatch,
+# two encodings of the same fact in the same file.
+NAME_AT, VENDOR_AT, KIND_AT = 0x78, 0x84, 0x88
+NAME_LEN = 12
+STOCK_VENDOR = "EMAG"
+
+
+def _fourcc_at(d, off):
+    """The four bytes at `off` read as a little-endian four-character code, or "" if they are not printable."""
+    c = d[off:off + 4][::-1]
+    return c.decode("ascii") if len(c) == 4 and all(32 <= b < 127 for b in c) else ""
+
+
+def plugin_identity(d):
+    """An insert record -> dict(name, vendor, kind, stock, preset). `name` is "" when the field cannot be read, so the
+    caller can fall back. `kind` is the AU type code ("aufx" an effect, "aumu" an instrument) and is "" for a built-in
+    plug-in, which has no type code. Reads only."""
+    name = preset = ""
+    if len(d) >= NAME_AT + NAME_LEN:
+        raw = d[NAME_AT:NAME_AT + NAME_LEN].split(b"\x00")[0]
+        if raw and all(32 <= b < 127 for b in raw):
+            name = raw.decode("ascii")
+    if len(d) >= 0x0e:
+        raw = d[0x0e:0x4e].split(b"\x00")[0]
+        if raw and all(32 <= b < 127 for b in raw):
+            preset = raw.decode("ascii")
+    vendor = _fourcc_at(d, VENDOR_AT) if len(d) >= VENDOR_AT + 4 else ""
+    kind = _fourcc_at(d, KIND_AT) if len(d) >= KIND_AT + 4 else ""
+    return dict(name=name, vendor=vendor, kind=kind, stock=vendor == STOCK_VENDOR, preset=preset)
+
+
+# Logic's own effects that an engine plug-in stands in for. ONLY names seen in a real package are here: a key that
+# was never read off disk would never match, and inventing the spelling of one is the same mistake as inventing a
+# setting. Add a row when a package turns the name up. The stand-in is carried SWITCHED OFF and its controls are left
+# at their defaults. A few of Logic's parameters do sit at the same offsets across versions (the Compressor's ratio
+# reads the same bit pattern at +0xcc in 13.0 and in 10.6.2), but others at those offsets come back as denormal
+# rubbish, and one control out of a dozen is not a setting: a compressor with the right ratio and the engine's own
+# threshold, attack and release is still not the compressor that was in the mix. So: the right kind of plug-in, in
+# the right slot, off, ready to be dialled in -- and nothing invented in the sound.
+STOCK_STAND_INS = {
+    "Compressor": ("urn:ardour:a-comp#stereo", "ACE Compressor (stereo)"),
+    "Channel EQ": ("urn:ardour:a-eq", "ACE EQ"),
+    "Chorus": ("urn:hypnomix:chorus", "HypnoMix Chorus"),
+    "ChromaVerb": ("urn:hypnomix:reverb", "HypnoMix Reverb"),
+    # "Space D" is Space Designer: its records hold the path of the .SDIR impulse response it loads. It is a
+    # convolution reverb and the stand-in is not, so the stand-in is only the shape of the chain, nothing more.
+    "Space D": ("urn:hypnomix:reverb", "HypnoMix Reverb"),
+    "Gain": ("urn:hypnomix:utility", "Hypnomix Utility"),
+}
+METRONOME = "Klopfgeist"
+
+
+def carry_stock(x):
+    """A built-in Logic plug-in from `plugins()` -> (what the import model carries, a note or None). A plug-in with a
+    stand-in becomes dict(uri, name, ports, active=False); one without stays its name, so the report still says it was
+    there. The metronome click becomes (None, None) and is dropped."""
+    name = x["name"]
+    if name == METRONOME:
+        return None, None
+    hit = STOCK_STAND_INS.get(name)
+    if hit is None:
+        return f"{name} (a Logic plug-in with no stand-in here)", None
+    uri, label = hit
+    return (dict(uri=uri, name=label, ports={}, active=False),
+            f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
+            f"built-in plug-in are not read from this package")
+
+
+def carry_au(x):
+    """A plug-in from `plugins()` -> (what the import model carries, a note or None). An installed AU keeps its own
+    saved state, as dict(au, state, name, active). A built-in Logic plug-in goes through `carry_stock`. An AU that is
+    not installed here stays its name, with why. (None, None) means drop it."""
+    if isinstance(x, str):                                    # a name alone, from an older model
+        return x, None
+    if x.get("stock"):
+        return carry_stock(x)
+    if not isinstance(x.get("au"), dict):
+        return x["name"], None
+    from hypnomix.project import als_plugins as P
+    uid = "-".join(x["au"][k] for k in ("type", "subtype", "manufacturer"))
+    if not P.au_installed(x["au"]):
+        kind = x.get("kind") or x["au"].get("type") or ""
+        what = ", an instrument" if kind == "aumu" else ""      # no stand-in can sound like someone else's synth
+        return f"{x['name']} (AU {uid}{what}: not installed on this computer)", None
+    return dict(au=x["au"], state=x["state"], name=x["name"], active=True), None
+
+
+def ab_diff(a, b):
+    """What differs between two packages saved one change apart (the A/B way to find where a value is kept): the
+    records only one has, and for records both have, each run of changed bytes as (offset in the payload, old bytes,
+    new bytes). -> list of dicts {key, what, offset, old, new} in record order. Reads only."""
+    ra = _keyed(Reader(Path(a).expanduser().resolve()).recs)
+    rb = _keyed(Reader(Path(b).expanduser().resolve()).recs)
+    out = []
+    for k in list(ra) + [k for k in rb if k not in ra]:
+        x, y = ra.get(k), rb.get(k)
+        if x is None or y is None:
+            out.append(dict(key=k, what="only in B" if x is None else "only in A", offset=None, old=None, new=None))
+            continue
+        if x.data == y.data:
+            continue
+        if len(x.data) != len(y.data):
+            out.append(dict(key=k, what=f"length {len(x.data)} -> {len(y.data)}", offset=None, old=None, new=None))
+        n, o = min(len(x.data), len(y.data)), 0
+        while o < n:
+            if x.data[o] == y.data[o]:
+                o += 1
+                continue
+            s = o
+            while o < n and x.data[o] != y.data[o]:
+                o += 1
+            out.append(dict(key=k, what="changed", offset=s, old=x.data[s:o], new=y.data[s:o]))
+    return out

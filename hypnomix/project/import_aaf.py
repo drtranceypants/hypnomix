@@ -85,11 +85,17 @@ def read(path, media_dir=None):
         not_carried.append(f"{empty} clip(s) of zero length: not carried")
     if shapes:
         not_carried.append(f"{shapes} fade(s) with a curved shape: written as straight fades of the same length")
-    not_carried += ["tempo and meter: an AAF has none (the session is at 120 BPM 4/4; audio sits at its exact time)",
-                    "plug-ins, sends, buses and MIDI: an AAF carries audio clips only",
+    tempo = "tempo and meter: an AAF has none (the session is at 120 BPM 4/4; audio sits at its exact time)"
+    plugs = "plug-ins, sends, buses and MIDI: an AAF carries audio clips only"
+    not_carried += [tempo, plugs,
                     f"the timecode the {daw} timeline starts at: the first clip time is counted from the timeline's start"]
+    # the lines a session-info text beside the AAF can fill (import_project.add_session_info): line -> in its place
+    gaps = dict(tempo=(tempo, "tempo and time signature changes: the session-info text gives one of each (the first), "
+                              "used for the whole session; audio sits at its exact time"),
+                plugins=(plugs, "plug-in settings, sends, buses and MIDI: an AAF carries audio clips only (the "
+                                "plug-ins are listed by name from the session-info text)"))
     markers = [dict(name=m.get("name") or "marker", time=m.get("start", 0) / rate,
                     end=(m["start"] + m["length"]) / rate if m.get("length") else None) for m in data.get("markers", [])]
     return dict(name=data.get("name") or path.stem, source=path, daw=f"{daw} (AAF)", rate=rate, bpm=120.0, tempo=[],
                 num=4, den=4, markers=markers, tracks=tracks, not_carried=not_carried, warnings=[], media_dir=media,
-                tempo_assumed=True, roots=[media])
+                tempo_assumed=True, roots=[media], gaps=gaps)
