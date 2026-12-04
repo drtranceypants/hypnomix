@@ -37,7 +37,39 @@
   const PRESETS = HX.DUBSTEP_PRESETS = [
     {
       id: 'instant_dubstep',
-      label: 'Instant Dubstep (Auto)',
+      label: 'Call & Response (Auto)',
+      autoBars: 4,
+      autoKnobs: { wobble: true, wobble_res: true, vowel: true, dub_delay: true },
+      cfg: {
+        wobble: 0.80, wobble_div: '1/2', wobble_res: 0.55, wobble_shape: 'ramp_up',
+        formant: 0.54, vowel: 0.48, grit: 0.44, grit_mode: 'tube',
+        comb: 0.0, comb_hz: 165, disperser: 0.0, ott: 0.50,
+        pump: 0.58, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
+        dub_delay: 0.16, delay_div: '3/16', delay_fb: 0.44,
+        cavern: 0.0, width: 0.35, sub_weight: 0.50, mix: 1.0,
+        sub_split_hz: 105, apply_to: 'bass_only',
+        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.72, auto_return: '1&3',
+      },
+    },
+    {
+      id: 'riddim_sweeps',
+      label: 'Riddim Sweeps (Morph)',
+      autoBars: 4,
+      autoKnobs: { wobble: true, wobble_res: true, chop: true, comb: true },
+      cfg: {
+        wobble: 0.88, wobble_div: '1/8', wobble_res: 0.68, wobble_shape: 'square',
+        formant: 0.36, vowel: 0.44, grit: 0.28, grit_mode: 'tube',
+        comb: 0.18, comb_hz: 175, disperser: 0.0, ott: 0.45,
+        pump: 0.60, pump_rate: '1/2', chop: 0.18, chop_div: '1/8',
+        dub_delay: 0.18, delay_div: '3/16', delay_fb: 0.46,
+        cavern: 0.0, width: 0.35, sub_weight: 0.45, mix: 1.0,
+        sub_split_hz: 105, apply_to: 'bass_only',
+        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.82, auto_return: '1&3',
+      },
+    },
+    {
+      id: 'pass19_steady',
+      label: 'Steady Wobble (Pass 19)',
       autoBars: 4,
       autoKnobs: { wobble: true, wobble_res: true, vowel: true, dub_delay: true },
       cfg: {
@@ -48,7 +80,7 @@
         dub_delay: 0.14, delay_div: '3/16', delay_fb: 0.42,
         cavern: 0.0, width: 0.35, sub_weight: 0.50, mix: 1.0,
         sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.90, auto_rest: 0.16, auto_return: '1&3',
+        auto_pump: false, auto_last_upbeat: 0.50, auto_rest: 0.16, auto_return: '1&3',
       },
     },
     {
@@ -403,7 +435,7 @@
       clamp(+(sess() && sess().bpm) || state.bpm || 140, 60, 220),
       state.auto_pump ? 1 : 0,
       clamp(+state.auto_last_upbeat || 0.9, 0, 1),
-      clamp(+state.auto_rest || 0.22, 0, 0.85),
+      clamp(+state.auto_rest || 0.60, 0, 1),
       state.auto_return === '1' ? 1 : 0,
     ];
   }
@@ -1033,6 +1065,21 @@
           class: 'dub-pill' + (state.apply_to === t.id ? ' on' : ''),
           onclick: () => { state.apply_to = t.id; pushState(); render(); },
         }, t.label))),
+      h('div.dub-subbar-grp', null,
+        h('span.dub-subbar-lbl', {
+          title: 'Morphs any preset between Steady Bounce (0%), Call & Response (50%), and Long Drawn-Out Sweeps with sparse fast ending upbeats (100%)',
+        }, `Phrase Morph: ${state.auto_rest < 0.25 ? 'Steady' : state.auto_rest >= 0.65 ? 'Drawn Sweeps' : 'Call & Resp'} (${Math.round((+state.auto_rest || 0) * 100)}%)`),
+        h('input.dub-sub-rng', {
+          id: 'dubPhraseMorph',
+          type: 'range', min: '0', max: '1', step: '0.02', value: String(+state.auto_rest || 0),
+          title: '0% = Steady Bounce · 50% = Call & Response · 100% = Long Drawn Sweeps',
+          oninput: (e) => {
+            state.auto_rest = +e.target.value;
+            if (state.auto_rest >= 0.25 && !state.auto_pump) state.auto_pump = true;
+            pushState();
+            render();
+          },
+        })),
       h('div.dub-subbar-grp', null,
         h('span.dub-subbar-lbl', null, `Mono Sub Split: ${Math.round(state.sub_split_hz)} Hz`),
         h('input.dub-sub-rng', {

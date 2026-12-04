@@ -59,7 +59,7 @@ function dsp_params()
 		{ ["type"] = "input", name = "Host BPM",         min = 60.0, max = 220.0, default = 140.0, unit = "BPM" }, -- 26
 		{ ["type"] = "input", name = "Auto Pump",        min = 0,    max = 1,     default = 1, toggled = true }, -- 27
 		{ ["type"] = "input", name = "Auto Upbeat Push", min = 0.0,  max = 1.0,   default = 0.90 }, -- 28
-		{ ["type"] = "input", name = "Auto Rest Chance", min = 0.0,  max = 0.85,  default = 0.16 }, -- 29
+		{ ["type"] = "input", name = "Auto Rest Chance", min = 0.0,  max = 1.0,   default = 0.60 }, -- 29 (Phrase Morph: 0=Steady, 0.5=Call&Response, 1=Drawn Sweeps)
 		{ ["type"] = "input", name = "Auto Return Bars", min = 0,    max = 1,     default = 0, integer = true, scalepoints = {
 			["1/2 Bar"] = 0, ["1 Bar"] = 1
 		}}, -- 30
@@ -90,6 +90,7 @@ local cav_tog = false
 local beat_phase = 0.0
 local lfo_smooth = 0.5
 local fill_smooth = 0.0
+local pocket_smooth = 1.0
 local prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
 
 -- Flat scalar filter state (48 slots, zero allocations in dsp_run!)
@@ -118,6 +119,7 @@ function dsp_init(rate)
 	beat_phase = 0.0
 	lfo_smooth = 0.5
 	fill_smooth = 0.0
+	pocket_smooth = 1.0
 	prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
 	for i = 1, 48 do st[i] = 0.0 end
 	st[31] = 0.05
@@ -139,26 +141,74 @@ local function svf_coeff(fc, k)
 	return a1, g * a1, g * g * a1
 end
 
-local function auto_wobble_div_cpb(bpos, base_idx, push, rest, ret_bars)
+-- Continuous 4-Bar Dubstep Phrase Morph Engine (`morph` 0.0 = Steady Bounce -> 0.5 = Call & Response -> 1.0 = Long Drawn Sweeps!):
+--   morph < 0.25: Steady preset bounce (e.g. Riddim Bounce 1/8) with subtle Beat-4 turnaround
+--   0.25..0.65:   Call & Response (1/2-note slow rising swells -> Beat-3 snare pocket -> Beat-4 sparse 1/8 / 1/8T)
+--   morph >= 0.65: Long Drawn Sweeps (multi-beat 1/1 & 2-bar growing filter/formant sweeps, fast 1/8T->1/16 ONLY on ending upbeats before big downbeat!)
+local function auto_wobble_phrase(bpos, base_idx, push, morph, ret_bars)
 	local bar_num  = floor(bpos * 0.25) % 4
 	local bar_beat = bpos - floor(bpos * 0.25) * 4.0
-	if bar_beat >= 3.0 and bar_beat < 3.94 and push > 0.05 then
-		if bar_num == 3 and push > 0.65 then
-			return (bar_beat >= 3.5) and DIV_CPB[6] or DIV_CPB[5], 1.0 -- 1/8T -> 1/16 turnaround
-		elseif (bar_num == 1 or bar_num == 3) and push > 0.40 then
-			return DIV_CPB[5], 0.80 -- 1/8T triplet turnaround
+	local m = clamp(morph or 0.55, 0.0, 1.0)
+
+	-- 1. STEADY MODE (morph < 0.25): keeps the user's preset bounce (like Riddim Bounce) tight & steady!
+	if m < 0.25 then
+		if bar_num == 3 and bar_beat >= 3.0 and push > 0.35 then
+			return (bar_beat >= 3.5) and DIV_CPB[6] or DIV_CPB[5], 0.85, -1, 1.0
+		end
+		return DIV_CPB[base_idx], 0.0, -1, 1.0
+	end
+
+	-- 2. LONG DRAWN SWEEPS MODE (morph >= 0.65): huge 2-bar / 1-bar slow growing sweeps + sparse fast ending upbeats ONLY!
+	if m >= 0.65 then
+		local p2 = (bpos % 8.0) -- 2-bar (8-beat) mega-phrase!
+		if bar_num == 0 or bar_num == 1 then
+			-- Bars 1-2: 6.5 beats of slow, drawn-out growing filter/formant sweep -> 1.2 beats sparse triplet turnaround -> micro-breath!
+			if p2 < 6.5 then
+				return 0.1538, (p2 / 6.5) * 0.35, 2, 1.0  -- 1 slow continuous 6.5-beat rising sweep!
+			elseif p2 < 7.82 then
+				return (push > 0.45) and DIV_CPB[5] or DIV_CPB[4], 0.85, 1, 1.0 -- occasional fast 1/8T upbeat wobble!
+			else
+				return DIV_CPB[5], 0.85, 1, 0.16          -- crisp micro-breath right before Bar 3 downbeat!
+			end
 		else
-			return DIV_CPB[4], 0.45 -- 1/8 double-wub
+			-- Bars 3-4: 5.5 beats of deep drawn-out growing sweep -> Beat 3 build -> 1/8T->1/16 BIG ending upbeat -> pre-drop breath!
+			if p2 < 5.5 then
+				return 0.1818, (p2 / 5.5) * 0.40, 2, 1.0  -- 5.5-beat drawn-out rising sweep!
+			elseif p2 < 6.5 then
+				return DIV_CPB[3], 0.35, 1, 0.60          -- Beat 3 snare pocket
+			elseif p2 < 7.25 then
+				return DIV_CPB[5], 0.90, 1, 1.0           -- ending upbeat 1/8T triplet growl!
+			elseif p2 < 7.84 then
+				return (push > 0.55) and DIV_CPB[6] or DIV_CPB[5], 1.0, 1, 1.0 -- fast 1/16 roll + dub throw!
+			else
+				return DIV_CPB[6], 1.0, 1, 0.12           -- pre-drop micro-breath right before Bar 1 BIG downbeat!
+			end
 		end
 	end
-	if bar_beat < 1.0 then
-		return (ret_bars >= 0.5 and bar_num == 0) and DIV_CPB[2] or DIV_CPB[3], 0.0
+
+	-- 3. CALL & RESPONSE MODE (0.25 <= morph < 0.65): slow 1/2 & 1/1 growing downbeat sweeps + sparse Beat-4 fast wobbles!
+	if bar_num == 0 then
+		if bar_beat < 2.0 then return DIV_CPB[2], 0.0, 2, 1.0 end
+		if bar_beat < 3.0 then return DIV_CPB[3], 0.0, 1, 0.55 end
+		if bar_beat < 3.5 then return DIV_CPB[3], 0.15, 1, 0.80 end
+		return DIV_CPB[4], 0.40, 1, 1.0
+	elseif bar_num == 1 then
+		if bar_beat < 2.0 then return DIV_CPB[2], 0.0, 0, 1.0 end
+		if bar_beat < 3.0 then return DIV_CPB[3], 0.0, 1, 0.60 end
+		if bar_beat >= 3.90 and push > 0.35 then return DIV_CPB[5], 0.80, 1, 0.20 end
+		if push > 0.35 then return DIV_CPB[5], 0.72, 1, 1.0 end
+		return DIV_CPB[4], 0.45, 1, 1.0
+	elseif bar_num == 2 then
+		if bar_beat < 2.5 then return DIV_CPB[1], 0.22, 2, 1.0 end
+		if bar_beat < 3.5 then return DIV_CPB[3], 0.0, 1, 0.50 end
+		return DIV_CPB[4], 0.45, 1, 1.0
+	else
+		if bar_beat < 2.0 then return DIV_CPB[2], 0.15, 2, 1.0 end
+		if bar_beat < 3.0 then return DIV_CPB[4], 0.45, 1, 0.80 end
+		if bar_beat < 3.5 then return (push > 0.35) and DIV_CPB[5] or DIV_CPB[4], 0.85, 1, 1.0 end
+		if bar_beat < 3.86 then return (push > 0.60) and DIV_CPB[6] or DIV_CPB[5], 1.0, 1, 1.0 end
+		return DIV_CPB[6], 1.0, 1, 0.14
 	end
-	if bar_beat < 2.0 then
-		if bar_num == 2 and push > 0.55 then return DIV_CPB[5], 0.40 end
-		return DIV_CPB[clamp(base_idx, 3, 5)], 0.15
-	end
-	return DIV_CPB[clamp(base_idx, 3, 5)], 0.10
 end
 
 local function read_params(ctrl)
@@ -190,18 +240,18 @@ local function read_params(ctrl)
 	P.bpm       = clamp(ctrl[26] or 140.0, 60.0, 220.0)
 	P.auto_on   = (ctrl[27] or 1) >= 0.5
 	P.auto_push = clamp(ctrl[28] or 0.90, 0.0, 1.0)
-	P.auto_rest = clamp(ctrl[29] or 0.16, 0.0, 0.85)
+	P.auto_rest = clamp(ctrl[29] or 0.60, 0.0, 1.0)
 	P.auto_ret  = clamp(ctrl[30] or 0.0,  0.0, 1.0)
 	if time ~= nil then
 		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then P.bpm = time.tempo end
 		if time.beat ~= nil and time.beat_end ~= nil and time.beat_end > time.beat then beat_phase = time.beat end
 	end
-	C.ba1, C.ba2, C.ba3 = svf_coeff(460.0, 2.0)   -- EXACT ZERO-RIPPLE LR2 crossover (460 Hz): Bass+Low-Mid (<460 Hz) vs Clean Vocals & Snare Snap (>460 Hz)!
+	C.ba1, C.ba2, C.ba3 = svf_coeff(380.0, 2.0)   -- EXACT ZERO-RIPPLE LR2 crossover (380 Hz): Bass (<380 Hz) vs 100% Clean Vocals & Snare (>380 Hz)!
 	C.sa1, C.sa2, C.sa3 = svf_coeff(P.sub_hz, 2.0) -- exact LR2 mono sub split
-	C.ha1, C.ha2, C.ha3 = svf_coeff(135.0, 1.4142) -- 135 Hz HP on growl harmonics
+	C.ha1, C.ha2, C.ha3 = svf_coeff(155.0, 1.4142) -- 155 Hz HP on growl harmonics (separates mono sub cleanly!)
 	C.va1, C.va2, C.va3 = svf_coeff(1750.0, 0.90)  -- center-vocal activity detector & dynamic vocal-pocket notch
-	C.ca1, C.ca2, C.ca3 = svf_coeff(2800.0, 1.4142) -- 2.8 kHz warm anti-fizz ceiling
-	C.pa1, C.pa2, C.pa3 = svf_coeff(175.0, 1.35)   -- dynamic LFO-tracked 175 Hz punch
+	C.ca1, C.ca2, C.ca3 = svf_coeff(3200.0, 1.4142) -- 3.2 kHz glossy ceiling (lets crisp Riddim upbeat bite shine, zero harsh fizz!)
+	C.pa1, C.pa2, C.pa3 = svf_coeff(245.0, 1.15)   -- 245 Hz mud-scoop BP on growl (carves out 200-350 Hz boxiness!)
 	C.comb_d = floor(clamp(srate / P.comb_hz, 16.0, COMB_MAX - 4.0))
 	C.dly_d  = floor(clamp((60.0 / P.bpm) * DLY_BEATS[P.dly_di] * srate, 64.0, DLY_MAX - 4.0))
 	C.disp_a = 0.28 + P.disp_m * 0.44
@@ -211,51 +261,56 @@ local function read_params(ctrl)
 end
 
 local function eval_block(blk)
-	local cpb, fill_tgt
+	local cpb, fill_tgt, shape_ov, pocket_tgt
 	if P.auto_on then
-		cpb, fill_tgt = auto_wobble_div_cpb(beat_phase, P.wob_rate, P.auto_push, P.auto_rest, P.auto_ret)
+		cpb, fill_tgt, shape_ov, pocket_tgt = auto_wobble_phrase(beat_phase, P.wob_rate, P.auto_push, P.auto_rest, P.auto_ret)
 	else
-		cpb, fill_tgt = DIV_CPB[P.wob_rate], 0.0
+		cpb, fill_tgt, shape_ov, pocket_tgt = DIV_CPB[P.wob_rate], 0.0, -1, 1.0
 	end
 	fill_smooth = fill_smooth + 0.18 * (fill_tgt - fill_smooth)
+	pocket_smooth = pocket_smooth + 0.16 * (pocket_tgt - pocket_smooth)
 
 	local lfo_ph = (beat_phase * cpb) % 1.0
+	local eff_shape = (shape_ov >= 0) and shape_ov or P.wob_shape
 	local raw_lfo
-	if P.wob_shape == 0 then
+	if eff_shape == 0 then
 		raw_lfo = 0.5 - 0.5 * cos(TWO_PI * lfo_ph)
-	elseif P.wob_shape == 1 then
+	elseif eff_shape == 1 then
 		-- Smooth-attack snappy dubstep WUB (10% cosine attack -> zero clicks, crisp exponential snap down)
 		raw_lfo = (lfo_ph < 0.10) and (0.5 - 0.5 * cos(PI * (lfo_ph * 10.0))) or (((1.0 - lfo_ph) * 1.111) ^ 1.85)
-	elseif P.wob_shape == 2 then
-		raw_lfo = (lfo_ph > 0.90) and (0.5 + 0.5 * cos(PI * ((lfo_ph - 0.90) * 10.0))) or ((lfo_ph * 1.111) ^ 1.85)
+	elseif eff_shape == 2 then
+		-- Slow growing dubstep filter swell (smooth exponential rise 0 -> 1 across the downbeat, soft 10% release!)
+		raw_lfo = (lfo_ph > 0.90) and (0.5 + 0.5 * cos(PI * ((lfo_ph - 0.90) * 10.0))) or ((lfo_ph * 1.111) ^ 1.55)
 	else
 		if lfo_ph < 0.06 then raw_lfo = lfo_ph * 16.667
 		elseif lfo_ph < 0.44 then raw_lfo = 1.0
 		elseif lfo_ph < 0.50 then raw_lfo = 1.0 - (lfo_ph - 0.44) * 16.667
 		else raw_lfo = 0.0 end
 	end
-	lfo_smooth = lfo_smooth + 0.38 * (raw_lfo - lfo_smooth)
+	lfo_smooth = lfo_smooth + 0.36 * (raw_lfo - lfo_smooth)
 	local lfo_01 = lfo_smooth
 
-	-- Glossy 24 dB/oct (2-stage) Analog Resonant Wobble (150 Hz -> 2500 Hz, musical Q!)
+	-- Glossy 24 dB/oct Resonant Wobble (dramatic drawn sweeps + razor-sharp Riddim bite on fast ending-upbeat fills!)
 	local eff_wob = P.wobble * P.mix_wet
-	local wob_fc = clamp(150.0 * (16.5 ^ ((1.0 - eff_wob) * 0.35 + eff_wob * lfo_01)), 130.0, 2700.0)
-	C.wa1, C.wa2, C.wa3 = svf_coeff(wob_fc, 1.30 - P.wob_res * 0.78)
-	C.bp_mix = 0.35 + P.wob_res * 0.52
+	local fill_lift = 1.0 + fill_smooth * 0.55
+	local wob_fc = clamp(150.0 * (19.0 ^ ((1.0 - eff_wob) * 0.25 + eff_wob * lfo_01)) * fill_lift, 135.0, 3300.0)
+	C.wa1, C.wa2, C.wa3 = svf_coeff(wob_fc, 1.12 - P.wob_res * 0.72)
+	C.bp_mix = 0.50 + P.wob_res * 0.58 + fill_smooth * 0.38
 
-	-- Expressive LFO-Synced Vowel/Throat Formant Sweep (580 Hz -> 2150 Hz = real dubstep "YOY-WAH" teeth without fizz!)
-	local vpos = clamp(P.vowel * 0.25 + lfo_01 * 0.75 * eff_wob, 0.0, 1.0)
-	C.fa1, C.fa2, C.fa3 = svf_coeff(580.0 * (3.7 ^ vpos), 0.38)
+	-- Expressive LFO-Synced Vowel/Throat Formant Sweep (520 -> 2550 Hz, extra sharp on ending-upbeat fills!)
+	local vpos = clamp(P.vowel * 0.20 + lfo_01 * 0.80 * eff_wob, 0.0, 1.0)
+	C.fa1, C.fa2, C.fa3 = svf_coeff(520.0 * (4.9 ^ vpos), 0.30)
 	C.lfo_01 = lfo_01
+	C.fill_sm = fill_smooth
 
 	-- Tight Half-Time Sidechain Pump (cleans space on Beat 1 kick & Beat 3 snare!)
 	local duck = 1.0
 	local eff_pump = P.pump_amt * P.mix_wet
 	if eff_pump > 0.01 then
 		local pp = (beat_phase * PUMP_MULT[P.pump_ri]) % 1.0
-		local u = clamp((pp - 0.028) * 3.8, 0.0, 1.0)
-		local env = (pp < 0.028) and (0.5 + 0.5 * cos(PI * (pp * 35.7))) or (u * u)
-		duck = (1.0 - eff_pump * 0.85) + (eff_pump * 0.85) * env
+		local u = clamp((pp - 0.035) * 3.4, 0.0, 1.0)
+		local env = (pp < 0.035) and (0.5 + 0.5 * cos(PI * (pp * 28.57))) or (u * u)
+		duck = (1.0 - eff_pump * 0.90) + (eff_pump * 0.90) * env
 	end
 
 	local chop_g = 1.0
@@ -264,21 +319,21 @@ local function eval_block(blk)
 		chop_g = (cph < (0.55 - P.chop_m * 0.20)) and 1.0 or (1.0 - P.chop_m * P.mix_wet * 0.85)
 	end
 
-	-- Singing 12 dB/oct Resonant Wobble on <460 Hz Bass+Low-Mid band (95 Hz -> 950 Hz = translates on MacBook & studio monitors!)
-	local m_fc = clamp(95.0 * (10.0 ^ ((1.0 - eff_wob) * 0.32 + eff_wob * lfo_01)), 85.0, 1050.0)
-	C.mwa1, C.mwa2, C.mwa3 = svf_coeff(m_fc, 1.08 - P.wob_res * 0.58)
-	C.mbp = 0.40 + P.wob_res * 0.50
+	-- Singing 12 dB/oct Resonant Wobble on <380 Hz Bass band (85 Hz -> 720 Hz = clean sub/bass movement, zero vocal mud!)
+	local m_fc = clamp(85.0 * (8.5 ^ ((1.0 - eff_wob) * 0.30 + eff_wob * lfo_01)), 80.0, 820.0)
+	C.mwa1, C.mwa2, C.mwa3 = svf_coeff(m_fc, 1.15 - P.wob_res * 0.52)
+	C.mbp = 0.32 + P.wob_res * 0.42
 
-	-- Deep, unmistakable dubstep rhythmic groove envelope (0.10 trough -> 1.0 peak!)
-	local wob_env = (0.10 + 0.90 * (lfo_01 ^ 0.90)) * duck * chop_g
-	-- Clean, punchy midrange growl harmonic layer (400 Hz - 1.8 kHz, dynamically vocal-notched!)
-	local tgt_wob = eff_wob * (1.58 + P.ott_m * 0.52 + fill_smooth * 0.32) * wob_env
-	-- Stereo Side channel (pads/synths) carves cleanly in troughs so the wobble breathes!
-	local tgt_side = (P.apply_to == 0) and 1.0 or ((1.0 - eff_wob * 0.78 * (1.0 - wob_env)) * (0.34 + 0.66 * duck) * chop_g)
-	-- <460 Hz Bass+Low-Mid band pulses cleanly from -16 dB (trough) to 0 dB (peak)!
-	local tgt_sub = (1.0 - eff_wob * 0.84 * (1.0 - wob_env)) * (0.36 + 0.64 * duck) * chop_g
-	-- >460 Hz Center Vocal & Snare stays 100% pristine & open!
-	C.mid_g = (1.0 - eff_pump * 0.12 * (1.0 - duck)) * (1.0 - P.chop_m * P.mix_wet * 0.86 * (1.0 - chop_g))
+	-- Clean, unmistakable rhythmic groove envelope (keeps 245 Hz scoop & 90% drum sidechain!)
+	local wob_env = (0.06 + 0.94 * (lfo_01 ^ 0.92)) * duck * chop_g * pocket_smooth
+	-- Bold, dramatic sweep presence + +4 dB sharp Riddim bite on sparse fast ending-upbeat fills!
+	local tgt_wob = eff_wob * (1.35 + P.ott_m * 0.45 + fill_smooth * 0.75) * wob_env
+	-- Dip stereo Side pads cleanly whenever the bass sweep opens up so vocals + sweeps NEVER fight!
+	local tgt_side = (P.apply_to == 0) and 1.0 or ((1.0 - eff_wob * 0.48 * lfo_01 * pocket_smooth) * (0.42 + 0.58 * duck) * chop_g)
+	-- <380 Hz Bass band pulses cleanly in sync with the sweeps & upbeat fills!
+	local tgt_sub = (1.0 - eff_wob * 0.78 * (1.0 - wob_env)) * (0.38 + 0.62 * duck) * chop_g
+	-- >380 Hz Center Vocal & Snare stays 100% pristine & open!
+	C.mid_g = (1.0 - eff_pump * 0.08 * (1.0 - duck)) * (1.0 - P.chop_m * P.mix_wet * 0.55 * (1.0 - chop_g))
 	-- Side-channel resonant wobble cutoff (240 Hz -> 4200 Hz)
 	local s_fc = clamp(240.0 * (17.0 ^ ((1.0 - eff_wob) * 0.40 + eff_wob * lfo_01)), 180.0, 4600.0)
 	C.swa1, C.swa2, C.swa3 = svf_coeff(s_fc, 1.15 - P.wob_res * 0.65)
@@ -352,14 +407,14 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[7] = 2.0 * v1 - st[7]; st[8] = 2.0 * v2 - st[8]
 			local sub_m = 0.5 * (sub_l + v2)
 
-			-- 2. Razor-Sharp Kick / Snare Transient Detector (high threshold 1.38 so ONLY real drum hits trigger, never sustained chords!)
+			-- 2. Aggressive Kick / Snare Transient Sidechain -> carves space so every kick & snare SNAPS above the sweeps!
 			local mag = abs(rl) + abs(rr)
-			st[29] = st[29] + ((mag > st[29]) and 0.14 or 0.006) * (mag - st[29])
-			st[30] = st[30] + 0.0012 * (mag - st[30])
-			local raw_hit = clamp((st[29] - st[30] * 1.38) * 4.5, 0.0, 1.0)
-			st[44] = st[44] + ((raw_hit > st[44]) and 0.08 or 0.004) * (raw_hit - st[44])
+			st[29] = st[29] + ((mag > st[29]) and 0.16 or 0.0045) * (mag - st[29])
+			st[30] = st[30] + 0.0010 * (mag - st[30])
+			local raw_hit = clamp((st[29] - st[30] * 1.28) * 5.2, 0.0, 1.0)
+			st[44] = st[44] + ((raw_hit > st[44]) and 0.09 or 0.0032) * (raw_hit - st[44])
 			local drum_hit = st[44]
-			local drum_duck = 1.0 - drum_hit * 0.55
+			local drum_duck = 1.0 - drum_hit * 0.90
 
 			-- 2b. Center-Vocal Activity Detector (1.75 kHz Mid BP) -> drives dynamic vocal-band NOTCH (keeps low-mid body 100%!)
 			local mid_s = 0.5 * (rl + rr)
@@ -404,10 +459,10 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[17] = 2.0 * v1 - st[17]; st[18] = 2.0 * v2 - st[18]
 			xm = xm - 1.4142 * v1 - v2
 
-			-- Dynamic LFO-tracked 175 Hz punch (only blooms on wobble peak -> zero static low-mid mud!)
+			-- 245 Hz low-mid mud scoop on the growl layer -> eliminates 200-350 Hz boxiness & keeps vocals crystal clear!
 			v3 = xm - st[20]; v1 = C.pa1 * st[19] + C.pa2 * v3; v2 = st[20] + C.pa2 * st[19] + C.pa3 * v3
 			st[19] = 2.0 * v1 - st[19]; st[20] = 2.0 * v2 - st[20]
-			xm = xm + v1 * (0.28 * C.lfo_01)
+			xm = xm - v1 * 0.42
 
 			-- 5. Glossy 24 dB/oct (2-stage cascaded) Resonant ZDF-SVF Wobble Sweep (150 Hz -> 2500 Hz)
 			v3 = xm - st[10]; v1 = C.wa1 * st[9] + C.wa2 * v3; v2 = st[10] + C.wa2 * st[9] + C.wa3 * v3
@@ -444,8 +499,10 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				comb_l[comb_idx] = xl + cl * C.cfb
 				comb_r[comb_idx] = xr + cr * C.cfb
 				comb_idx = comb_idx + 1; if comb_idx > COMB_MAX then comb_idx = 1 end
-				xl = xl + cl * (P.comb_m * P.mix_wet * 0.32)
-				xr = xr + cr * (P.comb_m * P.mix_wet * 0.32)
+				-- Metallic Riddim comb pops sharply on sparse fast ending-upbeat fills, stays clean on long sweeps!
+				local cmix = P.comb_m * P.mix_wet * (0.24 + 0.56 * C.fill_sm)
+				xl = xl + cl * cmix
+				xr = xr + cr * cmix
 			end
 			if do_disp then
 				v1 = -C.disp_a * xl + st[34]; st[34] = xl + C.disp_a * v1
@@ -484,18 +541,19 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[45] = 2.0 * v1 - st[45]; st[46] = 2.0 * v2 - st[46]
 			local wob_br = v2 + v1 * C.mbp
 
-			local low_env = drum_hit * 0.82 + (1.0 - drum_hit * 0.82) * cs
-			local low_l = (bl0 * (1.0 - P.wobble * P.mix_wet * 0.85) + wob_bl * (P.wobble * P.mix_wet * 0.85)) * low_env
-			local low_r = (br0 * (1.0 - P.wobble * P.mix_wet * 0.85) + wob_br * (P.wobble * P.mix_wet * 0.85)) * low_env
+			local low_env = drum_hit * 0.88 + (1.0 - drum_hit * 0.88) * cs
+			local wob_wet = P.wobble * P.mix_wet * 0.82 * (1.0 - drum_hit * 0.85)
+			local low_l = (bl0 * (1.0 - wob_wet) + wob_bl * wob_wet) * low_env
+			local low_r = (br0 * (1.0 - wob_wet) + wob_br * wob_wet) * low_env
 
-			local hm = 0.5 * (hl0 + hr0) * C.mid_g * (1.0 + drum_hit * 0.12 * P.mix_wet)
+			local hm = 0.5 * (hl0 + hr0) * C.mid_g * (1.0 + drum_hit * 0.18 * P.mix_wet)
 			local hs = 0.5 * (hl0 - hr0)
 			v3 = hs - st[39]; v1 = C.swa1 * st[38] + C.swa2 * v3; v2 = st[39] + C.swa2 * st[38] + C.swa3 * v3
 			st[38] = 2.0 * v1 - st[38]; st[39] = 2.0 * v2 - st[39]
 			local wob_hs = (v2 + v1 * 0.25) * csd
-			local dry_side = hs * (1.0 - P.wobble * P.mix_wet * 0.68) + wob_hs * (P.wobble * P.mix_wet * 0.68)
-			local bl = low_l + (hm + dry_side) + gl * 1.12
-			local br = low_r + (hm - dry_side) + gr * 1.12
+			local dry_side = hs * (1.0 - P.wobble * P.mix_wet * 0.65) + wob_hs * (P.wobble * P.mix_wet * 0.65)
+			local bl = low_l + (hm + dry_side) + gl * 1.15
+			local br = low_r + (hm - dry_side) + gr * 1.15
 
 			-- 10. Growl + Side-Synth Dub Throw Delay & Cavern Reverb (works even in bass-less breakdowns!)
 			if do_dly then
