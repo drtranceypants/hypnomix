@@ -335,7 +335,10 @@
     if (!s) return null;
     if (busId === 'master') return s.master;
     const re = busId === 'bass' ? /bass|sub|808/i : busId === 'drums' ? /drum|perc|kick/i : /music|synth|inst/i;
-    const match = (s.tracks || []).find(t => t && !t.isMaster && re.test(t.name || ''));
+    const tracks = (s.tracks || []).filter(t => t && !t.isMaster && re.test(t.name || ''));
+    // Prefer an unmuted group/bus or unmuted audio track over a muted track
+    const active = tracks.filter(t => !t.mute);
+    const match = active.find(t => t.isGroup || /bus|group/i.test(t.name || '')) || active[0] || tracks[0];
     return match || s.master;
   }
 
@@ -449,6 +452,15 @@
       }
       let here = chain.find(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME));
       let pIdx = here && typeof here.index === 'number' ? here.index : null;
+      // Auto-upgrade outdated HypnoMix Dubstep Lua script instances saved in older sessions!
+      if (pIdx != null && here && here.uniqueId && found.uniqueId && here.uniqueId !== found.uniqueId) {
+        try {
+          await HX.mcp.call('plugin_remove', { id: tr.id, pluginIndex: pIdx });
+          pIdx = null;
+          here = null;
+          if (HX.toast) HX.toast(`Dubstep Mode: upgraded ${PLUGIN_NAME} DSP on ${tr.name}`, 2400);
+        } catch (_) {}
+      }
       if (pIdx == null) {
         let a;
         try {
@@ -468,6 +480,7 @@
       }
       if (pIdx != null) {
         link.trackId = tr.id;
+        link.trackName = tr.name || state.bus;
         link.pluginIndex = pIdx;
         link.sent = {};
         state.connected = true;
@@ -922,7 +935,7 @@
           style: { cursor: state.connected ? 'default' : 'pointer' },
           title: !state.enabled ? 'Turn Dubstep ON to link HypnoMix Dubstep to the live engine' : (state.connected ? `Connected to ${PLUGIN_NAME}` : 'Click to link HypnoMix Dubstep to the live engine'),
           onclick: () => { if (!state.enabled) setEnabled(true); else if (!state.connected) attachToEngine(); },
-        }, !state.enabled ? 'Bypassed (OFF)' : (state.connected ? `Linked · ${PLUGIN_NAME}` : 'Click to Link Engine')),
+        }, !state.enabled ? 'Bypassed (OFF)' : (state.connected ? `Linked · ${link.trackName || state.bus}` : 'Click to Link Engine')),
         h('select.dj-preset-sel', {
           id: 'dubPresetSel',
           'aria-label': 'Dubstep Preset',
