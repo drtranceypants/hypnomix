@@ -181,6 +181,25 @@ class FixtureTest(unittest.TestCase):
         self.assertIsNone(next(t for t in got["tracks"] if t["name"] == "Audio 2").get("output"))
         self.assertTrue([w for w in got["warnings"] if "not a track row of its own" in w])
 
+    @need_fixtures
+    def test_an_aux_send_does_not_shift_the_offsets_this_reader_reads(self):
+        # A send grows the source strip's AuCO by 36 bytes, inserted at +0x98 -- BELOW every field this reader
+        # reads (the last is the fader at +0x74), so none of them moves. (@0x84 also flips 0 -> 1 on the strip that
+        # has the send; nothing is read there.) auxsend-B is auxsend-A with one send on Audio 1 (strip 0), no other
+        # change. Moving the two routing offsets into the inserted block turns both of these red.
+        a = import_logic.Reader(FIXTURES / "auxsend-A.logicx").strips()
+        b = import_logic.Reader(FIXTURES / "auxsend-B.logicx").strips()
+        self.assertEqual(a[0], b[0])
+
+    @need_fixtures
+    def test_an_aux_send_is_not_mistaken_for_output_routing(self):
+        # The send leaves the track's own output alone, so no track becomes a bus and nothing is routed or warned
+        # about: a send is reported as not carried, which is a separate line.
+        got = self.read("auxsend-B.logicx")
+        self.assertEqual([t["name"] for t in got["tracks"] if t["kind"] == "bus"], [])
+        self.assertFalse([t for t in got["tracks"] if t.get("output")])
+        self.assertFalse([w for w in got["warnings"] if "feed a bus" in w])
+
 
 class MasterStripTest(Base):
     """An environment object's mixer strip number is a u16. Read as one byte the master's number (269 and 322 in the
