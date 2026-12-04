@@ -2262,10 +2262,12 @@ button { cursor: default; }
 .mx-row, .mx-strips { display: flex; align-items: stretch; min-height: 100%; height: auto; min-width: 100%; width: fit-content; }
 .strip { flex: 1 1 0px; min-width: 96px; min-height: 100%; height: auto; overflow-x: hidden; overflow-y: visible; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; container-type: inline-size; }
 .strip.master { flex: 1.08 1 0px; min-width: 108px; margin-left: 0; border-left: 2px solid var(--line2); }
-.view-mixer.mx-fit .mx-row { width: 100%; min-width: 100%; }
+.view-mixer.mx-fit .mx-row,
+.view-mixer.mx-fit .mx-strips { width: 100%; min-width: 100%; }
 .view-mixer.mx-fit .strip { flex: 1 1 0px; min-width: 48px; }
 .view-mixer.mx-fit .strip.master { flex: 1.06 1 0px; min-width: 56px; }
-.view-mixer.fixed-w .mx-row { min-width: 0; width: max-content; }
+.view-mixer.fixed-w .mx-row,
+.view-mixer.fixed-w .mx-strips { min-width: 0; width: max-content; }
 .view-mixer.fixed-w .strip { flex: 0 0 var(--mx-strip-w, 128px); width: var(--mx-strip-w, 128px); min-width: 0; }
 .view-mixer.fixed-w .strip.master { flex: 0 0 calc(var(--mx-strip-w, 128px) + 12px); width: calc(var(--mx-strip-w, 128px) + 12px); min-width: 0; }
 .strip.sel { background: var(--bg2); }

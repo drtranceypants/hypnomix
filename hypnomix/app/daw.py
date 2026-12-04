@@ -1882,6 +1882,8 @@ class Engine:
             return False
         if max_age and time.time() - self._eseen < max_age:
             return self.edirty
+        if not self.dirty and time.time() - getattr(self, "_saved_at", 0.0) < 2.5:
+            return False
         saves = self._saves
         value = None
         try:
@@ -1918,6 +1920,11 @@ class Engine:
         if r.get("isError"):
             raise RuntimeError(((r.get("content") or [{}])[0].get("text")) or "the engine could not save the session")
         with self.lock:
+            self.dirty = False
+            self.edirty = False
+            self._eseen = time.time()
+            self._saved_at = self._eseen
+            self._saves += 1
             rn = getattr(self, "_recovery_notice", "")
             if self.notice == LOST_NOTICE or (rn and self.notice == rn):
                 self.notice = ""
