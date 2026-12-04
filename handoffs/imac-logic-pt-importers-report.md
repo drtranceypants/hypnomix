@@ -100,6 +100,7 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
 ## Gaps (not done, and why)
 
 1. **1A (region gain, fades, solo, markers) and 2A (automation): no offsets.**
+   - **Corrected 2026-12-04:** region gain, both fades and solo were since found and are carried (commit 46e1cd2) -- measured on the real version 13.0 A/B pairs in `~/logic-ab-fixtures`. Markers and automation are still unread. The rest of this item stands.
    - These values can only be found from A/B package pairs made in the program.
    - GUI scripting it from here failed: the `osascript` UI-scripting probe hung all three times (killed after 8, 20
      and 15 s), so no pairs were made.
