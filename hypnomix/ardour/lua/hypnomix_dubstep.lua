@@ -93,9 +93,10 @@ local fill_smooth = 0.0
 local pocket_smooth = 1.0
 local prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
 
--- Flat scalar filter state (48 slots, zero allocations in dsp_run!)
+-- Flat scalar filter state (56 slots, zero allocations in dsp_run!)
 local st = {}
-for i = 1, 48 do st[i] = 0.0 end
+for i = 1, 56 do st[i] = 0.0 end
+local sr_cnt, sr_hold = 0, 0.0
 local P = {}
 local C = {}
 
@@ -121,8 +122,9 @@ function dsp_init(rate)
 	fill_smooth = 0.0
 	pocket_smooth = 1.0
 	prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
-	for i = 1, 48 do st[i] = 0.0 end
+	for i = 1, 56 do st[i] = 0.0 end
 	st[31] = 0.05
+	sr_cnt, sr_hold = 0, 0.0
 end
 
 local function clamp(x, lo, hi)
@@ -439,16 +441,35 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[32] = st[32] + 0.002 * (am - st[32])
 			local oct1 = am - st[32] -- clean in-key 2nd/4th harmonic octave
 
-			-- Warm, thick fundamental + octave blend (ZERO static-y fizz!)
+			-- Warm, thick fundamental + octave blend -> 4 iconic Dubstep synthesis modes!
 			local xm = nm * 0.85 + oct1 * (0.68 + P.grit * 0.45)
+			-- 4-stage cascaded Phase Disperser BEFORE saturation (like Kilohearts Disperser -> oily liquid "laser-whip" Riddim/Color Bass transient!)
+			if do_disp then
+				local da = C.disp_a
+				local d1 = -da * xm + st[49]; st[49] = xm + da * d1
+				local d2 = -da * d1 + st[50]; st[50] = d1 + da * d2
+				local d3 = -da * d2 + st[51]; st[51] = d2 + da * d3
+				local d4 = -da * d3 + st[52]; st[52] = d3 + da * d4
+				xm = xm + (d4 - xm) * (P.disp_m * P.mix_wet * 0.88)
+			end
 			if P.grit_mode == 1 then
-				xm = sin(clamp(xm * C.synth_drive * 0.62, -2.2, 2.2)) * 0.85
+				-- Self-FM Metallic Tearout Wavefold (Excision / Svdden Death metallic growl!)
+				local dr = clamp(xm * C.synth_drive * 0.72, -2.8, 2.8)
+				xm = sin(dr + sin(dr * 2.0) * (0.55 + P.grit * 0.65)) * 0.86
 			elseif P.grit_mode == 2 then
-				xm = soft_tanh(xm * C.synth_drive * 1.15 + 0.16) - 0.14
+				-- Tight Punchy Hard Clip
+				xm = soft_tanh(xm * C.synth_drive * 1.25 + 0.18) - 0.16
 			elseif P.grit_mode == 3 then
-				local stp = 9.0 + (1.0 - P.grit) * 18.0
-				xm = floor(soft_tanh(xm * C.synth_drive) * stp + 0.5) / stp
+				-- True Sample-and-Hold Downsampling / Redux (Skrillex "YoI" digital vocal spit!)
+				local sr_div = floor(4.0 + P.grit * 10.0) -- 4..14 samples (~3.4..12 kHz effective rate)
+				sr_cnt = sr_cnt + 1
+				if sr_cnt >= sr_div then
+					sr_cnt = 0
+					sr_hold = soft_tanh(xm * C.synth_drive * 1.1)
+				end
+				xm = soft_tanh(xm * C.synth_drive) * 0.35 + sr_hold * 0.65
 			else
+				-- Smooth Analog Tube Growl (warm even + odd harmonics)
 				xm = soft_tanh(xm * C.synth_drive + 0.20) - 0.18
 			end
 			local gate = clamp(st[31] * 26.0, 0.0, 1.0) * (0.45 + in_lvl * 1.85)
@@ -491,24 +512,21 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[27] = 2.0 * v1 - st[27]; st[28] = 2.0 * v2 - st[28]
 			xm = v2
 
-			-- Optional Comb & Disperser
+			-- Dual Harmonic Comb Resonator (Root + Perfect Fifth + upward pitch bend on fills -> Riddim metallic squeak & Virtual Riot Color Bass!)
 			local xl, xr = xm, xm
 			if do_comb then
-				local rd = comb_idx - C.comb_d; if rd < 1 then rd = rd + COMB_MAX end
-				local cl, cr = comb_l[rd], comb_r[rd]
+				local d_root = floor(clamp(C.comb_d * (1.0 - C.fill_sm * 0.14), 16.0, COMB_MAX - 4.0))
+				local d_fifth = floor(clamp(d_root * 0.6667, 12.0, COMB_MAX - 4.0))
+				local rd1 = comb_idx - d_root; if rd1 < 1 then rd1 = rd1 + COMB_MAX end
+				local rd2 = comb_idx - d_fifth; if rd2 < 1 then rd2 = rd2 + COMB_MAX end
+				local cl = comb_l[rd1] * 0.72 + comb_l[rd2] * 0.38
+				local cr = comb_r[rd1] * 0.72 + comb_r[rd2] * 0.38
 				comb_l[comb_idx] = xl + cl * C.cfb
 				comb_r[comb_idx] = xr + cr * C.cfb
 				comb_idx = comb_idx + 1; if comb_idx > COMB_MAX then comb_idx = 1 end
-				-- Metallic Riddim comb pops sharply on sparse fast ending-upbeat fills, stays clean on long sweeps!
-				local cmix = P.comb_m * P.mix_wet * (0.24 + 0.56 * C.fill_sm)
+				local cmix = P.comb_m * P.mix_wet * (0.28 + 0.52 * C.fill_sm)
 				xl = xl + cl * cmix
 				xr = xr + cr * cmix
-			end
-			if do_disp then
-				v1 = -C.disp_a * xl + st[34]; st[34] = xl + C.disp_a * v1
-				xl = xl + (v1 - xl) * (P.disp_m * P.mix_wet * 0.60)
-				v2 = -C.disp_a * xr + st[35]; st[35] = xr + C.disp_a * v2
-				xr = xr + (v2 - xr) * (P.disp_m * P.mix_wet * 0.60)
 			end
 
 			-- Zero-comb-artifact allpass stereo spreader ONLY on upper growl harmonics (100% mono-compatible!)
