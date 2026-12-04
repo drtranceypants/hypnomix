@@ -382,6 +382,43 @@ class LogicTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             import_project.convert(self.src, self.src / "inside", log=lambda *a: None)
 
+    def test_installed_au_insert_is_carried_with_its_state(self):
+        import plistlib
+        import xml.etree.ElementTree as ET
+        from hypnomix.project import als_plugins
+
+        def au_insert(name, pos, codes, data):
+            info = dict(data=data, manufacturer=struct.unpack(">I", codes[2].encode())[0], name="Untitled",
+                        subtype=struct.unpack(">I", codes[1].encode())[0], type=struct.unpack(">I", codes[0].encode())[0],
+                        version=0)
+            head = plugin(name, pos)
+            return head + bytes(172 - len(head)) + plistlib.dumps(info, fmt=plistlib.FMT_XML) + bytes(4)
+
+        eq = au_insert("Some EQ", 2, ("aufx", "SmEQ", "Test"), b"\x01\x02state")
+        b = make_logic(self.tmp / "au", name="AU", extra=[
+            rec("AuCU", eq, group=0x24, index=0, sub=6),
+            rec("AuCU", au_insert("Gone Verb", 3, ("aufx", "GnVb", "Test"), b"x"), group=0x24, index=0, sub=7)])
+        self.assertIsNone(import_logic.au_class_info(plugin("Channel EQ", 0)))          # a stock insert holds none
+        installed = {("aufx", "SmEQ", "Test")}
+        with mock.patch.object(als_plugins, "au_installed",
+                               lambda c: "/x.component" if (c["type"], c["subtype"], c["manufacturer"]) in installed
+                               else None):
+            f, rep, _ = import_project.convert(b, self.tmp / "au-out", log=lambda *a: None)
+        bass = next(r for r in ET.parse(f).getroot().iter("Route") if r.get("name") == "Bass")
+        chain = [p for p in bass if p.tag == "Processor"]
+        au = [p for p in chain if p.get("type") == "audiounit"]
+        self.assertEqual([(p.get("name"), p.get("unique-id"), p.get("active")) for p in au],
+                         [("Some EQ", "aufx-SmEQ-Test", "1")])
+        self.assertLess(chain.index(au[0]), [p.get("type") for p in chain].index("amp"))   # an insert, before the fader
+        state = plistlib.loads(ET.tostring(au[0].find("audiounit/plist")))
+        self.assertEqual(state["data"], b"\x01\x02state")
+        self.assertEqual(state["subtype"], struct.unpack(">I", b"SmEQ")[0])
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("Gone Verb (AU aufx-GnVb-Test: not installed on this computer)", text)
+        self.assertIn("Channel EQ, Compressor", text)                                   # stock: still listed
+        self.assertIn("carried as the installed AU with its saved state, switched on: Some EQ", text)
+        self.assertEqual(b.joinpath("Alternatives", "000", "ProjectData").read_bytes().count(b"<?xml"), 2)
+
     def test_ab_diff_names_the_record_and_the_bytes_that_changed(self):
         a = make_logic(self.tmp / "abA", extra=[rec("AuRg", aurg(0, 10, "x"), group=9, index=3)])
         b = make_logic(self.tmp / "abB", extra=[rec("AuRg", aurg(0, 20, "x"), group=9, index=3),

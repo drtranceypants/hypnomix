@@ -14,7 +14,10 @@ community notes on the format as a guide (no code taken). It only reads.
             name is the audio channel number, which picks the mixer strip (AuCO, group 0x24, index channel - 1)
   mixer     AuCO: fader u32 @0x74 / 2^24 on Logic's 0..127 scale, dB = 40 log10(v / 90) (90 = 0 dB, 127 = +6 dB);
             pan byte @0x59 (0..127, 64 = centre); mute byte @0x5a
-  plug-ins  AuCU records of a strip (header index) starting ?? 01 00 00 01 00: name, insert position (u16 @6)
+  plug-ins  AuCU records of a strip (header index) starting ?? 01 00 00 01 00: name, insert position (u16 @6); a
+            third-party AU insert's record then holds, from @172, the XML class-info property list the AU saves of
+            itself (keys type, subtype, manufacturer as four-character codes, data, name, version: an .aupreset's
+            contents), which is its state; stock plug-ins have none there
   audio     AuFl (group g): file name (UTF-16, u16 count @8, text @0x0a); AuRg (group g, index i): start in the file
             (u64 @6) and length (u64 @0x16) in samples, name (u16 + text @0x4a)
   placement the arrangement EvSq: 80-byte events of type 0x24 (audio): position (u32 @4 ticks + u16 @2 / 65536,
@@ -36,8 +39,10 @@ way: save a small package, change only that one thing, save it again, and list w
 version that saved the two packages; none has been found this way yet.
 
 Not carried yet (the report says so): region gain and fades, Flex Time and Flex Pitch, take folders other than the
-active comp, sends and bus routing, solo, markers, automation, software instruments and plug-in settings (listed by
-name; a name is the first readable text of its record). Packages saved by other versions may differ: the record walk
+active comp, sends and bus routing, solo, markers, automation, software instruments and stock plug-in settings
+(listed by name; a name is the first readable text of its record). A third-party AU insert that is installed on this
+computer is carried as that AU with its saved state, written switched on (whether it was switched off is not read);
+one not installed is listed with its codes. Packages saved by other versions may differ: the record walk
 and the header are checked, and the report warns when the package was saved by a version this was not checked on.
 """
 import math
@@ -206,9 +211,10 @@ class Reader:
         return out
 
     def plugins(self):
-        """Strip index -> its insert plug-ins' names, in insert order. A plug-in record of a strip (AuCU, the strip's
-        index in the header) starts with ?? 01 00 00 01 00 and holds its insert position (u16 @6); records starting
-        otherwise are the strip's own settings (Smart Controls, the channel strip patch)."""
+        """Strip index -> its insert plug-ins, in insert order: a name, or for a third-party AU dict(name, au=codes,
+        state=its class-info plist bytes). A plug-in record of a strip (AuCU, the strip's index in the header) starts
+        with ?? 01 00 00 01 00 and holds its insert position (u16 @6); records starting otherwise are the strip's own
+        settings (Smart Controls, the channel strip patch)."""
         out = {}
         for r in self.recs:
             d = r.data
@@ -217,7 +223,9 @@ class Reader:
             words = [w.decode("latin1") for w in re.findall(rb"[\x20-\x7e]{3,}", d[:600])]
             words = [w for w in words if not re.search(r"\.(aupreset|pst|patch|cst)$|^#|^GAME|^Untitled|^bplist", w)]
             if words:
-                out.setdefault(r.index, {})[_u16(d, 6)] = words[0].strip()
+                au = au_class_info(d)
+                name = words[0].strip()
+                out.setdefault(r.index, {})[_u16(d, 6)] = name if au is None else dict(name=name, au=au[0], state=au[1])
         return {k: [v[s] for s in sorted(v)] for k, v in out.items()}
 
     def channels(self):
@@ -315,7 +323,11 @@ class Reader:
             if strip is not None:
                 tr.update(volume=fader_gain(strip["fader"]), pan=max(-1.0, min(1.0, (strip["pan"] - 64) / 63.0)),
                           muted=strip["mute"])
-                tr["plugins"] = plugs.get(number - 1, [])
+                tr["plugins"] = [carry_au(x) for x in plugs.get(number - 1, [])]
+                carried = [x["name"] for x in tr["plugins"] if isinstance(x, dict)]
+                if carried:
+                    tr["notes"].append(f"carried as the installed AU with its saved state, switched on: "
+                                       f"{', '.join(carried)}")
             else:
                 tr["notes"].append("its mixer strip could not be found: fader, pan and mute left at their defaults")
             tracks.append(tr)
@@ -417,8 +429,9 @@ class Reader:
         self.not_carried += [
             "MIDI controllers and per-note expression are not read from .logicx projects",
             "region gain and fades, Flex Time and Flex Pitch, take folders other than the active comp",
-            "sends, buses and output routing, solo, automation, plug-in and instrument settings (each track's "
-            "plug-ins are listed by name)",
+            "sends, buses and output routing, solo, automation, settings of stock plug-ins and instruments (each "
+            "track's plug-ins not carried are listed by name; third-party AUs installed here are carried with their "
+            "saved state, switched on: whether one was switched off is not read)",
             "markers: not read from .logicx projects yet",
             "plug-in names are the first readable text of each insert's record: they may be wrong"]
         saved = self.last_saved()
@@ -478,6 +491,40 @@ def _keyed(recs):
         seen[k] = n + 1
         out[k + (n,)] = r
     return out
+
+
+def au_class_info(d):
+    """A third-party AU insert's record -> (codes {type, subtype, manufacturer}, the class-info plist bytes), or None
+    (a stock plug-in, whose record holds no such property list)."""
+    i = d.find(b"<?xml")
+    j = d.find(b"</plist>", i) if i >= 0 else -1
+    if j < 0:
+        return None
+    raw = d[i:j + len(b"</plist>")]
+    try:
+        info = plistlib.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(info, dict):
+        return None
+    from hypnomix.project import als_plugins as P
+    codes = {k: P._fourcc(info.get(k, 0)) if isinstance(info.get(k), int) else "" for k in ("type", "subtype",
+                                                                                           "manufacturer")}
+    if not all(len(c) == 4 and c.isprintable() for c in codes.values()):
+        return None
+    return codes, raw
+
+
+def carry_au(x):
+    """A plug-in from `plugins()` -> what the import model carries: an installed AU as dict(au, state, name, active),
+    anything else as its name (with why, for an AU that is not installed here)."""
+    if isinstance(x, str):
+        return x
+    from hypnomix.project import als_plugins as P
+    uid = "-".join(x["au"][k] for k in ("type", "subtype", "manufacturer"))
+    if not P.au_installed(x["au"]):
+        return f"{x['name']} (AU {uid}: not installed on this computer)"
+    return dict(au=x["au"], state=x["state"], name=x["name"], active=True)
 
 
 def ab_diff(a, b):
