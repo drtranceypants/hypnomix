@@ -271,6 +271,9 @@ def apply_song_to_engine(
                     or (routes[0].get("id") if routes else "")
                     or ""
                 )
+        if track_id and "route_set_output_auto" in avail_tools:
+            # Ensure the AI drum track routes directly to Master (separate from existing groups) so it passes through DJ Mode's Master FX chain
+            _engine_call(eng, "route_set_output_auto", {"id": track_id})
 
         if not track_id:
             return {"applied": False, "reason": "could not create MIDI track in engine"}
