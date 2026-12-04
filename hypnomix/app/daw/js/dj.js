@@ -685,6 +685,7 @@
     rhythmicRest: 0.22,
     rhythmicReturn: '1&3',  // '1&3' | '1'
     rackMode: 'dj',         // 'dj' | 'dubstep' (integrated mode switcher inside DJ Mode)
+    djEnabled: false,       // Default OFF when importing songs — user clicks DJ: ON to engage Entrancer FX
     _slowMoBias: {},
     dropArmed: false,
     connected: false, // true while a real HypnoMix Entrancer plug-in on the bus takes the knobs (see attach)
@@ -1550,6 +1551,9 @@
 
     link.trackId = t.id; link.pluginIndex = ix; link.paramCount = fresh ? 36 : null; link.sent = {}; link.reason = '';
     state.connected = true;
+    if (fresh && !state.djEnabled && mcpHas('plugin_set_enabled')) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: t.id, pluginIndex: ix, enabled: false }); } catch (_) {}
+    }
     if (!fresh && existingDesc) {
       /* already on the bus (a saved session, or DJ Mode was open before): its values win, the knobs follow them */
       const paramsList = (existingDesc && existingDesc.parameters) || [];
@@ -1600,6 +1604,28 @@
     }
     return true;
   }
+
+  async function setDjEnabled(on) {
+    const next = on == null ? !state.djEnabled : !!on;
+    state.djEnabled = next;
+    if (state.connected && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: next }); } catch (_) {}
+      if (next) await sendEngine();
+    } else if (next && typeof attach === 'function') {
+      try {
+        const ok = await attach(false);
+        if (ok && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
+          await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: true });
+          await sendEngine();
+        }
+      } catch (_) {}
+    }
+    if (!next && state.slowMo && typeof setSlowMo === 'function') setSlowMo(false);
+    if (HX.toast) HX.toast(next ? 'DJ Mode ON (Entrancer active)' : 'DJ Mode OFF (bypassed)', 1600);
+    render();
+    return state.djEnabled;
+  }
+  HX.setDjEnabled = setDjEnabled;
 
   /* send companion LV2 parameters and every Entrancer engine value that differs from what the engine last got (batched in 1 HTTP call!) */
   async function sendEngine() {
@@ -4819,7 +4845,7 @@
       const next = mode === 'dubstep' ? 'dubstep' : 'dj';
       state.rackMode = next;
       HX.djRackMode = next;
-      if (next === 'dubstep' && HX.dubstep && typeof HX.dubstep.attachToEngine === 'function') {
+      if (next === 'dubstep' && HX.dubstep && HX.dubstep.state && HX.dubstep.state.enabled && typeof HX.dubstep.attachToEngine === 'function') {
         HX.dubstep.attachToEngine();
       }
       render();
@@ -4847,6 +4873,14 @@
             title: 'Switch to Dubstep Mode (HypnoMix Dubstep FX rack)',
             onclick: () => setRackMode('dubstep'),
           }, '⚡ Dubstep')),
+        h('button#djPowerToggle', {
+          type: 'button',
+          class: cls('dj-power-btn', state.djEnabled && 'on'),
+          'data-pin': '1',
+          'aria-pressed': String(!!state.djEnabled),
+          title: state.djEnabled ? 'DJ Mode is ON — click to bypass Entrancer FX' : 'DJ Mode is OFF by default — click to enable DJ Mode FX',
+          onclick: () => setDjEnabled(!state.djEnabled),
+        }, h('span.dj-power-dot', { 'aria-hidden': 'true' }), state.djEnabled ? 'DJ: ON' : 'DJ: OFF'),
         h('span.dj-title', null, 'DJ Mode'),
         state.connected
           ? h('span.dj-live-badge', { 'data-info': isoLive

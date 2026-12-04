@@ -61,3 +61,12 @@ def test_js_syntax_and_html_wiring():
     for p in (dj_js, dub_js):
         r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True)
         assert r.returncode == 0, f"JS syntax error in {p.name}: {r.stderr}"
+    dub_src = dub_js.read_text(encoding="utf-8")
+    dj_src = dj_js.read_text(encoding="utf-8")
+    assert "apply_to: 'bass_drums'" in dub_src
+    assert "enabled: false" in dub_src
+    assert "id: 'dubPowerToggle'" in dub_src
+    assert "dubSlowMoToggle" not in dub_src
+    assert "djEnabled: false" in dj_src
+    assert "button#djPowerToggle" in dj_src
+    assert PRESETS["instant_dubstep"]["apply_to"] == "bass_drums"

@@ -30,35 +30,35 @@ PUMP_RATES = ("1/2", "1/4", "1/8")
 PUMP_MULT = (0.5, 1.0, 2.0)
 
 DEFAULT_PARAMS: dict[str, Any] = {
-    "wobble": 0.78,
+    "wobble": 0.72,
     "wobble_div": "1/8",
-    "wobble_res": 0.72,
-    "formant": 0.68,
-    "vowel": 0.52,
-    "grit": 0.62,
-    "comb": 0.08,
-    "disperser": 0.42,
-    "ott": 0.66,
-    "pump": 0.64,
+    "wobble_res": 0.48,
+    "formant": 0.24,
+    "vowel": 0.45,
+    "grit": 0.22,
+    "comb": 0.00,
+    "disperser": 0.20,
+    "ott": 0.16,
+    "pump": 0.44,
     "chop": 0.00,
-    "dub_delay": 0.16,
-    "cavern": 0.08,
-    "width": 0.42,
-    "sub_weight": 0.72,
-    "mix": 0.90,
-    "sub_split_hz": 105.0,
-    "apply_to": "full",        # full | bass_mid | growl | no_vocals
+    "dub_delay": 0.14,
+    "cavern": 0.06,
+    "width": 0.24,
+    "sub_weight": 0.38,
+    "mix": 0.85,
+    "sub_split_hz": 95.0,
+    "apply_to": "bass_drums",  # full | bass_drums (<400Hz) | bass_only (<250Hz) | no_vocals
     "wobble_shape": "saw_down", # sine | saw_down | ramp_up | square
-    "grit_mode": "wavefold",   # tube | wavefold | hard | bitcrush
-    "comb_hz": 215.0,
+    "grit_mode": "tube",       # tube | wavefold | hard | bitcrush
+    "comb_hz": 180.0,
     "pump_rate": "1/2",
     "chop_div": "1/16",
     "delay_div": "3/16",
-    "delay_fb": 0.44,
+    "delay_fb": 0.42,
     "bpm": 140.0,
     "auto_pump": True,
-    "auto_last_upbeat": 0.94,
-    "auto_rest": 0.18,
+    "auto_last_upbeat": 0.88,
+    "auto_rest": 0.20,
     "auto_return": "1&3",      # 1&3 | 1
 }
 
@@ -240,13 +240,13 @@ def process_dubstep(
     sub_mono = 0.5 * (sub_stereo[:, 0] + sub_stereo[:, 1])
     hi = x - sub_stereo
 
-    # Apply-To routing
-    apply_to = str(cfg.get("apply_to", "full"))
+    # Apply-To routing (default bass_drums <420Hz keeps vocals & instruments 100% clean!)
+    apply_to = str(cfg.get("apply_to", "bass_drums"))
     keep = np.zeros_like(hi)
     proc = hi.copy()
-    if apply_to in ("bass_mid", "growl"):
-        cut = 2500.0 if apply_to == "bass_mid" else 1200.0
-        sos_t = signal.butter(2, min(0.45, cut / (0.5 * sr)), btype="low", output="sos")
+    if apply_to in ("bass_drums", "bass_mid", "bass_only", "growl"):
+        cut = 400.0 if apply_to in ("bass_drums", "bass_mid") else 250.0
+        sos_t = signal.butter(4, min(0.45, cut / (0.5 * sr)), btype="low", output="sos")
         proc = signal.sosfilt(sos_t, hi, axis=0)
         keep = hi - proc
     elif apply_to == "no_vocals":
@@ -301,7 +301,8 @@ def process_dubstep(
             beat_now = start * beats_per_samp
             div_idx = auto_wobble_div_index(beat_now, base_idx, auto_push, auto_rest, auto_ret) if auto_on else base_idx
             cpb = DIV_CPB[div_idx]
-            lfo_ph = (lfo_ph + beats_per_samp * blen * cpb) % 1.0
+            # Phase-locked directly to transport beat (zero drift!)
+            lfo_ph = (beat_now * cpb) % 1.0
 
             if wshape == "sine":
                 raw_lfo = 0.5 - 0.5 * math.cos(2.0 * math.pi * lfo_ph)
@@ -329,7 +330,8 @@ def process_dubstep(
 
             if wobble > 0.01:
                 wob_norm = (1.0 - wobble) + wobble * lfo_01
-                fc = 95.0 * (68.0 ** wob_norm)
+                max_ratio = 22.0 if apply_to in ("bass_drums", "bass_mid", "bass_only", "growl") else 44.0
+                fc = 90.0 * (max_ratio ** wob_norm)
                 b_lp, a_lp = _rbj_lpf(fc, q_wob, sr)
                 y1l, zi1_l = signal.lfilter(b_lp, a_lp, seg_l, zi=zi1_l)
                 y2l, zi2_l = signal.lfilter(b_lp, a_lp, y1l, zi=zi2_l)
@@ -337,6 +339,10 @@ def process_dubstep(
                 y2r, zi2_r = signal.lfilter(b_lp, a_lp, y1r, zi=zi2_r)
                 seg_l = seg_l * (1.0 - wobble) + y2l * wobble
                 seg_r = seg_r * (1.0 - wobble) + y2r * wobble
+                # Rhythmic LFO amplitude breathing clears 120-400 Hz mud between wubs!
+                wob_amp = (1.0 - wobble * 0.55) + wobble * 0.55 * lfo_01
+                seg_l = seg_l * wob_amp
+                seg_r = seg_r * wob_amp
 
             if formant > 0.01:
                 vpos = max(0.0, min(1.0, vowel * 0.45 + lfo_01 * 0.55 * wobble + (1.0 - wobble) * vowel * 0.55))
