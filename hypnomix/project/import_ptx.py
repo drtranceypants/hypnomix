@@ -15,7 +15,11 @@ from pathlib import Path
 from hypnomix.project import engine_tools
 
 PT_TICKS_PER_BEAT = 960000          # MIDI note ticks
-PT_TICKS_PER_SEC = 1920000          # MIDI region ticks (the engine's own .ptx import reads them so)
+# A MIDI region's start is divided by this. The engine's published .ptx import does the same
+# (`startpos * srate / 1920000.` in its own import_pt.cc, read on 2026-12-04), but neither it nor this reader has
+# been checked against a real session, and that arithmetic cannot tell a 1/1,920,000-second time apart from
+# 960,000-per-beat ticks at a fixed 120 BPM: the two are the same number there. Assumed, not verified.
+PT_TICKS_PER_SEC = 1920000
 SEARCH_LIMIT = 20000                # files looked at when an audio file is not in Audio Files
 
 

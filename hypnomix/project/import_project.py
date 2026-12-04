@@ -181,9 +181,12 @@ def add_session_info(model, txt):
         filled.add("markers")
     if model.get("tempo_assumed") and extra["tempo_given"]:
         old = float(model.get("bpm") or 120.0)
-        # a MIDI region's start is a time (the engine's own .ptx import reads it as 1,920,000 per second,
-        # libs/ardour/import_pt.cc), placed by the reader in beats at 120 BPM: keep the time at the new tempo. The
-        # notes inside are in beats from the region start and stay so. Not checked against a real session.
+        # a MIDI region's start is taken to be a time, 1,920,000 per second, placed by the reader in beats at
+        # 120 BPM: keep the time at the new tempo. The notes inside are in beats from the region start and stay so.
+        # This reading is ASSUMED, not verified: the engine's published .ptx import divides a region start the same
+        # way (import_ptx.PT_TICKS_PER_SEC), but the same arithmetic also fits 960,000-per-beat ticks at a fixed
+        # 120 BPM, no real session has been read here, and the reader that feeds this is not on this computer. If
+        # the other reading is the right one, every MIDI region here moves by the text's tempo / 120.
         for tr in model["tracks"]:
             for m in tr.get("midi", []):
                 m["position"] = float(m["position"]) * info.tempo / old

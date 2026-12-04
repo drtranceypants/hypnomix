@@ -600,7 +600,9 @@ class EngineReadersTest(unittest.TestCase):
         self.assertEqual(tuple(p.meter), (3, 4))
         self.assertTrue(p.track("Vox").muted)
         self.assertAlmostEqual(p.track("Vox").clips[0].start, 1.0, places=4)       # audio at its exact time
-        self.assertAlmostEqual(p.track("Keys").clips[0].start, 1.0, places=3)      # MIDI too, at the new tempo
+        # MIDI too, at the new tempo. This rests on an ASSUMED reading of a MIDI region start (a time, 1,920,000
+        # per second: see import_ptx.PT_TICKS_PER_SEC); it has not been checked against a real session.
+        self.assertAlmostEqual(p.track("Keys").clips[0].start, 1.0, places=3)
         text = rep.read_text(encoding="utf-8")
         self.assertIn("EQ 7-Band (mono)", text)
         self.assertIn("Dyn Comp (mono)", text)
