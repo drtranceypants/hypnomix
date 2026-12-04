@@ -518,6 +518,11 @@
     slowMoKnobs: defaultSlowMoKnobs('dream_drift'), // knobId -> boolean (Auto toggle in Slow-Mo mode)
     slowMoKnobSpeeds: {},   // knobId -> speed multiplier (0.25x..4.0x, default 1.0)
     knobLimits: {},         // knobId -> { min, max } allowed turn & auto range in param units
+    knobAutoStyle: {},      // knobId -> 'smooth' | 'rhythmic' (Hypnotizer downbeat 1/1 -> upbeat surge)
+    rhythmicLastUpbeat: 0.90,
+    rhythmicRest: 0.22,
+    rhythmicReturn: '1&3',  // '1&3' | '1'
+    rackMode: 'dj',         // 'dj' | 'dubstep' (integrated mode switcher inside DJ Mode)
     _slowMoBias: {},
     dropArmed: false,
     connected: false, // true while a real HypnoMix Entrancer plug-in on the bus takes the knobs (see attach)
@@ -2763,10 +2768,127 @@
       },
     }, '+ Add Device');
 
-    const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} macro` },
+    /* ── Hypnotizer-style Per-Knob Advanced Settings & Presets ── */
+    const kPresets = k.isCustom ? [] : (KNOB_PRESETS[k.id] || []);
+    const lim = getKnobLimits(k);
+    const curAutoStyle = (state.knobAutoStyle && state.knobAutoStyle[k.id]) || 'smooth';
+    const curSpd = getKnobAutoSpeed(k.id);
+    const curWet = (state.knobWet && state.knobWet[k.id] != null) ? +state.knobWet[k.id] : (RECOMMENDED_KNOB_WET[k.id] ?? 1.0);
+
+    const advSec = h('div.dj-edit-adv', null,
+      kPresets.length ? h('div.dub-adv-sec', null,
+        h('div.dub-adv-lbl', null, 'Knob Presets'),
+        h('div.dub-adv-pills', null, kPresets.map((pr) =>
+          h('button', {
+            type: 'button',
+            class: 'dub-pill' + ((state.knobPresets && state.knobPresets[k.id] === pr.id) ? ' on' : ''),
+            onclick: () => { applyKnobPreset(k.id, pr.id); openKnobEditor(k, anchor); },
+          }, pr.label)))) : null,
+      !k.isCustom ? h('div.dub-adv-sec', null,
+        h('div.dub-adv-row', null,
+          h('span.dub-adv-lbl', null, 'Wet / Dry'),
+          h('span.mono', { id: 'djAdvWetVal' }, `${Math.round(curWet * 100)}%`)),
+        h('input.dub-adv-rng', {
+          type: 'range', min: '0', max: '1', step: '0.01', value: String(curWet),
+          oninput: (e) => {
+            const v = +e.target.value;
+            if (!state.knobWet) state.knobWet = {};
+            state.knobWet[k.id] = v;
+            const el = document.getElementById('djAdvWetVal');
+            if (el) el.textContent = `${Math.round(v * 100)}%`;
+            pushState();
+          },
+        })) : null,
+      h('div.dub-adv-sec', null,
+        h('div.dub-adv-lbl', null, 'Auto Mode Curve'),
+        h('div.dub-adv-pills', null,
+          h('button', {
+            type: 'button',
+            class: 'dub-pill' + (curAutoStyle === 'smooth' ? ' on' : ''),
+            onclick: () => {
+              if (!state.knobAutoStyle) state.knobAutoStyle = {};
+              state.knobAutoStyle[k.id] = 'smooth';
+              openKnobEditor(k, anchor);
+            },
+          }, 'Smooth Slow-Mo'),
+          h('button', {
+            type: 'button',
+            class: 'dub-pill' + (curAutoStyle === 'rhythmic' ? ' on' : ''),
+            title: 'Hypnotizer Rhythmic Pump: locks to min (1/1) on downbeats and surges on upbeats (peaking on last upbeat)',
+            onclick: () => {
+              if (!state.knobAutoStyle) state.knobAutoStyle = {};
+              state.knobAutoStyle[k.id] = 'rhythmic';
+              if (!state.slowMoKnobs) state.slowMoKnobs = {};
+              state.slowMoKnobs[k.id] = true;
+              if (!state.slowMo) setSlowMo(true);
+              openKnobEditor(k, anchor);
+            },
+          }, '⚡ Rhythmic 1/1 → Upbeat')),
+        curAutoStyle === 'rhythmic' ? h('div', { style: { marginTop: '6px' } },
+          h('div.dub-adv-row', null,
+            h('span', null, 'Last Upbeat Push'),
+            h('span.mono', { id: 'djAdvRPush' }, `${Math.round((state.rhythmicLastUpbeat ?? 0.9) * 100)}%`)),
+          h('input.dub-adv-rng', {
+            type: 'range', min: '0', max: '1', step: '0.01', value: String(state.rhythmicLastUpbeat ?? 0.9),
+            oninput: (e) => {
+              state.rhythmicLastUpbeat = +e.target.value;
+              const el = document.getElementById('djAdvRPush');
+              if (el) el.textContent = `${Math.round(state.rhythmicLastUpbeat * 100)}%`;
+            },
+          }),
+          h('div.dub-adv-row', null,
+            h('span', null, '1/1 Rest'),
+            h('span.mono', { id: 'djAdvRRest' }, `${Math.round((state.rhythmicRest ?? 0.22) * 100)}%`)),
+          h('input.dub-adv-rng', {
+            type: 'range', min: '0', max: '0.85', step: '0.01', value: String(state.rhythmicRest ?? 0.22),
+            oninput: (e) => {
+              state.rhythmicRest = +e.target.value;
+              const el = document.getElementById('djAdvRRest');
+              if (el) el.textContent = `${Math.round(state.rhythmicRest * 100)}%`;
+            },
+          }),
+          h('div.dub-adv-pills', { style: { marginTop: '4px' } },
+            h('button', {
+              type: 'button',
+              class: 'dub-pill' + ((state.rhythmicReturn || '1&3') === '1&3' ? ' on' : ''),
+              onclick: () => { state.rhythmicReturn = '1&3'; openKnobEditor(k, anchor); },
+            }, 'Return 1/1: Beats 1 & 3'),
+            h('button', {
+              type: 'button',
+              class: 'dub-pill' + (state.rhythmicReturn === '1' ? ' on' : ''),
+              onclick: () => { state.rhythmicReturn = '1'; openKnobEditor(k, anchor); },
+            }, 'Return 1/1: Beat 1'))) : null),
+      h('div.dub-adv-sec', null,
+        h('div.dub-adv-row', null,
+          h('span.dub-adv-lbl', null, 'Arc Limits & Auto Speed'),
+          h('button.dub-pill', { type: 'button', onclick: () => { setKnobLimits(k.id, k.min, k.max); setKnobAutoSpeed(k.id, 1.0); openKnobEditor(k, anchor); } }, 'Reset')),
+        h('div.dub-adv-row', { style: { gap: '6px' } },
+          h('input.dub-adv-num', {
+            type: 'number', step: '0.05', min: String(k.min), max: String(k.max), value: String(lim.min),
+            onchange: (e) => setKnobLimits(k.id, +e.target.value, lim.max),
+          }),
+          h('span', null, 'to'),
+          h('input.dub-adv-num', {
+            type: 'number', step: '0.05', min: String(k.min), max: String(k.max), value: String(lim.max),
+            onchange: (e) => setKnobLimits(k.id, lim.min, +e.target.value),
+          })),
+        h('div.dub-adv-row', { style: { marginTop: '5px' } },
+          h('span', null, 'Speed'),
+          h('span.mono', { id: 'djAdvSpdVal' }, `${curSpd.toFixed(2).replace(/\.00$/, '')}×`)),
+        h('input.dub-adv-rng', {
+          type: 'range', min: '0.25', max: '4', step: '0.05', value: String(curSpd),
+          oninput: (e) => {
+            const m = setKnobAutoSpeed(k.id, +e.target.value, true);
+            const el = document.getElementById('djAdvSpdVal');
+            if (el) el.textContent = `${m.toFixed(2).replace(/\.00$/, '')}×`;
+          },
+        })));
+
+    const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} settings & macro` },
       h('div.dj-edit-head', null,
-        h('b', null, 'Edit Macro Knob'),
+        h('b', null, `${knobLabel(k)} · Advanced & Presets`),
         h('button.dj-edit-close', { type: 'button', 'aria-label': 'Close', onclick: closeKnobEditor }, '×')),
+      advSec,
       h('label.dj-edit-field', null, h('span', null, 'Label'), nameInp),
       h('div.dj-edit-actions', null, pickBtn, addFxBtn),
       h('div.dj-edit-sub', null, 'Mapped Device Parameters'),
@@ -3220,11 +3342,34 @@
         ? Math.max(0.25, Math.min(4.0, +speedMap[k.id]))
         : 1.0;
       const effCycle = Math.max(0.5, cycleBeats / spdMul);
-      const p1 = (2 * Math.PI * (beats / (effCycle * (sp.mul || 1)))) + (sp.phase || 0);
-      const p2 = (2 * Math.PI * (beats / (effCycle * (sp.mul2 || 2.5)))) + ((sp.phase || 0) * 1.618 + 0.73);
-      let w = 0.68 * (0.5 - 0.5 * Math.cos(p1)) + 0.32 * (0.5 + 0.5 * Math.sin(p2));
-      w = Math.max(0, Math.min(1, w));
-      if (sp.skew && sp.skew > 0) w = Math.pow(w, sp.skew);
+      const styleMap = (opts && opts.autoStyles) || state.knobAutoStyle || {};
+      let w;
+      if (styleMap[k.id] === 'rhythmic') {
+        const barBeat = ((beats % 4) + 4) % 4;
+        const cycleB = state.rhythmicReturn === '1' ? 4 : 2;
+        const cycIdx = Math.floor(beats / cycleB);
+        const ph = ((beats % cycleB) + cycleB) % cycleB / cycleB;
+        const h1 = Math.abs(Math.sin(cycIdx * 127.1 + 311.7) * 43758.5453) % 1;
+        const push = state.rhythmicLastUpbeat ?? 0.90;
+        const rest = state.rhythmicRest ?? 0.22;
+        if (ph < 0.22) {
+          w = 0.0; // clean 1/1 downbeat lock
+        } else if (barBeat >= 3.0 && barBeat < 3.92 && push > 0.05) {
+          const surge = (barBeat - 3.0) / 0.92;
+          w = Math.min(1, 0.55 + surge * push * 0.45);
+        } else if (h1 < rest || ph > 0.92) {
+          w = 0.0;
+        } else {
+          const u = (ph - 0.22) / 0.70;
+          w = Math.sin(u * Math.PI) * (0.45 + 0.45 * push);
+        }
+      } else {
+        const p1 = (2 * Math.PI * (beats / (effCycle * (sp.mul || 1)))) + (sp.phase || 0);
+        const p2 = (2 * Math.PI * (beats / (effCycle * (sp.mul2 || 2.5)))) + ((sp.phase || 0) * 1.618 + 0.73);
+        w = 0.68 * (0.5 - 0.5 * Math.cos(p1)) + 0.32 * (0.5 + 0.5 * Math.sin(p2));
+        w = Math.max(0, Math.min(1, w));
+        if (sp.skew && sp.skew > 0) w = Math.pow(w, sp.skew);
+      }
       const lim = getKnobLimits(k);
       let raw;
       if (lim.isCustom) {
@@ -4487,8 +4632,38 @@
         h('span.dj-wet-val#' + valId, null, curPct + '%'));
     };
 
+    function setRackMode(mode) {
+      const next = mode === 'dubstep' ? 'dubstep' : 'dj';
+      state.rackMode = next;
+      HX.djRackMode = next;
+      if (next === 'dubstep' && HX.dubstep && typeof HX.dubstep.attachToEngine === 'function') {
+        HX.dubstep.attachToEngine();
+      }
+      render();
+    }
+    HX.setDjRackMode = setRackMode;
+    HX.djRackMode = state.rackMode || 'dj';
+
+    if (state.rackMode === 'dubstep' && HX.dubstep && typeof HX.dubstep.renderInto === 'function') {
+      HX.dubstep.renderInto(root, setRackMode);
+      return;
+    }
+
     root.replaceChildren(
       h('div.dj-bar', null,
+        h('div.dj-mode-seg', { role: 'group', 'aria-label': 'DJ Rack Mode' },
+          h('button#djModeBtnDj', {
+            type: 'button',
+            class: 'active',
+            'aria-pressed': 'true',
+            onclick: () => setRackMode('dj'),
+          }, 'DJ'),
+          h('button#djModeBtnDubstep', {
+            type: 'button',
+            'aria-pressed': 'false',
+            title: 'Switch to Dubstep Mode (HypnoMix Dubstep FX rack)',
+            onclick: () => setRackMode('dubstep'),
+          }, '⚡ Dubstep')),
         h('span.dj-title', null, 'DJ Mode'),
         state.connected
           ? h('span.dj-live-badge', { 'data-info': isoLive
@@ -4609,9 +4784,9 @@
           const maps = state.macroMap[k.id] || [];
           const mapSummary = maps.length === 1 ? `${maps[0].devName} · ${maps[0].paramName}` : maps.length > 1 ? `${maps.length} params mapped` : null;
           const editBtn = h('button.dj-knob-edit', {
-            type: 'button', title: 'Edit / Map knob to a Device parameter', 'aria-label': `Edit ${knobLabel(k)}`,
+            type: 'button', title: 'Advanced Settings, Presets & Macro Map (or right-click knob)', 'aria-label': `Advanced settings for ${knobLabel(k)}`,
             onclick: (e) => { e.stopPropagation(); openKnobEditor(k, editBtn); },
-          }, '✎');
+          }, '⚙');
           const kPresetOpts = k.isCustom ? KNOB_PRESETS.custom : (KNOB_PRESETS[k.id] || []);
           const rawKPreset = (state.knobPresets && state.knobPresets[k.id]) || '';
           const resAlias = { res_smooth: 'butterworth', res_warm: 'warm_vocal', res_acid: 'acid_whistle' };

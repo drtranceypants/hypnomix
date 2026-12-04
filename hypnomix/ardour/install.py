@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 LUA_DSP_DIR = Path(__file__).with_name("lua")
-LUA_FILES = ("hypnomix_entrancer.lua", "hypnomix_turnaround.lua")
+LUA_FILES = ("hypnomix_entrancer.lua", "hypnomix_turnaround.lua", "hypnomix_dubstep.lua")
 
 
 def ardour_scripts_dir():
