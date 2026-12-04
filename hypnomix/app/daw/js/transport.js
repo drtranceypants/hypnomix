@@ -38,15 +38,18 @@
   };
   HX.play = async function (fromBeat) {
     if (busy()) return;
+    const lp = S.session && S.session.loop;
     if (fromBeat != null) T.stopBeat = fromBeat;
+    else if (lp && lp.on && Number.isFinite(lp.start)) T.stopBeat = lp.start;
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
     if (HX.mcp.connected) {
-      /* Loop is on: the engine's loop playback is asked for now (it was not while stopped, see HX.toggleLoop).
-         The engine starts a loop at the loop's start; the next poll puts the playhead where it really is. */
-      const lp = S.session.loop;
-      if (lp.on && HX.liveEngine && HX.liveEngine.loop) {
-        if (T.stopBeat < lp.start || T.stopBeat >= lp.end) { T.stopBeat = lp.start; T.anchorBeat = lp.start; HX.emit('transport'); }
+      /* Loop is on: start playback cleanly from the beginning of the loop brace (Ableton-style). */
+      if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
+        if (fromBeat == null && Number.isFinite(lp.start)) {
+          const sample = Math.round(HX.beatsToSec(lp.start) * S.session.sampleRate);
+          try { await HX.mcp.locate(sample); } catch (_) {}
+        }
         HX.liveEngine.loop(true).then(sent);
       } else HX.mcp.play().then(sent, refused);
       T.graceUntil = performance.now() + 2000;
@@ -280,8 +283,9 @@
     ballistics(ms.meter, l, r, dt, now);
   }
 
-  /* IEC-style deflection, 0..1 (same breakpoints as Ardour's log meter) */
+  /* Meter deflection aligned 1:1 with the fader scale (0 dB sits exactly on the gold 0.0 dB unity line, +6 dB at top) */
   HX.meterPos = function (db) {
+    if (typeof HX.dbToPos === 'function') return HX.clamp(HX.dbToPos(db), 0, 1);
     let d;
     if (db < -70) d = 0;
     else if (db < -60) d = (db + 70) * 0.25;
@@ -295,6 +299,13 @@
   /* draw a meter only when something about it changed (or its size, or the theme) and it is on screen: at 200 tracks the
      idle page draws nothing. cv carries what was last drawn. */
   let meterEpoch = 0;
+  HX.meterStyle = (HX.prefs && HX.prefs.get && HX.prefs.get('meterStyle', 'classic')) || 'classic';
+  HX.setMeterStyle = function (style) {
+    HX.meterStyle = style === 'rainbow' ? 'rainbow' : 'classic';
+    if (HX.prefs && HX.prefs.set) HX.prefs.set('meterStyle', HX.meterStyle);
+    meterEpoch++;
+    return HX.meterStyle;
+  };
   HX.drawMeterIfChanged = function (cv, ctx, w, h, m, opts) {
     if (!HX.isVisible(cv)) return;
     const k = cv._mk || (cv._mk = [NaN, 0, 0, 0, 0, 0, -999, -999]);
@@ -311,13 +322,31 @@
     const C = HX.meterColors || (HX.meterColors = readMeterColors());
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
     const gap = 1, bw = (w - gap) / 2;
-    const y6 = h * (1 - HX.meterPos(-6)), y18 = h * (1 - HX.meterPos(-18));
+    const yClip = h * (1 - HX.meterPos(-0.5)), y12 = h * (1 - HX.meterPos(-12));
+    const isRainbow = HX.meterStyle === 'rainbow';
+    let rainbowGrad = null;
+    if (isRainbow) {
+      rainbowGrad = ctx.createLinearGradient(0, h, 0, 0);
+      rainbowGrad.addColorStop(0.00, '#7c3aed');
+      rainbowGrad.addColorStop(0.18, '#3b82f6');
+      rainbowGrad.addColorStop(0.36, '#06b6d4');
+      rainbowGrad.addColorStop(0.54, '#10b981');
+      rainbowGrad.addColorStop(0.70, '#eab308');
+      rainbowGrad.addColorStop(0.82, '#f97316');
+      rainbowGrad.addColorStop(0.92, '#ef4444');
+      rainbowGrad.addColorStop(1.00, '#ff1f5a');
+    }
     const zones = (x, top, bot) => {
-      // three zones, hard edges for contrast
       if (top >= bot) return;
-      if (bot > y18) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y18), bw, bot - Math.max(top, y18)); }
-      if (top < y18 && bot > y6) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, y6), bw, Math.min(bot, y18) - Math.max(top, y6)); }
-      if (top < y6) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, y6) - top); }
+      if (isRainbow && rainbowGrad) {
+        ctx.fillStyle = rainbowGrad;
+        ctx.fillRect(x, top, bw, bot - top);
+        return;
+      }
+      // three pro DAW zones: Blue (<-12 dB), Amber (-12..-0.5 dB), Red (>=-0.5 dB clip/overs at 0 dB unity)
+      if (bot > y12) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y12), bw, bot - Math.max(top, y12)); }
+      if (top < y12 && bot > yClip) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, yClip), bw, Math.min(bot, y12) - Math.max(top, yClip)); }
+      if (top < yClip) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, yClip) - top); }
     };
     const rms = m.rmsL != null;
     [m.l, m.r].forEach((db, i) => {

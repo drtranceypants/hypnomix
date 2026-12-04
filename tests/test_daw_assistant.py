@@ -903,6 +903,7 @@ class Preview(unittest.TestCase):
 
         class Saver(FakeEngine):
             notice, save, dirty = "", DW.Engine.save, False
+            _saves = 0
 
             def status(self):
                 return dict(state=self.state, error="", dirty=False)

@@ -448,6 +448,76 @@
     if (lg) lg.textContent = R.log.slice(-6).join('\n');
   }
 
+  const SCAN_CATS = [
+    { id: 'artifacts', label: 'Audio Artifacts', groups: ['clips', 'recordings', 'noise', 'files'], tip: 'Clicks, comp cuts, noise floor, sibilance, breaths & missing files (fast — no mix bounce)' },
+    { id: 'vocals',    label: 'Vocals & Harmonies', groups: ['vocals'], tip: 'Vocal pitch, harmony stack timing & vocal line levels (no mix bounce)' },
+    { id: 'timing',    label: 'Drum & Band Timing', groups: ['timing'], tip: 'Drum pocket & instrument timing nudges (no mix bounce)' },
+    { id: 'mix',       label: 'Mix & Devices', groups: ['mix', 'devices', 'effects', 'stems'], tip: 'Full mix bounce, loudness, compressors, masking & EQ checks' },
+    { id: 'hygiene',   label: 'Session Hygiene', groups: ['names', 'intent', 'structure', 'mpe'], tip: 'Track names, order, routing, automation & MPE checks (instant)' },
+  ];
+  function loadScanCats() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('hx.review.scanCats') || 'null');
+      if (raw && typeof raw === 'object') return raw;
+    } catch (_) {}
+    const all = {};
+    SCAN_CATS.forEach((c) => { all[c.id] = true; });
+    return all;
+  }
+  function selectedScanGroups() {
+    const cats = R.scanCats || (R.scanCats = loadScanCats());
+    const chosen = SCAN_CATS.filter((c) => cats[c.id] !== false);
+    if (!chosen.length || chosen.length === SCAN_CATS.length) return null;
+    const out = [];
+    chosen.forEach((c) => c.groups.forEach((g) => { if (!out.includes(g)) out.push(g); }));
+    return out;
+  }
+  function saveScanCats() {
+    try { localStorage.setItem('hx.review.scanCats', JSON.stringify(R.scanCats || {})); } catch (_) {}
+  }
+  function renderScanCatPicker() {
+    const cats = R.scanCats || (R.scanCats = loadScanCats());
+    const allOn = SCAN_CATS.every((c) => cats[c.id] !== false);
+    const pills = SCAN_CATS.map((c) => {
+      const on = cats[c.id] !== false;
+      return h('button', {
+        type: 'button',
+        class: 'btn' + (on ? ' on' : ''),
+        style: { padding: '4px 9px', fontSize: '11px', borderRadius: '999px' },
+        title: c.tip,
+        'aria-pressed': String(on),
+        onclick: () => {
+          cats[c.id] = !on;
+          if (!SCAN_CATS.some((x) => cats[x.id] !== false)) cats[c.id] = true;
+          saveScanCats();
+          draw();
+        },
+      }, (on ? '✓ ' : '') + c.label);
+    });
+    const quickBtn = h('button.btn', {
+      type: 'button',
+      style: { padding: '4px 8px', fontSize: '10.5px', opacity: '0.88' },
+      title: 'Fast scan: Audio Artifacts + Vocals + Timing (skips slow full mix bounce)',
+      onclick: () => {
+        SCAN_CATS.forEach((c) => { cats[c.id] = (c.id === 'artifacts' || c.id === 'vocals' || c.id === 'timing'); });
+        saveScanCats();
+        draw();
+      },
+    }, 'Fast (No Mix Bounce)');
+    const allBtn = h('button.btn', {
+      type: 'button',
+      style: { padding: '4px 8px', fontSize: '10.5px', opacity: '0.88' },
+      onclick: () => {
+        SCAN_CATS.forEach((c) => { cats[c.id] = true; });
+        saveScanCats();
+        draw();
+      },
+    }, allOn ? 'All Selected' : 'Select All');
+    return h('div.rv-scan-cats', {
+      style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '6px 0 8px' },
+    }, ...pills, quickBtn, allBtn);
+  }
+
   /* ── scan ── */
   function scan(skipAsk) {
     HX.setView('review');
@@ -455,9 +525,13 @@
     if (!skipAsk) { R.confirm = 'scan'; return draw(); }
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
     const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
-    Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => (listeners && listeners.length ? api.post('/api/dawreview/scan', { save: true, listeners }) : api.post('/api/dawreview/scan', { save: true }))).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
+    const only = selectedScanGroups();
+    const payload = { save: true };
+    if (listeners && listeners.length) payload.listeners = listeners;
+    if (only && only.length) payload.only = only;
+    Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => api.post('/api/dawreview/scan', payload)).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
       R.busy = 'scan'; R.job = null; draw();
-      HX.log('mcp', 'HypnoMix review · session_save, session_export_mix, hypnomix scan ' + r.session.split(/[\\/]/).pop() + ' --mix');
+      HX.log('mcp', 'HypnoMix review · scan ' + r.session.split(/[\\/]/).pop() + (only ? ' --only ' + only.join(' ') : ' --mix'));
       follow(r.job, finishScan(r.dir));
     }).catch((e) => { R.busy = ''; R.err = e.status === 409 && e.body && e.body.error === 'unsaved' ? 'The session has changes that are not saved. Press Scan again and choose Save and scan.' : e.message; draw(); });
   }
@@ -1184,7 +1258,8 @@
       add(box, h('div.hx-empty-ico', null, reviewWaveSvg()));
       if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
         h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
-      else if (R.confirm === 'scan') add(box, h('h3.hx-empty-title', null, 'Save and scan?'), h('p.hx-empty-sub', null, 'The scan saves the session, bounces the mix into the scan folder, then runs the HypnoMix scan on the saved session (a few minutes). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
+      else if (R.confirm === 'scan') add(box, h('h3.hx-empty-title', null, 'Save and scan?'), h('p.hx-empty-sub', null, 'Pick which areas to scan (unchecking Mix & Devices skips the slow full mix bounce). Unchanged tracks reuse cached renders automatically.'),
+        renderScanCatPicker(),
         R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
         h('div.rv-actions.hx-empty-acts', null,
           h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
@@ -1346,9 +1421,36 @@
     if (err) det.append(err);
     if (clipWarn) det.append(clipWarn);
     if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') det.append(h('div.rv-confirm', null, h('span', null, busyWord + ' ', h('span.scanstage.mono', { style: { color: 'var(--tx3)' } }, (R.job && R.job.step) || '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } }))));
+    if (R.st && R.st.ab_tracks && Object.keys(R.st.ab_tracks).length) {
+      R.trackAbSide = R.trackAbSide || {};
+      const tNames = Object.keys(R.st.ab_tracks);
+      const pills = tNames.map((tn) => {
+        const curSide = R.trackAbSide[tn] || 'B';
+        const flip = (side) => {
+          api.post('/api/dawreview/track_ab', { dir: R.st.dir, track: tn, side }).then(() => {
+            R.trackAbSide[tn] = side;
+            HX.toast(`${tn}: switched to ${side === 'A' ? 'Original (Before Fix)' : 'Fixed'} playlist`, 1800);
+            draw();
+          }).catch((e) => HX.toast('Track A/B failed: ' + (e.message || e), 2600));
+        };
+        return h('span', {
+          style: { display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '2px 6px', borderRadius: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', fontSize: '11px' },
+        },
+          h('strong', { style: { marginRight: '2px' } }, tn),
+          h('button', { type: 'button', class: 'btn' + (curSide === 'A' ? ' on' : ''), style: { padding: '2px 6px', fontSize: '10.5px' }, onclick: () => flip('A'), title: 'Switch this track back to its pre-fix playlist in-session' }, 'A · Orig'),
+          h('button', { type: 'button', class: 'btn' + (curSide === 'B' ? ' on' : ''), style: { padding: '2px 6px', fontSize: '10.5px' }, onclick: () => flip('B'), title: 'Switch this track to its fixed playlist in-session' }, 'B · Fix'));
+      });
+      det.append(h('div.rv-confirm.rv-track-ab', { style: { flexWrap: 'wrap', gap: '6px' } },
+        h('span', { style: { fontSize: '11px', opacity: '0.85' } }, 'In-Session Track A/B & Undo:'),
+        ...pills));
+    }
     if (R.confirm === 'scan') {
-      det.append(h('div.rv-confirm', null, h('span', null, 'Save the session, bounce the mix and scan again? Your decisions stay with the findings that are still there.' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
-        h('button.btn.primary', { onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')), h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
+      det.append(h('div.rv-confirm', { style: { flexDirection: 'column', alignItems: 'flex-start', gap: '6px' } },
+        h('span', null, 'Choose areas to rescan (unchanged tracks reuse cached renders; unchecking Mix skips the bounce):' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
+        renderScanCatPicker(),
+        h('div', { style: { display: 'flex', gap: '8px' } },
+          h('button.btn.primary', { onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
+          h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel'))));
     }
     if (R.confirm === 'apply') {
       const n = approvedN(), out = R.st && R.st.out;

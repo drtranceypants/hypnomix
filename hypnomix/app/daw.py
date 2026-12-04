@@ -1882,6 +1882,8 @@ class Engine:
             return False
         if max_age and time.time() - self._eseen < max_age:
             return self.edirty
+        if not self.dirty and time.time() - getattr(self, "_saved_at", 0.0) < 2.5:
+            return False
         saves = self._saves
         value = None
         try:
@@ -1918,6 +1920,11 @@ class Engine:
         if r.get("isError"):
             raise RuntimeError(((r.get("content") or [{}])[0].get("text")) or "the engine could not save the session")
         with self.lock:
+            self.dirty = False
+            self.edirty = False
+            self._eseen = time.time()
+            self._saved_at = self._eseen
+            self._saves += 1
             rn = getattr(self, "_recovery_notice", "")
             if self.notice == LOST_NOTICE or (rn and self.notice == rn):
                 self.notice = ""
@@ -3833,6 +3840,45 @@ def handle_post(path, body):
     if path in ("/api/daw/start", "/api/daw/engine/start"):
         _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
+    if path == "/api/daw/focus-engine":
+        st = ENGINE.state()
+        pid = st.get("pid")
+        focused = False
+        if pid and sys.platform == "darwin":
+            try:
+                import ctypes
+                ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+                objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+                objc.objc_getClass.restype = ctypes.c_void_p
+                objc.objc_getClass.argtypes = [ctypes.c_char_p]
+                objc.sel_registerName.restype = ctypes.c_void_p
+                objc.sel_registerName.argtypes = [ctypes.c_char_p]
+                cls = objc.objc_getClass(b"NSRunningApplication")
+                sel_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
+                sel_act = objc.sel_registerName(b"activateWithOptions:")
+                f_pid = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int))
+                f_act = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong))
+                app_obj = f_pid(cls, sel_pid, int(pid))
+                if app_obj:
+                    # 3 = NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps
+                    focused = bool(f_act(app_obj, sel_act, 3))
+            except Exception:
+                focused = False
+            if not focused:
+                try:
+                    r = subprocess.run(
+                        [
+                            "osascript",
+                            "-e",
+                            f'tell application "System Events" to set frontmost of first process whose unix id is {int(pid)} to true',
+                        ],
+                        capture_output=True,
+                        timeout=2.5,
+                    )
+                    focused = r.returncode == 0
+                except Exception:
+                    pass
+        return 200, {"ok": True, "pid": pid, "focused": focused}
     if path == "/api/daw/save":
         st = ENGINE.save()
         return 200, dict(ok=True, dirty=st["dirty"])

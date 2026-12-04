@@ -116,20 +116,49 @@ def signature(p):
     return h.hexdigest()
 
 
+def track_signature(t, length):
+    """Per-track audio render signature: only this track's clips, takes, gains, fades, and source audio mtimes.
+    Changing a fader, plug-in, or a different track no longer invalidates this track's cached render!"""
+    h = hashlib.sha1()
+    h.update(f"{t.name}|{length:.4f}|{int(bool(t.on))}".encode())
+    for c in t.clips:
+        if c.kind != "audio":
+            continue
+        tk = c.take
+        h.update(f"|{c.start:.6f}:{c.length:.6f}:{int(bool(c.muted))}:{getattr(c, 'gain_db', 0.0):.4f}".encode())
+        h.update(f":{getattr(c, 'fade_in', 0.0):.5f}:{getattr(c, 'fade_out', 0.0):.5f}".encode())
+        if tk is not None:
+            h.update(f":{getattr(tk, 'offset', 0.0):.6f}:{getattr(tk, 'rate', 1.0):.6f}:{getattr(tk, 'gain_db', 0.0):.4f}".encode())
+            for path in ([tk.path] if tk.path else []) + list(tk.extra_paths or []):
+                try:
+                    st = Path(path).stat()
+                    h.update(f":{path}|{st.st_size}|{st.st_mtime_ns}".encode())
+                except OSError:
+                    h.update(f":{path}|missing".encode())
+    return h.hexdigest()
+
+
 class Renders:
-    """Each heard audio track rendered once (float WAV), plus a rough stereo mix for key and tuning. The renders are
-    kept for the next run only while the project and its audio are the same (a stamp beside them says which)."""
+    """Each heard audio track rendered once (float WAV), plus a rough stereo mix for key and tuning.
+    Per-track renders are cached individually by `track_signature` so rescans after small edits only
+    re-render tracks whose audio/regions actually changed."""
     STAMP = ".stamp"
+    TRACK_STAMPS = ".track-stamps.json"
 
     def __init__(self, p, od):
         self.p, self.dir = p, Path(od) / "raw" / "renders"
         self.files, self.warn = {}, []
 
-    def _fresh(self, sig):
-        """Claim the folder for this project state. The stamp is written FIRST, so a second scan running into the
-        same folder (several `--only` scans in parallel) sees the same stamp and reuses the renders instead of
-        deleting them. Old renders (and the rough mix) are deleted only when a stamp says ANOTHER project state, or
-        when there is no stamp but renders (made by an older version, so nobody can say what they were made from)."""
+    def _load_track_stamps(self):
+        p = self.dir / self.TRACK_STAMPS
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _fresh(self, sig, track_sigs=None):
+        """Claim the folder for this project state, preserving per-track WAVs whose track_signature still matches."""
         stamp = self.dir / self.STAMP
         try:
             old_sig = stamp.read_text(encoding="utf-8").strip()
@@ -137,12 +166,23 @@ class Renders:
             old_sig = None
         if old_sig == sig:
             return
+        track_sigs = track_sigs or {}              # none given: the old whole-session behaviour (every per-track WAV goes)
+        old_tracks = self._load_track_stamps()
         AT.write_text(stamp, sig, backup=False)
-        for old in list(self.dir.glob("*.wav")) + [self.dir.parent / "renders-mix.wav"]:
+        # Always invalidate the rough mix when any project state changed; keep unchanged per-track WAVs!
+        try:
+            (self.dir.parent / "renders-mix.wav").unlink()
+        except OSError:
+            pass
+        for old in list(self.dir.glob("*.wav")):
+            stem = old.stem
+            if stem in track_sigs and old_tracks.get(stem) == track_sigs[stem]:
+                continue
             try:
                 old.unlink()
             except OSError:
                 pass
+        AT.write_text(self.dir / self.TRACK_STAMPS, json.dumps(track_sigs, indent=2), backup=False)
 
     @staticmethod
     def _put(path, y):
@@ -156,10 +196,11 @@ class Renders:
 
     def build(self, jobs=4):
         self.dir.mkdir(parents=True, exist_ok=True)
-        sig = signature(self.p)
-        self._fresh(sig)
         tracks = [t for t in self.p.audio_tracks() if any(c.kind == "audio" for c in t.clips)]
         L = self.p.end()
+        sig = signature(self.p)
+        track_sigs = {t.safe_name: track_signature(t, L) for t in tracks}
+        self._fresh(sig, track_sigs)
 
         def one(t):
             out = self.dir / f"{t.safe_name}.wav"
@@ -606,10 +647,11 @@ def g_clips(p, R, od, a, vocals=()):
 def g_timing(p, R, od, a, role):
     """Instrument hits out of time with the band (Live's `timing`, on the model); fixes are stretch markers."""
     from hypnomix.workflow import timing_project as TP
-    tracks = getattr(a, "timing_track", None) or [t for t, r in role.items() if r not in ("lead_vocal", "backing_vocal", "fx")]
+    tracks = getattr(a, "timing_track", None) or [t for t, r in role.items() if r not in ("fx",)]
     if not tracks:
-        return [], ["timing: no instrument tracks found (name them, or pass --timing-track)"]
-    melodic = [t for t in tracks if role.get(t) in TP.MELODIC_ROLES]
+        return [], ["timing: no audio tracks found (name them, or pass --timing-track)"]
+    # Drums and vocal harmony stacks (backing_vocal) are primary timing targets; lead vocals & melodic parts are optional nudges
+    melodic = [t for t in tracks if role.get(t) in TP.MELODIC_ROLES or role.get(t) == "lead_vocal"]
     bass = [t for t in tracks if role.get(t) == "bass"]
     drums = [t for t in tracks if role.get(t) in TP.DRUM_ROLES]
     tr, issues, notes_ = TP.analyse(p, tracks, False, melodic, bass, drums)
@@ -622,7 +664,7 @@ def g_timing(p, R, od, a, role):
     for f in fs:                                       # the re-check after a fix judges with the same roles
         if f.get("edit"):
             f["edit"]["roles"] = dict(tracks=tracks, melodic=melodic, bass=bass, drums=drums)
-    if p.daw != "reaper":
+    if p.daw not in ("reaper", "ardour"):
         for f in fs:
             f.pop("edit", None)
             if f["applies"] == "set":

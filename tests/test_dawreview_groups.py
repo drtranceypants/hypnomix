@@ -377,7 +377,7 @@ class EndToEndArdourScaling(unittest.TestCase):
         code, txt = hx("fix", sd, "--approved", "--no-verify", "--out", out_path.name, home=self.home)
         self.assertEqual(code, 0, txt)
         self.assertTrue(out_path.exists(), txt)
-        self.assertEqual(E.check(self.sess, out_path), [])
+        self.assertEqual(E.check(self.sess, out_path, backups=True), [])   # the fix adds "(Before Fix)" A/B playlists
         return PJ.load(out_path)
 
     def test_fix_writes_vocal_ride_and_scales_low_vs_high_amounts(self):

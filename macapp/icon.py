@@ -1,32 +1,33 @@
-"""Draw the HypnoMix app icon (continuous wavy rainbow spiral + subwoofer cone on a transparent background) and write an .icns or Windows .ico. Usage: icon.py OUT.icns|OUT.ico"""
-import subprocess, sys, tempfile
+"""Draw the HypnoMix app icon (Solar Spectrum Glow wavy rainbow spiral + large subwoofer speaker cone on a 100% transparent background) and write an .icns or Windows .ico. Usage: icon.py OUT.icns|OUT.ico"""
+import math, subprocess, sys, tempfile
 from pathlib import Path
 
 import numpy as np
 import soundfile  # noqa: F401  (proves the HypnoMix environment is the one running this)
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFilter
 except ImportError:
     sys.exit("Pillow is not installed: skipping the icon")
 
+# Solar Spectrum Glow palette (matches HypnoMix Studio UI rainbow spectrum)
 PALETTE = (
-    (0xEB, 0x34, 0x34),  # red
-    (0xF5, 0x7C, 0x20),  # orange
-    (0xF7, 0xC9, 0x26),  # yellow
-    (0x34, 0xC2, 0x64),  # green
-    (0x20, 0xBA, 0xD1),  # cyan
-    (0x3A, 0x76, 0xF0),  # blue
-    (0x9B, 0x4E, 0xE6),  # violet
-    (0xE6, 0x3B, 0x94),  # magenta
-    (0xEB, 0x34, 0x34),  # loop back to red
+    (0xF4, 0x3F, 0x5E),  # ruby rose
+    (0xFB, 0x92, 0x3C),  # tangerine
+    (0xFB, 0xBF, 0x24),  # warm gold
+    (0x34, 0xD3, 0x99),  # emerald mint
+    (0x38, 0xBD, 0xF8),  # sapphire cyan
+    (0x81, 0x8C, 0xF8),  # indigo
+    (0xC0, 0x84, 0xFC),  # electric violet
+    (0xF4, 0x3F, 0x5E),  # loop back to ruby rose
 )
+BG_PLATE = (13, 14, 21, 255)
 
 
 def _lerp_palette(t):
     x = (float(t) % 1.0) * (len(PALETTE) - 1)
     i = min(int(x), len(PALETTE) - 2)
-    f = 0.5 - 0.5 * float(np.cos(np.pi * (x - i)))
+    f = 0.5 - 0.5 * math.cos(math.pi * (x - i))
     c0, c1 = PALETTE[i], PALETTE[i + 1]
     return (
         int(round(c0[0] * (1.0 - f) + c1[0] * f)),
@@ -36,7 +37,6 @@ def _lerp_palette(t):
 
 
 def draw(n):
-    # Supersample so curves and cone rings anti-alias cleanly on a 100% transparent RGBA canvas.
     s = 4 if n <= 256 else 2
     S = max(128, n * s)
     cx = cy = S * 0.5
@@ -44,83 +44,79 @@ def draw(n):
 
     canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
-    # Continuous wavy Archimedean spiral radiating around the center subwoofer cone (generous outer radius, zero plate).
-    turns = 2.65 if small else 3.85
-    r_in = S * (0.205 if small else 0.165)
-    r_out = S * (0.452 if small else 0.476)
-    half_w = max(2.2, S * (0.020 if small else 0.0152))
-    amp = S * (0.0058 if small else 0.0082)
+    # Continuous wavy Solar Spectrum spiral radiating around the large subwoofer cone (100% transparent background, zero plate)
+    turns = 2.55 if small else 3.35
+    r_in = S * (0.228 if small else 0.218)
+    r_out = S * (0.452 if small else 0.468)
+    half_w = max(2.2, S * (0.023 if small else 0.0172))
+    amp = S * (0.0055 if small else 0.0082)
 
-    n_pts = 900 if small else 2800
+    n_pts = 800 if small else 2400
     u = np.linspace(0.0, 1.0, n_pts)
     theta = -np.pi * 0.5 + u * (turns * 2.0 * np.pi)
-    env = np.sin(np.pi * np.clip(u * 8.0, 0.0, 1.0) * 0.5) * np.sin(
-        np.pi * np.clip((1.0 - u) * 8.0, 0.0, 1.0) * 0.5
+    env = np.sin(np.pi * np.clip(u * 7.0, 0.0, 1.0) * 0.5) * np.sin(
+        np.pi * np.clip((1.0 - u) * 7.0, 0.0, 1.0) * 0.5
     )
     r = (r_in + u * (r_out - r_in)) + amp * env * np.sin(13.0 * theta + 0.6 * np.sin(3.0 * theta))
     xs = cx + r * np.cos(theta)
     ys = cy + r * np.sin(theta)
 
-    art = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-
-    edge = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ed = ImageDraw.Draw(edge)
-    ew = max(1.0, S * 0.0012)
-    for idx in range(0, n_pts, 2 if small else 1):
-        x, y = xs[idx], ys[idx]
-        ed.ellipse((x - half_w - ew, y - half_w - ew, x + half_w + ew, y + half_w + ew), fill=(28, 22, 20, 115))
-
     rib = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rib)
     for idx in range(0, n_pts, 2 if small else 1):
         x, y = xs[idx], ys[idx]
-        col = _lerp_palette(u[idx] * 1.25)
+        col = _lerp_palette(u[idx] * 1.12)
         rd.ellipse((x - half_w, y - half_w, x + half_w, y + half_w), fill=col + (255,))
 
-    art = Image.alpha_composite(art, edge)
-    art = Image.alpha_composite(art, rib)
+    if not small:
+        glow = rib.filter(ImageFilter.GaussianBlur(radius=S * 0.015))
+        canvas = Image.alpha_composite(canvas, glow)
+    canvas = Image.alpha_composite(canvas, rib)
 
-    # Center cut-paper subwoofer cone (plain domed dust cap, no exterior background halo).
-    r_frame = S * (0.145 if small else 0.130)
+    # Large, unmistakable center subwoofer speaker cone
+    rf = S * (0.225 if small else 0.212)
+    if not small:
+        sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh)
+        sd.ellipse((cx - rf * 1.06, cy - rf * 1.06, cx + rf * 1.06, cy + rf * 1.06), fill=(0, 0, 0, 185))
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=S * 0.014))
+        canvas = Image.alpha_composite(canvas, sh)
+
     cone = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     cd = ImageDraw.Draw(cone)
-    lw = max(1, int(round(S * 0.002)))
 
-    # Outer speaker basket rim (#3b2f2b)
-    cd.ellipse((cx - r_frame, cy - r_frame, cx + r_frame, cy + r_frame), fill=(0x3B, 0x2F, 0x2B, 255), outline=(0x24, 0x1C, 0x19, 255), width=lw)
+    # 1. Outer machined metal speaker basket + 4 mounting bolts
+    cd.ellipse((cx - rf, cy - rf, cx + rf, cy + rf), fill=(44, 48, 60, 255), outline=(140, 148, 170, 160), width=max(1, S // 180))
     if not small:
-        r_screw = r_frame * 0.90
-        sr = max(1.5, S * 0.0042)
+        r_bolt = rf * 0.89
+        br = max(1.5, S * 0.0115)
         for deg in (45, 135, 225, 315):
-            a = np.deg2rad(deg)
-            sx, sy = cx + r_screw * np.cos(a), cy + r_screw * np.sin(a)
-            cd.ellipse((sx - sr, sy - sr, sx + sr, sy + sr), fill=(0x24, 0x1C, 0x19, 255))
+            a = math.radians(deg)
+            bx, by = cx + r_bolt * math.cos(a), cy + r_bolt * math.sin(a)
+            cd.ellipse((bx - br, by - br, bx + br, by + br), fill=(18, 20, 28, 255), outline=(150, 158, 180, 150), width=max(1, S // 300))
 
-    # Rubbery surround roll ring
-    r_sur_out = r_frame * 0.84
-    r_sur_in = r_frame * 0.69
-    cd.ellipse((cx - r_sur_out, cy - r_sur_out, cx + r_sur_out, cy + r_sur_out), fill=(0x56, 0x4B, 0x47, 255), outline=(0x24, 0x1C, 0x19, 255), width=lw)
+    # 2. Thick rubber surround roll + top highlight arc
+    r_sur = rf * 0.81
+    cd.ellipse((cx - r_sur, cy - r_sur, cx + r_sur, cy + r_sur), fill=(26, 29, 38, 255), outline=(74, 80, 98, 220), width=max(2, S // 120))
     if not small:
-        r_hi = (r_sur_out + r_sur_in) * 0.5
-        cd.arc((cx - r_hi, cy - r_hi, cx + r_hi, cy + r_hi), start=200, end=330, fill=(0x76, 0x69, 0x63, 180), width=max(1, int(round(S * 0.0045))))
+        cd.arc((cx - r_sur * 0.94, cy - r_sur * 0.94, cx + r_sur * 0.94, cy + r_sur * 0.94), 205, 335, fill=(175, 185, 210, 110), width=max(2, S // 160))
 
-    # Conical diaphragm + concentric acoustic ridges
-    cd.ellipse((cx - r_sur_in, cy - r_sur_in, cx + r_sur_in, cy + r_sur_in), fill=(0x43, 0x37, 0x33, 255), outline=(0x2A, 0x21, 0x1E, 255), width=lw)
+    # 3. Recessed woofer cone with concentric acoustic ribs
+    r_cone = rf * 0.66
+    cd.ellipse((cx - r_cone, cy - r_cone, cx + r_cone, cy + r_cone), fill=(36, 40, 52, 255), outline=(16, 18, 25, 240), width=max(1, S // 200))
     if not small:
-        for frac in (0.615, 0.54, 0.465, 0.395):
-            rr = r_frame * frac
-            cd.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(0x31, 0x27, 0x24, 210), width=max(1, int(round(S * 0.0014))))
+        for frac in (0.56, 0.46):
+            rr = rf * frac
+            cd.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(66, 72, 92, 135), width=max(1, S // 280))
 
-    # Plain domed dust cap + crescent highlight
-    r_cap = r_frame * (0.38 if small else 0.325)
-    if not small:
-        cd.ellipse((cx - r_cap + S * 0.002, cy - r_cap + S * 0.003, cx + r_cap + S * 0.002, cy + r_cap + S * 0.003), fill=(0x1F, 0x18, 0x15, 130))
-    cd.ellipse((cx - r_cap, cy - r_cap, cx + r_cap, cy + r_cap), fill=(0x35, 0x2A, 0x26, 255), outline=(0x22, 0x1A, 0x17, 255), width=lw)
-    r_cres = r_cap * 0.68
-    cd.arc((cx - r_cres, cy - r_cres, cx + r_cres, cy + r_cres), start=202, end=262, fill=(0xF2, 0xEE, 0xE6, 235), width=max(2, int(round(S * 0.0068))))
+    # 4. Domed center dust cap + glossy specular highlight
+    r_cap = rf * (0.40 if small else 0.36)
+    cd.ellipse((cx - r_cap, cy - r_cap, cx + r_cap, cy + r_cap), fill=(22, 24, 34, 255), outline=(110, 120, 148, 175), width=max(1, S // 220))
+    r_cap_in = r_cap * 0.80
+    cd.ellipse((cx - r_cap_in, cy - r_cap_in, cx + r_cap_in, cy + r_cap_in), fill=(32, 36, 48, 255))
+    cd.arc((cx - r_cap * 0.72, cy - r_cap * 0.72, cx + r_cap * 0.72, cy + r_cap * 0.72), 205, 295, fill=(255, 255, 255, 205), width=max(2, S // 170))
 
-    art = Image.alpha_composite(art, cone)
-    canvas = Image.alpha_composite(canvas, art)
+    canvas = Image.alpha_composite(canvas, cone)
     return canvas.resize((n, n), Image.LANCZOS)
 
 

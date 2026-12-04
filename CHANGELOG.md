@@ -9,6 +9,11 @@ Dubstep Mode in DJ Mode, a one-click start for the Generative AI sidebar, a clea
 
 ### Added
 
+- Dubstep Mode was rebuilt: it is off until switched on, defaults to the Bass bus working on bass and drums (vocals untouched), skips muted bass tracks, sits before the mastering plug-in or limiter on the Master, and adds a disperser, a Phrase Morph slider and presets in the style of well-known bass-music artists.
+- Arrange: select part of a clip by time and copy, cut or paste over it; a centre handle bends fade curves; Shift + two-finger scroll zooms around the pointer.
+- Mixer: an optional Rainbow meter from the fader or meter right-click menu. Right-click the LL button for Ultra Low-Latency, which bypasses heavy plug-ins on every track.
+- DJ Mode: choose which instruments the DJ Filter touches. Session view can fill its scenes from the song.
+- A new app icon.
 - Dubstep Mode inside DJ Mode, played through the new HypnoMix Dubstep effect (`hypnomix/ardour/lua/hypnomix_dubstep.lua`, with an offline twin in `hypnomix/session/dubstep_fx.py`): rhythmic wobble filter with an automatic pattern, talking growl, grit, chop, sidechain pump, throw delay, reverb and a soft ceiling, with presets. The sub bass stays clean and mono.
 - DJ Mode knobs: draggable Min/Max dots on each knob's arc, an always-shown Auto toggle, and a Slow-Mo speed per knob.
 - Generative AI sidebar: built-in and saved presets and a One-Click Auto-Remix button.
@@ -16,6 +21,10 @@ Dubstep Mode in DJ Mode, a one-click start for the Generative AI sidebar, a clea
 
 ### Fixed
 
+- The mixer's meter scale lines up with the fader, and strips fill the full height.
+- Third-party plug-in windows come to the front when opened.
+- Saving clears the unsaved mark reliably, and AI-made tracks always route to the Master.
+- Turning DJ Mode or Dubstep Mode off turns off every one of its effects, on the Master and on tracks.
 - Studio mixer: footer buttons no longer overflow when the mixer is narrow, strips line up the same way on tracks, buses and Master, the latency pill is gone, and the track name sits under the fader.
 - The engine pop-up's footer buttons no longer run off its left edge.
 

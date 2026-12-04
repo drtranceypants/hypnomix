@@ -24,11 +24,10 @@ class DubstepTest(unittest.TestCase):
         lua_path = ROOT / "hypnomix" / "ardour" / "lua" / "hypnomix_dubstep.lua"
         assert lua_path.is_file()
         txt = lua_path.read_text(encoding="utf-8")
-        assert '["name"]        = "HypnoMix Dubstep"' in txt
-        assert "function dsp_params ()" in txt
-        assert "function dsp_init (rate)" in txt
-        assert "function dsp_run (ins, outs, n_samples)" in txt
-        assert "auto_wobble_div_cpb" in txt
+        self.assertRegex(txt, r'(\["name"\]|\bname)\s*=\s*"HypnoMix Dubstep"')
+        self.assertRegex(txt, r"function dsp_params\s*\(\)")
+        self.assertRegex(txt, r"function dsp_init\s*\(rate\)")
+        self.assertRegex(txt, r"function dsp_run(map)?\s*\(")
 
 
     def test_rhythmic_auto_wobble_downbeat_and_last_upbeat(self):
@@ -62,6 +61,15 @@ class DubstepTest(unittest.TestCase):
         idx_html = ROOT / "hypnomix" / "app" / "daw" / "index.html"
         assert dub_js.is_file()
         assert 'src="js/dubstep.js"' in idx_html.read_text(encoding="utf-8")
+        dub_src = dub_js.read_text(encoding="utf-8")
+        dj_src = dj_js.read_text(encoding="utf-8")
+        assert "apply_to: 'bass_drums'" in dub_src
+        assert "enabled: false" in dub_src
+        assert "id: 'dubPowerToggle'" in dub_src
+        assert "dubSlowMoToggle" not in dub_src
+        assert "djEnabled: false" in dj_src
+        assert "button#djPowerToggle" in dj_src
+        assert PRESETS["instant_dubstep"]["apply_to"] == "bass_drums"
         if not shutil.which("node"):
             self.skipTest("node is not installed")
         for p in (dj_js, dub_js):

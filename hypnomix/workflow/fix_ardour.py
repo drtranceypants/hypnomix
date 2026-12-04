@@ -84,10 +84,19 @@ def can_write_vocallevel(f):
     return str(f.get("track") or "").strip().lower() not in ("", "vocals", "mix", "(whole song)", "(vocal parts)")
 
 
-def apply_edits(p, items, dec, log, failed, skipped):
+def apply_edits(p, items, dec, log, failed, skipped, backups=None):
     from hypnomix.workflow import oversight as O
     done = []
-    rank = {"ace-comp": 0, "ace-sidechain": 0, "masking": 0, "fade": 0, "cut": 1, "dip": 1, "mixer": 2, "mpe-discrete": 3}
+    backed_up = set()
+    rank = {"ace-comp": 0, "ace-sidechain": 0, "masking": 0, "fade": 0, "cut": 1, "dip": 1, "timing": 1, "mixer": 2, "mpe-discrete": 3}
+
+    def _backup_once(tr):
+        if backups is None or tr is None or tr.name in backed_up:
+            return
+        info = E.backup_track_playlist(p, tr)
+        if info:
+            backups[tr.name] = info
+            backed_up.add(tr.name)
     for f in sorted(items, key=lambda f: (1 if can_write_vocallevel(f) else rank.get((f.get("edit") or {}).get("op"), 9), f["id"])):
         ed = f.get("edit")
         kv = _kv(dec, f)
@@ -101,6 +110,7 @@ def apply_edits(p, items, dec, log, failed, skipped):
                     continue
                 share = O.amount_of(dec.get(f["id"])) / 100.0
                 delta_db = float(f["change_db"]) * share
+                _backup_once(tr)
                 n = E.ride(p, tr, float(f["t0"]), float(f["t1"]), delta_db, ramp=0.05)
                 if not n:
                     skipped.append((f, "no sounding audio region is under this vocal phrase any more"))
@@ -110,8 +120,8 @@ def apply_edits(p, items, dec, log, failed, skipped):
                 done.append(f["id"])
                 continue
             if not ed or ed.get("op") not in rank:
-                skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, mixer moves, ACE Compressor, "
-                                   "sidechain, masking cuts and the MPE glide fix only: do this one by hand"))
+                skipped.append((f, "a HypnoMix Studio session is written for fades, cuts, spikes, timing nudges, mixer moves, "
+                                   "ACE Compressor, sidechain, masking cuts and the MPE glide fix only: do this one by hand"))
                 continue
             if ed["op"] == "ace-comp":
                 from hypnomix.workflow import devices_project as DP
@@ -204,12 +214,18 @@ def apply_edits(p, items, dec, log, failed, skipped):
                 continue
             hit = E.locate(p, ed["item"]) if "item" in ed else None
             tr = hit[0] if hit else next((t for t in p.tracks if t.name == f["track"]), None)
-            if tr is None or tr.name != f["track"] or (ed["op"] in ("fade", "cut") and hit is None):
+            if tr is None or tr.name != f["track"] or (ed["op"] in ("fade", "cut", "timing") and hit is None):
                 skipped.append((f, "its region or track is no longer in the session (changed since the scan?)"))
                 continue
             share = O.amount_of(dec.get(f["id"])) / 100.0
             shape = kv.get("shape", "linear")
-            if ed["op"] == "fade":
+            _backup_once(tr)
+            if ed["op"] == "timing":
+                move_s = float(ed["move"]) * share
+                E.nudge_region(p, hit[1], move_s)
+                log.append(f"- {f['id']}: {tr.name} @ {hit[1].start:.3f} s: timing nudge {move_s * 1000:+.1f} ms"
+                           + (f" ({share * 100:.0f}% of the way)" if share < 1 else ""))
+            elif ed["op"] == "fade":
                 fade_s = float(kv["fade-ms"]) / 1000.0 if "fade-ms" in kv else max(0.001, float(ed["seconds"]) * share)
                 ch = E.fade(p, hit[1], ed["which"], fade_s, shape)
                 log.append(f"- {f['id']}: {tr.name} @ {hit[1].start:.3f} s: fade {ed['which']} "
@@ -246,14 +262,17 @@ def apply_edits(p, items, dec, log, failed, skipped):
 
 def run(sd, scan, src, out, set_items, dec, verify=True):
     """Returns (out or None, log lines, failed, skipped)."""
+    from hypnomix.core import atomic as AT
     log, failed, skipped = [], [], []
+    backups = {}
     p = PJ.load(src)
-    done = apply_edits(p, set_items, dec, log, failed, skipped)
+    done = apply_edits(p, set_items, dec, log, failed, skipped, backups=backups)
     print(f"edits      {len(done)} of {len(set_items)} approved written")
     if not done:
         return None, log, failed, skipped
+    has_timing = any(f["id"] in done and (f.get("edit") or {}).get("op") == "timing" for f in set_items)
     E.save(p, out)
-    errs = E.check(src, out)
+    errs = E.check(src, out, timing=has_timing, backups=bool(backups))
     if errs:
         bad = out.with_name(out.stem + " (BROKEN, do not open).ardour")
         out.rename(bad)
@@ -261,8 +280,13 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
         log += ["### structure check: FAILED", ""] + [f"- {e}" for e in errs] + [""]
         print(f"check      FAILED: the written session is not sound. Renamed to {bad.name}; keep using the original.")
         return None, log, failed, skipped
+    if backups and sd:
+        try:
+            AT.write_json(sd / "ab_tracks.json", dict(session=str(out), tracks=backups))
+        except Exception:
+            pass
     print(f"check      structure OK; wrote {out}")
-    changes = E.diff(src, out)
+    changes = E.diff(src, out, timing=has_timing)
     log += ["### structure check: OK (same tracks, folders, regions, positions and lengths; nothing else differs)", "",
             "### what changed (the new session read back)", ""] + [f"- {c}" for c in changes] + [""]
     print("changed    read back from the new file:")

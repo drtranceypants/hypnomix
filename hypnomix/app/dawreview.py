@@ -210,10 +210,11 @@ def _is_true_peak_finding(f):
     return any(tok in blob for tok in ("true peak", "true_peak", "dbtp", "clipping"))
 
 
-def start_scan(srv, save=True):
+def start_scan(srv, save=True, only=None):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
-    was approved); with save False it raises Unsaved and nothing is done."""
+    was approved); with save False it raises Unsaved and nothing is done. When `only` is a list of scan groups
+    without 'mix', the slow full mix bounce is skipped."""
     engine = _engine()
     try:                                # a value the Assistant's Hear it is trying is put back first: never saved, never bounced
         from hypnomix.app import chat as _chat
@@ -269,11 +270,34 @@ def start_scan(srv, save=True):
             meta["bounce_clipped"] = "clipped copy" in clip_warn
         atomic.write_json(d / "daw-session.json", meta)
 
-    steps = ([("Saving the session", save, True)] if dirty else []) + [
-             ("Bouncing the mix", bounce, True),
-             ("Scanning (changes nothing)", ["scan", str(session), "--out", str(d), "--mix", str(mix)], True)]
+    from hypnomix.workflow import scan_project as _SP
+    valid_groups = set(_SP.GROUPS)
+    only_clean = []
+    if isinstance(only, (list, tuple)):
+        only_clean = [str(g).strip().lower() for g in only if str(g).strip().lower() in valid_groups]
+        only_clean = list(dict.fromkeys(only_clean))
+    need_mix_bounce = (not only_clean) or ("mix" in only_clean)
+
+    scan_cmd = ["scan", str(session), "--out", str(d)]
+    if need_mix_bounce:
+        scan_cmd += ["--mix", str(mix)]
+    if only_clean:
+        scan_cmd += ["--only", *only_clean]
+
+    def write_meta_no_bounce():
+        from hypnomix.core import atomic
+        d.mkdir(parents=True, exist_ok=True)
+        meta = dict(session=str(session), mix=str(mix) if mix.exists() else "", when=time.time(), only=only_clean)
+        atomic.write_json(d / "daw-session.json", meta)
+        say(f"selective scan ({', '.join(only_clean)}) — skipped full mix bounce for speed")
+
+    steps = ([("Saving the session", save, True)] if dirty else []) + (
+        [("Bouncing the mix", bounce, True)] if need_mix_bounce else [("Preparing selective scan", write_meta_no_bounce, True)]
+    ) + [
+        ("Scanning (changes nothing)", scan_cmd, True),
+    ]
     srv.run_job("scan", f"Review: {session.name}", steps, d)
-    return {"job": job["id"], "dir": str(d), "session": str(session)}
+    return {"job": job["id"], "dir": str(d), "session": str(session), "only": only_clean}
 
 
 # ---------------------------------------------------------------- findings
@@ -711,8 +735,15 @@ def handle_get(srv, path, q):
             if o is not None:
                 d, has, ab_of = o, True, str(session)
         live_map = live_applied_summary(load_live_applied(d)) if has else {}
+        ab_tracks = {}
+        if has:
+            from hypnomix.core import atomic as _at
+            ab_raw = _at.load_json(d / "ab_tracks.json", {}, warn=False) or {}
+            if isinstance(ab_raw.get("tracks"), dict):
+                ab_tracks = ab_raw["tracks"]
         return 200, dict(connected=True, session=str(session), dirty=dirty, dir=str(d) if has else "",
-                         scanned=has, out=out_for(session).name, ab_session=ab_of, live_applied=live_map)
+                         scanned=has, out=out_for(session).name, ab_session=ab_of, live_applied=live_map,
+                         ab_tracks=ab_tracks)
     if path == "/api/dawreview/findings":
         return 200, findings(srv, srv.scan_dir(srv.need(q, "dir")))
     if path == "/api/dawreview/evidence":
@@ -765,7 +796,10 @@ def handle_post(srv, path, body):
     """The POST routes (the server has checked the page's token); every field is checked before anything is done."""
     if path == "/api/dawreview/scan":
         try:
-            return 200, start_scan(srv, body.get("save") is True)
+            only = body.get("only")
+            if only is not None and not isinstance(only, list):
+                raise ValueError("only must be a list of scan groups")
+            return 200, start_scan(srv, body.get("save") is True, only=only)
         except Unsaved:
             return 409, {"error": "unsaved", "dirty": True}
     if path == "/api/dawreview/decide":
@@ -1023,6 +1057,21 @@ def handle_post(srv, path, body):
             argv.append("--stale-ok")
         srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True)], d, [source.parent])
         return 200, {"job": srv.JOB["id"], "out": str(out)}
+    if path == "/api/dawreview/track_ab":
+        from hypnomix.core import atomic as _at
+        d = srv.scan_dir(srv.need(body, "dir"))
+        track_name = srv.need(body, "track")
+        side = str(body.get("side") or "A").upper()
+        if side not in ("A", "B"):
+            raise ValueError("side must be 'A' or 'B'")
+        ab_raw = _at.load_json(d / "ab_tracks.json", {}, warn=False) or {}
+        info = (ab_raw.get("tracks") or {}).get(track_name)
+        if not info:
+            raise ValueError(f"no in-session backup playlist recorded for track '{track_name}'")
+        pl_name = info["before_name"] if side == "A" else info["after_name"]
+        engine = _engine()
+        _tool(engine, "ab_use_playlist", {"track": track_name, "playlist": pl_name}, timeout=15)
+        return 200, dict(ok=True, track=track_name, side=side, playlist=pl_name)
     if path == "/api/dawreview/ab":
         d = srv.scan_dir(srv.need(body, "dir"))
         fid = srv.need(body, "id")

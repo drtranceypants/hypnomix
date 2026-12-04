@@ -15,6 +15,59 @@
       ],
     },
     {
+      genre: '✦ AI Genre Kits (FX + Auto)',
+      items: [
+        {
+          id: 'genre_dubstep',
+          label: '⚡ Dubstep / Bass Flip (FX + Auto)',
+          cfg: { filter_pos: -0.22, filter_mix: 1.00, filter_mode: 'vowel', filter_res: 0.68, filter_drift: 0.78, drift_bars: 0.125, washout: 0.0, reverb_mix: 0.14, reverb_size: 0.48, reverb_mode: 'plate', delay_mix: 0.20, delay_fb: 0.44, delay_mode: 'dub', delay_div: '3/16', phaser_mix: 0.22, phaser_stages: 8, width_mod: 0.42, pump_depth: 0.56, pump_rate: '1/2', saturation: 0.48, sat_mode: 'tube', distortion: 0.42, dist_mode: 'fold', gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'chop', warmth: 0.30, mix: 1.0, trance: 0.85 },
+          auto: { preset: 'genre_dubstep_auto', bars: 8, styles: { filter_drift: 'rhythmic', filter_pos: 'rhythmic', distortion: 'rhythmic' }, speeds: { filter_drift: 1.5, phaser_mix: 1.25 }, rhythmicLastUpbeat: 0.94, rhythmicRest: 0.18, rhythmicReturn: '1&3' },
+        },
+        {
+          id: 'genre_house',
+          label: 'House / Deep Club (FX + Auto)',
+          cfg: { filter_pos: -0.08, filter_mix: 0.80, filter_mode: 'lp_hp', filter_res: 0.28, filter_drift: 0.18, drift_bars: 16, washout: 0.04, reverb_mix: 0.22, reverb_size: 0.58, reverb_mode: 'plate', delay_mix: 0.20, delay_fb: 0.40, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.14, phaser_stages: 4, width_mod: 0.26, pump_depth: 0.58, pump_rate: '1/4', saturation: 0.34, sat_mode: 'tape', distortion: 0.06, dist_mode: 'soft', gate_depth: 0.0, warmth: 0.32, mix: 1.0, trance: 0.56 },
+          auto: { preset: 'genre_house_auto', bars: 16, styles: {}, speeds: { filter_pos: 1.0, pump_depth: 0.75 } },
+        },
+        {
+          id: 'genre_trance',
+          label: 'Trance / Euphoric Gate (FX + Auto)',
+          cfg: { filter_pos: 0.05, filter_mix: 0.82, filter_mode: 'lp_hp', filter_res: 0.36, filter_drift: 0.28, drift_bars: 16, washout: 0.14, reverb_mix: 0.44, reverb_size: 0.88, reverb_mode: 'shimmer', delay_mix: 0.34, delay_fb: 0.56, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.22, phaser_stages: 4, width_mod: 0.55, pump_depth: 0.46, pump_rate: '1/4', saturation: 0.20, sat_mode: 'warm', distortion: 0.04, dist_mode: 'soft', gate_depth: 0.48, gate_rate: '1/16', gate_pattern: 'trance', warmth: 0.18, mix: 1.0, trance: 0.82 },
+          auto: { preset: 'genre_trance_auto', bars: 16, styles: {}, speeds: { washout: 0.75, gate_depth: 1.25 } },
+        },
+        {
+          id: 'genre_dnb',
+          label: 'Drum & Bass / Liquid-Neuro (FX + Auto)',
+          cfg: { filter_pos: 0.06, filter_mix: 0.85, filter_mode: 'lp_hp', filter_res: 0.48, filter_drift: 0.32, drift_bars: 8, washout: 0.06, reverb_mix: 0.26, reverb_size: 0.68, reverb_mode: 'shimmer', delay_mix: 0.18, delay_fb: 0.40, delay_mode: 'stereo', delay_div: '1/8', phaser_mix: 0.34, phaser_stages: 8, width_mod: 0.45, pump_depth: 0.36, pump_rate: '1/8', saturation: 0.44, sat_mode: 'tube', distortion: 0.24, dist_mode: 'hard', gate_depth: 0.0, warmth: 0.28, mix: 1.0, trance: 0.62 },
+          auto: { preset: 'genre_dnb_auto', bars: 8, styles: { phaser_mix: 'rhythmic', filter_res: 'rhythmic' }, speeds: { filter_pos: 1.35, phaser_mix: 1.5 }, rhythmicLastUpbeat: 0.88, rhythmicRest: 0.25, rhythmicReturn: '1&3' },
+        },
+        {
+          id: 'genre_trap',
+          label: 'Trap / 808 Dark (FX + Auto)',
+          cfg: { filter_pos: -0.26, filter_mix: 0.82, filter_mode: 'lp_hp', filter_res: 0.30, filter_drift: 0.22, drift_bars: 16, washout: 0.18, reverb_mix: 0.42, reverb_size: 0.84, reverb_mode: 'hall', delay_mix: 0.30, delay_fb: 0.52, delay_mode: 'pingpong', delay_div: '1/8T', phaser_mix: 0.16, phaser_stages: 4, width_mod: 0.38, pump_depth: 0.24, pump_rate: '1/2', saturation: 0.42, sat_mode: 'tube', distortion: 0.22, dist_mode: 'soft', gate_depth: 0.22, gate_rate: '1/16', gate_pattern: 'chop', warmth: 0.30, mix: 1.0, trance: 0.66 },
+          auto: { preset: 'genre_trap_auto', bars: 16, styles: { gate_depth: 'rhythmic', delay_mix: 'rhythmic' }, speeds: { filter_pos: 0.85, reverb_mix: 0.75 }, rhythmicLastUpbeat: 0.85, rhythmicRest: 0.32, rhythmicReturn: '1' },
+        },
+        {
+          id: 'genre_synthwave',
+          label: 'Synthwave / 80s Outrun (FX + Auto)',
+          cfg: { filter_pos: -0.06, filter_mix: 0.78, filter_mode: 'lp_hp', filter_res: 0.26, filter_drift: 0.26, drift_bars: 16, washout: 0.10, reverb_mix: 0.40, reverb_size: 0.78, reverb_mode: 'plate', delay_mix: 0.28, delay_fb: 0.48, delay_mode: 'tape', delay_div: '1/4', phaser_mix: 0.32, phaser_stages: 4, width_mod: 0.56, pump_depth: 0.42, pump_rate: '1/4', saturation: 0.44, sat_mode: 'tape', distortion: 0.08, dist_mode: 'soft', gate_depth: 0.0, warmth: 0.42, mix: 1.0, trance: 0.68 },
+          auto: { preset: 'genre_synthwave_auto', bars: 16, styles: {}, speeds: { phaser_mix: 0.85, filter_pos: 0.9 } },
+        },
+        {
+          id: 'genre_lofi',
+          label: 'Lo-Fi / Dusty Chillhop (FX + Auto)',
+          cfg: { filter_pos: -0.28, filter_mix: 0.76, filter_mode: 'lp_hp', filter_res: 0.16, filter_drift: 0.24, drift_bars: 16, washout: 0.06, reverb_mix: 0.26, reverb_size: 0.52, reverb_mode: 'plate', delay_mix: 0.22, delay_fb: 0.38, delay_mode: 'tape', delay_div: '1/4', phaser_mix: 0.14, phaser_stages: 2, width_mod: 0.28, pump_depth: 0.22, pump_rate: '1/4', saturation: 0.56, sat_mode: 'tape', distortion: 0.14, dist_mode: 'tape_crunch', gate_depth: 0.0, warmth: 0.58, mix: 1.0, trance: 0.40 },
+          auto: { preset: 'genre_lofi_auto', bars: 24, styles: {}, speeds: { filter_pos: 0.65, saturation: 0.7 } },
+        },
+        {
+          id: 'genre_ambient',
+          label: 'Ambient / Shoegaze Halo (FX + Auto)',
+          cfg: { filter_pos: 0.04, filter_mix: 0.72, filter_mode: 'lp_hp', filter_res: 0.18, filter_drift: 0.42, drift_bars: 32, washout: 0.42, reverb_mix: 0.68, reverb_size: 0.96, reverb_mode: 'shimmer', delay_mix: 0.44, delay_fb: 0.68, delay_mode: 'shimmer', delay_div: '1/2', phaser_mix: 0.26, phaser_stages: 4, width_mod: 0.72, pump_depth: 0.0, pump_rate: '1/2', saturation: 0.18, sat_mode: 'warm', distortion: 0.0, dist_mode: 'soft', gate_depth: 0.0, warmth: 0.26, mix: 1.0, trance: 0.90 },
+          auto: { preset: 'genre_ambient_auto', bars: 32, styles: {}, speeds: { reverb_mix: 0.6, washout: 0.5 } },
+        },
+      ],
+    },
+    {
       genre: 'Trance & Hypnotic',
       items: [
         { id: 'trance_drift',    label: 'Trance Drift',         cfg: { filter_pos: 0.0,   filter_mix: 0.75, filter_mode: 'lp_hp', filter_res: 0.25, filter_drift: 0.20, drift_bars: 16, washout: 0.0,  reverb_mix: 0.25, reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.20, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.18, phaser_stages: 4, width_mod: 0.25, pump_depth: 0.20, pump_rate: '1/4', saturation: 0.15, sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', warmth: 0.10, mix: 1.0, trance: 0.60 } },
@@ -80,7 +133,11 @@
     },
   ];
   const PRESETS = HX.DJ_PRESETS = {};
-  PRESET_GROUPS.forEach((g) => g.items.forEach((it) => { PRESETS[it.id] = it.cfg; }));
+  const PRESET_AUTO = HX.DJ_PRESET_AUTO = {};
+  PRESET_GROUPS.forEach((g) => g.items.forEach((it) => {
+    PRESETS[it.id] = it.cfg;
+    if (it.auto) PRESET_AUTO[it.id] = it.auto;
+  }));
 
   const KNOBS = [
     { id: 'filter_pos',   label: 'DJ Filter',    min: -1,  max: 1,   step: 0.01, def: 0.0,  fmt: v => Math.abs(v) < 0.005 ? 'Flat' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
@@ -401,6 +458,111 @@
         pump_depth:  { lo: 0.08,  hi: 0.40, mul: 3.40, mul2: 5.80, phase: 3.2 },
       },
     },
+    genre_dubstep_auto: {
+      id: 'genre_dubstep_auto',
+      label: '⚡ Dubstep Rhythmic Auto',
+      modes: { filter_mode: 'vowel', drift_bars: 0.125, reverb_mode: 'plate', delay_mode: 'dub', delay_div: '3/16', pump_rate: '1/2', sat_mode: 'tube', dist_mode: 'fold', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 1.0, filter_drift: 0.92, distortion: 0.68, delay_mix: 0.64, pump_depth: 0.60 },
+      knobs: {
+        filter_drift: { lo: 0.18, hi: 0.88, mul: 1.0, mul2: 2.0, phase: 0.0 },
+        filter_pos:   { lo: -0.58, hi: 0.36, mul: 1.0, mul2: 2.0, phase: 0.4 },
+        distortion:   { lo: 0.24, hi: 0.68, mul: 1.2, mul2: 2.2, phase: 0.2 },
+        phaser_mix:   { lo: 0.12, hi: 0.52, mul: 1.5, mul2: 2.8, phase: 1.2 },
+        delay_mix:    { lo: 0.10, hi: 0.44, mul: 2.0, mul2: 3.5, phase: 2.4 },
+      },
+    },
+    genre_house_auto: {
+      id: 'genre_house_auto',
+      label: 'House Club Sweep',
+      modes: { reverb_mode: 'plate', delay_mode: 'pingpong', delay_div: '3/16', pump_rate: '1/4', sat_mode: 'tape', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.82, reverb_mix: 0.65, delay_mix: 0.62, pump_depth: 0.58 },
+      knobs: {
+        filter_pos: { lo: -0.48, hi: 0.44, mul: 1.25, mul2: 2.5, phase: 0.0 },
+        reverb_mix: { lo: 0.14,  hi: 0.52, mul: 1.6,  mul2: 3.1, phase: 1.5 },
+        delay_mix:  { lo: 0.12,  hi: 0.46, mul: 1.4,  mul2: 2.6, phase: 2.8 },
+        phaser_mix: { lo: 0.06,  hi: 0.38, mul: 1.9,  mul2: 3.4, phase: 0.9 },
+        pump_depth: { lo: 0.38,  hi: 0.68, mul: 2.6,  mul2: 4.2, phase: 0.4 },
+      },
+    },
+    genre_trance_auto: {
+      id: 'genre_trance_auto',
+      label: 'Trance Euphoric Lift',
+      modes: { reverb_mode: 'shimmer', delay_mode: 'pingpong', delay_div: '3/16', pump_rate: '1/4', gate_rate: '1/16', gate_pattern: 'trance', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.84, reverb_mix: 0.80, delay_mix: 0.72, gate_depth: 0.76, washout: 0.82 },
+      knobs: {
+        filter_pos: { lo: -0.52, hi: 0.58, mul: 1.2, mul2: 2.4, phase: 0.0 },
+        washout:    { lo: 0.04,  hi: 0.66, mul: 2.2, mul2: 4.0, phase: 3.6, skew: 1.75 },
+        reverb_mix: { lo: 0.24,  hi: 0.74, mul: 1.4, mul2: 2.8, phase: 1.2 },
+        delay_mix:  { lo: 0.18,  hi: 0.62, mul: 1.3, mul2: 2.5, phase: 2.4 },
+        gate_depth: { lo: 0.18,  hi: 0.68, mul: 1.5, mul2: 2.9, phase: 0.7 },
+        width_mod:  { lo: 0.30,  hi: 0.80, mul: 1.7, mul2: 3.2, phase: 1.9 },
+      },
+    },
+    genre_dnb_auto: {
+      id: 'genre_dnb_auto',
+      label: 'DnB Liquid-Neuro Motion',
+      modes: { reverb_mode: 'shimmer', delay_mode: 'stereo', delay_div: '1/8', pump_rate: '1/8', phaser_stages: 8, sat_mode: 'tube', dist_mode: 'hard', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.85, phaser_mix: 0.72, distortion: 0.55, reverb_mix: 0.66 },
+      knobs: {
+        filter_pos: { lo: -0.36, hi: 0.48, mul: 1.0, mul2: 2.1, phase: 0.0 },
+        phaser_mix: { lo: 0.14,  hi: 0.66, mul: 1.1, mul2: 2.2, phase: 0.5 },
+        filter_res: { lo: 0.24,  hi: 0.68, mul: 1.2, mul2: 2.4, phase: 1.1 },
+        delay_mix:  { lo: 0.08,  hi: 0.40, mul: 1.6, mul2: 3.0, phase: 2.2 },
+        distortion: { lo: 0.14,  hi: 0.46, mul: 1.8, mul2: 3.2, phase: 1.6 },
+      },
+    },
+    genre_trap_auto: {
+      id: 'genre_trap_auto',
+      label: 'Trap 808 Dark Chop',
+      modes: { reverb_mode: 'hall', delay_mode: 'pingpong', delay_div: '1/8T', pump_rate: '1/2', gate_rate: '1/16', gate_pattern: 'chop', sat_mode: 'tube', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.82, reverb_mix: 0.74, delay_mix: 0.72, gate_depth: 0.68 },
+      knobs: {
+        filter_pos: { lo: -0.58, hi: 0.24, mul: 1.4, mul2: 2.8, phase: 0.2 },
+        reverb_mix: { lo: 0.22,  hi: 0.68, mul: 1.7, mul2: 3.2, phase: 1.4 },
+        delay_mix:  { lo: 0.12,  hi: 0.58, mul: 1.2, mul2: 2.3, phase: 0.0 },
+        gate_depth: { lo: 0.06,  hi: 0.54, mul: 1.0, mul2: 2.0, phase: 0.8 },
+        washout:    { lo: 0.04,  hi: 0.52, mul: 2.5, mul2: 4.4, phase: 3.2, skew: 1.8 },
+      },
+    },
+    genre_synthwave_auto: {
+      id: 'genre_synthwave_auto',
+      label: 'Synthwave 80s Drift',
+      modes: { reverb_mode: 'plate', delay_mode: 'tape', delay_div: '1/4', phaser_stages: 4, pump_rate: '1/4', sat_mode: 'tape', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.78, reverb_mix: 0.72, delay_mix: 0.68, phaser_mix: 0.66, width_mod: 0.80 },
+      knobs: {
+        filter_pos: { lo: -0.44, hi: 0.36, mul: 1.35, mul2: 2.7, phase: 0.0 },
+        phaser_mix: { lo: 0.16,  hi: 0.58, mul: 1.5,  mul2: 2.9, phase: 1.1 },
+        reverb_mix: { lo: 0.24,  hi: 0.62, mul: 1.6,  mul2: 3.1, phase: 2.0 },
+        delay_mix:  { lo: 0.16,  hi: 0.50, mul: 1.4,  mul2: 2.6, phase: 3.0 },
+        width_mod:  { lo: 0.34,  hi: 0.76, mul: 1.8,  mul2: 3.4, phase: 0.6 },
+      },
+    },
+    genre_lofi_auto: {
+      id: 'genre_lofi_auto',
+      label: 'Lo-Fi Tape Sway',
+      modes: { reverb_mode: 'plate', delay_mode: 'tape', delay_div: '1/4', phaser_stages: 2, sat_mode: 'tape', dist_mode: 'tape_crunch', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.76, saturation: 0.75, reverb_mix: 0.62, delay_mix: 0.58 },
+      knobs: {
+        filter_pos: { lo: -0.52, hi: -0.06, mul: 1.6, mul2: 3.2, phase: 0.3 },
+        saturation: { lo: 0.38,  hi: 0.72,  mul: 1.9, mul2: 3.6, phase: 1.2 },
+        phaser_mix: { lo: 0.06,  hi: 0.32,  mul: 2.1, mul2: 3.8, phase: 2.3 },
+        reverb_mix: { lo: 0.16,  hi: 0.44,  mul: 1.8, mul2: 3.4, phase: 0.8 },
+      },
+    },
+    genre_ambient_auto: {
+      id: 'genre_ambient_auto',
+      label: 'Ambient Shimmer Halo',
+      modes: { reverb_mode: 'shimmer', delay_mode: 'shimmer', delay_div: '1/2', phaser_stages: 4, sat_mode: 'warm', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.72, reverb_mix: 0.86, reverb_size: 0.94, delay_mix: 0.76, washout: 0.84, width_mod: 0.86 },
+      knobs: {
+        reverb_mix:  { lo: 0.42, hi: 0.86, mul: 1.1, mul2: 2.3, phase: 0.0 },
+        reverb_size: { lo: 0.78, hi: 0.96, mul: 1.8, mul2: 3.4, phase: 1.3 },
+        washout:     { lo: 0.16, hi: 0.72, mul: 2.0, mul2: 3.8, phase: 2.9, skew: 1.5 },
+        delay_mix:   { lo: 0.24, hi: 0.66, mul: 1.4, mul2: 2.7, phase: 1.8 },
+        width_mod:   { lo: 0.46, hi: 0.88, mul: 1.5, mul2: 3.0, phase: 0.7 },
+        filter_pos:  { lo: -0.44, hi: 0.48, mul: 1.6, mul2: 3.1, phase: 2.2 },
+      },
+    },
   };
 
   const SLOW_MO_FALLBACK_SPECS = {
@@ -523,6 +685,7 @@
     rhythmicRest: 0.22,
     rhythmicReturn: '1&3',  // '1&3' | '1'
     rackMode: 'dj',         // 'dj' | 'dubstep' (integrated mode switcher inside DJ Mode)
+    djEnabled: false,       // Default OFF when importing songs — user clicks DJ: ON to engage Entrancer FX
     _slowMoBias: {},
     dropArmed: false,
     connected: false, // true while a real HypnoMix Entrancer plug-in on the bus takes the knobs (see attach)
@@ -1388,6 +1551,9 @@
 
     link.trackId = t.id; link.pluginIndex = ix; link.paramCount = fresh ? 36 : null; link.sent = {}; link.reason = '';
     state.connected = true;
+    if (!state.djEnabled && mcpHas('plugin_set_enabled')) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: t.id, pluginIndex: ix, enabled: false }); } catch (_) {}
+    }
     if (!fresh && existingDesc) {
       /* already on the bus (a saved session, or DJ Mode was open before): its values win, the knobs follow them */
       const paramsList = (existingDesc && existingDesc.parameters) || [];
@@ -1438,6 +1604,50 @@
     }
     return true;
   }
+
+  async function disableAllEntrancerPlugins() {
+    if (!mcpHas('plugin_set_enabled') || !mcpHas('track_get_info')) return;
+    const s = sess();
+    const all = [];
+    if (s && s.master) all.push(s.master);
+    if (s && Array.isArray(s.tracks)) s.tracks.forEach((tr) => { if (tr) all.push(tr); });
+    for (const tr of all) {
+      const hasCached = Array.isArray(tr.devices) && tr.devices.some((d) => d && /hypnomix\s+entrancer/i.test(String(d.name || '')));
+      if (!hasCached && !tr.isMaster && tr.id !== link.trackId) continue;
+      try {
+        const info = await HX.mcp.call('track_get_info', { id: tr.id });
+        for (const p of ((info && info.plugins) || [])) {
+          if (p && p.active && /hypnomix\s+entrancer/i.test(String(p.displayName || p.name || ''))) {
+            await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: p.index, enabled: false }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  async function setDjEnabled(on) {
+    const next = on == null ? !state.djEnabled : !!on;
+    state.djEnabled = next;
+    if (!next) {
+      await disableAllEntrancerPlugins();
+    } else if (state.connected && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: true }); } catch (_) {}
+      await sendEngine();
+    } else if (typeof attach === 'function') {
+      try {
+        const ok = await attach(false);
+        if (ok && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
+          await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: true });
+          await sendEngine();
+        }
+      } catch (_) {}
+    }
+    if (!next && state.slowMo && typeof setSlowMo === 'function') setSlowMo(false);
+    if (HX.toast) HX.toast(next ? 'DJ Mode ON (Entrancer active)' : 'DJ Mode OFF (all Entrancer instances bypassed)', 1600);
+    render();
+    return state.djEnabled;
+  }
+  HX.setDjEnabled = setDjEnabled;
 
   /* send companion LV2 parameters and every Entrancer engine value that differs from what the engine last got (batched in 1 HTTP call!) */
   async function sendEngine() {
@@ -2884,11 +3094,89 @@
           },
         })));
 
+    /* ── DJ Filter: Per-Instrument Include / Exclude Routing (Master DJ Filter vs Direct Out) ── */
+    let filterRoutingSec = null;
+    if (k.id === 'filter_pos') {
+      const s = sess();
+      const tracks = (s && Array.isArray(s.tracks) ? s.tracks : []).filter((tr) => tr && !tr.isMaster && !tr.isReturn);
+      const masterName = (s && s.master && s.master.name) || 'Master';
+      state._filterBypassedTracks = state._filterBypassedTracks || {};
+      const routeTrackFilter = async (tr, include) => {
+        if (!tr) return;
+        const connected = !!(HX.mcp && HX.mcp.connected);
+        if (include) {
+          delete state._filterBypassedTracks[tr.id];
+          if (tr.io) tr.io.audioTo = 'master';
+          if (connected) {
+            if (HX.mcp.has && HX.mcp.has('route_connect_output')) {
+              for (let ch = 0; ch < 2; ch++) {
+                await HX.mcp.call('route_connect_output', {
+                  route_id: tr.id,
+                  channel: ch,
+                  port: `ardour:${masterName}/audio_in ${ch + 1}`,
+                  exclusive: true,
+                }).catch(() => {});
+              }
+            } else if (HX.mcp.has && HX.mcp.has('route_set_output_auto')) {
+              await HX.mcp.call('route_set_output_auto', { id: tr.id }).catch(() => {});
+            }
+          }
+          if (HX.toast) HX.toast(`${tr.name} → routed into DJ Filter (${masterName})`, 1800);
+        } else {
+          state._filterBypassedTracks[tr.id] = true;
+          if (connected && HX.mcp.has && HX.mcp.has('route_connect_output')) {
+            let hwPorts = ['system:playback_1', 'system:playback_2'];
+            try {
+              if (HX.mcp.has('io_list_hardware')) {
+                const hw = await HX.mcp.call('io_list_hardware', { direction: 'output' }, { quiet: true });
+                const list = (hw && (hw.ports || hw.outputs)) || (Array.isArray(hw) ? hw : []);
+                const names = list.map((x) => (typeof x === 'string' ? x : (x && (x.name || x.port)))).filter(Boolean);
+                if (names.length >= 2) hwPorts = [names[0], names[1]];
+              }
+            } catch (_) {}
+            for (let ch = 0; ch < 2; ch++) {
+              await HX.mcp.call('route_connect_output', {
+                route_id: tr.id,
+                channel: ch,
+                port: hwPorts[ch],
+                exclusive: true,
+              }).catch(() => {});
+            }
+          }
+          if (HX.toast) HX.toast(`${tr.name} → bypassed from DJ Filter (direct out)`, 1800);
+        }
+        openKnobEditor(k, anchor);
+      };
+      if (tracks.length) {
+        filterRoutingSec = h('div.dub-adv-sec', null,
+          h('div.dub-adv-row', null,
+            h('span.dub-adv-lbl', null, 'Instruments in DJ Filter'),
+            h('button.dub-pill', {
+              type: 'button',
+              title: 'Route all tracks (including AI tracks) into Master DJ Filter',
+              onclick: async () => {
+                for (const tr of tracks) await routeTrackFilter(tr, true);
+              },
+            }, 'All → Filter')),
+          h('div.dub-adv-pills', { style: { maxHeight: '110px', overflowY: 'auto' } },
+            tracks.map((tr) => {
+              const inc = !state._filterBypassedTracks[tr.id];
+              return h('button', {
+                type: 'button',
+                class: 'dub-pill' + (inc ? ' on' : ''),
+                title: inc ? `${tr.name} passes through DJ Filter · click to bypass` : `${tr.name} bypasses DJ Filter · click to include`,
+                onclick: () => routeTrackFilter(tr, !inc),
+              }, (inc ? '✓ ' : '+ ') + tr.name);
+            })));
+      }
+    }
+
     const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} settings & macro` },
       h('div.dj-edit-head', null,
         h('b', null, `${knobLabel(k)} · Advanced & Presets`),
         h('button.dj-edit-close', { type: 'button', 'aria-label': 'Close', onclick: closeKnobEditor }, '×')),
       advSec,
+      filterRoutingSec,
       h('label.dj-edit-field', null, h('span', null, 'Label'), nameInp),
       h('div.dj-edit-actions', null, pickBtn, addFxBtn),
       h('div.dj-edit-sub', null, 'Mapped Device Parameters'),
@@ -3218,6 +3506,27 @@
       }
     }
 
+    /* If this preset carries an AI Genre Automation bundle, apply its knob automations & rhythmic styles too! */
+    const autoCfg = PRESET_AUTO[presetId];
+    if (autoCfg) {
+      state.knobAutoStyle = Object.assign({}, autoCfg.styles || {});
+      state.slowMoKnobSpeeds = Object.assign({}, autoCfg.speeds || {});
+      if (autoCfg.rhythmicLastUpbeat != null) state.rhythmicLastUpbeat = autoCfg.rhythmicLastUpbeat;
+      if (autoCfg.rhythmicRest != null) state.rhythmicRest = autoCfg.rhythmicRest;
+      if (autoCfg.rhythmicReturn) state.rhythmicReturn = autoCfg.rhythmicReturn;
+      if (autoCfg.bars) {
+        state.slowMoBars = autoCfg.bars;
+        state.slowMoSpeed = slowMoBarsToSlider(autoCfg.bars);
+      }
+      if (autoCfg.preset && SLOW_MO_PRESETS[autoCfg.preset]) {
+        state.slowMoPreset = autoCfg.preset;
+        state.slowMoKnobs = defaultSlowMoKnobs(autoCfg.preset);
+      }
+      if (!state.slowMo) setSlowMo(true);
+    } else if (presetId === 'clean_flat' && state.slowMo) {
+      setSlowMo(false);
+    }
+
     syncKnobPresetsToState();
     link.sent = {};
     Object.values(link.companions || {}).forEach((c) => { if (c) c.sent = {}; });
@@ -3416,7 +3725,7 @@
     const beats = currentSlowMoBeats(now);
     const targets = slowMoEvalAtBeats(beats);
     const elapsed = Math.max(0, now - (_slowMoStartedAt || now));
-    const env = Math.min(1, elapsed / 650);
+    const env = Math.min(1, elapsed / 3500);
     const smoothEnv = env * env * (3 - 2 * env);
     const appEl = typeof document !== 'undefined' && document.getElementById ? document.getElementById('app') : null;
     const bottomClosed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
@@ -3749,16 +4058,18 @@
         role: 'slider',
         'aria-label': `${knobLabel(k)} ${which === 'min' ? 'Minimum' : 'Maximum'} limit`,
       });
-      const hit = mkSvg('circle', { class: 'dj-limit-hit', r: '7.5', cx: '40', cy: '40' });
-      const vis = mkSvg('circle', { class: 'dj-limit-vis', r: '3.2', cx: '40', cy: '40' });
+      const stem = mkSvg('line', { class: 'dj-limit-stem', x1: '40', y1: '40', x2: '40', y2: '40' });
+      const hit = mkSvg('circle', { class: 'dj-limit-hit', r: '12.5', cx: '40', cy: '40' });
+      const vis = mkSvg('circle', { class: 'dj-limit-vis', r: '4.6', cx: '40', cy: '40' });
       const titleEl = mkSvg('title');
       titleEl.textContent = which === 'min'
         ? 'Drag around knob to set minimum limit · Double-click or ⌥-click to reset'
         : 'Drag around knob to set maximum limit · Double-click or ⌥-click to reset';
       g.appendChild(titleEl);
+      g.appendChild(stem);
       g.appendChild(hit);
       g.appendChild(vis);
-      return { g, hit, vis };
+      return { g, stem, hit, vis };
     };
     const minDot = mkLimitDot('min');
     const maxDot = mkLimitDot('max');
@@ -3781,8 +4092,14 @@
       const hiNorm = Math.max(0, Math.min(1, (lim.max - k.min) / span));
       const loDeg = -135 + loNorm * 270;
       const hiDeg = -135 + hiNorm * 270;
-      const [lx, ly] = _polar(40, 40, 31, loDeg);
-      const [hx, hy] = _polar(40, 40, 31, hiDeg);
+      const [lx0, ly0] = _polar(40, 40, 31, loDeg);
+      const [lx, ly] = _polar(40, 40, 38.2, loDeg);
+      const [hx0, hy0] = _polar(40, 40, 31, hiDeg);
+      const [hx, hy] = _polar(40, 40, 38.2, hiDeg);
+      minDot.stem.setAttribute('x1', lx0.toFixed(2)); minDot.stem.setAttribute('y1', ly0.toFixed(2));
+      minDot.stem.setAttribute('x2', lx.toFixed(2));  minDot.stem.setAttribute('y2', ly.toFixed(2));
+      maxDot.stem.setAttribute('x1', hx0.toFixed(2)); maxDot.stem.setAttribute('y1', hy0.toFixed(2));
+      maxDot.stem.setAttribute('x2', hx.toFixed(2));  maxDot.stem.setAttribute('y2', hy.toFixed(2));
       [minDot.hit, minDot.vis].forEach((c) => { c.setAttribute('cx', lx.toFixed(2)); c.setAttribute('cy', ly.toFixed(2)); });
       [maxDot.hit, maxDot.vis].forEach((c) => { c.setAttribute('cx', hx.toFixed(2)); c.setAttribute('cy', hy.toFixed(2)); });
       minDot.g.classList.toggle('active', lim.min > k.min + 1e-4);
@@ -4636,7 +4953,7 @@
       const next = mode === 'dubstep' ? 'dubstep' : 'dj';
       state.rackMode = next;
       HX.djRackMode = next;
-      if (next === 'dubstep' && HX.dubstep && typeof HX.dubstep.attachToEngine === 'function') {
+      if (next === 'dubstep' && HX.dubstep && HX.dubstep.state && HX.dubstep.state.enabled && typeof HX.dubstep.attachToEngine === 'function') {
         HX.dubstep.attachToEngine();
       }
       render();
@@ -4664,6 +4981,14 @@
             title: 'Switch to Dubstep Mode (HypnoMix Dubstep FX rack)',
             onclick: () => setRackMode('dubstep'),
           }, '⚡ Dubstep')),
+        h('button#djPowerToggle', {
+          type: 'button',
+          class: cls('dj-power-btn', state.djEnabled && 'on'),
+          'data-pin': '1',
+          'aria-pressed': String(!!state.djEnabled),
+          title: state.djEnabled ? 'DJ Mode is ON — click to bypass Entrancer FX' : 'DJ Mode is OFF by default — click to enable DJ Mode FX',
+          onclick: () => setDjEnabled(!state.djEnabled),
+        }, h('span.dj-power-dot', { 'aria-hidden': 'true' }), state.djEnabled ? 'DJ: ON' : 'DJ: OFF'),
         h('span.dj-title', null, 'DJ Mode'),
         state.connected
           ? h('span.dj-live-badge', { 'data-info': isoLive

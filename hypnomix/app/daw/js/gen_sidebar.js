@@ -1520,6 +1520,8 @@
             throw new Error('No blended audio stems were returned by /api/daw/remix/render_stems');
           }
 
+          stopAudition(false);
+          const beforeIds = new Set(((HX.S && HX.S.session && HX.S.session.tracks) || []).map((tr) => String(tr.id)));
           await HX.mcp.call('session_import_audio', {
             paths: stemPaths,
             mode: 'new_tracks',
@@ -1527,6 +1529,15 @@
 
           if (typeof HX.loadFromEngine === 'function') {
             await HX.loadFromEngine();
+          }
+          // Ensure newly imported AI tracks route directly to Master (separate from existing groups) so they pass through DJ Mode's Master FX chain
+          if (HX.mcp && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('route_set_output_auto')) {
+            const afterTracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+            for (const tr of afterTracks) {
+              if (tr && !tr.isMaster && !tr.isReturn && !beforeIds.has(String(tr.id))) {
+                try { await HX.mcp.call('route_set_output_auto', { id: tr.id }); } catch (_) {}
+              }
+            }
           }
 
           const hostLufsStr = Number.isFinite(Number(res.host_lufs))
