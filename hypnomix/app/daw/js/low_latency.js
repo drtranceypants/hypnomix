@@ -21,7 +21,8 @@
      Ordered most-specific / heaviest first so e.g. "Linear Phase EQ" matches linear-phase (24 ms),
      not standard EQ (0 ms), and "Master Limiter" matches mastering (24 ms). */
   const HEURISTIC_RULES = [
-    { re: /master[\s_-]*suite|mastering[\s_-]*suite|oz[\s_-]*12/i, ms: 42.7, category: 'mastering' },
+    { re: /master[\s_-]*suite|mastering[\s_-]*suite|ozone|oz[\s_-]*12/i, ms: 42.7, category: 'mastering' },
+    { re: /nectar|neutron|soothe|gullfoss|aurora|cascadia|rx[\s_-]*\d/i, ms: 28.0, category: 'heavy-cpu' },
     { re: /linear[\s_-]*phase|lin[\s_-]*eq|linear/i, ms: 24.0, category: 'linear-phase' },
     { re: /maximizer|master|multiband[\s_-]*dyn|sculptor|vocal[\s_-]*suite/i, ms: 24.0, category: 'mastering' },
     { re: /spectral|de-?noise|resonance[\s_-]*suppress|repair/i, ms: 18.0, category: 'spectral' },
@@ -153,11 +154,27 @@
     }
   }
 
+  const FINAL_MASTER_RE = /ozone|oz[\s_-]*12/i;
+  const ULTRA_HEAVY_RE = /ozone|oz[\s_-]*12|nectar|neutron|soothe|gullfoss|aurora|cascadia|dragonfly|supermassive|convolv|limiter|maximizer|rx[\s_-]*\d/i;
+  const HEAVY_SWAP_RULES = [
+    { re: /nectar|neutron|vocal[\s_-]*suite/i, replacement: 'ACE Compressor (stereo)', role: 'Low-CPU Vocal Leveler' },
+    { re: /soothe|gullfoss|linear[\s_-]*phase/i, replacement: 'ACE EQ', role: 'Low-CPU EQ' },
+    { re: /aurora|cascadia|convolv|supermassive/i, replacement: 'HypnoMix Reverb', role: 'Low-CPU Reverb' },
+  ];
+
+  function isFinalMasterPlugin(t, d) {
+    if (!t || !t.isMaster || !d) return false;
+    const name = String(d.displayName || d.name || '');
+    return FINAL_MASTER_RE.test(name);
+  }
+
   function persist() {
     try {
       if (typeof localStorage === 'undefined' || !localStorage) return;
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         enabled: !!state.enabled,
+        ultraMode: !!state.ultraMode,
+        keepFinalMaster: !!state.keepFinalMaster,
         thresholdMs: state.thresholdMs,
         includeMaster: !!state.includeMaster,
         autoOnArmed: !!state.autoOnArmed,
@@ -170,6 +187,8 @@
 
   const state = {
     enabled: false,
+    ultraMode: false,
+    keepFinalMaster: saved.keepFinalMaster !== undefined ? !!saved.keepFinalMaster : true,
     thresholdMs: clampThreshold(saved.thresholdMs != null ? saved.thresholdMs : 10),
     includeMaster: saved.includeMaster !== undefined ? !!saved.includeMaster : true,
     autoOnArmed: saved.autoOnArmed !== undefined ? !!saved.autoOnArmed : true,
@@ -186,6 +205,7 @@
     trackLatency: new Map(), // trackId -> { samples, ms, plugins: [{ index, name, samples, ms }], real }
     bypassed: new Map(),     // `${trackId}:${pluginKey}` -> { trackId, pluginKey, pluginIndex, deviceIndex, deviceId, name, prevEnabled, latencyMs, real, isMaster }
     frozenByLL: new Map(),   // trackId -> { trackId, name, prevFrozen, latencyMs, latencySamples, real }
+    swappedByLL: [],         // [{ trackId, trackName, origIndex, origName, repIndex, repName, role }]
   };
 
   /* ── Fallback heuristic estimator ── */
@@ -508,6 +528,12 @@
       targets.push(t);
     };
 
+    if (state.ultraMode) {
+      nonMaster.forEach(add);
+      if (master) add(master);
+      return targets;
+    }
+
     if (state.autoOnArmed) {
       const armed = nonMaster.filter(isArmedOrMonitored);
       if (armed.length > 0) {
@@ -575,9 +601,12 @@
     const matched = [];
     for (let i = 0; i < enabledDevs.length; i++) {
       const item = enabledDevs[i];
+      if (state.keepFinalMaster && !state.ultraMode && isFinalMasterPlugin(t, item.d)) continue;
       const info = getDeviceLatencyInfo(t, item.d, item.di);
-      if (info.ms >= threshold) {
-        matched.push(Object.assign({}, item, { latencyMs: info.ms }));
+      const nameStr = String((item.d && (item.d.displayName || item.d.name)) || '');
+      const ultraHit = state.ultraMode && (info.ms >= 4 || ULTRA_HEAVY_RE.test(nameStr));
+      if (info.ms >= threshold || ultraHit) {
+        matched.push(Object.assign({}, item, { latencyMs: info.ms || (ultraHit ? 20 : 0) }));
       }
     }
 
@@ -1186,14 +1215,127 @@
     );
   }
 
+  async function setUltraMode(on) {
+    const next = !!on;
+    if (state.ultraMode === next && state.enabled === next) return;
+    if (state.enabled) await setEnabled(false);
+    state.ultraMode = next;
+    persist();
+    if (next) {
+      await setEnabled(true);
+      if (HX.toast) HX.toast('Ultra Low-Latency ON — bypassed Ozone & all heavy plugins across all tracks', 3600);
+    } else {
+      if (HX.toast) HX.toast('Ultra Low-Latency OFF — restored original plugins', 2600);
+    }
+    syncButton();
+  }
+
+  function setKeepFinalMaster(on) {
+    state.keepFinalMaster = !!on;
+    persist();
+    if (state.enabled && !state.ultraMode) {
+      setEnabled(false).then(() => setEnabled(true));
+    }
+  }
+
+  async function swapHeavyPluginsToLowCpu() {
+    if (!mcpConnected()) {
+      if (HX.toast) HX.toast('Start the Studio engine first to swap heavy plugins', 2600);
+      return 0;
+    }
+    const avail = await HX.mcp.call('plugin_list_available', {});
+    const list = (avail && avail.plugins) || (Array.isArray(avail) ? avail : []);
+    const findRep = (name) => list.find((p) => p && ((p.displayName || p.name) === name || p.name === name));
+    const tracks = allTracks().filter((t) => t && !t.isMaster);
+    let swapped = 0;
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const t = tracks[ti];
+      const devs = t.devices || [];
+      for (let di = 0; di < devs.length; di++) {
+        const d = devs[di];
+        if (!d || !isDeviceEnabled(d)) continue;
+        const dName = String(d.displayName || d.name || '');
+        const rule = HEAVY_SWAP_RULES.find((r) => r.re.test(dName));
+        if (!rule) continue;
+        const pIdx = typeof d.index === 'number' ? d.index : di;
+        const rep = findRep(rule.replacement);
+        if (!rep) continue;
+        try {
+          await callPluginSetEnabled(t.id, pIdx, false);
+          setDeviceEnabledLocal(d, false);
+          let added = null;
+          try {
+            added = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: rep.pluginId || rep.id });
+          } catch (_) {
+            if (rep.uniqueId) added = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: rep.uniqueId, type: rep.type || 'lv2' });
+          }
+          const repIdx = added && typeof added.pluginIndex === 'number' ? added.pluginIndex : null;
+          state.swappedByLL.push({
+            trackId: t.id,
+            trackName: t.name || String(t.id),
+            origIndex: pIdx,
+            origName: dName,
+            repIndex: repIdx,
+            repName: rule.replacement,
+            role: rule.role,
+          });
+          swapped++;
+          if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(t.id, 0);
+        } catch (_) {}
+      }
+    }
+    if (HX.emit) { HX.emit('devices'); HX.emit('session-light'); }
+    if (HX.toast) {
+      HX.toast(swapped
+        ? `Swapped ${swapped} heavy plugin${swapped === 1 ? '' : 's'} → built-in low-CPU replacements (originals kept bypassed)`
+        : 'No heavy non-master plugins (like Nectar 5) found to swap', 4200);
+    }
+    return swapped;
+  }
+
+  async function restoreSwappedPlugins() {
+    if (!state.swappedByLL.length) return 0;
+    let restored = 0;
+    const entries = state.swappedByLL.slice().reverse();
+    state.swappedByLL = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      try {
+        if (e.repIndex != null && mcpConnected()) {
+          await HX.mcp.call('plugin_remove', { id: e.trackId, pluginIndex: e.repIndex });
+        }
+        if (mcpConnected()) {
+          await callPluginSetEnabled(e.trackId, e.origIndex, true);
+        }
+        restored++;
+        if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(e.trackId, 0);
+      } catch (_) {}
+    }
+    if (HX.emit) { HX.emit('devices'); HX.emit('session-light'); }
+    if (HX.toast) HX.toast(`Restored ${restored} original plugin${restored === 1 ? '' : 's'}`, 3000);
+    return restored;
+  }
+
   function menuItems() {
     const presets = [5, 10, 15, 25];
     const items = [
       { header: 'Low-Latency Monitoring' },
-      { label: state.enabled ? 'Disable Low-Latency Mode' : 'Enable Low-Latency Mode', checked: state.enabled, run: () => toggle() },
+      { label: state.enabled && !state.ultraMode ? 'Disable Low-Latency Mode' : 'Enable Low-Latency Mode (Keep Ozone Master)', checked: state.enabled && !state.ultraMode, run: () => { if (state.ultraMode) setUltraMode(false).then(() => setEnabled(true)); else toggle(); } },
+      { label: '⚡ Ultra Low-Latency (Bypass Ozone & All Heavy FX)', checked: state.enabled && state.ultraMode, run: () => setUltraMode(!(state.enabled && state.ultraMode)) },
       { sep: true },
-      { header: 'Latency Threshold' },
+      { header: 'CPU-Saver Replacements' },
+      { label: 'Swap Heavy FX (Nectar 5 → Built-in Low-CPU Leveler)', run: () => swapHeavyPluginsToLowCpu() },
     ];
+    if (state.swappedByLL.length > 0) {
+      items.push({
+        label: 'Restore Original Heavy FX (' + state.swappedByLL.length + ')',
+        run: () => restoreSwappedPlugins(),
+      });
+    }
+    items.push(
+      { sep: true },
+      { header: 'Latency Threshold' }
+    );
     presets.forEach((ms) => {
       items.push({
         label: ms + ' ms',
@@ -1213,6 +1355,7 @@
     }
     items.push(
       { sep: true },
+      { label: 'Keep Ozone 12 on Final Master', checked: state.keepFinalMaster, run: () => setKeepFinalMaster(!state.keepFinalMaster) },
       { label: 'Include Master Bus', checked: state.includeMaster, run: () => setIncludeMaster(!state.includeMaster) },
       { label: 'Auto-Bypass on Armed Tracks', checked: state.autoOnArmed, run: () => setAutoOnArmed(!state.autoOnArmed) },
       { label: 'Show Latency Badges', checked: state.showBadges, run: () => setShowBadges(!state.showBadges) },
@@ -1359,6 +1502,10 @@
     getTrackLatency,
     getTargetTracks,
     setEnabled,
+    setUltraMode,
+    setKeepFinalMaster,
+    swapHeavyPluginsToLowCpu,
+    restoreSwappedPlugins,
     toggle,
     scanTrack,
     freezeHighLatencyTracks,
