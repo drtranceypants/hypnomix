@@ -189,7 +189,7 @@ local GENRES = {
 ```
 
 Enums:
-- filter.mode: lp 0, hp 1, bp 2, lphp 3. `cut` is -1..1 (lphp: <0 low-pass closing to ~200 Hz at -1, >0 high-pass opening to ~2 kHz at +1, 0 open; lp/hp/bp: -1..1 maps log 60 Hz..16 kHz).
+- filter.mode: lp 0, hp 1, bp 2, lphp 3. `cut` is -1..1 (lphp: <0 low-pass closing log 16 kHz → 400 Hz at -1, >0 high-pass opening log 80 Hz → 2 kHz at +1, 0 open; lp/hp/bp: -1..1 maps log 60 Hz..16 kHz).
 - drive.type: tape 0, tube 1, softclip 2, fuzz 3.
 - mod.type: chorus 0, flanger 1, phaser 2.
 - trem.type: trem 0, pan 1. trem.shape: sine 0, square (soft) 1.
