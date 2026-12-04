@@ -330,24 +330,36 @@
   function sess() { return HX.S && HX.S.session; }
   function mcpAlive() { return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function'); }
 
-  function busTrack(busId) {
+  function busTracks(busId) {
     const s = sess();
-    if (!s) return null;
-    if (busId === 'master') return s.master;
+    if (!s) return [];
+    if (busId === 'master') return s.master ? [s.master] : [];
     const re = busId === 'bass' ? /bass|sub|808/i : busId === 'drums' ? /drum|perc|kick/i : /music|synth|inst/i;
-    const tracks = (s.tracks || []).filter(t => t && !t.isMaster && re.test(t.name || ''));
-    // Prefer an unmuted group/bus or unmuted audio track over a muted track
-    const active = tracks.filter(t => !t.mute);
-    const match = active.find(t => t.isGroup || /bus|group/i.test(t.name || '')) || active[0] || tracks[0];
-    return match || s.master;
+    const active = (s.tracks || []).filter(t => t && !t.isMaster && !t.isReturn && !t.mute && !t.muted && re.test(t.name || ''));
+    if (!active.length) return s.master ? [s.master] : [];
+    const grp = active.find(t => t.isGroup || /bus|group/i.test(t.name || ''));
+    if (grp) return [grp];
+    // Prefer melodic/mid bass tracks before pure sub-bass tracks, and attach to all active matching tracks (up to 4)
+    const sorted = active.slice().sort((a, b) => {
+      const aSub = /\bsub\b|sub_bass/i.test(a.name || '') ? 1 : 0;
+      const bSub = /\bsub\b|sub_bass/i.test(b.name || '') ? 1 : 0;
+      return aSub - bSub;
+    });
+    return sorted.slice(0, 4);
+  }
+  function busTrack(busId) {
+    return busTracks(busId)[0] || null;
   }
 
-  function effectiveApplyToIdx() {
-    // On a dedicated Bass track, apply the wobble to the full bass track (drums & vocals are already untouched!).
-    // On Master, default to Bass Only (<260 Hz) or Bass + Drums so vocals stay clean.
-    const tr = busTrack(state.bus);
+  function effectiveApplyToIdx(targetTrack) {
+    const tr = targetTrack || busTrack(state.bus);
+    // On an isolated Bass track, apply to the full bass band (drums & vocals are on other tracks).
+    // On Master (including when all bass tracks are muted and we fell back to Master), keep Bass Only (<260Hz) or Bass+Drums so vocals stay clean!
     if (tr && !tr.isMaster && state.bus === 'bass' && (state.apply_to === 'bass_drums' || state.apply_to === 'bass_only')) {
       return 0; // full band on the isolated Bass track!
+    }
+    if (tr && tr.isMaster && state.bus === 'bass') {
+      return 2; // Bass Only (<260 Hz) when Bass mode falls back to Master!
     }
     return (APPLY_TARGETS.find(x => x.id === state.apply_to) || APPLY_TARGETS[0]).idx;
   }
@@ -358,8 +370,8 @@
     return clamp((+state[id] || 0) * wet, 0, 1);
   }
 
-  function buildPortValues() {
-    const applyIdx = effectiveApplyToIdx();
+  function buildPortValues(targetTrack) {
+    const applyIdx = effectiveApplyToIdx(targetTrack);
     const shapeIdx = (WOBBLE_SHAPES.find(x => x.id === state.wobble_shape) || WOBBLE_SHAPES[1]).idx;
     const gritIdx = (GRIT_MODES.find(x => x.id === state.grit_mode) || GRIT_MODES[0]).idx;
     return [
@@ -397,20 +409,25 @@
   }
 
   async function pushState() {
-    if (!state.connected || !mcpAlive() || link.trackId == null || link.pluginIndex == null) return;
-    const vals = buildPortValues();
-    for (let i = 0; i < vals.length; i++) {
-      if (link.sent && link.sent[i] === vals[i]) continue;
-      if (!link.sent) link.sent = {};
-      link.sent[i] = vals[i];
-      try {
-        await HX.mcp.call('plugin_set_parameter_by_index_value', {
-          id: link.trackId,
-          pluginIndex: link.pluginIndex,
-          parameterIndex: i,
-          value: vals[i],
-        });
-      } catch (_) {}
+    const targets = (link.targets && link.targets.length)
+      ? link.targets
+      : (link.trackId != null && link.pluginIndex != null ? [{ trackId: link.trackId, pluginIndex: link.pluginIndex, track: busTrack(state.bus), sent: link.sent || (link.sent = {}) }] : []);
+    if (!state.connected || !mcpAlive() || !targets.length) return;
+    for (const tgt of targets) {
+      const vals = buildPortValues(tgt.track);
+      if (!tgt.sent) tgt.sent = {};
+      for (let i = 0; i < vals.length; i++) {
+        if (tgt.sent[i] === vals[i]) continue;
+        tgt.sent[i] = vals[i];
+        try {
+          await HX.mcp.call('plugin_set_parameter_by_index_value', {
+            id: tgt.trackId,
+            pluginIndex: tgt.pluginIndex,
+            parameterIndex: i,
+            value: vals[i],
+          });
+        } catch (_) {}
+      }
     }
   }
 
@@ -426,8 +443,8 @@
     }
     link.syncing = true;
     try {
-      const tr = busTrack(state.bus);
-      if (!tr) { state.connected = false; return; }
+      const targetsList = busTracks(state.bus);
+      if (!targetsList.length) { state.connected = false; return; }
       const avail = await HX.mcp.call('plugin_list_available', {});
       const list = (avail && avail.plugins) || (Array.isArray(avail) ? avail : []);
       const found = list.find(p => p && (p.name === PLUGIN_NAME || p.displayName === PLUGIN_NAME));
@@ -436,57 +453,67 @@
         if (HX.toast) HX.toast('HypnoMix Dubstep Lua script not found in engine — restart engine to scan scripts.', 3200);
         return;
       }
-      const info = await HX.mcp.call('track_get_info', { id: tr.id });
-      const chain = (info && info.plugins) || [];
-      /* Auto-bypass HypnoMix Entrancer & Turnaround on the same bus while Dubstep Mode is active to save ~50% Master Lua CPU */
+      // First disable any stale Dubstep instances on tracks we are no longer targeting (e.g. muted bass track!)
+      await disableAllDubstepPlugins();
       link.bypassedOthers = link.bypassedOthers || [];
-      for (const other of chain) {
-        if (!other || !other.active) continue;
-        const oname = String(other.displayName || other.name || '');
-        if (/hypnomix\s+(entrancer|turnaround)/i.test(oname)) {
+      const attached = [];
+      for (const tr of targetsList) {
+        const info = await HX.mcp.call('track_get_info', { id: tr.id });
+        const chain = (info && info.plugins) || [];
+        /* Auto-bypass HypnoMix Entrancer & Turnaround on the same bus while Dubstep Mode is active */
+        for (const other of chain) {
+          if (!other || !other.active) continue;
+          const oname = String(other.displayName || other.name || '');
+          if (/hypnomix\s+(entrancer|turnaround)/i.test(oname)) {
+            try {
+              await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: other.index, enabled: false });
+              link.bypassedOthers.push({ trackId: tr.id, pluginIndex: other.index, name: oname });
+            } catch (_) {}
+          }
+        }
+        let here = chain.find(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME));
+        let pIdx = here && typeof here.index === 'number' ? here.index : null;
+        if (pIdx != null && here && here.uniqueId && found.uniqueId && here.uniqueId !== found.uniqueId) {
           try {
-            await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: other.index, enabled: false });
-            link.bypassedOthers.push({ trackId: tr.id, pluginIndex: other.index, name: oname });
+            await HX.mcp.call('plugin_remove', { id: tr.id, pluginIndex: pIdx });
+            pIdx = null;
+            here = null;
           } catch (_) {}
         }
-      }
-      let here = chain.find(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME));
-      let pIdx = here && typeof here.index === 'number' ? here.index : null;
-      // Auto-upgrade outdated HypnoMix Dubstep Lua script instances saved in older sessions!
-      if (pIdx != null && here && here.uniqueId && found.uniqueId && here.uniqueId !== found.uniqueId) {
-        try {
-          await HX.mcp.call('plugin_remove', { id: tr.id, pluginIndex: pIdx });
-          pIdx = null;
-          here = null;
-          if (HX.toast) HX.toast(`Dubstep Mode: upgraded ${PLUGIN_NAME} DSP on ${tr.name}`, 2400);
-        } catch (_) {}
-      }
-      if (pIdx == null) {
-        let a;
-        try {
-          a = await HX.mcp.call('plugin_add_by_plugin_id', { id: tr.id, pluginId: found.pluginId || found.id });
-        } catch (_) {
-          a = await HX.mcp.call('plugin_add_by_unique_id', { id: tr.id, uniqueId: found.uniqueId, type: 'lua' });
-        }
-        pIdx = a && typeof a.pluginIndex === 'number' ? a.pluginIndex : null;
         if (pIdx == null) {
-          const info2 = await HX.mcp.call('track_get_info', { id: tr.id });
-          const here2 = ((info2 && info2.plugins) || []).filter(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME)).pop();
-          if (here2 && typeof here2.index === 'number') pIdx = here2.index;
+          let a;
+          try {
+            a = await HX.mcp.call('plugin_add_by_plugin_id', { id: tr.id, pluginId: found.pluginId || found.id });
+          } catch (_) {
+            a = await HX.mcp.call('plugin_add_by_unique_id', { id: tr.id, uniqueId: found.uniqueId, type: 'lua' });
+          }
+          pIdx = a && typeof a.pluginIndex === 'number' ? a.pluginIndex : null;
+          if (pIdx == null) {
+            const info2 = await HX.mcp.call('track_get_info', { id: tr.id });
+            const here2 = ((info2 && info2.plugins) || []).filter(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME)).pop();
+            if (here2 && typeof here2.index === 'number') pIdx = here2.index;
+          }
+          if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(tr.id, 0);
+          if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
         }
-        if (pIdx != null && HX.toast) HX.toast(`Dubstep Mode: added ${PLUGIN_NAME} to ${tr.name}`, 2400);
-        if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(tr.id, 0);
-        if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
+        if (pIdx != null) {
+          try { await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: pIdx, enabled: true }); } catch (_) {}
+          attached.push({ trackId: tr.id, trackName: tr.name || state.bus, pluginIndex: pIdx, track: tr, sent: {} });
+        }
       }
-      if (pIdx != null) {
-        link.trackId = tr.id;
-        link.trackName = tr.name || state.bus;
-        link.pluginIndex = pIdx;
-        link.sent = {};
+      if (attached.length) {
+        link.targets = attached;
+        link.trackId = attached[0].trackId;
+        link.trackName = attached.length > 1
+          ? `${attached.length} Bass tracks`
+          : (attached[0].track && attached[0].track.isMaster && state.bus === 'bass' ? 'Master (Bass <260Hz)' : attached[0].trackName);
+        link.pluginIndex = attached[0].pluginIndex;
+        link.sent = attached[0].sent;
         state.connected = true;
-        try { await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: pIdx, enabled: true }); } catch (_) {}
+        if (HX.toast) HX.toast(`Dubstep Mode ON → ${link.trackName}`, 2400);
         await pushState();
       } else {
+        link.targets = [];
         state.connected = false;
       }
     } catch (e) {
