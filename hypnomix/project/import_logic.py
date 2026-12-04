@@ -39,10 +39,10 @@ community notes on the format as a guide (no code taken). It only reads.
 The record walk (header, records, end) also read, without an error, the templates and demo projects that come with
 the program, saved by versions 10.0.5 to 11.0.0: structure only, no value in them was compared with anything.
 
-Where a value not read yet is kept (region gain, fades, solo, markers, automation, plug-in settings) is found the A/B
+Where a value not read yet is kept (markers, automation, bus and send routing, plug-in settings) is found the A/B
 way: save a small package, change only that one thing, save it again, and list what differs with
 `python tools/logicx_abdiff.py A.logicx B.logicx` (ab_diff below). An offset goes into this docstring only with the
-version that saved the two packages; none has been found this way yet.
+version that saved the two packages; region gain, the two fades and solo were found this way (below).
 
 Region gain, the two fades and solo come from the offsets above, each measured on an A/B pair of real packages
 (version 13.0) against the figure the program itself showed: gain 0 -> 6 dB, fade-out 0 -> 1000 ms, fade-in 0 -> 500 ms,
