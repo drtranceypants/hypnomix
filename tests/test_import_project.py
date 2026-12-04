@@ -213,9 +213,11 @@ def rec(tag, data, cls=0, group=0, index=0, sub=0):
 
 
 def envi(name, channel):
+    """An environment object: its name, then its mixer strip number as a u16 (the strip is that number minus one;
+    the master's and the main output's run past 255, which is why it is not one byte)."""
     d = bytearray(0xa0)
     struct.pack_into("<H", d, 0x9e, len(name))
-    d += name.encode() + (b"\0" if len(name) & 1 else b"") + bytes([channel]) + bytes(40)
+    d += name.encode() + (b"\0" if len(name) & 1 else b"") + struct.pack("<H", channel) + bytes(39)
     return bytes(d)
 
 

@@ -182,5 +182,41 @@ class FixtureTest(unittest.TestCase):
         self.assertTrue([w for w in got["warnings"] if "not a track row of its own" in w])
 
 
+class MasterStripTest(Base):
+    """An environment object's mixer strip number is a u16. Read as one byte the master's number (269 and 322 in the
+    packages looked at) wraps onto whatever bus sits at that index, and the master row reports that bus's fader."""
+
+    def test_a_strip_number_past_255_finds_its_own_strip_and_not_the_one_the_low_byte_points_at(self):
+        # Strip 300 is the "master" here; strip 44 (300 & 0xff, minus one) is a decoy at a different level.
+        strips = [rec("AuCO", auco("Decoy", 90.0), group=0x24, index=44),
+                  rec("AuCO", auco("Master", 90 * 10 ** (-6 / 40)), group=0x24, index=300)]
+        got = self.read(strips=strips, extra=[rec("Envi", envi("Master", 301), group=0x60),
+                                             rec("Trak", bytes([1]) + bytes(7) + struct.pack("<I", 0x60) + bytes(45))])
+        master = next(t for t in got["tracks"] if t["name"] == "Master")
+        self.assertAlmostEqual(master["volume"], 10 ** (-6 / 20), places=4)
+
+    @need_fixtures
+    def test_the_master_row_reads_the_master_strip_in_a_real_package(self):
+        # masterfader-B is its A with one change: the Master fader typed to -6 dB, every other strip left at 0.
+        rd = import_logic.Reader(FIXTURES / "masterfader-B.logicx")
+        name, number = next(v for v in rd.channels().values() if v[0] == "Master")
+        self.assertGreater(number, 255)                        # the number the old one-byte read truncated
+        self.assertEqual(rd.strips()[number - 1]["name"], "Master")
+        at_zero = import_logic.Reader(FIXTURES / "masterfader-A.logicx").strips()[number - 1]["fader"]
+        # -5.98 dB, not -6.00: the fader curve this reader uses is that precise, which is this check's limit.
+        self.assertAlmostEqual(import_logic.fader_gain(rd.strips()[number - 1]["fader"])
+                               / import_logic.fader_gain(at_zero), 10 ** (-6 / 20), places=2)
+
+    @need_fixtures
+    def test_the_main_output_strip_is_a_different_record_from_the_master(self):
+        # stereoout-B typed -6 dB into Stereo Out instead, so the two pairs must move different records.
+        a, b = (import_logic.Reader(FIXTURES / f"stereoout-{x}.logicx") for x in "AB")
+        _, out = next(v for v in b.channels().values() if v[0] == "Stereo Out")
+        _, mst = next(v for v in b.channels().values() if v[0] == "Master")
+        self.assertNotEqual(out, mst)
+        self.assertNotEqual(b.strips()[out - 1]["fader"], a.strips()[out - 1]["fader"])
+        self.assertEqual(b.strips()[mst - 1]["fader"], a.strips()[mst - 1]["fader"])
+
+
 if __name__ == "__main__":
     unittest.main()

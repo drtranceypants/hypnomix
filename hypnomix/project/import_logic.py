@@ -301,7 +301,13 @@ class Reader:
         return {k: [v[s] for s in sorted(v)] for k, v in out.items()}
 
     def channels(self):
-        """Envi group -> (name, audio channel number or None)."""
+        """Envi group -> (name, mixer strip number or 0): the strip is that number minus one.
+
+        The number is a u16, not a byte. Read as a byte it is right for every ordinary track (a project has fewer than
+        256 audio strips) but WRONG for the master and the main output, whose numbers run past 255: Master is 269 in
+        the version 13.0 fixtures and 322 in a real 2021 project, so the low byte alone (13 and 66) landed on whatever
+        bus happened to sit at that index and the master row reported a bus's fader, pan and mute. Settled on the
+        masterfader and stereoout pairs, where typing -6 dB into one strip moves only the record at number-1."""
         out = {}
         for r in self.recs:
             if r.tag != "Envi" or len(r.data) < 0xa2:
@@ -309,7 +315,7 @@ class Reader:
             n = _u16(r.data, 0x9e)
             name = _text(r.data, 0xa0, n)
             after = 0xa0 + n + (n & 1)
-            ch = r.data[after] if after < len(r.data) else 0
+            ch = _u16(r.data, after) if after + 1 < len(r.data) else 0
             out[r.group] = (name, ch)
         return out
 
