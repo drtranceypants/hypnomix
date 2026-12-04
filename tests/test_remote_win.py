@@ -247,6 +247,18 @@ class WindowsUpdate(TU.Base):
             with self.assertRaises(ValueError):
                 UP.install()
 
+    def test_a_named_file_never_hands_the_helper_a_lone_dash(self):
+        # Windows PowerShell reads -Ver "-" after -File as a parameter name; the helper then stops before its log starts
+        self.download()
+        f = Path(UP.JOB["file"])
+        app = self.r / "App"; app.mkdir()
+        with mock.patch.object(UP, "kind", lambda: "windows"), mock.patch.object(UP, "app_root", lambda: app), \
+                mock.patch.object(UP.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            UP.install(str(f))
+        cmd = run.call_args[0][0][-1]
+        self.assertNotIn("-Ver", cmd)
+        self.assertNotIn('"-"', cmd)
+
     def test_the_helper_does_not_start_the_app_when_setup_fails(self):
         h = UP.WIN_HELPER
         self.assertIn("$p.ExitCode -ne 0", h)

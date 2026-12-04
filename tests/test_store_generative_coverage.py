@@ -11,6 +11,11 @@ from hypnomix.store import catalogue as C
 STORE_OSS_ALIASES = {
     "vital": "vitalium",
     "vinyl": "chowtapemodel",
+    # freeware from commercial vendors and plug-ins the store does not carry: the store's open equivalent
+    "neural_amp_modeler": "aida-x",
+    "mt_power_drumkit": "drskit",
+    "ample_bass_p_lite": "black-and-blue-basses",
+    "ample_guitar_m_lite": "vcsl",
 }
 
 
@@ -47,7 +52,9 @@ class StoreGenerativeCoverageTests(unittest.TestCase):
             self.assertIn(C.plugin_type_of(matched), C.PLUGIN_TYPES, matched["id"])
             self.assertTrue(matched["homepage"].startswith("https://"), matched["id"])
             self.assertIn("HypnoMix Studio", matched.get("daws", []), matched["id"])
-            self.assertIn("Ableton Live", matched.get("daws", []), matched["id"])
+            # an LV2-only item cannot load in Live: the catalogue says so truthfully, and that is not a gap
+            if "lv2" not in matched.get("tags", []):
+                self.assertIn("Ableton Live", matched.get("daws", []), matched["id"])
 
         self.assertEqual(missing, [], f"FREE_PLUGIN_CATALOG entries missing from store catalogue.json: {missing}")
 

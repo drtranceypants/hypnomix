@@ -156,7 +156,12 @@ jobs:
             if ((Test-Path $log) -and (Select-String -Path $log -Pattern "setup exit 0" -Quiet)) { $done = $true; break }
             Start-Sleep -Milliseconds 500
           }
-          if (-not $done) { Get-Content $log -ErrorAction SilentlyContinue; throw "the silent update didn't finish" }
+          if (-not $done) {
+            Get-Content $log -ErrorAction SilentlyContinue
+            Get-ChildItem (Split-Path $log) -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
+            Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Select-Object -ExpandProperty CommandLine
+            throw "the silent update didn't finish"
+          }
           $ok = $false
           foreach ($i in 1..120) {
             $hdrs = if (Test-Path $tokPath) { @{"X-Hypnomix" = (Get-Content $tokPath -Raw).Trim()} } else { @{} }
