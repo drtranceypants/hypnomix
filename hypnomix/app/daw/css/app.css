@@ -2428,7 +2428,7 @@ button { cursor: default; }
 .dev-head .seg { flex-shrink: 0; }
 .dev-head .seg button { height: clamp(20px, calc(18px * var(--chrome-scale)), 26px); padding: 0 var(--s4); font-size: clamp(10.5px, calc(11px * var(--chrome-scale)), 13px); }
 .dev-chain { flex: 1; display: flex; gap: var(--s2); padding: var(--s3); overflow-x: auto; overflow-y: hidden; background: var(--bg0); align-items: stretch; min-height: 0; }
-.dev { flex: 1 0 auto; display: flex; flex-direction: column; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); min-width: clamp(144px, calc(156px * var(--dev-scale, 1)), 240px); height: 100%; min-height: 0; overflow: hidden; }
+.dev { flex: 0 0 auto; display: flex; flex-direction: column; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); min-width: clamp(128px, calc(138px * var(--dev-scale, 1)), 200px); max-width: clamp(270px, calc(320px * var(--dev-scale, 1)), 430px); height: 100%; min-height: 0; overflow: hidden; }
 .dev.off { opacity: .55; }
 .dev.ai-touch { border-color: var(--ai); box-shadow: 0 0 0 1px var(--ai) inset; }
 .dev-t { height: clamp(24px, calc(22px * var(--chrome-scale)), 30px); flex: none; position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2) var(--r2) 0 0; min-width: 0; overflow: hidden; }
@@ -2444,21 +2444,22 @@ button { cursor: default; }
 .dev-b { flex: 1 1 0; display: flex; gap: clamp(6px, calc(8px * var(--dev-scale, 1)), 14px); padding: clamp(4px, calc(6px * var(--dev-scale, 1)), 10px) clamp(6px, calc(8px * var(--dev-scale, 1)), 14px); align-items: stretch; min-height: 0; min-width: 0; overflow: hidden; }
 .dev-b.compact { justify-content: center; align-items: center; }
 .dev-b .viz {
-  flex: 1 1 clamp(160px, calc(196px * var(--dev-scale, 1)), 320px);
-  min-width: clamp(148px, calc(168px * var(--dev-scale, 1)), 260px);
-  max-width: 440px;
+  flex: 0 1 clamp(124px, calc(152px * var(--dev-scale, 1)), 220px);
+  min-width: clamp(112px, calc(130px * var(--dev-scale, 1)), 190px);
+  max-width: 240px;
   height: 100%; min-height: 0; align-self: stretch;
   background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r1); display: block;
 }
 .params {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: repeat(var(--cols, 2), minmax(var(--dev-col-w, 68px), 1fr));
-  gap: clamp(2px, calc(4px * var(--dev-scale, 1)), 10px) clamp(4px, calc(6px * var(--dev-scale, 1)), 12px);
-  align-content: space-evenly;
+  grid-template-columns: repeat(var(--cols, 2), minmax(var(--dev-col-w, 56px), 1fr));
+  gap: clamp(2px, calc(3px * var(--dev-scale, 1)), 8px) clamp(3px, calc(5px * var(--dev-scale, 1)), 10px);
+  align-content: start;
   justify-content: space-evenly;
   min-height: 0;
   height: 100%;
+  overflow-y: auto;
 }
 .dev .knob {
   width: var(--dev-knob, clamp(20px, calc(26px * var(--dev-scale, 1)), 34px));

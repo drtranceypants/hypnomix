@@ -545,8 +545,13 @@
     return s + (p.unit && p.unit !== ':1' ? ' ' + p.unit : p.unit);
   }
 
+  let _lastChainTrackId = null;
+
   function render() {
     const t = HX.track(S.ui.trackId); if (!t || !root) { syncWatches(null); return; }
+    const sameTrack = (_lastChainTrackId === t.id);
+    const savedScrollLeft = (sameTrack && chain) ? chain.scrollLeft : 0;
+    _lastChainTrackId = t.id;
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.prefs.set('bottom', S.ui.bottom);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
@@ -633,6 +638,12 @@
       }, h('b', null, '+'), 'Add a plug-in', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
     chain.append(add);
     if (root && root._syncDevScale) root._syncDevScale();
+    if (savedScrollLeft > 0 && chain) {
+      chain.scrollLeft = savedScrollLeft;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { if (chain && _lastChainTrackId === t.id) chain.scrollLeft = savedScrollLeft; });
+      }
+    }
   }
   HX.renderDevices = render;
   HX.openDevicePicker = (t, anchor) => {
@@ -1490,6 +1501,9 @@
     try {
       const r = await callDeviceTool(nextOpen ? 'plugin_editor_open' : 'plugin_editor_close', { track: t.id, plugin: pluginIndex });
       d._editor.open = r && typeof r.open === 'boolean' ? r.open : nextOpen;
+      if (isNativeEnginePlugin && d._editor.open && HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        HX.api.post('/api/daw/focus-engine', {}).catch(() => {});
+      }
       if (!isNativeEnginePlugin) {
         if (d._editor.open) openInAppDeviceWindow(t, d, di);
         else {

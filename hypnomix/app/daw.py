@@ -3833,6 +3833,25 @@ def handle_post(path, body):
     if path in ("/api/daw/start", "/api/daw/engine/start"):
         _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
+    if path == "/api/daw/focus-engine":
+        st = ENGINE.state()
+        pid = st.get("pid")
+        focused = False
+        if pid and sys.platform == "darwin":
+            try:
+                subprocess.run(
+                    [
+                        "osascript",
+                        "-e",
+                        f'tell application "System Events" to set frontmost of first process whose unix id is {int(pid)} to true',
+                    ],
+                    capture_output=True,
+                    timeout=2.5,
+                )
+                focused = True
+            except Exception:
+                pass
+        return 200, {"ok": True, "pid": pid, "focused": focused}
     if path == "/api/daw/save":
         st = ENGINE.save()
         return 200, dict(ok=True, dirty=st["dirty"])
