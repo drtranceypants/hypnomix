@@ -2767,6 +2767,16 @@
       if (loc) return HX.locators.openMenu(loc, e.clientX, e.clientY);
       openGridMenu(e.clientX, e.clientY);
     });
+    topCv.addEventListener('dblclick', (e) => {
+      const rect = topCv.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      if (loopHit(x, y)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof HX.toggleLoop === 'function') HX.toggleLoop();
+        A.dirty = true;
+      }
+    });
     topCv.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const rect = topCv.getBoundingClientRect();
