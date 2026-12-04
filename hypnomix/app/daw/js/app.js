@@ -520,6 +520,7 @@
 
   /* ── views ── */
   let recordSavedBottom = null;
+  let mixerSavedBottom = null;
   let reviewSavedDock = null;
   HX.setView = function (v) {
     if (v === 'create' && !(HX.getGenerativeMode && HX.getGenerativeMode())) v = 'arrange';
@@ -530,6 +531,9 @@
     } else if (prev === 'record' && v !== 'record' && recordSavedBottom !== null) {
       app.classList.toggle('bottom-min', recordSavedBottom);
       recordSavedBottom = null;
+    } else if (prev === 'mixer' && v !== 'mixer' && mixerSavedBottom !== null) {
+      app.classList.toggle('bottom-min', mixerSavedBottom);
+      mixerSavedBottom = null;
     } else if (prev === 'review' && v !== 'review' && reviewSavedDock) {
       const saved = reviewSavedDock;
       reviewSavedDock = null;
@@ -543,6 +547,11 @@
       };
       app.classList.add('bottom-min');
       if (!app.dataset.djPeek) app.dataset.djPeek = 'arrange';
+      HX.arrange.dirty = true;
+    } else if (v === 'mixer' && (prev !== 'mixer' || !app.dataset.view)) {
+      if (mixerSavedBottom === null) mixerSavedBottom = app.classList.contains('bottom-min');
+      const keepOpen = !!(HX.prefs && HX.prefs.get && HX.prefs.get('mixerBottomOpen', false));
+      app.classList.toggle('bottom-min', !keepOpen);
       HX.arrange.dirty = true;
     } else if (v === 'record' && prev !== 'record') {
       recordSavedBottom = app.classList.contains('bottom-min');

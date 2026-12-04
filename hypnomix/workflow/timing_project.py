@@ -31,12 +31,11 @@ def daw_name(p):
 
 
 def by_hand(p, ms, lock=False):
-    """The fix text for a nudge the project's own DAW gets by hand (HypnoMix writes timing into REAPER projects only)."""
+    """The fix text for a nudge the project's own DAW gets by hand (when the DAW format doesn't support auto-nudges)."""
     d = str(getattr(p, "daw", "") or "reaper").lower()
     how = {"ardour": "split the region around the hit and slide that piece, or stretch it with the Stretch tool",
            "live": "with a warp marker on the hit"}.get(d, "with stretch markers")
-    return (f"nudge {ms:+.0f} ms by hand in {daw_name(p)}" + (" toward the drums" if lock else "") + f": {how} "
-            "(HypnoMix writes timing nudges into REAPER projects only)")
+    return f"nudge {ms:+.0f} ms by hand in {daw_name(p)}" + (" toward the drums" if lock else "") + f": {how}"
 
 
 MELODIC_ROLES = {"guitar", "keys", "synth", "strings", "pad", "brass"}
@@ -186,7 +185,12 @@ def findings(p, tracks, issues, notes, strength=1.0):
         for h in hs:
             hits_by_clip.setdefault(id(h["clip"]), []).append(h)
     out = []
-    writes = str(getattr(p, "daw", "") or "reaper").lower() == "reaper"     # only a REAPER project gets the markers written
+    daw_kind = str(getattr(p, "daw", "") or "reaper").lower()
+    writes = daw_kind in ("reaper", "ardour")
+    ardour_locator = None
+    if daw_kind == "ardour":
+        from hypnomix.project import ardour_edit as AE
+        ardour_locator = AE.locator
     for i in issues:
         h, c = i["hit"], i["hit"]["clip"]
         tol = max(TM.SLOTS[i["kind"]][0], TM.SLOTS[i["kind"]][1] * notes["looseness"])
@@ -205,18 +209,20 @@ def findings(p, tracks, issues, notes, strength=1.0):
         room = min(h["src"] - prev_s, next_s - h["src"]) / c.take.rate
         if why is None and room < 2.5 * abs(move):
             why = f"the hits either side are too close for a gentle stretch: nudge it by hand in {daw_name(p)}"
+        how_word = "with stretch markers" if daw_kind == "reaper" else "in HypnoMix Studio"
         f = dict(id=i["id"], tool="timing", kind=i["kind"], severity=sev, track=i["track"], where=TM.where(i["beat"]),
                  problem=(("OPTIONAL (melodic part: its looseness is part of the feel). " if i.get("optional") else "")
                           + ("LOW END: " if i.get("low") else "")
                           + (f"bass {abs(i['off']) * 1000:.0f} ms {late} against the drums on the {i['kind']}" if i.get("lock")
                              else f"{i['kind']} hit {abs(i['off']) * 1000:.0f} ms {late} against the {i['ref']}")),
-                 fix=(why if why else (f"nudge {move * 1000:+.0f} ms with stretch markers"
+                 fix=(why if why else (f"nudge {move * 1000:+.0f} ms {how_word}"
                                        + (" toward the drums" if i.get("lock") else "")
                                        if writes else by_hand(p, move * 1000, i.get("lock")))
                       + (" (a gentle partial move, not onto the grid; skip it to keep the feel)" if i.get("optional") else "")),
                  applies="manual" if (why or not writes) else "set", optional=bool(i.get("optional")))
-        if not why and writes:             # by hand (Ardour, Live): no edit to apply; the hand-off checklist lists it
-            f["edit"] = dict(op="timing", item=locator(track_of[i["track"]], c), src=h["src"], move=move,
+        if not why and writes:
+            loc = ardour_locator(track_of[i["track"]], c) if ardour_locator else locator(track_of[i["track"]], c)
+            f["edit"] = dict(op="timing", item=loc, src=h["src"], t=h["t"], move=move,
                              prev=prev_s, next=next_s)
         out.append(f)
     return out

@@ -492,12 +492,90 @@ CHANGEABLE_REGION_ATTRS = ("scale-amplitude", "fade-in-active", "fade-out-active
 CHANGEABLE_REGION_CHILDREN = ("FadeIn", "FadeOut", "InverseFadeIn", "InverseFadeOut", "Envelope")
 
 
-def _stripped(root, automation=False, tempo=False):
+def nudge_region(p, clip, move_s):
+    """Nudge an Ardour audio region's timeline position by `move_s` seconds (clamped >= 0) with a gentle 6 ms edge fade
+    so timing nudges in HypnoMix Studio stay non-destructive, click-free, and editable."""
+    rg = clip.native
+    if rg is None:
+        raise ValueError("region has no native Ardour XML element")
+    ctx = _ctx(p)
+    new_start = max(0.0, float(clip.start) + float(move_s))
+    if ctx.version >= 7000 and "@" in (rg.get("length") or ""):
+        dur_part = rg.get("length").partition("@")[0]
+        rg.set("length", f"{dur_part}@{ctx.fmt(new_start)}")
+    else:
+        rg.set("position", ctx.fmt(new_start))
+    clip.start = new_start
+    if float(getattr(clip, "fade_in", 0.0) or 0.0) < 0.005:
+        try:
+            fade(p, clip, "in", 0.006, "linear")
+        except Exception:
+            pass
+    if float(getattr(clip, "fade_out", 0.0) or 0.0) < 0.005:
+        try:
+            fade(p, clip, "out", 0.006, "linear")
+        except Exception:
+            pass
+    return new_start
+
+
+def backup_track_playlist(p, track, suffix=" (Before Fix)"):
+    """Clone `track`'s current `<Playlist>` inside `<Playlists>` with fresh unique IDs so the user can A/B or undo
+    per-track edits right inside the same HypnoMix Studio session via `ab_use_playlist`."""
+    root = p.native
+    route = track.native
+    if root is None or route is None:
+        return None
+    pid = route.get("audio-playlist") or route.get("playlist")
+    if not pid:
+        ds = route.find("Diskstream")
+        pid = ds.get("playlist") if ds is not None else None
+    pls = root.find("Playlists")
+    if not pid or pls is None:
+        return None
+    orig = next((pl for pl in pls.findall("Playlist") if pl.get("id") == pid or pl.get("name") == pid), None)
+    if orig is None:
+        return None
+    orig_name = orig.get("name") or track.name
+    bak_name = orig_name + suffix
+    existing = next((pl for pl in pls.findall("Playlist") if pl.get("name") == bak_name), None)
+    if existing is not None:
+        return dict(track=track.name, before_id=existing.get("id"), after_id=orig.get("id"),
+                    before_name=bak_name, after_name=orig_name)
+    clone = copy.deepcopy(orig)
+    nxt = _next_id(root)
+    for el in clone.iter():
+        if "id" in el.attrib and (el.get("id") or "").isdigit():
+            el.set("id", str(nxt))
+            nxt += 1
+    clone.set("name", bak_name)
+    pls.append(clone)
+    if "id-counter" in root.attrib:
+        root.set("id-counter", str(nxt + 10))
+    return dict(track=track.name, before_id=clone.get("id"), after_id=orig.get("id"),
+                before_name=bak_name, after_name=orig_name)
+
+
+def _stripped(root, automation=False, tempo=False, timing=False, backups=False):
     """A copy of the session with everything an edit may change taken out: what is left must be identical.
     automation: a route's processor automation lists (their events and state: ardour_automation's writers);
-    tempo: the tempo points (the meters and BBT markers stay)."""
+    tempo: the tempo points (the meters and BBT markers stay);
+    timing: region positions (when timing nudges were written);
+    backups: added '(Before Fix)' in-session backup playlists."""
     r = copy.deepcopy(root)
     r.attrib.pop("name", None)
+    if backups:
+        r.attrib.pop("id-counter", None)
+        pls = r.find("Playlists")
+        if pls is not None:
+            for pl in list(pls.findall("Playlist")):
+                if (pl.get("name") or "").endswith(" (Before Fix)"):
+                    pls.remove(pl)
+    if timing:
+        for rg in r.iter("Region"):
+            rg.attrib.pop("position", None)
+            if "@" in (rg.get("length") or ""):
+                rg.set("length", rg.get("length").partition("@")[0])
     if automation:
         for rt in r.iter("Route"):
             for pr in rt.findall("Processor"):
@@ -604,7 +682,7 @@ def _source_errors(p):
     return errs
 
 
-def _model_diff(a, b, music_moves=False):
+def _model_diff(a, b, music_moves=False, timing_moves=False):
     """-> (structure errors, [changes]) between two loaded projects with the same layout. music_moves: a region placed
     in music time may move (a new tempo map)."""
     errs, changes = [], []
@@ -633,7 +711,9 @@ def _model_diff(a, b, music_moves=False):
             tag = f"{x.name} @ {c.start:.3f} s"
             at = c.native is not None and ((c.native.get("length") or "").partition("@")[2] or c.native.get("position") or "")
             music = music_moves and bool(at) and at.startswith("b")
-            moved = not music and (abs(c.start - d.start) > 1e-9 or abs(c.length - d.length) > 1e-9)
+            moved = not music and not timing_moves and (abs(c.start - d.start) > 1e-9 or abs(c.length - d.length) > 1e-9)
+            if timing_moves and abs(c.start - d.start) > 1e-9:
+                changes.append(f"{tag}: timing nudge {(d.start - c.start) * 1000:+.1f} ms")
             if (c.name, c.kind, c.layer, c.muted, c.opaque) != (d.name, d.kind, d.layer, d.muted, d.opaque) \
                     or moved \
                     or (c.take and abs(c.take.offset - d.take.offset) > 1e-9) or c.path != d.path:
@@ -653,19 +733,20 @@ def _model_diff(a, b, music_moves=False):
     return errs, changes
 
 
-def check(src, out, automation=False, tempo=False):
+def check(src, out, automation=False, tempo=False, timing=False, backups=False):
     """Structure check of the written session against the original: [errors]. It must read back; ids stay
     unique; fade and envelope times are well-formed; regions stay inside their files; and nothing outside what an
     approved edit may change differs (tracks, folders, regions, positions, lengths, plug-ins, routing).
     automation=True also allows new route automation (its points must be well-formed); tempo=True a new tempo map
-    (regions in music time then move with the bars, as they play; audio-time regions must not move)."""
+    (regions in music time then move with the bars, as they play; audio-time regions must not move);
+    timing=True allows region timing nudges; backups=True allows '(Before Fix)' backup playlists."""
     from hypnomix import project as PJ
     errs = []
     try:
         a, b = PJ.load(src), PJ.load(out)
     except (Exception, SystemExit) as e:
         return [f"the new session does not read back ({e})"]
-    where = _same(_stripped(a.native, automation, tempo), _stripped(b.native, automation, tempo))
+    where = _same(_stripped(a.native, automation, tempo, timing, backups), _stripped(b.native, automation, tempo, timing, backups))
     if where:
         errs.append("something outside the approved edits differs (" + where[0] + ")")
     new = set(_problems(b, b.native)) - set(_problems(a, a.native))
@@ -673,7 +754,7 @@ def check(src, out, automation=False, tempo=False):
     if automation:
         errs += _automation_problems(b.native)
     errs += sorted(set(_source_errors(b)) - set(_source_errors(a)))
-    e2, _ = _model_diff(a, b, music_moves=tempo)
+    e2, _ = _model_diff(a, b, music_moves=tempo, timing_moves=timing)
     errs += e2
     return errs
 
@@ -702,9 +783,9 @@ def _automation_problems(root):
     return errs
 
 
-def diff(src, out):
+def diff(src, out, timing=False):
     """What changed between the original and the written session, as the reader sees it: [one line each]."""
     from hypnomix import project as PJ
     a, b = PJ.load(src), PJ.load(out)
-    _, changes = _model_diff(a, b)
+    _, changes = _model_diff(a, b, timing_moves=timing)
     return changes + MP.style_changes(a.native, b.native)
