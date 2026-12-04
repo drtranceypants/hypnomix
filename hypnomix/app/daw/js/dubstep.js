@@ -247,6 +247,11 @@
     bus: 'master',
     connected: false,
     bpm: 140,
+    slowMo: false,
+    slowMoBars: 8,
+    _slowMoStartedAt: 0,
+    _slowMoSaved: null,
+    _slowMoLastPushMs: 0,
     enabledKnobs: {},
     autoKnobs: { wobble: true, formant: true, vowel: true, comb: false, ott: false },
     knobSpeeds: {},
@@ -707,7 +712,28 @@
     return dial;
   }
 
-  /* ── Live Beat / Division Ticker for Auto Pump Visualizer ── */
+  function setSlowMo(on) {
+    const next = on == null ? !state.slowMo : !!on;
+    if (next === state.slowMo) return;
+    state.slowMo = next;
+    if (next) {
+      state._slowMoStartedAt = performance.now();
+      state._slowMoSaved = {};
+      KNOBS.forEach(k => { state._slowMoSaved[k.id] = +state[k.id] || 0; });
+      if (!Object.values(state.autoKnobs).some(Boolean)) {
+        state.autoKnobs.wobble = true;
+        state.autoKnobs.formant = true;
+        state.autoKnobs.vowel = true;
+      }
+      if (HX.toast) HX.toast(`Dubstep Slow-Mo ON (${state.slowMoBars}b) — easing FX in smoothly`, 2400);
+    } else {
+      state._slowMoSaved = null;
+      if (HX.toast) HX.toast('Dubstep Slow-Mo OFF', 1600);
+    }
+    render();
+  }
+
+  /* ── Live Beat / Division Ticker & Smooth Slow-Mo Loop ── */
   function startBeatLoop() {
     if (rafId) return;
     let lastTs = performance.now();
@@ -721,7 +747,7 @@
       if (playing && HX.S.transport && Number.isFinite(HX.S.transport.beat)) {
         state._liveBeat = HX.S.transport.beat;
       } else {
-        state._liveBeat = (state._liveBeat + dt * (bpm / 60)) % 16;
+        state._liveBeat = (state._liveBeat + dt * (bpm / 60)) % 64;
       }
       const divIdx = state.auto_pump ? autoWobbleDivIndex(state._liveBeat) : Math.max(0, WOBBLE_DIVS.indexOf(state.wobble_div));
       const divLabel = WOBBLE_DIVS[divIdx];
@@ -732,6 +758,44 @@
       for (let b = 1; b <= 4; b++) {
         const el = document.getElementById('dubBeat_' + b);
         if (el) el.classList.toggle('active', b === beatNum);
+      }
+
+      /* Smooth Slow-Mo evolution with 3.5s cubic ease-in ramp on start */
+      if (state.slowMo && !Object.keys(state.activePads).length) {
+        const elapsed = Math.max(0, ts - (state._slowMoStartedAt || ts));
+        const env = Math.min(1, elapsed / 3500);
+        const smoothEnv = env * env * (3 - 2 * env);
+        const cycleBeats = Math.max(4, (state.slowMoBars || 8) * 4);
+        let moved = false;
+        KNOBS.forEach((k, idx) => {
+          if (!state.autoKnobs[k.id] || !isKnobEnabled(k.id)) return;
+          const lim = getKnobLimits(k);
+          const spd = state.knobSpeeds[k.id] || 1.0;
+          const effCycle = Math.max(2, cycleBeats / spd);
+          const ph1 = (2 * Math.PI * (state._liveBeat / effCycle)) + idx * 1.15;
+          const ph2 = (2 * Math.PI * (state._liveBeat / (effCycle * 2.15))) + idx * 1.7 + 0.6;
+          const w = clamp(0.68 * (0.5 - 0.5 * Math.cos(ph1)) + 0.32 * (0.5 + 0.5 * Math.sin(ph2)), 0, 1);
+          const base = (state._slowMoSaved && typeof state._slowMoSaved[k.id] === 'number') ? state._slowMoSaved[k.id] : (+state[k.id] || 0);
+          const lo = lim.isCustom ? lim.min : Math.max(0.12, base * 0.45);
+          const hi = lim.isCustom ? lim.max : Math.min(0.92, Math.max(base + 0.28, 0.58));
+          const target = lo + (hi - lo) * w;
+          const nextVal = +(clamp(base + (target - base) * smoothEnv, lim.min, lim.max)).toFixed(2);
+          if (Math.abs((+state[k.id] || 0) - nextVal) >= 0.01) {
+            state[k.id] = nextVal;
+            moved = true;
+            const card = document.querySelector(`[data-dub-knob="${k.id}"]`);
+            if (card) {
+              const vEl = card.querySelector('.dj-knob-val');
+              if (vEl) vEl.textContent = k.fmt(nextVal);
+              const ring = card.querySelector('.dub-dial-ring');
+              if (ring) ring.style.setProperty('--deg', (-135 + nextVal * 270) + 'deg');
+            }
+          }
+        });
+        if (moved && ts - state._slowMoLastPushMs >= 95) {
+          state._slowMoLastPushMs = ts;
+          pushState();
+        }
       }
     };
     rafId = requestAnimationFrame(tick);
@@ -784,13 +848,26 @@
         ])),
       h('div.dj-top-right', null,
         h('button', {
+          id: 'dubSlowMoToggle',
+          type: 'button',
+          class: 'dj-slowmo-btn' + (state.slowMo ? ' active' : ''),
+          'aria-pressed': String(!!state.slowMo),
+          title: 'Slow-Mo: smoothly eases in and organically evolves Auto-enabled Dubstep knobs over multiple bars',
+          onclick: () => setSlowMo(!state.slowMo),
+        }, h('span.dj-slowmo-dot', { 'aria-hidden': 'true' }), 'Slow-Mo'),
+        state.slowMo ? h('select.dj-bus-sel', {
+          id: 'dubSlowMoBars',
+          'aria-label': 'Dubstep Slow-Mo phrase bars',
+          onchange: (e) => { state.slowMoBars = +e.target.value || 8; render(); },
+        }, [4, 8, 16, 32].map(b => h('option', { value: String(b), selected: state.slowMoBars === b }, b + ' bars'))) : null,
+        h('button', {
           id: 'dubAutoToggle',
           type: 'button',
           class: 'dj-keeplows' + (state.auto_pump ? ' on' : ''),
           'aria-pressed': String(!!state.auto_pump),
           title: 'Rhythmic Auto Wobble Pump: locks downbeats to 1/1 and surges upbeats (max on last upbeat)',
           onclick: () => { state.auto_pump = !state.auto_pump; pushState(); render(); },
-        }, state.auto_pump ? 'Auto Pump: ON (1/1 → Surge)' : 'Auto Pump: OFF'),
+        }, state.auto_pump ? 'Auto Pump: ON' : 'Auto Pump: OFF'),
         h('div.dub-beat-strip', { title: 'Live bar beat & active rhythmic wobble division' },
           h('span.dub-beat-dot#dubBeat_1', null, '1'),
           h('span.dub-beat-dot#dubBeat_2', null, '2'),
@@ -928,6 +1005,7 @@
     openKnobAdv,
     closeAdvPop,
     setKnobLimits,
+    setSlowMo,
   };
   HX.renderDubstep = render;
 })();

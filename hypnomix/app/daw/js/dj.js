@@ -3599,7 +3599,7 @@
     const beats = currentSlowMoBeats(now);
     const targets = slowMoEvalAtBeats(beats);
     const elapsed = Math.max(0, now - (_slowMoStartedAt || now));
-    const env = Math.min(1, elapsed / 650);
+    const env = Math.min(1, elapsed / 3500);
     const smoothEnv = env * env * (3 - 2 * env);
     const appEl = typeof document !== 'undefined' && document.getElementById ? document.getElementById('app') : null;
     const bottomClosed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
