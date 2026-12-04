@@ -299,6 +299,13 @@
   /* draw a meter only when something about it changed (or its size, or the theme) and it is on screen: at 200 tracks the
      idle page draws nothing. cv carries what was last drawn. */
   let meterEpoch = 0;
+  HX.meterStyle = (HX.prefs && HX.prefs.get && HX.prefs.get('meterStyle', 'classic')) || 'classic';
+  HX.setMeterStyle = function (style) {
+    HX.meterStyle = style === 'rainbow' ? 'rainbow' : 'classic';
+    if (HX.prefs && HX.prefs.set) HX.prefs.set('meterStyle', HX.meterStyle);
+    meterEpoch++;
+    return HX.meterStyle;
+  };
   HX.drawMeterIfChanged = function (cv, ctx, w, h, m, opts) {
     if (!HX.isVisible(cv)) return;
     const k = cv._mk || (cv._mk = [NaN, 0, 0, 0, 0, 0, -999, -999]);
@@ -316,9 +323,27 @@
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
     const gap = 1, bw = (w - gap) / 2;
     const yClip = h * (1 - HX.meterPos(-0.5)), y12 = h * (1 - HX.meterPos(-12));
+    const isRainbow = HX.meterStyle === 'rainbow';
+    let rainbowGrad = null;
+    if (isRainbow) {
+      rainbowGrad = ctx.createLinearGradient(0, h, 0, 0);
+      rainbowGrad.addColorStop(0.00, '#7c3aed');
+      rainbowGrad.addColorStop(0.18, '#3b82f6');
+      rainbowGrad.addColorStop(0.36, '#06b6d4');
+      rainbowGrad.addColorStop(0.54, '#10b981');
+      rainbowGrad.addColorStop(0.70, '#eab308');
+      rainbowGrad.addColorStop(0.82, '#f97316');
+      rainbowGrad.addColorStop(0.92, '#ef4444');
+      rainbowGrad.addColorStop(1.00, '#ff1f5a');
+    }
     const zones = (x, top, bot) => {
-      // three pro DAW zones: Blue (<-12 dB), Amber (-12..-0.5 dB), Red (>=-0.5 dB clip/overs at 0 dB unity)
       if (top >= bot) return;
+      if (isRainbow && rainbowGrad) {
+        ctx.fillStyle = rainbowGrad;
+        ctx.fillRect(x, top, bw, bot - top);
+        return;
+      }
+      // three pro DAW zones: Blue (<-12 dB), Amber (-12..-0.5 dB), Red (>=-0.5 dB clip/overs at 0 dB unity)
       if (bot > y12) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y12), bw, bot - Math.max(top, y12)); }
       if (top < y12 && bot > yClip) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, yClip), bw, Math.min(bot, y12) - Math.max(top, yClip)); }
       if (top < yClip) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, yClip) - top); }

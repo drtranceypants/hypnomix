@@ -1137,6 +1137,23 @@
       : h('div.fader-wrap.has-rail', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), sideRail, faderScale);
     el.append(fw);
     HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
+    const onFaderCtx = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const isRb = HX.meterStyle === 'rainbow';
+      if (HX.menu) HX.menu(e.clientX, e.clientY, [
+        { label: 'Reset Fader to 0.0 dB', run: () => HX.edit({ trackId: t.id, param: 'fader' }, 0, t.name + ' volume 0.0 dB') },
+        { sep: true },
+        {
+          label: (isRb ? '✓ ' : '') + '🌈 Rainbow Sound Meter',
+          run: () => {
+            const next = HX.setMeterStyle ? HX.setMeterStyle(isRb ? 'classic' : 'rainbow') : 'classic';
+            if (HX.toast) HX.toast(next === 'rainbow' ? '🌈 Rainbow Sound Meter ON' : 'Classic Sound Meter ON', 1600);
+          },
+        },
+      ]);
+    };
+    r.fader.addEventListener('contextmenu', onFaderCtx);
+    r.meter.addEventListener('contextmenu', onFaderCtx);
     // Compact foot: track # + name, Peak & dB side-by-side, Monitor pills (all buttons moved to side rail!)
     r.footNameTxt = h('span.s-foot-name-txt', null, t.name);
     r.footName = h('div.s-foot-name', { title: t.name, 'data-info': t.name }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
