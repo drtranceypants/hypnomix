@@ -473,7 +473,7 @@
         }
         let here = chain.find(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME));
         let pIdx = here && typeof here.index === 'number' ? here.index : null;
-        if (pIdx != null && here && here.uniqueId && found.uniqueId && here.uniqueId !== found.uniqueId) {
+        if (pIdx != null && (!link._freshIds || !link._freshIds[tr.id])) {
           try {
             await HX.mcp.call('plugin_remove', { id: tr.id, pluginIndex: pIdx });
             pIdx = null;
@@ -497,7 +497,23 @@
           if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
         }
         if (pIdx != null) {
+          // Ensure HypnoMix Dubstep ALWAYS sits BEFORE any end-of-chain mastering plugin (Ozone, Pro-L, Limiter, etc.) on Master!
+          if (tr.isMaster) {
+            try {
+              const info3 = await HX.mcp.call('track_get_info', { id: tr.id });
+              const c3 = (info3 && info3.plugins) || [];
+              const lim = c3.find(x => x && typeof x.index === 'number' && x.index < pIdx && /\b(ozone|pro-?l|limiter|maximizer|l[123]\b|weiss|fg-?x|invisible|loudmax|tr5\s+one|master\s*plan)\b/i.test(String(x.displayName || x.name || '')));
+              if (lim) {
+                await HX.mcp.call('plugin_reorder', { id: tr.id, fromIndex: pIdx, toIndex: lim.index });
+                pIdx = lim.index;
+                if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(tr.id, 0);
+                if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
+              }
+            } catch (_) {}
+          }
           try { await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: pIdx, enabled: true }); } catch (_) {}
+          link._freshIds = link._freshIds || {};
+          link._freshIds[tr.id] = true;
           attached.push({ trackId: tr.id, trackName: tr.name || state.bus, pluginIndex: pIdx, track: tr, sent: {} });
         }
       }

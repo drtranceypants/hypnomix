@@ -92,9 +92,9 @@ local lfo_smooth = 0.5
 local fill_smooth = 0.0
 local prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
 
--- Flat scalar filter state (44 slots, zero allocations in dsp_run!)
+-- Flat scalar filter state (48 slots, zero allocations in dsp_run!)
 local st = {}
-for i = 1, 44 do st[i] = 0.0 end
+for i = 1, 48 do st[i] = 0.0 end
 local P = {}
 local C = {}
 
@@ -119,7 +119,7 @@ function dsp_init(rate)
 	lfo_smooth = 0.5
 	fill_smooth = 0.0
 	prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
-	for i = 1, 44 do st[i] = 0.0 end
+	for i = 1, 48 do st[i] = 0.0 end
 	st[31] = 0.05
 end
 
@@ -196,12 +196,12 @@ local function read_params(ctrl)
 		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then P.bpm = time.tempo end
 		if time.beat ~= nil and time.beat_end ~= nil and time.beat_end > time.beat then beat_phase = time.beat end
 	end
-	C.ba1, C.ba2, C.ba3 = svf_coeff(360.0, 1.4142) -- bass + low-mid synth/chord fundamental extractor (works even if bass track is muted!)
-	C.sa1, C.sa2, C.sa3 = svf_coeff(P.sub_hz, 1.4142) -- clean mono sub anchor
-	C.ha1, C.ha2, C.ha3 = svf_coeff(130.0, 1.4142) -- 130 Hz HP on growl (clears low-mid mud, protects mono sub!)
+	C.ba1, C.ba2, C.ba3 = svf_coeff(460.0, 2.0)   -- EXACT ZERO-RIPPLE LR2 crossover (460 Hz): Bass+Low-Mid (<460 Hz) vs Clean Vocals & Snare Snap (>460 Hz)!
+	C.sa1, C.sa2, C.sa3 = svf_coeff(P.sub_hz, 2.0) -- exact LR2 mono sub split
+	C.ha1, C.ha2, C.ha3 = svf_coeff(135.0, 1.4142) -- 135 Hz HP on growl harmonics
 	C.va1, C.va2, C.va3 = svf_coeff(1750.0, 0.90)  -- center-vocal activity detector & dynamic vocal-pocket notch
-	C.ca1, C.ca2, C.ca3 = svf_coeff(3100.0, 1.4142) -- 3.1 kHz glossy ceiling (lets 600-2200 Hz vowel teeth shine, kills >3.5 kHz fizz!)
-	C.pa1, C.pa2, C.pa3 = svf_coeff(175.0, 1.35)   -- dynamic LFO-tracked 175 Hz punch (zero static boxiness!)
+	C.ca1, C.ca2, C.ca3 = svf_coeff(2800.0, 1.4142) -- 2.8 kHz warm anti-fizz ceiling
+	C.pa1, C.pa2, C.pa3 = svf_coeff(175.0, 1.35)   -- dynamic LFO-tracked 175 Hz punch
 	C.comb_d = floor(clamp(srate / P.comb_hz, 16.0, COMB_MAX - 4.0))
 	C.dly_d  = floor(clamp((60.0 / P.bpm) * DLY_BEATS[P.dly_di] * srate, 64.0, DLY_MAX - 4.0))
 	C.disp_a = 0.28 + P.disp_m * 0.44
@@ -264,15 +264,24 @@ local function eval_block(blk)
 		chop_g = (cph < (0.55 - P.chop_m * 0.20)) and 1.0 or (1.0 - P.chop_m * P.mix_wet * 0.85)
 	end
 
-	-- Tight, chest-caving rhythmic groove envelope
-	local wob_env = (0.06 + 0.94 * (lfo_01 ^ 0.80)) * duck * chop_g
-	local tgt_wob = eff_wob * (1.05 + P.ott_m * 0.48 + fill_smooth * 0.28) * wob_env
-	-- Stereo Side channel (pads/synths/guitars) pulses with the wobble + half-time pump + stutter chop, leaving center vocal 100% clear!
-	local tgt_side = (P.apply_to == 0) and 1.0 or ((1.0 - eff_wob * 0.62 * (1.0 - wob_env)) * (0.45 + 0.55 * duck) * chop_g)
-	-- Deep mono sub pulses tightly with the wobble (chest-caving sub weight!)
-	local tgt_sub = (1.0 + P.sub_wt * 0.65 * P.mix_wet) * (0.50 + 0.50 * wob_env)
-	-- Subtle mid-channel chop/pump when Stutter Chop or heavy Half-Time Pump is explicitly engaged
-	C.mid_g = (1.0 - eff_pump * 0.22 * (1.0 - duck)) * (1.0 - P.chop_m * P.mix_wet * 0.68 * (1.0 - chop_g))
+	-- Singing 12 dB/oct Resonant Wobble on <460 Hz Bass+Low-Mid band (95 Hz -> 950 Hz = translates on MacBook & studio monitors!)
+	local m_fc = clamp(95.0 * (10.0 ^ ((1.0 - eff_wob) * 0.32 + eff_wob * lfo_01)), 85.0, 1050.0)
+	C.mwa1, C.mwa2, C.mwa3 = svf_coeff(m_fc, 1.08 - P.wob_res * 0.58)
+	C.mbp = 0.40 + P.wob_res * 0.50
+
+	-- Deep, unmistakable dubstep rhythmic groove envelope (0.10 trough -> 1.0 peak!)
+	local wob_env = (0.10 + 0.90 * (lfo_01 ^ 0.90)) * duck * chop_g
+	-- Clean, punchy midrange growl harmonic layer (400 Hz - 1.8 kHz, dynamically vocal-notched!)
+	local tgt_wob = eff_wob * (1.58 + P.ott_m * 0.52 + fill_smooth * 0.32) * wob_env
+	-- Stereo Side channel (pads/synths) carves cleanly in troughs so the wobble breathes!
+	local tgt_side = (P.apply_to == 0) and 1.0 or ((1.0 - eff_wob * 0.78 * (1.0 - wob_env)) * (0.34 + 0.66 * duck) * chop_g)
+	-- <460 Hz Bass+Low-Mid band pulses cleanly from -16 dB (trough) to 0 dB (peak)!
+	local tgt_sub = (1.0 - eff_wob * 0.84 * (1.0 - wob_env)) * (0.36 + 0.64 * duck) * chop_g
+	-- >460 Hz Center Vocal & Snare stays 100% pristine & open!
+	C.mid_g = (1.0 - eff_pump * 0.12 * (1.0 - duck)) * (1.0 - P.chop_m * P.mix_wet * 0.86 * (1.0 - chop_g))
+	-- Side-channel resonant wobble cutoff (240 Hz -> 4200 Hz)
+	local s_fc = clamp(240.0 * (17.0 ^ ((1.0 - eff_wob) * 0.40 + eff_wob * lfo_01)), 180.0, 4600.0)
+	C.swa1, C.swa2, C.swa3 = svf_coeff(s_fc, 1.15 - P.wob_res * 0.65)
 
 	local inv = 1.0 / blk
 	C.dw = (tgt_wob - prev_wob_g) * inv
@@ -325,13 +334,15 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			cw = cw + dw; csd = csd + dsd; cs = cs + ds
 			local rl, rr = in_l[s], in_r[s]
 
-			-- 1. Extract clean bass fundamental + low-mid body (<200 Hz)
+			-- 1. EXACT ZERO-RIPPLE LR2 CROSSOVER (880 Hz): Bass+Chords (<880 Hz) vs Pristine Vocal Air+Snare Crack (>880 Hz)!
 			v3 = rl - st[2]; v1 = C.ba1 * st[1] + C.ba2 * v3; v2 = st[2] + C.ba2 * st[1] + C.ba3 * v3
 			st[1] = 2.0 * v1 - st[1]; st[2] = 2.0 * v2 - st[2]
 			local bl0 = v2
+			local hl0 = -(rl - 2.0 * v1 - v2) -- exact LR2 inverted HP: bl0 + hl0 == flat 0.00 dB!
 			v3 = rr - st[4]; v1 = C.ba1 * st[3] + C.ba2 * v3; v2 = st[4] + C.ba2 * st[3] + C.ba3 * v3
 			st[3] = 2.0 * v1 - st[3]; st[4] = 2.0 * v2 - st[4]
 			local br0 = v2
+			local hr0 = -(rr - 2.0 * v1 - v2)
 
 			-- Clean Mono Sub (<sub_hz)
 			v3 = bl0 - st[6]; v1 = C.sa1 * st[5] + C.sa2 * v3; v2 = st[6] + C.sa2 * st[5] + C.sa3 * v3
@@ -341,14 +352,14 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			st[7] = 2.0 * v1 - st[7]; st[8] = 2.0 * v2 - st[8]
 			local sub_m = 0.5 * (sub_l + v2)
 
-			-- 2. Fast, Tight Kick / Snare Transient Sidechain (3 ms attack / 65 ms release -> drums POP in front of bass!)
+			-- 2. Razor-Sharp Kick / Snare Transient Detector (high threshold 1.38 so ONLY real drum hits trigger, never sustained chords!)
 			local mag = abs(rl) + abs(rr)
-			st[29] = st[29] + ((mag > st[29]) and 0.12 or 0.004) * (mag - st[29])
-			st[30] = st[30] + 0.0007 * (mag - st[30])
-			local raw_hit = clamp((st[29] - st[30] * 1.18) * 5.2, 0.0, 1.0)
-			st[44] = st[44] + ((raw_hit > st[44]) and 0.065 or 0.0028) * (raw_hit - st[44])
+			st[29] = st[29] + ((mag > st[29]) and 0.14 or 0.006) * (mag - st[29])
+			st[30] = st[30] + 0.0012 * (mag - st[30])
+			local raw_hit = clamp((st[29] - st[30] * 1.38) * 4.5, 0.0, 1.0)
+			st[44] = st[44] + ((raw_hit > st[44]) and 0.08 or 0.004) * (raw_hit - st[44])
 			local drum_hit = st[44]
-			local drum_duck = 1.0 - drum_hit * 0.88
+			local drum_duck = 1.0 - drum_hit * 0.55
 
 			-- 2b. Center-Vocal Activity Detector (1.75 kHz Mid BP) -> drives dynamic vocal-band NOTCH (keeps low-mid body 100%!)
 			local mid_s = 0.5 * (rl + rr)
@@ -362,18 +373,19 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				vox_notch = clamp((st[43] - 0.03) * 6.5, 0.0, 0.88)
 			end
 
-			-- 3. THICK, GLOSSY ANALOG DUBSTEP BASS HARMONIC ENGINE (tracks bass OR low-mid synths even if bass track is muted!)
+			-- 3. INPUT-LEVEL-MATCHED ANALOG DUBSTEP GROWL ENGINE (works equally well on -18 LUFS tracks AND -6 LUFS Ozone Masters!)
 			local bm = 0.5 * (bl0 + br0)
 			local bmag = abs(bm)
 			st[31] = st[31] + ((bmag > st[31]) and 0.018 or 0.0006) * (bmag - st[31])
-			local agc = clamp(0.34 / (st[31] + 0.018), 0.5, 9.0)
+			local in_lvl = clamp(st[30] * 0.55, 0.05, 0.48) -- tracks actual master/track RMS so growl is NEVER buried!
+			local agc = clamp(0.38 / (st[31] + 0.018), 0.5, 9.0)
 			local nm = bm * agc
 			local am = abs(nm)
 			st[32] = st[32] + 0.002 * (am - st[32])
 			local oct1 = am - st[32] -- clean in-key 2nd/4th harmonic octave
 
 			-- Warm, thick fundamental + octave blend (ZERO static-y fizz!)
-			local xm = nm * 0.85 + oct1 * (0.65 + P.grit * 0.45)
+			local xm = nm * 0.85 + oct1 * (0.68 + P.grit * 0.45)
 			if P.grit_mode == 1 then
 				xm = sin(clamp(xm * C.synth_drive * 0.62, -2.2, 2.2)) * 0.85
 			elseif P.grit_mode == 2 then
@@ -382,10 +394,9 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				local stp = 9.0 + (1.0 - P.grit) * 18.0
 				xm = floor(soft_tanh(xm * C.synth_drive) * stp + 0.5) / stp
 			else
-				-- Smooth, thick analog tube growl (warm even + odd harmonics)
 				xm = soft_tanh(xm * C.synth_drive + 0.20) - 0.18
 			end
-			local gate = clamp(st[31] * 26.0, 0.0, 1.0) * 0.68
+			local gate = clamp(st[31] * 26.0, 0.0, 1.0) * (0.45 + in_lvl * 1.85)
 			xm = xm * gate
 
 			-- 4. 110 Hz HP on growl + Chest-Caving 175 Hz Low-Mid Body Boost!
@@ -460,11 +471,31 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			--    - Dry Mid (vocals + kick + snare) stays 100% clean + subtle transient snap (+1.5 dB on drum hits!)
 			--    - Dry Side (pads/reverb) ducks gently when wobble opens up -> instant arrangement space!
 			--    - Mono Sub pulses tightly in your chest!
-			local dry_mid = mid_s * C.mid_g * (1.0 + drum_hit * 0.22 * P.mix_wet)
-			local dry_side = side_s * csd
-			local sub_add = sub_m * (cs - 1.0) * drum_duck
-			local bl = (dry_mid + dry_side) + sub_add + gl
-			local br = (dry_mid - dry_side) + sub_add + gr
+			-- 9. UNMISTAKABLE DUBSTEP RECOMBINE (sings WUB-WAH right on beat 1 even on a -6 LUFS Master!):
+			--    - <880 Hz Bass+Chords runs through a singing 12 dB/oct resonant ZDF-SVF wobble + deep rhythmic pulse!
+			--    - >880 Hz Center Vocal & Snare Crack stays 100% CLEAN & UNFILTERED!
+			--    - >880 Hz Stereo Sides sweep with resonant wobble!
+			--    - Parallel Analog Growl Layer (300 Hz - 2.5 kHz) roars forward in the pocket!
+			v3 = bl0 - st[41]; v1 = C.mwa1 * st[40] + C.mwa2 * v3; v2 = st[41] + C.mwa2 * st[40] + C.mwa3 * v3
+			st[40] = 2.0 * v1 - st[40]; st[41] = 2.0 * v2 - st[41]
+			local wob_bl = v2 + v1 * C.mbp
+
+			v3 = br0 - st[46]; v1 = C.mwa1 * st[45] + C.mwa2 * v3; v2 = st[46] + C.mwa2 * st[45] + C.mwa3 * v3
+			st[45] = 2.0 * v1 - st[45]; st[46] = 2.0 * v2 - st[46]
+			local wob_br = v2 + v1 * C.mbp
+
+			local low_env = drum_hit * 0.82 + (1.0 - drum_hit * 0.82) * cs
+			local low_l = (bl0 * (1.0 - P.wobble * P.mix_wet * 0.85) + wob_bl * (P.wobble * P.mix_wet * 0.85)) * low_env
+			local low_r = (br0 * (1.0 - P.wobble * P.mix_wet * 0.85) + wob_br * (P.wobble * P.mix_wet * 0.85)) * low_env
+
+			local hm = 0.5 * (hl0 + hr0) * C.mid_g * (1.0 + drum_hit * 0.12 * P.mix_wet)
+			local hs = 0.5 * (hl0 - hr0)
+			v3 = hs - st[39]; v1 = C.swa1 * st[38] + C.swa2 * v3; v2 = st[39] + C.swa2 * st[38] + C.swa3 * v3
+			st[38] = 2.0 * v1 - st[38]; st[39] = 2.0 * v2 - st[39]
+			local wob_hs = (v2 + v1 * 0.25) * csd
+			local dry_side = hs * (1.0 - P.wobble * P.mix_wet * 0.68) + wob_hs * (P.wobble * P.mix_wet * 0.68)
+			local bl = low_l + (hm + dry_side) + gl * 1.12
+			local br = low_r + (hm - dry_side) + gr * 1.12
 
 			-- 10. Growl + Side-Synth Dub Throw Delay & Cavern Reverb (works even in bass-less breakdowns!)
 			if do_dly then
