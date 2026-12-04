@@ -1138,9 +1138,12 @@
     el.append(fw);
     HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
     const onFaderCtx = (e) => {
+      if (e.target && e.target.closest && e.target.closest('button, input, select')) return;
       e.preventDefault(); e.stopPropagation();
+      if (!HX.openContextMenu) return;
       const isRb = HX.meterStyle === 'rainbow';
-      if (HX.menu) HX.menu(e.clientX, e.clientY, [
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: t.name + ' · Fader & Meter' },
         { label: 'Reset Fader to 0.0 dB', run: () => HX.edit({ trackId: t.id, param: 'fader' }, 0, t.name + ' volume 0.0 dB') },
         { sep: true },
         {
@@ -1152,6 +1155,7 @@
         },
       ]);
     };
+    fw.addEventListener('contextmenu', onFaderCtx);
     r.fader.addEventListener('contextmenu', onFaderCtx);
     r.meter.addEventListener('contextmenu', onFaderCtx);
     // Compact foot: track # + name, Peak & dB side-by-side, Monitor pills (all buttons moved to side rail!)
