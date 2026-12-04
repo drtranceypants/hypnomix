@@ -13,7 +13,8 @@ community notes on the format as a guide (no code taken). It only reads.
             (environment object) of that group: its name (u16 + text @0x9e) is the track name, the byte after the
             name is the audio channel number, which picks the mixer strip (AuCO, group 0x24, index channel - 1)
   mixer     AuCO: fader u32 @0x74 / 2^24 on Logic's 0..127 scale, dB = 40 log10(v / 90) (90 = 0 dB, 127 = +6 dB);
-            pan byte @0x59 (0..127, 64 = centre); mute byte @0x5a
+            pan byte @0x59 (0..127, 64 = centre); muted = bit 0 of @0x5a, soloed = bit 0 of @0x58 (bit 1 of @0x5a is
+            "muted because another track is soloed", so neither byte may be tested whole)
   plug-ins  AuCU records of a strip (header index) starting ?? 01 00 00 01 00: name, insert position (u16 @6); a
             third-party AU insert's record then holds, from @172, the XML class-info property list the AU saves of
             itself (keys type, subtype, manufacturer as four-character codes, data, name, version: an .aupreset's
@@ -26,6 +27,7 @@ community notes on the format as a guide (no code taken). It only reads.
             audio rows only; a package with another row first gets a warning), region index (u32 @0x28), file
             group (u32 @0x2c);
             looped length (u32 @0x1c, ticks from the position; 0x3fffffff = not looped);
+            region gain (signed byte @0x34, dB), fade-out (u16 @0x48, ms) and fade-in (u16 @0x4c, ms);
             type 0x20 (a MIDI region or folder): the MSeq / EvSq group it plays (u32 @0x20)
   MIDI      notes in that EvSq: 32-byte events of type 0x90: position (u32 @4, ticks + 38400, from the region's
             start), velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note
@@ -38,8 +40,14 @@ way: save a small package, change only that one thing, save it again, and list w
 `python tools/logicx_abdiff.py A.logicx B.logicx` (ab_diff below). An offset goes into this docstring only with the
 version that saved the two packages; none has been found this way yet.
 
-Not carried yet (the report says so): region gain and fades, Flex Time and Flex Pitch, take folders other than the
-active comp, sends and bus routing, solo, markers, automation, software instruments and the settings of Logic's own
+Region gain, the two fades and solo come from the offsets above, each measured on an A/B pair of real packages
+(version 13.0) against the figure the program itself showed: gain 0 -> 6 dB, fade-out 0 -> 1000 ms, fade-in 0 -> 500 ms,
+and the S button on one track of a pair. That the gain byte is SIGNED was settled on a real 2021 project of 281
+placements, whose gain bytes fall only in 0..9 and 243..255 (-13..-1 dB) with nothing between. A loop's fade-in goes
+on its first pass and its fade-out on its last. Negative gain was not read back from a figure Logic showed.
+
+Not carried yet (the report says so): Flex Time and Flex Pitch, take folders other than the
+active comp, sends and bus routing, markers, automation, software instruments and the settings of Logic's own
 plug-ins (an engine plug-in stands in for one of Logic's effects, switched off and at its defaults; the rest are
 listed by name). A plug-in's name, its maker and whether it is one of Logic's own are read from fixed fields of its
 record (0x78, 0x84, 0x88), which hold in every version checked. A third-party AU insert that is installed on this
@@ -60,6 +68,9 @@ MAGIC = b"#G\xc0\xab"
 MAX_BYTES = 512 * 1024 * 1024
 SEARCH_LIMIT = 20000
 NO_LOOP = 0x3FFFFFFF            # a placement's loop length when the region does not loop
+GAIN_AT = 0x34                  # a placement's region gain: one signed byte of dB
+FADE_OUT_AT, FADE_IN_AT = 0x48, 0x4c    # a placement's fades: u16 milliseconds each
+MUTED, SOLOED = 0x01, 0x01      # AuCO: bit 0 of @0x5a is muted, bit 0 of @0x58 is soloed
 MAX_PASSES = 256                # passes of one looped region; more are not placed (the report says so)
 MIN_PASS = 0.05                 # a looped region shorter than this (s) is placed once, not unrolled
 CHECKED_VERSIONS = ("10.7",)    # LastSavedFrom versions this reader was checked on
@@ -91,6 +102,10 @@ def records(buf):
     if pos != len(buf):
         raise SystemExit("the project data does not end where its records say (saved by a version this reader does not know)")
     return out
+
+
+def _i8(b, o, d=0):
+    return struct.unpack_from("<b", b, o)[0] if len(b) > o else d
 
 
 def _u16(b, o, d=0):
@@ -208,8 +223,14 @@ class Reader:
         out = {}
         for r in self.recs:
             if r.tag == "AuCO" and r.group == 0x24 and len(r.data) >= 0x78:
+                # Both flag bytes are read bit by bit, not as "any bit set". Soloing one track writes 0x02 into
+                # @0x5a on every OTHER strip (muted because something else is soloed) and 0x01 into @0x58 on the
+                # soloed one, so a whole byte test here would import every unsoloed track muted. 0x02 at @0x58
+                # appears with no solo anywhere, so that byte is not a plain solo flag either. Measured on the
+                # solo-A / solo-B pair (version 13.0) and against the three muted tracks of a real 10.6.2 project.
                 out[r.index] = dict(name=_text(r.data, 0x3d, 15), fader=_u32(r.data, 0x74) / 2 ** 24,
-                                    pan=r.data[0x59], mute=bool(r.data[0x5a]))
+                                    pan=r.data[0x59], mute=bool(r.data[0x5a] & MUTED),
+                                    solo=bool(r.data[0x58] & SOLOED))
         return out
 
     def plugins(self):
@@ -335,7 +356,7 @@ class Reader:
             tr = dict(name=name or f"Track {k + 1}", kind="audio", regions=[], midi=[], notes=[], plugins=[])
             if strip is not None:
                 tr.update(volume=fader_gain(strip["fader"]), pan=max(-1.0, min(1.0, (strip["pan"] - 64) / 63.0)),
-                          muted=strip["mute"])
+                          muted=strip["mute"], solo=strip["solo"])
                 carried_plugs, stock_notes = [], []
                 for x in plugs.get(number - 1, []):
                     got, note = carry_au(x)
@@ -397,10 +418,18 @@ class Reader:
                         short_loops += 1
                     if one > 0:                                    # counted before anything is built
                         budget.add(regions=min(MAX_PASSES, max(1, math.ceil((end - pos) / one - 1e-9))))
+                    gain = 10.0 ** (_i8(d, o + GAIN_AT) / 20.0)     # the region's own gain, in dB
+                    fade_in = _u16(d, o + FADE_IN_AT) / 1000.0
+                    fade_out = _u16(d, o + FADE_OUT_AT) / 1000.0
                     k = 0
                     while pos < end - 1e-6 and one > 0 and k < MAX_PASSES:   # one region per pass, the last cut
+                        last = pos + one >= end - 1e-6
+                        # A loop's fades belong to the whole thing, not to each pass: the fade-in to the first pass
+                        # and the fade-out to the last, or the unrolled passes would fade in and out all through it.
                         tr["regions"].append(dict(name=rg["name"] or fname, file=fpath,
-                                                  position=pos, start=rg["start"] / fr, length=min(one, end - pos)))
+                                                  position=pos, start=rg["start"] / fr, length=min(one, end - pos),
+                                                  gain=gain, fade_in=fade_in if k == 0 else 0.0,
+                                                  fade_out=fade_out if last else 0.0))
                         pos, k = pos + one, k + 1
                     if pos < end - 1e-6 and k >= MAX_PASSES:
                         cut_loops += 1
@@ -449,8 +478,8 @@ class Reader:
                                     "carried")
         self.not_carried += [
             "MIDI controllers and per-note expression are not read from .logicx projects",
-            "region gain and fades, Flex Time and Flex Pitch, take folders other than the active comp",
-            "sends, buses and output routing, solo, automation, and the settings of Logic's own plug-ins and "
+            "Flex Time and Flex Pitch, take folders other than the active comp",
+            "sends, buses and output routing, automation, and the settings of Logic's own plug-ins and "
             "instruments (where an engine plug-in stands in for one of Logic's effects it is put in the same slot "
             "SWITCHED OFF and at its defaults, so the chain is there to dial in but nothing invented is in the mix; "
             "a Logic plug-in with no stand-in, and an instrument, are listed by name; third-party AUs installed here "

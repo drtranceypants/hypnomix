@@ -257,7 +257,8 @@ def sanitize(p):
             m["expressive"] = bool(m.get("expressive")) and "smf" in m
     if n:
         p.setdefault("warnings", []).append(f"{n} value(s) in the project were not numbers, or out of range (gain, "
-                                            f"pan, position, tempo or time signature): limited to what a session holds")
+                                            f"pan, position, a fade longer than its region, tempo or time "
+                                            f"signature): limited to what a session holds")
     if renamed:
         p.setdefault("warnings", []).append(f"{renamed} region or marker name(s) held characters a session cannot hold, "
                                             f"line breaks or more than {NAME_CHARS} characters: cleaned")

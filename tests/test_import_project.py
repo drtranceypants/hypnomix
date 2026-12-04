@@ -219,10 +219,12 @@ def envi(name, channel):
     return bytes(d)
 
 
-def auco(name, fader, pan=64, mute=0):
+def auco(name, fader, pan=64, mute=0, solo=0):
+    """A mixer strip. `mute` and `solo` are the whole flag bytes (@0x5a and @0x58), so a test can set the bits
+    Logic sets: 0x01 muted, and 0x02 at @0x5a for "muted because another track is soloed"."""
     d = bytearray(0x98)
     d[0x3d:0x3d + len(name)] = name.encode()
-    d[0x59], d[0x5a] = pan, mute
+    d[0x58], d[0x59], d[0x5a] = solo, pan, mute
     struct.pack_into("<I", d, 0x74, int(fader * 2 ** 24))
     return bytes(d)
 
@@ -242,13 +244,17 @@ def aurg(start, length, name):
     return bytes(d) + name.encode() + bytes(64)
 
 
-def place(tick, row, group, index, loop=0x3FFFFFFF):
+def place(tick, row, group, index, loop=0x3FFFFFFF, gain=0, fade_in=0, fade_out=0):
+    """A placement. `gain` is the signed byte of dB, `fade_in` / `fade_out` are milliseconds."""
     e = bytearray(80)
     e[0] = 0x24
     struct.pack_into("<I", e, 4, 34560 + tick)
     e[0x14] = row
     e[0x17] = 0x89
     struct.pack_into("<I", e, 0x1c, loop)
+    struct.pack_into("<b", e, 0x34, gain)
+    struct.pack_into("<H", e, 0x48, fade_out)
+    struct.pack_into("<H", e, 0x4c, fade_in)
     struct.pack_into("<I", e, 0x28, index)
     struct.pack_into("<I", e, 0x2c, group)
     return bytes(e)
@@ -277,9 +283,10 @@ def plugin(name, position):
 
 
 def make_logic(d, name="Song", tempos=(), places=None, regions=None, saved="test", audio=True, lead_row=False,
-               extra=()):
+               extra=(), strips=None):
     """Two tracks: "Bass" (-6 dB, panned left, a region at bar 2 and a looped one), "Pad" (muted), 100 BPM, 3/4.
-    `tempos`: more (beat, bpm) changes; `places`: other placement events; `regions`: other AuRg records."""
+    `tempos`: more (beat, bpm) changes; `places`: other placement events; `regions`: other AuRg records;
+    `strips`: the two AuCO records in place of the default pair (for the mute and solo flag bytes)."""
     b = Path(d) / f"{name}.logicx"
     (b / "Media" / "Audio Files").mkdir(parents=True)
     alt = b / "Alternatives" / "000"
@@ -294,8 +301,9 @@ def make_logic(d, name="Song", tempos=(), places=None, regions=None, saved="test
         rec("MSeq", b"Tempo\0" + bytes(40), cls=3), rec("EvSq", tempo_ev(100.0, *tempos), cls=3),
         rec("EvSq", bytes(meter) + END, cls=1),
         rec("Envi", envi("Bass", 1), group=0x58), rec("Envi", envi("Pad", 2), group=0x5c),
-        rec("AuCO", auco("Audio 1", vbass, pan=0), group=0x24, index=0),
-        rec("AuCO", auco("Audio 2", 90.0, mute=1), group=0x24, index=1),
+        *(strips if strips is not None else
+          [rec("AuCO", auco("Audio 1", vbass, pan=0), group=0x24, index=0),
+           rec("AuCO", auco("Audio 2", 90.0, mute=1), group=0x24, index=1)]),
         rec("AuCU", plugin("Channel EQ", 0), group=0x24, index=0, sub=4),
         rec("AuCU", plugin("Compressor", 1), group=0x24, index=0, sub=5),
         rec("AuFl", aufl("bass.wav"), group=0), rec("AuRg", aurg(0, 6 * SR, "bass"), group=0, index=0),
