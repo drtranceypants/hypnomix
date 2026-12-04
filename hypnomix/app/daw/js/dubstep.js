@@ -408,6 +408,18 @@
       }
       const info = await HX.mcp.call('track_get_info', { id: tr.id });
       const chain = (info && info.plugins) || [];
+      /* Auto-bypass HypnoMix Entrancer & Turnaround on the same bus while Dubstep Mode is active to save ~50% Master Lua CPU */
+      link.bypassedOthers = link.bypassedOthers || [];
+      for (const other of chain) {
+        if (!other || !other.active) continue;
+        const oname = String(other.displayName || other.name || '');
+        if (/hypnomix\s+(entrancer|turnaround)/i.test(oname)) {
+          try {
+            await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: other.index, enabled: false });
+            link.bypassedOthers.push({ trackId: tr.id, pluginIndex: other.index, name: oname });
+          } catch (_) {}
+        }
+      }
       let here = chain.find(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME));
       let pIdx = here && typeof here.index === 'number' ? here.index : null;
       if (pIdx == null) {
@@ -432,6 +444,7 @@
         link.pluginIndex = pIdx;
         link.sent = {};
         state.connected = true;
+        try { await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: pIdx, enabled: true }); } catch (_) {}
         await pushState();
       } else {
         state.connected = false;
@@ -442,6 +455,18 @@
     } finally {
       link.syncing = false;
       render();
+    }
+  }
+
+  async function restoreBypassedOthers() {
+    if (!mcpAlive()) return;
+    if (link.trackId != null && link.pluginIndex != null) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: false }); } catch (_) {}
+    }
+    const list = (link.bypassedOthers || []).slice();
+    link.bypassedOthers = [];
+    for (const o of list) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: o.trackId, pluginIndex: o.pluginIndex, enabled: true }); } catch (_) {}
     }
   }
 
@@ -813,7 +838,7 @@
     const modeSeg = h('div.dj-mode-seg', { role: 'group', 'aria-label': 'DJ Rack Mode' },
       h('button#djModeBtnDj', {
         type: 'button',
-        onclick: () => { if (_onSwitchToDj) _onSwitchToDj('dj'); },
+        onclick: () => { restoreBypassedOthers(); if (_onSwitchToDj) _onSwitchToDj('dj'); },
       }, 'DJ'),
       h('button#djModeBtnDubstep', {
         type: 'button',
