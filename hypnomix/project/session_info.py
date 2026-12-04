@@ -105,6 +105,38 @@ def _state_words(text):
     return set(_STATE_WORD_RE.findall((text or "").lower()))
 
 
+_TEMPO_HEAD_RE = re.compile(r"\b(?:tempo|bpm)\b")
+
+
+def _tempo_column(cols):
+    """A tempo table's header row -> the index of its tempo column; None when this row is not such a header."""
+    if any(re.match(r"^\d+(?:\.\d+)?$", c) for c in cols):
+        return None                      # a row with a number in it is data, not a header
+    for i, c in enumerate(cols):
+        if _TEMPO_HEAD_RE.search(c.lower()):
+            return i
+    return None
+
+
+def _tempo_candidates(cols):
+    """The cells of a tempo-table row that could be a tempo, as (index, BPM)."""
+    return [(i, float(c)) for i, c in enumerate(cols)
+            if re.match(r"^\d+(?:\.\d+)?$", c) and 20.0 <= float(c) <= 400.0]
+
+
+def _tempo_in_row(cols, col):
+    """A tempo-table row -> its BPM, or None when the row does not give one.
+
+    `col` is the index a header row named, or None when the table has no header. A bar or location number can fall in
+    the same range as a tempo ("97  97|1|000  140.000000" is 140 BPM at bar 97, not 97 BPM), so with no named column a
+    row counts only when one cell alone could be a tempo.
+    """
+    vals = _tempo_candidates(cols)
+    if col is not None:
+        return next((v for i, v in vals if i == col), None)
+    return vals[0][1] if len(vals) == 1 else None
+
+
 def _positive(text):
     try:
         return float(text.strip().split()[0]) > 0
@@ -118,10 +150,12 @@ def extras(path):
     text gives a tempo and a time signature at all (`read` falls back to 120 BPM and 4/4 when it does not; the same
     lines count here). -> dict(plugins=[[names] per track], tempo_given=bool, meter_given=bool)."""
     plugins, tempo_given, meter_given, section = [], False, False, None
+    tempo_col = None
     for ln in _decode_text(Path(path)).splitlines():
         norm = _norm_section(ln)
         if norm is not None:
             section = _KNOWN_SECTIONS.get(norm, "other")
+            tempo_col = None
             continue
         s = ln.strip()
         key, _, val = s.partition(":")
@@ -133,8 +167,13 @@ def extras(path):
         elif section == "tempo" and s:
             if ":" in s and "\t" not in s:
                 tempo_given = tempo_given or (key == "TEMPO" and _positive(val))
-            elif any(re.match(r"^\d+(?:\.\d+)?$", c) and 20.0 <= float(c) <= 400.0 for c in _split_row(ln)):
-                tempo_given = True
+            else:
+                cols = _split_row(ln)
+                head = _tempo_column(cols)
+                if head is not None:
+                    tempo_col = head
+                elif _tempo_in_row(cols, tempo_col) is not None:
+                    tempo_given = True
         elif section == "tracks":
             if key == "TRACK NAME":
                 plugins.append([])
@@ -342,7 +381,7 @@ def read(path, audio_dir=None):
     for sec_name, body in sections:
         kind = _KNOWN_SECTIONS.get(sec_name)
         if kind == "tempo":
-            pts = 0
+            pts, tempo_col, unclear = 0, None, 0
             for ln in body:
                 s = ln.strip()
                 if not s:
@@ -358,16 +397,23 @@ def read(path, audio_dir=None):
                             pass
                     continue
                 cols = _split_row(ln)
-                for c in cols:
-                    if re.match(r"^\d+(?:\.\d+)?$", c):
-                        val = float(c)
-                        if 20.0 <= val <= 400.0:
-                            if pts == 0:
-                                tempo = val
-                            pts += 1
-                            break
+                head = _tempo_column(cols)
+                if head is not None:
+                    tempo_col = head
+                    continue
+                val = _tempo_in_row(cols, tempo_col)
+                if val is None:
+                    if tempo_col is None and len(_tempo_candidates(cols)) > 1:
+                        unclear += 1          # two numbers that could both be a tempo, and no column to tell them apart
+                    continue
+                if pts == 0:
+                    tempo = val
+                pts += 1
             if pts > 1:
                 tempo_changes = pts
+            if unclear:
+                warnings.append(f"{unclear} row(s) of the tempo table hold more than one number that could be a "
+                                "tempo and no column named 'Tempo' to tell them apart: they were not read")
         elif kind == "files":
             for ln in body:
                 if "\t" not in ln:

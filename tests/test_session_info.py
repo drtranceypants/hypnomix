@@ -297,9 +297,50 @@ class TestSessionInfoReader(unittest.TestCase):
             t = Path(td) / "t.txt"
             t.write_text("SESSION NAME:\tX\nSAMPLE RATE:\t48000\nBIT DEPTH:\t24-bit\n\nTEMPO MAP\nTEMPO:\t0\n\n"
                          + rows.format(s="2| 1| 000", e="3|1|000", d="1|0|000"), encoding="utf-8")
-            c = SI.read(t).tracks[0].clips[0]
+            pt = SI.read(t)
+            self.assertFalse(any("tempo table" in w for w in pt.warnings), pt.warnings)
+            c = pt.tracks[0].clips[0]
             self.assertAlmostEqual(c.start, 2.0, places=4)      # 120 BPM kept, padded bars|beats read
             self.assertAlmostEqual(c.length, 2.0, places=4)
+
+    def test_tempo_table_bar_number_is_not_read_as_a_tempo(self):
+        # "140 BPM at bar 97": a bar or location number falls in the same range as a tempo, so reading the first
+        # number in range off the row read the session at 97 BPM. The column the header names decides.
+        head = ("SESSION NAME:\tX\nSAMPLE RATE:\t48000.000000\nBIT DEPTH:\t24-bit\n"
+                "SESSION START TIMECODE:\t00:00:00:00\n\nT E M P O\n\n")
+        rows = ("\nTRACK LISTING\nTRACK NAME:\tLead\n"
+                "CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+                "1\t1\tA\t2|1|000\t3|1|000\t1|0|000\tUnmuted\n")
+        with tempfile.TemporaryDirectory() as td:
+            a = Path(td) / "a.txt"
+            a.write_text(head + "BAR\tLOCATION\tTEMPO\n97\t97|1|000\t140.000000\n" + rows, encoding="utf-8")
+            p = SI.read(a)
+            self.assertAlmostEqual(p.tempo, 140.0, places=4)
+            self.assertTrue(SI.extras(a)["tempo_given"])
+            # and that tempo is what a bars|beats time is counted at: bar 2 is one 4/4 bar in at 140 BPM
+            self.assertAlmostEqual(p.tracks[0].clips[0].start, 4 * 60.0 / 140.0, places=4)
+
+            b = Path(td) / "b.txt"
+            b.write_text(head + "BAR\tLOCATION\tTEMPO\n97\t97|1|000\t140.000000\n"
+                         "129\t129|1|000\t95.000000\n" + rows, encoding="utf-8")
+            pb = SI.read(b)
+            self.assertAlmostEqual(pb.tempo, 140.0, places=4)      # the first row's tempo is the session's
+            self.assertEqual(pb.tempo_changes, 2)
+
+            d = Path(td) / "d.txt"                                  # the named column holds no readable tempo
+            d.write_text(head + "BAR\tLOCATION\tTEMPO\n97\t97|1|000\t-\n" + rows, encoding="utf-8")
+            pd = SI.read(d)
+            self.assertAlmostEqual(pd.tempo, 120.0, places=4)       # not the bar number from the other column
+            self.assertFalse(SI.extras(d)["tempo_given"])
+
+            c = Path(td) / "c.txt"                                  # no column named Tempo to tell the two apart
+            c.write_text(head + "97\t97|1|000\t140.000000\n" + rows, encoding="utf-8")
+            pc = SI.read(c)
+            self.assertAlmostEqual(pc.tempo, 120.0, places=4)       # nothing read, the fallback kept, and said so
+            self.assertFalse(SI.extras(c)["tempo_given"])
+            self.assertTrue(any("tempo table" in w for w in pc.warnings), pc.warnings)
+            for other in (p, pb, pd):                               # and only there: a row it read, or a readable
+                self.assertFalse(any("tempo table" in w for w in other.warnings), other.warnings)
 
     def test_scan_folder_uses_session_info_reader(self):
         with tempfile.TemporaryDirectory() as td:
