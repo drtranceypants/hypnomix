@@ -17,17 +17,26 @@ from hypnomix.session.dubstep_fx import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-
 class DubstepTest(unittest.TestCase):
     def test_dubstep_lua_bundled_and_registered(self):
         assert "hypnomix_dubstep.lua" in ardour_install.LUA_FILES
         lua_path = ROOT / "hypnomix" / "ardour" / "lua" / "hypnomix_dubstep.lua"
         assert lua_path.is_file()
         txt = lua_path.read_text(encoding="utf-8")
-        self.assertRegex(txt, r'(\["name"\]|\bname)\s*=\s*"HypnoMix Dubstep"')
-        self.assertRegex(txt, r"function dsp_params\s*\(\)")
-        self.assertRegex(txt, r"function dsp_init\s*\(rate\)")
-        self.assertRegex(txt, r"function dsp_run(map)?\s*\(")
+        assert 'name = "HypnoMix Dubstep"' in txt
+        assert "function dsp_params()" in txt
+        assert "function dsp_init(rate)" in txt
+        assert "function dsp_runmap(bufs, in_map, out_map, n_samples, offset)" in txt
+        # the rhythm lives in the plug-in as named patterns; the key note is tracked only to tune the comb
+        assert txt.count("add_pattern(") >= 20
+        assert "local function track_pitch()" in txt
+        # v6: effects only - no oscillator and no note controls; call and response is built in
+        for gone in ('"Synth Blend"', '"Note Follow"', '"Root Note"', '"Pitch Dive"', '"Voice B Pitch"'):
+            assert gone not in txt
+        assert 'name = "Harmonics"' in txt
+        assert 'name = "Answer Every"' in txt
+        assert 'name = "Voice B Filter"' in txt
+        assert 'name = "Vocal Room"' in txt
 
 
     def test_rhythmic_auto_wobble_downbeat_and_last_upbeat(self):
@@ -61,20 +70,19 @@ class DubstepTest(unittest.TestCase):
         idx_html = ROOT / "hypnomix" / "app" / "daw" / "index.html"
         assert dub_js.is_file()
         assert 'src="js/dubstep.js"' in idx_html.read_text(encoding="utf-8")
+        if shutil.which("node"):
+            for p in (dj_js, dub_js):
+                r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, encoding="utf-8")
+                assert r.returncode == 0, f"JS syntax error in {p.name}: {r.stderr}"
         dub_src = dub_js.read_text(encoding="utf-8")
         dj_src = dj_js.read_text(encoding="utf-8")
-        assert "apply_to: 'bass_drums'" in dub_src
+        assert "apply_to: 'bass_only'" in dub_src
         assert "enabled: false" in dub_src
         assert "id: 'dubPowerToggle'" in dub_src
         assert "dubSlowMoToggle" not in dub_src
         assert "djEnabled: false" in dj_src
         assert "button#djPowerToggle" in dj_src
         assert PRESETS["instant_dubstep"]["apply_to"] == "bass_drums"
-        if not shutil.which("node"):
-            self.skipTest("node is not installed")
-        for p in (dj_js, dub_js):
-            r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, encoding="utf-8")
-            assert r.returncode == 0, f"JS syntax error in {p.name}: {r.stderr}"
 
 
 if __name__ == "__main__":
