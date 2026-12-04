@@ -174,12 +174,14 @@ def add_session_info(model, txt):
             states += 1
             filled.add("mixer")
         if not t.active and not tr.get("muted"):
-            # A session here has no switched-off track, so a track the text calls inactive is carried muted: it does
-            # not play, which is what inactive means, and a stems mode then leaves it out of the stems. Nicholas's
-            # call, 2026-12-04. It is said on the track, since muted and switched off are not the same thing.
+            # A track the text calls inactive is carried muted: it does not play, which is what inactive means, and a
+            # stems mode then leaves it out of the stems. Nicholas's call, 2026-12-04. A session can hold a
+            # switched-off route (`Route active="0"`, which ardour.read reports as `active`), but this import writes
+            # every route active, so muted is the stand-in. It is said on the track: the two are not the same thing.
             tr["muted"] = True
             tr.setdefault("notes", []).append("the session-info text has this track switched off (inactive): it is "
-                                              "carried muted, since a session here has no switched-off track")
+                                              "carried muted, since this import does not carry a switched-off "
+                                              "track")
             off += 1
             filled.add("mixer")
         if names:

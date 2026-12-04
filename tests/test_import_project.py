@@ -702,8 +702,12 @@ class EngineReadersTest(unittest.TestCase):
             format="aaf", rate=SR, name="Mix", product="Some Editor", markers=[dict(name="Hit", start=SR, length=0)],
             tracks=[dict(name="Dialog", number=1, channels=1, mute=1, solo=0, gain=dict(value=1.0), pan=None,
                          clips=[dict(position=SR, length=SR // 2, offset=0, mute=0, name="d", gain=None,
+                                     files=[dict(path=str(mono))])]),
+                    dict(name="Music", number=2, channels=1, mute=0, solo=0, gain=dict(value=1.0), pan=None,
+                         clips=[dict(position=SR, length=SR // 2, offset=0, mute=0, name="m", gain=None,
                                      files=[dict(path=str(mono))])])])))
-        (self.tmp / "Mix.txt").write_text(self.info_text([("Dialog", "Active", ["De-Esser (mono)"])],
+        (self.tmp / "Mix.txt").write_text(self.info_text([("Dialog", "Active", ["De-Esser (mono)"]),
+                                                          ("Music", "Inactive", [])],
                                                          markers=[("Intro", 0)]), encoding="utf-8")
         f, rep, summary = import_project.convert(a, self.tmp / "out", log=lambda *a: None)
         p = ardour.read(f)
@@ -711,12 +715,15 @@ class EngineReadersTest(unittest.TestCase):
         self.assertEqual([l.get("name") for l in ET.parse(f).getroot().iter("Location") if l.get("flags") == "IsMark"],
                          ["Hit"])                                                  # the AAF's own markers are kept
         self.assertTrue(p.track("Dialog").muted)                                   # the AAF's own mute is kept
+        # the AAF read this one unmuted; the text calls it inactive, so it is carried muted on top, and said so
+        self.assertTrue(p.track("Music").muted)
         self.assertAlmostEqual(p.tempo, 100.0)
         self.assertAlmostEqual(p.track("Dialog").clips[0].start, 1.0, places=4)
         text = rep.read_text(encoding="utf-8")
         self.assertIn("De-Esser (mono)", text)
         self.assertIn("listed by name from the session-info text", text)
         self.assertNotIn("an AAF has none", text)
+        self.assertIn("switched off (inactive)", text)
 
 
 # ---------------------------------------------------------------- detection, the writer's checks, the app's job
