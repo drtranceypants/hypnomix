@@ -4,7 +4,7 @@ ardour {
 	category = "Effect",
 	author = "HypnoMix Studio",
 	license = "MIT",
-	description = [[Dubstep bass rig (v5). Follows the pitch of the song's bass and plays a synth voice on top of it (reese saws, square, FM growl or sine), then shapes it with drive, a tempo-synced wobble filter, a two-band vowel formant, an allpass disperser, tuned comb resonators and an OTT-style squash. A built-in 4-bar pattern sequencer changes the wobble rate, gate, vowel, pitch and voice (call and response) per note.]]
+	description = [[Dubstep effects rig (v6). Takes the song's own bass, adds harmonics, and shapes it with drive, a tempo-synced wobble filter, a two-band vowel formant, an allpass disperser, tuned comb resonators and an OTT-style squash. It never changes the song's notes. A built-in 4-bar pattern sequencer changes the wobble rate, gate, vowel and voice (call and response) per note, and Answer Every can force a contrasting answer voice every half bar, bar or two bars. Vocal Room keeps the growl under the singer.]]
 }
 
 function dsp_ioconfig()
@@ -235,38 +235,22 @@ function dsp_params()
 			["Auto"] = 0, ["Half"] = 1, ["Normal"] = 2, ["Double"] = 3
 		}}, -- 30
 		{ ["type"] = "input", name = "Pattern",          min = 0,    max = #PATS - 1, default = 1, integer = true, scalepoints = pattern_scalepoints() }, -- 31
-		{ ["type"] = "input", name = "Synth Blend",      min = 0.0,  max = 1.0,   default = 0.70 }, -- 32
-		{ ["type"] = "input", name = "Synth Wave",       min = 0,    max = 3,     default = 0, integer = true, scalepoints = {
-			["Reese Saws"] = 0, ["Square"] = 1, ["FM Growl"] = 2, ["Sine"] = 3
-		}}, -- 33
-		{ ["type"] = "input", name = "Detune",           min = 0.0,  max = 1.0,   default = 0.35 }, -- 34
-		{ ["type"] = "input", name = "FM / Mod",         min = 0.0,  max = 1.0,   default = 0.40 }, -- 35
-		{ ["type"] = "input", name = "Synth Octave",     min = 0,    max = 2,     default = 1, integer = true, scalepoints = {
-			["-1 Oct"] = 0, ["Bass Note"] = 1, ["+1 Oct"] = 2
-		}}, -- 36
-		{ ["type"] = "input", name = "Voice B Wave",     min = 0,    max = 4,     default = 0, integer = true, scalepoints = {
-			["Same"] = 0, ["Reese Saws"] = 1, ["Square"] = 2, ["FM Growl"] = 3, ["Sine"] = 4
-		}}, -- 37
-		{ ["type"] = "input", name = "Voice B Vowel",    min = 0.0,  max = 1.0,   default = 0.80 }, -- 38
-		{ ["type"] = "input", name = "Voice B Pitch",    min = 0,    max = 3,     default = 0, integer = true, scalepoints = {
-			["Same"] = 0, ["+5th"] = 1, ["+1 Oct"] = 2, ["+Oct+5th"] = 3
-		}}, -- 39
-		{ ["type"] = "input", name = "Voice B Tone",     min = 0.0,  max = 1.0,   default = 0.50 }, -- 40
+		{ ["type"] = "input", name = "Harmonics",        min = 0.0,  max = 1.0,   default = 0.60 }, -- 32
+		{ ["type"] = "input", name = "Voice B Vowel",    min = 0.0,  max = 1.0,   default = 0.80 }, -- 33
+		{ ["type"] = "input", name = "Voice B Tone",     min = 0.0,  max = 1.0,   default = 0.50 }, -- 34
+		{ ["type"] = "input", name = "Voice B Filter",   min = 0,    max = 3,     default = 2, integer = true, scalepoints = {
+			["Same"] = 0, ["Low-Pass 24"] = 1, ["Band-Pass"] = 2, ["Notch Phaser"] = 3
+		}}, -- 35
 		{ ["type"] = "input", name = "Filter Mode",      min = 0,    max = 2,     default = 0, integer = true, scalepoints = {
 			["Low-Pass 24"] = 0, ["Band-Pass"] = 1, ["Notch Phaser"] = 2
+		}}, -- 36
+		{ ["type"] = "input", name = "Replace Bass",     min = 0.0,  max = 1.0,   default = 0.60 }, -- 37
+		{ ["type"] = "input", name = "Growl Level",      min = 0.0,  max = 1.0,   default = 0.50 }, -- 38
+		{ ["type"] = "input", name = "Bite",             min = 0.0,  max = 1.0,   default = 0.45 }, -- 39
+		{ ["type"] = "input", name = "Vocal Room",       min = 0.0,  max = 1.0,   default = 0.60 }, -- 40
+		{ ["type"] = "input", name = "Answer Every",     min = 0,    max = 4,     default = 0, integer = true, scalepoints = {
+			["Pattern"] = 0, ["Off"] = 1, ["Half Bar"] = 2, ["Bar"] = 3, ["Two Bars"] = 4
 		}}, -- 41
-		{ ["type"] = "input", name = "Pitch Dive",       min = 0.0,  max = 1.0,   default = 0.00 }, -- 42
-		{ ["type"] = "input", name = "Replace Bass",     min = 0.0,  max = 1.0,   default = 0.60 }, -- 43
-		{ ["type"] = "input", name = "Bass Level",       min = 0.0,  max = 1.0,   default = 0.50 }, -- 44
-		{ ["type"] = "input", name = "Bite",             min = 0.0,  max = 1.0,   default = 0.45 }, -- 45
-		{ ["type"] = "input", name = "Note Follow",      min = 0,    max = 2,     default = 2, integer = true, scalepoints = {
-			["Key Note"] = 0, ["Follow Bass Line"] = 1, ["Follow Chords"] = 2
-		}}, -- 46
-		{ ["type"] = "input", name = "Root Note",        min = 0,    max = 12,    default = 0, integer = true, scalepoints = {
-			["Auto"] = 0, ["C"] = 1, ["C#"] = 2, ["D"] = 3, ["D#"] = 4, ["E"] = 5, ["F"] = 6,
-			["F#"] = 7, ["G"] = 8, ["G#"] = 9, ["A"] = 10, ["A#"] = 11, ["B"] = 12
-		}}, -- 47
-		{ ["type"] = "input", name = "Vocal Room",       min = 0.0,  max = 1.0,   default = 0.60 }, -- 48
 	}
 end
 
@@ -280,8 +264,6 @@ local DIV_CPB   = { 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0 }
 local PUMP_MULT = { 0.5, 1.0, 2.0 }
 local CHOP_CPB  = { 2.0, 3.0, 4.0, 8.0 }
 local DLY_BEATS = { 0.5, 0.75, 1.0, 0.3333333 }
-local OCT_MULT  = { 0.5, 1.0, 2.0 }
-local B_PITCH   = { 1.0, 1.4983, 2.0, 2.9966 }
 -- vowel path oo -> ah -> eh -> ee (male formants, Peterson & Barney)
 local VOW_F1 = { 300.0, 730.0, 530.0, 270.0 }
 local VOW_F2 = { 870.0, 1090.0, 1840.0, 2290.0 }
@@ -312,10 +294,9 @@ local prev_g, prev_side_g, prev_low_g = 0.0, 1.0, 1.0
 --  73 tracker armed   74 tracker peak   75 FM feedback   76 fill smooth   77 lfo smooth
 --  78 gate smooth   79 note decay env   80 current note   81 note counter   82 last lfo phase
 --  83-84 OTT gains   85 sample-hold counter   86 sample-hold value   87 low-gate smooth
---  88-91 high-band phase match   92 limiter gain   100 chord bin   101 chord-root Hz
---  103-110 vocal room: synth / song voice band, envelopes, depth   111-116 air band
+--  88-91 high-band phase match   92 limiter gain
+--  103-110 vocal room: growl / song voice band, envelopes, depth   111-116 air band
 local NST = 120
-local ROOT_HZ = { 65.406, 34.648, 36.708, 38.891, 41.203, 43.654, 46.249, 48.999, 51.913, 55.0, 58.270, 61.735 }
 local st = {}
 for i = 1, NST do st[i] = 0.0 end
 local dz = {}
@@ -391,8 +372,6 @@ local function track_pitch()
 		local fz = Y.cand
 		while cen >= 67.32 do cen = cen * 0.5; fz = fz * 0.5 end
 		while cen < 33.66 do cen = cen * 2.0; fz = fz * 2.0 end
-		local hc = Y.hc
-		local ci, cv = 1, -1.0
 		local bi, bv = 1, -1.0
 		for i = 1, 12 do
 			h[i] = h[i] * 0.9988
@@ -401,14 +380,7 @@ local function track_pitch()
 				if hf[i] <= 0.0 or abs(hf[i] - fz) > 0.2 * fz then hf[i] = fz else hf[i] = hf[i] + 0.08 * (fz - hf[i]) end
 			end
 			if h[i] > bv then bv = h[i]; bi = i end
-			-- chord root: a short-memory vote (about 100 ms), so one wrong frame never moves the note
-			hc[i] = hc[i] * 0.85
-			if i == k then hc[i] = hc[i] + 1.0 end
-			if hc[i] > cv then cv = hc[i]; ci = i end
 		end
-		local cc = st[100]
-		if cc < 1.0 or (ci ~= cc and cv > hc[cc] * 1.15 + 1.0) then st[100] = ci; cc = ci end
-		st[101] = hf[cc]
 		-- stay on the current key note unless another is clearly ahead
 		local cur = st[98]
 		if cur < 1.0 or h[bi] > h[cur] * 1.25 + 2.0 then st[98] = bi; cur = bi end
@@ -476,17 +448,6 @@ local function svf_coeff(fc, k)
 end
 
 -- band-limited step correction for saw / square edges
-local function blep(ph, inc)
-	if ph < inc then
-		local t = ph / inc
-		return t + t - t * t - 1.0
-	elseif ph > 1.0 - inc then
-		local t = (ph - 1.0) / inc
-		return t * t + t + t + 1.0
-	end
-	return 0.0
-end
-
 local function read_params(ctrl)
 	P.wobble    = clamp(ctrl[1]  or 0.80, 0.0, 1.0)
 	P.wob_rate  = clamp(floor((ctrl[2] or 3) + 0.5), 0, 7) + 1
@@ -519,23 +480,16 @@ local function read_params(ctrl)
 	P.gate_d    = clamp(ctrl[29] or 0.70, 0.0, 1.0)
 	P.feel      = clamp(floor((ctrl[30] or 0) + 0.5), 0, 3)
 	P.pattern   = clamp(floor((ctrl[31] or 1) + 0.5), 0, #PATS - 1) + 1
-	P.synth     = clamp(ctrl[32] or 0.70, 0.0, 1.0)
-	P.osc       = clamp(floor((ctrl[33] or 0) + 0.5), 0, 3)
-	P.detune    = clamp(ctrl[34] or 0.35, 0.0, 1.0)
-	P.fm        = clamp(ctrl[35] or 0.40, 0.0, 1.0)
-	P.oct       = clamp(floor((ctrl[36] or 1) + 0.5), 0, 2) + 1
-	P.b_osc     = clamp(floor((ctrl[37] or 0) + 0.5), 0, 4)
-	P.b_vowel   = clamp(ctrl[38] or 0.80, 0.0, 1.0)
-	P.b_pit     = clamp(floor((ctrl[39] or 0) + 0.5), 0, 3) + 1
-	P.b_tone    = clamp(ctrl[40] or 0.50, 0.0, 1.0)
-	P.filt      = clamp(floor((ctrl[41] or 0) + 0.5), 0, 2)
-	P.dive      = clamp(ctrl[42] or 0.00, 0.0, 1.0)
-	P.replace   = clamp(ctrl[43] or 0.60, 0.0, 1.0)
-	P.level     = clamp(ctrl[44] or 0.50, 0.0, 1.0)
-	P.bite      = clamp(ctrl[45] or 0.45, 0.0, 1.0)
-	P.follow    = clamp(floor((ctrl[46] or 2) + 0.5), 0, 2)
-	P.root      = clamp(floor((ctrl[47] or 0) + 0.5), 0, 12)
-	P.room      = clamp(ctrl[48] or 0.60, 0.0, 1.0)
+	P.harm      = clamp(ctrl[32] or 0.60, 0.0, 1.0)
+	P.b_vowel   = clamp(ctrl[33] or 0.80, 0.0, 1.0)
+	P.b_tone    = clamp(ctrl[34] or 0.50, 0.0, 1.0)
+	P.b_filt    = clamp(floor((ctrl[35] or 2) + 0.5), 0, 3)
+	P.filt      = clamp(floor((ctrl[36] or 0) + 0.5), 0, 2)
+	P.replace   = clamp(ctrl[37] or 0.60, 0.0, 1.0)
+	P.level     = clamp(ctrl[38] or 0.50, 0.0, 1.0)
+	P.bite      = clamp(ctrl[39] or 0.45, 0.0, 1.0)
+	P.room      = clamp(ctrl[40] or 0.60, 0.0, 1.0)
+	P.answer    = clamp(floor((ctrl[41] or 0) + 0.5), 0, 4)
 	C.room_r    = 10.0 ^ (-P.room * 14.0 / 20.0)
 	C.room_rh   = 10.0 ^ (-P.room * 24.0 / 20.0)
 	C.air_a     = 1.0 - exp(-TWO_PI * 4500.0 / srate)
@@ -570,7 +524,7 @@ local function read_params(ctrl)
 		C.db0 = (1.0 - al) / a0
 		C.db1 = -2.0 * cos(w0) / a0
 	end
-	C.trim = 1.0 - 0.17 * P.mix_wet * clamp(P.synth * 2.0, 0.0, 1.0)
+	C.trim = 1.0 - 0.10 * P.mix_wet
 	C.level = 0.35 * (5.6 ^ P.level) -- 0.35 .. 1.96, 0.83 at the centre
 end
 
@@ -645,38 +599,24 @@ local function eval_block(blk)
 	st[77] = lfo
 
 	-- Voice A / B
-	local tone, vbase, osc = 0.0, P.vowel, P.osc
-	local pmul = OCT_MULT[P.oct]
+	-- Call and response: the pattern's own answers, or a forced answer every half bar / bar / two bars
+	if P.answer == 1 then
+		voice = 0
+	elseif P.answer >= 2 then
+		local span = (P.answer == 2) and 2.0 or ((P.answer == 3) and 4.0 or 8.0)
+		voice = ((floor(bp / span) % 2) == 1) and 1 or 0
+	end
+	local tone, vbase, fmode = 0.0, P.vowel, P.filt
 	if voice == 1 then
 		tone = P.b_tone
 		vbase = P.b_vowel
-		if P.b_osc > 0 then osc = P.b_osc - 1 end
-		pmul = pmul * B_PITCH[P.b_pit]
+		if P.b_filt > 0 then fmode = P.b_filt - 1 end
 	end
-	if pit ~= 0 then pmul = pmul * (2.0 ^ (pit / 12.0)) end
-	C.osc = osc
+	if pit ~= 0 then tone = clamp(tone + 0.40, 0.0, 1.0) end -- accented notes get brighter; the pitch is never changed
 	C.tone = tone
-
-	-- Pitch: follow the tracked bass note, folded into the growl register
-	local ftgt = st[61]
-	if P.root > 0 then ftgt = ROOT_HZ[P.root]
-	elseif P.follow == 0 and st[97] > 20.0 then ftgt = st[97]
-	elseif P.follow == 2 and st[101] > 20.0 then ftgt = st[101] end
-	local f = st[60] + 0.12 * (ftgt - st[60])
-	st[60] = f
-	local fs = f
-	if fs > 72.0 then fs = fs * 0.5 end
-	C.sub_inc = fs / srate
-	local fo = f * pmul * (1.0 + P.dive * 2.5 * st[79])
-	if fo > 1800.0 then fo = 1800.0 end
-	local inc = fo / srate
-	local det = 0.0018 + P.detune * 0.016
-	C.inc = inc
-	C.inc2 = inc * (1.0 + det)
-	C.inc3 = inc * (1.0 - det * 1.31)
-	C.pw = 0.5 - 0.36 * P.fm * lfo
-	C.fm_i = P.fm * (1.2 + 6.0 * lfo) * (1.0 + tone * 0.8)
-	C.fm_r = (voice == 1 and tone > 0.6) and 2.0 or 1.0
+	C.filt = fmode
+	C.wsp = (voice == 1) and 1.7 or 0.6
+	local f = (st[97] > 20.0) and st[97] or 55.0 -- the song's key note: only tunes the comb resonators
 
 	-- Wobble filter: fully open with no wobble, sweeping 160 Hz .. top at full depth
 	local top = 3200.0 * (4.0 ^ clamp(P.bite + tone * 0.35, 0.0, 1.0)) * (1.0 + fill_sm * 0.35)
@@ -686,7 +626,7 @@ local function eval_block(blk)
 	C.wa1, C.wa2, C.wa3 = svf_coeff(wob_fc, kq)
 	C.wk = kq
 	C.bp_mix = 0.35 + P.wob_res * 0.75 + fill_sm * 0.30
-	if P.filt == 2 then
+	if fmode == 2 then
 		C.xa1, C.xa2, C.xa3 = svf_coeff(wob_fc * 2.9, kq)
 	end
 
@@ -754,7 +694,7 @@ local function eval_block(blk)
 	gs = gs + ((gate_tgt > gs) and 0.30 or 0.10) * (gate_tgt - gs)
 	st[78] = gs
 	local am = 0.50 * w
-	local tgt_g = gs * duck * chop_g * ((1.0 - am) + am * lfo) * (1.0 + fill_sm * 0.25) * C.level * P.mix_wet
+	local tgt_g = gs * duck * chop_g * ((1.0 - am) + am * lfo) * (1.0 + fill_sm * 0.25) * (1.0 + tone * 0.5) * C.level * P.mix_wet
 	local low_gate = 1.0 - P.gate_d * 0.55 * P.mix_wet * (1.0 - gs)
 	local lg = st[87] + 0.30 * (low_gate - st[87])
 	st[87] = lg
@@ -811,9 +751,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 	local do_cav  = P.cav_m > 0.02
 	local do_ott  = P.ott_m > 0.02
 	local master  = (P.apply_to ~= 0)
-	local synth   = P.synth
-	local do_osc  = synth > 0.01
-	local do_src  = synth < 0.99
+	local harm    = P.harm
 	local grit, grit_mode, filt = P.grit, P.grit_mode, P.filt
 	local form_g  = P.formant * P.mix_wet
 	local ott_mix = P.ott_m
@@ -833,7 +771,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 
 		local cg, csd, cl = prev_g, prev_side_g, prev_low_g
 		local dg, dsd, dl = C.dg, C.dsd, C.dl
-		local osc, inc, inc2, inc3 = C.osc, C.inc, C.inc2, C.inc3
+		filt = C.filt
 		local drive = C.drive
 		local v1, v2, v3
 
@@ -917,39 +855,13 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				end
 			end
 
-			-- 4. Source: the song's own bass (level-matched, with an octave harmonic) and / or the tracked synth
-			local xm = 0.0
-			if do_src then
-				local agc = clamp(0.38 / (st[31] + 0.018), 0.5, 9.0)
-				local nm = bm * agc
-				local am = abs(nm)
-				st[32] = st[32] + 0.002 * (am - st[32])
-				xm = (nm * 0.85 + (am - st[32]) * (0.68 + grit * 0.45)) * clamp(st[31] * 26.0, 0.0, 1.0) * (1.0 - synth)
-			end
-			if do_osc then
-				local p1 = st[62] + inc; if p1 >= 1.0 then p1 = p1 - 1.0 end
-				st[62] = p1
-				local o
-				if osc == 0 then
-					local p2 = st[63] + inc2; if p2 >= 1.0 then p2 = p2 - 1.0 end
-					local p3 = st[64] + inc3; if p3 >= 1.0 then p3 = p3 - 1.0 end
-					st[63] = p2; st[64] = p3
-					o = ((p1 + p1 - 1.0 - blep(p1, inc)) + (p2 + p2 - 1.0 - blep(p2, inc2)) * 0.8 + (p3 + p3 - 1.0 - blep(p3, inc3)) * 0.8) * 0.42
-				elseif osc == 1 then
-					local pw = C.pw
-					local p2 = p1 + 1.0 - pw; if p2 >= 1.0 then p2 = p2 - 1.0 end
-					o = (((p1 < pw) and 1.0 or -1.0) + blep(p1, inc) - blep(p2, inc)) * 0.62
-				elseif osc == 2 then
-					local p2 = st[63] + inc * C.fm_r; if p2 >= 1.0 then p2 = p2 - 1.0 end
-					st[63] = p2
-					local md = sin(TWO_PI * p2 + st[75] * 0.9)
-					st[75] = md
-					o = sin(TWO_PI * p1 + md * C.fm_i) * 0.85
-				else
-					o = sin(TWO_PI * p1) * 0.80 + sin(2.0 * TWO_PI * p1) * 0.22
-				end
-				xm = xm + o * 0.50 * act * synth
-			end
+			-- 4. Source: the song's own bass, level-matched, with added harmonics (its notes are never changed)
+			local agc = clamp(0.38 / (st[31] + 0.018), 0.5, 9.0)
+			local nm = bm * agc
+			nm = nm + (soft_tanh(nm * (2.0 + harm * 10.0)) * 0.9 - nm) * harm
+			local am = abs(nm)
+			st[32] = st[32] + 0.002 * (am - st[32])
+			local xm = (nm * 0.85 + (am - st[32]) * (0.68 + grit * 0.45) * (1.0 + C.tone * 0.9)) * clamp(st[31] * 26.0, 0.0, 1.0)
 
 			-- 5. Disperser (allpass chain) before the drive: the liquid "laser whip" on note attacks
 			if dn > 0 then
@@ -1071,14 +983,14 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			local gl, gr = g, g
 			if do_wid then
 				v1 = -0.58 * g + st[37]; st[37] = g + 0.58 * v1
-				local sp = (g - v1) * (P.wid_m * 0.38)
+				local sp = (g - v1) * (P.wid_m * 0.38 * C.wsp)
 				gl = g + sp
 				gr = g - sp
 			end
 			gl = soft_tanh(gl * 1.15) * 0.88
 			gr = soft_tanh(gr * 1.15) * 0.88
 
-			-- 13b. Vocal room: hold the synth under the song in the voice band (about 1-4 kHz) and in the air above
+			-- 13b. Vocal room: hold the growl under the song in the voice band (about 1-4 kHz) and in the air above
 			if master and P.room > 0.01 then
 				v3 = mid_s - st[109]; v1 = C.ra1 * st[108] + C.ra2 * v3; v2 = st[109] + C.ra2 * st[108] + C.ra3 * v3
 				st[108] = 2.0 * v1 - st[108]; st[109] = 2.0 * v2 - st[109]
@@ -1121,20 +1033,16 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			--   sub: the song's own sub, gated by the pattern, plus a clean sine on the tracked note
 			local keep = drum_hit * 0.88
 			local low_env = keep + (1.0 - keep) * cl
-			local ps = st[68] + C.sub_inc; if ps >= 1.0 then ps = ps - 1.0 end
-			st[68] = ps
 			local sa = abs(sub_m)
 			st[67] = st[67] + ((sa > st[67]) and 0.01 or 0.0003) * (sa - st[67])
 			st[93] = st[93] + 0.004 * (st[78] - st[93])
-			local sb = sin(TWO_PI * ps)
-			sb = sb * (1.5 - 0.5 * sb * sb)
-			-- when the pattern rests the synth, most of the song's own bass comes back (no hole in the mix)
+			-- when the pattern rests the growl, most of the song's own bass comes back (no hole in the mix)
 			local rpl = replace * (0.30 + 0.70 * st[93])
 			low_env = 0.5 + 0.5 * low_env
-			local sub_out = sub_m * low_env * (1.0 - 0.92 * rpl * act * (1.0 - keep))
-				+ sb * sub_wt * (0.10 + in_lvl * 0.9) * 1.25 * st[93] * act * (1.0 - keep * 0.7)
+			-- the song's own sub stays; Sub Weight thickens it with gentle saturation
+			local sub_out = (sub_m + (soft_tanh(sub_m * (1.0 + sub_wt * 1.6) * 2.2) * 0.4545 - sub_m) * sub_wt) * low_env
 
-			--   low-mids: wobble-filtered and thinned so the synth owns the mid-bass
+			--   low-mids: wobble-filtered and thinned so the growl owns the mid-bass
 			v3 = lm_l - st[41]; v1 = C.mwa1 * st[40] + C.mwa2 * v3; v2 = st[41] + C.mwa2 * st[40] + C.mwa3 * v3
 			st[40] = 2.0 * v1 - st[40]; st[41] = 2.0 * v2 - st[41]
 			local wl = v2 + v1 * C.mbp
@@ -1160,7 +1068,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				st[38] = 2.0 * v1 - st[38]; st[39] = 2.0 * v2 - st[39]
 				local sw = P.wobble * P.mix_wet * 0.65
 				if P.apply_to == 0 then
-					-- isolated stem: its own upper harmonics wobble and thin out under the synth
+					-- isolated stem: its own upper harmonics wobble and thin out under the growl
 					local k = csd * (1.0 - replace * 0.55 * pres) * cl
 					local hl = (hl0 * (1.0 - sw) + (v2 + v1 * 0.25) * sw) * k
 					local hr = hr0 * (1.0 - sw) * k + (hl - hl0 * (1.0 - sw) * k)
@@ -1174,7 +1082,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				end
 			end
 
-			-- the synth makes room for the song, never the other way round
+			-- the growl makes room for the song, never the other way round
 			do
 				local sl, sr = (bl - gl) * C.trim, (br - gr) * C.trim
 				local pk = abs(sl); local p2 = abs(sr); if p2 > pk then pk = p2 end
@@ -1210,7 +1118,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				end
 			end
 
-			if SOLO then local sx = sb * sub_wt * (0.10 + in_lvl * 0.9) * 1.25 * st[93] * act * (1.0 - keep * 0.7); bl = gl + sx; br = gr + sx end
+			if SOLO then bl = gl; br = gr end
 			-- 16. Soft safety ceiling just under full scale
 			local pk = abs(bl); local pk2 = abs(br); if pk2 > pk then pk = pk2 end
 			local lt = (pk > 0.97) and (0.97 / pk) or 1.0

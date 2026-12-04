@@ -37,21 +37,14 @@
     { id: 'hard',     label: 'Hard Clip',  idx: 2 },
     { id: 'bitcrush', label: 'Bitcrush',   idx: 3 },
   ];
-  const WAVES = ['reese', 'square', 'fm', 'sine'];
-  const WAVE_LABELS = ['Reese Saws', 'Square', 'FM Growl', 'Sine'];
   const FILTERS = ['lp', 'bp', 'notch'];
   const FILTER_LABELS = ['Low-Pass 24', 'Band-Pass', 'Notch Phaser'];
   const FEELS = ['auto', 'half', 'normal', 'double'];
   const FEEL_LABELS = ['Auto', 'Half', 'Normal', 'Double'];
-  const FOLLOWS = ['key', 'bass', 'chords'];
-  const FOLLOW_LABELS = ['Key Note (steady)', 'Follow Bass Line', 'Follow Chords'];
-  const ROOTS = ['auto', 'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  const B_WAVES = ['same'].concat(WAVES);
-  const B_WAVE_LABELS = ['Same'].concat(WAVE_LABELS);
-  const B_PITCHES = ['same', 'fifth', 'oct', 'oct_fifth'];
-  const B_PITCH_LABELS = ['Same', '+5th', '+1 Oct', '+Oct+5th'];
-  const OCTAVES = [-1, 0, 1];
-  const OCTAVE_LABELS = ['-1 Oct', 'Bass Note', '+1 Oct'];
+  const B_FILTERS = ['same'].concat(FILTERS);
+  const B_FILTER_LABELS = ['Same'].concat(FILTER_LABELS);
+  const ANSWERS = ['pattern', 'off', 'half', 'bar', 'two_bars'];
+  const ANSWER_LABELS = ['As in Pattern', 'Off', 'Every Half Bar', 'Every Bar', 'Every Two Bars'];
 
   // PRESETS-BEGIN (generated: scratch/dubstep-v5/gen_js_presets.py)
   const DEFAULTS = {
@@ -61,16 +54,14 @@
     mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
     comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
     auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
-    synth: 0.7, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
-    b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-    dive: 0, replace: 0.6, level: 0.5, bite: 0.45, follow: 'chords',
-    root: 'auto', room: 0.6,
+    harmonics: 0.6, b_vowel: 0.8, b_tone: 0.5, b_filter: 'bp', filter: 'lp',
+    replace: 0.6, level: 0.5, bite: 0.45, room: 0.6, answer: 'pattern',
   };
   const PRESETS = HX.DUBSTEP_PRESETS = [
     {
       id: 'instant_dubstep',
       label: 'Instant Dubstep',
-      desc: 'an all-round modern dubstep drop: slow swelling growls answered by faster bites, clear call and response',
+      desc: 'an all-round dubstep treatment of the song\'s own bass: slow swelling growls answered by brighter, faster bites, clear call and response',
       cfg: {
         wobble: 0.85, wobble_div: '1/8', wobble_res: 0.33, formant: 0.55, vowel: 0.35,
         grit: 0.55, comb: 0, disperser: 0, ott: 0.55, pump: 0.4,
@@ -78,15 +69,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
-        synth: 0.85, wave: 'reese', detune: 0.35, fm: 0.5, octave: 0,
-        b_wave: 'fm', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0, replace: 0.7, level: 0.5, bite: 0.7, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.7, level: 0.5, bite: 0.7, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'classic_wobble',
       label: 'Classic Wobble (2010)',
-      desc: 'the classic 2009-2011 UK wobble bass (Rusko / Caspa): round detuned-saw bass whose low-pass filter opens and closes in sync, with the wobble rate switching between 1/4, 1/8 and triplets',
+      desc: 'the classic 2009-2011 UK wobble (Rusko / Caspa): the song\'s bass through a round low-pass filter that opens and closes in sync, the wobble rate switching between 1/4, 1/8 and triplets, with a brighter answer every other bar',
       cfg: {
         wobble: 0.92, wobble_div: '1/4', wobble_res: 0.5, formant: 0.12, vowel: 0.4,
         grit: 0.45, comb: 0, disperser: 0, ott: 0.35, pump: 0.3,
@@ -94,15 +84,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'sine', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Rate Climber',
-        synth: 0.9, wave: 'reese', detune: 0.3, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.6, b_pitch: 'same', b_tone: 0.3, filter: 'lp',
-        dive: 0, replace: 0.75, level: 0.5, bite: 0.6, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.6, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.75, level: 0.5, bite: 0.6, room: 0.6, answer: 'bar',
       },
     },
     {
       id: 'halftime_wub',
       label: 'Half-Time Wub',
-      desc: 'a heavy half-time \'wub wub\' bass: one long wobbling note per bar with a snappy saw-down filter, short answer phrases',
+      desc: 'a heavy half-time \'wub wub\': one long wobble per bar with a snappy saw-down filter, answered by a brighter band-pass bar',
       cfg: {
         wobble: 0.9, wobble_div: '1/8', wobble_res: 0.37, formant: 0.3, vowel: 0.3,
         grit: 0.55, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
@@ -110,15 +99,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Half-Time Wob',
-        synth: 0.9, wave: 'reese', detune: 0.4, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.75, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.75, level: 0.5, bite: 0.65, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.75, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.75, level: 0.5, bite: 0.65, room: 0.6, answer: 'bar',
       },
     },
     {
       id: 'talking_growl',
       label: 'Talking Growl (Scary Monsters style)',
-      desc: 'a Skrillex \'Scary Monsters and Nice Sprites\' style talking growl: FM bass that seems to speak, vowels changing on every note, bright digital bit-crushed edge',
+      desc: 'a talking growl: the song\'s bass driven hard and pushed through vowel filters that change on every note, with a bright bit-crushed edge',
       cfg: {
         wobble: 0.75, wobble_div: '1/8', wobble_res: 0.36, formant: 0.85, vowel: 0.5,
         grit: 0.55, comb: 0, disperser: 0.3, ott: 0.7, pump: 0.45,
@@ -126,9 +114,8 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'bitcrush',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Talking',
-        synth: 0.95, wave: 'fm', detune: 0.35, fm: 0.6, octave: 0,
-        b_wave: 'square', b_vowel: 0.9, b_pitch: 'oct', b_tone: 0.7, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.5, bite: 0.8, follow: 'chords',
+        harmonics: 0.75, b_vowel: 0.9, b_tone: 0.7, b_filter: 'bp', filter: 'lp',
+        replace: 0.8, level: 0.5, bite: 0.8, room: 0.6, answer: 'pattern',
       },
     },
     {
@@ -142,15 +129,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'bitcrush',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Yoi Bounce',
-        synth: 0.95, wave: 'reese', detune: 0.2, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'bp',
-        dive: 0, replace: 0.8, level: 0.42, bite: 0.7, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.6, b_filter: 'lp', filter: 'bp',
+        replace: 0.8, level: 0.42, bite: 0.7, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'vowel_wow',
       label: 'Vowel Bass (Modern Talking)',
-      desc: 'a Massive \'Modern Talking\' style vowel bass: square-wave bass saying \'wow\' and \'yah\', vowels stepping between notes',
+      desc: 'a vowel bass saying \'wow\' and \'yah\': vowels stepping between notes, low calls and higher answers',
       cfg: {
         wobble: 0.55, wobble_div: '1/8', wobble_res: 0.3, formant: 0.9, vowel: 0.3,
         grit: 0.4, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
@@ -158,15 +144,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.8, feel: 'auto', pattern: 'Wow Chords',
-        synth: 0.95, wave: 'square', detune: 0.35, fm: 0.5, octave: 0,
-        b_wave: 'same', b_vowel: 0.85, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.42, bite: 0.65, follow: 'chords',
+        harmonics: 0.8, b_vowel: 0.85, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.8, level: 0.42, bite: 0.65, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'robot_growl',
       label: 'Robot Growl (Excision style)',
-      desc: 'an Excision / Datsik style robotic growl: metallic FM bass with phaser notches, mechanical and constantly shifting, triplet bites',
+      desc: 'a robotic growl: the song\'s bass folded and phased with notch filters, mechanical and constantly shifting, triplet bites',
       cfg: {
         wobble: 0.85, wobble_div: '1/8T', wobble_res: 0.39, formant: 0.45, vowel: 0.55,
         grit: 0.6, comb: 0.3, disperser: 0, ott: 0.75, pump: 0.45,
@@ -174,15 +159,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
-        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.8, octave: 0,
-        b_wave: 'fm', b_vowel: 0.8, b_pitch: 'fifth', b_tone: 0.85, filter: 'notch',
-        dive: 0, replace: 0.85, level: 0.5, bite: 0.8, follow: 'chords',
+        harmonics: 0.75, b_vowel: 0.8, b_tone: 0.85, b_filter: 'bp', filter: 'notch',
+        replace: 0.85, level: 0.5, bite: 0.8, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'bass_cannon',
       label: 'Bass Cannon',
-      desc: 'a Flux Pavilion \'Bass Cannon\' style bass: huge bright square-wave blasts that hold for a long time, simple and anthemic, then punchy quarter-note shots',
+      desc: 'a \'bass cannon\': huge bright blasts that hold for a long time, then punchy quarter-note shots, the answer bar in a different filter',
       cfg: {
         wobble: 0.7, wobble_div: '1/8', wobble_res: 0.45, formant: 0.2, vowel: 0.4,
         grit: 0.45, comb: 0, disperser: 0, ott: 0.45, pump: 0.45,
@@ -190,15 +174,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Bass Cannon',
-        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.3, octave: 0,
-        b_wave: 'same', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.85, level: 0.5, bite: 0.85, follow: 'chords',
+        harmonics: 0.8, b_vowel: 0.9, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.85, level: 0.5, bite: 0.85, room: 0.6, answer: 'bar',
       },
     },
     {
       id: 'neuro_reese',
       label: 'Neuro Reese',
-      desc: 'a Noisia-style neuro reese: wide detuned saws with slow phaser/notch sweeps moving through the sound, dark and menacing, long evolving notes',
+      desc: 'a neuro-style bass: slow phaser/notch sweeps moving through the song\'s bass, dark and menacing, long evolving notes with a band-pass answer',
       cfg: {
         wobble: 0.9, wobble_div: '1/8', wobble_res: 0.36, formant: 0.25, vowel: 0.4,
         grit: 0.5, comb: 0, disperser: 0.4, ott: 0.6, pump: 0.45,
@@ -206,15 +189,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'wavefold',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Drawn Sweeps',
-        synth: 1.0, wave: 'reese', detune: 0.65, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'notch',
-        dive: 0, replace: 0.85, level: 0.5, bite: 0.7, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'notch',
+        replace: 0.85, level: 0.5, bite: 0.7, room: 0.6, answer: 'bar',
       },
     },
     {
       id: 'neuro_stabs',
       label: 'Neuro Stabs',
-      desc: 'tight syncopated neurofunk bass stabs: short 1/16-note reese stabs with notch filtering, funky and precise',
+      desc: 'tight syncopated neurofunk stabs: short 1/16-note cuts of the song\'s bass with notch filtering, funky and precise',
       cfg: {
         wobble: 0.8, wobble_div: '1/8', wobble_res: 0.36, formant: 0.3, vowel: 0.4,
         grit: 0.6, comb: 0, disperser: 0, ott: 0.7, pump: 0.45,
@@ -222,15 +204,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Neuro Stabs',
-        synth: 1.0, wave: 'reese', detune: 0.5, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.7, filter: 'notch',
-        dive: 0.12, replace: 0.85, level: 0.5, bite: 0.75, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.7, b_filter: 'bp', filter: 'notch',
+        replace: 0.85, level: 0.5, bite: 0.75, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'riddim_quarters',
       label: 'Riddim Quarters',
-      desc: 'riddim dubstep (Subtronics / Infekt style): one repetitive, plucky, metallic square-wave hit on every quarter note with lots of space between hits and a wet \'laser\' attack',
+      desc: 'riddim dubstep: one repetitive, plucky, metallic hit on every quarter note with lots of space between hits and a wet \'laser\' attack',
       cfg: {
         wobble: 0.85, wobble_div: '1/8', wobble_res: 0.39, formant: 0.35, vowel: 0.3,
         grit: 0.55, comb: 0.45, disperser: 0.7, ott: 0.6, pump: 0.2,
@@ -238,15 +219,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim Quarters',
-        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.5, octave: 0,
-        b_wave: 'same', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.75, follow: 'chords',
+        harmonics: 0.8, b_vowel: 0.9, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.9, level: 0.5, bite: 0.75, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'riddim_chops',
       label: 'Riddim Chops (3-3-2)',
-      desc: 'riddim dubstep with dotted-eighth 3-3-2 chops: short gritty FM hits in a syncopated pattern, bass dropping out for the snare',
+      desc: 'riddim dubstep with dotted-eighth 3-3-2 chops: short gritty hits in a syncopated pattern, bass dropping out for the snare',
       cfg: {
         wobble: 0.85, wobble_div: '1/8', wobble_res: 0.36, formant: 0.4, vowel: 0.4,
         grit: 0.5, comb: 0.3, disperser: 0.5, ott: 0.6, pump: 0.2,
@@ -254,15 +234,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim 3-3-2',
-        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.45, octave: 0,
-        b_wave: 'square', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.72, follow: 'chords',
+        harmonics: 0.75, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.9, level: 0.5, bite: 0.72, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'wonky_triplets',
       label: 'Wonky Triplet Riddim',
-      desc: 'wonky / swung riddim: triplet-feel square-wave hits in pairs with gaps, each hit with a small pitch dive, playful and bouncy',
+      desc: 'wonky / swung riddim: triplet-feel hits in pairs with gaps, playful and bouncy, alternate hits brighter',
       cfg: {
         wobble: 0.8, wobble_div: '1/8', wobble_res: 0.42, formant: 0.3, vowel: 0.4,
         grit: 0.5, comb: 0.5, disperser: 0, ott: 0.55, pump: 0.2,
@@ -270,15 +249,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim Triplet Swing',
-        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0.2, replace: 0.9, level: 0.5, bite: 0.72, follow: 'chords',
+        harmonics: 0.8, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.9, level: 0.5, bite: 0.72, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'tearout',
       label: 'Tearout Stutter',
-      desc: 'tearout / deathstep (Svdden Death, Marauda): extremely aggressive, dense, metallic wave-folded FM growls in fast 1/16 stutters with screeching fills',
+      desc: 'tearout / deathstep: extremely aggressive, dense, metallic wave-folded growls in fast 1/16 stutters with screeching fills',
       cfg: {
         wobble: 0.8, wobble_div: '1/8', wobble_res: 0.36, formant: 0.4, vowel: 0.4,
         grit: 0.75, comb: 0.25, disperser: 0, ott: 0.85, pump: 0.3,
@@ -286,15 +264,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'wavefold',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Tearout Stutter',
-        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.9, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'oct', b_tone: 0.9, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.88, follow: 'chords',
+        harmonics: 0.75, b_vowel: 0.8, b_tone: 0.9, b_filter: 'bp', filter: 'lp',
+        replace: 0.9, level: 0.5, bite: 0.88, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'machine_gun',
       label: 'Machine Gun',
-      desc: 'a machine-gun bass: a held growl followed by rapid-fire 1/16 gated bursts where alternate hits jump up in pitch',
+      desc: 'a machine-gun bass: a held growl followed by rapid-fire 1/16 gated bursts where alternate hits are brighter, the next bar answers in another filter',
       cfg: {
         wobble: 0.8, wobble_div: '1/8', wobble_res: 0.36, formant: 0.35, vowel: 0.4,
         grit: 0.6, comb: 0, disperser: 0, ott: 0.8, pump: 0.45,
@@ -302,15 +279,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.95, feel: 'auto', pattern: 'Machine Gun',
-        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.7, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
-        dive: 0, replace: 0.9, level: 0.5, bite: 0.8, follow: 'chords',
+        harmonics: 0.75, b_vowel: 0.8, b_tone: 0.8, b_filter: 'bp', filter: 'lp',
+        replace: 0.9, level: 0.5, bite: 0.8, room: 0.6, answer: 'bar',
       },
     },
     {
       id: 'color_bass',
       label: 'Color Bass',
-      desc: 'color bass (Chime / Ace Aura / Virtual Riot): a bright, shimmering, harmonic bass where tuned comb resonators make the growl ring like a chord, colourful and melodic rather than dark',
+      desc: 'color bass: a bright, shimmering bass where tuned comb resonators make the growl ring, colourful rather than dark',
       cfg: {
         wobble: 0.65, wobble_div: '1/8', wobble_res: 0.3, formant: 0.3, vowel: 0.6,
         grit: 0.28, comb: 0.85, disperser: 0.8, ott: 0.6, pump: 0.45,
@@ -318,15 +294,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'ramp_up', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
-        synth: 0.95, wave: 'reese', detune: 0.5, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'fifth', b_tone: 0.7, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.5, bite: 0.85, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.7, b_filter: 'bp', filter: 'lp',
+        replace: 0.8, level: 0.5, bite: 0.85, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'deep_140',
       label: 'Deep 140 Sub',
-      desc: 'deep UK 140 / dungeon dubstep (Mala, Skream, Kahn): sparse, dark and sub-heavy; a clean sine sub that swells slowly with lots of space and dub delay, almost no distortion',
+      desc: 'deep UK 140 / dungeon dubstep: sparse, dark and sub-heavy; the song\'s bass swells slowly with lots of space and dub delay, almost no distortion',
       cfg: {
         wobble: 0.8, wobble_div: '1/8', wobble_res: 0.24, formant: 0.1, vowel: 0.4,
         grit: 0.3, comb: 0, disperser: 0, ott: 0.15, pump: 0.3,
@@ -334,15 +309,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'sine', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.5,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.8, feel: 'auto', pattern: 'Dungeon 140',
-        synth: 0.7, wave: 'sine', detune: 0.35, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.6, level: 0.5, bite: 0.2, follow: 'chords',
+        harmonics: 0.25, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.6, level: 0.5, bite: 0.2, room: 0.6, answer: 'two_bars',
       },
     },
     {
       id: 'melodic_bass',
       label: 'Melodic Bass (Vocal Safe)',
-      desc: 'melodic dubstep (Seven Lions / Illenium): wide supersaw bass that swells once per bar with a half-time pump, emotional and smooth, never harsh, vocals stay clear',
+      desc: 'melodic dubstep: a smooth bass that swells once per bar with a half-time pump, never harsh, vocals stay clear',
       cfg: {
         wobble: 0.55, wobble_div: '1/8', wobble_res: 0.21, formant: 0.08, vowel: 0.4,
         grit: 0.22, comb: 0, disperser: 0, ott: 0.3, pump: 0.65,
@@ -350,15 +324,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.0, feel: 'auto', pattern: 'Melodic Swell',
-        synth: 0.9, wave: 'reese', detune: 0.8, fm: 0.4, octave: 1,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.5, level: 0.5, bite: 0.72, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.5, level: 0.5, bite: 0.72, room: 0.6, answer: 'two_bars',
       },
     },
     {
       id: 'growl_screech',
       label: 'Growl & Screech',
-      desc: 'call and response between a low FM growl and a high screech an octave up with pitch dives, like a monster answering itself',
+      desc: 'call and response between a low growl and a bright screech, like a monster answering itself',
       cfg: {
         wobble: 0.85, wobble_div: '1/8', wobble_res: 0.36, formant: 0.6, vowel: 0.35,
         grit: 0.5, comb: 0.2, disperser: 0, ott: 0.7, pump: 0.45,
@@ -366,15 +339,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'wavefold',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Growl / Screech',
-        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.6, octave: 0,
-        b_wave: 'square', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
-        dive: 0.25, replace: 0.85, level: 0.5, bite: 0.8, follow: 'chords',
+        harmonics: 0.75, b_vowel: 0.9, b_tone: 0.8, b_filter: 'bp', filter: 'lp',
+        replace: 0.85, level: 0.5, bite: 0.8, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'laser_zaps',
       label: 'Laser Zaps',
-      desc: 'laser / zap bass: running 1/8 notes where every note starts with a fast downward pitch \'pew\' and a liquid dispersed attack',
+      desc: 'laser / zap bass: running 1/8 notes where every note starts with a liquid dispersed \'pew\' attack',
       cfg: {
         wobble: 0.75, wobble_div: '1/8', wobble_res: 0.36, formant: 0.25, vowel: 0.4,
         grit: 0.4, comb: 0.4, disperser: 1.0, ott: 0.6, pump: 0.45,
@@ -382,15 +354,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Roller',
-        synth: 1.0, wave: 'reese', detune: 0.25, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
-        dive: 0.6, replace: 0.85, level: 0.5, bite: 0.8, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.85, level: 0.5, bite: 0.8, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'donk',
       label: 'Donk / Hollow Bass',
-      desc: 'a donk / hollow bass: percussive, woody \'plonk\' notes made by a very resonant band-pass on a square wave, bouncy',
+      desc: 'a donk / hollow bass: percussive, woody \'plonk\' notes made by a very resonant band-pass, bouncy',
       cfg: {
         wobble: 0.75, wobble_div: '1/8', wobble_res: 0.6, formant: 0.0, vowel: 0.4,
         grit: 0.2, comb: 0, disperser: 0, ott: 0.4, pump: 0.45,
@@ -398,15 +369,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Roller',
-        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.2, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.3, filter: 'bp',
-        dive: 0.1, replace: 0.85, level: 0.42, bite: 0.5, follow: 'chords',
+        harmonics: 0.8, b_vowel: 0.8, b_tone: 0.6, b_filter: 'lp', filter: 'bp',
+        replace: 0.85, level: 0.42, bite: 0.5, room: 0.6, answer: 'pattern',
       },
     },
     {
       id: 'drop_builder',
       label: 'Drop Builder',
-      desc: 'a sustained 1/8 wobble that cuts to silence in bar 4 and then stutters and rises in pitch into the next phrase (a classic drop fill)',
+      desc: 'a sustained 1/8 wobble that cuts to silence in bar 4 and then stutters and brightens into the next phrase (a classic drop fill)',
       cfg: {
         wobble: 0.85, wobble_div: '1/8', wobble_res: 0.36, formant: 0.4, vowel: 0.4,
         grit: 0.55, comb: 0, disperser: 0, ott: 0.55, pump: 0.45,
@@ -414,15 +384,14 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Drop Fill',
-        synth: 0.9, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
-        b_wave: 'fm', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
-        dive: 0, replace: 0.8, level: 0.5, bite: 0.7, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.8, b_filter: 'bp', filter: 'lp',
+        replace: 0.8, level: 0.5, bite: 0.7, room: 0.6, answer: 'bar',
       },
     },
     {
       id: 'steady_wobble',
       label: 'Steady Wobble',
-      desc: 'a steady 1/8-note saw-down wobble bass that just keeps wobbling, with a small faster turnaround at the end of every 4 bars',
+      desc: 'a steady 1/8-note saw-down wobble that just keeps wobbling, answered by a brighter band-pass voice every two bars',
       cfg: {
         wobble: 0.85, wobble_div: '1/8', wobble_res: 0.33, formant: 0.45, vowel: 0.4,
         grit: 0.52, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
@@ -430,9 +399,8 @@
         mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
         comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
         auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Steady',
-        synth: 0.85, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
-        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
-        dive: 0, replace: 0.75, level: 0.5, bite: 0.68, follow: 'chords',
+        harmonics: 0.6, b_vowel: 0.8, b_tone: 0.6, b_filter: 'bp', filter: 'lp',
+        replace: 0.75, level: 0.5, bite: 0.68, room: 0.6, answer: 'two_bars',
       },
     },
   ];
@@ -586,15 +554,11 @@
     st.pump_rate = pickId(PUMP_RATES, st.pump_rate, d.pump_rate);
     st.wobble_shape = pickId(WOBBLE_SHAPES.map(x => x.id), st.wobble_shape, d.wobble_shape);
     st.grit_mode = pickId(GRIT_MODES.map(x => x.id), st.grit_mode, d.grit_mode);
-    st.wave = pickId(WAVES, st.wave, d.wave);
     st.filter = pickId(FILTERS, st.filter, d.filter);
     st.feel = pickId(FEELS, st.feel, d.feel);
-    st.follow = pickId(FOLLOWS, st.follow, 'chords');
-    st.root = pickId(ROOTS, st.root, 'auto');
-    st.b_wave = pickId(B_WAVES, st.b_wave, d.b_wave);
-    st.b_pitch = pickId(B_PITCHES, st.b_pitch, d.b_pitch);
+    st.b_filter = pickId(B_FILTERS, st.b_filter, d.b_filter);
+    st.answer = pickId(ANSWERS, st.answer, d.answer);
     st.pattern = pickId(PATTERN_NAMES, st.pattern, d.pattern);
-    st.octave = OCTAVES.includes(+st.octave) ? +st.octave : d.octave;
     st.auto_pump = st.auto_pump == null ? d.auto_pump : !!st.auto_pump;
     Object.keys(d).forEach(k => {
       if (typeof d[k] === 'number' && !Number.isFinite(+st[k])) st[k] = d[k];
@@ -645,7 +609,7 @@
 
   function idxOf(list, v, fallback) { const i = list.indexOf(v); return i < 0 ? fallback : i; }
 
-  /* Pure mapping: settings -> the 46 plug-in ports in Lua order (host BPM is port 26). */
+  /* Pure mapping: settings -> the 41 plug-in ports in Lua order (host BPM is port 26). */
   function portsFromCfg(c, bpm, applyIdx) {
     const d = DEFAULTS;
     const num = (k, lo, hi) => clamp(Number.isFinite(+c[k]) ? +c[k] : d[k], lo, hi);
@@ -681,23 +645,16 @@
       num('gate_depth', 0, 1),
       idxOf(FEELS, c.feel, 0),
       idxOf(PATTERN_NAMES, c.pattern, idxOf(PATTERN_NAMES, d.pattern, 0)),
-      num('synth', 0, 1),
-      idxOf(WAVES, c.wave, 0),
-      num('detune', 0, 1),
-      num('fm', 0, 1),
-      idxOf(OCTAVES, +c.octave, 1),
-      idxOf(B_WAVES, c.b_wave, 0),
+      num('harmonics', 0, 1),
       num('b_vowel', 0, 1),
-      idxOf(B_PITCHES, c.b_pitch, 0),
       num('b_tone', 0, 1),
+      idxOf(B_FILTERS, c.b_filter, 2),
       idxOf(FILTERS, c.filter, 0),
-      num('dive', 0, 1),
       num('replace', 0, 1),
       num('level', 0, 1),
       num('bite', 0, 1),
-      idxOf(FOLLOWS, c.follow, 2),
-      idxOf(ROOTS, c.root, 0),
       num('room', 0, 1),
+      idxOf(ANSWERS, c.answer, 0),
     ];
   }
 
@@ -1273,37 +1230,28 @@
         h('span.dub-subbar-lbl', { title: 'Auto picks half-time or normal from the song tempo' }, 'Tempo Feel:'),
         ctlSelect({ key: 'feel', label: 'Tempo Feel', opts: FEELS.map((f, i) => ({ id: f, label: FEEL_LABELS[i] })) })),
       h('div.dub-subbar-grp', null,
-        h('span.dub-subbar-lbl', { title: 'Follow Chords moves the bass to each new chord. Follow Bass Line copies every bass note. Key Note stays on the note your song sits on most.' }, 'Note Follow:'),
-        ctlSelect({ key: 'follow', label: 'Note Follow', opts: FOLLOWS.map((f, i) => ({ id: f, label: FOLLOW_LABELS[i] })) })),
-      h('div.dub-subbar-grp', null,
-        h('span.dub-subbar-lbl', { title: 'Auto listens to the song. Pick a note to hold the bass on it.' }, 'Root Note:'),
-        ctlSelect({ key: 'root', label: 'Root Note', opts: ROOTS.map(r => ({ id: r, label: r === 'auto' ? 'Auto' : r })) })));
+        h('span.dub-subbar-lbl', { title: 'Call and response: how often a second, contrasting voice answers the first. As in Pattern uses the answers written into the pattern.' }, 'Answer:'),
+        ctlSelect({ key: 'answer', label: 'Answer Every', opts: ANSWERS.map((a, i) => ({ id: a, label: ANSWER_LABELS[i] })) })));
 
     const synthPanel = h('div.dj-panel.dub-group-panel', null,
       h('h3', null,
-        h('span', null, 'Synth'),
-        h('span.dj-hint', null, 'A synth voice that follows the bass notes and is blended in with the track')),
+        h('span', null, 'Growl'),
+        h('span.dj-hint', null, 'Shapes the song\'s own bass. The notes are never changed')),
       h('div.dub-group-row', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px 16px', alignItems: 'center', marginTop: '8px' } },
-        ctlSlider({ key: 'synth', label: 'Synth Blend', tip: 'How much of the synth is mixed in' }),
-        ctlSelect({ key: 'wave', label: 'Synth Wave', opts: WAVES.map((w, i) => ({ id: w, label: WAVE_LABELS[i] })) }),
-        ctlSlider({ key: 'detune', label: 'Detune', tip: 'Spreads the synth voices apart for a thicker, wider sound' }),
-        ctlSlider({ key: 'fm', label: 'FM / Mod', tip: 'Adds metallic, barking harmonics' }),
-        ctlSelect({ key: 'octave', label: 'Synth Octave', numeric: true, opts: OCTAVES.map((o, i) => ({ id: o, label: OCTAVE_LABELS[i] })) }),
+        ctlSlider({ key: 'harmonics', label: 'Harmonics', tip: 'Adds overtones to the bass so the filters have more to bite on' }),
         ctlSelect({ key: 'filter', label: 'Filter Mode', opts: FILTERS.map((f, i) => ({ id: f, label: FILTER_LABELS[i] })) }),
-        ctlSlider({ key: 'dive', label: 'Pitch Dive', tip: 'Each note starts high and drops into place' }),
         ctlSlider({ key: 'bite', label: 'Bite', tip: 'Sharpness at the start of each note' }),
         ctlSlider({ key: 'room', label: 'Vocal Room', tip: 'Holds the bass under the song where the singer sits, so the voice stays clear (0% = off)' }),
-        ctlSlider({ key: 'replace', label: 'Replace Bass', tip: 'How much of the original bass is swapped out for the synth' }),
-        ctlSlider({ key: 'level', label: 'Bass Level', tip: 'Overall loudness of the bass after processing' })));
+        ctlSlider({ key: 'replace', label: 'Replace Bass', tip: 'How much of the original bass is swapped out for the growl' }),
+        ctlSlider({ key: 'level', label: 'Growl Level', tip: 'Overall loudness of the growl' })));
 
     const voiceBPanel = h('div.dj-panel.dub-group-panel', null,
       h('h3', null,
         h('span', null, 'Voice B (answer)'),
         h('span.dj-hint', null, 'The second voice that answers the first in the pattern')),
       h('div.dub-group-row', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px 16px', alignItems: 'center', marginTop: '8px' } },
-        ctlSelect({ key: 'b_wave', label: 'Voice B Wave', opts: B_WAVES.map((w, i) => ({ id: w, label: B_WAVE_LABELS[i] })) }),
+        ctlSelect({ key: 'b_filter', label: 'Voice B Filter', opts: B_FILTERS.map((f, i) => ({ id: f, label: B_FILTER_LABELS[i] })) }),
         ctlSlider({ key: 'b_vowel', label: 'Voice B Vowel', tip: 'Vowel sound (Oo to Ee) of the answering voice' }),
-        ctlSelect({ key: 'b_pitch', label: 'Voice B Pitch', opts: B_PITCHES.map((w, i) => ({ id: w, label: B_PITCH_LABELS[i] })) }),
         ctlSlider({ key: 'b_tone', label: 'Voice B Tone', tip: 'Dark to bright tone of the answering voice' })));
 
     const knobsPanel = h('div.dj-panel.dub-knobs-panel', null,

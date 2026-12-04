@@ -24,12 +24,15 @@ def test_dubstep_lua_bundled_and_registered():
     assert "function dsp_params()" in txt
     assert "function dsp_init(rate)" in txt
     assert "function dsp_runmap(bufs, in_map, out_map, n_samples, offset)" in txt
-    # v5: the rhythm lives in the plug-in as named patterns, and the bass note is tracked
+    # the rhythm lives in the plug-in as named patterns; the key note is tracked only to tune the comb
     assert txt.count("add_pattern(") >= 20
     assert "local function track_pitch()" in txt
-    assert 'name = "Note Follow"' in txt
-    assert '["Follow Chords"] = 2' in txt
-    assert 'name = "Root Note"' in txt
+    # v6: effects only - no oscillator and no note controls; call and response is built in
+    for gone in ('"Synth Blend"', '"Note Follow"', '"Root Note"', '"Pitch Dive"', '"Voice B Pitch"'):
+        assert gone not in txt
+    assert 'name = "Harmonics"' in txt
+    assert 'name = "Answer Every"' in txt
+    assert 'name = "Voice B Filter"' in txt
     assert 'name = "Vocal Room"' in txt
 
 
