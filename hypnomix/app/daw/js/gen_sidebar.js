@@ -131,6 +131,113 @@
     pent_minor: 'Pentatonic Minor', pent_major: 'Pentatonic Major', blues: 'Blues',
   };
 
+  const CUSTOM_PRESETS_KEY = 'hx_gen_custom_presets_v1';
+
+  const BUILTIN_PRESETS = [
+    {
+      id: 'quick_melodic',
+      name: 'Balanced Remix ★',
+      desc: 'Recommended defaults: AI Grid Time, Pro Synth Stems, keeps 80% of your vocals & melody.',
+      prefs: {
+        drum_groove_mode: 'ai_sets_groove',
+        delivery_mode: 'vst_stems',
+        engine_mode: 'daw_native',
+        preserve_amount: 80,
+        keep_stems: { vocals: true, other: true, bass: false, drums: false },
+        conform_tempo: false,
+        auto_sections: true,
+        risers_impacts: true,
+        filter_sweep_intensity: 75,
+        sidechain_pump: 65,
+        wobble_rate: 'Dynamic',
+        mpe_enabled: true,
+        grouped_alternatives: true,
+      },
+    },
+    {
+      id: 'transform_fx_only',
+      name: 'Transform My Tracks (FX)',
+      desc: 'Keep your existing instruments & drums — adds genre-matched FX plugins directly onto your tracks.',
+      prefs: {
+        drum_groove_mode: 'match_user_drums',
+        delivery_mode: 'transform_existing_fx',
+        engine_mode: 'daw_native',
+        preserve_amount: 100,
+        keep_stems: { vocals: true, other: true, bass: true, drums: true },
+        conform_tempo: false,
+        auto_sections: true,
+        risers_impacts: false,
+        filter_sweep_intensity: 65,
+        sidechain_pump: 45,
+      },
+    },
+    {
+      id: 'human_band_jam',
+      name: 'Human Groove Backing',
+      desc: 'Locks generated tracks to your live drum transients & swing while preserving your original feel.',
+      prefs: {
+        drum_groove_mode: 'match_user_drums',
+        delivery_mode: 'live_midi',
+        engine_mode: 'daw_native',
+        preserve_amount: 85,
+        keep_stems: { vocals: true, other: true, bass: false, drums: true },
+        conform_tempo: false,
+        auto_sections: true,
+        risers_impacts: false,
+        filter_sweep_intensity: 50,
+        sidechain_pump: 35,
+      },
+    },
+    {
+      id: 'heavy_drop',
+      name: 'High-Energy Drop',
+      desc: 'Tighter AI Grid Time, heavier bass/sidechain pump, expressive risers & impacts.',
+      prefs: {
+        drum_groove_mode: 'ai_sets_groove',
+        delivery_mode: 'vst_stems',
+        engine_mode: 'daw_native',
+        preserve_amount: 65,
+        keep_stems: { vocals: true, other: false, bass: false, drums: false },
+        conform_tempo: false,
+        auto_sections: true,
+        risers_impacts: true,
+        filter_sweep_intensity: 90,
+        sidechain_pump: 85,
+        wobble_rate: '1/8',
+        mpe_enabled: true,
+        grouped_alternatives: true,
+      },
+    },
+    {
+      id: 'fast_sketch',
+      name: 'Fast Sketch (No VSTs)',
+      desc: 'Instant pure-DSP stems with zero external plugin setup required.',
+      prefs: {
+        drum_groove_mode: 'ai_sets_groove',
+        delivery_mode: 'blended_stems',
+        engine_mode: 'daw_native',
+        preserve_amount: 80,
+        keep_stems: { vocals: true, other: true, bass: false, drums: false },
+        conform_tempo: false,
+        auto_sections: true,
+        risers_impacts: true,
+        filter_sweep_intensity: 70,
+        sidechain_pump: 55,
+      },
+    },
+  ];
+
+  const QUICK_TIMING_MODES = [
+    { id: 'ai_sets_groove', label: 'AI Grid Time' },
+    { id: 'match_user_drums', label: 'Human Groove' },
+  ];
+
+  const QUICK_SOURCE_MODES = [
+    { id: 'vst_stems', label: 'AI Synth Stems' },
+    { id: 'transform_existing_fx', label: 'Existing Track FX' },
+    { id: 'live_midi', label: 'Live MIDI + Plugins' },
+  ];
+
   const state = {
     initialized: false,
     allowed: false,
@@ -147,6 +254,11 @@
     blueprint: null,
     remix: null,
     auditioning: false,
+    activePresetId: 'quick_melodic',
+    savingPreset: false,
+    presetDraftName: '',
+    advancedOpen: false,
+    customPresets: [],
     prefs: {
       genre: 'dubstep',
       substyle: 'melodic_chill',
@@ -2096,14 +2208,116 @@
       + snares + ' snare' + (snares === 1 ? '' : 's') + ' detected';
   }
 
+  function loadCustomPresets() {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(CUSTOM_PRESETS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed.filter((p) => p && p.id && p.name && p.prefs);
+        }
+      }
+    } catch (_) {}
+    if (HX.prefs && typeof HX.prefs.get === 'function') {
+      const saved = HX.prefs.get(CUSTOM_PRESETS_KEY, null);
+      if (Array.isArray(saved)) return saved.filter((p) => p && p.id && p.name && p.prefs);
+    }
+    return [];
+  }
+
+  function persistCustomPresets() {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(state.customPresets));
+      }
+    } catch (_) {}
+    if (HX.prefs && typeof HX.prefs.set === 'function') {
+      HX.prefs.set(CUSTOM_PRESETS_KEY, state.customPresets);
+    }
+  }
+
+  function getAllPresets() {
+    return BUILTIN_PRESETS.concat(state.customPresets || []);
+  }
+
+  function applyPreset(presetId) {
+    const preset = getAllPresets().find((p) => p.id === presetId);
+    if (!preset) return false;
+    state.activePresetId = preset.id;
+    const p = preset.prefs || {};
+    Object.keys(p).forEach((k) => {
+      if (k === 'keep_stems' && p.keep_stems && typeof p.keep_stems === 'object') {
+        state.prefs.keep_stems = Object.assign({}, state.prefs.keep_stems, p.keep_stems);
+      } else if (p[k] !== undefined) {
+        state.prefs[k] = p[k];
+      }
+    });
+    state.remix = null;
+    state.notice = 'Loaded preset “' + preset.name + '” — click One-Click Auto-Remix to apply.';
+    render();
+    return true;
+  }
+
+  function saveCustomPreset(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return null;
+    const id = 'custom_' + Date.now();
+    const snapshot = Object.assign({}, state.prefs, {
+      keep_stems: Object.assign({}, state.prefs.keep_stems),
+    });
+    const entry = {
+      id,
+      name: clean,
+      desc: 'Custom preset · ' + getCurrentGenreLabel(),
+      custom: true,
+      prefs: snapshot,
+    };
+    state.customPresets = (state.customPresets || []).filter((p) => p.name.toLowerCase() !== clean.toLowerCase());
+    state.customPresets.push(entry);
+    persistCustomPresets();
+    state.activePresetId = entry.id;
+    state.savingPreset = false;
+    state.presetDraftName = '';
+    state.notice = 'Saved custom preset “' + clean + '”.';
+    render();
+    return entry;
+  }
+
+  function deleteCustomPreset(presetId) {
+    const before = (state.customPresets || []).length;
+    state.customPresets = (state.customPresets || []).filter((p) => p.id !== presetId);
+    if (state.customPresets.length === before) return false;
+    persistCustomPresets();
+    if (state.activePresetId === presetId) state.activePresetId = BUILTIN_PRESETS[0].id;
+    render();
+    return true;
+  }
+
+  async function oneClickAutoRemix() {
+    if (!state.allowed || state.busy) return null;
+    state.error = '';
+    if (state.prefs.delivery_mode === 'transform_existing_fx') {
+      return applyToStudio();
+    }
+    if (!state.blueprint) {
+      const bp = await analyzeSong();
+      if (!bp && state.error) return null;
+    }
+    const built = await buildRemix();
+    if (!built) return null;
+    return applyToStudio();
+  }
+
   /* ── Render Views ── */
   function renderTransformTab() {
     const genres = normalizeGenres();
     const substyles = normalizeSubstyles();
     const activeSub = substyles.find((s) => s.id === state.prefs.substyle) || substyles[0];
+    const allPresets = getAllPresets();
+    const activePreset = allPresets.find((p) => p.id === state.activePresetId) || null;
     const frag = h('div.gs-tab-body');
 
-    // 1. Genre & Sub-Style card
+    // 1. Genre selector (used in Quick Setup)
     const genreSel = h('select.gs-select', {
       id: 'gsGenre',
       'aria-label': 'Target Genre',
@@ -2119,7 +2333,7 @@
         state.remix = null;
         render();
         // Refresh genre-specific free/OSS instrument, drum-kit & FX recommendations live
-        fetchJSON('/api/daw/remix/status?genre=' + encodeURIComponent(state.prefs.genre)).then((st) => {
+        apiGet('/api/daw/remix/status?genre=' + encodeURIComponent(state.prefs.genre)).then((st) => {
           if (st && st.ok && st.palette_report) {
             state.status = Object.assign({}, state.status || {}, { palette_report: st.palette_report });
             render();
@@ -2142,7 +2356,7 @@
         state.remix = null;
         render();
         // Refresh genre-specific free/OSS instrument, drum-kit & FX recommendations live
-        fetchJSON('/api/daw/remix/status?genre=' + encodeURIComponent(state.prefs.genre)).then((st) => {
+        apiGet('/api/daw/remix/status?genre=' + encodeURIComponent(state.prefs.genre)).then((st) => {
           if (st && st.ok && st.palette_report) {
             state.status = Object.assign({}, state.status || {}, { palette_report: st.palette_report });
             render();
@@ -2159,14 +2373,132 @@
         type: 'button',
         'data-engine-mode': m.id,
         'aria-pressed': state.prefs.engine_mode === m.id ? 'true' : 'false',
-        onclick: () => { state.prefs.engine_mode = m.id; render(); },
+        onclick: () => { state.prefs.engine_mode = m.id; state.activePresetId = ''; render(); },
       }, m.label)));
 
-    frag.append(h('div.gs-card', null,
-      h('div.gs-card-h', null, h('span', null, 'Genre & Style')),
+    // ── Quick 2-Click Setup Card (Presets + 2 Essential Toggles + One-Click Auto-Remix) ──
+    const presetPills = h('div.gs-preset-grid', { id: 'gsPresetGrid', role: 'group', 'aria-label': 'Quick Presets' },
+      allPresets.map((pr) => h('button.gs-preset-pill' + (state.activePresetId === pr.id ? '.on' : ''), {
+        type: 'button',
+        'data-preset-id': pr.id,
+        'aria-pressed': state.activePresetId === pr.id ? 'true' : 'false',
+        onclick: () => applyPreset(pr.id),
+      },
+        h('span', null, pr.name),
+        pr.custom ? h('span.gs-preset-del', {
+          role: 'button',
+          title: 'Delete preset',
+          onclick: (ev) => { ev.stopPropagation(); deleteCustomPreset(pr.id); },
+        }, '×') : null)),
+      h('button.gs-preset-pill', {
+        id: 'gsBtnSavePreset',
+        type: 'button',
+        onclick: () => { state.savingPreset = !state.savingPreset; render(); },
+      }, state.savingPreset ? 'Cancel' : '+ Save Preset'));
+
+    const savePresetRow = state.savingPreset ? h('div.gs-preset-save-row', { id: 'gsSavePresetRow' },
+      h('input.gs-input', {
+        id: 'gsPresetNameInput',
+        type: 'text',
+        placeholder: 'Preset name (e.g. My Rock Groove)',
+        value: state.presetDraftName || '',
+        oninput: (e) => { state.presetDraftName = e.target.value; },
+        onkeydown: (e) => { if (e.key === 'Enter') saveCustomPreset(state.presetDraftName); },
+      }),
+      h('button.gs-btn.primary', {
+        id: 'gsBtnConfirmSavePreset',
+        type: 'button',
+        onclick: () => saveCustomPreset(state.presetDraftName),
+      }, 'Save')) : null;
+
+    const quickTimingSeg = h('div.gs-seg.gs-seg-2', {
+      id: 'gsQuickTiming',
+      role: 'radiogroup',
+      'aria-label': 'Timing Feel',
+    }, QUICK_TIMING_MODES.map((m) => h('button.gs-seg-btn' + (state.prefs.drum_groove_mode === m.id ? '.on' : ''), {
+      type: 'button',
+      'data-quick-timing': m.id,
+      'aria-pressed': state.prefs.drum_groove_mode === m.id ? 'true' : 'false',
+      onclick: () => { state.prefs.drum_groove_mode = m.id; state.activePresetId = ''; render(); },
+    }, m.label)));
+
+    const quickSourceSeg = h('div.gs-seg.gs-seg-3', {
+      id: 'gsQuickSource',
+      role: 'radiogroup',
+      'aria-label': 'Sound Source',
+    }, QUICK_SOURCE_MODES.map((m) => h('button.gs-seg-btn' + (state.prefs.delivery_mode === m.id ? '.on' : ''), {
+      type: 'button',
+      'data-quick-source': m.id,
+      'aria-pressed': state.prefs.delivery_mode === m.id ? 'true' : 'false',
+      onclick: () => { state.prefs.delivery_mode = m.id; state.activePresetId = ''; render(); },
+    }, m.label)));
+
+    const oneClickLabel = state.busy && state.busyLabel
+      ? state.busyLabel
+      : (state.prefs.delivery_mode === 'transform_existing_fx'
+        ? '✦ One-Click Transform FX'
+        : '✦ One-Click Auto-Remix');
+
+    frag.append(h('div.gs-card.gs-quick-card', { id: 'gsQuickCard' },
+      h('div.gs-card-h', null,
+        h('span', null, 'Quick Remix (2 Clicks)'),
+        h('span.gs-val', null, getCurrentGenreLabel())),
       h('div.gs-field', null,
-        h('label.gs-label', { for: 'gsGenre' }, 'Genre'),
+        h('label.gs-label', { for: 'gsGenre' }, '1. Genre'),
         genreSel),
+      h('div.gs-field', null,
+        h('span.gs-label', null, '2. Preset'),
+        presetPills,
+        savePresetRow,
+        activePreset && activePreset.desc ? h('div.gs-hint', { id: 'gsPresetDesc' }, activePreset.desc) : null),
+      h('div.gs-field', null,
+        h('span.gs-label', null, 'Timing'),
+        quickTimingSeg),
+      h('div.gs-field', null,
+        h('span.gs-label', null, 'Sound Source'),
+        quickSourceSeg),
+      h('div.gs-actions-full', null,
+        h('button.gs-btn.gs-btn-oneclick', {
+          id: 'gsBtnOneClick',
+          type: 'button',
+          disabled: state.busy,
+          onclick: () => oneClickAutoRemix(),
+        }, oneClickLabel))));
+
+    // Compact Smart Plugin Advisor tip right under Quick Card so missing free/OSS plugins are visible immediately
+    const palReport = getPaletteReport();
+    const palRec = palReport && palReport.recommendation;
+    if (palRec) {
+      const upgrades = Array.isArray(palRec.licensed_upgrades) ? palRec.licensed_upgrades : [];
+      const missingFree = Array.isArray(palRec.missing_free_recommendations) ? palRec.missing_free_recommendations : [];
+      const tipParts = [];
+      if (upgrades.length) {
+        tipParts.push('Using ' + upgrades.slice(0, 2).map((u) => u.plugin).join(' + ') + ' (Licensed VST)');
+      } else if (palRec.summary) {
+        tipParts.push(palRec.summary);
+      }
+      if (missingFree.length) {
+        const names = missingFree.slice(0, 3).map((m) => m.name || m.id).join(', ');
+        const more = missingFree.length > 3 ? (' +' + (missingFree.length - 3) + ' more') : '';
+        const gLabel = getCurrentGenreLabel();
+        tipParts.push('Install free/OSS tools for ' + gLabel + ': ' + names + more);
+      }
+      if (tipParts.length) {
+        frag.append(h('div.gs-tip-bar', { id: 'gsAdvisorTip' },
+          h('div.gs-tip-text', null, tipParts.join(' · ')),
+          h('button.gs-link-btn', {
+            id: 'gsBtnViewEnginesTip',
+            type: 'button',
+            onclick: () => setTab('engines'),
+          }, missingFree.length ? 'Install Free Tools →' : 'Engines →')));
+      }
+    }
+
+    // Build Advanced Settings container (keeps ALL existing options & DOM IDs intact)
+    const advBody = h('div.gs-adv-body');
+
+    advBody.append(h('div.gs-card', null,
+      h('div.gs-card-h', null, h('span', null, 'Style & Engine')),
       h('div.gs-field', null,
         h('label.gs-label', { for: 'gsSubstyle' }, 'Sub-Style'),
         subSel,
@@ -2182,7 +2514,7 @@
       { key: 'bass', label: 'Original Bass' },
       { key: 'drums', label: 'Original Drums' },
     ];
-    frag.append(h('div.gs-card', null,
+    advBody.append(h('div.gs-card', null,
       h('div.gs-card-h', null,
         h('span', null, 'Original Instrumentation'),
         h('span.gs-val', { id: 'gsPreserveVal' }, state.prefs.preserve_amount + '%')),
@@ -2215,7 +2547,7 @@
           }, h('span', null, st.label), h('i.gs-stem-dot', { 'aria-hidden': 'true' }));
         }))));
 
-    // 3. Dubstep Feel & Transitions card
+    // 3. Feel & Transitions card
     const wobbleSeg = h('div.gs-seg.gs-seg-4', { role: 'radiogroup', 'aria-label': 'Wobble LFO Rate' },
       WOBBLE_RATES.map((rate) => h('button.gs-seg-btn' + (state.prefs.wobble_rate === rate ? '.on' : ''), {
         type: 'button',
@@ -2236,8 +2568,8 @@
       onclick: () => { state.prefs.drum_groove_mode = m.id; render(); },
     }, m.label)));
 
-    frag.append(h('div.gs-card', null,
-      h('div.gs-card-h', null, h('span', null, 'Dubstep Feel & Transitions')),
+    advBody.append(h('div.gs-card', null,
+      h('div.gs-card-h', null, h('span', null, 'Feel & Transitions')),
       h('div.gs-field', null,
         h('span.gs-label', null, 'Drum Groove Sync'),
         drumGrooveSeg,
@@ -2349,8 +2681,8 @@
       onclick: () => { state.prefs.delivery_mode = m.id; render(); },
     }, m.label)));
 
-    frag.append(h('div.gs-card', null,
-      h('div.gs-card-h', null, h('span', null, 'Actions & DAW Output')),
+    advBody.append(h('div.gs-card', null,
+      h('div.gs-card-h', null, h('span', null, 'Manual Steps & DAW Output')),
       h('div.gs-field', null,
         h('span.gs-label', null, 'Studio Delivery Mode'),
         deliveryModeSeg,
@@ -2388,6 +2720,17 @@
           disabled: state.busy,
           onclick: () => exportAls(),
         }, 'Export Ableton .als'))));
+
+    const advDetails = h('details.gs-adv-details', {
+      id: 'gsAdvancedDetails',
+      open: state.advancedOpen ? true : false,
+      ontoggle: (e) => { state.advancedOpen = !!(e.target && e.target.open); },
+    },
+      h('summary.gs-adv-summary', null,
+        h('span', null, 'Advanced Settings & Manual Controls'),
+        h('span.gs-val', null, state.advancedOpen ? 'Hide ▴' : 'Customize ▾')),
+      advBody);
+    frag.append(advDetails);
 
     // Status / Error / Export feedback
     if (state.busy && state.busyLabel) {
@@ -2458,35 +2801,6 @@
             h('span.gs-track-name', null, tr.name || tr.role || 'Track'),
             h('span.gs-track-meta', null, ((tr.notes && tr.notes.length) || 0) + ' notes')))),
         curveCount > 0 ? h('div.gs-hint', null, curveCount + ' continuous automation curves ready (filter, wash, sidechain, wobble, risers).') : null));
-    }
-
-    // Compact Smart Plugin Advisor tip in Transform tab
-    const palReport = getPaletteReport();
-    const palRec = palReport && palReport.recommendation;
-    if (palRec) {
-      const upgrades = Array.isArray(palRec.licensed_upgrades) ? palRec.licensed_upgrades : [];
-      const missingFree = Array.isArray(palRec.missing_free_recommendations) ? palRec.missing_free_recommendations : [];
-      const tipParts = [];
-      if (upgrades.length) {
-        tipParts.push('Using ' + upgrades.slice(0, 2).map((u) => u.plugin).join(' + ') + ' (Licensed VST)');
-      } else if (palRec.summary) {
-        tipParts.push(palRec.summary);
-      }
-      if (missingFree.length) {
-        const names = missingFree.slice(0, 3).map((m) => m.name || m.id).join(', ');
-        const more = missingFree.length > 3 ? (' +' + (missingFree.length - 3) + ' more') : '';
-        const gLabel = getCurrentGenreLabel();
-        tipParts.push('Install free/OSS tools for ' + gLabel + ': ' + names + more);
-      }
-      if (tipParts.length) {
-        frag.append(h('div.gs-tip-bar', { id: 'gsAdvisorTip' },
-          h('div.gs-tip-text', null, tipParts.join(' · ')),
-          h('button.gs-link-btn', {
-            id: 'gsBtnViewEnginesTip',
-            type: 'button',
-            onclick: () => setTab('engines'),
-          }, missingFree.length ? 'Install Free Tools →' : 'Engines →')));
-      }
     }
 
     return frag;
@@ -2699,6 +3013,7 @@
   }
 
   async function init() {
+    state.customPresets = loadCustomPresets();
     bindControls();
     syncVisibility();
     if (!initPromise) {
@@ -2718,6 +3033,11 @@
     collectSessionAudioSources,
     analyzeSong,
     buildRemix,
+    oneClickAutoRemix,
+    getPresets: getAllPresets,
+    applyPreset,
+    saveCustomPreset,
+    deleteCustomPreset,
     audition: auditionRemix,
     stopAudition,
     applyToStudio,

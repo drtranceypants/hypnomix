@@ -10,8 +10,111 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const R = { st: null, data: null, cur: 0, job: null, busy: '', confirm: null, note: false, ev: {}, lastOut: '', err: '', log: [], applied: {}, liveApplied: {}, liveSnapSaved: false, abPlay: null, loading: false,
-    ab: null, flip: null, want: null, blind: null, moreOpen: false,
+    ab: null, flip: null, want: null, blind: null, moreOpen: false, summaryCollapsed: false,
     viewMode: 'grouped', openGroups: {}, amounts: {}, groupAmounts: {}, itemOverrides: {}, globalAmount: 100 };
+
+  function buildListenerMixMasterSummary(findings, models, extraNotes) {
+    const items = Array.isArray(findings) ? findings : [];
+    const modelList = Array.isArray(models) ? models : [];
+    const extras = Array.isArray(extraNotes) ? extraNotes.filter(Boolean) : [];
+    const masterRx = /\b(master|true[\s-]?peak|dbtp|lufs|aac|loudness|limiter|ceiling|clipping|translation|codec|stereo\s+width|bus\s+comp)\b/i;
+
+    const mixFindings = [];
+    const masterFindings = [];
+    const tracks = new Set();
+    let highN = 0;
+    let medN = 0;
+
+    items.forEach((f) => {
+      if (!f) return;
+      const sev = String(f.severity || f.sev || '').toLowerCase();
+      if (sev === 'high' || sev === 'bad') highN += 1;
+      else if (sev === 'med' || sev === 'medium' || sev === 'warn') medN += 1;
+      const tr = String(f.engine_track || f.track || '').trim();
+      if (tr && tr !== '—' && tr.toLowerCase() !== 'mix') tracks.add(tr);
+      const tool = String(f.tool || '').toLowerCase();
+      const blob = [f.tool, f.kind, f.problem, f.fix, f.track, f.engine_track].filter(Boolean).join(' ');
+      if (tool === 'measure' || tool === 'qc' || tool === 'translate' || masterRx.test(blob)) {
+        masterFindings.push(f);
+      } else {
+        mixFindings.push(f);
+      }
+    });
+
+    const listenerMixNotes = [];
+    const listenerMasterNotes = [];
+    const listenerTakeaways = [];
+    modelList.forEach((m) => {
+      if (!m) return;
+      const tag = m.chip || m.short || m.name || 'AI Listener';
+      const notes = Array.isArray(m.notes) ? m.notes : [];
+      notes.forEach((n) => {
+        const txt = String(n || '').trim();
+        if (!txt) return;
+        if (masterRx.test(txt)) listenerMasterNotes.push(tag + ': ' + txt);
+        else listenerMixNotes.push(tag + ': ' + txt);
+      });
+      if (m.priority) listenerTakeaways.push(String(m.priority).trim());
+    });
+    extras.forEach((txt) => {
+      const s = String(txt || '').trim();
+      if (!s) return;
+      if (masterRx.test(s)) listenerMasterNotes.push(s);
+      else listenerMixNotes.push(s);
+    });
+
+    const fmtFinding = (f) => {
+      const tr = f.engine_track || f.track;
+      const fixText = String(f.fix || f.problem || '').replace(/\s+/g, ' ').trim();
+      if (!fixText) return '';
+      return tr && tr.toLowerCase() !== 'mix' && !fixText.toLowerCase().includes(tr.toLowerCase())
+        ? (tr + ': ' + fixText)
+        : fixText;
+    };
+
+    const dedupePush = (arr, text, limit) => {
+      if (!text || arr.length >= limit) return;
+      const key = text.toLowerCase().slice(0, 48);
+      if (arr.some((x) => x.toLowerCase().slice(0, 48) === key)) return;
+      arr.push(text);
+    };
+
+    const mixRecs = [];
+    listenerMixNotes.slice(0, 2).forEach((n) => dedupePush(mixRecs, n, 4));
+    mixFindings.slice(0, 4).forEach((f) => dedupePush(mixRecs, fmtFinding(f), 4));
+    if (!mixRecs.length) {
+      mixRecs.push('Core track balance is clean — audition vocal/low-end pockets in mono before finalizing.');
+    }
+
+    const masteringRecs = [];
+    listenerMasterNotes.slice(0, 2).forEach((n) => dedupePush(masteringRecs, n, 3));
+    masterFindings.slice(0, 3).forEach((f) => dedupePush(masteringRecs, fmtFinding(f), 3));
+    if (!masteringRecs.length) {
+      masteringRecs.push('Hold master true-peak ceiling at −1.0 dBTP for clean AAC/streaming translation and check loudness against your target reference.');
+    }
+
+    const listenerNames = modelList.length
+      ? modelList.map((m) => m.chip || m.short || m.name).filter(Boolean).join(' + ')
+      : 'AI Listener & DSP Scanner';
+    const trackList = Array.from(tracks).slice(0, 3).join(', ');
+    let shortSummary = '';
+    if (listenerTakeaways.length) {
+      shortSummary = listenerNames + ' summary: ' + listenerTakeaways[0]
+        + (items.length ? (' (' + items.length + ' finding' + (items.length === 1 ? '' : 's') + (highN ? ', ' + highN + ' high priority' : '') + ').') : '');
+    } else if (items.length) {
+      const focus = [];
+      if (mixFindings.length) focus.push(mixFindings.length + ' mix adjustment' + (mixFindings.length === 1 ? '' : 's'));
+      if (masterFindings.length) focus.push(masterFindings.length + ' mastering/translation check' + (masterFindings.length === 1 ? '' : 's'));
+      shortSummary = listenerNames + ' flagged ' + focus.join(' and ')
+        + (trackList ? (' (key tracks: ' + trackList + ')') : '')
+        + (highN ? (' — start with the ' + highN + ' high-priority fix' + (highN === 1 ? '' : 'es') + ' before mastering.') : ' — apply mix cleanup first, then verify master headroom.');
+    } else {
+      shortSummary = listenerNames + ' found no blocking issues; ready for final mix polish and mastering.';
+    }
+
+    return { shortSummary, mixRecs, masteringRecs, listenerNames, mixCount: mixFindings.length, masterCount: masterFindings.length };
+  }
+  HX.buildListenerMixMasterSummary = buildListenerMixMasterSummary;
 
   function ensureReviewPolishStyles() {
     if (typeof document === 'undefined' || !document.head || typeof document.getElementById !== 'function' || typeof document.createElement !== 'function') return;
@@ -1113,6 +1216,31 @@
             h('button.btn.ghost', { type: 'button', onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(); } }, 'AI Listener Guide')))));
       return;
     }
+
+    /* ── AI Listener Summary + Mix & Mastering Recommendations card (real scan) ── */
+    const activeIds = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()) || [];
+    const activeModels = (HX.LISTENER_MODELS || []).filter((m) => activeIds.includes(m.id));
+    const extraListenerNotes = []
+      .concat(Array.isArray(R.data && R.data.listener_comments) ? R.data.listener_comments : [])
+      .concat((R.data && typeof R.data.critique === 'string' && R.data.critique.trim()) ? [R.data.critique.trim()] : []);
+    const realSum = buildListenerMixMasterSummary(L, activeModels, extraListenerNotes);
+    const sumHeader = h('div.rv-rep-tabs', null,
+      h('span.rv-rep-tab.on', null, '✦ AI Listener Summary & Mix / Mastering Plan'),
+      activeModels.length ? h('span.rv-rep-sub', null, realSum.listenerNames) : null,
+      h('button.btn.ghost.sm', {
+        type: 'button', style: { marginLeft: 'auto' },
+        onclick: () => { R.summaryCollapsed = !R.summaryCollapsed; draw(); },
+      }, R.summaryCollapsed ? 'Show Summary ▾' : 'Hide ▴'));
+    const sumBody = R.summaryCollapsed ? null : h('div.rv-rep-body', null,
+      h('p.rv-rep-summary-line#rvListenerSummaryText', null, realSum.shortSummary),
+      h('div.rv-rec-grid', null,
+        h('div.rv-rec-col.rv-rec-mix', null,
+          h('div.rv-rec-title', null, 'Mix Recommendations'),
+          h('ul.rv-rec-list', null, realSum.mixRecs.map((item) => h('li', null, item)))),
+        h('div.rv-rec-col.rv-rec-master', null,
+          h('div.rv-rec-title', null, 'Mastering Recommendations'),
+          h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, item))))));
+    el.append(h('div.rv-reports#rvRealListenerSummary', null, sumHeader, sumBody));
 
     const lst = h('div.rv-list');
     if (R.viewMode === 'list') {
@@ -2239,6 +2367,9 @@
       return { id: m.id, name: m.name, chip: m.chip, badge: m.badge, headline: r.headline, notes: r.notes || [], priority: r.priority || '' };
     });
     const names = perModel.map((m) => m.chip).join(' + ');
+    const synth = HX.buildListenerMixMasterSummary
+      ? HX.buildListenerMixMasterSummary(S.findings || [], perModel, [])
+      : null;
     const bullets = [
       'Consensus across ' + perModel.length + ' active scanner' + (perModel.length === 1 ? '' : 's') + ' (' + names + '):',
       'Vocal balance: Lift Lead Vocal Verse 2 B (+2.5 dB) and pull Harmony 1 in Chorus 1 (−2.4 dB) to clear vocal masking.',
@@ -2250,7 +2381,14 @@
     }
     return {
       models: perModel,
-      summary: { headline: 'Combined Summary · ' + perModel.length + ' Scanner' + (perModel.length === 1 ? '' : 's'), bullets, tinymuCount },
+      summary: {
+        headline: 'Combined Summary · ' + perModel.length + ' Scanner' + (perModel.length === 1 ? '' : 's'),
+        shortSummary: (synth && synth.shortSummary) || bullets[0],
+        mixRecs: (synth && synth.mixRecs) || bullets.slice(1, 3),
+        masteringRecs: (synth && synth.masteringRecs) || [bullets[3]],
+        bullets,
+        tinymuCount,
+      },
       activeTab: 'summary',
       collapsed: false,
     };
@@ -2794,7 +2932,14 @@
         if (scanReports.activeTab === 'summary') {
           repBody = h('div.rv-rep-body', null,
             h('div.rv-rep-head', null, h('b', null, scanReports.summary.headline)),
-            h('ul.rv-rep-list', null, scanReports.summary.bullets.map((b) => h('li', null, b))));
+            scanReports.summary.shortSummary ? h('p.rv-rep-summary-line#rvListenerSummaryText', null, scanReports.summary.shortSummary) : null,
+            h('div.rv-rec-grid', null,
+              h('div.rv-rec-col.rv-rec-mix', null,
+                h('div.rv-rec-title', null, 'Mix Recommendations'),
+                h('ul.rv-rec-list', null, (scanReports.summary.mixRecs || []).map((b) => h('li', null, b)))),
+              h('div.rv-rec-col.rv-rec-master', null,
+                h('div.rv-rec-title', null, 'Mastering Recommendations'),
+                h('ul.rv-rec-list', null, (scanReports.summary.masteringRecs || []).map((b) => h('li', null, b))))));
         } else {
           const curM = scanReports.models.find((m) => m.id === scanReports.activeTab) || scanReports.models[0];
           repBody = h('div.rv-rep-body', null,

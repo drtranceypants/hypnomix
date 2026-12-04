@@ -892,9 +892,16 @@ button { cursor: default; }
 .rv-rep-tab:hover { color: var(--tx0); border-color: var(--acc); }
 .rv-rep-tab.on { background: color-mix(in srgb, #6fa3f5 22%, var(--bg3)); color: #9bc2ff; border-color: #6fa3f5; }
 .rv-rep-arr { color: var(--ok) !important; border-color: color-mix(in srgb, var(--ok) 45%, var(--line2)) !important; white-space: nowrap; flex: none; }
-.rv-rep-body { padding: 8px var(--s5) 10px; display: flex; flex-direction: column; gap: 5px; max-height: 156px; overflow-y: auto; }
+.rv-rep-body { padding: 8px var(--s5) 10px; display: flex; flex-direction: column; gap: 7px; max-height: 224px; overflow-y: auto; }
 .rv-rep-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-s); color: var(--tx0); }
 .rv-rep-sub { font-size: var(--fs-xs); color: var(--tx2); }
+.rv-rep-summary-line { margin: 0; font-size: var(--fs-xs); color: var(--tx0); line-height: 1.45; padding: 6px 9px; border-radius: var(--r2); background: color-mix(in srgb, var(--ai, #8b7ae6) 9%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ai, #8b7ae6) 28%, var(--line)); }
+.rv-rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.rv-rec-col { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: var(--r2); background: var(--bg2); border: 1px solid var(--line); min-width: 0; }
+.rv-rec-title { font-size: var(--fs-xs); font-weight: 700; color: var(--tx0); letter-spacing: 0.01em; display: flex; align-items: center; gap: 6px; }
+.rv-rec-col.rv-rec-mix .rv-rec-title { color: var(--acc); }
+.rv-rec-col.rv-rec-master .rv-rec-title { color: var(--ok); }
+.rv-rec-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); color: var(--tx1); line-height: 1.4; }
 .rv-rep-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); color: var(--tx1); line-height: 1.45; }
 .rv-rep-prio { font-size: var(--fs-xs); color: var(--tx0); padding-top: 2px; }
 .rv-listener-info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; }

@@ -1335,6 +1335,93 @@ async function runScenario() {
         self.assertEqual(len(grp_calls), 1)
         self.assertEqual(grp_calls[0]["args"]["track_ids"], ["tr-opt-1", "tr-opt-2", "tr-opt-3"])
 
+    def test_quick_presets_custom_save_and_one_click_auto_remix(self):
+        scenario = """
+async function fetch(url, opts) {
+  fetchLog.push({ url, body: opts && opts.body ? JSON.parse(opts.body) : null });
+  if (url.startsWith('/api/daw/remix/status')) {
+    return {
+      ok: true, status: 200,
+      json: async () => ({ ok: true, allowed: true, active_daw: 'ardour', genres: [] }),
+    };
+  }
+  if (url === '/api/daw/remix/analyze') {
+    return {
+      ok: true, status: 200,
+      json: async () => ({ ok: true, blueprint: { bpm: 128, root: 'A', scale: 'Minor', bars: 16, sections: [] } }),
+    };
+  }
+  if (url === '/api/daw/remix/build') {
+    return {
+      ok: true, status: 200,
+      json: async () => ({
+        ok: true,
+        target_bpm: 128,
+        tracks: [{ name: 'House Drums', role: 'drums', notes: [{ pitch: 36, start: 0, dur: 0.5, vel: 100 }] }],
+        automation: {},
+      }),
+    };
+  }
+  return { ok: true, status: 200, json: async () => ({ ok: true }) };
+}
+async function runScenario() {
+  await window.HX.genSidebar.init();
+  window.HX.genSidebar.open();
+  const hasQuickCard = !!sidebarEl.querySelector('#gsQuickCard');
+  const hasOneClick = !!sidebarEl.querySelector('#gsBtnOneClick');
+  const hasAdvDetails = !!sidebarEl.querySelector('#gsAdvancedDetails');
+  const presetCountBefore = window.HX.genSidebar.getPresets().length;
+
+  // Apply built-in preset & switch quick toggles
+  const applied = window.HX.genSidebar.applyPreset('human_band_jam');
+  const grooveAfterPreset = window.HX.genSidebar.getState().prefs.drum_groove_mode;
+  const sourceAfterPreset = window.HX.genSidebar.getState().prefs.delivery_mode;
+
+  // Save a custom preset and verify persistence in preset list
+  const saved = window.HX.genSidebar.saveCustomPreset('My Live Band Setup');
+  const presetCountAfterSave = window.HX.genSidebar.getPresets().length;
+
+  // Switch back to fast_sketch (blended/offline) and run One-Click Auto-Remix
+  window.HX.genSidebar.applyPreset('fast_sketch');
+  const addedCount = await window.HX.genSidebar.oneClickAutoRemix();
+
+  // Delete the custom preset
+  const deleted = window.HX.genSidebar.deleteCustomPreset(saved.id);
+  const presetCountAfterDelete = window.HX.genSidebar.getPresets().length;
+
+  console.log(JSON.stringify({
+    hasQuickCard,
+    hasOneClick,
+    hasAdvDetails,
+    presetCountBefore,
+    applied,
+    grooveAfterPreset,
+    sourceAfterPreset,
+    savedName: saved && saved.name,
+    presetCountAfterSave,
+    addedCount,
+    deleted,
+    presetCountAfterDelete,
+    calledUrls: fetchLog.map(f => f.url),
+  }));
+}
+"""
+        res = _run_node_harness(scenario)
+        self.assertTrue(res["hasQuickCard"])
+        self.assertTrue(res["hasOneClick"])
+        self.assertTrue(res["hasAdvDetails"])
+        self.assertGreaterEqual(res["presetCountBefore"], 5)
+        self.assertTrue(res["applied"])
+        self.assertEqual(res["grooveAfterPreset"], "match_user_drums")
+        self.assertEqual(res["sourceAfterPreset"], "live_midi")
+        self.assertEqual(res["savedName"], "My Live Band Setup")
+        self.assertEqual(res["presetCountAfterSave"], res["presetCountBefore"] + 1)
+        self.assertEqual(res["addedCount"], 1)
+        self.assertTrue(res["deleted"])
+        self.assertEqual(res["presetCountAfterDelete"], res["presetCountBefore"])
+        self.assertIn("/api/daw/remix/analyze", res["calledUrls"])
+        self.assertIn("/api/daw/remix/build", res["calledUrls"])
+
 
 if __name__ == "__main__":
     unittest.main()
