@@ -114,9 +114,10 @@ local fm2_ic1_l, fm2_ic2_l, fm2_ic1_r, fm2_ic2_r = 0.0, 0.0, 0.0, 0.0
 local disp_z_l = { 0.0, 0.0, 0.0, 0.0 }
 local disp_z_r = { 0.0, 0.0, 0.0, 0.0 }
 
--- Metallic comb delay lines
+-- Metallic comb, dub delay & cavern FDN buffers (backed by native ARDOUR.DSP.DspShm -> zero Lua heap)
+local cmem = nil
 local COMB_MAX = 2048
-local comb_buf_l, comb_buf_r = {}, {}
+local comb_buf_l, comb_buf_r = nil, nil
 local comb_idx = 1
 
 -- OTT 3-band crossover + envelope followers
@@ -128,7 +129,7 @@ local tr_fast, tr_slow = 0.0, 0.0
 
 -- Dub throw stereo delay lines (max 2.5s)
 local DLY_MAX = 128000
-local dly_buf_l, dly_buf_r = {}, {}
+local dly_buf_l, dly_buf_r = nil, nil
 local dly_idx = 1
 local dly_lp_l, dly_lp_r, dly_hp_l, dly_hp_r = 0.0, 0.0, 0.0, 0.0
 
@@ -211,18 +212,11 @@ function dsp_init (rate)
 	srate = (rate and rate > 0) and rate or 48000.0
 	warmup_len = math.floor(srate * 0.012)
 	warmup_pos = 0
-	beat_phase, lfo_phase, chop_phase = 0.0, 0.0, 0.0
+	beat_phase, lfo_phase, lfo_smooth, chop_phase = 0.0, 0.0, 0.5, 0.0
+	cav_toggle, cav_out_l, cav_out_r = false, 0.0, 0.0
 
 	COMB_MAX = math.max(2048, math.ceil(srate / 30.0) + 32)
-	comb_buf_l, comb_buf_r = {}, {}
-	for i = 1, COMB_MAX do comb_buf_l[i] = 0.0; comb_buf_r[i] = 0.0 end
-	comb_idx = 1
-
 	DLY_MAX = math.max(96000, math.ceil(srate * 2.5) + 32)
-	dly_buf_l, dly_buf_r = {}, {}
-	for i = 1, DLY_MAX do dly_buf_l[i] = 0.0; dly_buf_r[i] = 0.0 end
-	dly_idx = 1
-
 	local sr_scale = srate / 48000.0
 	fdn_lens = {
 		math.floor(1487 * sr_scale + 0.5),
@@ -231,12 +225,22 @@ function dsp_init (rate)
 		math.floor(3889 * sr_scale + 0.5),
 	}
 	FDN_MAX = fdn_lens[4] + 64
+
+	local total = 2 * COMB_MAX + 2 * DLY_MAX + 4 * FDN_MAX
+	cmem = ARDOUR.DSP.DspShm(total)
+	cmem:clear()
+	local off = 0
+	comb_buf_l = cmem:to_float(off):array(); off = off + COMB_MAX
+	comb_buf_r = cmem:to_float(off):array(); off = off + COMB_MAX
+	dly_buf_l  = cmem:to_float(off):array(); off = off + DLY_MAX
+	dly_buf_r  = cmem:to_float(off):array(); off = off + DLY_MAX
 	for k = 1, 4 do
-		fdn_bufs[k] = {}
-		for i = 1, FDN_MAX do fdn_bufs[k][i] = 0.0 end
+		fdn_bufs[k] = cmem:to_float(off):array(); off = off + FDN_MAX
 		fdn_pos[k] = 1
 		fdn_lp[k] = 0.0
 	end
+	comb_idx = 1
+	dly_idx = 1
 end
 
 function dsp_run (ins, outs, n_samples)
