@@ -616,6 +616,20 @@ class EngineReadersTest(unittest.TestCase):
         self.assertIn("Ghost", text)                                               # no track of that name here
         self.assertIn("session-info text 'Song.txt'", summary)
 
+    def test_ptx_inactive_track_in_the_text_is_carried_muted(self):
+        # A session here has no switched-off track, so a track the text calls inactive comes in muted (it does not
+        # play, which is what inactive means) and the report says so on the track.
+        ptx = self.ptx_session()
+        txt = ptx.with_suffix(".txt")
+        txt.write_text(self.info_text([("Vox", "Active", []), ("Keys", "Inactive", [])]), encoding="utf-8")
+        f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None)
+        p = ardour.read(f)
+        self.assertTrue(p.track("Keys").muted)
+        self.assertFalse(p.track("Vox").muted)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("switched off (inactive)", text)
+        self.assertIn("1 track switched off", summary)        # the summary line is clipped: the report has the rest
+
     def test_ptx_session_info_given_and_refused(self):
         ptx = self.ptx_session()
         other = self.tmp / "notes.txt"
@@ -688,8 +702,12 @@ class EngineReadersTest(unittest.TestCase):
             format="aaf", rate=SR, name="Mix", product="Some Editor", markers=[dict(name="Hit", start=SR, length=0)],
             tracks=[dict(name="Dialog", number=1, channels=1, mute=1, solo=0, gain=dict(value=1.0), pan=None,
                          clips=[dict(position=SR, length=SR // 2, offset=0, mute=0, name="d", gain=None,
+                                     files=[dict(path=str(mono))])]),
+                    dict(name="Music", number=2, channels=1, mute=0, solo=0, gain=dict(value=1.0), pan=None,
+                         clips=[dict(position=SR, length=SR // 2, offset=0, mute=0, name="m", gain=None,
                                      files=[dict(path=str(mono))])])])))
-        (self.tmp / "Mix.txt").write_text(self.info_text([("Dialog", "Active", ["De-Esser (mono)"])],
+        (self.tmp / "Mix.txt").write_text(self.info_text([("Dialog", "Active", ["De-Esser (mono)"]),
+                                                          ("Music", "Inactive", [])],
                                                          markers=[("Intro", 0)]), encoding="utf-8")
         f, rep, summary = import_project.convert(a, self.tmp / "out", log=lambda *a: None)
         p = ardour.read(f)
@@ -697,12 +715,15 @@ class EngineReadersTest(unittest.TestCase):
         self.assertEqual([l.get("name") for l in ET.parse(f).getroot().iter("Location") if l.get("flags") == "IsMark"],
                          ["Hit"])                                                  # the AAF's own markers are kept
         self.assertTrue(p.track("Dialog").muted)                                   # the AAF's own mute is kept
+        # the AAF read this one unmuted; the text calls it inactive, so it is carried muted on top, and said so
+        self.assertTrue(p.track("Music").muted)
         self.assertAlmostEqual(p.tempo, 100.0)
         self.assertAlmostEqual(p.track("Dialog").clips[0].start, 1.0, places=4)
         text = rep.read_text(encoding="utf-8")
         self.assertIn("De-Esser (mono)", text)
         self.assertIn("listed by name from the session-info text", text)
         self.assertNotIn("an AAF has none", text)
+        self.assertIn("switched off (inactive)", text)
 
 
 # ---------------------------------------------------------------- detection, the writer's checks, the app's job
