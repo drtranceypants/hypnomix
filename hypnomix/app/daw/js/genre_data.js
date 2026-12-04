@@ -18,19 +18,19 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Filter Tease",
-    "blurb": "Twelve clean bars, then a high-pass climbs and the room opens up, snapping home on the downbeat.",
-    "bars": 16
+    "name": "Call and Response",
+    "blurb": "Echo and room answer each other every bar, never at the same time.",
+    "bars": 8
    },
    {
     "name": "Disco Sweep",
-    "blurb": "A low-pass opens slowly over eight bars while warmth follows the sweep. Good after a breakdown.",
+    "blurb": "A low-pass closes, then opens slowly while warmth follows the sweep. Good after a breakdown.",
     "bars": 8
    },
    {
     "name": "Pump Ride",
-    "blurb": "The pump breathes deeper and shallower over thirty-two bars, with a quick off-beat bounce at the peak.",
-    "bars": 32
+    "blurb": "The pump breathes deeper and shallower while the sound widens, with a quick echo bounce at the peak.",
+    "bars": 8
    },
    {
     "name": "Phaser Wash",
@@ -38,8 +38,8 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Call and Response",
-    "blurb": "Echo and room answer each other every bar, never at the same time.",
+    "name": "Filter Tease",
+    "blurb": "A high-pass climbs and the room opens up, then everything glides home before the next round.",
     "bars": 8
    }
   ]
@@ -61,28 +61,28 @@ HX.GENRE_DATA = [
     "bars": 32
    },
    {
-    "name": "Long Drift",
-    "blurb": "The filter wanders slowly over sixty-four bars, so the groove feels like it is always turning.",
-    "bars": 64
-   },
-   {
     "name": "Build",
     "blurb": "A high-pass rises, the room and echo grow, then a gate flutter hits and everything drops back at once.",
-    "bars": 16
-   },
-   {
-    "name": "Breakdown Darken",
-    "blurb": "The top closes over four bars and the hall swells. Twelve bars in, it opens back up.",
-    "bars": 16
-   },
-   {
-    "name": "Dub Echo Throw",
-    "blurb": "Every eight bars the last beat is thrown into a long dub echo that darkens as it fades.",
-    "bars": 16
+    "bars": 8
    },
    {
     "name": "Call and Response",
     "blurb": "Two bars of dry drive answer two bars of band-passed echo.",
+    "bars": 16
+   },
+   {
+    "name": "Long Drift",
+    "blurb": "The filter wanders slowly between dark and bright, so the groove feels like it is always turning.",
+    "bars": 8
+   },
+   {
+    "name": "Breakdown Darken",
+    "blurb": "The top closes and the hall swells, then it opens back up.",
+    "bars": 8
+   },
+   {
+    "name": "Dub Echo Throw",
+    "blurb": "The last beat is thrown into a long dub echo that darkens as it fades.",
     "bars": 16
    }
   ]
@@ -105,18 +105,18 @@ HX.GENRE_DATA = [
    },
    {
     "name": "Classic Build",
-    "blurb": "Thirty-two bars of lift: the high-pass climbs, the gate tightens, and the downbeat resets everything.",
-    "bars": 32
-   },
-   {
-    "name": "Gate Pulse",
-    "blurb": "The trance gate fades in over eight bars and the pulse gets stronger as it goes.",
+    "blurb": "A lift: the high-pass climbs, the gate tightens, and everything glides home at the end.",
     "bars": 8
    },
    {
     "name": "Breakdown Float",
     "blurb": "A dark, wide, floating hall with the pump off. The last four bars lift and the gate returns.",
-    "bars": 16
+    "bars": 8
+   },
+   {
+    "name": "Impact Tail",
+    "blurb": "A reverb swell lands on the downbeat of the last bar and rings out.",
+    "bars": 8
    },
    {
     "name": "Rolling Pump",
@@ -124,13 +124,13 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Call and Response",
-    "blurb": "Echo in one bar, hall in the next, answering each other.",
+    "name": "Gate Pulse",
+    "blurb": "The trance gate fades in over eight bars and the pulse gets stronger as it goes.",
     "bars": 8
    },
    {
-    "name": "Impact Tail",
-    "blurb": "A reverb swell lands on the downbeat of the last bar and rings out.",
+    "name": "Call and Response",
+    "blurb": "Echo in one bar, hall in the next, answering each other.",
     "bars": 8
    }
   ]
@@ -152,19 +152,14 @@ HX.GENRE_DATA = [
     "bars": 32
    },
    {
-    "name": "Acid Drift",
-    "blurb": "The filter wanders between dark and bright with a touch of resonance, so the bass line seems to breathe.",
-    "bars": 32
+    "name": "Call and Response",
+    "blurb": "A closed filter answered by an open one with a bigger echo, bar by bar.",
+    "bars": 8
    },
    {
     "name": "Build",
-    "blurb": "A high-pass rises, the gate tightens at bar thirteen and the echo thickens before the drop.",
-    "bars": 16
-   },
-   {
-    "name": "Phaser Trip",
-    "blurb": "The phaser sweeps faster and faster as it swells, then settles.",
-    "bars": 16
+    "blurb": "A high-pass rises, the gate tightens and the echo thickens before the drop.",
+    "bars": 8
    },
    {
     "name": "Breakdown Space",
@@ -172,8 +167,13 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Call and Response",
-    "blurb": "A closed filter answered by an open one with a bigger echo, bar by bar.",
+    "name": "Acid Drift",
+    "blurb": "The filter wanders between dark and bright with a touch of resonance, so the bass line seems to breathe.",
+    "bars": 8
+   },
+   {
+    "name": "Phaser Trip",
+    "blurb": "The phaser sweeps faster and faster as it swells, then settles.",
     "bars": 8
    }
   ]
@@ -195,28 +195,28 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Roll Out",
-    "blurb": "The high-pass rises, the echo thickens, and a crunchy edge builds in the last four bars.",
-    "bars": 16
-   },
-   {
-    "name": "Half-Time Switch",
-    "blurb": "The second half darkens and slows down with a bigger dotted-quarter echo.",
-    "bars": 16
-   },
-   {
-    "name": "Snare Echo",
-    "blurb": "Every four bars the snare beat is thrown into a bright echo for one bar.",
-    "bars": 4
-   },
-   {
     "name": "Filter Chop",
     "blurb": "The filter chops in an eighth-note pattern, widening its range as the phrase moves along.",
     "bars": 8
    },
    {
+    "name": "Half-Time Switch",
+    "blurb": "The sound darkens and slows down with a bigger dotted-quarter echo.",
+    "bars": 8
+   },
+   {
+    "name": "Snare Echo",
+    "blurb": "The snare beat is thrown into a bright echo for one bar.",
+    "bars": 4
+   },
+   {
     "name": "Call and Response",
     "blurb": "A crunchy bar answered by a plate-room bar, trading places.",
+    "bars": 8
+   },
+   {
+    "name": "Roll Out",
+    "blurb": "The high-pass rises, the echo thickens, and a crunchy edge builds toward the end.",
     "bars": 8
    },
    {
@@ -243,8 +243,18 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
+    "name": "Reverb Drop",
+    "blurb": "A wash of reverb fills the last bar, then snaps dry.",
+    "bars": 8
+   },
+   {
+    "name": "Call and Response",
+    "blurb": "Echo answers room, bar for bar.",
+    "bars": 8
+   },
+   {
     "name": "Skip Fill",
-    "blurb": "Every fourth bar a short stuttering skip lands on the last half beat.",
+    "blurb": "A short stuttering skip lands on the last half beat of the phrase.",
     "bars": 4
    },
    {
@@ -254,17 +264,7 @@ HX.GENRE_DATA = [
    },
    {
     "name": "Filter Roll",
-    "blurb": "A low-pass opens in a smooth S-curve across sixteen bars.",
-    "bars": 16
-   },
-   {
-    "name": "Reverb Drop",
-    "blurb": "A wash of reverb fills the last bar, then snaps dry.",
-    "bars": 8
-   },
-   {
-    "name": "Call and Response",
-    "blurb": "Echo answers room, bar for bar.",
+    "blurb": "A low-pass opens in a smooth S-curve while the groove swings on.",
     "bars": 8
    }
   ]
@@ -286,23 +286,18 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Mega Build",
-    "blurb": "Sixteen bars of rising tension: high-pass, reverb, a faster gate and growing grit, then a hard snap back.",
-    "bars": 16
+    "name": "Snare Roll",
+    "blurb": "A roll where the gate gets faster and the high-pass climbs.",
+    "bars": 4
    },
    {
-    "name": "Snare Roll",
-    "blurb": "A four-bar roll where the gate gets faster and the high-pass climbs.",
-    "bars": 4
+    "name": "Mega Build",
+    "blurb": "Rising tension: high-pass, reverb, a faster gate and growing grit, then a smooth snap back.",
+    "bars": 8
    },
    {
     "name": "Breakdown Float",
     "blurb": "A wide, floating breakdown with the pump off and the hall wide open.",
-    "bars": 16
-   },
-   {
-    "name": "Future Wash",
-    "blurb": "Chorus swells wide, the top opens, and the pump lilts.",
     "bars": 8
    },
    {
@@ -313,6 +308,11 @@ HX.GENRE_DATA = [
    {
     "name": "Silence and Impact",
     "blurb": "A short hush before the drop and a big reverb tail after it.",
+    "bars": 8
+   },
+   {
+    "name": "Future Wash",
+    "blurb": "Chorus swells wide, the top opens, and the pump lilts.",
     "bars": 8
    }
   ]
@@ -339,23 +339,23 @@ HX.GENRE_DATA = [
     "bars": 4
    },
    {
+    "name": "Tape Stop Tag",
+    "blurb": "A short spin-down at the end of the phrase ties it off.",
+    "bars": 8
+   },
+   {
     "name": "Dark Pocket",
-    "blurb": "The top closes down quickly into a dark room, then opens again at bar nine.",
+    "blurb": "The top closes down quickly into a dark room, then opens again.",
     "bars": 8
    },
    {
     "name": "Beat Switch",
-    "blurb": "Eight clean bars with triplet echo, then a darker and larger second half.",
-    "bars": 16
+    "blurb": "Clean with triplet echo at first, then a darker and larger second half.",
+    "bars": 8
    },
    {
     "name": "Stutter Fill",
     "blurb": "Every eight bars a quick stutter fills the last half beat, then drops away.",
-    "bars": 8
-   },
-   {
-    "name": "Tape Stop Tag",
-    "blurb": "A short spin-down at the end of the phrase ties it off.",
     "bars": 8
    }
   ]
@@ -377,24 +377,24 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Dusty Drift",
-    "blurb": "Crackle and tape wobble drift in and out over thirty-two bars.",
-    "bars": 32
-   },
-   {
     "name": "Verse and Hook",
-    "blurb": "Eight muffled bars with less room, then a brighter and roomier hook.",
-    "bars": 16
+    "blurb": "Muffled with less room at first, then a brighter and roomier hook.",
+    "bars": 8
    },
    {
-    "name": "Tape Stop Turnaround",
-    "blurb": "A short tape stop on the last beat turns the loop around.",
+    "name": "Dusty Drift",
+    "blurb": "Crackle and tape wobble drift in and out.",
     "bars": 8
    },
    {
     "name": "Echo Out",
     "blurb": "The last bar throws into an echo and then clears.",
     "bars": 4
+   },
+   {
+    "name": "Tape Stop Turnaround",
+    "blurb": "A short tape stop on the last beat turns the loop around.",
+    "bars": 8
    },
    {
     "name": "Call and Response",
@@ -420,28 +420,28 @@ HX.GENRE_DATA = [
     "bars": 32
    },
    {
+    "name": "Dust Fade",
+    "blurb": "The crunch and crackle slowly deepen and clear again.",
+    "bars": 16
+   },
+   {
     "name": "Slow Wobble",
-    "blurb": "The tape wobble drifts slowly over sixty-four bars, never quite the same twice.",
-    "bars": 64
+    "blurb": "The tape wobble drifts slowly, never quite the same twice.",
+    "bars": 8
    },
    {
     "name": "Rain Window",
     "blurb": "The top dims, the dust rises and the room blooms, then it all clears again.",
-    "bars": 16
-   },
-   {
-    "name": "Tape Stop Tail",
-    "blurb": "A soft spin-down and quick recovery once every sixteen bars.",
-    "bars": 16
-   },
-   {
-    "name": "Dust Fade",
-    "blurb": "The crunch and crackle slowly deepen and clear again over thirty-two bars.",
-    "bars": 32
+    "bars": 8
    },
    {
     "name": "Call and Response",
     "blurb": "Two bars muffled, two bars open.",
+    "bars": 8
+   },
+   {
+    "name": "Tape Stop Tail",
+    "blurb": "A soft spin-down and quick recovery at the end of the phrase.",
     "bars": 8
    }
   ]
@@ -463,28 +463,28 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Late Night Bloom",
-    "blurb": "Reverb and brightness open slowly with a soft tremolo breath on top.",
-    "bars": 16
-   },
-   {
     "name": "Breath",
-    "blurb": "A gentle tremolo breathes in and out across eight bars.",
+    "blurb": "A gentle tremolo breathes in and out.",
     "bars": 8
-   },
-   {
-    "name": "Echo Tag",
-    "blurb": "A quarter-note echo tags the last beat of every eight bars.",
-    "bars": 8
-   },
-   {
-    "name": "Phaser Sway",
-    "blurb": "A slow phaser drifts over thirty-two bars.",
-    "bars": 32
    },
    {
     "name": "Call and Response",
     "blurb": "Dry for two bars, a bigger plate for the next two.",
+    "bars": 8
+   },
+   {
+    "name": "Echo Tag",
+    "blurb": "A quarter-note echo tags the last beat of the phrase.",
+    "bars": 8
+   },
+   {
+    "name": "Phaser Sway",
+    "blurb": "A slow phaser sways over the whole phrase.",
+    "bars": 16
+   },
+   {
+    "name": "Late Night Bloom",
+    "blurb": "Reverb and brightness open slowly with a soft tremolo breath on top.",
     "bars": 8
    }
   ]
@@ -506,14 +506,14 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Pre-Chorus Lift",
-    "blurb": "A high-pass and a wider sound lift the pre-chorus into the hook.",
-    "bars": 8
-   },
-   {
     "name": "Drop-out Swell",
     "blurb": "The top closes for two bars and resets on the downbeat.",
     "bars": 4
+   },
+   {
+    "name": "Call and Response",
+    "blurb": "A dry bar then a bar with a light echo.",
+    "bars": 8
    },
    {
     "name": "Hook Bloom",
@@ -526,8 +526,8 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Call and Response",
-    "blurb": "A dry bar then a bar with a light echo.",
+    "name": "Pre-Chorus Lift",
+    "blurb": "A high-pass and a wider sound lift the pre-chorus into the hook.",
     "bars": 8
    }
   ]
@@ -549,14 +549,9 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Disco Filter",
-    "blurb": "A low-pass opens from dark to bright over eight bars.",
+    "name": "Call and Response",
+    "blurb": "A closed filter then an open one, bar by bar.",
     "bars": 8
-   },
-   {
-    "name": "Phaser Funk",
-    "blurb": "The phaser speeds up and swells, then eases back.",
-    "bars": 16
    },
    {
     "name": "Wah Chop",
@@ -564,13 +559,18 @@ HX.GENRE_DATA = [
     "bars": 4
    },
    {
+    "name": "Phaser Funk",
+    "blurb": "The phaser speeds up and swells, then eases back.",
+    "bars": 8
+   },
+   {
     "name": "Break Echo",
     "blurb": "The last bar fills with a dotted-eighth echo.",
     "bars": 4
    },
    {
-    "name": "Call and Response",
-    "blurb": "A closed filter then an open one, bar by bar.",
+    "name": "Disco Filter",
+    "blurb": "A low-pass opens from dark to bright over eight bars.",
     "bars": 8
    }
   ]
@@ -592,8 +592,13 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Piano Swell",
-    "blurb": "A high-pass and a growing room swell over eight bars.",
+    "name": "Call and Response",
+    "blurb": "A dry bar answered by an echo bar.",
+    "bars": 8
+   },
+   {
+    "name": "Drop Out",
+    "blurb": "A one-bar muffle drops the top out and brings it back.",
     "bars": 8
    },
    {
@@ -603,17 +608,12 @@ HX.GENRE_DATA = [
    },
    {
     "name": "Pad Drift",
-    "blurb": "A slow chorus drifts in and out over the pads across thirty-two bars.",
-    "bars": 32
-   },
-   {
-    "name": "Drop Out",
-    "blurb": "A one-bar muffle drops the top out and brings it back.",
+    "blurb": "A slow chorus drifts in and out over the pads.",
     "bars": 8
    },
    {
-    "name": "Call and Response",
-    "blurb": "A dry bar answered by an echo bar.",
+    "name": "Piano Swell",
+    "blurb": "A high-pass and a growing room swell over eight bars.",
     "bars": 8
    }
   ]
@@ -635,8 +635,13 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Dub Throw",
-    "blurb": "The last bars of each phrase are thrown into a big echo that rises and darkens.",
+    "name": "Spring Splash",
+    "blurb": "A splash of spring reverb on one beat, every eight bars.",
+    "bars": 8
+   },
+   {
+    "name": "Call and Response",
+    "blurb": "A dry bar answered by an echo-only bar.",
     "bars": 8
    },
    {
@@ -650,13 +655,8 @@ HX.GENRE_DATA = [
     "bars": 8
    },
    {
-    "name": "Spring Splash",
-    "blurb": "A splash of spring reverb on one beat, every eight bars.",
-    "bars": 8
-   },
-   {
-    "name": "Call and Response",
-    "blurb": "A dry bar answered by an echo-only bar.",
+    "name": "Dub Throw",
+    "blurb": "The last bars of each phrase are thrown into a big echo that rises and darkens.",
     "bars": 8
    }
   ]
@@ -678,14 +678,14 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
-    "name": "Sunset Sweep",
-    "blurb": "A low-pass opens slowly, chorus swells and the room grows over sixteen bars.",
-    "bars": 16
-   },
-   {
     "name": "Neon Pulse",
     "blurb": "A tremolo pulse fades in over eight bars.",
     "bars": 8
+   },
+   {
+    "name": "Tape Slip",
+    "blurb": "A short tape slip at the end of the section.",
+    "bars": 16
    },
    {
     "name": "Gated Fill",
@@ -693,9 +693,9 @@ HX.GENRE_DATA = [
     "bars": 8
    },
    {
-    "name": "Tape Slip",
-    "blurb": "A short tape slip at the end of the section.",
-    "bars": 16
+    "name": "Sunset Sweep",
+    "blurb": "A low-pass opens slowly, chorus swells and the room grows.",
+    "bars": 8
    },
    {
     "name": "Call and Response",
@@ -723,22 +723,22 @@ HX.GENRE_DATA = [
    {
     "name": "Tide",
     "blurb": "The reverb rises and falls like a tide while the top brightens as it recedes.",
-    "bars": 64
-   },
-   {
-    "name": "Bloom",
-    "blurb": "A long reverb swell holds for two bars and fades.",
     "bars": 8
    },
    {
     "name": "Pan Drift",
     "blurb": "A slow auto-pan swells from nothing to a gentle sway.",
-    "bars": 32
+    "bars": 8
    },
    {
     "name": "Delay Cloud",
     "blurb": "The echo thickens into a cloud, getting darker as it builds.",
     "bars": 16
+   },
+   {
+    "name": "Bloom",
+    "blurb": "A long reverb swell holds for two bars and fades.",
+    "bars": 8
    },
    {
     "name": "Call and Response",
@@ -764,9 +764,9 @@ HX.GENRE_DATA = [
     "bars": 32
    },
    {
-    "name": "Wall Rise",
-    "blurb": "The reverb, chorus and brightness all swell together into a wall.",
-    "bars": 16
+    "name": "Swell Throw",
+    "blurb": "The last beat is caught and held in a long reverb swell.",
+    "bars": 4
    },
    {
     "name": "Haze Dissolve",
@@ -774,14 +774,14 @@ HX.GENRE_DATA = [
     "bars": 8
    },
    {
-    "name": "Tremolo Drift",
-    "blurb": "The tremolo drifts slowly between faint and clear over thirty-two bars.",
-    "bars": 32
+    "name": "Wall Rise",
+    "blurb": "The reverb, chorus and brightness all swell together into a wall.",
+    "bars": 8
    },
    {
-    "name": "Swell Throw",
-    "blurb": "The last beat is caught and held in a long reverb swell.",
-    "bars": 4
+    "name": "Tremolo Drift",
+    "blurb": "The tremolo drifts between faint and clear.",
+    "bars": 8
    },
    {
     "name": "Call and Response",
@@ -807,6 +807,11 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
+    "name": "Steel Echo",
+    "blurb": "A quarter-note echo on the last beat gives a country-style tail.",
+    "bars": 4
+   },
+   {
     "name": "Chorus Lift",
     "blurb": "A touch more room and width lift the chorus, then it settles.",
     "bars": 8
@@ -814,7 +819,7 @@ HX.GENRE_DATA = [
    {
     "name": "Verse Dry",
     "blurb": "Close and dry for the verse, with just a hint of slapback.",
-    "bars": 16
+    "bars": 8
    },
    {
     "name": "Echo Out",
@@ -823,18 +828,13 @@ HX.GENRE_DATA = [
    },
    {
     "name": "Tremolo Swell",
-    "blurb": "A vintage tremolo fades in and back out over eight bars.",
+    "blurb": "A vintage tremolo fades in and back out.",
     "bars": 8
    },
    {
     "name": "Call and Response",
     "blurb": "Slapback answered by room, two bars at a time.",
     "bars": 8
-   },
-   {
-    "name": "Steel Echo",
-    "blurb": "A quarter-note echo on the last beat gives a country-style tail.",
-    "bars": 4
    }
   ]
  },
@@ -855,28 +855,28 @@ HX.GENRE_DATA = [
     "bars": 16
    },
    {
+    "name": "Reverb Ring-out",
+    "blurb": "A short burst of room on the last hit.",
+    "bars": 4
+   },
+   {
     "name": "Breakdown Drop",
     "blurb": "The top closes and a stutter cuts in for the breakdown, then everything resets.",
     "bars": 8
    },
    {
     "name": "Gate Chug",
-    "blurb": "A tight gate fades in over eight bars for straight chugging parts.",
-    "bars": 8
-   },
-   {
-    "name": "Reverb Ring-out",
-    "blurb": "A short burst of room on the last hit.",
-    "bars": 4
-   },
-   {
-    "name": "Intro Wash",
-    "blurb": "A high-pass climbs while the room grows over eight bars.",
+    "blurb": "A tight gate fades in for straight chugging parts.",
     "bars": 8
    },
    {
     "name": "Call and Response",
     "blurb": "A stuttering bar answered by a clean bar.",
+    "bars": 8
+   },
+   {
+    "name": "Intro Wash",
+    "blurb": "A high-pass climbs while the room grows.",
     "bars": 8
    }
   ]
@@ -898,21 +898,6 @@ HX.GENRE_DATA = [
     "bars": 32
    },
    {
-    "name": "Room Breath",
-    "blurb": "The room breathes slowly in and out on a gentle sine.",
-    "bars": 16
-   },
-   {
-    "name": "Solo Space",
-    "blurb": "A soft triplet echo adds space around a solo.",
-    "bars": 8
-   },
-   {
-    "name": "Late Set Warm",
-    "blurb": "The top softens slightly and the warmth grows as the set gets later.",
-    "bars": 32
-   },
-   {
     "name": "Tag Echo",
     "blurb": "A single soft echo on the last beat tags the ending.",
     "bars": 4
@@ -920,6 +905,21 @@ HX.GENRE_DATA = [
    {
     "name": "Call and Response",
     "blurb": "A small room answered by a larger hall, two bars at a time.",
+    "bars": 8
+   },
+   {
+    "name": "Room Breath",
+    "blurb": "The room breathes slowly in and out.",
+    "bars": 8
+   },
+   {
+    "name": "Late Set Warm",
+    "blurb": "The top softens slightly and the warmth grows as the set gets later.",
+    "bars": 8
+   },
+   {
+    "name": "Solo Space",
+    "blurb": "A soft triplet echo adds space around a solo.",
     "bars": 8
    }
   ]
