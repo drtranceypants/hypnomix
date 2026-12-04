@@ -516,6 +516,8 @@
     slowMoBars: 16,
     effectLoad: 75,         // Minimal <-> Maximum CPU load slider (0..100 -> 4 mainstays up to all 13 FX)
     slowMoKnobs: defaultSlowMoKnobs('dream_drift'), // knobId -> boolean (Auto toggle in Slow-Mo mode)
+    slowMoKnobSpeeds: {},   // knobId -> speed multiplier (0.25x..4.0x, default 1.0)
+    knobLimits: {},         // knobId -> { min, max } allowed turn & auto range in param units
     _slowMoBias: {},
     dropArmed: false,
     connected: false, // true while a real HypnoMix Entrancer plug-in on the bus takes the knobs (see attach)
@@ -3128,12 +3130,85 @@
     return Math.max(spec.min, Math.min(Math.min(spec.max, 0.88), val));
   }
 
+  function getKnobLimits(specOrId) {
+    const spec = typeof specOrId === 'string' ? KNOBS.find((x) => x.id === specOrId) : specOrId;
+    if (!spec) return { min: 0, max: 1, isCustom: false };
+    const span = spec.max - spec.min;
+    const minGap = Math.max(spec.step || 0.01, span * 0.04);
+    const raw = (state.knobLimits && state.knobLimits[spec.id]) || null;
+    let lo = raw && Number.isFinite(+raw.min) ? Math.max(spec.min, Math.min(spec.max - minGap, +raw.min)) : spec.min;
+    let hi = raw && Number.isFinite(+raw.max) ? Math.max(lo + minGap, Math.min(spec.max, +raw.max)) : spec.max;
+    const dec = spec.step >= 1 ? 0 : 2;
+    lo = +lo.toFixed(dec);
+    hi = +hi.toFixed(dec);
+    const isCustom = (lo > spec.min + 1e-4) || (hi < spec.max - 1e-4);
+    return { min: lo, max: hi, isCustom };
+  }
+
+  function setKnobLimits(knobId, lo, hi, opts) {
+    const spec = KNOBS.find((x) => x.id === knobId);
+    if (!spec) return null;
+    const span = spec.max - spec.min;
+    const minGap = Math.max(spec.step || 0.01, span * 0.04);
+    const dec = spec.step >= 1 ? 0 : 2;
+    const cur = getKnobLimits(spec);
+    let nextLo = Number.isFinite(+lo) ? +lo : cur.min;
+    let nextHi = Number.isFinite(+hi) ? +hi : cur.max;
+    nextLo = Math.max(spec.min, Math.min(spec.max - minGap, nextLo));
+    nextHi = Math.max(nextLo + minGap, Math.min(spec.max, nextHi));
+    nextLo = +nextLo.toFixed(dec);
+    nextHi = +nextHi.toFixed(dec);
+    if (!state.knobLimits) state.knobLimits = {};
+    if (nextLo <= spec.min + 1e-4 && nextHi >= spec.max - 1e-4) {
+      delete state.knobLimits[knobId];
+    } else {
+      state.knobLimits[knobId] = { min: nextLo, max: nextHi };
+    }
+    const clampedVal = Math.max(nextLo, Math.min(nextHi, +state[knobId] || 0));
+    if (Math.abs(clampedVal - (+state[knobId] || 0)) > 1e-4) {
+      state[knobId] = +clampedVal.toFixed(dec);
+      if (opts && opts.push !== false) pushState();
+    }
+    if (_dialSyncFns && typeof _dialSyncFns[knobId] === 'function') _dialSyncFns[knobId](state[knobId]);
+    return getKnobLimits(spec);
+  }
+  HX.djGetKnobLimits = getKnobLimits;
+  HX.djSetKnobLimits = setKnobLimits;
+
+  function getKnobAutoSpeed(knobId) {
+    const v = state.slowMoKnobSpeeds && state.slowMoKnobSpeeds[knobId];
+    return Number.isFinite(+v) && +v > 0 ? Math.max(0.25, Math.min(4.0, +v)) : 1.0;
+  }
+
+  function knobSpeedSliderToMul(pct) {
+    const p = Math.max(0, Math.min(100, Number.isFinite(+pct) ? +pct : 50));
+    return +Math.pow(4, (p - 50) / 50).toFixed(2);
+  }
+
+  function knobSpeedMulToSlider(mul) {
+    const m = Math.max(0.25, Math.min(4.0, Number.isFinite(+mul) ? +mul : 1.0));
+    return Math.round(50 + 50 * (Math.log(m) / Math.log(4)));
+  }
+
+  function setKnobAutoSpeed(knobId, mul, skipRender) {
+    const m = Math.max(0.25, Math.min(4.0, Number.isFinite(+mul) ? +mul : 1.0));
+    if (!state.slowMoKnobSpeeds) state.slowMoKnobSpeeds = {};
+    if (Math.abs(m - 1.0) < 0.03) delete state.slowMoKnobSpeeds[knobId];
+    else state.slowMoKnobSpeeds[knobId] = +m.toFixed(2);
+    if (!skipRender) render();
+    if (state.slowMo && state.slowMoKnobs && state.slowMoKnobs[knobId]) tickSlowMo(true);
+    return getKnobAutoSpeed(knobId);
+  }
+  HX.djGetKnobAutoSpeed = getKnobAutoSpeed;
+  HX.djSetKnobAutoSpeed = setKnobAutoSpeed;
+
   function slowMoEvalAtBeats(beats, opts) {
     const presetId = (opts && opts.preset) || state.slowMoPreset || 'dream_drift';
     const bars = Math.max(0.5, +((opts && opts.bars) || state.slowMoBars) || 16);
     const cycleBeats = Math.max(1, barBeats() * bars);
     const enabledAuto = (opts && opts.knobs) || state.slowMoKnobs || {};
     const biasMap = (opts && opts.bias) || state._slowMoBias || {};
+    const speedMap = (opts && opts.speeds) || state.slowMoKnobSpeeds || {};
     const shedSet = (opts && opts.ignoreLoad) ? new Set() : activeLoadShedSet(state);
     const out = {};
     KNOBS.forEach((k) => {
@@ -3141,14 +3216,25 @@
       if (!isKnobEnabled(k.id)) return;
       if (shedSet.has(k.id)) return;
       const sp = slowMoSpecForKnob(k.id, presetId);
-      const p1 = (2 * Math.PI * (beats / (cycleBeats * (sp.mul || 1)))) + (sp.phase || 0);
-      const p2 = (2 * Math.PI * (beats / (cycleBeats * (sp.mul2 || 2.5)))) + ((sp.phase || 0) * 1.618 + 0.73);
+      const spdMul = Number.isFinite(+speedMap[k.id]) && +speedMap[k.id] > 0
+        ? Math.max(0.25, Math.min(4.0, +speedMap[k.id]))
+        : 1.0;
+      const effCycle = Math.max(0.5, cycleBeats / spdMul);
+      const p1 = (2 * Math.PI * (beats / (effCycle * (sp.mul || 1)))) + (sp.phase || 0);
+      const p2 = (2 * Math.PI * (beats / (effCycle * (sp.mul2 || 2.5)))) + ((sp.phase || 0) * 1.618 + 0.73);
       let w = 0.68 * (0.5 - 0.5 * Math.cos(p1)) + 0.32 * (0.5 + 0.5 * Math.sin(p2));
       w = Math.max(0, Math.min(1, w));
       if (sp.skew && sp.skew > 0) w = Math.pow(w, sp.skew);
-      const raw = sp.lo + (sp.hi - sp.lo) * w + (+biasMap[k.id] || 0);
-      const clamped = slowMoSafeClamp(k.id, raw);
-      out[k.id] = +(clamped).toFixed(k.step >= 1 ? 0 : 3);
+      const lim = getKnobLimits(k);
+      let raw;
+      if (lim.isCustom) {
+        raw = lim.min + (lim.max - lim.min) * w + (+biasMap[k.id] || 0);
+        raw = Math.max(lim.min, Math.min(lim.max, raw));
+      } else {
+        raw = sp.lo + (sp.hi - sp.lo) * w + (+biasMap[k.id] || 0);
+        raw = slowMoSafeClamp(k.id, raw);
+      }
+      out[k.id] = +(raw).toFixed(k.step >= 1 ? 0 : 3);
     });
     return out;
   }
@@ -3369,11 +3455,24 @@
   function toggleKnobAuto(knobId, forceVal) {
     const spec = KNOBS.find((x) => x.id === knobId);
     if (!spec) return false;
+    if (!state.slowMo) {
+      const wantOn = forceVal == null ? true : !!forceVal;
+      if (!wantOn) return false;
+      const singleMap = {};
+      KNOBS.forEach((k) => { singleMap[k.id] = k.id === knobId; });
+      state.slowMoKnobs = singleMap;
+      setSlowMo(true);
+      return true;
+    }
     if (!state.slowMoKnobs) state.slowMoKnobs = defaultSlowMoKnobs(state.slowMoPreset || 'dream_drift');
     const next = forceVal == null ? !state.slowMoKnobs[knobId] : !!forceVal;
     state.slowMoKnobs[knobId] = next;
     if (next && _slowMoSaved && _slowMoSaved[knobId] === undefined) {
       _slowMoSaved[knobId] = state[knobId];
+    }
+    if (!next && !Object.values(state.slowMoKnobs).some(Boolean)) {
+      setSlowMo(false, { keepCurrent: true });
+      return false;
     }
     render();
     if (state.slowMo && next) tickSlowMo(true);
@@ -3491,16 +3590,128 @@
       }));
     }
     svg.appendChild(mkSvg('path', { class: 'fx-arc-bg', d: _arcPath(40, 40, 31, -135, 135) }));
+    const limZonePath = mkSvg('path', { class: 'fx-arc-limit-zone', d: '' });
+    svg.appendChild(limZonePath);
     const fgPath = mkSvg('path', { class: 'fx-arc-fg', stroke: 'url(#' + gid + ')', d: '' });
     svg.appendChild(fgPath);
+
+    // Subtle draggable Min & Max limit dots right on the knob's outer arc
+    const mkLimitDot = (which) => {
+      const g = mkSvg('g', {
+        class: 'dj-limit-dot ' + which,
+        'data-limit-dot': which,
+        'data-limit-knob': k.id,
+        role: 'slider',
+        'aria-label': `${knobLabel(k)} ${which === 'min' ? 'Minimum' : 'Maximum'} limit`,
+      });
+      const hit = mkSvg('circle', { class: 'dj-limit-hit', r: '7.5', cx: '40', cy: '40' });
+      const vis = mkSvg('circle', { class: 'dj-limit-vis', r: '3.2', cx: '40', cy: '40' });
+      const titleEl = mkSvg('title');
+      titleEl.textContent = which === 'min'
+        ? 'Drag around knob to set minimum limit · Double-click or ⌥-click to reset'
+        : 'Drag around knob to set maximum limit · Double-click or ⌥-click to reset';
+      g.appendChild(titleEl);
+      g.appendChild(hit);
+      g.appendChild(vis);
+      return { g, hit, vis };
+    };
+    const minDot = mkLimitDot('min');
+    const maxDot = mkLimitDot('max');
+    svg.appendChild(minDot.g);
+    svg.appendChild(maxDot.g);
+
     const cap = h('div.fx-cap', null, h('div.fx-cap-inner', null, h('span.fx-needle')));
     const dial = h('div.fx-knob.dj-rotary', {
       role: 'slider', tabindex: '0', 'data-rotary': k.id,
       'aria-label': k.label, 'aria-valuemin': String(k.min), 'aria-valuemax': String(k.max),
-      title: 'Drag to turn · Double-click to open device · ⌥-click to reset',
-      'data-info': `${k.label} · drag up/down (Shift = fine) · double-click to open device · ⌥-click to reset`,
+      title: 'Drag to turn · Drag arc dots to set Min/Max limits · Double-click to open device · ⌥-click to reset',
+      'data-info': `${k.label} · drag up/down (Shift = fine) · drag arc dots for Min/Max limits · double-click to open device · ⌥-click to reset`,
       style: { '--prism-delay': (-idx * 1.1) + 's' },
     }, svg, cap);
+
+    const syncLimitDots = () => {
+      const lim = getKnobLimits(k);
+      const span = k.max - k.min;
+      const loNorm = Math.max(0, Math.min(1, (lim.min - k.min) / span));
+      const hiNorm = Math.max(0, Math.min(1, (lim.max - k.min) / span));
+      const loDeg = -135 + loNorm * 270;
+      const hiDeg = -135 + hiNorm * 270;
+      const [lx, ly] = _polar(40, 40, 31, loDeg);
+      const [hx, hy] = _polar(40, 40, 31, hiDeg);
+      [minDot.hit, minDot.vis].forEach((c) => { c.setAttribute('cx', lx.toFixed(2)); c.setAttribute('cy', ly.toFixed(2)); });
+      [maxDot.hit, maxDot.vis].forEach((c) => { c.setAttribute('cx', hx.toFixed(2)); c.setAttribute('cy', hy.toFixed(2)); });
+      minDot.g.classList.toggle('active', lim.min > k.min + 1e-4);
+      maxDot.g.classList.toggle('active', lim.max < k.max - 1e-4);
+      limZonePath.setAttribute('d', lim.isCustom ? _arcPath(40, 40, 31, loDeg, hiDeg) : '');
+      dial.classList.toggle('has-limits', lim.isCustom);
+    };
+
+    const bindLimitDotDrag = (dotObj, which) => {
+      dotObj.g.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.altKey) {
+          const cur = getKnobLimits(k);
+          setKnobLimits(k.id, which === 'min' ? k.min : cur.min, which === 'max' ? k.max : cur.max);
+          return;
+        }
+        const now = Date.now();
+        if (dotObj.g._lastDownAt && (now - dotObj.g._lastDownAt) < 300) {
+          dotObj.g._lastDownAt = 0;
+          const cur = getKnobLimits(k);
+          setKnobLimits(k.id, which === 'min' ? k.min : cur.min, which === 'max' ? k.max : cur.max);
+          return;
+        }
+        dotObj.g._lastDownAt = now;
+        dotObj.g.classList.add('dragging');
+        HX.dragging = true;
+        const rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { left: 0, top: 0, width: 80, height: 80 };
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const updateFromPtr = (ev) => {
+          let deg = (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI) + 90;
+          if (deg > 180) deg -= 360;
+          if (deg < -180) deg += 360;
+          deg = Math.max(-135, Math.min(135, deg));
+          const norm = (deg + 135) / 270;
+          const val = k.min + norm * (k.max - k.min);
+          const cur = getKnobLimits(k);
+          const next = which === 'min'
+            ? setKnobLimits(k.id, val, cur.max)
+            : setKnobLimits(k.id, cur.min, val);
+          const vEl = root.querySelector ? root.querySelector('#val_' + k.id) : null;
+          if (vEl && next) {
+            vEl.textContent = (which === 'min' ? 'Min ' : 'Max ') + k.fmt(which === 'min' ? next.min : next.max);
+          }
+        };
+        updateFromPtr(e);
+        const onUp = () => {
+          dotObj.g.classList.remove('dragging');
+          HX.dragging = false;
+          const vEl = root.querySelector ? root.querySelector('#val_' + k.id) : null;
+          if (vEl) vEl.textContent = k.fmt(state[k.id]);
+          if (window.removeEventListener) {
+            window.removeEventListener('pointermove', updateFromPtr);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+          }
+        };
+        if (window.addEventListener) {
+          window.addEventListener('pointermove', updateFromPtr);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
+        }
+      };
+      dotObj.g.ondblclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cur = getKnobLimits(k);
+        setKnobLimits(k.id, which === 'min' ? k.min : cur.min, which === 'max' ? k.max : cur.max);
+      };
+    };
+    bindLimitDotDrag(minDot, 'min');
+    bindLimitDotDrag(maxDot, 'max');
 
     const syncDial = (v) => {
       const span = k.max - k.min;
@@ -3510,6 +3721,7 @@
       if (cap.style && cap.style.setProperty) cap.style.setProperty('--deg', deg.toFixed(1) + 'deg');
       dial.classList.toggle('active', bi ? Math.abs(v) >= 0.015 : norm > 0.005);
       if (fgPath) fgPath.setAttribute('d', bi ? _arcPath(40, 40, 31, 0, deg) : _arcPath(40, 40, 31, -135, deg));
+      syncLimitDots();
       dial.setAttribute('aria-valuenow', String(v));
       dial.setAttribute('aria-valuetext', k.fmt(v));
       const vEl = root.querySelector ? root.querySelector('#val_' + k.id) : null;
@@ -3518,7 +3730,8 @@
     const commitVal = (nv) => {
       cancelPresetCrossfade();
       markUserInput(k.id, true);
-      const clamped = Math.max(k.min, Math.min(k.max, +(nv).toFixed(k.step >= 1 ? 0 : 2)));
+      const lim = getKnobLimits(k);
+      const clamped = Math.max(lim.min, Math.min(lim.max, +(nv).toFixed(k.step >= 1 ? 0 : 2)));
       if (state.slowMo && state.slowMoKnobs && state.slowMoKnobs[k.id]) {
         const curAuto = slowMoEvalAtBeats(currentSlowMoBeats(Date.now()), { bias: {} })[k.id];
         if (typeof curAuto === 'number') {
@@ -4429,7 +4642,7 @@
             style: { '--prism-delay': (-idx * 1.1) + 's' },
             ondblclick: (e) => {
               if (state.midiLearn) return;
-              if (e.target && e.target.closest && e.target.closest('button, select, input, .dj-filter-wet, .dj-knob-toggles, .dj-knob-opts')) return;
+              if (e.target && e.target.closest && e.target.closest('button, select, input, .dj-filter-wet, .dj-knob-toggles, .dj-knob-opts, .dj-knob-speed, .dj-limit-dot')) return;
               e.stopPropagation();
               openDeviceForControl(k.id);
             },
@@ -4461,12 +4674,13 @@
               }, kOn ? 'On' : 'Off'),
               h('button.dj-knob-auto', {
                 type: 'button',
-                hidden: !state.slowMo,
-                class: cls('dj-knob-auto', kAuto && 'on'),
+                class: cls('dj-knob-auto', state.slowMo && kAuto && 'on'),
                 'data-kauto': k.id,
-                'aria-pressed': String(kAuto),
+                'aria-pressed': String(!!(state.slowMo && kAuto)),
                 'aria-label': `${knobLabel(k)} Slow-Mo Automation`,
-                title: kAuto ? `Slow-Mo Auto On for ${knobLabel(k)} (click to hold steady)` : `Enable Slow-Mo gentle automation for ${knobLabel(k)}`,
+                title: (state.slowMo && kAuto)
+                  ? `Slow-Mo Auto On for ${knobLabel(k)} (click to hold steady)`
+                  : `Turn on Slow-Mo gentle automation for ${knobLabel(k)}`,
               }, 'Auto')),
             k.id === 'delay_mix'
               ? h('div.dj-knob-dial-row.has-side', null,
@@ -4492,6 +4706,37 @@
                       title: 'Drums Only: percussive transient gate sends only drum hits & crisp transients into Delay',
                     }, 'Drums Only')))
               : h('div.dj-knob-dial-row', null, makeDjKnobEl(k, idx, root)),
+            (state.slowMo && kAuto) ? (() => {
+              const spdMul = getKnobAutoSpeed(k.id);
+              const spdPct = knobSpeedMulToSlider(spdMul);
+              const fmtMul = (m) => (m >= 1 ? m.toFixed(1).replace(/\.0$/, '') : m.toFixed(2).replace(/0$/, '')) + '×';
+              return h('div.dj-knob-speed', {
+                onpointerdown: (e) => e.stopPropagation(),
+                ondblclick: (e) => e.stopPropagation(),
+                title: `Per-knob Slow-Mo speed (${fmtMul(spdMul)} of master tempo) · Double-click to reset to 1×`,
+              },
+                h('span.dj-kspeed-lbl', null, 'Spd'),
+                h('input.dj-kspeed-rng', {
+                  type: 'range',
+                  min: '0',
+                  max: '100',
+                  step: '1',
+                  value: String(spdPct),
+                  'data-kspeed': k.id,
+                  'aria-label': `${knobLabel(k)} automation speed`,
+                  oninput: (e) => {
+                    const m = knobSpeedSliderToMul(e.target.value);
+                    setKnobAutoSpeed(k.id, m, true);
+                    const vNode = root.querySelector && root.querySelector('#spd_' + k.id);
+                    if (vNode) vNode.textContent = fmtMul(m);
+                  },
+                  ondblclick: (e) => {
+                    e.stopPropagation();
+                    setKnobAutoSpeed(k.id, 1.0, false);
+                  },
+                }),
+                h('span.dj-kspeed-val.mono', { id: 'spd_' + k.id }, fmtMul(spdMul)));
+            })() : null,
             makeKnobOptsEl(k, maps),
             makeKnobWetEl(k),
             mapSummary ? h('span.dj-map-chip', { title: 'Custom macro mapping · click to edit, × to unmap', onclick: (e) => { e.stopPropagation(); openKnobEditor(k, e.currentTarget); } },
