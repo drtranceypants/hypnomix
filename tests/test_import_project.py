@@ -600,8 +600,10 @@ class EngineReadersTest(unittest.TestCase):
         self.assertEqual(tuple(p.meter), (3, 4))
         self.assertTrue(p.track("Vox").muted)
         self.assertAlmostEqual(p.track("Vox").clips[0].start, 1.0, places=4)       # audio at its exact time
-        # MIDI too, at the new tempo. This rests on an ASSUMED reading of a MIDI region start (a time, 1,920,000
-        # per second: see import_ptx.PT_TICKS_PER_SEC); it has not been checked against a real session.
+        # MIDI too, at the new tempo. This locks in an ASSUMED reading of a MIDI region start (a time: see the
+        # comment on import_ptx.PT_TICKS_PER_SEC, where the engine's own source leans the other way). It is what the
+        # code does today, not something checked against a real session: if the other reading is right, the number
+        # to expect here is 1.2, not 1.0.
         self.assertAlmostEqual(p.track("Keys").clips[0].start, 1.0, places=3)
         text = rep.read_text(encoding="utf-8")
         self.assertIn("EQ 7-Band (mono)", text)

@@ -48,10 +48,10 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
   - Mute and solo: only on tracks where the reader has none, so .ptx gets them and the AAF's own values are kept.
   - Each track's plug-in names: listed in the report's plug-in column, not carried.
   - First tempo and time signature: only when the reader assumed 120 BPM. Audio stays at its exact time. A MIDI
-    region keeps its start time: the engine's own .ptx import reads a MIDI region start as a time, 1,920,000 per
-    second (`libs/ardour/import_pt.cc`, `startpos * srate / 1920000.`), and the notes inside as beats (960,000 per
-    beat), so the region is moved to the same seconds at the new tempo and its notes stay in beats. This rests on the
-    engine's reading; it was not checked against a real session.
+    region keeps its start time: its start is read as a time, 1,920,000 per second, and the notes inside as beats
+    (960,000 per beat), so the region is moved to the same seconds at the new tempo and its notes stay in beats.
+    **This reading is assumed, not verified, and the engine's own source leans the other way** — see "The MIDI region
+    start" in the follow-up section at the end of this file.
 - The reader's own "not carried" lines are swapped for ones that say what the text filled.
 - Text tracks with no matching track are named in a warning.
 - A sidecar that was found automatically and fails in any way gives a warning and the import continues, with the
@@ -187,18 +187,42 @@ Three commits, each with its tests, after the report above.
    (`_copy_tempo_and_locations`). A sidecar found automatically beside the session already reached that inner import,
    so refusing a named one would have refused the same text. A kind with no sidecar still refuses the flag, from the
    inner full import, with the same sentence.
-3. **The MIDI region start (report's 1B note).** Still not verified, and the claim is now worded that way.
-   - The engine's published `.ptx` import does divide a MIDI region start as `startpos * srate / 1920000.`, and
-     note positions as `pos / 960000.` into beats (`libs/ardour/import_pt.cc`, upstream `master`, read
-     2026-12-04 over the web).
-   - That does not verify the mapping. The file never labels the units of `startpos`, and the same arithmetic fits
-     a 1/1,920,000-second time and 960,000-per-beat ticks at a fixed 120 BPM: at 120 BPM the two are one number.
-   - What this branch's code actually depends on is what `hypnomix-ptdump` emits as a region `start`, and there is
-     no copy of that reader or its source on this computer. Unverifiable here.
-   - Only the tempo rescale in `add_session_info` turns on which reading is right. Under the other reading every
-     MIDI region moves by (the text's tempo / 120). Behaviour was left as it was; the comment in
-     `add_session_info`, `import_ptx.PT_TICKS_PER_SEC`, the rescale test and article 28 now say "assumed" and name
-     that consequence.
+   - **What it now does to the stems**, read in `stem_import.py`: a track the text marks **muted** is dropped from
+     the stems and listed under "Muted tracks skipped" in the stems report (`_parse_session_info` keeps only
+     unmuted candidates, falling back to all of them if every one is muted). **Solo has no effect**: solo is never
+     consulted when stems are picked and is written as 0 on every route (`:1059-1062`), so a soloed track does not
+     silence the other stems. This is the same behaviour an automatically found text already had; the change only
+     makes a named one behave the same way.
+   - That makes the STATE fix (1) matter more than it looks: before it, a track whose state said "Unmuted" was read
+     as muted, so in a stems mode it was silently left out of the stems altogether.
+3. **The MIDI region start: NOT verified, and the evidence leans against the reading we use.** This is the one
+   open correctness question on this path, and it needs a decision that nothing on this computer can make.
+   - **Source read first-hand**, 2026-12-04, not from memory: the engine's own tree,
+     `github.com/drtranceypants/hypnomix-daw`, branch `main` at `336ede3526f25ff033cfdc721049774bb0ab8d8c` and
+     `engine-0.4.0` at `74393616d4061f23ccefef4440632c9c88be5d6c` — byte-identical in these lines, and identical
+     to the upstream project the engine is forked from (`master` at
+     `b38ef9be00ffaaf297ea3cb72b84bbfb39d8904c`; THIRD_PARTY.md names it). (The earlier report cited
+     `libs/ardour/import_pt.cc` without a tree or a commit.)
+   - **The formula is there**, `libs/ardour/import_pt.cc:492-493`: a MIDI region's samples are
+     `startpos * srate / 1920000.`, and its notes (`:513-514`) `pos / 960000.` into `Temporal::Beats`.
+   - **But that does not make the start a time.** `libs/ptformat/ptformat/ptformat.h:85` declares `startpos` with
+     no units, and for a MIDI track `libs/ptformat/ptformat.cc:1302-1305` builds it as `start - ZERO_TICKS` times
+     `_ratefactor` (a sample-rate ratio only): a **tick count on the notes' own clock**, with nothing musical
+     divided out. 1,920,000 ticks to the second against 960,000 to the beat is exactly 120 BPM — the only tempo
+     that import ever uses — so the constant is just that import's fixed tempo, not evidence of a time base.
+   - **Still unverifiable here either way.** What our code is fed is whatever `hypnomix-ptdump` prints as a region
+     `start`; that tool is not on this computer and its source is not in the engine tree (`libs/ptformat` is, the
+     dump tool is not). No real session has been read.
+   - **What turns on it.** Only the rescale in `add_session_info`, and only when a session-info text supplies a
+     tempo other than 120. If a region start is really ticks, the region's **beat** position is what should be
+     kept and the rescale is wrong: every MIDI region moves by (the text's tempo / 120) — a 100 BPM text puts them
+     at 0.833x of their right time. Audio is unaffected; a session left at 120 BPM is unaffected.
+   - **Behaviour was left as it is** (nothing here can settle it, and flipping it on inference would be the same
+     mistake in the other direction). The comment on `import_ptx.PT_TICKS_PER_SEC`, the comment in
+     `add_session_info`, the rescale test's comment, the `.ptx` report's own tempo line (`gaps["tempo"]`, which
+     users read in `IMPORT-REPORT.md`) and article 28 all now say it is assumed and name the consequence.
+   - **To settle it:** import one real session that has a MIDI region away from bar 1 and a session-info text whose
+     tempo is not 120, and see whether the region wants its seconds or its beats kept.
 
 Nothing else in Gaps 8 is on the .ptx/session-info side: the remaining bullets are all AU / stock-plug-in /
 no-track-strip items on the `.logicx` side, left alone.
@@ -214,6 +238,12 @@ HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m un
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
   tests.test_stem_import tests.test_wiki
 #   Ran 45 tests, OK (skipped=1)       (stem_import and the article were both changed)
+
+# the same wider sets the section above this one lists, since session_info.read also feeds `scan` and project load:
+#   the 12 import suites (test_als2ardour test_export_project test_drum_kit_state test_import_expression
+#   test_import_project test_import_drum_kit test_import_native_format test_import_midi test_live_mpe
+#   test_stem_import test_als_plugin_carry test_session_info): Ran 276 tests, OK (skipped=6)   (was 272/6)
+#   the docs trio (test_wiki test_review2_docs test_review_fixes_docs):                        Ran 63 tests, OK
 ```
 
 Each new test was mutation-checked: the track `STATE` tokenising, the clip `STATE` column tokenising and the

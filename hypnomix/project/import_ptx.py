@@ -15,10 +15,18 @@ from pathlib import Path
 from hypnomix.project import engine_tools
 
 PT_TICKS_PER_BEAT = 960000          # MIDI note ticks
-# A MIDI region's start is divided by this. The engine's published .ptx import does the same
-# (`startpos * srate / 1920000.` in its own import_pt.cc, read on 2026-12-04), but neither it nor this reader has
-# been checked against a real session, and that arithmetic cannot tell a 1/1,920,000-second time apart from
-# 960,000-per-beat ticks at a fixed 120 BPM: the two are the same number there. Assumed, not verified.
+# A MIDI region's start is divided by this, taking 1,920,000 of them to the second. ASSUMED, not verified, and the
+# engine's own source leans the other way. Read there on 2026-12-04 (hypnomix-daw, `main` 336ede3 and
+# `engine-0.4.0` 7439361, both the same, and the same as upstream b38ef9b):
+#   - its .ptx import, libs/ardour/import_pt.cc:492, computes a MIDI region's samples as
+#     `startpos * srate / 1920000.`, and the notes inside at `pos / 960000.` into beats;
+#   - but the value it divides is built in libs/ptformat/ptformat.cc:1302-1305 as `start - ZERO_TICKS` times a
+#     sample-rate factor: a TICK count on the notes' own clock, with nothing musical scaled out of it.
+# 1,920,000 ticks to the second and 960,000 to the beat is exactly 120 BPM, which is the only tempo that import
+# uses, so the constant does not show the value is a time. What this reader is actually fed is whatever
+# hypnomix-ptdump prints as a region `start`, and that tool is not on this computer and has no source here, so
+# which of the two readings is right is unknown. It only matters when a session-info text gives another tempo
+# (import_project.add_session_info).
 PT_TICKS_PER_SEC = 1920000
 SEARCH_LIMIT = 20000                # files looked at when an audio file is not in Audio Files
 
@@ -113,6 +121,9 @@ def read(path):
     markers = "markers (a session-info text export beside the session brings them in)"
     tempo = ("tempo and meter (the session is at 120 BPM 4/4; audio is placed at its exact time either way, MIDI in "
              "the session's own ticks at 120 BPM)")
+    midi_basis = ("where a MIDI region sits if another tempo comes in: its start is read as a time, which the "
+                  "engine's own session reader is not known to agree with (see import_ptx.PT_TICKS_PER_SEC); check "
+                  "your MIDI regions sit where you left them")
     not_carried = ["MIDI controllers and per-note expression are not read from .ptx sessions", mixer,
                    "clip gain and fades", markers, tempo, "inactive playlists and hidden tracks"] + \
         ([f"{empty} region(s) of zero length: not carried"] if empty else [])
@@ -122,7 +133,7 @@ def read(path):
                               "come from the session-info text, the plug-ins are listed by name)"),
                 markers=(markers, None),
                 tempo=(tempo, "tempo and time signature changes: the session-info text gives one of each (the "
-                              "first), used for the whole session"))
+                              "first), used for the whole session. " + midi_basis))
     return dict(name=path.stem, source=path, daw=f".ptx session (version {data.get('version', '?')})", rate=rate,
                 bpm=120.0, tempo=[], num=4, den=4, markers=[], tracks=out, not_carried=not_carried, warnings=[],
                 tempo_assumed=True, gaps=gaps)
