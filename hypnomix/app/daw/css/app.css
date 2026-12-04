@@ -2249,16 +2249,16 @@ button { cursor: default; }
   .strip .fader-wrap { grid-template-columns: 22px 1fr; padding: var(--s2) 3px; gap: 3px; }
   .strip .scale { display: none; }
   .strip .s-foot { padding: 4px 3px; }
-  .strip .s-foot .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; width: 100%; }
-  .strip .s-foot .row .tog { width: 100%; min-width: 0; font-size: 10.5px; }
+  .strip .s-foot .row { gap: 2px; width: 100%; }
+  .strip .s-foot .row .tog { flex: 1 1 0; width: auto; min-width: 0; max-width: 24px; padding: 0; font-size: 10px; }
   .strip .mon-pills { gap: 1px; }
-  .strip .mon-pill { font-size: 10.5px; padding: 1px 2px; }
+  .strip .mon-pill { font-size: 10px; padding: 1px 1px; }
 }
 @container (max-width: 84px) {
   .strip .io-lbl { display: none; }
 }
 @container (max-width: 68px) {
-  .strip .mon-pills, .strip .s-delay { display: none; }
+  .strip .mon-pills, .strip .s-foot-mon-spacer, .strip .s-delay { display: none; }
 }
 .strip .s-lat[hidden] { display: none !important; }
 .strip .send-pos { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx2); font-size: clamp(10.5px, var(--fs-2xs), 11.5px); line-height: 1; padding: 1px 4px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
@@ -2305,23 +2305,28 @@ button { cursor: default; }
 .view-mixer.mx-short .strip .scale span:nth-child(5) { display: none; }
 .strip .scale span { position: absolute; right: 0; transform: translateY(-50%); }
 .strip canvas.meter { width: 100%; height: 100%; display: block; }
-.strip .s-foot { flex: none; min-height: var(--foot-h, auto); justify-content: flex-end; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); border-top: 1px solid var(--line); }
-.strip .s-foot-name { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 0 2px; font: 600 clamp(10px, var(--fs-xs), 12px)/1.2 var(--sans); color: var(--tx1); }
+.strip .s-foot { flex: none; min-height: var(--foot-h, auto); justify-content: flex-end; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); border-top: 1px solid var(--line); overflow: hidden; }
+.strip .s-foot-name { display: flex; align-items: center; justify-content: center; gap: 4px; height: 18px; min-width: 0; padding: 0 2px; font: 600 clamp(10px, var(--fs-xs), 12px)/1.2 var(--sans); color: var(--tx1); }
 .strip .s-foot-dot { width: 6px; height: 6px; border-radius: 2px; background: var(--c, var(--acc)); flex: none; }
 .strip .s-foot-name-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.strip .s-foot .row { display: flex; gap: var(--s1); justify-content: center; min-width: 0; }
-.strip .s-foot-bot { align-items: center; justify-content: center; gap: 6px; }
-.strip .s-foot-bot .num-id { min-width: 14px; }
-.strip .s-foot-bot .xf-assign { flex: none; }
-.strip .s-foot-master-bot { display: flex; flex-direction: column; gap: var(--s1); }
-.strip .s-foot .val { width: 100%; min-width: 0; height: auto; min-height: clamp(16px, calc(16px * var(--chrome-scale)), 21px); line-height: 1.25; font-size: clamp(10.5px, var(--fs-xs), 13px); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.strip .peak { font: 600 clamp(10.5px, var(--fs-xs), 13px)/1.25 var(--mono); text-align: center; background: var(--m-bg); color: var(--m-lo); border-radius: var(--r1); height: auto; min-height: 16px; padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .s-foot .row { display: flex; align-items: center; gap: 2px; justify-content: center; width: 100%; min-width: 0; height: 20px; overflow: hidden; }
+.strip .s-foot .row .tog { flex: 1 1 0; min-width: 0; width: auto; max-width: 24px; height: 20px; padding: 0; font-size: clamp(9.5px, var(--fs-xs), 11px); }
+.strip .s-foot-spacer { visibility: hidden; pointer-events: none; }
+.strip .s-foot-bot { align-items: center; justify-content: center; gap: 4px; }
+.strip .s-foot-bot .num-id { flex: 0 0 auto; min-width: 12px; font-size: clamp(9.5px, var(--fs-2xs), 11px); }
+.strip .s-foot-bot .xf-assign { flex: 0 1 auto; display: flex; gap: 2px; min-width: 0; width: auto; height: 20px; }
+.strip .s-foot-bot .xf-assign .tog { flex: 1 1 0; min-width: 16px; max-width: 22px; width: auto; height: 20px; padding: 0; font-size: clamp(9.5px, var(--fs-2xs), 11px); }
+.strip .s-foot-master-bot .xf-master { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; }
+.strip .s-foot-master-bot .xf-bar { width: 100%; min-width: 0; }
+.strip .s-foot .val { width: 100%; min-width: 0; height: 20px; line-height: 18px; font-size: clamp(10.5px, var(--fs-xs), 13px); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .peak { font: 600 clamp(10.5px, var(--fs-xs), 13px)/16px var(--mono); text-align: center; background: var(--m-bg); color: var(--m-lo); border-radius: var(--r1); height: 18px; padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .peak.clip { background: var(--m-hi); color: #fff; }
 .strip .num-id { font: 600 clamp(10.5px, var(--fs-xs), 13px)/1.25 var(--mono); text-align: center; color: var(--tx3); }
-.strip .mon-pill { font-size: clamp(10.5px, calc(10.5px * var(--chrome-scale)), 11px); padding: 1px 3px; min-width: 0; }
+.strip .mon-pills { height: 20px; align-items: center; overflow: hidden; }
+.strip .mon-pill { flex: 1 1 0; font-size: clamp(9.5px, calc(10.5px * var(--chrome-scale)), 11px); padding: 1px 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .strip .freeze-badge { font-size: var(--fs-2xs); line-height: 1; color: #64d2ff; flex: none; }
 .strip.frozen .s-name { background: color-mix(in srgb, #64d2ff 12%, transparent); }
-.strip .xf-assign .tog { width: 22px; font-size: var(--fs-xs); }
+.strip .xf-assign .tog { width: auto; min-width: 16px; max-width: 22px; font-size: var(--fs-xs); }
 .strip .xf-master { display: flex; flex-direction: column; gap: 2px; align-items: stretch; }
 .strip .xf-bar { display: flex; align-items: center; gap: 3px; }
 .strip .xf-lbl { font: 700 var(--fs-2xs)/1 var(--mono); color: var(--tx2); flex: none; }

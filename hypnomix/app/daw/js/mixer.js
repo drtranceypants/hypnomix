@@ -1133,7 +1133,7 @@
         },
         ondblclick: () => HX.edit({ trackId: 'master', param: 'crossfader' }, 0, 'Crossfader C'),
       });
-      r.xfVal = h('span.mono.xf-val', null, fmtCrossfader(curXf));
+      r.xfVal = h('span.mono.xf-val', { hidden: true }, fmtCrossfader(curXf));
       xfRow = h('div.xf-master', null,
         h('div.xf-bar', null, h('span.xf-lbl', null, 'A'), r.xfSlider, h('span.xf-lbl', null, 'B')),
         r.xfVal);
@@ -1164,10 +1164,13 @@
         r.monPills.style.maxWidth = '100%';
       }
     }
+    // Keep identical vertical slot structure across Audio, MIDI, Return/Bus, and Master so nothing shifts
+    const ctlRow = t.isMaster ? h('div.row.s-foot-spacer', { 'aria-hidden': 'true' }) : row;
+    const monSlot = r.monPills || h('div.row.s-foot-spacer.s-foot-mon-spacer', { 'aria-hidden': 'true' });
     const footBot = t.isMaster
-      ? h('div.s-foot-master-bot', null, xfRow, h('div.num-id', null, String(num)))
+      ? h('div.row.s-foot-bot.s-foot-master-bot', null, h('span.num-id', null, String(num)), xfRow)
       : h('div.row.s-foot-bot', null, h('span.num-id', null, String(num)), xfRow);
-    el.append(h('div.s-foot', null, r.footName, r.peak, r.vol, row, r.monPills || null, r.delayRow || null, footBot));
+    el.append(h('div.s-foot', null, r.footName, r.peak, r.vol, ctlRow, monSlot, r.delayRow || null, footBot));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
