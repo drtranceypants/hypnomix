@@ -161,6 +161,41 @@ class TestSessionInfoReader(unittest.TestCase):
 
             self.assertTrue(any("PLUG-INS LISTING" in w for w in p.warnings))
 
+    def test_track_state_words_are_whole_words(self):
+        """A track's STATE line is read word by word: "Unmuted" is not "muted", and a solo-safe track is not soloed.
+        The real spelling a session-info export writes here has not been seen, so both spellings are read."""
+        head = ("SESSION NAME:\tX\nSAMPLE RATE:\t48000\nBIT DEPTH:\t24-bit\n"
+                "SESSION START TIMECODE:\t00:00:00:00\n\nTRACK LISTING\n")
+        row = ("CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n"
+               "1\t1\tA\t00:00.000\t00:01.000\t00:01.000\tUnmuted\n\n")
+        states = ["Unmuted", "Active Unmuted", "unmuted\tunsoloed", "Muted", "active muted", "MUTED",
+                  "Active\tMuted", "Solo", "Solo Safe", "Inactive"]
+        body = "".join(f"TRACK NAME:\tT{i}\nSTATE: {st}\n" + row for i, st in enumerate(states))
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td) / "s.txt"
+            t.write_text(head + body, encoding="utf-8")
+            tracks = SI.read(t).tracks
+            self.assertEqual([x.muted for x in tracks],
+                             [False, False, False, True, True, True, True, False, False, False])
+            self.assertEqual([x.solo for x in tracks],
+                             [False, False, False, False, False, False, False, True, False, False])
+            self.assertEqual([x.active for x in tracks],
+                             [True] * 9 + [False])
+
+    def test_clip_state_column_words_are_whole_words(self):
+        """The clip rows' own STATE column is read the same way."""
+        head = ("SESSION NAME:\tX\nSAMPLE RATE:\t48000\nBIT DEPTH:\t24-bit\n"
+                "SESSION START TIMECODE:\t00:00:00:00\n\nTRACK LISTING\nTRACK NAME:\tT\nSTATE: Active\n"
+                "CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE\n")
+        rows = ("1\t1\tA\t00:00.000\t00:01.000\t00:01.000\tUnmuted\n"
+                "1\t2\tB\t00:02.000\t00:03.000\t00:01.000\tMuted\n")
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td) / "s.txt"
+            t.write_text(head + rows, encoding="utf-8")
+            clips = SI.read(t).tracks[0].clips
+            self.assertEqual([c.name for c in clips], ["A", "B"])
+            self.assertEqual([c.muted for c in clips], [False, True])
+
     def test_timecode_format(self):
         with tempfile.TemporaryDirectory() as td:
             txt = Path(td) / "tc.txt"

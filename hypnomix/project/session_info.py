@@ -96,6 +96,15 @@ def find_session_info(folder):
     return found[0]
 
 
+_STATE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
+
+
+def _state_words(text):
+    """A STATE line or STATE cell -> its words, lower-case. Whole words only: "Unmuted" must not count as "muted",
+    and "Solo Safe" must not count as "solo"."""
+    return set(_STATE_WORD_RE.findall((text or "").lower()))
+
+
 def _positive(text):
     try:
         return float(text.strip().split()[0]) > 0
@@ -395,9 +404,9 @@ def read(path, audio_dir=None):
                 if cur_track is None:
                     continue
                 if s.upper().startswith("STATE:"):
-                    st = s.split(":", 1)[1].lower()
+                    st = _state_words(s.split(":", 1)[1])
                     cur_track.muted = "muted" in st
-                    cur_track.solo = "solo" in st
+                    cur_track.solo = "solo" in st and "safe" not in st
                     cur_track.active = "inactive" not in st
                     continue
                 if "\t" not in ln:
@@ -435,8 +444,8 @@ def read(path, audio_dir=None):
                     continue
                 if any(abs(c.start - t_start) < 1e-6 and c.name == cname for c in cur_track.clips):
                     continue                # a stereo track lists each clip once per channel
-                muted = (state_idx is not None and state_idx < len(cols) and "muted" in cols[state_idx].lower()
-                         and "unmuted" not in cols[state_idx].lower())
+                muted = state_idx is not None and state_idx < len(cols) \
+                    and "muted" in _state_words(cols[state_idx])
                 src_file = clip_to_file.get(cname, "")
                 audio_path = _resolve_audio(cname, src_file, file_locs, search_dirs)
                 take = Take(name=src_file or cname, path=audio_path, kind="audio")
