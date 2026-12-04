@@ -37,105 +37,121 @@
   const PRESETS = HX.DUBSTEP_PRESETS = [
     {
       id: 'instant_dubstep',
-      label: 'Instant Dubstep (Default)',
+      label: 'Instant Dubstep (Auto)',
+      autoBars: 4,
+      autoKnobs: { wobble: true, wobble_res: true, vowel: true, dub_delay: true },
       cfg: {
-        wobble: 0.90, wobble_div: '1/8', wobble_res: 0.72, wobble_shape: 'saw_down',
-        formant: 0.68, vowel: 0.56, grit: 0.66, grit_mode: 'wavefold',
-        comb: 0.14, comb_hz: 185, disperser: 0.40, ott: 0.38,
-        pump: 0.72, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.16, delay_div: '3/16', delay_fb: 0.44,
-        cavern: 0.05, width: 0.56, sub_weight: 0.50, mix: 0.92,
-        sub_split_hz: 96, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.94, auto_rest: 0.14, auto_return: '1&3',
+        wobble: 0.86, wobble_div: '1/8', wobble_res: 0.58, wobble_shape: 'saw_down',
+        formant: 0.25, vowel: 0.48, grit: 0.16, grit_mode: 'tube',
+        comb: 0.0, comb_hz: 180, disperser: 0.0, ott: 0.0,
+        pump: 0.55, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
+        dub_delay: 0.14, delay_div: '3/16', delay_fb: 0.42,
+        cavern: 0.0, width: 0.15, sub_weight: 0.30, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
+        auto_pump: true, auto_last_upbeat: 0.90, auto_rest: 0.16, auto_return: '1&3',
       },
     },
     {
       id: 'uk_deep_140',
-      label: 'UK Deep 140',
+      label: 'UK Deep 140 (Auto)',
+      autoBars: 8,
+      autoKnobs: { wobble: true, vowel: true, dub_delay: true, cavern: true },
       cfg: {
-        wobble: 0.82, wobble_div: '1/4', wobble_res: 0.52, wobble_shape: 'sine',
-        formant: 0.36, vowel: 0.35, grit: 0.42, grit_mode: 'tube',
-        comb: 0.06, comb_hz: 120, disperser: 0.28, ott: 0.30,
-        pump: 0.68, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
-        dub_delay: 0.26, delay_div: '3/16', delay_fb: 0.52,
-        cavern: 0.14, width: 0.42, sub_weight: 0.68, mix: 0.88,
-        sub_split_hz: 96, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.80, auto_rest: 0.24, auto_return: '1&3',
+        wobble: 0.78, wobble_div: '1/4', wobble_res: 0.48, wobble_shape: 'sine',
+        formant: 0.18, vowel: 0.35, grit: 0.14, grit_mode: 'tube',
+        comb: 0.0, comb_hz: 120, disperser: 0.0, ott: 0.0,
+        pump: 0.50, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
+        dub_delay: 0.22, delay_div: '3/16', delay_fb: 0.48,
+        cavern: 0.10, width: 0.18, sub_weight: 0.42, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
+        auto_pump: true, auto_last_upbeat: 0.80, auto_rest: 0.22, auto_return: '1&3',
       },
     },
     {
       id: 'skrillex_growl',
-      label: 'Talking Vowel Growl',
+      label: 'Talking Vowel Growl (Auto)',
+      autoBars: 4,
+      autoKnobs: { wobble: true, wobble_res: true, formant: true, vowel: true },
       cfg: {
-        wobble: 0.92, wobble_div: '1/8', wobble_res: 0.78, wobble_shape: 'saw_down',
-        formant: 0.88, vowel: 0.60, grit: 0.76, grit_mode: 'wavefold',
-        comb: 0.26, comb_hz: 160, disperser: 0.48, ott: 0.46,
-        pump: 0.74, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.16, delay_div: '1/8', delay_fb: 0.40,
-        cavern: 0.06, width: 0.64, sub_weight: 0.52, mix: 0.92,
-        sub_split_hz: 96, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.96, auto_rest: 0.12, auto_return: '1&3',
-      },
-    },
-    {
-      id: 'riddim_metallic',
-      label: 'Riddim Metallic',
-      cfg: {
-        wobble: 0.90, wobble_div: '1/8', wobble_res: 0.80, wobble_shape: 'square',
-        formant: 0.56, vowel: 0.42, grit: 0.72, grit_mode: 'hard',
-        comb: 0.54, comb_hz: 175, disperser: 0.54, ott: 0.50,
-        pump: 0.76, pump_rate: '1/2', chop: 0.24, chop_div: '1/8',
+        wobble: 0.90, wobble_div: '1/8', wobble_res: 0.68, wobble_shape: 'saw_down',
+        formant: 0.52, vowel: 0.56, grit: 0.28, grit_mode: 'tube',
+        comb: 0.06, comb_hz: 160, disperser: 0.0, ott: 0.0,
+        pump: 0.58, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
         dub_delay: 0.14, delay_div: '1/8', delay_fb: 0.38,
-        cavern: 0.06, width: 0.52, sub_weight: 0.54, mix: 0.92,
-        sub_split_hz: 96, apply_to: 'bass_drums',
+        cavern: 0.0, width: 0.22, sub_weight: 0.34, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
         auto_pump: true, auto_last_upbeat: 0.94, auto_rest: 0.12, auto_return: '1&3',
       },
     },
     {
-      id: 'tearout_ott',
-      label: 'Tearout OTT Smash',
+      id: 'riddim_metallic',
+      label: 'Riddim Bounce (Auto)',
+      autoBars: 4,
+      autoKnobs: { wobble: true, wobble_res: true, chop: true, comb: true },
       cfg: {
-        wobble: 0.88, wobble_div: '1/8T', wobble_res: 0.76, wobble_shape: 'saw_down',
-        formant: 0.66, vowel: 0.52, grit: 0.84, grit_mode: 'hard',
-        comb: 0.36, comb_hz: 195, disperser: 0.58, ott: 0.62,
-        pump: 0.78, pump_rate: '1/2', chop: 0.18, chop_div: '1/16',
+        wobble: 0.88, wobble_div: '1/8', wobble_res: 0.70, wobble_shape: 'square',
+        formant: 0.32, vowel: 0.42, grit: 0.24, grit_mode: 'tube',
+        comb: 0.20, comb_hz: 175, disperser: 0.0, ott: 0.0,
+        pump: 0.60, pump_rate: '1/2', chop: 0.22, chop_div: '1/8',
+        dub_delay: 0.12, delay_div: '1/8', delay_fb: 0.36,
+        cavern: 0.0, width: 0.20, sub_weight: 0.36, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
+        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.12, auto_return: '1&3',
+      },
+    },
+    {
+      id: 'tearout_ott',
+      label: 'Triplet Surge (Auto)',
+      autoBars: 4,
+      autoKnobs: { wobble: true, wobble_res: true, formant: true, pump: true },
+      cfg: {
+        wobble: 0.90, wobble_div: '1/8T', wobble_res: 0.68, wobble_shape: 'saw_down',
+        formant: 0.40, vowel: 0.50, grit: 0.32, grit_mode: 'wavefold',
+        comb: 0.08, comb_hz: 195, disperser: 0.0, ott: 0.0,
+        pump: 0.62, pump_rate: '1/2', chop: 0.14, chop_div: '1/16',
         dub_delay: 0.12, delay_div: '1/8T', delay_fb: 0.36,
-        cavern: 0.05, width: 0.58, sub_weight: 0.58, mix: 0.92,
-        sub_split_hz: 96, apply_to: 'bass_drums',
+        cavern: 0.0, width: 0.22, sub_weight: 0.38, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
         auto_pump: true, auto_last_upbeat: 1.0, auto_rest: 0.10, auto_return: '1&3',
       },
     },
     {
       id: 'melodic_seven_lions',
       label: 'Melodic Bass (Vocal Safe)',
+      autoBars: 8,
+      autoKnobs: { wobble: true, vowel: true, dub_delay: true, cavern: true },
       cfg: {
-        wobble: 0.78, wobble_div: '1/4', wobble_res: 0.58, wobble_shape: 'sine',
-        formant: 0.48, vowel: 0.58, grit: 0.48, grit_mode: 'tube',
-        comb: 0.10, comb_hz: 135, disperser: 0.34, ott: 0.34,
-        pump: 0.66, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.22, delay_div: '3/16', delay_fb: 0.46,
-        cavern: 0.16, width: 0.62, sub_weight: 0.50, mix: 0.88,
-        sub_split_hz: 96, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.86, auto_rest: 0.20, auto_return: '1&3',
+        wobble: 0.74, wobble_div: '1/4', wobble_res: 0.46, wobble_shape: 'sine',
+        formant: 0.22, vowel: 0.54, grit: 0.12, grit_mode: 'tube',
+        comb: 0.0, comb_hz: 135, disperser: 0.0, ott: 0.0,
+        pump: 0.52, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
+        dub_delay: 0.18, delay_div: '3/16', delay_fb: 0.44,
+        cavern: 0.12, width: 0.24, sub_weight: 0.32, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
+        auto_pump: true, auto_last_upbeat: 0.84, auto_rest: 0.20, auto_return: '1&3',
       },
     },
     {
       id: 'halftime_cavern',
-      label: 'Half-Time Cavern',
+      label: 'Half-Time Cavern (Auto)',
+      autoBars: 8,
+      autoKnobs: { wobble: true, pump: true, dub_delay: true, cavern: true },
       cfg: {
-        wobble: 0.80, wobble_div: '1/2', wobble_res: 0.62, wobble_shape: 'ramp_up',
-        formant: 0.52, vowel: 0.46, grit: 0.52, grit_mode: 'wavefold',
-        comb: 0.20, comb_hz: 110, disperser: 0.38, ott: 0.34,
-        pump: 0.72, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
-        dub_delay: 0.28, delay_div: '3/16', delay_fb: 0.54,
-        cavern: 0.22, width: 0.54, sub_weight: 0.54, mix: 0.88,
-        sub_split_hz: 96, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.88, auto_rest: 0.22, auto_return: '1',
+        wobble: 0.78, wobble_div: '1/2', wobble_res: 0.52, wobble_shape: 'ramp_up',
+        formant: 0.24, vowel: 0.44, grit: 0.14, grit_mode: 'tube',
+        comb: 0.0, comb_hz: 110, disperser: 0.0, ott: 0.0,
+        pump: 0.60, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
+        dub_delay: 0.24, delay_div: '3/16', delay_fb: 0.50,
+        cavern: 0.16, width: 0.22, sub_weight: 0.36, mix: 1.0,
+        sub_split_hz: 85, apply_to: 'bass_drums',
+        auto_pump: true, auto_last_upbeat: 0.86, auto_rest: 0.22, auto_return: '1',
       },
     },
     {
       id: 'clean_flat',
       label: 'Clean Flat (Bypass)',
+      autoBars: 4,
+      autoKnobs: {},
       cfg: {
         wobble: 0.0, wobble_div: '1/1', wobble_res: 0.0, wobble_shape: 'sine',
         formant: 0.0, vowel: 0.45, grit: 0.0, grit_mode: 'tube',
@@ -143,8 +159,8 @@
         pump: 0.0, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
         dub_delay: 0.0, delay_div: '3/16', delay_fb: 0.42,
         cavern: 0.0, width: 0.0, sub_weight: 0.0, mix: 0.0,
-        sub_split_hz: 96, apply_to: 'bass_drums',
-        auto_pump: false, auto_last_upbeat: 0.90, auto_rest: 0.14, auto_return: '1&3',
+        sub_split_hz: 85, apply_to: 'bass_drums',
+        auto_pump: false, auto_last_upbeat: 0.90, auto_rest: 0.16, auto_return: '1&3',
       },
     },
   ];
@@ -245,7 +261,7 @@
   const state = Object.assign({
     enabled: false, // Default OFF when importing songs — user must enable Dubstep Mode to activate FX
     preset: 'instant_dubstep',
-    bus: 'master',
+    bus: 'bass',    // Default to Bass track/bus so Drums & Vocals stay 100% untouched (falls back to Master Bass-Only if no Bass track)
     connected: false,
     bpm: 140,
     enabledKnobs: {},
@@ -318,8 +334,19 @@
     const s = sess();
     if (!s) return null;
     if (busId === 'master') return s.master;
-    const re = busId === 'bass' ? /bass|sub/i : busId === 'drums' ? /drum|perc|kick/i : /music|synth|inst/i;
-    return (s.tracks || []).find(t => t && re.test(t.name || '')) || s.master;
+    const re = busId === 'bass' ? /bass|sub|808/i : busId === 'drums' ? /drum|perc|kick/i : /music|synth|inst/i;
+    const match = (s.tracks || []).find(t => t && !t.isMaster && re.test(t.name || ''));
+    return match || s.master;
+  }
+
+  function effectiveApplyToIdx() {
+    // On a dedicated Bass track, apply the wobble to the full bass track (drums & vocals are already untouched!).
+    // On Master, default to Bass Only (<260 Hz) or Bass + Drums so vocals stay clean.
+    const tr = busTrack(state.bus);
+    if (tr && !tr.isMaster && state.bus === 'bass' && (state.apply_to === 'bass_drums' || state.apply_to === 'bass_only')) {
+      return 0; // full band on the isolated Bass track!
+    }
+    return (APPLY_TARGETS.find(x => x.id === state.apply_to) || APPLY_TARGETS[0]).idx;
   }
 
   function effectiveVal(id) {
@@ -329,7 +356,7 @@
   }
 
   function buildPortValues() {
-    const applyIdx = (APPLY_TARGETS.find(x => x.id === state.apply_to) || APPLY_TARGETS[0]).idx;
+    const applyIdx = effectiveApplyToIdx();
     const shapeIdx = (WOBBLE_SHAPES.find(x => x.id === state.wobble_shape) || WOBBLE_SHAPES[1]).idx;
     const gritIdx = (GRIT_MODES.find(x => x.id === state.grit_mode) || GRIT_MODES[0]).idx;
     return [
@@ -471,14 +498,23 @@
   }
 
   /* ── Preset & Pad Actions ── */
+  function snapshotAutoBase() {
+    state._autoBase = {};
+    KNOBS.forEach(k => { state._autoBase[k.id] = +state[k.id] || 0; });
+    state._autoStartedAt = performance.now();
+  }
+
   function applyPreset(presetId) {
     const p = PRESETS.find(x => x.id === presetId);
     if (!p) return;
     state.preset = p.id;
     Object.assign(state, p.cfg);
+    state.autoBars = p.autoBars || 4;
+    state.autoKnobs = Object.assign({}, p.autoKnobs || {});
+    snapshotAutoBase();
     pushState();
     render();
-    if (HX.toast) HX.toast(`Dubstep Preset: ${p.label}`, 1600);
+    if (HX.toast) HX.toast(`Dubstep Automation Preset: ${p.label}`, 1600);
   }
 
   function engagePad(pad, down) {
@@ -717,6 +753,7 @@
           const sens = ev.shiftKey ? 0.0018 : 0.0055;
           const next = clamp(startVal + (startY - ev.clientY) * sens, lim.min, lim.max);
           state[k.id] = +next.toFixed(2);
+          if (state._autoBase) state._autoBase[k.id] = state[k.id];
           pushState();
           render();
         };
@@ -755,10 +792,11 @@
     render();
   }
 
-  /* ── Live Beat / Division Ticker ── */
+  /* ── Live Beat / Division Ticker & Preset-Driven Knob Automation Loop ── */
   function startBeatLoop() {
     if (rafId) return;
     let lastTs = performance.now();
+    let lastPushMs = 0;
     const tick = (ts) => {
       rafId = requestAnimationFrame(tick);
       if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) return;
@@ -780,6 +818,47 @@
       for (let b = 1; b <= 4; b++) {
         const el = document.getElementById('dubBeat_' + b);
         if (el) el.classList.toggle('active', b === beatNum);
+      }
+
+      /* Preset-Driven Knob Automation: moves Auto-enabled knobs smoothly in 4/8-bar dubstep phrases! */
+      if (state.auto_pump && !Object.keys(state.activePads).length) {
+        if (!state._autoBase) snapshotAutoBase();
+        const elapsed = Math.max(0, ts - (state._autoStartedAt || ts));
+        const env = Math.min(1, elapsed / 1500);
+        const smoothEnv = env * env * (3 - 2 * env);
+        const cycleBeats = Math.max(4, (state.autoBars || 4) * 4);
+        const barBeat = ((state._liveBeat % 4) + 4) % 4;
+        const beat4Surge = barBeat >= 3.0 ? Math.sin(((barBeat - 3.0) / 1.0) * Math.PI) : 0;
+        let moved = false;
+        KNOBS.forEach((k, idx) => {
+          if (!state.autoKnobs[k.id] || !isKnobEnabled(k.id)) return;
+          const lim = getKnobLimits(k);
+          const spd = state.knobSpeeds[k.id] || 1.0;
+          const effCycle = Math.max(2, cycleBeats / spd);
+          const ph = (2 * Math.PI * (state._liveBeat / effCycle)) + idx * 1.1;
+          const wave = 0.5 - 0.5 * Math.cos(ph);
+          const base = (state._autoBase && typeof state._autoBase[k.id] === 'number') ? state._autoBase[k.id] : (+state[k.id] || 0);
+          const span = Math.max(0.14, Math.min(0.32, base * 0.45 + 0.12));
+          const lo = lim.isCustom ? lim.min : clamp(base - span * 0.65, 0.04, 0.92);
+          const hi = lim.isCustom ? lim.max : clamp(base + span * 0.65, lo + 0.08, 0.96);
+          const target = clamp(lo + (hi - lo) * wave + beat4Surge * 0.12, lim.min, lim.max);
+          const nextVal = +(clamp(base + (target - base) * smoothEnv, lim.min, lim.max)).toFixed(2);
+          if (Math.abs((+state[k.id] || 0) - nextVal) >= 0.01) {
+            state[k.id] = nextVal;
+            moved = true;
+            const card = document.querySelector(`[data-dub-knob="${k.id}"]`);
+            if (card) {
+              const vEl = card.querySelector('.dj-knob-val');
+              if (vEl) vEl.textContent = k.fmt(nextVal);
+              const ring = card.querySelector('.dub-dial-ring');
+              if (ring) ring.style.setProperty('--deg', (-135 + nextVal * 270) + 'deg');
+            }
+          }
+        });
+        if (moved && state.enabled && ts - lastPushMs >= 90) {
+          lastPushMs = ts;
+          pushState();
+        }
       }
     };
     rafId = requestAnimationFrame(tick);
