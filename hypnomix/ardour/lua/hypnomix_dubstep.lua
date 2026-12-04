@@ -11,6 +11,10 @@ function dsp_ioconfig()
 	return { { audio_in = 2, audio_out = 2 } }
 end
 
+function dsp_options()
+	return { time_info = true }
+end
+
 function dsp_params()
 	return {
 		{ ["type"] = "input", name = "Wobble Depth",     min = 0.0,  max = 1.0,   default = 0.78 }, -- 1
@@ -116,13 +120,7 @@ function dsp_init(rate)
 	fill_smooth = 0.0
 	prev_wob_g, prev_side_g, prev_sub_g = 0.0, 1.0, 1.0
 	for i = 1, 44 do st[i] = 0.0 end
-	st[31] = 0.08
-end
-
-function dsp_configure(ins, outs)
-	local ok = (ins:n_audio() == 2 and outs:n_audio() == 2)
-	if not ok then return nil end
-	return { audio_in = 2, audio_out = 2 }
+	st[31] = 0.05
 end
 
 local function clamp(x, lo, hi)
@@ -198,7 +196,7 @@ local function read_params(ctrl)
 		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then P.bpm = time.tempo end
 		if time.beat ~= nil and time.beat_end ~= nil and time.beat_end > time.beat then beat_phase = time.beat end
 	end
-	C.ba1, C.ba2, C.ba3 = svf_coeff(195.0, 1.4142) -- bass fundamental extractor
+	C.ba1, C.ba2, C.ba3 = svf_coeff(360.0, 1.4142) -- bass + low-mid synth/chord fundamental extractor (works even if bass track is muted!)
 	C.sa1, C.sa2, C.sa3 = svf_coeff(P.sub_hz, 1.4142) -- clean mono sub anchor
 	C.ha1, C.ha2, C.ha3 = svf_coeff(130.0, 1.4142) -- 130 Hz HP on growl (clears low-mid mud, protects mono sub!)
 	C.va1, C.va2, C.va3 = svf_coeff(1750.0, 0.90)  -- center-vocal activity detector & dynamic vocal-pocket notch
@@ -268,11 +266,13 @@ local function eval_block(blk)
 
 	-- Tight, chest-caving rhythmic groove envelope
 	local wob_env = (0.06 + 0.94 * (lfo_01 ^ 0.80)) * duck * chop_g
-	local tgt_wob = eff_wob * (0.92 + P.ott_m * 0.42 + fill_smooth * 0.24) * wob_env
-	-- Carve arrangement space by gently ducking stereo Side pads (-3.5 dB) when the dubstep bass peaks!
-	local tgt_side = (P.apply_to == 0) and 1.0 or (1.0 - eff_wob * 0.36 * wob_env)
+	local tgt_wob = eff_wob * (1.05 + P.ott_m * 0.48 + fill_smooth * 0.28) * wob_env
+	-- Stereo Side channel (pads/synths/guitars) pulses with the wobble + half-time pump + stutter chop, leaving center vocal 100% clear!
+	local tgt_side = (P.apply_to == 0) and 1.0 or ((1.0 - eff_wob * 0.62 * (1.0 - wob_env)) * (0.45 + 0.55 * duck) * chop_g)
 	-- Deep mono sub pulses tightly with the wobble (chest-caving sub weight!)
 	local tgt_sub = (1.0 + P.sub_wt * 0.65 * P.mix_wet) * (0.50 + 0.50 * wob_env)
+	-- Subtle mid-channel chop/pump when Stutter Chop or heavy Half-Time Pump is explicitly engaged
+	C.mid_g = (1.0 - eff_pump * 0.22 * (1.0 - duck)) * (1.0 - P.chop_m * P.mix_wet * 0.68 * (1.0 - chop_g))
 
 	local inv = 1.0 / blk
 	C.dw = (tgt_wob - prev_wob_g) * inv
@@ -362,11 +362,11 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				vox_notch = clamp((st[43] - 0.03) * 6.5, 0.0, 0.88)
 			end
 
-			-- 3. THICK, GLOSSY ANALOG DUBSTEP BASS HARMONIC ENGINE (mono bass feed -> rock-solid low-end!)
+			-- 3. THICK, GLOSSY ANALOG DUBSTEP BASS HARMONIC ENGINE (tracks bass OR low-mid synths even if bass track is muted!)
 			local bm = 0.5 * (bl0 + br0)
 			local bmag = abs(bm)
-			st[31] = st[31] + ((bmag > st[31]) and 0.015 or 0.0006) * (bmag - st[31])
-			local agc = clamp(0.32 / (st[31] + 0.045), 0.5, 4.5)
+			st[31] = st[31] + ((bmag > st[31]) and 0.018 or 0.0006) * (bmag - st[31])
+			local agc = clamp(0.34 / (st[31] + 0.018), 0.5, 9.0)
 			local nm = bm * agc
 			local am = abs(nm)
 			st[32] = st[32] + 0.002 * (am - st[32])
@@ -385,7 +385,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				-- Smooth, thick analog tube growl (warm even + odd harmonics)
 				xm = soft_tanh(xm * C.synth_drive + 0.20) - 0.18
 			end
-			local gate = clamp(st[31] * 6.0, 0.0, 1.0) * 0.65
+			local gate = clamp(st[31] * 26.0, 0.0, 1.0) * 0.68
 			xm = xm * gate
 
 			-- 4. 110 Hz HP on growl + Chest-Caving 175 Hz Low-Mid Body Boost!
@@ -460,19 +460,19 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			--    - Dry Mid (vocals + kick + snare) stays 100% clean + subtle transient snap (+1.5 dB on drum hits!)
 			--    - Dry Side (pads/reverb) ducks gently when wobble opens up -> instant arrangement space!
 			--    - Mono Sub pulses tightly in your chest!
-			local dry_mid = mid_s * (1.0 + drum_hit * 0.22 * P.mix_wet)
+			local dry_mid = mid_s * C.mid_g * (1.0 + drum_hit * 0.22 * P.mix_wet)
 			local dry_side = side_s * csd
 			local sub_add = sub_m * (cs - 1.0) * drum_duck
 			local bl = (dry_mid + dry_side) + sub_add + gl
 			local br = (dry_mid - dry_side) + sub_add + gr
 
-			-- 10. Growl-fed Dub Throw Delay & Cavern Reverb
+			-- 10. Growl + Side-Synth Dub Throw Delay & Cavern Reverb (works even in bass-less breakdowns!)
 			if do_dly then
 				local rd = dly_idx - C.dly_d; if rd < 1 then rd = rd + DLY_MAX end
 				local dl, dr = dly_l[rd], dly_r[rd]
 				st[36] = st[36] + 0.22 * (dl - st[36])
-				dly_l[dly_idx] = gl * 0.55 + dr * 0.85 * P.dly_fb
-				dly_r[dly_idx] = gr * 0.55 + st[36] * P.dly_fb
+				dly_l[dly_idx] = (gl * 0.55 + dry_side * 0.35) + dr * 0.85 * P.dly_fb
+				dly_r[dly_idx] = (gr * 0.55 - dry_side * 0.35) + st[36] * P.dly_fb
 				dly_idx = dly_idx + 1; if dly_idx > DLY_MAX then dly_idx = 1 end
 				bl = bl + st[36] * C.eff_dly
 				br = br + dr * 0.85 * C.eff_dly
@@ -481,8 +481,8 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				cav_tog = not cav_tog
 				if cav_tog then
 					local y1, y2 = fdn_b1[fdn_p1], fdn_b2[fdn_p2]
-					fdn_b1[fdn_p1] = gl * 0.45 + (y1 + y2) * 0.5 * C.cav_fb
-					fdn_b2[fdn_p2] = gr * 0.45 + (y1 - y2) * 0.5 * C.cav_fb
+					fdn_b1[fdn_p1] = (gl * 0.45 + dry_side * 0.35) + (y1 + y2) * 0.5 * C.cav_fb
+					fdn_b2[fdn_p2] = (gr * 0.45 - dry_side * 0.35) + (y1 - y2) * 0.5 * C.cav_fb
 					fdn_p1 = fdn_p1 + 1; if fdn_p1 > fdn_l1 then fdn_p1 = 1 end
 					fdn_p2 = fdn_p2 + 1; if fdn_p2 > fdn_l2 then fdn_p2 = 1 end
 					bl = bl + y1 * C.eff_cav
