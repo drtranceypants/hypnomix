@@ -180,17 +180,13 @@ def add_session_info(model, txt):
         model["markers"] = [dict(name=m.name, time=m.time, end=None) for m in info.markers]
         filled.add("markers")
     if model.get("tempo_assumed") and extra["tempo_given"]:
-        old = float(model.get("bpm") or 120.0)
-        # a MIDI region's start is taken to be a time, placed by the reader in beats at 120 BPM: keep the time at
-        # the new tempo. The notes inside are in beats from the region start and stay so.
-        # This reading is ASSUMED, not verified, and the engine's own source leans the other way: see the comment on
-        # import_ptx.PT_TICKS_PER_SEC. If a region start is really a tick count on the notes' clock, then a region's
-        # BEAT position is what should be kept and this rescale is wrong, by the text's tempo / 120 on every MIDI
-        # region (a 100 BPM text moves them to 0.833x of their time). Left as it is because nothing here can settle
-        # it: no real session, and no copy of the reader that feeds this.
-        for tr in model["tracks"]:
-            for m in tr.get("midi", []):
-                m["position"] = float(m["position"]) * info.tempo / old
+        # A MIDI region keeps its BEAT position, so it stays on the bar it was on and moves in seconds with the
+        # tempo; the notes inside are in beats from the region start and stay so too. Audio keeps its exact time.
+        # Why beats: a region's start comes to this as a tick count on the notes' own clock, not as a time. The
+        # engine source this was read from (import_ptx.PT_TICKS_PER_SEC has the trees and commits) only looks like
+        # a time because that import is fixed at 120 BPM, where 1,920,000 ticks to the second and 960,000 to the
+        # beat are one number. Chosen 2026-12-04; still not checked against a real session, so a .ptx import's
+        # report says where to look (import_ptx's `midi_basis`).
         model.update(bpm=info.tempo, tempo=[], tempo_assumed=False)
         model.pop("tempo_points", None)
         if extra["meter_given"]:

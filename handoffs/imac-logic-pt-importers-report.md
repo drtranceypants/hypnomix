@@ -48,10 +48,10 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
   - Mute and solo: only on tracks where the reader has none, so .ptx gets them and the AAF's own values are kept.
   - Each track's plug-in names: listed in the report's plug-in column, not carried.
   - First tempo and time signature: only when the reader assumed 120 BPM. Audio stays at its exact time. A MIDI
-    region keeps its start time: its start is read as a time, 1,920,000 per second, and the notes inside as beats
-    (960,000 per beat), so the region is moved to the same seconds at the new tempo and its notes stay in beats.
-    **This reading is assumed, not verified, and the engine's own source leans the other way** — see "The MIDI region
-    start" in the follow-up section at the end of this file.
+    region keeps its **beat** position (changed 2026-12-04, see "The MIDI region start" in the follow-up section at
+    the end of this file; it used to keep its seconds): its start is read as ticks on the same clock as its notes
+    (960,000 per beat), so the region stays on its bar and moves in seconds with the tempo, and its notes stay in
+    beats. Not checked against a real session.
 - The reader's own "not carried" lines are swapped for ones that say what the text filled.
 - Text tracks with no matching track are named in a warning.
 - A sidecar that was found automatically and fails in any way gives a warning and the import continues, with the
@@ -217,12 +217,17 @@ Three commits, each with its tests, after the report above.
      tempo other than 120. If a region start is really ticks, the region's **beat** position is what should be
      kept and the rescale is wrong: every MIDI region moves by (the text's tempo / 120) — a 100 BPM text puts them
      at 0.833x of their right time. Audio is unaffected; a session left at 120 BPM is unaffected.
-   - **Behaviour was left as it is** (nothing here can settle it, and flipping it on inference would be the same
-     mistake in the other direction). The comment on `import_ptx.PT_TICKS_PER_SEC`, the comment in
-     `add_session_info`, the rescale test's comment, the `.ptx` report's own tempo line (`gaps["tempo"]`, which
-     users read in `IMPORT-REPORT.md`) and article 28 all now say it is assumed and name the consequence.
-   - **To settle it:** import one real session that has a MIDI region away from bar 1 and a session-info text whose
-     tempo is not 120, and see whether the region wants its seconds or its beats kept.
+   - **Changed to keep beats** (Nicholas's call, 2026-12-04, after the evidence above was put to him). The rescale
+     in `add_session_info` is gone: a MIDI region now keeps its beat position, so it stays on the bar it was on and
+     moves in seconds with the tempo, while audio stays at its exact time. The test states the rule rather than a
+     number (it asserts the region is still at beat 2, and 1.2 s at a 100 BPM text, where keeping its seconds gave
+     1.0 s), and it was mutation-checked: putting the rescale back makes it read 1.667 beats and go red.
+   - The comment on `import_ptx.PT_TICKS_PER_SEC`, the comment in `add_session_info`, that test, the `.ptx`
+     report's own tempo line (`gaps["tempo"]` plus `midi_basis`, which users read in `IMPORT-REPORT.md`) and
+     article 28 now all say a region keeps its bar, where that comes from, and that it is unchecked.
+   - **Still worth checking on a real session** (this is the one thing on this path no test here can settle):
+     import a session that has a MIDI region away from bar 1 together with a session-info text whose tempo is not
+     120, and confirm the region lands on the bar it was on rather than at the second it was at.
 
 Nothing else in Gaps 8 is on the .ptx/session-info side: the remaining bullets are all AU / stock-plug-in /
 no-track-strip items on the `.logicx` side, left alone.
@@ -242,9 +247,14 @@ HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m un
 # the same wider sets the section above this one lists, since session_info.read also feeds `scan` and project load:
 #   the 12 import suites (test_als2ardour test_export_project test_drum_kit_state test_import_expression
 #   test_import_project test_import_drum_kit test_import_native_format test_import_midi test_live_mpe
-#   test_stem_import test_als_plugin_carry test_session_info): Ran 276 tests, OK (skipped=6)   (was 272/6)
-#   the docs trio (test_wiki test_review2_docs test_review_fixes_docs):                        Ran 63 tests, OK
+#   test_stem_import test_als_plugin_carry test_session_info): Ran 276 tests, OK   (was 272)
+#     the skip count moved between runs of that set here (6, then 4): the optional-tool skips
+#     (the `assistant` extra, rubberband) depend on the environment, not on these changes.
+#   the docs trio (test_wiki test_review2_docs test_review_fixes_docs):             Ran 63 tests, OK
 ```
+
+All counts above are from runs at the last commit of this section, the four-suite one checked by its exit code
+(0), not only by reading its last line.
 
 Each new test was mutation-checked: the track `STATE` tokenising, the clip `STATE` column tokenising and the
 threading of `session_info` into a stems mode were each broken on purpose, the test went red, and it went green

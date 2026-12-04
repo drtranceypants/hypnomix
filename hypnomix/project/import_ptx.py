@@ -15,18 +15,19 @@ from pathlib import Path
 from hypnomix.project import engine_tools
 
 PT_TICKS_PER_BEAT = 960000          # MIDI note ticks
-# A MIDI region's start is divided by this, taking 1,920,000 of them to the second. ASSUMED, not verified, and the
-# engine's own source leans the other way. Read there on 2026-12-04 (hypnomix-daw, `main` 336ede3 and
+# A MIDI region's start is divided by this, which at this reader's 120 BPM is the same as dividing a tick count by
+# PT_TICKS_PER_BEAT: a region's start is taken to be ticks on the same clock as its notes, so it sits on a bar and
+# not at a number of seconds. Read in the engine's own source on 2026-12-04 (hypnomix-daw, `main` 336ede3 and
 # `engine-0.4.0` 7439361, both the same, and the same as upstream b38ef9b):
 #   - its .ptx import, libs/ardour/import_pt.cc:492, computes a MIDI region's samples as
 #     `startpos * srate / 1920000.`, and the notes inside at `pos / 960000.` into beats;
-#   - but the value it divides is built in libs/ptformat/ptformat.cc:1302-1305 as `start - ZERO_TICKS` times a
-#     sample-rate factor: a TICK count on the notes' own clock, with nothing musical scaled out of it.
-# 1,920,000 ticks to the second and 960,000 to the beat is exactly 120 BPM, which is the only tempo that import
-# uses, so the constant does not show the value is a time. What this reader is actually fed is whatever
-# hypnomix-ptdump prints as a region `start`, and that tool is not on this computer and has no source here, so
-# which of the two readings is right is unknown. It only matters when a session-info text gives another tempo
-# (import_project.add_session_info).
+#   - the value it divides is built in libs/ptformat/ptformat.cc:1302-1305 as `start - ZERO_TICKS` times a
+#     sample-rate factor: a tick count, with nothing musical scaled out of it.
+# That import is fixed at 120 BPM, where 1,920,000 ticks to the second and 960,000 to the beat are one number, so
+# its constant says nothing about which of the two the value is; the tick epoch it subtracts does. This only
+# matters once a session-info text gives another tempo, where a region keeps its beats
+# (import_project.add_session_info). Not checked against a real session: what this reader is fed is whatever
+# hypnomix-ptdump prints as a region `start`, and that tool is not on this computer and has no source here.
 PT_TICKS_PER_SEC = 1920000
 SEARCH_LIMIT = 20000                # files looked at when an audio file is not in Audio Files
 
@@ -121,9 +122,10 @@ def read(path):
     markers = "markers (a session-info text export beside the session brings them in)"
     tempo = ("tempo and meter (the session is at 120 BPM 4/4; audio is placed at its exact time either way, MIDI in "
              "the session's own ticks at 120 BPM)")
-    midi_basis = ("where a MIDI region sits if another tempo comes in: its start is read as a time, which the "
-                  "engine's own session reader is not known to agree with (see import_ptx.PT_TICKS_PER_SEC); check "
-                  "your MIDI regions sit where you left them")
+    midi_basis = ("where a MIDI region sits if another tempo comes in: it keeps the bar it is on, so it moves in "
+                  "seconds with the tempo, and audio does not. That is read from how a .ptx session counts a MIDI "
+                  "region's start (in ticks, like its notes) and has not been checked against a real session: "
+                  "check your MIDI regions sit where you left them")
     not_carried = ["MIDI controllers and per-note expression are not read from .ptx sessions", mixer,
                    "clip gain and fades", markers, tempo, "inactive playlists and hidden tracks"] + \
         ([f"{empty} region(s) of zero length: not carried"] if empty else [])

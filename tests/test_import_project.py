@@ -600,11 +600,13 @@ class EngineReadersTest(unittest.TestCase):
         self.assertEqual(tuple(p.meter), (3, 4))
         self.assertTrue(p.track("Vox").muted)
         self.assertAlmostEqual(p.track("Vox").clips[0].start, 1.0, places=4)       # audio at its exact time
-        # MIDI too, at the new tempo. This locks in an ASSUMED reading of a MIDI region start (a time: see the
-        # comment on import_ptx.PT_TICKS_PER_SEC, where the engine's own source leans the other way). It is what the
-        # code does today, not something checked against a real session: if the other reading is right, the number
-        # to expect here is 1.2, not 1.0.
-        self.assertAlmostEqual(p.track("Keys").clips[0].start, 1.0, places=3)
+        # A MIDI region keeps its BEAT position (its start is a tick count on the notes' clock, not a time: see the
+        # comment on import_ptx.PT_TICKS_PER_SEC), so it stays on its bar and moves in seconds with the tempo.
+        # The region is at beat 2 of the 120 BPM read; at this text's 100 BPM that is 1.2 s, not the 1.0 s it would
+        # be if its seconds were kept instead.
+        keys = p.track("Keys").clips[0]
+        self.assertAlmostEqual(keys.start * p.tempo / 60.0, 2.0, places=3)
+        self.assertAlmostEqual(keys.start, 1.2, places=3)
         text = rep.read_text(encoding="utf-8")
         self.assertIn("EQ 7-Band (mono)", text)
         self.assertIn("Dyn Comp (mono)", text)
