@@ -19,7 +19,6 @@
   let barEl = null;
   let pctEl = null;
   let diskEl = null;
-  let dropsEl = null;
 
   let initialized = false;
   let pollTimer = null;
@@ -105,12 +104,6 @@
     }
     if (pctEl) {
       pctEl.textContent = rounded + '%';
-    }
-    if (dropsEl) {
-      const n = lastXruns || 0;
-      dropsEl.hidden = !(n > 0);
-      dropsEl.textContent = n > 0 ? n + (n === 1 ? ' drop' : ' drops') : '';
-      dropsEl.title = n > 0 ? n + (n === 1 ? ' dropout' : ' dropouts') + ' since the engine started' : '';
     }
     if (diskEl) {
       diskEl.classList.toggle('overload', overloadLatched);
@@ -224,7 +217,6 @@
     barEl = HX.$('#cpuBar');
     pctEl = HX.$('#cpuPct');
     diskEl = HX.$('#cpuDisk');
-    dropsEl = HX.$('#cpuDrops');
     if (!rootEl) return;
     initialized = true;
 

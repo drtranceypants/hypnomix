@@ -64,6 +64,13 @@ class DubstepTest(unittest.TestCase):
             assert float(np.max(np.abs(out))) <= 0.98, f"clipped in preset {name}"
 
 
+    def test_sliders_keep_dragging(self):
+        # a full render while dragging replaced the slider under the pointer and ended the drag
+        js = (ROOT / "hypnomix" / "app" / "daw" / "js" / "dubstep.js").read_text(encoding="utf-8")
+        split = js[js.index("input.dub-sub-rng"):js.index("input.dub-sub-rng") + 600]
+        self.assertNotIn("render()", split.split("})),")[0])
+        self.assertIn("if (_sliderDrag) { _renderPending = true; return; }", js)
+
     def test_js_syntax_and_html_wiring(self):
         dj_js = ROOT / "hypnomix" / "app" / "daw" / "js" / "dj.js"
         dub_js = ROOT / "hypnomix" / "app" / "daw" / "js" / "dubstep.js"

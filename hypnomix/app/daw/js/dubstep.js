@@ -1464,9 +1464,29 @@
   let _onSwitchToDj = null;
 
   /* ── Main Render ── */
+  /* While a slider is being dragged, hold off re-rendering (which would replace the slider under the pointer and end
+     the drag); render once when the pointer is released. */
+  let _sliderDrag = false;
+  let _renderPending = false;
+  function endSliderDrag() {
+    if (!_sliderDrag) return;
+    _sliderDrag = false;
+    if (_renderPending) { _renderPending = false; render(); }
+  }
+  if (typeof document !== 'undefined' && document.addEventListener && typeof window !== 'undefined' && window.addEventListener) {
+    document.addEventListener('pointerdown', (e) => {
+      const t = e.target;
+      if (t && t.matches && t.matches('input[type="range"]')) _sliderDrag = true;
+    }, true);
+    window.addEventListener('pointerup', endSliderDrag, true);
+    window.addEventListener('pointercancel', endSliderDrag, true);
+    window.addEventListener('blur', endSliderDrag);
+  }
+
   function render() {
     const root = _hostRoot || document.getElementById('viewDj');
     if (!root || !HX.h || HX.djRackMode !== 'dubstep') return;
+    if (_sliderDrag) { _renderPending = true; return; }
     const h = HX.h;
 
     const modeSeg = h('div.dj-mode-seg', { role: 'group', 'aria-label': 'DJ Rack Mode' },
@@ -1545,10 +1565,16 @@
           onclick: () => { state.apply_to = t.id; pushState(); render(); },
         }, t.label))),
       h('div.dub-subbar-grp', null,
-        h('span.dub-subbar-lbl', null, `Mono Sub Split: ${Math.round(state.sub_split_hz)} Hz`),
+        h('span.dub-subbar-lbl', { id: 'dubSubSplitLbl' }, `Mono Sub Split: ${Math.round(state.sub_split_hz)} Hz`),
         h('input.dub-sub-rng', {
           type: 'range', min: '70', max: '200', step: '5', value: String(state.sub_split_hz),
-          oninput: (e) => { state.sub_split_hz = +e.target.value; pushState(); render(); },
+          /* update the label in place: a full render here replaced the slider under the pointer and ended the drag */
+          oninput: (e) => {
+            state.sub_split_hz = +e.target.value;
+            const l = document.getElementById('dubSubSplitLbl');
+            if (l) l.textContent = `Mono Sub Split: ${Math.round(state.sub_split_hz)} Hz`;
+            pushState();
+          },
         })),
       h('div.dub-subbar-grp', null,
         h('span.dub-subbar-lbl', null, 'Master:'),

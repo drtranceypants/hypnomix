@@ -197,6 +197,8 @@
       return running;
     },
     async _check() {
+      /* without a real engine the only data is the built-in demo list: never pop up a notice about a plug-in that does not exist */
+      if (!(HX.mcp && HX.mcp.connected)) return [];
       if (!PH.available()) return [];
       const hung = PH.hungPlugin;
       const items = [];

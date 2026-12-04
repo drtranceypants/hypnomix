@@ -90,7 +90,9 @@ class PluginCrashMessageFlow(unittest.TestCase):
             self,
             TRACKS
             + r"""
-HX.mcp = { connected: false, tools: [], has: function (n) { return !this.tools.length || this.tools.includes(n); } };
+HX.mcp = { connected: true, tools: ['plugin_scan_status', 'plugin_blocklist', 'plugin_rescan'],
+  has: function (n) { return this.tools.includes(n); },
+  call: function (n, a) { return HX.mockPluginHealthTools.call(n, a); } };
 var dialogs = [];
 HX.dialog = function (opts) {
   dialogs.push(opts);
@@ -144,6 +146,25 @@ HX.pluginHealth.check().then(function (first) {
         self.assertEqual(r["dialogCount2"], r["dialogCount1"])
         self.assertFalse(r["availableWhenMissing"])
         self.assertEqual(r["countWhenMissing"], 0)
+
+
+class NoDemoNoticesOffline(unittest.TestCase):
+    def test_no_notice_without_an_engine(self):
+        # the built-in demo list (a fake crashed plug-in) must never pop up when no engine is connected
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+HX.mcp = { connected: false, tools: [], has: function () { return false; } };
+var dialogs = [];
+HX.dialog = function (opts) { dialogs.push(opts); return Promise.resolve('keep'); };
+HX.pluginHealth.check().then(function (items) {
+  print(JSON.stringify({ count: items.length, dialogs: dialogs.length }));
+});
+""",
+            ["store.js", "mock.js", "plugin_health.js"],
+        )
+        self.assertEqual(r, {"count": 0, "dialogs": 0})
 
 
 class HungPluginAndScanningAndKindKey(unittest.TestCase):
